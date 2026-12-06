@@ -848,6 +848,14 @@ func (store *Store) ListClosureMutationsForReconciliation(ctx context.Context, l
 	if err := requireClosureRuntimeStopped(ctx, tx, barrier); err != nil {
 		return nil, err
 	}
+	if barrier.SourceRecovered {
+		// Recovery's mutation reconciliation is the single reconciler of the
+		// fenced Turn; closure settlement waits for its retirement.
+		if err := tx.Commit(ctx); err != nil {
+			return nil, fmt.Errorf("commit closure mutation reconciliation list: %w", err)
+		}
+		return nil, nil
+	}
 	rows, err := tx.Query(ctx, mutationSelect+`
 WHERE agent_turn_id = $1 AND execution_epoch = $2 AND kind = 'MUTATION'
   AND state IN ('UNKNOWN', 'RECONCILING')
@@ -992,7 +1000,7 @@ func (store *Store) ReconcileClosureMutation(ctx context.Context, lease JobLease
 	if err != nil {
 		return MutationReservation{}, err
 	}
-	if barrier.SourceTurnID == "" || barrier.RuntimeStoppedAt == nil {
+	if barrier.SourceTurnID == "" || barrier.RuntimeStoppedAt == nil || barrier.SourceRecovered {
 		return MutationReservation{}, ErrClosureSettlementUnsettled
 	}
 	update, err := tx.Exec(ctx, `
@@ -1074,8 +1082,9 @@ func (store *Store) CompleteClosureSettlement(ctx context.Context, lease JobLeas
 	if err != nil {
 		return ClosureSettlement{}, fmt.Errorf("rehydrate closure settlement Workflow: %w", err)
 	}
+	sourceActive := barrier.SourceTurnID != "" && !barrier.SourceRecovered
 	if snapshot.State != workflow.StateClosing || snapshot.Closure == nil || snapshot.Closure.ID != barrier.ClosureID ||
-		(barrier.SourceTurnID == "") != (snapshot.ActiveTurn == nil) {
+		sourceActive != (snapshot.ActiveTurn != nil) {
 		return ClosureSettlement{}, fmt.Errorf("closure settlement aggregate does not match barrier: %w", ErrClosureSettlementFenceLost)
 	}
 	if err := cancelPendingAgentTurnPreparationsTx(ctx, tx, barrier.WorkflowID); err != nil {
@@ -1246,6 +1255,11 @@ type lockedClosureBarrier struct {
 	WorkflowRevision, CurrentWorkflowRevision                             int64
 	ExecutionEpoch, ControlRevision                                       int64
 	RuntimeStoppedAt, SettledAt                                           *time.Time
+	// SourceRecovered reports that expired-execution recovery fenced the
+	// source Turn after closure began. Recovery then owns its mutation
+	// reconciliation and retires it without reduction; closure still stops
+	// the exact Runtime Process and waits for that retirement.
+	SourceRecovered bool
 }
 
 func (barrier lockedClosureBarrier) settlement() ClosureSettlement {
@@ -1331,23 +1345,33 @@ WHERE id = $1 AND status = 'CLOSING' FOR UPDATE`, payload.WorkflowID).Scan(&work
 	}
 	barrier.CurrentWorkflowRevision = workflowRevision
 	if barrier.SourceTurnID != "" {
-		var workflowID, attemptID, assignmentID, sessionID, status string
+		var workflowID, attemptID, assignmentID, sessionID string
+		var status AgentTurnStatus
 		var epoch, turnControlRevision, sessionControlRevision int64
-		var admissionOpen bool
+		var active, admissionOpen, recoveryStarted bool
 		if err := tx.QueryRow(ctx, `
 SELECT assignment.workflow_id::text, turn.workflow_attempt_id::text, assignment.id::text,
        session.id::text, turn.execution_epoch, turn.control_revision,
-       session.control_revision, turn.status, turn.mutation_admission_open
+       session.control_revision, turn.status, turn.active, turn.mutation_admission_open,
+       turn.recovery_started_at IS NOT NULL
 FROM agent_turns AS turn
 JOIN agent_sessions AS session ON session.id = turn.agent_session_id
 JOIN agent_participants AS assignment ON assignment.id = session.agent_participant_id
 WHERE turn.id = $1 FOR UPDATE`, barrier.SourceTurnID).Scan(
 			&workflowID, &attemptID, &assignmentID, &sessionID, &epoch, &turnControlRevision,
-			&sessionControlRevision, &status, &admissionOpen,
+			&sessionControlRevision, &status, &active, &admissionOpen, &recoveryStarted,
 		); err != nil || workflowID != job.WorkflowID || attemptID != job.WorkflowAttemptID ||
 			assignmentID != job.AgentParticipantID || sessionID != job.AgentSessionID ||
 			epoch != job.ExecutionEpoch || turnControlRevision != barrier.ControlRevision ||
-			sessionControlRevision != barrier.ControlRevision || status != string(AgentTurnCancelling) || admissionOpen {
+			sessionControlRevision != barrier.ControlRevision || admissionOpen {
+			return Job{}, closureJobPayload{}, lockedClosureBarrier{}, ErrClosureSettlementFenceLost
+		}
+		// Closure moved its live source Turn to CANCELLING. If the process
+		// owning it died before closure settled, expired-execution recovery
+		// fenced that same Turn/epoch with its own stop and mutation barriers.
+		barrier.SourceRecovered = !active && recoveryStarted &&
+			(status == AgentTurnInterrupted || status == AgentTurnReconciling)
+		if !barrier.SourceRecovered && (!active || status != AgentTurnCancelling) {
 			return Job{}, closureJobPayload{}, lockedClosureBarrier{}, ErrClosureSettlementFenceLost
 		}
 	}
@@ -1355,6 +1379,18 @@ WHERE turn.id = $1 FOR UPDATE`, barrier.SourceTurnID).Scan(
 }
 
 func settleClosedAgentTurnTx(ctx context.Context, tx pgx.Tx, barrier lockedClosureBarrier) error {
+	if barrier.SourceRecovered {
+		// Recovery already ended the execution, released its slot, and
+		// retired the fenced Turn for closure with its stop and mutation proofs.
+		var retired bool
+		if err := tx.QueryRow(ctx, `
+SELECT recovery_settled_at IS NOT NULL AND recovery_continuation = $3
+FROM agent_turns WHERE id = $1 AND execution_epoch = $2 AND NOT active`,
+			barrier.SourceTurnID, barrier.ExecutionEpoch, recoveryContinuationClosureCancelled).Scan(&retired); err != nil || !retired {
+			return ErrClosureSettlementFenceLost
+		}
+		return nil
+	}
 	var executionJob Job
 	executionJob, err := scanJob(tx.QueryRow(ctx, jobSelect+`
  WHERE kind = $1 AND agent_turn_id = $2 AND execution_epoch = $3 FOR UPDATE`,
