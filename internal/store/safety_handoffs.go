@@ -15,6 +15,7 @@ const (
 	retentionSafetyHandoffReason         = "assignment_collection_exhausted"
 	retentionInvalidTargetsHandoffReason = "assignment_collection_invalid_targets"
 	recoverySafetyHandoffReason          = "agent_turn_recovery_exhausted"
+	resultDeliverySafetyHandoffReason    = "agent_turn_result_delivery_exhausted"
 	irreversibleRetryDelay               = time.Second
 )
 
@@ -25,6 +26,7 @@ const (
 	retentionInvalidTargetsDiagnostic = "Assignment collection stopped because retained runtime-state targets are invalid."
 	recoveryStopSafetyDiagnostic      = "Stale Runtime Process recovery failed three times; safe recovery retries will continue."
 	recoveryMutationSafetyDiagnostic  = "Agent Turn mutation recovery expired three times; safe recovery retries will continue."
+	resultDeliverySafetyDiagnostic    = "Agent Turn result delivery failed three times; delivery retries will continue."
 )
 
 func enqueueSafetyHandoffTx(ctx context.Context, tx pgx.Tx, source Job, reason, diagnostic string) (bool, error) {
@@ -140,12 +142,26 @@ FOR UPDATE`, job.AgentTurnID, job.ExecutionEpoch, job.Kind, job.ID).Scan(&unsett
 		} else {
 			diagnostic = recoveryMutationSafetyDiagnostic
 		}
+	case ConsumeAgentTurnResultJobKind:
+		pending, handoff, err := continueExhaustedAgentTurnResultDeliveryTx(ctx, tx, job)
+		if err != nil || !pending {
+			return false, false, err
+		}
+		// While Issue closure owns the Turn it retires the result itself;
+		// delivery only waits and needs no Human Handoff.
+		if handoff {
+			reason, diagnostic = resultDeliverySafetyHandoffReason, resultDeliverySafetyDiagnostic
+		}
 	default:
 		return false, false, nil
 	}
-	scheduled, err := enqueueSafetyHandoffTx(ctx, tx, job, reason, diagnostic)
-	if err != nil {
-		return false, false, err
+	scheduled := false
+	if reason != "" {
+		var err error
+		scheduled, err = enqueueSafetyHandoffTx(ctx, tx, job, reason, diagnostic)
+		if err != nil {
+			return false, false, err
+		}
 	}
 	result, err := tx.Exec(ctx, `
 UPDATE jobs SET max_attempts = GREATEST(max_attempts, attempt_count + 1), updated_at = clock_timestamp()

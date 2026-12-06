@@ -182,7 +182,7 @@ func TestPlanningRetrySurvivesDeferredReopenedEvent(t *testing.T) {
 	if err = database.CloseMutationAdmission(ctx, lease); err != nil {
 		t.Fatal(err)
 	}
-	settled, err := database.SettleAgentTurn(ctx, lease, failedSettlementObservation("runtime failed"))
+	settled, err := settleLiveTurn(t, database, ctx, lease, failedSettlementObservation("runtime failed"))
 	if err != nil || settled.ReconciliationJobID == "" {
 		t.Fatal(settled, err)
 	}

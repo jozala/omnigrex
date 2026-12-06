@@ -20,6 +20,15 @@ The updated orchestrator records PR association independently of review readines
 Deploying it does not reopen completed settlements, reset failed reconciliation deliveries, repair historical Workflows, or authorize new work in existing Human Handoffs.
 Historical repair requires separate authorization; never reset the database or delete retained state to bypass this boundary.
 
+## Live result protocol upgrade precondition
+
+Before upgrading across the live result protocol in [decision 0074](../decisions/0074-publish-live-turn-results-for-a-registered-consumer.md), let every active Agent Turn finish settlement, recovery, or terminal corroboration under the old orchestrator, or stop it with the existing lifecycle procedures.
+Keep the installation quiescent through the orchestrator replacement; do not admit new work that can start a pre-change Turn during this boundary.
+Turns admitted before the change have no result route, and startup refuses to run while any of them is still active.
+Do not edit, reset, or delete Turn state to bypass this refusal.
+The old orchestrator cannot settle Turns on the migrated schema, so restore the coordinated pre-upgrade backup with [the restore procedure](restore.md), resolve the Turn under the old orchestrator, and retry the upgrade.
+This is a manual upgrade precondition, not an automated drain or migration facility.
+
 ## Orchestrator-only upgrade
 
 An ordinary orchestrator-only upgrade leaves the checked-in Pi bundle selection, installation Pi digest/platform, and repository development-image pins unchanged.

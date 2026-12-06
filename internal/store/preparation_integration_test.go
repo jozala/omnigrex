@@ -2568,7 +2568,7 @@ func TestInfrastructureHandoffRetriggerReactivatesCurrentParticipant(t *testing.
 		if err := database.CloseMutationAdmission(ctx, lease); err != nil {
 			t.Fatal(err)
 		}
-		settled, err := database.SettleAgentTurn(ctx, lease, failedSettlementObservation("tool provisioning failed"))
+		settled, err := settleLiveTurn(t, database, ctx, lease, failedSettlementObservation("tool provisioning failed"))
 		if err != nil {
 			t.Fatal(err)
 		}

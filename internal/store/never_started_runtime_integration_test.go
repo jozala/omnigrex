@@ -72,7 +72,7 @@ func TestNeverStartedRuntimeRecoveryCompletesWithRealDocker(t *testing.T) {
 				if err := database.CloseMutationAdmission(ctx, prior); err != nil {
 					t.Fatal(err)
 				}
-				if settled, err := database.SettleAgentTurn(ctx, prior, failedSettlementObservation("prior runtime failed")); err != nil || settled.Reason != workflow.ReasonInfrastructureRetry {
+				if settled, err := settleLiveTurn(t, database, ctx, prior, failedSettlementObservation("prior runtime failed")); err != nil || settled.Reason != workflow.ReasonInfrastructureRetry {
 					t.Fatalf("prior settlement = (%#v, %v)", settled, err)
 				}
 				current := prepareTurn(t, database, ctx, claimPreparationJob(t, database, ctx), "never-started-profile", "openai/never-started")

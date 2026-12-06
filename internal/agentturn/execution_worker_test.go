@@ -43,7 +43,7 @@ func TestExecutionWorkerSuccessSequenceAndDelegatedBlockedSettlement(t *testing.
 		"claim", "heartbeat", "execution", "developer-credential", "default-branch",
 		"developer-credential", "developer-credential", "launch",
 		"execution", "open-admission", "prompt", "close-admission", "mcp-drain",
-		"list-unsettled", "cleanup", "terminal-capture", "reconcile", "settle",
+		"list-unsettled", "cleanup", "terminal-capture", "publish", "reconcile", "settle",
 	}
 	if got := fixture.operations.values(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("operations = %v, want %v", got, want)
@@ -100,7 +100,10 @@ func TestExecutionWorkerHandsOffUnprovenPublicationBeforeLaunchingAgent(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	processed, err := worker.ProcessNext(context.Background())
+	processed, err := fixture.pipeline(t, worker).ProcessNext(context.Background())
+	if fixture.store.published == nil || !fixture.store.published.PublicationConflict || contains(fixture.operations.values(), "reconcile") {
+		t.Fatalf("publication conflict technical result = %#v, operations %v", fixture.store.published, fixture.operations.values())
+	}
 	if !processed || err != nil || fixture.store.settled.Outcome != workflow.TurnOutcomeBlocked ||
 		fixture.store.settled.Completion.Status != store.AgentTurnSucceeded || !strings.Contains(fixture.store.settled.Diagnostic, "publication_conflict") ||
 		fixture.launcher.request.RepositoryURL != "" {
@@ -383,23 +386,13 @@ func TestExecutionWorkerMissingCaptureCanDeferTerminalCorroboration(t *testing.T
 		request.OnCorroborationFailure(agentturn.TerminalCorroborationFailure{SourceInvocationID: "request-review", Code: "workspace_observation_unavailable", Retryable: true})
 		return executionObservation(workflow.TurnOutcomeInfrastructureFailed, store.AgentTurnFailed)
 	}
-	checkpointStore := &executionCaptureCheckpointStore{executionStore: fixture.store}
-	dependencies := fixture.dependencies()
-	dependencies.Store = checkpointStore
-	worker, err := agentturn.NewExecutionWorker(dependencies, fixture.config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	processed, err := worker.ProcessNext(context.Background())
-	var promptOutcome struct {
-		Admitted     bool         `json:"admitted"`
-		Status       agent.Status `json:"status"`
-		LimitReached bool         `json:"limit_reached"`
-	}
-	decodeErr := json.Unmarshal(checkpointStore.promptOutcome, &promptOutcome)
-	if !processed || err != nil || checkpointStore.sourceID != "request-review" || checkpointStore.code != "workspace_observation_unavailable" || checkpointStore.promptError != "" ||
-		decodeErr != nil || !promptOutcome.Admitted || promptOutcome.Status != agent.Completed || promptOutcome.LimitReached || !reflect.DeepEqual(checkpointStore.lease, fixture.store.lease) {
-		t.Fatalf("missing capture checkpoint = processed %t, error %v, source %q, code %q, prompt %s", processed, err, checkpointStore.sourceID, checkpointStore.code, checkpointStore.promptOutcome)
+	processed, err := fixture.worker(t).ProcessNext(context.Background())
+	handoff := fixture.store.handedOff
+	if !processed || err != nil || handoff == nil || handoff.sourceID != "request-review" || handoff.code != "workspace_observation_unavailable" ||
+		handoff.technical.PromptError != "" || handoff.technical.PromptResponse == nil || !handoff.technical.PromptResponse.Admitted ||
+		handoff.technical.PromptResponse.Status != agent.Completed || handoff.technical.PromptResponse.LimitReached ||
+		!reflect.DeepEqual(fixture.store.publishedLease, fixture.store.lease) {
+		t.Fatalf("missing capture hand-off = processed %t, error %v, hand-off %#v", processed, err, handoff)
 	}
 	if contains(fixture.operations.values(), "settle") || contains(fixture.operations.values(), "recover") {
 		t.Fatalf("deferred capture directly settled: %v", fixture.operations.values())
@@ -417,19 +410,6 @@ func TestExecutionWorkerCaptureLookupFenceLossPreventsReconciliation(t *testing.
 	if !containsInOrder(operations, "cleanup", "terminal-capture") || contains(operations, "reconcile") || contains(operations, "settle") || contains(operations, "recover") {
 		t.Fatalf("capture lookup ignored fence loss: %v", operations)
 	}
-}
-
-type executionCaptureCheckpointStore struct {
-	*executionStore
-	lease                       store.AgentTurnLease
-	sourceID, code, promptError string
-	promptOutcome               json.RawMessage
-}
-
-func (database *executionCaptureCheckpointStore) BeginTerminalCorroboration(_ context.Context, lease store.AgentTurnLease, sourceID string, promptOutcome json.RawMessage, promptError, code string) (store.TerminalCorroboration, error) {
-	database.lease, database.sourceID, database.code, database.promptError = lease, sourceID, code, promptError
-	database.promptOutcome = append(json.RawMessage(nil), promptOutcome...)
-	return store.TerminalCorroboration{VerificationJobID: "verification-job"}, nil
 }
 
 func executionKeyForTest(context store.AgentTurnExecutionContext) execution.Key {
@@ -817,114 +797,128 @@ func TestExecutionWorkerRepairsTransientResidualMutationsBeforeRecovery(t *testi
 	}
 }
 
-func TestExecutionWorkerRetriesTransientReconciliationBeforeSettlement(t *testing.T) {
+func TestResultConsumerRetriesTransientReconciliationThroughDelivery(t *testing.T) {
 	fixture := newExecutionWorkerFixture(t, workflow.RoleDeveloper)
 	transient := errors.New("temporary outcome observation failure")
 	fixture.outcomes.results = []error{transient, nil}
 	fixture.config.CleanupTimeout = time.Millisecond
-	worker := fixture.worker(t)
+	pipeline := fixture.worker(t)
 
-	processed, err := worker.ProcessNext(context.Background())
-	if err != nil || !processed {
-		t.Fatalf("ProcessNext() = (%t, %v), want settlement after reconciliation retry", processed, err)
+	processed, err := pipeline.ProcessNext(context.Background())
+	if !processed || !errors.Is(err, transient) {
+		t.Fatalf("ProcessNext() = (%t, %v), want the transient reconciliation failure", processed, err)
+	}
+	if err := pipeline.deliverAgain(t); err != nil {
+		t.Fatalf("redelivery error = %v", err)
 	}
 	operations := fixture.operations.values()
-	if countOperation(operations, "reconcile") != 2 || countOperation(operations, "settle") != 1 ||
+	if countOperation(operations, "publish") != 1 || countOperation(operations, "reconcile") != 2 ||
+		countOperation(operations, "delivery-failed") != 1 || countOperation(operations, "settle") != 1 ||
 		contains(operations, "recover") {
 		t.Fatalf("transient reconciliation operations = %v", operations)
 	}
-	if fixture.outcomes.boundedCalls != 2 {
-		t.Fatalf("timeout-bounded reconciliation calls = %d, want 2", fixture.outcomes.boundedCalls)
+	if len(fixture.store.deliveryRetryDelays) != 1 || fixture.store.deliveryRetryDelays[0] != executionResultRetryDelay ||
+		!errors.Is(fixture.store.deliveryFailures[0], transient) {
+		t.Fatalf("delivery failure acknowledgements = %v with delays %v", fixture.store.deliveryFailures, fixture.store.deliveryRetryDelays)
 	}
 }
 
-func TestExecutionWorkerRetriesTransientSettlementWithoutDuplicateSuccessor(t *testing.T) {
+func TestExecutionWorkerRetriesTransientPublicationWithoutDuplicateResult(t *testing.T) {
 	fixture := newExecutionWorkerFixture(t, workflow.RoleDeveloper)
-	transient := errors.New("temporary settlement failure")
-	fixture.store.settleResults = []error{transient, nil}
+	transient := errors.New("temporary publication failure")
+	fixture.store.publishResults = []error{transient, nil}
 	fixture.config.CleanupTimeout = time.Millisecond
 	worker := fixture.worker(t)
 
 	processed, err := worker.ProcessNext(context.Background())
 	if err != nil || !processed {
-		t.Fatalf("ProcessNext() = (%t, %v), want settlement after retry", processed, err)
+		t.Fatalf("ProcessNext() = (%t, %v), want publication after retry", processed, err)
 	}
 	operations := fixture.operations.values()
-	if countOperation(operations, "settle") != 2 || contains(operations, "recover") {
-		t.Fatalf("transient settlement operations = %v", operations)
+	if countOperation(operations, "publish") != 2 || countOperation(operations, "settle") != 1 || contains(operations, "recover") {
+		t.Fatalf("transient publication operations = %v", operations)
 	}
 	active, settlements, recoveries, successors, bounded := fixture.store.finalizationState()
-	if active || settlements != 1 || recoveries != 0 || successors != 1 || bounded != 2 {
-		t.Fatalf("transient settlement state = active %t, settlements %d, recoveries %d, successors %d, bounded calls %d",
-			active, settlements, recoveries, successors, bounded)
+	if active || settlements != 1 || recoveries != 0 || successors != 1 || bounded != 2 || fixture.store.publicationCommits != 1 {
+		t.Fatalf("transient publication state = active %t, settlements %d, recoveries %d, successors %d, bounded calls %d, publications %d",
+			active, settlements, recoveries, successors, bounded, fixture.store.publicationCommits)
 	}
 }
 
-func TestExecutionWorkerExhaustedReconciliationEntersControlledRecovery(t *testing.T) {
+func TestResultConsumerExhaustedReconciliationKeepsResultPendingWithoutRecovery(t *testing.T) {
 	fixture := newExecutionWorkerFixture(t, workflow.RoleDeveloper)
 	persistent := errors.New("persistent outcome observation failure")
 	fixture.outcomes.results = []error{persistent, persistent, persistent}
 	fixture.config.CleanupTimeout = time.Millisecond
-	worker := fixture.worker(t)
+	pipeline := fixture.worker(t)
 
-	processed, err := worker.ProcessNext(context.Background())
+	processed, err := pipeline.ProcessNext(context.Background())
 	if !processed || !errors.Is(err, persistent) {
-		t.Fatalf("ProcessNext() = (%t, %v), want controlled reconciliation recovery", processed, err)
+		t.Fatalf("ProcessNext() = (%t, %v), want the reconciliation failure", processed, err)
+	}
+	for attempt := 2; attempt <= 3; attempt++ {
+		if err := pipeline.deliverAgain(t); !errors.Is(err, persistent) {
+			t.Fatalf("delivery attempt %d error = %v, want the reconciliation failure", attempt, err)
+		}
 	}
 	operations := fixture.operations.values()
-	if countOperation(operations, "reconcile") != 3 || countOperation(operations, "recover") != 1 || contains(operations, "settle") {
+	if countOperation(operations, "reconcile") != 3 || countOperation(operations, "delivery-failed") != 3 ||
+		contains(operations, "recover") || contains(operations, "settle") {
 		t.Fatalf("exhausted reconciliation operations = %v", operations)
 	}
+	// The execution was released by publication; the result stays pending for
+	// its delivery retries instead of entering execution recovery.
 	active, settlements, recoveries, successors, _ := fixture.store.finalizationState()
-	if active || settlements != 0 || recoveries != 1 || successors != 1 || !fixture.store.heartbeatStopped() {
-		t.Fatalf("reconciliation recovery state = active %t, settlements %d, recoveries %d, successors %d, heartbeat stopped %t",
-			active, settlements, recoveries, successors, fixture.store.heartbeatStopped())
+	if active || settlements != 0 || recoveries != 0 || successors != 0 || !fixture.store.resultPending() || !fixture.store.heartbeatStopped() {
+		t.Fatalf("reconciliation failure state = active %t, settlements %d, recoveries %d, successors %d, pending %t, heartbeat stopped %t",
+			active, settlements, recoveries, successors, fixture.store.resultPending(), fixture.store.heartbeatStopped())
 	}
 }
 
-func TestExecutionWorkerMutationUnsettledReconciliationPreservesRecoverySemantics(t *testing.T) {
+func TestResultConsumerTreatsUnsettledLedgerReadAsDeliveryFailure(t *testing.T) {
 	fixture := newExecutionWorkerFixture(t, workflow.RoleDeveloper)
 	fixture.outcomes.results = []error{store.ErrAgentTurnMutationsUnsettled}
 	worker := fixture.worker(t)
 
 	processed, err := worker.ProcessNext(context.Background())
 	if !processed || !errors.Is(err, store.ErrAgentTurnMutationsUnsettled) {
-		t.Fatalf("ProcessNext() = (%t, %v), want mutation-unsettled recovery", processed, err)
+		t.Fatalf("ProcessNext() = (%t, %v), want the unsettled ledger failure", processed, err)
 	}
 	operations := fixture.operations.values()
-	if countOperation(operations, "reconcile") != 1 || countOperation(operations, "recover") != 1 || contains(operations, "settle") {
-		t.Fatalf("mutation-unsettled reconciliation operations = %v", operations)
+	if countOperation(operations, "reconcile") != 1 || countOperation(operations, "delivery-failed") != 1 ||
+		contains(operations, "recover") || contains(operations, "settle") || !fixture.store.resultPending() {
+		t.Fatalf("unsettled ledger delivery operations = %v", operations)
 	}
 }
 
-func TestExecutionWorkerExhaustedSettlementEntersControlledRecovery(t *testing.T) {
+func TestExecutionWorkerExhaustedPublicationEntersControlledRecovery(t *testing.T) {
 	fixture := newExecutionWorkerFixture(t, workflow.RoleDeveloper)
-	persistent := errors.New("persistent settlement failure")
-	fixture.store.settleResults = []error{persistent, persistent, persistent}
+	persistent := errors.New("persistent publication failure")
+	fixture.store.publishResults = []error{persistent, persistent, persistent}
 	fixture.config.CleanupTimeout = time.Millisecond
 	worker := fixture.worker(t)
 
 	processed, err := worker.ProcessNext(context.Background())
 	if !processed || !errors.Is(err, persistent) {
-		t.Fatalf("ProcessNext() = (%t, %v), want controlled settlement recovery", processed, err)
+		t.Fatalf("ProcessNext() = (%t, %v), want controlled publication recovery", processed, err)
 	}
 	operations := fixture.operations.values()
-	if countOperation(operations, "settle") != 3 || countOperation(operations, "recover") != 1 {
-		t.Fatalf("exhausted settlement operations = %v", operations)
+	if countOperation(operations, "publish") != 3 || countOperation(operations, "recover") != 1 || contains(operations, "reconcile") {
+		t.Fatalf("exhausted publication operations = %v", operations)
 	}
 	active, settlements, recoveries, successors, bounded := fixture.store.finalizationState()
 	if active || settlements != 0 || recoveries != 1 || successors != 1 || bounded != 3 || !fixture.store.heartbeatStopped() {
-		t.Fatalf("settlement recovery state = active %t, settlements %d, recoveries %d, successors %d, bounded calls %d, heartbeat stopped %t",
+		t.Fatalf("publication recovery state = active %t, settlements %d, recoveries %d, successors %d, bounded calls %d, heartbeat stopped %t",
 			active, settlements, recoveries, successors, bounded, fixture.store.heartbeatStopped())
 	}
 }
 
-func TestExecutionWorkerRecognizesReleaseAfterAmbiguousSettlementCommit(t *testing.T) {
+func TestExecutionWorkerRecognizesReleaseAfterAmbiguousPublicationCommit(t *testing.T) {
 	fixture := newExecutionWorkerFixture(t, workflow.RoleDeveloper)
-	ambiguous := errors.New("settlement response lost after commit")
+	ambiguous := errors.New("publication response lost after commit")
 	heartbeatAfterRelease := errors.New("heartbeat observed released authority")
-	fixture.store.settleResults = []error{ambiguous, ambiguous, ambiguous}
-	fixture.store.settleCommitOnError = true
+	fixture.store.publishResults = []error{ambiguous, ambiguous, ambiguous}
+	fixture.store.publishCommitOnError = true
 	fixture.store.recoveryResults = []error{store.ErrAgentTurnFenceLost}
 	fixture.store.heartbeatFailure = make(chan struct{})
 	fixture.store.heartbeatErrAfterOperation = "recover"
@@ -935,43 +929,43 @@ func TestExecutionWorkerRecognizesReleaseAfterAmbiguousSettlementCommit(t *testi
 
 	processed, err := worker.ProcessNext(context.Background())
 	if !processed || !errors.Is(err, ambiguous) || errors.Is(err, heartbeatAfterRelease) {
-		t.Fatalf("ProcessNext() = (%t, %v), want recognized ambiguous settlement", processed, err)
+		t.Fatalf("ProcessNext() = (%t, %v), want recognized ambiguous publication", processed, err)
 	}
 	operations := fixture.operations.values()
-	if countOperation(operations, "settle") != 3 || countOperation(operations, "recover") != 1 {
-		t.Fatalf("ambiguous settlement operations = %v", operations)
+	if countOperation(operations, "publish") != 3 || countOperation(operations, "recover") != 1 {
+		t.Fatalf("ambiguous publication operations = %v", operations)
 	}
 	active, settlements, recoveries, successors, _ := fixture.store.finalizationState()
 	if active || settlements != 1 || recoveries != 0 || successors != 1 || !fixture.store.heartbeatStopped() {
-		t.Fatalf("ambiguous settlement state = active %t, settlements %d, recoveries %d, successors %d, heartbeat stopped %t",
+		t.Fatalf("ambiguous publication state = active %t, settlements %d, recoveries %d, successors %d, heartbeat stopped %t",
 			active, settlements, recoveries, successors, fixture.store.heartbeatStopped())
 	}
 }
 
-func TestExecutionWorkerClassifiesHeartbeatFenceLossBeforeSettlementRecoveryAsReleased(t *testing.T) {
+func TestExecutionWorkerClassifiesHeartbeatFenceLossBeforePublicationRecoveryAsReleased(t *testing.T) {
 	fixture := newExecutionWorkerFixture(t, workflow.RoleDeveloper)
-	ambiguous := errors.New("settlement response lost after commit")
+	ambiguous := errors.New("publication response lost after commit")
 	heartbeatAfterRelease := errors.New("heartbeat observed released authority")
-	fixture.store.settleResults = []error{ambiguous}
-	fixture.store.settleCommitOnError = true
-	fixture.store.settleWaitForHeartbeat = true
+	fixture.store.publishResults = []error{ambiguous}
+	fixture.store.publishCommitOnError = true
+	fixture.store.publishWaitForHeartbeat = true
 	fixture.store.heartbeatFailure = make(chan struct{})
-	fixture.store.heartbeatErrAfterOperation = "settle"
+	fixture.store.heartbeatErrAfterOperation = "publish"
 	fixture.store.heartbeatErr = heartbeatAfterRelease
 	fixture.config.HeartbeatInterval = 100 * time.Microsecond
 	worker := fixture.worker(t)
 
 	processed, err := worker.ProcessNext(context.Background())
 	if !processed || !errors.Is(err, ambiguous) || errors.Is(err, heartbeatAfterRelease) {
-		t.Fatalf("ProcessNext() = (%t, %v), want ambiguous settlement without post-release heartbeat failure", processed, err)
+		t.Fatalf("ProcessNext() = (%t, %v), want ambiguous publication without post-release heartbeat failure", processed, err)
 	}
 	operations := fixture.operations.values()
-	if countOperation(operations, "settle") != 1 || countOperation(operations, "recover") != 0 {
-		t.Fatalf("ambiguous settlement race operations = %v", operations)
+	if countOperation(operations, "publish") != 1 || countOperation(operations, "recover") != 0 {
+		t.Fatalf("ambiguous publication race operations = %v", operations)
 	}
 	active, settlements, recoveries, successors, _ := fixture.store.finalizationState()
 	if active || settlements != 1 || recoveries != 0 || successors != 1 || !fixture.store.heartbeatStopped() {
-		t.Fatalf("ambiguous settlement race state = active %t, settlements %d, recoveries %d, successors %d, heartbeat stopped %t",
+		t.Fatalf("ambiguous publication race state = active %t, settlements %d, recoveries %d, successors %d, heartbeat stopped %t",
 			active, settlements, recoveries, successors, fixture.store.heartbeatStopped())
 	}
 }
@@ -1081,8 +1075,10 @@ func TestExecutionWorkerUsesPolicyCredentialsAndDeterministicRepositoryInputs(t 
 			if fixture.developerCredentials.calls != 3 || fixture.reviewerCredentials.calls != test.wantReviewerCalls {
 				t.Fatalf("policy credential calls = Orchestrator %d, Reviewer %d, want 3 and %d", fixture.developerCredentials.calls, fixture.reviewerCredentials.calls, test.wantReviewerCalls)
 			}
-			if fixture.outcomes.request.RepositoryCredential != executionDeveloperRepositoryCredential {
-				t.Fatalf("reconciliation diagnostic credential = %q, want launch-time credential", fixture.outcomes.request.RepositoryCredential)
+			// Launch credentials never cross the published result: the
+			// consumer acquires current operation-scoped credentials itself.
+			if fixture.outcomes.request.RepositoryCredential != "" {
+				t.Fatalf("reconciliation received a launch-time credential: %q", fixture.outcomes.request.RepositoryCredential)
 			}
 			if fixture.outcomes.request.ReviewerRepositoryCredential != "" {
 				t.Fatalf("reconciliation must not retain a pre-prompt Reviewer token: %q", fixture.outcomes.request.ReviewerRepositoryCredential)
@@ -1146,10 +1142,10 @@ func TestExecutionWorkerDeepCopiesAndRedactsProviderCredentials(t *testing.T) {
 		t.Fatalf("Go-formatted execution Worker config = %q", rendered)
 	}
 	worker := fixture.worker(t)
-	if rendered := fmt.Sprint(worker); rendered != "Agent Turn execution Worker" {
+	if rendered := fmt.Sprint(worker.worker); rendered != "Agent Turn execution Worker" {
 		t.Fatalf("formatted execution Worker = %q", rendered)
 	}
-	if rendered := fmt.Sprintf("%#v", worker); rendered != "agentturn.ExecutionWorker{<credentials redacted>}" {
+	if rendered := fmt.Sprintf("%#v", worker.worker); rendered != "agentturn.ExecutionWorker{<credentials redacted>}" {
 		t.Fatalf("Go-formatted execution Worker = %q", rendered)
 	}
 	for index := range providerConfig {
@@ -1201,7 +1197,7 @@ func TestExecutionWorkerRunReportsOnlyRedactedErrors(t *testing.T) {
 		reported = err
 		cancel()
 	}
-	worker := fixture.worker(t)
+	worker := fixture.worker(t).worker
 
 	if err := worker.Run(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run() error = %v, want cancellation", err)
@@ -1484,7 +1480,7 @@ func (fixture *executionWorkerFixture) dependencies() agentturn.ExecutionWorkerD
 	return agentturn.ExecutionWorkerDependencies{
 		Store: fixture.store, DeveloperCredentials: fixture.developerCredentials,
 		ReviewerCredentials: fixture.reviewerCredentials, DefaultBranch: fixture.defaultBranch,
-		Launcher: fixture.launcher, Outcomes: fixture.outcomes, Workspace: fixture.workspace,
+		Launcher: fixture.launcher, Workspace: fixture.workspace,
 		Policies: fixture.policies, Prompts: fixture.prompts,
 		PublicationRecovery: executionPublicationRecoveryFunc(func(context.Context, store.AgentTurnLease, store.AgentTurnExecutionContext, string, string, string) error {
 			return nil
@@ -1492,13 +1488,61 @@ func (fixture *executionWorkerFixture) dependencies() agentturn.ExecutionWorkerD
 	}
 }
 
-func (fixture *executionWorkerFixture) worker(t *testing.T) *agentturn.ExecutionWorker {
+func (fixture *executionWorkerFixture) worker(t *testing.T) *executionPipeline {
 	t.Helper()
 	worker, err := agentturn.NewExecutionWorker(fixture.dependencies(), fixture.config)
 	if err != nil {
 		t.Fatalf("NewExecutionWorker() error = %v", err)
 	}
-	return worker
+	return fixture.pipeline(t, worker)
+}
+
+// pipeline composes the execution worker with the legacy result consumer, so
+// a published technical result is interpreted exactly as in production: by a
+// separate consumer under its own delivery authority, after the worker
+// released the Turn.
+func (fixture *executionWorkerFixture) pipeline(t *testing.T, worker *agentturn.ExecutionWorker) *executionPipeline {
+	t.Helper()
+	consumer, err := agentturn.NewResultConsumer(agentturn.ResultConsumerDependencies{
+		Store: fixture.store, Outcomes: fixture.outcomes,
+	}, agentturn.ResultConsumerConfig{
+		ClaimOwner: "result-consumer", LeaseDuration: time.Hour, HeartbeatInterval: 30 * time.Minute,
+		IdlePollInterval: time.Millisecond, RetryDelay: executionResultRetryDelay,
+	})
+	if err != nil {
+		t.Fatalf("NewResultConsumer() error = %v", err)
+	}
+	return &executionPipeline{worker: worker, consumer: consumer, store: fixture.store}
+}
+
+const executionResultRetryDelay = 7 * time.Millisecond
+
+type executionPipeline struct {
+	worker   *agentturn.ExecutionWorker
+	consumer *agentturn.ResultConsumer
+	store    *executionStore
+}
+
+// ProcessNext executes one Turn and then delivers its published result once.
+// The consumer is a separate durable process: the worker's caller
+// cancellation does not reach it.
+func (pipeline *executionPipeline) ProcessNext(ctx context.Context) (bool, error) {
+	processed, err := pipeline.worker.ProcessNext(ctx)
+	if pipeline.store.resultPending() {
+		_, consumeErr := pipeline.consumer.ProcessNext(context.WithoutCancel(ctx))
+		err = errors.Join(err, consumeErr)
+	}
+	return processed, err
+}
+
+// deliverAgain runs one more delivery attempt of a still pending result.
+func (pipeline *executionPipeline) deliverAgain(t *testing.T) error {
+	t.Helper()
+	if !pipeline.store.resultPending() {
+		t.Fatal("no published result is pending delivery")
+	}
+	_, err := pipeline.consumer.ProcessNext(context.Background())
+	return err
 }
 
 func newExecutionRunWorker(t *testing.T, fixture *executionWorkerFixture, database agentturn.ExecutionWorkerStore, credentials agentturn.RepositoryCredentialProvider, limit int, owner string) *agentturn.ExecutionWorker {
@@ -1506,7 +1550,6 @@ func newExecutionRunWorker(t *testing.T, fixture *executionWorkerFixture, databa
 	dependencies := fixture.dependencies()
 	dependencies.Store = database
 	dependencies.DeveloperCredentials = credentials
-	dependencies.Outcomes = executionRunOutcomes{}
 	config := fixture.config
 	config.ClaimOwner = owner
 	config.ConcurrencyLimit = limit
@@ -1597,9 +1640,9 @@ func (database *executionRunStore) BeginAgentTurnRecovery(context.Context, store
 	return store.AgentTurnRecovery{}, nil
 }
 
-func (database *executionRunStore) SettleAgentTurn(context.Context, store.AgentTurnLease, store.AgentTurnSettlementObservation) (store.AgentTurnSettlement, error) {
+func (database *executionRunStore) PublishAgentTurnResult(context.Context, store.AgentTurnLease, store.AgentTurnTechnicalResult) (store.AgentTurnResult, error) {
 	database.releaseTurn()
-	return store.AgentTurnSettlement{}, nil
+	return store.AgentTurnResult{}, nil
 }
 
 func (database *executionRunStore) releaseTurn() {
@@ -1698,12 +1741,6 @@ func (credentials *blockingExecutionCredentials) maxConcurrentCalls() int {
 	return credentials.maxConcurrent
 }
 
-type executionRunOutcomes struct{}
-
-func (executionRunOutcomes) Reconcile(context.Context, agentturn.OutcomeReconciliation) (store.AgentTurnSettlementObservation, error) {
-	return executionObservation(workflow.TurnOutcomeInfrastructureFailed, store.AgentTurnFailed), nil
-}
-
 func waitForExecutionEntries(t *testing.T, entries <-chan struct{}, count int) {
 	t.Helper()
 	for range count {
@@ -1775,17 +1812,31 @@ type executionStore struct {
 	markUnknownResults         []error
 	markUnknownErr             error
 	recoveryResults            []error
-	settleResults              []error
-	settleCommitOnError        bool
-	settleWaitForHeartbeat     bool
+	publishResults             []error
+	publishCommitOnError       bool
+	publishWaitForHeartbeat    bool
+	published                  *store.AgentTurnTechnicalResult
+	publishedLease             store.AgentTurnLease
+	publicationCommits         int
+	publishBoundedCalls        int
+	consumeResults             []error
+	resultDelivered            bool
+	deliveryAttempts           int
+	deliveryFailures           []error
+	deliveryRetryDelays        []time.Duration
+	handedOff                  *executionCorroborationHandoff
 	settled                    store.AgentTurnSettlementObservation
 	heartbeatCtx               context.Context
 	slotActive                 bool
 	settlementCommits          int
 	recoveryCommits            int
 	successors                 int
-	settleBoundedCalls         int
 	heartbeatFailure           chan struct{}
+}
+
+type executionCorroborationHandoff struct {
+	sourceID, code string
+	technical      store.AgentTurnTechnicalResult
 }
 
 func (database *executionStore) ClaimAndAcquireAgentTurn(context.Context, string, time.Duration, int) (store.AgentTurnLease, bool, error) {
@@ -1905,46 +1956,130 @@ func (database *executionStore) BeginAgentTurnRecovery(context.Context, store.Ag
 	return store.AgentTurnRecovery{}, result
 }
 
-func (database *executionStore) SettleAgentTurn(ctx context.Context, _ store.AgentTurnLease, observation store.AgentTurnSettlementObservation) (store.AgentTurnSettlement, error) {
-	database.operations.add("settle")
+func (database *executionStore) PublishAgentTurnResult(ctx context.Context, lease store.AgentTurnLease, technical store.AgentTurnTechnicalResult) (store.AgentTurnResult, error) {
+	database.operations.add("publish")
 	database.mutex.Lock()
-	database.settled = observation
 	if _, bounded := ctx.Deadline(); bounded {
-		database.settleBoundedCalls++
+		database.publishBoundedCalls++
 	}
 	var result error
-	if len(database.settleResults) != 0 {
-		result = database.settleResults[0]
-		database.settleResults = database.settleResults[1:]
+	if len(database.publishResults) != 0 {
+		result = database.publishResults[0]
+		database.publishResults = database.publishResults[1:]
 	}
-	if result == nil || database.settleCommitOnError {
-		if database.settlementCommits == 0 {
-			database.settlementCommits++
-			database.successors++
-		}
+	if (result == nil || database.publishCommitOnError) && database.publicationCommits == 0 {
+		database.publicationCommits++
+		published := technical
+		database.published = &published
+		database.publishedLease = lease
 		database.slotActive = false
 	}
 	heartbeatFailure := database.heartbeatFailure
-	waitForHeartbeat := result != nil && database.settleWaitForHeartbeat && heartbeatFailure != nil
+	waitForHeartbeat := result != nil && database.publishWaitForHeartbeat && heartbeatFailure != nil
 	database.mutex.Unlock()
 	if waitForHeartbeat {
 		select {
 		case <-heartbeatFailure:
 			<-ctx.Done()
 		case <-ctx.Done():
-			return store.AgentTurnSettlement{}, errors.Join(result, ctx.Err())
+			return store.AgentTurnResult{}, errors.Join(result, ctx.Err())
 		}
 	}
 	if result != nil {
-		return store.AgentTurnSettlement{}, result
+		return store.AgentTurnResult{}, result
 	}
+	return store.AgentTurnResult{AgentTurnID: lease.ID, ExecutionEpoch: lease.ExecutionEpoch, Technical: technical}, nil
+}
+
+func (database *executionStore) resultPending() bool {
+	database.mutex.Lock()
+	defer database.mutex.Unlock()
+	return database.published != nil && !database.resultDelivered
+}
+
+// The methods below are the result consumer's view of the same fake Store:
+// one published result and its result-ready job.
+
+func (database *executionStore) ClaimJobKind(_ context.Context, queue, kind, owner string, _ time.Duration) (*store.JobLease, error) {
+	database.mutex.Lock()
+	defer database.mutex.Unlock()
+	if queue != store.AgentTurnResultQueue || kind != store.ConsumeAgentTurnResultJobKind ||
+		database.published == nil || database.resultDelivered {
+		return nil, nil
+	}
+	database.deliveryAttempts++
+	lease := database.publishedLease
+	return &store.JobLease{
+		Job: store.Job{
+			ID: "70000000-0000-4000-8000-000000000001", Queue: queue, Kind: kind, Status: store.JobLeased,
+			LeaseOwner: owner, LeaseToken: fmt.Sprintf("70000000-0000-4000-8000-%012d", database.deliveryAttempts),
+			AttemptCount: database.deliveryAttempts, MaxAttempts: 3, WorkflowID: lease.JobLease.WorkflowID,
+			WorkflowAttemptID: lease.WorkflowAttemptID, AgentParticipantID: lease.AgentParticipantID,
+			AgentSessionID: lease.AgentSessionID, AgentTurnID: lease.ID, ExecutionEpoch: lease.ExecutionEpoch,
+		},
+		Attempt: database.deliveryAttempts,
+	}, nil
+}
+
+func (*executionStore) HeartbeatJob(context.Context, store.JobLease, time.Duration) error {
+	return nil
+}
+
+func (database *executionStore) GetAgentTurnResultContext(context.Context, store.JobLease) (store.AgentTurnResultContext, error) {
+	database.mutex.Lock()
+	defer database.mutex.Unlock()
+	if database.published == nil || database.resultDelivered {
+		return store.AgentTurnResultContext{}, store.ErrJobLeaseLost
+	}
+	return store.AgentTurnResultContext{
+		Result: store.AgentTurnResult{
+			AgentTurnID: database.publishedLease.ID, ExecutionEpoch: database.publishedLease.ExecutionEpoch,
+			WorkflowID: database.execution.WorkflowID, Route: store.LegacyAgentTurnResultRoute, Technical: *database.published,
+		},
+		Execution: database.execution,
+	}, nil
+}
+
+func (database *executionStore) ConsumeAgentTurnResult(_ context.Context, _ store.JobLease, observation store.AgentTurnSettlementObservation) (store.AgentTurnSettlement, error) {
+	database.operations.add("settle")
+	database.mutex.Lock()
+	defer database.mutex.Unlock()
+	database.settled = observation
+	if len(database.consumeResults) != 0 {
+		result := database.consumeResults[0]
+		database.consumeResults = database.consumeResults[1:]
+		if result != nil {
+			return store.AgentTurnSettlement{}, result
+		}
+	}
+	database.resultDelivered = true
+	database.settlementCommits++
+	database.successors++
 	return store.AgentTurnSettlement{}, nil
+}
+
+func (database *executionStore) HandAgentTurnResultToCorroboration(_ context.Context, _ store.JobLease, sourceID, code string) (store.TerminalCorroboration, error) {
+	database.operations.add("corroborate")
+	database.mutex.Lock()
+	defer database.mutex.Unlock()
+	database.resultDelivered = true
+	database.handedOff = &executionCorroborationHandoff{sourceID: sourceID, code: code, technical: *database.published}
+	return store.TerminalCorroboration{VerificationJobID: "verification-job"}, nil
+}
+
+func (database *executionStore) AcknowledgeAgentTurnResultDeliveryFailure(_ context.Context, _ store.JobLease, cause error, retryDelay time.Duration) (store.AgentTurnResultDeliveryAcknowledgement, error) {
+	database.operations.add("delivery-failed")
+	database.mutex.Lock()
+	defer database.mutex.Unlock()
+	database.deliveryFailures = append(database.deliveryFailures, cause)
+	database.deliveryRetryDelays = append(database.deliveryRetryDelays, retryDelay)
+	return store.AgentTurnResultDeliveryAcknowledgement{}, nil
 }
 
 func (database *executionStore) finalizationState() (active bool, settlements, recoveries, successors, bounded int) {
 	database.mutex.Lock()
 	defer database.mutex.Unlock()
-	return database.slotActive, database.settlementCommits, database.recoveryCommits, database.successors, database.settleBoundedCalls
+	return database.slotActive, database.settlementCommits, database.recoveryCommits, database.successors, database.publishBoundedCalls
 }
 
 func (database *executionStore) heartbeatStopped() bool {
@@ -2026,7 +2161,7 @@ func TestExecutionWorkerReacquiresLaunchCredentialPerPhase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := worker.ProcessNext(context.Background()); err != nil {
+	if _, err := fixture.pipeline(t, worker).ProcessNext(context.Background()); err != nil {
 		t.Fatalf("ProcessNext() error = %v", err)
 	}
 	// Call 1 primed token A; calls 2-4 are the three launch phases, each of
@@ -2041,8 +2176,8 @@ func TestExecutionWorkerReacquiresLaunchCredentialPerPhase(t *testing.T) {
 		t.Fatalf("recovery credential = %q, launch credential = %q, want refreshed tokens C and D",
 			recoveryCredential, fixture.launcher.request.RepositoryCredential)
 	}
-	if fixture.outcomes.request.RepositoryCredential != "launch-token-D" || fixture.outcomes.request.ReviewerRepositoryCredential != "" {
-		t.Fatal("reconciliation retained credentials beyond the diagnostic-only launch snapshot")
+	if fixture.outcomes.reconciliations() != 1 || fixture.outcomes.request.RepositoryCredential != "" || fixture.outcomes.request.ReviewerRepositoryCredential != "" {
+		t.Fatal("reconciliation retained launch credentials beyond the execution")
 	}
 }
 
@@ -2057,14 +2192,18 @@ func TestExecutionWorkerRedactsEveryLaunchPhaseCredentialFromSettlementDiagnosti
 	if err != nil {
 		t.Fatal(err)
 	}
-	processed, err := worker.ProcessNext(t.Context())
+	processed, err := fixture.pipeline(t, worker).ProcessNext(t.Context())
 	if !processed || err == nil || provider.calls != 3 {
 		t.Fatalf("phase failure = %t, %v, acquisitions %d", processed, err, provider.calls)
 	}
 	for _, credential := range append(credentials, executionReviewerRepositoryCredential) {
-		if strings.Contains(err.Error(), credential) || strings.Contains(fixture.outcomes.request.PromptDiagnostic, credential) {
+		if strings.Contains(err.Error(), credential) || strings.Contains(fixture.outcomes.request.PromptDiagnostic, credential) ||
+			strings.Contains(fixture.store.published.PromptDiagnostic, credential) {
 			t.Fatalf("launch credential leaked into a failure diagnostic: %q", credential)
 		}
+	}
+	if fixture.outcomes.reconciliations() != 1 {
+		t.Fatal("the published failure diagnostic was not reconciled")
 	}
 }
 
@@ -2268,6 +2407,10 @@ type executionOutcomes struct {
 	reconcile    func(agentturn.OutcomeReconciliation) store.AgentTurnSettlementObservation
 	results      []error
 	boundedCalls int
+}
+
+func (outcomes *executionOutcomes) reconciliations() int {
+	return countOperation(outcomes.operations.values(), "reconcile")
 }
 
 func (outcomes *executionOutcomes) Reconcile(ctx context.Context, request agentturn.OutcomeReconciliation) (store.AgentTurnSettlementObservation, error) {

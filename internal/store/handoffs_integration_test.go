@@ -24,6 +24,11 @@ func TestHandoffPublicationRecoveryAndReadScope(t *testing.T) {
 	fixture := seedAgentSession(t, pool, 105)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	// The builtin reducer allows one infrastructure failure; the seeded
+	// Attempt must match it for the recovered settlement to apply.
+	if _, err := pool.Exec(ctx, `UPDATE workflow_attempts SET infrastructure_failure_limit = 1 WHERE id = $1`, fixture.attemptID); err != nil {
+		t.Fatal(err)
+	}
 	const base = "0123456789abcdef0123456789abcdef01234567"
 	const head = "1123456789abcdef0123456789abcdef01234567"
 	const summary = "Fixed the boundary case. go test ./... passed."
@@ -54,24 +59,46 @@ func TestHandoffPublicationRecoveryAndReadScope(t *testing.T) {
 	if err := gateway.CloseAndDrain(ctx, registration); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.CloseMutationAdmission(ctx, lease); err != nil {
+	// The prompt completed, but the lost handoff response leaves the closed
+	// ledger unresolved, so the Turn is RECONCILING and cannot publish a
+	// result that the successful handoff could be interpreted from.
+	if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, lease, "completed", ""); err != nil {
 		t.Fatal(err)
 	}
-	workspaces, capture := integrationTerminalWorkspace(t, pool, lease, committedPublicationPaths(t), head, "developer-token")
-	outcomes, err := agentturn.NewOutcomeReconciler(agentturn.OutcomeReconcilerConfig{Store: database, GitHub: api, Workspace: workspaces, DeveloperCredentials: &integrationCredentialProvider{credential: "developer-token"}, ReviewerCredentials: &integrationCredentialProvider{credential: "installation-token"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	outcomeRequest := agentturn.OutcomeReconciliation{
-		Lease: lease, Execution: execution, PromptResponse: &agent.Outcome{Admitted: true, Status: agent.Completed},
-		RepositoryCredential: "developer-token", Capture: capture,
-	}
-	before, err := outcomes.Reconcile(ctx, outcomeRequest)
-	if !errors.Is(err, store.ErrAgentTurnMutationsUnsettled) || before.Outcome == workflow.TurnOutcomeChangeProposalReady {
-		t.Fatalf("unconfirmed publication admitted successful handoff: %#v, %v", before, err)
+	if _, err := database.PublishAgentTurnResult(ctx, lease, store.AgentTurnTechnicalResult{PromptResponse: &agent.Outcome{Admitted: true, Status: agent.Completed}}); !errors.Is(err, store.ErrAgentTurnMutationsUnsettled) {
+		t.Fatalf("unconfirmed publication admitted result publication: %v", err)
 	}
 	if mutation.State != store.MutationUnknown || mutation.ExternalService != "github" {
 		t.Fatalf("handoff did not retain uncertain external effect: %#v", mutation)
+	}
+	// The execution hands the Turn to recovery, which stops the Runtime
+	// Process and proves the lost handoff from the published comment.
+	if _, err := database.BeginAgentTurnRecovery(ctx, lease); err != nil {
+		t.Fatal(err)
+	}
+	stop := claimRecoveryJob(t, database, ctx, store.StopStaleRuntimeJobKind, "handoff-recovery-stop")
+	if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, stop); err != nil {
+		t.Fatal(err)
+	}
+	mutationLease := claimRecoveryJob(t, database, ctx, store.ReconcileAgentTurnMutationsJobKind, "handoff-recovery-mutations")
+	reconciliation, err := database.GetAgentTurnMutationReconciliationContext(ctx, mutationLease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidates, err := database.ListAgentTurnMutationsForReconciliation(ctx, mutationLease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Recovery also re-verifies the acknowledged publication; only the lost
+	// handoff needs a recorded proof.
+	var lost *store.MutationReservation
+	for index := range candidates {
+		if candidates[index].ID == mutation.ID {
+			lost = &candidates[index]
+		}
+	}
+	if lost == nil {
+		t.Fatalf("recovery reconciliation candidates omit the lost handoff: %#v", candidates)
 	}
 	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult,
 		GitHub: api, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{},
@@ -79,17 +106,14 @@ func TestHandoffPublicationRecoveryAndReadScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proof, err := reconciler.Reconcile(ctx, store.AgentTurnMutationReconciliationContext{
-		WorkflowID: execution.WorkflowID, Repository: execution.Repository, Issue: execution.Issue,
-		Role: execution.Participant.Role, Turn: execution.Turn,
-	}, mutation)
+	proof, err := reconciler.Reconcile(ctx, reconciliation, *lost)
 	if err != nil || proof.Disposition != mcpgithub.ReconciliationFound {
 		t.Fatalf("lost response was not recovered from the comment: %#v, %v", proof, err)
 	}
-	if err := database.BeginMutationReconciliation(ctx, lease, mutation.ID); err != nil {
+	if _, err := database.ReconcileRecoveredMutation(ctx, mutationLease, mutation.ID, proof.Outcome); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.CompleteMutation(ctx, lease, mutation.ID, proof.Outcome.Result); err != nil {
+	if _, err := database.CompleteAgentTurnMutationReconciliation(ctx, mutationLease); err != nil {
 		t.Fatal(err)
 	}
 	api.mutex.Lock()
@@ -98,9 +122,39 @@ func TestHandoffPublicationRecoveryAndReadScope(t *testing.T) {
 	if commentCount != 1 {
 		t.Fatalf("lost response/replay duplicated the comment: %d", commentCount)
 	}
-	after, err := outcomes.Reconcile(ctx, outcomeRequest)
+	recovery, err := database.CompleteAgentTurnRecovery(ctx, lease.ID, lease.ExecutionEpoch)
+	if err != nil || recovery.Status != store.AgentTurnCorroborating {
+		t.Fatalf("recovered handoff = (%#v, %v), want terminal corroboration", recovery, err)
+	}
+	// The verifier interprets the confirmed handoff from the recovered
+	// evidence, exactly as the terminal corroboration worker does.
+	verification, err := database.ClaimJobKind(ctx, store.AgentTurnRecoveryQueue, store.VerifyTerminalIntentJobKind, "handoff-verifier", time.Minute)
+	if err != nil || verification == nil {
+		t.Fatalf("claim recovered handoff verification = (%#v, %v)", verification, err)
+	}
+	pending, err := database.GetTerminalCorroborationContext(ctx, *verification)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspaces, capture := integrationTerminalWorkspace(t, pool, lease, committedPublicationPaths(t), head, "developer-token")
+	outcomes, err := agentturn.NewOutcomeReconciler(agentturn.OutcomeReconcilerConfig{Store: database, GitHub: api, Workspace: workspaces, DeveloperCredentials: &integrationCredentialProvider{credential: "developer-token"}, ReviewerCredentials: &integrationCredentialProvider{credential: "installation-token"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := outcomes.ReconcileRecorded(ctx, agentturn.OutcomeReconciliation{
+		Lease:                     store.AgentTurnLease{AgentTurn: pending.Execution.Turn, JobLease: store.JobLease{Job: store.Job{WorkflowID: pending.Checkpoint.WorkflowID}}},
+		Execution:                 pending.Execution,
+		PriorPublicationMutations: pending.PriorPublicationMutations,
+		PromptResponse:            &agent.Outcome{Admitted: true, Status: agent.Completed},
+		RepositoryCredential:      "developer-token", Capture: capture,
+	}, pending.Mutations)
 	if err != nil || after.Outcome != workflow.TurnOutcomeChangeProposalReady {
 		t.Fatalf("confirmed publication cannot complete Stage: %#v, %v", after, err)
+	}
+	settled, err := database.SettleTerminalCorroboration(ctx, *verification, after)
+	if err != nil || settled.Authority != store.AgentTurnSettlementRecovery || settled.RecoveryJobID != verification.ID ||
+		settled.Disposition != workflow.DispositionApplied || settled.Reason != workflow.ReasonChangeProposalReady {
+		t.Fatalf("recovered handoff settlement = (%#v, %v), want an applied RECOVERY change_proposal_ready", settled, err)
 	}
 	handoff, err := database.GetReviewHandoff(ctx, execution.WorkflowID, execution.Repository.ID, 654, head)
 	if err != nil || handoff == nil || handoff.ID != mutation.ID || handoff.HeadSHA != head || handoff.Summary != summary || !handoff.PublicationConfirmed {

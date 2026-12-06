@@ -435,7 +435,7 @@ func TestRecoverySettlementExhaustsInfrastructureBudgetIntoHumanHandoff(t *testi
 	if err := database.CloseMutationAdmission(ctx, rootLease); err != nil {
 		t.Fatal(err)
 	}
-	first, err := database.SettleAgentTurn(ctx, rootLease, failedSettlementObservation("first infrastructure failure"))
+	first, err := settleLiveTurn(t, database, ctx, rootLease, failedSettlementObservation("first infrastructure failure"))
 	if err != nil || first.Reason != workflow.ReasonInfrastructureRetry {
 		t.Fatalf("first infrastructure settlement = (%#v, %v)", first, err)
 	}
@@ -682,7 +682,7 @@ func TestRecoveredTerminalMutationReplaysIntoFreshOutcomeReconciliation(t *testi
 	}
 	response := agent.Outcome{Admitted: true, Status: agent.Completed}
 	observation, err := reconciler.Reconcile(ctx, agentturn.OutcomeReconciliation{
-		Lease: retryLease, Execution: execution, PromptResponse: &response,
+		Lease: retryLease, Delivery: liveResultDelivery(t, database, ctx, retryLease), Execution: execution, PromptResponse: &response,
 	})
 	if err != nil {
 		t.Fatal(err)

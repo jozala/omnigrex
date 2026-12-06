@@ -34,13 +34,18 @@ func TestExecutionOperationNestsLaunchAndCleanupAndClassifiesDomainOutcome(t *te
 	if processed, err := fixture.worker(t).ProcessNext(context.Background()); err != nil || !processed {
 		t.Fatalf("execute: %v", err)
 	}
+	// The execution publishes a technical result; the separate result
+	// consumer's operation classifies the domain outcome it applies.
 	spans := recorder.Ended()
-	if len(spans) != 3 {
-		t.Fatalf("expected launch, cleanup, execution; got %d", len(spans))
+	if len(spans) != 4 {
+		t.Fatalf("expected launch, cleanup, execution, and result consumption; got %d", len(spans))
 	}
-	execution := spans[2]
+	execution, consumption := spans[2], spans[3]
 	if execution.Name() != string(telemetry.AgentTurnExecute) || execution.Status().Code == codes.Error {
 		t.Fatalf("execution: %v", execution)
+	}
+	if consumption.Name() != string(telemetry.AgentTurnReconcileOutcome) || consumption.Parent().IsValid() {
+		t.Fatalf("result consumption is not its own operation: %v", consumption)
 	}
 	for _, child := range spans[:2] {
 		if child.Parent().SpanID() != execution.SpanContext().SpanID() {
@@ -48,12 +53,14 @@ func TestExecutionOperationNestsLaunchAndCleanupAndClassifiesDomainOutcome(t *te
 		}
 	}
 	foundOutcome := false
-	for _, attr := range execution.Attributes() {
-		if string(attr.Key) == "outcome" && attr.Value.AsString() == "domain_outcome" {
-			foundOutcome = true
-		}
-		if strings.Contains(attr.Value.Emit(), "secret") {
-			t.Fatal("credential in execution attributes")
+	for _, span := range []sdktrace.ReadOnlySpan{execution, consumption} {
+		for _, attr := range span.Attributes() {
+			if span == consumption && string(attr.Key) == "outcome" && attr.Value.AsString() == "domain_outcome" {
+				foundOutcome = true
+			}
+			if strings.Contains(attr.Value.Emit(), "secret") {
+				t.Fatalf("credential in %s attributes", span.Name())
+			}
 		}
 	}
 	if !foundOutcome {

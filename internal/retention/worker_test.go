@@ -140,20 +140,21 @@ func TestWorkerDoesNotCleanWhenAuthorizationFails(t *testing.T) {
 	}
 }
 
-func TestWorkerWaitsForPendingRecoveryWithoutReportingFailure(t *testing.T) {
-	lease := collectionLease(1)
-	durable := &workerStore{leases: []*store.JobLease{&lease},
-		authorizationErr: store.ErrAgentTurnRecoveryUnsettled}
-	cleaner := &recordingCleaner{store: durable}
-	worker := newWorker(t, durable, cleaner, time.Second, time.Millisecond)
+func TestWorkerWaitsForPendingTurnWorkWithoutReportingFailure(t *testing.T) {
+	for _, pending := range []error{store.ErrAgentTurnRecoveryUnsettled, store.ErrAgentTurnResultPending} {
+		lease := collectionLease(1)
+		durable := &workerStore{leases: []*store.JobLease{&lease}, authorizationErr: pending}
+		cleaner := &recordingCleaner{store: durable}
+		worker := newWorker(t, durable, cleaner, time.Second, time.Millisecond)
 
-	processed, err := worker.ProcessNext(context.Background())
-	if !processed || err != nil {
-		t.Fatalf("ProcessNext() = (%t, %v), want an acknowledged recovery wait", processed, err)
-	}
-	if len(cleaner.callsSnapshot()) != 0 || durable.finalizations != 0 || durable.failures != 1 || !durable.failureRetryable {
-		t.Fatalf("cleanup/finalization/failure calls = (%d, %d, %d), retryable %t",
-			len(cleaner.callsSnapshot()), durable.finalizations, durable.failures, durable.failureRetryable)
+		processed, err := worker.ProcessNext(context.Background())
+		if !processed || err != nil {
+			t.Fatalf("ProcessNext() with %v = (%t, %v), want an acknowledged wait", pending, processed, err)
+		}
+		if len(cleaner.callsSnapshot()) != 0 || durable.finalizations != 0 || durable.failures != 1 || !durable.failureRetryable {
+			t.Fatalf("%v: cleanup/finalization/failure calls = (%d, %d, %d), retryable %t", pending,
+				len(cleaner.callsSnapshot()), durable.finalizations, durable.failures, durable.failureRetryable)
+		}
 	}
 }
 

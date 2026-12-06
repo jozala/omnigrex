@@ -45,7 +45,7 @@ func TestListAgentTurnMutationInvocationsRequiresClosedSettledLedgerAndPreserves
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.ListAgentTurnMutationInvocations(ctx, lease); !errors.Is(err, store.ErrMutationAdmissionClosed) {
+	if _, err := listLiveTurnMutations(t, database, ctx, lease); !errors.Is(err, store.ErrMutationAdmissionClosed) {
 		t.Fatalf("ListAgentTurnMutationInvocations() before close error = %v, want ErrMutationAdmissionClosed", err)
 	}
 	if _, err := database.StartMutation(ctx, lease, second.ID); err != nil {
@@ -57,13 +57,13 @@ func TestListAgentTurnMutationInvocationsRequiresClosedSettledLedgerAndPreserves
 	if err := database.CloseMutationAdmission(ctx, lease); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.ListAgentTurnMutationInvocations(ctx, lease); !errors.Is(err, store.ErrAgentTurnMutationsUnsettled) {
+	if _, err := listLiveTurnMutations(t, database, ctx, lease); !errors.Is(err, store.ErrAgentTurnMutationsUnsettled) {
 		t.Fatalf("ListAgentTurnMutationInvocations() with reservation error = %v, want ErrAgentTurnMutationsUnsettled", err)
 	}
 	if err := database.FailMutation(ctx, lease, first.ID, errors.New("denied")); err != nil {
 		t.Fatal(err)
 	}
-	mutations, err := database.ListAgentTurnMutationInvocations(ctx, lease)
+	mutations, err := listLiveTurnMutations(t, database, ctx, lease)
 	if err != nil {
 		t.Fatalf("ListAgentTurnMutationInvocations() error = %v", err)
 	}
@@ -229,7 +229,7 @@ SELECT (SELECT count(*) FROM tool_invocation_replays WHERE agent_turn_id = $1),
 	if err := database.CloseMutationAdmission(ctx, retryLease); err != nil {
 		t.Fatal(err)
 	}
-	ledger, err := database.ListAgentTurnMutationInvocations(ctx, retryLease)
+	ledger, err := listLiveTurnMutations(t, database, ctx, retryLease)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ SELECT (SELECT count(*) FROM tool_invocation_replays WHERE agent_turn_id = $1),
 		t.Fatal(err)
 	}
 	observation, err := reconciler.Reconcile(ctx, agentturn.OutcomeReconciliation{
-		Lease: retryLease, Execution: execution,
+		Lease: retryLease, Delivery: liveResultDelivery(t, database, ctx, retryLease), Execution: execution,
 		PromptResponse: &agent.Outcome{Admitted: true, Status: agent.Completed},
 	})
 	if err != nil {
@@ -262,9 +262,7 @@ SELECT (SELECT count(*) FROM tool_invocation_replays WHERE agent_turn_id = $1),
 		t.Fatalf("replayed terminal intent reconciliation = %#v, GitHub calls %d", observation, github.calls)
 	}
 
-	if err := database.FinalizeAgentTurn(ctx, retryLease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "second infrastructure failure"}); err != nil {
-		t.Fatal(err)
-	}
+	finishPublishedTurnForFixture(t, pool, ctx, retryLease, store.AgentTurnFailed, "second infrastructure failure")
 	_, noReplayLease := acquireRetry(firstRetry, "replay-not-called")
 	noReplayExecution, err := database.GetAgentTurnExecutionContext(ctx, noReplayLease)
 	if err != nil {
@@ -273,7 +271,7 @@ SELECT (SELECT count(*) FROM tool_invocation_replays WHERE agent_turn_id = $1),
 	if err := database.CloseMutationAdmission(ctx, noReplayLease); err != nil {
 		t.Fatal(err)
 	}
-	noReplayLedger, err := database.ListAgentTurnMutationInvocations(ctx, noReplayLease)
+	noReplayLedger, err := listLiveTurnMutations(t, database, ctx, noReplayLease)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +279,7 @@ SELECT (SELECT count(*) FROM tool_invocation_replays WHERE agent_turn_id = $1),
 		t.Fatalf("retry without replay call inherited terminal ledger = %#v", noReplayLedger)
 	}
 	observation, err = reconciler.Reconcile(ctx, agentturn.OutcomeReconciliation{
-		Lease: noReplayLease, Execution: noReplayExecution,
+		Lease: noReplayLease, Delivery: liveResultDelivery(t, database, ctx, noReplayLease), Execution: noReplayExecution,
 		PromptResponse: &agent.Outcome{Admitted: true, Status: agent.Completed},
 	})
 	if err != nil || observation.Outcome != workflow.TurnOutcomeInfrastructureFailed ||
@@ -354,7 +352,7 @@ func TestPromptEOFAfterDurableDeveloperHandoffSchedulesReviewerWithoutRetry(t *t
 		t.Fatal(err)
 	}
 	observation, err := reconciler.Reconcile(ctx, agentturn.OutcomeReconciliation{
-		Lease: lease, Execution: execution, PromptError: agentturn.PromptErrorFailure,
+		Lease: lease, Delivery: liveResultDelivery(t, database, ctx, lease), Execution: execution, PromptError: agentturn.PromptErrorFailure,
 		PromptDiagnostic: "submit Agent prompt: EOF", RepositoryCredential: "developer-token",
 		Capture: capture,
 	})
@@ -362,7 +360,7 @@ func TestPromptEOFAfterDurableDeveloperHandoffSchedulesReviewerWithoutRetry(t *t
 		observation.ChangeProposal == nil || observation.ChangeProposal.HeadSHA != head || github.calls != 1 {
 		t.Fatalf("EOF handoff observation = (%#v, %v), GitHub gets %d", observation, err, github.calls)
 	}
-	settled, err := database.SettleAgentTurn(ctx, lease, observation)
+	settled, err := settleLiveTurn(t, database, ctx, lease, observation)
 	if err != nil || settled.State != workflow.StateReviewing || settled.Reason != workflow.ReasonChangeProposalReady || settled.SuccessorJobID == "" ||
 		settled.TerminalStatus != store.AgentTurnSucceeded || settled.ChangeProposalID == "" {
 		t.Fatalf("EOF handoff settlement = (%#v, %v)", settled, err)
@@ -392,7 +390,7 @@ func TestGetChangeProposalReviewReturnsDurableIdentity(t *testing.T) {
 	observation := successfulSettlementObservation(workflow.TurnOutcomeApproved, proposal)
 	observation.Review = review
 	observation.AuthorizedReviewerActorID = review.ActorID
-	if _, err := database.SettleAgentTurn(ctx, lease, observation); err != nil {
+	if _, err := settleLiveTurn(t, database, ctx, lease, observation); err != nil {
 		t.Fatalf("SettleAgentTurn() error = %v", err)
 	}
 

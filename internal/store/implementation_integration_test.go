@@ -55,7 +55,7 @@ func seedAuthorizedHandoff(t *testing.T, database *store.Store, pool *pgxpool.Po
 	if _, err := pool.Exec(ctx, `UPDATE workflow_attempts SET infrastructure_failures=1 WHERE id=$1`, fixture.attemptID); err != nil {
 		t.Fatal(err)
 	}
-	result, err := database.SettleAgentTurn(ctx, lease, successfulSettlementObservation(workflow.TurnOutcomePlanningReady, nil))
+	result, err := settleLiveTurn(t, database, ctx, lease, successfulSettlementObservation(workflow.TurnOutcomePlanningReady, nil))
 	if err != nil || result.State != workflow.StateDeveloping || result.SuccessorJobID == "" {
 		t.Fatal("handoff did not queue exactly one Developer", result, err)
 	}

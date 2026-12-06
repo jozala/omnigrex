@@ -178,7 +178,7 @@ func TestExistingSessionRecoveryCapturesOnlyCurrentMainDispatch(t *testing.T) {
 			if err := database.CloseMutationAdmission(ctx, rootLease); err != nil {
 				t.Fatal(err)
 			}
-			if settled, err := database.SettleAgentTurn(ctx, rootLease, failedSettlementObservation("prior runtime failed")); err != nil || settled.Reason != workflow.ReasonInfrastructureRetry {
+			if settled, err := settleLiveTurn(t, database, ctx, rootLease, failedSettlementObservation("prior runtime failed")); err != nil || settled.Reason != workflow.ReasonInfrastructureRetry {
 				t.Fatalf("prior Turn settlement = (%#v, %v), want infrastructure retry", settled, err)
 			}
 			current := prepareTurn(t, database, ctx, claimPreparationJob(t, database, ctx), "capture-profile", "openai/capture")

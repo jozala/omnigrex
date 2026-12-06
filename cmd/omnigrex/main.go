@@ -196,6 +196,14 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		return fmt.Errorf("initialize database: %w", err)
 	}
 	closeDatabase = database.Close
+	// Every admitted Turn and pending live result must have a registered
+	// consumer before any worker starts; pending work is never remapped.
+	routeCtx, routeCancel := context.WithTimeout(ctx, settings.ReadinessTimeout)
+	err = database.ValidateAgentTurnResultRoutes(routeCtx, store.LegacyAgentTurnResultRoute)
+	routeCancel()
+	if err != nil {
+		return fmt.Errorf("validate Agent Turn result routes: %w", err)
+	}
 	unregisterObservations, err = telemetry.RegisterStateObserver(database.ObserveDurableState)
 	if err != nil {
 		unregisterObservations = func() {}
@@ -426,7 +434,6 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		Store:        database, DeveloperCredentials: developerRepositoryCredentials,
 		ReviewerCredentials: reviewerRepositoryCredentials, DefaultBranch: githubServices.api,
 		Launcher:            runtimeLauncher,
-		Outcomes:            outcomeReconciler,
 		Workspace:           workspaces,
 		PublicationRecovery: agentturn.NewPublicationRecoveryWithCredentials(database, workspaces, githubServices.api, developerRepositoryCredentials),
 		Policies:            rolePolicies,
@@ -445,6 +452,19 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	zeroBytes(providerCredentialJSON)
 	if executionWorkerErr != nil {
 		return fmt.Errorf("configure Agent Turn execution Worker: %w", executionWorkerErr)
+	}
+	resultConsumer, err := agentturn.NewResultConsumer(agentturn.ResultConsumerDependencies{
+		Store: database, Outcomes: outcomeReconciler,
+	}, agentturn.ResultConsumerConfig{
+		ClaimOwner: githubServices.claimOwner + ":consume-agent-turn-result", LeaseDuration: settings.WorkflowEffectLeaseDuration,
+		HeartbeatInterval: settings.WorkflowEffectHeartbeatInterval, IdlePollInterval: settings.WorkflowEffectPollInterval,
+		RetryDelay: settings.WorkflowEffectRetryDelay,
+		OnError: func(err error) {
+			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "consume Agent Turn result", "error", err)
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("configure Agent Turn result consumer: %w", err)
 	}
 	terminalCorroborationWorker, err := agentturn.NewTerminalCorroborationWorker(
 		database, outcomeReconciler, developerRepositoryCredentials, reviewerRepositoryCredentials, workspaces,
@@ -612,6 +632,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		reconciliationWorker.Run,
 		preparationWorker.Run,
 		executionWorker.Run,
+		resultConsumer.Run,
 		terminalCorroborationWorker.Run,
 		runtimeStopWorker.Run,
 		mutationRecoveryWorker.Run,
