@@ -70,11 +70,16 @@ func (f *fixture) Execute(_ context.Context, invocation mcp.Invocation) (json.Ra
 func main() {
 	f := &fixture{invocations: []string{}}
 	random := append(bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32)...)
-	gateway, err := mcp.New(mcp.Config{EndpointURL: "http://127.0.0.1:8844/mcp", Store: f, Backend: f, Random: bytes.NewReader(random)})
+	policies := role.BuiltinPolicyCatalog()
+	gateway, err := mcp.New(mcp.Config{EndpointURL: "http://127.0.0.1:8844/mcp", Store: f, Backend: f, Policies: policies, Random: bytes.NewReader(random)})
 	if err != nil {
 		panic(err)
 	}
 	for _, id := range []role.ID{role.Developer, role.Reviewer} {
+		policy, ok := policies.Lookup(id)
+		if !ok {
+			panic(fmt.Sprintf("fixture Role Policy %s missing", id))
+		}
 		expires := time.Now().Add(10 * time.Minute)
 		scope := mcp.TokenScope{
 			RuntimeProfileName: "pi-rpc", RuntimeProfileVersion: "v2", WorkflowID: "fixture-workflow", Role: id,
@@ -84,7 +89,8 @@ func main() {
 				OwnerID:   "fixture", OwnerToken: "fixture-owner", LeaseExpiresAt: expires,
 			},
 			Repository: mcp.RepositoryScope{ID: 1, Owner: "fixture", Name: "repository"}, Issue: mcp.IssueScope{ID: 1, Number: 1},
-			Branch: "omnigrex/issue-1", DefaultBranch: "main", HeadSHA: "1111111111111111111111111111111111111111", ExpiresAt: expires,
+			Branch: "omnigrex/issue-1", DefaultBranch: "main", HeadSHA: "1111111111111111111111111111111111111111",
+			AllowedTools: policy.MCPTools, ExpiresAt: expires,
 		}
 		if id == role.Reviewer {
 			scope.PullRequest = &mcp.PullRequestScope{ID: 2, Number: 2}

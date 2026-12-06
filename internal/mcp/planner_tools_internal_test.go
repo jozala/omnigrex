@@ -13,7 +13,11 @@ func TestPlannerToolDiscoveryPreservesOtherRoleSchemas(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, roleID := range []role.ID{role.Planner, role.Developer, role.Planner, role.Developer} {
-		tools, err := toolsForScope(policies, TokenScope{Role: roleID})
+		policy, ok := policies.Lookup(roleID)
+		if !ok {
+			t.Fatalf("Role Policy %s missing", roleID)
+		}
+		tools, err := toolsForScope(policies, TokenScope{Role: roleID, AllowedTools: policy.MCPTools})
 		if err != nil {
 			t.Fatal(err)
 		}

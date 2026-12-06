@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/jozala/omnigrex/internal/agentturn"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -224,8 +226,22 @@ func replayGatewayScope(lease store.AgentTurnLease, execution store.AgentTurnExe
 	}
 }
 
+// builtinRoleGrant compiles the explicit legacy grant the launcher registers:
+// every tool in the scope Role's built-in Role Policy. These harnesses stand
+// in for the launcher, so they supply the grant rather than rely on the
+// gateway, which never expands an empty grant.
+func builtinRoleGrant(t *testing.T, roleID workflow.Role) []string {
+	t.Helper()
+	policy, ok := role.BuiltinPolicyCatalog().Lookup(roleID)
+	if !ok {
+		t.Fatalf("built-in Role Policy %s missing", roleID)
+	}
+	return slices.Clone(policy.MCPTools)
+}
+
 func openReplayGateway(t *testing.T, database *store.Store, backend *mcp.ProductionBackend, scope mcp.TokenScope) (*mcp.Gateway, mcp.Registration) {
 	t.Helper()
+	scope.AllowedTools = builtinRoleGrant(t, scope.Role)
 	gateway, err := mcp.New(mcp.Config{
 		EndpointURL: "https://gateway.internal/mcp", Store: database, Backend: backend,
 		Now: func() time.Time { return scope.Lease.CreatedAt.Add(time.Millisecond) }, MutationFenceCheckInterval: time.Hour,
