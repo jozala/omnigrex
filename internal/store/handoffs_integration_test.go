@@ -64,9 +64,10 @@ func TestHandoffPublicationRecoveryAndReadScope(t *testing.T) {
 		Lease: lease, Execution: execution, PromptResponse: &agent.Outcome{Admitted: true, Status: agent.Completed},
 		RepositoryCredential: "developer-token", Capture: capture,
 	}
-	before, err := outcomes.Reconcile(ctx, outcomeRequest)
-	if !errors.Is(err, store.ErrAgentTurnMutationsUnsettled) || before.Outcome == workflow.TurnOutcomeChangeProposalReady {
-		t.Fatalf("unconfirmed publication admitted successful handoff: %#v, %v", before, err)
+	// The unconfirmed publication keeps the Turn from publishing a result
+	// that the successful handoff could be interpreted from.
+	if _, err := publishAndClaimLiveResult(t, database, ctx, lease, store.AgentTurnTechnicalResult{PromptResponse: outcomeRequest.PromptResponse}); !errors.Is(err, store.ErrAgentTurnMutationsUnsettled) {
+		t.Fatalf("unconfirmed publication admitted result publication: %v", err)
 	}
 	if mutation.State != store.MutationUnknown || mutation.ExternalService != "github" {
 		t.Fatalf("handoff did not retain uncertain external effect: %#v", mutation)
@@ -96,6 +97,7 @@ func TestHandoffPublicationRecoveryAndReadScope(t *testing.T) {
 	if commentCount != 1 {
 		t.Fatalf("lost response/replay duplicated the comment: %d", commentCount)
 	}
+	outcomeRequest.Delivery = liveResultDelivery(t, database, ctx, lease)
 	after, err := outcomes.Reconcile(ctx, outcomeRequest)
 	if err != nil || after.Outcome != workflow.TurnOutcomeChangeProposalReady {
 		t.Fatalf("confirmed publication cannot complete Stage: %#v, %v", after, err)

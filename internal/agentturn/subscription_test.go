@@ -53,7 +53,7 @@ func TestSubscriptionAdmissionBlockPreventsRuntimeLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	processed, err := worker.ProcessNext(context.Background())
+	processed, err := fixture.pipeline(t, worker).ProcessNext(context.Background())
 	if !processed || !errors.Is(err, providerauth.ErrQuota) {
 		t.Fatalf("blocked execution = %t, %v", processed, err)
 	}

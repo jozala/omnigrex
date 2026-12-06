@@ -102,11 +102,35 @@ type piWorkflowFixture struct {
 	fault                 *piWorkflowFault
 	launcher              *agentturn.Launcher
 	preparer              *agentturn.Preparer
-	worker                *agentturn.ExecutionWorker
+	worker                *piWorkflowPipeline
 	workspaces            *workspace.Lifecycle
 	github                *workflowQualificationGitHub
 	authority             *workflowAuthorityAudit
 	workflowID, head, git string
+}
+
+// piWorkflowPipeline runs one Agent Turn execution and then delivers every
+// technical result it published to the legacy result consumer, as the
+// production execution worker and result consumer do concurrently.
+type piWorkflowPipeline struct {
+	execution *agentturn.ExecutionWorker
+	consumer  *agentturn.ResultConsumer
+}
+
+func (pipeline *piWorkflowPipeline) ProcessNext(ctx context.Context) (bool, error) {
+	processed, err := pipeline.execution.ProcessNext(ctx)
+	if !processed {
+		return processed, err
+	}
+	for {
+		delivered, deliveryErr := pipeline.consumer.ProcessNext(ctx)
+		if deliveryErr != nil {
+			return processed, errors.Join(err, deliveryErr)
+		}
+		if !delivered {
+			return processed, err
+		}
+	}
 }
 
 func isolatedPiWorkflowDatabase(t *testing.T, ctx context.Context) string {

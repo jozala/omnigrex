@@ -983,13 +983,16 @@ func (err safeLaunchError) Error() string        { return err.message }
 func (err safeLaunchError) Is(target error) bool { return errors.Is(err.cause, target) }
 
 func sanitizeLaunchError(err error, secrets []string) error {
-	message := err.Error()
+	return safeLaunchError{message: redactSecrets(err.Error(), secrets), cause: err}
+}
+
+func redactSecrets(message string, secrets []string) string {
 	for _, secret := range secrets {
 		if secret != "" {
 			message = strings.ReplaceAll(message, secret, "[REDACTED]")
 		}
 	}
-	return safeLaunchError{message: message, cause: err}
+	return message
 }
 
 func nilInterface(value any) bool {

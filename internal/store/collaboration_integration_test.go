@@ -60,7 +60,7 @@ func TestClarificationDurableWaitAndInputFences(t *testing.T) {
 			if err = database.CloseMutationAdmission(ctx, lease); err != nil {
 				t.Fatal(err)
 			}
-			settled, err := database.SettleAgentTurn(ctx, lease, store.AgentTurnSettlementObservation{ObservedAt: time.Now(), Outcome: workflow.TurnOutcomeClarificationWait, Completion: store.AgentTurnCompletion{Status: store.AgentTurnSucceeded}})
+			settled, err := settleLiveTurn(t, database, ctx, lease, store.AgentTurnSettlementObservation{ObservedAt: time.Now(), Outcome: workflow.TurnOutcomeClarificationWait, Completion: store.AgentTurnCompletion{Status: store.AgentTurnSucceeded}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -158,7 +158,7 @@ func TestHumanSteeringRoutesAfterCommittedStageBeforeParticipantAllocation(t *te
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	fixture, lease, proposal := prepareSettlementTurn(t, database, pool, ctx, 965, workflow.RoleDeveloper, "")
-	settled, err := database.SettleAgentTurn(ctx, lease, successfulSettlementObservation(workflow.TurnOutcomeChangeProposalReady, proposal))
+	settled, err := settleLiveTurn(t, database, ctx, lease, successfulSettlementObservation(workflow.TurnOutcomeChangeProposalReady, proposal))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestHumanInputAcceptedBeforeStageCommitFencesSuccessfulHandoff(t *testing.T
 	if err != nil || receipt.ResponseID == "" {
 		t.Fatal(receipt, err)
 	}
-	settled, err := database.SettleAgentTurn(ctx, lease, successfulSettlementObservation(workflow.TurnOutcomeChangeProposalReady, proposal))
+	settled, err := settleLiveTurn(t, database, ctx, lease, successfulSettlementObservation(workflow.TurnOutcomeChangeProposalReady, proposal))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ func TestHumanInputAcceptedBeforeStageCommitFencesSuccessfulHandoff(t *testing.T
 		t.Fatalf("input was bypassed by handoff: %+v", settled)
 	}
 	var applied, observed, jobOutcome string
-	if err = pool.QueryRow(ctx, `SELECT workflow_outcome,observation->>'outcome',(SELECT result->>'workflow_outcome' FROM jobs WHERE id=$2) FROM agent_turn_settlements WHERE id=$1`, settled.ID, lease.JobLease.ID).Scan(&applied, &observed, &jobOutcome); err != nil {
+	if err = pool.QueryRow(ctx, `SELECT workflow_outcome,observation->>'outcome',(SELECT result->>'workflow_outcome' FROM jobs WHERE id=settlement.result_job_id) FROM agent_turn_settlements AS settlement WHERE id=$1`, settled.ID).Scan(&applied, &observed, &jobOutcome); err != nil {
 		t.Fatal(err)
 	}
 	if applied != "CLARIFICATION_WAIT" || jobOutcome != applied || observed != "CHANGE_PROPOSAL_READY" {
@@ -457,7 +457,7 @@ func TestRetrievalOnlyInputAlsoFencesSettlementAndReachesRetainedSession(t *test
 	if _, err := pool.Exec(ctx, `UPDATE agent_turns SET turn_configuration=$2 WHERE id=$1`, lease.ID, config); err != nil {
 		t.Fatal(err)
 	}
-	settled, err := database.SettleAgentTurn(ctx, lease, successfulSettlementObservation(workflow.TurnOutcomeChangeProposalReady, proposal))
+	settled, err := settleLiveTurn(t, database, ctx, lease, successfulSettlementObservation(workflow.TurnOutcomeChangeProposalReady, proposal))
 	if err != nil {
 		t.Fatal(err)
 	}

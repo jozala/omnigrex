@@ -171,7 +171,7 @@ func TestRequestRejectionGatewayConversationAndCorrection(t *testing.T) {
 				if err = pool.QueryRow(ctx, `SELECT id::text FROM tool_invocations WHERE agent_turn_id=$1 AND operation_id='corrected'`, lease.ID).Scan(&source); err != nil {
 					t.Fatal(err)
 				}
-				if _, err = database.BeginTerminalCorroboration(ctx, lease, source, json.RawMessage(`{"admitted":true,"status":"completed"}`), "", "transient_transport"); err != nil {
+				if _, err = handLiveTurnToCorroboration(t, database, ctx, lease, source, json.RawMessage(`{"admitted":true,"status":"completed"}`), "", "transient_transport"); err != nil {
 					t.Fatal(err)
 				}
 			})
@@ -305,27 +305,36 @@ func TestRequestRejectionAloneCannotEstablishWaiting(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx := t.Context()
-	fixture, lease, _ := prepareOpenSettlementTurn(t, database, pool, ctx, 9981, workflow.RoleDeveloper, strings.Repeat("a", 40))
-	qs := []collaboration.Question{{ID: "duplicate", Body: "First?"}, {ID: "duplicate", Body: "Second?"}}
-	bad := startQuestionRequest(t, database, ctx, lease, "only-rejection", qs)
-	_, err := database.RequestClarification(ctx, lease, bad.ID, qs, nil)
-	var validation *collaboration.RequestValidationError
-	if !errors.As(err, &validation) {
-		t.Fatal(err)
+	rejectedTurn := func(number int) (agentFixture, store.AgentTurnLease, string) {
+		t.Helper()
+		fixture, lease, _ := prepareOpenSettlementTurn(t, database, pool, ctx, number, workflow.RoleDeveloper, strings.Repeat("a", 40))
+		qs := []collaboration.Question{{ID: "duplicate", Body: "First?"}, {ID: "duplicate", Body: "Second?"}}
+		bad := startQuestionRequest(t, database, ctx, lease, "only-rejection", qs)
+		_, err := database.RequestClarification(ctx, lease, bad.ID, qs, nil)
+		var validation *collaboration.RequestValidationError
+		if !errors.As(err, &validation) {
+			t.Fatal(err)
+		}
+		result, err := collaboration.RequestRejectionResult(validation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = database.CompleteMutation(ctx, lease, bad.ID, result); err != nil {
+			t.Fatal(err)
+		}
+		if err = database.CloseMutationAdmissionWithPromptEvidence(ctx, lease, "completed", ""); err != nil {
+			t.Fatal(err)
+		}
+		return fixture, lease, bad.ID
 	}
-	result, err := collaboration.RequestRejectionResult(validation)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = database.CompleteMutation(ctx, lease, bad.ID, result); err != nil {
-		t.Fatal(err)
-	}
-	if err = database.CloseMutationAdmissionWithPromptEvidence(ctx, lease, "completed", ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = database.BeginTerminalCorroboration(ctx, lease, bad.ID, json.RawMessage(`{"admitted":true,"status":"completed"}`), "", "transient_transport"); !errors.Is(err, store.ErrTerminalCorroborationConflict) {
+	// A published result is never recovered, so the live hand-off guard is
+	// exercised on its own Turn.
+	_, live, liveSource := rejectedTurn(9982)
+	if _, err := handLiveTurnToCorroboration(t, database, ctx, live, liveSource, json.RawMessage(`{"admitted":true,"status":"completed"}`), "", "transient_transport"); !errors.Is(err, store.ErrTerminalCorroborationConflict) {
 		t.Fatal("rejection consumed terminal source", err)
 	}
+	fixture, lease, _ := rejectedTurn(9981)
+	var err error
 	expireAgentTurnExecution(t, pool, ctx, lease.JobLease.ID, lease.ID)
 	if _, err = database.RecoverExpiredAgentTurn(ctx, lease.ID, lease.ExecutionEpoch); err != nil {
 		t.Fatal(err)

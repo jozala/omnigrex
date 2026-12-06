@@ -516,7 +516,7 @@ func settleDeferredPRActivation(t *testing.T, seedNumber int, replaceProposal bo
 
 	observation := successfulSettlementObservation(workflow.TurnOutcomeBlocked, nil)
 	observation.Diagnostic = "blocked for deferred PR replay"
-	settled, err := databases[0].SettleAgentTurn(ctx, lease, observation)
+	settled, err := settleLiveTurn(t, databases[0], ctx, lease, observation)
 	if err != nil {
 		t.Fatalf("SettleAgentTurn() blocked error = %v", err)
 	}

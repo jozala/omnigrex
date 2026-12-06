@@ -100,11 +100,11 @@ func (api *redirectTestGitHub) ListPullRequestReviews(context.Context, string, s
 
 type redirectTestOutcomeStore struct{}
 
-func (redirectTestOutcomeStore) ListAgentTurnMutationInvocations(context.Context, store.AgentTurnLease) ([]store.MutationReservation, error) {
+func (redirectTestOutcomeStore) ListAgentTurnResultMutations(context.Context, store.JobLease) ([]store.MutationReservation, error) {
 	return nil, nil
 }
 
-func (redirectTestOutcomeStore) ListParticipantPublicationMutations(context.Context, store.AgentTurnLease) ([]store.MutationReservation, error) {
+func (redirectTestOutcomeStore) ListAgentTurnResultPublicationMutations(context.Context, store.JobLease) ([]store.MutationReservation, error) {
 	return nil, nil
 }
 

@@ -114,7 +114,7 @@ func TestStaleSnapshotReconcilesWithCurrentCredentialExactlyOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := agentturn.OutcomeReconciliation{
-		Lease: lease, Execution: execution, PromptResponse: &agent.Outcome{Admitted: true, Status: agent.Completed},
+		Lease: lease, Delivery: liveResultDelivery(t, database, ctx, lease), Execution: execution, PromptResponse: &agent.Outcome{Admitted: true, Status: agent.Completed},
 		// The expired Turn-start snapshot must never reach GitHub.
 		RepositoryCredential: "stale-developer-token", Capture: capture,
 	}
@@ -131,7 +131,7 @@ func TestStaleSnapshotReconcilesWithCurrentCredentialExactlyOnce(t *testing.T) {
 	if !github.sawOnly("installation-token") {
 		t.Fatalf("final observations did not use only the current credential: %q", github.seen)
 	}
-	settled, err := database.SettleAgentTurn(ctx, lease, observation)
+	settled, err := settleLiveTurn(t, database, ctx, lease, observation)
 	if err != nil || settled.State != workflow.StateReviewing || settled.SuccessorJobID == "" {
 		t.Fatalf("stale-snapshot settlement = (%#v, %v)", settled, err)
 	}
@@ -472,8 +472,7 @@ VALUES ($1, $2, $3, 'owner', 'repo', $4, $5, $6, 'OPEN', TRUE,
 			workflowConfig := builtinStoreConfig(t)
 			worker, err := agentturn.NewExecutionWorker(agentturn.ExecutionWorkerDependencies{
 				Store: database, DeveloperCredentials: developer, ReviewerCredentials: reviewer,
-				DefaultBranch: phaseNineDefaultBranch{}, Launcher: launcher,
-				Outcomes: outcomes, Workspace: workspaces,
+				DefaultBranch: phaseNineDefaultBranch{}, Launcher: launcher, Workspace: workspaces,
 				PublicationRecovery: phaseNinePublicationRecoveryFunc(func(context.Context, store.AgentTurnLease, store.AgentTurnExecutionContext, string, string, string) error {
 					return nil
 				}),
@@ -488,7 +487,19 @@ VALUES ($1, $2, $3, 'owner', 'repo', $4, $5, $6, 'OPEN', TRUE,
 			}
 			processed, err := worker.ProcessNext(ctx)
 			if err != nil || !processed {
-				t.Fatalf("ProcessNext() = (%t, %v), want direct settlement", processed, err)
+				t.Fatalf("ProcessNext() = (%t, %v), want published result", processed, err)
+			}
+			// The result consumer reconciles the published result with
+			// credentials current at delivery and settles it directly.
+			consumer, err := agentturn.NewResultConsumer(agentturn.ResultConsumerDependencies{Store: database, Outcomes: outcomes}, agentturn.ResultConsumerConfig{
+				ClaimOwner: "expiry-consumer", LeaseDuration: 20 * time.Second, HeartbeatInterval: 2 * time.Second,
+				IdlePollInterval: 10 * time.Millisecond, RetryDelay: 10 * time.Millisecond,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if processed, err := consumer.ProcessNext(ctx); err != nil || !processed {
+				t.Fatalf("result consumer ProcessNext() = (%t, %v), want direct settlement", processed, err)
 			}
 			if github.submitCalls != 1 || github.submitCredential != "reviewer-token-B" {
 				t.Fatalf("native submissions = %d with %q, want exactly one with the refreshed credential",

@@ -54,7 +54,7 @@ func TestSubscriptionAdmissionFailureCanBeRecordedBeforeMutationAdmission(t *tes
 	if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, lease, "", "SUBSCRIPTION_QUOTA"); err != nil {
 		t.Fatal(err)
 	}
-	settled, err := database.SettleAgentTurn(ctx, lease, store.AgentTurnSettlementObservation{ObservedAt: time.Now(), Outcome: workflow.TurnOutcomePrerequisiteFailed, Diagnostic: "subscription_quota: operator recovery required", Completion: store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "subscription_quota: operator recovery required"}})
+	settled, err := settleLiveTurn(t, database, ctx, lease, store.AgentTurnSettlementObservation{ObservedAt: time.Now(), Outcome: workflow.TurnOutcomePrerequisiteFailed, Diagnostic: "subscription_quota: operator recovery required", Completion: store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "subscription_quota: operator recovery required"}})
 	if err != nil || settled.State != workflow.StateNeedsHuman || settled.SuccessorJobID != "" {
 		t.Fatalf("early prerequisite settlement = %+v, %v", settled, err)
 	}

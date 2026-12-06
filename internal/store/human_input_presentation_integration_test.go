@@ -52,7 +52,7 @@ func TestHumanInputPresentationRacesRetainContinuation(t *testing.T) {
 				if err = database.CloseMutationAdmission(ctx, lease); err != nil {
 					t.Fatal(err)
 				}
-				settled, err := database.SettleAgentTurn(ctx, lease, store.AgentTurnSettlementObservation{ObservedAt: time.Now(), Outcome: workflow.TurnOutcomeClarificationWait, Completion: store.AgentTurnCompletion{Status: store.AgentTurnSucceeded}})
+				settled, err := settleLiveTurn(t, database, ctx, lease, store.AgentTurnSettlementObservation{ObservedAt: time.Now(), Outcome: workflow.TurnOutcomeClarificationWait, Completion: store.AgentTurnCompletion{Status: store.AgentTurnSucceeded}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -372,7 +372,7 @@ func TestHumanInputPresentationRacesRetainContinuation(t *testing.T) {
 					if err = database.CloseMutationAdmission(ctx, nextLease); err != nil {
 						t.Fatal(err)
 					}
-					if _, err = database.SettleAgentTurn(ctx, nextLease, store.AgentTurnSettlementObservation{ObservedAt: time.Now(), Outcome: workflow.TurnOutcomeClarificationWait, Completion: store.AgentTurnCompletion{Status: store.AgentTurnSucceeded}}); err != nil {
+					if _, err = settleLiveTurn(t, database, ctx, nextLease, store.AgentTurnSettlementObservation{ObservedAt: time.Now(), Outcome: workflow.TurnOutcomeClarificationWait, Completion: store.AgentTurnCompletion{Status: store.AgentTurnSucceeded}}); err != nil {
 						t.Fatal(err)
 					}
 					admit() // replay of the old partial answer cannot clear the restored wait

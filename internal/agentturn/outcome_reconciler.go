@@ -74,10 +74,11 @@ func ClassifyPromptError(err error) PromptErrorClassification {
 	return PromptErrorFailure
 }
 
-// OutcomeReconcilerStore is the durable evidence surface needed after MCP mutation admission closes.
+// OutcomeReconcilerStore is the durable evidence surface of a published live
+// result, read under its result-ready job's delivery lease.
 type OutcomeReconcilerStore interface {
-	ListAgentTurnMutationInvocations(context.Context, store.AgentTurnLease) ([]store.MutationReservation, error)
-	ListParticipantPublicationMutations(context.Context, store.AgentTurnLease) ([]store.MutationReservation, error)
+	ListAgentTurnResultMutations(context.Context, store.JobLease) ([]store.MutationReservation, error)
+	ListAgentTurnResultPublicationMutations(context.Context, store.JobLease) ([]store.MutationReservation, error)
 	GetChangeProposalReview(context.Context, int64, int64) (*workflow.ReviewIdentity, error)
 }
 
@@ -133,7 +134,11 @@ func (OutcomeReconcilerConfig) GoString() string {
 // credentials via its configured providers immediately before each GitHub
 // observation.
 type OutcomeReconciliation struct {
-	Lease                        store.AgentTurnLease
+	// Lease carries only the source Turn identity; it confers no authority.
+	Lease store.AgentTurnLease
+	// Delivery is the result consumer's live delivery lease. Reconcile reads
+	// the published Turn's durable evidence only under it.
+	Delivery                     store.JobLease
 	Execution                    store.AgentTurnExecutionContext
 	PromptResponse               *agent.Outcome
 	PromptError                  PromptErrorClassification
@@ -216,20 +221,23 @@ func NewOutcomeReconciler(config OutcomeReconcilerConfig) (*OutcomeReconciler, e
 	}, nil
 }
 
-// Reconcile reads the closed terminal ledger and corroborates its sole successful terminal intent.
+// Reconcile reads the published Turn's closed terminal ledger under the
+// result consumer's delivery lease and corroborates its sole successful
+// terminal intent.
 func (reconciler *OutcomeReconciler) Reconcile(ctx context.Context, request OutcomeReconciliation) (observation store.AgentTurnSettlementObservation, err error) {
 	ctx, finish := startReconciliation(ctx, request)
 	defer func() { finish(observation, &err) }()
-	if reconciler == nil || !validOutcomeBinding(request.Lease, request.Execution) || !validPromptInput(request) {
+	if reconciler == nil || !validOutcomeBinding(request.Lease, request.Execution) || !validPromptInput(request) ||
+		!validResultDelivery(request) {
 		return store.AgentTurnSettlementObservation{}, ErrInvalidOutcomeReconciliation
 	}
-	mutations, err := reconciler.store.ListAgentTurnMutationInvocations(ctx, request.Lease)
+	mutations, err := reconciler.store.ListAgentTurnResultMutations(ctx, request.Delivery)
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrAgentTurnMutationsUnsettled):
 			return store.AgentTurnSettlementObservation{}, store.ErrAgentTurnMutationsUnsettled
-		case errors.Is(err, store.ErrMutationAdmissionClosed):
-			return store.AgentTurnSettlementObservation{}, store.ErrMutationAdmissionClosed
+		case errors.Is(err, store.ErrJobLeaseLost):
+			return store.AgentTurnSettlementObservation{}, store.ErrJobLeaseLost
 		case errors.Is(err, store.ErrAgentTurnFenceLost):
 			return store.AgentTurnSettlementObservation{}, store.ErrAgentTurnFenceLost
 		default:
@@ -578,7 +586,7 @@ func (reconciler *OutcomeReconciler) reconcileDeveloper(ctx context.Context, req
 		prior := request.PriorPublicationMutations
 		if prior == nil {
 			var err error
-			prior, err = reconciler.store.ListParticipantPublicationMutations(ctx, request.Lease)
+			prior, err = reconciler.store.ListAgentTurnResultPublicationMutations(ctx, request.Delivery)
 			if err != nil {
 				reportTerminalCorroborationFailure(request, intent.ID,
 					corroborationFailure{code: "database_observation_unavailable", retryable: true})
@@ -1020,6 +1028,15 @@ func validOutcomeBinding(lease store.AgentTurnLease, execution store.AgentTurnEx
 		execution.Turn.ID == lease.ID && execution.Turn.AgentParticipantID == lease.AgentParticipantID &&
 		execution.Turn.AgentSessionID == lease.AgentSessionID && execution.Turn.ExecutionEpoch == lease.ExecutionEpoch &&
 		execution.Turn.ControlRevision == lease.ControlRevision && role.ValidID(execution.Participant.Role)
+}
+
+// validResultDelivery binds the delivery lease to the reconciled Turn/epoch.
+func validResultDelivery(request OutcomeReconciliation) bool {
+	delivery := request.Delivery
+	return delivery.Queue == store.AgentTurnResultQueue && delivery.Kind == store.ConsumeAgentTurnResultJobKind &&
+		delivery.ID != "" && delivery.LeaseToken != "" && delivery.Attempt > 0 &&
+		delivery.AgentTurnID == request.Lease.ID && delivery.ExecutionEpoch == request.Lease.ExecutionEpoch &&
+		delivery.WorkflowID == request.Execution.WorkflowID
 }
 
 func validPromptInput(request OutcomeReconciliation) bool {

@@ -64,7 +64,7 @@ func TestLateSteeringRejectedReviewYieldsAndDeliversToRetainedSession(t *testing
 			if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, lease, "completed", ""); err != nil {
 				t.Fatal(err)
 			}
-			ledger, err := database.ListAgentTurnMutationInvocations(ctx, lease)
+			ledger, err := listLiveTurnMutations(t, database, ctx, lease)
 			if err != nil || len(ledger) != 5 {
 				t.Fatal(ledger, err)
 			}
@@ -77,11 +77,11 @@ func TestLateSteeringRejectedReviewYieldsAndDeliversToRetainedSession(t *testing
 				t.Fatalf("all-success yield drain: %v", err)
 			}
 			observation := store.AgentTurnSettlementObservation{ObservedAt: time.Now(), Outcome: workflow.TurnOutcomeClarificationWait, Completion: store.AgentTurnCompletion{Status: store.AgentTurnSucceeded}}
-			settled, err := database.SettleAgentTurn(ctx, lease, observation)
+			settled, err := settleLiveTurn(t, database, ctx, lease, observation)
 			if err != nil || settled.SuccessorJobID == "" || settled.State == workflow.StateNeedsHuman {
 				t.Fatal(settled, err)
 			}
-			replay, err := database.SettleAgentTurn(ctx, lease, observation)
+			replay, err := settleLiveTurn(t, database, ctx, lease, observation)
 			if err != nil || replay.SuccessorJobID != settled.SuccessorJobID {
 				t.Fatal(replay, err)
 			}

@@ -1058,7 +1058,7 @@ func TestOutcomeReconcilerRejectsMalformedAndUnsettledLedgers(t *testing.T) {
 		})
 	}
 
-	for _, barrier := range []error{store.ErrAgentTurnMutationsUnsettled, store.ErrMutationAdmissionClosed, store.ErrAgentTurnFenceLost} {
+	for _, barrier := range []error{store.ErrAgentTurnMutationsUnsettled, store.ErrJobLeaseLost, store.ErrAgentTurnFenceLost} {
 		_, err := newOutcomeReconciler(t, &outcomeStore{err: fmt.Errorf("wrapped: %w", barrier)}, &outcomeGitHub{}).Reconcile(context.Background(), request)
 		if !errors.Is(err, barrier) {
 			t.Errorf("Reconcile() ledger barrier error = %v, want %v", err, barrier)
@@ -1282,14 +1282,14 @@ type outcomeStore struct {
 	reviewID           int64
 }
 
-func (storeAPI *outcomeStore) ListParticipantPublicationMutations(context.Context, store.AgentTurnLease) ([]store.MutationReservation, error) {
+func (storeAPI *outcomeStore) ListAgentTurnResultPublicationMutations(context.Context, store.JobLease) ([]store.MutationReservation, error) {
 	if storeAPI.priorErr != nil {
 		return nil, storeAPI.priorErr
 	}
 	return storeAPI.prior, storeAPI.err
 }
 
-func (storeAPI *outcomeStore) ListAgentTurnMutationInvocations(context.Context, store.AgentTurnLease) ([]store.MutationReservation, error) {
+func (storeAPI *outcomeStore) ListAgentTurnResultMutations(context.Context, store.JobLease) ([]store.MutationReservation, error) {
 	return storeAPI.mutations, storeAPI.err
 }
 
@@ -1467,8 +1467,18 @@ func outcomeRequest(t *testing.T, role workflow.Role, existingProposal bool) age
 		lease.ExpectedHeadSHA = outcomeHead
 	}
 	response := agent.Outcome{Admitted: true, Status: agent.Completed}
+	// The result consumer reads the published Turn's evidence only under its
+	// result-ready job's delivery lease.
+	delivery := store.JobLease{
+		Job: store.Job{
+			ID: "70000000-0000-4000-8000-0000000000d1", Queue: store.AgentTurnResultQueue, Kind: store.ConsumeAgentTurnResultJobKind,
+			WorkflowID: outcomeWorkflowID, AgentTurnID: outcomeTurnID, ExecutionEpoch: 7,
+			LeaseOwner: "result-consumer", LeaseToken: "70000000-0000-4000-8000-0000000000d2",
+		},
+		Attempt: 1,
+	}
 	return agentturn.OutcomeReconciliation{
-		Lease: lease, Execution: execution, PromptResponse: &response,
+		Lease: lease, Delivery: delivery, Execution: execution, PromptResponse: &response,
 		RepositoryCredential: outcomeCredential, ReviewerRepositoryCredential: outcomeCredential, Capture: outcomeCapture(t, false),
 	}
 }

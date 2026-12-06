@@ -25,7 +25,7 @@ func TestSettleAgentTurnDurableBoundary(t *testing.T) {
 		fixture, lease, proposal := prepareSettlementTurn(t, database, pool, ctx, 801, workflow.RoleDeveloper, "")
 		observation := successfulSettlementObservation(workflow.TurnOutcomeChangeProposalReady, proposal)
 		observation.Completion.Outcome = json.RawMessage(`{"unexpected_text":"BLOCKED"}`)
-		settled, err := database.SettleAgentTurn(ctx, lease, observation)
+		settled, err := settleLiveTurn(t, database, ctx, lease, observation)
 		if err != nil {
 			t.Fatalf("SettleAgentTurn() error = %v", err)
 		}
@@ -51,13 +51,13 @@ WHERE workflow.id = $1`, fixture.workflowID, settled.SuccessorJobID).Scan(
 			t.Errorf("initial Pull Request durability = state %s, creator %s, active %t, provenance %s", state, createdBy, active, successorProvenance)
 		}
 
-		replayed, err := database.SettleAgentTurn(ctx, lease, observation)
+		replayed, err := settleLiveTurn(t, database, ctx, lease, observation)
 		if err != nil || replayed != settled {
 			t.Fatalf("idempotent SettleAgentTurn() = (%#v, %v), want %#v", replayed, err, settled)
 		}
 		conflict := observation
 		conflict.Diagnostic = "different observation"
-		if _, err := database.SettleAgentTurn(ctx, lease, conflict); !errors.Is(err, store.ErrAgentTurnSettlementConflict) {
+		if _, err := settleLiveTurn(t, database, ctx, lease, conflict); !errors.Is(err, store.ErrAgentTurnSettlementConflict) {
 			t.Errorf("conflicting settlement replay error = %v", err)
 		}
 		var settlements, successorJobs int
@@ -77,7 +77,7 @@ SELECT (SELECT count(*) FROM agent_turn_settlements WHERE agent_turn_id = $1),
 		review := &workflow.ReviewIdentity{ID: 80201, NodeID: "PRR_802", ChangeProposalID: proposal.PullRequestID, ActorID: 80202, HeadSHA: proposal.HeadSHA}
 		observation := successfulSettlementObservation(workflow.TurnOutcomeApproved, proposal)
 		observation.Review, observation.AuthorizedReviewerActorID = review, review.ActorID
-		settled, err := database.SettleAgentTurn(ctx, lease, observation)
+		settled, err := settleLiveTurn(t, database, ctx, lease, observation)
 		if err != nil {
 			t.Fatalf("SettleAgentTurn() approval error = %v", err)
 		}
@@ -104,7 +104,7 @@ WHERE proposal.workflow_id = $1 AND review.review_id = $2`, fixture.workflowID, 
 		review := &workflow.ReviewIdentity{ID: 80301, NodeID: "PRR_803", ChangeProposalID: proposal.PullRequestID, ActorID: 80302, HeadSHA: proposal.HeadSHA}
 		observation := successfulSettlementObservation(workflow.TurnOutcomeChangesRequested, proposal)
 		observation.Review, observation.AuthorizedReviewerActorID = review, review.ActorID
-		settled, err := database.SettleAgentTurn(ctx, lease, observation)
+		settled, err := settleLiveTurn(t, database, ctx, lease, observation)
 		if err != nil {
 			t.Fatalf("SettleAgentTurn() requested changes error = %v", err)
 		}
@@ -128,7 +128,7 @@ WHERE attempt.id = $1`, fixture.attemptID, settled.SuccessorJobID).Scan(&used, &
 	t.Run("infrastructure failure consumes retry budget and retries exact Role", func(t *testing.T) {
 		fixture, lease, _ := prepareSettlementTurn(t, database, pool, ctx, 804, workflow.RoleDeveloper, "")
 		observation := failedSettlementObservation("runtime transport failed")
-		settled, err := database.SettleAgentTurn(ctx, lease, observation)
+		settled, err := settleLiveTurn(t, database, ctx, lease, observation)
 		if err != nil {
 			t.Fatalf("SettleAgentTurn() infrastructure retry error = %v", err)
 		}
@@ -151,7 +151,7 @@ WHERE attempt.id = $1`, fixture.attemptID, settled.SuccessorJobID).Scan(&used, &
 
 	t.Run("settlement-provenanced preparation failure reuses matching label job", func(t *testing.T) {
 		fixture, lease, _ := prepareSettlementTurn(t, database, pool, ctx, 880, workflow.RoleDeveloper, "")
-		settled, err := database.SettleAgentTurn(ctx, lease, failedSettlementObservation("runtime transport failed"))
+		settled, err := settleLiveTurn(t, database, ctx, lease, failedSettlementObservation("runtime transport failed"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -197,7 +197,7 @@ LIMIT 1`, settled.ID, actionKey).Scan(&labelJobID, &labelJobs); err != nil {
 
 	t.Run("settlement-provenanced preparation failure rejects conflicting label job", func(t *testing.T) {
 		fixture, lease, _ := prepareSettlementTurn(t, database, pool, ctx, 881, workflow.RoleDeveloper, "")
-		settled, err := database.SettleAgentTurn(ctx, lease, failedSettlementObservation("runtime transport failed"))
+		settled, err := settleLiveTurn(t, database, ctx, lease, failedSettlementObservation("runtime transport failed"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -224,7 +224,7 @@ VALUES ('78810000-0000-4000-8000-000000000001', $1, $2, '{"revision":999}',
 		fixture, lease, _ := prepareSettlementTurn(t, database, pool, ctx, 805, workflow.RoleDeveloper, "")
 		observation := successfulSettlementObservation(workflow.TurnOutcomeBlocked, nil)
 		observation.Diagnostic = " blocked\n\tdiagnostic\x00 "
-		settled, err := database.SettleAgentTurn(ctx, lease, observation)
+		settled, err := settleLiveTurn(t, database, ctx, lease, observation)
 		if err != nil {
 			t.Fatalf("SettleAgentTurn() blocked error = %v", err)
 		}
@@ -253,7 +253,7 @@ WHERE workflow.id = $1`, fixture.workflowID, fixture.assignmentID).Scan(&reason,
 		review := &workflow.ReviewIdentity{ID: 80601, NodeID: "PRR_806", ChangeProposalID: proposal.PullRequestID, ActorID: 80602, HeadSHA: "old-head"}
 		observation := successfulSettlementObservation(workflow.TurnOutcomeApproved, &current)
 		observation.Review, observation.AuthorizedReviewerActorID = review, review.ActorID
-		settled, err := database.SettleAgentTurn(ctx, lease, observation)
+		settled, err := settleLiveTurn(t, database, ctx, lease, observation)
 		if err != nil {
 			t.Fatalf("SettleAgentTurn() stale review error = %v", err)
 		}
@@ -280,7 +280,7 @@ WHERE attempt.id = $1`, fixture.attemptID, settled.SuccessorJobID).Scan(&used, &
 		_, lease, _ := prepareSettlementTurn(t, database, pool, ctx, 807, workflow.RoleDeveloper, "")
 		deferredID := "78070000-0000-4000-8000-000000000001"
 		insertDeferredSettlementEvent(t, pool, ctx, deferredID, lease.JobLease.WorkflowID, lease.ID, "observed-head")
-		settled, err := database.SettleAgentTurn(ctx, lease, failedSettlementObservation("runtime failed"))
+		settled, err := settleLiveTurn(t, database, ctx, lease, failedSettlementObservation("runtime failed"))
 		if err != nil {
 			t.Fatalf("SettleAgentTurn() with pending event error = %v", err)
 		}
@@ -469,7 +469,7 @@ FROM jobs WHERE agent_turn_settlement_id = $1`, settled.ID, deferredID).Scan(
 				observation := successfulSettlementObservation(workflow.TurnOutcomeApproved, observedProposal)
 				observation.Review, observation.AuthorizedReviewerActorID = review, review.ActorID
 
-				settled, err := database.SettleAgentTurn(ctx, lease, observation)
+				settled, err := settleLiveTurn(t, database, ctx, lease, observation)
 				if err != nil {
 					t.Fatalf("SettleAgentTurn() synchronization race error = %v", err)
 				}
@@ -624,7 +624,7 @@ ORDER BY applied_revision, delivery_id`, []string{
 		observation := successfulSettlementObservation(workflow.TurnOutcomeApproved, proposal)
 		observation.Review, observation.AuthorizedReviewerActorID = review, review.ActorID
 
-		settled, err := database.SettleAgentTurn(ctx, lease, observation)
+		settled, err := settleLiveTurn(t, database, ctx, lease, observation)
 		if err != nil {
 			t.Fatalf("SettleAgentTurn() same-head review webhook error = %v", err)
 		}
@@ -666,7 +666,7 @@ WHERE attempt.id = $1`, fixture.attemptID, review.ID).Scan(&used, &accepted); er
 		review := &workflow.ReviewIdentity{ID: 82601, NodeID: "PRR_826", ChangeProposalID: proposal.PullRequestID, ActorID: 82602, HeadSHA: "head-1"}
 		observation := successfulSettlementObservation(workflow.TurnOutcomeApproved, &observedProposal)
 		observation.Review, observation.AuthorizedReviewerActorID = review, review.ActorID
-		settled, err := database.SettleAgentTurn(ctx, turnLease, observation)
+		settled, err := settleLiveTurn(t, database, ctx, turnLease, observation)
 		if err != nil || settled.ReconciliationJobID == "" {
 			t.Fatalf("SettleAgentTurn() same-head redelivery = (%#v, %v)", settled, err)
 		}
@@ -703,7 +703,7 @@ WHERE proposal.workflow_id = $1 AND proposal.active AND event.delivery_id = $2`,
 		review := &workflow.ReviewIdentity{ID: 82901, NodeID: "PRR_829", ChangeProposalID: proposal.PullRequestID, ActorID: 82902, HeadSHA: "head-1"}
 		observation := successfulSettlementObservation(workflow.TurnOutcomeApproved, proposal)
 		observation.Review, observation.AuthorizedReviewerActorID = review, review.ActorID
-		settled, err := database.SettleAgentTurn(ctx, turnLease, observation)
+		settled, err := settleLiveTurn(t, database, ctx, turnLease, observation)
 		if err != nil || settled.ReconciliationJobID == "" {
 			t.Fatalf("SettleAgentTurn() malformed synchronization = (%#v, %v)", settled, err)
 		}
@@ -778,7 +778,7 @@ JOIN jobs AS job ON job.id = $2 WHERE event.delivery_id = $1`, deliveryID, settl
 				}
 				observation := successfulSettlementObservation(workflow.TurnOutcomeApproved, proposal)
 				observation.Review, observation.AuthorizedReviewerActorID = review, review.ActorID
-				settled, err := database.SettleAgentTurn(ctx, turnLease, observation)
+				settled, err := settleLiveTurn(t, database, ctx, turnLease, observation)
 				if err != nil || settled.ReconciliationJobID == "" {
 					t.Fatalf("SettleAgentTurn() ambiguous topology = (%#v, %v)", settled, err)
 				}
@@ -826,7 +826,7 @@ WHERE proposal.workflow_id = $1 AND proposal.active`, fixture.workflowID, settle
 		review := &workflow.ReviewIdentity{ID: 82701, NodeID: "PRR_827", ChangeProposalID: proposal.PullRequestID, ActorID: 82702, HeadSHA: "head-1"}
 		observation := successfulSettlementObservation(workflow.TurnOutcomeApproved, proposal)
 		observation.Review, observation.AuthorizedReviewerActorID = review, review.ActorID
-		settled, err := database.SettleAgentTurn(ctx, turnLease, observation)
+		settled, err := settleLiveTurn(t, database, ctx, turnLease, observation)
 		if err != nil || settled.ReconciliationJobID == "" {
 			t.Fatalf("SettleAgentTurn() disconnected synchronization = (%#v, %v)", settled, err)
 		}
@@ -900,7 +900,7 @@ WHERE workflow.id = $1`, fixture.workflowID, deliveryID, settled.ReconciliationJ
 			observation := successfulSettlementObservation(workflow.TurnOutcomeApproved, proposal)
 			observation.Review, observation.AuthorizedReviewerActorID = review, review.ActorID
 			mutate(&observation, review)
-			if _, err := database.SettleAgentTurn(ctx, lease, observation); !errors.Is(err, store.ErrAgentTurnSettlementRejected) {
+			if _, err := settleLiveTurn(t, database, ctx, lease, observation); !errors.Is(err, store.ErrAgentTurnSettlementRejected) {
 				t.Errorf("reducer rejection %d error = %v", index, err)
 			}
 			assertSettlementRolledBack(t, pool, ctx, fixture.workflowID, lease.ID, workflow.StateReviewing)
@@ -916,7 +916,7 @@ WHERE workflow.id = $1`, fixture.workflowID, deliveryID, settled.ReconciliationJ
 		if err := database.CloseMutationAdmission(ctx, lease); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := database.SettleAgentTurn(ctx, lease, failedSettlementObservation("runtime failed")); !errors.Is(err, store.ErrAgentTurnMutationsUnsettled) {
+		if _, err := settleLiveTurn(t, database, ctx, lease, failedSettlementObservation("runtime failed")); !errors.Is(err, store.ErrAgentTurnMutationsUnsettled) {
 			t.Errorf("settlement with mutation %s error = %v", mutation.ID, err)
 		}
 		assertSettlementRolledBack(t, pool, ctx, fixture.workflowID, lease.ID, workflow.StateDeveloping)
@@ -926,7 +926,7 @@ WHERE workflow.id = $1`, fixture.workflowID, deliveryID, settled.ReconciliationJ
 		fixture, lease, _ := prepareSettlementTurn(t, database, pool, ctx, 809, workflow.RoleDeveloper, "")
 		stale := lease
 		stale.OwnerToken = "78090000-0000-4000-8000-000000000099"
-		if _, err := database.SettleAgentTurn(ctx, stale, failedSettlementObservation("runtime failed")); !errors.Is(err, store.ErrAgentTurnFenceLost) {
+		if _, err := settleLiveTurn(t, database, ctx, stale, failedSettlementObservation("runtime failed")); !errors.Is(err, store.ErrAgentTurnFenceLost) {
 			t.Errorf("stale settlement error = %v", err)
 		}
 		assertSettlementRolledBack(t, pool, ctx, fixture.workflowID, lease.ID, workflow.StateDeveloping)
@@ -942,7 +942,7 @@ VALUES ('78100000-0000-4000-8000-000000000001', 'workflow', 'PREPARE_AGENT_TURN'
 			fixture.workflowID, fixture.attemptID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := database.SettleAgentTurn(ctx, lease, successfulSettlementObservation(workflow.TurnOutcomeChangeProposalReady, proposal)); err == nil {
+		if _, err := settleLiveTurn(t, database, ctx, lease, successfulSettlementObservation(workflow.TurnOutcomeChangeProposalReady, proposal)); err == nil {
 			t.Fatal("SettleAgentTurn() action conflict error = nil")
 		}
 		assertSettlementRolledBack(t, pool, ctx, fixture.workflowID, lease.ID, workflow.StateDeveloping)
@@ -965,7 +965,7 @@ func TestSettlementFailsClosedWhenWorkflowDefinitionIsIncompatible(t *testing.T)
 		t.Fatal(err)
 	}
 
-	settled, err := databases[0].SettleAgentTurn(ctx, lease, failedSettlementObservation("runtime completed under an old Definition"))
+	settled, err := settleLiveTurn(t, databases[0], ctx, lease, failedSettlementObservation("runtime completed under an old Definition"))
 	if err != nil {
 		t.Fatalf("SettleAgentTurn() error = %v", err)
 	}
@@ -1007,7 +1007,7 @@ func TestPendingEventCausalReplayIsSerializedAcrossStores(t *testing.T) {
 	review := &workflow.ReviewIdentity{ID: 82801, NodeID: "PRR_828", ChangeProposalID: proposal.PullRequestID, ActorID: 82802, HeadSHA: "head-1"}
 	observation := successfulSettlementObservation(workflow.TurnOutcomeApproved, proposal)
 	observation.Review, observation.AuthorizedReviewerActorID = review, review.ActorID
-	settled, err := databases[0].SettleAgentTurn(ctx, turnLease, observation)
+	settled, err := settleLiveTurn(t, databases[0], ctx, turnLease, observation)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1339,21 +1339,30 @@ WHERE turn.id = $1`, lease.ID, lease.JobLease.ID, lease.JobLease.Attempt).Scan(
 	}
 }
 
+// assertSettlementRolledBack requires that a refused live settlement wrote
+// nothing: either publication was refused and the execution lease still owns
+// the Turn, or the published result is still pending delivery.
 func assertSettlementRolledBack(t *testing.T, pool *pgxpool.Pool, ctx context.Context, workflowID, turnID string, state workflow.State) {
 	t.Helper()
-	var storedState, turnStatus, jobStatus string
+	var storedState, turnStatus, jobStatus, resultStatus string
 	var active bool
 	var settlements int
 	if err := pool.QueryRow(ctx, `
 SELECT workflow.status, turn.status, turn.active, job.status,
+       COALESCE((SELECT result.status FROM jobs AS result
+                 WHERE result.agent_turn_id = turn.id AND result.execution_epoch = turn.execution_epoch
+                   AND result.kind = 'CONSUME_AGENT_TURN_RESULT'), ''),
        (SELECT count(*) FROM agent_turn_settlements WHERE agent_turn_id = turn.id)
 FROM workflows AS workflow
 JOIN agent_turns AS turn ON turn.workflow_id = workflow.id AND turn.id = $2
 JOIN jobs AS job ON job.agent_turn_id = turn.id AND job.kind = 'RUN_AGENT_TURN'
-WHERE workflow.id = $1`, workflowID, turnID).Scan(&storedState, &turnStatus, &active, &jobStatus, &settlements); err != nil {
+WHERE workflow.id = $1`, workflowID, turnID).Scan(&storedState, &turnStatus, &active, &jobStatus, &resultStatus, &settlements); err != nil {
 		t.Fatal(err)
 	}
-	if storedState != string(state) || turnStatus != string(store.AgentTurnSettling) || !active || jobStatus != string(store.JobLeased) || settlements != 0 {
-		t.Errorf("rollback = Workflow %s, Turn %s/%t, Job %s, settlements %d", storedState, turnStatus, active, jobStatus, settlements)
+	unpublished := jobStatus == string(store.JobLeased) && resultStatus == ""
+	pending := jobStatus == string(store.JobSucceeded) && (resultStatus == string(store.JobLeased) || resultStatus == string(store.JobAvailable))
+	if storedState != string(state) || turnStatus != string(store.AgentTurnSettling) || !active || !unpublished && !pending || settlements != 0 {
+		t.Errorf("rollback = Workflow %s, Turn %s/%t, execution Job %s, result Job %q, settlements %d",
+			storedState, turnStatus, active, jobStatus, resultStatus, settlements)
 	}
 }

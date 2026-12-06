@@ -176,13 +176,13 @@ func TestRecoveredPRRequestsReviewWithoutOpeningDuplicate(t *testing.T) {
 		t.Fatal(err)
 	}
 	observation, err := reconciler.Reconcile(ctx, agentturn.OutcomeReconciliation{
-		Lease: nextLease, Execution: bound, PromptResponse: &agent.Outcome{Admitted: true, Status: agent.Completed},
+		Lease: nextLease, Delivery: liveResultDelivery(t, database, ctx, nextLease), Execution: bound, PromptResponse: &agent.Outcome{Admitted: true, Status: agent.Completed},
 		RepositoryCredential: "developer-token", Capture: capture,
 	})
 	if err != nil || observation.Outcome != workflow.TurnOutcomeChangeProposalReady || observation.Completion.Status != store.AgentTurnSucceeded {
 		t.Fatalf("recovered PR handoff = %#v, error %v", observation, err)
 	}
-	settled, err := database.SettleAgentTurn(ctx, nextLease, observation)
+	settled, err := settleLiveTurn(t, database, ctx, nextLease, observation)
 	if err != nil || settled.State != workflow.StateReviewing || settled.ChangeProposalID == "" || github.openCallCount() != 1 {
 		t.Fatalf("recovered PR settlement = %#v, error %v, PR opens %d", settled, err, github.openCallCount())
 	}
@@ -201,7 +201,7 @@ func TestPublicationConflictCanHandOffBeforeRuntimeAndMutationAdmission(t *testi
 	if err := database.CloseMutationAdmission(ctx, lease); err != nil {
 		t.Fatal(err)
 	}
-	settled, err := database.SettleAgentTurn(ctx, lease, store.AgentTurnSettlementObservation{
+	settled, err := settleLiveTurn(t, database, ctx, lease, store.AgentTurnSettlementObservation{
 		ObservedAt: time.Now().UTC(), Outcome: workflow.TurnOutcomeBlocked,
 		Diagnostic: "publication_conflict: unproven Pull Request",
 		Completion: store.AgentTurnCompletion{Status: store.AgentTurnSucceeded},

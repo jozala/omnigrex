@@ -98,7 +98,7 @@ func TestGatewayRestoresAncestorPublicationReplayForFreshOutcomeReconciliation(t
 	if err := database.CloseMutationAdmission(ctx, retryLease); err != nil {
 		t.Fatal(err)
 	}
-	ledger, err := database.ListAgentTurnMutationInvocations(ctx, retryLease)
+	ledger, err := listLiveTurnMutations(t, database, ctx, retryLease)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestGatewayRestoresAncestorPublicationReplayForFreshOutcomeReconciliation(t
 		t.Fatal(err)
 	}
 	observation, err := reconciler.Reconcile(ctx, agentturn.OutcomeReconciliation{
-		Lease: retryLease, Execution: retryExecution, PromptResponse: &agent.Outcome{Admitted: true, Status: agent.Completed},
+		Lease: retryLease, Delivery: liveResultDelivery(t, database, ctx, retryLease), Execution: retryExecution, PromptResponse: &agent.Outcome{Admitted: true, Status: agent.Completed},
 		RepositoryCredential: "developer-token", Capture: capture,
 	})
 	if err != nil {
@@ -131,7 +131,7 @@ func TestGatewayRestoresAncestorPublicationReplayForFreshOutcomeReconciliation(t
 		observation.ChangeProposal == nil || observation.ChangeProposal.HeadSHA != finalHead || github.getCallCount() != 2 {
 		t.Fatalf("fresh replay outcome = %#v, GitHub gets %d", observation, github.getCallCount())
 	}
-	settled, err := database.SettleAgentTurn(ctx, retryLease, observation)
+	settled, err := settleLiveTurn(t, database, ctx, retryLease, observation)
 	if err != nil || settled.ChangeProposalID == "" || settled.State != workflow.StateReviewing {
 		t.Fatalf("ancestor publication association = %#v, %v", settled, err)
 	}
@@ -499,7 +499,7 @@ func TestGatewaySignedReviewerReviewReconcilesToWorkflowOutcome(t *testing.T) {
 	if err := database.CloseMutationAdmission(ctx, lease); err != nil {
 		t.Fatal(err)
 	}
-	ledger, err := database.ListAgentTurnMutationInvocations(ctx, lease)
+	ledger, err := listLiveTurnMutations(t, database, ctx, lease)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -517,7 +517,7 @@ func TestGatewaySignedReviewerReviewReconcilesToWorkflowOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 	observation, err := reconciler.Reconcile(ctx, agentturn.OutcomeReconciliation{
-		Lease: lease, Execution: execution, PromptResponse: &agent.Outcome{Admitted: true, Status: agent.Completed},
+		Lease: lease, Delivery: liveResultDelivery(t, database, ctx, lease), Execution: execution, PromptResponse: &agent.Outcome{Admitted: true, Status: agent.Completed},
 		RepositoryCredential: "developer-token", ReviewerRepositoryCredential: "reviewer-token",
 	})
 	if err != nil {
@@ -528,7 +528,7 @@ func TestGatewaySignedReviewerReviewReconcilesToWorkflowOutcome(t *testing.T) {
 		observation.AuthorizedReviewerActorID != 9702 || observation.ChangeProposal == nil {
 		t.Fatalf("gateway-signed REQUEST_CHANGES outcome = %#v, want successful CHANGES_REQUESTED settlement", observation)
 	}
-	settled, err := database.SettleAgentTurn(ctx, lease, observation)
+	settled, err := settleLiveTurn(t, database, ctx, lease, observation)
 	if err != nil {
 		t.Fatalf("SettleAgentTurn() signed review error = %v", err)
 	}

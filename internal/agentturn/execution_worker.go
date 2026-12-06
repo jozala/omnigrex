@@ -30,7 +30,7 @@ var ErrInvalidExecutionWorker = errors.New("invalid Agent Turn execution Worker"
 
 const finalizationAttemptLimit = 3
 
-// ExecutionWorkerStore is the durable execution, mutation-barrier, and settlement boundary.
+// ExecutionWorkerStore is the durable execution, mutation-barrier, and result publication boundary.
 type ExecutionWorkerStore interface {
 	ClaimAndAcquireAgentTurn(context.Context, string, time.Duration, int) (store.AgentTurnLease, bool, error)
 	RefreshAgentTurnLease(context.Context, store.AgentTurnLease, time.Duration) (store.AgentTurnLease, error)
@@ -42,7 +42,7 @@ type ExecutionWorkerStore interface {
 	FailMutation(context.Context, store.AgentTurnLease, string, error) error
 	MarkMutationUnknown(context.Context, store.AgentTurnLease, string, error) error
 	BeginAgentTurnRecovery(context.Context, store.AgentTurnLease) (store.AgentTurnRecovery, error)
-	SettleAgentTurn(context.Context, store.AgentTurnLease, store.AgentTurnSettlementObservation) (store.AgentTurnSettlement, error)
+	PublishAgentTurnResult(context.Context, store.AgentTurnLease, store.AgentTurnTechnicalResult) (store.AgentTurnResult, error)
 }
 
 // DefaultBranchResolver observes the current default branch with the selected Role credential.
@@ -90,7 +90,6 @@ type ExecutionWorkerDependencies struct {
 	ReviewerCredentials  RepositoryCredentialProvider
 	DefaultBranch        DefaultBranchResolver
 	Launcher             ExecutionLauncher
-	Outcomes             ExecutionOutcomeReconciler
 	Workspace            ExecutionWorkspace
 	PublicationRecovery  ExecutionPublicationRecovery
 	Policies             role.PolicyCatalog
@@ -125,7 +124,6 @@ type ExecutionWorker struct {
 	reviewerCredentials  RepositoryCredentialProvider
 	defaultBranch        DefaultBranchResolver
 	launcher             ExecutionLauncher
-	outcomes             ExecutionOutcomeReconciler
 	workspace            ExecutionWorkspace
 	publicationRecovery  ExecutionPublicationRecovery
 	policies             role.PolicyCatalog
@@ -150,8 +148,7 @@ func (*ExecutionWorker) GoString() string { return "agentturn.ExecutionWorker{<c
 func NewExecutionWorker(dependencies ExecutionWorkerDependencies, config ExecutionWorkerConfig) (*ExecutionWorker, error) {
 	if nilDependency(dependencies.Store) || nilDependency(dependencies.DeveloperCredentials) ||
 		nilDependency(dependencies.ReviewerCredentials) || nilDependency(dependencies.DefaultBranch) ||
-		nilDependency(dependencies.Launcher) ||
-		nilDependency(dependencies.Outcomes) || nilDependency(dependencies.Workspace) ||
+		nilDependency(dependencies.Launcher) || nilDependency(dependencies.Workspace) ||
 		nilDependency(dependencies.PublicationRecovery) {
 		return nil, fmt.Errorf("%w: dependency is nil", ErrInvalidExecutionWorker)
 	}
@@ -188,7 +185,7 @@ func NewExecutionWorker(dependencies ExecutionWorkerDependencies, config Executi
 		subscription: dependencies.Subscription,
 		store:        dependencies.Store, developerCredentials: dependencies.DeveloperCredentials,
 		reviewerCredentials: dependencies.ReviewerCredentials, defaultBranch: dependencies.DefaultBranch,
-		launcher: dependencies.Launcher, outcomes: dependencies.Outcomes,
+		launcher:  dependencies.Launcher,
 		workspace: dependencies.Workspace, publicationRecovery: dependencies.PublicationRecovery,
 		policies: dependencies.Policies, definition: dependencies.Definition, claimOwner: config.ClaimOwner, leaseDuration: config.LeaseDuration,
 		heartbeatInterval: config.HeartbeatInterval, idlePollInterval: config.IdlePollInterval,
@@ -199,7 +196,8 @@ func NewExecutionWorker(dependencies ExecutionWorkerDependencies, config Executi
 	}, nil
 }
 
-// ProcessNext atomically claims, executes, and durably settles at most one Agent Turn.
+// ProcessNext atomically claims and executes at most one Agent Turn and
+// durably publishes its technical result for the registered result consumer.
 func (worker *ExecutionWorker) ProcessNext(ctx context.Context) (processed bool, err error) {
 	lease, acquired, err := worker.store.ClaimAndAcquireAgentTurn(ctx, worker.claimOwner, worker.leaseDuration, worker.concurrencyLimit)
 	if err != nil {
@@ -472,7 +470,7 @@ func (worker *ExecutionWorker) execute(workCtx, leaseCtx context.Context, heartb
 	if promptClassification == "" && subscriptionPromptFailure(ClassifyPromptError(operationErr)) {
 		promptClassification = ClassifyPromptError(operationErr)
 	}
-	return worker.finalize(leaseCtx, *lease, execution, repositoryCredential, *secrets, runtime, promptResponse, promptClassification, promptProviderDiagnostic, operationErr)
+	return worker.finalize(leaseCtx, *lease, execution, *secrets, runtime, promptResponse, promptClassification, promptProviderDiagnostic, operationErr)
 }
 
 func (worker *ExecutionWorker) finalizePublicationConflict(ctx context.Context, lease store.AgentTurnLease) (bool, error) {
@@ -482,23 +480,35 @@ func (worker *ExecutionWorker) finalizePublicationConflict(ctx context.Context, 
 	}); err != nil {
 		return false, fmt.Errorf("close conflicting publication turn: %w", err)
 	}
-	observation := store.AgentTurnSettlementObservation{
-		ObservedAt: time.Now().UTC(), Outcome: workflow.TurnOutcomeBlocked,
-		Diagnostic: "publication_conflict: an existing branch or Pull Request does not match this Participant's recorded publication",
-		Completion: store.AgentTurnCompletion{Status: store.AgentTurnSucceeded},
-	}
-	err := worker.retryBoundedFinalization(ctx, func(ctx context.Context) error {
-		_, err := worker.store.SettleAgentTurn(ctx, lease, observation)
-		return err
-	})
-	if err != nil {
-		recoveryErr := worker.beginAgentTurnRecovery(ctx, lease)
-		return recoveryErr == nil, errors.Join(fmt.Errorf("settle publication conflict: %w", err), recoveryErr)
-	}
-	return true, nil
+	return worker.publish(ctx, lease, store.AgentTurnTechnicalResult{PublicationConflict: true}, nil)
 }
 
-func (worker *ExecutionWorker) finalize(leaseCtx context.Context, lease store.AgentTurnLease, execution store.AgentTurnExecutionContext, repositoryCredential string, diagnosticSecrets []string, runtime ExecutionRuntime, promptResponse *agent.Outcome, promptClassification PromptErrorClassification, promptProviderDiagnostic *agent.ProviderDiagnostic, operationErr error) (bool, error) {
+// publish hands the stopped, drained execution's technical result to the
+// result consumer. The worker never interprets it: Workflow policy belongs to
+// the consumer under the result-ready job's own authority.
+func (worker *ExecutionWorker) publish(leaseCtx context.Context, lease store.AgentTurnLease, technical store.AgentTurnTechnicalResult, executionErr error) (bool, error) {
+	publishErr := worker.retryBoundedFinalization(leaseCtx, func(ctx context.Context) error {
+		_, err := worker.store.PublishAgentTurnResult(ctx, lease, technical)
+		return err
+	})
+	if publishErr == nil {
+		return true, executionErr
+	}
+	if lostLease(leaseCtx, publishErr) {
+		// A publication whose acknowledgment was lost still transferred
+		// ownership; otherwise expired-execution recovery owns the Turn.
+		return true, errors.Join(executionErr, fmt.Errorf("publish Agent Turn result: %w", publishErr))
+	}
+	recoveryErr := worker.beginAgentTurnRecovery(leaseCtx, lease)
+	released := recoveryErr == nil || errors.Is(recoveryErr, store.ErrAgentTurnFenceLost)
+	return released, errors.Join(
+		executionErr,
+		fmt.Errorf("publish Agent Turn result: %w", publishErr),
+		wrapExecutionError("begin Agent Turn recovery", recoveryErr),
+	)
+}
+
+func (worker *ExecutionWorker) finalize(leaseCtx context.Context, lease store.AgentTurnLease, execution store.AgentTurnExecutionContext, diagnosticSecrets []string, runtime ExecutionRuntime, promptResponse *agent.Outcome, promptClassification PromptErrorClassification, promptProviderDiagnostic *agent.ProviderDiagnostic, operationErr error) (bool, error) {
 	if lostLease(leaseCtx, operationErr) {
 		return false, errors.Join(operationErr, worker.cleanupWithoutFence(leaseCtx, runtime))
 	}
@@ -553,32 +563,26 @@ func (worker *ExecutionWorker) finalize(leaseCtx context.Context, lease store.Ag
 		return false, combinedErr
 	}
 
-	// The launch-time repository credential is retained only as
-	// diagnostic-only redaction material. Final GitHub observations acquire
-	// current operation-scoped credentials inside the outcome reconciler.
-	reconciliation := OutcomeReconciliation{
-		Lease: lease, Execution: execution, RepositoryCredential: repositoryCredential,
-	}
 	// Cleanup confirms stop, seals terminal evidence, and removes execution
 	// resources. Never resolve evidence before that barrier has succeeded.
 	// A missing capture is relevant only to outcomes needing Developer evidence.
+	technical := store.AgentTurnTechnicalResult{PromptProviderDiagnostic: promptProviderDiagnostic}
 	captureErr := worker.withFinalizationTimeout(leaseCtx, func(ctx context.Context) error {
 		capture, err := worker.workspace.TerminalCapture(ctx, runtimeKey(execution))
 		if err == nil {
-			reconciliation.Capture = capture
+			technical.Capture = capture
 		}
 		return err
 	})
 	if lostLease(leaseCtx, captureErr) {
 		return false, errors.Join(combinedErr, store.ErrAgentTurnFenceLost)
 	}
-	var corroborationFailure *TerminalCorroborationFailure
-	reconciliation.OnCorroborationFailure = func(failure TerminalCorroborationFailure) {
-		corroborationFailure = &failure
-	}
-	reconciliation.PromptProviderDiagnostic = promptProviderDiagnostic
 	if promptResponse != nil {
-		reconciliation.PromptResponse = promptResponse
+		response := *promptResponse
+		// The budget summary is untrusted Agent text; launch credentials never
+		// reach the durable checkpoint.
+		response.BudgetSummary = redactSecrets(response.BudgetSummary, diagnosticSecrets)
+		technical.PromptResponse = &response
 	} else {
 		classification := promptClassification
 		if classification == "" {
@@ -587,79 +591,14 @@ func (worker *ExecutionWorker) finalize(leaseCtx context.Context, lease store.Ag
 				classification = ClassifyPromptError(operationErr)
 			}
 		}
-		reconciliation.PromptError = classification
+		technical.PromptError = string(classification)
 		if errors.Is(operationErr, ErrRuntimeOOMKilled) {
-			reconciliation.PromptDiagnostic = store.RuntimeOOMDiagnostic
+			technical.PromptDiagnostic = store.RuntimeOOMDiagnostic
 		} else {
-			reconciliation.PromptDiagnostic = sanitizeLaunchError(combinedErr, diagnosticSecrets).Error()
+			technical.PromptDiagnostic = sanitizeLaunchError(combinedErr, diagnosticSecrets).Error()
 		}
 	}
-	var observation store.AgentTurnSettlementObservation
-	reconcileErr := worker.retryBoundedFinalization(leaseCtx, func(ctx context.Context) error {
-		var err error
-		observation, err = worker.outcomes.Reconcile(ctx, reconciliation)
-		return err
-	})
-	if errors.Is(reconcileErr, store.ErrAgentTurnMutationsUnsettled) {
-		recoveryErr := worker.beginAgentTurnRecovery(leaseCtx, lease)
-		return recoveryErr == nil, errors.Join(combinedErr, reconcileErr, recoveryErr)
-	}
-	if reconcileErr != nil {
-		if lostLease(leaseCtx, reconcileErr) {
-			return false, errors.Join(combinedErr, fmt.Errorf("reconcile Agent Turn outcome: %w", reconcileErr))
-		}
-		recoveryErr := worker.beginAgentTurnRecovery(leaseCtx, lease)
-		return recoveryErr == nil, errors.Join(
-			combinedErr,
-			fmt.Errorf("reconcile Agent Turn outcome: %w", reconcileErr),
-			wrapExecutionError("begin Agent Turn recovery", recoveryErr),
-		)
-	}
-	observeSettlement(leaseCtx, observation)
-	if corroborationFailure != nil && observation.Outcome == workflow.TurnOutcomeInfrastructureFailed &&
-		(corroborationFailure.Retryable || corroborationFailure.Prerequisite) {
-		starter, ok := worker.store.(interface {
-			BeginTerminalCorroboration(context.Context, store.AgentTurnLease, string, json.RawMessage, string, string) (store.TerminalCorroboration, error)
-		})
-		if ok {
-			promptOutcome := encodedPromptOutcome(reconciliation.PromptResponse)
-			var pending store.TerminalCorroboration
-			checkpointErr := worker.retryBoundedFinalization(leaseCtx, func(ctx context.Context) error {
-				var err error
-				pending, err = starter.BeginTerminalCorroboration(ctx, lease, corroborationFailure.SourceInvocationID,
-					promptOutcome, string(reconciliation.PromptError), corroborationFailure.Code)
-				return err
-			})
-			if checkpointErr == nil && pending.VerificationJobID != "" {
-				return true, combinedErr
-			}
-			if checkpointErr != nil {
-				recoveryErr := worker.beginAgentTurnRecovery(leaseCtx, lease)
-				return recoveryErr == nil, errors.Join(combinedErr, checkpointErr, recoveryErr)
-			}
-		}
-	}
-	settleErr := worker.retryBoundedFinalization(leaseCtx, func(ctx context.Context) error {
-		_, err := worker.store.SettleAgentTurn(ctx, lease, observation)
-		return err
-	})
-	if settleErr != nil {
-		if lostLease(leaseCtx, settleErr) {
-			return true, errors.Join(combinedErr, fmt.Errorf("settle Agent Turn: %w", settleErr))
-		}
-		recoveryErr := worker.beginAgentTurnRecovery(leaseCtx, lease)
-		released := recoveryErr == nil || errors.Is(recoveryErr, store.ErrAgentTurnFenceLost)
-		return released, errors.Join(
-			combinedErr,
-			fmt.Errorf("settle Agent Turn: %w", settleErr),
-			wrapExecutionError("begin Agent Turn recovery", recoveryErr),
-		)
-	}
-	var budgetEvidence agent.OutcomeEvidence
-	if json.Unmarshal(observation.Completion.Outcome, &budgetEvidence) == nil && budgetEvidence.StepBudgetExhausted {
-		telemetry.RecordBudgetHandoff(leaseCtx, string(execution.Participant.Role))
-	}
-	return true, combinedErr
+	return worker.publish(leaseCtx, lease, technical, combinedErr)
 }
 
 type executionHeartbeat struct {

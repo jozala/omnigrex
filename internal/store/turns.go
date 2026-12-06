@@ -1026,28 +1026,42 @@ func (store *Store) WithAgentTurnCleanupFence(ctx context.Context, lease AgentTu
 func (store *Store) GetAgentTurnExecutionContext(ctx context.Context, lease AgentTurnLease) (AgentTurnExecutionContext, error) {
 	var execution AgentTurnExecutionContext
 	err := store.withLockedAgentTurnLeaseStatus(ctx, lease, "get Agent Turn execution context", true, func(tx pgx.Tx, turn lockedTurn) error {
-		if err := tx.QueryRow(ctx, `
+		var err error
+		execution, err = loadAgentTurnExecutionContextTx(ctx, tx, lease.JobLease.WorkflowID, turn)
+		return err
+	})
+	if err != nil {
+		return AgentTurnExecutionContext{}, err
+	}
+	return execution, nil
+}
+
+// loadAgentTurnExecutionContextTx reads the immutable execution context of a
+// locked Turn whose participant identity was bound by the caller's authority.
+func loadAgentTurnExecutionContextTx(ctx context.Context, tx pgx.Tx, workflowID string, turn lockedTurn) (AgentTurnExecutionContext, error) {
+	var execution AgentTurnExecutionContext
+	if err := tx.QueryRow(ctx, `
 SELECT id::text, repository_id, repository_owner, repository_name, issue_id, issue_number
-FROM workflows WHERE id = $1`, lease.JobLease.WorkflowID).Scan(
-			&execution.WorkflowID, &execution.Repository.ID, &execution.Repository.Owner,
-			&execution.Repository.Name, &execution.Issue.ID, &execution.Issue.Number,
-		); err != nil {
-			return err
-		}
-		participant, err := scanAgentParticipant(tx.QueryRow(ctx, agentParticipantSelect+` WHERE id = $1`, lease.AgentParticipantID))
-		if err != nil {
-			return err
-		}
-		session, err := scanAgentSession(tx.QueryRow(ctx, agentSessionSelect+` WHERE id = $1`, lease.AgentSessionID))
-		if err != nil {
-			return err
-		}
-		execution.Participant = participant
-		execution.Session = session
-		execution.Turn = turn.AgentTurn
-		if turn.RetryOfTurnID != "" {
-			prior := &AgentTurnPriorTerminalIntent{}
-			err := tx.QueryRow(ctx, `
+FROM workflows WHERE id = $1`, workflowID).Scan(
+		&execution.WorkflowID, &execution.Repository.ID, &execution.Repository.Owner,
+		&execution.Repository.Name, &execution.Issue.ID, &execution.Issue.Number,
+	); err != nil {
+		return AgentTurnExecutionContext{}, err
+	}
+	participant, err := scanAgentParticipant(tx.QueryRow(ctx, agentParticipantSelect+` WHERE id = $1`, turn.AgentParticipantID))
+	if err != nil {
+		return AgentTurnExecutionContext{}, err
+	}
+	session, err := scanAgentSession(tx.QueryRow(ctx, agentSessionSelect+` WHERE id = $1`, turn.AgentSessionID))
+	if err != nil {
+		return AgentTurnExecutionContext{}, err
+	}
+	execution.Participant = participant
+	execution.Session = session
+	execution.Turn = turn.AgentTurn
+	if turn.RetryOfTurnID != "" {
+		prior := &AgentTurnPriorTerminalIntent{}
+		err := tx.QueryRow(ctx, `
 WITH RECURSIVE ancestors (id) AS (
     SELECT retry_of_turn_id FROM agent_turns WHERE id = $1
     UNION ALL
@@ -1069,9 +1083,9 @@ WHERE source.workflow_attempt_id = $2 AND source.agent_session_id = $3
         AND source.last_error NOT LIKE 'Agent prompt returned an invalid outcome%'))
   AND mutation.kind = 'MUTATION' AND mutation.state = 'SUCCEEDED'
   AND mutation.tool_name IN ('request_review', 'submit_review')
-	  AND (SELECT count(DISTINCT CASE WHEN terminal.tool_name = 'confirm_prior_terminal_intent'
-	                  THEN COALESCE(terminal.result->>'source_invocation_id', terminal.id::text)
-	                  ELSE terminal.id::text END) FROM ancestors AS prior_turn
+  AND (SELECT count(DISTINCT CASE WHEN terminal.tool_name = 'confirm_prior_terminal_intent'
+                  THEN COALESCE(terminal.result->>'source_invocation_id', terminal.id::text)
+                  ELSE terminal.id::text END) FROM ancestors AS prior_turn
        JOIN tool_invocations AS terminal ON terminal.agent_turn_id = prior_turn.id
        WHERE terminal.kind = 'MUTATION' AND terminal.state = 'SUCCEEDED'
          AND terminal.tool_name IN ('complete_planning', 'request_clarification', 'request_review', 'submit_review', 'report_blocked', 'confirm_prior_terminal_intent')
@@ -1082,17 +1096,17 @@ WHERE source.workflow_attempt_id = $2 AND source.agent_session_id = $3
   AND NOT EXISTS (SELECT 1 FROM agent_turn_corroborations AS checkpoint
                   WHERE checkpoint.agent_turn_id = source.id)
 ORDER BY source.turn_number DESC, mutation.invocation_number DESC LIMIT 1`,
-				turn.ID, turn.WorkflowAttemptID, turn.AgentSessionID, turn.operationLineageID).Scan(
-				&prior.SourceInvocationID, &prior.SourceTurnID, &prior.ToolName, &prior.ExpectedHeadSHA)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-			if err == nil {
-				execution.PriorTerminalIntent = prior
-			}
-			if execution.PriorTerminalIntent == nil && participant.Role == workflow.RoleReviewer {
-				unconfirmable := &AgentTurnPriorTerminalIntent{}
-				err := tx.QueryRow(ctx, `
+			turn.ID, turn.WorkflowAttemptID, turn.AgentSessionID, turn.operationLineageID).Scan(
+			&prior.SourceInvocationID, &prior.SourceTurnID, &prior.ToolName, &prior.ExpectedHeadSHA)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return AgentTurnExecutionContext{}, err
+		}
+		if err == nil {
+			execution.PriorTerminalIntent = prior
+		}
+		if execution.PriorTerminalIntent == nil && participant.Role == workflow.RoleReviewer {
+			unconfirmable := &AgentTurnPriorTerminalIntent{}
+			err := tx.QueryRow(ctx, `
 WITH RECURSIVE ancestors (id) AS (
     SELECT retry_of_turn_id FROM agent_turns WHERE id = $1
     UNION ALL
@@ -1107,59 +1121,54 @@ WHERE source.workflow_attempt_id = $2 AND source.agent_session_id = $3
   AND mutation.state = 'SUCCEEDED' AND mutation.tool_name = 'submit_review'
   AND mutation.expected_sha = $5
 ORDER BY source.turn_number DESC, mutation.invocation_number DESC LIMIT 1`,
-					turn.ID, turn.WorkflowAttemptID, turn.AgentSessionID, turn.operationLineageID,
-					turn.ExpectedHeadSHA).Scan(&unconfirmable.SourceInvocationID, &unconfirmable.SourceTurnID,
-					&unconfirmable.ToolName, &unconfirmable.ExpectedHeadSHA)
-				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-					return err
-				}
-				if err == nil {
-					execution.PriorReviewRequiresHuman = unconfirmable
-				}
+				turn.ID, turn.WorkflowAttemptID, turn.AgentSessionID, turn.operationLineageID,
+				turn.ExpectedHeadSHA).Scan(&unconfirmable.SourceInvocationID, &unconfirmable.SourceTurnID,
+				&unconfirmable.ToolName, &unconfirmable.ExpectedHeadSHA)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return AgentTurnExecutionContext{}, err
+			}
+			if err == nil {
+				execution.PriorReviewRequiresHuman = unconfirmable
 			}
 		}
+	}
 
-		if lease.ChangeProposalID == "" {
-			publication := &AgentTurnPublication{}
-			err := tx.QueryRow(ctx, `
+	if turn.ChangeProposalID == "" {
+		publication := &AgentTurnPublication{}
+		err := tx.QueryRow(ctx, `
 SELECT head_ref, head_sha, base_ref, COALESCE(pull_request_id, 0), COALESCE(pull_request_number, 0),
        COALESCE(pull_request_node_id, ''), source_publish_mutation_id::text,
        COALESCE(source_open_pr_mutation_id::text, '')
-FROM agent_turn_publications WHERE agent_turn_id = $1 AND execution_epoch = $2`, lease.ID, lease.ExecutionEpoch).Scan(
-				&publication.HeadRef, &publication.HeadSHA, &publication.BaseRef,
-				&publication.PullRequestID, &publication.PullRequestNumber, &publication.PullRequestNodeID,
-				&publication.SourcePublishMutationID, &publication.SourceOpenPRMutationID)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			execution.Publication = publication
-			return nil
+FROM agent_turn_publications WHERE agent_turn_id = $1 AND execution_epoch = $2`, turn.ID, turn.ExecutionEpoch).Scan(
+			&publication.HeadRef, &publication.HeadSHA, &publication.BaseRef,
+			&publication.PullRequestID, &publication.PullRequestNumber, &publication.PullRequestNodeID,
+			&publication.SourcePublishMutationID, &publication.SourceOpenPRMutationID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return execution, nil
 		}
-		proposal := &AgentTurnChangeProposal{}
-		if err := tx.QueryRow(ctx, `
+		if err != nil {
+			return AgentTurnExecutionContext{}, err
+		}
+		execution.Publication = publication
+		return execution, nil
+	}
+	proposal := &AgentTurnChangeProposal{}
+	if err := tx.QueryRow(ctx, `
 SELECT id::text, pull_request_id, pull_request_number, base_ref, base_sha, head_ref, head_sha
 FROM change_proposals
 WHERE id = $1 AND workflow_id = $2 AND repository_id = $3 AND active`,
-			lease.ChangeProposalID, execution.WorkflowID, execution.Repository.ID,
-		).Scan(&proposal.ID, &proposal.PullRequestID, &proposal.PullRequestNumber,
-			&proposal.BaseRef, &proposal.BaseSHA, &proposal.HeadRef, &proposal.HeadSHA); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrAgentTurnFenceLost
-			}
-			return err
+		turn.ChangeProposalID, execution.WorkflowID, execution.Repository.ID,
+	).Scan(&proposal.ID, &proposal.PullRequestID, &proposal.PullRequestNumber,
+		&proposal.BaseRef, &proposal.BaseSHA, &proposal.HeadRef, &proposal.HeadSHA); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return AgentTurnExecutionContext{}, ErrAgentTurnFenceLost
 		}
-		if proposal.HeadSHA != lease.ExpectedHeadSHA {
-			return ErrAgentTurnFenceLost
-		}
-		execution.ChangeProposal = proposal
-		return nil
-	})
-	if err != nil {
 		return AgentTurnExecutionContext{}, err
 	}
+	if proposal.HeadSHA != turn.ExpectedHeadSHA {
+		return AgentTurnExecutionContext{}, ErrAgentTurnFenceLost
+	}
+	execution.ChangeProposal = proposal
 	return execution, nil
 }
 
@@ -1494,41 +1503,6 @@ ORDER BY invocation_number`, lease.ID, lease.ExecutionEpoch)
 			mutation, err := scanMutation(rows)
 			if err != nil {
 				return err
-			}
-			mutations = append(mutations, mutation)
-		}
-		return rows.Err()
-	})
-	return mutations, err
-}
-
-// ListAgentTurnMutationInvocations returns the complete terminal mutation ledger for the exact live turn.
-// Mutation admission must already be closed, and any nonterminal invocation rejects the read.
-func (store *Store) ListAgentTurnMutationInvocations(ctx context.Context, lease AgentTurnLease) ([]MutationReservation, error) {
-	var mutations []MutationReservation
-	err := store.withLockedAgentTurnLeaseOptions(ctx, lease, "list Agent Turn mutation invocations", false, true, func(tx pgx.Tx, turn lockedTurn) error {
-		if turn.MutationAdmissionOpen || turn.Status != AgentTurnSettling && turn.Status != AgentTurnReconciling {
-			return ErrMutationAdmissionClosed
-		}
-		var unsettled bool
-		if err := tx.QueryRow(ctx, unsettledMutationsForTurnSQL, lease.ID, lease.ExecutionEpoch).Scan(&unsettled); err != nil {
-			return err
-		}
-		if unsettled {
-			return ErrAgentTurnMutationsUnsettled
-		}
-		rows, err := tx.Query(ctx, mutationLedgerSelect, lease.ID, lease.ExecutionEpoch)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			mutation, err := scanMutation(rows)
-			if err != nil {
-				return err
-			}
-			if mutation.State != MutationSucceeded && mutation.State != MutationFailed {
-				return ErrAgentTurnMutationsUnsettled
 			}
 			mutations = append(mutations, mutation)
 		}

@@ -40,7 +40,7 @@ func TestCorroborationContextConflictCanCompleteDeterministicHandoff(t *testing.
 	if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, lease, "completed", ""); err != nil {
 		t.Fatal(err)
 	}
-	checkpoint, err := database.BeginTerminalCorroboration(ctx, lease, mutation.ID,
+	checkpoint, err := handLiveTurnToCorroboration(t, database, ctx, lease, mutation.ID,
 		json.RawMessage(`{"admitted":true,"status":"completed"}`), "", "transient_transport")
 	if err != nil {
 		t.Fatal(err)

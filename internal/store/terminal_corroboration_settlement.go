@@ -19,7 +19,7 @@ import (
 // SettleTerminalCorroboration applies an original Turn's proven outcome under
 // the exact leased verifier authority. The completed execution job is never
 // reopened, and the Runtime Process has already stopped.
-// This transaction intentionally parallels SettleAgentTurn's outcome/actions,
+// This transaction intentionally parallels ConsumeAgentTurnResult's outcome/actions,
 // but its stopped-process and completed-execution-job fences must stay distinct.
 func (store *Store) SettleTerminalCorroboration(ctx context.Context, lease JobLease, observation AgentTurnSettlementObservation) (AgentTurnSettlement, error) {
 	return store.settleTerminalCorroboration(ctx, lease, observation, "")

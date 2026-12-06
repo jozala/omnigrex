@@ -390,7 +390,9 @@ FOR UPDATE`, lease.ID, lease.LeaseToken, lease.Attempt).Scan(&kind, &live)
 	if err != nil {
 		return fmt.Errorf("lock %s: %w", action, err)
 	}
-	if kind == RunAgentTurnJobKind || isAgentTurnRecoveryJob(kind) && action != "heartbeat job" {
+	// Result delivery is acknowledged only by its consumption, corroboration
+	// hand-off, or delivery failure acknowledgement, never by a generic one.
+	if kind == RunAgentTurnJobKind || (isAgentTurnRecoveryJob(kind) || kind == ConsumeAgentTurnResultJobKind) && action != "heartbeat job" {
 		return ErrAgentTurnJobRequiresTurnFence
 	}
 	if action == "complete job" && isFencedWorkflowJob(kind) {

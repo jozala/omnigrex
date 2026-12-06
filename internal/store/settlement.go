@@ -111,41 +111,46 @@ type persistedAgentTurnSettlement struct {
 	result                                                       AgentTurnSettlement
 	workflowAttemptID, assignmentID, sessionID, executionJobID   string
 	jobLeaseOwner, jobLeaseToken, ownerID                        string
+	resultJobID, resultJobLeaseOwner, resultJobLeaseToken        string
 	executionEpoch, controlRevision                              int64
-	jobAttempt                                                   int
+	jobAttempt, resultJobAttempt                                 int
 	ownerTokenSHA256, observationSHA256, observation, resultJSON []byte
 }
 
-// SettleAgentTurn atomically reduces a structured observation, persists its provenance and actions,
-// and finalizes the exact live Agent Turn execution fence.
-func (store *Store) SettleAgentTurn(ctx context.Context, lease AgentTurnLease, observation AgentTurnSettlementObservation) (AgentTurnSettlement, error) {
+// ConsumeAgentTurnResult is the legacy result consumer's transaction. Under
+// the exact live delivery lease of a published result it reduces the
+// structured observation through the legacy settlement policy, persists its
+// provenance and actions, finalizes the pending Turn, and acknowledges
+// delivery atomically. A replay by the same delivery attempt returns the
+// same receipt; any other delivery attempt is refused.
+func (store *Store) ConsumeAgentTurnResult(ctx context.Context, lease JobLease, observation AgentTurnSettlementObservation) (AgentTurnSettlement, error) {
 	canonicalObservation, observationJSON, observationHash, err := canonicalizeAgentTurnSettlementObservation(observation)
 	if err != nil {
 		return AgentTurnSettlement{}, err
 	}
-	if !validSettlementLease(lease) {
-		return AgentTurnSettlement{}, ErrAgentTurnFenceLost
+	if !validAgentTurnResultLease(lease) {
+		return AgentTurnSettlement{}, ErrJobLeaseLost
 	}
 	settlementID, err := randomUUID()
 	if err != nil {
-		return AgentTurnSettlement{}, fmt.Errorf("settle Agent Turn: generate settlement identity: %w", err)
+		return AgentTurnSettlement{}, fmt.Errorf("consume Agent Turn result: generate settlement identity: %w", err)
 	}
 	tx, err := store.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return AgentTurnSettlement{}, fmt.Errorf("begin Agent Turn settlement: %w", err)
+		return AgentTurnSettlement{}, fmt.Errorf("begin Agent Turn result consumption: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, fmt.Sprintf("agent-turn-settlement:%s:%d", lease.ID, lease.ExecutionEpoch)); err != nil {
-		return AgentTurnSettlement{}, fmt.Errorf("serialize Agent Turn settlement: %w", err)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, fmt.Sprintf("agent-turn-settlement:%s:%d", lease.AgentTurnID, lease.ExecutionEpoch)); err != nil {
+		return AgentTurnSettlement{}, fmt.Errorf("serialize Agent Turn result consumption: %w", err)
 	}
-	prior, err := readPersistedAgentTurnSettlement(ctx, tx, lease.ID, lease.ExecutionEpoch)
+	prior, err := readPersistedAgentTurnSettlement(ctx, tx, lease.AgentTurnID, lease.ExecutionEpoch)
 	if err == nil {
-		if err := verifyAgentTurnSettlementReplay(ctx, tx, prior, lease, observationJSON, observationHash); err != nil {
+		if err := verifyAgentTurnResultConsumptionReplay(prior, lease, observationJSON, observationHash); err != nil {
 			return AgentTurnSettlement{}, err
 		}
 		if err := tx.Commit(ctx); err != nil {
-			return AgentTurnSettlement{}, fmt.Errorf("commit Agent Turn settlement replay: %w", err)
+			return AgentTurnSettlement{}, fmt.Errorf("commit Agent Turn result consumption replay: %w", err)
 		}
 		return prior.result, nil
 	}
@@ -153,7 +158,15 @@ func (store *Store) SettleAgentTurn(ctx context.Context, lease AgentTurnLease, o
 		return AgentTurnSettlement{}, fmt.Errorf("read prior Agent Turn settlement: %w", err)
 	}
 
-	job, turn, role, snapshot, err := lockLiveAgentTurnSettlement(ctx, tx, lease)
+	delivery, err := lockAgentTurnResultDeliveryTx(ctx, tx, lease)
+	if err != nil {
+		return AgentTurnSettlement{}, err
+	}
+	if err := delivery.requirePending(); err != nil {
+		return AgentTurnSettlement{}, err
+	}
+	job, turn := delivery.execution, delivery.turn
+	role, snapshot, err := lockedSettlementWorkflowTx(ctx, tx, job, turn)
 	if err != nil {
 		return AgentTurnSettlement{}, err
 	}
@@ -243,7 +256,9 @@ func (store *Store) SettleAgentTurn(ctx context.Context, lease AgentTurnLease, o
 			return AgentTurnSettlement{}, err
 		}
 	}
-	ownerHash := sha256.Sum256([]byte(lease.OwnerToken))
+	// The execution provenance is the original, now completed execution
+	// authority recorded by the checkpoint; the delivery attempt applies it.
+	source := delivery.result
 	_, err = tx.Exec(ctx, `
 INSERT INTO agent_turn_settlements (
     id, workflow_id, workflow_attempt_id, agent_participant_id, agent_session_id,
@@ -252,18 +267,21 @@ INSERT INTO agent_turn_settlements (
     observation, observation_sha256, workflow_outcome, terminal_turn_status,
     terminal_turn_outcome, terminal_last_error, pending_event_count,
     latest_observed_head_sha, disposition, reason, workflow_state,
-    workflow_revision, change_proposal_id
+    workflow_revision, change_proposal_id, result_job_id, result_job_attempt_number,
+    result_job_lease_owner, result_job_lease_token
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'LIVE', $9, $10, $11, $12, $13, $14,
-        $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)`,
+        $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)`,
 		settlementID, job.WorkflowID, job.WorkflowAttemptID, job.AgentParticipantID,
-		job.AgentSessionID, turn.ID, turn.ExecutionEpoch, turn.ControlRevision, job.ID,
-		job.AttemptCount, job.LeaseOwner, job.LeaseToken, lease.OwnerID, ownerHash[:],
+		job.AgentSessionID, turn.ID, turn.ExecutionEpoch, turn.ControlRevision, source.executionJobID,
+		source.executionAttempt, source.executionLeaseOwner, source.executionLeaseToken,
+		source.executionOwnerID, source.executionOwnerHash,
 		observationJSON, observationHash[:], settlementObservation.Outcome,
 		settlementObservation.TerminalStatus, nullableJSON(settlementObservation.TerminalOutcome),
 		nullableString(settlementObservation.TerminalLastError), int64(pending.Count),
 		nullableString(pending.LatestObservedHeadSHA), decision.Disposition, decision.Reason,
-		decision.Snapshot.State, int64(decision.Snapshot.Revision), nullableString(proposalID))
+		decision.Snapshot.State, int64(decision.Snapshot.Revision), nullableString(proposalID),
+		delivery.job.ID, delivery.job.AttemptCount, delivery.job.LeaseOwner, delivery.job.LeaseToken)
 	if err != nil {
 		return AgentTurnSettlement{}, fmt.Errorf("persist Agent Turn settlement provenance: %w", err)
 	}
@@ -289,7 +307,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'LIVE', $9, $10, $11, $12, $13, $14,
 	if err != nil {
 		return AgentTurnSettlement{}, fmt.Errorf("encode Agent Turn settlement result: %w", err)
 	}
-	if err := finalizeSettledAgentTurn(ctx, tx, lease, job, turn, settlementObservation, settlementID); err != nil {
+	if err := finalizeConsumedAgentTurn(ctx, tx, delivery, settlementObservation, settlementID); err != nil {
 		return AgentTurnSettlement{}, err
 	}
 	updated, err := tx.Exec(ctx, `
@@ -304,7 +322,7 @@ WHERE id = $1 AND settled_at IS NULL`, settlementID, nullableString(result.Succe
 		return AgentTurnSettlement{}, ErrAgentTurnSettlementConflict
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return AgentTurnSettlement{}, fmt.Errorf("commit Agent Turn settlement: %w", err)
+		return AgentTurnSettlement{}, fmt.Errorf("commit Agent Turn result consumption: %w", err)
 	}
 
 	if decision.Reason == workflow.ReasonInfrastructureRetry || decision.Reason == workflow.ReasonInfrastructureRetriesExhausted {
@@ -737,27 +755,37 @@ func validSettlementLease(lease AgentTurnLease) bool {
 		strings.TrimSpace(lease.JobLease.LeaseOwner) != "" && strings.TrimSpace(lease.OwnerID) != ""
 }
 
-func lockLiveAgentTurnSettlement(ctx context.Context, tx pgx.Tx, lease AgentTurnLease) (Job, lockedTurn, workflow.Role, workflow.Snapshot, error) {
+// lockLiveAgentTurnPublication locks the exact live execution authority of a
+// stopped Turn whose mutation admission closed with every mutation settled.
+func lockLiveAgentTurnPublication(ctx context.Context, tx pgx.Tx, lease AgentTurnLease) (Job, lockedTurn, error) {
 	job, err := lockAgentTurnJob(ctx, tx, lease.JobLease, true)
 	if err != nil || job.LeaseOwner != lease.JobLease.LeaseOwner || !sameAgentTurnExecutionIdentity(job, lease) {
-		return Job{}, lockedTurn{}, "", workflow.Snapshot{}, ErrAgentTurnFenceLost
+		return Job{}, lockedTurn{}, ErrAgentTurnFenceLost
 	}
 	hierarchy, err := lockHierarchy(ctx, tx, hierarchyFromJob(job), job.WorkflowAttemptID)
 	if err != nil {
-		return Job{}, lockedTurn{}, "", workflow.Snapshot{}, err
+		return Job{}, lockedTurn{}, err
 	}
 	turn, err := lockAgentTurn(ctx, tx, lease.ID)
 	if err != nil {
-		return Job{}, lockedTurn{}, "", workflow.Snapshot{}, err
+		return Job{}, lockedTurn{}, err
 	}
 	turn.AgentParticipantID = job.AgentParticipantID
-	if !hierarchy.allowsActiveTurn() || hierarchy.controlRevision != lease.ControlRevision ||
-		!turn.active || turn.Status != AgentTurnSettling || turn.MutationAdmissionOpen ||
+	if !hierarchy.allowsActiveTurn() || hierarchy.controlRevision != lease.ControlRevision || !turn.active ||
 		turn.AgentParticipantID != lease.AgentParticipantID || turn.AgentSessionID != lease.AgentSessionID ||
 		turn.WorkflowAttemptID != lease.WorkflowAttemptID || turn.ExecutionEpoch != lease.ExecutionEpoch ||
 		turn.ControlRevision != lease.ControlRevision || turn.ownerID != lease.OwnerID ||
 		turn.ownerToken != lease.OwnerToken || !turn.leaseLive {
-		return Job{}, lockedTurn{}, "", workflow.Snapshot{}, ErrAgentTurnFenceLost
+		return Job{}, lockedTurn{}, ErrAgentTurnFenceLost
+	}
+	if turn.MutationAdmissionOpen {
+		return Job{}, lockedTurn{}, ErrMutationAdmissionClosed
+	}
+	// A Turn whose ledger held unresolved mutations at close is RECONCILING.
+	// It keeps its authority: it reports the unsettled barrier, and once every
+	// mutation is terminal it is as ready to publish as a SETTLING Turn.
+	if turn.Status != AgentTurnSettling && turn.Status != AgentTurnReconciling {
+		return Job{}, lockedTurn{}, ErrAgentTurnFenceLost
 	}
 	var admissionClosed, unsettled bool
 	if err := tx.QueryRow(ctx, `
@@ -766,16 +794,16 @@ SELECT mutation_admission_closed_at IS NOT NULL,
            AND execution_epoch = $2 AND kind = 'MUTATION'
            AND state IN ('RESERVED', 'IN_FLIGHT', 'UNKNOWN', 'RECONCILING'))
 FROM agent_turns WHERE id = $1`, turn.ID, turn.ExecutionEpoch).Scan(&admissionClosed, &unsettled); err != nil {
-		return Job{}, lockedTurn{}, "", workflow.Snapshot{}, fmt.Errorf("inspect Agent Turn settlement barrier: %w", err)
+		return Job{}, lockedTurn{}, fmt.Errorf("inspect Agent Turn settlement barrier: %w", err)
 	}
 	if !admissionClosed {
-		return Job{}, lockedTurn{}, "", workflow.Snapshot{}, ErrMutationAdmissionClosed
+		return Job{}, lockedTurn{}, ErrMutationAdmissionClosed
 	}
 	if unsettled {
-		return Job{}, lockedTurn{}, "", workflow.Snapshot{}, ErrAgentTurnMutationsUnsettled
+		return Job{}, lockedTurn{}, ErrAgentTurnMutationsUnsettled
 	}
 	if err := lockAgentTurnSlots(ctx, tx); err != nil {
-		return Job{}, lockedTurn{}, "", workflow.Snapshot{}, err
+		return Job{}, lockedTurn{}, err
 	}
 	var slotLive bool
 	err = tx.QueryRow(ctx, `
@@ -785,23 +813,32 @@ WHERE agent_turn_id = $1 AND agent_session_id = $2 AND execution_epoch = $3
 		turn.ID, turn.AgentSessionID, turn.ExecutionEpoch, turn.ControlRevision,
 		lease.OwnerID, lease.OwnerToken).Scan(&slotLive)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && !slotLive {
-		return Job{}, lockedTurn{}, "", workflow.Snapshot{}, ErrAgentTurnFenceLost
+		return Job{}, lockedTurn{}, ErrAgentTurnFenceLost
 	}
 	if err != nil {
-		return Job{}, lockedTurn{}, "", workflow.Snapshot{}, fmt.Errorf("lock Agent Turn settlement slot: %w", err)
+		return Job{}, lockedTurn{}, fmt.Errorf("lock Agent Turn settlement slot: %w", err)
 	}
+	if _, _, err := lockedSettlementWorkflowTx(ctx, tx, job, turn); err != nil {
+		return Job{}, lockedTurn{}, err
+	}
+	return job, turn, nil
+}
+
+// lockedSettlementWorkflowTx reads the source Role and the Workflow snapshot
+// whose active Turn must be the locked source Turn.
+func lockedSettlementWorkflowTx(ctx context.Context, tx pgx.Tx, job Job, turn lockedTurn) (workflow.Role, workflow.Snapshot, error) {
 	var role workflow.Role
 	if err := tx.QueryRow(ctx, `SELECT role FROM agent_participants WHERE id = $1 AND workflow_id = $2`, job.AgentParticipantID, job.WorkflowID).Scan(&role); err != nil {
-		return Job{}, lockedTurn{}, "", workflow.Snapshot{}, ErrAgentTurnFenceLost
+		return "", workflow.Snapshot{}, ErrAgentTurnFenceLost
 	}
 	snapshot, err := rehydrateWorkflow(ctx, tx, job.WorkflowID)
 	if err != nil {
-		return Job{}, lockedTurn{}, "", workflow.Snapshot{}, fmt.Errorf("rehydrate active Agent Turn Workflow: %w", err)
+		return "", workflow.Snapshot{}, fmt.Errorf("rehydrate active Agent Turn Workflow: %w", err)
 	}
 	if snapshot.ActiveTurn == nil || snapshot.ActiveTurn.ID != turn.ID {
-		return Job{}, lockedTurn{}, "", workflow.Snapshot{}, ErrAgentTurnFenceLost
+		return "", workflow.Snapshot{}, ErrAgentTurnFenceLost
 	}
-	return job, turn, role, snapshot, nil
+	return role, snapshot, nil
 }
 
 func derivePendingEventsObservation(ctx context.Context, tx pgx.Tx, workflowID, turnID string) (workflow.PendingEventsObservation, error) {
@@ -1004,67 +1041,33 @@ SELECT id::text, kind FROM jobs WHERE agent_turn_settlement_id = $1
 	return nil
 }
 
-func finalizeSettledAgentTurn(ctx context.Context, tx pgx.Tx, lease AgentTurnLease, job Job, turn lockedTurn, observation canonicalSettlementObservation, settlementID string) error {
+// finalizeConsumedAgentTurn records the Turn's terminal status and completes
+// the exact delivery attempt that consumed its published result.
+func finalizeConsumedAgentTurn(ctx context.Context, tx pgx.Tx, delivery lockedAgentTurnResultDelivery, observation canonicalSettlementObservation, settlementID string) error {
+	job, turn := delivery.job, delivery.turn
 	jobResult, err := json.Marshal(map[string]any{
 		"agent_turn_settlement_id": settlementID,
 		"turn_status":              observation.TerminalStatus,
 		"workflow_outcome":         observation.Outcome,
 	})
 	if err != nil {
-		return fmt.Errorf("encode settled Agent Turn job result: %w", err)
+		return fmt.Errorf("encode consumed Agent Turn result: %w", err)
 	}
-	attemptUpdate, err := tx.Exec(ctx, `
-UPDATE job_attempts SET status = 'SUCCEEDED', finished_at = clock_timestamp(), result = $4
-WHERE job_id = $1 AND lease_owner = $2 AND lease_token = $3
-  AND attempt_number = $5 AND status = 'LEASED'`, job.ID, job.LeaseOwner, job.LeaseToken,
-		jobResult, job.AttemptCount)
-	if err != nil {
-		return fmt.Errorf("complete settled Agent Turn job attempt: %w", err)
-	}
-	if attemptUpdate.RowsAffected() != 1 {
-		return ErrAgentTurnFenceLost
-	}
-	jobUpdate, err := tx.Exec(ctx, `
-UPDATE jobs SET status = 'SUCCEEDED', lease_owner = NULL, lease_token = NULL,
-    leased_at = NULL, lease_expires_at = NULL, heartbeat_at = NULL,
-    updated_at = clock_timestamp(), completed_at = clock_timestamp(),
-    result = $4, last_error = NULL
-WHERE id = $1 AND lease_token = $2 AND attempt_count = $3 AND status = 'LEASED'`,
-		job.ID, job.LeaseToken, job.AttemptCount, jobResult)
-	if err != nil {
-		return fmt.Errorf("complete settled Agent Turn job: %w", err)
-	}
-	if jobUpdate.RowsAffected() != 1 {
-		return ErrAgentTurnFenceLost
+	if err := completeAgentTurnResultDeliveryTx(ctx, tx, job, jobResult); err != nil {
+		return err
 	}
 	turnUpdate, err := tx.Exec(ctx, `
-UPDATE agent_turns SET status = $5, active = FALSE, owner_id = NULL, owner_token = NULL,
-    leased_at = NULL, lease_expires_at = NULL, heartbeat_at = NULL,
-    completed_at = clock_timestamp(), outcome = $6, last_error = $7
+UPDATE agent_turns SET status = $4, active = FALSE, completed_at = clock_timestamp(), outcome = $5, last_error = $6
 WHERE id = $1 AND execution_epoch = $2 AND control_revision = $3
-  AND owner_token = $4 AND active AND status = 'SETTLING'
+  AND active AND status = 'SETTLING' AND owner_token IS NULL
   AND NOT mutation_admission_open AND mutation_admission_closed_at IS NOT NULL`,
-		turn.ID, turn.ExecutionEpoch, turn.ControlRevision, lease.OwnerToken,
+		turn.ID, turn.ExecutionEpoch, turn.ControlRevision,
 		observation.TerminalStatus, nullableJSON(observation.TerminalOutcome),
 		nullableString(observation.TerminalLastError))
 	if err != nil {
-		return fmt.Errorf("finalize settled Agent Turn: %w", err)
+		return fmt.Errorf("finalize consumed Agent Turn: %w", err)
 	}
 	if turnUpdate.RowsAffected() != 1 {
-		return ErrAgentTurnFenceLost
-	}
-	if err := lockAgentTurnSlots(ctx, tx); err != nil {
-		return err
-	}
-	slotDelete, err := tx.Exec(ctx, `
-DELETE FROM agent_turn_slots WHERE agent_turn_id = $1 AND agent_session_id = $2
-  AND execution_epoch = $3 AND control_revision = $4 AND owner_id = $5 AND owner_token = $6`,
-		turn.ID, turn.AgentSessionID, turn.ExecutionEpoch, turn.ControlRevision,
-		lease.OwnerID, lease.OwnerToken)
-	if err != nil {
-		return fmt.Errorf("release settled Agent Turn slot: %w", err)
-	}
-	if slotDelete.RowsAffected() != 1 {
 		return ErrAgentTurnFenceLost
 	}
 	return refreshHumanInputPresentationTx(ctx, tx, job.WorkflowID)
@@ -1078,6 +1081,8 @@ SELECT workflow_id::text, workflow_attempt_id::text, agent_participant_id::text,
        job_lease_owner, job_lease_token::text, owner_id, owner_token_sha256,
        execution_epoch, control_revision, authority,
        COALESCE(recovery_job_id::text, ''), COALESCE(recovery_job_kind, ''),
+       COALESCE(result_job_id::text, ''), COALESCE(result_job_attempt_number, 0),
+       COALESCE(result_job_lease_owner, ''), COALESCE(result_job_lease_token::text, ''),
        observation, observation_sha256, result
 FROM agent_turn_settlements
 WHERE agent_turn_id = $1 AND execution_epoch = $2 AND settled_at IS NOT NULL
@@ -1087,6 +1092,7 @@ FOR UPDATE`, turnID, epoch).Scan(
 		&persisted.jobLeaseOwner, &persisted.jobLeaseToken, &persisted.ownerID,
 		&persisted.ownerTokenSHA256, &persisted.executionEpoch, &persisted.controlRevision,
 		&persisted.result.Authority, &persisted.result.RecoveryJobID, &persisted.result.RecoveryJobKind,
+		&persisted.resultJobID, &persisted.resultJobAttempt, &persisted.resultJobLeaseOwner, &persisted.resultJobLeaseToken,
 		&persisted.observation, &persisted.observationSHA256, &persisted.resultJSON)
 	if err != nil {
 		return persistedAgentTurnSettlement{}, err
@@ -1097,19 +1103,12 @@ FOR UPDATE`, turnID, epoch).Scan(
 	return persisted, nil
 }
 
-func verifyAgentTurnSettlementReplay(ctx context.Context, tx pgx.Tx, persisted persistedAgentTurnSettlement, lease AgentTurnLease, observation json.RawMessage, observationHash [sha256.Size]byte) error {
-	ownerHash := sha256.Sum256([]byte(lease.OwnerToken))
-	if persisted.result.Authority != AgentTurnSettlementLive || persisted.result.AgentTurnID != lease.ID || persisted.executionEpoch != lease.ExecutionEpoch ||
-		persisted.controlRevision != lease.ControlRevision || persisted.workflowAttemptID != lease.WorkflowAttemptID ||
-		persisted.assignmentID != lease.AgentParticipantID || persisted.sessionID != lease.AgentSessionID ||
-		persisted.executionJobID != lease.JobLease.ID || persisted.jobAttempt != lease.JobLease.Attempt ||
-		persisted.jobLeaseOwner != lease.JobLease.LeaseOwner || persisted.jobLeaseToken != lease.JobLease.LeaseToken ||
-		persisted.ownerID != lease.OwnerID || !bytes.Equal(persisted.ownerTokenSHA256, ownerHash[:]) {
-		return ErrAgentTurnFenceLost
-	}
-	job, err := scanJob(tx.QueryRow(ctx, jobSelect+` WHERE id = $1`, persisted.executionJobID))
-	if err != nil || !sameAgentTurnExecutionIdentity(job, lease) {
-		return ErrAgentTurnFenceLost
+func verifyAgentTurnResultConsumptionReplay(persisted persistedAgentTurnSettlement, lease JobLease, observation json.RawMessage, observationHash [sha256.Size]byte) error {
+	if persisted.result.Authority != AgentTurnSettlementLive || persisted.result.AgentTurnID != lease.AgentTurnID ||
+		persisted.executionEpoch != lease.ExecutionEpoch || persisted.result.WorkflowID != lease.WorkflowID ||
+		persisted.resultJobID != lease.ID || persisted.resultJobAttempt != lease.Attempt ||
+		persisted.resultJobLeaseOwner != lease.LeaseOwner || persisted.resultJobLeaseToken != lease.LeaseToken {
+		return ErrJobLeaseLost
 	}
 	persistedObservation, persistedErr := canonicalJSON(persisted.observation)
 	replayedObservation, replayedErr := canonicalJSON(observation)
