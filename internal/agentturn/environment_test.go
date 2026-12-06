@@ -13,6 +13,7 @@ import (
 	"github.com/jozala/omnigrex/internal/agentprofile"
 	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/role"
+	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/store"
@@ -107,8 +108,9 @@ func TestRetainedPiParticipantProvisionsToolsWithoutRebinding(t *testing.T) {
 	workspaces := &runtimeWorkspace{operations: &operations}
 	adapter := &runtimeTurnAdapter{operations: &operations}
 	states := &runtimeRetainedState{}
+	database := &runtimeStore{operations: &operations, execution: state}
 	launcher := runtimeLauncher(t, agentturn.LauncherConfig{
-		Store: &runtimeStore{operations: &operations, execution: state}, Registry: catalog,
+		Store: database, Registry: catalog,
 		Workspace: workspaces, Gateway: &runtimeGateway{operations: &operations},
 		Execution: factory, States: states, AgentAdapters: runtimeAdapters(adapter),
 	})
@@ -124,10 +126,10 @@ func TestRetainedPiParticipantProvisionsToolsWithoutRebinding(t *testing.T) {
 	if !slices.Equal(factory.engine.spec.Command, append([]string{"/usr/local/bin/omnigrex-environment", "run"}, retained.Contract().Command...)) {
 		t.Fatal("retained Participant bypassed in-environment tool provisioning and activation")
 	}
-	if factory.engine.spec.Image != retained.Contract().Image || adapter.request.Session.RuntimeProfileContentSHA256 != retained.ContentSHA256() || adapter.request.Session.ID != state.Session.ID || adapter.request.Session.RuntimeSessionID != state.Session.RuntimeSessionID {
+	if factory.engine.spec.Image != retained.Contract().Image || database.sessionState.RuntimeProfileSHA256 != retained.ContentSHA256() || adapter.identity != (agent.SessionIdentity{AgentSessionID: state.Session.ID, RuntimeSessionID: state.Session.RuntimeSessionID, MustExist: true}) {
 		t.Fatal("upgrade changed the retained image, contract, or Session identity")
 	}
-	if len(states.ensured) != 1 || states.ensured[0] != factory.request.State || adapter.request.State != factory.request.State ||
+	if len(states.ensured) != 1 || states.ensured[0] != factory.request.State || database.sessionState != factory.request.State ||
 		factory.request.State.RuntimeProfileSHA256 != retained.ContentSHA256() || factory.request.State.Image != contract.Image {
 		t.Fatal("retained state attachment lost the immutable Participant binding")
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/runtime/session"
 	"github.com/jozala/omnigrex/internal/store"
@@ -1509,8 +1510,8 @@ func TestFakeHumanControllerFencesAutomationDrainsMutationsAndReturnsControl(t *
 	automationCtx, cancelAutomation := context.WithCancel(ctx)
 	automationDone := make(chan error, 1)
 	go func() {
-		_, promptErr := session.NewRuntimeCoordinator(database).Prompt(automationCtx, session.RuntimePromptRequest{
-			Lease: lease, Session: active, Connection: client, Text: "automation prompt", Sink: agentevent.NoopSink{},
+		_, promptErr := agentTurnCoordinator(t, database, lease, active).Prompt(automationCtx, session.RuntimePromptRequest{
+			Session: active.SessionRecord(), Connection: client, Text: "automation prompt", Sink: agentevent.NoopSink{},
 		})
 		automationDone <- promptErr
 	}()
@@ -1536,8 +1537,8 @@ func TestFakeHumanControllerFencesAutomationDrainsMutationsAndReturnsControl(t *
 	if err != nil {
 		t.Fatalf("TransferAgentSessionControl() to human error = %v", err)
 	}
-	if _, err := session.NewRuntimeCoordinator(database).Prompt(ctx, session.RuntimePromptRequest{
-		Lease: lease, Session: active, Connection: client, Text: "stale automation", Sink: agentevent.NoopSink{},
+	if _, err := agentTurnCoordinator(t, database, lease, active).Prompt(ctx, session.RuntimePromptRequest{
+		Session: active.SessionRecord(), Connection: client, Text: "stale automation", Sink: agentevent.NoopSink{},
 	}); !errors.Is(err, store.ErrAgentTurnFenceLost) {
 		t.Fatalf("stale automation Prompt() error = %v, want ErrAgentTurnFenceLost", err)
 	}
@@ -1545,25 +1546,25 @@ func TestFakeHumanControllerFencesAutomationDrainsMutationsAndReturnsControl(t *
 		human.ControllerID != "human-1" || human.ControlAcquiredAt == nil {
 		t.Fatalf("human control = %#v", human)
 	}
-	coordinator := session.NewRuntimeCoordinator(database)
+	coordinator := session.NewHumanPromptCoordinator(database.HumanPromptAdmission())
 	staleRevision := human
 	staleRevision.ControlRevision--
 	if _, err := coordinator.HumanPrompt(ctx, session.RuntimeHumanPromptRequest{
-		Session: staleRevision, Connect: humanRuntimeConnect(human, client), Text: "stale human revision", Sink: agentevent.NoopSink{},
+		Session: staleRevision.SessionRecord(), Connect: humanRuntimeConnect(human, client), Text: "stale human revision", Sink: agentevent.NoopSink{},
 	}); !errors.Is(err, store.ErrAgentSessionControlFenceLost) {
 		t.Fatalf("HumanPrompt() stale revision error = %v, want ErrAgentSessionControlFenceLost", err)
 	}
 	staleRuntime := human
 	staleRuntime.RuntimeSessionID = "stale-runtime-session"
 	if _, err := coordinator.HumanPrompt(ctx, session.RuntimeHumanPromptRequest{
-		Session: staleRuntime, Connect: humanRuntimeConnect(human, client), Text: "stale human runtime identity", Sink: agentevent.NoopSink{},
+		Session: staleRuntime.SessionRecord(), Connect: humanRuntimeConnect(human, client), Text: "stale human runtime identity", Sink: agentevent.NoopSink{},
 	}); !errors.Is(err, store.ErrAgentSessionRuntimeConflict) {
 		t.Fatalf("HumanPrompt() stale runtime identity error = %v, want ErrAgentSessionRuntimeConflict", err)
 	}
 	humanDone := make(chan error, 1)
 	go func() {
 		_, promptErr := coordinator.HumanPrompt(ctx, session.RuntimeHumanPromptRequest{
-			Session: human, Connect: humanRuntimeConnect(human, client), Text: "human follow-up", Sink: agentevent.NoopSink{},
+			Session: human.SessionRecord(), Connect: humanRuntimeConnect(human, client), Text: "human follow-up", Sink: agentevent.NoopSink{},
 			LeaseDuration: 80 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond,
 		})
 		humanDone <- promptErr
@@ -1762,8 +1763,8 @@ func TestHumanPromptCoordinatorReleasesLeaseAfterRuntimeError(t *testing.T) {
 	replayClient := newBlockingReplayHumanPromptClient()
 	replayDone := make(chan error, 1)
 	go func() {
-		_, err := session.NewRuntimeCoordinator(databases[0]).HumanPrompt(ctx, session.RuntimeHumanPromptRequest{
-			Session: human, Connect: humanRuntimeConnect(human, replayClient), Text: "after replay", Sink: agentevent.NoopSink{},
+		_, err := session.NewHumanPromptCoordinator(databases[0].HumanPromptAdmission()).HumanPrompt(ctx, session.RuntimeHumanPromptRequest{
+			Session: human.SessionRecord(), Connect: humanRuntimeConnect(human, replayClient), Text: "after replay", Sink: agentevent.NoopSink{},
 			LeaseDuration: 80 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond,
 		})
 		replayDone <- err
@@ -1781,8 +1782,8 @@ func TestHumanPromptCoordinatorReleasesLeaseAfterRuntimeError(t *testing.T) {
 	want := errors.New("runtime prompt failed")
 	client := &failingHumanPromptClient{promptErr: want}
 
-	if _, err := session.NewRuntimeCoordinator(databases[0]).HumanPrompt(ctx, session.RuntimeHumanPromptRequest{
-		Session: human, Connect: humanRuntimeConnect(human, client), Text: "fail", Sink: agentevent.NoopSink{},
+	if _, err := session.NewHumanPromptCoordinator(databases[0].HumanPromptAdmission()).HumanPrompt(ctx, session.RuntimeHumanPromptRequest{
+		Session: human.SessionRecord(), Connect: humanRuntimeConnect(human, client), Text: "fail", Sink: agentevent.NoopSink{},
 	}); !errors.Is(err, want) {
 		t.Fatalf("HumanPrompt() error = %v, want runtime error", err)
 	}
@@ -1801,8 +1802,8 @@ func TestHumanPromptCoordinatorCancelsRuntimeWhenHeartbeatLosesFence(t *testing.
 	client := newFakeHumanControllerClient()
 	done := make(chan error, 1)
 	go func() {
-		_, err := session.NewRuntimeCoordinator(databases[0]).HumanPrompt(ctx, session.RuntimeHumanPromptRequest{
-			Session: human, Connect: humanRuntimeConnect(human, client), Text: "human follow-up", Sink: agentevent.NoopSink{},
+		_, err := session.NewHumanPromptCoordinator(databases[0].HumanPromptAdmission()).HumanPrompt(ctx, session.RuntimeHumanPromptRequest{
+			Session: human.SessionRecord(), Connect: humanRuntimeConnect(human, client), Text: "human follow-up", Sink: agentevent.NoopSink{},
 			LeaseDuration: 150 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond,
 		})
 		done <- err
@@ -1936,6 +1937,20 @@ func (*runtimeControlConnection) Replay(_ context.Context, cursor agent.HistoryC
 }
 func (*runtimeControlConnection) Cancel(context.Context) error { return nil }
 func (*runtimeControlConnection) Close() error                 { return nil }
+
+// agentTurnCoordinator binds Session coordination to the claimed lease through
+// the PostgreSQL adapter, as the execution owner does at launch.
+func agentTurnCoordinator(t *testing.T, database *store.Store, lease store.AgentTurnLease, s store.AgentSession) *session.RuntimeCoordinator {
+	t.Helper()
+	turn, err := database.AgentTurnSession(lease, execution.Key{
+		AssignmentID: lease.AgentParticipantID, AgentSessionID: lease.AgentSessionID, AgentTurnID: lease.ID, ExecutionEpoch: lease.ExecutionEpoch,
+		RuntimeProfileName: s.RuntimeProfileName, RuntimeProfileVersion: s.RuntimeProfileVersion,
+	})
+	if err != nil {
+		t.Fatalf("AgentTurnSession() error = %v", err)
+	}
+	return session.NewRuntimeCoordinator(turn, session.Correlation{WorkflowID: lease.JobLease.WorkflowID, RetryOfTurnID: lease.RetryOfTurnID})
+}
 
 func humanRuntimeConnect(s store.AgentSession, connection interface {
 	agent.Connection

@@ -14,15 +14,15 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/runtime/profile"
-	"github.com/jozala/omnigrex/internal/runtime/session"
-	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
 	"github.com/jozala/omnigrex/internal/telemetry"
 	"github.com/jozala/omnigrex/internal/turnconfig"
 	"go.opentelemetry.io/otel/attribute"
 )
 
+// TurnAdapter compiles the Pi Runtime Process contract and configures the Pi
+// agent connection. Durable Session coordination belongs to the execution owner.
 type TurnAdapter struct {
-	Store          session.RuntimeBindingStore
 	StartupTimeout time.Duration
 }
 
@@ -69,7 +69,10 @@ func (TurnAdapter) BuildProcess(p profile.Profile, key execution.Key, workflowID
 	return request, nil
 }
 
-func (adapter TurnAdapter) Prepare(ctx context.Context, request session.TurnPreparation) (session.TurnConnection, error) {
+// Configure validates the captured Profile against the bound Runtime Profile,
+// renders the Pi configuration, and returns the connector the execution owner
+// invokes once durable Session coordination admits a Session identity.
+func (adapter TurnAdapter) Configure(ctx context.Context, request turnlaunch.Preparation) (turnlaunch.Connect, error) {
 	policies, err := role.NewPolicyCatalog([]role.ID{request.Policy.Role}, []role.Policy{request.Policy})
 	if err != nil {
 		return nil, ErrConfiguration
@@ -78,7 +81,7 @@ func (adapter TurnAdapter) Prepare(ctx context.Context, request session.TurnPrep
 	if err != nil {
 		return nil, ErrConfiguration
 	}
-	if string(p.Name()) != request.ProfileName || p.Runtime() != request.Session.RuntimeProfileName+"/"+request.Session.RuntimeProfileVersion {
+	if string(p.Name()) != request.ProfileName || p.Runtime() != request.Key.RuntimeProfileName+"/"+request.Key.RuntimeProfileVersion {
 		return nil, ErrConfiguration
 	}
 	configuration, err := Render(p, request.Policy, request.Operator, request.Stage, request.Purpose, request.MCP, request.Credentials)
@@ -89,24 +92,9 @@ func (adapter TurnAdapter) Prepare(ctx context.Context, request session.TurnPrep
 		attribute.String("composed_guidance_sha256", agentinstructions.Fingerprint(configuration.Instructions)),
 		attribute.String("configured_model", configuration.Selection.Model),
 		attribute.String("configured_thinking", configuration.Selection.Thinking))
-	coordinator := session.NewRuntimeCoordinator(adapter.Store)
-	result, err := coordinator.Prepare(ctx, session.RuntimePrepareRequest{Lease: request.Lease, Session: request.Session, State: request.State, Connect: func(ctx context.Context, identity agent.SessionIdentity) (agent.Connection, error) {
+	return func(ctx context.Context, identity agent.SessionIdentity) (agent.Connection, error) {
 		configuration.StepBudget = request.StepBudget
 		configuration.Session = &identity
-		return Start(ctx, request.Transport, configuration, Options{CallerDeadlineOnly: true, StartupTimeout: adapter.StartupTimeout, DeferStartupCompletion: true, EventContext: agentevent.Context{TurnID: request.Lease.ID, AgentSessionID: request.Session.ID}})
-	}})
-	if err != nil {
-		return nil, err
-	}
-	return &turnConnection{coordinator: coordinator, connection: result.Connection}, nil
+		return Start(ctx, request.Transport, configuration, Options{CallerDeadlineOnly: true, StartupTimeout: adapter.StartupTimeout, DeferStartupCompletion: true, EventContext: agentevent.Context{TurnID: request.Key.AgentTurnID, AgentSessionID: request.Key.AgentSessionID}})
+	}, nil
 }
-
-type turnConnection struct {
-	coordinator *session.RuntimeCoordinator
-	connection  agent.Connection
-}
-
-func (c *turnConnection) Prompt(ctx context.Context, lease store.AgentTurnLease, durable store.AgentSession, text string, sink agentevent.Sink) (agent.Outcome, error) {
-	return c.coordinator.Prompt(ctx, session.RuntimePromptRequest{Lease: lease, Session: durable, Connection: c.connection, Text: text, Sink: sink})
-}
-func (c *turnConnection) Close() error { return c.connection.Close() }

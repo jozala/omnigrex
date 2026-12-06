@@ -10,14 +10,13 @@ import (
 
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
-	"github.com/jozala/omnigrex/internal/store"
 )
 
 func TestRuntimeCoordinatorHumanPromptDeniesSubmissionWhenFenceLostDuringReplay(t *testing.T) {
 	for _, loss := range []string{"lease token", "control revision"} {
 		t.Run(loss, func(t *testing.T) {
 			s := runtimeHumanSession()
-			ledger := &diagnosticBindingStore{session: s}
+			ledger := &diagnosticLedger{session: s}
 			connection := &humanPromptConnection{session: s}
 			connection.replay = func() {
 				ledger.mu.Lock()
@@ -34,8 +33,8 @@ func TestRuntimeCoordinatorHumanPromptDeniesSubmissionWhenFenceLostDuringReplay(
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
-			outcome, err := NewRuntimeCoordinator(ledger).HumanPrompt(ctx, runtimeHumanRequest(t, s, connection))
-			if !errors.Is(err, store.ErrHumanPromptLeaseLost) {
+			outcome, err := NewHumanPromptCoordinator(ledger).HumanPrompt(ctx, runtimeHumanRequest(t, s, connection))
+			if !errors.Is(err, ErrHumanPromptLeaseLost) {
 				t.Fatalf("HumanPrompt error = %v, want lost replay fence", err)
 			}
 			if outcome.Status != agent.Rejected || outcome.Admitted || connection.promptCalls != 0 {
@@ -51,18 +50,18 @@ func TestRuntimeCoordinatorHumanPromptDeniesSubmissionWhenFenceLostDuringReplay(
 func TestRuntimeCoordinatorHumanPromptCompletedReleaseFailureIsUncertain(t *testing.T) {
 	s := runtimeHumanSession()
 	releaseErr := errors.New("exact human prompt lease release failed")
-	ledger := &releaseFailingHumanStore{diagnosticBindingStore: &diagnosticBindingStore{session: s}, releaseErr: releaseErr}
+	ledger := &releaseFailingHumanAdmission{diagnosticLedger: &diagnosticLedger{session: s}, releaseErr: releaseErr}
 	connection := &humanPromptConnection{session: s}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	outcome, err := NewRuntimeCoordinator(ledger).HumanPrompt(ctx, runtimeHumanRequest(t, s, connection))
+	outcome, err := NewHumanPromptCoordinator(ledger).HumanPrompt(ctx, runtimeHumanRequest(t, s, connection))
 	if !errors.Is(err, ErrHumanPromptOutcomeUncertain) || !errors.Is(err, releaseErr) {
 		t.Fatalf("HumanPrompt error = %v, want uncertainty and exact release error", err)
 	}
 	if outcome.Status != agent.Completed || !outcome.Admitted || connection.promptCalls != 1 || connection.replayCalls != 1 {
 		t.Fatalf("completed prompt evidence lost: outcome=%#v, prompts=%d, replay=%d", outcome, connection.promptCalls, connection.replayCalls)
 	}
-	if ledger.acquired.Token == "" || !reflect.DeepEqual(ledger.released, ledger.acquired) || ledger.releaseCalls != 1 {
+	if acquired, ok := ledger.acquired.(diagnosticHumanPromptLease); !ok || acquired.token == "" || !reflect.DeepEqual(ledger.released, ledger.acquired) || ledger.releaseCalls != 1 {
 		t.Fatalf("release did not target exact admission: acquired=%#v, released=%#v, calls=%d", ledger.acquired, ledger.released, ledger.releaseCalls)
 	}
 	if ledger.releaseContextErr != nil || connection.closeCalls == 0 {
@@ -70,15 +69,15 @@ func TestRuntimeCoordinatorHumanPromptCompletedReleaseFailureIsUncertain(t *test
 	}
 }
 
-func runtimeHumanSession() store.AgentSession {
-	return store.AgentSession{
-		ID: "human-session", AgentParticipantID: "participant", RuntimeSessionID: "runtime-session",
-		Status: store.AgentSessionRetained, ControlOwner: store.SessionControlHuman, ControlRevision: 7,
+func runtimeHumanSession() Record {
+	return Record{
+		ID: "human-session", ParticipantID: "participant", RuntimeSessionID: "runtime-session",
+		Status: StatusRetained, ControlOwner: ControlHuman, ControlRevision: 7,
 		RuntimeCapabilities: json.RawMessage(`{"history":true}`),
 	}
 }
 
-func runtimeHumanRequest(t *testing.T, s store.AgentSession, connection agent.Connection) RuntimeHumanPromptRequest {
+func runtimeHumanRequest(t *testing.T, s Record, connection agent.Connection) RuntimeHumanPromptRequest {
 	t.Helper()
 	return RuntimeHumanPromptRequest{
 		Session: s, Text: "continue after replay", Sink: agentevent.NoopSink{},
@@ -92,7 +91,7 @@ func runtimeHumanRequest(t *testing.T, s store.AgentSession, connection agent.Co
 }
 
 type humanPromptConnection struct {
-	session                              store.AgentSession
+	session                              Record
 	replay                               func()
 	replayCalls, promptCalls, closeCalls int
 }
@@ -116,20 +115,31 @@ func (c *humanPromptConnection) Prompt(context.Context, string, agentevent.Sink)
 func (*humanPromptConnection) Cancel(context.Context) error { return nil }
 func (c *humanPromptConnection) Close() error               { c.closeCalls++; return nil }
 
-type releaseFailingHumanStore struct {
-	*diagnosticBindingStore
+// releaseFailingHumanAdmission admits through the in-memory ledger but fails
+// release, recording which exact admission the coordinator released.
+type releaseFailingHumanAdmission struct {
+	*diagnosticLedger
 	releaseErr, releaseContextErr error
-	acquired, released            store.HumanPromptLease
+	acquired, released            HumanPromptLease
 	releaseCalls                  int
 }
 
-func (d *releaseFailingHumanStore) AcquireHumanPromptLease(ctx context.Context, id string, revision int64, runtimeID string, duration time.Duration) (store.HumanPromptLease, error) {
-	lease, err := d.diagnosticBindingStore.AcquireHumanPromptLease(ctx, id, revision, runtimeID, duration)
+func (d *releaseFailingHumanAdmission) AcquireHumanPromptLease(ctx context.Context, id string, revision int64, runtimeID string, duration time.Duration) (HumanPromptLease, error) {
+	lease, err := d.diagnosticLedger.AcquireHumanPromptLease(ctx, id, revision, runtimeID, duration)
 	d.acquired = lease
-	return lease, err
+	if err != nil {
+		return nil, err
+	}
+	return releaseFailingHumanLease{HumanPromptLease: lease, admission: d}, nil
 }
-func (d *releaseFailingHumanStore) ReleaseHumanPromptLease(ctx context.Context, lease store.HumanPromptLease) error {
-	d.released, d.releaseContextErr = lease, ctx.Err()
-	d.releaseCalls++
-	return d.releaseErr
+
+type releaseFailingHumanLease struct {
+	HumanPromptLease
+	admission *releaseFailingHumanAdmission
+}
+
+func (l releaseFailingHumanLease) Release(ctx context.Context) error {
+	l.admission.released, l.admission.releaseContextErr = l.HumanPromptLease, ctx.Err()
+	l.admission.releaseCalls++
+	return l.admission.releaseErr
 }

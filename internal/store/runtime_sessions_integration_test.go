@@ -77,8 +77,8 @@ func TestDurableRuntimeSessionReservationAndActivationAreFenced(t *testing.T) {
 		t.Fatalf("stale activation: %v", err)
 	}
 	client := &runtimeSessionClient{ready: ready, outcome: agent.Outcome{Admitted: true, Status: agent.Completed}}
-	coordinator := session.NewRuntimeCoordinator(database)
-	result, err := coordinator.Prepare(ctx, session.RuntimePrepareRequest{Lease: lease, Session: bound, State: ref, Connect: func(_ context.Context, identity agent.SessionIdentity) (agent.Connection, error) {
+	coordinator := agentTurnCoordinator(t, database, lease, bound)
+	result, err := coordinator.Prepare(ctx, session.RuntimePrepareRequest{Session: bound.SessionRecord(), State: ref, Connect: func(_ context.Context, identity agent.SessionIdentity) (agent.Connection, error) {
 		if identity.RuntimeSessionID != bound.ID || !identity.MustExist {
 			t.Fatalf("reopening identity: %+v", identity)
 		}
@@ -87,14 +87,14 @@ func TestDurableRuntimeSessionReservationAndActivationAreFenced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := coordinator.Prompt(ctx, session.RuntimePromptRequest{Lease: stale, Session: result.Session, Connection: client, Text: "must-not-run"}); !errors.Is(err, store.ErrAgentTurnFenceLost) || client.prompts != 0 {
+	if _, err := agentTurnCoordinator(t, database, stale, bound).Prompt(ctx, session.RuntimePromptRequest{Session: result.Session, Connection: client, Text: "must-not-run"}); !errors.Is(err, store.ErrAgentTurnFenceLost) || !errors.Is(err, execution.ErrAuthorityLost) || client.prompts != 0 {
 		t.Fatalf("stale prompt: %v", err)
 	}
 	other := &runtimeSessionClient{ready: agent.Ready{RuntimeSessionID: "another-session"}}
-	if _, err := coordinator.Prompt(ctx, session.RuntimePromptRequest{Lease: lease, Session: result.Session, Connection: other, Text: "must-not-run"}); !errors.Is(err, agent.ErrSession) || other.prompts != 0 {
+	if _, err := coordinator.Prompt(ctx, session.RuntimePromptRequest{Session: result.Session, Connection: other, Text: "must-not-run"}); !errors.Is(err, agent.ErrSession) || other.prompts != 0 {
 		t.Fatalf("wrong live connection: %v", err)
 	}
-	if outcome, err := coordinator.Prompt(ctx, session.RuntimePromptRequest{Lease: lease, Session: result.Session, Connection: client, Text: "allowed"}); err != nil || outcome.Status != agent.Completed || client.prompts != 1 {
+	if outcome, err := coordinator.Prompt(ctx, session.RuntimePromptRequest{Session: result.Session, Connection: client, Text: "allowed"}); err != nil || outcome.Status != agent.Completed || client.prompts != 1 {
 		t.Fatalf("prompt: %+v %v", outcome, err)
 	}
 	if err := database.CloseMutationAdmission(ctx, lease); err != nil {
@@ -108,25 +108,26 @@ func TestDurableRuntimeSessionReservationAndActivationAreFenced(t *testing.T) {
 		t.Fatal(err)
 	}
 	client = &runtimeSessionClient{ready: ready, replayErr: agent.ErrProtocol, outcome: agent.Outcome{Status: agent.Completed, Admitted: true}}
-	humanRequest := session.RuntimeHumanPromptRequest{Session: human, Text: "human followup", Sink: agentevent.NoopSink{}, Connect: func(_ context.Context, identity agent.SessionIdentity) (agent.Connection, error) {
+	humanCoordinator := session.NewHumanPromptCoordinator(database.HumanPromptAdmission())
+	humanRequest := session.RuntimeHumanPromptRequest{Session: human.SessionRecord(), Text: "human followup", Sink: agentevent.NoopSink{}, Connect: func(_ context.Context, identity agent.SessionIdentity) (agent.Connection, error) {
 		if !identity.MustExist || identity.RuntimeSessionID != human.ID {
 			t.Fatalf("human reopen: %+v", identity)
 		}
 		return client, nil
 	}}
-	if _, err := coordinator.HumanPrompt(ctx, humanRequest); !errors.Is(err, agent.ErrProtocol) || client.prompts != 0 || !client.closed {
+	if _, err := humanCoordinator.HumanPrompt(ctx, humanRequest); !errors.Is(err, agent.ErrProtocol) || client.prompts != 0 || !client.closed {
 		t.Fatalf("failed replay admitted human prompt: %v", err)
 	}
 	client = &runtimeSessionClient{ready: agent.Ready{RuntimeSessionID: human.RuntimeSessionID, Capabilities: json.RawMessage(`{"history_replay":false}`)}}
-	if _, err := coordinator.HumanPrompt(ctx, humanRequest); !errors.Is(err, session.ErrCapabilityMismatch) || client.replayed || client.prompts != 0 {
+	if _, err := humanCoordinator.HumanPrompt(ctx, humanRequest); !errors.Is(err, session.ErrCapabilityMismatch) || client.replayed || client.prompts != 0 {
 		t.Fatalf("changed retained capabilities: %v", err)
 	}
 	client = &runtimeSessionClient{ready: ready, outcome: agent.Outcome{Status: agent.Completed, Admitted: true}}
-	if outcome, err := coordinator.HumanPrompt(ctx, humanRequest); err != nil || outcome.Status != agent.Completed || !client.replayed || client.prompts != 1 {
+	if outcome, err := humanCoordinator.HumanPrompt(ctx, humanRequest); err != nil || outcome.Status != agent.Completed || !client.replayed || client.prompts != 1 {
 		t.Fatalf("human prompt: %+v %v", outcome, err)
 	}
 	client = &runtimeSessionClient{ready: ready, outcome: agent.Outcome{Status: agent.Unknown, Admitted: true}}
-	if _, err := coordinator.HumanPrompt(ctx, humanRequest); !errors.Is(err, session.ErrHumanPromptOutcomeUncertain) {
+	if _, err := humanCoordinator.HumanPrompt(ctx, humanRequest); !errors.Is(err, session.ErrHumanPromptOutcomeUncertain) {
 		t.Fatalf("unknown human prompt: %v", err)
 	}
 	if _, err := database.AcquireHumanPromptLease(ctx, human.ID, human.ControlRevision, human.RuntimeSessionID, time.Second); !errors.Is(err, store.ErrHumanPromptLeaseActive) {
