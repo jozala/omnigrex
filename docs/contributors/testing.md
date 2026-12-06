@@ -39,6 +39,14 @@ The restore test uses stub commands and temporary data.
 The Compose example test renders the documented selections without deploying or changing protected state.
 The Docker-backed gate exercises the orchestrator image check described in [source builds](development.md#docker-orchestrator-package-policy).
 
+## Execution platform and gateway contracts
+
+The [execution platform and generic MCP gateway](architecture.md#execution-platform-and-workflow-coordination) are specified by suites that run in the existing gates; no extra command is needed.
+`mise run check` runs the import-graph dependency rules in `internal/runtime/execution/*dependencies_test.go`, the non-legacy test coordinator in `internal/turnexecution`, which drives the real platform and gateway over the memory bindings, and the memory runs of the shared conformance suites in `internal/store/turn_platform_conformance_test.go` and `internal/store/mcp_ledger_conformance_test.go`.
+`mise run test-integration` runs the same conformance suites against the PostgreSQL bindings (`*_conformance_integration_test.go`) and the result protocol boundary scenarios in `internal/store/live_result_*`, `recovery_result_*`, `closure_*`, and `turn_requests_integration_test.go`.
+Conformance proves matching port behavior, not PostgreSQL isolation or legacy Workflow policy, which stay covered by the store integration suites.
+When a dependency rule fails, move the dependency behind a port bound by composition rather than widening the rule.
+
 ## Investigate test duration
 
 The PR `check` job captures the host-side unit, general Docker integration, and Pi protocol test commands with `go test -json -count=1`.

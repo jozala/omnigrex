@@ -176,6 +176,15 @@ Recovery proves runtime stop and reconciles mutations before pending verificatio
 See [user handoff behavior](../users/human-handoffs.md#when-publication-succeeded-but-verification-did-not).
 For earlier crashes without a durable runtime ending, a successor receives prior-intent guidance and may use `confirm_prior_terminal_intent`; a review before known explicit cancellation cannot be confirmed or resubmitted in the retry.
 
+## Pending Agent Turn results
+
+A finished or recovered Agent Turn publishes a technical result that the result consumer interprets before the Workflow continues; until then the Turn keeps its Agent Session and Workflow excluded from other work.
+If delivery of that result fails three times, one safety Human Handoff (`agent_turn_result_delivery_exhausted`) reports it, the result stays pending, and delivery keeps retrying without charging Workflow budgets.
+Correct the cause shown in the orchestrator logs, such as PostgreSQL, GitHub, or credential availability; a later delivery attempt consumes the result without another prompt.
+Closing the Issue retires a pending result without continuing the Workflow.
+If startup refuses to run because an active Turn or pending result has no registered result route, follow the [execution platform cutover](upgrades.md#execution-platform-cutover-precondition).
+Do not edit Jobs, Turns, or result records to force progress.
+
 ## Out-of-memory evidence
 
 `runtime_oom_killed` means Docker confirmed OOM before container removal.
