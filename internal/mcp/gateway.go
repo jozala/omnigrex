@@ -464,13 +464,26 @@ func (gateway *Gateway) Renew(registration Registration, expiresAt time.Time) bo
 	return true
 }
 
-// CloseAndDrain revokes a registration and waits for its admitted mutations to reach a durable terminal or recoverable state.
+// CloseAndDrain revokes a registration, cancels its admitted mutations, and
+// waits for them to reach a durable terminal or recoverable state.
 func (gateway *Gateway) CloseAndDrain(ctx context.Context, registration Registration) error {
+	return gateway.closeAndWait(ctx, registration, true)
+}
+
+// Drain revokes a registration and waits for its admitted mutations to finish
+// without cancelling them. Each stays bounded by the mutation operation
+// deadline, gateway lifecycle, and fence check; a later CloseAndDrain still
+// cancels whatever remains.
+func (gateway *Gateway) Drain(ctx context.Context, registration Registration) error {
+	return gateway.closeAndWait(ctx, registration, false)
+}
+
+func (gateway *Gateway) closeAndWait(ctx context.Context, registration Registration, cancelOperations bool) error {
 	if registration.gateway != gateway || registration.id == 0 || registration.grant == nil || registration.grant.id != registration.id {
 		return fmt.Errorf("%w: registration", ErrInvalidConfiguration)
 	}
 
-	drained := gateway.closeGrant(registration.grant, true)
+	drained := gateway.closeGrant(registration.grant, cancelOperations)
 
 	select {
 	case <-drained:

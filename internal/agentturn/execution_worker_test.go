@@ -2352,6 +2352,11 @@ func (runtime *executionRuntime) RenewMCP(expiresAt time.Time) bool {
 	}
 	return true
 }
+
+// DrainMCP records the same drain as CloseMCP: the fake gateway has no
+// admitted mutations to keep.
+func (runtime *executionRuntime) DrainMCP(ctx context.Context) error { return runtime.CloseMCP(ctx) }
+
 func (runtime *executionRuntime) CloseMCP(ctx context.Context) error {
 	runtime.operations.add("mcp-drain")
 	runtime.mutex.Lock()

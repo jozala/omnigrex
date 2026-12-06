@@ -271,6 +271,7 @@ func (gateway *switchedDeploymentGateway) Register(scope legacyworkflow.Scope) (
 }
 func (*switchedDeploymentGateway) Renew(mcp.Registration, time.Time) bool                { return true }
 func (*switchedDeploymentGateway) CloseAndDrain(context.Context, mcp.Registration) error { return nil }
+func (*switchedDeploymentGateway) Drain(context.Context, mcp.Registration) error         { return nil }
 func (*switchedDeploymentGateway) Revoke(mcp.Registration) bool                          { return true }
 
 // switchedDeploymentFactory records the Pi bootstrap configuration written to

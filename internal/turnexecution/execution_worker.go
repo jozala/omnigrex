@@ -31,7 +31,10 @@ type ExecutionRuntime interface {
 	AgentConnection() TurnConnection
 	PreparedStepBudget() *stepbudget.Limit
 	ConfirmedOOM() bool
+	// CloseMCP revokes MCP authority and cancels admitted mutations.
 	CloseMCP(context.Context) error
+	// DrainMCP revokes MCP authority and lets admitted mutations finish.
+	DrainMCP(context.Context) error
 	Cleanup(context.Context) error
 }
 
@@ -382,7 +385,11 @@ func (worker *ExecutionWorker) finalize(leaseCtx context.Context, turn Turn, dia
 	if closeErr != nil {
 		return false, errors.Join(operationErr, closeErr, worker.cleanupWithoutFence(leaseCtx, runtime))
 	}
-	drainRecoveryRequired, drainErr := worker.drainRuntime(leaseCtx, runtime)
+	// A cancelled Turn stops admitting work but keeps the effects it already
+	// admitted: its in-flight mutations finish before its cancelled result is
+	// published. Any other ending cancels them into durable recovery.
+	cancelled := errors.Is(operationErr, context.Canceled) || errors.Is(operationErr, ErrCancellationRequested)
+	drainRecoveryRequired, drainErr := worker.drainRuntime(leaseCtx, runtime, cancelled)
 	if drainErr != nil {
 		return false, errors.Join(operationErr, wrapExecutionError("close and drain Agent Turn MCP authority", drainErr), worker.cleanupWithoutFence(leaseCtx, runtime))
 	}
@@ -472,8 +479,20 @@ func (worker *ExecutionWorker) startHeartbeat(parent context.Context, turn Turn)
 	initial := make(chan error, 1)
 	renewal := &heartbeatRenewal{}
 	go func() {
+		cancelled := false
 		refresh := func() error {
 			expiresAt, err := turn.Refresh(heartbeatCtx, worker.leaseDuration)
+			if errors.Is(err, ErrCancellationRequested) && !errors.Is(err, execution.ErrAuthorityLost) {
+				// The coordinator requested cancellation: the lease was still
+				// extended. End the work once, but keep the lease and its
+				// finalization authority so admitted mutations drain and the
+				// cancelled result is published.
+				if !cancelled {
+					cancelled = true
+					cancelWork(err)
+				}
+				err = nil
+			}
 			if err != nil {
 				return err
 			}
@@ -565,12 +584,16 @@ func (worker *ExecutionWorker) cleanupWithRetry(leaseCtx context.Context, runtim
 	return cleanupErr
 }
 
-func (worker *ExecutionWorker) drainRuntime(leaseCtx context.Context, runtime ExecutionRuntime) (bool, error) {
+func (worker *ExecutionWorker) drainRuntime(leaseCtx context.Context, runtime ExecutionRuntime, keepAdmitted bool) (bool, error) {
 	if nilDependency(runtime) {
 		return false, nil
 	}
+	closeMCP := runtime.CloseMCP
+	if keepAdmitted {
+		closeMCP = runtime.DrainMCP
+	}
 	for {
-		err := worker.withFinalizationTimeout(leaseCtx, runtime.CloseMCP)
+		err := worker.withFinalizationTimeout(leaseCtx, closeMCP)
 		switch {
 		case err == nil:
 			return false, nil

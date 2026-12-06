@@ -712,6 +712,7 @@ func (runtime *phaseNineExecutionRuntime) AgentConnection() turnexecution.TurnCo
 }
 func (*phaseNineExecutionRuntime) RenewMCP(time.Time) bool        { return true }
 func (*phaseNineExecutionRuntime) CloseMCP(context.Context) error { return nil }
+func (*phaseNineExecutionRuntime) DrainMCP(context.Context) error { return nil }
 func (*phaseNineExecutionRuntime) Cleanup(context.Context) error  { return nil }
 
 type phaseNineExecutionPrompter struct {

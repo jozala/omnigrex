@@ -456,6 +456,57 @@ func TestGenericGatewaySerializesCapabilityMutationsPerSessionAndDrains(t *testi
 	}
 }
 
+func TestGenericGatewayDrainLetsAnAdmittedMutationFinish(t *testing.T) {
+	state := newCounterState()
+	gateway := newCounterGateway(t, state, nil)
+	ledgers := memoryledger.New()
+	ledger := admitCounterTurn(t, ledgers, "session-1", "turn-1", "")
+	registration := registerCounter(t, gateway, ledger, counterIncrement)
+	release := state.block("admitted")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		counterHTTP(gateway, registration, mcp.ProtocolVersion, counterCallBody(counterIncrement, map[string]any{"operation_id": "admitted", "amount": 3}))
+	}()
+	select {
+	case <-state.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("capability did not enter the admitted mutation")
+	}
+
+	drained := make(chan error, 1)
+	go func() { drained <- gateway.Drain(context.Background(), registration) }()
+	select {
+	case err := <-drained:
+		t.Fatalf("Drain() returned before the admitted mutation finished: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if response := counterHTTP(gateway, registration, mcp.ProtocolVersion, counterCallBody(counterIncrement, map[string]any{"operation_id": "after-drain", "amount": 1})); response.Code != http.StatusUnauthorized {
+		t.Fatalf("call during Drain = %d %s, want 401", response.Code, response.Body.String())
+	}
+	close(release)
+	select {
+	case err := <-drained:
+		if err != nil {
+			t.Fatalf("Drain() error = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Drain() did not return after the admitted mutation finished")
+	}
+	<-done
+	// Drain did not cancel the operation, so its outcome is known.
+	finished, err := ledger.ReserveMutation(context.Background(), mcp.MutationRequest{
+		OperationID: "admitted", ToolName: counterIncrement, Arguments: json.RawMessage(`{"amount":3,"operation_id":"admitted"}`),
+		Metadata: mcp.MutationMetadata{ExternalService: "counter", ExternalResourceID: "counter-1"},
+	})
+	if err != nil || finished.State != mcp.MutationSucceeded || counterValue(t, string(finished.Result)) != 3 {
+		t.Fatalf("drained mutation = %#v (%v), want SUCCEEDED with its result", finished, err)
+	}
+	if state.executionCount() != 1 {
+		t.Fatalf("executions = %d, want only the admitted mutation", state.executionCount())
+	}
+}
+
 func TestGenericGatewayRejectsCallsAfterLedgerAuthorityIsLost(t *testing.T) {
 	state := newCounterState()
 	gateway := newCounterGateway(t, state, nil)

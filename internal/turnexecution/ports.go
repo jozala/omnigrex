@@ -53,6 +53,8 @@ type LaunchAuthority interface {
 	// Correlation is the owner's opaque correlation of the execution.
 	Correlation() session.Correlation
 	// Refresh extends the execution lease and returns its new expiration.
+	// When the coordinator requested cancellation it still extends the lease
+	// and returns the new expiration with ErrCancellationRequested.
 	Refresh(context.Context, time.Duration) (time.Time, error)
 	// WithFence holds the live execution authority while operation runs. The
 	// operation must not call another bound operation.
@@ -115,6 +117,10 @@ type TechnicalResult struct {
 	// PrerequisiteConflict records that a launch prerequisite found
 	// conflicting external state; no Runtime Process was launched.
 	PrerequisiteConflict bool
+	// Recovery is the ending of an execution that fenced recovery stopped
+	// and reconciled. Only the acknowledgment of the last recovery barrier
+	// publishes it; a live execution never does.
+	Recovery *RecoveryEnding
 }
 
 // TurnSource claims the next runnable Turn execution under a durable lease and

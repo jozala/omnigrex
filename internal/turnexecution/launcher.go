@@ -70,6 +70,7 @@ type RuntimeWorkspace interface {
 type CapabilityLifecycle interface {
 	Renew(mcp.Registration, time.Time) bool
 	CloseAndDrain(context.Context, mcp.Registration) error
+	Drain(context.Context, mcp.Registration) error
 	Revoke(mcp.Registration) bool
 }
 
@@ -534,8 +535,19 @@ func (launcher *Launcher) LaunchExecution(ctx context.Context, request LaunchReq
 	return handle, err
 }
 
-// CloseMCP revokes MCP authority and waits for admitted mutations to reach durable completion.
-func (handle *RuntimeHandle) CloseMCP(ctx context.Context) (err error) {
+// CloseMCP revokes MCP authority, cancels admitted mutations, and waits for
+// them to reach a durable terminal or recoverable state.
+func (handle *RuntimeHandle) CloseMCP(ctx context.Context) error {
+	return handle.closeMCP(ctx, true)
+}
+
+// DrainMCP revokes MCP authority and waits for admitted mutations to finish
+// without cancelling them: a cancelled Turn keeps the effects it admitted.
+func (handle *RuntimeHandle) DrainMCP(ctx context.Context) error {
+	return handle.closeMCP(ctx, false)
+}
+
+func (handle *RuntimeHandle) closeMCP(ctx context.Context, cancelAdmitted bool) (err error) {
 	if handle == nil {
 		return nil
 	}
@@ -550,7 +562,11 @@ func (handle *RuntimeHandle) CloseMCP(ctx context.Context) (err error) {
 		return nil
 	}
 	handle.mcpClosed = true
-	drainErr := handle.gateway.CloseAndDrain(ctx, handle.registration)
+	drain := handle.gateway.Drain
+	if cancelAdmitted {
+		drain = handle.gateway.CloseAndDrain
+	}
+	drainErr := drain(ctx, handle.registration)
 	if drainErr == nil || errors.Is(drainErr, mcp.ErrMutationDrainUnresolved) {
 		handle.mcpDrained = true
 	}

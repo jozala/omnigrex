@@ -144,6 +144,11 @@ func (registrar *Registrar) CloseAndDrain(ctx context.Context, registration mcp.
 	return registrar.gateway.CloseAndDrain(ctx, registration)
 }
 
+// Drain revokes a registration and waits for its admitted mutations to finish without cancelling them.
+func (registrar *Registrar) Drain(ctx context.Context, registration mcp.Registration) error {
+	return registrar.gateway.Drain(ctx, registration)
+}
+
 // Revoke removes a registration immediately.
 func (registrar *Registrar) Revoke(registration mcp.Registration) bool {
 	return registrar.gateway.Revoke(registration)
