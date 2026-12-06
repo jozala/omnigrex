@@ -277,7 +277,7 @@ func testKnownPromptCompletionSurvivesCleanupFailure(t *testing.T, promptError s
 	if _, err := database.CompleteAgentTurnMutationReconciliation(ctx, mutationJob); err != nil {
 		t.Fatalf("complete stopped Turn's mutation barrier: %v", err)
 	}
-	recovery, err := database.CompleteAgentTurnRecovery(ctx, lease.ID, lease.ExecutionEpoch)
+	recovery, err := completeConsumedRecovery(t, database, pool, ctx, lease.ID, lease.ExecutionEpoch)
 	if err != nil || recovery.Status != store.AgentTurnCorroborating || recovery.SuccessorAllowed ||
 		recovery.RecoverySettledAt == nil || recovery.SettlementID != "" {
 		t.Fatalf("original Turn after stopped Runtime Process = (%#v, %v)", recovery, err)
@@ -433,7 +433,7 @@ func TestRecordedPromptCompletionSurvivesExecutionLeaseExpiry(t *testing.T) {
 	if _, err := database.CompleteAgentTurnMutationReconciliation(ctx, mutationJob); err != nil {
 		t.Fatal(err)
 	}
-	recovery, err := database.CompleteAgentTurnRecovery(ctx, lease.ID, lease.ExecutionEpoch)
+	recovery, err := completeConsumedRecovery(t, database, pool, ctx, lease.ID, lease.ExecutionEpoch)
 	if err != nil || recovery.Status != store.AgentTurnCorroborating || recovery.SuccessorAllowed {
 		t.Fatalf("recover previously recorded prompt ending = (%#v, %v)", recovery, err)
 	}
@@ -553,7 +553,7 @@ func TestRecordedIneligiblePromptCannotBecomeTerminalRecoveryOrConfirmation(t *t
 			if _, err := database.CompleteAgentTurnMutationReconciliation(ctx, mutationJob); err != nil {
 				t.Fatal(err)
 			}
-			recovery, err := database.CompleteAgentTurnRecovery(ctx, lease.ID, lease.ExecutionEpoch)
+			recovery, err := completeConsumedRecovery(t, database, pool, ctx, lease.ID, lease.ExecutionEpoch)
 			if err != nil || recovery.Status != store.AgentTurnInterrupted || !recovery.SuccessorAllowed || recovery.SettlementID == "" {
 				t.Fatalf("ineligible prompt recovery = (%#v, %v)", recovery, err)
 			}
@@ -648,6 +648,9 @@ func TestIssueClosureCancelsRecoveredPendingTurnWithFailedExecutionJob(t *testin
 	if _, err := database.CompleteAgentTurnMutationReconciliation(ctx, mutations); err != nil {
 		t.Fatal(err)
 	}
+	// The legacy result consumer hands the recovered terminal intent to
+	// corroboration before the Issue closes.
+	consumeRecoveredResult(t, database, pool, ctx, lease.ID, lease.ExecutionEpoch)
 	delivery := workflowDelivery("95000000-0000-4000-8000-000000000999")
 	delivery.RepositoryID, delivery.IssueID, delivery.IssueNumber = number, number, number
 	delivery.RepositoryOwner, delivery.RepositoryName = "owner", "repo"

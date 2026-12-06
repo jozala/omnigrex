@@ -45,7 +45,7 @@ func TestControlledRecoverySettlementRequiresStopBeforeMutation(t *testing.T) {
 	if _, err := database.CompleteAgentTurnMutationReconciliation(ctx, mutationLease); err != nil {
 		t.Fatal(err)
 	}
-	completed, err := database.CompleteAgentTurnRecovery(ctx, lease.ID, lease.ExecutionEpoch)
+	completed, err := completeConsumedRecovery(t, database, pool, ctx, lease.ID, lease.ExecutionEpoch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,10 @@ func TestExpiredRecoveryWithoutMutationsSettlesFromStopAcknowledgement(t *testin
 		t.Fatalf("no-mutation recovery = %#v", recovery)
 	}
 	stopLease := claimRecoveryJob(t, database, ctx, store.StopStaleRuntimeJobKind, "expired-stop")
-	completed, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, stopLease)
+	if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, stopLease); err != nil {
+		t.Fatal(err)
+	}
+	completed, err := completeConsumedRecovery(t, database, pool, ctx, lease.ID, lease.ExecutionEpoch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +117,10 @@ func TestRecoveredOOMSurvivesContainerRemovalAndRetainsSingleRetry(t *testing.T)
 	if err := database.RecordRecoveredRuntimeOOM(ctx, stopLease, "other-container", 137); !errors.Is(err, store.ErrRuntimeOOMEvidenceConflict) {
 		t.Fatalf("different container OOM evidence = %v", err)
 	}
-	completed, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, stopLease)
+	if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, stopLease); err != nil {
+		t.Fatal(err)
+	}
+	completed, err := completeConsumedRecovery(t, database, pool, ctx, lease.ID, lease.ExecutionEpoch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,6 +167,9 @@ func TestMutationRecoveryHandoffRetainsUncertaintyAndMentionsConfirmedOOM(t *tes
 		} else if !ack.Escalated {
 			t.Fatalf("final mutation reconciliation did not escalate: %#v", ack)
 		}
+	}
+	if _, err := completeConsumedRecovery(t, database, pool, ctx, lease.ID, lease.ExecutionEpoch); err != nil {
+		t.Fatal(err)
 	}
 	var reason, diagnostic, mutationError string
 	if err := pool.QueryRow(ctx, `
@@ -236,7 +245,10 @@ func TestControlledRuntimeRecoveryWithoutMutationsSettlesOnlyFromStopAcknowledge
 	}
 
 	stopLease := claimRecoveryJob(t, database, ctx, store.StopStaleRuntimeJobKind, "controlled-no-mutation-stop")
-	completed, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, stopLease)
+	if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, stopLease); err != nil {
+		t.Fatal(err)
+	}
+	completed, err := completeConsumedRecovery(t, database, pool, ctx, lease.ID, lease.ExecutionEpoch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +285,10 @@ func TestStopRecoveryLeaseExpiryBeyondAttemptBudgetRetainsAuthorityAndEventually
 	if lease.Attempt != 5 {
 		t.Fatalf("restored stop attempt = %d, want 5", lease.Attempt)
 	}
-	completed, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, lease)
+	if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, lease); err != nil {
+		t.Fatal(err)
+	}
+	completed, err := completeConsumedRecovery(t, database, pool, ctx, original.ID, original.ExecutionEpoch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +350,10 @@ func TestStopRecoveryFailuresBeyondAttemptBudgetRetainAuthorityAndEventuallySett
 	if finalLease.Attempt != 5 {
 		t.Fatalf("restored stop attempt = %d, want 5", finalLease.Attempt)
 	}
-	completed, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, finalLease)
+	if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, finalLease); err != nil {
+		t.Fatal(err)
+	}
+	completed, err := completeConsumedRecovery(t, database, pool, ctx, original.ID, original.ExecutionEpoch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +392,10 @@ func TestMutationRecoveryLeaseExpiryBeyondAttemptBudgetRetainsAuthorityAndEventu
 	}); err != nil {
 		t.Fatal(err)
 	}
-	completed, err := database.CompleteAgentTurnMutationReconciliation(ctx, finalLease)
+	if _, err := database.CompleteAgentTurnMutationReconciliation(ctx, finalLease); err != nil {
+		t.Fatal(err)
+	}
+	completed, err := completeConsumedRecovery(t, database, pool, ctx, original.ID, original.ExecutionEpoch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,7 +423,7 @@ func TestRecoverySettlementCoalescesDeferredEventsWithRetryFallback(t *testing.T
 	if _, err := database.CompleteAgentTurnMutationReconciliation(ctx, mutationLease); err != nil {
 		t.Fatal(err)
 	}
-	completed, err := database.CompleteAgentTurnRecovery(ctx, lease.ID, lease.ExecutionEpoch)
+	completed, err := completeConsumedRecovery(t, database, pool, ctx, lease.ID, lease.ExecutionEpoch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -485,7 +506,7 @@ func TestRecoverySettlementExhaustsInfrastructureBudgetIntoHumanHandoff(t *testi
 	if _, err := database.CompleteAgentTurnMutationReconciliation(ctx, mutationLease); err != nil {
 		t.Fatal(err)
 	}
-	completed, err := database.CompleteAgentTurnRecovery(ctx, lease.ID, lease.ExecutionEpoch)
+	completed, err := completeConsumedRecovery(t, database, pool, ctx, lease.ID, lease.ExecutionEpoch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -568,7 +589,7 @@ func TestConcurrentStopAcknowledgementAndRecoveryCompletionAreSingleAndIdempoten
 	if _, err := databases[0].CompleteAgentTurnMutationReconciliation(ctx, mutationLease); err != nil {
 		t.Fatal(err)
 	}
-	successful, err := databases[0].CompleteAgentTurnRecovery(ctx, lease.ID, lease.ExecutionEpoch)
+	successful, err := completeConsumedRecovery(t, databases[0], pool, ctx, lease.ID, lease.ExecutionEpoch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -647,6 +668,7 @@ func TestRecoveredTerminalMutationReplaysIntoFreshOutcomeReconciliation(t *testi
 	if _, err := database.CompleteAgentTurnMutationReconciliation(ctx, mutationLease); err != nil {
 		t.Fatal(err)
 	}
+	consumeRecoveredResult(t, database, pool, ctx, rootLease.ID, rootLease.ExecutionEpoch)
 	preparationLease := claimPreparationJob(t, database, ctx)
 	retry, err := database.PrepareAgentTurn(ctx, preparationLease, profile)
 	if err != nil {
@@ -801,13 +823,14 @@ func assertRecoverySafetyHandoffVisible(t *testing.T, database *store.Store, ctx
 
 func assertRecoverySettlement(t *testing.T, pool *pgxpool.Pool, ctx context.Context, original store.AgentTurnLease, recovery store.AgentTurnRecovery, completed store.AgentTurnRecovery, authority store.JobLease, reason workflow.Reason, preparationJobs, reconciliationJobs int) {
 	t.Helper()
-	if completed.SettlementID == "" || completed.Continuation != "INFRASTRUCTURE_FAILURE_APPLIED" || completed.RecoverySettledAt == nil {
+	if completed.SettlementID == "" || completed.Continuation != "INFRASTRUCTURE_FAILURE_APPLIED" || completed.RecoverySettledAt == nil ||
+		completed.ResultJobID == "" {
 		t.Fatalf("recovery completion = %#v", completed)
 	}
 	wantOwnerHash := sha256.Sum256([]byte(original.OwnerToken))
 	var settlementAuthority, executionJobID, executionLeaseOwner, executionLeaseToken string
 	var recoveryJobID, recoveryJobKind, recoveryLeaseOwner, recoveryLeaseToken string
-	var ownerID, terminalStatus, storedReason, observation, result, terminalError string
+	var ownerID, terminalStatus, storedReason, observation, result, terminalError, resultJobID string
 	var ownerHash []byte
 	var executionAttempt, recoveryAttempt, settlements, used, preparations, reconciliations int
 	if err := pool.QueryRow(ctx, `
@@ -818,7 +841,8 @@ SELECT settlement.authority, settlement.execution_job_id::text,
        settlement.recovery_job_attempt_number, settlement.recovery_job_lease_owner,
        settlement.recovery_job_lease_token::text, settlement.terminal_turn_status,
        settlement.reason, settlement.observation::text, settlement.result::text,
-       settlement.terminal_last_error, attempt.infrastructure_failures,
+       settlement.terminal_last_error, COALESCE(settlement.result_job_id::text, ''),
+       attempt.infrastructure_failures,
        (SELECT count(*) FROM agent_turn_settlements WHERE agent_turn_id = $1),
        count(job.id) FILTER (WHERE job.kind = 'PREPARE_AGENT_TURN'),
        count(job.id) FILTER (WHERE job.kind = 'RECONCILE_PENDING_EVENTS')
@@ -830,7 +854,7 @@ GROUP BY settlement.id, attempt.infrastructure_failures`, original.ID, completed
 		&settlementAuthority, &executionJobID, &executionAttempt, &executionLeaseOwner,
 		&executionLeaseToken, &ownerID, &ownerHash, &recoveryJobID, &recoveryJobKind,
 		&recoveryAttempt, &recoveryLeaseOwner, &recoveryLeaseToken, &terminalStatus,
-		&storedReason, &observation, &result, &terminalError, &used, &settlements,
+		&storedReason, &observation, &result, &terminalError, &resultJobID, &used, &settlements,
 		&preparations, &reconciliations,
 	); err != nil {
 		t.Fatal(err)
@@ -844,6 +868,9 @@ GROUP BY settlement.id, attempt.infrastructure_failures`, original.ID, completed
 		t.Errorf("settlement authority = %s execution %s/%d/%s/%s owner %s/%x recovery %s/%s/%d/%s/%s",
 			settlementAuthority, executionJobID, executionAttempt, executionLeaseOwner, executionLeaseToken,
 			ownerID, ownerHash, recoveryJobID, recoveryJobKind, recoveryAttempt, recoveryLeaseOwner, recoveryLeaseToken)
+	}
+	if resultJobID != completed.ResultJobID {
+		t.Errorf("recovery settlement result-ready Job = %q, want the published %q", resultJobID, completed.ResultJobID)
 	}
 	if terminalStatus != string(store.AgentTurnInterrupted) || storedReason != string(reason) || settlements != 1 ||
 		used != 1 || preparations != preparationJobs || reconciliations != reconciliationJobs {

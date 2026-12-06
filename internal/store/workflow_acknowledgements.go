@@ -1047,6 +1047,10 @@ func (store *Store) CompleteClosureSettlement(ctx context.Context, lease JobLeas
 	}
 	// Expired-execution recovery keeps its stop and mutation barriers through
 	// closure; its final acknowledgement retires it without business reduction.
+	// A recovered result published before closure retires here instead.
+	if err := retireRecoveredAgentTurnResultsForClosureTx(ctx, tx, barrier.WorkflowID); err != nil {
+		return ClosureSettlement{}, err
+	}
 	var recoveryUnsettled bool
 	if err := tx.QueryRow(ctx, unsettledRecoveryForWorkflowSQL, barrier.WorkflowID).Scan(&recoveryUnsettled); err != nil {
 		return ClosureSettlement{}, fmt.Errorf("check closure Agent Turn recovery: %w", err)
@@ -1465,9 +1469,17 @@ WHERE agent_turn_id = $1 AND execution_epoch = $2`, barrier.SourceTurnID, barrie
 	if err != nil {
 		return false, fmt.Errorf("read closed Agent Turn result: %w", err)
 	}
+	return cancelAgentTurnResultDeliveryTx(ctx, tx, resultJobID, "Issue closure retired the pending Agent Turn result", ErrClosureSettlementFenceLost)
+}
+
+// cancelAgentTurnResultDeliveryTx cancels the pending delivery of a published
+// result whose control another owner took; its checkpoint stays as evidence.
+// It reports false when the result was already consumed or handed to
+// corroboration.
+func cancelAgentTurnResultDeliveryTx(ctx context.Context, tx pgx.Tx, resultJobID, reason string, fenceErr error) (bool, error) {
 	delivery, err := scanJob(tx.QueryRow(ctx, jobSelect+` WHERE id = $1 FOR UPDATE`, resultJobID))
 	if err != nil {
-		return false, fmt.Errorf("lock closed Agent Turn result delivery: %w", err)
+		return false, fmt.Errorf("lock Agent Turn result delivery: %w", err)
 	}
 	switch delivery.Status {
 	case JobSucceeded:
@@ -1475,26 +1487,25 @@ WHERE agent_turn_id = $1 AND execution_epoch = $2`, barrier.SourceTurnID, barrie
 		return false, nil
 	case JobAvailable, JobLeased:
 	default:
-		return false, ErrClosureSettlementFenceLost
+		return false, fenceErr
 	}
 	if delivery.Status == JobLeased {
 		result, err := tx.Exec(ctx, `
 UPDATE job_attempts SET status = 'FAILED', finished_at = clock_timestamp(),
-    retryable = FALSE, last_error = 'Issue closure retired the pending Agent Turn result'
+    retryable = FALSE, last_error = $4
 WHERE job_id = $1 AND attempt_number = $2 AND lease_token = $3 AND status = 'LEASED'`,
-			delivery.ID, delivery.AttemptCount, delivery.LeaseToken)
+			delivery.ID, delivery.AttemptCount, delivery.LeaseToken, reason)
 		if err != nil || result.RowsAffected() != 1 {
-			return false, ErrClosureSettlementFenceLost
+			return false, fenceErr
 		}
 	}
 	result, err := tx.Exec(ctx, `
 UPDATE jobs SET status = 'CANCELLED', lease_owner = NULL, lease_token = NULL,
     leased_at = NULL, lease_expires_at = NULL, heartbeat_at = NULL,
-    updated_at = clock_timestamp(), completed_at = clock_timestamp(),
-    last_error = 'Issue closure retired the pending Agent Turn result'
-WHERE id = $1 AND status IN ('AVAILABLE', 'LEASED')`, delivery.ID)
+    updated_at = clock_timestamp(), completed_at = clock_timestamp(), last_error = $2
+WHERE id = $1 AND status IN ('AVAILABLE', 'LEASED')`, delivery.ID, reason)
 	if err != nil || result.RowsAffected() != 1 {
-		return false, ErrClosureSettlementFenceLost
+		return false, fenceErr
 	}
 	return true, nil
 }

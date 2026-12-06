@@ -121,7 +121,7 @@ func TestHandoffPublicationRecoveryAndReadScope(t *testing.T) {
 	if commentCount != 1 {
 		t.Fatalf("lost response/replay duplicated the comment: %d", commentCount)
 	}
-	recovery, err := database.CompleteAgentTurnRecovery(ctx, lease.ID, lease.ExecutionEpoch)
+	recovery, err := completeConsumedRecovery(t, database, pool, ctx, lease.ID, lease.ExecutionEpoch)
 	if err != nil || recovery.Status != store.AgentTurnCorroborating {
 		t.Fatalf("recovered handoff = (%#v, %v), want terminal corroboration", recovery, err)
 	}

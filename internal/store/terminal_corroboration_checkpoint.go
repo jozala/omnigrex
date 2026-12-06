@@ -126,11 +126,13 @@ RETURNING pending_since`, turn.ID, turn.ExecutionEpoch, executionJob.WorkflowID,
 	return checkpoint, nil
 }
 
-// beginRecoveredTerminalCorroborationTx runs only after the stop and mutation
-// barriers have succeeded. A recorded eligible prompt ending preserves the
-// original Turn's terminal intent instead of scheduling a fresh Agent prompt.
+// beginRecoveredTerminalCorroborationTx runs only in the consumption of a
+// recovered result, after the stop and mutation barriers have succeeded. A
+// recorded eligible prompt ending preserves the original Turn's terminal
+// intent instead of scheduling a fresh Agent prompt. The corroboration record
+// is bound to the result-ready job as its delivery receipt.
 func beginRecoveredTerminalCorroborationTx(ctx context.Context, tx pgx.Tx, executionJob Job,
-	turn lockedTurn, role workflow.Role, originalOwnerID string, originalOwnerHash []byte) (bool, error) {
+	turn lockedTurn, role workflow.Role, originalOwnerID string, originalOwnerHash []byte, resultJobID string) (bool, error) {
 	var stopReason, errorClass string
 	var recorded bool
 	if err := tx.QueryRow(ctx, `
@@ -151,7 +153,7 @@ SELECT COALESCE(prompt_stop_reason, ''), COALESCE(prompt_error_class, ''),
 		outcome = json.RawMessage(`{"admitted":true,"status":"completed"}`)
 	}
 	if _, err := createTerminalCorroborationCheckpointTx(ctx, tx, executionJob, turn, sourceID,
-		outcome, errorClass, "runtime_interrupted_after_prompt", originalOwnerID, originalOwnerHash, ""); err != nil {
+		outcome, errorClass, "runtime_interrupted_after_prompt", originalOwnerID, originalOwnerHash, resultJobID); err != nil {
 		return false, err
 	}
 	updated, err := tx.Exec(ctx, `

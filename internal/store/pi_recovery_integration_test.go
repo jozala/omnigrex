@@ -369,6 +369,7 @@ func (f *piWorkflowFixture) testMutationFault(t *testing.T) {
 			}
 			time.Sleep(2 * time.Millisecond)
 		}
+		f.deliverResults(t)
 		f.assertState(t, workflow.StateNeedsHuman)
 		var handoffs, publications int
 		if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM jobs WHERE workflow_id=$1 AND kind='PUBLISH_HUMAN_HANDOFF' AND payload->>'reason'=$2`, f.workflowID, string(workflow.ReasonAgentTurnMutationReconciliationExhausted)).Scan(&handoffs); err != nil || handoffs != 1 {
@@ -425,6 +426,7 @@ func (f *piWorkflowFixture) reconcileMutations(t *testing.T) *mcp.RecoveryWorker
 	if processed, err := worker.ProcessNext(f.ctx); !processed || err != nil {
 		t.Fatalf("read-only mutation recovery: %t %v", processed, err)
 	}
+	f.deliverResults(t)
 	return worker
 }
 
@@ -556,6 +558,23 @@ func (f *piWorkflowFixture) recover(t *testing.T, lease store.AgentTurnLease, fa
 	worker := f.stopWorker(t, f.backend.Cleaner)
 	if processed, err := worker.ProcessNext(f.ctx); !processed || err != nil {
 		t.Fatalf("fresh stop/capture/removal recovery: %t %v", processed, err)
+	}
+	f.deliverResults(t)
+}
+
+// deliverResults runs the legacy result consumer until no published result
+// is pending, as the production consumer does after the recovery
+// acknowledgment that closes the last barrier publishes a recovered result.
+func (f *piWorkflowFixture) deliverResults(t *testing.T) {
+	t.Helper()
+	for {
+		delivered, err := f.worker.consumer.ProcessNext(f.ctx)
+		if err != nil {
+			t.Fatalf("deliver published Agent Turn result: %v", err)
+		}
+		if !delivered {
+			return
+		}
 	}
 }
 

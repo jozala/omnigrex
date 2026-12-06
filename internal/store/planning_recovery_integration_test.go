@@ -88,7 +88,7 @@ func TestPlanningRecordedTerminalRecovery(t *testing.T) {
 			if _, err = database.CompleteAgentTurnMutationReconciliation(ctx, mutations); err != nil {
 				t.Fatal(err)
 			}
-			recovered, err := database.CompleteAgentTurnRecovery(ctx, lease.ID, lease.ExecutionEpoch)
+			recovered, err := completeConsumedRecovery(t, database, pool, ctx, lease.ID, lease.ExecutionEpoch)
 			if err != nil || recovered.Status != store.AgentTurnCorroborating || recovered.SuccessorAllowed {
 				t.Fatal("terminal intent lost to retry", recovered, err)
 			}

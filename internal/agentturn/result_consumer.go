@@ -22,8 +22,10 @@ var ErrInvalidResultConsumer = errors.New("invalid Agent Turn result consumer")
 type ResultConsumerStore interface {
 	ClaimJobKind(context.Context, string, string, string, time.Duration) (*store.JobLease, error)
 	HeartbeatJob(context.Context, store.JobLease, time.Duration) error
+	GetAgentTurnResult(context.Context, string, int64) (store.AgentTurnResult, error)
 	GetAgentTurnResultContext(context.Context, store.JobLease) (store.AgentTurnResultContext, error)
 	ConsumeAgentTurnResult(context.Context, store.JobLease, store.AgentTurnSettlementObservation) (store.AgentTurnSettlement, error)
+	ConsumeRecoveredAgentTurnResult(context.Context, store.JobLease) (store.AgentTurnRecovery, error)
 	HandAgentTurnResultToCorroboration(context.Context, store.JobLease, string, string) (store.TerminalCorroboration, error)
 	AcknowledgeAgentTurnResultDeliveryFailure(context.Context, store.JobLease, error, time.Duration) (store.AgentTurnResultDeliveryAcknowledgement, error)
 }
@@ -49,7 +51,8 @@ type ResultConsumerConfig struct {
 // ResultConsumer is the legacy route's result consumer. It interprets a
 // published technical result through the legacy Workflow settlement policy
 // under the result-ready job's own authority. It never prompts an Agent and
-// never needs the execution worker or its process.
+// never needs the execution worker or its process. A result published by
+// fenced recovery is interpreted from durable recovery evidence only.
 type ResultConsumer struct {
 	store    ResultConsumerStore
 	outcomes ExecutionOutcomeReconciler
@@ -163,6 +166,19 @@ type resultCorroborationHandoff struct {
 }
 
 func (consumer *ResultConsumer) deliver(ctx context.Context, lease store.JobLease) error {
+	published, err := consumer.store.GetAgentTurnResult(ctx, lease.AgentTurnID, lease.ExecutionEpoch)
+	if err != nil {
+		return fmt.Errorf("read published Agent Turn result: %w", err)
+	}
+	if published.ResultJobID != lease.ID {
+		return fmt.Errorf("read published Agent Turn result: %w", store.ErrJobLeaseLost)
+	}
+	if published.Technical.Recovery != nil {
+		if _, err := consumer.store.ConsumeRecoveredAgentTurnResult(ctx, lease); err != nil {
+			return fmt.Errorf("consume recovered Agent Turn result: %w", err)
+		}
+		return nil
+	}
 	result, err := consumer.store.GetAgentTurnResultContext(ctx, lease)
 	if err != nil {
 		return fmt.Errorf("read published Agent Turn result: %w", err)

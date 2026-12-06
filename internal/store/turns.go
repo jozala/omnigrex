@@ -198,6 +198,9 @@ type AgentTurnRecovery struct {
 	ReconcileMutationsJobID string
 	SettlementID            string
 	Continuation            string
+	// ResultJobID is the result-ready job of the recovered result published
+	// when the last recovery barrier closed.
+	ResultJobID string
 }
 
 // RecoveredMutationOutcome is a known terminal result established by reconciliation.
@@ -847,7 +850,10 @@ RETURNING recovery_started_at`, turnID, status, stopJobID, nullableString(reconc
 	return recovery, nil
 }
 
-// AcknowledgeRecoveredRuntimeStopped records stale Runtime Process termination under its recovery-job fence.
+// AcknowledgeRecoveredRuntimeStopped records stale Runtime Process termination
+// under its recovery-job fence. When it closes the last recovery barrier it
+// publishes the recovered result for the registered result consumer instead
+// of reducing it.
 func (store *Store) AcknowledgeRecoveredRuntimeStopped(ctx context.Context, lease JobLease) (AgentTurnRecovery, error) {
 	tx, err := store.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -873,7 +879,7 @@ WHERE id = $1 AND agent_session_id = $2 AND execution_epoch = $3
 	if err := completeRecoveryJobTx(ctx, tx, job, json.RawMessage(`{"runtime_stopped":true}`)); err != nil {
 		return AgentTurnRecovery{}, err
 	}
-	if _, err := settleAgentTurnRecoveryTx(ctx, tx, store.reducer, job); err != nil {
+	if err := completeAgentTurnRecoveryBarrierTx(ctx, tx, job, ""); err != nil {
 		return AgentTurnRecovery{}, err
 	}
 	recovery, err := readAgentTurnRecovery(ctx, tx, job.AgentTurnID, job.ExecutionEpoch)
@@ -951,7 +957,9 @@ WHERE id = $1 AND agent_turn_id = $2 AND execution_epoch = $3 AND kind = 'MUTATI
 	return mutation, nil
 }
 
-// CompleteAgentTurnRecovery verifies that barrier completion already durably continued the Workflow.
+// CompleteAgentTurnRecovery verifies that barrier completion durably handed the
+// recovery on: its recovered result was published for the result consumer, or
+// the recovery already settled.
 func (store *Store) CompleteAgentTurnRecovery(ctx context.Context, turnID string, executionEpoch int64) (AgentTurnRecovery, error) {
 	if !validUUID(turnID) || executionEpoch <= 0 {
 		return AgentTurnRecovery{}, ErrAgentTurnFenceLost
@@ -968,8 +976,9 @@ func (store *Store) CompleteAgentTurnRecovery(ctx context.Context, turnID string
 		}
 		return AgentTurnRecovery{}, fmt.Errorf("read settled Agent Turn recovery: %w", err)
 	}
-	if recovery.RecoverySettledAt == nil || recovery.Continuation == recoveryContinuationPendingInfrastructure ||
-		recovery.Continuation == recoveryContinuationInfrastructureApplied && recovery.SettlementID == "" {
+	settled := recovery.RecoverySettledAt != nil && recovery.Continuation != recoveryContinuationPendingInfrastructure &&
+		(recovery.Continuation != recoveryContinuationInfrastructureApplied || recovery.SettlementID != "")
+	if !settled && (recovery.RecoverySettledAt != nil || recovery.ResultJobID == "") {
 		return AgentTurnRecovery{}, ErrAgentTurnRecoveryUnsettled
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -1967,17 +1976,20 @@ SELECT turn.id::text, execution_job.id::text, turn.execution_epoch, turn.status,
        turn.runtime_stop_required, turn.recovery_started_at, turn.runtime_stopped_at,
        turn.recovery_settled_at, turn.stop_runtime_job_id::text,
        COALESCE(turn.reconcile_mutations_job_id::text, ''),
-       COALESCE(turn.recovery_settlement_id::text, ''), turn.recovery_continuation
+       COALESCE(turn.recovery_settlement_id::text, ''), turn.recovery_continuation,
+       COALESCE(result.result_job_id::text, '')
 FROM agent_turns AS turn
 JOIN jobs AS execution_job ON execution_job.agent_turn_id = turn.id
     AND execution_job.execution_epoch = turn.execution_epoch
     AND execution_job.kind = 'RUN_AGENT_TURN'
+LEFT JOIN agent_turn_results AS result ON result.agent_turn_id = turn.id
+    AND result.execution_epoch = turn.execution_epoch AND result.recovery_job_id IS NOT NULL
 WHERE turn.id = $1 AND turn.execution_epoch = $2 AND turn.recovery_started_at IS NOT NULL`,
 		turnID, epoch).Scan(&recovery.TurnID, &recovery.JobID, &recovery.ExecutionEpoch,
 		&recovery.Status, &recovery.RuntimeStopRequired, &recovery.RecoveryStartedAt,
 		&recovery.RuntimeStoppedAt, &recovery.RecoverySettledAt,
 		&recovery.StopRuntimeJobID, &recovery.ReconcileMutationsJobID,
-		&recovery.SettlementID, &recovery.Continuation)
+		&recovery.SettlementID, &recovery.Continuation, &recovery.ResultJobID)
 	if err != nil {
 		return AgentTurnRecovery{}, err
 	}

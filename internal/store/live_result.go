@@ -55,8 +55,8 @@ var agentTurnResultJobKinds = map[AgentTurnResultRoute]string{
 }
 
 // AgentTurnTechnicalResult carries technical completion facts only; it is not
-// a Workflow outcome. Exactly one of PromptResponse, PromptError, and
-// PublicationConflict describes how the execution ended.
+// a Workflow outcome. Exactly one of PromptResponse, PromptError,
+// PublicationConflict, and Recovery describes how the execution ended.
 type AgentTurnTechnicalResult struct {
 	PromptResponse           *agent.Outcome
 	PromptError              string
@@ -66,6 +66,22 @@ type AgentTurnTechnicalResult struct {
 	// PublicationConflict records that pre-launch publication recovery found
 	// an existing branch or Pull Request that does not match this Participant.
 	PublicationConflict bool
+	// Recovery records an execution whose authority fenced recovery took over.
+	// Only the acknowledgment closing its last recovery barrier publishes it.
+	Recovery *AgentTurnRecoveryEnding
+}
+
+// AgentTurnRecoveryEnding is the technical ending of an execution that fenced
+// recovery stopped and reconciled. No live execution reported how its prompt
+// ended; prompt evidence recorded before the fence stays on the Turn.
+type AgentTurnRecoveryEnding struct {
+	// RuntimeOOM records that the stop worker confirmed an out-of-memory kill.
+	RuntimeOOM bool
+	// MutationReconciliationExhausted records that reconciliation could not
+	// establish every mutation outcome and recorded the unknowable ones FAILED.
+	MutationReconciliationExhausted bool
+	// MutationReconciliationDiagnostic explains that exhaustion.
+	MutationReconciliationDiagnostic string
 }
 
 // AgentTurnResult is the immutable execution-result checkpoint of one Turn/epoch.
@@ -104,6 +120,17 @@ type agentTurnResultRecord struct {
 	executionOwnerID    string
 	executionOwnerHash  []byte
 	digest              []byte
+	// The recovery provenance is set only for a result published by the
+	// acknowledgment that closed the last recovery barrier.
+	recoveryJobID         string
+	recoveryJobKind       string
+	recoveryJobAttempt    int
+	recoveryJobLeaseOwner string
+	recoveryJobLeaseToken string
+}
+
+func (record agentTurnResultRecord) recovered() bool {
+	return record.recoveryJobID != ""
 }
 
 type lockedAgentTurnResultDelivery struct {
@@ -121,6 +148,13 @@ type agentTurnTechnicalRecord struct {
 	PromptProviderDiagnostic *agent.ProviderDiagnostic      `json:"prompt_provider_diagnostic,omitempty"`
 	Capture                  *agentTurnCaptureRecord        `json:"capture,omitempty"`
 	PublicationConflict      bool                           `json:"publication_conflict,omitempty"`
+	Recovery                 *agentTurnRecoveryRecord       `json:"recovery,omitempty"`
+}
+
+type agentTurnRecoveryRecord struct {
+	RuntimeOOM                       bool   `json:"runtime_oom,omitempty"`
+	MutationReconciliationExhausted  bool   `json:"mutation_reconciliation_exhausted,omitempty"`
+	MutationReconciliationDiagnostic string `json:"mutation_reconciliation_diagnostic,omitempty"`
 }
 
 type agentTurnPromptResponseRecord struct {
@@ -159,19 +193,30 @@ func validPromptErrorClass(class string) bool {
 
 func encodeAgentTurnTechnicalResult(technical AgentTurnTechnicalResult) (agentTurnTechnicalRecord, json.RawMessage, error) {
 	endings := 0
-	for _, present := range []bool{technical.PromptResponse != nil, technical.PromptError != "", technical.PublicationConflict} {
+	for _, present := range []bool{technical.PromptResponse != nil, technical.PromptError != "", technical.PublicationConflict, technical.Recovery != nil} {
 		if present {
 			endings++
 		}
 	}
+	withoutPromptEvidence := technical.PromptDiagnostic == "" && technical.PromptProviderDiagnostic == nil &&
+		technical.Capture == (execution.CaptureRef{})
 	if endings != 1 || technical.PromptError != "" && !validPromptErrorClass(technical.PromptError) ||
-		technical.PublicationConflict && (technical.PromptDiagnostic != "" || technical.PromptProviderDiagnostic != nil ||
-			technical.Capture != (execution.CaptureRef{})) {
+		technical.PublicationConflict && !withoutPromptEvidence || technical.Recovery != nil && !withoutPromptEvidence {
 		return agentTurnTechnicalRecord{}, nil, ErrAgentTurnResultInvalid
 	}
 	record := agentTurnTechnicalRecord{
 		PromptError: technical.PromptError, PromptDiagnostic: sanitizeAgentTurnDiagnostic(technical.PromptDiagnostic),
 		PromptProviderDiagnostic: technical.PromptProviderDiagnostic, PublicationConflict: technical.PublicationConflict,
+	}
+	if recovery := technical.Recovery; recovery != nil {
+		diagnostic := sanitizeAgentTurnDiagnostic(recovery.MutationReconciliationDiagnostic)
+		if recovery.MutationReconciliationExhausted != (diagnostic != "") {
+			return agentTurnTechnicalRecord{}, nil, ErrAgentTurnResultInvalid
+		}
+		record.Recovery = &agentTurnRecoveryRecord{
+			RuntimeOOM: recovery.RuntimeOOM, MutationReconciliationExhausted: recovery.MutationReconciliationExhausted,
+			MutationReconciliationDiagnostic: diagnostic,
+		}
 	}
 	if response := technical.PromptResponse; response != nil {
 		if response.Status == "" {
@@ -209,6 +254,12 @@ func decodeAgentTurnTechnicalResult(encoded []byte) (AgentTurnTechnicalResult, e
 	technical := AgentTurnTechnicalResult{
 		PromptError: record.PromptError, PromptDiagnostic: record.PromptDiagnostic,
 		PromptProviderDiagnostic: record.PromptProviderDiagnostic, PublicationConflict: record.PublicationConflict,
+	}
+	if recovery := record.Recovery; recovery != nil {
+		technical.Recovery = &AgentTurnRecoveryEnding{
+			RuntimeOOM: recovery.RuntimeOOM, MutationReconciliationExhausted: recovery.MutationReconciliationExhausted,
+			MutationReconciliationDiagnostic: recovery.MutationReconciliationDiagnostic,
+		}
 	}
 	if response := record.PromptResponse; response != nil {
 		technical.PromptResponse = &agent.Outcome{
@@ -260,6 +311,10 @@ func agentTurnResultDigest(turnID string, epoch int64, technical json.RawMessage
 // writer until the registered consumer interprets the result. Replaying the
 // same result with the same execution authority returns the same checkpoint.
 func (store *Store) PublishAgentTurnResult(ctx context.Context, lease AgentTurnLease, technical AgentTurnTechnicalResult) (AgentTurnResult, error) {
+	if technical.Recovery != nil {
+		// Only the final recovery barrier acknowledgment publishes a recovered ending.
+		return AgentTurnResult{}, ErrAgentTurnResultInvalid
+	}
 	_, technicalJSON, err := encodeAgentTurnTechnicalResult(technical)
 	if err != nil {
 		return AgentTurnResult{}, err
@@ -449,7 +504,9 @@ const agentTurnResultSelect = `
 SELECT agent_turn_id::text, execution_epoch, workflow_id::text, route, result_job_id::text,
        execution_job_id::text, execution_job_attempt_number, execution_job_lease_owner,
        execution_job_lease_token::text, execution_owner_id, execution_owner_token_sha256,
-       technical, digest, published_at
+       technical, digest, published_at, COALESCE(recovery_job_id::text, ''),
+       COALESCE(recovery_job_kind, ''), COALESCE(recovery_job_attempt_number, 0),
+       COALESCE(recovery_job_lease_owner, ''), COALESCE(recovery_job_lease_token::text, '')
 FROM agent_turn_results `
 
 func readAgentTurnResultTx(ctx context.Context, tx pgx.Tx, where string, args ...any) (agentTurnResultRecord, error) {
@@ -459,7 +516,9 @@ func readAgentTurnResultTx(ctx context.Context, tx pgx.Tx, where string, args ..
 		&record.AgentTurnID, &record.ExecutionEpoch, &record.WorkflowID, &record.Route, &record.ResultJobID,
 		&record.executionJobID, &record.executionAttempt, &record.executionLeaseOwner,
 		&record.executionLeaseToken, &record.executionOwnerID, &record.executionOwnerHash,
-		&technical, &record.digest, &record.PublishedAt)
+		&technical, &record.digest, &record.PublishedAt, &record.recoveryJobID,
+		&record.recoveryJobKind, &record.recoveryJobAttempt, &record.recoveryJobLeaseOwner,
+		&record.recoveryJobLeaseToken)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return agentTurnResultRecord{}, ErrAgentTurnResultNotFound
 	}
@@ -469,6 +528,9 @@ func readAgentTurnResultTx(ctx context.Context, tx pgx.Tx, where string, args ..
 	record.Technical, err = decodeAgentTurnTechnicalResult(technical)
 	if err != nil {
 		return agentTurnResultRecord{}, err
+	}
+	if record.recovered() != (record.Technical.Recovery != nil) {
+		return agentTurnResultRecord{}, fmt.Errorf("%w: recovery provenance does not match the technical ending", ErrAgentTurnResultInvalid)
 	}
 	record.Digest = hex.EncodeToString(record.digest)
 	record.PublishedAt = record.PublishedAt.UTC()
@@ -562,7 +624,11 @@ FROM job_attempts WHERE job_id = $1 AND attempt_number = $2 FOR UPDATE`,
 	if err != nil {
 		return lockedAgentTurnResultDelivery{}, fmt.Errorf("lock Agent Turn result source execution: %w", err)
 	}
-	if executionJob.Kind != RunAgentTurnJobKind || executionJob.Status != JobSucceeded ||
+	// A live publication completed its execution job; fenced recovery ended it
+	// as FAILED, or as SUCCEEDED when a live execution handed it to recovery.
+	executionEnded := executionJob.Status == JobSucceeded ||
+		result.recovered() && executionJob.Status == JobFailed
+	if executionJob.Kind != RunAgentTurnJobKind || !executionEnded ||
 		executionJob.AttemptCount != result.executionAttempt || executionJob.AgentTurnID != job.AgentTurnID ||
 		executionJob.ExecutionEpoch != job.ExecutionEpoch || executionJob.WorkflowID != job.WorkflowID ||
 		executionJob.WorkflowAttemptID != job.WorkflowAttemptID || executionJob.AgentParticipantID != job.AgentParticipantID ||
@@ -739,18 +805,32 @@ func continueExhaustedAgentTurnResultDeliveryTx(ctx context.Context, tx pgx.Tx, 
 		return false, false, ErrJobLeaseLost
 	}
 	var status AgentTurnStatus
-	var active bool
+	var active, recovered, recoveryPending bool
+	var attemptID string
 	err = tx.QueryRow(ctx, `
-SELECT turn.status, turn.active
+SELECT turn.status, turn.active, result.recovery_job_id IS NOT NULL,
+       turn.recovery_started_at IS NOT NULL AND turn.recovery_settled_at IS NULL,
+       turn.workflow_attempt_id::text
 FROM agent_turn_results AS result
 JOIN agent_turns AS turn ON turn.id = result.agent_turn_id AND turn.execution_epoch = result.execution_epoch
 WHERE result.result_job_id = $1 AND result.agent_turn_id = $2 AND result.execution_epoch = $3
-FOR UPDATE OF turn`, job.ID, job.AgentTurnID, job.ExecutionEpoch).Scan(&status, &active)
+FOR UPDATE OF turn`, job.ID, job.AgentTurnID, job.ExecutionEpoch).Scan(&status, &active, &recovered, &recoveryPending, &attemptID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, false, ErrJobLeaseLost
 	}
 	if err != nil {
 		return false, false, fmt.Errorf("inspect exhausted Agent Turn result delivery: %w", err)
+	}
+	if recovered {
+		// A recovered result stays pending until its recovery barrier settles.
+		if active || !recoveryPending {
+			return false, false, nil
+		}
+		closureOwns, err := closureRetiresAgentTurnRecoveryTx(ctx, tx, job.WorkflowID, attemptID)
+		if err != nil {
+			return false, false, err
+		}
+		return true, !closureOwns, nil
 	}
 	if !active || status != AgentTurnSettling && status != AgentTurnCancelling {
 		return false, false, nil
@@ -758,9 +838,10 @@ FOR UPDATE OF turn`, job.ID, job.AgentTurnID, job.ExecutionEpoch).Scan(&status, 
 	return true, status == AgentTurnSettling, nil
 }
 
-// ValidateAgentTurnResultRoutes fails closed when an admitted Turn or a
-// pending result uses a route without a registered consumer. It changes
-// nothing: pending work is neither discarded nor mapped to another consumer.
+// ValidateAgentTurnResultRoutes fails closed when an admitted Turn, a Turn
+// whose fenced recovery will publish its result, or a pending result uses a
+// route without a registered consumer. It changes nothing: pending work is
+// neither discarded nor mapped to another consumer.
 func (store *Store) ValidateAgentTurnResultRoutes(ctx context.Context, registered ...AgentTurnResultRoute) error {
 	accepted := make([]string, 0, len(registered))
 	for _, route := range registered {
@@ -771,7 +852,8 @@ func (store *Store) ValidateAgentTurnResultRoutes(ctx context.Context, registere
 	}
 	rows, err := store.pool.Query(ctx, `
 SELECT DISTINCT COALESCE(route, '') FROM (
-    SELECT turn.result_route AS route FROM agent_turns AS turn WHERE turn.active
+    SELECT turn.result_route AS route FROM agent_turns AS turn
+    WHERE turn.active OR (turn.recovery_started_at IS NOT NULL AND turn.recovery_settled_at IS NULL)
     UNION ALL
     SELECT result.route FROM agent_turn_results AS result
     JOIN jobs AS delivery ON delivery.id = result.result_job_id

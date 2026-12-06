@@ -352,7 +352,7 @@ func TestRequestRejectionAloneCannotEstablishWaiting(t *testing.T) {
 	if _, err = database.CompleteAgentTurnMutationReconciliation(ctx, mutations); err != nil {
 		t.Fatal(err)
 	}
-	recovery, err := database.CompleteAgentTurnRecovery(ctx, lease.ID, lease.ExecutionEpoch)
+	recovery, err := completeConsumedRecovery(t, database, pool, ctx, lease.ID, lease.ExecutionEpoch)
 	if err != nil || recovery.Status == store.AgentTurnCorroborating {
 		t.Fatal(recovery, err)
 	}
