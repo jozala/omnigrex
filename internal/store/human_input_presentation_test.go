@@ -1,9 +1,10 @@
 package store
 
 import (
+	"testing"
+
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/workflow"
-	"testing"
 )
 
 func TestHumanInputWaiting(t *testing.T) {

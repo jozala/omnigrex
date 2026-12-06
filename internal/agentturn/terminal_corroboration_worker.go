@@ -12,6 +12,7 @@ import (
 	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/telemetry"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -43,12 +44,12 @@ type TerminalCorroborationWorker struct {
 	developer    RepositoryCredentialProvider
 	reviewer     RepositoryCredentialProvider
 	pullRequests ChangeProposalVerifier
-	workspace    ExecutionWorkspace
+	workspace    turnexecution.ExecutionWorkspace
 	config       TerminalCorroborationWorkerConfig
 }
 
 func NewTerminalCorroborationWorker(database terminalCorroborationStore, outcomes *OutcomeReconciler,
-	developer, reviewer RepositoryCredentialProvider, captures ExecutionWorkspace,
+	developer, reviewer RepositoryCredentialProvider, captures turnexecution.ExecutionWorkspace,
 	config TerminalCorroborationWorkerConfig) (*TerminalCorroborationWorker, error) {
 	if nilDependency(database) || outcomes == nil || nilDependency(developer) || nilDependency(reviewer) || nilDependency(captures) ||
 		config.ClaimOwner == "" || config.Window <= 0 || config.PollInterval <= 0 || config.LeaseDuration < 3*time.Second {
@@ -200,7 +201,7 @@ func (worker *TerminalCorroborationWorker) ProcessOne(ctx context.Context) (proc
 		request.Capture = capture
 	}
 	if pending.Checkpoint.PromptError != "" {
-		request.PromptError = PromptErrorClassification(pending.Checkpoint.PromptError)
+		request.PromptError = turnexecution.PromptErrorClassification(pending.Checkpoint.PromptError)
 		request.PromptDiagnostic = "the agent response was unavailable before corroboration"
 	} else {
 		var outcome struct {

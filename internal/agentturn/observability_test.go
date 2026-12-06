@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/telemetry"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
@@ -103,7 +103,7 @@ func TestReconciliationCompletionLogsExcludePromptDiagnostics(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	request := outcomeRequest(t, workflow.RoleDeveloper, true)
 	request.PromptResponse = nil
-	request.PromptError = agentturn.PromptErrorFailure
+	request.PromptError = turnexecution.PromptErrorFailure
 	request.PromptDiagnostic = "arbitrary agent diagnostic with provider-value-sentinel"
 	_, _ = newOutcomeReconciler(t, &outcomeStore{}, &outcomeGitHub{}).Reconcile(context.Background(), request)
 	logged := output.String()

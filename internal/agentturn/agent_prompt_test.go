@@ -5,10 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
+	"github.com/jozala/omnigrex/internal/runtime/session"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -17,23 +18,23 @@ func TestExecutionWorkerPreservesNeutralPromptEndings(t *testing.T) {
 		name           string
 		outcome        agent.Outcome
 		preserved      bool
-		classification agentturn.PromptErrorClassification
+		classification turnexecution.PromptErrorClassification
 	}{
 		{"settled", agent.Outcome{Admitted: true, Status: agent.Completed}, true, ""},
 		{"runtime limit", agent.Outcome{Admitted: true, Status: agent.Completed, LimitReached: true}, true, ""},
 		{"abort", agent.Outcome{Admitted: true, Status: agent.Aborted}, true, ""},
-		{"provider failure", agent.Outcome{Admitted: true, Status: agent.Failed}, false, agentturn.PromptErrorFailure},
-		{"subscription quota", agent.Outcome{Admitted: true, Status: agent.Failed, FailureClass: "subscription_quota"}, false, agentturn.PromptErrorSubscriptionQuota},
-		{"subscription login", agent.Outcome{Admitted: true, Status: agent.Failed, FailureClass: "subscription_auth"}, false, agentturn.PromptErrorSubscriptionAuth},
-		{"subscription configuration", agent.Outcome{Admitted: true, Status: agent.Failed, FailureClass: "subscription_configuration"}, false, agentturn.PromptErrorSubscriptionConfiguration},
-		{"temporary subscription failure", agent.Outcome{Admitted: true, Status: agent.Failed, FailureClass: "subscription_temporary"}, false, agentturn.PromptErrorFailure},
-		{"lost settlement", agent.Outcome{Admitted: true, Status: agent.Unknown}, false, agentturn.PromptErrorFailure},
-		{"rejected admission", agent.Outcome{Status: agent.Rejected}, false, agentturn.PromptErrorFailure},
-		{"admitted rejection", agent.Outcome{Admitted: true, Status: agent.Rejected}, false, agentturn.PromptErrorFailure},
-		{"unconfirmed completed admission", agent.Outcome{Status: agent.Completed}, false, agentturn.PromptErrorFailure},
-		{"unconfirmed aborted admission", agent.Outcome{Status: agent.Aborted}, false, agentturn.PromptErrorFailure},
-		{"unconfirmed unknown admission", agent.Outcome{Status: agent.Unknown}, false, agentturn.PromptErrorFailure},
-		{"invalid status", agent.Outcome{Admitted: true, Status: "unrecognized"}, false, agentturn.PromptErrorInvalidResponse},
+		{"provider failure", agent.Outcome{Admitted: true, Status: agent.Failed}, false, turnexecution.PromptErrorFailure},
+		{"subscription quota", agent.Outcome{Admitted: true, Status: agent.Failed, FailureClass: "subscription_quota"}, false, turnexecution.PromptErrorSubscriptionQuota},
+		{"subscription login", agent.Outcome{Admitted: true, Status: agent.Failed, FailureClass: "subscription_auth"}, false, turnexecution.PromptErrorSubscriptionAuth},
+		{"subscription configuration", agent.Outcome{Admitted: true, Status: agent.Failed, FailureClass: "subscription_configuration"}, false, turnexecution.PromptErrorSubscriptionConfiguration},
+		{"temporary subscription failure", agent.Outcome{Admitted: true, Status: agent.Failed, FailureClass: "subscription_temporary"}, false, turnexecution.PromptErrorFailure},
+		{"lost settlement", agent.Outcome{Admitted: true, Status: agent.Unknown}, false, turnexecution.PromptErrorFailure},
+		{"rejected admission", agent.Outcome{Status: agent.Rejected}, false, turnexecution.PromptErrorFailure},
+		{"admitted rejection", agent.Outcome{Admitted: true, Status: agent.Rejected}, false, turnexecution.PromptErrorFailure},
+		{"unconfirmed completed admission", agent.Outcome{Status: agent.Completed}, false, turnexecution.PromptErrorFailure},
+		{"unconfirmed aborted admission", agent.Outcome{Status: agent.Aborted}, false, turnexecution.PromptErrorFailure},
+		{"unconfirmed unknown admission", agent.Outcome{Status: agent.Unknown}, false, turnexecution.PromptErrorFailure},
+		{"invalid status", agent.Outcome{Admitted: true, Status: "unrecognized"}, false, turnexecution.PromptErrorInvalidResponse},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := newExecutionWorkerFixture(t, workflow.RoleDeveloper)
@@ -66,7 +67,7 @@ type neutralPromptFixture struct {
 	text    string
 }
 
-func (f *neutralPromptFixture) Prompt(_ context.Context, _ store.AgentSession, text string, _ agentevent.Sink) (agent.Outcome, error) {
+func (f *neutralPromptFixture) Prompt(_ context.Context, _ session.Record, text string, _ agentevent.Sink) (agent.Outcome, error) {
 	f.text = text
 	return f.outcome, nil
 }
@@ -97,7 +98,7 @@ func TestSummaryProviderCategorySurvivesWithoutChangingFailurePolicy(t *testing.
 			diagnostic := agent.ParseProviderDiagnostic([]byte(`{"category":"` + category + `","stage":"provider_http","cause":"http","http_status":502,"code":"subscription_sharing_usage_unavailable"}`))
 			fixture.runtime.agent = &neutralPromptFixture{outcome: agent.Outcome{Admitted: true, Status: agent.Failed, FailureClass: "provider_failure", FailureDiagnostic: diagnostic}}
 			_, err := fixture.worker(t).ProcessNext(t.Context())
-			if err == nil || fixture.outcomes.request.PromptError != agentturn.PromptErrorFailure {
+			if err == nil || fixture.outcomes.request.PromptError != turnexecution.PromptErrorFailure {
 				t.Fatalf("summary failure policy changed: %v, %s", err, fixture.outcomes.request.PromptError)
 			}
 			request := outcomeRequest(t, workflow.RoleDeveloper, true)

@@ -32,6 +32,7 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/turnconfig"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
@@ -71,7 +72,7 @@ func TestLauncherLaunchesInitialDeveloperFromDefaultBranchUnderEpochFence(t *tes
 	adapter := &runtimeTurnAdapter{operations: &operations, connection: client}
 	states := &runtimeRetainedState{}
 	credentials := &runtimeCredentialProvider{operations: &operations, credential: "fresh-repository-secret"}
-	launcherConfig := agentturn.LauncherConfig{
+	launcherConfig := legacyLaunchConfig{
 		Store: database, Registry: &runtimeRegistry{operations: &operations, runtimeProfile: runtimeProfile},
 		Workspace: workspaces, Gateway: gateway, Execution: engineFactory,
 		States: states, AgentAdapters: runtimeAdapters(adapter),
@@ -81,11 +82,15 @@ func TestLauncherLaunchesInitialDeveloperFromDefaultBranchUnderEpochFence(t *tes
 	}
 	withoutMemory := launcherConfig
 	withoutMemory.MemoryBytes = 0
-	if _, err := agentturn.NewLauncher(withoutMemory); !errors.Is(err, agentturn.ErrInvalidLauncher) {
+	if _, err := newLegacyLauncher(withoutMemory); !errors.Is(err, turnexecution.ErrInvalidLauncher) {
 		t.Fatalf("NewLauncher() with no memory error = %v, want ErrInvalidLauncher", err)
 	}
 	for _, missing := range []string{"retained state", "agent adapters", "nil adapter", "Developer credentials", "Reviewer credentials", "launch materializer"} {
 		invalid := launcherConfig
+		want := turnexecution.ErrInvalidLauncher
+		if missing == "Developer credentials" || missing == "Reviewer credentials" || missing == "launch materializer" {
+			want = agentturn.ErrInvalidLegacyTurns
+		}
 		switch missing {
 		case "retained state":
 			invalid.States = nil
@@ -100,18 +105,18 @@ func TestLauncherLaunchesInitialDeveloperFromDefaultBranchUnderEpochFence(t *tes
 		case "launch materializer":
 			invalid.Materializer = nil
 		}
-		if _, err := agentturn.NewLauncher(invalid); !errors.Is(err, agentturn.ErrInvalidLauncher) {
-			t.Fatalf("NewLauncher() with missing %s error = %v, want ErrInvalidLauncher", missing, err)
+		if _, err := newLegacyLauncher(invalid); !errors.Is(err, want) {
+			t.Fatalf("NewLauncher() with missing %s error = %v, want %v", missing, err, want)
 		}
 	}
 	launcher := runtimeLauncher(t, launcherConfig)
-	var renewal agentturn.MCPRenewal
+	var renewal turnexecution.MCPRenewal
 
-	handle, err := launcher.Launch(context.Background(), agentturn.LaunchRequest{
+	handle, err := launcher.Launch(context.Background(), legacyLaunchRequest{
 		Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/acme/widgets.git",
 		DefaultBranchName: "trunk", DefaultBranchSHA: runtimeTestDefaultSHA, InitialFeatureBranch: "omnigrex/issue-17",
 		RepositoryCredential: runtimeTestCredential, ProviderCredentialJSON: json.RawMessage(`{"openai":{"apiKey":"provider-secret"}}`),
-		PublishMCPRenewal: func(published agentturn.MCPRenewal) {
+		PublishMCPRenewal: func(published turnexecution.MCPRenewal) {
 			if !slices.Contains(operations, "mcp-register") {
 				t.Fatal("MCP renewal published before registration")
 			}
@@ -142,14 +147,14 @@ func TestLauncherLaunchesInitialDeveloperFromDefaultBranchUnderEpochFence(t *tes
 	}
 	if gateway.scope.WorkflowID != runtimeTestWorkflow || gateway.scope.Role != workflow.RoleDeveloper ||
 		gateway.scope.Branch != "omnigrex/issue-17" || gateway.scope.DefaultBranch != "trunk" || gateway.scope.HeadSHA != runtimeTestDefaultSHA ||
-		gateway.scope.PullRequest != nil || gateway.scope.ExpiresAt != handle.CurrentLease().LeaseExpiresAt ||
+		gateway.scope.PullRequest != nil || gateway.scope.Lease.LeaseExpiresAt != gateway.scope.ExpiresAt ||
 		gateway.scope.ExpiresAt != lease.LeaseExpiresAt.Add(time.Minute) || gateway.scope.Lease.ExecutionEpoch != 7 {
 		t.Errorf("MCP token scope = %#v", gateway.scope)
 	}
 	if renewal == nil {
 		t.Fatal("Launch() did not publish MCP renewal authority")
 	}
-	renewedExpiry := handle.CurrentLease().LeaseExpiresAt.Add(time.Minute)
+	renewedExpiry := gateway.scope.ExpiresAt.Add(time.Minute)
 	if !renewal(renewedExpiry) || !slices.Equal(gateway.renewals, []time.Time{renewedExpiry}) {
 		t.Fatalf("published MCP renewal expiries = %v, want %s", gateway.renewals, renewedExpiry)
 	}
@@ -245,7 +250,7 @@ func TestLauncherLaunchesInitialDeveloperFromDefaultBranchUnderEpochFence(t *tes
 	active.Status, active.RuntimeSessionID = store.AgentSessionActive, runtimeTestSession
 	promptCtx, cancelPrompt := context.WithTimeout(context.Background(), time.Second)
 	defer cancelPrompt()
-	if outcome, err := handle.AgentConnection().Prompt(promptCtx, active, "work", agentevent.NoopSink{}); err != nil || outcome.Status != agent.Completed || client.prompts != 1 {
+	if outcome, err := handle.AgentConnection().Prompt(promptCtx, active.SessionRecord(), "work", agentevent.NoopSink{}); err != nil || outcome.Status != agent.Completed || client.prompts != 1 {
 		t.Fatalf("coordinated prompt = (%#v, %v), prompts = %d", outcome, err, client.prompts)
 	}
 }
@@ -259,7 +264,7 @@ func TestLaunchedConnectionRefusesPromptAfterBoundAuthorityIsLost(t *testing.T) 
 	active.Status, active.RuntimeSessionID = store.AgentSessionActive, active.ID
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	outcome, err := handle.AgentConnection().Prompt(ctx, active, "must-not-run", agentevent.NoopSink{})
+	outcome, err := handle.AgentConnection().Prompt(ctx, active.SessionRecord(), "must-not-run", agentevent.NoopSink{})
 	if !errors.Is(err, execution.ErrAuthorityLost) || outcome.Status != agent.Rejected || outcome.Admitted || resources.client.prompts != 0 {
 		t.Fatalf("Prompt() after authority loss = (%#v, %v), runtime prompts = %d", outcome, err, resources.client.prompts)
 	}
@@ -273,14 +278,14 @@ func TestLauncherInjectsApprovedDiskBackedPathsIntoTurn(t *testing.T) {
 	database := &runtimeStore{operations: &operations, execution: execution}
 	workspaces := &runtimeWorkspace{operations: &operations}
 	engineFactory := &runtimeEngineFactory{operations: &operations}
-	launcher := runtimeLauncher(t, agentturn.LauncherConfig{
+	launcher := runtimeLauncher(t, legacyLaunchConfig{
 		Store: database, Registry: &runtimeRegistry{operations: &operations, runtimeProfile: runtimeProfile},
 		Workspace: workspaces, Gateway: &runtimeGateway{operations: &operations, registration: mcp.Registration{Server: agent.MCPEndpoint{Name: "omnigrex", URL: "http://mcp:8080/mcp"}}},
 		Execution:                engineFactory,
 		MemoryBytes:              1024 << 20,
 		PathEnvironmentAllowlist: []string{"TMPDIR", "GOTMPDIR", "GOCACHE"},
 	})
-	handle, err := launcher.Launch(context.Background(), agentturn.LaunchRequest{
+	handle, err := launcher.Launch(context.Background(), legacyLaunchRequest{
 		Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/acme/widgets.git",
 		DefaultBranchName: "trunk", DefaultBranchSHA: runtimeTestDefaultSHA, InitialFeatureBranch: "omnigrex/issue-17",
 		RepositoryCredential: runtimeTestCredential, ProviderCredentialJSON: json.RawMessage(`{"openai":{"apiKey":"provider-secret"}}`),
@@ -316,13 +321,13 @@ func TestLauncherLaunchesRecoveredDeveloperAtPublishedHeadWithoutReadyChangeProp
 		Name: "omnigrex", URL: "http://mcp:8080/mcp",
 		Headers: []agent.Header{{Name: "Authorization", Value: "Bearer mcp-secret"}},
 	}}}
-	launcher := runtimeLauncher(t, agentturn.LauncherConfig{
+	launcher := runtimeLauncher(t, legacyLaunchConfig{
 		Store:     &runtimeStore{operations: &operations, execution: execution},
 		Registry:  &runtimeRegistry{operations: &operations, runtimeProfile: profile},
 		Workspace: workspaces, Gateway: gateway, Execution: &runtimeEngineFactory{operations: &operations},
 		MemoryBytes: 1024 << 20,
 	})
-	handle, err := launcher.Launch(context.Background(), agentturn.LaunchRequest{
+	handle, err := launcher.Launch(context.Background(), legacyLaunchRequest{
 		Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/acme/widgets.git",
 		DefaultBranchName: "trunk", DefaultBranchSHA: runtimeTestDefaultSHA, InitialFeatureBranch: "omnigrex/issue-17",
 		RepositoryCredential: runtimeTestCredential, ProviderCredentialJSON: json.RawMessage(`{"openai":{"apiKey":"provider-secret"}}`),
@@ -368,7 +373,7 @@ func TestLauncherUsesWorkingRevisionForBothRolesAndInEnvironmentTooling(t *testi
 			}}}
 			engineFactory := &runtimeEngineFactory{operations: &operations}
 			adapter := &runtimeTurnAdapter{operations: &operations}
-			launcher := runtimeLauncher(t, agentturn.LauncherConfig{
+			launcher := runtimeLauncher(t, legacyLaunchConfig{
 				Store:     &runtimeStore{operations: &operations, execution: execution},
 				Registry:  &runtimeRegistry{operations: &operations, runtimeProfile: runtimeProfile},
 				Workspace: workspaces, Gateway: gateway, Execution: engineFactory,
@@ -376,7 +381,7 @@ func TestLauncherUsesWorkingRevisionForBothRolesAndInEnvironmentTooling(t *testi
 				Materializer:  runtimeMaterializer(t, role.PolicyCatalog{}, operator),
 			})
 
-			handle, err := launcher.Launch(context.Background(), agentturn.LaunchRequest{
+			handle, err := launcher.Launch(context.Background(), legacyLaunchRequest{
 				Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/acme/widgets.git",
 				DefaultBranchName: "trunk", DefaultBranchSHA: runtimeTestDefaultSHA, InitialFeatureBranch: "unused-initial-branch",
 				RepositoryCredential: runtimeTestCredential, ProviderCredentialJSON: json.RawMessage(`{"openai":{"apiKey":"provider-secret"}}`),
@@ -413,14 +418,14 @@ func TestLauncherFenceFailureHasNoOtherDependencyAction(t *testing.T) {
 	operations := []string{}
 	runtimeProfile := runtimeLauncherProfile(t)
 	execution, lease := runtimeExecutionContext(t, runtimeProfile, workflow.RoleDeveloper, nil)
-	launcher := runtimeLauncher(t, agentturn.LauncherConfig{
+	launcher := runtimeLauncher(t, legacyLaunchConfig{
 		Store:     &runtimeStore{operations: &operations, execution: execution, fenceErr: store.ErrAgentTurnFenceLost},
 		Registry:  &runtimeRegistry{operations: &operations, runtimeProfile: runtimeProfile},
 		Workspace: &runtimeWorkspace{operations: &operations}, Gateway: &runtimeGateway{operations: &operations},
 		Execution: &runtimeEngineFactory{operations: &operations},
 	})
 
-	_, err := launcher.Launch(context.Background(), agentturn.LaunchRequest{
+	_, err := launcher.Launch(context.Background(), legacyLaunchRequest{
 		Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/acme/widgets.git",
 		DefaultBranchName: "trunk", DefaultBranchSHA: runtimeTestDefaultSHA, InitialFeatureBranch: "omnigrex/issue-17",
 		RepositoryCredential: runtimeTestCredential, ProviderCredentialJSON: json.RawMessage(`{"openai":{"apiKey":"provider-secret"}}`),
@@ -438,13 +443,13 @@ func TestLauncherRechecksFenceAfterWorkspaceProvisioningBeforeRuntimeSideEffects
 	runtimeProfile := runtimeLauncherProfile(t)
 	execution, lease := runtimeExecutionContext(t, runtimeProfile, workflow.RoleDeveloper, nil)
 	database := &runtimeStore{operations: &operations, execution: execution, fenceErrors: []error{nil, store.ErrAgentTurnFenceLost}}
-	launcher := runtimeLauncher(t, agentturn.LauncherConfig{
+	launcher := runtimeLauncher(t, legacyLaunchConfig{
 		Store: database, Registry: &runtimeRegistry{operations: &operations, runtimeProfile: runtimeProfile},
 		Workspace: &runtimeWorkspace{operations: &operations},
 		Gateway:   &runtimeGateway{operations: &operations}, Execution: &runtimeEngineFactory{operations: &operations},
 	})
 
-	_, err := launcher.Launch(context.Background(), agentturn.LaunchRequest{
+	_, err := launcher.Launch(context.Background(), legacyLaunchRequest{
 		Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/acme/widgets.git",
 		DefaultBranchName: "trunk", DefaultBranchSHA: runtimeTestDefaultSHA, InitialFeatureBranch: "omnigrex/issue-17",
 		RepositoryCredential: runtimeTestCredential, ProviderCredentialJSON: json.RawMessage(`{"openai":{"apiKey":"provider-secret"}}`),
@@ -464,7 +469,7 @@ func TestLauncherDoesNotStartRuntimeProcessWhenLeaseBecomesStaleBeforeFenceAcqui
 	execution, lease := runtimeExecutionContext(t, runtimeProfile, workflow.RoleDeveloper, nil)
 	database := &runtimeStore{operations: &operations, execution: execution, withFenceAttempted: make(chan struct{})}
 	engineFactory := &runtimeEngineFactory{operations: &operations}
-	launcher := runtimeLauncher(t, agentturn.LauncherConfig{
+	launcher := runtimeLauncher(t, legacyLaunchConfig{
 		Store: database, Registry: &runtimeRegistry{operations: &operations, runtimeProfile: runtimeProfile},
 		Workspace: &runtimeWorkspace{operations: &operations},
 		Gateway:   &runtimeGateway{operations: &operations}, Execution: engineFactory,
@@ -479,7 +484,7 @@ func TestLauncherDoesNotStartRuntimeProcessWhenLeaseBecomesStaleBeforeFenceAcqui
 	}()
 	launchResult := make(chan error, 1)
 	go func() {
-		_, err := launcher.Launch(context.Background(), agentturn.LaunchRequest{
+		_, err := launcher.Launch(context.Background(), legacyLaunchRequest{
 			Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/acme/widgets.git",
 			DefaultBranchName: "trunk", DefaultBranchSHA: runtimeTestDefaultSHA, InitialFeatureBranch: "omnigrex/issue-17",
 			RepositoryCredential: runtimeTestCredential, ProviderCredentialJSON: json.RawMessage(`{"openai":{"apiKey":"provider-secret"}}`),
@@ -513,7 +518,7 @@ func TestLauncherHoldsAgentTurnFenceUntilRuntimeProcessStartFinishes(t *testing.
 	releaseStart := make(chan struct{})
 	engineFactory.engine.process.startEntered = startEntered
 	engineFactory.engine.process.releaseStart = releaseStart
-	launcher := runtimeLauncher(t, agentturn.LauncherConfig{
+	launcher := runtimeLauncher(t, legacyLaunchConfig{
 		Store: database, Registry: &runtimeRegistry{operations: &operations, runtimeProfile: runtimeProfile},
 		Workspace: &runtimeWorkspace{operations: &operations},
 		Gateway:   &runtimeGateway{operations: &operations}, Execution: engineFactory,
@@ -521,7 +526,7 @@ func TestLauncherHoldsAgentTurnFenceUntilRuntimeProcessStartFinishes(t *testing.
 
 	launchResult := make(chan error, 1)
 	go func() {
-		handle, err := launcher.Launch(context.Background(), agentturn.LaunchRequest{
+		handle, err := launcher.Launch(context.Background(), legacyLaunchRequest{
 			Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/acme/widgets.git",
 			DefaultBranchName: "trunk", DefaultBranchSHA: runtimeTestDefaultSHA, InitialFeatureBranch: "omnigrex/issue-17",
 			RepositoryCredential: runtimeTestCredential, ProviderCredentialJSON: json.RawMessage(`{"openai":{"apiKey":"provider-secret"}}`),
@@ -565,13 +570,13 @@ func TestLauncherCleansCreatedProcessWhenStartCannotCrossRecoveryFence(t *testin
 	database := &runtimeStore{operations: &operations, execution: execution}
 	engineFactory := &runtimeEngineFactory{operations: &operations}
 	engineFactory.engine.process.startErr = store.ErrAgentTurnFenceLost
-	launcher := runtimeLauncher(t, agentturn.LauncherConfig{
+	launcher := runtimeLauncher(t, legacyLaunchConfig{
 		Store: database, Registry: &runtimeRegistry{operations: &operations, runtimeProfile: runtimeProfile},
 		Workspace: &runtimeWorkspace{operations: &operations},
 		Gateway:   &runtimeGateway{operations: &operations}, Execution: engineFactory,
 	})
 
-	_, err := launcher.Launch(context.Background(), agentturn.LaunchRequest{
+	_, err := launcher.Launch(context.Background(), legacyLaunchRequest{
 		Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/acme/widgets.git",
 		DefaultBranchName: "trunk", DefaultBranchSHA: runtimeTestDefaultSHA, InitialFeatureBranch: "omnigrex/issue-17",
 		RepositoryCredential: runtimeTestCredential, ProviderCredentialJSON: json.RawMessage(`{"openai":{"apiKey":"provider-secret"}}`),
@@ -590,13 +595,13 @@ func TestLauncherRevalidatesFenceImmediatelyAfterStartAndCleansBeforeReturn(t *t
 	execution, lease := runtimeExecutionContext(t, runtimeProfile, workflow.RoleDeveloper, nil)
 	database := &runtimeStore{operations: &operations, execution: execution, fenceErrors: []error{nil, nil, store.ErrAgentTurnFenceLost}}
 	engineFactory := &runtimeEngineFactory{operations: &operations}
-	launcher := runtimeLauncher(t, agentturn.LauncherConfig{
+	launcher := runtimeLauncher(t, legacyLaunchConfig{
 		Store: database, Registry: &runtimeRegistry{operations: &operations, runtimeProfile: runtimeProfile},
 		Workspace: &runtimeWorkspace{operations: &operations},
 		Gateway:   &runtimeGateway{operations: &operations}, Execution: engineFactory,
 	})
 
-	_, err := launcher.Launch(context.Background(), agentturn.LaunchRequest{
+	_, err := launcher.Launch(context.Background(), legacyLaunchRequest{
 		Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/acme/widgets.git",
 		DefaultBranchName: "trunk", DefaultBranchSHA: runtimeTestDefaultSHA, InitialFeatureBranch: "omnigrex/issue-17",
 		RepositoryCredential: runtimeTestCredential, ProviderCredentialJSON: json.RawMessage(`{"openai":{"apiKey":"provider-secret"}}`),
@@ -635,19 +640,19 @@ func TestLauncherRejectsRuntimeProfileDriftBeforeWorkspaceSideEffects(t *testing
 			runtimeProfile := runtimeLauncherProfile(t)
 			execution, lease := runtimeExecutionContext(t, runtimeProfile, workflow.RoleDeveloper, nil)
 			testCase.mutate(&execution)
-			launcher := runtimeLauncher(t, agentturn.LauncherConfig{
+			launcher := runtimeLauncher(t, legacyLaunchConfig{
 				Store:     &runtimeStore{operations: &operations, execution: execution},
 				Registry:  &runtimeRegistry{operations: &operations, runtimeProfile: runtimeProfile},
 				Workspace: &runtimeWorkspace{operations: &operations}, Gateway: &runtimeGateway{operations: &operations},
 				Execution: &runtimeEngineFactory{operations: &operations},
 			})
 
-			_, err := launcher.Launch(context.Background(), agentturn.LaunchRequest{
+			_, err := launcher.Launch(context.Background(), legacyLaunchRequest{
 				Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/acme/widgets.git",
 				DefaultBranchName: "trunk", DefaultBranchSHA: runtimeTestDefaultSHA, InitialFeatureBranch: "omnigrex/issue-17",
 				RepositoryCredential: runtimeTestCredential, ProviderCredentialJSON: json.RawMessage(`{"openai":{"apiKey":"provider-secret"}}`),
 			})
-			if !errors.Is(err, agentturn.ErrRuntimeBinding) {
+			if !errors.Is(err, turnexecution.ErrRuntimeBinding) {
 				t.Fatalf("Launch() error = %v, want ErrRuntimeBinding", err)
 			}
 			if !reflect.DeepEqual(operations, []string{"fence", "execution", "profile"}) {
@@ -667,19 +672,19 @@ func TestLauncherRejectsReviewerControlPathOverrideBeforeStartingDocker(t *testi
 	execution, lease := runtimeExecutionContext(t, runtimeProfile, workflow.RoleReviewer, proposal)
 	execution.Turn.TurnConfiguration = json.RawMessage(`{"directories":{"cache":"turn"},"environment":{"PI_CODING_AGENT_DIR":"cache"}}`)
 	gateway := &runtimeGateway{operations: &operations, registration: mcp.Registration{Server: agent.MCPEndpoint{Name: "omnigrex", URL: "http://mcp/mcp"}}}
-	launcher := runtimeLauncher(t, agentturn.LauncherConfig{
+	launcher := runtimeLauncher(t, legacyLaunchConfig{
 		Store:     &runtimeStore{operations: &operations, execution: execution},
 		Registry:  &runtimeRegistry{operations: &operations, runtimeProfile: runtimeProfile},
 		Workspace: &runtimeWorkspace{operations: &operations},
 		Gateway:   gateway, Execution: &runtimeEngineFactory{operations: &operations},
 	})
 
-	_, err := launcher.Launch(context.Background(), agentturn.LaunchRequest{
+	_, err := launcher.Launch(context.Background(), legacyLaunchRequest{
 		Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/acme/widgets.git",
 		DefaultBranchName: "trunk", DefaultBranchSHA: runtimeTestDefaultSHA, InitialFeatureBranch: "unused",
 		RepositoryCredential: runtimeTestCredential, ProviderCredentialJSON: json.RawMessage(`{"openai":{"apiKey":"provider-secret"}}`),
 	})
-	if !errors.Is(err, agentturn.ErrRuntimeBinding) {
+	if !errors.Is(err, turnexecution.ErrRuntimeBinding) {
 		t.Fatalf("Launch() error = %v, want ErrRuntimeBinding", err)
 	}
 	if gateway.drained != 0 || slices.Contains(operations, "docker-new") {
@@ -797,7 +802,7 @@ func TestRuntimeHandleRejectsMismatchedTerminalCaptureWithoutRemoval(t *testing.
 	resources.workspace.captureRef = execution.CaptureRef{
 		Request: execution.CaptureRequest{Purpose: execution.PublicationCapture}, SHA256: strings.Repeat("a", 64),
 	}
-	if err := handle.Cleanup(context.Background()); !errors.Is(err, agentturn.ErrRuntimeBinding) {
+	if err := handle.Cleanup(context.Background()); !errors.Is(err, turnexecution.ErrRuntimeBinding) {
 		t.Fatalf("Cleanup() = %v, want invalid capture binding", err)
 	}
 	if resources.engineFactory.engine.process.removed != 0 || resources.engineFactory.engine.closed != 0 {
@@ -1109,7 +1114,7 @@ func TestLauncherRejectsWorkspaceReferenceForAnotherExecutionBeforeStartingRunti
 				ExecutionEpoch: 8, RuntimeProfileName: "pi-rpc", RuntimeProfileVersion: "v2",
 			}, Seed: runtimeTestDefaultSHA}
 		})
-	if handle != nil || !errors.Is(err, agentturn.ErrRuntimeBinding) {
+	if handle != nil || !errors.Is(err, turnexecution.ErrRuntimeBinding) {
 		t.Fatalf("Launch() = (%v, %v), want wrong execution binding", handle, err)
 	}
 	if slices.Contains(operations, "mise") || slices.Contains(operations, "docker-new") {
@@ -1159,12 +1164,12 @@ func TestLauncherReacquiresCredentialAfterCheckoutBeforeDispatch(t *testing.T) {
 			t.Fatalf("credential acquisitions at adapter preparation = %d, want prime plus post-checkout refresh", provider.calls)
 		}
 	}
-	launcher := runtimeLauncher(t, agentturn.LauncherConfig{
+	launcher := runtimeLauncher(t, legacyLaunchConfig{
 		Store: database, Registry: &runtimeRegistry{operations: &operations, runtimeProfile: runtimeProfile},
 		Workspace: workspaces, Gateway: gateway, Execution: engineFactory, AgentAdapters: runtimeAdapters(adapter),
 		DeveloperCredentials: provider, ReviewerCredentials: provider,
 	})
-	handle, err := launcher.Launch(context.Background(), agentturn.LaunchRequest{
+	handle, err := launcher.Launch(context.Background(), legacyLaunchRequest{
 		Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/acme/widgets.git",
 		DefaultBranchName: "trunk", DefaultBranchSHA: runtimeTestDefaultSHA, InitialFeatureBranch: "omnigrex/issue-17",
 		RepositoryCredential: primed, ProviderCredentialJSON: json.RawMessage(`{"openai":{"apiKey":"provider-secret"}}`),
@@ -1550,7 +1555,7 @@ func TestLauncherPreservesOOMBeforeRemovingProcessAfterSessionResumeFails(t *tes
 				Exited: true, OOMKilled: true, ExitCode: 137, Resource: "container-oom",
 			}
 		})
-	if handle != nil || !errors.Is(err, agentturn.ErrRuntimeOOMKilled) {
+	if handle != nil || !errors.Is(err, turnexecution.ErrRuntimeOOMKilled) {
 		t.Fatalf("Launch() = (%v, %v), want classified OOM with cleaned handle", handle, err)
 	}
 	if resources.store.oomContainerID != "container-oom" || resources.store.oomExitCode != 137 {
@@ -1571,7 +1576,7 @@ func TestLauncherReportsOOMFirstConfirmedDuringCleanup(t *testing.T) {
 				{Exited: true, OOMKilled: true, ExitCode: 137, Resource: "late-oom"},
 			}
 		})
-	if handle != nil || !errors.Is(err, agentturn.ErrRuntimeOOMKilled) || resources.store.oomContainerID != "late-oom" {
+	if handle != nil || !errors.Is(err, turnexecution.ErrRuntimeOOMKilled) || resources.store.oomContainerID != "late-oom" {
 		t.Fatalf("Launch() = (%v, %v), saved container %q", handle, err, resources.store.oomContainerID)
 	}
 	if !containsInOrder(operations, "oom-record", "process-stop", "process-remove") {
@@ -1610,7 +1615,7 @@ type runtimeLaunchResources struct {
 	credentials   *runtimeCredentialProvider
 }
 
-func launchRuntimeForCleanupTest(t *testing.T, operations *[]string, sessionErr error) (*agentturn.RuntimeHandle, *runtimeLaunchResources) {
+func launchRuntimeForCleanupTest(t *testing.T, operations *[]string, sessionErr error) (*turnexecution.RuntimeHandle, *runtimeLaunchResources) {
 	t.Helper()
 	handle, resources, err := launchRuntimeForCleanupFailure(t, operations, sessionErr)
 	if err != nil {
@@ -1619,15 +1624,15 @@ func launchRuntimeForCleanupTest(t *testing.T, operations *[]string, sessionErr 
 	return handle, resources
 }
 
-func launchRuntimeForCleanupFailure(t *testing.T, operations *[]string, sessionErr error) (*agentturn.RuntimeHandle, *runtimeLaunchResources, error) {
+func launchRuntimeForCleanupFailure(t *testing.T, operations *[]string, sessionErr error) (*turnexecution.RuntimeHandle, *runtimeLaunchResources, error) {
 	return launchRuntimeForRoleCleanupFailure(t, operations, workflow.RoleDeveloper, nil, sessionErr)
 }
 
-func launchRuntimeForRoleCleanupFailure(t *testing.T, operations *[]string, role workflow.Role, proposal *store.AgentTurnChangeProposal, sessionErr error) (*agentturn.RuntimeHandle, *runtimeLaunchResources, error) {
+func launchRuntimeForRoleCleanupFailure(t *testing.T, operations *[]string, role workflow.Role, proposal *store.AgentTurnChangeProposal, sessionErr error) (*turnexecution.RuntimeHandle, *runtimeLaunchResources, error) {
 	return launchRuntimeForRoleCleanupFailureConfigured(t, operations, role, proposal, sessionErr, nil)
 }
 
-func launchRuntimeForRoleCleanupFailureConfigured(t *testing.T, operations *[]string, role workflow.Role, proposal *store.AgentTurnChangeProposal, sessionErr error, configure func(*runtimeLaunchResources)) (*agentturn.RuntimeHandle, *runtimeLaunchResources, error) {
+func launchRuntimeForRoleCleanupFailureConfigured(t *testing.T, operations *[]string, role workflow.Role, proposal *store.AgentTurnChangeProposal, sessionErr error, configure func(*runtimeLaunchResources)) (*turnexecution.RuntimeHandle, *runtimeLaunchResources, error) {
 	t.Helper()
 	runtimeProfile := runtimeLauncherProfile(t)
 	execution, lease := runtimeExecutionContext(t, runtimeProfile, role, proposal)
@@ -1641,7 +1646,7 @@ func launchRuntimeForRoleCleanupFailureConfigured(t *testing.T, operations *[]st
 	client := &runtimeTurnConnection{operations: operations}
 	adapter := &runtimeTurnAdapter{operations: operations, connection: client, err: sessionErr}
 	credentials := &runtimeCredentialProvider{operations: operations, credential: "fresh-repository-secret"}
-	launcher := runtimeLauncher(t, agentturn.LauncherConfig{
+	launcher := runtimeLauncher(t, legacyLaunchConfig{
 		Store: database, Registry: &runtimeRegistry{operations: operations, runtimeProfile: runtimeProfile},
 		Workspace: workspaces,
 		Gateway:   gateway, Execution: engineFactory,
@@ -1653,7 +1658,7 @@ func launchRuntimeForRoleCleanupFailureConfigured(t *testing.T, operations *[]st
 	if configure != nil {
 		configure(resources)
 	}
-	handle, err := launcher.Launch(context.Background(), agentturn.LaunchRequest{
+	handle, err := launcher.Launch(context.Background(), legacyLaunchRequest{
 		Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/acme/widgets.git",
 		DefaultBranchName: "trunk", DefaultBranchSHA: runtimeTestDefaultSHA, InitialFeatureBranch: "omnigrex/issue-17",
 		RepositoryCredential: runtimeTestCredential, ProviderCredentialJSON: json.RawMessage(`{"openai":{"apiKey":"provider-secret"}}`),
@@ -1661,7 +1666,7 @@ func launchRuntimeForRoleCleanupFailureConfigured(t *testing.T, operations *[]st
 	return handle, resources, err
 }
 
-func runtimeLauncher(t *testing.T, config agentturn.LauncherConfig) *agentturn.Launcher {
+func runtimeLauncher(t *testing.T, config legacyLaunchConfig) *legacyLauncher {
 	t.Helper()
 	if config.MemoryBytes == 0 {
 		config.MemoryBytes = 512 << 20
@@ -1681,7 +1686,7 @@ func runtimeLauncher(t *testing.T, config agentturn.LauncherConfig) *agentturn.L
 	if config.Materializer == nil {
 		config.Materializer = runtimeMaterializer(t, config.Policies, agentinstructions.Operator{})
 	}
-	launcher, err := agentturn.NewLauncher(config)
+	launcher, err := newLegacyLauncher(config)
 	if err != nil {
 		t.Fatalf("NewLauncher() error = %v", err)
 	}
@@ -1745,6 +1750,7 @@ func runtimeExecutionContext(t *testing.T, runtimeProfile profile.Profile, role 
 			AgentTurnID: runtimeTestTurn, ExecutionEpoch: 7,
 		}}, Attempt: 1},
 		OwnerID: "runtime-owner", OwnerToken: "owner-token", LeaseExpiresAt: now.Add(time.Minute),
+		RuntimeProfileName: binding.RuntimeProfileName, RuntimeProfileVersion: binding.RuntimeProfileVersion,
 	}
 	execution := store.AgentTurnExecutionContext{
 		WorkflowID: runtimeTestWorkflow,
@@ -2061,7 +2067,7 @@ func (factory *runtimeEngineFactory) CheckRequirements(requirements []execution.
 	return testDockerFactory.CheckRequirements(requirements)
 }
 
-func (factory *runtimeEngineFactory) New(request execution.Request, _ execution.Ledger) (agentturn.RuntimeEngine, error) {
+func (factory *runtimeEngineFactory) New(request execution.Request, _ execution.Ledger) (execution.Engine, error) {
 	factory.request = request
 	*factory.operations = append(*factory.operations, "docker-new")
 	policy, _, err := testDockerFactory.Compile(request)
@@ -2092,7 +2098,7 @@ type runtimeEngine struct {
 	absenceCalls         int
 }
 
-func (engine *runtimeEngine) Create(_ context.Context, request execution.Request, _ io.Writer) (agentturn.RuntimeProcess, error) {
+func (engine *runtimeEngine) Create(_ context.Context, request execution.Request, _ io.Writer) (execution.Process, error) {
 	*engine.operations = append(*engine.operations, "docker-create")
 	_, spec, err := testDockerFactory.Compile(request)
 	if err != nil {
@@ -2278,8 +2284,8 @@ func (s *runtimeTurnSession) ValidatePromptFence(context.Context, string) error 
 	return s.authorityErr()
 }
 
-func runtimeAdapters(adapter agentturn.TurnAdapter) map[string]agentturn.TurnAdapter {
-	return map[string]agentturn.TurnAdapter{"pi-rpc/v2": adapter}
+func runtimeAdapters(adapter turnexecution.TurnAdapter) map[string]turnexecution.TurnAdapter {
+	return map[string]turnexecution.TurnAdapter{"pi-rpc/v2": adapter}
 }
 
 type runtimeRetainedState struct {

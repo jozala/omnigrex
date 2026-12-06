@@ -7,6 +7,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/telemetry"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"go.opentelemetry.io/otel/attribute"
 )
@@ -42,7 +43,7 @@ func finishOperation(ctx context.Context, operation *telemetry.Operation, err *e
 	if errors.Is(*err, store.ErrAgentTurnFenceLost) || errors.Is(*err, store.ErrJobLeaseLost) ||
 		errors.Is(*err, store.ErrAgentTurnRecoveryFenceLost) || errors.Is(*err, store.ErrAgentTurnPreparationFenceLost) {
 		telemetry.SetOutcome(ctx, telemetry.Cancelled, "fence_lost")
-	} else if errors.Is(*err, ErrRuntimeOOMKilled) {
+	} else if errors.Is(*err, turnexecution.ErrRuntimeOOMKilled) {
 		telemetry.SetOutcome(ctx, telemetry.Failure, "runtime_oom_killed")
 	} else if errors.Is(*err, context.DeadlineExceeded) {
 		telemetry.SetOutcome(ctx, telemetry.Timeout, "deadline_exceeded")

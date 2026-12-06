@@ -17,6 +17,7 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -135,7 +136,7 @@ JOIN agent_turns AS turn ON turn.id = settlement.agent_turn_id
 WHERE turn.id = $1`, lease.ID).Scan(&diagnostic, &containerID); err != nil {
 		t.Fatal(err)
 	}
-	if diagnostic != store.RuntimeOOMDiagnostic || containerID != "container-938" {
+	if diagnostic != turnexecution.RuntimeOOMDiagnostic || containerID != "container-938" {
 		t.Fatalf("recovery evidence = %q, %q", diagnostic, containerID)
 	}
 }
@@ -181,8 +182,8 @@ WHERE workflow_id = $1 AND kind = 'PUBLISH_HUMAN_HANDOFF'`, lease.JobLease.Workf
 		t.Fatal(err)
 	}
 	if reason != string(workflow.ReasonAgentTurnMutationReconciliationExhausted) ||
-		!strings.Contains(diagnostic, "1 unknown/reconciling mutations") || !strings.Contains(diagnostic, store.RuntimeOOMDiagnostic) ||
-		strings.Contains(mutationError, store.RuntimeOOMDiagnostic) {
+		!strings.Contains(diagnostic, "1 unknown/reconciling mutations") || !strings.Contains(diagnostic, turnexecution.RuntimeOOMDiagnostic) ||
+		strings.Contains(mutationError, turnexecution.RuntimeOOMDiagnostic) {
 		t.Fatalf("handoff = %s / %q, mutation error = %q", reason, diagnostic, mutationError)
 	}
 }

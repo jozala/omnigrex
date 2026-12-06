@@ -13,6 +13,7 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
@@ -118,7 +119,7 @@ func TestDeferredReviewerCorroborationDoesNotRequireTerminalCapture(t *testing.T
 }
 
 type corroborationCaptureResolver struct {
-	workspace agentturn.ExecutionWorkspace
+	workspace turnexecution.ExecutionWorkspace
 	key       execution.Key
 }
 

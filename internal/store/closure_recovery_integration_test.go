@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -474,10 +474,9 @@ func TestStopWorkerRetiresExecutionRecoveryDuringClosureWithoutExiting(t *testin
 			before := readRecoveryReductionFootprint(t, pool, ctx, fixture.workflowID)
 
 			reported := make(chan error, 16)
-			worker, err := agentturn.NewStopWorker(database, &phaseNineExactCleaner{}, phaseNineWorkspaceDiscarder{}, agentturn.StopWorkerConfig{
+			worker, err := turnexecution.NewStopWorker(database, &phaseNineExactCleaner{}, phaseNineWorkspaceDiscarder{}, turnexecution.StopWorkerConfig{
 				ClaimOwner: "closure-recovery-stop", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 				IdlePollInterval: 5 * time.Millisecond, CleanupRetryInterval: time.Millisecond,
-				TerminalCaptureRequired: database.AgentTurnTerminalCaptureRequired,
 				OnError: func(err error) {
 					select {
 					case reported <- err:

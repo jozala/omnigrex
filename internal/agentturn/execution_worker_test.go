@@ -20,7 +20,10 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
+	"github.com/jozala/omnigrex/internal/runtime/session"
+	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -65,9 +68,10 @@ func TestExecutionWorkerSuccessSequenceAndDelegatedBlockedSettlement(t *testing.
 	}
 	// The launched connection admits prompts only under the Turn authority
 	// bound at launch, so the launch carries the current fenced Turn.
-	if fixture.launcher.request.Lease.ID != fixture.store.lease.ID || fixture.launcher.request.Lease.ExecutionEpoch != fixture.store.lease.ExecutionEpoch ||
+	launched := fixture.launcher.request.Turn.Authority().Key
+	if launched.AgentTurnID != fixture.store.lease.ID || launched.ExecutionEpoch != fixture.store.lease.ExecutionEpoch ||
 		fixture.prompter.request.Session.ID != execution.Session.ID {
-		t.Fatalf("prompt identity = %#v under launch %#v, want current fenced Turn and Session", fixture.prompter.request, fixture.launcher.request.Lease)
+		t.Fatalf("prompt identity = %#v under launch %#v, want current fenced Turn and Session", fixture.prompter.request, launched)
 	}
 }
 
@@ -82,7 +86,7 @@ func TestExecutionWorkerDelegatesInfrastructureSettlementObservation(t *testing.
 	if !processed || !errors.Is(err, promptErr) {
 		t.Fatalf("ProcessNext() = (%t, %v), want settled prompt failure", processed, err)
 	}
-	if fixture.outcomes.request.PromptResponse != nil || fixture.outcomes.request.PromptError != agentturn.PromptErrorFailure {
+	if fixture.outcomes.request.PromptResponse != nil || fixture.outcomes.request.PromptError != turnexecution.PromptErrorFailure {
 		t.Fatal("outcome reconciliation did not receive an infrastructure prompt failure")
 	}
 	if fixture.store.settled.Outcome != workflow.TurnOutcomeInfrastructureFailed || fixture.store.settled.Completion.Status != store.AgentTurnFailed {
@@ -96,7 +100,7 @@ func TestExecutionWorkerHandsOffUnprovenPublicationBeforeLaunchingAgent(t *testi
 	dependencies.PublicationRecovery = executionPublicationRecoveryFunc(func(context.Context, store.AgentTurnLease, store.AgentTurnExecutionContext, string, string, string) error {
 		return agentturn.ErrPublicationConflict
 	})
-	worker, err := agentturn.NewExecutionWorker(dependencies, fixture.config)
+	worker, err := newLegacyExecutionWorker(dependencies, fixture.config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +110,7 @@ func TestExecutionWorkerHandsOffUnprovenPublicationBeforeLaunchingAgent(t *testi
 	}
 	if !processed || err != nil || fixture.store.settled.Outcome != workflow.TurnOutcomeBlocked ||
 		fixture.store.settled.Completion.Status != store.AgentTurnSucceeded || !strings.Contains(fixture.store.settled.Diagnostic, "publication_conflict") ||
-		fixture.launcher.request.RepositoryURL != "" {
+		fixture.launcher.request.Repository.URL != "" {
 		t.Fatalf("publication conflict = processed %t, error %v, settlement %#v, launcher %#v", processed, err, fixture.store.settled, fixture.launcher)
 	}
 }
@@ -116,7 +120,7 @@ func TestExecutionWorkerSettlesCorroboratedHandoffAfterPromptEOF(t *testing.T) {
 	promptErr := errors.New("submit agent prompt: EOF")
 	fixture.prompter.err = promptErr
 	fixture.outcomes.reconcile = func(request agentturn.OutcomeReconciliation) store.AgentTurnSettlementObservation {
-		if request.PromptError != agentturn.PromptErrorFailure || request.PromptResponse != nil {
+		if request.PromptError != turnexecution.PromptErrorFailure || request.PromptResponse != nil {
 			t.Fatalf("prompt outcome passed to reconciler = %#v", request)
 		}
 		return executionObservation(workflow.TurnOutcomeChangeProposalReady, store.AgentTurnSucceeded)
@@ -401,9 +405,9 @@ func TestExecutionWorkerMissingCaptureCanDeferTerminalCorroboration(t *testing.T
 
 func TestExecutionWorkerCaptureLookupFenceLossPreventsReconciliation(t *testing.T) {
 	fixture := newExecutionWorkerFixture(t, workflow.RoleDeveloper)
-	fixture.workspace.err = store.ErrAgentTurnFenceLost
+	fixture.workspace.err = fmt.Errorf("terminal capture lookup: %w", execution.ErrAuthorityLost)
 	processed, err := fixture.worker(t).ProcessNext(context.Background())
-	if !processed || !errors.Is(err, store.ErrAgentTurnFenceLost) {
+	if !processed || !errors.Is(err, execution.ErrAuthorityLost) {
 		t.Fatalf("capture lookup fence loss = %t, %v", processed, err)
 	}
 	operations := fixture.operations.values()
@@ -463,18 +467,18 @@ func TestExecutionWorkerMapsPromptDeadlineAndCancellation(t *testing.T) {
 		name       string
 		configure  func(*executionWorkerFixture)
 		wantError  error
-		wantClass  agentturn.PromptErrorClassification
+		wantClass  turnexecution.PromptErrorClassification
 		wantStatus store.AgentTurnStatus
 	}{
 		{
-			name: "deadline", wantError: context.DeadlineExceeded, wantClass: agentturn.PromptErrorDeadline, wantStatus: store.AgentTurnTimedOut,
+			name: "deadline", wantError: context.DeadlineExceeded, wantClass: turnexecution.PromptErrorDeadline, wantStatus: store.AgentTurnTimedOut,
 			configure: func(fixture *executionWorkerFixture) {
 				fixture.config.TurnTimeout = time.Millisecond
 				fixture.prompter.prompt = waitForPromptCancellation
 			},
 		},
 		{
-			name: "cancellation", wantError: context.Canceled, wantClass: agentturn.PromptErrorCancellation, wantStatus: store.AgentTurnInterrupted,
+			name: "cancellation", wantError: context.Canceled, wantClass: turnexecution.PromptErrorCancellation, wantStatus: store.AgentTurnInterrupted,
 			configure: func(fixture *executionWorkerFixture) {
 				fixture.prompter.prompt = func(ctx context.Context) (agent.Outcome, error) {
 					return agent.Outcome{Admitted: true, Status: agent.Unknown}, context.Canceled
@@ -526,7 +530,7 @@ func TestExecutionWorkerTreatsAbortedOutcomeAfterTurnDeadlineAsDeadline(t *testi
 		return agent.Outcome{Admitted: true, Status: agent.Aborted}, nil
 	}
 	fixture.outcomes.reconcile = func(request agentturn.OutcomeReconciliation) store.AgentTurnSettlementObservation {
-		if request.PromptError != agentturn.PromptErrorDeadline || request.PromptResponse != nil {
+		if request.PromptError != turnexecution.PromptErrorDeadline || request.PromptResponse != nil {
 			t.Fatalf("deadline-induced agent abort = %#v, want deadline error", request)
 		}
 		return executionObservation(workflow.TurnOutcomeChangeProposalReady, store.AgentTurnSucceeded)
@@ -587,14 +591,14 @@ func TestExecutionWorkerOOMObservationDeadlineDoesNotReclassifyPromptCancellatio
 	fixture.prompter.err = context.Canceled
 	fixture.runtime.oomObserveErr = context.DeadlineExceeded
 	fixture.outcomes.reconcile = func(request agentturn.OutcomeReconciliation) store.AgentTurnSettlementObservation {
-		if request.PromptError != agentturn.PromptErrorCancellation || request.PromptResponse != nil {
+		if request.PromptError != turnexecution.PromptErrorCancellation || request.PromptResponse != nil {
 			t.Fatalf("cancelled agent prompt was reclassified by Docker observation: %#v", request)
 		}
 		return executionObservation(workflow.TurnOutcomeInfrastructureFailed, store.AgentTurnInterrupted)
 	}
 	processed, err := fixture.worker(t).ProcessNext(context.Background())
 	if !processed || !errors.Is(err, context.Canceled) ||
-		fixture.store.recordedPromptError != string(agentturn.PromptErrorCancellation) ||
+		fixture.store.recordedPromptError != string(turnexecution.PromptErrorCancellation) ||
 		fixture.store.settled.Outcome != workflow.TurnOutcomeInfrastructureFailed {
 		t.Fatalf("cancelled prompt = processed %t, error %v, stored class %q, settlement %#v",
 			processed, err, fixture.store.recordedPromptError, fixture.store.settled)
@@ -606,14 +610,14 @@ func TestExecutionWorkerConfirmedOOMDoesNotAcceptExplicitPromptCancellation(t *t
 	fixture.prompter.err = context.Canceled
 	fixture.runtime.oomKilled = true
 	fixture.outcomes.reconcile = func(request agentturn.OutcomeReconciliation) store.AgentTurnSettlementObservation {
-		if request.PromptError != agentturn.PromptErrorCancellation || request.PromptResponse != nil {
+		if request.PromptError != turnexecution.PromptErrorCancellation || request.PromptResponse != nil {
 			t.Fatalf("confirmed OOM overrode explicit prompt cancellation: %#v", request)
 		}
 		return executionObservation(workflow.TurnOutcomeInfrastructureFailed, store.AgentTurnInterrupted)
 	}
 	processed, err := fixture.worker(t).ProcessNext(context.Background())
-	if !processed || !errors.Is(err, agentturn.ErrRuntimeOOMKilled) ||
-		fixture.store.recordedPromptError != string(agentturn.PromptErrorCancellation) ||
+	if !processed || !errors.Is(err, turnexecution.ErrRuntimeOOMKilled) ||
+		fixture.store.recordedPromptError != string(turnexecution.PromptErrorCancellation) ||
 		fixture.store.settled.Outcome != workflow.TurnOutcomeInfrastructureFailed {
 		t.Fatalf("cancelled prompt with OOM = processed %t, error %v, stored class %q, settlement %#v",
 			processed, err, fixture.store.recordedPromptError, fixture.store.settled)
@@ -624,7 +628,7 @@ func TestExecutionWorkerRejectsProtocolFailureAfterTerminalIntent(t *testing.T) 
 	fixture := newExecutionWorkerFixture(t, workflow.RoleDeveloper)
 	fixture.prompter.err = fmt.Errorf("submit agent prompt: %w", agent.ErrProtocol)
 	fixture.outcomes.reconcile = func(request agentturn.OutcomeReconciliation) store.AgentTurnSettlementObservation {
-		if request.PromptError != agentturn.PromptErrorInvalidResponse || request.PromptResponse != nil {
+		if request.PromptError != turnexecution.PromptErrorInvalidResponse || request.PromptResponse != nil {
 			t.Fatalf("protocol failure = %#v, want invalid response", request)
 		}
 		return executionObservation(workflow.TurnOutcomeInfrastructureFailed, store.AgentTurnFailed)
@@ -649,10 +653,10 @@ func TestExecutionWorkerReportsConfirmedOOMWithoutChangingSettlementBarriers(t *
 		return executionObservation(workflow.TurnOutcomeInfrastructureFailed, store.AgentTurnFailed)
 	}
 	processed, err := fixture.worker(t).ProcessNext(context.Background())
-	if !processed || !errors.Is(err, agentturn.ErrRuntimeOOMKilled) {
+	if !processed || !errors.Is(err, turnexecution.ErrRuntimeOOMKilled) {
 		t.Fatalf("ProcessNext() = (%t, %v), want confirmed OOM", processed, err)
 	}
-	if fixture.outcomes.request.PromptDiagnostic != store.RuntimeOOMDiagnostic {
+	if fixture.outcomes.request.PromptDiagnostic != turnexecution.RuntimeOOMDiagnostic {
 		t.Fatalf("prompt diagnostic = %q", fixture.outcomes.request.PromptDiagnostic)
 	}
 	if !containsInOrder(fixture.operations.values(), "prompt", "close-admission", "mcp-drain", "cleanup", "reconcile", "settle") {
@@ -670,8 +674,8 @@ func TestExecutionWorkerUsesOOMDiscoveredDuringCleanup(t *testing.T) {
 		return executionObservation(workflow.TurnOutcomeInfrastructureFailed, store.AgentTurnFailed)
 	}
 	processed, err := fixture.worker(t).ProcessNext(context.Background())
-	if !processed || !errors.Is(err, agentturn.ErrRuntimeOOMKilled) ||
-		fixture.outcomes.request.PromptDiagnostic != store.RuntimeOOMDiagnostic {
+	if !processed || !errors.Is(err, turnexecution.ErrRuntimeOOMKilled) ||
+		fixture.outcomes.request.PromptDiagnostic != turnexecution.RuntimeOOMDiagnostic {
 		t.Fatalf("cleanup-discovered OOM = (%t, %v), diagnostic %q", processed, err, fixture.outcomes.request.PromptDiagnostic)
 	}
 }
@@ -693,7 +697,7 @@ func TestExecutionWorkerSettlesParentCancellationWhileHeartbeatRemainsLive(t *te
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("ProcessNext() error = %v, want cancellation", err)
 	}
-	if fixture.outcomes.request.PromptError != agentturn.PromptErrorCancellation || fixture.store.settled.Completion.Status != store.AgentTurnInterrupted {
+	if fixture.outcomes.request.PromptError != turnexecution.PromptErrorCancellation || fixture.store.settled.Completion.Status != store.AgentTurnInterrupted {
 		t.Fatalf("cancellation reconciliation = class %s, status %s", fixture.outcomes.request.PromptError, fixture.store.settled.Completion.Status)
 	}
 	if !containsInOrder(fixture.operations.values(), "prompt", "cleanup", "reconcile", "settle") {
@@ -978,7 +982,7 @@ func TestExecutionWorkerRepairsAmbiguousReservationAndReleasesConcurrencySlot(t 
 	dependencies := fixture.dependencies()
 	dependencies.Store = database
 	fixture.config.ConcurrencyLimit = 1
-	worker, err := agentturn.NewExecutionWorker(dependencies, fixture.config)
+	worker, err := newLegacyExecutionWorker(dependencies, fixture.config)
 	if err != nil {
 		t.Fatalf("NewExecutionWorker() error = %v", err)
 	}
@@ -1055,11 +1059,11 @@ func TestExecutionWorkerUsesPolicyCredentialsAndDeterministicRepositoryInputs(t 
 				t.Fatalf("ProcessNext() error = %v", err)
 			}
 			request := fixture.launcher.request
-			if request.RepositoryCredential != test.wantRepository || !strings.Contains(string(request.ProviderCredentialJSON), test.wantProviderSecret) {
+			if request.Repository.Credential != test.wantRepository || !strings.Contains(string(request.ProviderCredentialJSON), test.wantProviderSecret) {
 				t.Fatal("launch credentials did not match the selected Role")
 			}
-			if request.RepositoryURL != "https://git.example.test/source/acme/widgets.git" || request.InitialFeatureBranch != "omnigrex/issue-17" {
-				t.Fatalf("launch repository inputs = URL %q, branch %q", request.RepositoryURL, request.InitialFeatureBranch)
+			if request.Repository.URL != "https://git.example.test/source/acme/widgets.git" || request.Repository.InitialBranch != "omnigrex/issue-17" {
+				t.Fatalf("launch repository inputs = URL %q, branch %q", request.Repository.URL, request.Repository.InitialBranch)
 			}
 			var envelope struct {
 				CurrentHeadSHA string `json:"current_head_sha"`
@@ -1099,8 +1103,8 @@ func TestExecutionWorkerFailsReviewerTurnBeforeLaunchWithoutReviewerAccess(t *te
 	if err == nil {
 		t.Fatal("ProcessNext() error = nil, want Reviewer prerequisite failure")
 	}
-	if fixture.launcher.request.RepositoryURL != "" {
-		t.Fatalf("launch repository URL = %q, want no launch before Reviewer validation", fixture.launcher.request.RepositoryURL)
+	if fixture.launcher.request.Repository.URL != "" {
+		t.Fatalf("launch repository URL = %q, want no launch before Reviewer validation", fixture.launcher.request.Repository.URL)
 	}
 	if fixture.prompter.request.Text != "" {
 		t.Fatal("prompt ran despite unavailable Reviewer credentials")
@@ -1127,7 +1131,7 @@ func TestExecutionWorkerDefaultsGitRemoteToGitHub(t *testing.T) {
 	if _, err := worker.ProcessNext(context.Background()); err != nil {
 		t.Fatalf("ProcessNext() error = %v", err)
 	}
-	if got, want := fixture.launcher.request.RepositoryURL, "https://github.com/acme/widgets.git"; got != want {
+	if got, want := fixture.launcher.request.Repository.URL, "https://github.com/acme/widgets.git"; got != want {
 		t.Fatalf("launch repository URL = %q, want %q", got, want)
 	}
 }
@@ -1135,17 +1139,17 @@ func TestExecutionWorkerDefaultsGitRemoteToGitHub(t *testing.T) {
 func TestExecutionWorkerDeepCopiesAndRedactsProviderCredentials(t *testing.T) {
 	fixture := newExecutionWorkerFixture(t, workflow.RoleDeveloper)
 	providerConfig := fixture.config.ProviderCredentialJSON
-	if rendered := fmt.Sprint(fixture.config); rendered != "Agent Turn execution Worker config" {
+	if rendered := fmt.Sprint(fixture.config.platform()); rendered != "Agent Turn execution Worker config" {
 		t.Fatalf("formatted execution Worker config = %q", rendered)
 	}
-	if rendered := fmt.Sprintf("%#v", fixture.config); rendered != "agentturn.ExecutionWorkerConfig{<credentials redacted>}" {
+	if rendered := fmt.Sprintf("%#v", fixture.config.platform()); rendered != "turnexecution.ExecutionWorkerConfig{<credentials redacted>}" {
 		t.Fatalf("Go-formatted execution Worker config = %q", rendered)
 	}
 	worker := fixture.worker(t)
 	if rendered := fmt.Sprint(worker.worker); rendered != "Agent Turn execution Worker" {
 		t.Fatalf("formatted execution Worker = %q", rendered)
 	}
-	if rendered := fmt.Sprintf("%#v", worker.worker); rendered != "agentturn.ExecutionWorker{<credentials redacted>}" {
+	if rendered := fmt.Sprintf("%#v", worker.worker); rendered != "turnexecution.ExecutionWorker{<credentials redacted>}" {
 		t.Fatalf("Go-formatted execution Worker = %q", rendered)
 	}
 	for index := range providerConfig {
@@ -1291,62 +1295,71 @@ func TestNewExecutionWorkerValidatesConfiguration(t *testing.T) {
 	validConfig := fixture.config
 	tests := []struct {
 		name   string
-		deps   agentturn.ExecutionWorkerDependencies
-		config agentturn.ExecutionWorkerConfig
+		deps   legacyWorkerDependencies
+		config legacyWorkerConfig
+		want   error
 	}{
-		{name: "nil dependency", deps: func() agentturn.ExecutionWorkerDependencies {
+		{name: "nil dependency", deps: func() legacyWorkerDependencies {
 			value := validDependencies
 			value.Store = nil
 			return value
-		}(), config: validConfig},
-		{name: "missing prompt preparer", deps: func() agentturn.ExecutionWorkerDependencies {
+		}(), config: validConfig, want: agentturn.ErrInvalidLegacyTurns},
+		{name: "missing prompt preparer", deps: func() legacyWorkerDependencies {
 			value := validDependencies
 			value.Prompts = nil
 			return value
-		}(), config: validConfig},
-		{name: "missing Role policies", deps: func() agentturn.ExecutionWorkerDependencies {
+		}(), config: validConfig, want: agentturn.ErrInvalidLegacyTurns},
+		{name: "missing Role policies", deps: func() legacyWorkerDependencies {
 			value := validDependencies
 			value.Policies = rolepkg.PolicyCatalog{}
 			return value
-		}(), config: validConfig},
-		{name: "empty owner", deps: validDependencies, config: func() agentturn.ExecutionWorkerConfig { value := validConfig; value.ClaimOwner = " "; return value }()},
-		{name: "heartbeat not shorter", deps: validDependencies, config: func() agentturn.ExecutionWorkerConfig {
+		}(), config: validConfig, want: agentturn.ErrInvalidLegacyTurns},
+		{name: "empty owner", deps: validDependencies, config: func() legacyWorkerConfig { value := validConfig; value.ClaimOwner = " "; return value }()},
+		{name: "heartbeat not shorter", deps: validDependencies, config: func() legacyWorkerConfig {
 			value := validConfig
 			value.HeartbeatInterval = value.LeaseDuration
 			return value
 		}()},
-		{name: "zero timeout", deps: validDependencies, config: func() agentturn.ExecutionWorkerConfig { value := validConfig; value.TurnTimeout = 0; return value }()},
-		{name: "invalid concurrency", deps: validDependencies, config: func() agentturn.ExecutionWorkerConfig { value := validConfig; value.ConcurrencyLimit = 0; return value }()},
-		{name: "array provider", deps: validDependencies, config: func() agentturn.ExecutionWorkerConfig {
+		{name: "zero timeout", deps: validDependencies, config: func() legacyWorkerConfig { value := validConfig; value.TurnTimeout = 0; return value }()},
+		{name: "invalid concurrency", deps: validDependencies, config: func() legacyWorkerConfig {
+			value := validConfig
+			value.ConcurrencyLimit = 0
+			return value
+		}()},
+		{name: "array provider", deps: validDependencies, config: func() legacyWorkerConfig {
 			value := validConfig
 			value.ProviderCredentialJSON = json.RawMessage(`[]`)
 			return value
 		}()},
-		{name: "empty provider", deps: validDependencies, config: func() agentturn.ExecutionWorkerConfig {
+		{name: "empty provider", deps: validDependencies, config: func() legacyWorkerConfig {
 			value := validConfig
 			value.ProviderCredentialJSON = json.RawMessage(`{}`)
 			return value
 		}()},
-		{name: "non-HTTPS remote", deps: validDependencies, config: func() agentturn.ExecutionWorkerConfig {
+		{name: "non-HTTPS remote", deps: validDependencies, config: func() legacyWorkerConfig {
 			value := validConfig
 			value.GitRemoteBaseURL = "http://git.example.test"
 			return value
-		}()},
-		{name: "credentialed remote", deps: validDependencies, config: func() agentturn.ExecutionWorkerConfig {
+		}(), want: agentturn.ErrInvalidLegacyTurns},
+		{name: "credentialed remote", deps: validDependencies, config: func() legacyWorkerConfig {
 			value := validConfig
 			value.GitRemoteBaseURL = "https://credential-sentinel@git.example.test"
 			return value
-		}()},
-		{name: "unclean remote path", deps: validDependencies, config: func() agentturn.ExecutionWorkerConfig {
+		}(), want: agentturn.ErrInvalidLegacyTurns},
+		{name: "unclean remote path", deps: validDependencies, config: func() legacyWorkerConfig {
 			value := validConfig
 			value.GitRemoteBaseURL = "https://git.example.test/source/../repos"
 			return value
-		}()},
+		}(), want: agentturn.ErrInvalidLegacyTurns},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			worker, err := agentturn.NewExecutionWorker(test.deps, test.config)
-			if worker != nil || !errors.Is(err, agentturn.ErrInvalidExecutionWorker) {
+			want := test.want
+			if want == nil {
+				want = turnexecution.ErrInvalidExecutionWorker
+			}
+			worker, err := newLegacyExecutionWorker(test.deps, test.config)
+			if worker != nil || !errors.Is(err, want) {
 				t.Fatalf("NewExecutionWorker() = (%#v, %v)", worker, err)
 			}
 			if strings.Contains(err.Error(), executionDeveloperProviderSecret) {
@@ -1386,7 +1399,7 @@ func TestNewLegacyPromptPreparerValidatesDefinitionAgainstRolePolicies(t *testin
 		{name: "Stage Role cannot emit its outcomes", definition: builtinDefinition(t), policies: withoutReview},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if preparer, err := agentturn.NewLegacyPromptPreparer(tc.definition, tc.policies); preparer != nil || !errors.Is(err, agentturn.ErrInvalidExecutionWorker) {
+			if preparer, err := agentturn.NewLegacyPromptPreparer(tc.definition, tc.policies); preparer != nil || !errors.Is(err, turnexecution.ErrInvalidExecutionWorker) {
 				t.Fatalf("NewLegacyPromptPreparer() = (%#v, %v), want ErrInvalidExecutionWorker", preparer, err)
 			}
 		})
@@ -1399,7 +1412,7 @@ func TestNewExecutionWorkerAllowsTurnTimeoutLongerThanRenewableLease(t *testing.
 	fixture.config.HeartbeatInterval = 10 * time.Second
 	fixture.config.TurnTimeout = 2 * time.Hour
 
-	if _, err := agentturn.NewExecutionWorker(fixture.dependencies(), fixture.config); err != nil {
+	if _, err := newLegacyExecutionWorker(fixture.dependencies(), fixture.config); err != nil {
 		t.Fatalf("NewExecutionWorker() error = %v", err)
 	}
 }
@@ -1416,8 +1429,8 @@ type executionWorkerFixture struct {
 	outcomes             *executionOutcomes
 	workspace            *executionWorkspace
 	policies             rolepkg.PolicyCatalog
-	prompts              agentturn.PromptPreparer
-	config               agentturn.ExecutionWorkerConfig
+	prompts              agentturn.LegacyPrompts
+	config               legacyWorkerConfig
 }
 
 func newExecutionWorkerFixture(t *testing.T, role workflow.Role) *executionWorkerFixture {
@@ -1456,7 +1469,7 @@ func newExecutionWorkerFixture(t *testing.T, role workflow.Role) *executionWorke
 		workspace:            &executionWorkspace{operations: operations},
 		policies:             rolepkg.BuiltinPolicyCatalog(),
 		prompts:              legacyPromptPreparer(t, builtinDefinition(t), rolepkg.BuiltinPolicyCatalog()),
-		config: agentturn.ExecutionWorkerConfig{
+		config: legacyWorkerConfig{
 			ClaimOwner: "execution-worker", LeaseDuration: 2 * time.Hour, HeartbeatInterval: time.Hour,
 			IdlePollInterval: time.Millisecond, TurnTimeout: time.Second, CleanupTimeout: time.Second,
 			ConcurrencyLimit:       3,
@@ -1476,8 +1489,8 @@ func legacyPromptPreparer(t *testing.T, definition workflow.Definition, policies
 	return preparer
 }
 
-func (fixture *executionWorkerFixture) dependencies() agentturn.ExecutionWorkerDependencies {
-	return agentturn.ExecutionWorkerDependencies{
+func (fixture *executionWorkerFixture) dependencies() legacyWorkerDependencies {
+	return legacyWorkerDependencies{
 		Store: fixture.store, DeveloperCredentials: fixture.developerCredentials,
 		ReviewerCredentials: fixture.reviewerCredentials, DefaultBranch: fixture.defaultBranch,
 		Launcher: fixture.launcher, Workspace: fixture.workspace,
@@ -1490,7 +1503,7 @@ func (fixture *executionWorkerFixture) dependencies() agentturn.ExecutionWorkerD
 
 func (fixture *executionWorkerFixture) worker(t *testing.T) *executionPipeline {
 	t.Helper()
-	worker, err := agentturn.NewExecutionWorker(fixture.dependencies(), fixture.config)
+	worker, err := newLegacyExecutionWorker(fixture.dependencies(), fixture.config)
 	if err != nil {
 		t.Fatalf("NewExecutionWorker() error = %v", err)
 	}
@@ -1501,7 +1514,7 @@ func (fixture *executionWorkerFixture) worker(t *testing.T) *executionPipeline {
 // a published technical result is interpreted exactly as in production: by a
 // separate consumer under its own delivery authority, after the worker
 // released the Turn.
-func (fixture *executionWorkerFixture) pipeline(t *testing.T, worker *agentturn.ExecutionWorker) *executionPipeline {
+func (fixture *executionWorkerFixture) pipeline(t *testing.T, worker *turnexecution.ExecutionWorker) *executionPipeline {
 	t.Helper()
 	consumer, err := agentturn.NewResultConsumer(agentturn.ResultConsumerDependencies{
 		Store: fixture.store, Outcomes: fixture.outcomes,
@@ -1518,7 +1531,7 @@ func (fixture *executionWorkerFixture) pipeline(t *testing.T, worker *agentturn.
 const executionResultRetryDelay = 7 * time.Millisecond
 
 type executionPipeline struct {
-	worker   *agentturn.ExecutionWorker
+	worker   *turnexecution.ExecutionWorker
 	consumer *agentturn.ResultConsumer
 	store    *executionStore
 }
@@ -1545,7 +1558,7 @@ func (pipeline *executionPipeline) deliverAgain(t *testing.T) error {
 	return err
 }
 
-func newExecutionRunWorker(t *testing.T, fixture *executionWorkerFixture, database agentturn.ExecutionWorkerStore, credentials agentturn.RepositoryCredentialProvider, limit int, owner string) *agentturn.ExecutionWorker {
+func newExecutionRunWorker(t *testing.T, fixture *executionWorkerFixture, database legacyWorkerStore, credentials agentturn.RepositoryCredentialProvider, limit int, owner string) *turnexecution.ExecutionWorker {
 	t.Helper()
 	dependencies := fixture.dependencies()
 	dependencies.Store = database
@@ -1554,7 +1567,7 @@ func newExecutionRunWorker(t *testing.T, fixture *executionWorkerFixture, databa
 	config.ClaimOwner = owner
 	config.ConcurrencyLimit = limit
 	config.OnError = func(error) {}
-	worker, err := agentturn.NewExecutionWorker(dependencies, config)
+	worker, err := newLegacyExecutionWorker(dependencies, config)
 	if err != nil {
 		t.Fatalf("NewExecutionWorker() error = %v", err)
 	}
@@ -2177,7 +2190,7 @@ func TestExecutionWorkerReacquiresLaunchCredentialPerPhase(t *testing.T) {
 		recoveryCredential = credential
 		return nil
 	})
-	worker, err := agentturn.NewExecutionWorker(dependencies, fixture.config)
+	worker, err := newLegacyExecutionWorker(dependencies, fixture.config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2192,9 +2205,9 @@ func TestExecutionWorkerReacquiresLaunchCredentialPerPhase(t *testing.T) {
 	if fixture.defaultBranch.credential != "launch-token-B" {
 		t.Fatalf("default-branch credential = %q, want refreshed token B", fixture.defaultBranch.credential)
 	}
-	if recoveryCredential != "launch-token-C" || fixture.launcher.request.RepositoryCredential != "launch-token-D" {
+	if recoveryCredential != "launch-token-C" || fixture.launcher.request.Repository.Credential != "launch-token-D" {
 		t.Fatalf("recovery credential = %q, launch credential = %q, want refreshed tokens C and D",
-			recoveryCredential, fixture.launcher.request.RepositoryCredential)
+			recoveryCredential, fixture.launcher.request.Repository.Credential)
 	}
 	if fixture.outcomes.reconciliations() != 1 || fixture.outcomes.request.RepositoryCredential != "" || fixture.outcomes.request.ReviewerRepositoryCredential != "" {
 		t.Fatal("reconciliation retained launch credentials beyond the execution")
@@ -2208,7 +2221,7 @@ func TestExecutionWorkerRedactsEveryLaunchPhaseCredentialFromSettlementDiagnosti
 	dependencies := fixture.dependencies()
 	dependencies.DeveloperCredentials = provider
 	fixture.prompter.err = errors.New(strings.Join(append(credentials, executionReviewerRepositoryCredential), " "))
-	worker, err := agentturn.NewExecutionWorker(dependencies, fixture.config)
+	worker, err := newLegacyExecutionWorker(dependencies, fixture.config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2253,7 +2266,7 @@ func (resolver *executionDefaultBranch) ResolveDefaultBranch(_ context.Context, 
 type executionLauncher struct {
 	operations            *executionOperations
 	runtime               *executionRuntime
-	request               agentturn.LaunchRequest
+	request               turnexecution.LaunchRequest
 	err                   error
 	delay                 time.Duration
 	launchStarted         chan struct{}
@@ -2268,7 +2281,7 @@ func (recover executionPublicationRecoveryFunc) Recover(ctx context.Context, lea
 	return recover(ctx, lease, execution, url, credential, base)
 }
 
-func (launcher *executionLauncher) LaunchExecution(ctx context.Context, request agentturn.LaunchRequest) (agentturn.ExecutionRuntime, error) {
+func (launcher *executionLauncher) LaunchExecution(ctx context.Context, request turnexecution.LaunchRequest) (turnexecution.ExecutionRuntime, error) {
 	launcher.operations.add("launch")
 	launcher.request = request
 	launcher.request.ProviderCredentialJSON = append(json.RawMessage(nil), request.ProviderCredentialJSON...)
@@ -2301,7 +2314,8 @@ type executionRuntime struct {
 	mutex           sync.Mutex
 	operations      *executionOperations
 	lease           store.AgentTurnLease
-	agent           agentturn.TurnConnection
+	stepBudget      *stepbudget.Limit
+	agent           turnexecution.TurnConnection
 	drainResults    []error
 	drainWaits      int
 	cleanupResults  []error
@@ -2324,8 +2338,8 @@ func (runtime *executionRuntime) ObserveOOM(context.Context) (bool, error) {
 
 func (runtime *executionRuntime) ConfirmedOOM() bool { return runtime.oomKilled }
 
-func (runtime *executionRuntime) CurrentLease() store.AgentTurnLease        { return runtime.lease }
-func (runtime *executionRuntime) AgentConnection() agentturn.TurnConnection { return runtime.agent }
+func (runtime *executionRuntime) PreparedStepBudget() *stepbudget.Limit         { return runtime.stepBudget }
+func (runtime *executionRuntime) AgentConnection() turnexecution.TurnConnection { return runtime.agent }
 func (runtime *executionRuntime) RenewMCP(expiresAt time.Time) bool {
 	runtime.mutex.Lock()
 	defer runtime.mutex.Unlock()
@@ -2404,12 +2418,12 @@ type executionTurnConnection struct {
 }
 
 type executionPromptRequest struct {
-	Session store.AgentSession
+	Session session.Record
 	Text    string
 	Sink    agentevent.Sink
 }
 
-func (prompter *executionTurnConnection) Prompt(ctx context.Context, durable store.AgentSession, text string, sink agentevent.Sink) (agent.Outcome, error) {
+func (prompter *executionTurnConnection) Prompt(ctx context.Context, durable session.Record, text string, sink agentevent.Sink) (agent.Outcome, error) {
 	prompter.operations.add("prompt")
 	prompter.request = executionPromptRequest{Session: durable, Text: text, Sink: sink}
 	if prompter.prompt != nil {
@@ -2477,11 +2491,11 @@ func waitForPromptCancellation(ctx context.Context) (agent.Outcome, error) {
 	return agent.Outcome{Admitted: true, Status: agent.Unknown}, ctx.Err()
 }
 
-func mapPromptClassToStatus(classification agentturn.PromptErrorClassification) store.AgentTurnStatus {
+func mapPromptClassToStatus(classification turnexecution.PromptErrorClassification) store.AgentTurnStatus {
 	switch classification {
-	case agentturn.PromptErrorDeadline:
+	case turnexecution.PromptErrorDeadline:
 		return store.AgentTurnTimedOut
-	case agentturn.PromptErrorCancellation:
+	case turnexecution.PromptErrorCancellation:
 		return store.AgentTurnInterrupted
 	default:
 		return store.AgentTurnFailed

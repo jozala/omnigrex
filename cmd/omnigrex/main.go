@@ -36,6 +36,7 @@ import (
 	"github.com/jozala/omnigrex/internal/startup"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/telemetry"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workflowaction"
 	"github.com/jozala/omnigrex/internal/workspace"
@@ -296,7 +297,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	}
 	var subscription *providerauth.Manager
 	var runtimeCredentials mcp.RuntimeCredentialProvider
-	var subscriptionAccess agentturn.SubscriptionAccess
+	var subscriptionAccess turnexecution.SubscriptionAccess
 	var providerRedactor func(string) string
 	if settings.OpenAIAuthMode == "subscription" {
 		subscription, err = providerauth.New(settings.ProviderAuthRoot)
@@ -371,14 +372,12 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure expired Agent Turn monitor: %w", err)
 	}
-	runtimeStopWorker, err := agentturn.NewStopWorker(database, runtimeCleaner, workspaces, agentturn.StopWorkerConfig{
-		ClaimOwner:              githubServices.claimOwner + ":stop-stale-runtime",
-		LeaseDuration:           settings.AgentTurnPreparationLeaseDuration,
-		HeartbeatInterval:       settings.AgentTurnPreparationHeartbeatInterval,
-		IdlePollInterval:        settings.AgentTurnPreparationPollInterval,
-		CleanupRetryInterval:    settings.AgentTurnPreparationRetryDelay,
-		Policies:                rolePolicies,
-		TerminalCaptureRequired: database.AgentTurnTerminalCaptureRequired,
+	runtimeStopWorker, err := turnexecution.NewStopWorker(database, runtimeCleaner, workspaces, turnexecution.StopWorkerConfig{
+		ClaimOwner:           githubServices.claimOwner + ":stop-stale-runtime",
+		LeaseDuration:        settings.AgentTurnPreparationLeaseDuration,
+		HeartbeatInterval:    settings.AgentTurnPreparationHeartbeatInterval,
+		IdlePollInterval:     settings.AgentTurnPreparationPollInterval,
+		CleanupRetryInterval: settings.AgentTurnPreparationRetryDelay,
 		OnError: func(err error) {
 			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "stop stale Runtime Process", "error", err)
 		},
@@ -396,14 +395,12 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure Agent Turn prompt preparer: %w", err)
 	}
-	runtimeLauncher, err := agentturn.NewLauncher(agentturn.LauncherConfig{
-		Store: database, Registry: runtimeRegistry, Workspace: workspaces, Gateway: toolRegistrar, States: retainedState,
-		Execution:            backend.Factory,
-		MemoryBytes:          settings.AgentTurnMemoryBytes,
-		DeveloperCredentials: developerRepositoryCredentials, ReviewerCredentials: reviewerRepositoryCredentials,
-		Policies: rolePolicies, PathEnvironmentAllowlist: settings.AgentPathEnvironmentAllowlist,
-		Materializer:  launchMaterializer,
-		AgentAdapters: map[string]agentturn.TurnAdapter{"pi-rpc/v2": pi.TurnAdapter{StartupTimeout: settings.PiStartupTimeout}},
+	runtimeLauncher, err := turnexecution.NewLauncher(turnexecution.LauncherConfig{
+		Registry: runtimeRegistry, Workspace: workspaces, Gateway: toolRegistrar, States: retainedState,
+		Execution:                backend.Factory,
+		MemoryBytes:              settings.AgentTurnMemoryBytes,
+		PathEnvironmentAllowlist: settings.AgentPathEnvironmentAllowlist,
+		AgentAdapters:            map[string]turnexecution.TurnAdapter{"pi-rpc/v2": pi.TurnAdapter{StartupTimeout: settings.PiStartupTimeout}},
 	})
 	if err != nil {
 		return fmt.Errorf("configure Runtime Process Launcher: %w", err)
@@ -429,22 +426,31 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		zeroBytes(providerCredentialJSON)
 		return fmt.Errorf("configure Agent Turn outcome reconciler: %w", err)
 	}
-	executionWorker, executionWorkerErr := agentturn.NewExecutionWorker(agentturn.ExecutionWorkerDependencies{
-		Subscription: subscriptionAccess,
-		Store:        database, DeveloperCredentials: developerRepositoryCredentials,
+	legacyTurns, err := agentturn.NewLegacyTurns(agentturn.LegacyTurnsConfig{
+		Store: database, DeveloperCredentials: developerRepositoryCredentials,
 		ReviewerCredentials: reviewerRepositoryCredentials, DefaultBranch: githubServices.api,
-		Launcher:            runtimeLauncher,
-		Workspace:           workspaces,
 		PublicationRecovery: agentturn.NewPublicationRecoveryWithCredentials(database, workspaces, githubServices.api, developerRepositoryCredentials),
+		Registrar:           toolRegistrar,
 		Policies:            rolePolicies,
+		Materializer:        launchMaterializer,
 		Prompts:             promptPreparer,
-		AgentEventSink:      loggingAgentEventSink{logger: logger},
-	}, agentturn.ExecutionWorkerConfig{
+		GitRemoteBaseURL:    settings.GitRemoteBaseURL,
+	})
+	if err != nil {
+		zeroBytes(providerCredentialJSON)
+		return fmt.Errorf("configure legacy Agent Turn source: %w", err)
+	}
+	executionWorker, executionWorkerErr := turnexecution.NewExecutionWorker(turnexecution.ExecutionWorkerDependencies{
+		Turns:          legacyTurns,
+		Subscription:   subscriptionAccess,
+		Launcher:       runtimeLauncher,
+		Workspace:      workspaces,
+		AgentEventSink: loggingAgentEventSink{logger: logger},
+	}, turnexecution.ExecutionWorkerConfig{
 		ClaimOwner: githubServices.claimOwner + ":execute-agent-turn", LeaseDuration: settings.AgentTurnExecutionLeaseDuration,
 		HeartbeatInterval: settings.AgentTurnExecutionHeartbeatInterval, IdlePollInterval: settings.AgentTurnExecutionPollInterval,
 		TurnTimeout: settings.AgentTurnExecutionTurnTimeout, CleanupTimeout: settings.AgentTurnExecutionCleanupTimeout,
 		ConcurrencyLimit: settings.AgentTurnConcurrencyLimit, ProviderCredentialJSON: providerCredentialJSON,
-		GitRemoteBaseURL: settings.GitRemoteBaseURL,
 		OnError: func(err error) {
 			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "execute Agent Turn", "error", err)
 		},

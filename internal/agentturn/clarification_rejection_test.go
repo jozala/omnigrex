@@ -2,10 +2,11 @@ package agentturn
 
 import (
 	"encoding/json"
+	"testing"
+
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/store"
-	"testing"
 )
 
 func TestHandledClarificationRejectionIsNotTerminalIntent(t *testing.T) {

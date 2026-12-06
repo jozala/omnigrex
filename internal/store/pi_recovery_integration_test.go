@@ -35,6 +35,7 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/startup"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
@@ -101,7 +102,7 @@ type piWorkflowFixture struct {
 	runtime               profile.Profile
 	backend               *composition.Backend
 	fault                 *piWorkflowFault
-	launcher              *agentturn.Launcher
+	launcher              *integrationLauncher
 	preparer              *agentturn.Preparer
 	worker                *piWorkflowPipeline
 	workspaces            *workspace.Lifecycle
@@ -114,7 +115,7 @@ type piWorkflowFixture struct {
 // technical result it published to the legacy result consumer, as the
 // production execution worker and result consumer do concurrently.
 type piWorkflowPipeline struct {
-	execution *agentturn.ExecutionWorker
+	execution *turnexecution.ExecutionWorker
 	consumer  *agentturn.ResultConsumer
 }
 
@@ -180,7 +181,7 @@ func (f *piWorkflowFixture) assertState(t *testing.T, wanted workflow.State) {
 	}
 }
 
-func (f *piWorkflowFixture) launch(t *testing.T) (store.AgentTurnLease, *agentturn.RuntimeHandle, error) {
+func (f *piWorkflowFixture) launch(t *testing.T) (store.AgentTurnLease, *turnexecution.RuntimeHandle, error) {
 	t.Helper()
 	f.prepare(t)
 	lease, acquired, err := f.database.ClaimAndAcquireAgentTurn(f.ctx, "failure-qualification", time.Minute, 2)
@@ -191,14 +192,11 @@ func (f *piWorkflowFixture) launch(t *testing.T) (store.AgentTurnLease, *agenttu
 	if err != nil {
 		t.Fatal(err)
 	}
-	handle, err := f.launcher.Launch(f.ctx, agentturn.LaunchRequest{Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.com/owner/repo.git", DefaultBranchName: "main", DefaultBranchSHA: f.head, InitialFeatureBranch: fmt.Sprintf("omnigrex/issue-%d", scope.Issue.Number), RepositoryCredential: "developer-token", ProviderCredentialJSON: json.RawMessage(`{"controlled":{"type":"api_key","key":"workflow-only-provider-key"}}`)})
-	if handle != nil {
-		lease = handle.CurrentLease()
-	}
+	handle, err := f.launcher.Launch(f.ctx, integrationLaunchRequest{Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.com/owner/repo.git", DefaultBranchName: "main", DefaultBranchSHA: f.head, InitialFeatureBranch: fmt.Sprintf("omnigrex/issue-%d", scope.Issue.Number), RepositoryCredential: "developer-token", ProviderCredentialJSON: json.RawMessage(`{"controlled":{"type":"api_key","key":"workflow-only-provider-key"}}`)})
 	return lease, handle, err
 }
 
-func (f *piWorkflowFixture) prompt(t *testing.T, lease store.AgentTurnLease, handle *agentturn.RuntimeHandle, onAdmitted func()) (agent.Outcome, error) {
+func (f *piWorkflowFixture) prompt(t *testing.T, lease store.AgentTurnLease, handle *turnexecution.RuntimeHandle, onAdmitted func()) (agent.Outcome, error) {
 	t.Helper()
 	execution, err := f.database.GetAgentTurnExecutionContext(f.ctx, lease)
 	if err != nil {
@@ -214,7 +212,7 @@ func (f *piWorkflowFixture) prompt(t *testing.T, lease store.AgentTurnLease, han
 	}
 	ctx, cancel := context.WithTimeout(f.ctx, 45*time.Second)
 	defer cancel()
-	return handle.AgentConnection().Prompt(ctx, execution.Session, envelope, &piAdmissionSink{admitted: onAdmitted})
+	return handle.AgentConnection().Prompt(ctx, execution.Session.SessionRecord(), envelope, &piAdmissionSink{admitted: onAdmitted})
 }
 
 func (f *piWorkflowFixture) testExecutionFault(t *testing.T) {
@@ -476,7 +474,7 @@ func (f *piWorkflowFixture) testConcurrentTurns(t *testing.T) {
 	done := make(chan result, 2)
 	for _, turn := range []struct {
 		lease  store.AgentTurnLease
-		handle *agentturn.RuntimeHandle
+		handle *turnexecution.RuntimeHandle
 	}{{first, firstHandle}, {second, secondHandle}} {
 		go func() {
 			outcome, err := f.prompt(t, turn.lease, turn.handle, func() { admitted <- struct{}{} })
@@ -537,9 +535,9 @@ func (f *piWorkflowFixture) assertRecoveryBarrier(t *testing.T, lease store.Agen
 	}
 }
 
-func (f *piWorkflowFixture) stopWorker(t *testing.T, cleaner agentturn.ExactRuntimeCleaner) *agentturn.StopWorker {
+func (f *piWorkflowFixture) stopWorker(t *testing.T, cleaner turnexecution.ExactRuntimeCleaner) *turnexecution.StopWorker {
 	t.Helper()
-	worker, err := agentturn.NewStopWorker(f.database, cleaner, f.workspaces, agentturn.StopWorkerConfig{ClaimOwner: "fresh-stop-worker", LeaseDuration: time.Minute, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Microsecond, TerminalCaptureRequired: f.database.AgentTurnTerminalCaptureRequired})
+	worker, err := turnexecution.NewStopWorker(f.database, cleaner, f.workspaces, turnexecution.StopWorkerConfig{ClaimOwner: "fresh-stop-worker", LeaseDuration: time.Minute, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Microsecond})
 	if err != nil {
 		t.Fatal(err)
 	}

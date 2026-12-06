@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
 // Inject lifecycle faults without changing the shared fake's behavior.
@@ -368,7 +368,7 @@ func TestStopWorkerRetainsUnflushedStartedVMWithoutAcknowledgement(t *testing.T)
 	durable, _ := newNativeStopWorker(t, backend, request.Key, workspaces)
 	// Exercise the real backend capture boundary using the existing worker/store
 	// fixture; no fake sealed receipt can stand in for unavailable writeback.
-	worker, err := agentturn.NewStopWorker(durable, backend, unavailableTerminalWorkspace{workspaces, backend}, agentturn.StopWorkerConfig{
+	worker, err := turnexecution.NewStopWorker(durable, backend, unavailableTerminalWorkspace{workspaces, backend}, turnexecution.StopWorkerConfig{
 		ClaimOwner: durable.lease.LeaseOwner, LeaseDuration: time.Minute, HeartbeatInterval: time.Second,
 		IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Millisecond,
 	})

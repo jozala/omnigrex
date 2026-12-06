@@ -21,6 +21,7 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
 	"github.com/jozala/omnigrex/internal/stepbudget"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -57,11 +58,15 @@ func legacyLaunchMaterializer(t *testing.T, operator agentinstructions.Operator,
 
 // preparedDeveloperLaunch is the durable intent of a Developer Turn prepared
 // under a deployment whose step-budget fallback resolved to 3.
-func preparedDeveloperLaunch(t *testing.T) agentturn.LaunchMaterialization {
+func preparedDeveloperLaunch(t *testing.T) agentturn.LegacyLaunchMaterialization {
 	t.Helper()
 	execution, _ := runtimeExecutionContext(t, runtimeLauncherProfile(t), workflow.RoleDeveloper, nil)
 	execution.Turn.TurnConfiguration = json.RawMessage(`{"step_budget":3,"directories":{},"environment":{}}`)
-	return agentturn.LaunchMaterialization{Execution: execution, Grant: slices.Clone(legacyRoleToolGrants[workflow.RoleDeveloper])}
+	budget, err := stepbudget.Parse("3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return agentturn.LegacyLaunchMaterialization{Execution: execution, Grant: slices.Clone(legacyRoleToolGrants[workflow.RoleDeveloper]), StepBudget: &budget}
 }
 
 // The input-lifecycle matrix: the effective step budget is frozen at
@@ -124,6 +129,7 @@ func TestLaunchMaterializerFreezesPreparedStepBudgetAndComposesCurrentGuidance(t
 func TestLaunchMaterializerDoesNotSubstituteADeploymentStepBudget(t *testing.T) {
 	request := preparedDeveloperLaunch(t)
 	request.Execution.Turn.TurnConfiguration = nil
+	request.StepBudget = nil
 	inputs, err := legacyLaunchMaterializer(t, agentinstructions.Operator{}, role.BuiltinPolicyCatalog()).Materialize(context.Background(), request)
 	if err != nil {
 		t.Fatalf("Materialize() error = %v", err)
@@ -147,7 +153,7 @@ func TestLaunchMaterializerUsesTheRegisteredGrantNotTheRolePolicy(t *testing.T) 
 	}
 	for _, grant := range [][]string{nil, {}} {
 		request.Grant = grant
-		if _, err := legacyLaunchMaterializer(t, agentinstructions.Operator{}, role.BuiltinPolicyCatalog()).Materialize(context.Background(), request); !errors.Is(err, agentturn.ErrRuntimeBinding) {
+		if _, err := legacyLaunchMaterializer(t, agentinstructions.Operator{}, role.BuiltinPolicyCatalog()).Materialize(context.Background(), request); !errors.Is(err, turnexecution.ErrRuntimeBinding) {
 			t.Fatalf("empty grant %#v: error = %v, want ErrRuntimeBinding", grant, err)
 		}
 	}
@@ -170,8 +176,8 @@ func TestLaunchMaterializerRejectsIncompatibleCapturedInputsWithRuntimeBinding(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	profile := func(mutate func(map[string]any)) func(*agentturn.LaunchMaterialization) {
-		return func(request *agentturn.LaunchMaterialization) {
+	profile := func(mutate func(map[string]any)) func(*agentturn.LegacyLaunchMaterialization) {
+		return func(request *agentturn.LegacyLaunchMaterialization) {
 			var config map[string]any
 			if err := json.Unmarshal(request.Execution.Turn.AgentProfileConfig, &config); err != nil {
 				t.Fatal(err)
@@ -183,30 +189,27 @@ func TestLaunchMaterializerRejectsIncompatibleCapturedInputsWithRuntimeBinding(t
 	for _, tc := range []struct {
 		name     string
 		policies role.PolicyCatalog
-		mutate   func(*agentturn.LaunchMaterialization)
+		mutate   func(*agentturn.LegacyLaunchMaterialization)
 	}{
-		{name: "Stage unknown to the current Definition", mutate: func(request *agentturn.LaunchMaterialization) {
+		{name: "Stage unknown to the current Definition", mutate: func(request *agentturn.LegacyLaunchMaterialization) {
 			request.Execution.Turn.Stage = workflow.StageID("retired-stage")
 		}},
-		{name: "Purpose not accepted by the current Stage", mutate: func(request *agentturn.LaunchMaterialization) {
+		{name: "Purpose not accepted by the current Stage", mutate: func(request *agentturn.LegacyLaunchMaterialization) {
 			request.Execution.Turn.Purpose = workflow.TurnPurposeReview
 		}},
-		{name: "Stage of another Role", mutate: func(request *agentturn.LaunchMaterialization) {
+		{name: "Stage of another Role", mutate: func(request *agentturn.LegacyLaunchMaterialization) {
 			request.Execution.Turn.Stage, request.Execution.Turn.Purpose = workflow.StageReview, workflow.TurnPurposeReview
 		}},
 		{name: "Profile permissions exceed the current Role Policy", policies: withoutFileEdits},
-		{name: "Profile differs from the Participant binding", mutate: func(request *agentturn.LaunchMaterialization) {
+		{name: "Profile differs from the Participant binding", mutate: func(request *agentturn.LegacyLaunchMaterialization) {
 			request.Execution.Participant.AgentProfileName = "another-profile"
 		}},
 		{name: "Profile Role differs from the Participant", mutate: profile(func(config map[string]any) { config["role"] = "REVIEWER" })},
-		{name: "Profile runtime differs from the Participant Runtime Profile", mutate: func(request *agentturn.LaunchMaterialization) {
+		{name: "Profile runtime differs from the Participant Runtime Profile", mutate: func(request *agentturn.LegacyLaunchMaterialization) {
 			request.Execution.Participant.RuntimeProfileVersion = "v3"
 		}},
-		{name: "malformed captured Profile", mutate: func(request *agentturn.LaunchMaterialization) {
+		{name: "malformed captured Profile", mutate: func(request *agentturn.LegacyLaunchMaterialization) {
 			request.Execution.Turn.AgentProfileConfig = json.RawMessage(`{}`)
-		}},
-		{name: "malformed captured turn configuration", mutate: func(request *agentturn.LaunchMaterialization) {
-			request.Execution.Turn.TurnConfiguration = json.RawMessage(`{"step_budget":"three"}`)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -219,7 +222,7 @@ func TestLaunchMaterializerRejectsIncompatibleCapturedInputsWithRuntimeBinding(t
 				policies = builtin
 			}
 			inputs, err := legacyLaunchMaterializer(t, agentinstructions.Operator{}, policies).Materialize(context.Background(), request)
-			if !errors.Is(err, agentturn.ErrRuntimeBinding) {
+			if !errors.Is(err, turnexecution.ErrRuntimeBinding) {
 				t.Fatalf("Materialize() = (%#v, %v), want ErrRuntimeBinding", inputs, err)
 			}
 		})
@@ -230,13 +233,13 @@ func TestLaunchMaterializerRejectsIncompatibleCapturedInputsWithRuntimeBinding(t
 // launch materializer to observe where the Launcher calls the port.
 type recordingMaterializer struct {
 	operations *[]string
-	request    agentturn.LaunchMaterialization
+	request    agentturn.LegacyLaunchMaterialization
 	calls      int
 	inputs     turnlaunch.Inputs
 	err        error
 }
 
-func (materializer *recordingMaterializer) Materialize(_ context.Context, request agentturn.LaunchMaterialization) (turnlaunch.Inputs, error) {
+func (materializer *recordingMaterializer) Materialize(_ context.Context, request agentturn.LegacyLaunchMaterialization) (turnlaunch.Inputs, error) {
 	*materializer.operations = append(*materializer.operations, "materialize")
 	materializer.calls++
 	materializer.request = request
@@ -248,7 +251,7 @@ func (materializer *recordingMaterializer) Materialize(_ context.Context, reques
 	return inputs, nil
 }
 
-func launchWithMaterializer(t *testing.T, materializer *recordingMaterializer, operations *[]string) (*runtimeGateway, *runtimeTurnAdapter, *agentturn.RuntimeHandle, error) {
+func launchWithMaterializer(t *testing.T, materializer *recordingMaterializer, operations *[]string) (*runtimeGateway, *runtimeTurnAdapter, *turnexecution.RuntimeHandle, error) {
 	t.Helper()
 	runtimeProfile := runtimeLauncherProfile(t)
 	execution, lease := runtimeExecutionContext(t, runtimeProfile, workflow.RoleDeveloper, nil)
@@ -257,13 +260,13 @@ func launchWithMaterializer(t *testing.T, materializer *recordingMaterializer, o
 		Headers: []agent.Header{{Name: "Authorization", Value: "Bearer mcp-secret"}},
 	}}}
 	adapter := &runtimeTurnAdapter{operations: operations}
-	launcher := runtimeLauncher(t, agentturn.LauncherConfig{
+	launcher := runtimeLauncher(t, legacyLaunchConfig{
 		Store:     &runtimeStore{operations: operations, execution: execution},
 		Registry:  &runtimeRegistry{operations: operations, runtimeProfile: runtimeProfile},
 		Workspace: &runtimeWorkspace{operations: operations}, Gateway: gateway, Execution: &runtimeEngineFactory{operations: operations},
 		AgentAdapters: runtimeAdapters(adapter), Materializer: materializer,
 	})
-	handle, err := launcher.Launch(context.Background(), agentturn.LaunchRequest{
+	handle, err := launcher.Launch(context.Background(), legacyLaunchRequest{
 		Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/acme/widgets.git",
 		DefaultBranchName: "trunk", DefaultBranchSHA: runtimeTestDefaultSHA, InitialFeatureBranch: "omnigrex/issue-17",
 		RepositoryCredential: runtimeTestCredential, ProviderCredentialJSON: json.RawMessage(`{"openai":{"apiKey":"provider-secret"}}`),
@@ -313,9 +316,9 @@ func TestLauncherMaterializesCheckedInputsBetweenProcessStartAndAgentConfigurati
 // the port, never configures the agent, and cleans up the started process.
 func TestLauncherMaterializerRejectionFailsClosedWithRuntimeBinding(t *testing.T) {
 	operations := []string{}
-	materializer := &recordingMaterializer{operations: &operations, err: fmt.Errorf("%w: Stage purpose is no longer accepted", agentturn.ErrRuntimeBinding)}
+	materializer := &recordingMaterializer{operations: &operations, err: fmt.Errorf("%w: Stage purpose is no longer accepted", turnexecution.ErrRuntimeBinding)}
 	_, adapter, handle, err := launchWithMaterializer(t, materializer, &operations)
-	if handle != nil || !errors.Is(err, agentturn.ErrRuntimeBinding) {
+	if handle != nil || !errors.Is(err, turnexecution.ErrRuntimeBinding) {
 		t.Fatalf("Launch() returned handle %t, error %v; want ErrRuntimeBinding without a handle", handle != nil, err)
 	}
 	if slices.Contains(operations, "session-prepare") || adapter.request.Inputs.Instructions != "" {
@@ -323,5 +326,37 @@ func TestLauncherMaterializerRejectionFailsClosedWithRuntimeBinding(t *testing.T
 	}
 	if !slices.Contains(operations, "process-remove") {
 		t.Fatalf("started process was not cleaned up after materializer rejection: %v", operations)
+	}
+}
+
+// The platform parses the prepared Turn configuration once per launch: the
+// frozen step budget reaches the agent adapter through the legacy
+// materializer and the worker's budget observer through the runtime handle,
+// and a malformed snapshot fails closed before any process is created.
+func TestLauncherParsesPreparedTurnConfigurationOnce(t *testing.T) {
+	operations := []string{}
+	handle, resources, err := launchRuntimeForRoleCleanupFailureConfigured(t, &operations, workflow.RoleDeveloper, nil, nil, func(resources *runtimeLaunchResources) {
+		resources.store.execution.Turn.TurnConfiguration = json.RawMessage(`{"step_budget":3,"directories":{},"environment":{}}`)
+	})
+	if err != nil {
+		t.Fatalf("Launch() error = %v", err)
+	}
+	t.Cleanup(func() { _ = handle.Cleanup(context.Background()) })
+	if budget := resources.adapter.request.Inputs.StepBudget; budget == nil || budget.String() != "3" {
+		t.Fatalf("adapter step budget = %v, want the prepared budget 3", budget)
+	}
+	if budget := handle.PreparedStepBudget(); budget == nil || budget.String() != "3" {
+		t.Fatalf("prepared step budget = %v, want 3", budget)
+	}
+
+	operations = []string{}
+	handle, _, err = launchRuntimeForRoleCleanupFailureConfigured(t, &operations, workflow.RoleDeveloper, nil, nil, func(resources *runtimeLaunchResources) {
+		resources.store.execution.Turn.TurnConfiguration = json.RawMessage(`{"step_budget":"three"}`)
+	})
+	if handle != nil || !errors.Is(err, turnexecution.ErrRuntimeBinding) {
+		t.Fatalf("Launch() with malformed Turn configuration = (%t, %v), want ErrRuntimeBinding", handle != nil, err)
+	}
+	if slices.Contains(operations, "docker-create") || slices.Contains(operations, "mcp-register") {
+		t.Fatalf("malformed Turn configuration reached process creation: %v", operations)
 	}
 }

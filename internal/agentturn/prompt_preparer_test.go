@@ -10,6 +10,7 @@ import (
 	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -44,7 +45,7 @@ func TestLegacyPromptPreparerRendersTheEnvelopeOfTheRefreshedContext(t *testing.
 			if tc.publish {
 				execution.Publication = &store.AgentTurnPublication{HeadRef: "omnigrex/issue-17", HeadSHA: publishedHead, BaseRef: "trunk"}
 			}
-			renderer, err := preparer.Refresh(context.Background(), agentturn.PromptRefresh{Execution: execution, DefaultBranchSHA: runtimeTestDefaultSHA})
+			renderer, err := preparer.Refresh(context.Background(), agentturn.LegacyPromptRefresh{Execution: execution, DefaultBranchSHA: runtimeTestDefaultSHA})
 			if err != nil {
 				t.Fatalf("Refresh() error = %v", err)
 			}
@@ -72,7 +73,7 @@ func TestLegacyPromptPreparerRejectsIntentTheCurrentDefinitionNoLongerAccepts(t 
 	}
 	execution, _ := runtimeExecutionContext(t, runtimeLauncherProfile(t), workflow.RoleDeveloper, nil)
 	execution.Turn.Stage = workflow.StageID("retired-stage")
-	renderer, err := preparer.Refresh(context.Background(), agentturn.PromptRefresh{Execution: execution, DefaultBranchSHA: runtimeTestDefaultSHA})
+	renderer, err := preparer.Refresh(context.Background(), agentturn.LegacyPromptRefresh{Execution: execution, DefaultBranchSHA: runtimeTestDefaultSHA})
 	if err == nil {
 		var content string
 		content, err = renderer.Render()
@@ -86,13 +87,13 @@ func TestLegacyPromptPreparerRejectsIntentTheCurrentDefinitionNoLongerAccepts(t 
 // prompt preparer to observe where the execution worker calls the port.
 type recordingPromptPreparer struct {
 	operations *executionOperations
-	requests   []agentturn.PromptRefresh
+	requests   []agentturn.LegacyPromptRefresh
 	refreshErr error
 	renderErr  error
 	content    string
 }
 
-func (preparer *recordingPromptPreparer) Refresh(_ context.Context, request agentturn.PromptRefresh) (agentturn.PromptRenderer, error) {
+func (preparer *recordingPromptPreparer) Refresh(_ context.Context, request agentturn.LegacyPromptRefresh) (turnexecution.PromptRenderer, error) {
 	preparer.operations.add("prompt-refresh")
 	preparer.requests = append(preparer.requests, request)
 	if preparer.refreshErr != nil {
@@ -125,7 +126,7 @@ func (database *refreshingExecutionStore) GetAgentTurnExecutionContext(ctx conte
 	return execution, err
 }
 
-func promptPreparerWorker(t *testing.T, preparer *recordingPromptPreparer) (*executionWorkerFixture, *refreshingExecutionStore, *agentturn.ExecutionWorker) {
+func promptPreparerWorker(t *testing.T, preparer *recordingPromptPreparer) (*executionWorkerFixture, *refreshingExecutionStore, *turnexecution.ExecutionWorker) {
 	t.Helper()
 	fixture := newExecutionWorkerFixture(t, workflow.RoleDeveloper)
 	preparer.operations = fixture.operations
@@ -135,7 +136,7 @@ func promptPreparerWorker(t *testing.T, preparer *recordingPromptPreparer) (*exe
 	dependencies := fixture.dependencies()
 	dependencies.Store = database
 	dependencies.Prompts = preparer
-	worker, err := agentturn.NewExecutionWorker(dependencies, fixture.config)
+	worker, err := newLegacyExecutionWorker(dependencies, fixture.config)
 	if err != nil {
 		t.Fatalf("NewExecutionWorker() error = %v", err)
 	}

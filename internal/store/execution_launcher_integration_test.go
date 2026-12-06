@@ -26,6 +26,7 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/turnconfig"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
@@ -142,13 +143,10 @@ WHERE agent_turn_id = $1 AND execution_epoch = $2`, lease.ID, lease.ExecutionEpo
 	if err := database.BindExecutionBackend(ctx, states.Binding()); err != nil {
 		t.Fatal(err)
 	}
-	launcher, err := agentturn.NewLauncher(agentturn.LauncherConfig{Store: database, Registry: registry, Workspace: workspaces, Gateway: singleConnectionGateway{}, Execution: factory, AgentAdapters: map[string]agentturn.TurnAdapter{"pi-rpc/v2": adapter}, States: states, DeveloperCredentials: &integrationCredentialProvider{credential: "fixture-credential"}, ReviewerCredentials: &integrationCredentialProvider{credential: "fixture-credential"}, MemoryBytes: 512 << 20, Materializer: integrationLaunchMaterializer(t, builtinStoreConfig(t))})
-	if err != nil {
-		t.Fatal(err)
-	}
+	launcher := newIntegrationLauncher(t, integrationLaunchConfig{Store: database, Registry: registry, Workspace: workspaces, Gateway: singleConnectionGateway{}, Execution: factory, AgentAdapters: map[string]turnexecution.TurnAdapter{"pi-rpc/v2": adapter}, States: states, DeveloperCredentials: &integrationCredentialProvider{credential: "fixture-credential"}, ReviewerCredentials: &integrationCredentialProvider{credential: "fixture-credential"}, MemoryBytes: 512 << 20, Materializer: integrationLaunchMaterializer(t, builtinStoreConfig(t))})
 	launchCtx, stop := context.WithTimeout(ctx, 2*time.Second)
 	defer stop()
-	handle, err := launcher.Launch(launchCtx, agentturn.LaunchRequest{Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/owner/repo.git", DefaultBranchName: "main", DefaultBranchSHA: "default-sha", InitialFeatureBranch: "feature", RepositoryCredential: "fixture-credential", ProviderCredentialJSON: json.RawMessage(`{}`)})
+	handle, err := launcher.Launch(launchCtx, integrationLaunchRequest{Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/owner/repo.git", DefaultBranchName: "main", DefaultBranchSHA: "default-sha", InitialFeatureBranch: "feature", RepositoryCredential: "fixture-credential", ProviderCredentialJSON: json.RawMessage(`{}`)})
 	if preparationOnly {
 		if !errors.Is(err, startupErr) || factory.engine.removed == loseProofFence || captures != 0 {
 			t.Fatalf("preparation-only launch = (%v, %v), removed %t, captures %d", handle, err, factory.engine.removed, captures)

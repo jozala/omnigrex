@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jozala/omnigrex/internal/providerauth"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -474,7 +475,7 @@ func (store *Store) applyRecoveredMutationExhaustionTx(ctx context.Context, tx p
 	if definitionCompatible {
 		diagnostic := source.Technical.Recovery.MutationReconciliationDiagnostic
 		if source.Technical.Recovery.RuntimeOOM {
-			diagnostic = fmt.Sprintf("%s %s", diagnostic, RuntimeOOMDiagnostic)
+			diagnostic = fmt.Sprintf("%s %s", diagnostic, turnexecution.RuntimeOOMDiagnostic)
 		}
 		decision = store.reducer.Reduce(snapshot, workflow.AgentTurnMutationReconciliationExhaustedEvent{
 			EventMetadata: workflow.EventMetadata{
@@ -555,7 +556,7 @@ func (store *Store) applyRecoveredInfrastructureFailureTx(ctx context.Context, t
 	}
 	diagnostic := recoverySettlementDiagnostic
 	if source.Technical.Recovery.RuntimeOOM {
-		diagnostic = RuntimeOOMDiagnostic
+		diagnostic = turnexecution.RuntimeOOMDiagnostic
 	}
 	if strings.HasPrefix(recordedDiagnostic, "Agent prompt was cancelled") || strings.HasPrefix(recordedDiagnostic, "Agent prompt returned an invalid outcome") {
 		diagnostic = recordedDiagnostic

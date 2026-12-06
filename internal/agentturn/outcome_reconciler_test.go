@@ -25,6 +25,7 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
@@ -417,7 +418,7 @@ func TestOutcomeReconcilerBlocksRecoveredBranchOnDefinitePublishConflict(t *test
 func TestOutcomeReconcilerAcceptsPublishedDeveloperHandoffAfterPromptEOF(t *testing.T) {
 	request := outcomeRequest(t, workflow.RoleDeveloper, true)
 	request.PromptResponse = nil
-	request.PromptError = agentturn.PromptErrorFailure
+	request.PromptError = turnexecution.PromptErrorFailure
 	request.PromptDiagnostic = "submit agent prompt: EOF"
 	request.Execution.ChangeProposal.HeadSHA = outcomeNewHead
 	request.Execution.Turn.ExpectedHeadSHA = outcomeNewHead
@@ -448,13 +449,13 @@ func TestOutcomeReconcilerAcceptsCorroboratedTerminalIntentsAfterPromptLoss(t *t
 		name                  string
 		role                  workflow.Role
 		mutation              store.MutationReservation
-		promptError           agentturn.PromptErrorClassification
+		promptError           turnexecution.PromptErrorClassification
 		want                  workflow.TurnOutcome
 		wantBlockedDiagnostic string
 	}{
-		{name: "Developer deadline", role: workflow.RoleDeveloper, mutation: outcomeRequestReviewMutation(1), promptError: agentturn.PromptErrorDeadline, want: workflow.TurnOutcomeChangeProposalReady},
-		{name: "Reviewer EOF", role: workflow.RoleReviewer, mutation: outcomeSubmitReviewMutation(1, "APPROVE", "APPROVED", outcomeHead, 701), promptError: agentturn.PromptErrorFailure, want: workflow.TurnOutcomeApproved},
-		{name: "blocker EOF", role: workflow.RoleDeveloper, mutation: outcomeBlockedMutation(1, "cannot proceed", "needs access"), promptError: agentturn.PromptErrorFailure, want: workflow.TurnOutcomeBlocked, wantBlockedDiagnostic: "cannot proceed: needs access"},
+		{name: "Developer deadline", role: workflow.RoleDeveloper, mutation: outcomeRequestReviewMutation(1), promptError: turnexecution.PromptErrorDeadline, want: workflow.TurnOutcomeChangeProposalReady},
+		{name: "Reviewer EOF", role: workflow.RoleReviewer, mutation: outcomeSubmitReviewMutation(1, "APPROVE", "APPROVED", outcomeHead, 701), promptError: turnexecution.PromptErrorFailure, want: workflow.TurnOutcomeApproved},
+		{name: "blocker EOF", role: workflow.RoleDeveloper, mutation: outcomeBlockedMutation(1, "cannot proceed", "needs access"), promptError: turnexecution.PromptErrorFailure, want: workflow.TurnOutcomeBlocked, wantBlockedDiagnostic: "cannot proceed: needs access"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -482,18 +483,18 @@ func TestOutcomeReconcilerDoesNotAcceptUncorroboratedOrCancelledTerminalIntent(t
 	tests := []struct {
 		name        string
 		mutations   []store.MutationReservation
-		promptError agentturn.PromptErrorClassification
+		promptError turnexecution.PromptErrorClassification
 		response    *agent.Outcome
 		head        string
 		wantStatus  store.AgentTurnStatus
 		wantDetail  string
 	}{
-		{name: "published without handoff", mutations: []store.MutationReservation{outcomeSucceededMutation(1, mcp.ToolPublishChanges, "publish-1", `{"operation_id":"publish-1"}`, `{"head":"`+outcomeHead+`"}`, "git", "41:feature/work", outcomeNewHead)}, promptError: agentturn.PromptErrorFailure, wantStatus: store.AgentTurnFailed, wantDetail: "prompt failed"},
-		{name: "stale head", mutations: []store.MutationReservation{outcomeRequestReviewMutation(1)}, promptError: agentturn.PromptErrorFailure, head: outcomeNewHead, wantStatus: store.AgentTurnFailed, wantDetail: "does not match"},
-		{name: "deadline and stale head", mutations: []store.MutationReservation{outcomeRequestReviewMutation(1)}, promptError: agentturn.PromptErrorDeadline, head: outcomeNewHead, wantStatus: store.AgentTurnTimedOut, wantDetail: "does not match"},
-		{name: "conflicting intents", mutations: []store.MutationReservation{outcomeRequestReviewMutation(1), outcomeBlockedMutation(2, "blocked", "")}, promptError: agentturn.PromptErrorFailure, wantStatus: store.AgentTurnFailed, wantDetail: "duplicate or conflicting"},
-		{name: "cancelled prompt", mutations: []store.MutationReservation{outcomeRequestReviewMutation(1)}, promptError: agentturn.PromptErrorCancellation, wantStatus: store.AgentTurnInterrupted, wantDetail: "cancelled"},
-		{name: "protocol failure", mutations: []store.MutationReservation{outcomeRequestReviewMutation(1)}, promptError: agentturn.PromptErrorInvalidResponse, wantStatus: store.AgentTurnFailed, wantDetail: "invalid"},
+		{name: "published without handoff", mutations: []store.MutationReservation{outcomeSucceededMutation(1, mcp.ToolPublishChanges, "publish-1", `{"operation_id":"publish-1"}`, `{"head":"`+outcomeHead+`"}`, "git", "41:feature/work", outcomeNewHead)}, promptError: turnexecution.PromptErrorFailure, wantStatus: store.AgentTurnFailed, wantDetail: "prompt failed"},
+		{name: "stale head", mutations: []store.MutationReservation{outcomeRequestReviewMutation(1)}, promptError: turnexecution.PromptErrorFailure, head: outcomeNewHead, wantStatus: store.AgentTurnFailed, wantDetail: "does not match"},
+		{name: "deadline and stale head", mutations: []store.MutationReservation{outcomeRequestReviewMutation(1)}, promptError: turnexecution.PromptErrorDeadline, head: outcomeNewHead, wantStatus: store.AgentTurnTimedOut, wantDetail: "does not match"},
+		{name: "conflicting intents", mutations: []store.MutationReservation{outcomeRequestReviewMutation(1), outcomeBlockedMutation(2, "blocked", "")}, promptError: turnexecution.PromptErrorFailure, wantStatus: store.AgentTurnFailed, wantDetail: "duplicate or conflicting"},
+		{name: "cancelled prompt", mutations: []store.MutationReservation{outcomeRequestReviewMutation(1)}, promptError: turnexecution.PromptErrorCancellation, wantStatus: store.AgentTurnInterrupted, wantDetail: "cancelled"},
+		{name: "protocol failure", mutations: []store.MutationReservation{outcomeRequestReviewMutation(1)}, promptError: turnexecution.PromptErrorInvalidResponse, wantStatus: store.AgentTurnFailed, wantDetail: "invalid"},
 		{name: "aborted outcome", mutations: []store.MutationReservation{outcomeRequestReviewMutation(1)}, response: &agent.Outcome{Admitted: true, Status: agent.Aborted}, wantStatus: store.AgentTurnInterrupted, wantDetail: "cancelled"},
 		{name: "runtime limit", mutations: []store.MutationReservation{outcomeRequestReviewMutation(1)}, response: &agent.Outcome{Admitted: true, Status: agent.Completed, LimitReached: true}, wantStatus: store.AgentTurnFailed, wantDetail: "limit"},
 		{name: "completion without admission", mutations: []store.MutationReservation{outcomeRequestReviewMutation(1)}, response: &agent.Outcome{Status: agent.Completed}, wantStatus: store.AgentTurnFailed, wantDetail: "prompt"},
@@ -518,7 +519,7 @@ func TestOutcomeReconcilerDoesNotAcceptUncorroboratedOrCancelledTerminalIntent(t
 			}
 			observation, err := newOutcomeReconciler(t, &outcomeStore{mutations: test.mutations}, github).Reconcile(context.Background(), request)
 			assertOutcomeInfrastructureFailure(t, observation, err, test.wantStatus, test.wantDetail)
-			if (test.promptError == agentturn.PromptErrorInvalidResponse || test.response != nil) && github.getCalls != 0 {
+			if (test.promptError == turnexecution.PromptErrorInvalidResponse || test.response != nil) && github.getCalls != 0 {
 				t.Fatalf("inadmissible prompt evidence triggered %d GitHub observations", github.getCalls)
 			}
 		})
@@ -528,7 +529,7 @@ func TestOutcomeReconcilerDoesNotAcceptUncorroboratedOrCancelledTerminalIntent(t
 func TestOutcomeReconcilerRejectsDirtyDeveloperWorkspaceAfterPromptEOF(t *testing.T) {
 	request := outcomeRequest(t, workflow.RoleDeveloper, true)
 	request.PromptResponse = nil
-	request.PromptError = agentturn.PromptErrorFailure
+	request.PromptError = turnexecution.PromptErrorFailure
 	request.Capture = outcomeCapture(t, true)
 	observation, err := newOutcomeReconciler(t, &outcomeStore{mutations: []store.MutationReservation{outcomeRequestReviewMutation(1)}},
 		&outcomeGitHub{pullRequest: outcomePullRequest(outcomeHead)}).Reconcile(context.Background(), request)
@@ -618,7 +619,7 @@ func TestOutcomeReconcilerDoesNotRequireCaptureForOtherOutcomes(t *testing.T) {
 func TestOutcomeReconcilerRedactsRecoveredPromptFailureDiagnostic(t *testing.T) {
 	request := outcomeRequest(t, workflow.RoleDeveloper, true)
 	request.PromptResponse = nil
-	request.PromptError = agentturn.PromptErrorFailure
+	request.PromptError = turnexecution.PromptErrorFailure
 	request.PromptDiagnostic = "transport exposed " + outcomeCredential + " and provider-secret"
 	reconciler := newOutcomeReconcilerWithProviders(t,
 		&outcomeStore{mutations: []store.MutationReservation{outcomeRequestReviewMutation(1)}},
@@ -957,7 +958,7 @@ func TestOutcomeReconcilerRedactsProviderCredentialsFromPromptFailureDiagnostic(
 	provider := json.RawMessage(`{"provider":{"auth":{"token":"provider-failure-leaf"}}}`)
 	request := outcomeRequest(t, workflow.RoleDeveloper, true)
 	request.PromptResponse = nil
-	request.PromptError = agentturn.PromptErrorFailure
+	request.PromptError = turnexecution.PromptErrorFailure
 	request.PromptDiagnostic = `runtime exposed {\"provider\":{\"auth\":{\"token\":\"provider-failure-leaf\"}}}`
 	reconciler := newOutcomeReconcilerWithProviders(t, &outcomeStore{}, &outcomeGitHub{}, provider)
 
@@ -1000,17 +1001,17 @@ func TestOutcomeReconcilerMapsMissingIntentAndPromptFailuresToTerminalStatuses(t
 	tests := []struct {
 		name     string
 		response *agent.Outcome
-		failure  agentturn.PromptErrorClassification
+		failure  turnexecution.PromptErrorClassification
 		status   store.AgentTurnStatus
 	}{
 		{name: "completed without intent", response: &completed, status: store.AgentTurnFailed},
-		{name: "failed prompt", failure: agentturn.PromptErrorFailure, status: store.AgentTurnFailed},
+		{name: "failed prompt", failure: turnexecution.PromptErrorFailure, status: store.AgentTurnFailed},
 		{name: "runtime limit", response: &agent.Outcome{Admitted: true, Status: agent.Completed, LimitReached: true}, status: store.AgentTurnFailed},
 		{name: "agent abort", response: &agent.Outcome{Admitted: true, Status: agent.Aborted}, status: store.AgentTurnInterrupted},
-		{name: "deadline error", failure: agentturn.PromptErrorDeadline, status: store.AgentTurnTimedOut},
-		{name: "cancellation error", failure: agentturn.PromptErrorCancellation, status: store.AgentTurnInterrupted},
-		{name: "invalid response error", failure: agentturn.PromptErrorInvalidResponse, status: store.AgentTurnFailed},
-		{name: "other error", failure: agentturn.PromptErrorFailure, status: store.AgentTurnFailed},
+		{name: "deadline error", failure: turnexecution.PromptErrorDeadline, status: store.AgentTurnTimedOut},
+		{name: "cancellation error", failure: turnexecution.PromptErrorCancellation, status: store.AgentTurnInterrupted},
+		{name: "invalid response error", failure: turnexecution.PromptErrorInvalidResponse, status: store.AgentTurnFailed},
+		{name: "other error", failure: turnexecution.PromptErrorFailure, status: store.AgentTurnFailed},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -1021,11 +1022,11 @@ func TestOutcomeReconcilerMapsMissingIntentAndPromptFailuresToTerminalStatuses(t
 			assertOutcomeInfrastructureFailure(t, observation, err, test.status, "prompt")
 		})
 	}
-	if agentturn.ClassifyPromptError(context.DeadlineExceeded) != agentturn.PromptErrorDeadline ||
-		agentturn.ClassifyPromptError(context.Canceled) != agentturn.PromptErrorCancellation ||
-		agentturn.ClassifyPromptError(fmt.Errorf("agent prompt: %w", agent.ErrProtocol)) != agentturn.PromptErrorInvalidResponse ||
-		agentturn.ClassifyPromptError(errors.New("transport")) != agentturn.PromptErrorFailure ||
-		agentturn.ClassifyPromptError(errors.Join(context.DeadlineExceeded, agentturn.ErrRuntimeOOMKilled)) != agentturn.PromptErrorFailure {
+	if turnexecution.ClassifyPromptError(context.DeadlineExceeded) != turnexecution.PromptErrorDeadline ||
+		turnexecution.ClassifyPromptError(context.Canceled) != turnexecution.PromptErrorCancellation ||
+		turnexecution.ClassifyPromptError(fmt.Errorf("agent prompt: %w", agent.ErrProtocol)) != turnexecution.PromptErrorInvalidResponse ||
+		turnexecution.ClassifyPromptError(errors.New("transport")) != turnexecution.PromptErrorFailure ||
+		turnexecution.ClassifyPromptError(errors.Join(context.DeadlineExceeded, turnexecution.ErrRuntimeOOMKilled)) != turnexecution.PromptErrorFailure {
 		t.Fatal("ClassifyPromptError() returned an incorrect classification")
 	}
 
@@ -1078,7 +1079,7 @@ func TestOutcomeReconcilerRejectsMalformedAndUnsettledLedgers(t *testing.T) {
 func TestOutcomeReconcilerNeverLeaksRepositoryCredential(t *testing.T) {
 	request := outcomeRequest(t, workflow.RoleDeveloper, true)
 	request.PromptResponse = nil
-	request.PromptError = agentturn.PromptErrorFailure
+	request.PromptError = turnexecution.PromptErrorFailure
 	request.PromptDiagnostic = "transport exposed " + outcomeCredential + strings.Repeat("x", 5000)
 	observation, err := newOutcomeReconciler(t, &outcomeStore{}, &outcomeGitHub{}).Reconcile(context.Background(), request)
 	if err != nil {

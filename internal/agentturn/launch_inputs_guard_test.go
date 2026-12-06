@@ -14,6 +14,7 @@ import (
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -22,7 +23,7 @@ type grantChangingMaterializer struct {
 	tools func(grant []string) []string
 }
 
-func (materializer grantChangingMaterializer) Materialize(_ context.Context, request agentturn.LaunchMaterialization) (turnlaunch.Inputs, error) {
+func (materializer grantChangingMaterializer) Materialize(_ context.Context, request agentturn.LegacyLaunchMaterialization) (turnlaunch.Inputs, error) {
 	return turnlaunch.Inputs{
 		Selection: agent.ModelSelection{Model: "openai/gpt-5"}, Instructions: "CHECKED_GUIDANCE",
 		MCPTools: materializer.tools(slices.Clone(request.Grant)),
@@ -44,7 +45,7 @@ func TestLauncherRejectsMaterializedToolsThatDifferFromTheRegisteredGrant(t *tes
 			runtimeProfile := runtimeLauncherProfile(t)
 			execution, lease := runtimeExecutionContext(t, runtimeProfile, workflow.RoleDeveloper, nil)
 			adapter := &runtimeTurnAdapter{operations: &operations}
-			launcher := runtimeLauncher(t, agentturn.LauncherConfig{
+			launcher := runtimeLauncher(t, legacyLaunchConfig{
 				Store:     &runtimeStore{operations: &operations, execution: execution},
 				Registry:  &runtimeRegistry{operations: &operations, runtimeProfile: runtimeProfile},
 				Workspace: &runtimeWorkspace{operations: &operations},
@@ -54,12 +55,12 @@ func TestLauncherRejectsMaterializedToolsThatDifferFromTheRegisteredGrant(t *tes
 				Execution: &runtimeEngineFactory{operations: &operations}, AgentAdapters: runtimeAdapters(adapter),
 				Materializer: grantChangingMaterializer{tools: tools},
 			})
-			handle, err := launcher.Launch(context.Background(), agentturn.LaunchRequest{
+			handle, err := launcher.Launch(context.Background(), legacyLaunchRequest{
 				Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/acme/widgets.git",
 				DefaultBranchName: "trunk", DefaultBranchSHA: runtimeTestDefaultSHA, InitialFeatureBranch: "omnigrex/issue-17",
 				RepositoryCredential: runtimeTestCredential, ProviderCredentialJSON: json.RawMessage(`{"openai":{"apiKey":"provider-secret"}}`),
 			})
-			if handle != nil || !errors.Is(err, agentturn.ErrRuntimeBinding) {
+			if handle != nil || !errors.Is(err, turnexecution.ErrRuntimeBinding) {
 				t.Fatalf("Launch() returned handle %t, error %v; want ErrRuntimeBinding without a handle", handle != nil, err)
 			}
 			if slices.Contains(operations, "session-prepare") || !slices.Contains(operations, "process-remove") {
@@ -75,7 +76,7 @@ func TestLaunchMaterializerRejectsAGrantWiderThanTheRolePolicy(t *testing.T) {
 	request := preparedDeveloperLaunch(t)
 	request.Grant = append(request.Grant, "submit_review")
 	materializer := legacyLaunchMaterializer(t, agentinstructions.Operator{}, role.BuiltinPolicyCatalog())
-	if inputs, err := materializer.Materialize(context.Background(), request); !errors.Is(err, agentturn.ErrRuntimeBinding) {
+	if inputs, err := materializer.Materialize(context.Background(), request); !errors.Is(err, turnexecution.ErrRuntimeBinding) {
 		t.Fatalf("Materialize() = (%#v, %v), want ErrRuntimeBinding", inputs, err)
 	}
 }

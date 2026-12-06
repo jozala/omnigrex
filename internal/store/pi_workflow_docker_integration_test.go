@@ -3,9 +3,10 @@
 package store_test
 
 import (
-	"github.com/jozala/omnigrex/internal/runtime/profile"
 	"os"
 	"testing"
+
+	"github.com/jozala/omnigrex/internal/runtime/profile"
 )
 
 func workflowQualificationImage(t *testing.T) (string, profile.Platform) {

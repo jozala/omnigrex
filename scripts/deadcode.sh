@@ -17,7 +17,7 @@ if ! output="$("$@" ./...)"; then
   exit 1
 fi
 
-unexpected="$(printf '%s\n' "$output" | grep -Ev '^(internal/mcp/mcptest/[a-z_]+\.go:[0-9]+:[0-9]+: unreachable func: .+|internal/agentturn/execution_worker\.go:[0-9]+:[0-9]+: unreachable func: (ExecutionWorkerConfig|ExecutionWorker)\.(String|GoString)|internal/agentturn/outcome_reconciler\.go:[0-9]+:[0-9]+: unreachable func: OutcomeReconcilerConfig\.(String|GoString))$' || true)"
+unexpected="$(printf '%s\n' "$output" | grep -Ev '^(internal/mcp/mcptest/[a-z_]+\.go:[0-9]+:[0-9]+: unreachable func: .+|internal/turnexecution/execution_worker\.go:[0-9]+:[0-9]+: unreachable func: (ExecutionWorkerConfig|ExecutionWorker)\.(String|GoString)|internal/agentturn/outcome_reconciler\.go:[0-9]+:[0-9]+: unreachable func: OutcomeReconcilerConfig\.(String|GoString))$' || true)"
 if [ -n "$unexpected" ]; then
   printf '%s\n' "$unexpected"
   exit 1

@@ -67,12 +67,12 @@ func TestUnsupportedDockerCapabilitiesFailBeforeRepositoryWork(t *testing.T) {
 				t.Fatal(err)
 			}
 			state, lease := runtimeExecutionContext(t, bound, workflow.RoleDeveloper, nil)
-			launcher := runtimeLauncher(t, agentturn.LauncherConfig{
+			launcher := runtimeLauncher(t, legacyLaunchConfig{
 				Store: &runtimeStore{operations: &operations, execution: state}, Registry: &runtimeRegistry{operations: &operations, runtimeProfile: bound},
 				Workspace: &runtimeWorkspace{operations: &operations}, Gateway: &runtimeGateway{operations: &operations},
 				Execution: &runtimeEngineFactory{operations: &operations},
 			})
-			handle, err := launcher.Launch(context.Background(), agentturn.LaunchRequest{Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/acme/widgets.git", DefaultBranchName: "trunk", DefaultBranchSHA: runtimeTestDefaultSHA, InitialFeatureBranch: "feature", RepositoryCredential: runtimeTestCredential, ProviderCredentialJSON: json.RawMessage(`{"openai":{"key":"test"}}`)})
+			handle, err := launcher.Launch(context.Background(), legacyLaunchRequest{Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/acme/widgets.git", DefaultBranchName: "trunk", DefaultBranchSHA: runtimeTestDefaultSHA, InitialFeatureBranch: "feature", RepositoryCredential: runtimeTestCredential, ProviderCredentialJSON: json.RawMessage(`{"openai":{"key":"test"}}`)})
 			if handle != nil || !errors.Is(err, execution.ErrUnsupportedRequirement) || !strings.Contains(err.Error(), requirement) {
 				t.Fatalf("unsupported capability: %v %v", handle, err)
 			}
@@ -109,12 +109,12 @@ func TestRetainedPiParticipantProvisionsToolsWithoutRebinding(t *testing.T) {
 	adapter := &runtimeTurnAdapter{operations: &operations}
 	states := &runtimeRetainedState{}
 	database := &runtimeStore{operations: &operations, execution: state}
-	launcher := runtimeLauncher(t, agentturn.LauncherConfig{
+	launcher := runtimeLauncher(t, legacyLaunchConfig{
 		Store: database, Registry: catalog,
 		Workspace: workspaces, Gateway: &runtimeGateway{operations: &operations},
 		Execution: factory, States: states, AgentAdapters: runtimeAdapters(adapter),
 	})
-	handle, err := launcher.Launch(context.Background(), agentturn.LaunchRequest{
+	handle, err := launcher.Launch(context.Background(), legacyLaunchRequest{
 		Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/acme/widgets.git",
 		DefaultBranchName: "trunk", DefaultBranchSHA: runtimeTestDefaultSHA, InitialFeatureBranch: "feature",
 		RepositoryCredential: runtimeTestCredential, ProviderCredentialJSON: json.RawMessage(`{"openai":{"key":"test"}}`),

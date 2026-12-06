@@ -15,6 +15,7 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
@@ -531,7 +532,7 @@ func TestOutcomeReconcilerRedactsFreshCredentialAcrossTruncationBoundary(t *test
 	// Fabricate a prompt-failure diagnostic carrying the future fresh token
 	// across the 4,096-rune truncation boundary.
 	request.PromptResponse = nil
-	request.PromptError = agentturn.PromptErrorFailure
+	request.PromptError = turnexecution.PromptErrorFailure
 	fresh := "reviewer-fresh-token-0123456789abcdef"
 	// The token straddles the 4,096-rune truncation boundary (starting at
 	// offset 4,079, well inside the 4,060-4,095 pinning range) so a
@@ -570,7 +571,7 @@ func TestOutcomeReconcilerRedactsEveryStartupAndRetryTokenBeforeTruncation(t *te
 			provider := &stubRotatingProvider{tokens: secrets[2:], calls: &calls}
 			request := outcomeRequest(t, workflow.RoleReviewer, true)
 			request.RepositoryCredential, request.ReviewerRepositoryCredential = secrets[0], secrets[1]
-			request.PromptResponse, request.PromptError = nil, agentturn.PromptErrorFailure
+			request.PromptResponse, request.PromptError = nil, turnexecution.PromptErrorFailure
 			request.PromptDiagnostic = strings.Repeat("x", 4060) + secret + strings.Repeat("y", 100)
 			github := &expiringGitHub{
 				pullRequest: outcomePullRequest(outcomeHead), reviews: []githubapi.Review{outcomeReview(outcomeHead, 701)},

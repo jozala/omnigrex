@@ -13,6 +13,7 @@ import (
 	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -77,7 +78,7 @@ func TestLegacyProfileInputsRejectInvalidBindingWithRuntimeBinding(t *testing.T)
 		"repository skills without the read tool": {profile: skillsWithoutRead, stage: implementation},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := agentturn.LegacyProfileInputs(tc.profile, developer, agentinstructions.Operator{}, tc.stage, workflow.TurnPurposeInitialDevelopment); !errors.Is(err, agentturn.ErrRuntimeBinding) {
+			if _, err := agentturn.LegacyProfileInputs(tc.profile, developer, agentinstructions.Operator{}, tc.stage, workflow.TurnPurposeInitialDevelopment); !errors.Is(err, turnexecution.ErrRuntimeBinding) {
 				t.Fatalf("LegacyProfileInputs() error = %v, want ErrRuntimeBinding", err)
 			}
 		})

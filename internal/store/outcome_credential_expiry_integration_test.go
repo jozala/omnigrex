@@ -17,7 +17,9 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
+	"github.com/jozala/omnigrex/internal/runtime/session"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
@@ -328,7 +330,7 @@ type expiryWorkerPrompter struct {
 	prompt func(context.Context) (agent.Outcome, error)
 }
 
-func (prompter *expiryWorkerPrompter) Prompt(ctx context.Context, _ store.AgentSession, _ string, _ agentevent.Sink) (agent.Outcome, error) {
+func (prompter *expiryWorkerPrompter) Prompt(ctx context.Context, _ session.Record, _ string, _ agentevent.Sink) (agent.Outcome, error) {
 	return prompter.prompt(ctx)
 }
 
@@ -471,18 +473,12 @@ VALUES ($1, $2, $3, 'owner', 'repo', $4, $5, $6, 'OPEN', TRUE,
 				return agent.Outcome{Admitted: true, Status: agent.Completed}, nil
 			}}
 			launcher.client = prompter
-			workflowConfig := builtinStoreConfig(t)
-			worker, err := agentturn.NewExecutionWorker(agentturn.ExecutionWorkerDependencies{
-				Store: database, DeveloperCredentials: developer, ReviewerCredentials: reviewer,
-				DefaultBranch: phaseNineDefaultBranch{}, Launcher: launcher, Workspace: workspaces,
-				PublicationRecovery: phaseNinePublicationRecoveryFunc(func(context.Context, store.AgentTurnLease, store.AgentTurnExecutionContext, string, string, string) error {
-					return nil
-				}),
-				Policies: workflowConfig.Policies, Prompts: integrationPromptPreparer(t, workflowConfig),
-			}, agentturn.ExecutionWorkerConfig{
+			worker, err := turnexecution.NewExecutionWorker(turnexecution.ExecutionWorkerDependencies{
+				Turns: newPhaseNineLegacyTurns(t, database, developer, reviewer), Launcher: launcher, Workspace: workspaces,
+			}, turnexecution.ExecutionWorkerConfig{
 				ClaimOwner: "expiry-worker", LeaseDuration: 20 * time.Second, HeartbeatInterval: 2 * time.Second,
 				IdlePollInterval: 10 * time.Millisecond, TurnTimeout: 20 * time.Second, CleanupTimeout: 5 * time.Second,
-				ConcurrencyLimit: 1, ProviderCredentialJSON: json.RawMessage(`{"token":"provider"}`), GitRemoteBaseURL: "https://github.com",
+				ConcurrencyLimit: 1, ProviderCredentialJSON: json.RawMessage(`{"token":"provider"}`),
 			})
 			if err != nil {
 				t.Fatal(err)

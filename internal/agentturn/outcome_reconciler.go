@@ -25,6 +25,7 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
@@ -36,44 +37,6 @@ var (
 )
 
 const maxOutcomeDiagnosticRunes = 4096
-
-// PromptErrorClassification is the credential-free terminal classification of a prompt error.
-type PromptErrorClassification string
-
-const (
-	PromptErrorDeadline                  PromptErrorClassification = "DEADLINE"
-	PromptErrorCancellation              PromptErrorClassification = "CANCELLATION"
-	PromptErrorFailure                   PromptErrorClassification = "FAILURE"
-	PromptErrorInvalidResponse           PromptErrorClassification = "INVALID_RESPONSE"
-	PromptErrorSubscriptionQuota         PromptErrorClassification = "SUBSCRIPTION_QUOTA"
-	PromptErrorSubscriptionAuth          PromptErrorClassification = "SUBSCRIPTION_AUTH"
-	PromptErrorSubscriptionConfiguration PromptErrorClassification = "SUBSCRIPTION_CONFIGURATION"
-)
-
-// ClassifyPromptError maps prompt errors to the terminal Agent Turn status contract.
-func ClassifyPromptError(err error) PromptErrorClassification {
-	switch {
-	case errors.Is(err, providerauth.ErrQuota):
-		return PromptErrorSubscriptionQuota
-	case errors.Is(err, providerauth.ErrAuthentication):
-		return PromptErrorSubscriptionAuth
-	case errors.Is(err, providerauth.ErrConfiguration):
-		return PromptErrorSubscriptionConfiguration
-	}
-	if errors.Is(err, ErrRuntimeOOMKilled) {
-		return PromptErrorFailure
-	}
-	if errors.Is(err, agent.ErrProtocol) {
-		return PromptErrorInvalidResponse
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return PromptErrorDeadline
-	}
-	if errors.Is(err, context.Canceled) {
-		return PromptErrorCancellation
-	}
-	return PromptErrorFailure
-}
 
 // OutcomeReconcilerStore is the durable evidence surface of a published live
 // result, read under its result-ready job's delivery lease.
@@ -142,7 +105,7 @@ type OutcomeReconciliation struct {
 	Delivery                     store.JobLease
 	Execution                    store.AgentTurnExecutionContext
 	PromptResponse               *agent.Outcome
-	PromptError                  PromptErrorClassification
+	PromptError                  turnexecution.PromptErrorClassification
 	PromptDiagnostic             string
 	PromptProviderDiagnostic     *agent.ProviderDiagnostic
 	RepositoryCredential         string
@@ -193,21 +156,21 @@ var (
 )
 
 func NewOutcomeReconciler(config OutcomeReconcilerConfig) (*OutcomeReconciler, error) {
-	if nilInterface(config.Store) || nilInterface(config.GitHub) || nilInterface(config.Workspace) {
+	if nilDependency(config.Store) || nilDependency(config.GitHub) || nilDependency(config.Workspace) {
 		return nil, ErrInvalidOutcomeReconciler
 	}
 	remoteBase, err := gitremote.ParseBaseURL(config.GitRemoteBaseURL)
 	if err != nil {
 		return nil, ErrInvalidOutcomeReconciler
 	}
-	if nilInterface(config.DeveloperCredentials) || nilInterface(config.ReviewerCredentials) {
+	if nilDependency(config.DeveloperCredentials) || nilDependency(config.ReviewerCredentials) {
 		return nil, ErrInvalidOutcomeReconciler
 	}
 	clock := outcomeReconcilerClock(realOutcomeReconcilerClock{})
 	if config.Clock != nil {
 		clock = config.Clock
 	}
-	if nilInterface(clock) {
+	if nilDependency(clock) {
 		return nil, ErrInvalidOutcomeReconciler
 	}
 	redactor, err := newProviderDiagnosticRedactor(config.ProviderCredentialJSON)
@@ -297,11 +260,11 @@ func (reconciler *OutcomeReconciler) ReconcileRecorded(ctx context.Context, requ
 	promptDiagnostic := promptFailureDiagnostic(request)
 	// A lost response or deadline does not invalidate a completed terminal intent.
 	// Explicit cancellation and inadmissible terminal outcomes still prevent acceptance.
-	if promptDiagnostic != "" && request.PromptError != PromptErrorFailure && request.PromptError != PromptErrorDeadline && !subscriptionPromptFailure(request.PromptError) {
+	if promptDiagnostic != "" && request.PromptError != turnexecution.PromptErrorFailure && request.PromptError != turnexecution.PromptErrorDeadline && !turnexecution.SubscriptionPromptFailure(request.PromptError) {
 		return infrastructureObservation(observedAt, promptTerminalStatus(request), promptOutcome, promptDiagnostic), nil
 	}
 	if len(intents) == 0 {
-		if subscriptionPromptFailure(request.PromptError) {
+		if turnexecution.SubscriptionPromptFailure(request.PromptError) {
 			return store.AgentTurnSettlementObservation{ObservedAt: observedAt, Outcome: workflow.TurnOutcomePrerequisiteFailed, Diagnostic: promptDiagnostic, Completion: store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: promptDiagnostic}}, nil
 		}
 		if publication := request.Execution.Publication; publication != nil {
@@ -497,7 +460,7 @@ func (reconciler *OutcomeReconciler) redactProviderDiagnostic(value string) stri
 }
 
 func (reconciler *OutcomeReconciler) acquireDeveloperCredential(ctx context.Context, owner, repository string) (string, error) {
-	if reconciler == nil || nilInterface(reconciler.developerCredentials) {
+	if reconciler == nil || nilDependency(reconciler.developerCredentials) {
 		return "", &githubapi.ConfigurationError{Cause: errors.New("Developer repository credential provider is not configured")}
 	}
 	credential, err := reconciler.developerCredentials.RepositoryCredential(ctx, owner, repository)
@@ -511,7 +474,7 @@ func (reconciler *OutcomeReconciler) acquireDeveloperCredential(ctx context.Cont
 }
 
 func (reconciler *OutcomeReconciler) acquireReviewerCredential(ctx context.Context, owner, repository string) (string, error) {
-	if reconciler == nil || nilInterface(reconciler.reviewerCredentials) {
+	if reconciler == nil || nilDependency(reconciler.reviewerCredentials) {
 		return "", &githubapi.ConfigurationError{Cause: errors.New("Reviewer repository credential provider is not configured")}
 	}
 	credential, err := reconciler.reviewerCredentials.RepositoryCredential(ctx, owner, repository)
@@ -1049,12 +1012,8 @@ func validPromptInput(request OutcomeReconciliation) bool {
 	if !hasError {
 		return true
 	}
-	return request.PromptError == PromptErrorDeadline || request.PromptError == PromptErrorCancellation ||
-		request.PromptError == PromptErrorFailure || request.PromptError == PromptErrorInvalidResponse || subscriptionPromptFailure(request.PromptError)
-}
-
-func subscriptionPromptFailure(class PromptErrorClassification) bool {
-	return class == PromptErrorSubscriptionQuota || class == PromptErrorSubscriptionAuth || class == PromptErrorSubscriptionConfiguration
+	return request.PromptError == turnexecution.PromptErrorDeadline || request.PromptError == turnexecution.PromptErrorCancellation ||
+		request.PromptError == turnexecution.PromptErrorFailure || request.PromptError == turnexecution.PromptErrorInvalidResponse || turnexecution.SubscriptionPromptFailure(request.PromptError)
 }
 
 func validateTerminalLedger(mutations []store.MutationReservation, lease store.AgentTurnLease) string {
@@ -1114,17 +1073,17 @@ func promptFailureDiagnostic(request OutcomeReconciliation) string {
 	if request.PromptError != "" {
 		diagnostic := "Agent prompt failed"
 		switch request.PromptError {
-		case PromptErrorDeadline:
+		case turnexecution.PromptErrorDeadline:
 			diagnostic = "Agent prompt deadline exceeded"
-		case PromptErrorCancellation:
+		case turnexecution.PromptErrorCancellation:
 			diagnostic = "Agent prompt was cancelled"
-		case PromptErrorInvalidResponse:
+		case turnexecution.PromptErrorInvalidResponse:
 			diagnostic = "Agent prompt returned an invalid outcome"
-		case PromptErrorSubscriptionQuota:
+		case turnexecution.PromptErrorSubscriptionQuota:
 			return subscriptionFailureDiagnostic(providerauth.ErrQuota, request.PromptProviderDiagnostic)
-		case PromptErrorSubscriptionAuth:
+		case turnexecution.PromptErrorSubscriptionAuth:
 			return subscriptionFailureDiagnostic(providerauth.ErrAuthentication, request.PromptProviderDiagnostic)
-		case PromptErrorSubscriptionConfiguration:
+		case turnexecution.PromptErrorSubscriptionConfiguration:
 			return subscriptionFailureDiagnostic(providerauth.ErrConfiguration, request.PromptProviderDiagnostic)
 		}
 		if strings.TrimSpace(request.PromptDiagnostic) != "" {
@@ -1166,10 +1125,10 @@ func promptFailureDiagnostic(request OutcomeReconciliation) string {
 }
 
 func promptTerminalStatus(request OutcomeReconciliation) store.AgentTurnStatus {
-	if request.PromptError == PromptErrorDeadline {
+	if request.PromptError == turnexecution.PromptErrorDeadline {
 		return store.AgentTurnTimedOut
 	}
-	if request.PromptError == PromptErrorCancellation || request.PromptResponse != nil && request.PromptResponse.Admitted && request.PromptResponse.Status == agent.Aborted {
+	if request.PromptError == turnexecution.PromptErrorCancellation || request.PromptResponse != nil && request.PromptResponse.Admitted && request.PromptResponse.Status == agent.Aborted {
 		return store.AgentTurnInterrupted
 	}
 	return store.AgentTurnFailed
@@ -1391,4 +1350,19 @@ func subscriptionFailureDiagnostic(cause error, diagnostic *agent.ProviderDiagno
 	}
 	raw, _ := json.Marshal(diagnostic)
 	return cause.Error() + " (" + agent.ParseProviderDiagnostic(raw).Summary() + ")"
+}
+
+func collectStringSecrets(value any, secrets *[]string) {
+	switch typed := value.(type) {
+	case string:
+		*secrets = append(*secrets, typed)
+	case []any:
+		for _, item := range typed {
+			collectStringSecrets(item, secrets)
+		}
+	case map[string]any:
+		for _, item := range typed {
+			collectStringSecrets(item, secrets)
+		}
+	}
 }
