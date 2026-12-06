@@ -82,21 +82,54 @@ type binding struct {
 	records map[string]store.MutationReservation
 }
 
+// String and GoString keep the lease's owner token out of formatted output.
+func (*binding) String() string   { return "legacy Agent Turn ledger" }
+func (*binding) GoString() string { return "legacyworkflow.binding{<lease redacted>}" }
+
+// turnPorts is the application view of one binding that capabilities
+// receive. It deliberately exposes no Ledger method, so a capability cannot
+// reserve, settle, or record outside the gateway's per-Session serialization
+// and drain.
+type turnPorts struct{ ledger *binding }
+
+func (turnPorts) String() string   { return "legacy Agent Turn ports" }
+func (turnPorts) GoString() string { return "legacyworkflow.turnPorts{<lease redacted>}" }
+
+// portsFor returns the application ports of a ledger created by NewLedger.
+func portsFor(ledger mcp.Ledger) (turnPorts, bool) {
+	bound, ok := ledger.(*binding)
+	return turnPorts{ledger: bound}, ok
+}
+
+func (p turnPorts) Authority() execution.TurnAuthority { return p.ledger.Authority() }
+
 var (
 	_ mcp.Ledger                    = (*binding)(nil)
-	_ mcp.TurnPorts                 = (*binding)(nil)
-	_ mcp.PublicationReadPorts      = (*binding)(nil)
-	_ mcp.PublicationTipPorts       = (*binding)(nil)
-	_ mcp.SnapshotInstallationPorts = (*binding)(nil)
-	_ mcp.ReviewHistoryPorts        = (*binding)(nil)
-	_ mcp.PriorTerminalIntentPorts  = (*binding)(nil)
-	_ mcp.ReplaySourcePorts         = (*binding)(nil)
-	_ planningPorts                 = (*binding)(nil)
-	_ planningCompletionPorts       = (*binding)(nil)
+	_ mcp.TurnPorts                 = turnPorts{}
+	_ mcp.PublicationReadPorts      = turnPorts{}
+	_ mcp.PublicationTipPorts       = turnPorts{}
+	_ mcp.SnapshotInstallationPorts = turnPorts{}
+	_ mcp.ReviewHistoryPorts        = turnPorts{}
+	_ mcp.PriorTerminalIntentPorts  = turnPorts{}
+	_ mcp.ReplaySourcePorts         = turnPorts{}
+	_ planningPorts                 = turnPorts{}
+	_ planningCompletionPorts       = turnPorts{}
+
+	// *store.Store backs every optional port of the production binding.
+	_ Store                   = (*store.Store)(nil)
+	_ publicationReadStore    = (*store.Store)(nil)
+	_ snapshotFenceStore      = (*store.Store)(nil)
+	_ priorIntentStore        = (*store.Store)(nil)
+	_ recordStore             = (*store.Store)(nil)
+	_ rejectionRecordStore    = (*store.Store)(nil)
+	_ clarificationStore      = (*store.Store)(nil)
+	_ resolutionStore         = (*store.Store)(nil)
+	_ assessmentStore         = (*store.Store)(nil)
+	_ planningStore           = (*store.Store)(nil)
+	_ planningCompletionStore = (*store.Store)(nil)
 )
 
-// NewLedger binds the durable ledger of one Agent Turn lease. The returned
-// binding also serves the legacy Workflow tools' Turn ports.
+// NewLedger binds the durable ledger of one Agent Turn lease.
 func NewLedger(database Store, lease store.AgentTurnLease) (mcp.Ledger, error) {
 	if database == nil || lease.ID == "" || lease.AgentParticipantID == "" || lease.AgentSessionID == "" || lease.ExecutionEpoch <= 0 {
 		return nil, fmt.Errorf("%w: legacy Turn ledger", mcp.ErrInvalidConfiguration)
@@ -219,133 +252,133 @@ func (b *binding) RecordRead(ctx context.Context, read mcp.ReadEvidence) error {
 
 // ReplaySource returns the complete legacy record of a reservation that this
 // binding returned, including its publication evidence.
-func (b *binding) ReplaySource(id string) (store.MutationReservation, bool) {
-	b.mutex.Lock()
-	defer b.mutex.Unlock()
-	record, ok := b.records[id]
+func (p turnPorts) ReplaySource(id string) (store.MutationReservation, bool) {
+	p.ledger.mutex.Lock()
+	defer p.ledger.mutex.Unlock()
+	record, ok := p.ledger.records[id]
 	return record, ok
 }
 
-func (b *binding) RecordProposedPublicationTip(ctx context.Context, mutationID, tip string) error {
-	return b.db.RecordProposedPublicationTip(ctx, b.lease, mutationID, tip)
+func (p turnPorts) RecordProposedPublicationTip(ctx context.Context, mutationID, tip string) error {
+	return p.ledger.db.RecordProposedPublicationTip(ctx, p.ledger.lease, mutationID, tip)
 }
 
-func (b *binding) ListPublicationReads(ctx context.Context, includeReplays bool) ([]store.MutationReservation, error) {
-	reads, ok := b.db.(publicationReadStore)
+func (p turnPorts) ListPublicationReads(ctx context.Context, includeReplays bool) ([]store.MutationReservation, error) {
+	reads, ok := p.ledger.db.(publicationReadStore)
 	if !ok {
 		return nil, mcp.ErrToolDependency
 	}
-	return reads.ListAgentTurnPublicationReads(ctx, b.lease, includeReplays)
+	return reads.ListAgentTurnPublicationReads(ctx, p.ledger.lease, includeReplays)
 }
 
-func (b *binding) WithSnapshotInstallationFence(ctx context.Context, key execution.Key, apply func(context.Context) error) error {
-	fenced, ok := b.db.(snapshotFenceStore)
+func (p turnPorts) WithSnapshotInstallationFence(ctx context.Context, key execution.Key, apply func(context.Context) error) error {
+	fenced, ok := p.ledger.db.(snapshotFenceStore)
 	if !ok {
 		return mcp.ErrToolDependency
 	}
-	return fenced.WithSnapshotInstallationFence(ctx, b.lease, key, apply)
+	return fenced.WithSnapshotInstallationFence(ctx, p.ledger.lease, key, apply)
 }
 
-func (b *binding) HasPriorSuccessfulReview(ctx context.Context) (bool, error) {
-	intents, ok := b.db.(priorIntentStore)
+func (p turnPorts) HasPriorSuccessfulReview(ctx context.Context) (bool, error) {
+	intents, ok := p.ledger.db.(priorIntentStore)
 	if !ok {
 		return false, mcp.ErrToolDependency
 	}
-	return intents.HasPriorSuccessfulReviewForTurn(ctx, b.lease)
+	return intents.HasPriorSuccessfulReviewForTurn(ctx, p.ledger.lease)
 }
 
-func (b *binding) GetConfirmablePriorTerminalIntent(ctx context.Context, sourceID string) (store.MutationReservation, error) {
-	intents, ok := b.db.(priorIntentStore)
+func (p turnPorts) GetConfirmablePriorTerminalIntent(ctx context.Context, sourceID string) (store.MutationReservation, error) {
+	intents, ok := p.ledger.db.(priorIntentStore)
 	if !ok {
 		return store.MutationReservation{}, mcp.ErrToolDependency
 	}
-	return intents.GetConfirmablePriorTerminalIntent(ctx, b.lease, sourceID)
+	return intents.GetConfirmablePriorTerminalIntent(ctx, p.ledger.lease, sourceID)
 }
 
-func (b *binding) GetCollaborationRecord(ctx context.Context, workflowID, participant, turn, collection string, index, offset int) (collaboration.RecordPage, error) {
-	records, ok := b.db.(recordStore)
+func (p turnPorts) GetCollaborationRecord(ctx context.Context, workflowID, participant, turn, collection string, index, offset int) (collaboration.RecordPage, error) {
+	records, ok := p.ledger.db.(recordStore)
 	if !ok {
 		return collaboration.RecordPage{}, mcp.ErrToolDependency
 	}
 	return records.GetCollaborationRecord(ctx, workflowID, participant, turn, collection, index, offset)
 }
 
-func (b *binding) GetPlanningRejectionRecord(ctx context.Context, workflowID, participant, turn, rejection string, index, offset int) (collaboration.RecordPage, error) {
-	records, ok := b.db.(rejectionRecordStore)
+func (p turnPorts) GetPlanningRejectionRecord(ctx context.Context, workflowID, participant, turn, rejection string, index, offset int) (collaboration.RecordPage, error) {
+	records, ok := p.ledger.db.(rejectionRecordStore)
 	if !ok {
 		return collaboration.RecordPage{}, mcp.ErrToolDependency
 	}
 	return records.GetPlanningRejectionRecord(ctx, workflowID, participant, turn, rejection, index, offset)
 }
 
-func (b *binding) SaveCollaborationArtifact(ctx context.Context, id string, artifact collaboration.RenderedPublication) error {
-	clarifications, ok := b.db.(clarificationStore)
+func (p turnPorts) SaveCollaborationArtifact(ctx context.Context, id string, artifact collaboration.RenderedPublication) error {
+	clarifications, ok := p.ledger.db.(clarificationStore)
 	if !ok {
 		return mcp.ErrToolDependency
 	}
-	return clarifications.SaveCollaborationArtifact(ctx, b.lease, id, artifact)
+	return clarifications.SaveCollaborationArtifact(ctx, p.ledger.lease, id, artifact)
 }
 
-func (b *binding) ConfirmClarificationPublication(ctx context.Context, workflowID, roundID string, source collaboration.Source) error {
-	clarifications, ok := b.db.(clarificationStore)
+func (p turnPorts) ConfirmClarificationPublication(ctx context.Context, workflowID, roundID string, source collaboration.Source) error {
+	clarifications, ok := p.ledger.db.(clarificationStore)
 	if !ok {
 		return mcp.ErrToolDependency
 	}
 	return clarifications.ConfirmClarificationPublication(ctx, workflowID, roundID, source)
 }
 
-func (b *binding) RequestClarification(ctx context.Context, operationID string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
-	clarifications, ok := b.db.(clarificationStore)
+func (p turnPorts) RequestClarification(ctx context.Context, operationID string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
+	clarifications, ok := p.ledger.db.(clarificationStore)
 	if !ok {
 		return collaboration.Round{}, mcp.ErrToolDependency
 	}
-	return clarifications.RequestClarification(ctx, b.lease, operationID, questions, preflight)
+	return clarifications.RequestClarification(ctx, p.ledger.lease, operationID, questions, preflight)
 }
 
-func (b *binding) ResolveClarification(ctx context.Context, operationID, roundID string, resolutions []collaboration.Resolution) error {
-	resolver, ok := b.db.(resolutionStore)
+func (p turnPorts) ResolveClarification(ctx context.Context, operationID, roundID string, resolutions []collaboration.Resolution) error {
+	resolver, ok := p.ledger.db.(resolutionStore)
 	if !ok {
 		return mcp.ErrToolDependency
 	}
-	return resolver.ResolveClarification(ctx, b.lease, operationID, roundID, resolutions)
+	return resolver.ResolveClarification(ctx, p.ledger.lease, operationID, roundID, resolutions)
 }
 
-func (b *binding) AssessHumanInput(ctx context.Context, operationID string, assessments []collaboration.Assessment) error {
-	assessor, ok := b.db.(assessmentStore)
+func (p turnPorts) AssessHumanInput(ctx context.Context, operationID string, assessments []collaboration.Assessment) error {
+	assessor, ok := p.ledger.db.(assessmentStore)
 	if !ok {
 		return mcp.ErrToolDependency
 	}
-	return assessor.AssessHumanInput(ctx, b.lease, operationID, assessments)
+	return assessor.AssessHumanInput(ctx, p.ledger.lease, operationID, assessments)
 }
 
-func (b *binding) ReservePlanningCheckpoint(ctx context.Context, operationID string, content collaboration.PlanningContent) (collaboration.PlanningRevision, error) {
-	planning, ok := b.db.(planningStore)
+func (p turnPorts) ReservePlanningCheckpoint(ctx context.Context, operationID string, content collaboration.PlanningContent) (collaboration.PlanningRevision, error) {
+	planning, ok := p.ledger.db.(planningStore)
 	if !ok {
 		return collaboration.PlanningRevision{}, mcp.ErrToolDependency
 	}
-	return planning.ReservePlanningCheckpoint(ctx, b.lease, operationID, content)
+	return planning.ReservePlanningCheckpoint(ctx, p.ledger.lease, operationID, content)
 }
 
-func (b *binding) ConfirmPlanningPublication(ctx context.Context, workflowID, id string, source collaboration.Source) error {
-	planning, ok := b.db.(planningStore)
+func (p turnPorts) ConfirmPlanningPublication(ctx context.Context, workflowID, id string, source collaboration.Source) error {
+	planning, ok := p.ledger.db.(planningStore)
 	if !ok {
 		return mcp.ErrToolDependency
 	}
 	return planning.ConfirmPlanningPublication(ctx, workflowID, id, source)
 }
 
-func (b *binding) RejectPlanningPublication(ctx context.Context, id, reason string) error {
-	planning, ok := b.db.(planningStore)
+func (p turnPorts) RejectPlanningPublication(ctx context.Context, id, reason string) error {
+	planning, ok := p.ledger.db.(planningStore)
 	if !ok {
 		return mcp.ErrToolDependency
 	}
-	return planning.RejectPlanningPublication(ctx, b.lease, id, reason)
+	return planning.RejectPlanningPublication(ctx, p.ledger.lease, id, reason)
 }
 
-func (b *binding) CompletePlanning(ctx context.Context, operationID, revision, commit, evidence string, resolved bool) error {
-	planning, ok := b.db.(planningCompletionStore)
+func (p turnPorts) CompletePlanning(ctx context.Context, operationID, revision, commit, evidence string, resolved bool) error {
+	planning, ok := p.ledger.db.(planningCompletionStore)
 	if !ok {
 		return mcp.ErrToolDependency
 	}
-	return planning.CompletePlanning(ctx, b.lease, operationID, revision, commit, evidence, resolved)
+	return planning.CompletePlanning(ctx, p.ledger.lease, operationID, revision, commit, evidence, resolved)
 }

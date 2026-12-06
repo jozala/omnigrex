@@ -908,7 +908,6 @@ func TestLedgerWorkflowMutationsReturnTurnSettlementIntents(t *testing.T) {
 	if err != nil || !strings.Contains(string(result), `"outcome":"REVIEW_REQUESTED"`) || !strings.Contains(string(result), `"pull_request_number":23`) {
 		t.Fatalf("RequestReview() = %s, %v", result, err)
 	}
-
 }
 
 func TestProductionBackendCarriesNewPullRequestIntoSameTurnReviewRequest(t *testing.T) {
@@ -993,6 +992,21 @@ func TestProductionBackendClassifiesSideEffectFailuresWithoutCredentialLeakage(t
 		t.Fatalf("credential resolution error = %v", err)
 	}
 
+	// An ambiguous Workflow transport failure may have applied the review
+	// request, so it must stay unknown for reconciliation and never leak the
+	// cause.
+	workflowFailure := newBackend(&backendGitHub{}, &backendPublisher{}, &backendWorkflow{err: mcp.OutcomeUnknown(errors.New("credential-super-secret workflow transport"))})
+	requestReview := mcp.Invocation{
+		Name: mcp.ToolRequestReview, Arguments: json.RawMessage(`{"operation_id":"review-transport","summary":"Ready"}`),
+		Scope: scope, Class: mcp.MutationTool, OperationID: "review-transport",
+	}
+	if _, err := workflowFailure.Execute(context.Background(), requestReview); err == nil || !mcp.IsOutcomeUnknown(err) || strings.Contains(err.Error(), "super-secret") {
+		t.Fatalf("workflow transport error = %v, unknown = %t", err, mcp.IsOutcomeUnknown(err))
+	}
+	workflowRejection := newBackend(&backendGitHub{}, &backendPublisher{}, &backendWorkflow{err: errors.New("credential-super-secret workflow rejection")})
+	if _, err := workflowRejection.Execute(context.Background(), requestReview); err == nil || mcp.IsOutcomeUnknown(err) || strings.Contains(err.Error(), "super-secret") {
+		t.Fatalf("definite workflow error = %v, unknown = %t", err, mcp.IsOutcomeUnknown(err))
+	}
 }
 
 func TestProductionBackendRejectsCrossRoleMutationsBeforeResolvingCredentials(t *testing.T) {
