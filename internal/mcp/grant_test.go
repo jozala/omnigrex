@@ -11,8 +11,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/mcp"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
-	"github.com/jozala/omnigrex/internal/role"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -31,10 +30,10 @@ func TestRegisterNeverExpandsAnOmittedOrEmptyGrantToRoleAuthority(t *testing.T) 
 		} {
 			t.Run(string(roleID)+"/"+grant.name, func(t *testing.T) {
 				now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-				durable := &fakeStore{}
-				backend := &recordingBackend{result: json.RawMessage(`{}`)}
-				gateway := newTestGateway(t, now, durable, backend)
-				scope := grantScope(now, roleID)
+				durable := &mcptest.LegacyStore{}
+				backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{}`)}
+				gateway := mcptest.NewTestGateway(t, now, durable, backend)
+				scope := mcptest.GrantScope(now, roleID)
 				scope.AllowedTools = grant.tools
 
 				registration, err := gateway.Register(scope)
@@ -45,17 +44,17 @@ func TestRegisterNeverExpandsAnOmittedOrEmptyGrantToRoleAuthority(t *testing.T) 
 					return
 				}
 				t.Cleanup(func() { gateway.Revoke(registration) })
-				initialize(t, gateway, registration)
-				if tools := listToolNames(t, gateway, registration); len(tools) != 0 {
+				mcptest.Initialize(t, gateway, registration)
+				if tools := mcptest.ListToolNames(t, gateway, registration); len(tools) != 0 {
 					t.Fatalf("%s %s grant advertised %d tools %v, want none", roleID, grant.name, len(tools), tools)
 				}
 				response := httptest.NewRecorder()
-				gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_issue","arguments":{}}}`))
+				gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_issue","arguments":{}}}`))
 				if response.Code == http.StatusOK && !strings.Contains(response.Body.String(), `"code":-32602`) {
 					t.Fatalf("%s %s grant authorized get_issue: %s", roleID, grant.name, response.Body.String())
 				}
-				if backend.count() != 0 {
-					t.Fatalf("%s %s grant reached the backend %d times", roleID, grant.name, backend.count())
+				if backend.Count() != 0 {
+					t.Fatalf("%s %s grant reached the backend %d times", roleID, grant.name, backend.Count())
 				}
 			})
 		}
@@ -64,10 +63,10 @@ func TestRegisterNeverExpandsAnOmittedOrEmptyGrantToRoleAuthority(t *testing.T) 
 
 func TestRegisterAdvertisesAndAuthorizesExactlyTheExplicitGrant(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{}
-	backend := &recordingBackend{result: json.RawMessage(`{"number":12}`)}
-	gateway := newTestGateway(t, now, durable, backend)
-	scope := grantScope(now, workflow.RoleDeveloper)
+	durable := &mcptest.LegacyStore{}
+	backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{"number":12}`)}
+	gateway := mcptest.NewTestGateway(t, now, durable, backend)
+	scope := mcptest.GrantScope(now, workflow.RoleDeveloper)
 	granted := []string{mcp.ToolGetIssue, "comment_on_issue"}
 	scope.AllowedTools = granted
 
@@ -77,25 +76,25 @@ func TestRegisterAdvertisesAndAuthorizesExactlyTheExplicitGrant(t *testing.T) {
 	}
 	t.Cleanup(func() { gateway.Revoke(registration) })
 	granted[0] = "publish_changes"
-	initialize(t, gateway, registration)
-	if got, want := slices.Sorted(slices.Values(listToolNames(t, gateway, registration))), []string{"comment_on_issue", "get_issue"}; !slices.Equal(got, want) {
+	mcptest.Initialize(t, gateway, registration)
+	if got, want := slices.Sorted(slices.Values(mcptest.ListToolNames(t, gateway, registration))), []string{"comment_on_issue", "get_issue"}; !slices.Equal(got, want) {
 		t.Fatalf("advertised tools = %v, want exactly the explicit grant %v", got, want)
 	}
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_issue_comments","arguments":{}}}`))
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"code":-32602`) || backend.count() != 0 {
-		t.Fatalf("Role tool outside the explicit grant was not rejected: %d %s, backend calls = %d", response.Code, response.Body.String(), backend.count())
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_issue_comments","arguments":{}}}`))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"code":-32602`) || backend.Count() != 0 {
+		t.Fatalf("Role tool outside the explicit grant was not rejected: %d %s, backend calls = %d", response.Code, response.Body.String(), backend.Count())
 	}
 	response = httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"publish_changes","arguments":{"operation_id":"publish-1","message":"no"}}}`))
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"code":-32602`) || backend.count() != 0 {
-		t.Fatalf("caller mutation of the grant slice widened authority: %d %s, backend calls = %d", response.Code, response.Body.String(), backend.count())
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"publish_changes","arguments":{"operation_id":"publish-1","message":"no"}}}`))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"code":-32602`) || backend.Count() != 0 {
+		t.Fatalf("caller mutation of the grant slice widened authority: %d %s, backend calls = %d", response.Code, response.Body.String(), backend.Count())
 	}
 	response = httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_issue","arguments":{}}}`))
-	if response.Code != http.StatusOK || strings.Contains(response.Body.String(), `"error"`) || backend.count() != 1 {
-		t.Fatalf("granted get_issue = %d %s, backend calls = %d", response.Code, response.Body.String(), backend.count())
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_issue","arguments":{}}}`))
+	if response.Code != http.StatusOK || strings.Contains(response.Body.String(), `"error"`) || backend.Count() != 1 {
+		t.Fatalf("granted get_issue = %d %s, backend calls = %d", response.Code, response.Body.String(), backend.Count())
 	}
 }
 
@@ -120,8 +119,8 @@ func TestRegisterRejectsInvalidExplicitGrants(t *testing.T) {
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-			gateway := newTestGateway(t, now, &fakeStore{}, &recordingBackend{})
-			scope := grantScope(now, testCase.role)
+			gateway := mcptest.NewTestGateway(t, now, &mcptest.LegacyStore{}, &mcptest.RecordingBackend{})
+			scope := mcptest.GrantScope(now, testCase.role)
 			scope.AllowedTools = testCase.tools
 			registration, err := gateway.Register(scope)
 			if !errors.Is(err, mcp.ErrInvalidConfiguration) {
@@ -133,81 +132,4 @@ func TestRegisterRejectsInvalidExplicitGrants(t *testing.T) {
 			}
 		})
 	}
-}
-
-// The current Role Policy configured on the legacy registration path, not the
-// built-in catalog, is the upper bound for an explicit grant. The generic
-// gateway never sees a Role Policy; the legacy registrar bounds the grant
-// before any token is issued.
-func TestRegisterBoundsExplicitGrantByConfiguredRolePolicy(t *testing.T) {
-	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	policies, err := role.NewPolicyCatalog([]role.ID{role.Developer}, []role.Policy{{
-		Role: role.Developer, MCPTools: []string{"get_issue", "comment_on_issue"},
-		RepositoryCredentialAuthority: role.OrchestratorAuthority, AllowFileEdits: true,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	gateway, err := newLegacyGateway(legacyConfig{
-		EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: &recordingBackend{}, Policies: policies,
-		Now: func() time.Time { return now }, Random: strings.NewReader(strings.Repeat("g", 64)),
-	})
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-	scope := grantScope(now, workflow.RoleDeveloper)
-	scope.AllowedTools = []string{"get_issue", "list_issue_comments"}
-	if registration, err := gateway.Register(scope); !errors.Is(err, mcp.ErrInvalidConfiguration) {
-		gateway.Revoke(registration)
-		t.Fatalf("grant beyond the configured Role Policy: Register() error = %v, want ErrInvalidConfiguration", err)
-	}
-	scope.AllowedTools = []string{"comment_on_issue"}
-	registration, err := gateway.Register(scope)
-	if err != nil {
-		t.Fatalf("grant within the configured Role Policy: Register() error = %v", err)
-	}
-	t.Cleanup(func() { gateway.Revoke(registration) })
-	initialize(t, gateway, registration)
-	if got := listToolNames(t, gateway, registration); !slices.Equal(got, []string{"comment_on_issue"}) {
-		t.Fatalf("advertised tools = %v, want [comment_on_issue]", got)
-	}
-}
-
-func grantScope(now time.Time, roleID workflow.Role) legacyworkflow.Scope {
-	scope := validScope(now)
-	scope.Role = roleID
-	switch roleID {
-	case workflow.RolePlanner:
-		scope.Lease.AgentProfileConfig = json.RawMessage(`{"role":"PLANNER","name":"planning-specialist"}`)
-	case workflow.RoleReviewer:
-		scope.Lease.AgentProfileConfig = json.RawMessage(`{"role":"REVIEWER","name":"review-specialist"}`)
-		scope.Lease.ChangeProposalID = "proposal-1"
-		scope.Lease.ExpectedHeadSHA = scope.HeadSHA
-		scope.PullRequest = &mcp.PullRequestScope{ID: 654, Number: 23}
-	}
-	return scope
-}
-
-func listToolNames(t *testing.T, gateway *legacyGateway, registration mcp.Registration) []string {
-	t.Helper()
-	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`))
-	if response.Code != http.StatusOK {
-		t.Fatalf("tools/list status = %d, body = %s", response.Code, response.Body.String())
-	}
-	var payload struct {
-		Result struct {
-			Tools []struct {
-				Name string `json:"name"`
-			} `json:"tools"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
-		t.Fatalf("decode tools/list: %v", err)
-	}
-	names := make([]string, len(payload.Result.Tools))
-	for index, tool := range payload.Result.Tools {
-		names[index] = tool.Name
-	}
-	return names
 }

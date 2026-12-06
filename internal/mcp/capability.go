@@ -91,18 +91,18 @@ func (rejection *CallRejection) Error() string { return rejection.Message }
 func ValidateReplaySource(invocation Invocation, source MutationReservation, expected MutationMetadata, ignoreExpectedSHA bool) error {
 	if source.State != MutationSucceeded || source.ID == "" || invocation.OperationID != source.ID ||
 		source.Provenance.AgentTurnID == "" || source.Provenance.AgentTurnID == invocation.Scope.AgentTurnID ||
-		source.Provenance.ExecutionEpoch <= 0 || source.ToolName != invocation.Name || !validOperationID(source.OperationID) {
+		source.Provenance.ExecutionEpoch <= 0 || source.ToolName != invocation.Name || !ValidOperationID(source.OperationID) {
 		return ErrInvalidInvocation
 	}
-	operationID, err := requiredStringArgument(invocation.Arguments, "operation_id")
+	operationID, err := OperationIDArgument(invocation.Arguments)
 	if err != nil || operationID != source.OperationID {
 		return ErrInvalidInvocation
 	}
-	request, err := canonicalJSON(source.Arguments)
+	request, err := CanonicalJSON(source.Arguments)
 	if err != nil || !bytes.Equal(request, source.Arguments) || !bytes.Equal(request, invocation.Arguments) {
 		return ErrInvalidInvocation
 	}
-	result, err := canonicalJSON(source.Result)
+	result, err := CanonicalJSON(source.Result)
 	var object map[string]json.RawMessage
 	if err != nil || json.Unmarshal(result, &object) != nil || len(object) == 0 {
 		return ErrToolPrecondition

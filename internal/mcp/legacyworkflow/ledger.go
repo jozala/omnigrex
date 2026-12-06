@@ -14,6 +14,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
 )
@@ -105,16 +106,16 @@ func (ledger *TurnLedger) ports() turnPorts { return turnPorts{ledger: ledger} }
 func (p turnPorts) Authority() execution.TurnAuthority { return p.ledger.Authority() }
 
 var (
-	_ mcp.Ledger                    = (*TurnLedger)(nil)
-	_ mcp.TurnPorts                 = turnPorts{}
-	_ mcp.PublicationReadPorts      = turnPorts{}
-	_ mcp.PublicationTipPorts       = turnPorts{}
-	_ mcp.SnapshotInstallationPorts = turnPorts{}
-	_ mcp.ReviewHistoryPorts        = turnPorts{}
-	_ mcp.PriorTerminalIntentPorts  = turnPorts{}
-	_ mcp.ReplaySourcePorts         = turnPorts{}
-	_ planningPorts                 = turnPorts{}
-	_ planningCompletionPorts       = turnPorts{}
+	_ mcp.Ledger                          = (*TurnLedger)(nil)
+	_ mcp.TurnPorts                       = turnPorts{}
+	_ mcpgithub.PublicationReadPorts      = turnPorts{}
+	_ mcpgithub.PublicationTipPorts       = turnPorts{}
+	_ mcpgithub.SnapshotInstallationPorts = turnPorts{}
+	_ mcpgithub.ReviewHistoryPorts        = turnPorts{}
+	_ mcpgithub.ReplaySourcePorts         = turnPorts{}
+	_ PriorTerminalIntentPorts            = turnPorts{}
+	_ planningPorts                       = turnPorts{}
+	_ planningCompletionPorts             = turnPorts{}
 
 	// *store.Store backs every optional port of the production binding.
 	_ Store                   = (*store.Store)(nil)
@@ -151,13 +152,30 @@ func (b *TurnLedger) Authority() execution.TurnAuthority { return b.fence.Author
 
 func (b *TurnLedger) Validate(ctx context.Context) error { return ledgerError(b.fence.Validate(ctx)) }
 
+// authorityError classifies a lost Agent Turn fence or job lease as lost Turn
+// authority, keeping the Store error, its chain, and its message. The generic
+// gateway recognizes only the neutral classification.
+func authorityError(err error) error {
+	if errors.Is(err, store.ErrJobLeaseLost) && !errors.Is(err, execution.ErrAuthorityLost) {
+		return lostAuthority{err}
+	}
+	return store.AuthorityError(err)
+}
+
+type lostAuthority struct{ error }
+
+func (err lostAuthority) Unwrap() []error { return []error{err.error, execution.ErrAuthorityLost} }
+
+// portResult classifies the error of a registration-bound port call.
+func portResult[T any](value T, err error) (T, error) { return value, authorityError(err) }
+
 // ledgerError maps durable Store outcomes to the neutral ledger contract,
 // keeping the original chain for diagnostics.
 func ledgerError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if err = store.AuthorityError(err); errors.Is(err, execution.ErrAuthorityLost) {
+	if err = authorityError(err); errors.Is(err, execution.ErrAuthorityLost) {
 		return err
 	}
 	for _, mapping := range []struct{ from, to error }{
@@ -260,7 +278,7 @@ func (p turnPorts) ReplaySource(id string) (store.MutationReservation, bool) {
 }
 
 func (p turnPorts) RecordProposedPublicationTip(ctx context.Context, mutationID, tip string) error {
-	return p.ledger.db.RecordProposedPublicationTip(ctx, p.ledger.lease, mutationID, tip)
+	return authorityError(p.ledger.db.RecordProposedPublicationTip(ctx, p.ledger.lease, mutationID, tip))
 }
 
 func (p turnPorts) ListPublicationReads(ctx context.Context, includeReplays bool) ([]store.MutationReservation, error) {
@@ -268,7 +286,7 @@ func (p turnPorts) ListPublicationReads(ctx context.Context, includeReplays bool
 	if !ok {
 		return nil, mcp.ErrToolDependency
 	}
-	return reads.ListAgentTurnPublicationReads(ctx, p.ledger.lease, includeReplays)
+	return portResult(reads.ListAgentTurnPublicationReads(ctx, p.ledger.lease, includeReplays))
 }
 
 func (p turnPorts) WithSnapshotInstallationFence(ctx context.Context, key execution.Key, apply func(context.Context) error) error {
@@ -276,7 +294,7 @@ func (p turnPorts) WithSnapshotInstallationFence(ctx context.Context, key execut
 	if !ok {
 		return mcp.ErrToolDependency
 	}
-	return fenced.WithSnapshotInstallationFence(ctx, p.ledger.lease, key, apply)
+	return authorityError(fenced.WithSnapshotInstallationFence(ctx, p.ledger.lease, key, apply))
 }
 
 func (p turnPorts) HasPriorSuccessfulReview(ctx context.Context) (bool, error) {
@@ -284,7 +302,7 @@ func (p turnPorts) HasPriorSuccessfulReview(ctx context.Context) (bool, error) {
 	if !ok {
 		return false, mcp.ErrToolDependency
 	}
-	return intents.HasPriorSuccessfulReviewForTurn(ctx, p.ledger.lease)
+	return portResult(intents.HasPriorSuccessfulReviewForTurn(ctx, p.ledger.lease))
 }
 
 func (p turnPorts) GetConfirmablePriorTerminalIntent(ctx context.Context, sourceID string) (store.MutationReservation, error) {
@@ -292,7 +310,7 @@ func (p turnPorts) GetConfirmablePriorTerminalIntent(ctx context.Context, source
 	if !ok {
 		return store.MutationReservation{}, mcp.ErrToolDependency
 	}
-	return intents.GetConfirmablePriorTerminalIntent(ctx, p.ledger.lease, sourceID)
+	return portResult(intents.GetConfirmablePriorTerminalIntent(ctx, p.ledger.lease, sourceID))
 }
 
 func (p turnPorts) GetCollaborationRecord(ctx context.Context, workflowID, participant, turn, collection string, index, offset int) (collaboration.RecordPage, error) {
@@ -300,7 +318,7 @@ func (p turnPorts) GetCollaborationRecord(ctx context.Context, workflowID, parti
 	if !ok {
 		return collaboration.RecordPage{}, mcp.ErrToolDependency
 	}
-	return records.GetCollaborationRecord(ctx, workflowID, participant, turn, collection, index, offset)
+	return portResult(records.GetCollaborationRecord(ctx, workflowID, participant, turn, collection, index, offset))
 }
 
 func (p turnPorts) GetPlanningRejectionRecord(ctx context.Context, workflowID, participant, turn, rejection string, index, offset int) (collaboration.RecordPage, error) {
@@ -308,7 +326,7 @@ func (p turnPorts) GetPlanningRejectionRecord(ctx context.Context, workflowID, p
 	if !ok {
 		return collaboration.RecordPage{}, mcp.ErrToolDependency
 	}
-	return records.GetPlanningRejectionRecord(ctx, workflowID, participant, turn, rejection, index, offset)
+	return portResult(records.GetPlanningRejectionRecord(ctx, workflowID, participant, turn, rejection, index, offset))
 }
 
 func (p turnPorts) SaveCollaborationArtifact(ctx context.Context, id string, artifact collaboration.RenderedPublication) error {
@@ -316,7 +334,7 @@ func (p turnPorts) SaveCollaborationArtifact(ctx context.Context, id string, art
 	if !ok {
 		return mcp.ErrToolDependency
 	}
-	return clarifications.SaveCollaborationArtifact(ctx, p.ledger.lease, id, artifact)
+	return authorityError(clarifications.SaveCollaborationArtifact(ctx, p.ledger.lease, id, artifact))
 }
 
 func (p turnPorts) ConfirmClarificationPublication(ctx context.Context, workflowID, roundID string, source collaboration.Source) error {
@@ -324,7 +342,7 @@ func (p turnPorts) ConfirmClarificationPublication(ctx context.Context, workflow
 	if !ok {
 		return mcp.ErrToolDependency
 	}
-	return clarifications.ConfirmClarificationPublication(ctx, workflowID, roundID, source)
+	return authorityError(clarifications.ConfirmClarificationPublication(ctx, workflowID, roundID, source))
 }
 
 func (p turnPorts) RequestClarification(ctx context.Context, operationID string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
@@ -332,7 +350,7 @@ func (p turnPorts) RequestClarification(ctx context.Context, operationID string,
 	if !ok {
 		return collaboration.Round{}, mcp.ErrToolDependency
 	}
-	return clarifications.RequestClarification(ctx, p.ledger.lease, operationID, questions, preflight)
+	return portResult(clarifications.RequestClarification(ctx, p.ledger.lease, operationID, questions, preflight))
 }
 
 func (p turnPorts) ResolveClarification(ctx context.Context, operationID, roundID string, resolutions []collaboration.Resolution) error {
@@ -340,7 +358,7 @@ func (p turnPorts) ResolveClarification(ctx context.Context, operationID, roundI
 	if !ok {
 		return mcp.ErrToolDependency
 	}
-	return resolver.ResolveClarification(ctx, p.ledger.lease, operationID, roundID, resolutions)
+	return authorityError(resolver.ResolveClarification(ctx, p.ledger.lease, operationID, roundID, resolutions))
 }
 
 func (p turnPorts) AssessHumanInput(ctx context.Context, operationID string, assessments []collaboration.Assessment) error {
@@ -348,7 +366,7 @@ func (p turnPorts) AssessHumanInput(ctx context.Context, operationID string, ass
 	if !ok {
 		return mcp.ErrToolDependency
 	}
-	return assessor.AssessHumanInput(ctx, p.ledger.lease, operationID, assessments)
+	return authorityError(assessor.AssessHumanInput(ctx, p.ledger.lease, operationID, assessments))
 }
 
 func (p turnPorts) ReservePlanningCheckpoint(ctx context.Context, operationID string, content collaboration.PlanningContent) (collaboration.PlanningRevision, error) {
@@ -356,7 +374,7 @@ func (p turnPorts) ReservePlanningCheckpoint(ctx context.Context, operationID st
 	if !ok {
 		return collaboration.PlanningRevision{}, mcp.ErrToolDependency
 	}
-	return planning.ReservePlanningCheckpoint(ctx, p.ledger.lease, operationID, content)
+	return portResult(planning.ReservePlanningCheckpoint(ctx, p.ledger.lease, operationID, content))
 }
 
 func (p turnPorts) ConfirmPlanningPublication(ctx context.Context, workflowID, id string, source collaboration.Source) error {
@@ -364,7 +382,7 @@ func (p turnPorts) ConfirmPlanningPublication(ctx context.Context, workflowID, i
 	if !ok {
 		return mcp.ErrToolDependency
 	}
-	return planning.ConfirmPlanningPublication(ctx, workflowID, id, source)
+	return authorityError(planning.ConfirmPlanningPublication(ctx, workflowID, id, source))
 }
 
 func (p turnPorts) RejectPlanningPublication(ctx context.Context, id, reason string) error {
@@ -372,7 +390,7 @@ func (p turnPorts) RejectPlanningPublication(ctx context.Context, id, reason str
 	if !ok {
 		return mcp.ErrToolDependency
 	}
-	return planning.RejectPlanningPublication(ctx, p.ledger.lease, id, reason)
+	return authorityError(planning.RejectPlanningPublication(ctx, p.ledger.lease, id, reason))
 }
 
 func (p turnPorts) CompletePlanning(ctx context.Context, operationID, revision, commit, evidence string, resolved bool) error {
@@ -380,5 +398,5 @@ func (p turnPorts) CompletePlanning(ctx context.Context, operationID, revision, 
 	if !ok {
 		return mcp.ErrToolDependency
 	}
-	return planning.CompletePlanning(ctx, p.ledger.lease, operationID, revision, commit, evidence, resolved)
+	return authorityError(planning.CompletePlanning(ctx, p.ledger.lease, operationID, revision, commit, evidence, resolved))
 }

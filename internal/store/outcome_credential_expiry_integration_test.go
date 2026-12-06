@@ -13,6 +13,7 @@ import (
 	"github.com/jozala/omnigrex/internal/agentturn"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
@@ -309,11 +310,11 @@ type workerExpiringCredentials struct {
 	reviewer *integrationExpiringCacheProvider
 }
 
-func (credentials *workerExpiringCredentials) DeveloperCredential(context.Context, mcp.RepositoryScope) (string, error) {
+func (credentials *workerExpiringCredentials) DeveloperCredential(context.Context, mcpgithub.RepositoryScope) (string, error) {
 	return "installation-token", nil
 }
 
-func (credentials *workerExpiringCredentials) ReviewerCredential(ctx context.Context, scope mcp.RepositoryScope) (string, error) {
+func (credentials *workerExpiringCredentials) ReviewerCredential(ctx context.Context, scope mcpgithub.RepositoryScope) (string, error) {
 	return credentials.reviewer.RepositoryCredential(ctx, scope.Owner, scope.Name)
 }
 
@@ -422,9 +423,9 @@ VALUES ($1, $2, $3, 'owner', 'repo', $4, $5, $6, 'OPEN', TRUE,
 				proposal:            proposal, head: test.head, stale: expiredSnapshot,
 				reviewID: reviewID, actorID: actorID,
 			}
-			backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 				GitHub: github, Credentials: &workerExpiringCredentials{reviewer: reviewer},
-				Publisher: workerExpiringPublisher{}, Workflow: mcp.LedgerWorkflowMutations{},
+				Publisher: workerExpiringPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
 				GitRemoteBaseURL: "https://github.com",
 			})
 			if err != nil {
@@ -454,9 +455,9 @@ VALUES ($1, $2, $3, 'owner', 'repo', $4, $5, $6, 'OPEN', TRUE,
 				clock.Advance(6 * time.Minute)
 				scope := legacyworkflow.Scope{
 					Lease: lease, WorkflowID: execution.WorkflowID, Role: workflow.RoleReviewer,
-					Repository:  mcp.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name},
-					Issue:       mcp.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number},
-					PullRequest: &mcp.PullRequestScope{ID: proposal.PullRequestID, Number: proposal.PullRequestNumber},
+					Repository:  mcpgithub.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name},
+					Issue:       mcpgithub.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number},
+					PullRequest: &mcpgithub.PullRequestScope{ID: proposal.PullRequestID, Number: proposal.PullRequestNumber},
 					Branch:      proposal.HeadRef, DefaultBranch: proposal.BaseRef, HeadSHA: proposal.HeadSHA,
 					ExpiresAt: lease.LeaseExpiresAt.Add(-time.Second),
 				}

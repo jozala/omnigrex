@@ -12,6 +12,7 @@ import (
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
@@ -30,14 +31,14 @@ func TestGatewayReviewerCIEvidenceWithoutAdmissionGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	api := &pgEvidenceGitHub{signedReviewerGitHub: &signedReviewerGitHub{proposal: proposal, head: head}, repoID: execution.Repository.ID, actorID: 12202}
-	newBackend := func() *mcp.ProductionBackend {
-		backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{}, Workflow: &replayGatewayWorkflow{}})
+	newBackend := func() *mcpgithub.Provider {
+		backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{}, Workflow: &replayGatewayWorkflow{}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return backend
 	}
-	scope := legacyworkflow.Scope{Lease: lease, WorkflowID: execution.WorkflowID, Role: workflow.RoleReviewer, Repository: mcp.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name}, Issue: mcp.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number}, PullRequest: &mcp.PullRequestScope{ID: proposal.PullRequestID, Number: proposal.PullRequestNumber}, Branch: proposal.HeadRef, DefaultBranch: proposal.BaseRef, HeadSHA: head, ExpiresAt: lease.LeaseExpiresAt.Add(-time.Second)}
+	scope := legacyworkflow.Scope{Lease: lease, WorkflowID: execution.WorkflowID, Role: workflow.RoleReviewer, Repository: mcpgithub.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name}, Issue: mcpgithub.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number}, PullRequest: &mcpgithub.PullRequestScope{ID: proposal.PullRequestID, Number: proposal.PullRequestNumber}, Branch: proposal.HeadRef, DefaultBranch: proposal.BaseRef, HeadSHA: head, ExpiresAt: lease.LeaseExpiresAt.Add(-time.Second)}
 	gateway, registration := openReplayGateway(t, database, newBackend(), scope)
 	response := callReplayGatewayTool(t, gateway, registration, mcp.ToolGetCheckRuns, map[string]any{}, false)
 	for _, text := range []string{`required_policy`, `statuses`, `test_merge_sha`, `terminal_non_success`, `missing`} {

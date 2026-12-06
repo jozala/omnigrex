@@ -18,6 +18,7 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/gitremote"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/providerauth"
 	"github.com/jozala/omnigrex/internal/publication"
 	"github.com/jozala/omnigrex/internal/role"
@@ -306,12 +307,12 @@ func (reconciler *OutcomeReconciler) ReconcileRecorded(ctx context.Context, requ
 		if publication := request.Execution.Publication; publication != nil {
 			for _, mutation := range mutations {
 				if mutation.State == store.MutationFailed && mutation.ToolName == mcp.ToolPublishChanges &&
-					(mutation.LastError == mcp.FailurePublicationRemoteHeadMismatch ||
-						strings.HasPrefix(mutation.LastError, mcp.FailurePublicationRemoteHeadMismatch+" ")) {
+					(mutation.LastError == mcpgithub.FailurePublicationRemoteHeadMismatch ||
+						strings.HasPrefix(mutation.LastError, mcpgithub.FailurePublicationRemoteHeadMismatch+" ")) {
 					return publicationConflictObservation(observedAt, promptOutcome), nil
 				}
 				if mutation.State == store.MutationFailed && mutation.ToolName == mcp.ToolRequestReview &&
-					mutation.LastError == mcp.FailurePullRequestHeadMismatch &&
+					mutation.LastError == mcpgithub.FailurePullRequestHeadMismatch &&
 					(publication.PullRequestID > 0 || openedPRForRecoveredBranch(mutations, *publication, request.Execution.Repository.ID)) {
 					return publicationConflictObservation(observedAt, promptOutcome), nil
 				}

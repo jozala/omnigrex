@@ -11,6 +11,7 @@ import (
 	"github.com/jozala/omnigrex/internal/agentturn"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -25,7 +26,7 @@ func TestFailedTurnPublicationBindsNewSessionOfSameParticipant(t *testing.T) {
 	defer cancel()
 	const base = "0123456789abcdef0123456789abcdef01234567"
 	const head = "1123456789abcdef0123456789abcdef01234567"
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub:      &replayGatewayGitHub{head: head, branch: "omnigrex/issue-196", base: "main"},
 		Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{results: []workspace.PublicationResult{{Head: head, Changed: true}}},
 		Workflow: &replayGatewayWorkflow{},
@@ -114,10 +115,10 @@ func TestRecoveredPRRequestsReviewWithoutOpeningDuplicate(t *testing.T) {
 	const base = "0123456789abcdef0123456789abcdef01234567"
 	const head = "1123456789abcdef0123456789abcdef01234567"
 	github := &recoveredPRGitHub{replayGatewayGitHub: &replayGatewayGitHub{head: head, branch: "omnigrex/issue-197", base: "main"}}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: github, Credentials: replayGatewayCredentials{},
 		Publisher: &replayGatewayPublisher{results: []workspace.PublicationResult{{Head: head, Changed: true}}},
-		Workflow:  mcp.LedgerWorkflowMutations{},
+		Workflow:  mcpgithub.LedgerWorkflowMutations{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -146,7 +147,7 @@ func TestRecoveredPRRequestsReviewWithoutOpeningDuplicate(t *testing.T) {
 		t.Fatalf("bound next Turn = %#v, error %v", bound, err)
 	}
 	scope := replayGatewayScope(nextLease, bound, head)
-	scope.PullRequest = &mcp.PullRequestScope{ID: bound.Publication.PullRequestID, Number: bound.Publication.PullRequestNumber}
+	scope.PullRequest = &mcpgithub.PullRequestScope{ID: bound.Publication.PullRequestID, Number: bound.Publication.PullRequestNumber}
 	scope.BranchExists = true
 	scope.RecoveredPublication = true
 	nextGateway, nextRegistration := openReplayGateway(t, database, backend, scope)

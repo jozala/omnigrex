@@ -10,6 +10,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/store"
@@ -32,10 +33,10 @@ func TestHandoffPublicationRecoveryAndReadScope(t *testing.T) {
 	const head = "1123456789abcdef0123456789abcdef01234567"
 	const summary = "Fixed the boundary case. go test ./... passed."
 	api := &replayGatewayGitHub{head: head, branch: "omnigrex/issue-105", base: "main", commentErr: context.DeadlineExceeded}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: replayGatewayCredentials{},
 		Publisher: &replayGatewayPublisher{results: []workspace.PublicationResult{{Head: head, Changed: true}}},
-		Workflow:  mcp.LedgerWorkflowMutations{}, Handoffs: database,
+		Workflow:  mcpgithub.LedgerWorkflowMutations{}, Handoffs: database,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -99,14 +100,14 @@ func TestHandoffPublicationRecoveryAndReadScope(t *testing.T) {
 	if lost == nil {
 		t.Fatalf("recovery reconciliation candidates omit the lost handoff: %#v", candidates)
 	}
-	reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult,
+	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult,
 		GitHub: api, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	proof, err := reconciler.Reconcile(ctx, reconciliation, *lost)
-	if err != nil || proof.Disposition != mcp.ReconciliationFound {
+	if err != nil || proof.Disposition != mcpgithub.ReconciliationFound {
 		t.Fatalf("lost response was not recovered from the comment: %#v, %v", proof, err)
 	}
 	if _, err := database.ReconcileRecoveredMutation(ctx, mutationLease, mutation.ID, proof.Outcome); err != nil {

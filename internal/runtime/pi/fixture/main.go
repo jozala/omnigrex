@@ -8,22 +8,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"sync"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/mcp/memoryledger"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
-
-var errFixtureChannel = errors.New("fixture has no collaboration channel")
 
 type fixture struct {
 	mu          sync.Mutex
@@ -34,26 +31,21 @@ type fixture struct {
 func (f *fixture) record(invocation mcp.Invocation) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.invocations = append(f.invocations, string(invocation.Scope.Role)+":"+invocation.Name)
+	f.invocations = append(f.invocations, string(mcpgithub.TurnScopeOf(invocation.Scope).Role)+":"+invocation.Name)
 	if invocation.Class == mcp.ReadTool {
 		f.reads++
 	}
 }
 
-// The fixture satisfies the composition's GitHub backend and collaboration
-// channel only to obtain the exact tool definitions; recordingTool executes
-// every call.
-func (*fixture) Execute(context.Context, mcp.Invocation) (json.RawMessage, error) {
-	return nil, mcp.ErrToolDependency
-}
-
-func (*fixture) CollaborationPublisher(mcp.Invocation) collaboration.Publisher { return nil }
-
-func (*fixture) SignCollaborationArguments(mcp.Invocation) (json.RawMessage, error) {
-	return nil, errFixtureChannel
-}
-
-func (*fixture) CollaborationPublicationFailure(error) error { return errFixtureChannel }
+// The GitHub provider is composed only to obtain the exact tool definitions;
+// recordingTool executes every call, so these dependencies are never used.
+type (
+	unusedGitHub      struct{ mcpgithub.GitHubAPI }
+	unusedCredentials struct {
+		mcpgithub.RepositoryCredentials
+	}
+	unusedPublisher struct{ mcpgithub.WorkspacePublisher }
+)
 
 // recordingTool advertises a composed tool's exact definition and records each authorized call.
 type recordingTool struct {
@@ -84,7 +76,13 @@ func (tool recordingTool) Execute(_ context.Context, invocation mcp.Invocation) 
 
 func main() {
 	f := &fixture{invocations: []string{}}
-	composed, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: f, Channel: f})
+	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
+		GitHub: unusedGitHub{}, Credentials: unusedCredentials{}, Publisher: unusedPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
+	})
+	if err != nil {
+		panic(err)
+	}
+	composed, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: provider, Channel: provider})
 	if err != nil {
 		panic(err)
 	}
@@ -114,17 +112,17 @@ func main() {
 			panic(err)
 		}
 		keys = append(keys, key)
-		scope := mcp.ToolScope{
-			RuntimeProfileName: key.RuntimeProfileName, RuntimeProfileVersion: key.RuntimeProfileVersion,
+		scope := mcpgithub.Scope{
 			WorkflowID: "fixture-workflow", Role: id, AgentProfileName: "fixture", RoleDisplayName: string(id),
-			Repository: mcp.RepositoryScope{ID: 1, Owner: "fixture", Name: "repository"}, Issue: mcp.IssueScope{ID: 1, Number: 1},
+			Repository: mcpgithub.RepositoryScope{ID: 1, Owner: "fixture", Name: "repository"}, Issue: mcpgithub.IssueScope{ID: 1, Number: 1},
 			Branch: "omnigrex/issue-1", DefaultBranch: "main", HeadSHA: "1111111111111111111111111111111111111111",
 			TurnCreatedAt: time.Now(),
 		}
 		if id == role.Reviewer {
-			scope.PullRequest = &mcp.PullRequestScope{ID: 2, Number: 2}
+			scope.PullRequest = &mcpgithub.PullRequestScope{ID: 2, Number: 2}
 		}
-		if _, err := gateway.Register(mcp.TokenScope{Ledger: ledger, AllowedTools: policy.MCPTools, ExpiresAt: time.Now().Add(10 * time.Minute), Scope: scope}); err != nil {
+		if _, err := gateway.Register(mcp.TokenScope{Ledger: ledger, AllowedTools: policy.MCPTools, ExpiresAt: time.Now().Add(10 * time.Minute),
+			Correlation: legacyworkflow.Correlation(scope.WorkflowID, id, ""), Context: legacyworkflow.Context{GitHub: scope}}); err != nil {
 			panic(err)
 		}
 	}

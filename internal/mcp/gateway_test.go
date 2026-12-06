@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -16,14 +15,11 @@ import (
 	"testing"
 	"time"
 
-	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
-	"github.com/jozala/omnigrex/internal/role"
-	"github.com/jozala/omnigrex/internal/runtime/execution"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
-	"github.com/jozala/omnigrex/internal/workspace"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/baggage"
 	"go.opentelemetry.io/otel/codes"
@@ -35,16 +31,16 @@ import (
 
 func TestDeveloperListsOnlyItsFixedConcreteToolSetAfterInitialization(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{}
-	gateway := newTestGateway(t, now, durable, fakeBackend{})
-	registration, err := gateway.Register(validScope(now))
+	durable := &mcptest.LegacyStore{}
+	gateway := mcptest.NewTestGateway(t, now, durable, mcptest.FakeBackend{})
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`))
 	if response.Code != http.StatusOK {
 		t.Fatalf("tools/list status = %d, body = %s", response.Code, response.Body.String())
 	}
@@ -77,427 +73,167 @@ func TestDeveloperListsOnlyItsFixedConcreteToolSetAfterInitialization(t *testing
 	if !slices.Equal(got, want) {
 		t.Fatalf("Developer tools = %v, want %v", got, want)
 	}
-	if durable.validationCount() != 3 {
-		t.Fatalf("ValidateTurnFence calls = %d, want 3", durable.validationCount())
+	if durable.ValidationCount() != 3 {
+		t.Fatalf("ValidateTurnFence calls = %d, want 3", durable.ValidationCount())
 	}
 }
 
 func TestReadToolCallIsFencedScopedAndRecorded(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{}
-	backend := &recordingBackend{result: json.RawMessage(`{"number":12,"title":"Fix it"}`)}
-	ledger := &recordingLedger{}
-	gateway, err := newLegacyGateway(legacyConfig{
+	durable := &mcptest.LegacyStore{}
+	backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{"number":12,"title":"Fix it"}`)}
+	ledger := &mcptest.RecordingLedger{}
+	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend, Ledger: ledger,
 		Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x31}, 32)),
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	registration, err := gateway.Register(validScope(now))
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":"read-1","method":"tools/call","params":{"name":"get_issue","arguments":{},"_meta":{"progressToken":17,"io.modelcontextprotocol/related-task":{"taskId":"task-1"}}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":"read-1","method":"tools/call","params":{"name":"get_issue","arguments":{},"_meta":{"progressToken":17,"io.modelcontextprotocol/related-task":{"taskId":"task-1"}}}}`))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `\"number\":12`) {
 		t.Fatalf("tools/call response = %d %s", response.Code, response.Body.String())
 	}
-	call := backend.singleCall(t)
-	if call.Name != mcp.ToolGetIssue || call.Class != mcp.ReadTool || call.Scope.WorkflowID != "workflow-1" ||
-		call.Scope.AgentSessionID != "session-1" || call.Scope.ExecutionEpoch != 4 || call.Scope.Repository.ID != 9123 || call.Scope.Issue.Number != 12 {
+	call := backend.SingleCall(t)
+	if call.Name != mcp.ToolGetIssue || call.Class != mcp.ReadTool || mcpgithub.TurnScopeOf(call.Scope).WorkflowID != "workflow-1" ||
+		call.Scope.AgentSessionID != "session-1" || call.Scope.ExecutionEpoch != 4 || mcpgithub.TurnScopeOf(call.Scope).Repository.ID != 9123 || mcpgithub.TurnScopeOf(call.Scope).Issue.Number != 12 {
 		t.Fatalf("backend invocation = %#v", call)
 	}
-	if durable.validationCount() != 3 || ledger.count() != 1 || len(ledger.records[0].Result) == 0 || string(ledger.records[0].Result) != `{"number":12,"title":"Fix it"}` {
-		t.Fatalf("fence calls = %d, read records = %#v", durable.validationCount(), ledger.records)
+	if durable.ValidationCount() != 3 || ledger.Count() != 1 || len(ledger.Records[0].Result) == 0 || string(ledger.Records[0].Result) != `{"number":12,"title":"Fix it"}` {
+		t.Fatalf("fence calls = %d, read records = %#v", durable.ValidationCount(), ledger.Records)
 	}
 }
 
 func TestToolCallRejectsInvalidOrUnknownRequestMetadata(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	backend := &recordingBackend{result: json.RawMessage(`{"number":12}`)}
-	gateway := newTestGateway(t, now, &fakeStore{}, backend)
-	registration, err := gateway.Register(validScope(now))
+	backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{"number":12}`)}
+	gateway := mcptest.NewTestGateway(t, now, &mcptest.LegacyStore{}, backend)
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatal(err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	for _, params := range []string{
 		`{"name":"get_issue","arguments":{},"_meta":null}`,
 		`{"name":"get_issue","arguments":{},"unexpected":true}`,
 	} {
 		response := httptest.NewRecorder()
-		gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion,
+		gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion,
 			`{"jsonrpc":"2.0","id":"invalid-meta","method":"tools/call","params":`+params+`}`))
 		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"code":-32602`) {
 			t.Errorf("tools/call params %s response = %d %s", params, response.Code, response.Body.String())
 		}
 	}
-	if backend.count() != 0 {
-		t.Fatalf("invalid metadata reached backend %d times", backend.count())
+	if backend.Count() != 0 {
+		t.Fatalf("invalid metadata reached backend %d times", backend.Count())
 	}
 }
 
 func TestReadToolDoesNotReturnDataWhenLedgerRecordingFails(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	backend := &recordingBackend{result: json.RawMessage(`{"number":12,"secret":"dependency-secret"}`)}
-	ledger := &recordingLedger{err: errors.New("database-secret write failed")}
-	gateway, err := newLegacyGateway(legacyConfig{
-		EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: backend, Ledger: ledger,
+	backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{"number":12,"secret":"dependency-secret"}`)}
+	ledger := &mcptest.RecordingLedger{Err: errors.New("database-secret write failed")}
+	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+		EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: backend, Ledger: ledger,
 		Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x32}, 32)),
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	registration, err := gateway.Register(validScope(now))
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":"read-ledger-failure","method":"tools/call","params":{"name":"get_issue","arguments":{}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":"read-ledger-failure","method":"tools/call","params":{"name":"get_issue","arguments":{}}}`))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"isError":true`) {
 		t.Fatalf("tools/call response = %d %s", response.Code, response.Body.String())
 	}
 	if strings.Contains(response.Body.String(), "dependency-secret") || strings.Contains(response.Body.String(), "database-secret") {
 		t.Fatalf("tools/call disclosed dependency data: %s", response.Body.String())
 	}
-	if backend.count() != 1 || ledger.count() != 1 {
-		t.Fatalf("backend calls = %d, ledger calls = %d", backend.count(), ledger.count())
-	}
-}
-
-func TestReviewThreadReadFailureLogsSafeDiagnosticWithoutDisclosingGitHubError(t *testing.T) {
-	const requestID = "A41A:2AF0FB:6AAAD0:6A71D9:6ABC2962"
-	for _, test := range []struct {
-		name, wantCode, wantStage, wantStatus, wantRequestID string
-		err                                                  error
-		credentialErr                                        error
-		ledgerErr                                            error
-	}{
-		{
-			name: "response validation", wantCode: "github_invalid_response", wantStage: "review_comments_validation", wantRequestID: `,"github_request_id":"` + requestID + `"`,
-			err: &githubapi.ReviewThreadReadError{Stage: githubapi.ReviewCommentsValidation, RequestID: requestID, Cause: fmt.Errorf("%w: private-review-text", githubapi.ErrInvalidAPIResponse)},
-		},
-		{
-			name: "untrusted validation request ID", wantCode: "github_invalid_response", wantStage: "review_threads_validation",
-			err: &githubapi.ReviewThreadReadError{Stage: githubapi.ReviewThreadsValidation, RequestID: "private-review-text!", Cause: githubapi.ErrInvalidAPIResponse},
-		},
-		{
-			name: "GitHub rejection", wantCode: "github_request_rejected", wantStage: "review_threads_query", wantStatus: `,"github_http_status":403`, wantRequestID: `,"github_request_id":"` + requestID + `"`,
-			err: &githubapi.ReviewThreadReadError{Stage: githubapi.ReviewThreadsQuery, Cause: &githubapi.APIError{StatusCode: 403, RequestID: requestID, Message: "private-review-text", Path: "/private-path"}},
-		},
-		{
-			name: "GraphQL response errors", wantCode: "github_graphql_errors_or_no_data", wantStage: "review_threads_query",
-			err: &githubapi.ReviewThreadReadError{Stage: githubapi.ReviewThreadsQuery, Cause: fmt.Errorf("%w: %w: private-review-text", githubapi.ErrInvalidAPIResponse, githubapi.ErrGraphQLQueryFailed)},
-		},
-		{
-			name: "untrusted request ID", wantCode: "github_request_rejected", wantStage: "review_threads_query", wantStatus: `,"github_http_status":403`,
-			err: &githubapi.ReviewThreadReadError{Stage: githubapi.ReviewThreadsQuery, Cause: &githubapi.APIError{StatusCode: 403, RequestID: "private-review-text!", Message: "private-review-text"}},
-		},
-		{
-			name: "valid-character review text in request ID", wantCode: "github_request_rejected", wantStage: "review_threads_query", wantStatus: `,"github_http_status":403`,
-			err: &githubapi.ReviewThreadReadError{Stage: githubapi.ReviewThreadsQuery, Cause: &githubapi.APIError{StatusCode: 403, RequestID: "private-review-text", Message: "private-review-text"}},
-		},
-		{
-			name: "GraphQL request ID", wantCode: "github_graphql_errors_or_no_data", wantStage: "review_threads_query", wantRequestID: `,"github_request_id":"` + requestID + `"`,
-			err: &githubapi.ReviewThreadReadError{Stage: githubapi.ReviewThreadsQuery, Cause: &githubapi.GraphQLQueryError{RequestID: requestID}},
-		},
-		{
-			name: "untrusted GraphQL request ID", wantCode: "github_graphql_errors_or_no_data", wantStage: "review_threads_query",
-			err: &githubapi.ReviewThreadReadError{Stage: githubapi.ReviewThreadsQuery, Cause: &githubapi.GraphQLQueryError{RequestID: "private-review-text!"}},
-		},
-		{
-			name: "valid-character review text in GraphQL request ID", wantCode: "github_graphql_errors_or_no_data", wantStage: "review_threads_query",
-			err: &githubapi.ReviewThreadReadError{Stage: githubapi.ReviewThreadsQuery, Cause: &githubapi.GraphQLQueryError{RequestID: "private-review-text"}},
-		},
-		{
-			name: "credential acquisition", wantCode: "credential_unavailable", wantStage: "credential_acquisition",
-			credentialErr: errors.New("private-review-text credential error"),
-		},
-		{
-			name: "read and recording failure", wantCode: "github_request_rejected", wantStage: "review_threads_query", wantStatus: `,"github_http_status":403`, wantRequestID: `,"github_request_id":"` + requestID + `"`,
-			err:       &githubapi.ReviewThreadReadError{Stage: githubapi.ReviewThreadsQuery, Cause: &githubapi.APIError{StatusCode: 403, RequestID: requestID, Message: "private-review-text"}},
-			ledgerErr: errors.New("private-review-text ledger error"),
-		},
-		{
-			name: "redacted server rejection", wantCode: "github_request_rejected", wantStage: "review_threads_query", wantStatus: `,"github_http_status":502`, wantRequestID: `,"github_request_id":"` + requestID + `"`,
-			err: &githubapi.ReviewThreadReadError{Stage: githubapi.ReviewThreadsQuery, Cause: &githubapi.TransientError{Cause: &githubapi.APIError{StatusCode: 502, RequestID: requestID, Message: "private-review-text"}}},
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-			api := &backendGitHub{readErr: test.err}
-			backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
-				GitHub: api, Credentials: &backendCredentials{developer: "developer-secret", err: test.credentialErr},
-				Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			var logs bytes.Buffer
-			ledger := &recordingLedger{err: test.ledgerErr}
-			gateway, err := newLegacyGateway(legacyConfig{
-				EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: backend, Ledger: ledger,
-				Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
-				Now:    func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x32}, 32)),
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			scope := validScope(now)
-			scope.HeadSHA = productionHeadSHA
-			scope.PullRequest = &mcp.PullRequestScope{ID: 654, Number: 23}
-			registration, err := gateway.Register(scope)
-			if err != nil {
-				t.Fatal(err)
-			}
-			initialize(t, gateway, registration)
-			response := httptest.NewRecorder()
-			gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":"read-threads","method":"tools/call","params":{"name":"list_review_threads","arguments":{}}}`))
-			if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"isError":true`) || ledger.count() != 1 || ledger.records[0].LastError != "read tool failed" {
-				t.Fatalf("read result = %d %s, ledger = %#v", response.Code, response.Body.String(), ledger.records)
-			}
-			for _, want := range []string{`"msg":"MCP read failed"`, `"workflow_id":"workflow-1"`, `"agent_turn_id":"turn-1"`, `"execution_epoch":4`, `"tool_name":"list_review_threads"`, `"failure_code":"` + test.wantCode + `"`, `"failure_stage":"` + test.wantStage + `"`, test.wantStatus, test.wantRequestID} {
-				if want != "" && !strings.Contains(logs.String(), want) {
-					t.Errorf("log missing %s: %s", want, logs.String())
-				}
-			}
-			if test.ledgerErr != nil && (!strings.Contains(logs.String(), `"failure_code":"read_recording_failed"`) || strings.Count(logs.String(), `"msg":"MCP read failed"`) != 2) {
-				t.Errorf("read and recording diagnostics = %s, want both failures", logs.String())
-			}
-			if test.credentialErr != nil && len(api.calls) != 0 {
-				t.Errorf("credential failure made GitHub API calls: %#v", api.calls)
-			}
-			for _, secret := range []string{"private-review-text", "private-path", "developer-secret", "lease-secret"} {
-				if strings.Contains(logs.String()+response.Body.String()+ledger.records[0].LastError, secret) {
-					t.Errorf("failure disclosed %s", secret)
-				}
-			}
-		})
-	}
-}
-
-func TestScopedPullRequestMismatchLogsReadPreconditionFailure(t *testing.T) {
-	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
-		GitHub:      &backendGitHub{currentHead: advancedHeadSHA},
-		Credentials: &backendCredentials{developer: "developer-secret"},
-		Publisher:   &backendPublisher{}, Workflow: &backendWorkflow{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var logs bytes.Buffer
-	gateway, err := newLegacyGateway(legacyConfig{
-		EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: backend,
-		Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
-		Now:    func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x32}, 32)),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	scope := validScope(now)
-	scope.HeadSHA = productionHeadSHA
-	scope.PullRequest = &mcp.PullRequestScope{ID: 654, Number: 23}
-	registration, err := gateway.Register(scope)
-	if err != nil {
-		t.Fatal(err)
-	}
-	initialize(t, gateway, registration)
-	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":"read-pr","method":"tools/call","params":{"name":"get_pull_request","arguments":{}}}`))
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"isError":true`) || !strings.Contains(logs.String(), `"failure_code":"read_precondition_failed"`) || strings.Contains(logs.String(), "developer-secret") {
-		t.Fatalf("response = %d %s; logs = %s", response.Code, response.Body.String(), logs.String())
+	if backend.Count() != 1 || ledger.Count() != 1 {
+		t.Fatalf("backend calls = %d, ledger calls = %d", backend.Count(), ledger.Count())
 	}
 }
 
 func TestReviewerCannotCallDeveloperMutation(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{}
-	backend := &recordingBackend{}
-	gateway := newTestGateway(t, now, durable, backend)
-	scope := validScope(now)
+	durable := &mcptest.LegacyStore{}
+	backend := &mcptest.RecordingBackend{}
+	gateway := mcptest.NewTestGateway(t, now, durable, backend)
+	scope := mcptest.ValidScope(now)
 	scope.Role = workflow.RoleReviewer
-	scope.AllowedTools = builtinRoleGrant(workflow.RoleReviewer)
+	scope.AllowedTools = mcptest.BuiltinRoleGrant(workflow.RoleReviewer)
 	scope.Lease.AgentProfileConfig = json.RawMessage(`{"role":"REVIEWER","name":"review-specialist"}`)
 	scope.Lease.ChangeProposalID = "proposal-1"
 	scope.Lease.ExpectedHeadSHA = scope.HeadSHA
-	scope.PullRequest = &mcp.PullRequestScope{ID: 654, Number: 23}
+	scope.PullRequest = &mcpgithub.PullRequestScope{ID: 654, Number: 23}
 	registration, err := gateway.Register(scope)
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"publish_changes","arguments":{"operation_id":"publish-1","message":"no"}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"publish_changes","arguments":{"operation_id":"publish-1","message":"no"}}}`))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"code":-32602`) {
 		t.Fatalf("forbidden tools/call response = %d %s", response.Code, response.Body.String())
 	}
-	if durable.validationCount() != 3 || backend.count() != 0 {
-		t.Fatalf("forbidden call reached dependencies: fence = %d, backend = %d", durable.validationCount(), backend.count())
+	if durable.ValidationCount() != 3 || backend.Count() != 0 {
+		t.Fatalf("forbidden call reached dependencies: fence = %d, backend = %d", durable.ValidationCount(), backend.Count())
 	}
 }
 
 func TestMutationIsDurablySequencedAndSuccessfulRetryUsesCachedResult(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{}
-	backend := &recordingBackend{result: json.RawMessage(`{"comment_id":42}`)}
-	gateway := newTestGateway(t, now, durable, backend)
-	registration, err := gateway.Register(validScope(now))
+	durable := &mcptest.LegacyStore{}
+	backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{"comment_id":42}`)}
+	gateway := mcptest.NewTestGateway(t, now, durable, backend)
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 	body := `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"issue-comment-42","body":"Implemented"}}}`
 
 	first := httptest.NewRecorder()
-	gateway.ServeHTTP(first, rpcRequest(t, registration, mcp.ProtocolVersion, body))
+	gateway.ServeHTTP(first, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 	second := httptest.NewRecorder()
-	gateway.ServeHTTP(second, rpcRequest(t, registration, mcp.ProtocolVersion, body))
+	gateway.ServeHTTP(second, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 	if first.Code != http.StatusOK || second.Code != http.StatusOK || first.Body.String() != second.Body.String() || !strings.Contains(first.Body.String(), `\"comment_id\":42`) {
 		t.Fatalf("mutation responses = (%d %s) and (%d %s)", first.Code, first.Body.String(), second.Code, second.Body.String())
 	}
-	if backend.count() != 1 {
-		t.Fatalf("backend calls = %d, want one", backend.count())
+	if backend.Count() != 1 {
+		t.Fatalf("backend calls = %d, want one", backend.Count())
 	}
-	call := backend.singleCall(t)
-	if call.Class != mcp.MutationTool || call.OperationID != testMutationID(1) || call.Mutation.ExternalService != "github" || call.Mutation.ExternalResourceID != "9123:456" {
+	call := backend.SingleCall(t)
+	if call.Class != mcp.MutationTool || call.OperationID != mcptest.MutationID(1) || call.Mutation.ExternalService != "github" || call.Mutation.ExternalResourceID != "9123:456" {
 		t.Fatalf("mutation invocation metadata = %#v", call)
 	}
 	if strings.Contains(call.OperationID, "issue-comment-42") {
 		t.Fatalf("artifact operation identity %q contains caller-controlled idempotency key", call.OperationID)
 	}
-	reserved, started, completed, failed, unknown := durable.mutationCounts()
+	reserved, started, completed, failed, unknown := durable.MutationCounts()
 	if reserved != 2 || started != 1 || completed != 1 || failed != 0 || unknown != 0 {
 		t.Fatalf("mutation lifecycle counts = reserve %d, start %d, complete %d, fail %d, unknown %d", reserved, started, completed, failed, unknown)
 	}
 }
 
-func TestSameTurnMutationsCanShareCallerOperationIDAndUseLatestPublishedHead(t *testing.T) {
-	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	firstHead := "1123456789abcdef0123456789abcdef01234567"
-	secondHead := "2123456789abcdef0123456789abcdef01234567"
-	durable := &fakeStore{}
-	api := &backendGitHub{openHead: secondHead, currentHead: secondHead}
-	publisher := &backendPublisher{results: []workspace.PublicationResult{
-		{Head: firstHead, Changed: true},
-		{Head: secondHead, Changed: true},
-	}}
-	production, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
-		GitHub:      api,
-		Credentials: &backendCredentials{developer: "developer-secret"},
-		Publisher:   publisher,
-		Workflow:    &backendWorkflow{requestReviewResult: json.RawMessage(`{"handoff_id":"review-handoff"}`)},
-	})
-	if err != nil {
-		t.Fatalf("NewProductionBackend() error = %v", err)
-	}
-	gateway := newTestGateway(t, now, durable, production)
-	scope := validScope(now)
-	scope.HeadSHA = productionHeadSHA
-	registration, err := gateway.Register(scope)
-	if err != nil {
-		t.Fatalf("Register() error = %v", err)
-	}
-	initialize(t, gateway, registration)
-
-	requests := []string{
-		`{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"publish_changes","arguments":{"operation_id":"publish-1","message":"First"}}}`,
-		`{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"publish_changes","arguments":{"operation_id":"shared","message":"Second"}}}`,
-		`{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"publish_changes","arguments":{"operation_id":"publish-1","message":"First"}}}`,
-		`{"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"open_pr","arguments":{"operation_id":"shared","title":"Changes","body":"Ready"}}}`,
-		`{"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"request_review","arguments":{"operation_id":"shared","summary":"Ready"}}}`,
-	}
-	for _, body := range requests {
-		response := httptest.NewRecorder()
-		gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, body))
-		if response.Code != http.StatusOK || strings.Contains(response.Body.String(), `"isError":true`) {
-			t.Fatalf("mutation response = %d %s", response.Code, response.Body.String())
-		}
-	}
-
-	specs := durable.mutationSpecs()
-	if len(specs) != 5 {
-		t.Fatalf("mutation reservations = %#v", specs)
-	}
-	wantHeads := []string{productionHeadSHA, firstHead, productionHeadSHA, secondHead, secondHead}
-	for index, want := range wantHeads {
-		if specs[index].ExpectedSHA != want {
-			t.Errorf("reservation %d ExpectedSHA = %q, want %q", index+1, specs[index].ExpectedSHA, want)
-		}
-	}
-	durable.mutex.Lock()
-	firstProposed := durable.mutations["publish_changes\x00publish-1"].ProposedSHA
-	secondProposed := durable.mutations["publish_changes\x00shared"].ProposedSHA
-	durable.mutex.Unlock()
-	if firstProposed != firstHead || secondProposed != secondHead {
-		t.Fatalf("durable proposed publication tips = (%q, %q), want (%q, %q)", firstProposed, secondProposed, firstHead, secondHead)
-	}
-	if specs[4].ExternalService != "github" || specs[4].ExternalResourceID != "9123:omnigrex/issue-12" {
-		t.Fatalf("request_review reservation metadata = %#v", specs[4])
-	}
-	if specs[3].ExternalService != "github" || specs[3].ExternalResourceID != "9123:omnigrex/issue-12:main" {
-		t.Fatalf("open_pr reservation metadata = %#v", specs[3])
-	}
-	for index, spec := range specs {
-		if got, want := strings.Contains(string(spec.Request), `"signature"`), spec.ToolName == mcp.ToolRequestReview; got != want {
-			t.Errorf("reservation %d (%s) signature present = %t, want %t", index+1, spec.ToolName, got, want)
-		}
-	}
-	wantMarker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: "workflow-1", AgentParticipantID: "assignment-1", OperationID: testMutationID(3)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if api.openRequest.Marker != wantMarker || strings.Contains(api.openRequest.Marker, "shared") {
-		t.Fatalf("open Pull Request marker = %q, want reservation identity only", api.openRequest.Marker)
-	}
-	for index, want := range []string{"First", "Second"} {
-		var request struct {
-			Message string `json:"message"`
-		}
-		if err := json.Unmarshal(specs[index].Request, &request); err != nil || request.Message != want {
-			t.Fatalf("reserved publication %d audit summary = %q, %v; want %q", index+1, request.Message, err, want)
-		}
-	}
-}
-
-func TestOversizedCommentBodyReturnsExplicitLengthError(t *testing.T) {
-	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{}
-	backend := &recordingBackend{}
-	gateway := newTestGateway(t, now, durable, backend)
-	registration, err := gateway.Register(validScope(now))
-	if err != nil {
-		t.Fatalf("Register() error = %v", err)
-	}
-	initialize(t, gateway, registration)
-
-	oversized, err := json.Marshal(map[string]string{"operation_id": "too-long", "body": strings.Repeat("x", 70000)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"comment_on_issue","arguments":%s}}`, oversized)
-	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, body))
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"isError":true`) ||
-		!strings.Contains(response.Body.String(), "exceeds GitHub limit") {
-		t.Fatalf("oversized tools/call response = %d %s", response.Code, response.Body.String())
-	}
-	if backend.count() != 0 || len(durable.mutationSpecs()) != 0 {
-		t.Fatalf("oversized body reached dependencies: backend = %d, reservations = %d", backend.count(), len(durable.mutationSpecs()))
-	}
-}
-
 func TestRevocationImmediatelyRejectsTheBearerWithoutDisclosingIt(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	gateway := newTestGateway(t, now, &fakeStore{}, fakeBackend{})
-	registration, err := gateway.Register(validScope(now))
+	gateway := mcptest.NewTestGateway(t, now, &mcptest.LegacyStore{}, mcptest.FakeBackend{})
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
@@ -507,7 +243,7 @@ func TestRevocationImmediatelyRejectsTheBearerWithoutDisclosingIt(t *testing.T) 
 	}
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))
 	if response.Code != http.StatusUnauthorized || strings.Contains(response.Body.String(), bearer) {
 		t.Fatalf("revoked response = %d %q", response.Code, response.Body.String())
 	}
@@ -521,17 +257,17 @@ func TestRevocationReleasesEachGrantExactlyOnceAfterAdmittedCallsDrain(t *testin
 	backend := &releasingBackend{
 		started: make(chan struct{}), executeRelease: make(chan struct{}), released: make(chan mcp.ToolScope, 1),
 	}
-	gateway := newTestGateway(t, now, &fakeStore{}, backend)
-	registration, err := gateway.Register(validScope(now))
+	gateway := mcptest.NewTestGateway(t, now, &mcptest.LegacyStore{}, backend)
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	handlerReturned := make(chan struct{})
 	go func() {
 		body := `{"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"release-after-drain","body":"Wait"}}}`
-		gateway.ServeHTTP(httptest.NewRecorder(), rpcRequest(t, registration, mcp.ProtocolVersion, body))
+		gateway.ServeHTTP(httptest.NewRecorder(), mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 		close(handlerReturned)
 	}()
 	<-backend.started
@@ -569,20 +305,20 @@ func TestRevocationReleasesEachGrantExactlyOnceAfterAdmittedCallsDrain(t *testin
 
 func TestOverlappingSameSessionRegistrationsStaySerializedAndRetireTheirGate(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{}
+	durable := &mcptest.LegacyStore{}
 	backend := &serialBackend{entered: make(chan string, 2), releaseFirst: make(chan struct{})}
-	gateway, err := newLegacyGateway(legacyConfig{
+	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 		Now: func() time.Time { return now },
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	first, err := gateway.Register(validScope(now))
+	first, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("first Register() error = %v", err)
 	}
-	secondScope := validScope(now)
+	secondScope := mcptest.ValidScope(now)
 	secondScope.Lease.ID = "turn-2"
 	secondScope.Lease.JobLease.AgentTurnID = "turn-2"
 	secondScope.Lease.ExecutionEpoch = 5
@@ -591,17 +327,17 @@ func TestOverlappingSameSessionRegistrationsStaySerializedAndRetireTheirGate(t *
 	if err != nil {
 		t.Fatalf("second Register() error = %v", err)
 	}
-	initialize(t, gateway, first)
-	initialize(t, gateway, second)
+	mcptest.Initialize(t, gateway, first)
+	mcptest.Initialize(t, gateway, second)
 
 	call := func(registration mcp.Registration, operationID string, done chan<- struct{}) {
 		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":26,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":%q,"body":"comment"}}}`, operationID)
-		gateway.ServeHTTP(httptest.NewRecorder(), rpcRequest(t, registration, mcp.ProtocolVersion, body))
+		gateway.ServeHTTP(httptest.NewRecorder(), mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 		done <- struct{}{}
 	}
 	done := make(chan struct{}, 2)
 	go call(first, "first-registration", done)
-	if operationID := <-backend.entered; operationID != testMutationID(1) {
+	if operationID := <-backend.entered; operationID != mcptest.MutationID(1) {
 		t.Fatalf("first backend operation = %q", operationID)
 	}
 	go call(second, "second-registration", done)
@@ -614,7 +350,7 @@ func TestOverlappingSameSessionRegistrationsStaySerializedAndRetireTheirGate(t *
 	firstDrained := make(chan error, 1)
 	go func() { firstDrained <- gateway.CloseAndDrain(context.Background(), first) }()
 	close(backend.releaseFirst)
-	if operationID := <-backend.entered; operationID != testMutationID(2) {
+	if operationID := <-backend.entered; operationID != mcptest.MutationID(2) {
 		t.Fatalf("second backend operation = %q", operationID)
 	}
 	if err := <-firstDrained; err != nil {
@@ -639,15 +375,15 @@ func TestRegistrationChurnReturnsGatewayStateToBaseline(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	const registrationCount = 100
 	backend := &releasingBackend{released: make(chan mcp.ToolScope, registrationCount)}
-	gateway, err := newLegacyGateway(legacyConfig{
-		EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: backend,
+	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+		EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: backend,
 		Now: func() time.Time { return now },
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
 	for index := 0; index < registrationCount; index++ {
-		scope := validScope(now)
+		scope := mcptest.ValidScope(now)
 		scope.Lease.ID = fmt.Sprintf("turn-%d", index)
 		scope.Lease.JobLease.AgentTurnID = scope.Lease.ID
 		scope.Lease.ExecutionEpoch = int64(index + 1)
@@ -674,21 +410,21 @@ func TestRegistrationChurnReturnsGatewayStateToBaseline(t *testing.T) {
 
 func TestAmbiguousBackendFailureIsMarkedUnknownWithoutExposingItsCause(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{}
-	backend := &recordingBackend{err: mcp.OutcomeUnknown(errors.New("upstream timeout with bearer super-secret"))}
-	gateway := newTestGateway(t, now, durable, backend)
-	registration, err := gateway.Register(validScope(now))
+	durable := &mcptest.LegacyStore{}
+	backend := &mcptest.RecordingBackend{Err: mcp.OutcomeUnknown(errors.New("upstream timeout with bearer super-secret"))}
+	gateway := mcptest.NewTestGateway(t, now, durable, backend)
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"report_blocked","arguments":{"operation_id":"blocked-1","reason":"Cannot proceed"}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"report_blocked","arguments":{"operation_id":"blocked-1","reason":"Cannot proceed"}}}`))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"isError":true`) || strings.Contains(response.Body.String(), "super-secret") {
 		t.Fatalf("ambiguous mutation response = %d %s", response.Code, response.Body.String())
 	}
-	_, _, completed, failed, unknown := durable.mutationCounts()
+	_, _, completed, failed, unknown := durable.MutationCounts()
 	if completed != 0 || failed != 0 || unknown != 1 {
 		t.Fatalf("ambiguous mutation states = complete %d, fail %d, unknown %d", completed, failed, unknown)
 	}
@@ -699,24 +435,24 @@ func TestAmbiguousBackendFailureIsMarkedUnknownWithoutExposingItsCause(t *testin
 
 func TestAmbiguousReservationFailureDrainsUnresolvedWithoutStartingBackend(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{reserveErr: errors.New("commit acknowledgement database-secret")}
-	backend := &recordingBackend{result: json.RawMessage(`{"comment_id":42}`)}
-	gateway := newTestGateway(t, now, durable, backend)
-	registration, err := gateway.Register(validScope(now))
+	durable := &mcptest.LegacyStore{ReserveErr: errors.New("commit acknowledgement database-secret")}
+	backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{"comment_id":42}`)}
+	gateway := mcptest.NewTestGateway(t, now, durable, backend)
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"ambiguous-reservation","body":"comment"}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"ambiguous-reservation","body":"comment"}}}`))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"isError":true`) || strings.Contains(response.Body.String(), "database-secret") {
 		t.Fatalf("ambiguous reservation response = %d %s", response.Code, response.Body.String())
 	}
-	if backend.count() != 0 {
-		t.Fatalf("backend calls = %d, want zero", backend.count())
+	if backend.Count() != 0 {
+		t.Fatalf("backend calls = %d, want zero", backend.Count())
 	}
-	if state := durable.mutationState("ambiguous-reservation"); state != store.MutationReserved {
+	if state := durable.MutationState("ambiguous-reservation"); state != store.MutationReserved {
 		t.Fatalf("committed mutation state = %s, want %s", state, store.MutationReserved)
 	}
 	assertUnresolvedDrain(t, gateway, registration)
@@ -729,14 +465,14 @@ func TestAdmittedMutationContinuesAfterHTTPRequestCancellation(t *testing.T) {
 	otel.SetTracerProvider(provider)
 	t.Cleanup(func() { otel.SetTracerProvider(previous); _ = provider.Shutdown(context.Background()) })
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{completionObserved: make(chan struct{}, 1)}
+	durable := &mcptest.LegacyStore{CompletionObserved: make(chan struct{}, 1)}
 	backend := &blockingBackend{started: make(chan struct{}), release: make(chan struct{}), contextCanceled: make(chan bool, 1), observedContext: make(chan context.Context, 1)}
-	gateway := newTestGateway(t, now, durable, backend)
-	registration, err := gateway.Register(validScope(now))
+	gateway := mcptest.NewTestGateway(t, now, durable, backend)
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	propagator := propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{})
 	parent := propagator.Extract(context.Background(), propagation.MapCarrier{
@@ -744,7 +480,7 @@ func TestAdmittedMutationContinuesAfterHTTPRequestCancellation(t *testing.T) {
 		"baggage":     "example=value",
 	})
 	ctx, cancel := context.WithCancel(parent)
-	request := rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"detached-1","body":"Still execute"}}}`).WithContext(ctx)
+	request := mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"detached-1","body":"Still execute"}}}`).WithContext(ctx)
 	handlerReturned := make(chan struct{})
 	go func() {
 		gateway.ServeHTTP(httptest.NewRecorder(), request)
@@ -774,7 +510,7 @@ func TestAdmittedMutationContinuesAfterHTTPRequestCancellation(t *testing.T) {
 		t.Fatal("backend operation did not finish")
 	}
 	select {
-	case <-durable.completionObserved:
+	case <-durable.CompletionObserved:
 	case <-time.After(time.Second):
 		t.Fatal("admitted mutation was not completed durably")
 	}
@@ -811,14 +547,14 @@ func TestHTTP200MutationErrorsHaveOperationOutcomes(t *testing.T) {
 			otel.SetTracerProvider(provider)
 			t.Cleanup(func() { otel.SetTracerProvider(previous); _ = provider.Shutdown(context.Background()) })
 			now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-			gateway := newTestGateway(t, now, &fakeStore{reserveErr: test.cause}, fakeBackend{})
-			registration, err := gateway.Register(validScope(now))
+			gateway := mcptest.NewTestGateway(t, now, &mcptest.LegacyStore{ReserveErr: test.cause}, mcptest.FakeBackend{})
+			registration, err := gateway.Register(mcptest.ValidScope(now))
 			if err != nil {
 				t.Fatal(err)
 			}
-			initialize(t, gateway, registration)
+			mcptest.Initialize(t, gateway, registration)
 			response := httptest.NewRecorder()
-			gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"observed-failure","body":"secret-prompt"}}}`))
+			gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"observed-failure","body":"secret-prompt"}}}`))
 			if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"isError":true`) {
 				t.Fatalf("response: %d %s", response.Code, response.Body.String())
 			}
@@ -844,9 +580,9 @@ func TestHTTP200MutationErrorsHaveOperationOutcomes(t *testing.T) {
 
 func TestMutationFenceLossCancelsBackendAndDrainsAsUnresolved(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{unknownErr: errors.New("unknown database-secret")}
+	durable := &mcptest.LegacyStore{UnknownErr: errors.New("unknown database-secret")}
 	backend := &cancelingBackend{started: make(chan struct{}), finished: make(chan struct{})}
-	gateway, err := newLegacyGateway(legacyConfig{
+	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 		MutationFenceCheckInterval: 100 * time.Microsecond,
 		Now:                        func() time.Time { return now },
@@ -855,22 +591,22 @@ func TestMutationFenceLossCancelsBackendAndDrainsAsUnresolved(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	scope := validScope(now)
+	scope := mcptest.ValidScope(now)
 	registration, err := gateway.Register(scope)
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
 	handlerReturned := make(chan struct{})
 	go func() {
 		body := `{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"fence-loss","body":"Wait"}}}`
-		gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, body))
+		gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 		close(handlerReturned)
 	}()
 	<-backend.started
-	durable.setValidateError(store.ErrAgentTurnFenceLost)
+	durable.SetValidateError(store.ErrAgentTurnFenceLost)
 
 	select {
 	case <-backend.finished:
@@ -885,11 +621,11 @@ func TestMutationFenceLossCancelsBackendAndDrainsAsUnresolved(t *testing.T) {
 	if !strings.Contains(response.Body.String(), "mutation durable state is unresolved") || strings.Contains(response.Body.String(), "secret") {
 		t.Fatalf("fence-canceled mutation response = %d %s", response.Code, response.Body.String())
 	}
-	validations := durable.validationLeasesSnapshot()
+	validations := durable.ValidationLeasesSnapshot()
 	if len(validations) < 5 || !reflect.DeepEqual(validations[len(validations)-1], scope.Lease) {
 		t.Fatal("watcher did not validate the exact registered lease")
 	}
-	_, _, _, _, unknown := durable.mutationCounts()
+	_, _, _, _, unknown := durable.MutationCounts()
 	if unknown != 1 {
 		t.Fatalf("MarkMutationUnknown calls = %d, want one", unknown)
 	}
@@ -899,10 +635,10 @@ func TestMutationFenceLossCancelsBackendAndDrainsAsUnresolved(t *testing.T) {
 func TestMutationLifecycleCancellationFinalizesUnknownAndDrains(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	lifecycleValue := &struct{ name string }{"lifecycle-value"}
-	lifecycle, cancelLifecycle := context.WithCancel(context.WithValue(context.Background(), lifecycleContextKey{}, lifecycleValue))
-	durable := &fakeStore{unknownObserved: make(chan mutationContextObservation, 1)}
+	lifecycle, cancelLifecycle := context.WithCancel(context.WithValue(context.Background(), mcptest.LifecycleContextKey{}, lifecycleValue))
+	durable := &mcptest.LegacyStore{UnknownObserved: make(chan mcptest.MutationContextObservation, 1)}
 	backend := &cancelingBackend{started: make(chan struct{}), finished: make(chan struct{})}
-	gateway, err := newLegacyGateway(legacyConfig{
+	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 		LifecycleContext: lifecycle, MutationFenceCheckInterval: time.Hour, MutationFinalizationTimeout: time.Second,
 		Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x36}, 32)),
@@ -910,16 +646,16 @@ func TestMutationLifecycleCancellationFinalizesUnknownAndDrains(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	registration, err := gateway.Register(validScope(now))
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	handlerReturned := make(chan struct{})
 	go func() {
 		body := `{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"lifecycle-cancel","body":"Wait"}}}`
-		gateway.ServeHTTP(httptest.NewRecorder(), rpcRequest(t, registration, mcp.ProtocolVersion, body))
+		gateway.ServeHTTP(httptest.NewRecorder(), mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 		close(handlerReturned)
 	}()
 	<-backend.started
@@ -934,13 +670,13 @@ func TestMutationLifecycleCancellationFinalizesUnknownAndDrains(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("lifecycle-canceled mutation did not finish durable handling")
 	}
-	observation := <-durable.unknownObserved
-	if observation.contextErr != nil || observation.value != lifecycleValue || !observation.hasDeadline {
-		t.Fatalf("UNKNOWN finalization context = error %v, value %#v, deadline %t", observation.contextErr, observation.value, observation.hasDeadline)
+	observation := <-durable.UnknownObserved
+	if observation.ContextErr != nil || observation.Value != lifecycleValue || !observation.HasDeadline {
+		t.Fatalf("UNKNOWN finalization context = error %v, value %#v, deadline %t", observation.ContextErr, observation.Value, observation.HasDeadline)
 	}
-	_, _, _, _, unknown := durable.mutationCounts()
-	if unknown != 1 || durable.mutationState("lifecycle-cancel") != store.MutationUnknown {
-		t.Fatalf("UNKNOWN transition = calls %d, state %s", unknown, durable.mutationState("lifecycle-cancel"))
+	_, _, _, _, unknown := durable.MutationCounts()
+	if unknown != 1 || durable.MutationState("lifecycle-cancel") != store.MutationUnknown {
+		t.Fatalf("UNKNOWN transition = calls %d, state %s", unknown, durable.MutationState("lifecycle-cancel"))
 	}
 	if err := gateway.CloseAndDrain(context.Background(), registration); err != nil {
 		t.Fatalf("CloseAndDrain() error = %v", err)
@@ -949,9 +685,9 @@ func TestMutationLifecycleCancellationFinalizesUnknownAndDrains(t *testing.T) {
 
 func TestMutationOperationDeadlineCancelsBlockedBackendAndPersistsUnknown(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{unknownObserved: make(chan mutationContextObservation, 1)}
+	durable := &mcptest.LegacyStore{UnknownObserved: make(chan mcptest.MutationContextObservation, 1)}
 	backend := &cancelingBackend{started: make(chan struct{}), finished: make(chan struct{})}
-	gateway, err := newLegacyGateway(legacyConfig{
+	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 		MutationOperationTimeout: 50 * time.Millisecond, MutationFenceCheckInterval: time.Hour, MutationFinalizationTimeout: time.Second,
 		Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x38}, 32)),
@@ -959,16 +695,16 @@ func TestMutationOperationDeadlineCancelsBlockedBackendAndPersistsUnknown(t *tes
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	registration, err := gateway.Register(validScope(now))
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	handlerReturned := make(chan struct{})
 	go func() {
 		body := `{"jsonrpc":"2.0","id":28,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"operation-deadline","body":"Wait"}}}`
-		gateway.ServeHTTP(httptest.NewRecorder(), rpcRequest(t, registration, mcp.ProtocolVersion, body))
+		gateway.ServeHTTP(httptest.NewRecorder(), mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 		close(handlerReturned)
 	}()
 	select {
@@ -986,11 +722,11 @@ func TestMutationOperationDeadlineCancelsBlockedBackendAndPersistsUnknown(t *tes
 	case <-time.After(time.Second):
 		t.Fatal("deadline-canceled mutation did not finish")
 	}
-	observation := <-durable.unknownObserved
-	if observation.contextErr != nil || !observation.hasDeadline {
-		t.Fatalf("UNKNOWN finalization context = error %v, deadline %t", observation.contextErr, observation.hasDeadline)
+	observation := <-durable.UnknownObserved
+	if observation.ContextErr != nil || !observation.HasDeadline {
+		t.Fatalf("UNKNOWN finalization context = error %v, deadline %t", observation.ContextErr, observation.HasDeadline)
 	}
-	if state := durable.mutationState("operation-deadline"); state != store.MutationUnknown {
+	if state := durable.MutationState("operation-deadline"); state != store.MutationUnknown {
 		t.Fatalf("deadline-canceled mutation state = %s, want %s", state, store.MutationUnknown)
 	}
 	if err := gateway.CloseAndDrain(context.Background(), registration); err != nil {
@@ -1000,9 +736,9 @@ func TestMutationOperationDeadlineCancelsBlockedBackendAndPersistsUnknown(t *tes
 
 func TestCloseAndDrainCancelsBlockedMutationAndPersistsUnknown(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{unknownObserved: make(chan mutationContextObservation, 1)}
+	durable := &mcptest.LegacyStore{UnknownObserved: make(chan mcptest.MutationContextObservation, 1)}
 	backend := &cancelingBackend{started: make(chan struct{}), finished: make(chan struct{})}
-	gateway, err := newLegacyGateway(legacyConfig{
+	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 		MutationOperationTimeout: time.Hour, MutationFenceCheckInterval: time.Hour, MutationFinalizationTimeout: time.Second,
 		Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x39}, 32)),
@@ -1010,16 +746,16 @@ func TestCloseAndDrainCancelsBlockedMutationAndPersistsUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	registration, err := gateway.Register(validScope(now))
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	handlerReturned := make(chan struct{})
 	go func() {
 		body := `{"jsonrpc":"2.0","id":29,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"drain-cancel","body":"Wait"}}}`
-		gateway.ServeHTTP(httptest.NewRecorder(), rpcRequest(t, registration, mcp.ProtocolVersion, body))
+		gateway.ServeHTTP(httptest.NewRecorder(), mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 		close(handlerReturned)
 	}()
 	select {
@@ -1048,21 +784,21 @@ func TestCloseAndDrainCancelsBlockedMutationAndPersistsUnknown(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("drain-canceled mutation handler did not finish")
 	}
-	observation := <-durable.unknownObserved
-	if observation.contextErr != nil || !observation.hasDeadline {
-		t.Fatalf("UNKNOWN finalization context = error %v, deadline %t", observation.contextErr, observation.hasDeadline)
+	observation := <-durable.UnknownObserved
+	if observation.ContextErr != nil || !observation.HasDeadline {
+		t.Fatalf("UNKNOWN finalization context = error %v, deadline %t", observation.ContextErr, observation.HasDeadline)
 	}
-	if state := durable.mutationState("drain-cancel"); state != store.MutationUnknown {
+	if state := durable.MutationState("drain-cancel"); state != store.MutationUnknown {
 		t.Fatalf("drain-canceled mutation state = %s, want %s", state, store.MutationUnknown)
 	}
 }
 
 func TestSuccessfulShortMutationStopsFenceWatcher(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{}
-	backend := &recordingBackend{result: json.RawMessage(`{"comment_id":42}`)}
+	durable := &mcptest.LegacyStore{}
+	backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{"comment_id":42}`)}
 	const interval = 50 * time.Millisecond
-	gateway, err := newLegacyGateway(legacyConfig{
+	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 		MutationFenceCheckInterval: interval,
 		Now:                        func() time.Time { return now },
@@ -1071,40 +807,40 @@ func TestSuccessfulShortMutationStopsFenceWatcher(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	registration, err := gateway.Register(validScope(now))
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
 	body := `{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"short-success","body":"Done"}}}`
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, body))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 	if response.Code != http.StatusOK || strings.Contains(response.Body.String(), `"isError":true`) {
 		t.Fatalf("mutation response = %d %s", response.Code, response.Body.String())
 	}
-	if got := durable.validationCount(); got != 4 {
+	if got := durable.ValidationCount(); got != 4 {
 		t.Fatalf("ValidateTurnFence calls at completion = %d, want 4", got)
 	}
 	time.Sleep(2 * interval)
-	if got := durable.validationCount(); got != 4 {
+	if got := durable.ValidationCount(); got != 4 {
 		t.Fatalf("stopped watcher made later ValidateTurnFence calls: %d", got)
 	}
 }
 
 func TestCloseAndDrainWaitsForNonCooperativeMutationAfterHTTPRequestCancellation(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{unknownObserved: make(chan mutationContextObservation, 1)}
+	durable := &mcptest.LegacyStore{UnknownObserved: make(chan mcptest.MutationContextObservation, 1)}
 	backend := &blockingBackend{started: make(chan struct{}), release: make(chan struct{}), contextCanceled: make(chan bool, 1)}
-	gateway := newTestGateway(t, now, durable, backend)
-	registration, err := gateway.Register(validScope(now))
+	gateway := mcptest.NewTestGateway(t, now, durable, backend)
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	requestContext, cancelRequest := context.WithCancel(context.Background())
-	request := rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"drain-detached","body":"Still execute"}}}`).WithContext(requestContext)
+	request := mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"drain-detached","body":"Still execute"}}}`).WithContext(requestContext)
 	handlerReturned := make(chan struct{})
 	go func() {
 		gateway.ServeHTTP(httptest.NewRecorder(), request)
@@ -1128,7 +864,7 @@ func TestCloseAndDrainWaitsForNonCooperativeMutationAfterHTTPRequestCancellation
 
 	close(backend.release)
 	select {
-	case <-durable.unknownObserved:
+	case <-durable.UnknownObserved:
 	case <-time.After(time.Second):
 		t.Fatal("canceled mutation was not marked UNKNOWN durably")
 	}
@@ -1147,13 +883,13 @@ func TestCloseAndDrainWaitsForNonCooperativeMutationAfterHTTPRequestCancellation
 
 func TestCloseAndDrainRejectsPostCloseCallsAndIsIdempotent(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	backend := &recordingBackend{result: json.RawMessage(`{"number":12}`)}
-	gateway := newTestGateway(t, now, &fakeStore{}, backend)
-	registration, err := gateway.Register(validScope(now))
+	backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{"number":12}`)}
+	gateway := mcptest.NewTestGateway(t, now, &mcptest.LegacyStore{}, backend)
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	if err := gateway.CloseAndDrain(context.Background(), registration); err != nil {
 		t.Fatalf("CloseAndDrain() error = %v", err)
@@ -1163,29 +899,29 @@ func TestCloseAndDrainRejectsPostCloseCallsAndIsIdempotent(t *testing.T) {
 	}
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"get_issue","arguments":{}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"get_issue","arguments":{}}}`))
 	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("post-close tools/call response = %d %s", response.Code, response.Body.String())
 	}
-	if backend.count() != 0 {
-		t.Fatalf("post-close backend calls = %d, want zero", backend.count())
+	if backend.Count() != 0 {
+		t.Fatalf("post-close backend calls = %d, want zero", backend.Count())
 	}
 }
 
 func TestCloseAndDrainTimeoutDoesNotReauthorizeRegistration(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	backend := &blockingBackend{started: make(chan struct{}), release: make(chan struct{}), contextCanceled: make(chan bool, 1)}
-	gateway := newTestGateway(t, now, &fakeStore{}, backend)
-	registration, err := gateway.Register(validScope(now))
+	gateway := mcptest.NewTestGateway(t, now, &mcptest.LegacyStore{}, backend)
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	handlerReturned := make(chan struct{})
 	go func() {
 		body := `{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"timed-drain","body":"Wait"}}}`
-		gateway.ServeHTTP(httptest.NewRecorder(), rpcRequest(t, registration, mcp.ProtocolVersion, body))
+		gateway.ServeHTTP(httptest.NewRecorder(), mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 		close(handlerReturned)
 	}()
 	<-backend.started
@@ -1211,26 +947,26 @@ func TestCloseAndDrainTimeoutDoesNotReauthorizeRegistration(t *testing.T) {
 
 func TestCloseAndDrainPreventsBackendStartAfterAdmissionClosesDuringReservation(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{
-		reserveStarted: make(chan struct{}), releaseReserve: make(chan struct{}),
-		unknownObserved: make(chan mutationContextObservation, 1),
+	durable := &mcptest.LegacyStore{
+		ReserveStarted: make(chan struct{}), ReleaseReserve: make(chan struct{}),
+		UnknownObserved: make(chan mcptest.MutationContextObservation, 1),
 	}
-	backend := &recordingBackend{result: json.RawMessage(`{"comment_id":99}`)}
-	gateway := newTestGateway(t, now, durable, backend)
-	registration, err := gateway.Register(validScope(now))
+	backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{"comment_id":99}`)}
+	gateway := mcptest.NewTestGateway(t, now, durable, backend)
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
 	handlerReturned := make(chan struct{})
 	go func() {
 		body := `{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"closing-reservation","body":"Wait"}}}`
-		gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, body))
+		gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 		close(handlerReturned)
 	}()
-	<-durable.reserveStarted
+	<-durable.ReserveStarted
 
 	drained := make(chan error, 1)
 	go func() { drained <- gateway.CloseAndDrain(context.Background(), registration) }()
@@ -1239,9 +975,9 @@ func TestCloseAndDrainPreventsBackendStartAfterAdmissionClosesDuringReservation(
 		t.Fatalf("CloseAndDrain() returned while durable reservation was in progress: %v", err)
 	case <-time.After(100 * time.Millisecond):
 	}
-	close(durable.releaseReserve)
+	close(durable.ReleaseReserve)
 	select {
-	case <-durable.unknownObserved:
+	case <-durable.UnknownObserved:
 	case <-time.After(time.Second):
 		t.Fatal("closed-admission reservation was not marked UNKNOWN")
 	}
@@ -1261,10 +997,10 @@ func TestCloseAndDrainPreventsBackendStartAfterAdmissionClosesDuringReservation(
 	if !strings.Contains(response.Body.String(), `"isError":true`) {
 		t.Fatalf("mutation response = %d %s", response.Code, response.Body.String())
 	}
-	if backend.count() != 0 {
-		t.Fatalf("backend calls after admission closed = %d, want zero", backend.count())
+	if backend.Count() != 0 {
+		t.Fatalf("backend calls after admission closed = %d, want zero", backend.Count())
 	}
-	reserved, started, completed, failed, unknown := durable.mutationCounts()
+	reserved, started, completed, failed, unknown := durable.MutationCounts()
 	if reserved != 1 || started != 1 || completed != 0 || failed != 0 || unknown != 1 {
 		t.Fatalf("mutation lifecycle counts = reserve %d, start %d, complete %d, fail %d, unknown %d", reserved, started, completed, failed, unknown)
 	}
@@ -1272,23 +1008,23 @@ func TestCloseAndDrainPreventsBackendStartAfterAdmissionClosesDuringReservation(
 
 func TestMutationsAreSerializedPerAgentSession(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{}
+	durable := &mcptest.LegacyStore{}
 	backend := &serialBackend{entered: make(chan string, 2), releaseFirst: make(chan struct{})}
-	gateway := newTestGateway(t, now, durable, backend)
-	registration, err := gateway.Register(validScope(now))
+	gateway := mcptest.NewTestGateway(t, now, durable, backend)
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	call := func(operationID string, done chan<- struct{}) {
 		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":%q,"body":"comment"}}}`, operationID)
-		gateway.ServeHTTP(httptest.NewRecorder(), rpcRequest(t, registration, mcp.ProtocolVersion, body))
+		gateway.ServeHTTP(httptest.NewRecorder(), mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 		done <- struct{}{}
 	}
 	done := make(chan struct{}, 2)
 	go call("first", done)
-	if operationID := <-backend.entered; operationID != testMutationID(1) {
+	if operationID := <-backend.entered; operationID != mcptest.MutationID(1) {
 		t.Fatalf("first backend operation = %q", operationID)
 	}
 	go call("second", done)
@@ -1297,12 +1033,12 @@ func TestMutationsAreSerializedPerAgentSession(t *testing.T) {
 		t.Fatalf("operation %q entered while first mutation was active", operationID)
 	case <-time.After(100 * time.Millisecond):
 	}
-	_, started, _, _, _ := durable.mutationCounts()
+	_, started, _, _, _ := durable.MutationCounts()
 	if started != 1 {
 		t.Fatalf("started mutations before release = %d, want 1", started)
 	}
 	close(backend.releaseFirst)
-	if operationID := <-backend.entered; operationID != testMutationID(2) {
+	if operationID := <-backend.entered; operationID != mcptest.MutationID(2) {
 		t.Fatalf("second backend operation = %q", operationID)
 	}
 	for range 2 {
@@ -1316,15 +1052,15 @@ func TestMutationsAreSerializedPerAgentSession(t *testing.T) {
 
 func TestEveryListedOperationRevalidatesTheTurnFence(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{}
-	backend := &recordingBackend{}
-	gateway := newTestGateway(t, now, durable, backend)
-	registration, err := gateway.Register(validScope(now))
+	durable := &mcptest.LegacyStore{}
+	backend := &mcptest.RecordingBackend{}
+	gateway := mcptest.NewTestGateway(t, now, durable, backend)
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
-	durable.setValidateError(store.ErrAgentTurnFenceLost)
+	mcptest.Initialize(t, gateway, registration)
+	durable.SetValidateError(store.ErrAgentTurnFenceLost)
 
 	requests := []string{
 		`{"jsonrpc":"2.0","id":8,"method":"tools/list","params":{}}`,
@@ -1332,20 +1068,20 @@ func TestEveryListedOperationRevalidatesTheTurnFence(t *testing.T) {
 	}
 	for _, body := range requests {
 		response := httptest.NewRecorder()
-		gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, body))
+		gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 		if response.Code != http.StatusUnauthorized || strings.Contains(response.Body.String(), "lease-secret") {
 			t.Fatalf("stale fence response = %d %s", response.Code, response.Body.String())
 		}
 	}
-	if durable.validationCount() != 4 || backend.count() != 0 {
-		t.Fatalf("stale fence calls = %d, backend calls = %d", durable.validationCount(), backend.count())
+	if durable.ValidationCount() != 4 || backend.Count() != 0 {
+		t.Fatalf("stale fence calls = %d, backend calls = %d", durable.ValidationCount(), backend.Count())
 	}
 }
 
 func TestTransportRejectsOriginAndInvalidContentNegotiation(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	gateway := newTestGateway(t, now, &fakeStore{}, fakeBackend{})
-	registration, err := gateway.Register(validScope(now))
+	gateway := mcptest.NewTestGateway(t, now, &mcptest.LegacyStore{}, mcptest.FakeBackend{})
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
@@ -1362,7 +1098,7 @@ func TestTransportRejectsOriginAndInvalidContentNegotiation(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			request := rpcRequest(t, registration, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+			request := mcptest.RPCRequest(t, registration, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
 			test.mutate(request)
 			response := httptest.NewRecorder()
 			gateway.ServeHTTP(response, request)
@@ -1375,19 +1111,19 @@ func TestTransportRejectsOriginAndInvalidContentNegotiation(t *testing.T) {
 
 func TestTransportRejectsOversizedRequests(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	gateway, err := newLegacyGateway(legacyConfig{
-		EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: fakeBackend{},
+	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+		EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: mcptest.FakeBackend{},
 		MaxRequestBytes: 128, Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x44}, 32)),
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	registration, err := gateway.Register(validScope(now))
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
 
-	oversized := rpcRequest(t, registration, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"padding":"`+strings.Repeat("x", 256)+`"}}`)
+	oversized := mcptest.RPCRequest(t, registration, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"padding":"`+strings.Repeat("x", 256)+`"}}`)
 	response := httptest.NewRecorder()
 	gateway.ServeHTTP(response, oversized)
 	if response.Code != http.StatusRequestEntityTooLarge {
@@ -1399,8 +1135,8 @@ func TestTransportRejectsOversizedRequests(t *testing.T) {
 func TestNewRejectsInvalidMutationFenceCheckInterval(t *testing.T) {
 	const maximum = 365 * 24 * time.Hour
 	for _, interval := range []time.Duration{-time.Second, time.Nanosecond, maximum + time.Microsecond} {
-		_, err := newLegacyGateway(legacyConfig{
-			EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: fakeBackend{},
+		_, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+			EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: mcptest.FakeBackend{},
 			MutationFenceCheckInterval: interval,
 		})
 		if !errors.Is(err, mcp.ErrInvalidConfiguration) {
@@ -1409,8 +1145,8 @@ func TestNewRejectsInvalidMutationFenceCheckInterval(t *testing.T) {
 	}
 
 	for _, interval := range []time.Duration{0, time.Microsecond, maximum} {
-		if _, err := newLegacyGateway(legacyConfig{
-			EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: fakeBackend{},
+		if _, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+			EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: mcptest.FakeBackend{},
 			MutationFenceCheckInterval: interval,
 		}); err != nil {
 			t.Errorf("New() interval %s error = %v", interval, err)
@@ -1421,8 +1157,8 @@ func TestNewRejectsInvalidMutationFenceCheckInterval(t *testing.T) {
 func TestNewRejectsInvalidMutationFinalizationTimeout(t *testing.T) {
 	const maximum = 365 * 24 * time.Hour
 	for _, timeout := range []time.Duration{-time.Second, time.Nanosecond, maximum + time.Microsecond} {
-		_, err := newLegacyGateway(legacyConfig{
-			EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: fakeBackend{},
+		_, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+			EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: mcptest.FakeBackend{},
 			MutationFinalizationTimeout: timeout,
 		})
 		if !errors.Is(err, mcp.ErrInvalidConfiguration) {
@@ -1431,8 +1167,8 @@ func TestNewRejectsInvalidMutationFinalizationTimeout(t *testing.T) {
 	}
 
 	for _, timeout := range []time.Duration{0, time.Microsecond, maximum} {
-		if _, err := newLegacyGateway(legacyConfig{
-			EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: fakeBackend{},
+		if _, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+			EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: mcptest.FakeBackend{},
 			MutationFinalizationTimeout: timeout,
 		}); err != nil {
 			t.Errorf("New() timeout %s error = %v", timeout, err)
@@ -1443,8 +1179,8 @@ func TestNewRejectsInvalidMutationFinalizationTimeout(t *testing.T) {
 func TestNewRejectsInvalidMutationOperationTimeout(t *testing.T) {
 	const maximum = 365 * 24 * time.Hour
 	for _, timeout := range []time.Duration{-time.Second, time.Nanosecond, maximum + time.Microsecond} {
-		_, err := newLegacyGateway(legacyConfig{
-			EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: fakeBackend{},
+		_, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+			EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: mcptest.FakeBackend{},
 			MutationOperationTimeout: timeout,
 		})
 		if !errors.Is(err, mcp.ErrInvalidConfiguration) {
@@ -1453,8 +1189,8 @@ func TestNewRejectsInvalidMutationOperationTimeout(t *testing.T) {
 	}
 
 	for _, timeout := range []time.Duration{0, time.Microsecond, maximum} {
-		if _, err := newLegacyGateway(legacyConfig{
-			EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: fakeBackend{},
+		if _, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+			EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: mcptest.FakeBackend{},
 			MutationOperationTimeout: timeout,
 		}); err != nil {
 			t.Errorf("New() timeout %s error = %v", timeout, err)
@@ -1476,22 +1212,22 @@ func TestRegisteredTokenIsAcceptedOnlyBeforeItsExpiry(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			current := now
 
-			durable := &fakeStore{}
-			gateway, err := newLegacyGateway(legacyConfig{
-				EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: fakeBackend{},
+			durable := &mcptest.LegacyStore{}
+			gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+				EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: mcptest.FakeBackend{},
 				Now: func() time.Time { return current }, Random: bytes.NewReader(bytes.Repeat([]byte{0x45}, 32)),
 			})
 			if err != nil {
 				t.Fatalf("New() error = %v", err)
 			}
-			registration, err := gateway.Register(validScope(now))
+			registration, err := gateway.Register(mcptest.ValidScope(now))
 			if err != nil {
 				t.Fatalf("Register() error = %v", err)
 			}
 
 			current = test.current
 			response := httptest.NewRecorder()
-			gateway.ServeHTTP(response, rpcRequest(t, registration, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"omnigrex-pi","version":"1.0.4"}}}`))
+			gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"omnigrex-pi","version":"1.0.4"}}}`))
 			if response.Code != test.want {
 				t.Fatalf("initialize status = %d, want %d; body = %s", response.Code, test.want, response.Body.String())
 			}
@@ -1499,8 +1235,8 @@ func TestRegisteredTokenIsAcceptedOnlyBeforeItsExpiry(t *testing.T) {
 			if test.want == http.StatusUnauthorized {
 				wantValidations = 0
 			}
-			if durable.validationCount() != wantValidations {
-				t.Fatalf("ValidateTurnFence calls = %d, want %d", durable.validationCount(), wantValidations)
+			if durable.ValidationCount() != wantValidations {
+				t.Fatalf("ValidateTurnFence calls = %d, want %d", durable.ValidationCount(), wantValidations)
 			}
 		})
 	}
@@ -1509,15 +1245,15 @@ func TestRegisteredTokenIsAcceptedOnlyBeforeItsExpiry(t *testing.T) {
 func TestRenewedRegistrationIsAcceptedPastItsOriginalExpiry(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	current := now
-	durable := &fakeStore{}
-	gateway, err := newLegacyGateway(legacyConfig{
-		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: fakeBackend{},
+	durable := &mcptest.LegacyStore{}
+	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: mcptest.FakeBackend{},
 		Now: func() time.Time { return current }, Random: bytes.NewReader(bytes.Repeat([]byte{0x46}, 32)),
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	registration, err := gateway.Register(validScope(now))
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
@@ -1527,7 +1263,7 @@ func TestRenewedRegistrationIsAcceptedPastItsOriginalExpiry(t *testing.T) {
 
 	current = now.Add(90 * time.Minute)
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"omnigrex-pi","version":"1.0.4"}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"omnigrex-pi","version":"1.0.4"}}}`))
 	if response.Code != http.StatusOK {
 		t.Fatalf("renewed initialize status = %d, body = %s", response.Code, response.Body.String())
 	}
@@ -1535,8 +1271,8 @@ func TestRenewedRegistrationIsAcceptedPastItsOriginalExpiry(t *testing.T) {
 
 func TestRenewRejectsStaleRegistration(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	gateway := newTestGateway(t, now, &fakeStore{}, fakeBackend{})
-	registration, err := gateway.Register(validScope(now))
+	gateway := mcptest.NewTestGateway(t, now, &mcptest.LegacyStore{}, mcptest.FakeBackend{})
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
@@ -1550,40 +1286,40 @@ func TestRenewRejectsStaleRegistration(t *testing.T) {
 
 func TestInitializeRejectsTokenWhenStoreFenceIsStale(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{validateErr: errors.New("store-secret stale fence")}
-	gateway := newTestGateway(t, now, durable, fakeBackend{})
-	registration, err := gateway.Register(validScope(now))
+	durable := &mcptest.LegacyStore{ValidateErr: errors.New("store-secret stale fence")}
+	gateway := mcptest.NewTestGateway(t, now, durable, mcptest.FakeBackend{})
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"omnigrex-pi","version":"1.0.4"}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"omnigrex-pi","version":"1.0.4"}}}`))
 	if response.Code != http.StatusUnauthorized || strings.Contains(response.Body.String(), "store-secret") {
 		t.Fatalf("stale initialize response = %d, body = %s", response.Code, response.Body.String())
 	}
-	if durable.validationCount() != 1 {
-		t.Fatalf("ValidateTurnFence calls = %d, want one", durable.validationCount())
+	if durable.ValidationCount() != 1 {
+		t.Fatalf("ValidateTurnFence calls = %d, want one", durable.ValidationCount())
 	}
 }
 
 func TestKnownBackendMutationFailureIsDurablyFailed(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{}
-	backend := &recordingBackend{err: errors.New("credential-bearing backend detail")}
-	gateway := newTestGateway(t, now, durable, backend)
-	registration, err := gateway.Register(validScope(now))
+	durable := &mcptest.LegacyStore{}
+	backend := &mcptest.RecordingBackend{Err: errors.New("credential-bearing backend detail")}
+	gateway := mcptest.NewTestGateway(t, now, durable, backend)
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"known-failure","body":"comment"}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"known-failure","body":"comment"}}}`))
 	if !strings.Contains(response.Body.String(), `"isError":true`) || strings.Contains(response.Body.String(), "credential-bearing") {
 		t.Fatalf("known failure response = %s", response.Body.String())
 	}
-	_, _, completed, failed, unknown := durable.mutationCounts()
+	_, _, completed, failed, unknown := durable.MutationCounts()
 	if completed != 0 || failed != 1 || unknown != 0 {
 		t.Fatalf("known failure states = complete %d, fail %d, unknown %d", completed, failed, unknown)
 	}
@@ -1594,233 +1330,68 @@ func TestKnownBackendMutationFailureIsDurablyFailed(t *testing.T) {
 
 func TestKnownBackendPreconditionHasDurableFailureCode(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{}
-	gateway := newTestGateway(t, now, durable, &recordingBackend{err: mcp.ErrToolPrecondition})
-	registration, err := gateway.Register(validScope(now))
+	durable := &mcptest.LegacyStore{}
+	gateway := mcptest.NewTestGateway(t, now, durable, &mcptest.RecordingBackend{Err: mcp.ErrToolPrecondition})
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatal(err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion,
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion,
 		`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"precondition","body":"Update"}}}`))
-	if durable.failureReason() != "tool_precondition_failed" || !strings.Contains(response.Body.String(), "tool precondition failed") {
-		t.Fatalf("backend precondition = %q, response %s", durable.failureReason(), response.Body)
-	}
-}
-
-func TestPublicationHeadConflictHasDurableAndSafeDiagnosis(t *testing.T) {
-	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
-		GitHub: &backendGitHub{}, Credentials: &backendCredentials{developer: "developer-secret"},
-		Publisher: &backendPublisher{err: fmt.Errorf("%w: credential-bearing git output", &workspace.UnexpectedHeadError{
-			Expected: productionHeadSHA, Actual: advancedHeadSHA, Branch: "refs/heads/omnigrex/issue-12",
-		})},
-		Workflow: &backendWorkflow{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var logs bytes.Buffer
-	gateway, err := newLegacyGateway(legacyConfig{
-		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
-		Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Now: func() time.Time { return now },
-		Random: bytes.NewReader(bytes.Repeat([]byte{0x21}, 32)),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	scope := validScope(now)
-	scope.HeadSHA = productionHeadSHA
-	registration, err := gateway.Register(scope)
-	if err != nil {
-		t.Fatal(err)
-	}
-	initialize(t, gateway, registration)
-	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion,
-		`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"publish_changes","arguments":{"operation_id":"publish-conflict","message":"Publish"}}}`))
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "publication remote head mismatch") ||
-		!strings.Contains(response.Body.String(), productionHeadSHA) || !strings.Contains(response.Body.String(), advancedHeadSHA) ||
-		!strings.Contains(durable.failureReason(), "publication_remote_head_mismatch") ||
-		!strings.Contains(durable.failureReason(), "expected_sha="+productionHeadSHA) ||
-		!strings.Contains(durable.failureReason(), "observed_sha="+advancedHeadSHA) ||
-		!strings.Contains(logs.String(), `"failure_code":"publication_remote_head_mismatch"`) ||
-		!strings.Contains(logs.String(), `"operation_id":"publish-conflict"`) {
-		t.Fatalf("publication failure = %s, durable %q, log %s", response.Body, durable.failureReason(), logs.String())
-	}
-	if strings.Contains(response.Body.String()+durable.failureReason()+logs.String(), "credential-bearing") ||
-		strings.Contains(response.Body.String()+durable.failureReason()+logs.String(), "developer-secret") {
-		t.Fatal("publication failure exposed backend output or credential")
-	}
-	replayed := httptest.NewRecorder()
-	gateway.ServeHTTP(replayed, rpcRequest(t, registration, mcp.ProtocolVersion,
-		`{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"publish_changes","arguments":{"operation_id":"publish-conflict","message":"Publish"}}}`))
-	_, started, _, failed, _ := durable.mutationCounts()
-	if !strings.Contains(replayed.Body.String(), "publication remote head mismatch") ||
-		!strings.Contains(replayed.Body.String(), "expected_sha="+productionHeadSHA) ||
-		!strings.Contains(replayed.Body.String(), "observed_sha="+advancedHeadSHA) || started != 1 || failed != 1 {
-		t.Fatalf("cached publication failure = %s, starts %d, failures %d", replayed.Body, started, failed)
-	}
-}
-
-func TestGitHubRejectionExposesOnlySafeStatusAndRequestID(t *testing.T) {
-	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
-		GitHub:      &backendGitHub{mutationErr: &githubapi.APIError{StatusCode: 422, RequestID: "GH-123", Message: "credential-bearing GitHub detail"}},
-		Credentials: &backendCredentials{developer: "developer-secret"},
-		Publisher:   &backendPublisher{}, Workflow: &backendWorkflow{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var logs bytes.Buffer
-	gateway, err := newLegacyGateway(legacyConfig{
-		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
-		Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Now: func() time.Time { return now },
-		Random: bytes.NewReader(bytes.Repeat([]byte{0x22}, 32)),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	scope := validScope(now)
-	scope.HeadSHA = productionHeadSHA
-	registration, err := gateway.Register(scope)
-	if err != nil {
-		t.Fatal(err)
-	}
-	initialize(t, gateway, registration)
-	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion,
-		`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"open_pr","arguments":{"operation_id":"open-1","title":"Fix","body":"Ready"}}}`))
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "GitHub rejected the mutation") ||
-		!strings.Contains(response.Body.String(), "http_status=422") || !strings.Contains(response.Body.String(), "GH-123") ||
-		!strings.Contains(durable.failureReason(), "github_request_rejected") ||
-		!strings.Contains(durable.failureReason(), "http_status=422") ||
-		!strings.Contains(durable.failureReason(), "request_id=GH-123") ||
-		!strings.Contains(logs.String(), `"github_http_status":422`) || !strings.Contains(logs.String(), `"github_request_id":"GH-123"`) {
-		t.Fatalf("GitHub rejection = %s, durable %q, log %s", response.Body, durable.failureReason(), logs.String())
-	}
-	if strings.Contains(response.Body.String()+durable.failureReason()+logs.String(), "credential-bearing") ||
-		strings.Contains(response.Body.String()+durable.failureReason()+logs.String(), "developer-secret") {
-		t.Fatal("GitHub rejection exposed raw response or credential")
-	}
-	replayed := httptest.NewRecorder()
-	gateway.ServeHTTP(replayed, rpcRequest(t, registration, mcp.ProtocolVersion,
-		`{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"open_pr","arguments":{"operation_id":"open-1","title":"Fix","body":"Ready"}}}`))
-	_, started, _, failed, _ := durable.mutationCounts()
-	if !strings.Contains(replayed.Body.String(), "GitHub rejected the mutation") ||
-		!strings.Contains(replayed.Body.String(), "http_status=422") || !strings.Contains(replayed.Body.String(), "GH-123") ||
-		started != 1 || failed != 1 {
-		t.Fatalf("cached GitHub rejection = %s, starts %d, failures %d", replayed.Body, started, failed)
+	if durable.FailureReason() != "tool_precondition_failed" || !strings.Contains(response.Body.String(), "tool precondition failed") {
+		t.Fatalf("backend precondition = %q, response %s", durable.FailureReason(), response.Body)
 	}
 }
 
 func TestCachedFailureNeverReturnsUnrecognizedDurableErrorText(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{mutations: map[string]store.MutationReservation{
+	durable := &mcptest.LegacyStore{Mutations: map[string]store.MutationReservation{
 		"comment_on_issue\x00historical": {
-			ID: testMutationID(1), AgentTurnID: "turn-1", ExecutionEpoch: 4,
+			ID: mcptest.MutationID(1), AgentTurnID: "turn-1", ExecutionEpoch: 4,
 			OperationID: "historical", ToolName: mcp.ToolCommentOnIssue, State: store.MutationFailed,
 			LastError: "github_request_rejected http_status=422 request_id=GH-123 credential-sentinel",
 		},
 	}}
-	backend := &recordingBackend{result: json.RawMessage(`{"comment_id":1}`)}
-	gateway := newTestGateway(t, now, durable, backend)
-	registration, err := gateway.Register(validScope(now))
+	backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{"comment_id":1}`)}
+	gateway := mcptest.NewTestGateway(t, now, durable, backend)
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatal(err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion,
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion,
 		`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"historical","body":"Update"}}}`))
-	if !strings.Contains(response.Body.String(), "mutation previously failed") || strings.Contains(response.Body.String(), "credential-sentinel") || backend.count() != 0 {
-		t.Fatalf("unrecognized cached failure response = %s, backend calls %d", response.Body, backend.count())
-	}
-}
-
-func TestReviewHeadObservationFailureRetainsSafeGitHubDiagnostics(t *testing.T) {
-	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	for _, test := range []struct {
-		name string
-		err  error
-		want int
-	}{
-		{name: "not found", err: &githubapi.APIError{StatusCode: 404, RequestID: "GH-READ-1", Message: "credential-bearing GitHub detail"}, want: 404},
-		{name: "permission wrapper", err: &githubapi.PermissionError{APIError: &githubapi.APIError{StatusCode: 403, RequestID: "GH-READ-1", Message: "credential-bearing GitHub detail"}}, want: 403},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			durable := &fakeStore{}
-			backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
-				GitHub: &backendGitHub{readErr: test.err}, Credentials: &backendCredentials{developer: "developer-secret"},
-				Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			var logs bytes.Buffer
-			gateway, err := newLegacyGateway(legacyConfig{
-				EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
-				Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Now: func() time.Time { return now },
-				Random: bytes.NewReader(bytes.Repeat([]byte{0x23}, 32)),
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			scope := validScope(now)
-			scope.HeadSHA = productionHeadSHA
-			scope.PullRequest = &mcp.PullRequestScope{ID: 654, Number: 23}
-			registration, err := gateway.Register(scope)
-			if err != nil {
-				t.Fatal(err)
-			}
-			initialize(t, gateway, registration)
-			response := httptest.NewRecorder()
-			gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion,
-				`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"request_review","arguments":{"operation_id":"review-1","summary":"Ready"}}}`))
-			wantStatus := fmt.Sprintf("http_status=%d", test.want)
-			if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "could not verify the Pull Request head") ||
-				!strings.Contains(response.Body.String(), wantStatus) || !strings.Contains(response.Body.String(), "GH-READ-1") ||
-				!strings.Contains(durable.failureReason(), "github_observation_unavailable") ||
-				!strings.Contains(durable.failureReason(), wantStatus) || !strings.Contains(durable.failureReason(), "request_id=GH-READ-1") ||
-				!strings.Contains(logs.String(), `"github_http_status":`+fmt.Sprint(test.want)) ||
-				!strings.Contains(logs.String(), `"github_request_id":"GH-READ-1"`) {
-				t.Fatalf("review head read failure = %s, durable %q, log %s", response.Body, durable.failureReason(), logs.String())
-			}
-			if strings.Contains(response.Body.String()+durable.failureReason()+logs.String(), "credential-bearing") ||
-				strings.Contains(response.Body.String()+durable.failureReason()+logs.String(), "developer-secret") {
-				t.Fatal("GitHub read failure exposed raw response or credential")
-			}
-		})
+	if !strings.Contains(response.Body.String(), "mutation previously failed") || strings.Contains(response.Body.String(), "credential-sentinel") || backend.Count() != 0 {
+		t.Fatalf("unrecognized cached failure response = %s, backend calls %d", response.Body, backend.Count())
 	}
 }
 
 func TestStartFailureIsUnresolvedWhenFailureTransitionCannotBeRecorded(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{
-		startErr: errors.New("start database-secret"),
-		failErr:  errors.New("fail database-secret"),
+	durable := &mcptest.LegacyStore{
+		StartErr: errors.New("start database-secret"),
+		FailErr:  errors.New("fail database-secret"),
 	}
-	backend := &recordingBackend{result: json.RawMessage(`{"comment_id":42}`)}
-	gateway := newTestGateway(t, now, durable, backend)
-	registration, err := gateway.Register(validScope(now))
+	backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{"comment_id":42}`)}
+	gateway := mcptest.NewTestGateway(t, now, durable, backend)
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"start-persistence-failure","body":"comment"}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"start-persistence-failure","body":"comment"}}}`))
 	if !strings.Contains(response.Body.String(), `mutation durable state is unresolved`) || strings.Contains(response.Body.String(), "database-secret") {
 		t.Fatalf("transition failure response = %s", response.Body.String())
 	}
-	if backend.count() != 0 {
-		t.Fatalf("backend calls = %d, want zero", backend.count())
+	if backend.Count() != 0 {
+		t.Fatalf("backend calls = %d, want zero", backend.Count())
 	}
-	_, _, _, failed, _ := durable.mutationCounts()
+	_, _, _, failed, _ := durable.MutationCounts()
 	if failed != 1 {
 		t.Fatalf("FailMutation calls = %d, want one", failed)
 	}
@@ -1834,21 +1405,21 @@ func TestStartFailureIsUnresolvedWhenFailureTransitionCannotBeRecorded(t *testin
 
 func TestAmbiguousMutationReportsUnresolvedDurableStateWhenMarkUnknownFails(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{unknownErr: errors.New("unknown database-secret")}
-	backend := &recordingBackend{err: mcp.OutcomeUnknown(errors.New("backend-secret timeout"))}
-	gateway := newTestGateway(t, now, durable, backend)
-	registration, err := gateway.Register(validScope(now))
+	durable := &mcptest.LegacyStore{UnknownErr: errors.New("unknown database-secret")}
+	backend := &mcptest.RecordingBackend{Err: mcp.OutcomeUnknown(errors.New("backend-secret timeout"))}
+	gateway := mcptest.NewTestGateway(t, now, durable, backend)
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"mark-unknown-failure","body":"comment"}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"mark-unknown-failure","body":"comment"}}}`))
 	if !strings.Contains(response.Body.String(), `mutation durable state is unresolved`) || strings.Contains(response.Body.String(), "secret") {
 		t.Fatalf("MarkMutationUnknown failure response = %s", response.Body.String())
 	}
-	_, _, _, _, unknown := durable.mutationCounts()
+	_, _, _, _, unknown := durable.MutationCounts()
 	if unknown != 1 {
 		t.Fatalf("MarkMutationUnknown calls = %d, want one", unknown)
 	}
@@ -1857,21 +1428,21 @@ func TestAmbiguousMutationReportsUnresolvedDurableStateWhenMarkUnknownFails(t *t
 
 func TestKnownMutationFailureReportsUnresolvedDurableStateWhenFailTransitionFails(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{failErr: errors.New("fail database-secret")}
-	backend := &recordingBackend{err: errors.New("backend-secret rejection")}
-	gateway := newTestGateway(t, now, durable, backend)
-	registration, err := gateway.Register(validScope(now))
+	durable := &mcptest.LegacyStore{FailErr: errors.New("fail database-secret")}
+	backend := &mcptest.RecordingBackend{Err: errors.New("backend-secret rejection")}
+	gateway := mcptest.NewTestGateway(t, now, durable, backend)
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"fail-persistence-failure","body":"comment"}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"fail-persistence-failure","body":"comment"}}}`))
 	if !strings.Contains(response.Body.String(), `mutation durable state is unresolved`) || strings.Contains(response.Body.String(), "secret") {
 		t.Fatalf("FailMutation failure response = %s", response.Body.String())
 	}
-	_, _, _, failed, _ := durable.mutationCounts()
+	_, _, _, failed, _ := durable.MutationCounts()
 	if failed != 1 {
 		t.Fatalf("FailMutation calls = %d, want one", failed)
 	}
@@ -1880,24 +1451,24 @@ func TestKnownMutationFailureReportsUnresolvedDurableStateWhenFailTransitionFail
 
 func TestCompletionFailureReportsUnresolvedDurableStateWhenMarkUnknownAlsoFails(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{
-		completeErr: errors.New("complete database-secret"),
-		unknownErr:  errors.New("unknown database-secret"),
+	durable := &mcptest.LegacyStore{
+		CompleteErr: errors.New("complete database-secret"),
+		UnknownErr:  errors.New("unknown database-secret"),
 	}
-	backend := &recordingBackend{result: json.RawMessage(`{"comment_id":42}`)}
-	gateway := newTestGateway(t, now, durable, backend)
-	registration, err := gateway.Register(validScope(now))
+	backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{"comment_id":42}`)}
+	gateway := mcptest.NewTestGateway(t, now, durable, backend)
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"complete-mark-unknown-failure","body":"comment"}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"complete-mark-unknown-failure","body":"comment"}}}`))
 	if !strings.Contains(response.Body.String(), `mutation durable state is unresolved`) || strings.Contains(response.Body.String(), "secret") {
 		t.Fatalf("completion transition failure response = %s", response.Body.String())
 	}
-	_, _, completed, _, unknown := durable.mutationCounts()
+	_, _, completed, _, unknown := durable.MutationCounts()
 	if completed != 1 || unknown != 1 {
 		t.Fatalf("transition calls = complete %d, unknown %d; want one each", completed, unknown)
 	}
@@ -1906,24 +1477,24 @@ func TestCompletionFailureReportsUnresolvedDurableStateWhenMarkUnknownAlsoFails(
 
 func TestCloseAndDrainAggregatesUnresolvedStatusAcrossAdmittedMutations(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &fakeStore{failErr: errors.New("first transition database-secret")}
-	backend := &recordingBackend{err: errors.New("known backend failure")}
-	gateway := newTestGateway(t, now, durable, backend)
-	registration, err := gateway.Register(validScope(now))
+	durable := &mcptest.LegacyStore{FailErr: errors.New("first transition database-secret")}
+	backend := &mcptest.RecordingBackend{Err: errors.New("known backend failure")}
+	gateway := mcptest.NewTestGateway(t, now, durable, backend)
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 
 	for index := 1; index <= 2; index++ {
 		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"aggregate-%d","body":"comment"}}}`, index, index)
 		response := httptest.NewRecorder()
-		gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, body))
+		gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"isError":true`) {
 			t.Fatalf("mutation %d response = %d %s", index, response.Code, response.Body.String())
 		}
 		if index == 1 {
-			durable.setFailError(nil)
+			durable.SetFailError(nil)
 		}
 	}
 
@@ -1932,10 +1503,10 @@ func TestCloseAndDrainAggregatesUnresolvedStatusAcrossAdmittedMutations(t *testi
 
 func TestRegistrationProvidesAuthenticatedPiMCPInitialization(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	gateway, err := newLegacyGateway(legacyConfig{
+	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
 		EndpointURL: "https://gateway.internal/mcp",
-		Store:       &fakeStore{},
-		Backend:     fakeBackend{},
+		Store:       &mcptest.LegacyStore{},
+		Backend:     mcptest.FakeBackend{},
 		Now:         func() time.Time { return now },
 		Random:      bytes.NewReader(bytes.Repeat([]byte{0x5a}, 32)),
 	})
@@ -1943,7 +1514,7 @@ func TestRegistrationProvidesAuthenticatedPiMCPInitialization(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 
-	registration, err := gateway.Register(validScope(now))
+	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
@@ -1954,7 +1525,7 @@ func TestRegistrationProvidesAuthenticatedPiMCPInitialization(t *testing.T) {
 		t.Fatalf("MCP Authorization header = %#v", registration.Server.Headers)
 	}
 
-	request := rpcRequest(t, registration, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"omnigrex-pi","version":"1.0.4"}}}`)
+	request := mcptest.RPCRequest(t, registration, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"omnigrex-pi","version":"1.0.4"}}}`)
 	response := httptest.NewRecorder()
 	gateway.ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
@@ -1983,384 +1554,21 @@ func TestRegistrationProvidesAuthenticatedPiMCPInitialization(t *testing.T) {
 	}
 }
 
-func validScope(now time.Time) legacyworkflow.Scope {
-	return legacyworkflow.Scope{
-		Lease: store.AgentTurnLease{
-			AgentTurn: store.AgentTurn{
-				AgentTurnSpec: store.AgentTurnSpec{AgentSessionID: "session-1", AgentProfileConfig: json.RawMessage(`{"role":"DEVELOPER","name":"implementation-specialist"}`)},
-				ID:            "turn-1", AgentParticipantID: "assignment-1", ExecutionEpoch: 4, CreatedAt: now,
-			},
-			JobLease: store.JobLease{Job: store.Job{JobSpec: store.JobSpec{WorkflowID: "workflow-1", AgentSessionID: "session-1", AgentTurnID: "turn-1", AgentParticipantID: "assignment-1", ExecutionEpoch: 4}}},
-			OwnerID:  "worker-1", OwnerToken: "lease-secret", LeaseExpiresAt: now.Add(time.Hour),
-		},
-		WorkflowID:    "workflow-1",
-		Role:          workflow.RoleDeveloper,
-		Repository:    mcp.RepositoryScope{ID: 9123, Owner: "acme", Name: "widgets"},
-		Issue:         mcp.IssueScope{ID: 456, Number: 12},
-		Branch:        "omnigrex/issue-12",
-		DefaultBranch: "main",
-		HeadSHA:       "0123456789abcdef",
-		AllowedTools:  builtinRoleGrant(workflow.RoleDeveloper),
-		ExpiresAt:     now.Add(30 * time.Minute),
-	}
-}
-
-// builtinRoleGrant is the explicit grant of every tool in the built-in Role
-// Policy, matching the legacy launcher grant for gateways configured with
-// the built-in Role Policy Catalog.
-func builtinRoleGrant(roleID workflow.Role) []string {
-	policy, ok := role.BuiltinPolicyCatalog().Lookup(roleID)
-	if !ok {
-		panic(fmt.Sprintf("built-in Role Policy %s missing", roleID))
-	}
-	return slices.Clone(policy.MCPTools)
-}
-
-func rpcRequest(t *testing.T, registration mcp.Registration, protocolVersion, body string) *http.Request {
-	t.Helper()
-	request := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(body))
-	request.Header.Set("Authorization", registration.Server.Headers[0].Value)
-	request.Header.Set("Accept", "application/json, text/event-stream")
-	request.Header.Set("Content-Type", "application/json")
-	if protocolVersion != "" {
-		request.Header.Set("MCP-Protocol-Version", protocolVersion)
-	}
-	return request
-}
-
-func assertUnauthorizedCall(t *testing.T, gateway *legacyGateway, registration mcp.Registration) {
+func assertUnauthorizedCall(t *testing.T, gateway *mcptest.LegacyGateway, registration mcp.Registration) {
 	t.Helper()
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"get_issue","arguments":{}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"get_issue","arguments":{}}}`))
 	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("closed registration response = %d %s", response.Code, response.Body.String())
 	}
 }
 
-func assertUnresolvedDrain(t *testing.T, gateway *legacyGateway, registration mcp.Registration) {
+func assertUnresolvedDrain(t *testing.T, gateway *mcptest.LegacyGateway, registration mcp.Registration) {
 	t.Helper()
 	err := gateway.CloseAndDrain(context.Background(), registration)
 	if !errors.Is(err, mcp.ErrMutationDrainUnresolved) || strings.Contains(err.Error(), "secret") {
 		t.Fatalf("CloseAndDrain() error = %v, want sanitized ErrMutationDrainUnresolved", err)
 	}
-}
-
-func newTestGateway(t *testing.T, now time.Time, durable *fakeStore, backend mcp.Backend) *legacyGateway {
-	t.Helper()
-	gateway, err := newLegacyGateway(legacyConfig{
-		EndpointURL: "https://gateway.internal/mcp",
-		Store:       durable, Backend: backend,
-		Now:    func() time.Time { return now },
-		Random: bytes.NewReader(bytes.Repeat([]byte{byte(1 + now.Second())}, 32)),
-	})
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-	return gateway
-}
-
-func initialize(t *testing.T, gateway *legacyGateway, registration mcp.Registration) {
-	t.Helper()
-	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"omnigrex-pi","version":"1.0.4"}}}`))
-	if response.Code != http.StatusOK {
-		t.Fatalf("initialize status = %d, body = %s", response.Code, response.Body.String())
-	}
-	response = httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}`))
-	if response.Code != http.StatusAccepted {
-		t.Fatalf("notifications/initialized status = %d, body = %s", response.Code, response.Body.String())
-	}
-}
-
-type fakeStore struct {
-	mutex              sync.Mutex
-	validations        int
-	validationLeases   []store.AgentTurnLease
-	validateErr        error
-	publicationErr     error
-	mutations          map[string]store.MutationReservation
-	reserved           int
-	started            int
-	completed          int
-	failed             int
-	unknown            int
-	specs              []store.MutationSpec
-	completionObserved chan struct{}
-	startErr           error
-	reserveErr         error
-	completeErr        error
-	failErr            error
-	failure            string
-	unknownErr         error
-	unknownObserved    chan mutationContextObservation
-	reserveStarted     chan struct{}
-	releaseReserve     chan struct{}
-	reads              []store.ReadInvocation
-}
-
-func (fake *fakeStore) RecordReadInvocation(_ context.Context, lease store.AgentTurnLease, read store.ReadInvocation) (store.ReadInvocationRecord, error) {
-	fake.mutex.Lock()
-	defer fake.mutex.Unlock()
-	fake.reads = append(fake.reads, read)
-	return store.ReadInvocationRecord{AgentTurnID: lease.ID, ExecutionEpoch: lease.ExecutionEpoch, ToolName: read.ToolName}, nil
-}
-
-func (fake *fakeStore) ListAgentTurnPublicationReads(_ context.Context, _ store.AgentTurnLease, _ bool) ([]store.MutationReservation, error) {
-	return nil, errors.Join(fake.validateErr, fake.publicationErr)
-}
-
-type lifecycleContextKey struct{}
-
-type mutationContextObservation struct {
-	contextErr  error
-	value       any
-	hasDeadline bool
-}
-
-func (fake *fakeStore) ValidateTurnFence(_ context.Context, lease store.AgentTurnLease) error {
-	fake.mutex.Lock()
-	defer fake.mutex.Unlock()
-	fake.validations++
-	fake.validationLeases = append(fake.validationLeases, lease)
-	return fake.validateErr
-}
-
-// AgentTurnAuthority binds a fence that validates through the fake and
-// classifies fence loss exactly as the store's Agent Turn fence does.
-func (fake *fakeStore) AgentTurnAuthority(lease store.AgentTurnLease) (execution.AuthorityFence, error) {
-	return fakeTurnFence{store: fake, lease: lease}, nil
-}
-
-type fakeTurnFence struct {
-	store *fakeStore
-	lease store.AgentTurnLease
-}
-
-func (fence fakeTurnFence) Authority() execution.TurnAuthority {
-	return execution.TurnAuthority{Key: fence.lease.ExecutionKey(), ControlRevision: fence.lease.ControlRevision}
-}
-
-func (fence fakeTurnFence) Validate(ctx context.Context) error {
-	return store.AuthorityError(fence.store.ValidateTurnFence(ctx, fence.lease))
-}
-
-func (fake *fakeStore) validationCount() int {
-	fake.mutex.Lock()
-	defer fake.mutex.Unlock()
-	return fake.validations
-}
-
-func (fake *fakeStore) validationLeasesSnapshot() []store.AgentTurnLease {
-	fake.mutex.Lock()
-	defer fake.mutex.Unlock()
-	return append([]store.AgentTurnLease(nil), fake.validationLeases...)
-}
-
-func (fake *fakeStore) setValidateError(err error) {
-	fake.mutex.Lock()
-	defer fake.mutex.Unlock()
-	fake.validateErr = err
-}
-
-func (fake *fakeStore) setFailError(err error) {
-	fake.mutex.Lock()
-	defer fake.mutex.Unlock()
-	fake.failErr = err
-}
-
-func (fake *fakeStore) ReserveMutation(_ context.Context, lease store.AgentTurnLease, spec store.MutationSpec) (store.MutationReservation, error) {
-	if fake.reserveStarted != nil {
-		close(fake.reserveStarted)
-		<-fake.releaseReserve
-	}
-	fake.mutex.Lock()
-	defer fake.mutex.Unlock()
-	fake.reserved++
-	fake.specs = append(fake.specs, spec)
-	if fake.mutations == nil {
-		fake.mutations = make(map[string]store.MutationReservation)
-	}
-	key := spec.ToolName + "\x00" + spec.OperationID
-	if existing, ok := fake.mutations[key]; ok {
-		return existing, nil
-	}
-	reservation := store.MutationReservation{
-		ID: testMutationID(len(fake.mutations) + 1), AgentTurnID: lease.ID, ExecutionEpoch: lease.ExecutionEpoch,
-		OperationID: spec.OperationID, ToolName: spec.ToolName, Request: spec.Request, State: store.MutationReserved,
-		HistoryPublication: spec.ToolName == mcp.ToolPublishChanges,
-	}
-	fake.mutations[key] = reservation
-	return reservation, fake.reserveErr
-}
-
-func (*fakeStore) AcknowledgeMutationReplay(context.Context, store.AgentTurnLease, string, store.MutationSpec) error {
-	return nil
-}
-
-func (fake *fakeStore) mutationSpecs() []store.MutationSpec {
-	fake.mutex.Lock()
-	defer fake.mutex.Unlock()
-	return append([]store.MutationSpec(nil), fake.specs...)
-}
-
-func (fake *fakeStore) StartMutation(_ context.Context, _ store.AgentTurnLease, mutationID string) (store.MutationReservation, error) {
-	fake.mutex.Lock()
-	defer fake.mutex.Unlock()
-	if fake.startErr != nil {
-		return store.MutationReservation{}, fake.startErr
-	}
-	for operationID, mutation := range fake.mutations {
-		if mutation.ID == mutationID {
-			fake.started++
-			mutation.State = store.MutationInFlight
-			fake.mutations[operationID] = mutation
-			return mutation, nil
-		}
-	}
-	return store.MutationReservation{}, errors.New("mutation not found")
-}
-
-func (fake *fakeStore) RecordProposedPublicationTip(_ context.Context, _ store.AgentTurnLease, mutationID, tip string) error {
-	fake.mutex.Lock()
-	defer fake.mutex.Unlock()
-	for operationID, mutation := range fake.mutations {
-		if mutation.ID == mutationID && mutation.State == store.MutationInFlight && mutation.ProposedSHA == "" {
-			mutation.ProposedSHA = tip
-			fake.mutations[operationID] = mutation
-			return nil
-		}
-	}
-	return errors.New("proposed publication tip cannot be recorded")
-}
-
-func (fake *fakeStore) CompleteMutation(_ context.Context, _ store.AgentTurnLease, mutationID string, result json.RawMessage) error {
-	fake.mutex.Lock()
-	defer fake.mutex.Unlock()
-	if fake.completeErr != nil {
-		fake.completed++
-		return fake.completeErr
-	}
-	for operationID, mutation := range fake.mutations {
-		if mutation.ID == mutationID {
-			fake.completed++
-			mutation.State = store.MutationSucceeded
-			mutation.Result = append(json.RawMessage(nil), result...)
-			fake.mutations[operationID] = mutation
-			if fake.completionObserved != nil {
-				fake.completionObserved <- struct{}{}
-			}
-			return nil
-		}
-	}
-	return errors.New("mutation not found")
-}
-
-func (fake *fakeStore) FailMutation(_ context.Context, _ store.AgentTurnLease, mutationID string, cause error) error {
-	fake.mutex.Lock()
-	defer fake.mutex.Unlock()
-	fake.failed++
-	fake.failure = cause.Error()
-	if fake.failErr != nil {
-		return fake.failErr
-	}
-	if err := fake.setMutationState(mutationID, store.MutationFailed); err != nil {
-		return err
-	}
-	for operationID, mutation := range fake.mutations {
-		if mutation.ID == mutationID {
-			mutation.LastError = fake.failure
-			fake.mutations[operationID] = mutation
-			break
-		}
-	}
-	return nil
-}
-
-func (fake *fakeStore) failureReason() string {
-	fake.mutex.Lock()
-	defer fake.mutex.Unlock()
-	return fake.failure
-}
-
-func (fake *fakeStore) MarkMutationUnknown(ctx context.Context, _ store.AgentTurnLease, mutationID string, _ error) error {
-	if fake.unknownObserved != nil {
-		_, hasDeadline := ctx.Deadline()
-		fake.unknownObserved <- mutationContextObservation{
-			contextErr: ctx.Err(), value: ctx.Value(lifecycleContextKey{}), hasDeadline: hasDeadline,
-		}
-	}
-	fake.mutex.Lock()
-	defer fake.mutex.Unlock()
-	fake.unknown++
-	if fake.unknownErr != nil {
-		return fake.unknownErr
-	}
-	return fake.setMutationState(mutationID, store.MutationUnknown)
-}
-
-func (fake *fakeStore) mutationState(operationID string) store.MutationState {
-	fake.mutex.Lock()
-	defer fake.mutex.Unlock()
-	for _, mutation := range fake.mutations {
-		if mutation.OperationID == operationID {
-			return mutation.State
-		}
-	}
-	return ""
-}
-
-func (fake *fakeStore) setMutationState(mutationID string, state store.MutationState) error {
-	for operationID, mutation := range fake.mutations {
-		if mutation.ID == mutationID {
-			mutation.State = state
-			fake.mutations[operationID] = mutation
-			return nil
-		}
-	}
-	return errors.New("mutation not found")
-}
-
-func (fake *fakeStore) mutationCounts() (int, int, int, int, int) {
-	fake.mutex.Lock()
-	defer fake.mutex.Unlock()
-	return fake.reserved, fake.started, fake.completed, fake.failed, fake.unknown
-}
-
-type fakeBackend struct{}
-
-func (fakeBackend) Execute(context.Context, mcp.Invocation) (json.RawMessage, error) {
-	return nil, errors.New("unexpected tool call")
-}
-
-type recordingBackend struct {
-	mutex  sync.Mutex
-	calls  []mcp.Invocation
-	result json.RawMessage
-	err    error
-}
-
-func (backend *recordingBackend) Execute(_ context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
-	backend.mutex.Lock()
-	defer backend.mutex.Unlock()
-	backend.calls = append(backend.calls, invocation)
-	return backend.result, backend.err
-}
-
-func (backend *recordingBackend) count() int {
-	backend.mutex.Lock()
-	defer backend.mutex.Unlock()
-	return len(backend.calls)
-}
-
-func (backend *recordingBackend) singleCall(t *testing.T) mcp.Invocation {
-	t.Helper()
-	backend.mutex.Lock()
-	defer backend.mutex.Unlock()
-	if len(backend.calls) != 1 {
-		t.Fatalf("backend calls = %#v, want one", backend.calls)
-	}
-	return backend.calls[0]
 }
 
 type blockingBackend struct {
@@ -2430,93 +1638,8 @@ func (backend *releasingBackend) releaseCount() int {
 
 func (backend *serialBackend) Execute(_ context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
 	backend.entered <- invocation.OperationID
-	if invocation.OperationID == testMutationID(1) {
+	if invocation.OperationID == mcptest.MutationID(1) {
 		<-backend.releaseFirst
 	}
 	return json.RawMessage(fmt.Sprintf(`{"operation_id":%q}`, invocation.OperationID)), nil
-}
-
-func testMutationID(index int) string {
-	return fmt.Sprintf("10000000-0000-4000-8000-%012d", index)
-}
-
-func TestPRAbsenceIsRecordedAndRecordingFailureFailsClosed(t *testing.T) {
-	for _, failRecording := range []bool{false, true} {
-		t.Run(fmt.Sprint(failRecording), func(t *testing.T) {
-			now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-			api := &backendGitHub{}
-			credentials := &backendCredentials{}
-			backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: credentials, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			ledger := &recordingLedger{}
-			if failRecording {
-				ledger.err = errors.New("private recording failure")
-			}
-			gateway, err := newLegacyGateway(legacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: backend, Ledger: ledger, Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x32}, 32))})
-			if err != nil {
-				t.Fatal(err)
-			}
-			scope := validScope(now)
-			scope.HeadSHA = productionHeadSHA
-			registration, err := gateway.Register(scope)
-			if err != nil {
-				t.Fatal(err)
-			}
-			initialize(t, gateway, registration)
-			for _, name := range []string{mcp.ToolGetPullRequest, mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads, mcp.ToolGetHandoff} {
-				response := httptest.NewRecorder()
-				gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":%q,"arguments":{}}}`, name)))
-				body := response.Body.String()
-				if strings.Contains(body, `"isError":true`) != failRecording || !failRecording && !strings.Contains(body, "no_pr_target") {
-					t.Fatal(body)
-				}
-			}
-			if ledger.count() != 4 {
-				t.Fatal("missing read records")
-			}
-			for _, record := range ledger.records {
-				if !(len(record.Result) != 0) || string(record.Result) != `{"status":"no_pr_target"}` {
-					t.Fatal(record)
-				}
-			}
-			if credentials.developerCalls != 0 || len(api.calls) != 0 {
-				t.Fatal("unnecessary upstream lookup")
-			}
-		})
-	}
-}
-
-func TestMissingPublicationEvidenceNeverBecomesAbsence(t *testing.T) {
-	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: &backendGitHub{}, Credentials: &backendCredentials{}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	durable := &fakeStore{publicationErr: errors.New("ledger unavailable")}
-	ledger := &recordingLedger{}
-	gateway, err := newLegacyGateway(legacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend, Ledger: ledger, Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x32}, 32))})
-	if err != nil {
-		t.Fatal(err)
-	}
-	scope := validScope(now)
-	scope.HeadSHA = productionHeadSHA
-	registration, err := gateway.Register(scope)
-	if err != nil {
-		t.Fatal(err)
-	}
-	initialize(t, gateway, registration)
-	for _, name := range []string{mcp.ToolGetPullRequest, mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads, mcp.ToolGetHandoff} {
-		response := httptest.NewRecorder()
-		gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":%q,"arguments":{}}}`, name)))
-		if !strings.Contains(response.Body.String(), `"isError":true`) || strings.Contains(response.Body.String(), "no_pr_target") {
-			t.Fatal(response.Body.String())
-		}
-	}
-	for _, record := range ledger.records {
-		if len(record.Result) != 0 {
-			t.Fatal("ledger failure recorded as success")
-		}
-	}
 }

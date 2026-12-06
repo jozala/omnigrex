@@ -5,15 +5,16 @@ package store_test
 import (
 	"context"
 	"fmt"
-	"github.com/jozala/omnigrex/internal/workflow"
 	"strings"
 	"testing"
 	"time"
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
 
@@ -30,8 +31,8 @@ func TestGatewayReadsDurablePublishedHeadWithoutRebindingAuthority(t *testing.T)
 			publisher := &replayGatewayPublisher{results: []workspace.PublicationResult{{Head: first, Changed: true}, {Head: final, Changed: true}}}
 			api := &publicationReadGitHub{replayGatewayGitHub: &replayGatewayGitHub{head: base, branch: "omnigrex/issue-115", base: "main"}}
 			handoffs := &publicationHandoffReader{}
-			newBackend := func() *mcp.ProductionBackend {
-				backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: &replayGatewayWorkflow{}, Handoffs: handoffs})
+			newBackend := func() *mcpgithub.Provider {
+				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: &replayGatewayWorkflow{}, Handoffs: handoffs})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -40,7 +41,7 @@ func TestGatewayReadsDurablePublishedHeadWithoutRebindingAuthority(t *testing.T)
 			backend := newBackend()
 			scope := replayGatewayScope(lease, execution, base)
 			if existingPR {
-				scope.PullRequest = &mcp.PullRequestScope{ID: 654, Number: 23}
+				scope.PullRequest = &mcpgithub.PullRequestScope{ID: 654, Number: 23}
 			}
 			gateway, registration := openReplayGateway(t, database, backend, scope)
 			for _, name := range []string{mcp.ToolGetPullRequest, mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads, mcp.ToolGetHandoff} {
@@ -150,8 +151,8 @@ func TestGatewayReadsAfterExistingPRRetryRepairsHeadAndReplaysPublication(t *tes
 			}
 			api := &publicationReadGitHub{&replayGatewayGitHub{head: base, branch: "omnigrex/issue-116", base: "main"}}
 			publisher := &replayGatewayPublisher{results: results}
-			newBackend := func() *mcp.ProductionBackend {
-				backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: &replayGatewayWorkflow{}, Handoffs: database})
+			newBackend := func() *mcpgithub.Provider {
+				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: &replayGatewayWorkflow{}, Handoffs: database})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -191,7 +192,7 @@ func TestGatewayReadsAfterExistingPRRetryRepairsHeadAndReplaysPublication(t *tes
 			}
 			scopeFor := func(lease store.AgentTurnLease, execution store.AgentTurnExecutionContext, head string) legacyworkflow.Scope {
 				scope := replayGatewayScope(lease, execution, head)
-				scope.PullRequest = &mcp.PullRequestScope{ID: 654, Number: 23}
+				scope.PullRequest = &mcpgithub.PullRequestScope{ID: 654, Number: 23}
 				return scope
 			}
 			root, lease, execution := start(store.AgentTurn{}, base)

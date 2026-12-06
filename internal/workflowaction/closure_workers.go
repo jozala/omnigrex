@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/uuidtext"
@@ -77,7 +77,7 @@ type ClosureStopWorker struct {
 // ClosureSettlementWorker reconciles ambiguous mutations and invokes the reducer-owned closure transition.
 type ClosureSettlementWorker struct {
 	store             ClosureSettlementStore
-	reconciler        mcp.MutationReconciler
+	reconciler        mcpgithub.MutationReconciler
 	claimOwner        string
 	leaseDuration     time.Duration
 	heartbeatInterval time.Duration
@@ -104,7 +104,7 @@ func NewClosureStopWorker(workerStore ClosureStopStore, cleaner ClosureRuntimeCl
 }
 
 // NewClosureSettlementWorker creates a SETTLE_CLOSURE worker using the production reconciliation semantics.
-func NewClosureSettlementWorker(workerStore ClosureSettlementStore, reconciler mcp.MutationReconciler, config ClosureWorkerConfig) (*ClosureSettlementWorker, error) {
+func NewClosureSettlementWorker(workerStore ClosureSettlementStore, reconciler mcpgithub.MutationReconciler, config ClosureWorkerConfig) (*ClosureSettlementWorker, error) {
 	if nilClosureDependency(workerStore) || nilClosureDependency(reconciler) || !validClosureWorkerConfig(config) {
 		return nil, ErrInvalidClosureWorkerConfiguration
 	}
@@ -235,15 +235,15 @@ func (worker *ClosureSettlementWorker) settle(ctx context.Context, lease store.J
 	return nil
 }
 
-func validateClosureReconciliation(result mcp.MutationReconciliationResult) error {
+func validateClosureReconciliation(result mcpgithub.MutationReconciliationResult) error {
 	switch result.Disposition {
-	case mcp.ReconciliationUnresolved:
+	case mcpgithub.ReconciliationUnresolved:
 		return ErrClosureReconciliationUnresolved
-	case mcp.ReconciliationFound:
+	case mcpgithub.ReconciliationFound:
 		if result.Outcome.State != store.MutationSucceeded || len(result.Outcome.Result) == 0 || !json.Valid(result.Outcome.Result) || result.Outcome.LastError != "" {
 			return ErrInvalidClosureReconciliation
 		}
-	case mcp.ReconciliationDefinitelyFailed:
+	case mcpgithub.ReconciliationDefinitelyFailed:
 		if result.Outcome.State != store.MutationFailed || strings.TrimSpace(result.Outcome.LastError) == "" || len(result.Outcome.Result) != 0 {
 			return ErrInvalidClosureReconciliation
 		}
@@ -340,7 +340,7 @@ func validClosureDuration(value time.Duration) bool {
 func retryableClosureFailure(err error) bool {
 	return !errors.Is(err, ErrInvalidClosureRuntimeIdentity) &&
 		!errors.Is(err, ErrInvalidClosureReconciliation) &&
-		!errors.Is(err, mcp.ErrInvalidMutationReconciliation)
+		!errors.Is(err, mcpgithub.ErrInvalidMutationReconciliation)
 }
 
 func staleClosureFence(err error) bool {

@@ -17,6 +17,36 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 )
 
+// Scope is the clarification group's view of one Turn's capability context:
+// the Workflow that owns its collaboration records and the revision its
+// questions are asked against.
+type Scope struct {
+	WorkflowID string
+	HeadSHA    string
+}
+
+// ScopeSource is implemented by a capability context that carries a
+// clarification Scope.
+type ScopeSource interface {
+	ClarificationScope() Scope
+}
+
+// ScopeOf returns the clarification Scope bound to scope. A capability
+// context that carries no clarification Scope, or one without its Workflow
+// owner or question revision, is rejected closed with mcp.ErrToolNotAuthorized:
+// the group never reads or writes collaboration state without an owner.
+func ScopeOf(scope mcp.ToolScope) (Scope, error) {
+	source, ok := scope.Context.(ScopeSource)
+	if !ok {
+		return Scope{}, mcp.ErrToolNotAuthorized
+	}
+	clarificationScope := source.ClarificationScope()
+	if clarificationScope.WorkflowID == "" || clarificationScope.HeadSHA == "" {
+		return Scope{}, mcp.ErrToolNotAuthorized
+	}
+	return clarificationScope, nil
+}
+
 // Channel publishes collaboration messages, such as clarification rounds, to
 // the Work Item's human-facing channel.
 type Channel interface {
@@ -25,8 +55,14 @@ type Channel interface {
 	// SignCollaborationArguments renders the channel signature into the
 	// arguments to reserve. A *mcp.CallRejection is a safe tool error.
 	SignCollaborationArguments(mcp.Invocation) (json.RawMessage, error)
+	// ReservedCollaborationArguments normalizes the persisted arguments of a
+	// reused reservation, such as a legacy reservation without a signature.
+	ReservedCollaborationArguments(mcp.Invocation, json.RawMessage) json.RawMessage
 	// CollaborationPublicationFailure classifies a channel delivery failure.
 	CollaborationPublicationFailure(error) error
+	// FailureRecordMessage renders a durable failure record that the channel
+	// authored as an mcp.MutationFailure.
+	FailureRecordMessage(record string) (string, bool)
 }
 
 // RecordPorts reads frozen collaboration records of the live Turn.
@@ -96,9 +132,14 @@ func PublicationArtifacts(invocation mcp.Invocation) func(context.Context, strin
 	}
 }
 
-// WorkflowMutationMetadata is the internal collaboration resource of a mutation.
-func WorkflowMutationMetadata(scope mcp.ToolScope) mcp.MutationMetadata {
-	return mcp.MutationMetadata{ExternalService: "omnigrex", ExternalResourceID: scope.WorkflowID}
+// WorkflowMutationMetadata is the internal collaboration resource of a
+// mutation. It fails closed as ScopeOf does.
+func WorkflowMutationMetadata(scope mcp.ToolScope) (mcp.MutationMetadata, error) {
+	clarificationScope, err := ScopeOf(scope)
+	if err != nil {
+		return mcp.MutationMetadata{}, err
+	}
+	return mcp.MutationMetadata{ExternalService: "omnigrex", ExternalResourceID: clarificationScope.WorkflowID}, nil
 }
 
 type recordTool struct{}
@@ -117,9 +158,12 @@ func (recordTool) Execute(ctx context.Context, invocation mcp.Invocation) (json.
 	if json.Unmarshal(invocation.Arguments, &args) != nil {
 		return nil, mcp.ErrInvalidInvocation
 	}
-	scope := invocation.Scope
+	clarificationScope, err := ScopeOf(invocation.Scope)
+	if err != nil {
+		return nil, err
+	}
+	scope, workflowID := invocation.Scope, clarificationScope.WorkflowID
 	var page collaboration.RecordPage
-	var err error
 	if args.Collection == "planning_rejection" {
 		ports, ok := invocation.Ports.(RejectionRecordPorts)
 		if !ok {
@@ -128,7 +172,7 @@ func (recordTool) Execute(ctx context.Context, invocation mcp.Invocation) (json.
 		if args.RejectionID == "" {
 			return nil, mcp.ErrInvalidInvocation
 		}
-		page, err = ports.GetPlanningRejectionRecord(ctx, scope.WorkflowID, scope.AgentParticipantID, scope.AgentTurnID, args.RejectionID, args.Index, args.Offset)
+		page, err = ports.GetPlanningRejectionRecord(ctx, workflowID, scope.AgentParticipantID, scope.AgentTurnID, args.RejectionID, args.Index, args.Offset)
 	} else {
 		ports, ok := invocation.Ports.(RecordPorts)
 		if !ok {
@@ -137,7 +181,7 @@ func (recordTool) Execute(ctx context.Context, invocation mcp.Invocation) (json.
 		if args.RejectionID != "" {
 			return nil, mcp.ErrInvalidInvocation
 		}
-		page, err = ports.GetCollaborationRecord(ctx, scope.WorkflowID, scope.AgentParticipantID, scope.AgentTurnID, args.Collection, args.Index, args.Offset)
+		page, err = ports.GetCollaborationRecord(ctx, workflowID, scope.AgentParticipantID, scope.AgentTurnID, args.Collection, args.Index, args.Offset)
 	}
 	if errors.Is(err, collaboration.ErrInvalid) {
 		return nil, mcp.ErrInvalidInvocation
@@ -152,11 +196,15 @@ func (recordTool) Execute(ctx context.Context, invocation mcp.Invocation) (json.
 type workflowMutation struct{}
 
 func (workflowMutation) PlanMutation(_ context.Context, invocation mcp.Invocation) (mcp.MutationMetadata, error) {
-	return WorkflowMutationMetadata(invocation.Scope), nil
+	return WorkflowMutationMetadata(invocation.Scope)
 }
 
 func (workflowMutation) RestoreMutationReplay(_ context.Context, invocation mcp.Invocation, source mcp.MutationReservation) error {
-	return mcp.ValidateReplaySource(invocation, source, WorkflowMutationMetadata(invocation.Scope), false)
+	expected, err := WorkflowMutationMetadata(invocation.Scope)
+	if err != nil {
+		return err
+	}
+	return mcp.ValidateReplaySource(invocation, source, expected, false)
 }
 
 type requestTool struct {
@@ -181,20 +229,29 @@ func (tool requestTool) PrepareArguments(invocation mcp.Invocation) (json.RawMes
 
 // The reservation also binds the revision the questions were asked against.
 func (requestTool) PlanMutation(_ context.Context, invocation mcp.Invocation) (mcp.MutationMetadata, error) {
-	metadata := WorkflowMutationMetadata(invocation.Scope)
-	metadata.ExpectedSHA = invocation.Scope.HeadSHA
-	return metadata, nil
+	clarificationScope, err := ScopeOf(invocation.Scope)
+	if err != nil {
+		return mcp.MutationMetadata{}, err
+	}
+	return mcp.MutationMetadata{ExternalService: "omnigrex", ExternalResourceID: clarificationScope.WorkflowID, ExpectedSHA: clarificationScope.HeadSHA}, nil
 }
 
 // A definite request rejection is historical request evidence, not an effect
 // bound to the retry checkout, so its revision is not compared.
 func (tool requestTool) RestoreMutationReplay(ctx context.Context, invocation mcp.Invocation, source mcp.MutationReservation) error {
-	expected, _ := tool.PlanMutation(ctx, invocation)
+	expected, err := tool.PlanMutation(ctx, invocation)
+	if err != nil {
+		return err
+	}
 	return mcp.ValidateReplaySource(invocation, source, expected, collaboration.IsRequestRejection(source.Result))
 }
 
-func (requestTool) ReservedArguments(invocation mcp.Invocation, reserved json.RawMessage) json.RawMessage {
-	return mcp.ReservedSignatureArguments(invocation.Name, reserved)
+func (tool requestTool) ReservedArguments(invocation mcp.Invocation, reserved json.RawMessage) json.RawMessage {
+	return tool.channel.ReservedCollaborationArguments(invocation, reserved)
+}
+
+func (tool requestTool) FailureRecordMessage(record string) (string, bool) {
+	return tool.channel.FailureRecordMessage(record)
 }
 
 func (tool requestTool) Execute(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
@@ -210,9 +267,13 @@ func (tool requestTool) Execute(ctx context.Context, invocation mcp.Invocation) 
 	if json.Unmarshal(invocation.Arguments, &request) != nil {
 		return nil, mcp.ErrInvalidInvocation
 	}
-	publisher := tool.channel.CollaborationPublisher(invocation)
-	operation := collaboration.Publication{WorkflowID: invocation.Scope.WorkflowID, Publisher: publisher, SaveArtifact: PublicationArtifacts(invocation), Confirm: func(ctx context.Context, id string, source collaboration.Source) error {
-		if err := ports.ConfirmClarificationPublication(ctx, invocation.Scope.WorkflowID, id, source); err != nil {
+	clarificationScope, err := ScopeOf(invocation.Scope)
+	if err != nil {
+		return nil, err
+	}
+	publisher, workflowID := tool.channel.CollaborationPublisher(invocation), clarificationScope.WorkflowID
+	operation := collaboration.Publication{WorkflowID: workflowID, Publisher: publisher, SaveArtifact: PublicationArtifacts(invocation), Confirm: func(ctx context.Context, id string, source collaboration.Source) error {
+		if err := ports.ConfirmClarificationPublication(ctx, workflowID, id, source); err != nil {
 			return mcp.OutcomeUnknown(err)
 		}
 		return nil
@@ -220,7 +281,7 @@ func (tool requestTool) Execute(ctx context.Context, invocation mcp.Invocation) 
 	// Authoritative question validation precedes side-effect-free rendering,
 	// but failed preflight must not commit question identities or references.
 	reserved, err := ports.RequestClarification(ctx, invocation.OperationID, request.Questions, func(round collaboration.Round) error {
-		return publisher.Validate(collaboration.PublicationMessage{WorkflowID: invocation.Scope.WorkflowID, Round: round, Signature: request.Signature})
+		return publisher.Validate(collaboration.PublicationMessage{WorkflowID: workflowID, Round: round, Signature: request.Signature})
 	})
 	if err != nil {
 		if mcp.IsOutcomeUnknown(err) {

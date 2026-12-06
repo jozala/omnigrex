@@ -11,6 +11,7 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
@@ -28,8 +29,9 @@ var advertisementOrder = []string{
 
 // CompositionConfig names the tool groups of the legacy Workflow.
 type CompositionConfig struct {
-	// GitHub executes the GitHub-path tools.
-	GitHub mcp.Backend
+	// GitHub provides the GitHub capability providers and the GitHub
+	// observations of confirm_prior_terminal_intent.
+	GitHub *mcpgithub.Provider
 	// Channel publishes collaboration messages for clarification and planning.
 	Channel clarification.Channel
 }
@@ -37,20 +39,20 @@ type CompositionConfig struct {
 // Capabilities statically composes every tool of the legacy Workflow in
 // advertisement order.
 func Capabilities(config CompositionConfig) ([]mcp.Capability, error) {
-	gitHub, err := mcp.GitHubToolCapabilities(config.GitHub)
-	if err != nil {
-		return nil, err
+	if config.GitHub == nil {
+		return nil, fmt.Errorf("%w: GitHub capability provider", mcp.ErrInvalidConfiguration)
 	}
 	byName, err := clarification.Capabilities(clarification.Config{Channel: config.Channel, BindRequestDefinition: BindQuestionLimit})
 	if err != nil {
 		return nil, err
 	}
-	for _, capability := range gitHub {
+	for _, capability := range config.GitHub.Capabilities() {
 		byName[capability.Definition().Name] = capability
 	}
 	byName[mcp.ToolPublishPlanCheckpoint] = planningCheckpointTool{channel: config.Channel}
 	byName[mcp.ToolCompletePlanning] = completePlanningTool{}
 	byName[mcp.ToolReportBlocked] = reportBlockedTool{}
+	byName[mcp.ToolConfirmPriorTerminalIntent] = confirmPriorIntentTool{github: config.GitHub}
 	if len(byName) != len(advertisementOrder) {
 		return nil, fmt.Errorf("%w: legacy Workflow tool composition", mcp.ErrInvalidConfiguration)
 	}
@@ -78,7 +80,7 @@ func BindQuestionLimit(definition mcp.ToolDefinition, scope mcp.ToolScope) mcp.T
 	properties["questions"] = questions
 	definition.InputSchema["properties"] = properties
 	limit := 50
-	if scope.Role == role.Planner {
+	if mcpgithub.TurnScopeOf(scope).Role == role.Planner {
 		limit = 5
 	}
 	definition.Description += fmt.Sprintf(" This Role may submit at most %d questions; count mistakes return actionable admission rejection.", limit)
@@ -89,11 +91,15 @@ func BindQuestionLimit(definition mcp.ToolDefinition, scope mcp.ToolScope) mcp.T
 type workflowMutation struct{}
 
 func (workflowMutation) PlanMutation(_ context.Context, invocation mcp.Invocation) (mcp.MutationMetadata, error) {
-	return clarification.WorkflowMutationMetadata(invocation.Scope), nil
+	return clarification.WorkflowMutationMetadata(invocation.Scope)
 }
 
 func (workflowMutation) RestoreMutationReplay(_ context.Context, invocation mcp.Invocation, source mcp.MutationReservation) error {
-	return mcp.ValidateReplaySource(invocation, source, clarification.WorkflowMutationMetadata(invocation.Scope), false)
+	expected, err := clarification.WorkflowMutationMetadata(invocation.Scope)
+	if err != nil {
+		return err
+	}
+	return mcp.ValidateReplaySource(invocation, source, expected, false)
 }
 
 type planningPorts interface {
@@ -123,8 +129,12 @@ func (tool planningCheckpointTool) PrepareArguments(invocation mcp.Invocation) (
 	return tool.channel.SignCollaborationArguments(invocation)
 }
 
-func (planningCheckpointTool) ReservedArguments(invocation mcp.Invocation, reserved json.RawMessage) json.RawMessage {
-	return mcp.ReservedSignatureArguments(invocation.Name, reserved)
+func (tool planningCheckpointTool) ReservedArguments(invocation mcp.Invocation, reserved json.RawMessage) json.RawMessage {
+	return tool.channel.ReservedCollaborationArguments(invocation, reserved)
+}
+
+func (tool planningCheckpointTool) FailureRecordMessage(record string) (string, bool) {
+	return tool.channel.FailureRecordMessage(record)
 }
 
 func (tool planningCheckpointTool) Execute(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
@@ -139,7 +149,12 @@ func (tool planningCheckpointTool) Execute(ctx context.Context, invocation mcp.I
 	if json.Unmarshal(invocation.Arguments, &args) != nil {
 		return nil, mcp.ErrInvalidInvocation
 	}
-	operation := collaboration.Publication{WorkflowID: invocation.Scope.WorkflowID, Publisher: tool.channel.CollaborationPublisher(invocation), SaveArtifact: clarification.PublicationArtifacts(invocation), RejectCheckpoint: func(ctx context.Context, id, reason string) error {
+	clarificationScope, err := clarification.ScopeOf(invocation.Scope)
+	if err != nil {
+		return nil, err
+	}
+	workflowID := clarificationScope.WorkflowID
+	operation := collaboration.Publication{WorkflowID: workflowID, Publisher: tool.channel.CollaborationPublisher(invocation), SaveArtifact: clarification.PublicationArtifacts(invocation), RejectCheckpoint: func(ctx context.Context, id, reason string) error {
 		rejections, ok := invocation.Ports.(planningRejectionPorts)
 		if !ok {
 			return mcp.ErrToolDependency
@@ -149,7 +164,7 @@ func (tool planningCheckpointTool) Execute(ctx context.Context, invocation mcp.I
 		}
 		return nil
 	}, Confirm: func(ctx context.Context, id string, source collaboration.Source) error {
-		if err := ports.ConfirmPlanningPublication(ctx, invocation.Scope.WorkflowID, id, source); err != nil {
+		if err := ports.ConfirmPlanningPublication(ctx, workflowID, id, source); err != nil {
 			return mcp.OutcomeUnknown(err)
 		}
 		return nil
