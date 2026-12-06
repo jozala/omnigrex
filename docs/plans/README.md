@@ -52,6 +52,7 @@ Consult each document and linked Work Item for its own delivery/evidence status.
 - [Documentation cleanup](2026-10-18-documentation-cleanup.md).
 - [ChatGPT subscription authentication](2026-10-20-chatgpt-subscription.md).
 - [Omnigrex 2.0 phase one: execution-platform extraction](omnigrex-2.0-phase-1-execution-platform.md): plan; delivered slice by slice.
+- [Omnigrex 2.0 phase one: coverage map and lifecycle inventory](omnigrex-2.0-phase-1-inventory.md): S1 evidence against the phase-one plan.
 - [Omnigrex 2.0 phase two: configurable Workflow coordinator](omnigrex-2.0-phase-2-configurable-coordinator.md): proposed plan; delivered slice by slice after phase one.
 
 [Documentation hub](../README.md)

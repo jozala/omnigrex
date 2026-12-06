@@ -876,11 +876,12 @@ In the test-first column, "red" means the slice starts with failing tests, and "
 | Slice | Goal | Plan coverage | Depends on | Test-first | Size |
 | --- | --- | --- | --- | --- | --- |
 | S1 Safety net and inventory | Map every section 11.1 behavior to an existing or new gap test; inventory reducer and `role.PolicyCatalog` uses; agree minimal shared contracts | WP1 (minus new-seam scenarios) | none | guard (characterization) | S-M |
+| S1b Closure during pending recovery | Pre-existing defect found by S1 (inventory section 2.1): closure waits for expired-execution recovery barriers, recovery acknowledged during or after closure retires without business reduction, collection waits for recovery, and recovery workers never crash the process on this path | WP4.4 behavior applied to the legacy recovery path | S1 | red (closure and recovery acknowledgment scenarios, both CLOSING and already-CLOSED orders) | M |
 | S2 Fail-closed grants | Zero or empty tool sets never expand to full authority; the legacy compiler supplies the Role set explicitly | WP3 first step, 8.2 | none | red (empty-grant tests) | S |
 | S3 Session without Store | `runtime/session` uses neutral authority ports; the execution owner, not Pi, constructs it; includes `HumanPromptLease` | WP2 first half | S1 contracts | red (dependency test) | M |
 | S4 Pi checked inputs | Legacy launch materializer and prompt preparer; Pi stops interpreting Stage, Purpose, and Profile; doctor, preflight, and fixtures; deployment A/B test | WP2 rest, 6.1-6.2, 11.2 | S3 | red (dependency test); the A/B test is a guard | M-L |
 | S5 Generic gateway core | Neutral ledger, hook contract, provider-auth entitlement, `TokenScope` without the raw Profile; reusable clarification group and `legacyworkflow` group moved; trivial mutating capability on memory and PostgreSQL ledgers | WP3, 8.1 | S2, S1 contracts | red (ledger conformance, trivial capability) | L |
-| S6 Live result protocol | Checkpoint, result-ready job, pending ownership, consumer authority, live corroboration re-anchoring, closure and retention of live pending results, route validation, delivery exhaustion; the old live `SettleAgentTurn` call removed in the same PR; the ADR superseding the ADR 0007 clause lands here | WP4.1, parts of WP4.3 and WP4.4 | S1 | red (boundary scenarios: delivery, crash/replay, rollback, duplicate, exhaustion, closure race, corroboration receipt, capacity) | L |
+| S6 Live result protocol | Checkpoint, result-ready job, pending ownership, consumer authority, live corroboration re-anchoring, closure and retention of live pending results, route validation, delivery exhaustion; the old live `SettleAgentTurn` call removed in the same PR; the ADR superseding the ADR 0007 clause lands here | WP4.1, parts of WP4.3 and WP4.4 | S1, S1b | red (boundary scenarios: delivery, crash/replay, rollback, duplicate, exhaustion, closure race, corroboration receipt, capacity) | L |
 | S7 Recovery publication | Stop and mutation-reconciliation acknowledgments publish instead of reducing; recovered corroboration and revalidation hand-off; retired-Role exception kept | WP4.2, rest of WP4.3 | S6 | red (recovery scenarios) | M-L |
 | S7a GitHub capability providers | Publication and signing before reservation, read targets, snapshot and tip installation, CI reads, native review, and rejection mapping moved into `internal/mcp/github`; the temporary old tool path deleted | WP3 rest | S5 | red (dependency tests) | M-L |
 | S8 Remaining pending-result interactions | Closure retiring recovery-pending results; action-exhaustion integration of delivery failure (folded into S7 if small) | WP4.4 rest | S7 | red (closure and cancellation scenarios) | M |
@@ -892,7 +893,7 @@ Tracks:
 
 - Track A: S2, S5, S7a.
 - Track B: S3, S4.
-- Track C: S1, S6, S7, S8.
+- Track C: S1, S1b, S6, S7, S8.
 - Then S9, S10, and S11 in order.
 
 Notes:
