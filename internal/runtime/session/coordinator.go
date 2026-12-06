@@ -1,4 +1,6 @@
-// Package session coordinates durable Agent Session control and fenced preparation.
+// Package session coordinates durable Agent Session control and fenced
+// preparation. It reaches persistence only through neutral ports bound by the
+// execution owner, never through a concrete Store or Workflow types.
 package session
 
 import (
@@ -10,6 +12,7 @@ import (
 var (
 	ErrCapabilityMismatch          = errors.New("agent capabilities do not match durable Session")
 	ErrHumanPromptIdentityMismatch = errors.New("human prompt does not match durable Session control")
+	ErrHumanPromptLeaseLost        = errors.New("human prompt lease lost")
 	ErrHumanPromptOutcomeUncertain = errors.New("human prompt outcome is uncertain")
 	ErrStatePathMismatch           = errors.New("retained state does not match Agent Session")
 	ErrTurnIdentityMismatch        = errors.New("Agent Turn lease does not match durable Session")

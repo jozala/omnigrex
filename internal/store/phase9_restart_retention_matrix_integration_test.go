@@ -23,7 +23,6 @@ import (
 	dockerruntime "github.com/jozala/omnigrex/internal/runtime/docker"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
-	"github.com/jozala/omnigrex/internal/runtime/session"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workflowaction"
@@ -611,9 +610,10 @@ SELECT (SELECT count(*) FROM agent_participants WHERE workflow_id = $1),
 }
 
 type phaseNineExecutionLauncher struct {
-	store  *store.Store
-	client session.TurnConnection
-	calls  int
+	store    *store.Store
+	client   agentturn.TurnConnection
+	launched store.AgentTurnLease
+	calls    int
 }
 
 func (launcher *phaseNineExecutionLauncher) LaunchExecution(ctx context.Context, request agentturn.LaunchRequest) (agentturn.ExecutionRuntime, error) {
@@ -628,6 +628,7 @@ func (launcher *phaseNineExecutionLauncher) LaunchExecution(ctx context.Context,
 		return nil, err
 	}
 	launcher.calls++
+	launcher.launched = request.Lease
 	return &phaseNineExecutionRuntime{lease: request.Lease, client: launcher.client}, nil
 }
 
@@ -651,12 +652,12 @@ func phaseNineMainExecution(ctx context.Context, database *store.Store, lease st
 
 type phaseNineExecutionRuntime struct {
 	lease  store.AgentTurnLease
-	client session.TurnConnection
+	client agentturn.TurnConnection
 }
 
 func (runtime *phaseNineExecutionRuntime) CurrentLease() store.AgentTurnLease { return runtime.lease }
 func (*phaseNineExecutionRuntime) ConfirmedOOM() bool                         { return false }
-func (runtime *phaseNineExecutionRuntime) AgentConnection() session.TurnConnection {
+func (runtime *phaseNineExecutionRuntime) AgentConnection() agentturn.TurnConnection {
 	return runtime.client
 }
 func (*phaseNineExecutionRuntime) RenewMCP(time.Time) bool        { return true }
@@ -667,7 +668,7 @@ type phaseNineExecutionPrompter struct {
 	prompt func(context.Context) (agent.Outcome, error)
 }
 
-func (prompter *phaseNineExecutionPrompter) Prompt(ctx context.Context, _ store.AgentTurnLease, _ store.AgentSession, _ string, _ agentevent.Sink) (agent.Outcome, error) {
+func (prompter *phaseNineExecutionPrompter) Prompt(ctx context.Context, _ store.AgentSession, _ string, _ agentevent.Sink) (agent.Outcome, error) {
 	if prompter.prompt == nil {
 		return agent.Outcome{}, errors.New("unexpected prompt")
 	}

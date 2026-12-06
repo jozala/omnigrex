@@ -309,7 +309,8 @@ ORDER BY invocation_number`, job.AgentTurnID, job.ExecutionEpoch, skipSucceeded)
 // AcknowledgeAgentTurnMutationReconciliationFailure retries an inconclusive
 // reconciliation within the job budget. Final exhaustion atomically records
 // unknowable mutation outcomes, completes the recovery barrier as escalated,
-// and applies the reducer-owned Human Handoff transition.
+// and applies the reducer-owned Human Handoff transition. While Issue closure
+// owns the Workflow, exhaustion retires the recovery without a Human Handoff.
 func (store *Store) AcknowledgeAgentTurnMutationReconciliationFailure(ctx context.Context, lease JobLease, cause error, retryDelay time.Duration) (AgentTurnMutationReconciliationAcknowledgement, error) {
 	if cause == nil || strings.TrimSpace(cause.Error()) == "" {
 		return AgentTurnMutationReconciliationAcknowledgement{}, errors.New("acknowledge Agent Turn mutation reconciliation failure: cause is empty")
@@ -401,7 +402,17 @@ WHERE assignment.id = $1 AND assignment.workflow_id = $2`, job.AgentParticipantI
 	}
 	workflowRevision := snapshot.Revision
 	nextContinuation := continuation
-	if continuation == recoveryContinuationPendingInfrastructure {
+	closureRetires, err := closureRetiresAgentTurnRecoveryTx(ctx, tx, job.WorkflowID, job.WorkflowAttemptID)
+	if err != nil {
+		return AgentTurnMutationReconciliationAcknowledgement{}, err
+	}
+	switch {
+	case continuation == recoveryContinuationPendingInfrastructure && closureRetires:
+		// Closure retires the recovery below without a Human Handoff.
+	case continuation == recoveryContinuationPendingInfrastructure:
+		if snapshot.CurrentAttempt == nil {
+			return AgentTurnMutationReconciliationAcknowledgement{}, ErrAgentTurnRecoveryFenceLost
+		}
 		stage, stageKnown := store.reducer.Definition().Stage(snapshot.CurrentAttempt.CurrentStage)
 		definitionCompatible := store.reducer.DefinitionCompatible(snapshot) && stageKnown && stage.Role == role
 		decision := store.reducer.DefinitionIncompatible(snapshot)
@@ -430,7 +441,7 @@ WHERE assignment.id = $1 AND assignment.workflow_id = $2`, job.AgentParticipantI
 			return AgentTurnMutationReconciliationAcknowledgement{}, err
 		}
 		workflowRevision = decision.Snapshot.Revision
-	} else if continuation != recoveryContinuationDefinitionHandoff {
+	case continuation != recoveryContinuationDefinitionHandoff:
 		return AgentTurnMutationReconciliationAcknowledgement{}, ErrAgentTurnRecoveryFenceLost
 	}
 	continuationResult, err := tx.Exec(ctx, `

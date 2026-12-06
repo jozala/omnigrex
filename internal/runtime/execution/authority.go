@@ -14,9 +14,13 @@ type TurnAuthority struct {
 
 // AuthorityFence validates one bound TurnAuthority. The adapter that claimed
 // execution constructs it with the secret lease material captured privately;
-// core packages only hold the interface. Validate must check the complete
-// current authority chain (lease, epoch, control revision, and the legacy
-// hierarchy eligibility enforced by the PostgreSQL adapter).
+// core packages only hold the interface. Validate checks the complete current
+// authority chain (lease, epoch, control revision, and the legacy hierarchy
+// eligibility enforced by the PostgreSQL adapter).
+//
+// Validate is only for standalone checks that write nothing. Mutating
+// operations bound to the same authority re-check it inside their own
+// transaction; a prior Validate call is never a substitute.
 type AuthorityFence interface {
 	Authority() TurnAuthority
 	Validate(context.Context) error

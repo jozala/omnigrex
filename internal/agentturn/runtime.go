@@ -18,10 +18,12 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
+	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/runtime/environment"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/runtime/session"
+	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/telemetry"
 	"github.com/jozala/omnigrex/internal/turnconfig"
@@ -53,6 +55,22 @@ type LauncherStore interface {
 	WithAgentTurnCleanupFence(context.Context, store.AgentTurnLease, func(context.Context) error) error
 	RecordAgentTurnRuntimeOOM(context.Context, store.AgentTurnLease, string, int) error
 	RecordAgentTurnUnpromptedCleanup(context.Context, store.AgentTurnLease) error
+	AgentTurnSession(store.AgentTurnLease, execution.Key) (session.TurnSession, error)
+}
+
+// TurnAdapter is selected by composition, never by Workflow or backend policy.
+// It compiles the Runtime Process contract and configures the agent
+// connection; the Launcher coordinates the durable Session around it.
+type TurnAdapter interface {
+	BuildProcess(runtimeprofile.Profile, execution.Key, string, int64, map[string]string) (execution.Request, error)
+	Configure(context.Context, turnlaunch.Preparation) (turnlaunch.Connect, error)
+}
+
+// TurnConnection is the prepared agent connection of one launched Turn. Its
+// prompts are admitted only under the Turn authority bound at launch.
+type TurnConnection interface {
+	Prompt(context.Context, store.AgentSession, string, agentevent.Sink) (agent.Outcome, error)
+	Close() error
 }
 
 // RuntimeWorkspace prepares assignment-isolated checkout and trusted tool state.
@@ -109,7 +127,7 @@ type LauncherConfig struct {
 	PathEnvironmentAllowlist []string
 	Definition               workflow.Definition
 	OperatorInstructions     agentinstructions.Operator
-	AgentAdapters            map[string]session.TurnAdapter
+	AgentAdapters            map[string]TurnAdapter
 }
 
 // MCPRenewal can only extend the authority of the registration captured by its launcher.
@@ -148,12 +166,12 @@ type Launcher struct {
 	pathEnvironmentAllowlist []string
 	definition               workflow.Definition
 	operatorInstructions     agentinstructions.Operator
-	agentAdapters            map[string]session.TurnAdapter
+	agentAdapters            map[string]TurnAdapter
 }
 
 // RuntimeHandle retains the attached agent connection and owns deterministic launch cleanup.
 type RuntimeHandle struct {
-	agent session.TurnConnection
+	agent TurnConnection
 	lease store.AgentTurnLease
 
 	gateway                     MCPRegistrar
@@ -518,17 +536,47 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 		runtimeBudget = nil // Historical unlimited runtime: usage remains unknown.
 	}
 	resources.sessionPreparationAttempted = true
-	prepared, prepareErr := adapter.Prepare(ctx, session.TurnPreparation{StepBudget: runtimeBudget, Lease: request.Lease, Session: execution.Session, State: stateRef, Transport: transport, Profile: execution.Turn.AgentProfileConfig, ProfileName: execution.Participant.AgentProfileName, Policy: rolePolicy, Stage: stage, Purpose: execution.Turn.Purpose, Operator: launcher.operatorInstructions, MCP: registration.Server, Credentials: request.ProviderCredentialJSON})
-	resources.agent = prepared
+	prepared, prepareErr := launcher.prepareSession(ctx, adapter, request.Lease, execution.Session, stateRef, turnlaunch.Preparation{Key: runtimeKey(execution), StepBudget: runtimeBudget, Transport: transport, Profile: execution.Turn.AgentProfileConfig, ProfileName: execution.Participant.AgentProfileName, Policy: rolePolicy, Stage: stage, Purpose: execution.Turn.Purpose, Operator: launcher.operatorInstructions, MCP: registration.Server, Credentials: request.ProviderCredentialJSON})
 	if prepareErr != nil {
 		return nil, fmt.Errorf("prepare Agent Session: %w", prepareErr)
 	}
-	if prepared == nil {
-		return nil, agent.ErrNotReady
-	}
+	resources.agent = prepared
 	resources.sessionPrepared = true
 	return resources, nil
 }
+
+// prepareSession configures the agent connection and coordinates the durable
+// Session around it under the launched Turn's authority. The adapter receives
+// neither the lease nor Session coordination.
+func (launcher *Launcher) prepareSession(ctx context.Context, adapter TurnAdapter, lease store.AgentTurnLease, durable store.AgentSession, state execution.StateRef, preparation turnlaunch.Preparation) (TurnConnection, error) {
+	connect, err := adapter.Configure(ctx, preparation)
+	if err != nil {
+		return nil, err
+	}
+	turn, err := launcher.store.AgentTurnSession(lease, preparation.Key)
+	if err != nil {
+		return nil, err
+	}
+	coordinator := session.NewRuntimeCoordinator(turn, session.Correlation{WorkflowID: lease.JobLease.WorkflowID, RetryOfTurnID: lease.RetryOfTurnID})
+	result, err := coordinator.Prepare(ctx, session.RuntimePrepareRequest{Session: durable.SessionRecord(), State: state, Connect: session.RuntimeConnect(connect)})
+	if err != nil {
+		return nil, err
+	}
+	return &coordinatedConnection{coordinator: coordinator, connection: result.Connection}, nil
+}
+
+// coordinatedConnection admits each prompt through the Session coordinator
+// bound to the launched Turn's authority.
+type coordinatedConnection struct {
+	coordinator *session.RuntimeCoordinator
+	connection  agent.Connection
+}
+
+func (c *coordinatedConnection) Prompt(ctx context.Context, durable store.AgentSession, text string, sink agentevent.Sink) (agent.Outcome, error) {
+	return c.coordinator.Prompt(ctx, session.RuntimePromptRequest{Session: durable.SessionRecord(), Connection: c.connection, Text: text, Sink: sink})
+}
+
+func (c *coordinatedConnection) Close() error { return c.connection.Close() }
 
 // ErrRuntimeOOMKilled is attached only to a backend-confirmed and durably recorded OOM exit.
 var ErrRuntimeOOMKilled = errors.New("Runtime Process was OOM-killed")
@@ -619,15 +667,15 @@ func (handle *RuntimeHandle) CurrentLease() store.AgentTurnLease {
 	return handle.lease
 }
 
-func (handle *RuntimeHandle) AgentConnection() session.TurnConnection {
+func (handle *RuntimeHandle) AgentConnection() TurnConnection {
 	if handle == nil {
 		return nil
 	}
 	return handle.agent
 }
 
-func cloneAdapters(adapters map[string]session.TurnAdapter) map[string]session.TurnAdapter {
-	result := make(map[string]session.TurnAdapter, len(adapters))
+func cloneAdapters(adapters map[string]TurnAdapter) map[string]TurnAdapter {
+	result := make(map[string]TurnAdapter, len(adapters))
 	for key, value := range adapters {
 		result[key] = value
 	}

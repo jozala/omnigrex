@@ -324,11 +324,11 @@ func (workerExpiringPublisher) Publish(context.Context, workspace.Publication) (
 }
 
 type expiryWorkerPrompter struct {
-	prompt func(context.Context, store.AgentTurnLease) (agent.Outcome, error)
+	prompt func(context.Context) (agent.Outcome, error)
 }
 
-func (prompter *expiryWorkerPrompter) Prompt(ctx context.Context, lease store.AgentTurnLease, _ store.AgentSession, _ string, _ agentevent.Sink) (agent.Outcome, error) {
-	return prompter.prompt(ctx, lease)
+func (prompter *expiryWorkerPrompter) Prompt(ctx context.Context, _ store.AgentSession, _ string, _ agentevent.Sink) (agent.Outcome, error) {
+	return prompter.prompt(ctx)
 }
 
 func (*expiryWorkerPrompter) Close() error { return nil }
@@ -442,7 +442,10 @@ VALUES ($1, $2, $3, 'owner', 'repo', $4, $5, $6, 'OPEN', TRUE,
 				t.Fatal(err)
 			}
 			operationID := "expiry-submit-1"
-			prompter := &expiryWorkerPrompter{prompt: func(ctx context.Context, lease store.AgentTurnLease) (agent.Outcome, error) {
+			// The connection prompts under the Turn authority bound at launch.
+			launcher := &phaseNineExecutionLauncher{store: database}
+			prompter := &expiryWorkerPrompter{prompt: func(ctx context.Context) (agent.Outcome, error) {
+				lease := launcher.launched
 				execution, err := database.GetAgentTurnExecutionContext(ctx, lease)
 				if err != nil {
 					t.Fatalf("prompt execution context = %v", err)
@@ -466,10 +469,11 @@ VALUES ($1, $2, $3, 'owner', 'repo', $4, $5, $6, 'OPEN', TRUE,
 				}
 				return agent.Outcome{Admitted: true, Status: agent.Completed}, nil
 			}}
+			launcher.client = prompter
 			workflowConfig := builtinStoreConfig(t)
 			worker, err := agentturn.NewExecutionWorker(agentturn.ExecutionWorkerDependencies{
 				Store: database, DeveloperCredentials: developer, ReviewerCredentials: reviewer,
-				DefaultBranch: phaseNineDefaultBranch{}, Launcher: &phaseNineExecutionLauncher{store: database, client: prompter},
+				DefaultBranch: phaseNineDefaultBranch{}, Launcher: launcher,
 				Outcomes: outcomes, Workspace: workspaces,
 				PublicationRecovery: phaseNinePublicationRecoveryFunc(func(context.Context, store.AgentTurnLease, store.AgentTurnExecutionContext, string, string, string) error {
 					return nil

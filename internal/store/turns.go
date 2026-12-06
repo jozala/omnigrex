@@ -50,6 +50,7 @@ const (
 	recoveryContinuationDefinitionHandoff     = "WORKFLOW_DEFINITION_HANDOFF_APPLIED"
 	recoveryContinuationTerminalPending       = "TERMINAL_CORROBORATION_PENDING"
 	recoveryContinuationTerminalApplied       = "TERMINAL_CORROBORATION_APPLIED"
+	recoveryContinuationClosureCancelled      = "CLOSURE_CANCELLED"
 )
 
 // AgentTurnStatus is the durable lifecycle state of an Agent Turn.
@@ -2001,7 +2002,8 @@ WHERE turn.id = $1 AND turn.execution_epoch = $2 AND turn.recovery_started_at IS
 	}
 	recovery.SuccessorAllowed = recovery.RecoverySettledAt != nil &&
 		recovery.Continuation != recoveryContinuationTerminalPending &&
-		recovery.Continuation != recoveryContinuationTerminalApplied
+		recovery.Continuation != recoveryContinuationTerminalApplied &&
+		recovery.Continuation != recoveryContinuationClosureCancelled
 	return recovery, nil
 }
 
@@ -2403,6 +2405,12 @@ SELECT EXISTS (
     JOIN agent_turns AS turn ON turn.id = invocation.agent_turn_id
     WHERE turn.agent_session_id = $1 AND invocation.kind = 'MUTATION'
     AND invocation.state IN ('RESERVED', 'IN_FLIGHT', 'UNKNOWN', 'RECONCILING')
+)`
+
+const unsettledRecoveryForWorkflowSQL = `
+SELECT EXISTS (
+    SELECT 1 FROM agent_turns
+    WHERE workflow_id = $1 AND recovery_started_at IS NOT NULL AND recovery_settled_at IS NULL
 )`
 
 const unsettledMutationsForTurnSQL = `

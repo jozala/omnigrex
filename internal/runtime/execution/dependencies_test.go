@@ -47,6 +47,58 @@ func TestCoreDependencyGraphDoesNotReachExecutionImplementations(t *testing.T) {
 	}
 }
 
+// Neutral Session coordination and the Pi adapter must not reach concrete
+// persistence, the legacy Workflow, or GitHub clients. The execution owner
+// constructs the Session coordinator around a Pi connection, so Pi does not
+// depend on Session coordination at all. Fixture composition roots under
+// internal/runtime/pi are separate packages and are not part of this graph.
+func TestSessionAndPiGraphsDoNotReachStoreWorkflowOrSessionOwner(t *testing.T) {
+	const internal = "github.com/jozala/omnigrex/internal/"
+	forbidden := map[string][]string{
+		internal + "runtime/session": {internal + "store", internal + "workflow", internal + "github"},
+		internal + "runtime/pi":      {internal + "store", internal + "runtime/session", internal + "github"},
+	}
+	// Application Profile and instruction composition stay with the execution
+	// owner and the legacy launch materializer, never Session coordination.
+	forbidden[internal+"runtime/session"] = append(forbidden[internal+"runtime/session"],
+		internal+"agentinstructions", internal+"agentprofile", internal+"role", internal+"runtime/profile")
+	reported := map[string]bool{}
+	for _, target := range []struct{ os, arch string }{{"darwin", "arm64"}, {"linux", "amd64"}, {"linux", "arm64"}} {
+		for _, tags := range []string{"", "integration", "microsandbox", "integration,microsandbox"} {
+			command := exec.Command("go", "list", "-json", "-tags="+tags, internal+"runtime/session", internal+"runtime/pi")
+			command.Env = append(os.Environ(), "GOOS="+target.os, "GOARCH="+target.arch, "CGO_ENABLED=0")
+			output, err := command.Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			decoder := json.NewDecoder(strings.NewReader(string(output)))
+			for {
+				var pkg struct {
+					ImportPath string
+					Deps       []string
+				}
+				if err := decoder.Decode(&pkg); err == io.EOF {
+					break
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				families, ok := forbidden[pkg.ImportPath]
+				if !ok {
+					t.Fatalf("unexpected package %s in go list output", pkg.ImportPath)
+				}
+				for _, dependency := range pkg.Deps {
+					for _, family := range families {
+						if packageFamily(dependency, family) && !reported[pkg.ImportPath+" "+dependency] {
+							reported[pkg.ImportPath+" "+dependency] = true
+							t.Errorf("%s reaches %s (%s/%s, tags %q)", pkg.ImportPath, dependency, target.os, target.arch, tags)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
 // Parse every production file, including native CGO and platform/tag variants
 // that the local Go toolchain cannot compile. Concrete constructors belong only
 // to the composition root or the implementation that owns them.
@@ -118,6 +170,23 @@ func boundaryImportForbidden(owner, dependency string) bool {
 		return true
 	}
 	if packageFamily(dependency, internal+"runtime/pi") && !composition && !packageFamily(owner, "runtime/pi") {
+		return true
+	}
+	// Session coordination is built on neutral authority ports, never on the
+	// concrete Store or legacy Workflow types.
+	if packageFamily(owner, "runtime/session") && (packageFamily(dependency, internal+"store") || packageFamily(dependency, internal+"workflow")) {
+		return true
+	}
+	// Session coordination never interprets application Profiles, Role
+	// policy, Runtime Profiles, or composed instructions.
+	if packageFamily(owner, "runtime/session") && (packageFamily(dependency, internal+"agentinstructions") || packageFamily(dependency, internal+"agentprofile") ||
+		packageFamily(dependency, internal+"role") || packageFamily(dependency, internal+"runtime/profile")) {
+		return true
+	}
+	// The execution owner, not Pi, constructs Session coordination. Only the Pi
+	// adapter package itself is held to this rule; its fixture command is a
+	// composition root.
+	if owner == "runtime/pi" && (packageFamily(dependency, internal+"store") || packageFamily(dependency, internal+"runtime/session")) {
 		return true
 	}
 	if owner == "runtime/execution" || owner == "runtime/agent" {
@@ -282,6 +351,21 @@ func TestBoundaryRulesRejectLeakageAndPermitOwnedComposition(t *testing.T) {
 		{"mcp/legacyworkflow", "github.com/jozala/omnigrex/internal/workflow", false},
 		{"mcp/legacyworkflow", "github.com/jozala/omnigrex/internal/store", false},
 		{"mcp/legacyworkflow", "github.com/jozala/omnigrex/internal/collaboration", false},
+		{"runtime/session", "github.com/jozala/omnigrex/internal/store", true},
+		{"runtime/session", "github.com/jozala/omnigrex/internal/store/migrations", true},
+		{"runtime/session", "github.com/jozala/omnigrex/internal/workflow", true},
+		{"runtime/session", "github.com/jozala/omnigrex/internal/runtime/execution", false},
+		{"runtime/session", "github.com/jozala/omnigrex/internal/agentinstructions", true},
+		{"runtime/session", "github.com/jozala/omnigrex/internal/agentprofile", true},
+		{"runtime/session", "github.com/jozala/omnigrex/internal/role", true},
+		{"runtime/session", "github.com/jozala/omnigrex/internal/runtime/profile", true},
+		{"runtime/session", "github.com/jozala/omnigrex/internal/runtime/agent", false},
+		{"runtime/pi", "github.com/jozala/omnigrex/internal/store", true},
+		{"runtime/pi", "github.com/jozala/omnigrex/internal/runtime/session", true},
+		{"runtime/pi", "github.com/jozala/omnigrex/internal/runtime/agent", false},
+		{"runtime/pi/fixture", "github.com/jozala/omnigrex/internal/store", false},
+		{"agentturn", "github.com/jozala/omnigrex/internal/runtime/session", false},
+		{"agentturn", "github.com/jozala/omnigrex/internal/store", false},
 	} {
 		if got := boundaryImportForbidden(tc.owner, tc.dependency); got != tc.forbidden {
 			t.Errorf("%s -> %s: forbidden=%t", tc.owner, tc.dependency, got)
