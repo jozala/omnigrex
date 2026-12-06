@@ -1045,6 +1045,15 @@ func (store *Store) CompleteClosureSettlement(ctx context.Context, lease JobLeas
 	if err != nil {
 		return ClosureSettlement{}, err
 	}
+	// Expired-execution recovery keeps its stop and mutation barriers through
+	// closure; its final acknowledgement retires it without business reduction.
+	var recoveryUnsettled bool
+	if err := tx.QueryRow(ctx, unsettledRecoveryForWorkflowSQL, barrier.WorkflowID).Scan(&recoveryUnsettled); err != nil {
+		return ClosureSettlement{}, fmt.Errorf("check closure Agent Turn recovery: %w", err)
+	}
+	if recoveryUnsettled {
+		return ClosureSettlement{}, ErrClosureSettlementUnsettled
+	}
 	if barrier.SourceTurnID != "" {
 		if err := requireClosureRuntimeStopped(ctx, tx, barrier); err != nil {
 			return ClosureSettlement{}, err

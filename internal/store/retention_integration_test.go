@@ -745,3 +745,72 @@ func applyTrigger(t *testing.T, database *store.Store, ctx context.Context, fixt
 		t.Fatalf("trigger reopened Workflow = (%#v, %v)", application, err)
 	}
 }
+
+// TestAssignmentCollectionRecoveryWaitPreservesFailureBudget covers the
+// collector acknowledging an authorization refused by pending expired-execution
+// recovery. The wait must not consume the collection Job's failure budget
+// however long the recovery takes, and once the recovery is retired a claimed
+// recovery wait is an ordinary retryable failure.
+func TestAssignmentCollectionRecoveryWaitPreservesFailureBudget(t *testing.T) {
+	const number = 1381
+	databases, pool := openPhaseFiveStores(t, 1)
+	database := databases[0]
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	fixture, lease, _ := fenceExpiredDeveloperTurn(t, database, pool, ctx, number, false, false)
+	observedAt := time.Now().UTC().Add(-2 * time.Hour)
+	closeWorkflowDuringRecovery(t, database, pool, ctx, number, observedAt, observedAt.Add(time.Hour))
+	settleClosureInOldOrder(t, database, pool, ctx, lease)
+
+	remainingAttempts := func() int {
+		t.Helper()
+		var remaining int
+		if err := pool.QueryRow(ctx, `SELECT max_attempts - attempt_count FROM jobs WHERE workflow_id = $1 AND kind = $2`,
+			fixture.workflowID, store.CollectAssignmentsJobKind).Scan(&remaining); err != nil {
+			t.Fatal(err)
+		}
+		return remaining
+	}
+	claimCollection := func(owner string) store.JobLease {
+		t.Helper()
+		collection, err := database.ClaimJobKind(ctx, store.WorkflowActionQueue, store.CollectAssignmentsJobKind, owner, time.Minute)
+		if err != nil || collection == nil {
+			t.Fatalf("claim Assignment collection %s = (%#v, %v)", owner, collection, err)
+		}
+		return *collection
+	}
+	budget := remainingAttempts()
+	for attempt := 1; attempt <= budget+2; attempt++ {
+		collection := claimCollection(fmt.Sprintf("recovery-wait-collector-%d", attempt))
+		_, authorizeErr := database.AuthorizeAssignmentCollection(ctx, collection)
+		if !errors.Is(authorizeErr, store.ErrAgentTurnRecoveryUnsettled) {
+			t.Fatalf("AuthorizeAssignmentCollection() attempt %d during pending recovery error = %v", attempt, authorizeErr)
+		}
+		acknowledgement, err := database.AcknowledgeAssignmentCollectionFailure(ctx, collection,
+			fmt.Errorf("authorize Assignment collection: %w", authorizeErr), true, 0)
+		if err != nil || !acknowledgement.RetryScheduled || acknowledgement.EscalationScheduled {
+			t.Fatalf("AcknowledgeAssignmentCollectionFailure() attempt %d recovery wait = (%#v, %v)", attempt, acknowledgement, err)
+		}
+		if remaining := remainingAttempts(); remaining != budget {
+			t.Fatalf("recovery wait attempt %d left %d collection attempts, want %d", attempt, remaining, budget)
+		}
+	}
+
+	stop := claimRecoveryJob(t, database, ctx, store.StopStaleRuntimeJobKind, "collection-wait-stop")
+	if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, stop); err != nil {
+		t.Fatalf("AcknowledgeRecoveredRuntimeStopped() after old-order closure error = %v", err)
+	}
+	claimed := claimCollection("recovery-wait-claim-after-retirement")
+	acknowledgement, err := database.AcknowledgeAssignmentCollectionFailure(ctx, claimed,
+		fmt.Errorf("authorize Assignment collection: %w", store.ErrAgentTurnRecoveryUnsettled), true, 0)
+	if err != nil || !acknowledgement.RetryScheduled {
+		t.Fatalf("AcknowledgeAssignmentCollectionFailure() after retired recovery = (%#v, %v)", acknowledgement, err)
+	}
+	if remaining := remainingAttempts(); remaining != budget-1 {
+		t.Fatalf("claimed recovery wait after retirement left %d collection attempts, want %d", remaining, budget-1)
+	}
+	authorization, err := database.AuthorizeAssignmentCollection(ctx, claimCollection("collector-after-retirement"))
+	if err != nil || len(authorization.Targets) == 0 {
+		t.Fatalf("AuthorizeAssignmentCollection() after retired recovery = (%#v, %v)", authorization, err)
+	}
+}

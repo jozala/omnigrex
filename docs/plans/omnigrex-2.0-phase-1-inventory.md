@@ -86,7 +86,8 @@ An `omnigrex:run` trigger starts implementation directly, the Developer hands of
 | --- | --- |
 | Closure of a live Turn waits for stop and mutation acknowledgments | `store: TestClosureSettlementWaitsForStopAndMutationAcknowledgements`, `store: TestIssueClosureClosesMutationAdmissionBeforeEnqueuingStop`, `store: TestPendingIssueClosureReusesExistingStopJob`, `store: TestPhaseNineCloseActiveTurnSurvivesStopAndSettlementProcessLoss` |
 | Closure cancels pending corroboration after recovery | `store: TestIssueClosureCancelsRecoveredPendingTurnWithFailedExecutionJob`, `store: TestIssueClosureCancelsPendingTerminalCorroboration` |
-| Closure transition during pending expired-execution recovery (stop or mutation barrier unacknowledged) | **Gap test added by S1:** `store: TestIssueClosureDuringPendingExecutionRecoveryKeepsRecoveryBarriersThroughClosureTransition` (see section 2); closure settlement and the later acknowledgments are defective and not covered (section 2.1) |
+| Closure transition during pending expired-execution recovery (stop or mutation barrier unacknowledged) | **Gap test added by S1:** `store: TestIssueClosureDuringPendingExecutionRecoveryKeepsRecoveryBarriersThroughClosureTransition` (see section 2) |
+| Closure settlement, recovery acknowledgment, collection, and reopen after closure during pending expired-execution recovery (fixed by S1b, section 2.1) | `store: TestClosureSettlementWaitsForPendingExecutionRecoveryAndRecoveryRetiresWithoutReduction`, `store: TestRecoveryAcknowledgedAfterOldOrderClosureRetiresWithoutReduction`, `store: TestMutationReconciliationExhaustionDuringClosureRetiresRecoveryWithoutHandoff`, `store: TestAssignmentCollectionWaitsForPendingExecutionRecovery`, `store: TestReopenAfterClosureRetiredExecutionRecoveryPreparesNewTurn`, `store: TestStopWorkerRetiresExecutionRecoveryDuringClosureWithoutExiting`, `store: TestRecoveryAcknowledgedAfterOldOrderClosureAndReopenRetiresWithoutReduction`, `store: TestAssignmentCollectionRecoveryWaitPreservesFailureBudget` |
 | Human Session control (cancellation of automation) during pending expired-execution recovery | **Gap test added by S1:** `store: TestHumanSessionControlWaitsForPendingExecutionRecovery` (see section 2) |
 | Closure workers and their failure budgets | `workflowaction: TestClosureSettlementWorkerReconcilesUnknownSuccessAndFailureBeforeCompletion`, `workflowaction: TestClosureStopWorkerDoesNotAcknowledgeAfterFenceLoss`, `store: TestClosureSettlementWaitsDoNotConsumeFailureBudget`, `store: TestClosureStopFailureExhaustionPublishesOnceAndCleanupRecovers` |
 | Cancellation of preparation, review admission, and human control of a settled Session | `store: TestClosureSettlementCancelsInitialPreparationWithoutCreatingEmptyRetention`, `store: TestReviewAdmissionCoalescesSynchronizationAndCancelsOnClosure`, `store: TestFakeHumanControllerFencesAutomationDrainsMutationsAndReturnsControl`, `workflow: TestReopenWhileClosingCancelsClosureAndSettlesDormantWithoutRetention` |
@@ -147,6 +148,12 @@ This contradicts plan sections 6.5 and 7.4: closure must not settle past require
 S1 does not change production behavior.
 The fix is a required separate slice, S1b, that must merge before S6; it is not optional and not deferred to S8.
 S1b starts with red tests that extend `TestIssueClosureDuringPendingExecutionRecoveryKeepsRecoveryBarriersThroughClosureTransition` through recovery acknowledgment in `CLOSING`, closure settlement, Assignment collection, mutation-reconciliation exhaustion, and reopen with retrigger, and it must also show that neither worker exits or panics.
+
+S1b fixed the defect as follows.
+`CompleteClosureSettlement` and `AuthorizeAssignmentCollection` wait while any Turn of the Workflow has unsettled recovery; neither wait consumes the Job's failure budget.
+While the Workflow is `CLOSING` or `CLOSED`, or after closure settlement ended the recovered Turn's Workflow Attempt (`ISSUE_CLOSED`) even if the Issue was later reopened or retriggered, the final recovery acknowledgment, including mutation-reconciliation exhaustion, retires the recovery as `INTERRUPTED` with the `CLOSURE_CANCELLED` continuation and its recorded stop and mutation proofs.
+That retirement writes no settlement and applies no reducer event, so it creates no successor, infrastructure-budget charge, or Human Handoff.
+Rows already left in the old order (`CLOSED` with unsettled recovery, possibly reopened since) heal through the same acknowledgments without a data migration.
 
 ## 3. Legacy reducer and settlement-policy inventory
 

@@ -315,6 +315,8 @@ WHERE id = $1 AND settled_at IS NULL`, settlementID, nullableString(result.Succe
 
 // settleAgentTurnRecoveryTx applies the one recovery-owned infrastructure transition when
 // the caller's exact recovery job acknowledgement completes the final barrier.
+// While Issue closure owns the Workflow, it instead retires the recovery with
+// its recorded stop and mutation proofs and applies no business reduction.
 func settleAgentTurnRecoveryTx(ctx context.Context, tx pgx.Tx, reducer workflow.Reducer, authority Job) (bool, error) {
 	if authority.Kind != StopStaleRuntimeJobKind && authority.Kind != ReconcileAgentTurnMutationsJobKind {
 		return false, ErrAgentTurnRecoveryFenceLost
@@ -395,6 +397,25 @@ WHERE id = $1 AND execution_epoch = $2 AND recovery_settled_at IS NULL
 	}
 	if continuation != recoveryContinuationPendingInfrastructure || originalOwnerID == "" || len(originalOwnerHash) != sha256.Size {
 		return false, ErrAgentTurnRecoveryFenceLost
+	}
+	closureRetires, err := closureRetiresAgentTurnRecoveryTx(ctx, tx, authority.WorkflowID, turn.WorkflowAttemptID)
+	if err != nil {
+		return false, err
+	}
+	if closureRetires {
+		result, err := tx.Exec(ctx, `
+UPDATE agent_turns
+SET status = 'INTERRUPTED', recovery_settled_at = clock_timestamp(), recovery_continuation = $3
+WHERE id = $1 AND execution_epoch = $2 AND recovery_settled_at IS NULL
+  AND recovery_continuation = $4 AND runtime_stopped_at IS NOT NULL`, turn.ID, turn.ExecutionEpoch,
+			recoveryContinuationClosureCancelled, recoveryContinuationPendingInfrastructure)
+		if err != nil {
+			return false, fmt.Errorf("retire Agent Turn recovery for closure: %w", err)
+		}
+		if result.RowsAffected() != 1 {
+			return false, ErrAgentTurnRecoveryFenceLost
+		}
+		return true, nil
 	}
 
 	var identity recoveryJobIdentity
@@ -612,6 +633,26 @@ WHERE id = $1 AND settled_at IS NULL`, settlementID, nullableString(result.Succe
 		return false, ErrAgentTurnSettlementConflict
 	}
 	return true, nil
+}
+
+// closureRetiresAgentTurnRecoveryTx reports whether Issue closure owns the
+// recovered Turn, so its completed recovery barriers retire without a
+// successor, infrastructure-budget charge, or Human Handoff. Closure owns it
+// while the Workflow is closing or closed, and after closure settlement ended
+// the Turn's Workflow Attempt even if the Issue was later reopened or
+// retriggered.
+func closureRetiresAgentTurnRecoveryTx(ctx context.Context, tx pgx.Tx, workflowID, attemptID string) (bool, error) {
+	var retires bool
+	if err := tx.QueryRow(ctx, `
+SELECT workflow.status IN ($3, $4) OR (NOT attempt.active AND attempt.status = $5)
+FROM workflows AS workflow
+JOIN workflow_attempts AS attempt ON attempt.workflow_id = workflow.id AND attempt.id = $2
+WHERE workflow.id = $1
+FOR UPDATE OF workflow, attempt`, workflowID, attemptID, workflow.StateClosing, workflow.StateClosed,
+		workflow.AttemptCompletionIssueClosed).Scan(&retires); err != nil {
+		return false, fmt.Errorf("inspect recovered Agent Turn closure ownership: %w", err)
+	}
+	return retires, nil
 }
 
 func canonicalizeAgentTurnSettlementObservation(observation AgentTurnSettlementObservation) (canonicalSettlementObservation, json.RawMessage, [sha256.Size]byte, error) {

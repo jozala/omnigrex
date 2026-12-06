@@ -92,8 +92,21 @@ func (store *Store) AcknowledgeAssignmentCollectionFailure(ctx context.Context, 
 	}
 	retryScheduled := retryable && job.AttemptCount < job.MaxAttempts
 	acknowledgement := WorkflowActionFailureAcknowledgement{JobID: job.ID, WorkflowID: job.WorkflowID}
+	recoveryWait := false
+	if errors.Is(cause, ErrAgentTurnRecoveryUnsettled) &&
+		(generation.Status == retentionScheduled || generation.Status == retentionCollecting) {
+		if err := tx.QueryRow(ctx, unsettledRecoveryForWorkflowSQL, job.WorkflowID).Scan(&recoveryWait); err != nil {
+			return WorkflowActionFailureAcknowledgement{}, fmt.Errorf("check Assignment collection Agent Turn recovery: %w", err)
+		}
+	}
 	invalidTargets := errors.Is(cause, ErrInvalidAssignmentCleanupTargets)
-	if invalidTargets {
+	if recoveryWait {
+		// Waiting for a pending recovery to retire is not a collection failure.
+		retryable, retryScheduled = true, true
+		if _, err := tx.Exec(ctx, `UPDATE jobs SET max_attempts = max_attempts + 1 WHERE id = $1`, job.ID); err != nil {
+			return WorkflowActionFailureAcknowledgement{}, err
+		}
+	} else if invalidTargets {
 		if generation.Status != retentionScheduled {
 			return WorkflowActionFailureAcknowledgement{}, ErrAssignmentCollectionFenceLost
 		}
@@ -364,6 +377,15 @@ func (store *Store) AuthorizeAssignmentCollection(ctx context.Context, lease Job
 	payload, generation, err := lockRetentionGeneration(ctx, tx, job)
 	if err != nil {
 		return AssignmentCollectionAuthorization{}, err
+	}
+	// Pending expired-execution recovery still needs the retained runtime
+	// state and evidence; collection waits until the recovery is retired.
+	var recoveryUnsettled bool
+	if err := tx.QueryRow(ctx, unsettledRecoveryForWorkflowSQL, job.WorkflowID).Scan(&recoveryUnsettled); err != nil {
+		return AssignmentCollectionAuthorization{}, fmt.Errorf("check Assignment collection Agent Turn recovery: %w", err)
+	}
+	if recoveryUnsettled {
+		return AssignmentCollectionAuthorization{}, ErrAgentTurnRecoveryUnsettled
 	}
 	targets, err := readRetentionTargets(ctx, tx, generation.ID)
 	if err != nil {
