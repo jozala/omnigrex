@@ -14,6 +14,7 @@ import (
 	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -53,12 +54,12 @@ func TestBlockedHandoffConvergesAcrossDeferredSynchronization(t *testing.T) {
 				t.Fatal(err)
 			}
 			publisher := &replayGatewayPublisher{results: []workspace.PublicationResult{{Head: publishedHead, Changed: true}}}
-			backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: &replayGatewayGitHub{}, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: mcp.LedgerWorkflowMutations{}})
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: &replayGatewayGitHub{}, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: mcpgithub.LedgerWorkflowMutations{}})
 			if err != nil {
 				t.Fatal(err)
 			}
 			scope := replayGatewayScope(lease, execution, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-			scope.PullRequest = &mcp.PullRequestScope{ID: proposal.PullRequestID, Number: proposal.PullRequestNumber}
+			scope.PullRequest = &mcpgithub.PullRequestScope{ID: proposal.PullRequestID, Number: proposal.PullRequestNumber}
 			scope.Branch = proposal.HeadRef
 			gateway, registration := openReplayGateway(t, database, backend, scope)
 			sourceHead := proposal.HeadSHA

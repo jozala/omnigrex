@@ -903,9 +903,6 @@ Notes:
 - S6, S7, and S8 change execution-state semantics.
   Each is releasable only with the manual quiescence cutover in section 12; deploy them as one batch so operators quiesce once.
 - The reusable clarification group reaches GitHub comment publication through a bound channel port, not by importing the GitHub provider.
-- S5 leaves interim state that S7a removes.
-  The clarification group still reaches `internal/github` transitively through `internal/mcp`, because the GitHub tools stay on their old path until S7a.
-  `confirm_prior_terminal_intent` and the mutation reconciler still live in `internal/mcp` and move with the GitHub providers in S7a.
 - Phase one has no separate high-level ATDD step.
   `mise run test-integration`, `test-pi-workflow`, `test-pi-recovery`, `test-pi-deployment`, and the store integration suites are the behavior acceptance tests and must stay green and unchanged.
   The red tests listed above are written first by the test subagent.

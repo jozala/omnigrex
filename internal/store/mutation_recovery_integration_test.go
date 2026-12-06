@@ -14,6 +14,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
@@ -521,7 +523,7 @@ UPDATE workflow_attempts SET infrastructure_failure_limit = 1 WHERE id = $1`, le
 	if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, stopLease); err != nil {
 		t.Fatal(err)
 	}
-	worker, err := mcp.NewRecoveryWorker(database, unresolvedMutationReconciler{}, mcp.RecoveryWorkerConfig{
+	worker, err := legacyworkflow.NewRecoveryWorker(database, unresolvedMutationReconciler{}, legacyworkflow.RecoveryWorkerConfig{
 		ClaimOwner: "missing-verification-worker", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 	})
@@ -530,7 +532,7 @@ UPDATE workflow_attempts SET infrastructure_failure_limit = 1 WHERE id = $1`, le
 	}
 	for attempt := 1; attempt <= 3; attempt++ {
 		processed, processErr := worker.ProcessNext(ctx)
-		if !processed || !errors.Is(processErr, mcp.ErrMutationReconciliationUnresolved) {
+		if !processed || !errors.Is(processErr, legacyworkflow.ErrMutationReconciliationUnresolved) {
 			t.Fatalf("ProcessNext() attempt %d = (%t, %v)", attempt, processed, processErr)
 		}
 		if attempt < 3 {
@@ -602,7 +604,7 @@ func TestConcurrentSucceededMutationVerificationRunsOnce(t *testing.T) {
 	errorsFound := make(chan error, len(databases))
 	var wait sync.WaitGroup
 	for index, database := range databases {
-		worker, err := mcp.NewRecoveryWorker(database, reconciler, mcp.RecoveryWorkerConfig{
+		worker, err := legacyworkflow.NewRecoveryWorker(database, reconciler, legacyworkflow.RecoveryWorkerConfig{
 			ClaimOwner: fmt.Sprintf("concurrent-verifier-%d", index), LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 			IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 		})
@@ -659,8 +661,8 @@ func expireAgentTurnExecution(t *testing.T, pool interface {
 
 type unresolvedMutationReconciler struct{}
 
-func (unresolvedMutationReconciler) Reconcile(context.Context, store.AgentTurnMutationReconciliationContext, store.MutationReservation) (mcp.MutationReconciliationResult, error) {
-	return mcp.MutationReconciliationResult{Disposition: mcp.ReconciliationUnresolved}, nil
+func (unresolvedMutationReconciler) Reconcile(context.Context, store.AgentTurnMutationReconciliationContext, store.MutationReservation) (mcpgithub.MutationReconciliationResult, error) {
+	return mcpgithub.MutationReconciliationResult{Disposition: mcpgithub.ReconciliationUnresolved}, nil
 }
 
 type concurrentFoundMutationReconciler struct {
@@ -668,12 +670,12 @@ type concurrentFoundMutationReconciler struct {
 	calls int
 }
 
-func (reconciler *concurrentFoundMutationReconciler) Reconcile(_ context.Context, _ store.AgentTurnMutationReconciliationContext, mutation store.MutationReservation) (mcp.MutationReconciliationResult, error) {
+func (reconciler *concurrentFoundMutationReconciler) Reconcile(_ context.Context, _ store.AgentTurnMutationReconciliationContext, mutation store.MutationReservation) (mcpgithub.MutationReconciliationResult, error) {
 	reconciler.mutex.Lock()
 	reconciler.calls++
 	reconciler.mutex.Unlock()
-	return mcp.MutationReconciliationResult{
-		Disposition: mcp.ReconciliationFound,
+	return mcpgithub.MutationReconciliationResult{
+		Disposition: mcpgithub.ReconciliationFound,
 		Outcome:     store.RecoveredMutationOutcome{State: store.MutationSucceeded, Result: append(json.RawMessage(nil), mutation.Result...)},
 	}, nil
 }

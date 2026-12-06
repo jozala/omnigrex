@@ -18,10 +18,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/agentturn"
-	"github.com/jozala/omnigrex/internal/collaboration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
-	"github.com/jozala/omnigrex/internal/mcp/clarification"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
@@ -48,7 +47,7 @@ func TestGatewayRestoresAncestorPublicationReplayForFreshOutcomeReconciliation(t
 	publisher := &replayGatewayPublisher{results: []workspace.PublicationResult{{Head: firstHead, Changed: true}, {Head: finalHead, Changed: true}}}
 	github := &replayGatewayGitHub{head: finalHead, branch: "omnigrex/issue-95", base: "main"}
 	workflowMutations := &replayGatewayWorkflow{}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &publicationReadGitHub{github}, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: workflowMutations,
 	})
 	if err != nil {
@@ -176,7 +175,7 @@ func TestGatewayMalformedAncestorReplayFailsClosedWithoutLedgerEvidence(t *testi
 
 	_, retryLease, retryExecution := acquireReplayGatewayTurn(t, database, pool, fixture, root, "malformed-retry")
 	publisher := &replayGatewayPublisher{}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &replayGatewayGitHub{}, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: &replayGatewayWorkflow{},
 	})
 	if err != nil {
@@ -224,8 +223,8 @@ func acquireReplayGatewayTurn(t *testing.T, database *store.Store, pool *pgxpool
 func replayGatewayScope(lease store.AgentTurnLease, execution store.AgentTurnExecutionContext, head string) legacyworkflow.Scope {
 	return legacyworkflow.Scope{
 		Lease: lease, WorkflowID: execution.WorkflowID, Role: workflow.RoleDeveloper,
-		Repository: mcp.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name},
-		Issue:      mcp.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number},
+		Repository: mcpgithub.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name},
+		Issue:      mcpgithub.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number},
 		Branch:     "omnigrex/issue-" + fmt.Sprint(execution.Issue.Number), DefaultBranch: "main", HeadSHA: head,
 		ExpiresAt: lease.LeaseExpiresAt.Add(-time.Second),
 	}
@@ -244,32 +243,26 @@ func builtinRoleGrant(t *testing.T, roleID workflow.Role) []string {
 	return slices.Clone(policy.MCPTools)
 }
 
-func openReplayGateway(t *testing.T, database *store.Store, backend *mcp.ProductionBackend, scope legacyworkflow.Scope) (*mcp.Gateway, mcp.Registration) {
+func openReplayGateway(t *testing.T, database *store.Store, backend *mcpgithub.Provider, scope legacyworkflow.Scope) (*mcp.Gateway, mcp.Registration) {
 	t.Helper()
-	return openLegacyGateway(t, database, backend, mcp.Config{
-		Now: func() time.Time { return scope.Lease.CreatedAt.Add(time.Millisecond) }, MutationFenceCheckInterval: time.Hour,
-		Random: bytes.NewReader(bytes.Repeat([]byte{byte(scope.Lease.ExecutionEpoch + 32)}, 64)),
-	}, scope)
-}
-
-// openLegacyGateway composes the legacy Workflow tools over backend, binds the
-// Turn's PostgreSQL ledger through the legacy registration path, and opens an
-// initialized registration for the scope Role's built-in grant.
-func openLegacyGateway(t *testing.T, database legacyworkflow.Store, backend mcp.Backend, config mcp.Config, scope legacyworkflow.Scope) (*mcp.Gateway, mcp.Registration) {
-	t.Helper()
-	scope.AllowedTools = builtinRoleGrant(t, scope.Role)
-	var channel clarification.Channel = unavailableChannel{}
-	if production, ok := backend.(*mcp.ProductionBackend); ok {
-		channel = production
-	}
-	capabilities, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: backend, Channel: channel})
+	capabilities, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: backend, Channel: backend})
 	if err != nil {
 		t.Fatal(err)
 	}
+	return openLegacyGateway(t, database, capabilities, mcp.Config{
+		Now: func() time.Time { return scope.Lease.CreatedAt.Add(time.Millisecond) }, MutationFenceCheckInterval: time.Hour,
+		Random:        bytes.NewReader(bytes.Repeat([]byte{byte(scope.Lease.ExecutionEpoch + 32)}, 64)),
+		TurnReleasers: []mcp.TurnReleaser{backend},
+	}, scope)
+}
+
+// openLegacyGateway serves the composed legacy Workflow tools, binds the
+// Turn's PostgreSQL ledger through the legacy registration path, and opens an
+// initialized registration for the scope Role's built-in grant.
+func openLegacyGateway(t *testing.T, database legacyworkflow.Store, capabilities []mcp.Capability, config mcp.Config, scope legacyworkflow.Scope) (*mcp.Gateway, mcp.Registration) {
+	t.Helper()
+	scope.AllowedTools = builtinRoleGrant(t, scope.Role)
 	config.Capabilities, config.EndpointURL = capabilities, "https://gateway.internal/mcp"
-	if releaser, ok := backend.(mcp.TurnReleaser); ok {
-		config.TurnReleasers = []mcp.TurnReleaser{releaser}
-	}
 	gateway, err := mcp.New(config)
 	if err != nil {
 		t.Fatal(err)
@@ -286,17 +279,6 @@ func openLegacyGateway(t *testing.T, database legacyworkflow.Store, backend mcp.
 	replayGatewayRPC(t, gateway, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}`)
 	return gateway, registration
 }
-
-// unavailableChannel composes fake GitHub backends that publish no collaboration messages.
-type unavailableChannel struct{}
-
-func (unavailableChannel) CollaborationPublisher(mcp.Invocation) collaboration.Publisher { return nil }
-
-func (unavailableChannel) SignCollaborationArguments(mcp.Invocation) (json.RawMessage, error) {
-	return nil, mcp.ErrToolDependency
-}
-
-func (unavailableChannel) CollaborationPublicationFailure(error) error { return mcp.ErrToolDependency }
 
 func callReplayGatewayTool(t *testing.T, gateway *mcp.Gateway, registration mcp.Registration, name string, arguments map[string]any, wantError bool) string {
 	t.Helper()
@@ -329,11 +311,11 @@ func replayGatewayRPC(t *testing.T, gateway *mcp.Gateway, registration mcp.Regis
 
 type replayGatewayCredentials struct{}
 
-func (replayGatewayCredentials) DeveloperCredential(context.Context, mcp.RepositoryScope) (string, error) {
+func (replayGatewayCredentials) DeveloperCredential(context.Context, mcpgithub.RepositoryScope) (string, error) {
 	return "developer-token", nil
 }
 
-func (replayGatewayCredentials) ReviewerCredential(context.Context, mcp.RepositoryScope) (string, error) {
+func (replayGatewayCredentials) ReviewerCredential(context.Context, mcpgithub.RepositoryScope) (string, error) {
 	return "reviewer-token", nil
 }
 
@@ -369,15 +351,15 @@ func (publisher *replayGatewayPublisher) callCount() int {
 type replayGatewayWorkflow struct {
 	mutex sync.Mutex
 	calls int
-	last  mcp.RequestReviewMutation
+	last  mcpgithub.RequestReviewMutation
 }
 
-func (workflowBackend *replayGatewayWorkflow) RequestReview(ctx context.Context, request mcp.RequestReviewMutation) (json.RawMessage, error) {
+func (workflowBackend *replayGatewayWorkflow) RequestReview(ctx context.Context, request mcpgithub.RequestReviewMutation) (json.RawMessage, error) {
 	workflowBackend.mutex.Lock()
 	defer workflowBackend.mutex.Unlock()
 	workflowBackend.calls++
 	workflowBackend.last = request
-	return mcp.LedgerWorkflowMutations{}.RequestReview(ctx, request)
+	return mcpgithub.LedgerWorkflowMutations{}.RequestReview(ctx, request)
 }
 
 func (workflowBackend *replayGatewayWorkflow) callCount() int {
@@ -504,7 +486,7 @@ func TestGatewaySignedReviewerReviewReconcilesToWorkflowOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 	github := &signedReviewerGitHub{proposal: proposal, head: head}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: github, Credentials: replayGatewayCredentials{},
 		Publisher: &replayGatewayPublisher{}, Workflow: &replayGatewayWorkflow{},
 	})
@@ -513,9 +495,9 @@ func TestGatewaySignedReviewerReviewReconcilesToWorkflowOutcome(t *testing.T) {
 	}
 	scope := legacyworkflow.Scope{
 		Lease: lease, WorkflowID: execution.WorkflowID, Role: workflow.RoleReviewer,
-		Repository: mcp.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name},
-		Issue:      mcp.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number},
-		PullRequest: &mcp.PullRequestScope{
+		Repository: mcpgithub.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name},
+		Issue:      mcpgithub.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number},
+		PullRequest: &mcpgithub.PullRequestScope{
 			ID: proposal.PullRequestID, Number: proposal.PullRequestNumber,
 		},
 		Branch: proposal.HeadRef, DefaultBranch: proposal.BaseRef, HeadSHA: head,

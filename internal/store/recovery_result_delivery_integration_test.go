@@ -5,7 +5,7 @@ package store_test
 // Worker-driven boundary scenarios for recovery publication (phase-one plan
 // sections 7.3 to 7.6, 8.3 and 9; delivery slice S7). The store contract is
 // described in recovery_result_protocol_integration_test.go. The real
-// agentturn.StopWorker and mcp.RecoveryWorker keep their constructors and
+// agentturn.StopWorker and legacyworkflow.RecoveryWorker keep their constructors and
 // store interfaces; their final barrier acknowledgment publishes the
 // recovered result, and the real agentturn.ResultConsumer on another Store
 // instance applies the legacy policy.
@@ -30,6 +30,7 @@ import (
 	"github.com/jozala/omnigrex/internal/agentturn"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/store"
@@ -117,7 +118,7 @@ func TestRecoveryWorkerExhaustionPublishesWithoutInlineHandoff(t *testing.T) {
 		if !processed {
 			break
 		}
-		if !errors.Is(err, mcp.ErrMutationReconciliationUnresolved) {
+		if !errors.Is(err, legacyworkflow.ErrMutationReconciliationUnresolved) {
 			t.Fatalf("recovery worker ProcessNext() attempt %d error = %v, want ErrMutationReconciliationUnresolved", attempt, err)
 		}
 		if _, err := pool.Exec(ctx, `UPDATE jobs SET available_at = clock_timestamp() WHERE agent_turn_id = $1 AND kind = $2 AND status = 'AVAILABLE'`,
@@ -183,7 +184,7 @@ func TestRetiredRoleRecoveryPublishesThroughResult(t *testing.T) {
 	if _, retained := catalog.Lookup(role.ID(workflow.RoleDeveloper)); retained {
 		t.Fatal("policy catalog still contains the Developer Role")
 	}
-	reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{
+	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{
 		ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: api,
 		Credentials: retiredRoleCredentials{}, Publications: retiredRolePublications{}, Policies: catalog,
 	})
@@ -311,9 +312,9 @@ func newRecoveryPublicationStopWorker(t *testing.T, database *recoveryPublicatio
 	return worker
 }
 
-func newRecoveryPublicationWorker(t *testing.T, database *recoveryPublicationStore, reconciler mcp.MutationReconciler, owner string) *mcp.RecoveryWorker {
+func newRecoveryPublicationWorker(t *testing.T, database *recoveryPublicationStore, reconciler mcpgithub.MutationReconciler, owner string) *legacyworkflow.RecoveryWorker {
 	t.Helper()
-	worker, err := mcp.NewRecoveryWorker(database, reconciler, mcp.RecoveryWorkerConfig{
+	worker, err := legacyworkflow.NewRecoveryWorker(database, reconciler, legacyworkflow.RecoveryWorkerConfig{
 		ClaimOwner: owner, LeaseDuration: 5 * time.Second, HeartbeatInterval: 500 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 	})
@@ -331,7 +332,7 @@ const (
 // retiredRoleGitHub serves the exact marked comment and records the
 // credentials used to read it.
 type retiredRoleGitHub struct {
-	mcp.GitHubAPI
+	mcpgithub.GitHubAPI
 	mutex       sync.Mutex
 	comments    []githubapi.IssueComment
 	credentials []string
@@ -352,15 +353,15 @@ func (api *retiredRoleGitHub) usedCredentials() []string {
 
 type retiredRoleCredentials struct{}
 
-func (retiredRoleCredentials) DeveloperCredential(context.Context, mcp.RepositoryScope) (string, error) {
+func (retiredRoleCredentials) DeveloperCredential(context.Context, mcpgithub.RepositoryScope) (string, error) {
 	return retiredRoleDeveloperCredential, nil
 }
 
-func (retiredRoleCredentials) ReviewerCredential(context.Context, mcp.RepositoryScope) (string, error) {
+func (retiredRoleCredentials) ReviewerCredential(context.Context, mcpgithub.RepositoryScope) (string, error) {
 	return retiredRoleReviewerCredential, nil
 }
 
 // retiredRolePublications is never consulted for an Issue comment.
 type retiredRolePublications struct {
-	mcp.PublicationReconciler
+	mcpgithub.PublicationReconciler
 }

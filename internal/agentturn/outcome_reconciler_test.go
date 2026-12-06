@@ -21,6 +21,7 @@ import (
 	"github.com/jozala/omnigrex/internal/agentturn"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
@@ -388,7 +389,7 @@ func TestOutcomeReconcilerBlocksHeadConflictAfterRecoveredBranchOpenedPR(t *test
 		`{"version":1,"repository_id":41,"repository_owner":"acme","repository_name":"widgets","base_ref":"main","base_sha":"0123456789abcdef0123456789abcdef01234567","head_ref":"feature/work","status":"OPEN","pull_request_id":901,"node_id":"PR_node","number":23,"html_url":"https://github.test/acme/widgets/pull/23","head_sha":"`+outcomeHead+`"}`,
 		"github", "41:feature/work:main", outcomeHead)
 	failed := outcomeFailedMutation(2, mcp.ToolRequestReview)
-	failed.LastError = mcp.FailurePullRequestHeadMismatch
+	failed.LastError = mcpgithub.FailurePullRequestHeadMismatch
 	observation, err := newOutcomeReconciler(t, &outcomeStore{mutations: []store.MutationReservation{opened, failed}},
 		&outcomeGitHub{}).Reconcile(context.Background(), request)
 	if err != nil || observation.Outcome != workflow.TurnOutcomeBlocked || observation.Completion.Status != store.AgentTurnSucceeded ||

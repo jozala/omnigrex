@@ -14,7 +14,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -689,7 +690,7 @@ WHERE kind = 'PREPARE_AGENT_TURN' AND payload->>'retry_of_turn_id' = $1`, root.I
 	}
 
 	verification := &successfulMutationVerificationReconciler{}
-	recoveryWorker, err := mcp.NewRecoveryWorker(database, verification, mcp.RecoveryWorkerConfig{
+	recoveryWorker, err := legacyworkflow.NewRecoveryWorker(database, verification, legacyworkflow.RecoveryWorkerConfig{
 		ClaimOwner: "successful-mutation-verifier", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 	})
@@ -2124,12 +2125,12 @@ type successfulMutationVerificationReconciler struct {
 	calls int
 }
 
-func (reconciler *successfulMutationVerificationReconciler) Reconcile(_ context.Context, _ store.AgentTurnMutationReconciliationContext, mutation store.MutationReservation) (mcp.MutationReconciliationResult, error) {
+func (reconciler *successfulMutationVerificationReconciler) Reconcile(_ context.Context, _ store.AgentTurnMutationReconciliationContext, mutation store.MutationReservation) (mcpgithub.MutationReconciliationResult, error) {
 	reconciler.mutex.Lock()
 	reconciler.calls++
 	reconciler.mutex.Unlock()
-	return mcp.MutationReconciliationResult{
-		Disposition: mcp.ReconciliationFound,
+	return mcpgithub.MutationReconciliationResult{
+		Disposition: mcpgithub.ReconciliationFound,
 		Outcome: store.RecoveredMutationOutcome{
 			State: store.MutationSucceeded, Result: append(json.RawMessage(nil), mutation.Result...),
 		},
