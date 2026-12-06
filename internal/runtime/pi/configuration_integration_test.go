@@ -55,7 +55,7 @@ func TestPiConfigurationAndRoleAuthority(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
-			inputs, err := pi.ConfigurationDiagnostic(tc.role)
+			inputs, err := composition.PiConfigurationDiagnostic(tc.role)
 			if err != nil {
 				t.Fatal(err)
 			}

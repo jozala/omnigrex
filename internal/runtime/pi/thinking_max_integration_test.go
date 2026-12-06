@@ -40,7 +40,7 @@ func TestPiMaxThinkingUnsupportedViaPinnedSDK(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
-			inputs, err := pi.ConfigurationDiagnostic(role.Developer)
+			inputs, err := composition.PiConfigurationDiagnostic(role.Developer)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -124,7 +124,7 @@ func TestPiMaxThinkingLifecycleAcrossFreshEnvironments(t *testing.T) {
 	defer cancel()
 	participant, sessionID := uuid.NewString(), uuid.NewString()
 	prepare(participant)
-	inputs, err := pi.ConfigurationDiagnostic(role.Developer)
+	inputs, err := composition.PiConfigurationDiagnostic(role.Developer)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/agentinstructions"
+	"github.com/jozala/omnigrex/internal/agentprofile"
 	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/role"
@@ -74,14 +75,15 @@ func TestLauncherLaunchesInitialDeveloperFromDefaultBranchUnderEpochFence(t *tes
 		Workspace: workspaces, Gateway: gateway, Execution: engineFactory,
 		States: states, AgentAdapters: runtimeAdapters(adapter),
 		DeveloperCredentials: credentials, ReviewerCredentials: credentials,
-		MemoryBytes: 1024 << 20,
+		Materializer: runtimeMaterializer(t, role.PolicyCatalog{}, agentinstructions.Operator{}),
+		MemoryBytes:  1024 << 20,
 	}
 	withoutMemory := launcherConfig
 	withoutMemory.MemoryBytes = 0
 	if _, err := agentturn.NewLauncher(withoutMemory); !errors.Is(err, agentturn.ErrInvalidLauncher) {
 		t.Fatalf("NewLauncher() with no memory error = %v, want ErrInvalidLauncher", err)
 	}
-	for _, missing := range []string{"retained state", "agent adapters", "nil adapter", "Developer credentials", "Reviewer credentials"} {
+	for _, missing := range []string{"retained state", "agent adapters", "nil adapter", "Developer credentials", "Reviewer credentials", "launch materializer"} {
 		invalid := launcherConfig
 		switch missing {
 		case "retained state":
@@ -94,6 +96,8 @@ func TestLauncherLaunchesInitialDeveloperFromDefaultBranchUnderEpochFence(t *tes
 			invalid.DeveloperCredentials = nil
 		case "Reviewer credentials":
 			invalid.ReviewerCredentials = nil
+		case "launch materializer":
+			invalid.Materializer = nil
 		}
 		if _, err := agentturn.NewLauncher(invalid); !errors.Is(err, agentturn.ErrInvalidLauncher) {
 			t.Fatalf("NewLauncher() with missing %s error = %v, want ErrInvalidLauncher", missing, err)
@@ -218,7 +222,8 @@ func TestLauncherLaunchesInitialDeveloperFromDefaultBranchUnderEpochFence(t *tes
 	}
 	key := runtimeTestKey()
 	if adapter.request.Key != key || adapter.request.Transport != engineFactory.engine.process.transport ||
-		adapter.request.ProfileName != "implementation-specialist" || !slices.Equal(adapter.request.Profile, execution.Turn.AgentProfileConfig) {
+		adapter.request.Inputs.Selection != (agent.ModelSelection{Model: "openai/gpt-5"}) || !strings.Contains(adapter.request.Inputs.Instructions, "Work carefully.") ||
+		!slices.Equal(adapter.request.Inputs.MCPTools, gateway.scope.AllowedTools) || !slices.Equal(adapter.request.Inputs.Tools, []string{"read", "edit", "bash"}) {
 		t.Errorf("agent adapter request = %#v", adapter.request)
 	}
 	if database.sessionKey != key || database.sessionLease.ID != lease.ID || database.sessionLease.OwnerToken != lease.OwnerToken ||
@@ -366,8 +371,8 @@ func TestLauncherUsesWorkingRevisionForBothRolesAndInEnvironmentTooling(t *testi
 				Store:     &runtimeStore{operations: &operations, execution: execution},
 				Registry:  &runtimeRegistry{operations: &operations, runtimeProfile: runtimeProfile},
 				Workspace: workspaces, Gateway: gateway, Execution: engineFactory,
-				AgentAdapters:        runtimeAdapters(adapter),
-				OperatorInstructions: operator,
+				AgentAdapters: runtimeAdapters(adapter),
+				Materializer:  runtimeMaterializer(t, role.PolicyCatalog{}, operator),
 			})
 
 			handle, err := launcher.Launch(context.Background(), agentturn.LaunchRequest{
@@ -389,9 +394,14 @@ func TestLauncherUsesWorkingRevisionForBothRolesAndInEnvironmentTooling(t *testi
 				gateway.scope.Branch != proposal.HeadRef || gateway.scope.HeadSHA != proposal.HeadSHA {
 				t.Errorf("MCP Pull Request scope = %#v", gateway.scope)
 			}
-			if adapter.request.Stage.ID != execution.Turn.Stage || adapter.request.Purpose != execution.Turn.Purpose ||
-				adapter.request.Policy.Role != testCase.role || !reflect.DeepEqual(adapter.request.Operator, operator) ||
-				!slices.Equal(adapter.request.Profile, execution.Turn.AgentProfileConfig) {
+			policy, _ := role.BuiltinPolicyCatalog().Lookup(testCase.role)
+			stage, _ := builtinDefinition(t).Stage(execution.Turn.Stage)
+			captured, err := agentprofile.DecodeSnapshot(execution.Turn.AgentProfileConfig, role.BuiltinPolicyCatalog())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := operator.Compose(policy, stage, execution.Turn.Purpose, captured.Instructions()); adapter.request.Inputs.Instructions != want ||
+				!strings.Contains(adapter.request.Inputs.Instructions, "CURRENT_OPERATOR_GUIDANCE") || adapter.request.Inputs.Selection.Model != captured.Model() {
 				t.Fatal("launch omitted current deployment, Role, Profile, or Stage instructions")
 			}
 		})
@@ -1667,11 +1677,25 @@ func runtimeLauncher(t *testing.T, config agentturn.LauncherConfig) *agentturn.L
 	if config.ReviewerCredentials == nil {
 		config.ReviewerCredentials = &runtimeCredentialProvider{operations: config.Store.(*runtimeStore).operations, credential: "fresh-reviewer-secret"}
 	}
+	if config.Materializer == nil {
+		config.Materializer = runtimeMaterializer(t, config.Policies, agentinstructions.Operator{})
+	}
 	launcher, err := agentturn.NewLauncher(config)
 	if err != nil {
 		t.Fatalf("NewLauncher() error = %v", err)
 	}
 	return launcher
+}
+
+// runtimeMaterializer is the legacy launch materializer of a deployment with
+// the built-in Workflow Definition and the given Role Policies, defaulting to
+// the built-in catalog as the Launcher does.
+func runtimeMaterializer(t *testing.T, policies role.PolicyCatalog, operator agentinstructions.Operator) *agentturn.LegacyLaunchMaterializer {
+	t.Helper()
+	if len(policies.Roles()) == 0 {
+		policies = role.BuiltinPolicyCatalog()
+	}
+	return legacyLaunchMaterializer(t, operator, policies)
 }
 
 func runtimeLauncherProfile(t *testing.T) profile.Profile {
@@ -2195,7 +2219,7 @@ func (*runtimeTurnAdapter) BuildProcess(p profile.Profile, key execution.Key, wo
 	return (pi.TurnAdapter{}).BuildProcess(p, key, workflowID, memory, tools)
 }
 
-func (preparer *runtimeTurnAdapter) Configure(_ context.Context, request turnlaunch.Preparation) (turnlaunch.Connect, error) {
+func (preparer *runtimeTurnAdapter) Configure(_ context.Context, request turnlaunch.Preparation) (agent.Connect, error) {
 	*preparer.operations = append(*preparer.operations, "session-prepare")
 	preparer.request = request
 	if preparer.prepareHook != nil {

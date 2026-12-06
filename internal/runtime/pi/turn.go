@@ -7,9 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/agentinstructions"
-	"github.com/jozala/omnigrex/internal/agentprofile"
-	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
@@ -69,31 +66,21 @@ func (TurnAdapter) BuildProcess(p profile.Profile, key execution.Key, workflowID
 	return request, nil
 }
 
-// Configure validates the captured Profile against the bound Runtime Profile,
-// renders the Pi configuration, and returns the connector the execution owner
-// invokes once durable Session coordination admits a Session identity.
-func (adapter TurnAdapter) Configure(ctx context.Context, request turnlaunch.Preparation) (turnlaunch.Connect, error) {
-	policies, err := role.NewPolicyCatalog([]role.ID{request.Policy.Role}, []role.Policy{request.Policy})
-	if err != nil {
+// Configure renders the checked launch inputs into the Pi configuration and
+// returns the connector the execution owner invokes once durable Session
+// coordination admits a Session identity.
+func (adapter TurnAdapter) Configure(ctx context.Context, request turnlaunch.Preparation) (agent.Connect, error) {
+	if request.Key.RuntimeProfileName != profile.PiRuntimeName || request.Key.RuntimeProfileVersion != profile.PiRuntimeVersion {
 		return nil, ErrConfiguration
 	}
-	p, err := agentprofile.DecodeSnapshot(request.Profile, policies)
-	if err != nil {
-		return nil, ErrConfiguration
-	}
-	if string(p.Name()) != request.ProfileName || p.Runtime() != request.Key.RuntimeProfileName+"/"+request.Key.RuntimeProfileVersion {
-		return nil, ErrConfiguration
-	}
-	configuration, err := Render(p, request.Policy, request.Operator, request.Stage, request.Purpose, request.MCP, request.Credentials)
+	configuration, err := Render(request.Inputs, request.MCP, request.Credentials)
 	if err != nil {
 		return nil, err
 	}
 	telemetry.AddAttributes(ctx,
-		attribute.String("composed_guidance_sha256", agentinstructions.Fingerprint(configuration.Instructions)),
 		attribute.String("configured_model", configuration.Selection.Model),
 		attribute.String("configured_thinking", configuration.Selection.Thinking))
 	return func(ctx context.Context, identity agent.SessionIdentity) (agent.Connection, error) {
-		configuration.StepBudget = request.StepBudget
 		configuration.Session = &identity
 		return Start(ctx, request.Transport, configuration, Options{CallerDeadlineOnly: true, StartupTimeout: adapter.StartupTimeout, DeferStartupCompletion: true, EventContext: agentevent.Context{TurnID: request.Key.AgentTurnID, AgentSessionID: request.Key.AgentSessionID}})
 	}, nil

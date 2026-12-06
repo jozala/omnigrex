@@ -9,17 +9,17 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/agentinstructions"
-	"github.com/jozala/omnigrex/internal/agentprofile"
 	"github.com/jozala/omnigrex/internal/providerauth"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
+	"github.com/jozala/omnigrex/internal/runtime/composition"
 	"github.com/jozala/omnigrex/internal/runtime/pi"
-	"github.com/jozala/omnigrex/internal/workflow"
+	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
 )
 
 func TestCheckedConfigurationRejectsUnsupportedAndClampedValues(t *testing.T) {
@@ -136,7 +136,7 @@ func TestCheckedConfigurationVerifiesMaxThinkingExactly(t *testing.T) {
 }
 
 func TestEphemeralConfigurationSelectsOnlyRequestedProvider(t *testing.T) {
-	configuration, err := pi.ConfigurationDiagnostic(role.Reviewer)
+	configuration, err := composition.PiConfigurationDiagnostic(role.Reviewer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestEphemeralConfigurationSelectsOnlyRequestedProvider(t *testing.T) {
 }
 
 func TestBootstrapWriteIsBounded(t *testing.T) {
-	configuration, err := pi.ConfigurationDiagnostic(role.Developer)
+	configuration, err := composition.PiConfigurationDiagnostic(role.Developer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestBootstrapWriteIsBounded(t *testing.T) {
 }
 
 func TestStartupSharesBudgetAcrossConfigurationAndFirstState(t *testing.T) {
-	configuration, err := pi.ConfigurationDiagnostic(role.Developer)
+	configuration, err := composition.PiConfigurationDiagnostic(role.Developer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestStartupSharesBudgetAcrossConfigurationAndFirstState(t *testing.T) {
 }
 
 func TestStartupCancellationClosesBlockedConfigurationWrite(t *testing.T) {
-	configuration, err := pi.ConfigurationDiagnostic(role.Developer)
+	configuration, err := composition.PiConfigurationDiagnostic(role.Developer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func TestStartupCancellationClosesBlockedConfigurationWrite(t *testing.T) {
 }
 
 func TestStartupConfigurationFailureInterruptsBlockedWrite(t *testing.T) {
-	configuration, err := pi.ConfigurationDiagnostic(role.Developer)
+	configuration, err := composition.PiConfigurationDiagnostic(role.Developer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +287,7 @@ func TestStartupConfigurationFailureInterruptsBlockedWrite(t *testing.T) {
 }
 
 func TestBootstrapPreservesLargeEscapedInstructionsWithinRecordBudget(t *testing.T) {
-	configuration, err := pi.ConfigurationDiagnostic(role.Developer)
+	configuration, err := composition.PiConfigurationDiagnostic(role.Developer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,18 +338,17 @@ func TestOwnedRunnerReportsSafeConfigurationFailure(t *testing.T) {
 	}
 }
 
+// checkedDeveloperInputs are checked launch inputs as the launch materializer
+// produces them; Pi delivers them without interpreting Profile or Role policy.
+func checkedDeveloperInputs() turnlaunch.Inputs {
+	return turnlaunch.Inputs{
+		Selection: agent.ModelSelection{Model: "openai/o4-mini"}, Tools: []string{"read"}, RepositorySkills: true,
+		Instructions: "CHECKED_CURRENT_DEPLOYMENT_GUIDANCE", MCPTools: []string{"get_issue", "report_blocked"},
+	}
+}
+
 func TestRenderUsesOrchestratorSubscriptionBundleWithoutDeliveringCredentials(t *testing.T) {
-	p, err := agentprofile.Parse(".omnigrex/team/developer.md", []byte("---\nname: developer\nrole: DEVELOPER\nruntime: pi-rpc/v2\nmodel: openai/o4-mini\npermissions:\n  read: allow\n---\nImplement the Work Item.\n"), role.BuiltinPolicyCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
-	policy, _ := role.BuiltinPolicyCatalog().Lookup(role.Developer)
-	definition, err := workflow.NewBuiltinDefinition(role.BuiltinCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
-	stage, _ := definition.Stage(workflow.StageImplementation)
-	fixture, err := pi.ConfigurationDiagnostic(role.Developer)
+	fixture, err := composition.PiConfigurationDiagnostic(role.Developer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,7 +360,7 @@ func TestRenderUsesOrchestratorSubscriptionBundleWithoutDeliveringCredentials(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	configuration, err := pi.Render(p, policy, agentinstructions.Operator{}, stage, workflow.TurnPurposeInitialDevelopment, fixture.MCP, credentials)
+	configuration, err := pi.Render(checkedDeveloperInputs(), fixture.MCP, credentials)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,47 +376,50 @@ func TestRenderUsesOrchestratorSubscriptionBundleWithoutDeliveringCredentials(t 
 	}
 }
 
-func TestRenderUsesCurrentDeploymentInstructionsAndLiteralAPIKeys(t *testing.T) {
-	p, err := agentprofile.Parse(".omnigrex/team/developer.md", []byte("---\nname: developer\nrole: DEVELOPER\nruntime: pi-rpc/v2\nmodel: openai/o4-mini\npermissions:\n  read: allow\n  skill: allow\n---\nREPOSITORY_PERSONALITY\n"), role.BuiltinPolicyCatalog())
+func TestRenderDeliversCheckedInputsAndLiteralAPIKeys(t *testing.T) {
+	fixture, err := composition.PiConfigurationDiagnostic(role.Developer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy, _ := role.BuiltinPolicyCatalog().Lookup(role.Developer)
-	definition, err := workflow.NewBuiltinDefinition(role.BuiltinCatalog())
+	inputs := checkedDeveloperInputs()
+	got, err := pi.Render(inputs, fixture.MCP, []byte(`{"openai":{"type":"api_key","key":"literal-secret"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	stage, _ := definition.Stage(workflow.StageImplementation)
-	fixture, err := pi.ConfigurationDiagnostic(role.Developer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	for _, version := range []string{"FIRST_DEPLOYMENT", "CURRENT_DEPLOYMENT"} {
-		if err := os.WriteFile(filepath.Join(dir, "common.md"), []byte(version), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		operator, err := agentinstructions.Load(dir, role.BuiltinPolicyCatalog())
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := pi.Render(p, policy, operator, stage, workflow.TurnPurposeRequestedChanges, fixture.MCP, []byte(`{"openai":{"type":"api_key","key":"literal-secret"}}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, text := range []string{version, "REPOSITORY_PERSONALITY", "changes since the previous review", "request_review", "Read the repository root `AGENTS.md` explicitly"} {
-			if !strings.Contains(got.Instructions, text) {
-				t.Fatalf("missing %q", text)
-			}
-		}
-		if version == "CURRENT_DEPLOYMENT" && strings.Contains(got.Instructions, "FIRST_DEPLOYMENT") {
-			t.Fatal("historical instructions replayed")
-		}
+	if got.Instructions != inputs.Instructions || got.Selection != inputs.Selection || !slices.Equal(got.Tools, inputs.Tools) ||
+		!got.RepositorySkills || !slices.Equal(got.MCPTools, inputs.MCPTools) || got.StepBudget != nil {
+		t.Fatal("Render changed the checked launch inputs")
 	}
 	for _, credentials := range []string{`{}`, `{"openai":{"type":"oauth","key":"secret"}}`, `{"openai":{"type":"api_key","key":"!secret-command"}}`, `{"openai":{"type":"api_key","key":""}}`, `{"openai":{"type":"api_key","key":" secret "}}`, `{"openai":{"type":"api_key","key":"$HOME"}}`, `{"openai":{"type":"api_key","key":"${HOME}"}}`, `{"openai":{"type":"api_key","key":"prefix-$HOME"}}`, "not-json-secret"} {
-		_, err := pi.Render(p, policy, agentinstructions.Operator{}, stage, workflow.TurnPurposeInitialDevelopment, fixture.MCP, []byte(credentials))
+		_, err := pi.Render(inputs, fixture.MCP, []byte(credentials))
 		if !errors.Is(err, pi.ErrConfiguration) || strings.Contains(fmt.Sprintf("%+v %#v", err, err), "secret") {
 			t.Fatalf("unsafe credential failure: %v", err)
 		}
+	}
+}
+
+// Pi refuses inputs that no launch materializer may produce: unknown or
+// repeated local tools, repository skills without read, an unqualified model,
+// missing instructions, or an empty capability grant.
+func TestRenderRejectsUncheckedInputs(t *testing.T) {
+	fixture, err := composition.PiConfigurationDiagnostic(role.Developer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, mutate := range map[string]func(*turnlaunch.Inputs){
+		"unknown local tool":     func(inputs *turnlaunch.Inputs) { inputs.Tools = append(inputs.Tools, "skill") },
+		"repeated local tool":    func(inputs *turnlaunch.Inputs) { inputs.Tools = []string{"read", "read"} },
+		"skills without read":    func(inputs *turnlaunch.Inputs) { inputs.Tools = []string{"bash"} },
+		"model without provider": func(inputs *turnlaunch.Inputs) { inputs.Selection.Model = "o4-mini" },
+		"missing instructions":   func(inputs *turnlaunch.Inputs) { inputs.Instructions = " " },
+		"empty capability grant": func(inputs *turnlaunch.Inputs) { inputs.MCPTools = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			inputs := checkedDeveloperInputs()
+			mutate(&inputs)
+			if _, err := pi.Render(inputs, fixture.MCP, []byte(`{"openai":{"type":"api_key","key":"literal-secret"}}`)); !errors.Is(err, pi.ErrConfiguration) {
+				t.Fatalf("Render() error = %v, want ErrConfiguration", err)
+			}
+		})
 	}
 }

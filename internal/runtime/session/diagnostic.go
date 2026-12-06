@@ -17,7 +17,7 @@ import (
 // protocol probe. Its in-memory ledger is not production persistence evidence;
 // PostgreSQL fencing is qualified separately. It owns no protected resources,
 // Workflow, or MCP mutation authority, and does not launch Turn executions.
-func CheckDiagnostic(ctx context.Context, connect RuntimeConnect) error {
+func CheckDiagnostic(ctx context.Context, connect agent.Connect) error {
 	s := Record{ID: uuid.NewString(), ParticipantID: uuid.NewString(), Status: StatusCreating, ControlOwner: ControlAutomation, ControlRevision: 1, NextExecutionEpoch: 2, RuntimeImageDigest: "diagnostic", RuntimeProfileContentSHA256: "diagnostic"}
 	ledger := &diagnosticLedger{session: s}
 	turn := ledger.turn(execution.TurnAuthority{Key: execution.Key{AssignmentID: s.ParticipantID, AgentSessionID: s.ID, AgentTurnID: uuid.NewString(), ExecutionEpoch: 1}, ControlRevision: 1})

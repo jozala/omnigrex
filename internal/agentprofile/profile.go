@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jozala/omnigrex/internal/role"
+	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/stepbudget"
 	"gopkg.in/yaml.v3"
 )
@@ -258,7 +259,7 @@ func validateConfiguration(policy role.Policy, configuration frontMatter, instru
 	if !found || provider == "" || model == "" || containsWhitespaceOrControl(configuration.Model) {
 		return fmt.Errorf("%w: model must use provider/model syntax without whitespace or control characters", ErrInvalidProfile)
 	}
-	if configuration.Thinking != "" && !ValidThinking(configuration.Thinking) {
+	if configuration.Thinking != "" && !agent.ValidThinking(configuration.Thinking) {
 		return fmt.Errorf("%w: invalid Pi thinking level", ErrInvalidProfile)
 	}
 	if err := ValidatePiPermissions(policy, configuration.Permissions); err != nil {
@@ -271,16 +272,6 @@ func validateConfiguration(policy role.Policy, configuration frontMatter, instru
 		return fmt.Errorf("%w: Role instructions must be valid UTF-8", ErrInvalidProfile)
 	}
 	return nil
-}
-
-// ValidThinking checks vocabulary only; the adapter verifies model support
-// against the actual Pi runtime. max and xhigh are distinct levels.
-func ValidThinking(value string) bool {
-	switch value {
-	case "off", "minimal", "low", "medium", "high", "xhigh", "max":
-		return true
-	}
-	return false
 }
 
 // ValidatePiPermissions applies immutable Role constraints to Pi's local tools.

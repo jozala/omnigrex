@@ -141,7 +141,7 @@ WHERE agent_turn_id = $1 AND execution_epoch = $2`, lease.ID, lease.ExecutionEpo
 	if err := database.BindExecutionBackend(ctx, states.Binding()); err != nil {
 		t.Fatal(err)
 	}
-	launcher, err := agentturn.NewLauncher(agentturn.LauncherConfig{Store: database, Registry: registry, Workspace: workspaces, Gateway: singleConnectionGateway{}, Execution: factory, AgentAdapters: map[string]agentturn.TurnAdapter{"pi-rpc/v2": adapter}, States: states, DeveloperCredentials: &integrationCredentialProvider{credential: "fixture-credential"}, ReviewerCredentials: &integrationCredentialProvider{credential: "fixture-credential"}, MemoryBytes: 512 << 20})
+	launcher, err := agentturn.NewLauncher(agentturn.LauncherConfig{Store: database, Registry: registry, Workspace: workspaces, Gateway: singleConnectionGateway{}, Execution: factory, AgentAdapters: map[string]agentturn.TurnAdapter{"pi-rpc/v2": adapter}, States: states, DeveloperCredentials: &integrationCredentialProvider{credential: "fixture-credential"}, ReviewerCredentials: &integrationCredentialProvider{credential: "fixture-credential"}, MemoryBytes: 512 << 20, Materializer: integrationLaunchMaterializer(t, builtinStoreConfig(t))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,6 +323,30 @@ func (singleConnectionGateway) Renew(mcp.Registration, time.Time) bool          
 func (singleConnectionGateway) CloseAndDrain(context.Context, mcp.Registration) error { return nil }
 func (singleConnectionGateway) Revoke(mcp.Registration) bool                          { return true }
 
+// integrationLaunchMaterializer is the legacy application launch hook of a
+// deployment with the Store configuration's Workflow Definition and Role
+// Policies and no operator guidance.
+func integrationLaunchMaterializer(t *testing.T, config store.Config) *agentturn.LegacyLaunchMaterializer {
+	t.Helper()
+	materializer, err := agentturn.NewLegacyLaunchMaterializer(agentturn.LegacyLaunchMaterializerConfig{Definition: config.Reducer.Definition(), Policies: config.Policies})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return materializer
+}
+
+// integrationPromptPreparer is the legacy application prompt hook of a
+// deployment with the Store configuration's Workflow Definition and Role
+// Policies.
+func integrationPromptPreparer(t *testing.T, config store.Config) *agentturn.LegacyPromptPreparer {
+	t.Helper()
+	preparer, err := agentturn.NewLegacyPromptPreparer(config.Reducer.Definition(), config.Policies)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return preparer
+}
+
 type singleConnectionAdapter struct {
 	prepareErr error
 }
@@ -331,7 +355,7 @@ func (singleConnectionAdapter) BuildProcess(p profile.Profile, key execution.Key
 	return (pi.TurnAdapter{}).BuildProcess(p, key, workflowID, memory, tools)
 }
 
-func (adapter singleConnectionAdapter) Configure(context.Context, turnlaunch.Preparation) (turnlaunch.Connect, error) {
+func (adapter singleConnectionAdapter) Configure(context.Context, turnlaunch.Preparation) (agent.Connect, error) {
 	if adapter.prepareErr != nil {
 		return nil, adapter.prepareErr
 	}
