@@ -242,13 +242,27 @@ VALUES ('40000000-0000-4000-8000-000000000217', $1, 21, 'owner', 'repo',
 		t.Fatalf("final AcknowledgeAgentTurnMutationReconciliationFailure() error = %v", err)
 	}
 	if acknowledgement.RetryScheduled || !acknowledgement.Escalated || acknowledgement.Attempt != 3 ||
-		acknowledgement.WorkflowRevision != 8 || acknowledgement.UnresolvedMutationCount != 2 ||
+		acknowledgement.UnresolvedMutationCount != 2 ||
 		!strings.Contains(acknowledgement.Diagnostic, "mutation verification inconclusive") ||
 		!strings.Contains(acknowledgement.Diagnostic, finalCause.Error()) {
 		t.Errorf("final acknowledgement = %#v, want terminal escalation", acknowledgement)
 	}
 	if _, err := database.ListAgentTurnMutationsForReconciliation(ctx, *finalLease); !errors.Is(err, store.ErrAgentTurnRecoveryFenceLost) {
 		t.Errorf("list with completed reconciliation lease error = %v, want ErrAgentTurnRecoveryFenceLost", err)
+	}
+	// The final acknowledgment publishes the exhaustion fact; the legacy
+	// result consumer applies the Human Handoff.
+	published, err := database.CompleteAgentTurnRecovery(ctx, turn.ID, turn.ExecutionEpoch)
+	if err != nil || published.RecoverySettledAt != nil || published.ResultJobID == "" {
+		t.Fatalf("CompleteAgentTurnRecovery() after final escalation = (%#v, %v), want a published recovered result", published, err)
+	}
+	consumeRecoveredResult(t, database, pool, ctx, turn.ID, turn.ExecutionEpoch)
+	var handoffRevision int64
+	if err := pool.QueryRow(ctx, `SELECT state_revision FROM workflows WHERE id = $1`, fixture.workflowID).Scan(&handoffRevision); err != nil {
+		t.Fatal(err)
+	}
+	if handoffRevision != 8 {
+		t.Errorf("Workflow revision after the exhaustion Human Handoff = %d, want 8", handoffRevision)
 	}
 	settledAfterEscalation, err := database.CompleteAgentTurnRecovery(ctx, turn.ID, turn.ExecutionEpoch)
 	if err != nil {
@@ -525,6 +539,9 @@ UPDATE workflow_attempts SET infrastructure_failure_limit = 1 WHERE id = $1`, le
 			time.Sleep(3 * time.Millisecond)
 		}
 	}
+	// The exhausted worker publishes the exhaustion fact; the legacy result
+	// consumer applies the Human Handoff.
+	consumeRecoveredResult(t, database, pool, ctx, lease.ID, lease.ExecutionEpoch)
 
 	var workflowState, mutationState, verifiedResult string
 	var verifiedUpdatedAt, verifiedFinishedAt time.Time

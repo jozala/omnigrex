@@ -30,6 +30,7 @@ func TestSubscriptionFailureAfterInterruptedCleanupStillHandsOffWithoutRetry(t *
 			if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, stop); err != nil {
 				t.Fatal(err)
 			}
+			consumeRecoveredResult(t, database, pool, ctx, lease.ID, lease.ExecutionEpoch)
 			var outcome, terminalStatus, diagnostic, state string
 			var noSuccessor bool
 			if err := pool.QueryRow(ctx, `SELECT workflow_outcome, terminal_turn_status, terminal_last_error, workflow_state, successor_job_id IS NULL FROM agent_turn_settlements WHERE agent_turn_id = $1`, lease.ID).Scan(&outcome, &terminalStatus, &diagnostic, &state, &noSuccessor); err != nil {

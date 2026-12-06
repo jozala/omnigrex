@@ -214,7 +214,10 @@ func TestInitialPublicationAssociationWithoutReadiness(t *testing.T) {
 						}
 					}
 
-					completed, err := database.CompleteAgentTurnMutationReconciliation(ctx, mutationLease)
+					if _, err := database.CompleteAgentTurnMutationReconciliation(ctx, mutationLease); err != nil {
+						t.Fatal(err)
+					}
+					completed, err := completeConsumedRecovery(t, database, pool, ctx, lease.ID, lease.ExecutionEpoch)
 					if err != nil {
 						t.Fatal(err)
 					}

@@ -1195,9 +1195,12 @@ WHERE turn.id = $1`, turn.ID).Scan(
 	if err != nil || stopLease == nil {
 		t.Fatalf("ClaimJobKind() stop = (%#v, %v)", stopLease, err)
 	}
-	recovery, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, *stopLease)
-	if err != nil {
+	if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, *stopLease); err != nil {
 		t.Fatalf("AcknowledgeRecoveredRuntimeStopped() error = %v", err)
+	}
+	recovery, err := completeConsumedRecovery(t, database, pool, ctx, stopLease.AgentTurnID, stopLease.ExecutionEpoch)
+	if err != nil {
+		t.Fatalf("consume recovered definition-handoff result: %v", err)
 	}
 	var successors int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE workflow_id = $1 AND kind = 'PREPARE_AGENT_TURN' AND status IN ('AVAILABLE', 'LEASED')`, fixture.workflowID).Scan(&successors); err != nil {

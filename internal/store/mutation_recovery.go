@@ -45,7 +45,10 @@ type AgentTurnRuntimeStopFailureAcknowledgement struct {
 }
 
 // AgentTurnMutationReconciliationAcknowledgement is the durable retry or
-// Human Handoff outcome of one inconclusive reconciliation attempt.
+// exhaustion outcome of one inconclusive reconciliation attempt. Escalated
+// means reconciliation exhausted: the unknowable mutations were recorded
+// FAILED and the recovered result was published, or retired while Issue
+// closure owns the Turn; the result consumer applies the Human Handoff.
 type AgentTurnMutationReconciliationAcknowledgement struct {
 	JobID                       string
 	WorkflowID                  string
@@ -58,7 +61,6 @@ type AgentTurnMutationReconciliationAcknowledgement struct {
 	SuccessfulVerificationCount int
 	VerificationCandidateCount  int
 	Diagnostic                  string
-	WorkflowRevision            uint64
 }
 
 // GetAgentTurnRuntimeCleanupContext returns the source Assignment under the live stale-runtime stop-job fence.
@@ -308,9 +310,10 @@ ORDER BY invocation_number`, job.AgentTurnID, job.ExecutionEpoch, skipSucceeded)
 
 // AcknowledgeAgentTurnMutationReconciliationFailure retries an inconclusive
 // reconciliation within the job budget. Final exhaustion atomically records
-// unknowable mutation outcomes, completes the recovery barrier as escalated,
-// and applies the reducer-owned Human Handoff transition. While Issue closure
-// owns the Workflow, exhaustion retires the recovery without a Human Handoff.
+// the unknowable mutation outcomes FAILED, completes the recovery barrier,
+// and publishes that technical fact with the recovered result; the result
+// consumer applies the Human Handoff policy. While Issue closure owns the
+// Workflow, exhaustion retires the recovery without a Human Handoff.
 func (store *Store) AcknowledgeAgentTurnMutationReconciliationFailure(ctx context.Context, lease JobLease, cause error, retryDelay time.Duration) (AgentTurnMutationReconciliationAcknowledgement, error) {
 	if cause == nil || strings.TrimSpace(cause.Error()) == "" {
 		return AgentTurnMutationReconciliationAcknowledgement{}, errors.New("acknowledge Agent Turn mutation reconciliation failure: cause is empty")
@@ -381,86 +384,10 @@ WHERE agent_turn_id = $1 AND execution_epoch = $2 AND kind = 'MUTATION'
 		return AgentTurnMutationReconciliationAcknowledgement{}, ErrAgentTurnRecoveryFenceLost
 	}
 
-	snapshot, err := rehydrateWorkflow(ctx, tx, job.WorkflowID)
-	if err != nil {
-		return AgentTurnMutationReconciliationAcknowledgement{}, fmt.Errorf("rehydrate mutation reconciliation Workflow: %w", err)
-	}
-	var role workflow.Role
-	var continuation string
-	var runtimeOOMKilled bool
-	if err := tx.QueryRow(ctx, `
-SELECT assignment.role, turn.recovery_continuation, turn.runtime_oom_resource_ref IS NOT NULL
-FROM agent_participants AS assignment
-JOIN agent_turns AS turn ON turn.id = $3 AND turn.execution_epoch = $4
-WHERE assignment.id = $1 AND assignment.workflow_id = $2`, job.AgentParticipantID, job.WorkflowID,
-		job.AgentTurnID, job.ExecutionEpoch).Scan(&role, &continuation, &runtimeOOMKilled); err != nil {
-		return AgentTurnMutationReconciliationAcknowledgement{}, ErrAgentTurnRecoveryFenceLost
-	}
-	observedAt := job.CreatedAt
-	if job.LeasedAt != nil {
-		observedAt = *job.LeasedAt
-	}
-	workflowRevision := snapshot.Revision
-	nextContinuation := continuation
-	closureRetires, err := closureRetiresAgentTurnRecoveryTx(ctx, tx, job.WorkflowID, job.WorkflowAttemptID)
-	if err != nil {
-		return AgentTurnMutationReconciliationAcknowledgement{}, err
-	}
-	switch {
-	case continuation == recoveryContinuationPendingInfrastructure && closureRetires:
-		// Closure retires the recovery below without a Human Handoff.
-	case continuation == recoveryContinuationPendingInfrastructure:
-		if snapshot.CurrentAttempt == nil {
-			return AgentTurnMutationReconciliationAcknowledgement{}, ErrAgentTurnRecoveryFenceLost
-		}
-		stage, stageKnown := store.reducer.Definition().Stage(snapshot.CurrentAttempt.CurrentStage)
-		definitionCompatible := store.reducer.DefinitionCompatible(snapshot) && stageKnown && stage.Role == role
-		decision := store.reducer.DefinitionIncompatible(snapshot)
-		nextContinuation = recoveryContinuationDefinitionHandoff
-		if definitionCompatible {
-			handoffDiagnostic := diagnostic
-			if runtimeOOMKilled {
-				handoffDiagnostic = fmt.Sprintf("%s %s", diagnostic, RuntimeOOMDiagnostic)
-			}
-			decision = store.reducer.Reduce(snapshot, workflow.AgentTurnMutationReconciliationExhaustedEvent{
-				EventMetadata: workflow.EventMetadata{
-					ID: job.ID, ObservedAt: observedAt, WorkItem: snapshot.WorkItem,
-					ExpectedRevision: snapshot.Revision,
-				},
-				Role: role, Diagnostic: handoffDiagnostic,
-			})
-			nextContinuation = recoveryContinuationMutationHandoff
-		}
-		if err := validateWorkflowDecision(snapshot, decision); err != nil ||
-			decision.Disposition != workflow.DispositionApplied ||
-			definitionCompatible && decision.Reason != workflow.ReasonAgentTurnMutationReconciliationExhausted ||
-			!definitionCompatible && decision.Reason != workflow.ReasonWorkflowDefinitionIncompatible {
-			return AgentTurnMutationReconciliationAcknowledgement{}, ErrAgentTurnRecoveryFenceLost
-		}
-		if err := persistAppliedDecision(ctx, tx, "", job.WorkflowID, snapshot, decision, "agent-turn-mutation-reconciliation:"+job.ID); err != nil {
-			return AgentTurnMutationReconciliationAcknowledgement{}, err
-		}
-		workflowRevision = decision.Snapshot.Revision
-	case continuation != recoveryContinuationDefinitionHandoff:
-		return AgentTurnMutationReconciliationAcknowledgement{}, ErrAgentTurnRecoveryFenceLost
-	}
-	continuationResult, err := tx.Exec(ctx, `
-UPDATE agent_turns
-SET recovery_continuation = $3
-WHERE id = $1 AND execution_epoch = $2
-  AND recovery_continuation = $4
-  AND recovery_settlement_id IS NULL`, job.AgentTurnID, job.ExecutionEpoch,
-		nextContinuation, continuation)
-	if err != nil {
-		return AgentTurnMutationReconciliationAcknowledgement{}, fmt.Errorf("record mutation reconciliation Workflow continuation: %w", err)
-	}
-	if continuationResult.RowsAffected() != 1 {
-		return AgentTurnMutationReconciliationAcknowledgement{}, ErrAgentTurnRecoveryFenceLost
-	}
 	jobResult, err := json.Marshal(map[string]any{
 		"escalated": true, "diagnostic": diagnostic,
 		"unresolved_mutation_count":     unresolved,
-		"successful_verification_count": succeeded, "verification_candidate_count": candidates, "workflow_revision": workflowRevision,
+		"successful_verification_count": succeeded, "verification_candidate_count": candidates,
 	})
 	if err != nil {
 		return AgentTurnMutationReconciliationAcknowledgement{}, err
@@ -468,8 +395,7 @@ WHERE id = $1 AND execution_epoch = $2
 	if err := completeRecoveryJobTx(ctx, tx, job, jobResult); err != nil {
 		return AgentTurnMutationReconciliationAcknowledgement{}, err
 	}
-	_, err = settleAgentTurnRecoveryTx(ctx, tx, store.reducer, job)
-	if err != nil {
+	if err := completeAgentTurnRecoveryBarrierTx(ctx, tx, job, diagnostic); err != nil {
 		return AgentTurnMutationReconciliationAcknowledgement{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -477,12 +403,13 @@ WHERE id = $1 AND execution_epoch = $2
 	}
 	acknowledgement.Escalated = true
 	acknowledgement.Diagnostic = diagnostic
-	acknowledgement.WorkflowRevision = workflowRevision
 	return acknowledgement, nil
 }
 
 // CompleteAgentTurnMutationReconciliation acknowledges that every listed
-// successful mutation was freshly found and every ambiguous mutation reached a fenced terminal state.
+// successful mutation was freshly found and every ambiguous mutation reached a
+// fenced terminal state. Closing the last recovery barrier publishes the
+// recovered result for the registered result consumer instead of reducing it.
 func (store *Store) CompleteAgentTurnMutationReconciliation(ctx context.Context, lease JobLease) (AgentTurnRecovery, error) {
 	tx, err := store.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -512,7 +439,7 @@ SELECT EXISTS (
 	if err := completeRecoveryJobTx(ctx, tx, job, json.RawMessage(`{"mutations_reconciled":true}`)); err != nil {
 		return AgentTurnRecovery{}, err
 	}
-	if _, err := settleAgentTurnRecoveryTx(ctx, tx, store.reducer, job); err != nil {
+	if err := completeAgentTurnRecoveryBarrierTx(ctx, tx, job, ""); err != nil {
 		return AgentTurnRecovery{}, err
 	}
 	recovery, err := readAgentTurnRecovery(ctx, tx, job.AgentTurnID, job.ExecutionEpoch)

@@ -2000,6 +2000,8 @@ func (database *executionStore) resultPending() bool {
 // The methods below are the result consumer's view of the same fake Store:
 // one published result and its result-ready job.
 
+const executionStoreResultJobID = "70000000-0000-4000-8000-000000000001"
+
 func (database *executionStore) ClaimJobKind(_ context.Context, queue, kind, owner string, _ time.Duration) (*store.JobLease, error) {
 	database.mutex.Lock()
 	defer database.mutex.Unlock()
@@ -2011,7 +2013,7 @@ func (database *executionStore) ClaimJobKind(_ context.Context, queue, kind, own
 	lease := database.publishedLease
 	return &store.JobLease{
 		Job: store.Job{
-			ID: "70000000-0000-4000-8000-000000000001", Queue: queue, Kind: kind, Status: store.JobLeased,
+			ID: executionStoreResultJobID, Queue: queue, Kind: kind, Status: store.JobLeased,
 			LeaseOwner: owner, LeaseToken: fmt.Sprintf("70000000-0000-4000-8000-%012d", database.deliveryAttempts),
 			AttemptCount: database.deliveryAttempts, MaxAttempts: 3, WorkflowID: lease.JobLease.WorkflowID,
 			WorkflowAttemptID: lease.WorkflowAttemptID, AgentParticipantID: lease.AgentParticipantID,
@@ -2023,6 +2025,24 @@ func (database *executionStore) ClaimJobKind(_ context.Context, queue, kind, own
 
 func (*executionStore) HeartbeatJob(context.Context, store.JobLease, time.Duration) error {
 	return nil
+}
+
+func (database *executionStore) GetAgentTurnResult(_ context.Context, turnID string, epoch int64) (store.AgentTurnResult, error) {
+	database.mutex.Lock()
+	defer database.mutex.Unlock()
+	if database.published == nil || turnID != database.publishedLease.ID || epoch != database.publishedLease.ExecutionEpoch {
+		return store.AgentTurnResult{}, store.ErrAgentTurnResultNotFound
+	}
+	return store.AgentTurnResult{
+		AgentTurnID: turnID, ExecutionEpoch: epoch, WorkflowID: database.execution.WorkflowID,
+		Route: store.LegacyAgentTurnResultRoute, ResultJobID: executionStoreResultJobID, Technical: *database.published,
+	}, nil
+}
+
+// ConsumeRecoveredAgentTurnResult is never reached: this fake publishes only
+// live results.
+func (*executionStore) ConsumeRecoveredAgentTurnResult(context.Context, store.JobLease) (store.AgentTurnRecovery, error) {
+	return store.AgentTurnRecovery{}, errors.New("the execution fake publishes no recovered result")
 }
 
 func (database *executionStore) GetAgentTurnResultContext(context.Context, store.JobLease) (store.AgentTurnResultContext, error) {

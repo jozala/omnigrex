@@ -703,7 +703,7 @@ WHERE kind = 'PREPARE_AGENT_TURN' AND payload->>'retry_of_turn_id' = $1`, root.I
 	if verification.callCount() != 1 {
 		t.Fatalf("fresh successful mutation verifications = %d, want one", verification.callCount())
 	}
-	acknowledged, err = database.CompleteAgentTurnRecovery(ctx, root.ID, root.ExecutionEpoch)
+	acknowledged, err = completeConsumedRecovery(t, database, pool, ctx, root.ID, root.ExecutionEpoch)
 	if err != nil || !acknowledged.SuccessorAllowed {
 		t.Fatalf("CompleteAgentTurnRecovery() after verification = (%#v, %v)", acknowledged, err)
 	}
@@ -1013,9 +1013,16 @@ func TestAgentTurnRecoveryBlocksSuccessorWhileMutationIsUnsettled(t *testing.T) 
 	}); err != nil {
 		t.Fatalf("ReconcileRecoveredMutation() error = %v", err)
 	}
-	settled, err := databases[0].CompleteAgentTurnMutationReconciliation(ctx, *reconcileJob)
+	published, err := databases[0].CompleteAgentTurnMutationReconciliation(ctx, *reconcileJob)
 	if err != nil {
 		t.Fatalf("CompleteAgentTurnMutationReconciliation() error = %v", err)
+	}
+	if published.SuccessorAllowed || published.RecoverySettledAt != nil || published.ResultJobID == "" {
+		t.Errorf("recovery after final mutation = %#v, want a published recovered result", published)
+	}
+	settled, err := completeConsumedRecovery(t, databases[0], pool, ctx, turn.ID, turn.ExecutionEpoch)
+	if err != nil {
+		t.Fatalf("consume recovered result: %v", err)
 	}
 	if !settled.SuccessorAllowed || settled.RecoverySettledAt == nil {
 		t.Errorf("recovery after final mutation = %#v, want successor allowed", settled)
@@ -1340,7 +1347,7 @@ func TestAgentTurnRecoveryBlocksSuccessorAndSchedulesExactRole(t *testing.T) {
 	if _, err := database.CompleteAgentTurnMutationReconciliation(ctx, *reconcileJob); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.CompleteAgentTurnRecovery(ctx, turn.ID, turn.ExecutionEpoch); err != nil {
+	if _, err := completeConsumedRecovery(t, database, pool, ctx, turn.ID, turn.ExecutionEpoch); err != nil {
 		t.Fatal(err)
 	}
 	var role, retryOf string
@@ -1571,9 +1578,16 @@ func TestAgentTurnExpiredOwnershipRequiresRecoveryAndNewEpoch(t *testing.T) {
 	if err != nil || stopJob == nil || stopJob.Kind != store.StopStaleRuntimeJobKind {
 		t.Fatalf("ClaimJobKind() for stale runtime stop = (%#v, %v), want STOP_STALE_RUNTIME", stopJob, err)
 	}
-	acknowledged, err := databases[0].AcknowledgeRecoveredRuntimeStopped(ctx, *stopJob)
+	published, err := databases[0].AcknowledgeRecoveredRuntimeStopped(ctx, *stopJob)
 	if err != nil {
 		t.Fatalf("AcknowledgeRecoveredRuntimeStopped() error = %v", err)
+	}
+	if published.RuntimeStoppedAt == nil || published.SuccessorAllowed || published.RecoverySettledAt != nil || published.ResultJobID == "" {
+		t.Errorf("acknowledged recovery = %#v, want stopped barrier with a published recovered result", published)
+	}
+	acknowledged, err := completeConsumedRecovery(t, databases[0], pool, ctx, turn.ID, turn.ExecutionEpoch)
+	if err != nil {
+		t.Fatalf("consume recovered result: %v", err)
 	}
 	if acknowledged.RuntimeStoppedAt == nil || !acknowledged.SuccessorAllowed || acknowledged.RecoverySettledAt == nil {
 		t.Errorf("acknowledged recovery = %#v, want stopped and settled barrier", acknowledged)

@@ -489,7 +489,7 @@ func TestPrepareAgentTurnSupportsPolicyDefinedRole(t *testing.T) {
 	if err != nil || !acknowledgement.Escalated {
 		t.Fatalf("retired Role reconciliation exhaustion = (%#v, %v)", acknowledgement, err)
 	}
-	recovery, err := database.CompleteAgentTurnRecovery(ctx, prepared.Turn.ID, prepared.Turn.ExecutionEpoch)
+	recovery, err := completeConsumedRecovery(t, database, pool, ctx, prepared.Turn.ID, prepared.Turn.ExecutionEpoch)
 	if err != nil || recovery.RecoverySettledAt == nil {
 		t.Fatalf("retired Role recovery settlement = (%#v, %v)", recovery, err)
 	}

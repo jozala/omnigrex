@@ -218,6 +218,11 @@ func TestPhaseNineInFlightMCPMutationRecoversAndReplaysWithoutSecondSideEffect(t
 	if processed, err := recoveryWorker.ProcessNext(ctx); err != nil || !processed {
 		t.Fatalf("recovery ProcessNext() = (%t, %v)", processed, err)
 	}
+	// The final recovery acknowledgment published the recovered result; the
+	// legacy result consumer schedules the retry.
+	if processed, err := newPhaseNineResultConsumer(t, database, "phase-nine-recovered-result").ProcessNext(ctx); err != nil || !processed {
+		t.Fatalf("recovered result consumer ProcessNext() = (%t, %v)", processed, err)
+	}
 
 	var retry store.AgentTurnPreparationCommit
 	preparationWorkerWithResult := newPhaseNinePreparationWorker(t, database, "mutation-retry-preparation-result",

@@ -369,6 +369,7 @@ func (f *piWorkflowFixture) testMutationFault(t *testing.T) {
 			}
 			time.Sleep(2 * time.Millisecond)
 		}
+		f.deliverResults(t)
 		f.assertState(t, workflow.StateNeedsHuman)
 		var handoffs, publications int
 		if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM jobs WHERE workflow_id=$1 AND kind='PUBLISH_HUMAN_HANDOFF' AND payload->>'reason'=$2`, f.workflowID, string(workflow.ReasonAgentTurnMutationReconciliationExhausted)).Scan(&handoffs); err != nil || handoffs != 1 {
@@ -425,6 +426,7 @@ func (f *piWorkflowFixture) reconcileMutations(t *testing.T) *legacyworkflow.Rec
 	if processed, err := worker.ProcessNext(f.ctx); !processed || err != nil {
 		t.Fatalf("read-only mutation recovery: %t %v", processed, err)
 	}
+	f.deliverResults(t)
 	return worker
 }
 
@@ -556,6 +558,33 @@ func (f *piWorkflowFixture) recover(t *testing.T, lease store.AgentTurnLease, fa
 	worker := f.stopWorker(t, f.backend.Cleaner)
 	if processed, err := worker.ProcessNext(f.ctx); !processed || err != nil {
 		t.Fatalf("fresh stop/capture/removal recovery: %t %v", processed, err)
+	}
+	f.deliverResults(t)
+}
+
+// deliverResults runs the legacy result consumer until no published result
+// is pending, as the production consumer does after the recovery
+// acknowledgment that closes the last barrier publishes a recovered result.
+// The consumer is bound to the fixture's current Store, which a simulated
+// restart replaces.
+func (f *piWorkflowFixture) deliverResults(t *testing.T) {
+	t.Helper()
+	outcomes, err := agentturn.NewOutcomeReconciler(agentturn.OutcomeReconcilerConfig{Store: f.database, GitHub: f.github, Workspace: f.workspaces, DeveloperCredentials: &integrationCredentialProvider{credential: "developer-token"}, ReviewerCredentials: &integrationCredentialProvider{credential: "reviewer-token"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	consumer, err := agentturn.NewResultConsumer(agentturn.ResultConsumerDependencies{Store: f.database, Outcomes: outcomes}, agentturn.ResultConsumerConfig{ClaimOwner: "recovered-workflow-results", LeaseDuration: 30 * time.Second, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		delivered, err := consumer.ProcessNext(f.ctx)
+		if err != nil {
+			t.Fatalf("deliver published Agent Turn result: %v", err)
+		}
+		if !delivered {
+			return
+		}
 	}
 }
 
