@@ -1131,6 +1131,8 @@ Explicit phase-two debt from Option B:
 - The legacy event envelope's `mcp_capabilities` still come from the Role Policy and must follow the registered grant once grants can be narrower than the Role Policy, which requires `PromptRefresh` to carry the grant.
 - The clarification and GitHub tool groups still reach legacy collaboration and publication state through registration-bound ports backed by the `legacyworkflow` PostgreSQL binding.
 - The technical execution platform (`internal/turnexecution`) still claims legacy Workflow-keyed Agent Turn leases and stale-runtime stop jobs, and fences expired or unauthorized executions, through PostgreSQL bindings in `internal/store` (`AgentTurnExecution`, `ClaimStaleRuntimeStop`, `ExecutionRecovery`), and the legacy Turn source in `internal/agentturn` still selects repository credentials by Role.
+- Neutral Turn requests are persisted beside Workflow-keyed Agent Turn rows (`agent_turn_requests`) and admitted in PostgreSQL only under a legacy owner record (`(*Store).TurnRequests(AgentTurnSpec)`), with the owner's Workflow Attempt, Stage, Purpose, and Agent Profile provenance; a neutral Session owner and Workflow-free request persistence remain phase-two work.
+- Provider-neutral resource references (section 8.2) are not introduced: phase-one neutral requests carry intent and capability names only, and resource identity stays in the GitHub-bound providers.
 
 The generic gateway and execution contracts must already be neutral after phase one.
 The concrete GitHub provider context, the clarification group's bound persistence, legacy-Workflow tools, and PostgreSQL schema need not be.

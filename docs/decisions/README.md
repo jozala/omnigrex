@@ -122,3 +122,5 @@ Do not copy an existing ADR into a second record.
 - [0073: Fail closed when native image reclamation cannot be qualified](0073-fail-closed-native-image-maintenance.md) - Accepted, 2026-11-27.
 
 - [0074: Publish live Agent Turn results for a registered result consumer](0074-publish-live-turn-results-for-a-registered-consumer.md) - Accepted, 2026-12-06.
+
+- [0075: Deliver every Turn result through one consumption path, refuse busy Sessions, and drain cancelled Turns](0075-deliver-every-turn-result-through-one-consumption-path.md) - Accepted, 2026-12-06.
