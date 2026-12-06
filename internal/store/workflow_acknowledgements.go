@@ -721,6 +721,19 @@ func (store *Store) GetClosureTurnRuntimeIdentity(ctx context.Context, lease Job
 	if barrier.SourceTurnID == "" {
 		return AgentTurnRuntimeIdentity{}, ErrClosureSettlementFenceLost
 	}
+	if barrier.SourceRecovered {
+		// Recovery's stop observes OOM evidence and captures the workspace
+		// before it removes the Runtime Process. Closure waits for that
+		// durable stop, then confirms the exact identity absent.
+		var recoveryStopped bool
+		if err := tx.QueryRow(ctx, `SELECT runtime_stopped_at IS NOT NULL FROM agent_turns WHERE id = $1`,
+			barrier.SourceTurnID).Scan(&recoveryStopped); err != nil {
+			return AgentTurnRuntimeIdentity{}, fmt.Errorf("read recovered closure Turn stop: %w", err)
+		}
+		if !recoveryStopped {
+			return AgentTurnRuntimeIdentity{}, ErrClosureSettlementUnsettled
+		}
+	}
 	identity := AgentTurnRuntimeIdentity{
 		AssignmentID: job.AgentParticipantID, AgentSessionID: job.AgentSessionID,
 		AgentTurnID: job.AgentTurnID, ExecutionEpoch: job.ExecutionEpoch,
@@ -886,8 +899,10 @@ func (store *Store) AcknowledgeClosureActionFailure(ctx context.Context, lease J
 	return store.acknowledgeClosureActionFailure(ctx, lease, cause, retryable, retryDelay, true)
 }
 
-// AcknowledgeClosureSettlementWait releases a settlement lease with delay when
-// its healthy stop dependency has not crossed the durable barrier yet.
+// AcknowledgeClosureSettlementWait releases a closure Job lease with delay,
+// consuming no attempt, while a healthy dependency has not crossed its durable
+// barrier yet: the closure stop for settlement, or the stop of the recovery
+// that fenced the source Turn for the closure stop.
 func (store *Store) AcknowledgeClosureSettlementWait(ctx context.Context, lease JobLease, retryDelay time.Duration) (WorkflowActionFailureAcknowledgement, error) {
 	return store.acknowledgeClosureActionFailure(ctx, lease, ErrClosureSettlementUnsettled, true, retryDelay, false)
 }
@@ -1256,9 +1271,10 @@ type lockedClosureBarrier struct {
 	ExecutionEpoch, ControlRevision                                       int64
 	RuntimeStoppedAt, SettledAt                                           *time.Time
 	// SourceRecovered reports that expired-execution recovery fenced the
-	// source Turn after closure began. Recovery then owns its mutation
-	// reconciliation and retires it without reduction; closure still stops
-	// the exact Runtime Process and waits for that retirement.
+	// source Turn after closure began. Recovery then owns its stop and
+	// mutation reconciliation and retires it without reduction; closure
+	// confirms the exact Runtime Process absent after recovery's stop and
+	// settles after that retirement.
 	SourceRecovered bool
 }
 
