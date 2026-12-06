@@ -238,6 +238,60 @@ func TestConcurrentReconcilersCleanRecoveryDuplicatesWithoutRemovingValidLivePro
 	}
 }
 
+func TestReconcilerLeavesDuplicatesWhoseFenceWasLostToAConcurrentOwnerUntilReclassified(t *testing.T) {
+	identity := runtimeIdentity(23)
+	// The live owner finished between classification and the duplicate fence.
+	turns := newFakeTurnStore(map[execution.Key]turnexecution.RuntimeDisposition{identity: turnexecution.RuntimeTerminal})
+	turns.stale = map[execution.Key]turnexecution.RuntimeDisposition{identity: turnexecution.RuntimeLive}
+	runtimes := newFakeRuntimes(nil, []execution.DuplicateProcesses{{Identity: identity, Resources: []string{"raced-a", "raced-b"}}}, nil)
+	reconciler := newReconciler(t, turns, runtimes)
+
+	result, err := reconciler.Reconcile(context.Background())
+	if err != nil || result.Passes != 4 || result.RemovedRuntimeIdentities != 1 || result.RecoveredAgentTurns != 0 {
+		t.Fatalf("Reconcile() after a lost duplicate fence = (%#v, %v), want cleanup only after reclassification", result, err)
+	}
+	if runtimes.exactCalls(identity) != 1 || turns.recoveryCount() != 0 || turns.disposition(identity) != turnexecution.RuntimeTerminal {
+		t.Fatalf("lost fence cleanup calls %d, recoveries %d, disposition %s", runtimes.exactCalls(identity), turns.recoveryCount(), turns.disposition(identity))
+	}
+}
+
+func TestReconcilerKeepsProcessesOfAnOwnerThatRenewedBeforeExpiredFencing(t *testing.T) {
+	for _, duplicate := range []bool{false, true} {
+		t.Run(map[bool]string{false: "single process", true: "duplicates"}[duplicate], func(t *testing.T) {
+			identity := runtimeIdentity(24)
+			// The owner renewed its lease between classification and fencing.
+			turns := newFakeTurnStore(map[execution.Key]turnexecution.RuntimeDisposition{identity: turnexecution.RuntimeLive})
+			turns.stale = map[execution.Key]turnexecution.RuntimeDisposition{identity: turnexecution.RuntimeExpired}
+			var runtimes *fakeRuntimes
+			if duplicate {
+				runtimes = newFakeRuntimes(nil, []execution.DuplicateProcesses{{Identity: identity, Resources: []string{"renewed-a", "renewed-b"}}}, nil)
+			} else {
+				runtimes = newFakeRuntimes([]execution.ManagedProcess{{Identity: identity, Resource: "renewed"}}, nil, nil)
+			}
+			reconciler := newReconciler(t, turns, runtimes)
+
+			result, err := reconciler.Reconcile(context.Background())
+			if err != nil {
+				t.Fatalf("Reconcile() after a renewed owner = (%#v, %v)", result, err)
+			}
+			if !duplicate {
+				if result.Passes != 2 || result.RemovedRuntimeIdentities != 0 || len(runtimes.ensureAbsentCalls) != 0 ||
+					turns.recoveryCount() != 0 || turns.disposition(identity) != turnexecution.RuntimeLive {
+					t.Fatalf("renewed live process = %#v, cleanup %v, recoveries %d, disposition %s",
+						result, runtimes.ensureAbsentCalls, turns.recoveryCount(), turns.disposition(identity))
+				}
+				return
+			}
+			// A renewed owner's duplicates are fenced through the live path on the next pass.
+			if result.Passes != 4 || result.RemovedRuntimeIdentities != 1 || runtimes.exactCalls(identity) != 1 ||
+				turns.recoveryCount() != 1 || turns.disposition(identity) != turnexecution.RuntimeRecovery {
+				t.Fatalf("renewed duplicates = %#v, cleanup calls %d, recoveries %d, disposition %s",
+					result, runtimes.exactCalls(identity), turns.recoveryCount(), turns.disposition(identity))
+			}
+		})
+	}
+}
+
 func TestReconcilerHonorsCancellationAndBoundsPersistentChurn(t *testing.T) {
 	turns := newFakeTurnStore(nil)
 	runtimes := newFakeRuntimes(nil, nil, nil)
@@ -388,6 +442,9 @@ type fakeTurnStore struct {
 	mu         sync.Mutex
 	states     map[execution.Key]turnexecution.RuntimeDisposition
 	recoveries int
+	// stale holds one outdated classification per identity, modelling an
+	// owner whose state changes between classification and fencing.
+	stale map[execution.Key]turnexecution.RuntimeDisposition
 }
 
 func newFakeTurnStore(states map[execution.Key]turnexecution.RuntimeDisposition) *fakeTurnStore {
@@ -421,6 +478,10 @@ func (turns *fakeTurnStore) HasRecoverableExpired(context.Context) (bool, error)
 func (turns *fakeTurnStore) ClassifyRuntime(_ context.Context, identity execution.Key) (turnexecution.RuntimeDisposition, bool, error) {
 	turns.mu.Lock()
 	defer turns.mu.Unlock()
+	if disposition, ok := turns.stale[identity]; ok {
+		delete(turns.stale, identity)
+		return disposition, true, nil
+	}
 	disposition, found := turns.states[identity]
 	return disposition, found, nil
 }

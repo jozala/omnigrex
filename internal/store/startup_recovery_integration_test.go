@@ -185,6 +185,20 @@ func TestStartupReconcilerFencesLiveDuplicateRuntimeProcessesBeforeCleanup(t *te
 	}
 	identity := runtimeIdentityForFixture(fixture, turn)
 	assertRuntimeDisposition(t, database, ctx, identity, store.AgentTurnRuntimeLive)
+	// The platform binding classifies a live owner and a lost fence neutrally,
+	// keeping the ledger errors, and neither changes the live execution.
+	bound := database.ExecutionRecovery()
+	if err := bound.RecoverExpired(ctx, identity); !errors.Is(err, turnexecution.ErrExecutionNotExpired) ||
+		!errors.Is(err, store.ErrAgentTurnNotExpired) || errors.Is(err, execution.ErrAuthorityLost) {
+		t.Fatalf("RecoverExpired() of a live owner = %v, want ErrExecutionNotExpired", err)
+	}
+	foreign := identity
+	foreign.AgentTurnID = "7d000000-0000-4000-8000-000000000099"
+	if err := bound.FenceDuplicateRuntime(ctx, foreign); !errors.Is(err, execution.ErrAuthorityLost) ||
+		!errors.Is(err, store.ErrAgentTurnFenceLost) {
+		t.Fatalf("FenceDuplicateRuntime() without an execution = %v, want ErrAuthorityLost", err)
+	}
+	assertRuntimeDisposition(t, database, ctx, identity, store.AgentTurnRuntimeLive)
 	runtimes := &duplicateStartupRuntimes{
 		database: database,
 		duplicate: execution.DuplicateProcesses{
