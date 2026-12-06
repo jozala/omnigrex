@@ -1,8 +1,9 @@
-package mcp
+package github
 
 import (
 	"fmt"
 
+	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/store"
 )
@@ -11,14 +12,14 @@ import (
 // mutation fencing. Only the GitHub-path capability can attach it to an Invocation.
 type publicationReadTarget struct {
 	HeadSHA     string
-	PullRequest *PullRequestScope
+	PullRequest *mcp.PullRequestScope
 }
 
 func publicationBoundRead(name string) bool {
 	switch name {
-	case ToolGetPullRequest, ToolGetHandoff, ToolListPullRequestReviews, ToolListReviewThreads,
-		ToolGetCheckRuns, ToolGetCheckRunDiagnostics, ToolListCIRuns, ToolGetCIRun,
-		ToolGetCIJobLogs, ToolSearchCIJobLogs:
+	case mcp.ToolGetPullRequest, mcp.ToolGetHandoff, mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads,
+		mcp.ToolGetCheckRuns, mcp.ToolGetCheckRunDiagnostics, mcp.ToolListCIRuns, mcp.ToolGetCIRun,
+		mcp.ToolGetCIJobLogs, mcp.ToolSearchCIJobLogs:
 		return true
 	default:
 		return false
@@ -28,8 +29,8 @@ func publicationBoundRead(name string) bool {
 // resolvePublicationRead uses only the exact live Turn/epoch ledger, including
 // acknowledged ancestor replays. It deliberately does not consult GitHub's
 // current branch tip or the process-local mutation planning maps.
-func (backend *ProductionBackend) resolvePublicationRead(scope ToolScope, mutations []store.MutationReservation) (publicationReadTarget, error) {
-	target := publicationReadTarget{HeadSHA: scope.HeadSHA, PullRequest: cloneToolScope(scope).PullRequest}
+func (provider *Provider) resolvePublicationRead(scope mcp.ToolScope, mutations []store.MutationReservation) (publicationReadTarget, error) {
+	target := publicationReadTarget{HeadSHA: scope.HeadSHA, PullRequest: scope.Clone().PullRequest}
 	if scope.Role != role.Developer {
 		return target, nil
 	}
@@ -37,15 +38,15 @@ func (backend *ProductionBackend) resolvePublicationRead(scope ToolScope, mutati
 	for _, mutation := range mutations {
 		if mutation.AgentTurnID != scope.AgentTurnID || mutation.ExecutionEpoch != scope.ExecutionEpoch ||
 			mutation.State != store.MutationSucceeded || mutation.ID == "" || mutation.InvocationNumber <= previous {
-			return publicationReadTarget{}, ErrToolPrecondition
+			return publicationReadTarget{}, mcp.ErrToolPrecondition
 		}
 		previous = mutation.InvocationNumber
 		metadata := replayMetadataForScope(mutation.ToolName, scope)
 		if mutation.ExternalService != metadata.ExternalService || mutation.ExternalResourceID != metadata.ExternalResourceID || !validRevision(mutation.ExpectedSHA) {
-			return publicationReadTarget{}, ErrToolPrecondition
+			return publicationReadTarget{}, mcp.ErrToolPrecondition
 		}
 		switch mutation.ToolName {
-		case ToolPublishChanges:
+		case mcp.ToolPublishChanges:
 			var result struct {
 				Head    string `json:"head"`
 				Branch  string `json:"branch"`
@@ -55,7 +56,7 @@ func (backend *ProductionBackend) resolvePublicationRead(scope ToolScope, mutati
 				mutation.HistoryPublication && *result.Changed && mutation.ProposedSHA == "" ||
 				mutation.ProposedSHA != "" && (!*result.Changed || mutation.ProposedSHA != result.Head) ||
 				*result.Changed && result.Head == mutation.ExpectedSHA || !*result.Changed && result.Head != mutation.ExpectedSHA {
-				return publicationReadTarget{}, ErrToolPrecondition
+				return publicationReadTarget{}, mcp.ErrToolPrecondition
 			}
 			// Historical replay may start and finish behind a repaired retry head.
 			// It is still fully validated above, but only a publication connected to
@@ -64,27 +65,23 @@ func (backend *ProductionBackend) resolvePublicationRead(scope ToolScope, mutati
 			if mutation.ExpectedSHA == target.HeadSHA {
 				target.HeadSHA = result.Head
 			}
-		case ToolOpenPR:
+		case mcp.ToolOpenPR:
 			pr, _, ok := restoredPullRequest(mutation.Result, target.HeadSHA, scope)
 			if !ok || mutation.ExpectedSHA != target.HeadSHA || !sameOrMissingPullRequest(target.PullRequest, pr) {
-				return publicationReadTarget{}, ErrToolPrecondition
+				return publicationReadTarget{}, mcp.ErrToolPrecondition
 			}
 			target.PullRequest = pr
 		default:
-			return publicationReadTarget{}, fmt.Errorf("%w: non-publication read evidence", ErrToolPrecondition)
+			return publicationReadTarget{}, fmt.Errorf("%w: non-publication read evidence", mcp.ErrToolPrecondition)
 		}
 	}
 	return target, nil
 }
 
-type publicationReadResolver interface {
-	resolvePublicationRead(ToolScope, []store.MutationReservation) (publicationReadTarget, error)
-}
-
 // Absence applies only to observation tools, never PR mutations or errors.
 func prScopedRead(name string) bool {
 	switch name {
-	case ToolGetPullRequest, ToolListPullRequestReviews, ToolListReviewThreads, ToolGetHandoff:
+	case mcp.ToolGetPullRequest, mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads, mcp.ToolGetHandoff:
 		return true
 	default:
 		return false

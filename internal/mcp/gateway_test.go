@@ -18,6 +18,7 @@ import (
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
@@ -232,7 +233,7 @@ func TestReviewThreadReadFailureLogsSafeDiagnosticWithoutDisclosingGitHubError(t
 		t.Run(test.name, func(t *testing.T) {
 			now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 			api := &backendGitHub{readErr: test.err}
-			backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 				GitHub: api, Credentials: &backendCredentials{developer: "developer-secret", err: test.credentialErr},
 				Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
 			})
@@ -284,7 +285,7 @@ func TestReviewThreadReadFailureLogsSafeDiagnosticWithoutDisclosingGitHubError(t
 
 func TestScopedPullRequestMismatchLogsReadPreconditionFailure(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub:      &backendGitHub{currentHead: advancedHeadSHA},
 		Credentials: &backendCredentials{developer: "developer-secret"},
 		Publisher:   &backendPublisher{}, Workflow: &backendWorkflow{},
@@ -389,14 +390,14 @@ func TestSameTurnMutationsCanShareCallerOperationIDAndUseLatestPublishedHead(t *
 		{Head: firstHead, Changed: true},
 		{Head: secondHead, Changed: true},
 	}}
-	production, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	production, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub:      api,
 		Credentials: &backendCredentials{developer: "developer-secret"},
 		Publisher:   publisher,
 		Workflow:    &backendWorkflow{requestReviewResult: json.RawMessage(`{"handoff_id":"review-handoff"}`)},
 	})
 	if err != nil {
-		t.Fatalf("NewProductionBackend() error = %v", err)
+		t.Fatalf("NewProvider() error = %v", err)
 	}
 	gateway := newTestGateway(t, now, durable, production)
 	scope := validScope(now)
@@ -1612,7 +1613,7 @@ func TestKnownBackendPreconditionHasDurableFailureCode(t *testing.T) {
 func TestPublicationHeadConflictHasDurableAndSafeDiagnosis(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	durable := &fakeStore{}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &backendGitHub{}, Credentials: &backendCredentials{developer: "developer-secret"},
 		Publisher: &backendPublisher{err: fmt.Errorf("%w: credential-bearing git output", &workspace.UnexpectedHeadError{
 			Expected: productionHeadSHA, Actual: advancedHeadSHA, Branch: "refs/heads/omnigrex/issue-12",
@@ -1668,7 +1669,7 @@ func TestPublicationHeadConflictHasDurableAndSafeDiagnosis(t *testing.T) {
 func TestGitHubRejectionExposesOnlySafeStatusAndRequestID(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	durable := &fakeStore{}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub:      &backendGitHub{mutationErr: &githubapi.APIError{StatusCode: 422, RequestID: "GH-123", Message: "credential-bearing GitHub detail"}},
 		Credentials: &backendCredentials{developer: "developer-secret"},
 		Publisher:   &backendPublisher{}, Workflow: &backendWorkflow{},
@@ -1754,7 +1755,7 @@ func TestReviewHeadObservationFailureRetainsSafeGitHubDiagnostics(t *testing.T) 
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			durable := &fakeStore{}
-			backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 				GitHub: &backendGitHub{readErr: test.err}, Credentials: &backendCredentials{developer: "developer-secret"},
 				Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
 			})
@@ -1999,7 +2000,7 @@ func validScope(now time.Time) legacyworkflow.Scope {
 		Issue:         mcp.IssueScope{ID: 456, Number: 12},
 		Branch:        "omnigrex/issue-12",
 		DefaultBranch: "main",
-		HeadSHA:       "0123456789abcdef",
+		HeadSHA:       productionHeadSHA,
 		AllowedTools:  builtinRoleGrant(workflow.RoleDeveloper),
 		ExpiresAt:     now.Add(30 * time.Minute),
 	}
@@ -2045,7 +2046,7 @@ func assertUnresolvedDrain(t *testing.T, gateway *legacyGateway, registration mc
 	}
 }
 
-func newTestGateway(t *testing.T, now time.Time, durable *fakeStore, backend mcp.Backend) *legacyGateway {
+func newTestGateway(t *testing.T, now time.Time, durable *fakeStore, backend any) *legacyGateway {
 	t.Helper()
 	gateway, err := newLegacyGateway(legacyConfig{
 		EndpointURL: "https://gateway.internal/mcp",
@@ -2446,7 +2447,7 @@ func TestPRAbsenceIsRecordedAndRecordingFailureFailsClosed(t *testing.T) {
 			now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 			api := &backendGitHub{}
 			credentials := &backendCredentials{}
-			backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: credentials, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}})
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: credentials, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -2490,7 +2491,7 @@ func TestPRAbsenceIsRecordedAndRecordingFailureFailsClosed(t *testing.T) {
 
 func TestMissingPublicationEvidenceNeverBecomesAbsence(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: &backendGitHub{}, Credentials: &backendCredentials{}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}})
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: &backendGitHub{}, Credentials: &backendCredentials{}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}})
 	if err != nil {
 		t.Fatal(err)
 	}

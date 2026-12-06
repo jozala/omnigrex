@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/retention"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/startup"
@@ -203,8 +203,8 @@ func (cleaner *wiringClosureCleaner) EnsureKeyAbsent(context.Context, store.Agen
 
 type noMutationReconciler struct{}
 
-func (noMutationReconciler) Reconcile(context.Context, store.AgentTurnMutationReconciliationContext, store.MutationReservation) (mcp.MutationReconciliationResult, error) {
-	return mcp.MutationReconciliationResult{}, errors.New("unexpected mutation reconciliation")
+func (noMutationReconciler) Reconcile(context.Context, store.AgentTurnMutationReconciliationContext, store.MutationReservation) (mcpgithub.MutationReconciliationResult, error) {
+	return mcpgithub.MutationReconciliationResult{}, errors.New("unexpected mutation reconciliation")
 }
 
 type wiringImageAvailability struct {

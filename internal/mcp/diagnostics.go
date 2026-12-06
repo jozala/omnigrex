@@ -8,12 +8,9 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"slices"
-	"strings"
 	"sync/atomic"
 	"time"
 
-	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
@@ -66,58 +63,12 @@ func (gateway *Gateway) logCallFailure(ctx context.Context, message, tool string
 	if _, found := gateway.capabilities[tool]; found {
 		fields = append(fields, "tool_name", tool)
 	}
-	if failure.field != "" {
-		fields = append(fields, "validation_field", failure.field)
-	}
-	if failure.httpStatus != 0 {
-		fields = append(fields, "github_http_status", failure.httpStatus)
-	}
-	if failure.requestID != "" {
-		fields = append(fields, "github_request_id", failure.requestID)
-	}
+	fields = append(fields, failure.details...)
 	gateway.logger.WarnContext(ctx, message, fields...)
 }
 
-func sanitizeReadFailure(failure readFailure) readFailure {
-	detail := githubapi.SanitizeFailureDiagnostics(githubapi.FailureDiagnostics{
-		Stage: failure.stage, Reason: failure.reason, Field: failure.field,
-		HTTPStatus: failure.httpStatus, RequestID: failure.requestID,
-	})
-	if detail.Stage != "" {
-		failure.stage = detail.Stage
-	} else if !slices.Contains(gatewayFailureStages, failure.stage) {
-		failure.stage = "unclassified"
-	}
-	if detail.Reason != "unclassified" {
-		failure.reason = detail.Reason
-	} else if !slices.Contains(gatewayFailureReasons, failure.reason) {
-		failure.reason = "unclassified"
-	}
-	if !slices.Contains(readFailureCodes, failure.code) {
-		failure.code = "unclassified"
-	}
-	failure.field, failure.httpStatus, failure.requestID = detail.Field, detail.HTTPStatus, detail.RequestID
-	return failure
-}
-
-var gatewayFailureStages = strings.Fields(`request_validation initialization tool_authorization argument_validation turn_fence admission
-	backend_execution scoped_identity_validation github_read credential_acquisition backend_result_validation read_recording ci_diagnostics_read`)
-
-var gatewayFailureReasons = strings.Fields(`dependency_failed precondition_failed credential_unavailable invalid_protocol_version not_initialized
-	invalid_accept unsupported_method invalid_content_type request_too_large trailing_json invalid_jsonrpc_version missing_method invalid_request_id
-	unknown_method missing_request_id invalid_call_parameters invalid_metadata disallowed_tool unknown_tool invalid_arguments missing_turn_context
-	stale_authorization invalid_result recording_failed unexpected_request_id invalid_parameters not_initializing invalid_list_parameters
-	missing_capabilities missing_client_name missing_client_version pending missing expired unavailable unauthorized insufficient_permissions
-	rate_limited transient scope_rejected invalid_continuation canceled deadline_exceeded resource_exhausted step_filter_unsupported unclassified`)
-
-var readFailureCodes = strings.Fields(`request_rejected credential_unavailable canceled deadline_exceeded tool_dependency_failed read_precondition_failed
-	backend_read_failed github_request_rejected github_graphql_errors_or_no_data github_invalid_response github_transport_failed github_read_failed
-	backend_result_invalid read_recording_failed diagnostic_pending diagnostic_missing diagnostic_expired diagnostic_unavailable
-	diagnostic_unauthorized diagnostic_rate_limited diagnostic_transient diagnostic_scope_rejected diagnostic_invalid_continuation
-	diagnostic_deadline_exceeded diagnostic_resource_exhausted diagnostic_step_filter_unsupported unclassified`)
-
 func fenceFailureReason(err error) string {
-	if reason := githubapi.CancellationReason(err); reason != "" {
+	if reason := contextReason(err); reason != "" {
 		return reason
 	}
 	if errors.Is(err, execution.ErrAuthorityLost) {

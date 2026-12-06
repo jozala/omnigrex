@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -177,7 +178,7 @@ func validateScope(policy role.Policy, scope Scope) error {
 	if policy.RequiresChangeProposal && (lease.ChangeProposalID == "" || lease.ExpectedHeadSHA == "") {
 		return fmt.Errorf("%w: Role Agent Turn has no Change Proposal", mcp.ErrInvalidConfiguration)
 	}
-	if !mcp.ValidBranchResourceName(scope.Branch) || !mcp.ValidBranchResourceName(scope.DefaultBranch) || strings.TrimSpace(scope.HeadSHA) == "" {
+	if !mcpgithub.ValidBranchResourceName(scope.Branch) || !mcpgithub.ValidBranchResourceName(scope.DefaultBranch) || strings.TrimSpace(scope.HeadSHA) == "" {
 		return fmt.Errorf("%w: repository revision scope", mcp.ErrInvalidConfiguration)
 	}
 	if lease.CreatedAt.IsZero() {

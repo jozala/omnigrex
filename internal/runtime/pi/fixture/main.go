@@ -8,22 +8,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"sync"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/mcp/memoryledger"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
-
-var errFixtureChannel = errors.New("fixture has no collaboration channel")
 
 type fixture struct {
 	mu          sync.Mutex
@@ -40,20 +37,15 @@ func (f *fixture) record(invocation mcp.Invocation) {
 	}
 }
 
-// The fixture satisfies the composition's GitHub backend and collaboration
-// channel only to obtain the exact tool definitions; recordingTool executes
-// every call.
-func (*fixture) Execute(context.Context, mcp.Invocation) (json.RawMessage, error) {
-	return nil, mcp.ErrToolDependency
-}
-
-func (*fixture) CollaborationPublisher(mcp.Invocation) collaboration.Publisher { return nil }
-
-func (*fixture) SignCollaborationArguments(mcp.Invocation) (json.RawMessage, error) {
-	return nil, errFixtureChannel
-}
-
-func (*fixture) CollaborationPublicationFailure(error) error { return errFixtureChannel }
+// The GitHub provider is composed only to obtain the exact tool definitions;
+// recordingTool executes every call, so these dependencies are never used.
+type (
+	unusedGitHub      struct{ mcpgithub.GitHubAPI }
+	unusedCredentials struct {
+		mcpgithub.RepositoryCredentials
+	}
+	unusedPublisher struct{ mcpgithub.WorkspacePublisher }
+)
 
 // recordingTool advertises a composed tool's exact definition and records each authorized call.
 type recordingTool struct {
@@ -84,7 +76,13 @@ func (tool recordingTool) Execute(_ context.Context, invocation mcp.Invocation) 
 
 func main() {
 	f := &fixture{invocations: []string{}}
-	composed, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: f, Channel: f})
+	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
+		GitHub: unusedGitHub{}, Credentials: unusedCredentials{}, Publisher: unusedPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
+	})
+	if err != nil {
+		panic(err)
+	}
+	composed, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: provider, Channel: provider})
 	if err != nil {
 		panic(err)
 	}

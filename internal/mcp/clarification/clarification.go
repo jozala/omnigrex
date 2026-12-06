@@ -25,8 +25,14 @@ type Channel interface {
 	// SignCollaborationArguments renders the channel signature into the
 	// arguments to reserve. A *mcp.CallRejection is a safe tool error.
 	SignCollaborationArguments(mcp.Invocation) (json.RawMessage, error)
+	// ReservedCollaborationArguments normalizes the persisted arguments of a
+	// reused reservation, such as a legacy reservation without a signature.
+	ReservedCollaborationArguments(mcp.Invocation, json.RawMessage) json.RawMessage
 	// CollaborationPublicationFailure classifies a channel delivery failure.
 	CollaborationPublicationFailure(error) error
+	// FailureRecordMessage renders a durable failure record that the channel
+	// authored as an mcp.MutationFailure.
+	FailureRecordMessage(record string) (string, bool)
 }
 
 // RecordPorts reads frozen collaboration records of the live Turn.
@@ -193,8 +199,12 @@ func (tool requestTool) RestoreMutationReplay(ctx context.Context, invocation mc
 	return mcp.ValidateReplaySource(invocation, source, expected, collaboration.IsRequestRejection(source.Result))
 }
 
-func (requestTool) ReservedArguments(invocation mcp.Invocation, reserved json.RawMessage) json.RawMessage {
-	return mcp.ReservedSignatureArguments(invocation.Name, reserved)
+func (tool requestTool) ReservedArguments(invocation mcp.Invocation, reserved json.RawMessage) json.RawMessage {
+	return tool.channel.ReservedCollaborationArguments(invocation, reserved)
+}
+
+func (tool requestTool) FailureRecordMessage(record string) (string, bool) {
+	return tool.channel.FailureRecordMessage(record)
 }
 
 func (tool requestTool) Execute(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {

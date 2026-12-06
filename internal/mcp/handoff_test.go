@@ -10,6 +10,7 @@ import (
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
@@ -17,9 +18,9 @@ import (
 func TestRequestReviewWaitsForConfirmedCommentPublication(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
 	api := &handoffGitHub{backendGitHub: &backendGitHub{}, started: started, release: release}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: &backendCredentials{developer: "developer-secret"},
-		Publisher: &backendPublisher{}, Workflow: mcp.LedgerWorkflowMutations{},
+		Publisher: &backendPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -28,7 +29,7 @@ func TestRequestReviewWaitsForConfirmedCommentPublication(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		result, err := backend.Execute(ctx, handoffInvocation())
+		result, err := direct(t, backend).Execute(ctx, handoffInvocation())
 		if err == nil && !strings.Contains(string(result), `"outcome":"REVIEW_REQUESTED"`) {
 			err = errors.New("missing successful handoff outcome")
 		}
@@ -56,15 +57,15 @@ func TestRequestReviewWaitsForConfirmedCommentPublication(t *testing.T) {
 
 func TestRequestReviewLostResponseRequiresExactPublicationEvidence(t *testing.T) {
 	api := &handoffGitHub{backendGitHub: &backendGitHub{}, afterPost: context.DeadlineExceeded}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: &backendCredentials{developer: "developer-secret"},
-		Publisher: &backendPublisher{}, Workflow: mcp.LedgerWorkflowMutations{},
+		Publisher: &backendPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	invocation := handoffInvocation()
-	if _, err := backend.Execute(context.Background(), invocation); !mcp.IsOutcomeUnknown(err) {
+	if _, err := direct(t, backend).Execute(context.Background(), invocation); !mcp.IsOutcomeUnknown(err) {
 		t.Fatalf("lost comment response = %v, want uncertain effect", err)
 	}
 	mutation := reconciliationMutation(mcp.ToolRequestReview, string(invocation.Arguments))
@@ -74,12 +75,12 @@ func TestRequestReviewLostResponseRequiresExactPublicationEvidence(t *testing.T)
 	for _, test := range []struct {
 		name     string
 		comments []githubapi.IssueComment
-		want     mcp.MutationReconciliationDisposition
+		want     mcpgithub.MutationReconciliationDisposition
 	}{
-		{"exact published comment", []githubapi.IssueComment{api.posted}, mcp.ReconciliationFound},
-		{"PR alone is insufficient", nil, mcp.ReconciliationUnresolved},
-		{"duplicate marker", []githubapi.IssueComment{api.posted, api.posted}, mcp.ReconciliationUnresolved},
-		{"altered summary", []githubapi.IssueComment{{ID: 702, NodeID: "IC_702", HTMLURL: api.posted.HTMLURL, Body: strings.Replace(api.posted.Body, "passed", "failed", 1)}}, mcp.ReconciliationUnresolved},
+		{"exact published comment", []githubapi.IssueComment{api.posted}, mcpgithub.ReconciliationFound},
+		{"PR alone is insufficient", nil, mcpgithub.ReconciliationUnresolved},
+		{"duplicate marker", []githubapi.IssueComment{api.posted, api.posted}, mcpgithub.ReconciliationUnresolved},
+		{"altered summary", []githubapi.IssueComment{{ID: 702, NodeID: "IC_702", HTMLURL: api.posted.HTMLURL, Body: strings.Replace(api.posted.Body, "passed", "failed", 1)}}, mcpgithub.ReconciliationUnresolved},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			observations := &reconciliationGitHub{issueComments: test.comments}
@@ -94,7 +95,7 @@ func TestRequestReviewLostResponseRequiresExactPublicationEvidence(t *testing.T)
 				if err != nil || result.Disposition != test.want {
 					t.Fatalf("returning=%t: reconciliation = %#v, %v", returning, result, err)
 				}
-				if test.want == mcp.ReconciliationFound && !strings.Contains(string(result.Outcome.Result), productionHeadSHA) {
+				if test.want == mcpgithub.ReconciliationFound && !strings.Contains(string(result.Outcome.Result), productionHeadSHA) {
 					t.Fatal("recovery lost the published head")
 				}
 			}
@@ -104,14 +105,14 @@ func TestRequestReviewLostResponseRequiresExactPublicationEvidence(t *testing.T)
 
 func TestRequestReviewRejectedPublicationCannotSucceed(t *testing.T) {
 	api := &backendGitHub{mutationErr: &githubapi.PermissionError{APIError: &githubapi.APIError{StatusCode: 403}}}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: &backendCredentials{developer: "developer-secret"},
-		Publisher: &backendPublisher{}, Workflow: mcp.LedgerWorkflowMutations{},
+		Publisher: &backendPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := backend.Execute(context.Background(), handoffInvocation())
+	result, err := direct(t, backend).Execute(context.Background(), handoffInvocation())
 	if err == nil || result != nil {
 		t.Fatalf("rejected publication returned handoff success: %s, %v", result, err)
 	}
@@ -120,16 +121,16 @@ func TestRequestReviewRejectedPublicationCannotSucceed(t *testing.T) {
 func TestGetHandoffUsesOnlyTheAuthorizedScope(t *testing.T) {
 	reader := &handoffReader{}
 	credentials := &backendCredentials{}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &backendGitHub{}, Credentials: credentials, Publisher: &backendPublisher{},
-		Workflow: mcp.LedgerWorkflowMutations{}, Handoffs: reader,
+		Workflow: mcpgithub.LedgerWorkflowMutations{}, Handoffs: reader,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, role := range []workflow.Role{workflow.RoleDeveloper, workflow.RoleReviewer} {
 		scope := productionToolScope(role)
-		result, err := backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetHandoff, Scope: scope, Class: mcp.ReadTool, Arguments: json.RawMessage(`{}`)})
+		result, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetHandoff, Scope: scope, Class: mcp.ReadTool, Arguments: json.RawMessage(`{}`)})
 		if err != nil || string(result) != "null" || reader.workflow != scope.WorkflowID || reader.repo != scope.Repository.ID || reader.pr != scope.PullRequest.ID || reader.head != scope.HeadSHA {
 			t.Fatalf("get_handoff = %s, %v, scope %#v", result, err, reader)
 		}

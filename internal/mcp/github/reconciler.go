@@ -1,4 +1,4 @@
-package mcp
+package github
 
 import (
 	"context"
@@ -14,6 +14,7 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/gitremote"
+	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/publication"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/store"
@@ -101,7 +102,7 @@ func (reconciler *ProductionReconciler) Reconcile(ctx context.Context, reconcili
 	if !reconciler.validReconciliationScope(reconciliation, mutation) {
 		return MutationReconciliationResult{}, ErrInvalidMutationReconciliation
 	}
-	callerOperationID, err := requiredStringArgument(mutation.Request, "operation_id")
+	callerOperationID, err := mcp.OperationIDArgument(mutation.Request)
 	if err != nil || callerOperationID != mutation.OperationID {
 		return MutationReconciliationResult{}, ErrInvalidMutationReconciliation
 	}
@@ -113,7 +114,7 @@ func (reconciler *ProductionReconciler) Reconcile(ctx context.Context, reconcili
 	}
 
 	switch mutation.ToolName {
-	case ToolRefreshDefaultBranch:
+	case mcp.ToolRefreshDefaultBranch:
 		if mutation.State == store.MutationSucceeded {
 			return reconcileSucceededDefaultBranch(reconciliation, mutation)
 		}
@@ -121,29 +122,29 @@ func (reconciler *ProductionReconciler) Reconcile(ctx context.Context, reconcili
 		// ref or pack is not fresh observation evidence; never refetch or bind
 		// an interrupted operation to a newer base during recovery.
 		return unresolvedReconciliation(), nil
-	case ToolPublishChanges:
+	case mcp.ToolPublishChanges:
 		return reconciler.reconcilePublication(ctx, reconciliation, mutation)
-	case ToolOpenPR:
+	case mcp.ToolOpenPR:
 		return reconciler.reconcileOpenPullRequest(ctx, reconciliation, mutation, marker)
-	case ToolAssessHumanInput:
+	case mcp.ToolAssessHumanInput:
 		return reconciler.reconcileHumanInputAssessment(ctx, reconciliation, mutation)
-	case ToolResolveClarification:
+	case mcp.ToolResolveClarification:
 		return reconciler.reconcileClarificationResolution(ctx, reconciliation, mutation)
-	case ToolCompletePlanning:
+	case mcp.ToolCompletePlanning:
 		return reconciler.reconcilePlanningCompletion(ctx, reconciliation, mutation)
-	case ToolPublishPlanCheckpoint:
+	case mcp.ToolPublishPlanCheckpoint:
 		return reconciler.reconcilePlanningCheckpoint(ctx, reconciliation, mutation)
-	case ToolRequestClarification:
+	case mcp.ToolRequestClarification:
 		return reconciler.reconcileClarification(ctx, reconciliation, mutation, marker)
-	case ToolCommentOnIssue:
+	case mcp.ToolCommentOnIssue:
 		return reconciler.reconcileComment(ctx, reconciliation, mutation, marker, false)
-	case ToolCommentOnPullRequest:
+	case mcp.ToolCommentOnPullRequest:
 		return reconciler.reconcileComment(ctx, reconciliation, mutation, marker, true)
-	case ToolSubmitReview:
+	case mcp.ToolSubmitReview:
 		return reconciler.reconcileReview(ctx, reconciliation, mutation, marker)
-	case ToolRequestReview:
+	case mcp.ToolRequestReview:
 		return reconciler.reconcileRequestReview(ctx, reconciliation, mutation, marker)
-	case ToolReportBlocked:
+	case mcp.ToolReportBlocked:
 		return reconciler.reconcileReportBlocked(reconciliation, mutation)
 	default:
 		return MutationReconciliationResult{}, ErrInvalidMutationReconciliation
@@ -155,7 +156,7 @@ func (reconciler *ProductionReconciler) reconcilePublication(ctx context.Context
 	if !ok || mutation.ExternalService != "git" || !validRevision(mutation.ExpectedSHA) {
 		return MutationReconciliationResult{}, ErrInvalidMutationReconciliation
 	}
-	credential, err := reconciler.credentialForTool(ctx, reconciliation.Role, ToolPublishChanges, reconciliation.Repository)
+	credential, err := reconciler.credentialForTool(ctx, reconciliation.Role, mcp.ToolPublishChanges, reconciliation.Repository)
 	if err != nil {
 		return MutationReconciliationResult{}, err
 	}
@@ -221,7 +222,7 @@ func (reconciler *ProductionReconciler) reconcileOpenPullRequest(ctx context.Con
 		(proposal.HeadRef != branch || proposal.BaseRef != base) {
 		return unresolvedReconciliation(), nil
 	}
-	credential, err := reconciler.credentialForTool(ctx, reconciliation.Role, ToolOpenPR, reconciliation.Repository)
+	credential, err := reconciler.credentialForTool(ctx, reconciliation.Role, mcp.ToolOpenPR, reconciliation.Repository)
 	if err != nil {
 		return MutationReconciliationResult{}, err
 	}
@@ -248,7 +249,7 @@ func (reconciler *ProductionReconciler) reconcileOpenPullRequest(ctx context.Con
 	if len(matches) == 1 && !conflict {
 		matched := matches[0]
 		matched.Head.SHA = mutation.ExpectedSHA
-		result, err := encodePullRequestResult(matched, RepositoryScope{ID: reconciliation.Repository.ID, Owner: reconciliation.Repository.Owner, Name: reconciliation.Repository.Name})
+		result, err := encodePullRequestResult(matched, mcp.RepositoryScope{ID: reconciliation.Repository.ID, Owner: reconciliation.Repository.Owner, Name: reconciliation.Repository.Name})
 		if err != nil {
 			return unresolvedReconciliation(), nil
 		}
@@ -350,7 +351,7 @@ func (reconciler *ProductionReconciler) reconcileReview(ctx context.Context, rec
 	if err != nil {
 		return MutationReconciliationResult{}, ErrInvalidMutationReconciliation
 	}
-	credential, err := reconciler.credentialForTool(ctx, reconciliation.Role, ToolSubmitReview, reconciliation.Repository)
+	credential, err := reconciler.credentialForTool(ctx, reconciliation.Role, mcp.ToolSubmitReview, reconciliation.Repository)
 	if err != nil {
 		return MutationReconciliationResult{}, err
 	}
@@ -496,7 +497,7 @@ func (reconciler *ProductionReconciler) reconcileRequestReview(ctx context.Conte
 		}
 	}
 
-	credential, err := reconciler.credentialForTool(ctx, reconciliation.Role, ToolRequestReview, reconciliation.Repository)
+	credential, err := reconciler.credentialForTool(ctx, reconciliation.Role, mcp.ToolRequestReview, reconciliation.Repository)
 	if err != nil {
 		return MutationReconciliationResult{}, err
 	}
@@ -572,7 +573,7 @@ func foundReviewRequest(pullRequestID, pullRequestNumber int64, head string) (Mu
 	return foundReconciliation(result), nil
 }
 
-func encodePullRequestResult(pr githubapi.PullRequest, repository RepositoryScope) (json.RawMessage, error) {
+func encodePullRequestResult(pr githubapi.PullRequest, repository mcp.RepositoryScope) (json.RawMessage, error) {
 	// Retain lifecycle observations; closed/merged artifacts prove a successful
 	// operation but cannot establish an active settlement association.
 	if pr.State != "open" && pr.State != "closed" ||
@@ -623,7 +624,7 @@ func (reconciler *ProductionReconciler) credentialForTool(ctx context.Context, r
 	if !granted {
 		return "", ErrInvalidMutationReconciliation
 	}
-	scope := RepositoryScope{ID: repository.ID, Owner: repository.Owner, Name: repository.Name}
+	scope := mcp.RepositoryScope{ID: repository.ID, Owner: repository.Owner, Name: repository.Name}
 	var credential string
 	var err error
 	switch authority {
@@ -668,9 +669,9 @@ func retiredRoleRecoveryAuthority(roleID role.ID, tool string) (role.CredentialA
 		return "", false
 	}
 	switch tool {
-	case ToolSubmitReview:
+	case mcp.ToolSubmitReview:
 		return role.ReviewerAuthority, true
-	case ToolRefreshDefaultBranch, ToolPublishChanges, ToolOpenPR, ToolCommentOnIssue, ToolCommentOnPullRequest, ToolRequestReview, ToolReportBlocked:
+	case mcp.ToolRefreshDefaultBranch, mcp.ToolPublishChanges, mcp.ToolOpenPR, mcp.ToolCommentOnIssue, mcp.ToolCommentOnPullRequest, mcp.ToolRequestReview, mcp.ToolReportBlocked:
 		return role.OrchestratorAuthority, true
 	default:
 		return "", false

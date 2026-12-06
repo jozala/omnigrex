@@ -23,6 +23,7 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/providerauth"
 	"github.com/jozala/omnigrex/internal/retention"
@@ -270,20 +271,20 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		developer: developerRepositoryCredentials,
 		reviewer:  reviewerRepositoryCredentials,
 	}
-	toolBackend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	githubProvider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub:           githubServices.api,
 		Snapshots:        workspaces,
 		Installer:        backend.Snapshots,
 		Credentials:      repositoryCredentials,
 		Publisher:        workspaces,
-		Workflow:         mcp.LedgerWorkflowMutations{},
+		Workflow:         mcpgithub.LedgerWorkflowMutations{},
 		Handoffs:         database,
 		GitRemoteBaseURL: settings.GitRemoteBaseURL,
 		Policies:         rolePolicies,
 		RoleCatalog:      roleCatalog,
 	})
 	if err != nil {
-		return fmt.Errorf("configure MCP tool backend: %w", err)
+		return fmt.Errorf("configure GitHub capability provider: %w", err)
 	}
 	var subscription *providerauth.Manager
 	var runtimeCredentials mcp.RuntimeCredentialProvider
@@ -298,12 +299,12 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		runtimeCredentials, subscriptionAccess = subscription, subscription
 		providerRedactor = subscription.Redact
 	}
-	toolCapabilities, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: toolBackend, Channel: toolBackend})
+	toolCapabilities, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: githubProvider, Channel: githubProvider})
 	if err != nil {
 		return fmt.Errorf("compose MCP tools: %w", err)
 	}
 	toolGateway, err := mcp.New(mcp.Config{
-		Capabilities: toolCapabilities, TurnReleasers: []mcp.TurnReleaser{toolBackend},
+		Capabilities: toolCapabilities, TurnReleasers: []mcp.TurnReleaser{githubProvider},
 		ProviderAuth: runtimeCredentials,
 		EndpointURL:  settings.MCPEndpointURL, Logger: logger,
 		LifecycleContext: ctx, MutationFinalizationTimeout: settings.AgentTurnExecutionCleanupTimeout,
@@ -318,7 +319,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure MCP registration: %w", err)
 	}
-	mutationReconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{
+	mutationReconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{
 		GitHub: githubServices.api, Credentials: repositoryCredentials, Publications: workspaces, Clarifications: database,
 		ReportBlockedResult: legacyworkflow.ReportBlockedResult,
 		GitRemoteBaseURL:    settings.GitRemoteBaseURL, Policies: rolePolicies,
@@ -326,7 +327,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure MCP mutation reconciler: %w", err)
 	}
-	mutationRecoveryWorker, err := mcp.NewRecoveryWorker(database, mutationReconciler, mcp.RecoveryWorkerConfig{
+	mutationRecoveryWorker, err := legacyworkflow.NewRecoveryWorker(database, mutationReconciler, legacyworkflow.RecoveryWorkerConfig{
 		ClaimOwner:        githubServices.claimOwner + ":reconcile-agent-turn-mutations",
 		LeaseDuration:     settings.AgentTurnPreparationLeaseDuration,
 		HeartbeatInterval: settings.AgentTurnPreparationHeartbeatInterval,

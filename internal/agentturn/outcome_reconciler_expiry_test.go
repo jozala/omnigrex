@@ -11,6 +11,7 @@ import (
 	"github.com/jozala/omnigrex/internal/agentturn"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -776,9 +777,9 @@ func TestMCPSubmitReviewRefreshesCacheForDirectReconciliation(t *testing.T) {
 			}
 
 			api := &mcpBoundaryGitHub{pullRequest: outcomePullRequest(outcomeHead)}
-			backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 				GitHub: api, Credentials: &mcpBoundaryCredentials{reviewer: reviewer},
-				Publisher: mcpBoundaryPublisher{}, Workflow: mcp.LedgerWorkflowMutations{},
+				Publisher: mcpBoundaryPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
 				GitRemoteBaseURL: "https://github.com",
 			})
 			if err != nil {
@@ -795,11 +796,17 @@ func TestMCPSubmitReviewRefreshesCacheForDirectReconciliation(t *testing.T) {
 				TurnCreatedAt: start,
 			}
 			// The prompt outlives the Turn-start token; submit_review through
-			// the MCP backend refreshes the shared cache. The replacement
+			// the GitHub provider refreshes the shared cache. The replacement
 			// stays valid through final observations below.
 			clock.Advance(6 * time.Minute)
 			arguments := `{"operation_id":"submit-1","event":"` + test.event + `","body":"` + test.body + `","comments":[]}`
-			result, err := backend.Execute(context.Background(), mcp.Invocation{
+			var submitReview mcp.Capability
+			for _, capability := range backend.Capabilities() {
+				if capability.Definition().Name == mcp.ToolSubmitReview {
+					submitReview = capability
+				}
+			}
+			result, err := submitReview.Execute(context.Background(), mcp.Invocation{
 				Name: mcp.ToolSubmitReview, Arguments: []byte(arguments),
 				Scope: scope, Class: mcp.MutationTool, OperationID: "submit-1", Ports: noPriorReview{},
 			})

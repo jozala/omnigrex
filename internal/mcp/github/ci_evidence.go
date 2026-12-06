@@ -1,4 +1,4 @@
-package mcp
+package github
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"time"
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/mcp"
 )
 
 // Production uses the same observer contract that a future scheduling policy
@@ -18,9 +19,9 @@ type ciEvidenceAPI interface {
 	GetCheckRunMetadata(context.Context, string, string, string, int64) (githubapi.CheckRun, error)
 }
 
-func (backend *ProductionBackend) ciMapping(ctx context.Context, token string, scope ToolScope) githubapi.CITargetMapping {
+func (provider *Provider) ciMapping(ctx context.Context, token string, scope mcp.ToolScope) githubapi.CITargetMapping {
 	mapping := githubapi.CITargetMapping{RepositoryID: scope.Repository.ID, ReviewedHead: scope.HeadSHA, State: "head_only", ObservedAt: time.Now().UTC()}
-	api, ok := backend.github.(ciEvidenceAPI)
+	api, ok := provider.github.(ciEvidenceAPI)
 	if !ok {
 		mapping.State = "unavailable"
 		return mapping
@@ -70,27 +71,27 @@ func marshalCIResult(value any, mapping githubapi.CITargetMapping) (json.RawMess
 	return encoded, nil
 }
 
-func (backend *ProductionBackend) getCIEvidence(ctx context.Context, invocation Invocation) (json.RawMessage, error) {
+func (provider *Provider) getCIEvidence(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
 	var arguments listRunsArguments
 	if decodeCIArguments(stripReservedSignatureArgument(invocation), &arguments) != nil || len(arguments.Cursor) > 4096 {
 		return nil, newCIDiagnosticError(CIDiagnosticInvalidContinuation, "invalid_arguments", 0, "")
 	}
-	token, err := backend.ciCredential(ctx, invocation.Scope)
+	token, err := provider.ciCredential(ctx, invocation.Scope)
 	if err != nil {
 		return nil, err
 	}
 	scope := invocation.Scope
-	mapping := backend.ciMapping(ctx, token, scope)
+	mapping := provider.ciMapping(ctx, token, scope)
 	inventory := githubapi.CIInventory{Availability: githubapi.CIUnavailable, Branch: scope.DefaultBranch, ObservedAt: time.Now().UTC(), Requirements: []githubapi.CIRequirement{}, Unresolved: []githubapi.CIUnresolvedRule{}, Failures: []githubapi.CIEvidenceFailure{{Operation: "policy", Code: "unavailable"}}}
 	var observed []githubapi.CIObservation
-	if api, ok := backend.github.(ciEvidenceAPI); ok {
+	if api, ok := provider.github.(ciEvidenceAPI); ok {
 		inventory = api.DiscoverRequiredCI(ctx, token, scope.Repository.Owner, scope.Repository.Name, scope.DefaultBranch)
 		observed = append(observed, api.ObserveCI(ctx, token, scope.Repository.Owner, scope.Repository.Name, scope.HeadSHA, scope.Repository.ID))
 		if mapping.State == "verified" {
 			observed = append(observed, api.ObserveCI(ctx, token, scope.Repository.Owner, scope.Repository.Name, mapping.TestMergeSHA, scope.Repository.ID))
 		}
 	} else {
-		checks, err := backend.github.GetCheckRuns(ctx, token, scope.Repository.Owner, scope.Repository.Name, scope.HeadSHA)
+		checks, err := provider.github.GetCheckRuns(ctx, token, scope.Repository.Owner, scope.Repository.Name, scope.HeadSHA)
 		if err != nil {
 			return nil, newGitHubReadError(err)
 		}
@@ -100,17 +101,17 @@ func (backend *ProductionBackend) getCIEvidence(ctx context.Context, invocation 
 	statusHeads := map[int64]string{}
 	for _, target := range observed {
 		if !allowsCIHead(mapping, target.HeadSHA) || target.RepositoryID != scope.Repository.ID {
-			return nil, ErrToolPrecondition
+			return nil, mcp.ErrToolPrecondition
 		}
 		for _, check := range target.Checks {
 			if check.HeadSHA != target.HeadSHA || checkHeads[check.ID] != "" && checkHeads[check.ID] != target.HeadSHA {
-				return nil, ErrToolPrecondition
+				return nil, mcp.ErrToolPrecondition
 			}
 			checkHeads[check.ID] = target.HeadSHA
 		}
 		for _, status := range target.Statuses {
 			if statusHeads[status.ID] != "" && statusHeads[status.ID] != target.HeadSHA {
-				return nil, ErrToolPrecondition
+				return nil, mcp.ErrToolPrecondition
 			}
 			statusHeads[status.ID] = target.HeadSHA
 		}

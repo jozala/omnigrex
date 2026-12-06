@@ -16,6 +16,7 @@ import (
 	"github.com/jozala/omnigrex/internal/agentturn"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/retention"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
@@ -173,7 +174,7 @@ func TestPhaseNineInFlightMCPMutationRecoversAndReplaysWithoutSecondSideEffect(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	backend := &phaseNineAmbiguousBackend{}
+	backend := &phaseNineAmbiguousComment{}
 	rootGateway, rootRegistration := openPhaseNineGateway(t, database, backend, phaseNineGatewayScope(rootLease, execution))
 	arguments := map[string]any{"operation_id": "restart-comment", "body": "durable once"}
 	callReplayGatewayTool(t, rootGateway, rootRegistration, mcp.ToolCommentOnIssue, arguments, true)
@@ -199,7 +200,7 @@ func TestPhaseNineInFlightMCPMutationRecoversAndReplaysWithoutSecondSideEffect(t
 	if processed, err := stopWorker.ProcessNext(ctx); err != nil || !processed {
 		t.Fatalf("stop ProcessNext() = (%t, %v)", processed, err)
 	}
-	recoveryWorker, err := mcp.NewRecoveryWorker(database, phaseNineFoundReconciler{}, mcp.RecoveryWorkerConfig{
+	recoveryWorker, err := legacyworkflow.NewRecoveryWorker(database, phaseNineFoundReconciler{}, legacyworkflow.RecoveryWorkerConfig{
 		ClaimOwner: "phase-nine-mutation-recovery", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 	})
@@ -750,28 +751,91 @@ func (database *phaseNineSettlementResponseLossStore) SettleAgentTurn(ctx contex
 	return settlement, nil
 }
 
-type phaseNineAmbiguousBackend struct {
+// phaseNineAmbiguousComment keeps the composed comment tool's definition and
+// hooks but loses every response after the side effect, and accepts any
+// replay source that the bound ledger returned, as a fake GitHub effect.
+type phaseNineAmbiguousComment struct {
+	mcp.Capability
 	executeCalls int
 	restoreCalls int
 }
 
-func (backend *phaseNineAmbiguousBackend) Execute(context.Context, mcp.Invocation) (json.RawMessage, error) {
-	backend.executeCalls++
+func (tool *phaseNineAmbiguousComment) AuthorizeCall(invocation mcp.Invocation) error {
+	return tool.Capability.(mcp.CallAuthorizer).AuthorizeCall(invocation)
+}
+
+func (tool *phaseNineAmbiguousComment) PrepareArguments(invocation mcp.Invocation) (json.RawMessage, error) {
+	return tool.Capability.(mcp.ArgumentPreparer).PrepareArguments(invocation)
+}
+
+func (tool *phaseNineAmbiguousComment) PlanMutation(ctx context.Context, invocation mcp.Invocation) (mcp.MutationMetadata, error) {
+	return tool.Capability.(mcp.MutationPlanner).PlanMutation(ctx, invocation)
+}
+
+func (tool *phaseNineAmbiguousComment) ReservedArguments(invocation mcp.Invocation, reserved json.RawMessage) json.RawMessage {
+	return tool.Capability.(mcp.ReservedArgumentsRestorer).ReservedArguments(invocation, reserved)
+}
+
+func (tool *phaseNineAmbiguousComment) FailureRecordMessage(record string) (string, bool) {
+	return tool.Capability.(mcp.FailureRecordRenderer).FailureRecordMessage(record)
+}
+
+func (tool *phaseNineAmbiguousComment) Execute(context.Context, mcp.Invocation) (json.RawMessage, error) {
+	tool.executeCalls++
 	return nil, mcp.OutcomeUnknown(errors.New("response lost after side effect"))
 }
 
-func (backend *phaseNineAmbiguousBackend) RestoreMutationReplay(context.Context, mcp.Invocation, store.MutationReservation) error {
-	backend.restoreCalls++
+func (tool *phaseNineAmbiguousComment) RestoreMutationReplay(_ context.Context, invocation mcp.Invocation, source mcp.MutationReservation) error {
+	ports, ok := invocation.Ports.(mcpgithub.ReplaySourcePorts)
+	if !ok {
+		return mcp.ErrToolDependency
+	}
+	record, found := ports.ReplaySource(source.ID)
+	if !found || record.ID != source.ID || record.AgentTurnID != source.Provenance.AgentTurnID ||
+		record.ExecutionEpoch != source.Provenance.ExecutionEpoch || record.ToolName != source.ToolName ||
+		record.OperationID != source.OperationID || mcp.MutationState(record.State) != source.State {
+		return mcp.ErrToolPrecondition
+	}
+	tool.restoreCalls++
 	return nil
 }
 
-func openPhaseNineGateway(t *testing.T, database legacyworkflow.Store, backend mcp.Backend, scope legacyworkflow.Scope) (*mcp.Gateway, mcp.Registration) {
+// openPhaseNineGateway composes the legacy Workflow tools of a GitHub provider
+// whose dependencies are never used, with comment_on_issue replaced by tool.
+func openPhaseNineGateway(t *testing.T, database legacyworkflow.Store, tool *phaseNineAmbiguousComment, scope legacyworkflow.Scope) (*mcp.Gateway, mcp.Registration) {
 	t.Helper()
-	return openLegacyGateway(t, database, backend, mcp.Config{
+	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
+		GitHub: phaseNineUnusedGitHub{}, Credentials: phaseNineUnusedCredentials{}, Publisher: phaseNineUnusedPublisher{},
+		Workflow: mcpgithub.LedgerWorkflowMutations{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	capabilities, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: provider, Channel: provider})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index, capability := range capabilities {
+		if capability.Definition().Name == mcp.ToolCommentOnIssue {
+			if tool.Capability == nil {
+				tool.Capability = capability
+			}
+			capabilities[index] = tool
+		}
+	}
+	return openLegacyGateway(t, database, capabilities, mcp.Config{
 		Now:                        func() time.Time { return scope.Lease.CreatedAt.Add(time.Millisecond) },
 		MutationFenceCheckInterval: time.Hour, Random: bytes.NewReader(bytes.Repeat([]byte{42}, 64)),
 	}, scope)
 }
+
+type (
+	phaseNineUnusedGitHub      struct{ mcpgithub.GitHubAPI }
+	phaseNineUnusedCredentials struct {
+		mcpgithub.RepositoryCredentials
+	}
+	phaseNineUnusedPublisher struct{ mcpgithub.WorkspacePublisher }
+)
 
 func phaseNineGatewayScope(lease store.AgentTurnLease, execution store.AgentTurnExecutionContext) legacyworkflow.Scope {
 	return legacyworkflow.Scope{
@@ -785,9 +849,9 @@ func phaseNineGatewayScope(lease store.AgentTurnLease, execution store.AgentTurn
 
 type phaseNineFoundReconciler struct{}
 
-func (phaseNineFoundReconciler) Reconcile(context.Context, store.AgentTurnMutationReconciliationContext, store.MutationReservation) (mcp.MutationReconciliationResult, error) {
-	return mcp.MutationReconciliationResult{
-		Disposition: mcp.ReconciliationFound,
+func (phaseNineFoundReconciler) Reconcile(context.Context, store.AgentTurnMutationReconciliationContext, store.MutationReservation) (mcpgithub.MutationReconciliationResult, error) {
+	return mcpgithub.MutationReconciliationResult{
+		Disposition: mcpgithub.ReconciliationFound,
 		Outcome:     store.RecoveredMutationOutcome{State: store.MutationSucceeded, Result: json.RawMessage(`{"comment_id":720}`)},
 	}, nil
 }

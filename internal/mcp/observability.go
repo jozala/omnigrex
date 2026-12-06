@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	"github.com/jozala/omnigrex/internal/runtime/execution"
-	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/telemetry"
 	"go.opentelemetry.io/otel/attribute"
 )
@@ -23,7 +22,7 @@ func startToolOperation(ctx context.Context, invocation Invocation) (context.Con
 
 func observeToolError(ctx context.Context, err error) {
 	switch {
-	case errors.Is(err, execution.ErrAuthorityLost), errors.Is(err, store.ErrAgentTurnFenceLost), errors.Is(err, store.ErrJobLeaseLost):
+	case errors.Is(err, execution.ErrAuthorityLost):
 		telemetry.SetOutcome(ctx, telemetry.Cancelled, "fence_lost")
 	case errors.Is(err, context.DeadlineExceeded):
 		telemetry.SetOutcome(ctx, telemetry.Timeout, "deadline_exceeded")

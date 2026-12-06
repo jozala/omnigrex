@@ -1,4 +1,4 @@
-package mcp
+package github
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/gitdelivery"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
 )
@@ -25,29 +26,29 @@ type defaultBranchResolver interface {
 }
 
 type defaultBranchResult struct {
-	Reason         string          `json:"reason,omitempty"`
-	Status         string          `json:"status"`
-	Repository     RepositoryScope `json:"repository"`
-	Branch         string          `json:"branch"`
-	SHA            string          `json:"sha,omitempty"`
-	Ref            string          `json:"ref,omitempty"`
-	ObservedAt     time.Time       `json:"observed_at"`
-	ReobservedAt   *time.Time      `json:"reobserved_at,omitempty"`
-	ObservedBranch string          `json:"observed_branch,omitempty"`
-	ObservedSHA    string          `json:"observed_sha,omitempty"`
+	Reason         string              `json:"reason,omitempty"`
+	Status         string              `json:"status"`
+	Repository     mcp.RepositoryScope `json:"repository"`
+	Branch         string              `json:"branch"`
+	SHA            string              `json:"sha,omitempty"`
+	Ref            string              `json:"ref,omitempty"`
+	ObservedAt     time.Time           `json:"observed_at"`
+	ReobservedAt   *time.Time          `json:"reobserved_at,omitempty"`
+	ObservedBranch string              `json:"observed_branch,omitempty"`
+	ObservedSHA    string              `json:"observed_sha,omitempty"`
 }
 
-func (backend *ProductionBackend) refreshDefaultBranch(ctx context.Context, invocation Invocation) (json.RawMessage, error) {
-	resolver, ok := backend.github.(defaultBranchResolver)
-	if !ok || backend.snapshots == nil || backend.installer == nil || invocation.installFence == nil {
-		return nil, ErrToolDependency
+func (provider *Provider) refreshDefaultBranch(ctx context.Context, invocation mcp.Invocation, installFence func(context.Context, func(context.Context) error) error) (json.RawMessage, error) {
+	resolver, ok := provider.github.(defaultBranchResolver)
+	if !ok || provider.snapshots == nil || provider.installer == nil || installFence == nil {
+		return nil, mcp.ErrToolDependency
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	scope := invocation.Scope
 	result := defaultBranchResult{Status: "unavailable", Repository: scope.Repository, Branch: scope.DefaultBranch, ObservedAt: time.Now().UTC()}
 	finish := func() (json.RawMessage, error) { return json.Marshal(result) }
-	credential, err := backend.credential(ctx, invocation.Name, scope.Role, scope.Repository)
+	credential, err := provider.credential(ctx, invocation.Name, scope.Role, scope.Repository)
 	if err != nil {
 		result.Reason = "credential_unavailable"
 		return finish()
@@ -73,7 +74,7 @@ func (backend *ProductionBackend) refreshDefaultBranch(ctx context.Context, invo
 		result.Status = "default_branch_changed"
 		return finish()
 	}
-	remote, err := backend.remoteBase.RepositoryURL(scope.Repository.Owner, scope.Repository.Name)
+	remote, err := provider.remoteBase.RepositoryURL(scope.Repository.Owner, scope.Repository.Name)
 	if err != nil {
 		return finish()
 	}
@@ -81,23 +82,23 @@ func (backend *ProductionBackend) refreshDefaultBranch(ctx context.Context, invo
 	// namespace independent of agent arguments and of existing workspace refs.
 	identity := sha256.Sum256([]byte(invocation.Mutation.ExternalResourceID + ":" + invocation.OperationID))
 	ref := "refs/omnigrex/default/" + hex.EncodeToString(identity[:])
-	snapshot, err := backend.snapshots.AcquireSnapshot(ctx, remote, credential, first.CommitSHA, ref)
+	snapshot, err := provider.snapshots.AcquireSnapshot(ctx, remote, credential, first.CommitSHA, ref)
 	if err != nil {
 		result.Reason = "acquisition_unavailable"
 		return finish()
 	}
 	if snapshot.SHA != first.CommitSHA || snapshot.Ref != ref {
-		return nil, ErrToolPrecondition
+		return nil, mcp.ErrToolPrecondition
 	}
 	key := snapshotExecutionKey(scope)
 	installCtx, stop := context.WithTimeout(ctx, 30*time.Second)
 	defer stop()
-	err = backend.installer.InstallSnapshot(installCtx, execution.WorkspaceRef{Key: key}, snapshot, invocation.installFence)
+	err = provider.installer.InstallSnapshot(installCtx, execution.WorkspaceRef{Key: key}, snapshot, installFence)
 	// Installation/resumption errors may leave additive bytes behind. They never
 	// become usable success evidence, even if the reference happens to exist.
 	if err != nil {
 		if errors.Is(err, store.ErrAgentTurnFenceLost) || errors.Is(err, execution.ErrUnknownEffect) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return nil, OutcomeUnknown(err)
+			return nil, mcp.OutcomeUnknown(err)
 		}
 		result.Reason = "workspace_rejected"
 		return finish()
@@ -129,7 +130,7 @@ func (backend *ProductionBackend) refreshDefaultBranch(ctx context.Context, invo
 	return finish()
 }
 
-func snapshotExecutionKey(scope ToolScope) execution.Key {
+func snapshotExecutionKey(scope mcp.ToolScope) execution.Key {
 	return execution.Key{AssignmentID: scope.AgentParticipantID, AgentSessionID: scope.AgentSessionID, AgentTurnID: scope.AgentTurnID, ExecutionEpoch: scope.ExecutionEpoch, RuntimeProfileName: scope.RuntimeProfileName, RuntimeProfileVersion: scope.RuntimeProfileVersion}
 }
 

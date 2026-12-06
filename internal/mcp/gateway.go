@@ -19,7 +19,6 @@ import (
 	"sync"
 	"time"
 
-	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/telemetry"
@@ -134,10 +133,7 @@ type Invocation struct {
 	OperationID string
 	Mutation    MutationMetadata
 	// Ports is the registration-bound application adapter, if any.
-	Ports             TurnPorts `json:"-"`
-	recordProposedTip func(context.Context, string) error
-	readTarget        *publicationReadTarget
-	installFence      func(context.Context, func(context.Context) error) error
+	Ports TurnPorts `json:"-"`
 }
 
 func (Invocation) String() string   { return "MCP tool invocation" }
@@ -335,7 +331,7 @@ func (gateway *Gateway) Register(scope TokenScope) (Registration, error) {
 	if scope.Scope.PullRequest != nil && (scope.Scope.PullRequest.ID <= 0 || scope.Scope.PullRequest.Number <= 0) {
 		return Registration{}, fmt.Errorf("%w: Pull Request scope", ErrInvalidConfiguration)
 	}
-	toolScope := cloneToolScope(scope.Scope)
+	toolScope := scope.Scope.Clone()
 	toolScope.AgentParticipantID, toolScope.AgentSessionID = key.AssignmentID, key.AgentSessionID
 	toolScope.AgentTurnID, toolScope.ExecutionEpoch = key.AgentTurnID, key.ExecutionEpoch
 	tools, granted, err := gateway.grantedTools(scope.AllowedTools, toolScope)
@@ -413,7 +409,7 @@ func (gateway *Gateway) grantedTools(allowed []string, scope ToolScope) ([]ToolD
 			continue
 		}
 		if binder, ok := capability.(DefinitionBinder); ok {
-			bound := binder.BindDefinition(cloneToolScope(scope))
+			bound := binder.BindDefinition(scope.Clone())
 			if bound.Name != definition.Name || bound.Class != definition.Class || validateDefinition(bound) != nil {
 				return nil, nil, fmt.Errorf("%w: bound definition of %q", ErrInvalidConfiguration, definition.Name)
 			}
@@ -534,7 +530,7 @@ func (gateway *Gateway) closeGrant(registration *grant, cancelOperations bool) <
 func (gateway *Gateway) retireGrant(registration *grant) {
 	registration.retireOnce.Do(func() {
 		for _, releaser := range gateway.releasers {
-			releaser.ReleaseTurn(cloneToolScope(registration.scope))
+			releaser.ReleaseTurn(registration.scope.Clone())
 		}
 		gateway.mutex.Lock()
 		defer gateway.mutex.Unlock()
@@ -545,7 +541,8 @@ func (gateway *Gateway) retireGrant(registration *grant) {
 	})
 }
 
-func cloneToolScope(scope ToolScope) ToolScope {
+// Clone returns a copy that shares no mutable state with scope.
+func (scope ToolScope) Clone() ToolScope {
 	if scope.PullRequest != nil {
 		pullRequest := *scope.PullRequest
 		scope.PullRequest = &pullRequest
@@ -728,7 +725,7 @@ func (gateway *Gateway) callTool(response http.ResponseWriter, request *http.Req
 		writeRPCError(response, rpc.ID, -32602, "invalid tool arguments")
 		return
 	}
-	canonicalArguments, err := canonicalJSON(params.Arguments)
+	canonicalArguments, err := CanonicalJSON(params.Arguments)
 	if err != nil {
 		gateway.logRequestRejected(request, tool.Name, "argument_validation", "invalid_json")
 		writeRPCError(response, rpc.ID, -32602, "invalid tool arguments")
@@ -736,7 +733,7 @@ func (gateway *Gateway) callTool(response http.ResponseWriter, request *http.Req
 	}
 	invocation := Invocation{
 		Name: params.Name, Arguments: append(json.RawMessage(nil), canonicalArguments...),
-		Scope: cloneToolScope(registration.scope), Class: tool.Class, Ports: registration.ports,
+		Scope: registration.scope.Clone(), Class: tool.Class, Ports: registration.ports,
 	}
 	if authorizer, ok := capability.(CallAuthorizer); ok {
 		if err := authorizer.AuthorizeCall(cloneInvocation(invocation)); err != nil {
@@ -781,7 +778,7 @@ func (gateway *Gateway) callTool(response http.ResponseWriter, request *http.Req
 	}
 	if err := registration.ledger.RecordRead(context.WithoutCancel(request.Context()), evidence); err != nil {
 		telemetry.SetOutcome(toolCtx, telemetry.Failure, "read_recording_failed")
-		reason := githubapi.CancellationReason(err)
+		reason := contextReason(err)
 		if reason == "" {
 			reason = "recording_failed"
 		}
@@ -790,11 +787,7 @@ func (gateway *Gateway) callTool(response http.ResponseWriter, request *http.Req
 		return
 	}
 	if !succeeded {
-		if diagnostic := ciToolError(invocation.Name, err); diagnostic != "" {
-			writeToolError(response, rpc.ID, diagnostic)
-			return
-		}
-		writeToolError(response, rpc.ID, "tool call failed")
+		writeToolError(response, rpc.ID, readFailureMessage(err))
 		return
 	}
 	writeToolResult(response, rpc.ID, result)
@@ -818,7 +811,7 @@ func callRejectionMessage(err error, fallback string) string {
 
 func cloneInvocation(invocation Invocation) Invocation {
 	invocation.Arguments = append(json.RawMessage(nil), invocation.Arguments...)
-	invocation.Scope = cloneToolScope(invocation.Scope)
+	invocation.Scope = invocation.Scope.Clone()
 	return invocation
 }
 
@@ -829,7 +822,7 @@ type mutationOutcome struct {
 }
 
 func (gateway *Gateway) callMutation(response http.ResponseWriter, request *http.Request, registration *grant, id json.RawMessage, capability Capability, invocation Invocation) {
-	operationID, err := requiredStringArgument(invocation.Arguments, "operation_id")
+	operationID, err := OperationIDArgument(invocation.Arguments)
 	if err != nil {
 		writeRPCError(response, id, -32602, "invalid tool arguments")
 		return
@@ -838,7 +831,7 @@ func (gateway *Gateway) callMutation(response http.ResponseWriter, request *http
 	if preparer, ok := capability.(ArgumentPreparer); ok {
 		prepared, err := preparer.PrepareArguments(cloneInvocation(invocation))
 		if err == nil {
-			prepared, err = canonicalJSON(prepared)
+			prepared, err = CanonicalJSON(prepared)
 		}
 		if err != nil {
 			writeToolError(response, id, callRejectionMessage(err, "invalid tool arguments"))
@@ -976,7 +969,7 @@ func (gateway *Gateway) callMutation(response http.ResponseWriter, request *http
 			}
 		}
 		finishCall(true)
-		writeToolError(response, id, cachedFailureMessage(reservation.LastError))
+		writeToolError(response, id, cachedFailureMessage(capability, reservation.LastError))
 		return
 	case MutationUnknown, MutationReconciling, MutationInFlight:
 		telemetry.SetOutcome(operationContext, telemetry.Failure, "mutation_unresolved")
@@ -1140,7 +1133,7 @@ func (gateway *Gateway) executeMutation(operationContext context.Context, ledger
 	if err != nil || len(result) == 0 || !json.Valid(result) {
 		failure := safeMutationFailure(err)
 		if err == nil {
-			failure = mutationFailure{code: "backend_result_invalid", message: "mutation returned an invalid result"}
+			failure = failureInvalidResult
 		}
 		if failErr := gateway.finalizeMutation(operationContext, func(ctx context.Context) error {
 			return ledger.FailMutation(ctx, reservation.ID, failure)
@@ -1148,16 +1141,16 @@ func (gateway *Gateway) executeMutation(operationContext context.Context, ledger
 			return mutationOutcome{message: "mutation durable state is unresolved"}
 		}
 		gateway.logMutationFailure(operationContext, invocation, reservation, failure)
-		return mutationOutcome{message: failure.toolMessage(), durablyResolved: true}
+		return mutationOutcome{message: failure.ToolMessage(), durablyResolved: true}
 	}
-	result, err = canonicalJSON(result)
+	result, err = CanonicalJSON(result)
 	if err != nil {
 		if failErr := gateway.finalizeMutation(operationContext, func(ctx context.Context) error {
-			return ledger.FailMutation(ctx, reservation.ID, mutationFailure{code: "backend_result_invalid"})
+			return ledger.FailMutation(ctx, reservation.ID, failureInvalidResult)
 		}); failErr != nil {
 			return mutationOutcome{message: "mutation durable state is unresolved"}
 		}
-		gateway.logMutationFailure(operationContext, invocation, reservation, mutationFailure{code: "backend_result_invalid"})
+		gateway.logMutationFailure(operationContext, invocation, reservation, failureInvalidResult)
 		return mutationOutcome{message: "mutation returned an invalid result", durablyResolved: true}
 	}
 	if err := gateway.finalizeMutation(operationContext, func(ctx context.Context) error {
@@ -1173,22 +1166,20 @@ func (gateway *Gateway) executeMutation(operationContext context.Context, ledger
 	return mutationOutcome{result: result, durablyResolved: true}
 }
 
-func (gateway *Gateway) logMutationFailure(ctx context.Context, invocation Invocation, reservation MutationReservation, failure mutationFailure) {
+func (gateway *Gateway) logMutationFailure(ctx context.Context, invocation Invocation, reservation MutationReservation, failure MutationFailure) {
 	if gateway.logger == nil {
 		return
 	}
-	gateway.logger.WarnContext(ctx, "MCP mutation failed",
+	fields := []any{
 		"workflow_id", invocation.Scope.WorkflowID,
 		"agent_turn_id", invocation.Scope.AgentTurnID,
 		"execution_epoch", invocation.Scope.ExecutionEpoch,
 		"mutation_id", reservation.ID,
 		"operation_id", reservation.OperationID,
 		"tool_name", invocation.Name,
-		"failure_code", failure.code,
-		"github_http_status", failure.httpCode,
-		"github_request_id", failure.requestID,
-		"expected_sha", failure.expectedSHA,
-		"observed_sha", failure.observedSHA)
+		"failure_code", failure.FailureCode(),
+	}
+	gateway.logger.WarnContext(ctx, "MCP mutation failed", append(fields, failure.FailureDetails()...)...)
 }
 
 func (gateway *Gateway) finalizeMutation(parent context.Context, operation func(context.Context) error) error {
@@ -1197,19 +1188,21 @@ func (gateway *Gateway) finalizeMutation(parent context.Context, operation func(
 	return operation(ctx)
 }
 
-func requiredStringArgument(arguments json.RawMessage, name string) (string, error) {
+// OperationIDArgument returns the valid caller operation_id argument of a mutation request.
+func OperationIDArgument(arguments json.RawMessage) (string, error) {
 	var values map[string]json.RawMessage
 	if json.Unmarshal(arguments, &values) != nil {
 		return "", errors.New("invalid arguments")
 	}
 	var value string
-	if json.Unmarshal(values[name], &value) != nil || value == "" || name == "operation_id" && !validOperationID(value) {
+	if json.Unmarshal(values["operation_id"], &value) != nil || !ValidOperationID(value) {
 		return "", errors.New("missing argument")
 	}
 	return value, nil
 }
 
-func validOperationID(value string) bool {
+// ValidOperationID reports whether value is a well-formed operation identity.
+func ValidOperationID(value string) bool {
 	if len(value) == 0 || len(value) > 128 || !asciiAlphaNumeric(value[0]) {
 		return false
 	}
@@ -1225,7 +1218,10 @@ func asciiAlphaNumeric(value byte) bool {
 	return value >= 'a' && value <= 'z' || value >= 'A' && value <= 'Z' || value >= '0' && value <= '9'
 }
 
-func canonicalJSON(raw json.RawMessage) (json.RawMessage, error) {
+// CanonicalJSON is the canonical encoding of a JSON value. The gateway
+// reserves, persists, and executes canonical arguments, so a capability that
+// prepares or compares arguments uses the same encoding.
+func CanonicalJSON(raw json.RawMessage) (json.RawMessage, error) {
 	decoder := json.NewDecoder(strings.NewReader(string(raw)))
 	decoder.UseNumber()
 	var value any
@@ -1233,14 +1229,6 @@ func canonicalJSON(raw json.RawMessage) (json.RawMessage, error) {
 		return nil, errors.New("invalid JSON")
 	}
 	return json.Marshal(value)
-}
-
-func mustMarshalJSON(value any) json.RawMessage {
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return nil
-	}
-	return encoded
 }
 
 func writeToolResult(response http.ResponseWriter, id json.RawMessage, result json.RawMessage) {

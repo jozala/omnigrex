@@ -6,15 +6,15 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"slices"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/role"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
 )
 
@@ -22,9 +22,10 @@ import (
 // gateway: the generic gateway, the legacy registration path, and the legacy
 // ledger binding over a test Store.
 type legacyConfig struct {
-	EndpointURL                 string
-	Store                       legacyworkflow.Store
-	Backend                     mcp.Backend
+	EndpointURL string
+	Store       legacyworkflow.Store
+	// Backend is the production *mcpgithub.Provider or a fake toolBackend.
+	Backend                     any
 	Ledger                      *recordingLedger
 	Logger                      *slog.Logger
 	LifecycleContext            context.Context
@@ -83,45 +84,60 @@ func newLegacyGateway(config legacyConfig) (*legacyGateway, error) {
 	return &legacyGateway{Gateway: gateway, registrar: registrar}, nil
 }
 
-// testCapabilities is the legacy composition. A production backend runs the
-// real tool groups. A fake backend also executes the collaboration and
-// Workflow tools, while every tool keeps its real definition and hooks.
-func testCapabilities(backend mcp.Backend) ([]mcp.Capability, error) {
-	if production, ok := backend.(*mcp.ProductionBackend); ok {
+// toolBackend executes composed tools in place of their capabilities.
+type toolBackend interface {
+	Execute(context.Context, mcp.Invocation) (json.RawMessage, error)
+}
+
+// testCapabilities is the legacy composition. A production GitHub provider
+// runs the real tool groups. A fake backend executes every tool, while each
+// tool keeps the real definition and hooks of the production composition.
+func testCapabilities(configured any) ([]mcp.Capability, error) {
+	if production, ok := configured.(*mcpgithub.Provider); ok {
 		return legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: production, Channel: production})
 	}
-	composed, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: backend, Channel: signingChannel{}})
+	backend, ok := configured.(toolBackend)
+	if !ok {
+		return nil, mcp.ErrInvalidConfiguration
+	}
+	provider, err := definitionProvider()
+	if err != nil {
+		return nil, err
+	}
+	if legacy, ok := backend.(legacyToolBackend); ok {
+		// The tool hooks share the provider's per-Turn publication progress.
+		provider = legacy.Provider
+	}
+	composed, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: provider, Channel: provider})
 	if err != nil {
 		return nil, err
 	}
 	for index, capability := range composed {
-		if slices.Contains(backendExecutedTools, capability.Definition().Name) {
-			composed[index] = backendExecuted{capability: capability, backend: backend}
-		}
+		composed[index] = backendExecuted{capability: capability, backend: backend}
 	}
 	return composed, nil
 }
 
-var backendExecutedTools = []string{
-	mcp.ToolGetCollaborationRecord, mcp.ToolCompletePlanning, mcp.ToolPublishPlanCheckpoint, mcp.ToolRequestClarification,
-	mcp.ToolAssessHumanInput, mcp.ToolResolveClarification, mcp.ToolReportBlocked,
+// definitionProvider is a GitHub provider whose dependencies are never used:
+// a fake backend executes every tool in its place.
+func definitionProvider() (*mcpgithub.Provider, error) {
+	return mcpgithub.NewProvider(mcpgithub.ProviderConfig{
+		GitHub: unusedGitHub{}, Credentials: unusedCredentials{}, Publisher: unusedPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
+	})
 }
 
-// signingChannel signs collaboration publications exactly as the GitHub channel does.
-type signingChannel struct{}
-
-func (signingChannel) CollaborationPublisher(mcp.Invocation) collaboration.Publisher { return nil }
-
-func (signingChannel) SignCollaborationArguments(invocation mcp.Invocation) (json.RawMessage, error) {
-	return mcp.SignPublicationArguments(invocation)
-}
-
-func (signingChannel) CollaborationPublicationFailure(err error) error { return err }
+type (
+	unusedGitHub      struct{ mcpgithub.GitHubAPI }
+	unusedCredentials struct {
+		mcpgithub.RepositoryCredentials
+	}
+	unusedPublisher struct{ mcpgithub.WorkspacePublisher }
+)
 
 // backendExecuted keeps a composed tool's definition and hooks and executes it through a fake backend.
 type backendExecuted struct {
 	capability mcp.Capability
-	backend    mcp.Backend
+	backend    toolBackend
 }
 
 func (tool backendExecuted) Definition() mcp.ToolDefinition { return tool.capability.Definition() }
@@ -131,6 +147,13 @@ func (tool backendExecuted) BindDefinition(scope mcp.ToolScope) mcp.ToolDefiniti
 		return binder.BindDefinition(scope)
 	}
 	return tool.capability.Definition()
+}
+
+func (tool backendExecuted) AuthorizeCall(invocation mcp.Invocation) error {
+	if authorizer, ok := tool.capability.(mcp.CallAuthorizer); ok {
+		return authorizer.AuthorizeCall(invocation)
+	}
+	return nil
 }
 
 func (tool backendExecuted) PrepareArguments(invocation mcp.Invocation) (json.RawMessage, error) {
@@ -159,6 +182,13 @@ func (tool backendExecuted) ReservedArguments(invocation mcp.Invocation, reserve
 		return restorer.ReservedArguments(invocation, reserved)
 	}
 	return reserved
+}
+
+func (tool backendExecuted) FailureRecordMessage(record string) (string, bool) {
+	if renderer, ok := tool.capability.(mcp.FailureRecordRenderer); ok {
+		return renderer.FailureRecordMessage(record)
+	}
+	return "", false
 }
 
 func (tool backendExecuted) Execute(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
@@ -208,13 +238,13 @@ func (durable readRecordingStore) RecordReadInvocation(_ context.Context, _ stor
 // legacyToolBackend executes the composed legacy tools directly with
 // registration-bound ports, exactly as the gateway hands them to a tool.
 type legacyToolBackend struct {
-	*mcp.ProductionBackend
+	*mcpgithub.Provider
 	ports        mcp.TurnPorts
 	capabilities map[string]mcp.Capability
 }
 
-func newLegacyToolBackend(config mcp.ProductionBackendConfig, ports mcp.TurnPorts) (legacyToolBackend, error) {
-	backend, err := mcp.NewProductionBackend(config)
+func newLegacyToolBackend(config mcpgithub.ProviderConfig, ports mcp.TurnPorts) (legacyToolBackend, error) {
+	backend, err := mcpgithub.NewProvider(config)
 	if err != nil {
 		return legacyToolBackend{}, err
 	}
@@ -226,7 +256,7 @@ func newLegacyToolBackend(config mcp.ProductionBackendConfig, ports mcp.TurnPort
 	for _, capability := range composed {
 		capabilities[capability.Definition().Name] = capability
 	}
-	return legacyToolBackend{ProductionBackend: backend, ports: ports, capabilities: capabilities}, nil
+	return legacyToolBackend{Provider: backend, ports: ports, capabilities: capabilities}, nil
 }
 
 func (backend legacyToolBackend) Execute(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
@@ -251,8 +281,96 @@ func (backend legacyToolBackend) Execute(ctx context.Context, invocation mcp.Inv
 	return capability.Execute(ctx, invocation)
 }
 
+// directProvider calls the composed tools of one GitHub provider directly,
+// as the gateway does after admission, with the registration-bound ports a
+// test supplies. Without test ports, a call has no publication evidence and
+// records no proposed tip, and no snapshot installation fence is bound.
+type directProvider struct {
+	provider     *mcpgithub.Provider
+	capabilities map[string]mcp.Capability
+}
+
+func direct(t *testing.T, provider *mcpgithub.Provider) directProvider {
+	t.Helper()
+	composed, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: provider, Channel: provider})
+	if err != nil {
+		t.Fatal(err)
+	}
+	capabilities := make(map[string]mcp.Capability, len(composed))
+	for _, capability := range composed {
+		capabilities[capability.Definition().Name] = capability
+	}
+	return directProvider{provider: provider, capabilities: capabilities}
+}
+
+func (tools directProvider) capability(name string) (mcp.Capability, error) {
+	capability, ok := tools.capabilities[name]
+	if !ok {
+		return nil, mcp.ErrToolNotAuthorized
+	}
+	return capability, nil
+}
+
+func (tools directProvider) Execute(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
+	capability, err := tools.capability(invocation.Name)
+	if err != nil {
+		return nil, err
+	}
+	if invocation.Ports == nil {
+		invocation.Ports = unboundPorts{}
+	}
+	return capability.Execute(ctx, invocation)
+}
+
+func (tools directProvider) PlanMutation(ctx context.Context, invocation mcp.Invocation) (mcp.MutationMetadata, error) {
+	capability, err := tools.capability(invocation.Name)
+	if err != nil {
+		return mcp.MutationMetadata{}, err
+	}
+	planner, ok := capability.(mcp.MutationPlanner)
+	if !ok {
+		return mcp.MutationMetadata{}, mcp.ErrToolNotAuthorized
+	}
+	return planner.PlanMutation(ctx, invocation)
+}
+
+// RestoreMutationReplay restores source as the gateway does when the bound
+// ledger returned it to this registration.
+func (tools directProvider) RestoreMutationReplay(ctx context.Context, invocation mcp.Invocation, source store.MutationReservation) error {
+	capability, err := tools.capability(invocation.Name)
+	if err != nil {
+		return err
+	}
+	restorer, ok := capability.(mcp.MutationReplayRestorer)
+	if !ok {
+		return mcp.ErrToolNotAuthorized
+	}
+	invocation.Ports = replayPorts{source: source}
+	return restorer.RestoreMutationReplay(ctx, invocation, neutralReservation(source))
+}
+
+// unboundPorts lists no publication evidence and records no proposed tip.
+type unboundPorts struct{}
+
+func (unboundPorts) Authority() execution.TurnAuthority { return execution.TurnAuthority{} }
+
+func (unboundPorts) ListPublicationReads(context.Context, bool) ([]store.MutationReservation, error) {
+	return nil, nil
+}
+
+func (unboundPorts) RecordProposedPublicationTip(context.Context, string, string) error { return nil }
+
+// replayPorts returns the legacy record of one replay source.
+type replayPorts struct{ source store.MutationReservation }
+
+func (replayPorts) Authority() execution.TurnAuthority { return execution.TurnAuthority{} }
+
+func (ports replayPorts) ReplaySource(id string) (store.MutationReservation, bool) {
+	return ports.source, id == ports.source.ID
+}
+
 // composedCapability returns one tool of the production legacy composition.
-func composedCapability(t *testing.T, backend *mcp.ProductionBackend, name string) mcp.Capability {
+func composedCapability(t *testing.T, backend *mcpgithub.Provider, name string) mcp.Capability {
 	t.Helper()
 	composed, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: backend, Channel: backend})
 	if err != nil {

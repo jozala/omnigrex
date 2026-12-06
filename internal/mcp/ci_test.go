@@ -15,6 +15,7 @@ import (
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
@@ -110,9 +111,9 @@ func ciRegressionServer(t *testing.T, logContent string) (*httptest.Server, *git
 	return server, client
 }
 
-func ciBackend(t *testing.T, client *githubapi.APIClient, role workflow.Role) (*mcp.ProductionBackend, mcp.ToolScope) {
+func ciBackend(t *testing.T, client *githubapi.APIClient, role workflow.Role) (*mcpgithub.Provider, mcp.ToolScope) {
 	t.Helper()
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: client, Credentials: &backendCredentials{developer: "developer-secret", reviewer: "reviewer-secret"},
 		Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
 	})
@@ -125,9 +126,9 @@ func ciBackend(t *testing.T, client *githubapi.APIClient, role workflow.Role) (*
 	return backend, scope
 }
 
-func ciExecute(t *testing.T, backend *mcp.ProductionBackend, scope mcp.ToolScope, name, arguments string) json.RawMessage {
+func ciExecute(t *testing.T, backend *mcpgithub.Provider, scope mcp.ToolScope, name, arguments string) json.RawMessage {
 	t.Helper()
-	result, err := backend.Execute(context.Background(), mcp.Invocation{Name: name, Arguments: json.RawMessage(arguments), Scope: scope, Class: mcp.ReadTool})
+	result, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: name, Arguments: json.RawMessage(arguments), Scope: scope, Class: mcp.ReadTool})
 	if err != nil {
 		t.Fatalf("Execute(%s) error = %v", name, err)
 	}
@@ -251,7 +252,7 @@ func TestCIScopeRejectionForgedAndCrossHead(t *testing.T) {
 			default:
 				tool = mcp.ToolGetCIJobLogs
 			}
-			_, err := backend.Execute(context.Background(), mcp.Invocation{Name: tool, Arguments: json.RawMessage(test.arguments), Scope: scope, Class: mcp.ReadTool})
+			_, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: tool, Arguments: json.RawMessage(test.arguments), Scope: scope, Class: mcp.ReadTool})
 			if err == nil || !strings.Contains(err.Error(), "ci diagnostics ") {
 				t.Fatalf("forged call error = %v", err)
 			}
@@ -280,22 +281,22 @@ func TestCIScopeRejectionForgedAndCrossHead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	crossBackend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	crossBackend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: crossClient, Credentials: &backendCredentials{developer: "developer-secret"},
 		Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = crossBackend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetCheckRunDiagnostics, Arguments: json.RawMessage(`{"check_run_id":501}`), Scope: scope, Class: mcp.ReadTool})
+	_, err = direct(t, crossBackend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetCheckRunDiagnostics, Arguments: json.RawMessage(`{"check_run_id":501}`), Scope: scope, Class: mcp.ReadTool})
 	if err == nil || !strings.Contains(err.Error(), "scope_rejected") {
 		t.Fatalf("cross-head error = %v", err)
 	}
-	_, err = backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetCIJobLogs, Arguments: json.RawMessage(fmt.Sprintf(`{"job_id":%d,"step_number":99}`, ciRegressionJob)), Scope: scope, Class: mcp.ReadTool})
+	_, err = direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetCIJobLogs, Arguments: json.RawMessage(fmt.Sprintf(`{"job_id":%d,"step_number":99}`, ciRegressionJob)), Scope: scope, Class: mcp.ReadTool})
 	if err == nil || !strings.Contains(err.Error(), "scope_rejected") {
 		t.Fatalf("invalid step error = %v", err)
 	}
-	_, err = backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetCIJobLogs, Arguments: json.RawMessage(fmt.Sprintf(`{"job_id":%d,"cursor":"bad"}`, ciRegressionJob)), Scope: scope, Class: mcp.ReadTool})
+	_, err = direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetCIJobLogs, Arguments: json.RawMessage(fmt.Sprintf(`{"job_id":%d,"cursor":"bad"}`, ciRegressionJob)), Scope: scope, Class: mcp.ReadTool})
 	if err == nil || !strings.Contains(err.Error(), "invalid_continuation") {
 		t.Fatalf("invalid cursor error = %v", err)
 	}
@@ -336,7 +337,7 @@ func TestCIStepSelectorReturnsExplicitUnsupported(t *testing.T) {
 	for _, role := range []workflow.Role{workflow.RoleDeveloper, workflow.RoleReviewer} {
 		t.Run(string(role), func(t *testing.T) {
 			backend, scope := ciBackend(t, client, role)
-			_, err := backend.Execute(context.Background(), mcp.Invocation{
+			_, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{
 				Name:      mcp.ToolGetCIJobLogs,
 				Arguments: json.RawMessage(fmt.Sprintf(`{"job_id":%d,"step_number":13}`, ciRegressionJob)),
 				Scope:     scope, Class: mcp.ReadTool,
@@ -522,7 +523,7 @@ func TestCIDiagnosticStatesAndPermissionsAreDistinguishable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: client, Credentials: &backendCredentials{developer: "developer-secret"},
 		Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
 	})
@@ -531,7 +532,7 @@ func TestCIDiagnosticStatesAndPermissionsAreDistinguishable(t *testing.T) {
 	}
 	scope := productionToolScope(workflow.RoleDeveloper)
 	scope.HeadSHA = ciRegressionHead
-	_, err = backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolListCIRuns, Arguments: json.RawMessage(`{}`), Scope: scope, Class: mcp.ReadTool})
+	_, err = direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolListCIRuns, Arguments: json.RawMessage(`{}`), Scope: scope, Class: mcp.ReadTool})
 	if err == nil || !strings.Contains(err.Error(), "unauthorized") {
 		t.Fatalf("permission error = %v", err)
 	}
@@ -541,7 +542,7 @@ func TestCIGatewayExposesDistinctErrorsWithoutRawLogs(t *testing.T) {
 	logContent := "secret-assertion-line: agent turn fence lost\nsigned-url-sentinel https://example.blob.core.windows.net/sig\n"
 	server, client := ciRegressionServer(t, logContent)
 	defer server.Close()
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: client, Credentials: &backendCredentials{developer: "developer-secret"},
 		Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
 	})

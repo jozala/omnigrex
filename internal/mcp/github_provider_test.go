@@ -12,6 +12,7 @@ import (
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/publication"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
@@ -23,11 +24,11 @@ import (
 func TestProductionBackendUsesDeveloperCredentialsForNonReviewOperations(t *testing.T) {
 	api := &backendGitHub{}
 	credentials := &backendCredentials{developer: "developer-secret", reviewer: "reviewer-secret"}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: credentials, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
 	})
 	if err != nil {
-		t.Fatalf("NewProductionBackend() error = %v", err)
+		t.Fatalf("NewProvider() error = %v", err)
 	}
 	scope := productionToolScope(workflow.RoleReviewer)
 	tools := []string{
@@ -35,7 +36,7 @@ func TestProductionBackendUsesDeveloperCredentialsForNonReviewOperations(t *test
 		mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads, mcp.ToolGetCheckRuns,
 	}
 	for _, name := range tools {
-		result, err := backend.Execute(context.Background(), mcp.Invocation{Name: name, Arguments: json.RawMessage(`{}`), Scope: scope, Class: mcp.ReadTool})
+		result, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: name, Arguments: json.RawMessage(`{}`), Scope: scope, Class: mcp.ReadTool})
 		if err != nil || !json.Valid(result) {
 			t.Fatalf("Execute(%s) = %s, %v", name, result, err)
 		}
@@ -61,11 +62,11 @@ func TestProductionBackendUsesDeveloperCredentialsForNonReviewOperations(t *test
 func TestProductionBackendUsesDeveloperCredentialsForAllComments(t *testing.T) {
 	api := &backendGitHub{}
 	credentials := &backendCredentials{developer: "developer-secret", reviewer: "reviewer-secret"}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: credentials, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
 	})
 	if err != nil {
-		t.Fatalf("NewProductionBackend() error = %v", err)
+		t.Fatalf("NewProvider() error = %v", err)
 	}
 	scope := productionToolScope(workflow.RoleReviewer)
 	invocations := []mcp.Invocation{
@@ -73,7 +74,7 @@ func TestProductionBackendUsesDeveloperCredentialsForAllComments(t *testing.T) {
 		{Name: mcp.ToolCommentOnPullRequest, Arguments: json.RawMessage(`{"operation_id":"pr-comment","body":"Pull Request"}`), Scope: scope, Class: mcp.MutationTool, OperationID: "pr-comment"},
 	}
 	for _, invocation := range invocations {
-		if _, err := backend.Execute(context.Background(), invocation); err != nil {
+		if _, err := direct(t, backend).Execute(context.Background(), invocation); err != nil {
 			t.Fatalf("Execute(%s) error = %v", invocation.Name, err)
 		}
 	}
@@ -90,16 +91,16 @@ func TestProductionBackendPublishesOrderedCommittedHeads(t *testing.T) {
 	secondHead := "2123456789abcdef0123456789abcdef01234567"
 	publisher := &backendPublisher{results: []workspace.PublicationResult{{Head: firstHead, Changed: true}, {Head: secondHead, Changed: true}}}
 	credentials := &backendCredentials{developer: "developer-secret", reviewer: "reviewer-secret"}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &backendGitHub{}, Credentials: credentials, Publisher: publisher, Workflow: &backendWorkflow{},
 	})
 	if err != nil {
-		t.Fatalf("NewProductionBackend() error = %v", err)
+		t.Fatalf("NewProvider() error = %v", err)
 	}
 	scope := productionToolScope(workflow.RoleDeveloper)
 	for index, operationID := range []string{"publish-1", "publish-2"} {
 		arguments := json.RawMessage(`{"operation_id":"` + operationID + `","message":"Publish changes"}`)
-		result, err := backend.Execute(context.Background(), mcp.Invocation{
+		result, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{
 			Name: mcp.ToolPublishChanges, Arguments: arguments, Scope: scope, Class: mcp.MutationTool, OperationID: operationID,
 		})
 		if err != nil || !json.Valid(result) {
@@ -125,7 +126,7 @@ func TestProductionBackendPublishesOrderedCommittedHeads(t *testing.T) {
 
 func TestRecoveredBranchPublicationUsesVerifiedOldHead(t *testing.T) {
 	publisher := &backendPublisher{results: []workspace.PublicationResult{{Head: advancedHeadSHA, Changed: true}}}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &backendGitHub{}, Credentials: &backendCredentials{developer: "developer-secret"},
 		Publisher: publisher, Workflow: &backendWorkflow{},
 	})
@@ -135,7 +136,7 @@ func TestRecoveredBranchPublicationUsesVerifiedOldHead(t *testing.T) {
 	scope := productionToolScope(workflow.RoleDeveloper)
 	scope.PullRequest = nil
 	scope.BranchExists = true
-	_, err = backend.Execute(context.Background(), mcp.Invocation{
+	_, err = direct(t, backend).Execute(context.Background(), mcp.Invocation{
 		Name: mcp.ToolPublishChanges, Arguments: json.RawMessage(`{"operation_id":"next","message":"Continue"}`),
 		Scope: scope, Class: mcp.MutationTool, OperationID: "next",
 	})
@@ -158,7 +159,7 @@ func TestRecoveredPublicationReplayDoesNotRewindVerifiedHead(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			publisher := &backendPublisher{results: []workspace.PublicationResult{{Head: next, Changed: true}}}
-			backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 				GitHub: &backendGitHub{}, Credentials: &backendCredentials{developer: "developer-secret"},
 				Publisher: publisher, Workflow: &backendWorkflow{},
 			})
@@ -173,18 +174,18 @@ func TestRecoveredPublicationReplayDoesNotRewindVerifiedHead(t *testing.T) {
 			firstPublish := replayMutation("51000000-0000-4000-8000-000000000001", mcp.ToolPublishChanges,
 				`{"operation_id":"publish-first","message":"First"}`, "git", "9123:"+scope.Branch, productionHeadSHA,
 				`{"head":"`+first+`","branch":"`+scope.Branch+`","changed":true}`)
-			if err := backend.RestoreMutationReplay(context.Background(), replayInvocation(scope, firstPublish), firstPublish); err != nil {
+			if err := direct(t, backend).RestoreMutationReplay(context.Background(), replayInvocation(scope, firstPublish), firstPublish); err != nil {
 				t.Fatal(err)
 			}
 			if test.replaySecond {
 				secondPublish := replayMutation("51000000-0000-4000-8000-000000000002", mcp.ToolPublishChanges,
 					`{"operation_id":"publish-second","message":"Second"}`, "git", "9123:"+scope.Branch, first,
 					`{"head":"`+verified+`","branch":"`+scope.Branch+`","changed":true}`)
-				if err := backend.RestoreMutationReplay(context.Background(), replayInvocation(scope, secondPublish), secondPublish); err != nil {
+				if err := direct(t, backend).RestoreMutationReplay(context.Background(), replayInvocation(scope, secondPublish), secondPublish); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if _, err := backend.Execute(context.Background(), mcp.Invocation{
+			if _, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{
 				Name: mcp.ToolPublishChanges, Arguments: json.RawMessage(`{"operation_id":"new-publish","message":"Continue"}`),
 				Scope: scope, Class: mcp.MutationTool, OperationID: "new-publish",
 			}); err != nil || len(publisher.publications) != 1 || publisher.publications[0].ExpectedOldHead != verified ||
@@ -198,14 +199,14 @@ func TestRecoveredPublicationReplayDoesNotRewindVerifiedHead(t *testing.T) {
 func TestRequestReviewRejectsPRHeadChangedAfterTurnBegan(t *testing.T) {
 	api := &backendGitHub{currentHead: advancedHeadSHA}
 	workflowMutations := &backendWorkflow{requestReviewResult: json.RawMessage(`{"outcome":"REVIEW_REQUESTED"}`)}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: &backendCredentials{developer: "developer-secret"},
 		Publisher: &backendPublisher{}, Workflow: workflowMutations,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = backend.Execute(context.Background(), mcp.Invocation{
+	_, err = direct(t, backend).Execute(context.Background(), mcp.Invocation{
 		Name: mcp.ToolRequestReview, Arguments: json.RawMessage(`{"operation_id":"review-1","summary":"Ready"}`),
 		Scope: productionToolScope(workflow.RoleDeveloper), Class: mcp.MutationTool, OperationID: "review-1", Ports: &backendPriorIntentReader{},
 	})
@@ -218,15 +219,15 @@ func TestProductionPublicationAndReconciliationUseExactConfiguredRemoteURL(t *te
 	const remoteBase = "https://github.enterprise.test/source/"
 	const wantRepositoryURL = "https://github.enterprise.test/source/acme/widgets.git"
 	publisher := &backendPublisher{results: []workspace.PublicationResult{{Head: advancedHeadSHA, Changed: true}}}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &backendGitHub{}, Credentials: &backendCredentials{developer: "developer-secret"},
 		Publisher: publisher, Workflow: &backendWorkflow{}, GitRemoteBaseURL: remoteBase,
 	})
 	if err != nil {
-		t.Fatalf("NewProductionBackend() error = %v", err)
+		t.Fatalf("NewProvider() error = %v", err)
 	}
 	scope := productionToolScope(workflow.RoleDeveloper)
-	_, err = backend.Execute(context.Background(), mcp.Invocation{
+	_, err = direct(t, backend).Execute(context.Background(), mcp.Invocation{
 		Name: mcp.ToolPublishChanges, Arguments: json.RawMessage(`{"operation_id":"publish-enterprise","message":"Publish"}`),
 		Scope: scope, Class: mcp.MutationTool, OperationID: "publish-enterprise",
 	})
@@ -235,7 +236,7 @@ func TestProductionPublicationAndReconciliationUseExactConfiguredRemoteURL(t *te
 	}
 
 	publications := &reconciliationPublications{result: workspace.PublicationReconciliationResult{Outcome: workspace.PublicationReconciliationUnknown}}
-	reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult,
+	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult,
 		GitHub: &reconciliationGitHub{}, Credentials: &backendCredentials{developer: "developer-secret"},
 		Publications: publications, GitRemoteBaseURL: remoteBase,
 	})
@@ -268,18 +269,18 @@ func TestProductionMCPConstructorsRejectUnsafeRemoteBaseWithoutCredentialDisclos
 		{name: "unclean path", remoteBase: "https://github.enterprise.test/source/../repos"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			backend, backendErr := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+			backend, backendErr := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 				GitHub: &backendGitHub{}, Credentials: &backendCredentials{developer: "developer-secret"},
 				Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}, GitRemoteBaseURL: test.remoteBase,
 			})
-			if backend != nil || !errors.Is(backendErr, mcp.ErrInvalidBackendConfiguration) {
-				t.Fatalf("NewProductionBackend() = (%#v, %v)", backend, backendErr)
+			if backend != nil || !errors.Is(backendErr, mcpgithub.ErrInvalidProviderConfiguration) {
+				t.Fatalf("NewProvider() = (%#v, %v)", backend, backendErr)
 			}
-			reconciler, reconcilerErr := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult,
+			reconciler, reconcilerErr := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult,
 				GitHub: &reconciliationGitHub{}, Credentials: &backendCredentials{developer: "developer-secret"},
 				Publications: &reconciliationPublications{}, GitRemoteBaseURL: test.remoteBase,
 			})
-			if reconciler != nil || !errors.Is(reconcilerErr, mcp.ErrInvalidReconcilerConfiguration) {
+			if reconciler != nil || !errors.Is(reconcilerErr, mcpgithub.ErrInvalidReconcilerConfiguration) {
 				t.Fatalf("NewProductionReconciler() = (%#v, %v)", reconciler, reconcilerErr)
 			}
 			if strings.Contains(backendErr.Error(), "credential-sentinel") || strings.Contains(reconcilerErr.Error(), "credential-sentinel") {
@@ -291,12 +292,12 @@ func TestProductionMCPConstructorsRejectUnsafeRemoteBaseWithoutCredentialDisclos
 
 func TestProductionBackendReleaseTurnRetiresOnlyExactTurnState(t *testing.T) {
 	publisher := &backendPublisher{}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &backendGitHub{}, Credentials: &backendCredentials{developer: "developer-secret"},
 		Publisher: publisher, Workflow: &backendWorkflow{},
 	})
 	if err != nil {
-		t.Fatalf("NewProductionBackend() error = %v", err)
+		t.Fatalf("NewProvider() error = %v", err)
 	}
 	releaser, ok := any(backend).(interface{ ReleaseTurn(mcp.ToolScope) })
 	if !ok {
@@ -314,10 +315,10 @@ func TestProductionBackendReleaseTurnRetiresOnlyExactTurnState(t *testing.T) {
 			Name: mcp.ToolPublishChanges, Arguments: json.RawMessage(`{"operation_id":"` + operationID + `","message":"Publish"}`),
 			Scope: scope, Class: mcp.MutationTool, OperationID: operationID,
 		}
-		if _, err := backend.PlanMutation(context.Background(), invocation); err != nil {
+		if _, err := direct(t, backend).PlanMutation(context.Background(), invocation); err != nil {
 			t.Fatalf("PlanMutation(%d) error = %v", index, err)
 		}
-		if _, err := backend.Execute(context.Background(), invocation); err != nil {
+		if _, err := direct(t, backend).Execute(context.Background(), invocation); err != nil {
 			t.Fatalf("Execute(%d) error = %v", index, err)
 		}
 	}
@@ -337,7 +338,7 @@ func TestProductionBackendReleaseTurnRetiresOnlyExactTurnState(t *testing.T) {
 			Name: mcp.ToolOpenPR, Arguments: json.RawMessage(`{"operation_id":"` + operationID + `","title":"Open","body":"Body"}`),
 			Scope: scope, Class: mcp.MutationTool, OperationID: operationID,
 		}
-		if _, err := backend.PlanMutation(context.Background(), invocation); err != nil {
+		if _, err := direct(t, backend).PlanMutation(context.Background(), invocation); err != nil {
 			t.Fatalf("PlanMutation churn %d error = %v", index, err)
 		}
 		releaser.ReleaseTurn(scope)
@@ -350,7 +351,7 @@ func TestProductionBackendRestoresOrderedPublicationReplayAndContinues(t *testin
 	head2 := "2123456789abcdef0123456789abcdef01234567"
 	publisher := &backendPublisher{results: []workspace.PublicationResult{{Head: head2, Changed: true}}}
 	workflowBackend := &backendWorkflow{requestReviewResult: json.RawMessage(`{"outcome":"REVIEW_REQUESTED","pull_request_id":654,"pull_request_number":23,"head_sha":"` + head2 + `"}`)}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &backendGitHub{currentHead: head2}, Credentials: &backendCredentials{developer: "developer-secret"},
 		Publisher: publisher, Workflow: workflowBackend,
 	})
@@ -370,19 +371,19 @@ func TestProductionBackendRestoresOrderedPublicationReplayAndContinues(t *testin
 		`{"operation_id":"review-1","summary":"Ready"}`, "omnigrex", "9123:"+scope.Branch, head1,
 		`{"outcome":"REVIEW_REQUESTED","pull_request_id":654,"pull_request_number":23,"head_sha":"`+head1+`"}`)
 	for _, replay := range []store.MutationReservation{publish, open, review} {
-		if err := backend.RestoreMutationReplay(context.Background(), replayInvocation(scope, replay), replay); err != nil {
+		if err := direct(t, backend).RestoreMutationReplay(context.Background(), replayInvocation(scope, replay), replay); err != nil {
 			t.Fatalf("RestoreMutationReplay(%s) error = %v", replay.ToolName, err)
 		}
 	}
 
-	_, err = backend.Execute(context.Background(), mcp.Invocation{
+	_, err = direct(t, backend).Execute(context.Background(), mcp.Invocation{
 		Name: mcp.ToolPublishChanges, Arguments: json.RawMessage(`{"operation_id":"publish-2","message":"Second"}`),
 		Scope: scope, Class: mcp.MutationTool, OperationID: "publish-2",
 	})
 	if err != nil {
 		t.Fatalf("publish after replay error = %v", err)
 	}
-	_, err = backend.Execute(context.Background(), mcp.Invocation{
+	_, err = direct(t, backend).Execute(context.Background(), mcp.Invocation{
 		Name: mcp.ToolRequestReview, Arguments: json.RawMessage(`{"operation_id":"review-2","summary":"Updated"}`),
 		Scope: scope, Class: mcp.MutationTool, OperationID: "review-2",
 	})
@@ -403,7 +404,7 @@ func TestProductionBackendRestoresRequestReviewOnlyAndNoChangePublicationInferen
 	head2 := "4123456789abcdef0123456789abcdef01234567"
 	publisher := &backendPublisher{results: []workspace.PublicationResult{{Head: head2, Changed: true}}}
 	workflowBackend := &backendWorkflow{requestReviewResult: json.RawMessage(`{"outcome":"REVIEW_REQUESTED","pull_request_id":654,"pull_request_number":23,"head_sha":"` + head1 + `"}`)}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &backendGitHub{currentHead: head1}, Credentials: &backendCredentials{developer: "developer-secret"}, Publisher: publisher, Workflow: workflowBackend,
 	})
 	if err != nil {
@@ -414,10 +415,10 @@ func TestProductionBackendRestoresRequestReviewOnlyAndNoChangePublicationInferen
 	review := replayMutation("52000000-0000-4000-8000-000000000001", mcp.ToolRequestReview,
 		`{"operation_id":"review-only","summary":"Ready"}`, "omnigrex", "9123:"+scope.Branch, head1,
 		`{"outcome":"REVIEW_REQUESTED","pull_request_id":654,"pull_request_number":23,"head_sha":"`+head1+`"}`)
-	if err := backend.RestoreMutationReplay(context.Background(), replayInvocation(scope, review), review); err != nil {
+	if err := direct(t, backend).RestoreMutationReplay(context.Background(), replayInvocation(scope, review), review); err != nil {
 		t.Fatalf("request_review-only restoration error = %v", err)
 	}
-	if _, err := backend.Execute(context.Background(), mcp.Invocation{
+	if _, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{
 		Name: mcp.ToolRequestReview, Arguments: json.RawMessage(`{"operation_id":"review-again","summary":"Again"}`),
 		Scope: scope, Class: mcp.MutationTool, OperationID: "review-again",
 	}); err != nil {
@@ -432,10 +433,10 @@ func TestProductionBackendRestoresRequestReviewOnlyAndNoChangePublicationInferen
 	noChange := replayMutation("52000000-0000-4000-8000-000000000002", mcp.ToolPublishChanges,
 		`{"operation_id":"publish-no-change","message":"No change"}`, "git", "9123:"+scope.Branch, head1,
 		`{"head":"`+head1+`","branch":"`+scope.Branch+`","changed":false}`)
-	if err := backend.RestoreMutationReplay(context.Background(), replayInvocation(scope, noChange), noChange); err != nil {
+	if err := direct(t, backend).RestoreMutationReplay(context.Background(), replayInvocation(scope, noChange), noChange); err != nil {
 		t.Fatalf("no-change restoration error = %v", err)
 	}
-	if _, err := backend.Execute(context.Background(), mcp.Invocation{
+	if _, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{
 		Name: mcp.ToolPublishChanges, Arguments: json.RawMessage(`{"operation_id":"publish-after-no-change","message":"After"}`),
 		Scope: scope, Class: mcp.MutationTool, OperationID: "publish-after-no-change",
 	}); err != nil {
@@ -449,7 +450,7 @@ func TestProductionBackendRestoresRequestReviewOnlyAndNoChangePublicationInferen
 func TestProductionBackendRejectsMalformedBackwardAndConflictingReplay(t *testing.T) {
 	head1 := "5123456789abcdef0123456789abcdef01234567"
 	head2 := "6123456789abcdef0123456789abcdef01234567"
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &backendGitHub{}, Credentials: &backendCredentials{developer: "developer-secret"}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
 	})
 	if err != nil {
@@ -463,22 +464,22 @@ func TestProductionBackendRejectsMalformedBackwardAndConflictingReplay(t *testin
 	second := replayMutation("53000000-0000-4000-8000-000000000002", mcp.ToolPublishChanges,
 		`{"operation_id":"publish-second","message":"Second"}`, "git", "9123:"+scope.Branch, head1,
 		`{"head":"`+head2+`","branch":"`+scope.Branch+`","changed":true}`)
-	if err := backend.RestoreMutationReplay(context.Background(), replayInvocation(scope, first), first); err != nil {
+	if err := direct(t, backend).RestoreMutationReplay(context.Background(), replayInvocation(scope, first), first); err != nil {
 		t.Fatal(err)
 	}
-	if err := backend.RestoreMutationReplay(context.Background(), replayInvocation(scope, second), second); err != nil {
+	if err := direct(t, backend).RestoreMutationReplay(context.Background(), replayInvocation(scope, second), second); err != nil {
 		t.Fatal(err)
 	}
 	alteredDuplicate := second
 	alteredDuplicate.Result = canonicalTestJSON(json.RawMessage(`{"head":"` + head1 + `","branch":"` + scope.Branch + `","changed":false}`))
-	if err := backend.RestoreMutationReplay(context.Background(), replayInvocation(scope, alteredDuplicate), alteredDuplicate); !errors.Is(err, mcp.ErrToolPrecondition) {
+	if err := direct(t, backend).RestoreMutationReplay(context.Background(), replayInvocation(scope, alteredDuplicate), alteredDuplicate); !errors.Is(err, mcp.ErrToolPrecondition) {
 		t.Fatalf("altered duplicate replay error = %v", err)
 	}
 	backward := first
 	backward.ID = "53000000-0000-4000-8000-000000000003"
 	backward.OperationID = "publish-backward"
 	backward.Request = canonicalTestJSON(json.RawMessage(`{"operation_id":"publish-backward","message":"Back"}`))
-	if err := backend.RestoreMutationReplay(context.Background(), replayInvocation(scope, backward), backward); !errors.Is(err, mcp.ErrToolPrecondition) {
+	if err := direct(t, backend).RestoreMutationReplay(context.Background(), replayInvocation(scope, backward), backward); !errors.Is(err, mcp.ErrToolPrecondition) {
 		t.Fatalf("backward replay error = %v", err)
 	}
 	malformed := second
@@ -487,7 +488,7 @@ func TestProductionBackendRejectsMalformedBackwardAndConflictingReplay(t *testin
 	malformed.Request = canonicalTestJSON(json.RawMessage(`{"operation_id":"publish-malformed","message":"Bad"}`))
 	malformed.ExpectedSHA = head2
 	malformed.Result = canonicalTestJSON(json.RawMessage(`{"head":"credential-sentinel","branch":"` + scope.Branch + `","changed":true}`))
-	if err := backend.RestoreMutationReplay(context.Background(), replayInvocation(scope, malformed), malformed); !errors.Is(err, mcp.ErrToolPrecondition) || strings.Contains(err.Error(), "credential-sentinel") {
+	if err := direct(t, backend).RestoreMutationReplay(context.Background(), replayInvocation(scope, malformed), malformed); !errors.Is(err, mcp.ErrToolPrecondition) || strings.Contains(err.Error(), "credential-sentinel") {
 		t.Fatalf("malformed replay error = %v", err)
 	}
 	missingField := malformed
@@ -495,7 +496,7 @@ func TestProductionBackendRejectsMalformedBackwardAndConflictingReplay(t *testin
 	missingField.OperationID = "publish-missing-field"
 	missingField.Request = canonicalTestJSON(json.RawMessage(`{"operation_id":"publish-missing-field","message":"Missing"}`))
 	missingField.Result = canonicalTestJSON(json.RawMessage(`{"head":"` + head2 + `","branch":"` + scope.Branch + `"}`))
-	if err := backend.RestoreMutationReplay(context.Background(), replayInvocation(scope, missingField), missingField); !errors.Is(err, mcp.ErrToolPrecondition) {
+	if err := direct(t, backend).RestoreMutationReplay(context.Background(), replayInvocation(scope, missingField), missingField); !errors.Is(err, mcp.ErrToolPrecondition) {
 		t.Fatalf("missing result field replay error = %v", err)
 	}
 	wrongRepository := malformed
@@ -504,14 +505,14 @@ func TestProductionBackendRejectsMalformedBackwardAndConflictingReplay(t *testin
 	wrongRepository.Request = canonicalTestJSON(json.RawMessage(`{"operation_id":"publish-wrong-repository","message":"Wrong"}`))
 	wrongRepository.ExternalResourceID = "999:" + scope.Branch
 	wrongRepository.Result = canonicalTestJSON(json.RawMessage(`{"head":"7123456789abcdef0123456789abcdef01234567","branch":"` + scope.Branch + `","changed":true}`))
-	if err := backend.RestoreMutationReplay(context.Background(), replayInvocation(scope, wrongRepository), wrongRepository); !errors.Is(err, mcp.ErrToolPrecondition) {
+	if err := direct(t, backend).RestoreMutationReplay(context.Background(), replayInvocation(scope, wrongRepository), wrongRepository); !errors.Is(err, mcp.ErrToolPrecondition) {
 		t.Fatalf("cross-repository replay error = %v", err)
 	}
 	conflictingReview := replayMutation("53000000-0000-4000-8000-000000000005", mcp.ToolRequestReview,
 		`{"operation_id":"review-conflict","summary":"Ready"}`, "omnigrex", "9123:"+scope.Branch, head2,
 		`{"outcome":"REVIEW_REQUESTED","pull_request_id":999,"pull_request_number":99,"head_sha":"`+head2+`"}`)
 	scope.PullRequest = &mcp.PullRequestScope{ID: 654, Number: 23}
-	if err := backend.RestoreMutationReplay(context.Background(), replayInvocation(scope, conflictingReview), conflictingReview); !errors.Is(err, mcp.ErrToolPrecondition) {
+	if err := direct(t, backend).RestoreMutationReplay(context.Background(), replayInvocation(scope, conflictingReview), conflictingReview); !errors.Is(err, mcp.ErrToolPrecondition) {
 		t.Fatalf("conflicting Pull Request replay error = %v", err)
 	}
 }
@@ -549,7 +550,7 @@ func replayInvocation(scope mcp.ToolScope, source store.MutationReservation) mcp
 	}
 }
 
-func assertProductionBackendStateSizes(t *testing.T, backend *mcp.ProductionBackend, locks, heads, plans, restored int) {
+func assertProductionBackendStateSizes(t *testing.T, backend *mcpgithub.Provider, locks, heads, plans, restored int) {
 	t.Helper()
 	value := reflect.ValueOf(backend).Elem()
 	gotLocks := value.FieldByName("publicationLocks").Len()
@@ -564,11 +565,11 @@ func assertProductionBackendStateSizes(t *testing.T, backend *mcp.ProductionBack
 func TestProductionBackendPerformsMarkedGitHubMutationsAndCommitBoundReview(t *testing.T) {
 	api := &backendGitHub{}
 	credentials := &backendCredentials{developer: "developer-secret", reviewer: "reviewer-secret"}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: credentials, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
 	})
 	if err != nil {
-		t.Fatalf("NewProductionBackend() error = %v", err)
+		t.Fatalf("NewProvider() error = %v", err)
 	}
 	developer := productionToolScope(workflow.RoleDeveloper)
 	initial := developer
@@ -579,7 +580,7 @@ func TestProductionBackendPerformsMarkedGitHubMutationsAndCommitBoundReview(t *t
 		{Name: mcp.ToolCommentOnPullRequest, Arguments: json.RawMessage(`{"operation_id":"pr-comment-1","body":"PR update"}`), Scope: developer, Class: mcp.MutationTool, OperationID: "pr-comment-1"},
 	}
 	for _, invocation := range invocations {
-		result, err := backend.Execute(context.Background(), invocation)
+		result, err := direct(t, backend).Execute(context.Background(), invocation)
 		if err != nil || !json.Valid(result) {
 			t.Fatalf("Execute(%s) = %s, %v", invocation.Name, result, err)
 		}
@@ -592,7 +593,7 @@ func TestProductionBackendPerformsMarkedGitHubMutationsAndCommitBoundReview(t *t
 	}
 	reviewer := productionToolScope(workflow.RoleReviewer)
 	reviewArguments := json.RawMessage(`{"operation_id":"review-1","event":"REQUEST_CHANGES","body":"Fix this","comments":[{"path":"internal/mcp/backend.go","line":53,"side":"RIGHT","start_line":50,"start_side":"RIGHT","body":"Validate this range"}]}`)
-	result, err := backend.Execute(context.Background(), mcp.Invocation{
+	result, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{
 		Name: mcp.ToolSubmitReview, Arguments: reviewArguments, Scope: reviewer, Class: mcp.MutationTool, OperationID: "review-1",
 		Ports: &backendPriorIntentReader{},
 	})
@@ -628,13 +629,13 @@ func TestProductionBackendPerformsMarkedGitHubMutationsAndCommitBoundReview(t *t
 
 func TestProductionBackendSignsBodylessApproval(t *testing.T) {
 	api := &backendGitHub{}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: &backendCredentials{reviewer: "reviewer-secret"}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
 	})
 	if err != nil {
-		t.Fatalf("NewProductionBackend() error = %v", err)
+		t.Fatalf("NewProvider() error = %v", err)
 	}
-	result, err := backend.Execute(context.Background(), mcp.Invocation{
+	result, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{
 		Name: mcp.ToolSubmitReview, Arguments: json.RawMessage(`{"operation_id":"approve-1","event":"APPROVE"}`), Ports: &backendPriorIntentReader{},
 		Scope: productionToolScope(workflow.RoleReviewer), Class: mcp.MutationTool, OperationID: "approve-1",
 	})
@@ -649,11 +650,11 @@ func TestProductionBackendSignsBodylessApproval(t *testing.T) {
 
 func TestProductionBackendPublishesReservationSignatureVerbatim(t *testing.T) {
 	api := &backendGitHub{}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: &backendCredentials{developer: "developer-secret"}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
 	})
 	if err != nil {
-		t.Fatalf("NewProductionBackend() error = %v", err)
+		t.Fatalf("NewProvider() error = %v", err)
 	}
 	// The signature field is server-owned: agents cannot submit it (the
 	// public schema rejects it at the gateway) and the gateway overwrites it
@@ -667,7 +668,7 @@ func TestProductionBackendPublishesReservationSignatureVerbatim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := backend.Execute(context.Background(), mcp.Invocation{
+	if _, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{
 		Name: mcp.ToolCommentOnIssue, Arguments: arguments, Scope: productionToolScope(workflow.RoleDeveloper), Class: mcp.MutationTool, OperationID: "issue-comment-1",
 	}); err != nil {
 		t.Fatalf("Execute(comment_on_issue) error = %v", err)
@@ -679,15 +680,15 @@ func TestProductionBackendPublishesReservationSignatureVerbatim(t *testing.T) {
 
 func TestProductionBackendRejectsMissingParticipantIdentity(t *testing.T) {
 	api := &backendGitHub{}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: &backendCredentials{developer: "developer-secret"}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
 	})
 	if err != nil {
-		t.Fatalf("NewProductionBackend() error = %v", err)
+		t.Fatalf("NewProvider() error = %v", err)
 	}
 	scope := productionToolScope(workflow.RoleDeveloper)
 	scope.AgentProfileName = ""
-	if _, err := backend.Execute(context.Background(), mcp.Invocation{
+	if _, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{
 		Name: mcp.ToolCommentOnIssue, Arguments: json.RawMessage(`{"operation_id":"issue-comment-1","body":"Issue update"}`), Scope: scope, Class: mcp.MutationTool, OperationID: "issue-comment-1",
 	}); !errors.Is(err, mcp.ErrInvalidInvocation) {
 		t.Fatalf("Execute(comment_on_issue) error = %v, want ErrInvalidInvocation", err)
@@ -699,18 +700,18 @@ func TestProductionBackendRejectsMissingParticipantIdentity(t *testing.T) {
 
 func TestProductionBackendRejectsOversizedSignedBody(t *testing.T) {
 	api := &backendGitHub{}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: &backendCredentials{developer: "developer-secret"}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
 	})
 	if err != nil {
-		t.Fatalf("NewProductionBackend() error = %v", err)
+		t.Fatalf("NewProvider() error = %v", err)
 	}
 	oversized := strings.Repeat("x", 65536)
 	arguments, err := json.Marshal(map[string]string{"operation_id": "too-long", "body": oversized})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = backend.Execute(context.Background(), mcp.Invocation{
+	_, err = direct(t, backend).Execute(context.Background(), mcp.Invocation{
 		Name: mcp.ToolCommentOnIssue, Arguments: arguments, Scope: productionToolScope(workflow.RoleDeveloper), Class: mcp.MutationTool, OperationID: "too-long",
 	})
 	if !errors.Is(err, mcp.ErrInvalidInvocation) {
@@ -731,17 +732,17 @@ func TestProductionBackendRejectsEveryUntrustedOmnigrexLikeBody(t *testing.T) {
 	} {
 		t.Run(body, func(t *testing.T) {
 			api := &backendGitHub{}
-			backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 				GitHub: api, Credentials: &backendCredentials{developer: "developer-secret"}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
 			})
 			if err != nil {
-				t.Fatalf("NewProductionBackend() error = %v", err)
+				t.Fatalf("NewProvider() error = %v", err)
 			}
 			arguments, err := json.Marshal(map[string]string{"operation_id": "malformed-marker", "body": body})
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = backend.Execute(context.Background(), mcp.Invocation{
+			_, err = direct(t, backend).Execute(context.Background(), mcp.Invocation{
 				Name: mcp.ToolCommentOnIssue, Arguments: arguments, Scope: productionToolScope(workflow.RoleDeveloper), Class: mcp.MutationTool, OperationID: "malformed-marker",
 			})
 			if !errors.Is(err, mcp.ErrInvalidInvocation) {
@@ -759,11 +760,11 @@ func TestProductionBackendSubmitsReviewCommentsOnlyForLinesInScopedDiffHunks(t *
 	api := &backendGitHub{pullRequestFiles: []githubapi.PullRequestFile{{
 		Filename: "review.go", Status: githubapi.PullRequestFileModified, Patch: &patch,
 	}}}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: &backendCredentials{reviewer: "reviewer-secret"}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
 	})
 	if err != nil {
-		t.Fatalf("NewProductionBackend() error = %v", err)
+		t.Fatalf("NewProvider() error = %v", err)
 	}
 	arguments := json.RawMessage(`{"operation_id":"review-lines","event":"REQUEST_CHANGES","body":"Findings","comments":[` +
 		`{"path":"review.go","line":11,"side":"LEFT","body":"removed"},` +
@@ -772,7 +773,7 @@ func TestProductionBackendSubmitsReviewCommentsOnlyForLinesInScopedDiffHunks(t *
 		`{"path":"review.go","start_line":10,"start_side":"RIGHT","line":14,"side":"RIGHT","body":"right range"},` +
 		`{"path":"review.go","start_line":11,"start_side":"LEFT","line":12,"side":"LEFT","body":"left range"}]}`)
 
-	result, err := backend.Execute(context.Background(), mcp.Invocation{
+	result, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{
 		Name: mcp.ToolSubmitReview, Arguments: arguments, Scope: productionToolScope(workflow.RoleReviewer), Class: mcp.MutationTool, OperationID: "review-lines", Ports: &backendPriorIntentReader{},
 	})
 	if err != nil || !json.Valid(result) {
@@ -808,15 +809,15 @@ func TestProductionBackendRejectsReviewCommentsOutsideScopedDiffHunksWithoutSubm
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			api := &backendGitHub{pullRequestFiles: test.files}
-			backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 				GitHub: api, Credentials: &backendCredentials{reviewer: "reviewer-secret"}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
 			})
 			if err != nil {
-				t.Fatalf("NewProductionBackend() error = %v", err)
+				t.Fatalf("NewProvider() error = %v", err)
 			}
 			arguments := json.RawMessage(`{"operation_id":"invalid-lines","event":"REQUEST_CHANGES","body":"Findings","comments":[` + test.comment + `]}`)
 
-			_, err = backend.Execute(context.Background(), mcp.Invocation{
+			_, err = direct(t, backend).Execute(context.Background(), mcp.Invocation{
 				Name: mcp.ToolSubmitReview, Arguments: arguments, Scope: productionToolScope(workflow.RoleReviewer), Class: mcp.MutationTool, OperationID: "invalid-lines", Ports: &backendPriorIntentReader{},
 			})
 			if !errors.Is(err, mcp.ErrToolPrecondition) || mcp.IsOutcomeUnknown(err) {
@@ -836,21 +837,21 @@ func TestProductionBackendPerformsInternalWorkflowMutationsWithDurableJSON(t *te
 		requestReviewResult: json.RawMessage(" { \"handoff_id\" : \"review-handoff-1\" } "),
 	}
 	credentials := &backendCredentials{developer: "developer-secret", reviewer: "reviewer-secret"}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &backendGitHub{currentHead: publishedHead}, Credentials: credentials, Publisher: publisher, Workflow: workflowBackend,
 	})
 	if err != nil {
-		t.Fatalf("NewProductionBackend() error = %v", err)
+		t.Fatalf("NewProvider() error = %v", err)
 	}
 	developer := productionToolScope(workflow.RoleDeveloper)
-	_, err = backend.Execute(context.Background(), mcp.Invocation{
+	_, err = direct(t, backend).Execute(context.Background(), mcp.Invocation{
 		Name: mcp.ToolPublishChanges, Arguments: json.RawMessage(`{"operation_id":"publish-before-review","message":"Publish"}`),
 		Scope: developer, Class: mcp.MutationTool, OperationID: "publish-before-review",
 	})
 	if err != nil {
 		t.Fatalf("publish before review error = %v", err)
 	}
-	requestResult, err := backend.Execute(context.Background(), mcp.Invocation{
+	requestResult, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{
 		Name: mcp.ToolRequestReview, Arguments: json.RawMessage(`{"operation_id":"request-review-1","summary":"Ready"}`),
 		Scope: developer, Class: mcp.MutationTool, OperationID: "request-review-1",
 	})
@@ -867,7 +868,7 @@ func TestProductionBackendPerformsInternalWorkflowMutationsWithDurableJSON(t *te
 
 func TestProductionBackendScopesSharedCallerOperationIDByTool(t *testing.T) {
 	publishedHead := "4123456789abcdef0123456789abcdef01234567"
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &backendGitHub{}, Credentials: &backendCredentials{developer: "developer-secret"},
 		Publisher: &backendPublisher{results: []workspace.PublicationResult{{Head: publishedHead, Changed: true}}},
 		Workflow:  &backendWorkflow{},
@@ -881,28 +882,28 @@ func TestProductionBackendScopesSharedCallerOperationIDByTool(t *testing.T) {
 		Name: mcp.ToolPublishChanges, Arguments: json.RawMessage(`{"operation_id":"shared","message":"Publish"}`),
 		Scope: scope, Class: mcp.MutationTool, OperationID: "shared",
 	}
-	publishPlan, err := backend.PlanMutation(context.Background(), publish)
+	publishPlan, err := direct(t, backend).PlanMutation(context.Background(), publish)
 	if err != nil || publishPlan.ExpectedSHA != scope.HeadSHA {
 		t.Fatalf("publish plan = (%#v, %v)", publishPlan, err)
 	}
-	if _, err := backend.Execute(context.Background(), publish); err != nil {
+	if _, err := direct(t, backend).Execute(context.Background(), publish); err != nil {
 		t.Fatalf("publish error = %v", err)
 	}
 	open := mcp.Invocation{
 		Name: mcp.ToolOpenPR, Arguments: json.RawMessage(`{"operation_id":"shared","title":"Open","body":"Body"}`),
 		Scope: scope, Class: mcp.MutationTool, OperationID: "shared",
 	}
-	openPlan, err := backend.PlanMutation(context.Background(), open)
+	openPlan, err := direct(t, backend).PlanMutation(context.Background(), open)
 	if err != nil || openPlan.ExpectedSHA != publishedHead {
 		t.Fatalf("open Pull Request plan = (%#v, %v), want head %s", openPlan, err, publishedHead)
 	}
 }
 
 func TestLedgerWorkflowMutationsReturnTurnSettlementIntents(t *testing.T) {
-	workflowMutations := mcp.LedgerWorkflowMutations{}
+	workflowMutations := mcpgithub.LedgerWorkflowMutations{}
 	scope := productionToolScope(workflow.RoleDeveloper)
 	scope.PullRequest = &mcp.PullRequestScope{ID: 654, Number: 23}
-	result, err := workflowMutations.RequestReview(context.Background(), mcp.RequestReviewMutation{
+	result, err := workflowMutations.RequestReview(context.Background(), mcpgithub.RequestReviewMutation{
 		Scope: scope, OperationID: "request-review-1", HeadSHA: scope.HeadSHA, Summary: "Ready for review",
 	})
 	if err != nil || !strings.Contains(string(result), `"outcome":"REVIEW_REQUESTED"`) || !strings.Contains(string(result), `"pull_request_number":23`) {
@@ -912,23 +913,23 @@ func TestLedgerWorkflowMutationsReturnTurnSettlementIntents(t *testing.T) {
 
 func TestProductionBackendCarriesNewPullRequestIntoSameTurnReviewRequest(t *testing.T) {
 	workflowBackend := &backendWorkflow{requestReviewResult: json.RawMessage(`{"handoff_id":"review-handoff-2"}`)}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &backendGitHub{}, Credentials: &backendCredentials{developer: "developer-secret"},
 		Publisher: &backendPublisher{}, Workflow: workflowBackend,
 	})
 	if err != nil {
-		t.Fatalf("NewProductionBackend() error = %v", err)
+		t.Fatalf("NewProvider() error = %v", err)
 	}
 	scope := productionToolScope(workflow.RoleDeveloper)
 	scope.PullRequest = nil
-	_, err = backend.Execute(context.Background(), mcp.Invocation{
+	_, err = direct(t, backend).Execute(context.Background(), mcp.Invocation{
 		Name: mcp.ToolOpenPR, Arguments: json.RawMessage(`{"operation_id":"open-then-review","title":"Open","body":"Body"}`),
 		Scope: scope, Class: mcp.MutationTool, OperationID: "open-then-review",
 	})
 	if err != nil {
 		t.Fatalf("open_pr error = %v", err)
 	}
-	_, err = backend.Execute(context.Background(), mcp.Invocation{
+	_, err = direct(t, backend).Execute(context.Background(), mcp.Invocation{
 		Name: mcp.ToolRequestReview, Arguments: json.RawMessage(`{"operation_id":"review-after-open","summary":"Ready"}`),
 		Scope: scope, Class: mcp.MutationTool, OperationID: "review-after-open",
 	})
@@ -946,23 +947,23 @@ func TestProductionBackendClassifiesSideEffectFailuresWithoutCredentialLeakage(t
 		Name: mcp.ToolCommentOnIssue, Arguments: json.RawMessage(`{"operation_id":"comment-1","body":"Update"}`),
 		Scope: scope, Class: mcp.MutationTool, OperationID: "comment-1",
 	}
-	newBackend := func(api *backendGitHub, publisher *backendPublisher, workflowBackend *backendWorkflow) *mcp.ProductionBackend {
-		backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	newBackend := func(api *backendGitHub, publisher *backendPublisher, workflowBackend *backendWorkflow) *mcpgithub.Provider {
+		backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 			GitHub: api, Credentials: &backendCredentials{developer: "credential-super-secret"}, Publisher: publisher, Workflow: workflowBackend,
 		})
 		if err != nil {
-			t.Fatalf("NewProductionBackend() error = %v", err)
+			t.Fatalf("NewProvider() error = %v", err)
 		}
 		return backend
 	}
 
 	transport := newBackend(&backendGitHub{mutationErr: &githubapi.TransientError{Cause: errors.New("credential-super-secret transport")}}, &backendPublisher{}, &backendWorkflow{})
-	if _, err := transport.Execute(context.Background(), comment); err == nil || !mcp.IsOutcomeUnknown(err) || strings.Contains(err.Error(), "super-secret") {
+	if _, err := direct(t, transport).Execute(context.Background(), comment); err == nil || !mcp.IsOutcomeUnknown(err) || strings.Contains(err.Error(), "super-secret") {
 		t.Fatalf("transport error = %v, unknown = %t", err, mcp.IsOutcomeUnknown(err))
 	}
 
 	known := newBackend(&backendGitHub{mutationErr: &githubapi.APIError{StatusCode: 422, Message: "credential-super-secret validation"}}, &backendPublisher{}, &backendWorkflow{})
-	if _, err := known.Execute(context.Background(), comment); err == nil || mcp.IsOutcomeUnknown(err) || strings.Contains(err.Error(), "super-secret") {
+	if _, err := direct(t, known).Execute(context.Background(), comment); err == nil || mcp.IsOutcomeUnknown(err) || strings.Contains(err.Error(), "super-secret") {
 		t.Fatalf("known API error = %v, unknown = %t", err, mcp.IsOutcomeUnknown(err))
 	}
 
@@ -971,24 +972,24 @@ func TestProductionBackendClassifiesSideEffectFailuresWithoutCredentialLeakage(t
 		Scope: scope, Class: mcp.MutationTool, OperationID: "publish-failure",
 	}
 	push := newBackend(&backendGitHub{}, &backendPublisher{err: fmt.Errorf("%w: credential-super-secret", workspace.ErrPushRejected)}, &backendWorkflow{})
-	if _, err := push.Execute(context.Background(), publish); err == nil || !mcp.IsOutcomeUnknown(err) || strings.Contains(err.Error(), "super-secret") {
+	if _, err := direct(t, push).Execute(context.Background(), publish); err == nil || !mcp.IsOutcomeUnknown(err) || strings.Contains(err.Error(), "super-secret") {
 		t.Fatalf("push error = %v, unknown = %t", err, mcp.IsOutcomeUnknown(err))
 	}
 
 	precondition := newBackend(&backendGitHub{}, &backendPublisher{err: workspace.ErrUnexpectedHead}, &backendWorkflow{})
-	if _, err := precondition.Execute(context.Background(), publish); err == nil || mcp.IsOutcomeUnknown(err) {
+	if _, err := direct(t, precondition).Execute(context.Background(), publish); err == nil || mcp.IsOutcomeUnknown(err) {
 		t.Fatalf("precondition error = %v, unknown = %t", err, mcp.IsOutcomeUnknown(err))
 	}
 
-	credentialFailure, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	credentialFailure, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &backendGitHub{}, Credentials: &backendCredentials{err: errors.New("credential-super-secret resolution")},
 		Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
 	})
 	if err != nil {
-		t.Fatalf("NewProductionBackend() error = %v", err)
+		t.Fatalf("NewProvider() error = %v", err)
 	}
 	read := mcp.Invocation{Name: mcp.ToolGetIssue, Arguments: json.RawMessage(`{}`), Scope: scope, Class: mcp.ReadTool}
-	if _, err := credentialFailure.Execute(context.Background(), read); err == nil || strings.Contains(err.Error(), "super-secret") || mcp.IsOutcomeUnknown(err) {
+	if _, err := direct(t, credentialFailure).Execute(context.Background(), read); err == nil || strings.Contains(err.Error(), "super-secret") || mcp.IsOutcomeUnknown(err) {
 		t.Fatalf("credential resolution error = %v", err)
 	}
 
@@ -1000,25 +1001,25 @@ func TestProductionBackendClassifiesSideEffectFailuresWithoutCredentialLeakage(t
 		Name: mcp.ToolRequestReview, Arguments: json.RawMessage(`{"operation_id":"review-transport","summary":"Ready"}`),
 		Scope: scope, Class: mcp.MutationTool, OperationID: "review-transport",
 	}
-	if _, err := workflowFailure.Execute(context.Background(), requestReview); err == nil || !mcp.IsOutcomeUnknown(err) || strings.Contains(err.Error(), "super-secret") {
+	if _, err := direct(t, workflowFailure).Execute(context.Background(), requestReview); err == nil || !mcp.IsOutcomeUnknown(err) || strings.Contains(err.Error(), "super-secret") {
 		t.Fatalf("workflow transport error = %v, unknown = %t", err, mcp.IsOutcomeUnknown(err))
 	}
 	workflowRejection := newBackend(&backendGitHub{}, &backendPublisher{}, &backendWorkflow{err: errors.New("credential-super-secret workflow rejection")})
-	if _, err := workflowRejection.Execute(context.Background(), requestReview); err == nil || mcp.IsOutcomeUnknown(err) || strings.Contains(err.Error(), "super-secret") {
+	if _, err := direct(t, workflowRejection).Execute(context.Background(), requestReview); err == nil || mcp.IsOutcomeUnknown(err) || strings.Contains(err.Error(), "super-secret") {
 		t.Fatalf("definite workflow error = %v, unknown = %t", err, mcp.IsOutcomeUnknown(err))
 	}
 }
 
 func TestProductionBackendRejectsCrossRoleMutationsBeforeResolvingCredentials(t *testing.T) {
 	credentials := &backendCredentials{developer: "developer-secret", reviewer: "reviewer-secret"}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &backendGitHub{}, Credentials: credentials, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
 	})
 	if err != nil {
-		t.Fatalf("NewProductionBackend() error = %v", err)
+		t.Fatalf("NewProvider() error = %v", err)
 	}
 	reviewer := productionToolScope(workflow.RoleReviewer)
-	_, err = backend.Execute(context.Background(), mcp.Invocation{
+	_, err = direct(t, backend).Execute(context.Background(), mcp.Invocation{
 		Name: mcp.ToolPublishChanges, Arguments: json.RawMessage(`{"operation_id":"forbidden-publish","message":"No"}`),
 		Scope: reviewer, Class: mcp.MutationTool, OperationID: "forbidden-publish",
 	})
@@ -1026,7 +1027,7 @@ func TestProductionBackendRejectsCrossRoleMutationsBeforeResolvingCredentials(t 
 		t.Fatalf("Reviewer publish error = %v", err)
 	}
 	developer := productionToolScope(workflow.RoleDeveloper)
-	_, err = backend.Execute(context.Background(), mcp.Invocation{
+	_, err = direct(t, backend).Execute(context.Background(), mcp.Invocation{
 		Name: mcp.ToolSubmitReview, Arguments: json.RawMessage(`{"operation_id":"forbidden-review","event":"APPROVE"}`), Ports: &backendPriorIntentReader{},
 		Scope: developer, Class: mcp.MutationTool, OperationID: "forbidden-review",
 	})
@@ -1181,7 +1182,7 @@ func TestConfirmPriorReviewerIntentDoesNotSubmitDuplicateGitHubReview(t *testing
 		Result:          json.RawMessage(`{"review_id":333,"node_id":"PRR_prior","state":"APPROVED","commit_id":"` + productionHeadSHA + `","actor_id":444,"html_url":"https://github.test/review"}`),
 		ExternalService: "github", ExternalResourceID: "9123:654", ExpectedSHA: productionHeadSHA,
 	}}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: credentials, Publisher: &backendPublisher{},
 		Workflow: &backendWorkflow{},
 	})
@@ -1193,35 +1194,35 @@ func TestConfirmPriorReviewerIntentDoesNotSubmitDuplicateGitHubReview(t *testing
 		Scope: productionToolScope(workflow.RoleReviewer), OperationID: "confirm-review",
 		Arguments: json.RawMessage(`{"operation_id":"confirm-review","source_invocation_id":"` + sourceID + `"}`),
 	}
-	result, err := backend.Execute(context.Background(), invocation)
+	result, err := direct(t, backend).Execute(context.Background(), invocation)
 	if err != nil || !strings.Contains(string(result), `"source_invocation_id":"`+sourceID+`"`) ||
 		api.reviewCalls != 0 || reader.calls != 1 || credentials.reviewerCalls != 1 {
 		t.Fatalf("confirm prior review = (%s, %v), submissions %d, source reads %d, Reviewer credentials %d",
 			result, err, api.reviewCalls, reader.calls, credentials.reviewerCalls)
 	}
 	api.currentHead = strings.Repeat("f", 40)
-	if _, err := backend.Execute(context.Background(), invocation); !errors.Is(err, mcp.ErrToolPrecondition) || api.reviewCalls != 0 {
+	if _, err := direct(t, backend).Execute(context.Background(), invocation); !errors.Is(err, mcp.ErrToolPrecondition) || api.reviewCalls != 0 {
 		t.Fatalf("stale prior review confirmation = %v, submissions %d", err, api.reviewCalls)
 	}
 	reader.err = errors.New("database unavailable")
-	if _, err := backend.Execute(context.Background(), invocation); !errors.Is(err, mcp.ErrToolDependency) {
+	if _, err := direct(t, backend).Execute(context.Background(), invocation); !errors.Is(err, mcp.ErrToolDependency) {
 		t.Fatalf("unavailable source lookup = %v, want retryable dependency error", err)
 	}
 	reader.err = store.ErrMutationOperationConflict
-	if _, err := backend.Execute(context.Background(), invocation); !errors.Is(err, mcp.ErrToolPrecondition) {
+	if _, err := direct(t, backend).Execute(context.Background(), invocation); !errors.Is(err, mcp.ErrToolPrecondition) {
 		t.Fatalf("definitely unrelated source = %v, want precondition", err)
 	}
 	reader.err = nil
 	api.currentHead = ""
 	api.listedReviews = []githubapi.Review{}
-	if result, err := backend.Execute(context.Background(), invocation); err != nil || !json.Valid(result) || api.reviewCalls != 0 {
+	if result, err := direct(t, backend).Execute(context.Background(), invocation); err != nil || !json.Valid(result) || api.reviewCalls != 0 {
 		t.Fatalf("temporarily unlisted source review = (%s, %v), submissions %d", result, err, api.reviewCalls)
 	}
 	api.listedReviews = []githubapi.Review{{
 		ID: 333, NodeID: "conflicting-review", State: "APPROVED", CommitID: productionHeadSHA,
 		User: githubapi.User{ID: 444},
 	}}
-	if _, err := backend.Execute(context.Background(), invocation); !errors.Is(err, mcp.ErrToolPrecondition) || api.reviewCalls != 0 {
+	if _, err := direct(t, backend).Execute(context.Background(), invocation); !errors.Is(err, mcp.ErrToolPrecondition) || api.reviewCalls != 0 {
 		t.Fatalf("conflicting listed review = %v, submissions %d", err, api.reviewCalls)
 	}
 }
@@ -1229,7 +1230,7 @@ func TestConfirmPriorReviewerIntentDoesNotSubmitDuplicateGitHubReview(t *testing
 func TestSubmitReviewRefusesToDuplicateSuccessfulAncestorReview(t *testing.T) {
 	api := &backendGitHub{}
 	reader := &backendPriorIntentReader{hasPriorReview: true}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: &backendCredentials{developer: "developer-secret", reviewer: "reviewer-secret"},
 		Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
 	})
@@ -1239,12 +1240,12 @@ func TestSubmitReviewRefusesToDuplicateSuccessfulAncestorReview(t *testing.T) {
 	invocation := mcp.Invocation{Name: mcp.ToolSubmitReview, Class: mcp.MutationTool, Ports: reader,
 		Scope: productionToolScope(workflow.RoleReviewer), OperationID: "duplicate-review",
 		Arguments: json.RawMessage(`{"operation_id":"duplicate-review","event":"APPROVE","body":"Ready","comments":[]}`)}
-	if _, err := backend.Execute(context.Background(), invocation); !errors.Is(err, mcp.ErrToolPrecondition) || api.reviewCalls != 0 || reader.reviewChecks != 1 {
+	if _, err := direct(t, backend).Execute(context.Background(), invocation); !errors.Is(err, mcp.ErrToolPrecondition) || api.reviewCalls != 0 || reader.reviewChecks != 1 {
 		t.Fatalf("duplicate submit_review = %v, GitHub submissions %d, prior checks %d", err, api.reviewCalls, reader.reviewChecks)
 	}
 	reader.hasPriorReview = false
 	reader.hasErr = errors.New("database unavailable")
-	if _, err := backend.Execute(context.Background(), invocation); !errors.Is(err, mcp.ErrToolDependency) || api.reviewCalls != 0 {
+	if _, err := direct(t, backend).Execute(context.Background(), invocation); !errors.Is(err, mcp.ErrToolDependency) || api.reviewCalls != 0 {
 		t.Fatalf("unavailable prior review check = %v, GitHub submissions %d", err, api.reviewCalls)
 	}
 }
@@ -1259,7 +1260,7 @@ func TestConfirmPriorDeveloperIntentUsesVerifiedSourcePRWithoutNewTurnPRScope(t 
 		ExternalService: "omnigrex", ExternalResourceID: "9123:omnigrex/issue-12", ExpectedSHA: productionHeadSHA,
 	}}
 	credentials := &backendCredentials{developer: "developer-secret", reviewer: "reviewer-secret"}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: credentials, Publisher: &backendPublisher{},
 		Workflow: &backendWorkflow{},
 	})
@@ -1273,13 +1274,13 @@ func TestConfirmPriorDeveloperIntentUsesVerifiedSourcePRWithoutNewTurnPRScope(t 
 		Scope: scope, OperationID: "confirm-developer",
 		Arguments: json.RawMessage(`{"operation_id":"confirm-developer","source_invocation_id":"` + sourceID + `"}`),
 	}
-	if result, err := backend.Execute(context.Background(), invocation); err != nil || !json.Valid(result) ||
+	if result, err := direct(t, backend).Execute(context.Background(), invocation); err != nil || !json.Valid(result) ||
 		credentials.developerCalls != 1 || api.reviewCalls != 0 {
 		t.Fatalf("confirm original Developer PR = (%s, %v), credentials %d, reviews %d",
 			result, err, credentials.developerCalls, api.reviewCalls)
 	}
 	reader.source.Result = json.RawMessage(`{"outcome":"REVIEW_REQUESTED","pull_request_id":655,"pull_request_number":23,"head_sha":"` + productionHeadSHA + `"}`)
-	if _, err := backend.Execute(context.Background(), invocation); !errors.Is(err, mcp.ErrToolPrecondition) {
+	if _, err := direct(t, backend).Execute(context.Background(), invocation); !errors.Is(err, mcp.ErrToolPrecondition) {
 		t.Fatalf("wrong original PR identity confirmation error = %v", err)
 	}
 }
@@ -1437,12 +1438,12 @@ func (publisher *backendPublisher) Publish(ctx context.Context, publication work
 }
 
 type backendWorkflow struct {
-	requestReview       mcp.RequestReviewMutation
+	requestReview       mcpgithub.RequestReviewMutation
 	requestReviewResult json.RawMessage
 	err                 error
 }
 
-func (workflow *backendWorkflow) RequestReview(_ context.Context, mutation mcp.RequestReviewMutation) (json.RawMessage, error) {
+func (workflow *backendWorkflow) RequestReview(_ context.Context, mutation mcpgithub.RequestReviewMutation) (json.RawMessage, error) {
 	workflow.requestReview = mutation
 	if workflow.err != nil {
 		return nil, workflow.err
@@ -1456,7 +1457,7 @@ func (workflow *backendWorkflow) RequestReview(_ context.Context, mutation mcp.R
 func TestPRReadAbsenceIsNotAReadFailure(t *testing.T) {
 	api := &backendGitHub{}
 	credentials := &backendCredentials{}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: credentials, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}})
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: credentials, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1464,12 +1465,12 @@ func TestPRReadAbsenceIsNotAReadFailure(t *testing.T) {
 	scope.PullRequest = nil
 	for _, name := range []string{mcp.ToolGetPullRequest, mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads, mcp.ToolGetHandoff} {
 		invocation := mcp.Invocation{Name: name, Class: mcp.ReadTool, Scope: scope, Arguments: json.RawMessage(`{}`)}
-		result, err := backend.Execute(context.Background(), invocation)
+		result, err := direct(t, backend).Execute(context.Background(), invocation)
 		if err != nil || string(result) != `{"status":"no_pr_target"}` {
 			t.Fatalf("%s: %s %v", name, result, err)
 		}
 		invocation.Arguments = json.RawMessage(`{"unexpected":true}`)
-		if _, err := backend.Execute(context.Background(), invocation); err == nil {
+		if _, err := direct(t, backend).Execute(context.Background(), invocation); err == nil {
 			t.Fatal("invalid arguments became absence")
 		}
 	}
@@ -1503,7 +1504,7 @@ func TestProductionBackendReplaysOnlyDefiniteRequestRejectionAcrossHeads(t *test
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api, publisher := &backendGitHub{}, &backendPublisher{}
-			backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: &backendCredentials{}, Publisher: publisher, Workflow: &backendWorkflow{}})
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: &backendCredentials{}, Publisher: publisher, Workflow: &backendWorkflow{}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1524,7 +1525,7 @@ func TestProductionBackendReplaysOnlyDefiniteRequestRejectionAcrossHeads(t *test
 			}
 			// No historical publication/head progress is restored: a new operation
 			// continues to plan against this checkout, never the ancestor's head.
-			plan, err := backend.PlanMutation(t.Context(), mcp.Invocation{Name: mcp.ToolPublishChanges, Class: mcp.MutationTool, OperationID: "next", Arguments: json.RawMessage(`{"operation_id":"next"}`), Scope: scope})
+			plan, err := direct(t, backend).PlanMutation(t.Context(), mcp.Invocation{Name: mcp.ToolPublishChanges, Class: mcp.MutationTool, OperationID: "next", Arguments: json.RawMessage(`{"operation_id":"next"}`), Scope: scope})
 			if err != nil || plan.ExpectedSHA != scope.HeadSHA {
 				t.Fatal(plan, err)
 			}

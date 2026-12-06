@@ -13,6 +13,7 @@ import (
 	"github.com/jozala/omnigrex/internal/agentturn"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
@@ -422,9 +423,9 @@ VALUES ($1, $2, $3, 'owner', 'repo', $4, $5, $6, 'OPEN', TRUE,
 				proposal:            proposal, head: test.head, stale: expiredSnapshot,
 				reviewID: reviewID, actorID: actorID,
 			}
-			backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 				GitHub: github, Credentials: &workerExpiringCredentials{reviewer: reviewer},
-				Publisher: workerExpiringPublisher{}, Workflow: mcp.LedgerWorkflowMutations{},
+				Publisher: workerExpiringPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
 				GitRemoteBaseURL: "https://github.com",
 			})
 			if err != nil {

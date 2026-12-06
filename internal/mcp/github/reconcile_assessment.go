@@ -1,4 +1,4 @@
-package mcp
+package github
 
 import (
 	"context"

@@ -16,11 +16,12 @@ import (
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
-func diagnosticGateway(t *testing.T, backend mcp.Backend, durable *fakeStore, ledger *recordingLedger, logs io.Writer) (*legacyGateway, mcp.Registration) {
+func diagnosticGateway(t *testing.T, backend any, durable *fakeStore, ledger *recordingLedger, logs io.Writer) (*legacyGateway, mcp.Registration) {
 	t.Helper()
 	now := time.Now()
 	gateway, err := newLegacyGateway(legacyConfig{
@@ -229,7 +230,7 @@ func TestProductionReadDiagnosticsAcrossSanitization(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			api := &diagnosticGitHub{issueID: 999}
-			backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api,
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api,
 				Credentials: &backendCredentials{developer: "credential-sentinel", err: test.credentialError}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}})
 			if err != nil {
 				t.Fatal(err)
@@ -249,7 +250,7 @@ func TestProductionReadDiagnosticsAcrossSanitization(t *testing.T) {
 					t.Fatalf("mismatch: %v", entries)
 				}
 				scope := productionToolScope(workflow.RoleDeveloper)
-				_, err := backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetIssue, Class: mcp.ReadTool, Scope: scope, Arguments: json.RawMessage(`{}`)})
+				_, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetIssue, Class: mcp.ReadTool, Scope: scope, Arguments: json.RawMessage(`{}`)})
 				if !errors.Is(err, mcp.ErrToolPrecondition) {
 					t.Fatalf("lost precondition: %v", err)
 				}
@@ -270,7 +271,7 @@ func TestSuccessfulGitHubResponseFailureReachesGateway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api,
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api,
 		Credentials: &backendCredentials{developer: "credential-sentinel"}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}})
 	if err != nil {
 		t.Fatal(err)
@@ -291,7 +292,7 @@ func TestSuccessfulGitHubResponseFailureReachesGateway(t *testing.T) {
 	}
 	// A canceled request context is not evidence that this backend validation error was cancellation.
 	logs.Reset()
-	stub, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: &diagnosticGitHub{issueError: failure},
+	stub, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: &diagnosticGitHub{issueError: failure},
 		Credentials: &backendCredentials{developer: "credential-sentinel"}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}})
 	if err != nil {
 		t.Fatal(err)

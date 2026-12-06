@@ -1,13 +1,15 @@
-package mcp
+package legacyworkflow
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/telemetry"
 	"go.opentelemetry.io/otel/attribute"
@@ -44,7 +46,7 @@ type RecoveryWorkerConfig struct {
 // RecoveryWorker resolves unknown mutations after stale Runtime Process stop and before successor Agent Turn allocation.
 type RecoveryWorker struct {
 	store             RecoveryStore
-	reconciler        MutationReconciler
+	reconciler        mcpgithub.MutationReconciler
 	claimOwner        string
 	leaseDuration     time.Duration
 	heartbeatInterval time.Duration
@@ -55,7 +57,20 @@ type RecoveryWorker struct {
 
 var _ RecoveryStore = (*store.Store)(nil)
 
-func NewRecoveryWorker(recoveryStore RecoveryStore, reconciler MutationReconciler, config RecoveryWorkerConfig) (*RecoveryWorker, error) {
+func interfaceNil(value any) bool {
+	if value == nil {
+		return true
+	}
+	reflected := reflect.ValueOf(value)
+	switch reflected.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return reflected.IsNil()
+	default:
+		return false
+	}
+}
+
+func NewRecoveryWorker(recoveryStore RecoveryStore, reconciler mcpgithub.MutationReconciler, config RecoveryWorkerConfig) (*RecoveryWorker, error) {
 	if interfaceNil(recoveryStore) || interfaceNil(reconciler) || strings.TrimSpace(config.ClaimOwner) == "" {
 		return nil, ErrInvalidRecoveryWorkerConfiguration
 	}
@@ -173,16 +188,16 @@ func (worker *RecoveryWorker) reconcileJob(ctx, completionCtx context.Context, l
 		previousInvocation = mutation.InvocationNumber
 		result, reconcileErr := worker.reconciler.Reconcile(ctx, reconciliation, mutation)
 		if reconcileErr != nil {
-			return fmt.Errorf("%w: reconcile mutation artifact", ErrMutationReconciliationDependency)
+			return fmt.Errorf("%w: reconcile mutation artifact", mcpgithub.ErrMutationReconciliationDependency)
 		}
 		switch result.Disposition {
-		case ReconciliationUnresolved:
+		case mcpgithub.ReconciliationUnresolved:
 			return ErrMutationReconciliationUnresolved
-		case ReconciliationFound:
+		case mcpgithub.ReconciliationFound:
 			if result.Outcome.State != store.MutationSucceeded || len(result.Outcome.Result) == 0 || !json.Valid(result.Outcome.Result) || result.Outcome.LastError != "" {
 				return errors.New("mutation reconciler returned an invalid found outcome")
 			}
-		case ReconciliationDefinitelyFailed:
+		case mcpgithub.ReconciliationDefinitelyFailed:
 			if result.Outcome.State != store.MutationFailed || strings.TrimSpace(result.Outcome.LastError) == "" || len(result.Outcome.Result) != 0 {
 				return errors.New("mutation reconciler returned an invalid failed outcome")
 			}
@@ -190,7 +205,7 @@ func (worker *RecoveryWorker) reconcileJob(ctx, completionCtx context.Context, l
 			return errors.New("mutation reconciler returned an invalid disposition")
 		}
 		if mutation.State == store.MutationSucceeded {
-			if result.Disposition != ReconciliationFound {
+			if result.Disposition != mcpgithub.ReconciliationFound {
 				return ErrMutationReconciliationUnresolved
 			}
 			continue

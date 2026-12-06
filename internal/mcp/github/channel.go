@@ -1,4 +1,4 @@
-package mcp
+package github
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/collaboration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/store"
 )
 
@@ -15,26 +16,39 @@ import (
 
 // CollaborationPublisher returns the publication channel of one collaboration
 // tool invocation.
-func (backend *ProductionBackend) CollaborationPublisher(invocation Invocation) collaboration.Publisher {
-	if backend.clarificationPublisher != nil {
-		return backend.clarificationPublisher
+func (provider *Provider) CollaborationPublisher(invocation mcp.Invocation) collaboration.Publisher {
+	if provider.clarificationPublisher != nil {
+		return provider.clarificationPublisher
 	}
-	return githubapi.ClarificationPublisher{API: backend.github,
+	return githubapi.ClarificationPublisher{API: provider.github,
 		Credential: func(ctx context.Context) (string, error) {
-			return backend.credential(ctx, ToolRequestClarification, invocation.Scope.Role, invocation.Scope.Repository)
+			return provider.credential(ctx, mcp.ToolRequestClarification, invocation.Scope.Role, invocation.Scope.Repository)
 		},
 		Owner: invocation.Scope.Repository.Owner, Repository: invocation.Scope.Repository.Name, IssueNumber: int(invocation.Scope.Issue.Number),
 		Marker: githubapi.Marker{WorkflowID: invocation.Scope.WorkflowID, AgentParticipantID: invocation.Scope.AgentParticipantID, OperationID: invocation.OperationID}}
 }
 
 // SignCollaborationArguments renders the channel signature into the reserved arguments.
-func (backend *ProductionBackend) SignCollaborationArguments(invocation Invocation) (json.RawMessage, error) {
-	return SignPublicationArguments(invocation)
+func (provider *Provider) SignCollaborationArguments(invocation mcp.Invocation) (json.RawMessage, error) {
+	return signPublicationArguments(invocation)
+}
+
+// ReservedCollaborationArguments normalizes the persisted arguments of a
+// reused reservation: a legacy reservation without a signature publishes
+// unsigned, exactly as recovery expects.
+func (provider *Provider) ReservedCollaborationArguments(invocation mcp.Invocation, reserved json.RawMessage) json.RawMessage {
+	return reservedSignatureArguments(invocation.Name, reserved)
 }
 
 // CollaborationPublicationFailure classifies a channel delivery failure.
-func (backend *ProductionBackend) CollaborationPublicationFailure(err error) error {
+func (provider *Provider) CollaborationPublicationFailure(err error) error {
 	return classifyGitHubMutationError(err)
+}
+
+// FailureRecordMessage renders a durable failure record that this provider
+// authored, such as a channel delivery or GitHub observation failure.
+func (provider *Provider) FailureRecordMessage(record string) (string, bool) {
+	return failureRecordMessage(record)
 }
 
 func (reconciler *ProductionReconciler) clarificationDelivery(scope store.AgentTurnMutationReconciliationContext, mutation store.MutationReservation) (collaboration.Publisher, error) {

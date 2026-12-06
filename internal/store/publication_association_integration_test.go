@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/publication"
 	"github.com/jozala/omnigrex/internal/store"
@@ -52,7 +53,7 @@ func TestInitialPublicationAssociationWithoutReadiness(t *testing.T) {
 			heads := []string{"1123456789abcdef0123456789abcdef01234567", "2123456789abcdef0123456789abcdef01234567", "3123456789abcdef0123456789abcdef01234567"}
 			api := &replayGatewayGitHub{head: heads[0], branch: "omnigrex/issue-116", base: "main"}
 			publisher := &replayGatewayPublisher{results: []workspace.PublicationResult{{Head: heads[0], Changed: true}, {Head: heads[1], Changed: true}, {Head: heads[2], Changed: true}}}
-			backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: mcp.LedgerWorkflowMutations{}})
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: mcpgithub.LedgerWorkflowMutations{}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -192,14 +193,14 @@ func TestInitialPublicationAssociationWithoutReadiness(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: api, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{}})
+						reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: api, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{}})
 						if err != nil {
 							t.Fatal(err)
 						}
 						for _, m := range mutations {
 							if m.ToolName == mcp.ToolOpenPR {
 								recovered, err := reconciler.Reconcile(ctx, reconciliation, m)
-								if err != nil || recovered.Disposition != mcp.ReconciliationFound {
+								if err != nil || recovered.Disposition != mcpgithub.ReconciliationFound {
 									t.Fatalf("recover open = %#v, %v", recovered, err)
 								}
 								result, err := publication.DecodeOpenResult(recovered.Outcome.Result)
@@ -346,7 +347,7 @@ func TestPublicationAssociationRequiresSuccessfulMatchingEvidence(t *testing.T) 
 			const base = "0123456789abcdef0123456789abcdef01234567"
 			const head = "1123456789abcdef0123456789abcdef01234567"
 			api := &replayGatewayGitHub{head: head, branch: "omnigrex/issue-116", base: "main"}
-			backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{results: []workspace.PublicationResult{{Head: head, Changed: true}}}, Workflow: mcp.LedgerWorkflowMutations{}})
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{results: []workspace.PublicationResult{{Head: head, Changed: true}}}, Workflow: mcpgithub.LedgerWorkflowMutations{}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -430,7 +431,7 @@ func TestInitialAssociationOpensExactlyBoundRecoveredBranch(t *testing.T) {
 			const head = "1123456789abcdef0123456789abcdef01234567"
 			root, lease, execution := acquireReplayGatewayTurn(t, database, pool, fixture, store.AgentTurn{}, "branch-only")
 			api := &replayGatewayGitHub{head: head, branch: "omnigrex/issue-116", base: "main"}
-			backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{results: []workspace.PublicationResult{{Head: head, Changed: true}}}, Workflow: mcp.LedgerWorkflowMutations{}})
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{results: []workspace.PublicationResult{{Head: head, Changed: true}}}, Workflow: mcpgithub.LedgerWorkflowMutations{}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -497,7 +498,7 @@ func TestPendingSynchronizationDistinguishesMissingAssociationFromIdentityMismat
 				const base = "0123456789abcdef0123456789abcdef01234567"
 				const head = "1123456789abcdef0123456789abcdef01234567"
 				api := &replayGatewayGitHub{head: head, branch: "omnigrex/issue-116", base: "main"}
-				backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{results: []workspace.PublicationResult{{Head: head, Changed: true}}}, Workflow: mcp.LedgerWorkflowMutations{}})
+				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{results: []workspace.PublicationResult{{Head: head, Changed: true}}}, Workflow: mcpgithub.LedgerWorkflowMutations{}})
 				if err != nil {
 					t.Fatal(err)
 				}

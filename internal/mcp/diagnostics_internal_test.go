@@ -2,46 +2,13 @@ package mcp
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	githubapi "github.com/jozala/omnigrex/internal/github"
 )
-
-type diagnosticDoer func(*http.Request) (*http.Response, error)
-
-func (do diagnosticDoer) Do(request *http.Request) (*http.Response, error) { return do(request) }
-
-func TestSuccessfulResponseMetadataDoesNotChangeMutationClassification(t *testing.T) {
-	client, err := githubapi.NewAPIClient(diagnosticDoer(func(*http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: 200, Header: http.Header{"X-Github-Request-Id": []string{"A41A:2AF0FB:6AAAD0:6A71D9:6ABC2962"}}, Body: io.NopCloser(strings.NewReader(`{"id":0}`))}, nil
-	}), "https://github.test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = client.GetIssue(context.Background(), "credential-sentinel", "acme", "widgets", 12)
-	if err == nil {
-		t.Fatal("expected validation failure")
-	}
-	read := safeReadFailure(newGitHubReadError(err))
-	if read.code != "github_invalid_response" || read.httpStatus != 200 {
-		t.Fatalf("read = %+v", read)
-	}
-	mutation := githubMutationFailure(err)
-	if mutation.code != "github_dependency_failed" || mutation.httpCode != 0 || mutation.requestID != "" {
-		t.Fatalf("mutation changed: %+v", mutation)
-	}
-	observation := githubObservationFailure(err)
-	if observation.httpCode != 0 || observation.requestID != "" {
-		t.Fatalf("observation changed: %+v", observation)
-	}
-}
 
 func TestDiagnosticPrefixHasNonFailingFallback(t *testing.T) {
 	if prefix := newDiagnosticPrefix(strings.NewReader("")); prefix == "" {
@@ -54,7 +21,8 @@ func TestFinalLogBoundaryDiscardsUntrustedDiagnosticValues(t *testing.T) {
 	gateway := &Gateway{logger: slog.New(slog.NewJSONHandler(&logs, nil))}
 	request := withCallDiagnostic(httptest.NewRequest(http.MethodPost, "/mcp", nil), ToolScope{})
 	gateway.logCallFailure(request.Context(), "MCP read failed", "secret-tool", readFailure{
-		code: "secret-code", stage: "secret-stage", reason: "secret-reason", field: "secret-field", requestID: "secret-header", httpStatus: 999,
+		code: "secret-code", stage: "secret-stage", reason: "secret-reason",
+		details: []any{"validation_field", "secret-field", "github_request_id", "secret-header", "github_http_status", 999},
 	})
 	if strings.Contains(logs.String(), "secret-") {
 		t.Fatalf("diagnostic values escaped the final allowlist: %s", &logs)

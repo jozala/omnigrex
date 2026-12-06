@@ -13,6 +13,7 @@ import (
 	"github.com/jozala/omnigrex/internal/gitdelivery"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -114,7 +115,7 @@ func TestRefreshGatewaySnapshotFreshnessReplayAndRoleBoundaries(t *testing.T) {
 				installer := &refreshInstaller{}
 				durable := &refreshStore{}
 				credentials := &backendCredentials{developer: "developer-secret", reviewer: "reviewer-secret"}
-				backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: credentials, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}, Snapshots: acquirer, Installer: installer})
+				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: credentials, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}, Snapshots: acquirer, Installer: installer})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -188,7 +189,7 @@ func TestRefreshGatewayLostFenceNeverInstalls(t *testing.T) {
 	api := &refreshAPI{observations: []githubapi.DefaultBranch{{Name: "main", CommitSHA: productionHeadSHA}}}
 	installer := &refreshInstaller{}
 	durable := &refreshStore{fenceErr: store.ErrAgentTurnFenceLost}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: &backendCredentials{developer: "secret"}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}, Snapshots: &refreshAcquirer{}, Installer: installer})
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: &backendCredentials{developer: "secret"}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}, Snapshots: &refreshAcquirer{}, Installer: installer})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +235,7 @@ func TestRefreshGatewayFailureAndRepositoryIdentity(t *testing.T) {
 			case "default_renamed_after_delivery":
 				api.observations[1].Name = "renamed"
 			}
-			backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: &backendCredentials{developer: "secret"}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}, Snapshots: acquirer, Installer: installer})
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: &backendCredentials{developer: "secret"}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}, Snapshots: acquirer, Installer: installer})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -293,7 +294,7 @@ func TestRefreshLostResponseAndConcurrentDuplicateUseOneSnapshot(t *testing.T) {
 	entered, release := make(chan struct{}, 2), make(chan struct{})
 	installer := &refreshInstaller{entered: entered, release: release}
 	durable := &refreshStore{}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: &backendCredentials{developer: "secret"}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}, Snapshots: acquirer, Installer: installer})
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: &backendCredentials{developer: "secret"}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}, Snapshots: acquirer, Installer: installer})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,4 +1,12 @@
-package mcp
+// Package github is the reusable GitHub capability provider group: Issue,
+// Pull Request, review, thread, and CI reads, publication and Pull Request
+// mutations, native review, comments, default-branch snapshots, publication
+// signing, publication read targets, the GitHub collaboration channel, and
+// provider-specific mutation reconciliation. Each tool is an mcp.Capability
+// under the generic gateway's hook contract. In phase one it still reaches
+// legacy publication, Change Proposal, and read-target state through
+// registration-bound ports, which is phase-two debt.
+package github
 
 import (
 	"bytes"
@@ -18,6 +26,7 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/gitremote"
+	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/publication"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
@@ -25,13 +34,7 @@ import (
 	"github.com/jozala/omnigrex/internal/workspace"
 )
 
-var (
-	ErrInvalidBackendConfiguration = errors.New("invalid production tool backend configuration")
-	ErrInvalidInvocation           = errors.New("invalid tool invocation")
-	ErrToolNotAuthorized           = errors.New("tool is not authorized")
-	ErrToolPrecondition            = errors.New("tool precondition failed")
-	ErrToolDependency              = errors.New("tool dependency failed")
-)
+var ErrInvalidProviderConfiguration = errors.New("invalid GitHub capability provider configuration")
 
 // GitHubAPI contains only the GitHub operations exposed as first-iteration tools.
 type GitHubAPI interface {
@@ -58,8 +61,8 @@ type GitHubAPI interface {
 
 // RepositoryCredentials resolves short-lived credentials under the identity for the active Role.
 type RepositoryCredentials interface {
-	DeveloperCredential(context.Context, RepositoryScope) (string, error)
-	ReviewerCredential(context.Context, RepositoryScope) (string, error)
+	DeveloperCredential(context.Context, mcp.RepositoryScope) (string, error)
+	ReviewerCredential(context.Context, mcp.RepositoryScope) (string, error)
 }
 
 // WorkspacePublisher is implemented by workspace.Lifecycle.
@@ -68,10 +71,10 @@ type WorkspacePublisher interface {
 }
 
 type RequestReviewMutation struct {
-	Scope       ToolScope `json:"scope"`
-	OperationID string    `json:"operation_id"`
-	HeadSHA     string    `json:"head_sha"`
-	Summary     string    `json:"summary"`
+	Scope       mcp.ToolScope `json:"scope"`
+	OperationID string        `json:"operation_id"`
+	HeadSHA     string        `json:"head_sha"`
+	Summary     string        `json:"summary"`
 }
 
 // WorkflowMutations performs orchestrator-owned mutations and returns credential-free durable JSON objects.
@@ -89,7 +92,7 @@ type LedgerWorkflowMutations struct{}
 
 func (LedgerWorkflowMutations) RequestReview(_ context.Context, request RequestReviewMutation) (json.RawMessage, error) {
 	if request.Scope.PullRequest == nil || request.OperationID == "" || request.HeadSHA == "" || strings.TrimSpace(request.Summary) == "" {
-		return nil, ErrInvalidInvocation
+		return nil, mcp.ErrInvalidInvocation
 	}
 	return json.Marshal(struct {
 		Outcome           string `json:"outcome"`
@@ -101,7 +104,7 @@ func (LedgerWorkflowMutations) RequestReview(_ context.Context, request RequestR
 
 var _ WorkflowMutations = LedgerWorkflowMutations{}
 
-type ProductionBackendConfig struct {
+type ProviderConfig struct {
 	// ClarificationPublisher optionally replaces GitHub comment publication
 	// for the clarification channel.
 	ClarificationPublisher collaboration.Publisher
@@ -117,7 +120,10 @@ type ProductionBackendConfig struct {
 	RoleCatalog            role.Catalog
 }
 
-type ProductionBackend struct {
+// Provider implements the GitHub capability providers of a static gateway
+// composition. It holds the per-Turn publication progress of its tools until
+// the gateway releases each drained registration.
+type Provider struct {
 	clarificationPublisher collaboration.Publisher
 	snapshots              SnapshotAcquirer
 	installer              execution.SnapshotInstaller
@@ -152,22 +158,18 @@ type publicationPlan struct {
 type publicationHead struct {
 	head         string
 	branchExists bool
-	pullRequest  *PullRequestScope
+	pullRequest  *mcp.PullRequestScope
 }
 
 var (
-	_ Backend                 = (*ProductionBackend)(nil)
-	_ legacyMutationPlanner   = (*ProductionBackend)(nil)
-	_ legacyReplayRestorer    = (*ProductionBackend)(nil)
-	_ publicationReadResolver = (*ProductionBackend)(nil)
-	_ TurnReleaser            = (*ProductionBackend)(nil)
-	_ GitHubAPI               = (*githubapi.APIClient)(nil)
-	_ WorkspacePublisher      = (*workspace.Lifecycle)(nil)
+	_ mcp.TurnReleaser   = (*Provider)(nil)
+	_ GitHubAPI          = (*githubapi.APIClient)(nil)
+	_ WorkspacePublisher = (*workspace.Lifecycle)(nil)
 )
 
-func NewProductionBackend(config ProductionBackendConfig) (*ProductionBackend, error) {
+func NewProvider(config ProviderConfig) (*Provider, error) {
 	if config.GitHub == nil || config.Credentials == nil || config.Publisher == nil || config.Workflow == nil {
-		return nil, ErrInvalidBackendConfiguration
+		return nil, ErrInvalidProviderConfiguration
 	}
 	if len(config.Policies.Roles()) == 0 {
 		config.Policies = role.BuiltinPolicyCatalog()
@@ -177,9 +179,9 @@ func NewProductionBackend(config ProductionBackendConfig) (*ProductionBackend, e
 	}
 	remoteBase, err := gitremote.ParseBaseURL(config.GitRemoteBaseURL)
 	if err != nil {
-		return nil, ErrInvalidBackendConfiguration
+		return nil, ErrInvalidProviderConfiguration
 	}
-	return &ProductionBackend{
+	return &Provider{
 		snapshots: config.Snapshots, installer: config.Installer, github: config.GitHub, credentials: config.Credentials, publisher: config.Publisher,
 		workflow: config.Workflow, remoteBase: remoteBase, policies: config.Policies, roleCatalog: config.RoleCatalog,
 		handoffs: config.Handoffs, clarificationPublisher: config.ClarificationPublisher,
@@ -189,18 +191,20 @@ func NewProductionBackend(config ProductionBackendConfig) (*ProductionBackend, e
 	}, nil
 }
 
-func (backend *ProductionBackend) Execute(ctx context.Context, invocation Invocation) (json.RawMessage, error) {
+// execute performs one tool operation with the operations bound from its
+// registration ports. It never receives the bearer token or lease credentials.
+func (provider *Provider) execute(ctx context.Context, invocation mcp.Invocation, bound boundOperations) (json.RawMessage, error) {
 	// Apply observation context only to read execution, leaving the caller's
 	// immutable authority and all mutation planning untouched.
-	if invocation.readTarget != nil {
-		if invocation.Class != ReadTool || !publicationBoundRead(invocation.Name) {
-			return nil, ErrInvalidInvocation
+	if bound.readTarget != nil {
+		if invocation.Class != mcp.ReadTool || !publicationBoundRead(invocation.Name) {
+			return nil, mcp.ErrInvalidInvocation
 		}
-		invocation.Scope = cloneToolScope(invocation.Scope)
-		invocation.Scope.HeadSHA = invocation.readTarget.HeadSHA
-		invocation.Scope.PullRequest = invocation.readTarget.PullRequest
+		invocation.Scope = invocation.Scope.Clone()
+		invocation.Scope.HeadSHA = bound.readTarget.HeadSHA
+		invocation.Scope.PullRequest = bound.readTarget.PullRequest
 	}
-	tool, err := backend.validateInvocation(invocation)
+	tool, err := provider.validateInvocation(invocation)
 	if err != nil {
 		return nil, err
 	}
@@ -208,44 +212,42 @@ func (backend *ProductionBackend) Execute(ctx context.Context, invocation Invoca
 		return json.RawMessage(`{"status":"no_pr_target"}`), nil
 	}
 	switch tool.Name {
-	case ToolRefreshDefaultBranch:
-		return backend.refreshDefaultBranch(ctx, invocation)
-	case ToolGetHandoff:
-		if backend.handoffs == nil {
-			return nil, ErrToolDependency
+	case mcp.ToolRefreshDefaultBranch:
+		return provider.refreshDefaultBranch(ctx, invocation, bound.installFence)
+	case mcp.ToolGetHandoff:
+		if provider.handoffs == nil {
+			return nil, mcp.ErrToolDependency
 		}
-		handoff, err := backend.handoffs.GetReviewHandoff(ctx, invocation.Scope.WorkflowID, invocation.Scope.Repository.ID, invocation.Scope.PullRequest.ID, invocation.Scope.HeadSHA)
+		handoff, err := provider.handoffs.GetReviewHandoff(ctx, invocation.Scope.WorkflowID, invocation.Scope.Repository.ID, invocation.Scope.PullRequest.ID, invocation.Scope.HeadSHA)
 		if err != nil {
-			return nil, ErrToolDependency
+			return nil, mcp.ErrToolDependency
 		}
 		return json.Marshal(handoff)
-	case ToolGetCheckRuns:
-		return backend.getCIEvidence(ctx, invocation)
-	case ToolGetCheckRunDiagnostics:
-		return backend.getCheckRunDiagnostics(ctx, invocation)
-	case ToolListCIRuns:
-		return backend.listCIRuns(ctx, invocation)
-	case ToolGetCIRun:
-		return backend.getCIRun(ctx, invocation)
-	case ToolGetCIJobLogs:
-		return backend.getCIJobLogs(ctx, invocation)
-	case ToolSearchCIJobLogs:
-		return backend.searchCIJobLogs(ctx, invocation)
-	case ToolRequestReview:
-		return backend.requestReview(ctx, invocation)
-	case ToolConfirmPriorTerminalIntent:
-		return backend.confirmPriorTerminalIntent(ctx, invocation)
+	case mcp.ToolGetCheckRuns:
+		return provider.getCIEvidence(ctx, invocation)
+	case mcp.ToolGetCheckRunDiagnostics:
+		return provider.getCheckRunDiagnostics(ctx, invocation)
+	case mcp.ToolListCIRuns:
+		return provider.listCIRuns(ctx, invocation)
+	case mcp.ToolGetCIRun:
+		return provider.getCIRun(ctx, invocation)
+	case mcp.ToolGetCIJobLogs:
+		return provider.getCIJobLogs(ctx, invocation)
+	case mcp.ToolSearchCIJobLogs:
+		return provider.searchCIJobLogs(ctx, invocation)
+	case mcp.ToolRequestReview:
+		return provider.requestReview(ctx, invocation)
 	}
-	credential, err := backend.credential(ctx, tool.Name, invocation.Scope.Role, invocation.Scope.Repository)
+	credential, err := provider.credential(ctx, tool.Name, invocation.Scope.Role, invocation.Scope.Repository)
 	if err != nil {
-		if tool.Class == ReadTool {
+		if tool.Class == mcp.ReadTool {
 			var diagnostic githubReadError
 			if errors.As(err, &diagnostic) {
 				return nil, diagnostic
 			}
 			return nil, githubReadError{failure: readFailure{code: "credential_unavailable", stage: "credential_acquisition", reason: "credential_unavailable"}}
 		}
-		return nil, ErrToolDependency
+		return nil, mcp.ErrToolDependency
 	}
 	owner := invocation.Scope.Repository.Owner
 	repository := invocation.Scope.Repository.Name
@@ -257,8 +259,8 @@ func (backend *ProductionBackend) Execute(ctx context.Context, invocation Invoca
 
 	var result any
 	switch tool.Name {
-	case ToolGetIssue:
-		issue, callErr := backend.github.GetIssue(ctx, credential, owner, repository, issueNumber)
+	case mcp.ToolGetIssue:
+		issue, callErr := provider.github.GetIssue(ctx, credential, owner, repository, issueNumber)
 		if callErr != nil {
 			return nil, newGitHubReadError(callErr)
 		}
@@ -272,129 +274,126 @@ func (backend *ProductionBackend) Execute(ctx context.Context, invocation Invoca
 			}}
 		}
 		result = issue
-	case ToolListIssueComments:
-		comments, callErr := backend.github.ListIssueComments(ctx, credential, owner, repository, issueNumber)
+	case mcp.ToolListIssueComments:
+		comments, callErr := provider.github.ListIssueComments(ctx, credential, owner, repository, issueNumber)
 		if callErr != nil {
 			return nil, newGitHubReadError(callErr)
 		}
 		result = comments
-	case ToolGetPullRequest:
-		pullRequest, callErr := backend.github.GetPullRequest(ctx, credential, owner, repository, pullRequestNumber)
+	case mcp.ToolGetPullRequest:
+		pullRequest, callErr := provider.github.GetPullRequest(ctx, credential, owner, repository, pullRequestNumber)
 		if callErr != nil {
 			return nil, newGitHubReadError(callErr)
 		}
 		if !matchesScopedPullRequest(pullRequest, invocation.Scope) {
-			return nil, ErrToolPrecondition
+			return nil, mcp.ErrToolPrecondition
 		}
 		result = pullRequest
-	case ToolListPullRequestReviews:
-		if err := backend.verifyReadPullRequest(ctx, credential, invocation.Scope); err != nil {
+	case mcp.ToolListPullRequestReviews:
+		if err := provider.verifyReadPullRequest(ctx, credential, invocation.Scope); err != nil {
 			return nil, err
 		}
-		reviews, callErr := backend.github.ListPullRequestReviews(ctx, credential, owner, repository, pullRequestNumber)
+		reviews, callErr := provider.github.ListPullRequestReviews(ctx, credential, owner, repository, pullRequestNumber)
 		if callErr != nil {
 			return nil, newGitHubReadError(callErr)
 		}
 		result = map[string]any{"head_sha": invocation.Scope.HeadSHA, "reviews": reviews}
-	case ToolListReviewThreads:
-		if err := backend.verifyReadPullRequest(ctx, credential, invocation.Scope); err != nil {
+	case mcp.ToolListReviewThreads:
+		if err := provider.verifyReadPullRequest(ctx, credential, invocation.Scope); err != nil {
 			return nil, err
 		}
-		threads, callErr := backend.github.ListReviewThreads(ctx, credential, owner, repository, pullRequestNumber)
+		threads, callErr := provider.github.ListReviewThreads(ctx, credential, owner, repository, pullRequestNumber)
 		if callErr != nil {
 			return nil, newGitHubReadError(callErr)
 		}
 		result = map[string]any{"head_sha": invocation.Scope.HeadSHA, "threads": threads}
-	case ToolPublishChanges:
-		return backend.publishChanges(ctx, invocation, credential)
-	case ToolOpenPR:
-		return backend.openPullRequest(ctx, invocation, credential)
-	case ToolCommentOnIssue:
-		return backend.commentOnIssue(ctx, invocation, credential)
-	case ToolCommentOnPullRequest:
-		return backend.commentOnPullRequest(ctx, invocation, credential)
-	case ToolSubmitReview:
-		return backend.submitReview(ctx, invocation, credential)
+	case mcp.ToolPublishChanges:
+		return provider.publishChanges(ctx, invocation, credential, bound.recordProposedTip)
+	case mcp.ToolOpenPR:
+		return provider.openPullRequest(ctx, invocation, credential)
+	case mcp.ToolCommentOnIssue:
+		return provider.commentOnIssue(ctx, invocation, credential)
+	case mcp.ToolCommentOnPullRequest:
+		return provider.commentOnPullRequest(ctx, invocation, credential)
+	case mcp.ToolSubmitReview:
+		return provider.submitReview(ctx, invocation, credential)
 	default:
-		return nil, ErrInvalidInvocation
+		return nil, mcp.ErrInvalidInvocation
 	}
 	encoded, err := json.Marshal(result)
 	if err != nil {
-		return nil, ErrToolDependency
+		return nil, mcp.ErrToolDependency
 	}
 	return encoded, nil
 }
 
-func (backend *ProductionBackend) PlanMutation(_ context.Context, invocation Invocation) (MutationMetadata, error) {
-	tool, err := backend.validateInvocation(invocation)
+// planMutation validates a mutation and plans the expected head of a
+// publication from this Turn's publication progress.
+func (provider *Provider) planMutation(_ context.Context, invocation mcp.Invocation) (mcp.MutationMetadata, error) {
+	tool, err := provider.validateInvocation(invocation)
 	if err != nil {
-		return MutationMetadata{}, err
+		return mcp.MutationMetadata{}, err
 	}
-	if tool.Class != MutationTool {
-		return MutationMetadata{}, ErrInvalidInvocation
+	if tool.Class != mcp.MutationTool {
+		return mcp.MutationMetadata{}, mcp.ErrInvalidInvocation
 	}
 	metadata := invocation.Mutation
-	if tool.Name == ToolPublishChanges || tool.Name == ToolOpenPR || tool.Name == ToolRequestReview {
+	if tool.Name == mcp.ToolPublishChanges || tool.Name == mcp.ToolOpenPR || tool.Name == mcp.ToolRequestReview {
 		turnKey := publicationTurnKey(invocation.Scope)
 		planKey := publicationPlan{turn: turnKey, toolName: invocation.Name, operationID: invocation.OperationID}
-		backend.publicationMutex.Lock()
-		head, exists := backend.plannedHeads[planKey]
+		provider.publicationMutex.Lock()
+		head, exists := provider.plannedHeads[planKey]
 		if !exists {
 			head = invocation.Scope.HeadSHA
-			if progress, published := backend.publishedHeads[turnKey]; published {
+			if progress, published := provider.publishedHeads[turnKey]; published {
 				head = progress.head
 			}
-			backend.plannedHeads[planKey] = head
+			provider.plannedHeads[planKey] = head
 		}
-		backend.publicationMutex.Unlock()
+		provider.publicationMutex.Unlock()
 		metadata.ExpectedSHA = head
-	}
-	if tool.Name == ToolConfirmPriorTerminalIntent {
-		metadata.ExternalService = "omnigrex"
-		metadata.ExternalResourceID = invocation.Scope.WorkflowID
-		metadata.ExpectedSHA = invocation.Scope.HeadSHA
 	}
 	return metadata, nil
 }
 
-// RestoreMutationReplay validates durable ancestor evidence and restores only exact-turn derived publication state.
-func (backend *ProductionBackend) RestoreMutationReplay(_ context.Context, invocation Invocation, source store.MutationReservation) error {
-	if invocation.Name == ToolRefreshDefaultBranch {
-		return ErrToolPrecondition
+// restoreMutationReplay validates durable ancestor evidence and restores only exact-turn derived publication state.
+func (provider *Provider) restoreMutationReplay(_ context.Context, invocation mcp.Invocation, source store.MutationReservation) error {
+	if invocation.Name == mcp.ToolRefreshDefaultBranch {
+		return mcp.ErrToolPrecondition
 	}
-	tool, err := backend.validateMutationReplay(invocation, source)
+	tool, err := provider.validateMutationReplay(invocation, source)
 	if err != nil {
 		return err
 	}
-	if tool.Name != ToolPublishChanges && tool.Name != ToolOpenPR && tool.Name != ToolRequestReview {
+	if tool.Name != mcp.ToolPublishChanges && tool.Name != mcp.ToolOpenPR && tool.Name != mcp.ToolRequestReview {
 		return nil
 	}
 
 	turnKey := publicationTurnKey(invocation.Scope)
-	lock := backend.publicationLock(turnKey)
+	lock := provider.publicationLock(turnKey)
 	lock.Lock()
 	defer lock.Unlock()
 
-	backend.publicationMutex.Lock()
-	defer backend.publicationMutex.Unlock()
+	provider.publicationMutex.Lock()
+	defer provider.publicationMutex.Unlock()
 	fingerprint := mutationReplayFingerprint(source)
-	if restored := backend.restoredMutations[turnKey]; restored != nil {
+	if restored := provider.restoredMutations[turnKey]; restored != nil {
 		if previous, ok := restored[source.ID]; ok {
 			if previous != fingerprint {
-				return ErrToolPrecondition
+				return mcp.ErrToolPrecondition
 			}
 			return nil
 		}
 	}
 
-	progress, exists := backend.publishedHeads[turnKey]
+	progress, exists := provider.publishedHeads[turnKey]
 	if !exists {
 		progress = publicationHead{head: invocation.Scope.HeadSHA, branchExists: invocation.Scope.PullRequest != nil || invocation.Scope.BranchExists}
 	}
 	currentHead := progress.head
 	if invocation.Scope.PullRequest != nil {
 		if progress.pullRequest != nil && *progress.pullRequest != *invocation.Scope.PullRequest {
-			return ErrToolPrecondition
+			return mcp.ErrToolPrecondition
 		}
 		if progress.pullRequest == nil {
 			pullRequest := *invocation.Scope.PullRequest
@@ -403,11 +402,11 @@ func (backend *ProductionBackend) RestoreMutationReplay(_ context.Context, invoc
 		progress.branchExists = true
 	}
 	if exists && progress.head != source.ExpectedSHA && !invocation.Scope.RecoveredPublication {
-		return ErrToolPrecondition
+		return mcp.ErrToolPrecondition
 	}
 
 	switch tool.Name {
-	case ToolPublishChanges:
+	case mcp.ToolPublishChanges:
 		var result struct {
 			Head    string `json:"head"`
 			Branch  string `json:"branch"`
@@ -417,24 +416,24 @@ func (backend *ProductionBackend) RestoreMutationReplay(_ context.Context, invoc
 			source.HistoryPublication && *result.Changed && source.ProposedSHA == "" ||
 			source.ProposedSHA != "" && (!*result.Changed || result.Head != source.ProposedSHA) ||
 			*result.Changed && result.Head == source.ExpectedSHA || !*result.Changed && result.Head != source.ExpectedSHA {
-			return ErrToolPrecondition
+			return mcp.ErrToolPrecondition
 		}
 		progress.head = result.Head
 		progress.branchExists = progress.branchExists || *result.Changed || result.Head != invocation.Scope.HeadSHA
-	case ToolOpenPR:
+	case mcp.ToolOpenPR:
 		pullRequest, head, ok := restoredPullRequest(source.Result, source.ExpectedSHA, invocation.Scope)
 		if !ok {
-			return ErrToolPrecondition
+			return mcp.ErrToolPrecondition
 		}
 		if !sameOrMissingPullRequest(progress.pullRequest, pullRequest) {
-			return ErrToolPrecondition
+			return mcp.ErrToolPrecondition
 		}
 		progress.head = head
 		progress.branchExists = true
 		if progress.pullRequest == nil {
 			progress.pullRequest = pullRequest
 		}
-	case ToolRequestReview:
+	case mcp.ToolRequestReview:
 		var result struct {
 			Outcome           string `json:"outcome"`
 			PullRequestID     int64  `json:"pull_request_id"`
@@ -442,12 +441,12 @@ func (backend *ProductionBackend) RestoreMutationReplay(_ context.Context, invoc
 			HeadSHA           string `json:"head_sha"`
 		}
 		if !decodeExactResult(source.Result, &result) {
-			return ErrToolPrecondition
+			return mcp.ErrToolPrecondition
 		}
-		pullRequest := &PullRequestScope{ID: result.PullRequestID, Number: result.PullRequestNumber}
+		pullRequest := &mcp.PullRequestScope{ID: result.PullRequestID, Number: result.PullRequestNumber}
 		if result.Outcome != "REVIEW_REQUESTED" || pullRequest.ID <= 0 || pullRequest.Number <= 0 ||
 			result.HeadSHA != source.ExpectedSHA || !sameOrMissingPullRequest(progress.pullRequest, pullRequest) {
-			return ErrToolPrecondition
+			return mcp.ErrToolPrecondition
 		}
 		progress.head = result.HeadSHA
 		progress.branchExists = true
@@ -462,63 +461,63 @@ func (backend *ProductionBackend) RestoreMutationReplay(_ context.Context, invoc
 		progress.head = currentHead
 	}
 
-	backend.publishedHeads[turnKey] = progress
-	if backend.restoredMutations[turnKey] == nil {
-		backend.restoredMutations[turnKey] = make(map[string][sha256.Size]byte)
+	provider.publishedHeads[turnKey] = progress
+	if provider.restoredMutations[turnKey] == nil {
+		provider.restoredMutations[turnKey] = make(map[string][sha256.Size]byte)
 	}
-	backend.restoredMutations[turnKey][source.ID] = fingerprint
-	backend.plannedHeads[publicationPlan{turn: turnKey, toolName: source.ToolName, operationID: source.OperationID}] = source.ExpectedSHA
+	provider.restoredMutations[turnKey][source.ID] = fingerprint
+	provider.plannedHeads[publicationPlan{turn: turnKey, toolName: source.ToolName, operationID: source.OperationID}] = source.ExpectedSHA
 	return nil
 }
 
 // ReleaseTurn retires mutation planning and publication state after the gateway drains the registration.
-func (backend *ProductionBackend) ReleaseTurn(scope ToolScope) {
+func (provider *Provider) ReleaseTurn(scope mcp.ToolScope) {
 	turnKey := publicationTurnKey(scope)
-	backend.publicationMutex.Lock()
-	defer backend.publicationMutex.Unlock()
-	delete(backend.publicationLocks, turnKey)
-	delete(backend.publishedHeads, turnKey)
-	delete(backend.restoredMutations, turnKey)
-	for planKey := range backend.plannedHeads {
+	provider.publicationMutex.Lock()
+	defer provider.publicationMutex.Unlock()
+	delete(provider.publicationLocks, turnKey)
+	delete(provider.publishedHeads, turnKey)
+	delete(provider.restoredMutations, turnKey)
+	for planKey := range provider.plannedHeads {
 		if planKey.turn == turnKey {
-			delete(backend.plannedHeads, planKey)
+			delete(provider.plannedHeads, planKey)
 		}
 	}
 }
 
-func (backend *ProductionBackend) requestReview(ctx context.Context, invocation Invocation) (json.RawMessage, error) {
+func (provider *Provider) requestReview(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
 	var arguments struct {
 		Summary string `json:"summary"`
 	}
 	if json.Unmarshal(invocation.Arguments, &arguments) != nil {
-		return nil, ErrInvalidInvocation
+		return nil, mcp.ErrInvalidInvocation
 	}
 	if strings.TrimSpace(arguments.Summary) == "" || !markerFree(arguments.Summary) {
-		return nil, ErrInvalidInvocation
+		return nil, mcp.ErrInvalidInvocation
 	}
-	effectiveScope := cloneToolScope(invocation.Scope)
+	effectiveScope := invocation.Scope.Clone()
 	if effectiveScope.PullRequest == nil {
-		effectiveScope.PullRequest = backend.currentPullRequest(invocation.Scope)
+		effectiveScope.PullRequest = provider.currentPullRequest(invocation.Scope)
 	}
 	if effectiveScope.PullRequest == nil {
 		return nil, mutationFailure{code: "pull_request_context_missing", message: "Pull Request context is missing for this turn"}
 	}
-	credential, err := backend.credential(ctx, ToolRequestReview, invocation.Scope.Role, invocation.Scope.Repository)
+	credential, err := provider.credential(ctx, mcp.ToolRequestReview, invocation.Scope.Role, invocation.Scope.Repository)
 	if err != nil {
 		return nil, mutationFailure{code: "github_observation_unavailable", message: "could not verify the Pull Request head"}
 	}
-	pullRequest, err := backend.github.GetPullRequest(ctx, credential, effectiveScope.Repository.Owner, effectiveScope.Repository.Name,
+	pullRequest, err := provider.github.GetPullRequest(ctx, credential, effectiveScope.Repository.Owner, effectiveScope.Repository.Name,
 		int(effectiveScope.PullRequest.Number))
 	if err != nil {
 		return nil, githubObservationFailure(err)
 	}
-	head := backend.currentPublishedHead(invocation.Scope)
+	head := provider.currentPublishedHead(invocation.Scope)
 	if pullRequest.ID != effectiveScope.PullRequest.ID || int64(pullRequest.Number) != effectiveScope.PullRequest.Number ||
 		pullRequest.State != "open" || pullRequest.Head.Ref != effectiveScope.Branch || pullRequest.Head.SHA != head ||
 		pullRequest.Base.Ref != effectiveScope.DefaultBranch {
 		return nil, mutationFailure{code: FailurePullRequestHeadMismatch, message: "Pull Request head or identity changed during this turn"}
 	}
-	result, err := backend.workflow.RequestReview(ctx, RequestReviewMutation{
+	result, err := provider.workflow.RequestReview(ctx, RequestReviewMutation{
 		Scope: effectiveScope, OperationID: invocation.OperationID,
 		HeadSHA: head, Summary: arguments.Summary,
 	})
@@ -526,7 +525,7 @@ func (backend *ProductionBackend) requestReview(ctx context.Context, invocation 
 	if err != nil {
 		return nil, err
 	}
-	footer, err := backend.reservedFooter(invocation.Scope, invocation.Arguments)
+	footer, err := provider.reservedFooter(invocation.Scope, invocation.Arguments)
 	if err != nil {
 		return nil, err
 	}
@@ -538,13 +537,13 @@ func (backend *ProductionBackend) requestReview(ctx context.Context, invocation 
 	if err := checkSignedBodyLength(body, marker); err != nil {
 		return nil, err
 	}
-	comment, err := backend.github.CreatePullRequestComment(ctx, credential, effectiveScope.Repository.Owner, effectiveScope.Repository.Name,
+	comment, err := provider.github.CreatePullRequestComment(ctx, credential, effectiveScope.Repository.Owner, effectiveScope.Repository.Name,
 		int(effectiveScope.PullRequest.Number), githubapi.CommentRequest{Body: body, Marker: marker})
 	if err != nil {
 		return nil, classifyGitHubMutationError(err)
 	}
 	if comment.ID <= 0 || comment.NodeID == "" || comment.HTMLURL == "" || comment.Body != githubapi.JoinBodyParts(body, marker) {
-		return nil, OutcomeUnknown(ErrToolPrecondition)
+		return nil, mcp.OutcomeUnknown(mcp.ErrToolPrecondition)
 	}
 	return result, nil
 }
@@ -556,24 +555,24 @@ func reviewHandoffBody(summary, head string) string {
 
 func canonicalWorkflowResult(result json.RawMessage, err error) (json.RawMessage, error) {
 	if err != nil {
-		if IsOutcomeUnknown(err) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return nil, OutcomeUnknown(ErrToolDependency)
+		if mcp.IsOutcomeUnknown(err) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, mcp.OutcomeUnknown(mcp.ErrToolDependency)
 		}
-		return nil, ErrToolDependency
+		return nil, mcp.ErrToolDependency
 	}
-	canonical, canonicalErr := canonicalJSON(result)
+	canonical, canonicalErr := mcp.CanonicalJSON(result)
 	if canonicalErr != nil {
-		return nil, OutcomeUnknown(ErrToolPrecondition)
+		return nil, mcp.OutcomeUnknown(mcp.ErrToolPrecondition)
 	}
 	var object map[string]json.RawMessage
 	if json.Unmarshal(canonical, &object) != nil || len(object) == 0 {
-		return nil, OutcomeUnknown(ErrToolPrecondition)
+		return nil, mcp.OutcomeUnknown(mcp.ErrToolPrecondition)
 	}
 	return canonical, nil
 }
 
-func (backend *ProductionBackend) openPullRequest(ctx context.Context, invocation Invocation, credential string) (json.RawMessage, error) {
-	if backend.currentPullRequest(invocation.Scope) != nil {
+func (provider *Provider) openPullRequest(ctx context.Context, invocation mcp.Invocation, credential string) (json.RawMessage, error) {
+	if provider.currentPullRequest(invocation.Scope) != nil {
 		return nil, mutationFailure{code: "pull_request_already_bound", message: "Pull Request is already bound to this turn"}
 	}
 	var arguments struct {
@@ -581,17 +580,17 @@ func (backend *ProductionBackend) openPullRequest(ctx context.Context, invocatio
 		Body  string `json:"body"`
 	}
 	if json.Unmarshal(invocation.Arguments, &arguments) != nil {
-		return nil, ErrInvalidInvocation
+		return nil, mcp.ErrInvalidInvocation
 	}
 	if !markerFree(arguments.Body) {
-		return nil, ErrInvalidInvocation
+		return nil, mcp.ErrInvalidInvocation
 	}
 	marker, err := operationMarker(invocation)
 	if err != nil {
 		return nil, err
 	}
-	expectedHead := backend.currentPublishedHead(invocation.Scope)
-	pullRequest, err := backend.github.OpenPullRequest(ctx, credential, invocation.Scope.Repository.Owner, invocation.Scope.Repository.Name, githubapi.OpenPullRequestRequest{
+	expectedHead := provider.currentPublishedHead(invocation.Scope)
+	pullRequest, err := provider.github.OpenPullRequest(ctx, credential, invocation.Scope.Repository.Owner, invocation.Scope.Repository.Name, githubapi.OpenPullRequestRequest{
 		Title: arguments.Title, Body: arguments.Body, Head: invocation.Scope.Branch, Base: invocation.Scope.DefaultBranch,
 		IssueNumber: int(invocation.Scope.Issue.Number), Marker: marker,
 	})
@@ -600,42 +599,42 @@ func (backend *ProductionBackend) openPullRequest(ctx context.Context, invocatio
 	}
 	if pullRequest.ID <= 0 || pullRequest.NodeID == "" || pullRequest.Number <= 0 || pullRequest.Head.Ref != invocation.Scope.Branch ||
 		pullRequest.Head.SHA != expectedHead || pullRequest.Base.Ref != invocation.Scope.DefaultBranch || pullRequest.HTMLURL == "" {
-		return nil, OutcomeUnknown(ErrToolPrecondition)
+		return nil, mcp.OutcomeUnknown(mcp.ErrToolPrecondition)
 	}
 	result, err := encodePullRequestResult(pullRequest, invocation.Scope.Repository)
 	if err != nil {
-		return nil, OutcomeUnknown(ErrToolPrecondition)
+		return nil, mcp.OutcomeUnknown(mcp.ErrToolPrecondition)
 	}
-	backend.recordOpenedPullRequest(invocation.Scope, pullRequest)
+	provider.recordOpenedPullRequest(invocation.Scope, pullRequest)
 	return result, nil
 }
 
-func (backend *ProductionBackend) commentOnIssue(ctx context.Context, invocation Invocation, credential string) (json.RawMessage, error) {
-	return backend.createIssueComment(ctx, invocation, credential, false)
+func (provider *Provider) commentOnIssue(ctx context.Context, invocation mcp.Invocation, credential string) (json.RawMessage, error) {
+	return provider.createIssueComment(ctx, invocation, credential, false)
 }
 
-func (backend *ProductionBackend) commentOnPullRequest(ctx context.Context, invocation Invocation, credential string) (json.RawMessage, error) {
+func (provider *Provider) commentOnPullRequest(ctx context.Context, invocation mcp.Invocation, credential string) (json.RawMessage, error) {
 	if invocation.Scope.PullRequest == nil {
-		return nil, ErrInvalidInvocation
+		return nil, mcp.ErrInvalidInvocation
 	}
-	return backend.createIssueComment(ctx, invocation, credential, true)
+	return provider.createIssueComment(ctx, invocation, credential, true)
 }
 
 // createIssueComment publishes one signed comment to the scoped Issue or,
 // for pullRequest, to the scoped Pull Request conversation. Both surfaces
 // share footer selection, marker creation, signing, and length checks so
 // they cannot drift apart.
-func (backend *ProductionBackend) createIssueComment(ctx context.Context, invocation Invocation, credential string, pullRequest bool) (json.RawMessage, error) {
+func (provider *Provider) createIssueComment(ctx context.Context, invocation mcp.Invocation, credential string, pullRequest bool) (json.RawMessage, error) {
 	var arguments struct {
 		Body string `json:"body"`
 	}
 	if json.Unmarshal(invocation.Arguments, &arguments) != nil {
-		return nil, ErrInvalidInvocation
+		return nil, mcp.ErrInvalidInvocation
 	}
 	if !markerFree(arguments.Body) {
-		return nil, ErrInvalidInvocation
+		return nil, mcp.ErrInvalidInvocation
 	}
-	footer, err := backend.reservedFooter(invocation.Scope, invocation.Arguments)
+	footer, err := provider.reservedFooter(invocation.Scope, invocation.Arguments)
 	if err != nil {
 		return nil, err
 	}
@@ -653,10 +652,10 @@ func (backend *ProductionBackend) createIssueComment(ctx context.Context, invoca
 	}
 	var comment githubapi.IssueComment
 	if pullRequest {
-		comment, err = backend.github.CreatePullRequestComment(ctx, credential, invocation.Scope.Repository.Owner, invocation.Scope.Repository.Name,
+		comment, err = provider.github.CreatePullRequestComment(ctx, credential, invocation.Scope.Repository.Owner, invocation.Scope.Repository.Name,
 			number, githubapi.CommentRequest{Body: signed, Marker: marker})
 	} else {
-		comment, err = backend.github.CreateIssueComment(ctx, credential, invocation.Scope.Repository.Owner, invocation.Scope.Repository.Name,
+		comment, err = provider.github.CreateIssueComment(ctx, credential, invocation.Scope.Repository.Owner, invocation.Scope.Repository.Name,
 			number, githubapi.CommentRequest{Body: signed, Marker: marker})
 	}
 	if err != nil {
@@ -665,22 +664,22 @@ func (backend *ProductionBackend) createIssueComment(ctx context.Context, invoca
 	return encodeCommentResult(comment)
 }
 
-func (backend *ProductionBackend) submitReview(ctx context.Context, invocation Invocation, credential string) (json.RawMessage, error) {
-	policy, ok := backend.policies.Lookup(invocation.Scope.Role)
-	authority, granted := policy.CredentialAuthorityForTool(ToolSubmitReview)
+func (provider *Provider) submitReview(ctx context.Context, invocation mcp.Invocation, credential string) (json.RawMessage, error) {
+	policy, ok := provider.policies.Lookup(invocation.Scope.Role)
+	authority, granted := policy.CredentialAuthorityForTool(mcp.ToolSubmitReview)
 	if !ok || !granted || authority != role.ReviewerAuthority || invocation.Scope.PullRequest == nil {
-		return nil, ErrToolNotAuthorized
+		return nil, mcp.ErrToolNotAuthorized
 	}
 	history, ok := invocation.Ports.(ReviewHistoryPorts)
 	if !ok {
-		return nil, ErrToolDependency
+		return nil, mcp.ErrToolDependency
 	}
 	alreadySubmitted, err := history.HasPriorSuccessfulReview(ctx)
 	if err != nil {
-		return nil, ErrToolDependency
+		return nil, mcp.ErrToolDependency
 	}
 	if alreadySubmitted {
-		return nil, ErrToolPrecondition
+		return nil, mcp.ErrToolPrecondition
 	}
 	var arguments struct {
 		Event    githubapi.ReviewEvent    `json:"event"`
@@ -689,48 +688,48 @@ func (backend *ProductionBackend) submitReview(ctx context.Context, invocation I
 	}
 	if json.Unmarshal(invocation.Arguments, &arguments) != nil ||
 		(arguments.Event != githubapi.ReviewApprove && arguments.Event != githubapi.ReviewRequestChanges) {
-		return nil, ErrInvalidInvocation
+		return nil, mcp.ErrInvalidInvocation
 	}
 	if arguments.Event == githubapi.ReviewRequestChanges && strings.TrimSpace(arguments.Body) == "" && len(arguments.Comments) == 0 {
-		return nil, ErrInvalidInvocation
+		return nil, mcp.ErrInvalidInvocation
 	}
 	if !markerFree(arguments.Body) {
-		return nil, ErrInvalidInvocation
+		return nil, mcp.ErrInvalidInvocation
 	}
 	for _, comment := range arguments.Comments {
 		if !markerFree(comment.Body) {
-			return nil, ErrInvalidInvocation
+			return nil, mcp.ErrInvalidInvocation
 		}
 	}
-	footer, err := backend.reservedFooter(invocation.Scope, invocation.Arguments)
+	footer, err := provider.reservedFooter(invocation.Scope, invocation.Arguments)
 	if err != nil {
 		return nil, err
 	}
-	current, err := backend.github.GetPullRequest(ctx, credential, invocation.Scope.Repository.Owner, invocation.Scope.Repository.Name,
+	current, err := provider.github.GetPullRequest(ctx, credential, invocation.Scope.Repository.Owner, invocation.Scope.Repository.Name,
 		int(invocation.Scope.PullRequest.Number))
 	if err != nil {
-		return nil, ErrToolDependency
+		return nil, mcp.ErrToolDependency
 	}
 	if !matchesScopedPullRequest(current, invocation.Scope) {
-		return nil, ErrToolPrecondition
+		return nil, mcp.ErrToolPrecondition
 	}
-	files, err := backend.github.ListPullRequestFiles(ctx, credential, invocation.Scope.Repository.Owner, invocation.Scope.Repository.Name,
+	files, err := provider.github.ListPullRequestFiles(ctx, credential, invocation.Scope.Repository.Owner, invocation.Scope.Repository.Name,
 		int(invocation.Scope.PullRequest.Number))
 	if err != nil {
-		return nil, ErrToolDependency
+		return nil, mcp.ErrToolDependency
 	}
 	if !reviewCommentsMatchFiles(arguments.Comments, files) {
-		return nil, ErrToolPrecondition
+		return nil, mcp.ErrToolPrecondition
 	}
 	signedBody := githubapi.AppendSignature(arguments.Body, footer)
 	reviewBody, err := githubapi.EnsureMarker(signedBody, githubapi.Marker{
 		WorkflowID: invocation.Scope.WorkflowID, AgentParticipantID: invocation.Scope.AgentParticipantID, OperationID: invocation.OperationID,
 	})
 	if err != nil {
-		return nil, ErrInvalidInvocation
+		return nil, mcp.ErrInvalidInvocation
 	}
 	if err := githubapi.CheckFinalBodyLength(reviewBody); err != nil {
-		return nil, ErrInvalidInvocation
+		return nil, mcp.ErrInvalidInvocation
 	}
 	comments := make([]githubapi.ReviewCommentRequest, len(arguments.Comments))
 	for index, comment := range arguments.Comments {
@@ -743,7 +742,7 @@ func (backend *ProductionBackend) submitReview(ctx context.Context, invocation I
 			StartLine: comment.StartLine, StartSide: comment.StartSide,
 		}
 	}
-	review, err := backend.github.SubmitReview(ctx, credential, invocation.Scope.Repository.Owner, invocation.Scope.Repository.Name,
+	review, err := provider.github.SubmitReview(ctx, credential, invocation.Scope.Repository.Owner, invocation.Scope.Repository.Name,
 		int(invocation.Scope.PullRequest.Number), githubapi.ReviewRequest{
 			Body: reviewBody, CommitID: invocation.Scope.HeadSHA, Event: arguments.Event, Comments: comments,
 		})
@@ -755,7 +754,7 @@ func (backend *ProductionBackend) submitReview(ctx context.Context, invocation I
 		expectedState = "CHANGES_REQUESTED"
 	}
 	if review.ID <= 0 || review.NodeID == "" || review.User.ID <= 0 || review.CommitID != invocation.Scope.HeadSHA || review.State != expectedState || review.HTMLURL == "" {
-		return nil, OutcomeUnknown(ErrToolPrecondition)
+		return nil, mcp.OutcomeUnknown(mcp.ErrToolPrecondition)
 	}
 	return json.Marshal(struct {
 		ReviewID int64  `json:"review_id"`
@@ -965,12 +964,12 @@ func validReviewDiffDecimal(value string) bool {
 	return true
 }
 
-func operationMarker(invocation Invocation) (string, error) {
+func operationMarker(invocation mcp.Invocation) (string, error) {
 	marker, err := githubapi.RenderMarker(githubapi.Marker{
 		WorkflowID: invocation.Scope.WorkflowID, AgentParticipantID: invocation.Scope.AgentParticipantID, OperationID: invocation.OperationID,
 	})
 	if err != nil {
-		return "", ErrInvalidInvocation
+		return "", mcp.ErrInvalidInvocation
 	}
 	return marker, nil
 }
@@ -985,7 +984,7 @@ func markerFree(body string) bool {
 // public schema rejects it at the gateway); only gateway-persisted
 // reservations reach the backend with it present. Identity comparison shares
 // the store's canonical interpretation via store.WithoutReservationSignature.
-func stripReservedSignatureArgument(invocation Invocation) json.RawMessage {
+func stripReservedSignatureArgument(invocation mcp.Invocation) json.RawMessage {
 	if !signedPublicationTool(invocation.Name) {
 		return invocation.Arguments
 	}
@@ -1001,28 +1000,28 @@ func stripReservedSignatureArgument(invocation Invocation) json.RawMessage {
 // against, including an explicitly empty footer for legacy unsigned
 // reservations reused across turns. Without one (direct calls only), it is
 // derived from the validated scope identity, rejecting a missing name.
-func (backend *ProductionBackend) reservedFooter(scope ToolScope, args json.RawMessage) (string, error) {
+func (provider *Provider) reservedFooter(scope mcp.ToolScope, args json.RawMessage) (string, error) {
 	var object map[string]json.RawMessage
 	if json.Unmarshal(args, &object) == nil {
 		if raw, ok := object["signature"]; ok {
 			var footer string
 			if json.Unmarshal(raw, &footer) != nil {
-				return "", ErrInvalidInvocation
+				return "", mcp.ErrInvalidInvocation
 			}
 			return footer, nil
 		}
 	}
 	if scope.AgentProfileName == "" {
-		return "", ErrInvalidInvocation
+		return "", mcp.ErrInvalidInvocation
 	}
-	return githubapi.RenderSignature(scope.AgentProfileName, backend.displayName(scope)), nil
+	return githubapi.RenderSignature(scope.AgentProfileName, provider.displayName(scope)), nil
 }
 
-func (backend *ProductionBackend) displayName(scope ToolScope) string {
+func (provider *Provider) displayName(scope mcp.ToolScope) string {
 	if scope.RoleDisplayName != "" {
 		return scope.RoleDisplayName
 	}
-	if metadata, ok := backend.roleCatalog.Lookup(role.ID(scope.Role)); ok && metadata.DisplayName != "" {
+	if metadata, ok := provider.roleCatalog.Lookup(role.ID(scope.Role)); ok && metadata.DisplayName != "" {
 		return metadata.DisplayName
 	}
 	return string(scope.Role)
@@ -1030,14 +1029,14 @@ func (backend *ProductionBackend) displayName(scope ToolScope) string {
 
 func checkSignedBodyLength(signedBody, marker string) error {
 	if err := githubapi.CheckPostedBodyLength(signedBody, marker); err != nil {
-		return ErrInvalidInvocation
+		return mcp.ErrInvalidInvocation
 	}
 	return nil
 }
 
 func encodeCommentResult(comment githubapi.IssueComment) (json.RawMessage, error) {
 	if comment.ID <= 0 || comment.NodeID == "" || comment.HTMLURL == "" {
-		return nil, OutcomeUnknown(ErrToolPrecondition)
+		return nil, mcp.OutcomeUnknown(mcp.ErrToolPrecondition)
 	}
 	return json.Marshal(struct {
 		CommentID int64  `json:"comment_id"`
@@ -1047,32 +1046,32 @@ func encodeCommentResult(comment githubapi.IssueComment) (json.RawMessage, error
 }
 
 func classifyGitHubMutationError(err error) error {
-	if IsOutcomeUnknown(err) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, githubapi.ErrInvalidAPIResponse) {
-		return OutcomeUnknown(ErrToolDependency)
+	if mcp.IsOutcomeUnknown(err) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, githubapi.ErrInvalidAPIResponse) {
+		return mcp.OutcomeUnknown(mcp.ErrToolDependency)
 	}
 	var transient *githubapi.TransientError
 	var transport net.Error
 	if errors.As(err, &transient) || errors.As(err, &transport) {
-		return OutcomeUnknown(ErrToolDependency)
+		return mcp.OutcomeUnknown(mcp.ErrToolDependency)
 	}
 	return githubMutationFailure(err)
 }
 
-func (backend *ProductionBackend) currentPublishedHead(scope ToolScope) string {
+func (provider *Provider) currentPublishedHead(scope mcp.ToolScope) string {
 	turnKey := publicationTurnKey(scope)
-	backend.publicationMutex.Lock()
-	defer backend.publicationMutex.Unlock()
-	if progress, ok := backend.publishedHeads[turnKey]; ok {
+	provider.publicationMutex.Lock()
+	defer provider.publicationMutex.Unlock()
+	if progress, ok := provider.publishedHeads[turnKey]; ok {
 		return progress.head
 	}
 	return scope.HeadSHA
 }
 
-func (backend *ProductionBackend) currentPullRequest(scope ToolScope) *PullRequestScope {
+func (provider *Provider) currentPullRequest(scope mcp.ToolScope) *mcp.PullRequestScope {
 	turnKey := publicationTurnKey(scope)
-	backend.publicationMutex.Lock()
-	defer backend.publicationMutex.Unlock()
-	progress, ok := backend.publishedHeads[turnKey]
+	provider.publicationMutex.Lock()
+	defer provider.publicationMutex.Unlock()
+	progress, ok := provider.publishedHeads[turnKey]
 	if !ok || progress.pullRequest == nil {
 		return nil
 	}
@@ -1080,33 +1079,33 @@ func (backend *ProductionBackend) currentPullRequest(scope ToolScope) *PullReque
 	return &pullRequest
 }
 
-func (backend *ProductionBackend) recordOpenedPullRequest(scope ToolScope, pullRequest githubapi.PullRequest) {
+func (provider *Provider) recordOpenedPullRequest(scope mcp.ToolScope, pullRequest githubapi.PullRequest) {
 	turnKey := publicationTurnKey(scope)
-	backend.publicationMutex.Lock()
-	defer backend.publicationMutex.Unlock()
-	progress, ok := backend.publishedHeads[turnKey]
+	provider.publicationMutex.Lock()
+	defer provider.publicationMutex.Unlock()
+	progress, ok := provider.publishedHeads[turnKey]
 	if !ok {
 		progress = publicationHead{head: scope.HeadSHA}
 	}
 	progress.head = pullRequest.Head.SHA
 	progress.branchExists = true
-	progress.pullRequest = &PullRequestScope{ID: pullRequest.ID, Number: int64(pullRequest.Number)}
-	backend.publishedHeads[turnKey] = progress
+	progress.pullRequest = &mcp.PullRequestScope{ID: pullRequest.ID, Number: int64(pullRequest.Number)}
+	provider.publishedHeads[turnKey] = progress
 }
 
-func publicationTurnKey(scope ToolScope) publicationTurn {
+func publicationTurnKey(scope mcp.ToolScope) publicationTurn {
 	return publicationTurn{assignmentID: scope.AgentParticipantID, turnID: scope.AgentTurnID, epoch: scope.ExecutionEpoch}
 }
 
-func (backend *ProductionBackend) publishChanges(ctx context.Context, invocation Invocation, credential string) (json.RawMessage, error) {
+func (provider *Provider) publishChanges(ctx context.Context, invocation mcp.Invocation, credential string, recordProposedTip func(context.Context, string) error) (json.RawMessage, error) {
 	turnKey := publicationTurnKey(invocation.Scope)
-	lock := backend.publicationLock(turnKey)
+	lock := provider.publicationLock(turnKey)
 	lock.Lock()
 	defer lock.Unlock()
 
-	backend.publicationMutex.Lock()
-	progress, exists := backend.publishedHeads[turnKey]
-	backend.publicationMutex.Unlock()
+	provider.publicationMutex.Lock()
+	progress, exists := provider.publishedHeads[turnKey]
+	provider.publicationMutex.Unlock()
 	if !exists {
 		progress = publicationHead{head: invocation.Scope.HeadSHA, branchExists: invocation.Scope.PullRequest != nil || invocation.Scope.BranchExists}
 	}
@@ -1114,16 +1113,16 @@ func (backend *ProductionBackend) publishChanges(ctx context.Context, invocation
 	if progress.branchExists {
 		expectedOldHead = progress.head
 	}
-	repositoryURL, err := backend.remoteBase.RepositoryURL(invocation.Scope.Repository.Owner, invocation.Scope.Repository.Name)
+	repositoryURL, err := provider.remoteBase.RepositoryURL(invocation.Scope.Repository.Owner, invocation.Scope.Repository.Name)
 	if err != nil {
-		return nil, ErrInvalidInvocation
+		return nil, mcp.ErrInvalidInvocation
 	}
-	result, err := backend.publisher.Publish(ctx, workspace.Publication{
+	result, err := provider.publisher.Publish(ctx, workspace.Publication{
 		AssignmentID:  invocation.Scope.AgentParticipantID,
 		RepositoryURL: repositoryURL,
 		Credential:    credential, BaseRevision: progress.head, ExpectedOldHead: expectedOldHead,
 		Branch: invocation.Scope.Branch, DefaultBranch: invocation.Scope.DefaultBranch,
-		RecordProposedTip: invocation.recordProposedTip,
+		RecordProposedTip: recordProposedTip,
 		Capture: execution.CaptureRequest{Workspace: execution.WorkspaceRef{Key: execution.Key{
 			RuntimeProfileName: invocation.Scope.RuntimeProfileName, RuntimeProfileVersion: invocation.Scope.RuntimeProfileVersion,
 			AssignmentID: invocation.Scope.AgentParticipantID, AgentSessionID: invocation.Scope.AgentSessionID,
@@ -1132,7 +1131,7 @@ func (backend *ProductionBackend) publishChanges(ctx context.Context, invocation
 	})
 	if err != nil {
 		if errors.Is(err, workspace.ErrPushRejected) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return nil, OutcomeUnknown(ErrToolDependency)
+			return nil, mcp.OutcomeUnknown(mcp.ErrToolDependency)
 		}
 		if errors.Is(err, workspace.ErrUnexpectedHead) {
 			return nil, publicationHeadFailure(err)
@@ -1149,13 +1148,13 @@ func (backend *ProductionBackend) publishChanges(ctx context.Context, invocation
 		return nil, mutationFailure{code: "publication_dependency_failed", message: "publication could not be prepared"}
 	}
 	if !validRevision(result.Head) || result.Changed && result.Head == progress.head || !result.Changed && result.Head != progress.head {
-		return nil, OutcomeUnknown(ErrToolPrecondition)
+		return nil, mcp.OutcomeUnknown(mcp.ErrToolPrecondition)
 	}
 	progress.head = result.Head
 	progress.branchExists = progress.branchExists || result.Changed
-	backend.publicationMutex.Lock()
-	backend.publishedHeads[turnKey] = progress
-	backend.publicationMutex.Unlock()
+	provider.publicationMutex.Lock()
+	provider.publishedHeads[turnKey] = progress
+	provider.publicationMutex.Unlock()
 	return json.Marshal(struct {
 		Head    string `json:"head"`
 		Branch  string `json:"branch"`
@@ -1163,66 +1162,61 @@ func (backend *ProductionBackend) publishChanges(ctx context.Context, invocation
 	}{Head: result.Head, Branch: invocation.Scope.Branch, Changed: result.Changed})
 }
 
-func (backend *ProductionBackend) publicationLock(turnKey publicationTurn) *sync.Mutex {
-	backend.publicationMutex.Lock()
-	defer backend.publicationMutex.Unlock()
-	lock := backend.publicationLocks[turnKey]
+func (provider *Provider) publicationLock(turnKey publicationTurn) *sync.Mutex {
+	provider.publicationMutex.Lock()
+	defer provider.publicationMutex.Unlock()
+	lock := provider.publicationLocks[turnKey]
 	if lock == nil {
 		lock = &sync.Mutex{}
-		backend.publicationLocks[turnKey] = lock
+		provider.publicationLocks[turnKey] = lock
 	}
 	return lock
 }
 
-func (backend *ProductionBackend) validateMutationReplay(invocation Invocation, source store.MutationReservation) (ToolDefinition, error) {
-	tool, err := backend.validateInvocation(invocation)
-	if err != nil || tool.Class != MutationTool || source.State != store.MutationSucceeded ||
+func (provider *Provider) validateMutationReplay(invocation mcp.Invocation, source store.MutationReservation) (mcp.ToolDefinition, error) {
+	tool, err := provider.validateInvocation(invocation)
+	if err != nil || tool.Class != mcp.MutationTool || source.State != store.MutationSucceeded ||
 		source.ID == "" || invocation.OperationID != source.ID || source.AgentTurnID == "" ||
 		source.AgentTurnID == invocation.Scope.AgentTurnID || source.ExecutionEpoch <= 0 ||
-		source.ToolName != invocation.Name || !validOperationID(source.OperationID) {
-		return ToolDefinition{}, ErrInvalidInvocation
+		source.ToolName != invocation.Name || !mcp.ValidOperationID(source.OperationID) {
+		return mcp.ToolDefinition{}, mcp.ErrInvalidInvocation
 	}
-	operationID, err := requiredStringArgument(invocation.Arguments, "operation_id")
+	operationID, err := mcp.OperationIDArgument(invocation.Arguments)
 	if err != nil || operationID != source.OperationID {
-		return ToolDefinition{}, ErrInvalidInvocation
+		return mcp.ToolDefinition{}, mcp.ErrInvalidInvocation
 	}
-	request, err := canonicalJSON(source.Request)
+	request, err := mcp.CanonicalJSON(source.Request)
 	if err != nil || !bytes.Equal(request, source.Request) || !bytes.Equal(request, invocation.Arguments) {
-		return ToolDefinition{}, ErrInvalidInvocation
+		return mcp.ToolDefinition{}, mcp.ErrInvalidInvocation
 	}
-	result, err := canonicalJSON(source.Result)
+	result, err := mcp.CanonicalJSON(source.Result)
 	var object map[string]json.RawMessage
 	if err != nil || json.Unmarshal(result, &object) != nil || len(object) == 0 {
-		return ToolDefinition{}, ErrToolPrecondition
+		return mcp.ToolDefinition{}, mcp.ErrToolPrecondition
 	}
 	expected := replayMetadataForScope(invocation.Name, invocation.Scope)
-	if invocation.Name == ToolRequestReview && source.ExternalService == "omnigrex" {
+	if invocation.Name == mcp.ToolRequestReview && source.ExternalService == "omnigrex" {
 		// Completed pre-publication handoffs remain historical internal intents.
 		expected.ExternalService = "omnigrex"
 	}
 	if invocation.Mutation.ExternalService != source.ExternalService || invocation.Mutation.ExternalResourceID != source.ExternalResourceID ||
 		invocation.Mutation.ExpectedSHA != source.ExpectedSHA || source.ExternalService != expected.ExternalService ||
 		source.ExternalResourceID != expected.ExternalResourceID {
-		return ToolDefinition{}, ErrToolPrecondition
+		return mcp.ToolDefinition{}, mcp.ErrToolPrecondition
 	}
-	// A definite request rejection is historical request evidence, not an
-	// effect bound to the retry checkout. All source/request/resource checks
-	// above still apply; restoring it grants no publication progress or head
-	// freshness (RestoreMutationReplay returns before publication restoration).
-	requestRejection := invocation.Name == ToolRequestClarification && collaboration.IsRequestRejection(source.Result)
-	publicationMutation := invocation.Name == ToolPublishChanges || invocation.Name == ToolOpenPR || invocation.Name == ToolRequestReview
+	publicationMutation := invocation.Name == mcp.ToolPublishChanges || invocation.Name == mcp.ToolOpenPR || invocation.Name == mcp.ToolRequestReview
 	if publicationMutation {
 		if !validRevision(source.ExpectedSHA) {
-			return ToolDefinition{}, ErrToolPrecondition
+			return mcp.ToolDefinition{}, mcp.ErrToolPrecondition
 		}
-	} else if !requestRejection && source.ExpectedSHA != expected.ExpectedSHA {
-		return ToolDefinition{}, ErrToolPrecondition
+	} else if source.ExpectedSHA != expected.ExpectedSHA {
+		return mcp.ToolDefinition{}, mcp.ErrToolPrecondition
 	}
 	return tool, nil
 }
 
 func mutationReplayFingerprint(source store.MutationReservation) [sha256.Size]byte {
-	result, _ := canonicalJSON(source.Result)
+	result, _ := mcp.CanonicalJSON(source.Result)
 	encoded, _ := json.Marshal(struct {
 		AgentTurnID        string          `json:"agent_turn_id"`
 		ExecutionEpoch     int64           `json:"execution_epoch"`
@@ -1239,49 +1233,39 @@ func mutationReplayFingerprint(source store.MutationReservation) [sha256.Size]by
 	return sha256.Sum256(encoded)
 }
 
-func replayMetadataForScope(tool string, scope ToolScope) MutationMetadata {
-	metadata := MutationMetadata{ExternalService: "github"}
+func replayMetadataForScope(tool string, scope mcp.ToolScope) mcp.MutationMetadata {
+	metadata := mcp.MutationMetadata{ExternalService: "github"}
 	switch tool {
-	case ToolPublishChanges:
+	case mcp.ToolPublishChanges:
 		metadata.ExternalService = "git"
 		metadata.ExternalResourceID = fmt.Sprintf("%d:%s", scope.Repository.ID, scope.Branch)
 		metadata.ExpectedSHA = scope.HeadSHA
-	case ToolOpenPR:
+	case mcp.ToolOpenPR:
 		metadata.ExternalResourceID = fmt.Sprintf("%d:%s:%s", scope.Repository.ID, scope.Branch, scope.DefaultBranch)
 		metadata.ExpectedSHA = scope.HeadSHA
-	case ToolRequestReview:
+	case mcp.ToolRequestReview:
 		metadata.ExternalResourceID = fmt.Sprintf("%d:%s", scope.Repository.ID, scope.Branch)
 		metadata.ExpectedSHA = scope.HeadSHA
-	case ToolConfirmPriorTerminalIntent:
-		metadata.ExternalService = "omnigrex"
-		metadata.ExternalResourceID = scope.WorkflowID
-		metadata.ExpectedSHA = scope.HeadSHA
-	case ToolAssessHumanInput, ToolCompletePlanning, ToolPublishPlanCheckpoint, ToolRequestClarification, ToolResolveClarification, ToolReportBlocked:
-		metadata.ExternalService = "omnigrex"
-		metadata.ExternalResourceID = scope.WorkflowID
-		if tool == ToolRequestClarification {
-			metadata.ExpectedSHA = scope.HeadSHA
-		}
-	case ToolSubmitReview, ToolCommentOnPullRequest:
+	case mcp.ToolSubmitReview, mcp.ToolCommentOnPullRequest:
 		if scope.PullRequest != nil {
 			metadata.ExternalResourceID = fmt.Sprintf("%d:%d", scope.Repository.ID, scope.PullRequest.ID)
 		}
 		metadata.ExpectedSHA = scope.HeadSHA
-	case ToolCommentOnIssue:
+	case mcp.ToolCommentOnIssue:
 		metadata.ExternalResourceID = fmt.Sprintf("%d:%d", scope.Repository.ID, scope.Issue.ID)
 	}
 	return metadata
 }
 
-func restoredPullRequest(raw json.RawMessage, expectedHead string, scope ToolScope) (*PullRequestScope, string, bool) {
+func restoredPullRequest(raw json.RawMessage, expectedHead string, scope mcp.ToolScope) (*mcp.PullRequestScope, string, bool) {
 	result, err := publication.DecodeOpenResult(raw)
 	if err != nil || result.HeadSHA != expectedHead || result.RepositoryID != scope.Repository.ID || result.RepositoryOwner != scope.Repository.Owner || result.RepositoryName != scope.Repository.Name || result.HeadRef != scope.Branch || result.BaseRef != scope.DefaultBranch {
 		return nil, "", false
 	}
-	return &PullRequestScope{ID: result.PullRequestID, Number: result.Number}, result.HeadSHA, true
+	return &mcp.PullRequestScope{ID: result.PullRequestID, Number: result.Number}, result.HeadSHA, true
 }
 
-func sameOrMissingPullRequest(current, restored *PullRequestScope) bool {
+func sameOrMissingPullRequest(current, restored *mcp.PullRequestScope) bool {
 	return current == nil || restored != nil && *current == *restored
 }
 
@@ -1291,33 +1275,46 @@ func decodeExactResult(raw json.RawMessage, destination any) bool {
 	return decoder.Decode(destination) == nil && decoder.Decode(&struct{}{}) == io.EOF
 }
 
-func (backend *ProductionBackend) validateInvocation(invocation Invocation) (ToolDefinition, error) {
+func (provider *Provider) validateInvocation(invocation mcp.Invocation) (mcp.ToolDefinition, error) {
 	tool, found := definition(invocation.Name)
-	policy, policyFound := backend.policies.Lookup(invocation.Scope.Role)
-	if !found || !policyFound || tool.Class != invocation.Class || !slices.Contains(policy.MCPTools, invocation.Name) {
-		return ToolDefinition{}, ErrToolNotAuthorized
+	if !found {
+		return mcp.ToolDefinition{}, mcp.ErrToolNotAuthorized
+	}
+	if err := provider.ValidateInvocation(invocation, tool); err != nil {
+		return mcp.ToolDefinition{}, err
+	}
+	return tool, nil
+}
+
+// ValidateInvocation applies the provider's Role Policy and GitHub scope
+// validation to one invocation of tool. A tool of another group that observes
+// GitHub through Observe validates its invocations with it first.
+func (provider *Provider) ValidateInvocation(invocation mcp.Invocation, tool mcp.ToolDefinition) error {
+	policy, policyFound := provider.policies.Lookup(invocation.Scope.Role)
+	if tool.Name != invocation.Name || !policyFound || tool.Class != invocation.Class || !slices.Contains(policy.MCPTools, invocation.Name) {
+		return mcp.ErrToolNotAuthorized
 	}
 	// The signature footer is server-owned: the gateway persists it in the
 	// reservation after validating agent input, so it is kept out of the
 	// public tool schema and stripped before input validation. Publication
 	// below uses the reservation value verbatim.
-	if ValidateArguments(stripReservedSignatureArgument(invocation), tool.InputSchema) != nil || !validToolScope(policy, invocation.Scope) {
-		return ToolDefinition{}, ErrInvalidInvocation
+	if mcp.ValidateArguments(stripReservedSignatureArgument(invocation), tool.InputSchema) != nil || !validToolScope(policy, invocation.Scope) {
+		return mcp.ErrInvalidInvocation
 	}
 	if !scopeAllowsBackendTool(invocation.Scope, invocation.Name) {
-		return ToolDefinition{}, ErrToolPrecondition
+		return mcp.ErrToolPrecondition
 	}
-	if tool.Class == MutationTool {
-		if _, err := requiredStringArgument(invocation.Arguments, "operation_id"); err != nil || !validOperationID(invocation.OperationID) {
-			return ToolDefinition{}, ErrInvalidInvocation
+	if tool.Class == mcp.MutationTool {
+		if _, err := mcp.OperationIDArgument(invocation.Arguments); err != nil || !mcp.ValidOperationID(invocation.OperationID) {
+			return mcp.ErrInvalidInvocation
 		}
 	} else if invocation.OperationID != "" {
-		return ToolDefinition{}, ErrInvalidInvocation
+		return mcp.ErrInvalidInvocation
 	}
-	return tool, nil
+	return nil
 }
 
-func validToolScope(policy role.Policy, scope ToolScope) bool {
+func validToolScope(policy role.Policy, scope mcp.ToolScope) bool {
 	valid := scope.WorkflowID != "" && scope.AgentParticipantID != "" && scope.AgentSessionID != "" && scope.AgentTurnID != "" &&
 		scope.ExecutionEpoch > 0 && policy.Role == scope.Role &&
 		scope.Repository.ID > 0 && validRepositoryPart(scope.Repository.Owner) && validRepositoryPart(scope.Repository.Name) &&
@@ -1348,69 +1345,69 @@ func validRevision(value string) bool {
 	return true
 }
 
-func scopeAllowsBackendTool(scope ToolScope, tool string) bool {
+func scopeAllowsBackendTool(scope mcp.ToolScope, tool string) bool {
 	switch tool {
-	case ToolSubmitReview, ToolCommentOnPullRequest:
+	case mcp.ToolSubmitReview, mcp.ToolCommentOnPullRequest:
 		return scope.PullRequest != nil && scope.PullRequest.ID > 0 && scope.PullRequest.Number > 0 && scope.PullRequest.Number <= int64(^uint(0)>>1)
-	case ToolOpenPR:
+	case mcp.ToolOpenPR:
 		return scope.PullRequest == nil
 	default:
 		return true
 	}
 }
 
-func matchesScopedPullRequest(pullRequest githubapi.PullRequest, scope ToolScope) bool {
+func matchesScopedPullRequest(pullRequest githubapi.PullRequest, scope mcp.ToolScope) bool {
 	return scope.PullRequest != nil && pullRequest.ID == scope.PullRequest.ID && int64(pullRequest.Number) == scope.PullRequest.Number &&
 		pullRequest.Head.SHA == scope.HeadSHA && pullRequest.Head.Ref == scope.Branch && pullRequest.Base.Ref == scope.DefaultBranch
 }
 
-func (backend *ProductionBackend) credential(ctx context.Context, tool string, roleID role.ID, repository RepositoryScope) (string, error) {
+func (provider *Provider) credential(ctx context.Context, tool string, roleID role.ID, repository mcp.RepositoryScope) (string, error) {
 	var credential string
 	var err error
-	policy, ok := backend.policies.Lookup(roleID)
+	policy, ok := provider.policies.Lookup(roleID)
 	if !ok {
-		return "", ErrToolDependency
+		return "", mcp.ErrToolDependency
 	}
 	authority, granted := policy.CredentialAuthorityForTool(tool)
 	if !granted {
-		return "", ErrToolDependency
+		return "", mcp.ErrToolDependency
 	}
 	if authority == role.ReviewerAuthority {
-		credential, err = backend.credentials.ReviewerCredential(ctx, repository)
+		credential, err = provider.credentials.ReviewerCredential(ctx, repository)
 	} else {
-		credential, err = backend.credentials.DeveloperCredential(ctx, repository)
+		credential, err = provider.credentials.DeveloperCredential(ctx, repository)
 	}
 	if err != nil || credential == "" {
 		if reason := githubapi.CancellationReason(err); reason != "" {
 			return "", githubReadError{failure: readFailure{code: reason, stage: "credential_acquisition", reason: reason}}
 		}
-		return "", ErrToolDependency
+		return "", mcp.ErrToolDependency
 	}
 	for _, character := range credential {
 		if character > unicode.MaxASCII || unicode.IsSpace(character) || unicode.IsControl(character) {
-			return "", ErrToolDependency
+			return "", mcp.ErrToolDependency
 		}
 	}
 	return credential, nil
 }
 
-func (backend *ProductionBackend) String() string {
-	return fmt.Sprintf("production MCP backend for %s", backend.remoteBase.String())
+func (provider *Provider) String() string {
+	return fmt.Sprintf("GitHub capability provider for %s", provider.remoteBase.String())
 }
 
-func (backend *ProductionBackend) GoString() string {
-	return "mcp.ProductionBackend{dependencies:<redacted>}"
+func (provider *Provider) GoString() string {
+	return "github.Provider{dependencies:<redacted>}"
 }
 
 // PR collection reads reject unrelated external pushes rather than silently
 // returning collaboration state for an unqualified head.
-func (backend *ProductionBackend) verifyReadPullRequest(ctx context.Context, credential string, scope ToolScope) error {
-	pr, err := backend.github.GetPullRequest(ctx, credential, scope.Repository.Owner, scope.Repository.Name, int(scope.PullRequest.Number))
+func (provider *Provider) verifyReadPullRequest(ctx context.Context, credential string, scope mcp.ToolScope) error {
+	pr, err := provider.github.GetPullRequest(ctx, credential, scope.Repository.Owner, scope.Repository.Name, int(scope.PullRequest.Number))
 	if err != nil {
 		return newGitHubReadError(err)
 	}
 	if !matchesScopedPullRequest(pr, scope) {
-		return ErrToolPrecondition
+		return mcp.ErrToolPrecondition
 	}
 	return nil
 }

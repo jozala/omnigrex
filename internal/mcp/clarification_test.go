@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/jozala/omnigrex/internal/role"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -14,7 +13,9 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
@@ -67,7 +68,7 @@ func TestSignedClarificationPublishesBeforeReturningWaiting(t *testing.T) {
 		t.Run(string(role), func(t *testing.T) {
 			ledger := &clarificationLedger{}
 			api := &backendGitHub{}
-			backend, err := newLegacyToolBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: &backendCredentials{developer: "developer-secret"}, Publisher: &backendPublisher{}, Workflow: mcp.LedgerWorkflowMutations{}}, ledger)
+			backend, err := newLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &backendCredentials{developer: "developer-secret"}, Publisher: &backendPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}}, ledger)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -105,7 +106,7 @@ func TestClarificationLostPublicationResponseReconcilesWithoutAnotherPost(t *tes
 	ledger := &clarificationLedger{}
 	api := &clarificationLostGitHub{backendGitHub: &backendGitHub{}}
 	credentials := &backendCredentials{developer: "developer-secret"}
-	backend, err := newLegacyToolBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: credentials, Publisher: &backendPublisher{}, Workflow: mcp.LedgerWorkflowMutations{}}, ledger)
+	backend, err := newLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: credentials, Publisher: &backendPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +115,7 @@ func TestClarificationLostPublicationResponseReconcilesWithoutAnotherPost(t *tes
 	if !mcp.IsOutcomeUnknown(err) || ledger.published {
 		t.Fatalf("uncertain publication acted delivered: %t %v", ledger.published, err)
 	}
-	reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: api, Credentials: credentials, Publications: &reconciliationPublications{}, Clarifications: ledger})
+	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: api, Credentials: credentials, Publications: &reconciliationPublications{}, Clarifications: ledger})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,12 +123,12 @@ func TestClarificationLostPublicationResponseReconcilesWithoutAnotherPost(t *tes
 	mutation.ExternalResourceID = "9123:456"
 	api.tamper = true
 	result, err := reconciler.Reconcile(context.Background(), reconciliationContext(), mutation)
-	if err != nil || result.Disposition != mcp.ReconciliationUnresolved || ledger.published {
+	if err != nil || result.Disposition != mcpgithub.ReconciliationUnresolved || ledger.published {
 		t.Fatalf("changed question was accepted: %+v %v", result, err)
 	}
 	api.tamper = false
 	result, err = reconciler.Reconcile(context.Background(), reconciliationContext(), mutation)
-	if err != nil || result.Disposition != mcp.ReconciliationFound || !ledger.published || api.posts != 1 || !strings.Contains(string(result.Outcome.Result), ledger.round.ID) {
+	if err != nil || result.Disposition != mcpgithub.ReconciliationFound || !ledger.published || api.posts != 1 || !strings.Contains(string(result.Outcome.Result), ledger.round.ID) {
 		t.Fatalf("recovery=%+v %v posts=%d", result, err, api.posts)
 	}
 }
@@ -153,7 +154,7 @@ func TestClarificationMCPUsesAlternatePublisherForExecutionAndRecovery(t *testin
 	publisher := &alternateClarificationPublisher{}
 	// These are required by other backend tools, but must not be used by clarification.
 	api := &backendGitHub{}
-	backend, err := newLegacyToolBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: &backendCredentials{}, Publisher: &backendPublisher{}, Workflow: mcp.LedgerWorkflowMutations{}, ClarificationPublisher: publisher}, ledger)
+	backend, err := newLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &backendCredentials{}, Publisher: &backendPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, ClarificationPublisher: publisher}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,12 +164,12 @@ func TestClarificationMCPUsesAlternatePublisherForExecutionAndRecovery(t *testin
 		t.Fatal("alternate delivery touched GitHub", err)
 	}
 	ledger.published = false
-	reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: api, Credentials: &backendCredentials{}, Publications: &reconciliationPublications{}, Clarifications: ledger, ClarificationPublisher: publisher})
+	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: api, Credentials: &backendCredentials{}, Publications: &reconciliationPublications{}, Clarifications: ledger, ClarificationPublisher: publisher})
 	if err != nil {
 		t.Fatal(err)
 	}
 	result, err := reconciler.Reconcile(context.Background(), reconciliationContext(), reconciliationMutation(mcp.ToolRequestClarification, string(request)))
-	if err != nil || result.Disposition != mcp.ReconciliationFound || !ledger.published || publisher.posts != 1 {
+	if err != nil || result.Disposition != mcpgithub.ReconciliationFound || !ledger.published || publisher.posts != 1 {
 		t.Fatal(result, err)
 	}
 }
@@ -180,7 +181,7 @@ func (f *clarificationLedger) GetCollaborationRecord(_ context.Context, _, _, _,
 	return collaboration.RecordPage{Content: "second record, second chunk", Index: index, Total: 2}, nil
 }
 func TestCollaborationReadAdmitsNonzeroRecordAndChunkOffsets(t *testing.T) {
-	backend, err := newLegacyToolBackend(mcp.ProductionBackendConfig{GitHub: &backendGitHub{}, Credentials: &backendCredentials{}, Publisher: &backendPublisher{}, Workflow: mcp.LedgerWorkflowMutations{}}, &clarificationLedger{})
+	backend, err := newLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: &backendGitHub{}, Credentials: &backendCredentials{}, Publisher: &backendPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}}, &clarificationLedger{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +197,7 @@ func TestResolutionReconciliationMatchesIntentWithOrchestratorCoverage(t *testin
 	actual.ConsideredResponseIDs = []string{"A2", "A3"}
 	actual.OriginOperationID = reconciliationMutationID
 	ledger := &clarificationLedger{round: collaboration.Round{ID: "R1", ParticipantID: "assignment-1", Resolutions: []collaboration.Resolution{actual}}}
-	reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &backendGitHub{}, Credentials: &backendCredentials{}, Publications: &reconciliationPublications{}, Clarifications: ledger})
+	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &backendGitHub{}, Credentials: &backendCredentials{}, Publications: &reconciliationPublications{}, Clarifications: ledger})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,12 +207,12 @@ func TestResolutionReconciliationMatchesIntentWithOrchestratorCoverage(t *testin
 	mutation.ExternalService = "omnigrex"
 	mutation.ExternalResourceID = scope.WorkflowID
 	result, err := reconciler.Reconcile(context.Background(), scope, mutation)
-	if err != nil || result.Disposition != mcp.ReconciliationFound {
+	if err != nil || result.Disposition != mcpgithub.ReconciliationFound {
 		t.Fatalf("derived coverage prevented exact intent recovery: %+v %v", result, err)
 	}
 	ledger.round.Resolutions[0].Explanation = "A different interpretation"
 	result, err = reconciler.Reconcile(context.Background(), scope, mutation)
-	if err != nil || result.Disposition != mcp.ReconciliationUnresolved {
+	if err != nil || result.Disposition != mcpgithub.ReconciliationUnresolved {
 		t.Fatalf("different interpretation reconciled: %+v %v", result, err)
 	}
 }
@@ -219,7 +220,7 @@ func TestResolutionReconciliationMatchesIntentWithOrchestratorCoverage(t *testin
 func TestResolutionRecoveryDoesNotBorrowIdenticalHistoricalEffect(t *testing.T) {
 	resolution := collaboration.Resolution{QuestionID: "Q1", ResponseIDs: []string{"A2"}, Explanation: "The explicit correction governs"}
 	ledger := &clarificationLedger{round: collaboration.Round{ID: "R1", ParticipantID: "assignment-1", Resolutions: []collaboration.Resolution{resolution}}}
-	reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &backendGitHub{}, Credentials: &backendCredentials{}, Publications: &reconciliationPublications{}, Clarifications: ledger})
+	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &backendGitHub{}, Credentials: &backendCredentials{}, Publications: &reconciliationPublications{}, Clarifications: ledger})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +232,7 @@ func TestResolutionRecoveryDoesNotBorrowIdenticalHistoricalEffect(t *testing.T) 
 	for _, origin := range []string{"", "00000000-0000-4000-8000-000000000111"} {
 		ledger.round.Resolutions[0].OriginOperationID = origin
 		result, err := reconciler.Reconcile(context.Background(), scope, mutation)
-		if err != nil || result.Disposition != mcp.ReconciliationUnresolved {
+		if err != nil || result.Disposition != mcpgithub.ReconciliationUnresolved {
 			t.Fatalf("new operation with no effect borrowed historical origin %q: %+v %v", origin, result, err)
 		}
 	}
@@ -239,7 +240,7 @@ func TestResolutionRecoveryDoesNotBorrowIdenticalHistoricalEffect(t *testing.T) 
 
 func TestResolveClarificationForwardsOrchestratorReservationIdentity(t *testing.T) {
 	ledger := &clarificationLedger{}
-	backend, err := newLegacyToolBackend(mcp.ProductionBackendConfig{GitHub: &backendGitHub{}, Credentials: &backendCredentials{}, Publisher: &backendPublisher{}, Workflow: mcp.LedgerWorkflowMutations{}}, ledger)
+	backend, err := newLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: &backendGitHub{}, Credentials: &backendCredentials{}, Publisher: &backendPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +278,7 @@ func TestResolutionRecoveryRequiresCompleteScopedBatchProof(t *testing.T) {
 				round.Resolutions[1].Explanation = "Different"
 			}
 			ledger := &clarificationLedger{round: round}
-			reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &backendGitHub{}, Credentials: &backendCredentials{}, Publications: &reconciliationPublications{}, Clarifications: ledger})
+			reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &backendGitHub{}, Credentials: &backendCredentials{}, Publications: &reconciliationPublications{}, Clarifications: ledger})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -287,9 +288,9 @@ func TestResolutionRecoveryRequiresCompleteScopedBatchProof(t *testing.T) {
 			mutation.ExternalService = "omnigrex"
 			mutation.ExternalResourceID = scope.WorkflowID
 			result, err := reconciler.Reconcile(context.Background(), scope, mutation)
-			expected := mcp.ReconciliationUnresolved
+			expected := mcpgithub.ReconciliationUnresolved
 			if scenario == "complete" {
-				expected = mcp.ReconciliationFound
+				expected = mcpgithub.ReconciliationFound
 			}
 			if err != nil || result.Disposition != expected {
 				t.Fatalf("batch proof = %+v %v; want %s", result, err, expected)
@@ -307,7 +308,7 @@ func TestPlannerQuestionRoundsAreBoundedBeforePublication(t *testing.T) {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			ledger := &clarificationLedger{limit: 5}
 			api := &backendGitHub{}
-			backend, err := newLegacyToolBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: &backendCredentials{developer: "developer-secret"}, Publisher: &backendPublisher{}, Workflow: mcp.LedgerWorkflowMutations{}, Policies: policies}, ledger)
+			backend, err := newLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &backendCredentials{developer: "developer-secret"}, Publisher: &backendPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Policies: policies}, ledger)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -355,7 +356,7 @@ func (f *rejectingResolutionLedger) ResolveClarification(_ context.Context, _, _
 func TestResolutionGatewayRejectionReplayAndCorrectedRequest(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	ledger := &rejectingResolutionLedger{}
-	backend, err := newLegacyToolBackend(mcp.ProductionBackendConfig{GitHub: &backendGitHub{}, Credentials: &backendCredentials{}, Publisher: &backendPublisher{}, Workflow: mcp.LedgerWorkflowMutations{}}, ledger)
+	backend, err := newLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: &backendGitHub{}, Credentials: &backendCredentials{}, Publisher: &backendPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,7 +413,7 @@ func (f *durableRejectionLedger) GetResolutionRejection(_ context.Context, _, pa
 }
 func TestResolutionRecoveryUsesExactDurableRejectionNotHistoryAbsence(t *testing.T) {
 	ledger := &durableRejectionLedger{rejection: &collaboration.ResolutionValidationError{Code: "response_not_valid_for_question", ResolutionIndex: 2, ResponseIndex: 1}}
-	reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &backendGitHub{}, Credentials: &backendCredentials{}, Publications: &reconciliationPublications{}, Clarifications: ledger})
+	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &backendGitHub{}, Credentials: &backendCredentials{}, Publications: &reconciliationPublications{}, Clarifications: ledger})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,12 +422,12 @@ func TestResolutionRecoveryUsesExactDurableRejectionNotHistoryAbsence(t *testing
 	mutation.ExternalService = "omnigrex"
 	mutation.ExternalResourceID = scope.WorkflowID
 	result, err := reconciler.Reconcile(context.Background(), scope, mutation)
-	if err != nil || result.Disposition != mcp.ReconciliationFound || !strings.Contains(string(result.Outcome.Result), `"recorded":false`) || strings.Contains(string(result.Outcome.Result), "origin_operation_id") {
+	if err != nil || result.Disposition != mcpgithub.ReconciliationFound || !strings.Contains(string(result.Outcome.Result), `"recorded":false`) || strings.Contains(string(result.Outcome.Result), "origin_operation_id") {
 		t.Fatal(result, err)
 	}
 	ledger.rejection = nil
 	result, err = reconciler.Reconcile(context.Background(), scope, mutation)
-	if err != nil || result.Disposition != mcp.ReconciliationUnresolved {
+	if err != nil || result.Disposition != mcpgithub.ReconciliationUnresolved {
 		t.Fatal("absence converted to rejection", result, err)
 	}
 }
@@ -443,7 +444,7 @@ func (f *rejectingRequestLedger) RequestClarification(context.Context, string, [
 func TestRequestGatewayKeepsUnknownErrorsMasked(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	ledger := &rejectingRequestLedger{}
-	backend, err := newLegacyToolBackend(mcp.ProductionBackendConfig{GitHub: &backendGitHub{}, Credentials: &backendCredentials{}, Publisher: &backendPublisher{}, Workflow: mcp.LedgerWorkflowMutations{}}, ledger)
+	backend, err := newLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: &backendGitHub{}, Credentials: &backendCredentials{}, Publisher: &backendPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}

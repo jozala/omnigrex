@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/store"
 )
 
@@ -27,7 +28,7 @@ func TestSucceededDefaultSnapshotRecoveryValidatesHistoricalReceipt(t *testing.T
 		m.Result, _ = json.Marshal(receipt)
 		r := newProductionReconciler(t, &reconciliationGitHub{}, &reconciliationPublications{})
 		got, err := r.Reconcile(t.Context(), scope, m)
-		if err != nil || got.Disposition != mcp.ReconciliationUnresolved || len(got.Outcome.Result) != 0 {
+		if err != nil || got.Disposition != mcpgithub.ReconciliationUnresolved || len(got.Outcome.Result) != 0 {
 			t.Fatalf("interrupted state %s inferred success: %+v %v", state, got, err)
 		}
 	}
@@ -100,7 +101,7 @@ func TestSucceededDefaultSnapshotRecoveryValidatesHistoricalReceipt(t *testing.T
 			reconciler := newProductionReconciler(t, api, &reconciliationPublications{})
 			result, err := reconciler.Reconcile(t.Context(), scope, m)
 			if valid {
-				if err != nil || result.Disposition != mcp.ReconciliationFound || string(result.Outcome.Result) != string(m.Result) {
+				if err != nil || result.Disposition != mcpgithub.ReconciliationFound || string(result.Outcome.Result) != string(m.Result) {
 					t.Fatalf("result=%+v err=%v", result, err)
 				}
 			} else if err == nil {

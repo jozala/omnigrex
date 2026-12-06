@@ -1,4 +1,4 @@
-package mcp_test
+package legacyworkflow_test
 
 import (
 	"context"
@@ -11,8 +11,45 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/workflow"
 )
+
+const (
+	reconciliationMutationID = "10000000-0000-4000-8000-000000000001"
+	reconciliationHeadSHA    = "0123456789abcdef0123456789abcdef01234567"
+)
+
+// reconciliationContext is the durable context of one unresolved mutation.
+func reconciliationContext() store.AgentTurnMutationReconciliationContext {
+	return store.AgentTurnMutationReconciliationContext{
+		WorkflowID: "workflow-1", Repository: store.AgentTurnRepository{ID: 9123, Owner: "acme", Name: "widgets"},
+		Issue: store.AgentTurnIssue{ID: 456, Number: 12}, Role: workflow.RoleDeveloper,
+		ChangeProposal: &store.AgentTurnChangeProposal{
+			ID: "proposal-1", PullRequestID: 654, PullRequestNumber: 23, BaseRef: "main",
+			BaseSHA: "1123456789abcdef0123456789abcdef01234567", HeadRef: "omnigrex/issue-12", HeadSHA: reconciliationHeadSHA,
+		},
+		Turn: store.AgentTurn{
+			AgentTurnSpec: store.AgentTurnSpec{ChangeProposalID: "proposal-1", ExpectedHeadSHA: reconciliationHeadSHA},
+			ID:            "turn-1", AgentParticipantID: "assignment-1", ExecutionEpoch: 4, CreatedAt: time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC),
+		},
+	}
+}
+
+// reconciliationMutation is one unresolved mutation of reconciliationContext.
+func reconciliationMutation(tool, request string) store.MutationReservation {
+	var arguments struct {
+		OperationID string `json:"operation_id"`
+	}
+	_ = json.Unmarshal([]byte(request), &arguments)
+	return store.MutationReservation{
+		ID: reconciliationMutationID, AgentTurnID: "turn-1", ExecutionEpoch: 4, InvocationNumber: 1,
+		OperationID: arguments.OperationID, ToolName: tool, Request: json.RawMessage(request), State: store.MutationUnknown,
+		ExternalService: "github", ExpectedSHA: reconciliationHeadSHA,
+	}
+}
 
 func TestRecoveryWorkerClaimsOnlyReconciliationJobsAndRecordsMutationsInOrder(t *testing.T) {
 	lease := reconciliationJobLease()
@@ -23,11 +60,11 @@ func TestRecoveryWorkerClaimsOnlyReconciliationJobsAndRecordsMutationsInOrder(t 
 	second.ID = "10000000-0000-4000-8000-000000000012"
 	second.InvocationNumber = 2
 	durable := &recoveryStore{lease: &lease, reconciliation: reconciliationContext(), mutations: []store.MutationReservation{first, second}}
-	reconciler := &recordingMutationReconciler{results: []mcp.MutationReconciliationResult{
-		{Disposition: mcp.ReconciliationFound, Outcome: store.RecoveredMutationOutcome{State: store.MutationSucceeded, Result: json.RawMessage(`{"outcome":"BLOCKED"}`)}},
-		{Disposition: mcp.ReconciliationDefinitelyFailed, Outcome: store.RecoveredMutationOutcome{State: store.MutationFailed, LastError: "comment artifact was not found"}},
+	reconciler := &recordingMutationReconciler{results: []mcpgithub.MutationReconciliationResult{
+		{Disposition: mcpgithub.ReconciliationFound, Outcome: store.RecoveredMutationOutcome{State: store.MutationSucceeded, Result: json.RawMessage(`{"outcome":"BLOCKED"}`)}},
+		{Disposition: mcpgithub.ReconciliationDefinitelyFailed, Outcome: store.RecoveredMutationOutcome{State: store.MutationFailed, LastError: "comment artifact was not found"}},
 	}}
-	worker := newRecoveryWorker(t, durable, reconciler, mcp.RecoveryWorkerConfig{
+	worker := newRecoveryWorker(t, durable, reconciler, legacyworkflow.RecoveryWorkerConfig{
 		ClaimOwner: "recovery-worker", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 		IdlePollInterval: 10 * time.Millisecond, RetryDelay: time.Minute,
 	})
@@ -57,11 +94,11 @@ func TestRecoveryWorkerFreshlyVerifiesSucceededMutationWithoutRewritingLedger(t 
 	mutation.State = store.MutationSucceeded
 	mutation.Result = json.RawMessage(`{"comment_id":42}`)
 	durable := &recoveryStore{lease: &lease, reconciliation: reconciliationContext(), mutations: []store.MutationReservation{mutation}}
-	reconciler := &recordingMutationReconciler{results: []mcp.MutationReconciliationResult{{
-		Disposition: mcp.ReconciliationFound,
+	reconciler := &recordingMutationReconciler{results: []mcpgithub.MutationReconciliationResult{{
+		Disposition: mcpgithub.ReconciliationFound,
 		Outcome:     store.RecoveredMutationOutcome{State: store.MutationSucceeded, Result: json.RawMessage(`{"comment_id":42}`)},
 	}}}
-	worker := newRecoveryWorker(t, durable, reconciler, mcp.RecoveryWorkerConfig{
+	worker := newRecoveryWorker(t, durable, reconciler, legacyworkflow.RecoveryWorkerConfig{
 		ClaimOwner: "recovery-worker", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 		IdlePollInterval: 10 * time.Millisecond, RetryDelay: time.Minute,
 	})
@@ -79,7 +116,7 @@ func TestRecoveryWorkerFreshlyVerifiesSucceededMutationWithoutRewritingLedger(t 
 }
 
 func TestRecoveryWorkerRequiresFoundForSucceededMutation(t *testing.T) {
-	for _, disposition := range []mcp.MutationReconciliationDisposition{mcp.ReconciliationUnresolved, mcp.ReconciliationDefinitelyFailed} {
+	for _, disposition := range []mcpgithub.MutationReconciliationDisposition{mcpgithub.ReconciliationUnresolved, mcpgithub.ReconciliationDefinitelyFailed} {
 		t.Run(string(disposition), func(t *testing.T) {
 			lease := reconciliationJobLease()
 			mutation := reconciliationMutation(mcp.ToolCommentOnIssue, `{"operation_id":"caller","body":"update"}`)
@@ -88,17 +125,17 @@ func TestRecoveryWorkerRequiresFoundForSucceededMutation(t *testing.T) {
 				lease: &lease, reconciliation: reconciliationContext(), mutations: []store.MutationReservation{mutation},
 				acknowledgement: store.AgentTurnMutationReconciliationAcknowledgement{Escalated: true},
 			}
-			result := mcp.MutationReconciliationResult{Disposition: disposition}
-			if disposition == mcp.ReconciliationDefinitelyFailed {
+			result := mcpgithub.MutationReconciliationResult{Disposition: disposition}
+			if disposition == mcpgithub.ReconciliationDefinitelyFailed {
 				result.Outcome = store.RecoveredMutationOutcome{State: store.MutationFailed, LastError: "artifact missing"}
 			}
-			worker := newRecoveryWorker(t, durable, &recordingMutationReconciler{results: []mcp.MutationReconciliationResult{result}}, mcp.RecoveryWorkerConfig{
+			worker := newRecoveryWorker(t, durable, &recordingMutationReconciler{results: []mcpgithub.MutationReconciliationResult{result}}, legacyworkflow.RecoveryWorkerConfig{
 				ClaimOwner: "recovery-worker", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 				IdlePollInterval: 10 * time.Millisecond, RetryDelay: time.Minute,
 			})
 
 			processed, err := worker.ProcessNext(context.Background())
-			if !processed || !errors.Is(err, mcp.ErrMutationReconciliationUnresolved) {
+			if !processed || !errors.Is(err, legacyworkflow.ErrMutationReconciliationUnresolved) {
 				t.Fatalf("ProcessNext() = (%t, %v)", processed, err)
 			}
 			if durable.acknowledgements != 1 || durable.reconciliationCompletions != 0 || len(durable.reconciledIDs) != 0 {
@@ -117,11 +154,11 @@ func TestRecoveryWorkerProcessesMixedSucceededAndUnknownMutationsInInvocationOrd
 	unknown.ID = "10000000-0000-4000-8000-000000000012"
 	unknown.InvocationNumber = 2
 	durable := &recoveryStore{lease: &lease, reconciliation: reconciliationContext(), mutations: []store.MutationReservation{succeeded, unknown}}
-	reconciler := &recordingMutationReconciler{results: []mcp.MutationReconciliationResult{
-		{Disposition: mcp.ReconciliationFound, Outcome: store.RecoveredMutationOutcome{State: store.MutationSucceeded, Result: json.RawMessage(`{"comment_id":1}`)}},
-		{Disposition: mcp.ReconciliationFound, Outcome: store.RecoveredMutationOutcome{State: store.MutationSucceeded, Result: json.RawMessage(`{"comment_id":2}`)}},
+	reconciler := &recordingMutationReconciler{results: []mcpgithub.MutationReconciliationResult{
+		{Disposition: mcpgithub.ReconciliationFound, Outcome: store.RecoveredMutationOutcome{State: store.MutationSucceeded, Result: json.RawMessage(`{"comment_id":1}`)}},
+		{Disposition: mcpgithub.ReconciliationFound, Outcome: store.RecoveredMutationOutcome{State: store.MutationSucceeded, Result: json.RawMessage(`{"comment_id":2}`)}},
 	}}
-	worker := newRecoveryWorker(t, durable, reconciler, mcp.RecoveryWorkerConfig{
+	worker := newRecoveryWorker(t, durable, reconciler, legacyworkflow.RecoveryWorkerConfig{
 		ClaimOwner: "recovery-worker", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 		IdlePollInterval: 10 * time.Millisecond, RetryDelay: time.Minute,
 	})
@@ -138,11 +175,11 @@ func TestRecoveryWorkerAcknowledgesUnresolvedAndDependencyFailuresForStoreBudget
 	tests := []struct {
 		name         string
 		escalated    bool
-		result       mcp.MutationReconciliationResult
+		result       mcpgithub.MutationReconciliationResult
 		reconcileErr error
 	}{
-		{name: "unresolved", result: mcp.MutationReconciliationResult{Disposition: mcp.ReconciliationUnresolved}},
-		{name: "dependency on final attempt", escalated: true, reconcileErr: mcp.ErrMutationReconciliationDependency},
+		{name: "unresolved", result: mcpgithub.MutationReconciliationResult{Disposition: mcpgithub.ReconciliationUnresolved}},
+		{name: "dependency on final attempt", escalated: true, reconcileErr: mcpgithub.ErrMutationReconciliationDependency},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -156,8 +193,8 @@ func TestRecoveryWorkerAcknowledgesUnresolvedAndDependencyFailuresForStoreBudget
 				lease: &lease, reconciliation: reconciliationContext(), mutations: []store.MutationReservation{mutation},
 				acknowledgement: store.AgentTurnMutationReconciliationAcknowledgement{Attempt: lease.Attempt, RetryScheduled: !test.escalated, Escalated: test.escalated},
 			}
-			reconciler := &recordingMutationReconciler{results: []mcp.MutationReconciliationResult{test.result}, err: test.reconcileErr}
-			worker := newRecoveryWorker(t, durable, reconciler, mcp.RecoveryWorkerConfig{
+			reconciler := &recordingMutationReconciler{results: []mcpgithub.MutationReconciliationResult{test.result}, err: test.reconcileErr}
+			worker := newRecoveryWorker(t, durable, reconciler, legacyworkflow.RecoveryWorkerConfig{
 				ClaimOwner: "recovery-worker", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 				IdlePollInterval: 10 * time.Millisecond, RetryDelay: 45 * time.Second,
 			})
@@ -182,10 +219,10 @@ func TestRecoveryWorkerHeartbeatsWhileReconciliationIsActive(t *testing.T) {
 	mutation := reconciliationMutation(mcp.ToolCommentOnIssue, `{"operation_id":"caller","body":"update"}`)
 	durable := &recoveryStore{lease: &lease, reconciliation: reconciliationContext(), mutations: []store.MutationReservation{mutation}}
 	reconciler := &recordingMutationReconciler{
-		results: []mcp.MutationReconciliationResult{{Disposition: mcp.ReconciliationUnresolved}},
+		results: []mcpgithub.MutationReconciliationResult{{Disposition: mcpgithub.ReconciliationUnresolved}},
 		started: make(chan struct{}), release: make(chan struct{}),
 	}
-	worker := newRecoveryWorker(t, durable, reconciler, mcp.RecoveryWorkerConfig{
+	worker := newRecoveryWorker(t, durable, reconciler, legacyworkflow.RecoveryWorkerConfig{
 		ClaimOwner: "recovery-worker", LeaseDuration: 100 * time.Millisecond, HeartbeatInterval: 5 * time.Millisecond,
 		IdlePollInterval: 10 * time.Millisecond, RetryDelay: time.Second,
 	})
@@ -215,7 +252,7 @@ func TestRecoveryWorkerHeartbeatsWhileReconciliationIsActive(t *testing.T) {
 func TestRecoveryWorkerDoesNotAcknowledgeAfterRecoveryFenceLoss(t *testing.T) {
 	lease := reconciliationJobLease()
 	durable := &recoveryStore{lease: &lease, contextErr: store.ErrAgentTurnRecoveryFenceLost}
-	worker := newRecoveryWorker(t, durable, &recordingMutationReconciler{}, mcp.RecoveryWorkerConfig{
+	worker := newRecoveryWorker(t, durable, &recordingMutationReconciler{}, legacyworkflow.RecoveryWorkerConfig{
 		ClaimOwner: "recovery-worker", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 		IdlePollInterval: 10 * time.Millisecond, RetryDelay: time.Second,
 	})
@@ -236,11 +273,11 @@ func TestRecoveryWorkerWaitsAndHeartbeatsWithoutReconcilingBeforeRuntimeStop(t *
 		lease: &lease, reconciliation: reconciliationContext(), mutations: []store.MutationReservation{mutation},
 		waitForRuntimeStop: true,
 	}
-	reconciler := &recordingMutationReconciler{results: []mcp.MutationReconciliationResult{{
-		Disposition: mcp.ReconciliationFound,
+	reconciler := &recordingMutationReconciler{results: []mcpgithub.MutationReconciliationResult{{
+		Disposition: mcpgithub.ReconciliationFound,
 		Outcome:     store.RecoveredMutationOutcome{State: store.MutationSucceeded, Result: json.RawMessage(`{"outcome":"BLOCKED"}`)},
 	}}, started: make(chan struct{}), release: make(chan struct{})}
-	worker := newRecoveryWorker(t, durable, reconciler, mcp.RecoveryWorkerConfig{
+	worker := newRecoveryWorker(t, durable, reconciler, legacyworkflow.RecoveryWorkerConfig{
 		ClaimOwner: "recovery-worker", LeaseDuration: 100 * time.Millisecond, HeartbeatInterval: 5 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Second,
 	})
@@ -289,35 +326,35 @@ func TestRecoveryWorkerWaitsAndHeartbeatsWithoutReconcilingBeforeRuntimeStop(t *
 }
 
 func TestNewRecoveryWorkerValidatesLeaseTiming(t *testing.T) {
-	valid := mcp.RecoveryWorkerConfig{
+	valid := legacyworkflow.RecoveryWorkerConfig{
 		ClaimOwner: "worker", LeaseDuration: time.Second, HeartbeatInterval: time.Millisecond,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 	}
 	tests := []struct {
 		name   string
-		mutate func(*mcp.RecoveryWorkerConfig)
+		mutate func(*legacyworkflow.RecoveryWorkerConfig)
 	}{
-		{name: "empty owner", mutate: func(config *mcp.RecoveryWorkerConfig) { config.ClaimOwner = "" }},
-		{name: "zero lease", mutate: func(config *mcp.RecoveryWorkerConfig) { config.LeaseDuration = 0 }},
-		{name: "zero heartbeat", mutate: func(config *mcp.RecoveryWorkerConfig) { config.HeartbeatInterval = 0 }},
-		{name: "heartbeat equals lease", mutate: func(config *mcp.RecoveryWorkerConfig) { config.HeartbeatInterval = config.LeaseDuration }},
-		{name: "zero polling", mutate: func(config *mcp.RecoveryWorkerConfig) { config.IdlePollInterval = 0 }},
-		{name: "zero retry", mutate: func(config *mcp.RecoveryWorkerConfig) { config.RetryDelay = 0 }},
+		{name: "empty owner", mutate: func(config *legacyworkflow.RecoveryWorkerConfig) { config.ClaimOwner = "" }},
+		{name: "zero lease", mutate: func(config *legacyworkflow.RecoveryWorkerConfig) { config.LeaseDuration = 0 }},
+		{name: "zero heartbeat", mutate: func(config *legacyworkflow.RecoveryWorkerConfig) { config.HeartbeatInterval = 0 }},
+		{name: "heartbeat equals lease", mutate: func(config *legacyworkflow.RecoveryWorkerConfig) { config.HeartbeatInterval = config.LeaseDuration }},
+		{name: "zero polling", mutate: func(config *legacyworkflow.RecoveryWorkerConfig) { config.IdlePollInterval = 0 }},
+		{name: "zero retry", mutate: func(config *legacyworkflow.RecoveryWorkerConfig) { config.RetryDelay = 0 }},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			config := valid
 			test.mutate(&config)
-			if _, err := mcp.NewRecoveryWorker(&recoveryStore{}, &recordingMutationReconciler{}, config); !errors.Is(err, mcp.ErrInvalidRecoveryWorkerConfiguration) {
+			if _, err := legacyworkflow.NewRecoveryWorker(&recoveryStore{}, &recordingMutationReconciler{}, config); !errors.Is(err, legacyworkflow.ErrInvalidRecoveryWorkerConfiguration) {
 				t.Fatalf("NewRecoveryWorker() error = %v", err)
 			}
 		})
 	}
 }
 
-func newRecoveryWorker(t *testing.T, durable mcp.RecoveryStore, reconciler mcp.MutationReconciler, config mcp.RecoveryWorkerConfig) *mcp.RecoveryWorker {
+func newRecoveryWorker(t *testing.T, durable legacyworkflow.RecoveryStore, reconciler mcpgithub.MutationReconciler, config legacyworkflow.RecoveryWorkerConfig) *legacyworkflow.RecoveryWorker {
 	t.Helper()
-	worker, err := mcp.NewRecoveryWorker(durable, reconciler, config)
+	worker, err := legacyworkflow.NewRecoveryWorker(durable, reconciler, config)
 	if err != nil {
 		t.Fatalf("NewRecoveryWorker() error = %v", err)
 	}
@@ -439,23 +476,23 @@ func (durable *recoveryStore) CompleteAgentTurnRecovery(_ context.Context, turnI
 
 type recordingMutationReconciler struct {
 	mutationIDs []string
-	results     []mcp.MutationReconciliationResult
+	results     []mcpgithub.MutationReconciliationResult
 	err         error
 	started     chan struct{}
 	release     chan struct{}
 }
 
-func (reconciler *recordingMutationReconciler) Reconcile(_ context.Context, _ store.AgentTurnMutationReconciliationContext, mutation store.MutationReservation) (mcp.MutationReconciliationResult, error) {
+func (reconciler *recordingMutationReconciler) Reconcile(_ context.Context, _ store.AgentTurnMutationReconciliationContext, mutation store.MutationReservation) (mcpgithub.MutationReconciliationResult, error) {
 	reconciler.mutationIDs = append(reconciler.mutationIDs, mutation.ID)
 	if reconciler.started != nil {
 		close(reconciler.started)
 		<-reconciler.release
 	}
 	if reconciler.err != nil {
-		return mcp.MutationReconciliationResult{}, reconciler.err
+		return mcpgithub.MutationReconciliationResult{}, reconciler.err
 	}
 	if len(reconciler.results) == 0 {
-		return mcp.MutationReconciliationResult{}, errors.New("unexpected reconciliation")
+		return mcpgithub.MutationReconciliationResult{}, errors.New("unexpected reconciliation")
 	}
 	result := reconciler.results[0]
 	reconciler.results = reconciler.results[1:]
