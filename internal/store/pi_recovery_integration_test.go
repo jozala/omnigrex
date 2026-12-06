@@ -565,10 +565,20 @@ func (f *piWorkflowFixture) recover(t *testing.T, lease store.AgentTurnLease, fa
 // deliverResults runs the legacy result consumer until no published result
 // is pending, as the production consumer does after the recovery
 // acknowledgment that closes the last barrier publishes a recovered result.
+// The consumer is bound to the fixture's current Store, which a simulated
+// restart replaces.
 func (f *piWorkflowFixture) deliverResults(t *testing.T) {
 	t.Helper()
+	outcomes, err := agentturn.NewOutcomeReconciler(agentturn.OutcomeReconcilerConfig{Store: f.database, GitHub: f.github, Workspace: f.workspaces, DeveloperCredentials: &integrationCredentialProvider{credential: "developer-token"}, ReviewerCredentials: &integrationCredentialProvider{credential: "reviewer-token"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	consumer, err := agentturn.NewResultConsumer(agentturn.ResultConsumerDependencies{Store: f.database, Outcomes: outcomes}, agentturn.ResultConsumerConfig{ClaimOwner: "recovered-workflow-results", LeaseDuration: 30 * time.Second, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for {
-		delivered, err := f.worker.consumer.ProcessNext(f.ctx)
+		delivered, err := consumer.ProcessNext(f.ctx)
 		if err != nil {
 			t.Fatalf("deliver published Agent Turn result: %v", err)
 		}
