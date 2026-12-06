@@ -102,6 +102,9 @@ WHERE agent_turn_id = $1 AND route = $2`, acceptance.AgentTurnID, string(conform
 	requireCheckViolation(t, harness.pool, "agent_turn_results_execution_shape_check",
 		`UPDATE agent_turn_results SET technical = technical || '{"prompt_error":"FAILURE"}' WHERE agent_turn_id = $1`,
 		acceptance.AgentTurnID)
+	requireCheckViolation(t, harness.pool, "agent_turn_results_execution_shape_check",
+		`UPDATE agent_turn_results SET technical = technical - 'prompt_error' WHERE agent_turn_id = $1`,
+		acceptance.AgentTurnID)
 }
 
 // newPostgresNeutralRecoveredResult submits a neutral request, lets its

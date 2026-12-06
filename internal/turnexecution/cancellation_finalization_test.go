@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/runtime/agent"
+	"github.com/jozala/omnigrex/internal/runtime/agentevent"
+	"github.com/jozala/omnigrex/internal/runtime/session"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
@@ -106,5 +110,82 @@ func TestDeadlineClosesAdmittedMutationsInsteadOfDrainingThem(t *testing.T) {
 	}
 	if prompts := fixture.runtime.promptsOf(acceptance.AgentTurnID); len(prompts) != 1 {
 		t.Fatalf("prompts = %d, want exactly one", len(prompts))
+	}
+}
+
+// cancelledPromptLauncher wraps the real launcher: its connection's prompt
+// waits for its context and then reports a bare context.Canceled, as an
+// adapter or the MCP transport may, and its runtime records how the worker
+// ended MCP authority.
+type cancelledPromptLauncher struct {
+	turnexecution.ExecutionLauncher
+	mutex          sync.Mutex
+	drains, closes int
+}
+
+func (launcher *cancelledPromptLauncher) LaunchExecution(ctx context.Context, request turnexecution.LaunchRequest) (turnexecution.ExecutionRuntime, error) {
+	runtime, err := launcher.ExecutionLauncher.LaunchExecution(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	return cancelledPromptRuntime{ExecutionRuntime: runtime, launcher: launcher}, nil
+}
+
+type cancelledPromptRuntime struct {
+	turnexecution.ExecutionRuntime
+	launcher *cancelledPromptLauncher
+}
+
+func (runtime cancelledPromptRuntime) AgentConnection() turnexecution.TurnConnection {
+	return cancelledPromptConnection{TurnConnection: runtime.ExecutionRuntime.AgentConnection()}
+}
+
+func (runtime cancelledPromptRuntime) DrainMCP(ctx context.Context) error {
+	runtime.launcher.mutex.Lock()
+	runtime.launcher.drains++
+	runtime.launcher.mutex.Unlock()
+	return runtime.ExecutionRuntime.DrainMCP(ctx)
+}
+
+func (runtime cancelledPromptRuntime) CloseMCP(ctx context.Context) error {
+	runtime.launcher.mutex.Lock()
+	runtime.launcher.closes++
+	runtime.launcher.mutex.Unlock()
+	return runtime.ExecutionRuntime.CloseMCP(ctx)
+}
+
+type cancelledPromptConnection struct {
+	turnexecution.TurnConnection
+}
+
+func (cancelledPromptConnection) Prompt(ctx context.Context, _ session.Record, _ string, _ agentevent.Sink) (agent.Outcome, error) {
+	<-ctx.Done()
+	return agent.Outcome{}, context.Canceled
+}
+
+// The drain choice follows why the work ended, not the error the prompt
+// reports: a Turn deadline closes MCP authority even when the prompt
+// adapter reports context.Canceled.
+func TestDeadlineClosesMCPEvenWhenThePromptReportsCancellation(t *testing.T) {
+	fixture := newContractPlatform(t)
+	fixture.submit(fixture.request("request-1", "alpha", contractIntent{Task: "count"}, contractIncrement))
+	launcher := &cancelledPromptLauncher{ExecutionLauncher: fixture.launcher}
+	worker, err := turnexecution.NewExecutionWorker(turnexecution.ExecutionWorkerDependencies{
+		Turns: fixture.platform, Launcher: launcher, Workspace: fixture.runtime,
+	}, turnexecution.ExecutionWorkerConfig{
+		ClaimOwner: "deadline-worker", LeaseDuration: 10 * time.Second, HeartbeatInterval: time.Second,
+		IdlePollInterval: 10 * time.Millisecond, TurnTimeout: 500 * time.Millisecond, CleanupTimeout: 500 * time.Millisecond,
+		ConcurrencyLimit: 1, ProviderCredentialJSON: json.RawMessage(contractProviderCredential),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	awaitProcessed(t, fixture.background(context.Background(), worker), true)
+	launcher.mutex.Lock()
+	drains, closes := launcher.drains, launcher.closes
+	launcher.mutex.Unlock()
+	if drains != 0 || closes != 1 {
+		t.Fatalf("MCP drains %d, closes %d, want one close for a deadline", drains, closes)
 	}
 }

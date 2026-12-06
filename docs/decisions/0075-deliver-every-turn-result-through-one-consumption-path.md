@@ -41,6 +41,8 @@ Results consumed before this change have no consumption receipt.
 A cancelled-before-claim result has no execution provenance, so its checkpoint allows absent execution columns only for that shape.
 The legacy consumer no longer reads the Job queue directly; it obtains the delivery lease of a claimed delivery from the Store to fence its reads and consumption.
 The gateway has two shutdown operations: close and drain cancels admitted mutations for every ending that is not a cancellation, and drain lets them finish for a cancellation request or worker shutdown.
+Worker shutdown changes behavior when another service fails: the process cancels the workers' service context while the gateway lifecycle stays alive, so an in-flight admitted mutation now runs to completion, bounded by its operation timeout, and the Turn publishes a cancelled result, where before the mutation was cancelled and the Turn could go to durable recovery.
+The drain choice follows the cause that ended the work, not the error a prompt adapter or MCP transport reports, so a Turn deadline still closes even when the prompt reports a bare cancellation.
 Only a non-legacy route may hold a checkpoint without execution provenance or settle a recovery as `RESULT_CONSUMED`; SQL checks keep both out of the legacy route.
 
 ## Links

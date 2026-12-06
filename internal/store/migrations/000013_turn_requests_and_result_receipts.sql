@@ -35,7 +35,8 @@ ALTER TABLE agent_turn_results ADD CONSTRAINT agent_turn_results_execution_shape
     OR (execution_job_id IS NULL AND execution_job_attempt_number IS NULL
         AND execution_job_lease_owner IS NULL AND execution_job_lease_token IS NULL
         AND execution_owner_id IS NULL AND execution_owner_token_sha256 IS NULL
-        AND recovery_job_id IS NULL AND technical->>'prompt_error' = 'CANCELLATION'
+        AND recovery_job_id IS NULL
+        AND COALESCE(technical->>'prompt_error', '') = 'CANCELLATION'
         AND route <> 'LEGACY_WORKFLOW'));
 
 -- Every consumption of a result, on every route, is acknowledged under the
