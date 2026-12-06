@@ -31,7 +31,7 @@ var (
 	ErrPendingEventCausalGap = errors.New("pending event synchronization has a causal gap")
 	// ErrClosureSettlementFenceLost means closure job ownership or immutable identity is stale.
 	ErrClosureSettlementFenceLost = errors.New("closure settlement fence lost")
-	// ErrClosureSettlementUnsettled means a closure stop or admitted mutation still needs acknowledgement.
+	// ErrClosureSettlementUnsettled means a closure stop, admitted mutation, or Agent Turn recovery barrier still needs acknowledgement.
 	ErrClosureSettlementUnsettled = errors.New("closure settlement is unsettled")
 	// ErrWorkflowSuccessorConflict means reconciliation found another live successor path.
 	ErrWorkflowSuccessorConflict = errors.New("workflow already has a live successor")
