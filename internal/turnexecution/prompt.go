@@ -1,6 +1,7 @@
-package agentturn
+package turnexecution
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,49 @@ import (
 	"github.com/jozala/omnigrex/internal/providerauth"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 )
+
+// PromptErrorClassification is the credential-free terminal classification of a prompt error.
+type PromptErrorClassification string
+
+const (
+	PromptErrorDeadline                  PromptErrorClassification = "DEADLINE"
+	PromptErrorCancellation              PromptErrorClassification = "CANCELLATION"
+	PromptErrorFailure                   PromptErrorClassification = "FAILURE"
+	PromptErrorInvalidResponse           PromptErrorClassification = "INVALID_RESPONSE"
+	PromptErrorSubscriptionQuota         PromptErrorClassification = "SUBSCRIPTION_QUOTA"
+	PromptErrorSubscriptionAuth          PromptErrorClassification = "SUBSCRIPTION_AUTH"
+	PromptErrorSubscriptionConfiguration PromptErrorClassification = "SUBSCRIPTION_CONFIGURATION"
+)
+
+// ClassifyPromptError maps prompt errors to the terminal Agent Turn status contract.
+func ClassifyPromptError(err error) PromptErrorClassification {
+	switch {
+	case errors.Is(err, providerauth.ErrQuota):
+		return PromptErrorSubscriptionQuota
+	case errors.Is(err, providerauth.ErrAuthentication):
+		return PromptErrorSubscriptionAuth
+	case errors.Is(err, providerauth.ErrConfiguration):
+		return PromptErrorSubscriptionConfiguration
+	}
+	if errors.Is(err, ErrRuntimeOOMKilled) {
+		return PromptErrorFailure
+	}
+	if errors.Is(err, agent.ErrProtocol) {
+		return PromptErrorInvalidResponse
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return PromptErrorDeadline
+	}
+	if errors.Is(err, context.Canceled) {
+		return PromptErrorCancellation
+	}
+	return PromptErrorFailure
+}
+
+// SubscriptionPromptFailure reports a subscription prerequisite classification.
+func SubscriptionPromptFailure(class PromptErrorClassification) bool {
+	return class == PromptErrorSubscriptionQuota || class == PromptErrorSubscriptionAuth || class == PromptErrorSubscriptionConfiguration
+}
 
 // An admitted failed model request is not a rejected runtime operation. Keep
 // this generic failure distinct from subscription prerequisite sentinels: an

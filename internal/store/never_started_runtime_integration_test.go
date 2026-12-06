@@ -15,10 +15,10 @@ import (
 	"time"
 
 	"github.com/containerd/errdefs"
-	"github.com/jozala/omnigrex/internal/agentturn"
 	dockerruntime "github.com/jozala/omnigrex/internal/runtime/docker"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/moby/moby/api/types/container"
 	mobyclient "github.com/moby/moby/client"
@@ -172,19 +172,20 @@ func TestNeverStartedRuntimeRecoveryCompletesWithRealDocker(t *testing.T) {
 			}
 			defer cleaner.Close()
 			captures := 0
-			worker, err := agentturn.NewStopWorker(database, cleaner, phaseNineWorkspaceDiscarder{captureErr: execution.ErrUnknownEffect, captures: &captures}, agentturn.StopWorkerConfig{
+			// The capture requirement is evaluated only after the exact-key stop
+			// fenced every further dispatch of the old owner and of the backend.
+			jobs := capturePrecheckedStopJobs{jobs: database, precheck: func(ctx context.Context) {
+				assertCreated() // Native stop preserves created state and zero StartedAt.
+				if err := ledger.BeginExecutionPhase(ctx, key, execution.Main); !errors.Is(err, store.ErrAgentTurnFenceLost) {
+					t.Fatalf("old owner dispatch after recovery = %v", err)
+				}
+				if err := database.BeginExecutionPhase(ctx, key, execution.Main); !errors.Is(err, execution.ErrConflict) {
+					t.Fatalf("backend dispatch after recovery = %v", err)
+				}
+			}}
+			worker, err := turnexecution.NewStopWorker(jobs, cleaner, phaseNineWorkspaceDiscarder{captureErr: execution.ErrUnknownEffect, captures: &captures}, turnexecution.StopWorkerConfig{
 				ClaimOwner: "never-started-stop", LeaseDuration: 5 * time.Second, HeartbeatInterval: 100 * time.Millisecond,
 				IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Millisecond,
-				TerminalCaptureRequired: func(ctx context.Context, recovery store.JobLease) (bool, error) {
-					assertCreated() // Native stop preserves created state and zero StartedAt.
-					if err := ledger.BeginExecutionPhase(ctx, key, execution.Main); !errors.Is(err, store.ErrAgentTurnFenceLost) {
-						t.Fatalf("old owner dispatch after recovery = %v", err)
-					}
-					if err := database.BeginExecutionPhase(ctx, key, execution.Main); !errors.Is(err, execution.ErrConflict) {
-						t.Fatalf("backend dispatch after recovery = %v", err)
-					}
-					return database.AgentTurnTerminalCaptureRequired(ctx, recovery)
-				},
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -445,4 +446,29 @@ func TestRecoveredNeverStartedProofRejectsMutationReplayWithNoCurrentInvocations
 	if required, err := database.AgentTurnTerminalCaptureRequired(ctx, *recovery); err != nil || !required {
 		t.Fatalf("replayed activity capture requirement = (%t, %v)", required, err)
 	}
+}
+
+// capturePrecheckedStopJobs observes the stop job's durable state immediately
+// before its terminal capture requirement is read.
+type capturePrecheckedStopJobs struct {
+	jobs     turnexecution.StopJobs
+	precheck func(context.Context)
+}
+
+func (jobs capturePrecheckedStopJobs) ClaimStaleRuntimeStop(ctx context.Context, owner string, leaseDuration time.Duration) (turnexecution.StopJob, bool, error) {
+	job, claimed, err := jobs.jobs.ClaimStaleRuntimeStop(ctx, owner, leaseDuration)
+	if err != nil || !claimed {
+		return job, claimed, err
+	}
+	return capturePrecheckedStopJob{StopJob: job, precheck: jobs.precheck}, true, nil
+}
+
+type capturePrecheckedStopJob struct {
+	turnexecution.StopJob
+	precheck func(context.Context)
+}
+
+func (job capturePrecheckedStopJob) TerminalCaptureRequired(ctx context.Context) (bool, error) {
+	job.precheck(ctx)
+	return job.StopJob.TerminalCaptureRequired(ctx)
 }

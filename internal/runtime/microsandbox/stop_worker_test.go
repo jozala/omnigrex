@@ -3,17 +3,17 @@ package microsandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
-	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/workflow"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workspace"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 func TestStopWorkerRecoversLostRemovalAcknowledgementWithSealedCapture(t *testing.T) {
@@ -138,19 +138,13 @@ func assertStopWorkerMissingExitUnknown(t *testing.T, backend *Backend, key exec
 	}
 }
 
-func newNativeStopWorker(t *testing.T, backend *Backend, key execution.Key, workspaces *sealedStopWorkerWorkspace) (*nativeStopWorkerStore, *agentturn.StopWorker) {
+func newNativeStopWorker(t *testing.T, backend *Backend, key execution.Key, workspaces *sealedStopWorkerWorkspace) (*nativeStopWorkerStore, *turnexecution.StopWorker) {
 	t.Helper()
-	durable := &nativeStopWorkerStore{key: key, workspaces: workspaces, lease: store.JobLease{Job: store.Job{
-		JobSpec: store.JobSpec{
-			Queue: store.AgentTurnRecoveryQueue, Kind: store.StopStaleRuntimeJobKind,
-			AgentParticipantID: key.AssignmentID, AgentSessionID: key.AgentSessionID,
-			AgentTurnID: key.AgentTurnID, ExecutionEpoch: key.ExecutionEpoch,
-		},
-		ID: "40000000-0000-4000-8000-000000000001", Status: store.JobLeased,
-		LeaseOwner: "native-stop-worker", LeaseToken: "50000000-0000-4000-8000-000000000001",
-		AttemptCount: 1,
-	}, Attempt: 1}}
-	worker, err := agentturn.NewStopWorker(durable, backend, workspaces, agentturn.StopWorkerConfig{
+	durable := &nativeStopWorkerStore{key: key, workspaces: workspaces, lease: nativeStopJob{
+		ID: "40000000-0000-4000-8000-000000000001", LeaseOwner: "native-stop-worker",
+		LeaseToken: "50000000-0000-4000-8000-000000000001",
+	}}
+	worker, err := turnexecution.NewStopWorker(durable, backend, workspaces, turnexecution.StopWorkerConfig{
 		ClaimOwner: durable.lease.LeaseOwner, LeaseDuration: time.Minute, HeartbeatInterval: time.Second,
 		IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Millisecond,
 	})
@@ -160,80 +154,104 @@ func newNativeStopWorker(t *testing.T, backend *Backend, key execution.Key, work
 	return durable, worker
 }
 
+// nativeStopJob is the identity of the one claimed stale-runtime stop job.
+type nativeStopJob struct {
+	ID, LeaseOwner, LeaseToken string
+}
+
+var errNativeRecoveryFenceLost = fmt.Errorf("%w: recovery fence lost", execution.ErrAuthorityLost)
+
 type nativeStopWorkerStore struct {
 	key                             execution.Key
-	lease                           store.JobLease
+	lease                           nativeStopJob
 	workspaces                      *sealedStopWorkerWorkspace
 	claimed                         bool
 	cleanupFences                   int
-	stopped                         []store.JobLease
+	stopped                         []nativeStopJob
 	failures                        []error
 	oomRecords, neverStartedRecords int
 	scratchCleanedAtAcknowledgement bool
 }
 
-var _ agentturn.StopWorkerStore = (*nativeStopWorkerStore)(nil)
+var _ turnexecution.StopJobs = (*nativeStopWorkerStore)(nil)
 
-func (durable *nativeStopWorkerStore) ClaimJobKind(_ context.Context, queue, kind, owner string, _ time.Duration) (*store.JobLease, error) {
-	if queue != durable.lease.Queue || kind != durable.lease.Kind || owner != durable.lease.LeaseOwner {
-		return nil, execution.ErrConflict
+func (durable *nativeStopWorkerStore) ClaimStaleRuntimeStop(_ context.Context, owner string, _ time.Duration) (turnexecution.StopJob, bool, error) {
+	if owner != durable.lease.LeaseOwner {
+		return nil, false, execution.ErrConflict
 	}
 	if durable.claimed {
-		return nil, nil
+		return nil, false, nil
 	}
 	durable.claimed = true
-	lease := durable.lease
-	return &lease, nil
+	return &nativeClaimedStop{store: durable, lease: durable.lease}, true, nil
 }
 
-func (durable *nativeStopWorkerStore) checkLease(lease store.JobLease) error {
-	if !reflect.DeepEqual(lease, durable.lease) {
-		return store.ErrAgentTurnRecoveryFenceLost
+type nativeClaimedStop struct {
+	store *nativeStopWorkerStore
+	lease nativeStopJob
+}
+
+func (job *nativeClaimedStop) checkLease() error {
+	if job.lease != job.store.lease {
+		return errNativeRecoveryFenceLost
 	}
 	return nil
 }
 
-func (durable *nativeStopWorkerStore) HeartbeatJob(_ context.Context, lease store.JobLease, _ time.Duration) error {
-	return durable.checkLease(lease)
+func (*nativeClaimedStop) Attributes() []attribute.KeyValue { return nil }
+
+func (job *nativeClaimedStop) Key() (execution.Key, error) {
+	key := job.store.key
+	key.RuntimeProfileName, key.RuntimeProfileVersion = "", ""
+	return key, nil
 }
 
-func (durable *nativeStopWorkerStore) GetAgentTurnRuntimeCleanupContext(_ context.Context, lease store.JobLease) (store.AgentTurnRuntimeCleanupContext, error) {
-	return store.AgentTurnRuntimeCleanupContext{
-		AssignmentID: durable.key.AssignmentID, Role: workflow.RoleDeveloper,
+func (job *nativeClaimedStop) Heartbeat(context.Context, time.Duration) error {
+	return job.checkLease()
+}
+
+func (job *nativeClaimedStop) CleanupContext(context.Context) (turnexecution.StopCleanup, error) {
+	durable := job.store
+	return turnexecution.StopCleanup{
+		AssignmentID:       durable.key.AssignmentID,
 		RuntimeProfileName: durable.key.RuntimeProfileName, RuntimeProfileVersion: durable.key.RuntimeProfileVersion,
-	}, durable.checkLease(lease)
+	}, job.checkLease()
 }
 
-func (durable *nativeStopWorkerStore) WithRecoveredRuntimeCleanupFence(ctx context.Context, lease store.JobLease, operation func(context.Context) error) error {
-	if err := durable.checkLease(lease); err != nil {
+func (job *nativeClaimedStop) WithCleanupFence(ctx context.Context, operation func(context.Context) error) error {
+	if err := job.checkLease(); err != nil {
 		return err
 	}
-	durable.cleanupFences++
+	job.store.cleanupFences++
 	return operation(ctx)
 }
 
-func (durable *nativeStopWorkerStore) RecordRecoveredRuntimeOOM(_ context.Context, lease store.JobLease, _ string, _ int) error {
-	durable.oomRecords++
-	return durable.checkLease(lease)
+func (job *nativeClaimedStop) RecordRuntimeOOM(context.Context, string, int) error {
+	job.store.oomRecords++
+	return job.checkLease()
 }
 
-func (durable *nativeStopWorkerStore) RecordRecoveredRuntimeNeverStarted(_ context.Context, lease store.JobLease, _ string) error {
-	durable.neverStartedRecords++
-	return durable.checkLease(lease)
+func (job *nativeClaimedStop) RecordNeverStarted(context.Context, string) error {
+	job.store.neverStartedRecords++
+	return job.checkLease()
 }
 
-func (durable *nativeStopWorkerStore) AcknowledgeRecoveredRuntimeStopped(_ context.Context, lease store.JobLease) (store.AgentTurnRecovery, error) {
-	if err := durable.checkLease(lease); err != nil {
-		return store.AgentTurnRecovery{}, err
+func (job *nativeClaimedStop) TerminalCaptureRequired(context.Context) (bool, error) {
+	return true, nil
+}
+
+func (job *nativeClaimedStop) AcknowledgeStopped(context.Context) error {
+	if err := job.checkLease(); err != nil {
+		return err
 	}
-	durable.stopped = append(durable.stopped, lease)
-	durable.scratchCleanedAtAcknowledgement = durable.workspaces.scratchCleaned
-	return store.AgentTurnRecovery{}, nil
+	job.store.stopped = append(job.store.stopped, job.lease)
+	job.store.scratchCleanedAtAcknowledgement = job.store.workspaces.scratchCleaned
+	return nil
 }
 
-func (durable *nativeStopWorkerStore) AcknowledgeRecoveredRuntimeStopFailure(_ context.Context, lease store.JobLease, cause error, _ time.Duration) (store.AgentTurnRuntimeStopFailureAcknowledgement, error) {
-	durable.failures = append(durable.failures, cause)
-	return store.AgentTurnRuntimeStopFailureAcknowledgement{RetryScheduled: true}, durable.checkLease(lease)
+func (job *nativeClaimedStop) AcknowledgeStopFailure(_ context.Context, cause error, _ time.Duration) error {
+	job.store.failures = append(job.store.failures, cause)
+	return job.checkLease()
 }
 
 type sealedStopWorkerWorkspace struct {
@@ -245,7 +263,7 @@ type sealedStopWorkerWorkspace struct {
 	scratchCleaned                 bool
 }
 
-var _ agentturn.WorkspaceDiscarder = (*sealedStopWorkerWorkspace)(nil)
+var _ turnexecution.WorkspaceDiscarder = (*sealedStopWorkerWorkspace)(nil)
 
 func (workspaces *sealedStopWorkerWorkspace) Capture(_ context.Context, request execution.CaptureRequest) (execution.CaptureRef, error) {
 	workspaces.captureCalls++

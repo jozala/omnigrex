@@ -55,6 +55,7 @@ import (
 	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -74,7 +75,7 @@ func TestExecutionWorkerPublishesLiveResultForDurableConsumption(t *testing.T) {
 	turn := store.AgentTurnLease{AgentTurn: prepared.Turn}
 
 	var prompts atomic.Int32
-	executionStore := &liveResultExecutionStore{Store: database, t: t}
+	executionStore := &liveResultExecutionStore{Store: database}
 	worker := newPhaseNineExecutionWorker(t, executionStore, &phaseNineExecutionLauncher{store: database},
 		countingLivePrompter(&prompts, agent.Outcome{Admitted: true, Status: agent.Completed}, nil))
 	if processed, err := worker.ProcessNext(ctx); err != nil || !processed {
@@ -153,16 +154,16 @@ func TestExecutionWorkerLossAroundPublicationLeavesOneDiscoverableResult(t *test
 
 			processCtx, stopProcess := context.WithCancel(ctx)
 			defer stopProcess()
-			executionStore := &liveResultExecutionStore{Store: database, t: t}
-			executionStore.afterPublish = func(calls int, result store.AgentTurnResult, err error) (store.AgentTurnResult, error) {
+			executionStore := &liveResultExecutionStore{Store: database}
+			executionStore.afterPublish = func(calls int, err error) error {
 				if err != nil || calls != 1 {
-					return result, err
+					return err
 				}
 				if test.stopProcess {
 					stopProcess()
-					return store.AgentTurnResult{}, context.Canceled
+					return context.Canceled
 				}
-				return store.AgentTurnResult{}, errors.New("connection reset after publication commit")
+				return errors.New("connection reset after publication commit")
 			}
 			var prompts atomic.Int32
 			worker := newPhaseNineExecutionWorker(t, executionStore, &phaseNineExecutionLauncher{store: database},
@@ -457,41 +458,46 @@ func TestResultConsumerHandsUnavailableEvidenceToCorroboration(t *testing.T) {
 	}
 }
 
-// liveResultExecutionStore is the execution worker's Store. It records
-// publications, can replace their acknowledgment, and fails the test if the
-// worker still settles or corroborates a live Turn itself.
+// liveResultExecutionStore is the execution worker's Turn source. It records
+// the technical results its claimed Turns publish and can replace their
+// acknowledgment. The bound Turn exposes no settlement or corroboration, so
+// the worker cannot settle a live Turn itself.
 type liveResultExecutionStore struct {
 	*store.Store
-	t            *testing.T
 	mutex        sync.Mutex
 	publications int
 	lease        store.AgentTurnLease
 	technical    store.AgentTurnTechnicalResult
-	afterPublish func(calls int, result store.AgentTurnResult, err error) (store.AgentTurnResult, error)
+	afterPublish func(calls int, err error) error
 }
 
-func (database *liveResultExecutionStore) PublishAgentTurnResult(ctx context.Context, lease store.AgentTurnLease, technical store.AgentTurnTechnicalResult) (store.AgentTurnResult, error) {
-	result, err := database.Store.PublishAgentTurnResult(ctx, lease, technical)
+func (database *liveResultExecutionStore) AgentTurnExecution(lease store.AgentTurnLease) (turnexecution.Turn, error) {
+	turn, err := database.Store.AgentTurnExecution(lease)
+	if err != nil {
+		return nil, err
+	}
+	return liveResultTurn{Turn: turn, database: database, lease: lease}, nil
+}
+
+type liveResultTurn struct {
+	turnexecution.Turn
+	database *liveResultExecutionStore
+	lease    store.AgentTurnLease
+}
+
+func (turn liveResultTurn) PublishResult(ctx context.Context, technical turnexecution.TechnicalResult) error {
+	err := turn.Turn.PublishResult(ctx, technical)
+	database := turn.database
 	database.mutex.Lock()
 	database.publications++
 	calls := database.publications
-	database.lease, database.technical = lease, technical
+	database.lease, database.technical = turn.lease, store.TechnicalResult(technical)
 	afterPublish := database.afterPublish
 	database.mutex.Unlock()
 	if afterPublish != nil {
-		return afterPublish(calls, result, err)
+		return afterPublish(calls, err)
 	}
-	return result, err
-}
-
-func (database *liveResultExecutionStore) SettleAgentTurn(context.Context, store.AgentTurnLease, store.AgentTurnSettlementObservation) (store.AgentTurnSettlement, error) {
-	database.t.Error("the execution worker settled a live Turn instead of publishing its technical result")
-	return store.AgentTurnSettlement{}, errors.New("live settlement belongs to the result consumer")
-}
-
-func (database *liveResultExecutionStore) BeginTerminalCorroboration(context.Context, store.AgentTurnLease, string, json.RawMessage, string, string) (store.TerminalCorroboration, error) {
-	database.t.Error("the execution worker began terminal corroboration instead of publishing its technical result")
-	return store.TerminalCorroboration{}, errors.New("live corroboration hand-off belongs to the result consumer")
+	return err
 }
 
 func (database *liveResultExecutionStore) publicationCount() int {

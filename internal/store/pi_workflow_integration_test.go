@@ -37,6 +37,7 @@ import (
 	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/turnconfig"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
@@ -569,15 +570,13 @@ func newPiWorkflowFixture(t *testing.T, mode string) *piWorkflowFixture {
 	if mode == "startup-timeout" {
 		startupTimeout = 200 * time.Millisecond
 	}
-	launcher, err := agentturn.NewLauncher(agentturn.LauncherConfig{Store: database, Registry: profile.Resolver{Catalog: registry.Catalog, Source: database}, Workspace: workspaces, Gateway: authority, Execution: factory, States: backend.States, DeveloperCredentials: &integrationCredentialProvider{credential: "developer-token"}, ReviewerCredentials: &integrationCredentialProvider{credential: "reviewer-token"}, AgentAdapters: map[string]agentturn.TurnAdapter{"pi-rpc/v2": pi.TurnAdapter{StartupTimeout: startupTimeout}}, MemoryBytes: 512 << 20, Policies: configuration.Policies, Materializer: integrationLaunchMaterializer(t, configuration), PathEnvironmentAllowlist: allowedPaths})
-	if err != nil {
-		t.Fatal(err)
-	}
+	launcher := newIntegrationLauncher(t, integrationLaunchConfig{Store: database, Registry: profile.Resolver{Catalog: registry.Catalog, Source: database}, Workspace: workspaces, Gateway: authority, Execution: factory, States: backend.States, DeveloperCredentials: &integrationCredentialProvider{credential: "developer-token"}, ReviewerCredentials: &integrationCredentialProvider{credential: "reviewer-token"}, AgentAdapters: map[string]turnexecution.TurnAdapter{"pi-rpc/v2": pi.TurnAdapter{StartupTimeout: startupTimeout}}, MemoryBytes: 512 << 20, Policies: configuration.Policies, Materializer: integrationLaunchMaterializer(t, configuration), PathEnvironmentAllowlist: allowedPaths,
+		DefaultBranch: workflowQualificationBranch{head: head}, PublicationRecovery: agentturn.NewPublicationRecoveryWithCredentials(database, workspaces, github, &integrationCredentialProvider{credential: "developer-token"}), Prompts: integrationPromptPreparer(t, configuration)})
 	outcomes, err := agentturn.NewOutcomeReconciler(agentturn.OutcomeReconcilerConfig{Store: database, GitHub: github, Workspace: workspaces, DeveloperCredentials: &integrationCredentialProvider{credential: "developer-token"}, ReviewerCredentials: &integrationCredentialProvider{credential: "reviewer-token"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker, err := agentturn.NewExecutionWorker(agentturn.ExecutionWorkerDependencies{Store: database, DeveloperCredentials: &integrationCredentialProvider{credential: "developer-token"}, ReviewerCredentials: &integrationCredentialProvider{credential: "reviewer-token"}, DefaultBranch: workflowQualificationBranch{head: head}, Launcher: launcher, Workspace: workspaces, PublicationRecovery: agentturn.NewPublicationRecoveryWithCredentials(database, workspaces, github, &integrationCredentialProvider{credential: "developer-token"}), Policies: configuration.Policies, Prompts: integrationPromptPreparer(t, configuration)}, agentturn.ExecutionWorkerConfig{ClaimOwner: "qualified-workflow", LeaseDuration: 30 * time.Second, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, TurnTimeout: 3 * time.Minute, CleanupTimeout: 30 * time.Second, ConcurrencyLimit: 1, ProviderCredentialJSON: json.RawMessage(`{"controlled":{"type":"api_key","key":"workflow-only-provider-key"}}`)})
+	worker, err := turnexecution.NewExecutionWorker(turnexecution.ExecutionWorkerDependencies{Turns: launcher.turns, Launcher: launcher.Launcher, Workspace: workspaces}, turnexecution.ExecutionWorkerConfig{ClaimOwner: "qualified-workflow", LeaseDuration: 30 * time.Second, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, TurnTimeout: 3 * time.Minute, CleanupTimeout: 30 * time.Second, ConcurrencyLimit: 1, ProviderCredentialJSON: json.RawMessage(`{"controlled":{"type":"api_key","key":"workflow-only-provider-key"}}`)})
 	if err != nil {
 		t.Fatal(err)
 	}

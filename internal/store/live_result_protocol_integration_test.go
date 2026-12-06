@@ -20,7 +20,7 @@ package store_test
 //	// not a Workflow outcome. Field meanings mirror agentturn.OutcomeReconciliation.
 //	type AgentTurnTechnicalResult struct {
 //		PromptResponse           *agent.Outcome
-//		PromptError              string // agentturn.PromptErrorClassification value
+//		PromptError              string // turnexecution.PromptErrorClassification value
 //		PromptDiagnostic         string
 //		PromptProviderDiagnostic *agent.ProviderDiagnostic
 //		Capture                  execution.CaptureRef

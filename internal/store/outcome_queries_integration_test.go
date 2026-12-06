@@ -16,6 +16,7 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -352,7 +353,7 @@ func TestPromptEOFAfterDurableDeveloperHandoffSchedulesReviewerWithoutRetry(t *t
 		t.Fatal(err)
 	}
 	observation, err := reconciler.Reconcile(ctx, agentturn.OutcomeReconciliation{
-		Lease: lease, Delivery: liveResultDelivery(t, database, ctx, lease), Execution: execution, PromptError: agentturn.PromptErrorFailure,
+		Lease: lease, Delivery: liveResultDelivery(t, database, ctx, lease), Execution: execution, PromptError: turnexecution.PromptErrorFailure,
 		PromptDiagnostic: "submit Agent prompt: EOF", RepositoryCredential: "developer-token",
 		Capture: capture,
 	})

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -24,7 +25,10 @@ import (
 	dockerruntime "github.com/jozala/omnigrex/internal/runtime/docker"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
+	"github.com/jozala/omnigrex/internal/runtime/session"
+	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workflowaction"
 	"github.com/jozala/omnigrex/internal/workspace"
@@ -197,10 +201,9 @@ func TestPhaseNineInFlightMCPMutationRecoversAndReplaysWithoutSecondSideEffect(t
 		t.Fatal(err)
 	}
 
-	stopWorker, err := agentturn.NewStopWorker(database, &phaseNineExactCleaner{}, phaseNineWorkspaceDiscarder{}, agentturn.StopWorkerConfig{
+	stopWorker, err := turnexecution.NewStopWorker(database, &phaseNineExactCleaner{}, phaseNineWorkspaceDiscarder{}, turnexecution.StopWorkerConfig{
 		ClaimOwner: "phase-nine-stop", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Millisecond,
-		TerminalCaptureRequired: database.AgentTurnTerminalCaptureRequired,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -634,25 +637,50 @@ SELECT (SELECT count(*) FROM agent_participants WHERE workflow_id = $1),
 
 type phaseNineExecutionLauncher struct {
 	store    *store.Store
-	client   agentturn.TurnConnection
+	client   turnexecution.TurnConnection
 	launched store.AgentTurnLease
 	calls    int
 }
 
-func (launcher *phaseNineExecutionLauncher) LaunchExecution(ctx context.Context, request agentturn.LaunchRequest) (agentturn.ExecutionRuntime, error) {
-	if err := phaseNineMainExecution(ctx, launcher.store, request.Lease); err != nil {
+func (launcher *phaseNineExecutionLauncher) LaunchExecution(ctx context.Context, request turnexecution.LaunchRequest) (turnexecution.ExecutionRuntime, error) {
+	turn, ok := request.Turn.(phaseNineTurn)
+	if !ok {
+		return nil, fmt.Errorf("launch request Turn %T is not bound by the phase nine Turn source", request.Turn)
+	}
+	lease := turn.lease
+	if err := phaseNineMainExecution(ctx, launcher.store, lease); err != nil {
 		return nil, err
 	}
-	reserved, err := launcher.store.ReserveAgentSessionRuntime(ctx, request.Lease)
+	reserved, err := launcher.store.ReserveAgentSessionRuntime(ctx, lease)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := launcher.store.BindAgentSessionRuntime(ctx, request.Lease, agent.Ready{RuntimeSessionID: reserved.ID, Capabilities: json.RawMessage(`{"history_replay":true,"session_continuation":true,"state_format":"pi-session/v3"}`)}); err != nil {
+	if _, err := launcher.store.BindAgentSessionRuntime(ctx, lease, agent.Ready{RuntimeSessionID: reserved.ID, Capabilities: json.RawMessage(`{"history_replay":true,"session_continuation":true,"state_format":"pi-session/v3"}`)}); err != nil {
 		return nil, err
 	}
 	launcher.calls++
-	launcher.launched = request.Lease
-	return &phaseNineExecutionRuntime{lease: request.Lease, client: launcher.client}, nil
+	launcher.launched = lease
+	return &phaseNineExecutionRuntime{client: launcher.client}, nil
+}
+
+// phaseNineTurnStore binds each claimed lease to the Turn the phase nine
+// launcher launches, so the launcher can drive the lease's durable launch
+// facts directly.
+type phaseNineTurnStore struct {
+	agentturn.LegacyTurnStore
+}
+
+func (turns phaseNineTurnStore) AgentTurnExecution(lease store.AgentTurnLease) (turnexecution.Turn, error) {
+	turn, err := turns.LegacyTurnStore.AgentTurnExecution(lease)
+	if err != nil {
+		return nil, err
+	}
+	return phaseNineTurn{Turn: turn, lease: lease}, nil
+}
+
+type phaseNineTurn struct {
+	turnexecution.Turn
+	lease store.AgentTurnLease
 }
 
 func phaseNineMainExecution(ctx context.Context, database *store.Store, lease store.AgentTurnLease) error {
@@ -674,13 +702,12 @@ func phaseNineMainExecution(ctx context.Context, database *store.Store, lease st
 }
 
 type phaseNineExecutionRuntime struct {
-	lease  store.AgentTurnLease
-	client agentturn.TurnConnection
+	client turnexecution.TurnConnection
 }
 
-func (runtime *phaseNineExecutionRuntime) CurrentLease() store.AgentTurnLease { return runtime.lease }
-func (*phaseNineExecutionRuntime) ConfirmedOOM() bool                         { return false }
-func (runtime *phaseNineExecutionRuntime) AgentConnection() agentturn.TurnConnection {
+func (*phaseNineExecutionRuntime) PreparedStepBudget() *stepbudget.Limit { return nil }
+func (*phaseNineExecutionRuntime) ConfirmedOOM() bool                    { return false }
+func (runtime *phaseNineExecutionRuntime) AgentConnection() turnexecution.TurnConnection {
 	return runtime.client
 }
 func (*phaseNineExecutionRuntime) RenewMCP(time.Time) bool        { return true }
@@ -691,7 +718,7 @@ type phaseNineExecutionPrompter struct {
 	prompt func(context.Context) (agent.Outcome, error)
 }
 
-func (prompter *phaseNineExecutionPrompter) Prompt(ctx context.Context, _ store.AgentSession, _ string, _ agentevent.Sink) (agent.Outcome, error) {
+func (prompter *phaseNineExecutionPrompter) Prompt(ctx context.Context, _ session.Record, _ string, _ agentevent.Sink) (agent.Outcome, error) {
 	if prompter.prompt == nil {
 		return agent.Outcome{}, errors.New("unexpected prompt")
 	}
@@ -723,28 +750,50 @@ func (phaseNineOutcomeReconciler) Reconcile(_ context.Context, request agentturn
 	return successfulSettlementObservation(workflow.TurnOutcomeBlocked, nil), nil
 }
 
-func newPhaseNineExecutionWorker(t *testing.T, workerStore agentturn.ExecutionWorkerStore, launcher *phaseNineExecutionLauncher, prompter *phaseNineExecutionPrompter) *agentturn.ExecutionWorker {
+func newPhaseNineExecutionWorker(t *testing.T, workerStore agentturn.LegacyTurnStore, launcher *phaseNineExecutionLauncher, prompter *phaseNineExecutionPrompter) *turnexecution.ExecutionWorker {
 	t.Helper()
 	launcher.client = prompter
 	credential := &integrationCredentialProvider{credential: "repository-token"}
-	workflowConfig := builtinStoreConfig(t)
-	worker, err := agentturn.NewExecutionWorker(agentturn.ExecutionWorkerDependencies{
-		Store: workerStore, DeveloperCredentials: credential, ReviewerCredentials: credential,
-		DefaultBranch: phaseNineDefaultBranch{}, Launcher: launcher,
-		Workspace: phaseNineWorkspace{},
-		PublicationRecovery: phaseNinePublicationRecoveryFunc(func(context.Context, store.AgentTurnLease, store.AgentTurnExecutionContext, string, string, string) error {
-			return nil
-		}),
-		Policies: workflowConfig.Policies, Prompts: integrationPromptPreparer(t, workflowConfig),
-	}, agentturn.ExecutionWorkerConfig{
+	worker, err := turnexecution.NewExecutionWorker(turnexecution.ExecutionWorkerDependencies{
+		Turns: newPhaseNineLegacyTurns(t, workerStore, credential, credential), Launcher: launcher, Workspace: phaseNineWorkspace{},
+	}, turnexecution.ExecutionWorkerConfig{
 		ClaimOwner: "phase-nine-execution", LeaseDuration: 2 * time.Second, HeartbeatInterval: 200 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, TurnTimeout: 5 * time.Second, CleanupTimeout: 100 * time.Millisecond,
-		ConcurrencyLimit: 1, ProviderCredentialJSON: json.RawMessage(`{"token":"provider"}`), GitRemoteBaseURL: "https://github.com",
+		ConcurrencyLimit: 1, ProviderCredentialJSON: json.RawMessage(`{"token":"provider"}`),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return worker
+}
+
+// newPhaseNineLegacyTurns is the legacy Turn source whose leases the phase
+// nine launcher launches.
+func newPhaseNineLegacyTurns(t *testing.T, workerStore agentturn.LegacyTurnStore, developer, reviewer agentturn.RepositoryCredentialProvider) *agentturn.LegacyTurns {
+	t.Helper()
+	workflowConfig := builtinStoreConfig(t)
+	turns, err := agentturn.NewLegacyTurns(agentturn.LegacyTurnsConfig{
+		Store: phaseNineTurnStore{workerStore}, DeveloperCredentials: developer, ReviewerCredentials: reviewer,
+		DefaultBranch: phaseNineDefaultBranch{},
+		PublicationRecovery: phaseNinePublicationRecoveryFunc(func(context.Context, store.AgentTurnLease, store.AgentTurnExecutionContext, string, string, string) error {
+			return nil
+		}),
+		Registrar: phaseNineUnusedRegistrar{}, Policies: workflowConfig.Policies,
+		Materializer: integrationLaunchMaterializer(t, workflowConfig), Prompts: integrationPromptPreparer(t, workflowConfig),
+		GitRemoteBaseURL: "https://github.com",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return turns
+}
+
+// phaseNineUnusedRegistrar stands in for MCP authority, which the phase nine
+// launcher never issues.
+type phaseNineUnusedRegistrar struct{}
+
+func (phaseNineUnusedRegistrar) Register(legacyworkflow.Scope) (mcp.Registration, error) {
+	return mcp.Registration{}, errors.New("the phase nine launcher issues no MCP authority")
 }
 
 func newPhaseNineResultConsumer(t *testing.T, consumerStore agentturn.ResultConsumerStore, owner string) *agentturn.ResultConsumer {

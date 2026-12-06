@@ -58,6 +58,7 @@ import (
 	"github.com/jozala/omnigrex/internal/agentturn"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -137,7 +138,7 @@ func TestRecoveredOOMResultKeepsRuntimeEvidence(t *testing.T) {
 	}
 	published := assertRecoveredResultPending(t, database, pool, ctx, lease, before)
 	drainLiveResultConsumer(t, newLiveResultConsumer(t, database, &liveResultReconciler{}, "oom-consumer"), pool, ctx, published.ResultJobID)
-	assertRecoveredResultConsumed(t, pool, ctx, lease, published, stop, workflow.ReasonInfrastructureRetry, 1, store.RuntimeOOMDiagnostic)
+	assertRecoveredResultConsumed(t, pool, ctx, lease, published, stop, workflow.ReasonInfrastructureRetry, 1, turnexecution.RuntimeOOMDiagnostic)
 }
 
 // TestMutationReconciliationCompletionPublishesRecoveredResult covers a

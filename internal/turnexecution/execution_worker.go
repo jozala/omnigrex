@@ -1,4 +1,4 @@
-package agentturn
+package turnexecution
 
 import (
 	"context"
@@ -10,17 +10,14 @@ import (
 	"sync"
 	"time"
 
-	githubapi "github.com/jozala/omnigrex/internal/github"
-	"github.com/jozala/omnigrex/internal/gitremote"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/providerauth"
-	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
-	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/runtime/session"
+	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/telemetry"
-	"github.com/jozala/omnigrex/internal/turnconfig"
 	"github.com/jozala/omnigrex/internal/workspace"
 	"go.opentelemetry.io/otel/attribute"
 )
@@ -29,30 +26,10 @@ var ErrInvalidExecutionWorker = errors.New("invalid Agent Turn execution Worker"
 
 const finalizationAttemptLimit = 3
 
-// ExecutionWorkerStore is the durable execution, mutation-barrier, and result publication boundary.
-type ExecutionWorkerStore interface {
-	ClaimAndAcquireAgentTurn(context.Context, string, time.Duration, int) (store.AgentTurnLease, bool, error)
-	RefreshAgentTurnLease(context.Context, store.AgentTurnLease, time.Duration) (store.AgentTurnLease, error)
-	GetAgentTurnExecutionContext(context.Context, store.AgentTurnLease) (store.AgentTurnExecutionContext, error)
-	OpenMutationAdmission(context.Context, store.AgentTurnLease) error
-	CloseMutationAdmission(context.Context, store.AgentTurnLease) error
-	CloseMutationAdmissionWithPromptEvidence(context.Context, store.AgentTurnLease, string, string) error
-	ListUnsettledMutations(context.Context, store.AgentTurnLease) ([]store.MutationReservation, error)
-	FailMutation(context.Context, store.AgentTurnLease, string, error) error
-	MarkMutationUnknown(context.Context, store.AgentTurnLease, string, error) error
-	BeginAgentTurnRecovery(context.Context, store.AgentTurnLease) (store.AgentTurnRecovery, error)
-	PublishAgentTurnResult(context.Context, store.AgentTurnLease, store.AgentTurnTechnicalResult) (store.AgentTurnResult, error)
-}
-
-// DefaultBranchResolver observes the current default branch with the selected Role credential.
-type DefaultBranchResolver interface {
-	ResolveDefaultBranch(context.Context, string, string, string) (githubapi.DefaultBranch, error)
-}
-
 // ExecutionRuntime is the minimal live runtime retained after launch readiness.
 type ExecutionRuntime interface {
-	CurrentLease() store.AgentTurnLease
 	AgentConnection() TurnConnection
+	PreparedStepBudget() *stepbudget.Limit
 	ConfirmedOOM() bool
 	CloseMCP(context.Context) error
 	Cleanup(context.Context) error
@@ -63,37 +40,23 @@ type ExecutionLauncher interface {
 	LaunchExecution(context.Context, LaunchRequest) (ExecutionRuntime, error)
 }
 
-// ExecutionOutcomeReconciler derives a settlement observation from durable and fresh evidence.
-type ExecutionOutcomeReconciler interface {
-	Reconcile(context.Context, OutcomeReconciliation) (store.AgentTurnSettlementObservation, error)
-}
-
 // ExecutionWorkspace resolves retained terminal evidence for one exact execution.
 type ExecutionWorkspace interface {
 	TerminalCapture(context.Context, execution.Key) (execution.CaptureRef, error)
 }
 
 var (
-	_ ExecutionWorkerStore       = (*store.Store)(nil)
-	_ DefaultBranchResolver      = (*githubapi.APIClient)(nil)
-	_ ExecutionLauncher          = (*Launcher)(nil)
-	_ ExecutionOutcomeReconciler = (*OutcomeReconciler)(nil)
-	_ ExecutionWorkspace         = (*workspace.Lifecycle)(nil)
+	_ ExecutionLauncher  = (*Launcher)(nil)
+	_ ExecutionWorkspace = (*workspace.Lifecycle)(nil)
 )
 
 // ExecutionWorkerDependencies are stable production services, each narrowed to this worker's use.
 type ExecutionWorkerDependencies struct {
-	Subscription         SubscriptionAccess
-	Store                ExecutionWorkerStore
-	DeveloperCredentials RepositoryCredentialProvider
-	ReviewerCredentials  RepositoryCredentialProvider
-	DefaultBranch        DefaultBranchResolver
-	Launcher             ExecutionLauncher
-	Workspace            ExecutionWorkspace
-	PublicationRecovery  ExecutionPublicationRecovery
-	Policies             role.PolicyCatalog
-	Prompts              PromptPreparer
-	AgentEventSink       agentevent.Sink
+	Turns          TurnSource
+	Launcher       ExecutionLauncher
+	Workspace      ExecutionWorkspace
+	Subscription   SubscriptionAccess
+	AgentEventSink agentevent.Sink
 }
 
 // ExecutionWorkerConfig controls execution ownership, deadlines, capacity, and in-memory provider credentials.
@@ -106,49 +69,41 @@ type ExecutionWorkerConfig struct {
 	CleanupTimeout         time.Duration
 	ConcurrencyLimit       int
 	ProviderCredentialJSON json.RawMessage
-	GitRemoteBaseURL       string
 	OnError                func(error)
 }
 
 func (ExecutionWorkerConfig) String() string { return "Agent Turn execution Worker config" }
 func (ExecutionWorkerConfig) GoString() string {
-	return "agentturn.ExecutionWorkerConfig{<credentials redacted>}"
+	return "turnexecution.ExecutionWorkerConfig{<credentials redacted>}"
 }
 
-// ExecutionWorker claims and executes RUN_AGENT_TURN actions without owning process construction details.
+// ExecutionWorker claims and executes Agent Turns without owning process
+// construction details or interpreting their results.
 type ExecutionWorker struct {
-	subscription         SubscriptionAccess
-	store                ExecutionWorkerStore
-	developerCredentials RepositoryCredentialProvider
-	reviewerCredentials  RepositoryCredentialProvider
-	defaultBranch        DefaultBranchResolver
-	launcher             ExecutionLauncher
-	workspace            ExecutionWorkspace
-	publicationRecovery  ExecutionPublicationRecovery
-	policies             role.PolicyCatalog
-	prompts              PromptPreparer
-	claimOwner           string
-	leaseDuration        time.Duration
-	heartbeatInterval    time.Duration
-	idlePollInterval     time.Duration
-	turnTimeout          time.Duration
-	cleanupTimeout       time.Duration
-	concurrencyLimit     int
-	providerCredential   json.RawMessage
-	gitRemoteBase        gitremote.BaseURL
-	onError              func(error)
-	agentEventSink       agentevent.Sink
+	turns              TurnSource
+	launcher           ExecutionLauncher
+	workspace          ExecutionWorkspace
+	subscription       SubscriptionAccess
+	claimOwner         string
+	leaseDuration      time.Duration
+	heartbeatInterval  time.Duration
+	idlePollInterval   time.Duration
+	turnTimeout        time.Duration
+	cleanupTimeout     time.Duration
+	concurrencyLimit   int
+	providerCredential json.RawMessage
+	onError            func(error)
+	agentEventSink     agentevent.Sink
 }
 
-func (*ExecutionWorker) String() string   { return "Agent Turn execution Worker" }
-func (*ExecutionWorker) GoString() string { return "agentturn.ExecutionWorker{<credentials redacted>}" }
+func (*ExecutionWorker) String() string { return "Agent Turn execution Worker" }
+func (*ExecutionWorker) GoString() string {
+	return "turnexecution.ExecutionWorker{<credentials redacted>}"
+}
 
 // NewExecutionWorker validates all dependencies and takes private copies of provider credentials.
 func NewExecutionWorker(dependencies ExecutionWorkerDependencies, config ExecutionWorkerConfig) (*ExecutionWorker, error) {
-	if nilDependency(dependencies.Store) || nilDependency(dependencies.DeveloperCredentials) ||
-		nilDependency(dependencies.ReviewerCredentials) || nilDependency(dependencies.DefaultBranch) ||
-		nilDependency(dependencies.Launcher) || nilDependency(dependencies.Workspace) ||
-		nilDependency(dependencies.PublicationRecovery) || nilDependency(dependencies.Prompts) {
+	if nilDependency(dependencies.Turns) || nilDependency(dependencies.Launcher) || nilDependency(dependencies.Workspace) {
 		return nil, fmt.Errorf("%w: dependency is nil", ErrInvalidExecutionWorker)
 	}
 	if strings.TrimSpace(config.ClaimOwner) == "" || strings.TrimSpace(config.ClaimOwner) != config.ClaimOwner {
@@ -166,41 +121,27 @@ func NewExecutionWorker(dependencies ExecutionWorkerDependencies, config Executi
 	if err != nil {
 		return nil, err
 	}
-	remoteBase, err := gitremote.ParseBaseURL(config.GitRemoteBaseURL)
-	if err != nil {
-		zeroBytes(providerCredential)
-		return nil, fmt.Errorf("%w: Git remote base URL", ErrInvalidExecutionWorker)
-	}
-	if len(dependencies.Policies.Roles()) == 0 {
-		zeroBytes(providerCredential)
-		return nil, fmt.Errorf("%w: Role policies", ErrInvalidExecutionWorker)
-	}
 	return &ExecutionWorker{
-		subscription: dependencies.Subscription,
-		store:        dependencies.Store, developerCredentials: dependencies.DeveloperCredentials,
-		reviewerCredentials: dependencies.ReviewerCredentials, defaultBranch: dependencies.DefaultBranch,
-		launcher:  dependencies.Launcher,
-		workspace: dependencies.Workspace, publicationRecovery: dependencies.PublicationRecovery,
-		policies: dependencies.Policies, prompts: dependencies.Prompts, claimOwner: config.ClaimOwner, leaseDuration: config.LeaseDuration,
+		turns: dependencies.Turns, launcher: dependencies.Launcher, workspace: dependencies.Workspace,
+		subscription: dependencies.Subscription, claimOwner: config.ClaimOwner, leaseDuration: config.LeaseDuration,
 		heartbeatInterval: config.HeartbeatInterval, idlePollInterval: config.IdlePollInterval,
 		turnTimeout: config.TurnTimeout, cleanupTimeout: config.CleanupTimeout,
 		concurrencyLimit: config.ConcurrencyLimit, providerCredential: providerCredential,
-		gitRemoteBase: remoteBase, onError: config.OnError,
-		agentEventSink: dependencies.AgentEventSink,
+		onError: config.OnError, agentEventSink: dependencies.AgentEventSink,
 	}, nil
 }
 
 // ProcessNext atomically claims and executes at most one Agent Turn and
 // durably publishes its technical result for the registered result consumer.
 func (worker *ExecutionWorker) ProcessNext(ctx context.Context) (processed bool, err error) {
-	lease, acquired, err := worker.store.ClaimAndAcquireAgentTurn(ctx, worker.claimOwner, worker.leaseDuration, worker.concurrencyLimit)
+	claim, acquired, err := worker.turns.Claim(ctx, worker.claimOwner, worker.leaseDuration, worker.concurrencyLimit)
 	if err != nil {
 		return false, fmt.Errorf("claim and acquire Agent Turn: %w", err)
 	}
 	if !acquired {
 		return false, nil
 	}
-	ctx, operation := telemetry.StartOperation(ctx, telemetry.AgentTurnExecute, jobAttributes(lease.JobLease)...)
+	ctx, operation := telemetry.StartOperation(ctx, telemetry.AgentTurnExecute, claim.Turn.Attributes()...)
 	defer finishOperation(ctx, operation, &err)
 
 	secrets := providerCredentialSecrets(worker.providerCredential)
@@ -209,7 +150,7 @@ func (worker *ExecutionWorker) ProcessNext(ctx context.Context) (processed bool,
 			err = sanitizeLaunchError(err, secrets)
 		}
 	}()
-	heartbeat := worker.startHeartbeat(ctx, lease)
+	heartbeat := worker.startHeartbeat(ctx, claim.Turn)
 	if heartbeat.initialErr != nil {
 		heartbeat.stop()
 		return true, fmt.Errorf("heartbeat acquired Agent Turn: %w", heartbeat.initialErr)
@@ -218,7 +159,7 @@ func (worker *ExecutionWorker) ProcessNext(ctx context.Context) (processed bool,
 	// when the first model prompt is submitted. Lease-backed cleanup remains
 	// independent so a deadline cannot bypass the stop/capture barrier.
 	turnCtx, cancelTurn := context.WithTimeout(heartbeat.workCtx, worker.turnTimeout)
-	released, operationErr := worker.execute(turnCtx, heartbeat.leaseCtx, &heartbeat, &lease, &secrets)
+	released, operationErr := worker.execute(turnCtx, heartbeat.leaseCtx, &heartbeat, claim, &secrets)
 	cancelTurn()
 	heartbeatErr := heartbeat.stop()
 	if operationErr != nil {
@@ -233,137 +174,49 @@ func (worker *ExecutionWorker) ProcessNext(ctx context.Context) (processed bool,
 	return true, nil
 }
 
-func (worker *ExecutionWorker) execute(workCtx, leaseCtx context.Context, heartbeat *executionHeartbeat, lease *store.AgentTurnLease, secrets *[]string) (bool, error) {
-	execution, err := worker.store.GetAgentTurnExecutionContext(workCtx, *lease)
+func (worker *ExecutionWorker) execute(workCtx, leaseCtx context.Context, heartbeat *executionHeartbeat, claim Claim, secrets *[]string) (bool, error) {
+	turn, application := claim.Turn, claim.Application
+	description, err := application.Describe(workCtx)
 	if err != nil {
 		return false, fmt.Errorf("get fenced Agent Turn execution context: %w", err)
 	}
-	telemetry.AddAttributes(workCtx, executionAttributes(execution)...)
+	telemetry.AddAttributes(workCtx, description.Attributes...)
 	var operationErr error
 	usingSubscription := false
-	if !nilDependency(worker.subscription) {
-		var profile struct {
-			Model string `json:"model"`
-		}
-		if json.Unmarshal(execution.Turn.AgentProfileConfig, &profile) == nil && strings.HasPrefix(profile.Model, "openai/") {
-			usingSubscription = true
-			operationErr = worker.subscription.Check()
-		}
+	if !nilDependency(worker.subscription) && description.ProviderAuthEntitled {
+		usingSubscription = true
+		operationErr = worker.subscription.Check()
 	}
 
-	var repositoryCredential string
-	providerCredential := worker.providerCredential
-	// acquireLaunchCredential fetches a current launch credential for one
-	// phase at a time. Launch spans default-branch resolution, publication
-	// recovery, and Runtime Process launch with unbounded Git I/O between
-	// them, so each phase re-acquires instead of retaining a single snapshot:
-	// a cached token may have only minutes of lifetime left when the Turn
-	// starts. Outcome reconciliation acquires its own operation-scoped
-	// credentials later, so launch credentials are never retained for
-	// finalization.
-	acquireLaunchCredential := func() error {
-		policy, ok := worker.policies.Lookup(execution.Participant.Role)
-		if !ok {
-			return errors.New("Agent Turn has no Role policy")
-		}
-		var err error
-		switch policy.RepositoryCredentialAuthority {
-		case role.OrchestratorAuthority:
-			repositoryCredential, err = worker.developerCredentials.RepositoryCredential(workCtx, execution.Repository.Owner, execution.Repository.Name)
-		case role.ReviewerAuthority:
-			repositoryCredential, err = worker.reviewerCredentials.RepositoryCredential(workCtx, execution.Repository.Owner, execution.Repository.Name)
-		default:
-			return errors.New("Agent Turn has an invalid repository credential authority")
-		}
-		if repositoryCredential != "" {
-			*secrets = append(*secrets, repositoryCredential)
-		}
-		if err != nil {
-			return fmt.Errorf("obtain Role repository credential: %w", err)
-		}
-		if strings.TrimSpace(repositoryCredential) == "" {
-			return errors.New("Role repository credential is empty")
-		}
-		return nil
-	}
+	// Launch credentials are acquired per prerequisite phase and only kept for
+	// redaction; outcome interpretation acquires its own operation-scoped
+	// credentials later.
+	var repository Repository
 	if operationErr == nil {
-		operationErr = acquireLaunchCredential()
-		// The pre-prompt acquisition below is a validation-only prerequisite
-		// check: it preserves the existing early Reviewer-App availability
-		// gate before launch without keeping the token for later
-		// authorization.
-		if operationErr == nil {
-			policy, ok := worker.policies.Lookup(execution.Participant.Role)
-			if !ok {
-				operationErr = errors.New("Agent Turn has no Role policy")
-			} else if authority, granted := policy.CredentialAuthorityForTool(mcp.ToolSubmitReview); granted && authority == role.ReviewerAuthority {
-				reviewerValidationCredential, validationErr := worker.reviewerCredentials.RepositoryCredential(workCtx, execution.Repository.Owner, execution.Repository.Name)
-				if reviewerValidationCredential != "" {
-					*secrets = append(*secrets, reviewerValidationCredential)
-				}
-				if validationErr != nil {
-					operationErr = validationErr
-				} else if strings.TrimSpace(reviewerValidationCredential) == "" {
-					operationErr = errors.New("Reviewer repository credential is empty")
-				}
+		repository, err = application.Prerequisites(workCtx, func(secret string) {
+			if secret != "" {
+				*secrets = append(*secrets, secret)
 			}
+		})
+		if errors.Is(err, ErrPrerequisiteConflict) {
+			return worker.finalizePrerequisiteConflict(leaseCtx, turn)
 		}
-	}
-
-	var defaultBranch githubapi.DefaultBranch
-	if operationErr == nil {
-		defaultBranch, err = worker.defaultBranch.ResolveDefaultBranch(workCtx, repositoryCredential, execution.Repository.Owner, execution.Repository.Name)
-		if err != nil {
-			operationErr = fmt.Errorf("resolve repository default branch: %w", err)
-		}
-	}
-	var repositoryURL string
-	if operationErr == nil {
-		repositoryURL, operationErr = worker.gitRemoteBase.RepositoryURL(execution.Repository.Owner, execution.Repository.Name)
-		if operationErr != nil {
-			operationErr = errors.New("construct secure repository URL: invalid repository identity")
-		}
+		operationErr = err
 	}
 
 	var runtime ExecutionRuntime
 	if operationErr == nil {
-		operationErr = acquireLaunchCredential()
-	}
-	if operationErr == nil {
-		recoveryErr := worker.publicationRecovery.Recover(workCtx, *lease, execution, repositoryURL, repositoryCredential, defaultBranch.Name)
-		if errors.Is(recoveryErr, ErrPublicationConflict) {
-			return worker.finalizePublicationConflict(leaseCtx, *lease)
-		}
-		if recoveryErr != nil {
-			operationErr = fmt.Errorf("verify in-progress Developer publication: %w", recoveryErr)
-		}
-	}
-	if operationErr == nil {
-		operationErr = acquireLaunchCredential()
-	}
-	if operationErr == nil {
-		launchProviderCredential := append(json.RawMessage(nil), providerCredential...)
+		launchProviderCredential := append(json.RawMessage(nil), worker.providerCredential...)
 		launchCtx, launchOperation := telemetry.StartOperation(workCtx, telemetry.RuntimeProcessLaunch)
 		runtime, err = worker.launcher.LaunchExecution(launchCtx, LaunchRequest{
-			Lease: *lease, LeaseDuration: worker.leaseDuration, RepositoryURL: repositoryURL,
-			DefaultBranchName: defaultBranch.Name, DefaultBranchSHA: defaultBranch.CommitSHA,
-			InitialFeatureBranch: fmt.Sprintf("omnigrex/issue-%d", execution.Issue.Number),
-			RepositoryCredential: repositoryCredential, ProviderCredentialJSON: launchProviderCredential,
-			PublishMCPRenewal: heartbeat.publishMCPRenewal,
+			Turn: turn, Application: application, LeaseDuration: worker.leaseDuration, Repository: repository,
+			ProviderCredentialJSON: launchProviderCredential, PublishMCPRenewal: heartbeat.publishMCPRenewal,
 		})
 		zeroBytes(launchProviderCredential)
-		if !nilDependency(runtime) {
-			refreshed := runtime.CurrentLease()
-			if !sameExecutionLease(*lease, refreshed) || refreshed.LeaseExpiresAt.IsZero() {
-				operationErr = errors.New("launch Agent Turn Runtime Process: refreshed lease binding mismatch")
-			} else {
-				*lease = refreshed
-			}
-		}
 		if err != nil {
-			operationErr = errors.Join(operationErr, fmt.Errorf("launch Agent Turn Runtime Process: %w", err))
+			operationErr = fmt.Errorf("launch Agent Turn Runtime Process: %w", err)
 		} else if nilDependency(runtime) || nilDependency(runtime.AgentConnection()) {
-			operationErr = errors.Join(operationErr, errors.New("launch Agent Turn Runtime Process: launcher returned an invalid runtime"))
+			operationErr = errors.New("launch Agent Turn Runtime Process: launcher returned an invalid runtime")
 		}
 		if operationErr == nil && workCtx.Err() != nil {
 			operationErr = fmt.Errorf("launch Agent Turn Runtime Process: %w", workCtx.Err())
@@ -371,18 +224,19 @@ func (worker *ExecutionWorker) execute(workCtx, leaseCtx context.Context, heartb
 		launchOperation.Finish(&operationErr)
 	}
 
+	var promptSession session.Record
 	if operationErr == nil {
-		execution, err = worker.store.GetAgentTurnExecutionContext(workCtx, *lease)
+		promptSession, err = application.CurrentSession(workCtx)
 		if err != nil {
 			operationErr = fmt.Errorf("refresh fenced Agent Turn execution context: %w", err)
 		}
 	}
-	// The application prompt hook binds its renderer to the context refreshed
-	// after runtime readiness. Mutation admission opens before the prompt is
+	// The application prompt hook binds its renderer to the context read with
+	// the Session after runtime readiness. Mutation admission opens before the prompt is
 	// rendered, preserving the existing ordering; a failed refresh never opens it.
 	var renderer PromptRenderer
 	if operationErr == nil {
-		renderer, err = worker.prompts.Refresh(workCtx, PromptRefresh{Execution: execution, DefaultBranchSHA: defaultBranch.CommitSHA})
+		renderer, err = application.Refresh(workCtx, PromptRefresh{DefaultRevision: repository.DefaultRevision})
 		if err != nil {
 			operationErr = fmt.Errorf("refresh Agent Turn prompt: %w", err)
 		} else if nilDependency(renderer) {
@@ -390,7 +244,7 @@ func (worker *ExecutionWorker) execute(workCtx, leaseCtx context.Context, heartb
 		}
 	}
 	if operationErr == nil {
-		if err := worker.store.OpenMutationAdmission(workCtx, *lease); err != nil {
+		if err := turn.OpenMutationAdmission(workCtx); err != nil {
 			operationErr = fmt.Errorf("open Agent Turn mutation admission: %w", err)
 		}
 	}
@@ -404,14 +258,13 @@ func (worker *ExecutionWorker) execute(workCtx, leaseCtx context.Context, heartb
 			operationErr = fmt.Errorf("build Agent Turn event envelope: %w", envelopeErr)
 		} else {
 			promptCtx := workCtx
-			var budgetConfiguration turnconfig.Configuration
-			_ = json.Unmarshal(execution.Turn.TurnConfiguration, &budgetConfiguration)
-			if budgetConfiguration.StepBudget != nil {
-				telemetry.AddAttributes(promptCtx, attribute.String("configured_step_budget", budgetConfiguration.StepBudget.String()))
+			stepBudget := runtime.PreparedStepBudget()
+			if stepBudget != nil {
+				telemetry.AddAttributes(promptCtx, attribute.String("configured_step_budget", stepBudget.String()))
 			}
-			observer := telemetry.NewAgentTurnObserver(string(execution.Participant.Role), budgetConfiguration.StepBudget, worker.agentEventSink)
+			observer := telemetry.NewAgentTurnObserver(description.Role, stepBudget, worker.agentEventSink)
 			promptStarted := time.Now()
-			outcome, promptErr := runtime.AgentConnection().Prompt(promptCtx, execution.Session, content, observer)
+			outcome, promptErr := runtime.AgentConnection().Prompt(promptCtx, promptSession, content, observer)
 			telemetry.RecordPromptDuration(context.WithoutCancel(promptCtx), time.Since(promptStarted), promptErr == nil && (outcome.Status == agent.Completed || outcome.Status == agent.Failed || outcome.Status == agent.Aborted))
 			termination := "unknown"
 			switch outcome.Status {
@@ -435,7 +288,8 @@ func (worker *ExecutionWorker) execute(workCtx, leaseCtx context.Context, heartb
 				}
 			}
 			if b := outcome.StepBudget; b != nil {
-				slog.InfoContext(promptCtx, "Agent Turn model iteration usage", "workflow_id", execution.WorkflowID, "agent_turn_id", lease.ID, "agent_session_id", execution.Session.ID, "execution_epoch", lease.ExecutionEpoch, "limit", b.Limit.String(), "used", b.Used, "responses", b.Responses, "summary_only", b.Summary, "budget_stopped", b.Stopped, "observation_complete", b.Complete, "termination_status", outcome.Status, "failure_class", outcome.FailureClass)
+				key := turn.Authority().Key
+				slog.InfoContext(promptCtx, "Agent Turn model iteration usage", "workflow_id", turn.Correlation().WorkflowID, "agent_turn_id", key.AgentTurnID, "agent_session_id", key.AgentSessionID, "execution_epoch", key.ExecutionEpoch, "limit", b.Limit.String(), "used", b.Used, "responses", b.Responses, "summary_only", b.Summary, "budget_stopped", b.Stopped, "observation_complete", b.Complete, "termination_status", outcome.Status, "failure_class", outcome.FailureClass)
 			}
 			promptProviderDiagnostic = outcome.FailureDiagnostic
 			response, promptErr := normalizedPromptEvidence(outcome, promptErr)
@@ -467,29 +321,26 @@ func (worker *ExecutionWorker) execute(workCtx, leaseCtx context.Context, heartb
 			}
 		}
 	}
-	if promptClassification == "" && subscriptionPromptFailure(ClassifyPromptError(operationErr)) {
+	if promptClassification == "" && SubscriptionPromptFailure(ClassifyPromptError(operationErr)) {
 		promptClassification = ClassifyPromptError(operationErr)
 	}
-	return worker.finalize(leaseCtx, *lease, execution, *secrets, runtime, promptResponse, promptClassification, promptProviderDiagnostic, operationErr)
+	return worker.finalize(leaseCtx, turn, *secrets, runtime, promptResponse, promptClassification, promptProviderDiagnostic, operationErr)
 }
 
-func (worker *ExecutionWorker) finalizePublicationConflict(ctx context.Context, lease store.AgentTurnLease) (bool, error) {
+func (worker *ExecutionWorker) finalizePrerequisiteConflict(ctx context.Context, turn Turn) (bool, error) {
 	telemetry.SetOutcome(ctx, telemetry.DomainOutcome, "")
-	if err := worker.retryFinalization(ctx, func(ctx context.Context) error {
-		return worker.store.CloseMutationAdmission(ctx, lease)
-	}); err != nil {
+	if err := worker.retryFinalization(ctx, turn.CloseMutationAdmission); err != nil {
 		return false, fmt.Errorf("close conflicting publication turn: %w", err)
 	}
-	return worker.publish(ctx, lease, store.AgentTurnTechnicalResult{PublicationConflict: true}, nil)
+	return worker.publish(ctx, turn, TechnicalResult{PrerequisiteConflict: true}, nil)
 }
 
 // publish hands the stopped, drained execution's technical result to the
-// result consumer. The worker never interprets it: Workflow policy belongs to
-// the consumer under the result-ready job's own authority.
-func (worker *ExecutionWorker) publish(leaseCtx context.Context, lease store.AgentTurnLease, technical store.AgentTurnTechnicalResult, executionErr error) (bool, error) {
+// result consumer. The worker never interprets it: application policy belongs
+// to the consumer under the result-ready job's own authority.
+func (worker *ExecutionWorker) publish(leaseCtx context.Context, turn Turn, technical TechnicalResult, executionErr error) (bool, error) {
 	publishErr := worker.retryBoundedFinalization(leaseCtx, func(ctx context.Context) error {
-		_, err := worker.store.PublishAgentTurnResult(ctx, lease, technical)
-		return err
+		return turn.PublishResult(ctx, technical)
 	})
 	if publishErr == nil {
 		return true, executionErr
@@ -499,8 +350,8 @@ func (worker *ExecutionWorker) publish(leaseCtx context.Context, lease store.Age
 		// ownership; otherwise expired-execution recovery owns the Turn.
 		return true, errors.Join(executionErr, fmt.Errorf("publish Agent Turn result: %w", publishErr))
 	}
-	recoveryErr := worker.beginAgentTurnRecovery(leaseCtx, lease)
-	released := recoveryErr == nil || errors.Is(recoveryErr, store.ErrAgentTurnFenceLost)
+	recoveryErr := worker.beginRecovery(leaseCtx, turn)
+	released := recoveryErr == nil || errors.Is(recoveryErr, execution.ErrAuthorityLost)
 	return released, errors.Join(
 		executionErr,
 		fmt.Errorf("publish Agent Turn result: %w", publishErr),
@@ -508,7 +359,7 @@ func (worker *ExecutionWorker) publish(leaseCtx context.Context, lease store.Age
 	)
 }
 
-func (worker *ExecutionWorker) finalize(leaseCtx context.Context, lease store.AgentTurnLease, execution store.AgentTurnExecutionContext, diagnosticSecrets []string, runtime ExecutionRuntime, promptResponse *agent.Outcome, promptClassification PromptErrorClassification, promptProviderDiagnostic *agent.ProviderDiagnostic, operationErr error) (bool, error) {
+func (worker *ExecutionWorker) finalize(leaseCtx context.Context, turn Turn, diagnosticSecrets []string, runtime ExecutionRuntime, promptResponse *agent.Outcome, promptClassification PromptErrorClassification, promptProviderDiagnostic *agent.ProviderDiagnostic, operationErr error) (bool, error) {
 	if lostLease(leaseCtx, operationErr) {
 		return false, errors.Join(operationErr, worker.cleanupWithoutFence(leaseCtx, runtime))
 	}
@@ -523,12 +374,10 @@ func (worker *ExecutionWorker) finalize(leaseCtx context.Context, lease store.Ag
 			}
 		}
 		closeErr = worker.retryBoundedFinalization(leaseCtx, func(ctx context.Context) error {
-			return worker.store.CloseMutationAdmissionWithPromptEvidence(ctx, lease, stopReason, string(promptClassification))
+			return turn.CloseMutationAdmissionWithPromptEvidence(ctx, stopReason, promptClassification)
 		})
 	} else {
-		closeErr = worker.retryFinalization(leaseCtx, func(ctx context.Context) error {
-			return worker.store.CloseMutationAdmission(ctx, lease)
-		})
+		closeErr = worker.retryFinalization(leaseCtx, turn.CloseMutationAdmission)
 	}
 	if closeErr != nil {
 		return false, errors.Join(operationErr, closeErr, worker.cleanupWithoutFence(leaseCtx, runtime))
@@ -538,7 +387,7 @@ func (worker *ExecutionWorker) finalize(leaseCtx context.Context, lease store.Ag
 		return false, errors.Join(operationErr, wrapExecutionError("close and drain Agent Turn MCP authority", drainErr), worker.cleanupWithoutFence(leaseCtx, runtime))
 	}
 
-	unsettled, listErr := worker.waitForRecoverableMutations(leaseCtx, lease, drainRecoveryRequired)
+	unsettled, listErr := worker.waitForRecoverableMutations(leaseCtx, turn, drainRecoveryRequired)
 	if listErr != nil {
 		return false, errors.Join(operationErr, fmt.Errorf("inspect unsettled Agent Turn mutations: %w", listErr), worker.cleanupWithoutFence(leaseCtx, runtime))
 	}
@@ -553,7 +402,7 @@ func (worker *ExecutionWorker) finalize(leaseCtx context.Context, lease store.Ag
 	}
 	if cleanupErr != nil || drainRecoveryRequired || len(unsettled) != 0 {
 		telemetry.SetOutcome(leaseCtx, telemetry.Failure, "recovery_required")
-		recoveryErr := worker.beginAgentTurnRecovery(leaseCtx, lease)
+		recoveryErr := worker.beginRecovery(leaseCtx, turn)
 		if recoveryErr != nil {
 			return false, errors.Join(combinedErr, fmt.Errorf("begin Agent Turn recovery: %w", recoveryErr))
 		}
@@ -566,16 +415,16 @@ func (worker *ExecutionWorker) finalize(leaseCtx context.Context, lease store.Ag
 	// Cleanup confirms stop, seals terminal evidence, and removes execution
 	// resources. Never resolve evidence before that barrier has succeeded.
 	// A missing capture is relevant only to outcomes needing Developer evidence.
-	technical := store.AgentTurnTechnicalResult{PromptProviderDiagnostic: promptProviderDiagnostic}
+	technical := TechnicalResult{PromptProviderDiagnostic: promptProviderDiagnostic}
 	captureErr := worker.withFinalizationTimeout(leaseCtx, func(ctx context.Context) error {
-		capture, err := worker.workspace.TerminalCapture(ctx, runtimeKey(execution))
+		capture, err := worker.workspace.TerminalCapture(ctx, turn.Authority().Key)
 		if err == nil {
 			technical.Capture = capture
 		}
 		return err
 	})
 	if lostLease(leaseCtx, captureErr) {
-		return false, errors.Join(combinedErr, store.ErrAgentTurnFenceLost)
+		return false, errors.Join(combinedErr, execution.ErrAuthorityLost)
 	}
 	if promptResponse != nil {
 		response := *promptResponse
@@ -591,14 +440,14 @@ func (worker *ExecutionWorker) finalize(leaseCtx context.Context, lease store.Ag
 				classification = ClassifyPromptError(operationErr)
 			}
 		}
-		technical.PromptError = string(classification)
+		technical.PromptError = classification
 		if errors.Is(operationErr, ErrRuntimeOOMKilled) {
-			technical.PromptDiagnostic = store.RuntimeOOMDiagnostic
+			technical.PromptDiagnostic = RuntimeOOMDiagnostic
 		} else {
 			technical.PromptDiagnostic = sanitizeLaunchError(combinedErr, diagnosticSecrets).Error()
 		}
 	}
-	return worker.publish(leaseCtx, lease, technical, combinedErr)
+	return worker.publish(leaseCtx, turn, technical, combinedErr)
 }
 
 type executionHeartbeat struct {
@@ -615,7 +464,7 @@ type heartbeatRenewal struct {
 	renew MCPRenewal
 }
 
-func (worker *ExecutionWorker) startHeartbeat(parent context.Context, lease store.AgentTurnLease) executionHeartbeat {
+func (worker *ExecutionWorker) startHeartbeat(parent context.Context, turn Turn) executionHeartbeat {
 	workCtx, cancelWork := context.WithCancelCause(parent)
 	leaseCtx, cancelLease := context.WithCancelCause(telemetry.CopyContext(context.Background(), parent))
 	heartbeatCtx, stopSignal := context.WithCancel(context.Background())
@@ -624,14 +473,14 @@ func (worker *ExecutionWorker) startHeartbeat(parent context.Context, lease stor
 	renewal := &heartbeatRenewal{}
 	go func() {
 		refresh := func() error {
-			refreshed, err := worker.store.RefreshAgentTurnLease(heartbeatCtx, lease, worker.leaseDuration)
+			expiresAt, err := turn.Refresh(heartbeatCtx, worker.leaseDuration)
 			if err != nil {
 				return err
 			}
 			renewal.mutex.RLock()
 			renew := renewal.renew
 			renewal.mutex.RUnlock()
-			if renew != nil && !renew(refreshed.LeaseExpiresAt) {
+			if renew != nil && !renew(expiresAt) {
 				return errors.New("renew MCP authority after Agent Turn heartbeat")
 			}
 			return nil
@@ -750,18 +599,15 @@ func (worker *ExecutionWorker) retryFinalization(leaseCtx context.Context, opera
 	}
 }
 
-func (worker *ExecutionWorker) beginAgentTurnRecovery(leaseCtx context.Context, lease store.AgentTurnLease) error {
-	return worker.retryFinalization(leaseCtx, func(ctx context.Context) error {
-		_, err := worker.store.BeginAgentTurnRecovery(ctx, lease)
-		return err
-	})
+func (worker *ExecutionWorker) beginRecovery(leaseCtx context.Context, turn Turn) error {
+	return worker.retryFinalization(leaseCtx, turn.BeginRecovery)
 }
 
 func (worker *ExecutionWorker) retryBoundedFinalization(leaseCtx context.Context, operation func(context.Context) error) error {
 	var operationErr error
 	for attempt := 0; attempt < finalizationAttemptLimit; attempt++ {
 		operationErr = worker.withFinalizationTimeout(leaseCtx, operation)
-		if operationErr == nil || lostLease(leaseCtx, operationErr) || errors.Is(operationErr, store.ErrAgentTurnMutationsUnsettled) {
+		if operationErr == nil || lostLease(leaseCtx, operationErr) || errors.Is(operationErr, ErrMutationsUnsettled) {
 			return operationErr
 		}
 		if attempt+1 < finalizationAttemptLimit {
@@ -773,12 +619,12 @@ func (worker *ExecutionWorker) retryBoundedFinalization(leaseCtx context.Context
 	return operationErr
 }
 
-func (worker *ExecutionWorker) waitForRecoverableMutations(leaseCtx context.Context, lease store.AgentTurnLease, repairResidual bool) ([]store.MutationReservation, error) {
+func (worker *ExecutionWorker) waitForRecoverableMutations(leaseCtx context.Context, turn Turn, repairResidual bool) ([]UnsettledMutation, error) {
 	for {
-		var unsettled []store.MutationReservation
+		var unsettled []UnsettledMutation
 		err := worker.withFinalizationTimeout(leaseCtx, func(ctx context.Context) error {
 			var err error
-			unsettled, err = worker.store.ListUnsettledMutations(ctx, lease)
+			unsettled, err = turn.ListUnsettledMutations(ctx)
 			return err
 		})
 		if err != nil {
@@ -788,7 +634,7 @@ func (worker *ExecutionWorker) waitForRecoverableMutations(leaseCtx context.Cont
 		} else if len(unsettled) == 0 {
 			return nil, nil
 		} else if repairResidual {
-			recoverable, repairErr := worker.repairResidualMutations(leaseCtx, lease, unsettled)
+			recoverable, repairErr := worker.repairResidualMutations(leaseCtx, turn, unsettled)
 			if repairErr == nil {
 				return recoverable, nil
 			}
@@ -804,26 +650,26 @@ func (worker *ExecutionWorker) waitForRecoverableMutations(leaseCtx context.Cont
 	}
 }
 
-func (worker *ExecutionWorker) repairResidualMutations(leaseCtx context.Context, lease store.AgentTurnLease, mutations []store.MutationReservation) ([]store.MutationReservation, error) {
-	var recoverable []store.MutationReservation
+func (worker *ExecutionWorker) repairResidualMutations(leaseCtx context.Context, turn Turn, mutations []UnsettledMutation) ([]UnsettledMutation, error) {
+	var recoverable []UnsettledMutation
 	var repairErr error
 	for _, mutation := range mutations {
 		switch mutation.State {
-		case store.MutationReserved:
+		case mcp.MutationReserved:
 			err := worker.withFinalizationTimeout(leaseCtx, func(ctx context.Context) error {
-				return worker.store.FailMutation(ctx, lease, mutation.ID, errors.New("backend mutation was not started"))
+				return turn.FailMutation(ctx, mutation.ID, errors.New("backend mutation was not started"))
 			})
 			repairErr = errors.Join(repairErr, err)
-		case store.MutationInFlight:
+		case mcp.MutationInFlight:
 			err := worker.withFinalizationTimeout(leaseCtx, func(ctx context.Context) error {
-				return worker.store.MarkMutationUnknown(ctx, lease, mutation.ID, errors.New("backend mutation outcome was not durably finalized"))
+				return turn.MarkMutationUnknown(ctx, mutation.ID, errors.New("backend mutation outcome was not durably finalized"))
 			})
 			if err == nil {
-				mutation.State = store.MutationUnknown
+				mutation.State = mcp.MutationUnknown
 				recoverable = append(recoverable, mutation)
 			}
 			repairErr = errors.Join(repairErr, err)
-		case store.MutationUnknown, store.MutationReconciling:
+		case mcp.MutationUnknown, mcp.MutationReconciling:
 			recoverable = append(recoverable, mutation)
 		default:
 			repairErr = errors.Join(repairErr, fmt.Errorf("unexpected unsettled mutation state %q", mutation.State))
@@ -895,7 +741,7 @@ func (worker *ExecutionWorker) runLoop(ctx context.Context, onErrorMutex *sync.M
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if err := waitForWorkerPoll(ctx, worker.idlePollInterval); err != nil {
+			if err := waitForPoll(ctx, worker.idlePollInterval); err != nil {
 				return err
 			}
 			continue
@@ -903,7 +749,7 @@ func (worker *ExecutionWorker) runLoop(ctx context.Context, onErrorMutex *sync.M
 		if processed {
 			continue
 		}
-		if err := waitForWorkerPoll(ctx, worker.idlePollInterval); err != nil {
+		if err := waitForPoll(ctx, worker.idlePollInterval); err != nil {
 			return err
 		}
 	}
@@ -931,48 +777,9 @@ func validExecutionDuration(value time.Duration) bool {
 	return value >= time.Microsecond && value <= maximumWorkerDuration
 }
 
-func sameRoleSet(left, right []role.ID) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	roles := make(map[role.ID]struct{}, len(left))
-	for _, roleID := range left {
-		roles[roleID] = struct{}{}
-	}
-	for _, roleID := range right {
-		if _, ok := roles[roleID]; !ok {
-			return false
-		}
-	}
-	return true
-}
-
-func providerCredentialSecrets(raw json.RawMessage) []string {
-	secrets := []string{string(raw)}
-	var decoded any
-	if json.Unmarshal(raw, &decoded) == nil {
-		collectStringSecrets(decoded, &secrets)
-	}
-	return secrets
-}
-
-func zeroBytes(value []byte) {
-	for index := range value {
-		value[index] = 0
-	}
-}
-
-func sameExecutionLease(first, second store.AgentTurnLease) bool {
-	return first.ID == second.ID && first.ExecutionEpoch == second.ExecutionEpoch &&
-		first.ControlRevision == second.ControlRevision && first.AgentParticipantID == second.AgentParticipantID &&
-		first.AgentSessionID == second.AgentSessionID && first.OwnerID == second.OwnerID &&
-		first.OwnerToken == second.OwnerToken && first.JobLease.ID == second.JobLease.ID &&
-		first.JobLease.Attempt == second.JobLease.Attempt && first.JobLease.LeaseToken == second.JobLease.LeaseToken
-}
-
-func recoverableMutations(mutations []store.MutationReservation) bool {
+func recoverableMutations(mutations []UnsettledMutation) bool {
 	for _, mutation := range mutations {
-		if mutation.State != store.MutationUnknown && mutation.State != store.MutationReconciling {
+		if mutation.State != mcp.MutationUnknown && mutation.State != mcp.MutationReconciling {
 			return false
 		}
 	}
@@ -980,7 +787,7 @@ func recoverableMutations(mutations []store.MutationReservation) bool {
 }
 
 func lostLease(ctx context.Context, err error) bool {
-	return context.Cause(ctx) != nil || errors.Is(err, store.ErrAgentTurnFenceLost)
+	return context.Cause(ctx) != nil || errors.Is(err, execution.ErrAuthorityLost)
 }
 
 func wrapExecutionError(operation string, err error) error {

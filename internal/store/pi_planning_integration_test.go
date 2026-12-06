@@ -4,13 +4,14 @@ package store_test
 
 import (
 	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
 	"github.com/google/uuid"
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
-	"strings"
-	"testing"
-	"time"
 )
 
 func testPiPlanningWorkflow(t *testing.T) {

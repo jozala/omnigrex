@@ -112,3 +112,96 @@ func TestExecutionBudgetMetricsFollowSettlementNotSummaryPressure(t *testing.T) 
 		})
 	}
 }
+
+// TestExecutionBudgetMetricsUseThePreparedStepBudgetWithoutRuntimeEvidence
+// pins the prepared budget the worker hands to the Agent Turn observer: with
+// no step-budget evidence from the runtime, only that budget determines the
+// recorded budget mode and step limit.
+func TestExecutionBudgetMetricsUseThePreparedStepBudgetWithoutRuntimeEvidence(t *testing.T) {
+	for _, prepared := range []string{"", "3"} {
+		t.Run("budget "+prepared, func(t *testing.T) {
+			request := exportedExecutionMetrics(t, func() {
+				fixture := newExecutionWorkerFixture(t, workflow.RoleDeveloper)
+				if prepared != "" {
+					limit, err := stepbudget.Parse(prepared)
+					if err != nil {
+						t.Fatal(err)
+					}
+					fixture.runtime.stepBudget = &limit
+				}
+				if processed, err := fixture.worker(t).ProcessNext(context.Background()); err != nil || !processed {
+					t.Fatalf("execute = (%t, %v)", processed, err)
+				}
+			})
+			mode, stepLimit, stepLimitFound := "", float64(0), false
+			for _, resource := range request.ResourceMetrics {
+				for _, scope := range resource.ScopeMetrics {
+					for _, m := range scope.Metrics {
+						switch m.Name {
+						case "omnigrex.agent_turn.budget_observations":
+							for _, attr := range m.GetSum().DataPoints[0].Attributes {
+								if attr.Key == "budget_mode" {
+									mode = attr.Value.GetStringValue()
+								}
+							}
+						case "omnigrex.agent_turn.step_limit":
+							stepLimit, stepLimitFound = m.GetHistogram().DataPoints[0].GetSum(), true
+						}
+					}
+				}
+			}
+			wantMode, wantLimit := "unknown", float64(0)
+			if prepared != "" {
+				wantMode, wantLimit = "finite", 3
+			}
+			if mode != wantMode || stepLimitFound != (prepared != "") || stepLimit != wantLimit {
+				t.Fatalf("budget mode %q, step limit (%v, %t); want %q, %v", mode, stepLimit, stepLimitFound, wantMode, wantLimit)
+			}
+		})
+	}
+}
+
+// exportedExecutionMetrics runs execute with OTLP metrics enabled and returns
+// the metrics exported at shutdown.
+func exportedExecutionMetrics(t *testing.T, execute func()) *collector.ExportMetricsServiceRequest {
+	t.Helper()
+	received := make(chan *collector.ExportMetricsServiceRequest, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		request := new(collector.ExportMetricsServiceRequest)
+		if err := proto.Unmarshal(body, request); err != nil {
+			t.Error(err)
+		}
+		select {
+		case received <- request:
+		default:
+		}
+		w.Header().Set("Content-Type", "application/x-protobuf")
+	}))
+	defer server.Close()
+	for _, key := range []string{"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_HEADERS", "OTEL_EXPORTER_OTLP_METRICS_HEADERS", "OTEL_SDK_DISABLED"} {
+		t.Setenv(key, "")
+	}
+	t.Setenv("OTEL_METRICS_EXPORTER", "otlp")
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", server.URL+"/v1/metrics")
+	t.Setenv("OTEL_METRIC_EXPORT_INTERVAL", "60000")
+	previous := otel.GetMeterProvider()
+	defer otel.SetMeterProvider(previous)
+	shutdown, err := telemetry.Init(context.Background(), "worker-budget-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	execute()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case request := <-received:
+		return request
+	default:
+		t.Fatal("no budget export")
+		return nil
+	}
+}

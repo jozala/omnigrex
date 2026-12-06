@@ -23,10 +23,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jozala/omnigrex/internal/agentturn"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workflowaction"
 )
@@ -68,10 +68,9 @@ func TestClosureLeavesRecoveryFencedTurnStopAndMutationsToRecovery(t *testing.T)
 	}
 	requireClosureStopState(t, ctx, pool, fixture.workflowID, string(store.JobAvailable), false)
 
-	recoveryStop, err := agentturn.NewStopWorker(database, &phaseNineExactCleaner{}, phaseNineWorkspaceDiscarder{}, agentturn.StopWorkerConfig{
+	recoveryStop, err := turnexecution.NewStopWorker(database, &phaseNineExactCleaner{}, phaseNineWorkspaceDiscarder{}, turnexecution.StopWorkerConfig{
 		ClaimOwner: "recovery-stop-single-owner", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Millisecond,
-		TerminalCaptureRequired: database.AgentTurnTerminalCaptureRequired,
 	})
 	if err != nil {
 		t.Fatal(err)

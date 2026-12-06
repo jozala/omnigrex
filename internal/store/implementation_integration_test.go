@@ -7,16 +7,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/collaboration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
-	"strings"
-	"sync"
-	"testing"
-	"time"
 )
 
 func seedAuthorizedHandoff(t *testing.T, database *store.Store, pool *pgxpool.Pool, ctx context.Context, n int, beforeAssessment ...func(*collaboration.State, string, string)) (agentFixture, store.AgentTurnSettlement) {

@@ -3,13 +3,14 @@
 package store_test
 
 import (
-	"github.com/jozala/omnigrex/internal/runtime/microsandbox"
-	"github.com/jozala/omnigrex/internal/runtime/profile"
-	sdk "github.com/superradcompany/microsandbox/sdk/go"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/jozala/omnigrex/internal/runtime/microsandbox"
+	"github.com/jozala/omnigrex/internal/runtime/profile"
+	sdk "github.com/superradcompany/microsandbox/sdk/go"
 )
 
 func workflowQualificationImage(t *testing.T) (string, profile.Platform) {

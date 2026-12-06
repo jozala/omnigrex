@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
@@ -109,13 +108,13 @@ func launchForGrant(t *testing.T, roleID workflow.Role, policies role.PolicyCata
 		Name: "omnigrex", URL: "http://mcp:8080/mcp",
 		Headers: []agent.Header{{Name: "Authorization", Value: "Bearer mcp-secret"}},
 	}}}
-	launcher := runtimeLauncher(t, agentturn.LauncherConfig{
+	launcher := runtimeLauncher(t, legacyLaunchConfig{
 		Store:     &runtimeStore{operations: &operations, execution: execution},
 		Registry:  &runtimeRegistry{operations: &operations, runtimeProfile: runtimeProfile},
 		Workspace: &runtimeWorkspace{operations: &operations}, Gateway: gateway, Execution: &runtimeEngineFactory{operations: &operations},
 		Policies: policies,
 	})
-	handle, err := launcher.Launch(context.Background(), agentturn.LaunchRequest{
+	handle, err := launcher.Launch(context.Background(), legacyLaunchRequest{
 		Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/acme/widgets.git",
 		DefaultBranchName: "trunk", DefaultBranchSHA: runtimeTestDefaultSHA, InitialFeatureBranch: "omnigrex/issue-17",
 		RepositoryCredential: runtimeTestCredential, ProviderCredentialJSON: json.RawMessage(`{"openai":{"apiKey":"provider-secret"}}`),

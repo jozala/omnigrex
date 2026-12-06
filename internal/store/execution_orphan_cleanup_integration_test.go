@@ -15,7 +15,7 @@ import (
 	"github.com/containerd/errdefs"
 	dockerruntime "github.com/jozala/omnigrex/internal/runtime/docker"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
-	"github.com/jozala/omnigrex/internal/startup"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	mobyclient "github.com/moby/moby/client"
 )
 
@@ -94,7 +94,7 @@ func TestExecutionOrphanCleanupPreservesLegitimateProfileReservation(t *testing.
 				}
 				sentinelStarts[id] = sentinel.Container.State.StartedAt
 			}
-			reconciler, err := startup.NewReconciler(database, scopedInventory, recovery, recovery, startup.ReconcilerOptions{MaxPasses: 5, MaxRuntimeProcesses: 100, MaxRecoveries: 10})
+			reconciler, err := turnexecution.NewReconciler(database.ExecutionRecovery(), scopedInventory, recovery, recovery, turnexecution.ReconcilerOptions{MaxPasses: 5, MaxRuntimeProcesses: 100, MaxRecoveries: 10})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -138,7 +138,7 @@ func TestExecutionOrphanCleanupPreservesLegitimateProfileReservation(t *testing.
 // any cleanup policy and includes every snapshot category. A mixed duplicate
 // group is normalized to a unique process when only one member is test-owned.
 type orphanFixtureInventory struct {
-	source startup.RuntimeInventory
+	source turnexecution.RuntimeInventory
 	owned  map[execution.Ref]struct{}
 }
 

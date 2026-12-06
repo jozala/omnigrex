@@ -7,9 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jozala/omnigrex/internal/agentturn"
+	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/telemetry"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
@@ -103,7 +104,7 @@ func TestReconciliationCompletionLogsExcludePromptDiagnostics(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	request := outcomeRequest(t, workflow.RoleDeveloper, true)
 	request.PromptResponse = nil
-	request.PromptError = agentturn.PromptErrorFailure
+	request.PromptError = turnexecution.PromptErrorFailure
 	request.PromptDiagnostic = "arbitrary agent diagnostic with provider-value-sentinel"
 	_, _ = newOutcomeReconciler(t, &outcomeStore{}, &outcomeGitHub{}).Reconcile(context.Background(), request)
 	logged := output.String()
@@ -122,5 +123,38 @@ func TestEmptyExecutionPollProducesNoOperationSpan(t *testing.T) {
 	processed, err := fixture.worker(t).ProcessNext(context.Background())
 	if err != nil || processed || len(recorder.Started()) != 0 {
 		t.Fatalf("empty poll produced telemetry: %v, %v", processed, err)
+	}
+}
+
+func TestExecutionOperationRecordsOnlyThePreparedStepBudget(t *testing.T) {
+	for _, prepared := range []string{"", "3"} {
+		t.Run("budget "+prepared, func(t *testing.T) {
+			recorder := operationRecorder(t)
+			fixture := newExecutionWorkerFixture(t, workflow.RoleDeveloper)
+			if prepared != "" {
+				limit, err := stepbudget.Parse(prepared)
+				if err != nil {
+					t.Fatal(err)
+				}
+				fixture.runtime.stepBudget = &limit
+			}
+			if processed, err := fixture.worker(t).ProcessNext(context.Background()); err != nil || !processed {
+				t.Fatalf("execute: %v", err)
+			}
+			recorded, found := "", false
+			for _, span := range recorder.Ended() {
+				if span.Name() != string(telemetry.AgentTurnExecute) {
+					continue
+				}
+				for _, attr := range span.Attributes() {
+					if string(attr.Key) == "configured_step_budget" {
+						recorded, found = attr.Value.AsString(), true
+					}
+				}
+			}
+			if found != (prepared != "") || recorded != prepared {
+				t.Fatalf("configured_step_budget = (%q, %t), want the prepared budget %q", recorded, found, prepared)
+			}
+		})
 	}
 }

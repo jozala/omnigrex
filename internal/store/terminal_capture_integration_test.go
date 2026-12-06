@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -216,10 +216,9 @@ func TestExistingSessionRecoveryCapturesOnlyCurrentMainDispatch(t *testing.T) {
 			cleaner := &phaseNineExactCleaner{}
 			captures := 0
 			unavailable := errors.New("no current environment available to capture")
-			worker, err := agentturn.NewStopWorker(database, cleaner, phaseNineWorkspaceDiscarder{captureErr: unavailable, captures: &captures}, agentturn.StopWorkerConfig{
+			worker, err := turnexecution.NewStopWorker(database, cleaner, phaseNineWorkspaceDiscarder{captureErr: unavailable, captures: &captures}, turnexecution.StopWorkerConfig{
 				ClaimOwner: "capture-stop", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 				IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Millisecond,
-				TerminalCaptureRequired: database.AgentTurnTerminalCaptureRequired,
 			})
 			if err != nil {
 				t.Fatal(err)

@@ -11,9 +11,10 @@ import (
 
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/retention"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
-	"github.com/jozala/omnigrex/internal/startup"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workflowaction"
 )
@@ -57,7 +58,7 @@ func TestPhaseNineProductionWiringRecoversBeforeExecutionAndConsumesClosureReten
 	}
 
 	runtimes := emptyStartupRuntimes{}
-	startupReconciler, err := startup.NewReconciler(database, runtimes, runtimes, runtimes, startup.ReconcilerOptions{
+	startupReconciler, err := turnexecution.NewReconciler(database.ExecutionRecovery(), runtimes, runtimes, runtimes, turnexecution.ReconcilerOptions{
 		MaxPasses: 10, MaxRuntimeProcesses: 100, MaxRecoveries: 100,
 	})
 	if err != nil {
@@ -177,8 +178,8 @@ func TestPhaseNineProductionWiringRecoversBeforeExecutionAndConsumesClosureReten
 
 type emptyStartupRuntimes struct{}
 
-func (emptyStartupRuntimes) List(context.Context) (startup.RuntimeInventorySnapshot, error) {
-	return startup.RuntimeInventorySnapshot{}, nil
+func (emptyStartupRuntimes) List(context.Context) (execution.Snapshot, error) {
+	return execution.Snapshot{}, nil
 }
 
 func (emptyStartupRuntimes) EnsureAbsent(context.Context, store.AgentTurnRuntimeIdentity) error {
@@ -188,7 +189,7 @@ func (emptyStartupRuntimes) EnsureOrphansAbsent(context.Context, store.AgentTurn
 	return nil
 }
 
-func (emptyStartupRuntimes) EnsureMalformedAbsent(context.Context, startup.MalformedManagedRuntimeProcess) error {
+func (emptyStartupRuntimes) EnsureMalformedAbsent(context.Context, execution.MalformedProcess) error {
 	return nil
 }
 

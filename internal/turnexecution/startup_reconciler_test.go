@@ -1,4 +1,4 @@
-package startup_test
+package turnexecution_test
 
 import (
 	"context"
@@ -8,21 +8,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/startup"
-	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
 func TestReconcilerRecoversExpiredTurnsBeforeLeavingTheirProcessesForRecoveryWorkers(t *testing.T) {
 	expiredWithProcess := runtimeIdentity(1)
 	expiredAbsent := runtimeIdentity(2)
 	live := runtimeIdentity(3)
-	turns := newFakeTurnStore(map[store.AgentTurnRuntimeIdentity]store.AgentTurnRuntimeDisposition{
-		expiredWithProcess: store.AgentTurnRuntimeExpired,
-		expiredAbsent:      store.AgentTurnRuntimeExpired,
-		live:               store.AgentTurnRuntimeLive,
+	turns := newFakeTurnStore(map[execution.Key]turnexecution.RuntimeDisposition{
+		expiredWithProcess: turnexecution.RuntimeExpired,
+		expiredAbsent:      turnexecution.RuntimeExpired,
+		live:               turnexecution.RuntimeLive,
 	})
 	runtimes := newFakeRuntimes(
-		[]startup.ManagedRuntimeProcess{
+		[]execution.ManagedProcess{
 			{Identity: expiredWithProcess, Resource: "expired"},
 			{Identity: live, Resource: "live"},
 		}, nil, nil,
@@ -36,9 +36,9 @@ func TestReconcilerRecoversExpiredTurnsBeforeLeavingTheirProcessesForRecoveryWor
 	if result.RecoveredAgentTurns != 2 || result.RemovedRuntimeIdentities != 0 || result.Passes != 3 {
 		t.Fatalf("Reconcile() result = %#v", result)
 	}
-	if turns.disposition(expiredWithProcess) != store.AgentTurnRuntimeRecovery ||
-		turns.disposition(expiredAbsent) != store.AgentTurnRuntimeRecovery ||
-		turns.disposition(live) != store.AgentTurnRuntimeLive {
+	if turns.disposition(expiredWithProcess) != turnexecution.RuntimeRecovery ||
+		turns.disposition(expiredAbsent) != turnexecution.RuntimeRecovery ||
+		turns.disposition(live) != turnexecution.RuntimeLive {
 		t.Fatalf("durable dispositions after recovery = %#v", turns.states)
 	}
 	if len(runtimes.ensureAbsentCalls) != 0 || len(runtimes.ensureMalformedCalls) != 0 {
@@ -51,19 +51,19 @@ func TestReconcilerRemovesTerminalUnknownActiveDuplicateAndMalformedProcesses(t 
 	active := runtimeIdentity(11)
 	unknown := runtimeIdentity(12)
 	duplicate := runtimeIdentity(13)
-	turns := newFakeTurnStore(map[store.AgentTurnRuntimeIdentity]store.AgentTurnRuntimeDisposition{
-		terminal:  store.AgentTurnRuntimeTerminal,
-		active:    store.AgentTurnRuntimeActive,
-		duplicate: store.AgentTurnRuntimeTerminal,
+	turns := newFakeTurnStore(map[execution.Key]turnexecution.RuntimeDisposition{
+		terminal:  turnexecution.RuntimeTerminal,
+		active:    turnexecution.RuntimeActive,
+		duplicate: turnexecution.RuntimeTerminal,
 	})
 	runtimes := newFakeRuntimes(
-		[]startup.ManagedRuntimeProcess{
+		[]execution.ManagedProcess{
 			{Identity: terminal, Resource: "terminal"},
 			{Identity: active, Resource: "active"},
 			{Identity: unknown, Resource: "unknown"},
 		},
-		[]startup.DuplicateManagedRuntimeProcess{{Identity: duplicate, Resources: []string{"duplicate-a", "duplicate-b"}}},
-		[]startup.MalformedManagedRuntimeProcess{{Resource: "malformed", Reason: "invalid_execution_epoch"}},
+		[]execution.DuplicateProcesses{{Identity: duplicate, Resources: []string{"duplicate-a", "duplicate-b"}}},
+		[]execution.MalformedProcess{{Resource: "malformed", Reason: "invalid_execution_epoch"}},
 	)
 	reconciler := newReconciler(t, turns, runtimes)
 
@@ -84,10 +84,10 @@ func TestReconcilerRemovesTerminalUnknownActiveDuplicateAndMalformedProcesses(t 
 
 func TestReconcilerIdempotentRerunDoesNotAdoptOrCleanRecoveryProcess(t *testing.T) {
 	identity := runtimeIdentity(20)
-	turns := newFakeTurnStore(map[store.AgentTurnRuntimeIdentity]store.AgentTurnRuntimeDisposition{
-		identity: store.AgentTurnRuntimeRecovery,
+	turns := newFakeTurnStore(map[execution.Key]turnexecution.RuntimeDisposition{
+		identity: turnexecution.RuntimeRecovery,
 	})
-	runtimes := newFakeRuntimes([]startup.ManagedRuntimeProcess{{Identity: identity, Resource: "stale"}}, nil, nil)
+	runtimes := newFakeRuntimes([]execution.ManagedProcess{{Identity: identity, Resource: "stale"}}, nil, nil)
 	reconciler := newReconciler(t, turns, runtimes)
 
 	for attempt := range 2 {
@@ -103,10 +103,10 @@ func TestReconcilerIdempotentRerunDoesNotAdoptOrCleanRecoveryProcess(t *testing.
 
 func TestReconcilerFencesLiveDuplicatesBeforeCleanupAndConverges(t *testing.T) {
 	identity := runtimeIdentity(21)
-	turns := newFakeTurnStore(map[store.AgentTurnRuntimeIdentity]store.AgentTurnRuntimeDisposition{
-		identity: store.AgentTurnRuntimeLive,
+	turns := newFakeTurnStore(map[execution.Key]turnexecution.RuntimeDisposition{
+		identity: turnexecution.RuntimeLive,
 	})
-	runtimes := newFakeRuntimes(nil, []startup.DuplicateManagedRuntimeProcess{{
+	runtimes := newFakeRuntimes(nil, []execution.DuplicateProcesses{{
 		Identity: identity, Resources: []string{"live-a", "live-b"},
 	}}, nil)
 	reconciler := newReconciler(t, turns, runtimes)
@@ -115,7 +115,7 @@ func TestReconcilerFencesLiveDuplicatesBeforeCleanupAndConverges(t *testing.T) {
 	if err != nil || result.Passes != 3 || result.RemovedRuntimeIdentities != 1 {
 		t.Fatalf("Reconcile() live duplicates = (%#v, %v), want converged cleanup", result, err)
 	}
-	if turns.disposition(identity) != store.AgentTurnRuntimeRecovery || turns.recoveryCount() != 1 ||
+	if turns.disposition(identity) != turnexecution.RuntimeRecovery || turns.recoveryCount() != 1 ||
 		runtimes.exactCalls(identity) != 1 || len(runtimes.duplicates) != 0 {
 		t.Fatalf("live duplicate recovery = disposition %s, recoveries %d, cleanup calls %d, remaining %#v",
 			turns.disposition(identity), turns.recoveryCount(), runtimes.exactCalls(identity), runtimes.duplicates)
@@ -124,10 +124,10 @@ func TestReconcilerFencesLiveDuplicatesBeforeCleanupAndConverges(t *testing.T) {
 
 func TestReconcilerCleansEveryDuplicateUnderExistingRecoveryBarrier(t *testing.T) {
 	identity := runtimeIdentity(22)
-	turns := newFakeTurnStore(map[store.AgentTurnRuntimeIdentity]store.AgentTurnRuntimeDisposition{
-		identity: store.AgentTurnRuntimeRecovery,
+	turns := newFakeTurnStore(map[execution.Key]turnexecution.RuntimeDisposition{
+		identity: turnexecution.RuntimeRecovery,
 	})
-	runtimes := newFakeRuntimes(nil, []startup.DuplicateManagedRuntimeProcess{{
+	runtimes := newFakeRuntimes(nil, []execution.DuplicateProcesses{{
 		Identity: identity, Resources: []string{"recovery-a", "recovery-b"},
 	}}, nil)
 	reconciler := newReconciler(t, turns, runtimes)
@@ -144,10 +144,10 @@ func TestReconcilerCleanupKeepsLiveIdentityThatDiffersOnlyByRuntimeProfile(t *te
 	live := runtimeIdentity(25)
 	staleProfile := live
 	staleProfile.RuntimeProfileVersion = "v0"
-	turns := newFakeTurnStore(map[store.AgentTurnRuntimeIdentity]store.AgentTurnRuntimeDisposition{
-		live: store.AgentTurnRuntimeLive,
+	turns := newFakeTurnStore(map[execution.Key]turnexecution.RuntimeDisposition{
+		live: turnexecution.RuntimeLive,
 	})
-	runtimes := newFakeRuntimes([]startup.ManagedRuntimeProcess{
+	runtimes := newFakeRuntimes([]execution.ManagedProcess{
 		{Identity: live, Resource: "live"},
 		{Identity: staleProfile, Resource: "stale-profile"},
 	}, nil, nil)
@@ -164,15 +164,15 @@ func TestReconcilerCleanupKeepsLiveIdentityThatDiffersOnlyByRuntimeProfile(t *te
 func TestConcurrentReconcilersConvergeWithoutCleaningLiveOrRecoveryProcesses(t *testing.T) {
 	expired := runtimeIdentity(30)
 	live := runtimeIdentity(31)
-	turns := newFakeTurnStore(map[store.AgentTurnRuntimeIdentity]store.AgentTurnRuntimeDisposition{
-		expired: store.AgentTurnRuntimeExpired,
-		live:    store.AgentTurnRuntimeLive,
+	turns := newFakeTurnStore(map[execution.Key]turnexecution.RuntimeDisposition{
+		expired: turnexecution.RuntimeExpired,
+		live:    turnexecution.RuntimeLive,
 	})
-	runtimes := newFakeRuntimes([]startup.ManagedRuntimeProcess{
+	runtimes := newFakeRuntimes([]execution.ManagedProcess{
 		{Identity: expired, Resource: "expired"},
 		{Identity: live, Resource: "live"},
 	}, nil, nil)
-	reconcilers := []*startup.Reconciler{newReconciler(t, turns, runtimes), newReconciler(t, turns, runtimes)}
+	reconcilers := []*turnexecution.Reconciler{newReconciler(t, turns, runtimes), newReconciler(t, turns, runtimes)}
 	start := make(chan struct{})
 	errorsFound := make(chan error, len(reconcilers))
 	var wait sync.WaitGroup
@@ -193,7 +193,7 @@ func TestConcurrentReconcilersConvergeWithoutCleaningLiveOrRecoveryProcesses(t *
 			t.Fatalf("concurrent Reconcile() error = %v", err)
 		}
 	}
-	if turns.recoveries != 1 || turns.disposition(expired) != store.AgentTurnRuntimeRecovery {
+	if turns.recoveries != 1 || turns.disposition(expired) != turnexecution.RuntimeRecovery {
 		t.Fatalf("expired Turn recoveries = %d, disposition %s", turns.recoveries, turns.disposition(expired))
 	}
 	if len(runtimes.ensureAbsentCalls) != 0 {
@@ -204,13 +204,13 @@ func TestConcurrentReconcilersConvergeWithoutCleaningLiveOrRecoveryProcesses(t *
 func TestConcurrentReconcilersCleanRecoveryDuplicatesWithoutRemovingValidLiveProcess(t *testing.T) {
 	duplicate := runtimeIdentity(32)
 	live := runtimeIdentity(33)
-	turns := newFakeTurnStore(map[store.AgentTurnRuntimeIdentity]store.AgentTurnRuntimeDisposition{
-		duplicate: store.AgentTurnRuntimeRecovery,
-		live:      store.AgentTurnRuntimeLive,
+	turns := newFakeTurnStore(map[execution.Key]turnexecution.RuntimeDisposition{
+		duplicate: turnexecution.RuntimeRecovery,
+		live:      turnexecution.RuntimeLive,
 	})
-	runtimes := newFakeRuntimes([]startup.ManagedRuntimeProcess{{Identity: live, Resource: "live"}},
-		[]startup.DuplicateManagedRuntimeProcess{{Identity: duplicate, Resources: []string{"recovery-a", "recovery-b"}}}, nil)
-	reconcilers := []*startup.Reconciler{newReconciler(t, turns, runtimes), newReconciler(t, turns, runtimes)}
+	runtimes := newFakeRuntimes([]execution.ManagedProcess{{Identity: live, Resource: "live"}},
+		[]execution.DuplicateProcesses{{Identity: duplicate, Resources: []string{"recovery-a", "recovery-b"}}}, nil)
+	reconcilers := []*turnexecution.Reconciler{newReconciler(t, turns, runtimes), newReconciler(t, turns, runtimes)}
 	start := make(chan struct{})
 	errorsFound := make(chan error, len(reconcilers))
 	var wait sync.WaitGroup
@@ -238,6 +238,60 @@ func TestConcurrentReconcilersCleanRecoveryDuplicatesWithoutRemovingValidLivePro
 	}
 }
 
+func TestReconcilerLeavesDuplicatesWhoseFenceWasLostToAConcurrentOwnerUntilReclassified(t *testing.T) {
+	identity := runtimeIdentity(23)
+	// The live owner finished between classification and the duplicate fence.
+	turns := newFakeTurnStore(map[execution.Key]turnexecution.RuntimeDisposition{identity: turnexecution.RuntimeTerminal})
+	turns.stale = map[execution.Key]turnexecution.RuntimeDisposition{identity: turnexecution.RuntimeLive}
+	runtimes := newFakeRuntimes(nil, []execution.DuplicateProcesses{{Identity: identity, Resources: []string{"raced-a", "raced-b"}}}, nil)
+	reconciler := newReconciler(t, turns, runtimes)
+
+	result, err := reconciler.Reconcile(context.Background())
+	if err != nil || result.Passes != 4 || result.RemovedRuntimeIdentities != 1 || result.RecoveredAgentTurns != 0 {
+		t.Fatalf("Reconcile() after a lost duplicate fence = (%#v, %v), want cleanup only after reclassification", result, err)
+	}
+	if runtimes.exactCalls(identity) != 1 || turns.recoveryCount() != 0 || turns.disposition(identity) != turnexecution.RuntimeTerminal {
+		t.Fatalf("lost fence cleanup calls %d, recoveries %d, disposition %s", runtimes.exactCalls(identity), turns.recoveryCount(), turns.disposition(identity))
+	}
+}
+
+func TestReconcilerKeepsProcessesOfAnOwnerThatRenewedBeforeExpiredFencing(t *testing.T) {
+	for _, duplicate := range []bool{false, true} {
+		t.Run(map[bool]string{false: "single process", true: "duplicates"}[duplicate], func(t *testing.T) {
+			identity := runtimeIdentity(24)
+			// The owner renewed its lease between classification and fencing.
+			turns := newFakeTurnStore(map[execution.Key]turnexecution.RuntimeDisposition{identity: turnexecution.RuntimeLive})
+			turns.stale = map[execution.Key]turnexecution.RuntimeDisposition{identity: turnexecution.RuntimeExpired}
+			var runtimes *fakeRuntimes
+			if duplicate {
+				runtimes = newFakeRuntimes(nil, []execution.DuplicateProcesses{{Identity: identity, Resources: []string{"renewed-a", "renewed-b"}}}, nil)
+			} else {
+				runtimes = newFakeRuntimes([]execution.ManagedProcess{{Identity: identity, Resource: "renewed"}}, nil, nil)
+			}
+			reconciler := newReconciler(t, turns, runtimes)
+
+			result, err := reconciler.Reconcile(context.Background())
+			if err != nil {
+				t.Fatalf("Reconcile() after a renewed owner = (%#v, %v)", result, err)
+			}
+			if !duplicate {
+				if result.Passes != 2 || result.RemovedRuntimeIdentities != 0 || len(runtimes.ensureAbsentCalls) != 0 ||
+					turns.recoveryCount() != 0 || turns.disposition(identity) != turnexecution.RuntimeLive {
+					t.Fatalf("renewed live process = %#v, cleanup %v, recoveries %d, disposition %s",
+						result, runtimes.ensureAbsentCalls, turns.recoveryCount(), turns.disposition(identity))
+				}
+				return
+			}
+			// A renewed owner's duplicates are fenced through the live path on the next pass.
+			if result.Passes != 4 || result.RemovedRuntimeIdentities != 1 || runtimes.exactCalls(identity) != 1 ||
+				turns.recoveryCount() != 1 || turns.disposition(identity) != turnexecution.RuntimeRecovery {
+				t.Fatalf("renewed duplicates = %#v, cleanup calls %d, recoveries %d, disposition %s",
+					result, runtimes.exactCalls(identity), turns.recoveryCount(), turns.disposition(identity))
+			}
+		})
+	}
+}
+
 func TestReconcilerHonorsCancellationAndBoundsPersistentChurn(t *testing.T) {
 	turns := newFakeTurnStore(nil)
 	runtimes := newFakeRuntimes(nil, nil, nil)
@@ -248,15 +302,15 @@ func TestReconcilerHonorsCancellationAndBoundsPersistentChurn(t *testing.T) {
 		t.Fatalf("Reconcile() canceled error = %v", err)
 	}
 
-	malformed := startup.MalformedManagedRuntimeProcess{Resource: "persistent", Reason: "incomplete_identity"}
+	malformed := execution.MalformedProcess{Resource: "persistent", Reason: "incomplete_identity"}
 	churning := &persistentMalformedRuntimes{malformed: malformed}
-	bounded, err := startup.NewReconciler(turns, churning, churning, churning, startup.ReconcilerOptions{
+	bounded, err := turnexecution.NewReconciler(turns, churning, churning, churning, turnexecution.ReconcilerOptions{
 		MaxPasses: 2, MaxRuntimeProcesses: 10, MaxRecoveries: 10,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result, err := bounded.Reconcile(context.Background()); !errors.Is(err, startup.ErrReconciliationUnstable) || result.Passes != 2 {
+	if result, err := bounded.Reconcile(context.Background()); !errors.Is(err, turnexecution.ErrReconciliationUnstable) || result.Passes != 2 {
 		t.Fatalf("bounded Reconcile() = (%#v, %v)", result, err)
 	}
 }
@@ -264,11 +318,11 @@ func TestReconcilerHonorsCancellationAndBoundsPersistentChurn(t *testing.T) {
 func TestReconcilerAllowsExactRecoveryBoundAndDoesNotRecoverBeyondIt(t *testing.T) {
 	first := runtimeIdentity(40)
 	second := runtimeIdentity(41)
-	turns := newFakeTurnStore(map[store.AgentTurnRuntimeIdentity]store.AgentTurnRuntimeDisposition{
-		first: store.AgentTurnRuntimeExpired,
+	turns := newFakeTurnStore(map[execution.Key]turnexecution.RuntimeDisposition{
+		first: turnexecution.RuntimeExpired,
 	})
 	runtimes := newFakeRuntimes(nil, nil, nil)
-	exact, err := startup.NewReconciler(turns, runtimes, runtimes, runtimes, startup.ReconcilerOptions{
+	exact, err := turnexecution.NewReconciler(turns, runtimes, runtimes, runtimes, turnexecution.ReconcilerOptions{
 		MaxPasses: 4, MaxRuntimeProcesses: 10, MaxRecoveries: 1,
 	})
 	if err != nil {
@@ -278,27 +332,27 @@ func TestReconcilerAllowsExactRecoveryBoundAndDoesNotRecoverBeyondIt(t *testing.
 		t.Fatalf("exact-bound Reconcile() = (%#v, %v)", result, err)
 	}
 
-	turns = newFakeTurnStore(map[store.AgentTurnRuntimeIdentity]store.AgentTurnRuntimeDisposition{
-		first: store.AgentTurnRuntimeExpired, second: store.AgentTurnRuntimeExpired,
+	turns = newFakeTurnStore(map[execution.Key]turnexecution.RuntimeDisposition{
+		first: turnexecution.RuntimeExpired, second: turnexecution.RuntimeExpired,
 	})
-	overflow, err := startup.NewReconciler(turns, runtimes, runtimes, runtimes, startup.ReconcilerOptions{
+	overflow, err := turnexecution.NewReconciler(turns, runtimes, runtimes, runtimes, turnexecution.ReconcilerOptions{
 		MaxPasses: 4, MaxRuntimeProcesses: 10, MaxRecoveries: 1,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	result, err := overflow.Reconcile(context.Background())
-	if !errors.Is(err, startup.ErrReconciliationUnstable) || result.RecoveredAgentTurns != 1 || turns.recoveries != 1 {
+	if !errors.Is(err, turnexecution.ErrReconciliationUnstable) || result.RecoveredAgentTurns != 1 || turns.recoveries != 1 {
 		t.Fatalf("overflow Reconcile() = (%#v, %v), durable recoveries %d", result, err, turns.recoveries)
 	}
 }
 
 func TestMonitorLeavesLiveTurnUntouchedThenRecoversItAfterExpiry(t *testing.T) {
 	identity := runtimeIdentity(50)
-	turns := newFakeTurnStore(map[store.AgentTurnRuntimeIdentity]store.AgentTurnRuntimeDisposition{
-		identity: store.AgentTurnRuntimeLive,
+	turns := newFakeTurnStore(map[execution.Key]turnexecution.RuntimeDisposition{
+		identity: turnexecution.RuntimeLive,
 	})
-	monitor, err := startup.NewMonitor(turns, startup.MonitorOptions{
+	monitor, err := turnexecution.NewMonitor(turns, turnexecution.MonitorOptions{
 		PollInterval: time.Millisecond, MaxRecoveriesPerPoll: 10,
 	})
 	if err != nil {
@@ -308,17 +362,17 @@ func TestMonitorLeavesLiveTurnUntouchedThenRecoversItAfterExpiry(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- monitor.Run(ctx) }()
 	time.Sleep(5 * time.Millisecond)
-	if turns.disposition(identity) != store.AgentTurnRuntimeLive || turns.recoveryCount() != 0 {
+	if turns.disposition(identity) != turnexecution.RuntimeLive || turns.recoveryCount() != 0 {
 		t.Fatalf("live Turn changed before expiry: %s with %d recoveries", turns.disposition(identity), turns.recoveryCount())
 	}
 	turns.mu.Lock()
-	turns.states[identity] = store.AgentTurnRuntimeExpired
+	turns.states[identity] = turnexecution.RuntimeExpired
 	turns.mu.Unlock()
 	deadline := time.Now().Add(time.Second)
-	for turns.disposition(identity) != store.AgentTurnRuntimeRecovery && time.Now().Before(deadline) {
+	for turns.disposition(identity) != turnexecution.RuntimeRecovery && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
-	if turns.disposition(identity) != store.AgentTurnRuntimeRecovery || turns.recoveryCount() != 1 {
+	if turns.disposition(identity) != turnexecution.RuntimeRecovery || turns.recoveryCount() != 1 {
 		t.Fatalf("expired Turn was not periodically recovered: %s with %d recoveries", turns.disposition(identity), turns.recoveryCount())
 	}
 	cancel()
@@ -328,13 +382,13 @@ func TestMonitorLeavesLiveTurnUntouchedThenRecoversItAfterExpiry(t *testing.T) {
 }
 
 func TestConcurrentMonitorsRecoverEachExpiredTurnOnce(t *testing.T) {
-	turns := newFakeTurnStore(map[store.AgentTurnRuntimeIdentity]store.AgentTurnRuntimeDisposition{
-		runtimeIdentity(60): store.AgentTurnRuntimeExpired,
-		runtimeIdentity(61): store.AgentTurnRuntimeExpired,
+	turns := newFakeTurnStore(map[execution.Key]turnexecution.RuntimeDisposition{
+		runtimeIdentity(60): turnexecution.RuntimeExpired,
+		runtimeIdentity(61): turnexecution.RuntimeExpired,
 	})
-	monitors := make([]*startup.Monitor, 2)
+	monitors := make([]*turnexecution.Monitor, 2)
 	for index := range monitors {
-		monitor, err := startup.NewMonitor(turns, startup.MonitorOptions{
+		monitor, err := turnexecution.NewMonitor(turns, turnexecution.MonitorOptions{
 			PollInterval: time.Millisecond, MaxRecoveriesPerPoll: 10,
 		})
 		if err != nil {
@@ -362,9 +416,9 @@ func TestConcurrentMonitorsRecoverEachExpiredTurnOnce(t *testing.T) {
 	}
 }
 
-func newReconciler(t *testing.T, turns startup.TurnStore, runtimes *fakeRuntimes) *startup.Reconciler {
+func newReconciler(t *testing.T, turns turnexecution.RuntimeAuthority, runtimes *fakeRuntimes) *turnexecution.Reconciler {
 	t.Helper()
-	reconciler, err := startup.NewReconciler(turns, runtimes, runtimes, runtimes, startup.ReconcilerOptions{
+	reconciler, err := turnexecution.NewReconciler(turns, runtimes, runtimes, runtimes, turnexecution.ReconcilerOptions{
 		MaxPasses: 10, MaxRuntimeProcesses: 100, MaxRecoveries: 100,
 	})
 	if err != nil {
@@ -373,8 +427,8 @@ func newReconciler(t *testing.T, turns startup.TurnStore, runtimes *fakeRuntimes
 	return reconciler
 }
 
-func runtimeIdentity(number int) store.AgentTurnRuntimeIdentity {
-	return store.AgentTurnRuntimeIdentity{
+func runtimeIdentity(number int) execution.Key {
+	return execution.Key{
 		AssignmentID:          fmt.Sprintf("10000000-0000-4000-8000-%012d", number),
 		AgentSessionID:        fmt.Sprintf("20000000-0000-4000-8000-%012d", number),
 		AgentTurnID:           fmt.Sprintf("30000000-0000-4000-8000-%012d", number),
@@ -386,84 +440,94 @@ func runtimeIdentity(number int) store.AgentTurnRuntimeIdentity {
 
 type fakeTurnStore struct {
 	mu         sync.Mutex
-	states     map[store.AgentTurnRuntimeIdentity]store.AgentTurnRuntimeDisposition
+	states     map[execution.Key]turnexecution.RuntimeDisposition
 	recoveries int
+	// stale holds one outdated classification per identity, modelling an
+	// owner whose state changes between classification and fencing.
+	stale map[execution.Key]turnexecution.RuntimeDisposition
 }
 
-func newFakeTurnStore(states map[store.AgentTurnRuntimeIdentity]store.AgentTurnRuntimeDisposition) *fakeTurnStore {
+func newFakeTurnStore(states map[execution.Key]turnexecution.RuntimeDisposition) *fakeTurnStore {
 	return &fakeTurnStore{states: states}
 }
 
-func (turns *fakeTurnStore) ClaimAndRecoverExpiredAgentTurn(context.Context) (store.AgentTurnRecovery, bool, error) {
+func (turns *fakeTurnStore) RecoverNextExpired(context.Context) (bool, error) {
 	turns.mu.Lock()
 	defer turns.mu.Unlock()
 	for identity, disposition := range turns.states {
-		if disposition == store.AgentTurnRuntimeExpired {
-			turns.states[identity] = store.AgentTurnRuntimeRecovery
+		if disposition == turnexecution.RuntimeExpired {
+			turns.states[identity] = turnexecution.RuntimeRecovery
 			turns.recoveries++
-			return store.AgentTurnRecovery{TurnID: identity.AgentTurnID, ExecutionEpoch: identity.ExecutionEpoch}, true, nil
-		}
-	}
-	return store.AgentTurnRecovery{}, false, nil
-}
-
-func (turns *fakeTurnStore) HasRecoverableExpiredAgentTurn(context.Context) (bool, error) {
-	turns.mu.Lock()
-	defer turns.mu.Unlock()
-	for _, disposition := range turns.states {
-		if disposition == store.AgentTurnRuntimeExpired {
 			return true, nil
 		}
 	}
 	return false, nil
 }
 
-func (turns *fakeTurnStore) ClassifyAgentTurnRuntime(_ context.Context, identity store.AgentTurnRuntimeIdentity) (store.AgentTurnRuntimeState, bool, error) {
+func (turns *fakeTurnStore) HasRecoverableExpired(context.Context) (bool, error) {
 	turns.mu.Lock()
 	defer turns.mu.Unlock()
-	disposition, found := turns.states[identity]
-	return store.AgentTurnRuntimeState{Identity: identity, Disposition: disposition}, found, nil
+	for _, disposition := range turns.states {
+		if disposition == turnexecution.RuntimeExpired {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
-func (turns *fakeTurnStore) FenceDuplicateAgentTurnRuntime(_ context.Context, identity store.AgentTurnRuntimeIdentity) (store.AgentTurnRecovery, error) {
+func (turns *fakeTurnStore) ClassifyRuntime(_ context.Context, identity execution.Key) (turnexecution.RuntimeDisposition, bool, error) {
+	turns.mu.Lock()
+	defer turns.mu.Unlock()
+	if disposition, ok := turns.stale[identity]; ok {
+		delete(turns.stale, identity)
+		return disposition, true, nil
+	}
+	disposition, found := turns.states[identity]
+	return disposition, found, nil
+}
+
+func (turns *fakeTurnStore) FenceDuplicateRuntime(_ context.Context, identity execution.Key) error {
 	turns.mu.Lock()
 	defer turns.mu.Unlock()
 	disposition, found := turns.states[identity]
 	if !found {
-		return store.AgentTurnRecovery{}, store.ErrAgentTurnFenceLost
+		return errFenceLost
 	}
-	if disposition == store.AgentTurnRuntimeRecovery {
-		return store.AgentTurnRecovery{TurnID: identity.AgentTurnID, ExecutionEpoch: identity.ExecutionEpoch}, nil
+	if disposition == turnexecution.RuntimeRecovery {
+		return nil
 	}
-	if disposition != store.AgentTurnRuntimeLive {
-		return store.AgentTurnRecovery{}, store.ErrAgentTurnFenceLost
+	if disposition != turnexecution.RuntimeLive {
+		return errFenceLost
 	}
-	turns.states[identity] = store.AgentTurnRuntimeRecovery
+	turns.states[identity] = turnexecution.RuntimeRecovery
 	turns.recoveries++
-	return store.AgentTurnRecovery{TurnID: identity.AgentTurnID, ExecutionEpoch: identity.ExecutionEpoch}, nil
+	return nil
 }
 
-func (turns *fakeTurnStore) RecoverExpiredAgentTurn(_ context.Context, turnID string, epoch int64) (store.AgentTurnRecovery, error) {
+func (turns *fakeTurnStore) RecoverExpired(_ context.Context, key execution.Key) error {
 	turns.mu.Lock()
 	defer turns.mu.Unlock()
 	for identity, disposition := range turns.states {
-		if identity.AgentTurnID != turnID || identity.ExecutionEpoch != epoch {
+		if identity.AgentTurnID != key.AgentTurnID || identity.ExecutionEpoch != key.ExecutionEpoch {
 			continue
 		}
-		if disposition == store.AgentTurnRuntimeRecovery {
-			return store.AgentTurnRecovery{TurnID: turnID, ExecutionEpoch: epoch}, nil
+		if disposition == turnexecution.RuntimeRecovery {
+			return nil
 		}
-		if disposition != store.AgentTurnRuntimeExpired {
-			return store.AgentTurnRecovery{}, store.ErrAgentTurnNotExpired
+		if disposition != turnexecution.RuntimeExpired {
+			return fmt.Errorf("recover: %w", turnexecution.ErrExecutionNotExpired)
 		}
-		turns.states[identity] = store.AgentTurnRuntimeRecovery
+		turns.states[identity] = turnexecution.RuntimeRecovery
 		turns.recoveries++
-		return store.AgentTurnRecovery{TurnID: turnID, ExecutionEpoch: epoch}, nil
+		return nil
 	}
-	return store.AgentTurnRecovery{}, store.ErrAgentTurnFenceLost
+	return errFenceLost
 }
 
-func (turns *fakeTurnStore) disposition(identity store.AgentTurnRuntimeIdentity) store.AgentTurnRuntimeDisposition {
+// errFenceLost is the durable authority's classified loss of the execution fence.
+var errFenceLost = fmt.Errorf("%w: agent turn fence lost", execution.ErrAuthorityLost)
+
+func (turns *fakeTurnStore) disposition(identity execution.Key) turnexecution.RuntimeDisposition {
 	turns.mu.Lock()
 	defer turns.mu.Unlock()
 	return turns.states[identity]
@@ -477,32 +541,32 @@ func (turns *fakeTurnStore) recoveryCount() int {
 
 type fakeRuntimes struct {
 	mu                   sync.Mutex
-	processes            []startup.ManagedRuntimeProcess
-	duplicates           []startup.DuplicateManagedRuntimeProcess
-	malformed            []startup.MalformedManagedRuntimeProcess
-	ensureAbsentCalls    []store.AgentTurnRuntimeIdentity
-	ensureMalformedCalls []startup.MalformedManagedRuntimeProcess
+	processes            []execution.ManagedProcess
+	duplicates           []execution.DuplicateProcesses
+	malformed            []execution.MalformedProcess
+	ensureAbsentCalls    []execution.Key
+	ensureMalformedCalls []execution.MalformedProcess
 }
 
-func newFakeRuntimes(processes []startup.ManagedRuntimeProcess, duplicates []startup.DuplicateManagedRuntimeProcess, malformed []startup.MalformedManagedRuntimeProcess) *fakeRuntimes {
+func newFakeRuntimes(processes []execution.ManagedProcess, duplicates []execution.DuplicateProcesses, malformed []execution.MalformedProcess) *fakeRuntimes {
 	return &fakeRuntimes{processes: processes, duplicates: duplicates, malformed: malformed}
 }
 
-func (runtimes *fakeRuntimes) List(context.Context) (startup.RuntimeInventorySnapshot, error) {
+func (runtimes *fakeRuntimes) List(context.Context) (execution.Snapshot, error) {
 	runtimes.mu.Lock()
 	defer runtimes.mu.Unlock()
-	return startup.RuntimeInventorySnapshot{
-		Processes:  append([]startup.ManagedRuntimeProcess(nil), runtimes.processes...),
-		Duplicates: append([]startup.DuplicateManagedRuntimeProcess(nil), runtimes.duplicates...),
-		Malformed:  append([]startup.MalformedManagedRuntimeProcess(nil), runtimes.malformed...),
+	return execution.Snapshot{
+		Processes:  append([]execution.ManagedProcess(nil), runtimes.processes...),
+		Duplicates: append([]execution.DuplicateProcesses(nil), runtimes.duplicates...),
+		Malformed:  append([]execution.MalformedProcess(nil), runtimes.malformed...),
 	}, nil
 }
 
-func (runtimes *fakeRuntimes) EnsureOrphansAbsent(ctx context.Context, identity store.AgentTurnRuntimeIdentity, _ []string) error {
+func (runtimes *fakeRuntimes) EnsureOrphansAbsent(ctx context.Context, identity execution.Key, _ []string) error {
 	return runtimes.EnsureAbsent(ctx, identity)
 }
 
-func (runtimes *fakeRuntimes) EnsureAbsent(_ context.Context, identity store.AgentTurnRuntimeIdentity) error {
+func (runtimes *fakeRuntimes) EnsureAbsent(_ context.Context, identity execution.Key) error {
 	runtimes.mu.Lock()
 	defer runtimes.mu.Unlock()
 	runtimes.ensureAbsentCalls = append(runtimes.ensureAbsentCalls, identity)
@@ -523,7 +587,7 @@ func (runtimes *fakeRuntimes) EnsureAbsent(_ context.Context, identity store.Age
 	return nil
 }
 
-func (runtimes *fakeRuntimes) EnsureMalformedAbsent(_ context.Context, malformed startup.MalformedManagedRuntimeProcess) error {
+func (runtimes *fakeRuntimes) EnsureMalformedAbsent(_ context.Context, malformed execution.MalformedProcess) error {
 	runtimes.mu.Lock()
 	defer runtimes.mu.Unlock()
 	runtimes.ensureMalformedCalls = append(runtimes.ensureMalformedCalls, malformed)
@@ -537,7 +601,7 @@ func (runtimes *fakeRuntimes) EnsureMalformedAbsent(_ context.Context, malformed
 	return nil
 }
 
-func (runtimes *fakeRuntimes) exactCalls(identity store.AgentTurnRuntimeIdentity) int {
+func (runtimes *fakeRuntimes) exactCalls(identity execution.Key) int {
 	runtimes.mu.Lock()
 	defer runtimes.mu.Unlock()
 	count := 0
@@ -550,20 +614,20 @@ func (runtimes *fakeRuntimes) exactCalls(identity store.AgentTurnRuntimeIdentity
 }
 
 type persistentMalformedRuntimes struct {
-	malformed startup.MalformedManagedRuntimeProcess
+	malformed execution.MalformedProcess
 }
 
-func (runtimes *persistentMalformedRuntimes) List(context.Context) (startup.RuntimeInventorySnapshot, error) {
-	return startup.RuntimeInventorySnapshot{Malformed: []startup.MalformedManagedRuntimeProcess{runtimes.malformed}}, nil
+func (runtimes *persistentMalformedRuntimes) List(context.Context) (execution.Snapshot, error) {
+	return execution.Snapshot{Malformed: []execution.MalformedProcess{runtimes.malformed}}, nil
 }
 
-func (*persistentMalformedRuntimes) EnsureAbsent(context.Context, store.AgentTurnRuntimeIdentity) error {
+func (*persistentMalformedRuntimes) EnsureAbsent(context.Context, execution.Key) error {
 	return nil
 }
-func (*persistentMalformedRuntimes) EnsureOrphansAbsent(context.Context, store.AgentTurnRuntimeIdentity, []string) error {
+func (*persistentMalformedRuntimes) EnsureOrphansAbsent(context.Context, execution.Key, []string) error {
 	return nil
 }
 
-func (*persistentMalformedRuntimes) EnsureMalformedAbsent(context.Context, startup.MalformedManagedRuntimeProcess) error {
+func (*persistentMalformedRuntimes) EnsureMalformedAbsent(context.Context, execution.MalformedProcess) error {
 	return nil
 }

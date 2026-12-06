@@ -5,7 +5,7 @@ package store_test
 // Worker-driven boundary scenarios for recovery publication (phase-one plan
 // sections 7.3 to 7.6, 8.3 and 9; delivery slice S7). The store contract is
 // described in recovery_result_protocol_integration_test.go. The real
-// agentturn.StopWorker and legacyworkflow.RecoveryWorker keep their constructors and
+// turnexecution.StopWorker and legacyworkflow.RecoveryWorker keep their constructors and
 // store interfaces; their final barrier acknowledgment publishes the
 // recovered result, and the real agentturn.ResultConsumer on another Store
 // instance applies the legacy policy.
@@ -27,13 +27,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jozala/omnigrex/internal/agentturn"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -247,6 +247,27 @@ func (database *recoveryPublicationStore) AcknowledgeRecoveredRuntimeStopped(ctx
 	return recovery, err
 }
 
+// ClaimStaleRuntimeStop binds claimed stop jobs to the PostgreSQL stop
+// binding with the stop acknowledgment routed through this guard.
+func (database *recoveryPublicationStore) ClaimStaleRuntimeStop(ctx context.Context, owner string, leaseDuration time.Duration) (turnexecution.StopJob, bool, error) {
+	lease, err := database.ClaimJobKind(ctx, store.AgentTurnRecoveryQueue, store.StopStaleRuntimeJobKind, owner, leaseDuration)
+	if err != nil || lease == nil {
+		return nil, false, err
+	}
+	return recoveryPublicationStopJob{StopJob: store.StaleRuntimeStopForTest(database.Store, *lease), database: database, lease: *lease}, true, nil
+}
+
+type recoveryPublicationStopJob struct {
+	turnexecution.StopJob
+	database *recoveryPublicationStore
+	lease    store.JobLease
+}
+
+func (job recoveryPublicationStopJob) AcknowledgeStopped(ctx context.Context) error {
+	_, err := job.database.AcknowledgeRecoveredRuntimeStopped(ctx, job.lease)
+	return store.StopJobError(err)
+}
+
 func (database *recoveryPublicationStore) CompleteAgentTurnMutationReconciliation(ctx context.Context, lease store.JobLease) (store.AgentTurnRecovery, error) {
 	var recovery store.AgentTurnRecovery
 	err := database.guard(lease, "CompleteAgentTurnMutationReconciliation", func() error {
@@ -299,12 +320,11 @@ func (database *recoveryPublicationStore) lastLease(kind string) store.JobLease 
 	return lease
 }
 
-func newRecoveryPublicationStopWorker(t *testing.T, database *recoveryPublicationStore, owner string) *agentturn.StopWorker {
+func newRecoveryPublicationStopWorker(t *testing.T, database *recoveryPublicationStore, owner string) *turnexecution.StopWorker {
 	t.Helper()
-	worker, err := agentturn.NewStopWorker(database, &phaseNineExactCleaner{}, phaseNineWorkspaceDiscarder{}, agentturn.StopWorkerConfig{
+	worker, err := turnexecution.NewStopWorker(database, &phaseNineExactCleaner{}, phaseNineWorkspaceDiscarder{}, turnexecution.StopWorkerConfig{
 		ClaimOwner: owner, LeaseDuration: 5 * time.Second, HeartbeatInterval: 500 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Millisecond,
-		TerminalCaptureRequired: database.AgentTurnTerminalCaptureRequired,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -1,22 +1,18 @@
-package agentturn
+package turnexecution
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	piresources "github.com/jozala/omnigrex/agent/pi"
 	"io"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	piresources "github.com/jozala/omnigrex/agent/pi"
 	"github.com/jozala/omnigrex/internal/mcp"
-	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
-	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/runtime/environment"
@@ -24,7 +20,7 @@ import (
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/runtime/session"
 	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
-	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/telemetry"
 	"github.com/jozala/omnigrex/internal/turnconfig"
 	"github.com/jozala/omnigrex/internal/workspace"
@@ -37,25 +33,13 @@ var (
 	ErrRuntimeBinding       = errors.New("Runtime Process binding mismatch")
 )
 
+// ErrRuntimeOOMKilled is attached only to a backend-confirmed and durably recorded OOM exit.
+var ErrRuntimeOOMKilled = errors.New("Runtime Process was OOM-killed")
+
 const (
 	defaultCleanupTimeout = 10 * time.Second
 	defaultStopTimeout    = 10 * time.Second
 )
-
-// LauncherStore supplies launch context only under an already-acquired Agent Turn fence.
-type LauncherStore interface {
-	AgentTurnState(context.Context, store.AgentTurnLease) (execution.StateRef, error)
-	MarkAgentTurnStateInitialized(context.Context, store.AgentTurnLease, execution.StateRef) error
-	ExecutionLedger(store.AgentTurnLease) execution.Ledger
-	ValidateTurnFence(context.Context, store.AgentTurnLease) error
-	RefreshAgentTurnLease(context.Context, store.AgentTurnLease, time.Duration) (store.AgentTurnLease, error)
-	GetAgentTurnExecutionContext(context.Context, store.AgentTurnLease) (store.AgentTurnExecutionContext, error)
-	WithAgentTurnFence(context.Context, store.AgentTurnLease, func(context.Context) error) error
-	WithAgentTurnCleanupFence(context.Context, store.AgentTurnLease, func(context.Context) error) error
-	RecordAgentTurnRuntimeOOM(context.Context, store.AgentTurnLease, string, int) error
-	RecordAgentTurnUnpromptedCleanup(context.Context, store.AgentTurnLease) error
-	AgentTurnSession(store.AgentTurnLease, execution.Key) (session.TurnSession, error)
-}
 
 // TurnAdapter is selected by composition, never by Workflow or backend policy.
 // It compiles the Runtime Process contract and configures the agent
@@ -68,7 +52,7 @@ type TurnAdapter interface {
 // TurnConnection is the prepared agent connection of one launched Turn. Its
 // prompts are admitted only under the Turn authority bound at launch.
 type TurnConnection interface {
-	Prompt(context.Context, store.AgentSession, string, agentevent.Sink) (agent.Outcome, error)
+	Prompt(context.Context, session.Record, string, agentevent.Sink) (agent.Outcome, error)
 	Close() error
 }
 
@@ -82,22 +66,12 @@ type RuntimeWorkspace interface {
 	Discard(context.Context, execution.WorkspaceRef, workspace.WorkspaceFence) error
 }
 
-// MCPRegistrar issues, drains, and revokes exact per-turn MCP authority.
-type MCPRegistrar interface {
-	Register(legacyworkflow.Scope) (mcp.Registration, error)
+// CapabilityLifecycle renews, drains, and revokes one registered capability grant.
+type CapabilityLifecycle interface {
 	Renew(mcp.Registration, time.Time) bool
 	CloseAndDrain(context.Context, mcp.Registration) error
 	Revoke(mcp.Registration) bool
 }
-
-// RuntimeProcess is the restricted process resource owned by a launch.
-type RuntimeProcess = execution.Process
-
-// RuntimeEngine creates one stopped process under a compiled Runtime Policy.
-type RuntimeEngine = execution.Engine
-
-// RuntimeEngineFactory binds an engine to the exact policy compiled for a launch.
-type RuntimeEngineFactory = execution.Factory
 
 // RuntimeBindingResolver resolves the complete immutable binding persisted for a generation.
 type RuntimeBindingResolver interface {
@@ -105,73 +79,61 @@ type RuntimeBindingResolver interface {
 }
 
 var (
-	_ LauncherStore    = (*store.Store)(nil)
-	_ RuntimeWorkspace = (*workspace.Lifecycle)(nil)
-	_ MCPRegistrar     = (*legacyworkflow.Registrar)(nil)
+	_ RuntimeWorkspace    = (*workspace.Lifecycle)(nil)
+	_ CapabilityLifecycle = (*mcp.Gateway)(nil)
 )
 
 // LauncherConfig supplies stable deployment dependencies.
 type LauncherConfig struct {
-	Store                    LauncherStore
 	Registry                 RuntimeBindingResolver
 	Workspace                RuntimeWorkspace
-	Gateway                  MCPRegistrar
-	Execution                RuntimeEngineFactory
+	Gateway                  CapabilityLifecycle
+	Execution                execution.Factory
 	States                   execution.RetainedState
-	DeveloperCredentials     RepositoryCredentialProvider
-	ReviewerCredentials      RepositoryCredentialProvider
 	MemoryBytes              int64
 	StopTimeout              time.Duration
-	Policies                 role.PolicyCatalog
 	PathEnvironmentAllowlist []string
-	Materializer             LaunchMaterializer
 	AgentAdapters            map[string]TurnAdapter
 }
 
 // MCPRenewal can only extend the authority of the registration captured by its launcher.
 type MCPRenewal func(time.Time) bool
 
-// LaunchRequest contains per-turn credentials and exact repository revisions.
+// LaunchRequest binds one launch to a claimed Turn's authority and
+// application, and carries its checked repository prerequisite and
+// per-launch provider credentials.
 type LaunchRequest struct {
-	Lease                  store.AgentTurnLease
+	Turn                   LaunchAuthority
+	Application            LaunchApplication
 	LeaseDuration          time.Duration
-	RepositoryURL          string
-	DefaultBranchName      string
-	DefaultBranchSHA       string
-	InitialFeatureBranch   string
-	RepositoryCredential   string
+	Repository             Repository
 	ProviderCredentialJSON json.RawMessage
 	Stderr                 io.Writer
 	PublishMCPRenewal      func(MCPRenewal)
 }
 
 func (LaunchRequest) String() string   { return "Agent Turn launch request" }
-func (LaunchRequest) GoString() string { return "agentturn.LaunchRequest{<credentials redacted>}" }
+func (LaunchRequest) GoString() string { return "turnexecution.LaunchRequest{<credentials redacted>}" }
 
 // Launcher composes one epoch-fenced Runtime Process and Agent Session attachment.
 type Launcher struct {
-	store                    LauncherStore
 	registry                 RuntimeBindingResolver
 	workspace                RuntimeWorkspace
-	gateway                  MCPRegistrar
-	execution                RuntimeEngineFactory
+	gateway                  CapabilityLifecycle
+	execution                execution.Factory
 	states                   execution.RetainedState
-	developerCredentials     RepositoryCredentialProvider
-	reviewerCredentials      RepositoryCredentialProvider
 	memoryBytes              int64
 	stopTimeout              time.Duration
-	policies                 role.PolicyCatalog
 	pathEnvironmentAllowlist []string
-	materializer             LaunchMaterializer
 	agentAdapters            map[string]TurnAdapter
 }
 
 // RuntimeHandle retains the attached agent connection and owns deterministic launch cleanup.
 type RuntimeHandle struct {
 	agent TurnConnection
-	lease store.AgentTurnLease
+	turn  LaunchAuthority
 
-	gateway                     MCPRegistrar
+	gateway                     CapabilityLifecycle
 	registration                mcp.Registration
 	registered                  bool
 	workspace                   RuntimeWorkspace
@@ -180,10 +142,11 @@ type RuntimeHandle struct {
 	sessionPreparationAttempted bool
 	creationAttempted           bool
 	terminalCapture             *execution.CaptureRef
-	store                       LauncherStore
 	assignmentID                string
-	engine                      RuntimeEngine
-	process                     RuntimeProcess
+	turnID                      string
+	stepBudget                  *stepbudget.Limit
+	engine                      execution.Engine
+	process                     execution.Process
 	exitObservation             *execution.ExitObservation
 	oomRecorded                 bool
 	observeExit                 bool
@@ -204,17 +167,15 @@ type RuntimeHandle struct {
 
 // NewLauncher validates deployment dependencies before any turn is launched.
 func NewLauncher(config LauncherConfig) (*Launcher, error) {
-	if nilInterface(config.Store) || nilInterface(config.Registry) || nilInterface(config.Workspace) ||
-		nilInterface(config.Gateway) || nilInterface(config.Execution) || nilInterface(config.States) ||
-		nilInterface(config.DeveloperCredentials) || nilInterface(config.ReviewerCredentials) || nilInterface(config.Materializer) ||
-		len(config.AgentAdapters) == 0 {
+	if nilDependency(config.Registry) || nilDependency(config.Workspace) || nilDependency(config.Gateway) ||
+		nilDependency(config.Execution) || nilDependency(config.States) || len(config.AgentAdapters) == 0 {
 		return nil, fmt.Errorf("%w: dependency is nil", ErrInvalidLauncher)
 	}
 	if config.MemoryBytes <= 0 {
 		return nil, fmt.Errorf("%w: Agent Turn memory must be positive", ErrInvalidLauncher)
 	}
 	for reference, adapter := range config.AgentAdapters {
-		if strings.TrimSpace(reference) == "" || nilInterface(adapter) {
+		if strings.TrimSpace(reference) == "" || nilDependency(adapter) {
 			return nil, fmt.Errorf("%w: invalid agent adapter", ErrInvalidLauncher)
 		}
 	}
@@ -224,36 +185,18 @@ func NewLauncher(config LauncherConfig) (*Launcher, error) {
 	if config.StopTimeout == 0 {
 		config.StopTimeout = defaultStopTimeout
 	}
-	if len(config.Policies.Roles()) == 0 {
-		config.Policies = role.BuiltinPolicyCatalog()
-	}
 	return &Launcher{
-		store: config.Store, registry: config.Registry, workspace: config.Workspace,
+		registry: config.Registry, workspace: config.Workspace,
 		gateway: config.Gateway, execution: config.Execution,
-		states:               config.States,
-		developerCredentials: config.DeveloperCredentials, reviewerCredentials: config.ReviewerCredentials,
-		memoryBytes: config.MemoryBytes,
-		stopTimeout: config.StopTimeout, policies: config.Policies,
+		states:      config.States,
+		memoryBytes: config.MemoryBytes, stopTimeout: config.StopTimeout,
 		pathEnvironmentAllowlist: append([]string(nil), config.PathEnvironmentAllowlist...),
-		materializer:             config.Materializer,
 		agentAdapters:            cloneAdapters(config.AgentAdapters),
 	}, nil
 }
 
-// launchCredentialProvider selects the authority for trusted repository preparation.
-func (launcher *Launcher) launchCredentialProvider(policy role.Policy) (RepositoryCredentialProvider, error) {
-	switch policy.RepositoryCredentialAuthority {
-	case role.OrchestratorAuthority:
-		return launcher.developerCredentials, nil
-	case role.ReviewerAuthority:
-		return launcher.reviewerCredentials, nil
-	default:
-		return nil, fmt.Errorf("%w: repository credential authority", ErrRuntimeBinding)
-	}
-}
-
 // Launch starts and attaches one Runtime Process without submitting a prompt.
-// ValidateTurnFence is always its first dependency action.
+// Validating the Turn fence is always its first dependency action.
 func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (handle *RuntimeHandle, err error) {
 	secrets := launchSecrets(request)
 	defer func() {
@@ -267,33 +210,29 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 	if err := validateLaunchRequest(request); err != nil {
 		return nil, err
 	}
-	if err := launcher.store.ValidateTurnFence(ctx, request.Lease); err != nil {
+	turn := request.Turn
+	if err := turn.Validate(ctx); err != nil {
 		return nil, fmt.Errorf("validate Agent Turn fence before launch: %w", err)
 	}
-	var stateRef execution.StateRef
-	var spec execution.Request
-	execution, err := launcher.store.GetAgentTurnExecutionContext(ctx, request.Lease)
+	intent, err := request.Application.Launch(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("get fenced Agent Turn execution context: %w", err)
-	}
-	if err := validateExecutionBinding(execution, request.Lease); err != nil {
 		return nil, err
 	}
-	rolePolicy, ok := launcher.policies.Lookup(execution.Participant.Role)
-	if !ok {
-		return nil, fmt.Errorf("%w: Role policy", ErrRuntimeBinding)
+	if nilDependency(intent.Hooks) {
+		return nil, fmt.Errorf("%w: launch hooks", ErrRuntimeBinding)
 	}
 
-	runtimeProfile, err := launcher.registry.ResolveBinding(runtimeprofile.Binding{
-		Name: execution.Participant.RuntimeProfileName, Version: execution.Participant.RuntimeProfileVersion,
-		ContentSHA256: execution.Participant.RuntimeProfileContentSHA256,
-		Image:         execution.Participant.RuntimeImageDigest,
-	})
+	runtimeProfile, err := launcher.registry.ResolveBinding(intent.Runtime)
 	if err != nil {
 		return nil, fmt.Errorf("resolve assigned Runtime Profile: %w", err)
 	}
-	if err := validateRuntimeProfileBinding(runtimeProfile, execution); err != nil {
+	if err := validateRuntimeProfileBinding(runtimeProfile, intent); err != nil {
 		return nil, err
+	}
+	// The launch intent identifies the claimed execution itself; terminal
+	// evidence and Session coordination are bound to that same key.
+	if intent.Key != turn.Authority().Key {
+		return nil, fmt.Errorf("%w: launch intent execution identity", ErrRuntimeBinding)
 	}
 	if err := launcher.execution.CheckRequirements(runtimeRequirements(runtimeProfile)); err != nil {
 		return nil, fmt.Errorf("validate repository environment capabilities: %w", err)
@@ -302,37 +241,34 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 	if adapter == nil {
 		return nil, fmt.Errorf("%w: agent adapter is unavailable", ErrRuntimeBinding)
 	}
-	revision, branch, headSHA, pullRequest, err := checkoutSelection(execution, request, rolePolicy)
+	revision, err := intent.Hooks.Checkout(request.Repository)
 	if err != nil {
 		return nil, err
 	}
 
-	key := runtimeKey(execution)
+	key := intent.Key
 	workspaceRef, err := launcher.workspace.Prepare(ctx, workspace.Preparation{Key: key, Checkout: workspace.Checkout{
-		AssignmentID: execution.Participant.ID, RepositoryURL: request.RepositoryURL,
-		Credential: request.RepositoryCredential, Revision: revision, ExecutionEpoch: request.Lease.ExecutionEpoch,
-		Fence: func(ctx context.Context, operation func(context.Context) error) error {
-			return launcher.store.WithAgentTurnFence(ctx, request.Lease, operation)
-		},
+		AssignmentID: key.AssignmentID, RepositoryURL: request.Repository.URL,
+		Credential: request.Repository.Credential, Revision: revision, ExecutionEpoch: key.ExecutionEpoch,
+		Fence: turn.WithFence,
 	}})
 	if err != nil {
 		return nil, fmt.Errorf("prepare isolated Agent workspace: %w", err)
 	}
 	resources := &RuntimeHandle{
-		gateway: launcher.gateway, stopTimeout: launcher.stopTimeout, lease: request.Lease,
-		store:   launcher.store,
+		gateway: launcher.gateway, stopTimeout: launcher.stopTimeout, turn: turn,
 		secrets: append([]string(nil), secrets...),
 	}
 	resources.workspace = launcher.workspace
 	resources.workspaceRef = workspaceRef
 	resources.workspaceRef.Key = key
-	resources.store = launcher.store
-	resources.assignmentID = execution.Participant.ID
-	resources.discardWorkspace = rolePolicy.DiscardWorkspace
+	resources.assignmentID = key.AssignmentID
+	resources.turnID = key.AgentTurnID
+	resources.discardWorkspace = intent.DiscardWorkspace
 	// A failed or ambiguously acknowledged create/start may still have dispatched
 	// the main environment for an existing Session. Establish its capture need
 	// before either operation can fail, not only after Start acknowledges success.
-	resources.sessionPrepared = execution.Session.Status != store.AgentSessionCreating || len(execution.Session.RuntimeCapabilities) != 0
+	resources.sessionPrepared = intent.Session.Status != session.StatusCreating || len(intent.Session.RuntimeCapabilities) != 0
 	defer func() {
 		if err == nil {
 			return
@@ -343,8 +279,8 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 			// Session binding may have committed before continuation/configuration
 			// failed. Match recovery's durable requirement before removing its
 			// only source of terminal evidence; an unreadable binding is unknown.
-			current, bindingErr := launcher.store.GetAgentTurnExecutionContext(cleanupCtx, resources.lease)
-			resources.sessionPrepared = bindingErr != nil || current.Session.Status != store.AgentSessionCreating || len(current.Session.RuntimeCapabilities) != 0
+			current, bindingErr := request.Application.CurrentSession(cleanupCtx)
+			resources.sessionPrepared = bindingErr != nil || current.Status != session.StatusCreating || len(current.RuntimeCapabilities) != 0
 			if bindingErr != nil {
 				err = errors.Join(err, fmt.Errorf("inspect failed Agent Session preparation: %w", bindingErr))
 			}
@@ -372,56 +308,47 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 		return nil, fmt.Errorf("%w: prepared workspace identity", ErrRuntimeBinding)
 	}
 	toolEnvironment := make(map[string]string)
+	// The Turn configuration snapshot is parsed once per launch: it supplies
+	// the requested paths, revalidated against this deployment's allowlist,
+	// and the step budget frozen when the Turn was prepared.
 	var turnConfiguration turnconfig.Configuration
-	if len(execution.Turn.TurnConfiguration) > 0 {
-		if err := json.Unmarshal(execution.Turn.TurnConfiguration, &turnConfiguration); err != nil {
+	if len(intent.TurnConfiguration) > 0 {
+		if err := json.Unmarshal(intent.TurnConfiguration, &turnConfiguration); err != nil {
 			return nil, fmt.Errorf("%w: turn configuration snapshot: %v", ErrRuntimeBinding, err)
 		}
 	}
 	if err := turnConfiguration.Validate(launcher.pathEnvironmentAllowlist); err != nil {
 		return nil, fmt.Errorf("%w: turn configuration snapshot: %v", ErrRuntimeBinding, err)
 	}
+	resources.stepBudget = turnConfiguration.StepBudget
 	resources.scratchPrepared = len(turnConfiguration.Directories) != 0
-	pathEnvironment, err := launcher.workspace.PrepareTurnPaths(ctx, execution.Participant.ID, execution.Turn.ID, turnConfiguration,
-		func(ctx context.Context, operation func(context.Context) error) error {
-			return launcher.store.WithAgentTurnFence(ctx, request.Lease, operation)
-		})
+	pathEnvironment, err := launcher.workspace.PrepareTurnPaths(ctx, key.AssignmentID, key.AgentTurnID, turnConfiguration, turn.WithFence)
 	if err != nil {
 		return nil, fmt.Errorf("prepare Agent Turn paths: %w", err)
 	}
 	for name, value := range pathEnvironment {
 		toolEnvironment[name] = value
 	}
-	refreshedLease, err := launcher.store.RefreshAgentTurnLease(ctx, request.Lease, request.LeaseDuration)
+	expiresAt, err := turn.Refresh(ctx, request.LeaseDuration)
 	if err != nil {
 		return nil, fmt.Errorf("refresh Agent Turn lease before Runtime Process launch: %w", err)
 	}
-	request.Lease = refreshedLease
-	resources.lease = refreshedLease
 
-	grant := LegacyToolGrant(rolePolicy)
-	registration, err := launcher.gateway.Register(legacyworkflow.Scope{
-		Lease: request.Lease, WorkflowID: execution.WorkflowID, Role: execution.Participant.Role,
-		Repository: mcpgithub.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name},
-		Issue:      mcpgithub.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number}, PullRequest: pullRequest,
-		Branch: branch, BranchExists: execution.Publication != nil || execution.ChangeProposal != nil,
-		RecoveredPublication: execution.Publication != nil,
-		DefaultBranch:        request.DefaultBranchName, HeadSHA: headSHA, AllowedTools: slices.Clone(grant),
-		ExpiresAt: request.Lease.LeaseExpiresAt,
-	})
-	resources.registration = registration
-	secrets = append(secrets, registrationSecrets(registration)...)
-	resources.secrets = append(resources.secrets, registrationSecrets(registration)...)
+	capabilities, err := intent.Hooks.RegisterCapabilities(expiresAt)
+	resources.registration = capabilities.Registration
+	secrets = append(secrets, registrationSecrets(capabilities.Registration)...)
+	resources.secrets = append(resources.secrets, registrationSecrets(capabilities.Registration)...)
 	if err != nil {
-		launcher.gateway.Revoke(registration)
+		launcher.gateway.Revoke(capabilities.Registration)
 		return nil, fmt.Errorf("register per-turn MCP authority: %w", err)
 	}
+	grant := slices.Clone(capabilities.Grant)
 	resources.registered = true
 	if request.PublishMCPRenewal != nil {
 		request.PublishMCPRenewal(resources.renewMCP)
 	}
 
-	stateRef, err = launcher.store.AgentTurnState(ctx, request.Lease)
+	stateRef, err := turn.State(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -431,10 +358,10 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 	if err := launcher.workspace.WithParticipantStorageWriter(ctx, key.AssignmentID, func(ctx context.Context) error { return launcher.states.Ensure(ctx, stateRef) }); err != nil {
 		return nil, err
 	}
-	if err := launcher.store.MarkAgentTurnStateInitialized(ctx, request.Lease, stateRef); err != nil {
+	if err := turn.MarkStateInitialized(ctx, stateRef); err != nil {
 		return nil, err
 	}
-	spec, err = adapter.BuildProcess(runtimeProfile, runtimeKey(execution), execution.WorkflowID, launcher.memoryBytes, toolEnvironment)
+	spec, err := adapter.BuildProcess(runtimeProfile, key, turn.Correlation().WorkflowID, launcher.memoryBytes, toolEnvironment)
 	if err != nil {
 		return nil, fmt.Errorf("compile Runtime Process contract: %w", err)
 	}
@@ -453,11 +380,7 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 	// accepting a token that expired during checkout. Pi installs tools from
 	// the working checkout in the Execution Environment; this prerequisite
 	// token remains control-plane-only and never enters the adapter or spec.
-	provider, err := launcher.launchCredentialProvider(rolePolicy)
-	if err != nil {
-		return nil, err
-	}
-	fresh, credentialErr := provider.RepositoryCredential(ctx, execution.Repository.Owner, execution.Repository.Name)
+	fresh, credentialErr := intent.Hooks.RepositoryCredential(ctx)
 	if fresh != "" {
 		secrets = append(secrets, fresh)
 		resources.secrets = append(resources.secrets, fresh)
@@ -468,31 +391,31 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 	if strings.TrimSpace(fresh) == "" {
 		return nil, errors.New("refresh repository credential before Runtime Process launch: repository credential is empty")
 	}
-	engine, err := launcher.execution.New(spec, launcher.store.ExecutionLedger(request.Lease))
-	if !nilInterface(engine) {
+	engine, err := launcher.execution.New(spec, turn.Ledger())
+	if !nilDependency(engine) {
 		resources.engine = engine
 	}
 	if err != nil {
 		return nil, fmt.Errorf("create restricted execution engine: %w", err)
 	}
-	if nilInterface(engine) {
+	if nilDependency(engine) {
 		return nil, errors.New("create restricted execution engine: factory returned nil")
 	}
 	// The lease-bound ledger commits admission before dispatch. Provisioning must
-	// not run inside WithAgentTurnFence: its durable evidence operations need the
+	// not run inside the Turn fence: its durable evidence operations need the
 	// same pool, and lease heartbeats must remain possible during external calls.
 	resources.creationAttempted = true
 	process, createErr := engine.Create(ctx, spec, request.Stderr)
-	if !nilInterface(process) {
+	if !nilDependency(process) {
 		resources.process = process
 	}
 	if createErr != nil {
 		return nil, fmt.Errorf("create restricted Runtime Process: %w", createErr)
 	}
-	if nilInterface(process) {
+	if nilDependency(process) {
 		return nil, errors.New("create restricted Runtime Process: engine returned no process")
 	}
-	err = launcher.store.WithAgentTurnFence(ctx, request.Lease, func(fenceCtx context.Context) error {
+	err = turn.WithFence(ctx, func(fenceCtx context.Context) error {
 		if startErr := process.Start(fenceCtx); startErr != nil {
 			return fmt.Errorf("start restricted Runtime Process: %w", startErr)
 		}
@@ -501,7 +424,7 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 	if err != nil {
 		return nil, fmt.Errorf("create Runtime Process under Agent Turn fence: %w", err)
 	}
-	if err := launcher.store.ValidateTurnFence(ctx, request.Lease); err != nil {
+	if err := turn.Validate(ctx); err != nil {
 		return nil, fmt.Errorf("validate Agent Turn fence after Runtime Process start: %w", err)
 	}
 	transport := process.Transport()
@@ -512,7 +435,7 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 	// policy and composes this deployment's guidance for every launch. Its
 	// rejection keeps the invalid-binding classification and never reaches the
 	// agent adapter.
-	inputs, err := launcher.materializer.Materialize(ctx, LaunchMaterialization{Execution: execution, Grant: slices.Clone(grant)})
+	inputs, err := intent.Hooks.Materialize(ctx, LaunchMaterialization{Grant: slices.Clone(grant), StepBudget: cloneStepBudget(turnConfiguration.StepBudget)})
 	if err != nil {
 		return nil, fmt.Errorf("materialize checked launch inputs: %w", err)
 	}
@@ -526,7 +449,7 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 		inputs.StepBudget = nil // Historical unlimited runtime: usage remains unknown.
 	}
 	resources.sessionPreparationAttempted = true
-	prepared, prepareErr := launcher.prepareSession(ctx, adapter, request.Lease, execution.Session, stateRef, turnlaunch.Preparation{Key: runtimeKey(execution), Transport: transport, Inputs: inputs, MCP: registration.Server, Credentials: request.ProviderCredentialJSON})
+	prepared, prepareErr := launcher.prepareSession(ctx, adapter, turn, intent.Session, stateRef, turnlaunch.Preparation{Key: key, Transport: transport, Inputs: inputs, MCP: capabilities.Registration.Server, Credentials: request.ProviderCredentialJSON})
 	if prepareErr != nil {
 		return nil, fmt.Errorf("prepare Agent Session: %w", prepareErr)
 	}
@@ -537,18 +460,18 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 
 // prepareSession configures the agent connection and coordinates the durable
 // Session around it under the launched Turn's authority. The adapter receives
-// neither the lease nor Session coordination.
-func (launcher *Launcher) prepareSession(ctx context.Context, adapter TurnAdapter, lease store.AgentTurnLease, durable store.AgentSession, state execution.StateRef, preparation turnlaunch.Preparation) (TurnConnection, error) {
+// neither the authority nor Session coordination.
+func (launcher *Launcher) prepareSession(ctx context.Context, adapter TurnAdapter, turn LaunchAuthority, durable session.Record, state execution.StateRef, preparation turnlaunch.Preparation) (TurnConnection, error) {
 	connect, err := adapter.Configure(ctx, preparation)
 	if err != nil {
 		return nil, err
 	}
-	turn, err := launcher.store.AgentTurnSession(lease, preparation.Key)
+	bound, err := turn.Session(preparation.Key)
 	if err != nil {
 		return nil, err
 	}
-	coordinator := session.NewRuntimeCoordinator(turn, session.Correlation{WorkflowID: lease.JobLease.WorkflowID, RetryOfTurnID: lease.RetryOfTurnID})
-	result, err := coordinator.Prepare(ctx, session.RuntimePrepareRequest{Session: durable.SessionRecord(), State: state, Connect: connect})
+	coordinator := session.NewRuntimeCoordinator(bound, turn.Correlation())
+	result, err := coordinator.Prepare(ctx, session.RuntimePrepareRequest{Session: durable, State: state, Connect: connect})
 	if err != nil {
 		return nil, err
 	}
@@ -562,14 +485,11 @@ type coordinatedConnection struct {
 	connection  agent.Connection
 }
 
-func (c *coordinatedConnection) Prompt(ctx context.Context, durable store.AgentSession, text string, sink agentevent.Sink) (agent.Outcome, error) {
-	return c.coordinator.Prompt(ctx, session.RuntimePromptRequest{Session: durable.SessionRecord(), Connection: c.connection, Text: text, Sink: sink})
+func (c *coordinatedConnection) Prompt(ctx context.Context, durable session.Record, text string, sink agentevent.Sink) (agent.Outcome, error) {
+	return c.coordinator.Prompt(ctx, session.RuntimePromptRequest{Session: durable, Connection: c.connection, Text: text, Sink: sink})
 }
 
 func (c *coordinatedConnection) Close() error { return c.connection.Close() }
-
-// ErrRuntimeOOMKilled is attached only to a backend-confirmed and durably recorded OOM exit.
-var ErrRuntimeOOMKilled = errors.New("Runtime Process was OOM-killed")
 
 // ObserveOOM saves a stopped Runtime Process's OOM state before resource removal.
 // A missing or running process cannot establish an OOM cause.
@@ -592,7 +512,7 @@ func (handle *RuntimeHandle) ObserveOOM(ctx context.Context) (bool, error) {
 	}
 	if !handle.oomRecorded {
 		observation := handle.exitObservation
-		if err := handle.store.RecordAgentTurnRuntimeOOM(ctx, handle.lease, string(observation.Resource), observation.ExitCode); err != nil {
+		if err := handle.turn.RecordRuntimeOOM(ctx, string(observation.Resource), observation.ExitCode); err != nil {
 			return false, fmt.Errorf("persist Runtime Process OOM before removal: %w", err)
 		}
 		handle.oomRecorded = true
@@ -649,19 +569,21 @@ func (handle *RuntimeHandle) renewMCP(expiresAt time.Time) bool {
 	return handle.gateway != nil && handle.registered && handle.gateway.Renew(handle.registration, expiresAt)
 }
 
-// CurrentLease returns the lease whose expiration was refreshed immediately before MCP registration.
-func (handle *RuntimeHandle) CurrentLease() store.AgentTurnLease {
-	if handle == nil {
-		return store.AgentTurnLease{}
-	}
-	return handle.lease
-}
-
+// AgentConnection is the prepared agent connection of the launched Turn.
 func (handle *RuntimeHandle) AgentConnection() TurnConnection {
 	if handle == nil {
 		return nil
 	}
 	return handle.agent
+}
+
+// PreparedStepBudget is the step budget frozen when the Turn was prepared, as
+// read from the launch's Turn configuration snapshot.
+func (handle *RuntimeHandle) PreparedStepBudget() *stepbudget.Limit {
+	if handle == nil {
+		return nil
+	}
+	return cloneStepBudget(handle.stepBudget)
 }
 
 func cloneAdapters(adapters map[string]TurnAdapter) map[string]TurnAdapter {
@@ -670,6 +592,14 @@ func cloneAdapters(adapters map[string]TurnAdapter) map[string]TurnAdapter {
 		result[key] = value
 	}
 	return result
+}
+
+func cloneStepBudget(limit *stepbudget.Limit) *stepbudget.Limit {
+	if limit == nil {
+		return nil
+	}
+	clone := *limit
+	return &clone
 }
 
 // Cleanup drains MCP authority, stops execution, seals terminal evidence, and then removes resources.
@@ -721,7 +651,7 @@ func (handle *RuntimeHandle) Cleanup(ctx context.Context) (err error) {
 			captureReady := handle.terminalCapture != nil
 			if !handle.sessionPrepared {
 				proofCtx, cancelProof := handle.teardownContext(ctx)
-				proofErr := handle.store.RecordAgentTurnUnpromptedCleanup(proofCtx, handle.lease)
+				proofErr := handle.turn.RecordUnpromptedCleanup(proofCtx)
 				cancelProof()
 				if proofErr != nil {
 					cleanupErrors = append(cleanupErrors, fmt.Errorf("record preparation-only Runtime Process cleanup: %w", proofErr))
@@ -730,10 +660,7 @@ func (handle *RuntimeHandle) Cleanup(ctx context.Context) (err error) {
 				}
 			} else if !captureReady {
 				captureCtx, cancelCapture := handle.teardownContext(ctx)
-				fence := func(ctx context.Context, operation func(context.Context) error) error {
-					return handle.store.WithAgentTurnCleanupFence(ctx, handle.lease, operation)
-				}
-				ref, captureErr := captureTerminalWorkspace(captureCtx, handle.workspaceRef.Key, handle.workspace.Capture, fence)
+				ref, captureErr := captureTerminalWorkspace(captureCtx, handle.workspaceRef.Key, handle.workspace.Capture, handle.turn.WithCleanupFence)
 				cancelCapture()
 				if captureErr != nil {
 					cleanupErrors = append(cleanupErrors, fmt.Errorf("capture stopped Agent Turn workspace: %w", captureErr))
@@ -772,20 +699,14 @@ func (handle *RuntimeHandle) Cleanup(ctx context.Context) (err error) {
 	}
 	processRemoved := handle.processRemoved || handle.process == nil && handle.engine == nil
 	if processRemoved && handle.scratchPrepared && handle.workspace != nil && !handle.scratchCleaned {
-		fence := func(ctx context.Context, operation func(context.Context) error) error {
-			return handle.store.WithAgentTurnCleanupFence(ctx, handle.lease, operation)
-		}
-		if err := handle.workspace.CleanupTurnPaths(ctx, handle.assignmentID, handle.lease.ID, fence); err != nil {
+		if err := handle.workspace.CleanupTurnPaths(ctx, handle.assignmentID, handle.turnID, handle.turn.WithCleanupFence); err != nil {
 			cleanupErrors = append(cleanupErrors, fmt.Errorf("clean Agent Turn scratch: %w", err))
 		} else {
 			handle.scratchCleaned = true
 		}
 	}
 	if processRemoved && handle.discardWorkspace && handle.workspace != nil && !handle.workspaceDiscarded {
-		fence := func(ctx context.Context, operation func(context.Context) error) error {
-			return handle.store.WithAgentTurnCleanupFence(ctx, handle.lease, operation)
-		}
-		if err := handle.workspace.Discard(ctx, handle.workspaceRef, fence); err != nil {
+		if err := handle.workspace.Discard(ctx, handle.workspaceRef, handle.turn.WithCleanupFence); err != nil {
 			cleanupErrors = append(cleanupErrors, fmt.Errorf("discard Reviewer workspace: %w", err))
 		} else {
 			handle.workspaceDiscarded = true
@@ -838,84 +759,31 @@ func (handle *RuntimeHandle) teardownContext(ctx context.Context) (context.Conte
 }
 
 func validateLaunchRequest(request LaunchRequest) error {
-	if request.Lease.ID == "" || request.Lease.ExecutionEpoch <= 0 || request.Lease.OwnerID == "" || request.Lease.OwnerToken == "" ||
-		request.Lease.LeaseExpiresAt.IsZero() || request.LeaseDuration < time.Microsecond || request.LeaseDuration > maximumWorkerDuration ||
-		strings.TrimSpace(request.RepositoryURL) == "" ||
-		strings.TrimSpace(request.DefaultBranchName) == "" || strings.TrimSpace(request.DefaultBranchName) != request.DefaultBranchName ||
-		strings.TrimSpace(request.DefaultBranchSHA) == "" ||
-		strings.TrimSpace(request.RepositoryCredential) == "" || len(request.ProviderCredentialJSON) == 0 {
+	if nilDependency(request.Turn) || nilDependency(request.Application) {
+		return ErrInvalidLaunchRequest
+	}
+	key := request.Turn.Authority().Key
+	repository := request.Repository
+	if key.AgentTurnID == "" || key.ExecutionEpoch <= 0 ||
+		request.LeaseDuration < time.Microsecond || request.LeaseDuration > maximumWorkerDuration ||
+		strings.TrimSpace(repository.URL) == "" ||
+		strings.TrimSpace(repository.DefaultBranch) == "" || strings.TrimSpace(repository.DefaultBranch) != repository.DefaultBranch ||
+		strings.TrimSpace(repository.DefaultRevision) == "" ||
+		strings.TrimSpace(repository.Credential) == "" || len(request.ProviderCredentialJSON) == 0 {
 		return ErrInvalidLaunchRequest
 	}
 	return nil
 }
 
-func validateExecutionBinding(execution store.AgentTurnExecutionContext, lease store.AgentTurnLease) error {
-	if execution.WorkflowID == "" || execution.WorkflowID != lease.JobLease.WorkflowID ||
-		execution.Participant.ID != lease.AgentParticipantID || execution.Participant.WorkflowID != execution.WorkflowID ||
-		execution.Session.ID != lease.AgentSessionID || execution.Session.AgentParticipantID != execution.Participant.ID ||
-		execution.Turn.ID != lease.ID || execution.Turn.AgentParticipantID != lease.AgentParticipantID ||
-		execution.Turn.AgentSessionID != lease.AgentSessionID || execution.Turn.ExecutionEpoch != lease.ExecutionEpoch ||
-		execution.Turn.ControlRevision != lease.ControlRevision || execution.Session.ControlRevision != lease.ControlRevision ||
-		execution.Session.NextExecutionEpoch-1 != lease.ExecutionEpoch || execution.Repository.ID <= 0 ||
-		strings.TrimSpace(execution.Repository.Owner) == "" || strings.TrimSpace(execution.Repository.Name) == "" ||
-		execution.Issue.ID <= 0 || execution.Issue.Number <= 0 {
-		return ErrRuntimeBinding
-	}
-	if execution.ChangeProposal == nil {
-		if lease.ChangeProposalID != "" || lease.ExpectedHeadSHA != "" {
-			return ErrRuntimeBinding
-		}
-		return nil
-	}
-	proposal := execution.ChangeProposal
-	if proposal.ID == "" || proposal.ID != lease.ChangeProposalID || proposal.PullRequestID <= 0 || proposal.PullRequestNumber <= 0 ||
-		proposal.HeadSHA == "" || proposal.HeadSHA != lease.ExpectedHeadSHA || proposal.HeadRef == "" {
-		return ErrRuntimeBinding
-	}
-	return nil
-}
-
-func validateRuntimeProfileBinding(runtimeProfile runtimeprofile.Profile, execution store.AgentTurnExecutionContext) error {
+func validateRuntimeProfileBinding(runtimeProfile runtimeprofile.Profile, intent LaunchIntent) error {
 	contract := runtimeProfile.Contract()
-	binding := execution.Participant.ParticipantRuntimeBinding
-	if contract.Name != binding.RuntimeProfileName || contract.Version != binding.RuntimeProfileVersion ||
-		runtimeProfile.ContentSHA256() != binding.RuntimeProfileContentSHA256 || contract.Image != binding.RuntimeImageDigest ||
-		execution.Session.RuntimeProfileName != binding.RuntimeProfileName ||
-		execution.Session.RuntimeProfileVersion != binding.RuntimeProfileVersion ||
-		execution.Session.RuntimeProfileContentSHA256 != binding.RuntimeProfileContentSHA256 ||
-		execution.Session.RuntimeImageDigest != binding.RuntimeImageDigest {
+	binding := intent.Runtime
+	if contract.Name != binding.Name || contract.Version != binding.Version ||
+		runtimeProfile.ContentSHA256() != binding.ContentSHA256 || contract.Image != binding.Image ||
+		intent.SessionRuntime != binding {
 		return ErrRuntimeBinding
 	}
 	return nil
-}
-
-func checkoutSelection(execution store.AgentTurnExecutionContext, request LaunchRequest, policy role.Policy) (string, string, string, *mcpgithub.PullRequestScope, error) {
-	if execution.ChangeProposal == nil {
-		if policy.Role != execution.Participant.Role || policy.RequiresChangeProposal {
-			return "", "", "", nil, fmt.Errorf("%w: Role requires a Change Proposal", ErrRuntimeBinding)
-		}
-		if publication := execution.Publication; publication != nil {
-			if publication.HeadRef != request.InitialFeatureBranch || publication.BaseRef != request.DefaultBranchName || publication.HeadSHA == "" ||
-				(publication.PullRequestID == 0) != (publication.PullRequestNumber == 0) {
-				return "", "", "", nil, fmt.Errorf("%w: in-progress publication", ErrRuntimeBinding)
-			}
-			var pullRequest *mcpgithub.PullRequestScope
-			if publication.PullRequestID > 0 {
-				pullRequest = &mcpgithub.PullRequestScope{ID: publication.PullRequestID, Number: publication.PullRequestNumber}
-			}
-			return publication.HeadSHA, publication.HeadRef, publication.HeadSHA, pullRequest, nil
-		}
-		if strings.TrimSpace(request.InitialFeatureBranch) == "" {
-			return "", "", "", nil, fmt.Errorf("%w: initial Developer branch", ErrRuntimeBinding)
-		}
-		return request.DefaultBranchSHA, request.InitialFeatureBranch, request.DefaultBranchSHA, nil, nil
-	}
-	proposal := execution.ChangeProposal
-	if proposal.BaseRef != request.DefaultBranchName {
-		return "", "", "", nil, fmt.Errorf("%w: Pull Request base branch", ErrRuntimeBinding)
-	}
-	return proposal.HeadSHA, proposal.HeadRef, proposal.HeadSHA,
-		&mcpgithub.PullRequestScope{ID: proposal.PullRequestID, Number: proposal.PullRequestNumber}, nil
 }
 
 func runtimeRequirements(profile runtimeprofile.Profile) []execution.Requirement {
@@ -931,27 +799,12 @@ func runtimeRequirements(profile runtimeprofile.Profile) []execution.Requirement
 }
 
 func launchSecrets(request LaunchRequest) []string {
-	secrets := []string{request.RepositoryCredential, string(request.ProviderCredentialJSON)}
+	secrets := []string{request.Repository.Credential, string(request.ProviderCredentialJSON)}
 	var decoded any
 	if json.Unmarshal(request.ProviderCredentialJSON, &decoded) == nil {
 		collectStringSecrets(decoded, &secrets)
 	}
 	return secrets
-}
-
-func collectStringSecrets(value any, secrets *[]string) {
-	switch typed := value.(type) {
-	case string:
-		*secrets = append(*secrets, typed)
-	case []any:
-		for _, item := range typed {
-			collectStringSecrets(item, secrets)
-		}
-	case map[string]any:
-		for _, item := range typed {
-			collectStringSecrets(item, secrets)
-		}
-	}
 }
 
 func registrationSecrets(registration mcp.Registration) []string {
@@ -963,46 +816,4 @@ func registrationSecrets(registration mcp.Registration) []string {
 		}
 	}
 	return secrets
-}
-
-type safeLaunchError struct {
-	message string
-	cause   error
-}
-
-func (err safeLaunchError) Error() string        { return err.message }
-func (err safeLaunchError) Is(target error) bool { return errors.Is(err.cause, target) }
-
-func sanitizeLaunchError(err error, secrets []string) error {
-	return safeLaunchError{message: redactSecrets(err.Error(), secrets), cause: err}
-}
-
-func redactSecrets(message string, secrets []string) string {
-	for _, secret := range secrets {
-		if secret != "" {
-			message = strings.ReplaceAll(message, secret, "[REDACTED]")
-		}
-	}
-	return message
-}
-
-func nilInterface(value any) bool {
-	if value == nil {
-		return true
-	}
-	reflected := reflect.ValueOf(value)
-	switch reflected.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return reflected.IsNil()
-	default:
-		return false
-	}
-}
-
-func runtimeKey(context store.AgentTurnExecutionContext) execution.Key {
-	return execution.Key{
-		AssignmentID: context.Participant.ID, AgentSessionID: context.Session.ID,
-		AgentTurnID: context.Turn.ID, ExecutionEpoch: context.Turn.ExecutionEpoch,
-		RuntimeProfileName: context.Participant.RuntimeProfileName, RuntimeProfileVersion: context.Participant.RuntimeProfileVersion,
-	}
 }

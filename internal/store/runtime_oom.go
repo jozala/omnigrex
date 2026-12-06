@@ -9,8 +9,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const RuntimeOOMDiagnostic = "The execution backend confirmed the Runtime Process was OOM-killed (runtime_oom_killed). Inspect the affected turn and its bound Runtime Profile before starting another Workflow Attempt; see the operator guide."
-
 var ErrRuntimeOOMEvidenceConflict = errors.New("Runtime Process OOM evidence conflicts with the Agent Turn")
 
 // RecordAgentTurnRuntimeOOM saves backend-confirmed evidence before removal.

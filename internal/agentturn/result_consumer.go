@@ -12,10 +12,18 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/telemetry"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 var ErrInvalidResultConsumer = errors.New("invalid Agent Turn result consumer")
+
+// ExecutionOutcomeReconciler derives a settlement observation from durable and fresh evidence.
+type ExecutionOutcomeReconciler interface {
+	Reconcile(context.Context, OutcomeReconciliation) (store.AgentTurnSettlementObservation, error)
+}
+
+var _ ExecutionOutcomeReconciler = (*OutcomeReconciler)(nil)
 
 // ResultConsumerStore is the legacy result consumer's durable boundary. Every
 // write is fenced by the claimed result-ready job's exact delivery lease.
@@ -229,7 +237,7 @@ func (consumer *ResultConsumer) interpret(ctx context.Context, lease store.JobLe
 			JobLease:  store.JobLease{Job: store.Job{WorkflowID: execution.WorkflowID}},
 		},
 		Delivery: lease, Execution: execution,
-		PromptResponse: technical.PromptResponse, PromptError: PromptErrorClassification(technical.PromptError),
+		PromptResponse: technical.PromptResponse, PromptError: turnexecution.PromptErrorClassification(technical.PromptError),
 		PromptDiagnostic: technical.PromptDiagnostic, PromptProviderDiagnostic: technical.PromptProviderDiagnostic,
 		Capture: technical.Capture,
 		OnCorroborationFailure: func(reported TerminalCorroborationFailure) {
@@ -245,4 +253,15 @@ func (consumer *ResultConsumer) interpret(ctx context.Context, lease store.JobLe
 		return observation, &resultCorroborationHandoff{sourceInvocationID: failure.SourceInvocationID, code: failure.Code}, nil
 	}
 	return observation, nil, nil
+}
+
+func validExecutionDuration(value time.Duration) bool {
+	return value >= time.Microsecond && value <= maximumWorkerDuration
+}
+
+func wrapExecutionError(operation string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", operation, err)
 }

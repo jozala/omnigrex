@@ -1,4 +1,4 @@
-package agentturn_test
+package turnexecution_test
 
 import (
 	"context"
@@ -11,11 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
-	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/workflow"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workspace"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 func TestStopWorkerClaimsOnlyStopJobsAndAcknowledgesExactRuntimeAbsence(t *testing.T) {
@@ -28,9 +27,8 @@ func TestStopWorkerClaimsOnlyStopJobsAndAcknowledgesExactRuntimeAbsence(t *testi
 	if err != nil || !processed {
 		t.Fatalf("ProcessNext() = (%t, %v), want acknowledged stop", processed, err)
 	}
-	if durable.claimQueue != store.AgentTurnRecoveryQueue || durable.claimKind != store.StopStaleRuntimeJobKind ||
-		durable.claimOwner != "runtime-stop-worker" || durable.claimDuration != 100*time.Millisecond {
-		t.Fatalf("ClaimJobKind() = (%q, %q, %q, %s)", durable.claimQueue, durable.claimKind, durable.claimOwner, durable.claimDuration)
+	if durable.claimOwner != "runtime-stop-worker" || durable.claimDuration != 100*time.Millisecond {
+		t.Fatalf("ClaimStaleRuntimeStop() = (%q, %s)", durable.claimOwner, durable.claimDuration)
 	}
 	wantLabels := execution.Key{
 		AssignmentID: lease.AgentParticipantID, AgentSessionID: lease.AgentSessionID,
@@ -41,7 +39,7 @@ func TestStopWorkerClaimsOnlyStopJobsAndAcknowledgesExactRuntimeAbsence(t *testi
 		t.Fatalf("EnsureAbsent() labels = %#v, want %#v", cleaner.labelsAt(0), wantLabels)
 	}
 	if durable.acknowledgements != 1 || durable.acknowledged.ID != lease.ID || durable.acknowledged.LeaseToken != lease.LeaseToken {
-		t.Fatalf("AcknowledgeRecoveredRuntimeStopped() calls = %d, lease %#v", durable.acknowledgements, durable.acknowledged)
+		t.Fatalf("AcknowledgeStopped() calls = %d, lease %#v", durable.acknowledgements, durable.acknowledged)
 	}
 }
 
@@ -97,22 +95,22 @@ func TestStopWorkerNeverStartedCleanupRequiresDurableProofAndRemoval(t *testing.
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			lease := staleRuntimeLease()
-			durable := &stopWorkerStore{lease: &lease, neverStartedErr: test.proofErr, cleanupContext: store.AgentTurnRuntimeCleanupContext{AssignmentID: lease.AgentParticipantID, Role: workflow.RoleDeveloper}}
+			durable := &stopWorkerStore{lease: &lease, neverStartedErr: test.proofErr, cleanupContext: turnexecution.StopCleanup{AssignmentID: lease.AgentParticipantID}}
 			cleaner := &recordingRuntimeCleaner{exitObservation: test.observation, stopErr: test.stopErr}
 			if test.removeErr != nil {
 				cleaner.results = []error{test.removeErr}
 			}
 			workspaces := &recordingWorkspaceDiscarder{captureErr: errors.New("created resource must not be captured")}
 			durable.cleaner, durable.workspaces = cleaner, workspaces
-			worker, err := agentturn.NewStopWorker(durable, cleaner, workspaces, agentturn.StopWorkerConfig{
+			durable.terminalCaptureRequired = func(staleRuntimeJob) (bool, error) {
+				if durable.neverStartedResource != "exact-created" || len(cleaner.stopLabels) != 1 {
+					t.Fatal("capture exemption was consulted before fenced stop and durable proof")
+				}
+				return false, nil
+			}
+			worker, err := turnexecution.NewStopWorker(durable, cleaner, workspaces, turnexecution.StopWorkerConfig{
 				ClaimOwner: "never-started-stop", LeaseDuration: time.Second, HeartbeatInterval: time.Millisecond,
 				IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Millisecond,
-				TerminalCaptureRequired: func(context.Context, store.JobLease) (bool, error) {
-					if durable.neverStartedResource != "exact-created" || len(cleaner.stopLabels) != 1 {
-						t.Fatal("capture exemption was consulted before fenced stop and durable proof")
-					}
-					return false, nil
-				},
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -131,9 +129,8 @@ func TestStopWorkerNeverStartedCleanupRequiresDurableProofAndRemoval(t *testing.
 
 func TestStopWorkerDiscardsRecoveredReviewerWorkspaceBeforeAcknowledgement(t *testing.T) {
 	lease := staleRuntimeLease()
-	cleanup := store.AgentTurnRuntimeCleanupContext{
+	cleanup := turnexecution.StopCleanup{
 		AssignmentID:     lease.AgentParticipantID,
-		Role:             workflow.RoleReviewer,
 		DiscardWorkspace: true,
 	}
 	durable := &stopWorkerStore{lease: &lease, cleanupContext: cleanup}
@@ -154,8 +151,8 @@ func TestStopWorkerDiscardsRecoveredReviewerWorkspaceBeforeAcknowledgement(t *te
 
 func TestStopWorkerCapturesAfterConfirmedStopBeforeRemovalAndReviewerDiscard(t *testing.T) {
 	lease := staleRuntimeLease()
-	durable := &stopWorkerStore{lease: &lease, cleanupContext: store.AgentTurnRuntimeCleanupContext{
-		AssignmentID: lease.AgentParticipantID, Role: workflow.RoleReviewer, DiscardWorkspace: true,
+	durable := &stopWorkerStore{lease: &lease, cleanupContext: turnexecution.StopCleanup{
+		AssignmentID: lease.AgentParticipantID, DiscardWorkspace: true,
 	}}
 	operations := []string{}
 	cleaner := &recordingRuntimeCleaner{operations: &operations}
@@ -164,7 +161,7 @@ func TestStopWorkerCapturesAfterConfirmedStopBeforeRemovalAndReviewerDiscard(t *
 	if processed, err := worker.ProcessNext(context.Background()); !processed || err != nil {
 		t.Fatalf("ProcessNext() = (%t, %v)", processed, err)
 	}
-	if !reflect.DeepEqual(operations, []string{"stop", "capture", "remove", "discard"}) {
+	if !reflect.DeepEqual(operations, []string{"stop", "capture", "remove", "scratch", "discard"}) {
 		t.Fatalf("cleanup ordering = %v", operations)
 	}
 	wantKey := execution.Key{
@@ -183,8 +180,8 @@ func TestStopWorkerCapturesAfterConfirmedStopBeforeRemovalAndReviewerDiscard(t *
 
 func TestStopWorkerCaptureFailureRetainsEnvironmentAndReviewerWorkspaceForRetry(t *testing.T) {
 	lease := staleRuntimeLease()
-	durable := &stopWorkerStore{lease: &lease, cleanupContext: store.AgentTurnRuntimeCleanupContext{
-		AssignmentID: lease.AgentParticipantID, Role: workflow.RoleReviewer, DiscardWorkspace: true,
+	durable := &stopWorkerStore{lease: &lease, cleanupContext: turnexecution.StopCleanup{
+		AssignmentID: lease.AgentParticipantID, DiscardWorkspace: true,
 	}}
 	failure := errors.New("capture transport unavailable")
 	cleaner := &recordingRuntimeCleaner{}
@@ -265,10 +262,10 @@ func TestStopWorkerCannotAdoptCaptureAfterRecoveryFenceLoss(t *testing.T) {
 		if durable.inCleanupFence {
 			t.Fatal("recovered capture transfer ran inside the cleanup transaction")
 		}
-		durable.cleanupFenceErr = store.ErrAgentTurnRecoveryFenceLost
+		durable.cleanupFenceErr = errRecoveryFenceLost
 	}}
 	worker := newStopWorkerWithWorkspace(t, durable, cleaner, workspaces, time.Second, time.Millisecond, time.Millisecond)
-	if processed, err := worker.ProcessNext(context.Background()); !processed || !errors.Is(err, store.ErrAgentTurnRecoveryFenceLost) {
+	if processed, err := worker.ProcessNext(context.Background()); !processed || !errors.Is(err, errRecoveryFenceLost) {
 		t.Fatalf("ProcessNext() = (%t, %v), want post-capture fence loss", processed, err)
 	}
 	if len(workspaces.captureRequests) != 1 || cleaner.callCount() != 0 || durable.acknowledgements != 0 || durable.failureAcknowledgements != 0 {
@@ -278,25 +275,25 @@ func TestStopWorkerCannotAdoptCaptureAfterRecoveryFenceLoss(t *testing.T) {
 
 func TestStopWorkerPreparationOnlyCleanupUsesDurableCaptureExemption(t *testing.T) {
 	lease := staleRuntimeLease()
-	for _, fenceErr := range []error{nil, store.ErrAgentTurnRecoveryFenceLost} {
+	for _, fenceErr := range []error{nil, errRecoveryFenceLost} {
 		t.Run(fmt.Sprint(fenceErr), func(t *testing.T) {
-			durable := &stopWorkerStore{lease: &lease, cleanupContext: store.AgentTurnRuntimeCleanupContext{
-				AssignmentID: lease.AgentParticipantID, Role: workflow.RoleReviewer, DiscardWorkspace: true,
+			durable := &stopWorkerStore{lease: &lease, cleanupContext: turnexecution.StopCleanup{
+				AssignmentID: lease.AgentParticipantID, DiscardWorkspace: true,
 			}}
 			cleaner := &recordingRuntimeCleaner{}
 			workspaces := &recordingWorkspaceDiscarder{captureErr: errors.New("workspace was never materialized")}
-			worker, err := agentturn.NewStopWorker(durable, cleaner, workspaces, agentturn.StopWorkerConfig{
+			durable.terminalCaptureRequired = func(claimed staleRuntimeJob) (bool, error) {
+				if len(cleaner.stopLabels) != 1 {
+					t.Fatal("capture exemption was evaluated before stop/revocation")
+				}
+				if claimed.ID != lease.ID || claimed.LeaseToken != lease.LeaseToken {
+					t.Fatal("capture exemption did not receive the recovery fence")
+				}
+				return false, fenceErr
+			}
+			worker, err := turnexecution.NewStopWorker(durable, cleaner, workspaces, turnexecution.StopWorkerConfig{
 				ClaimOwner: "runtime-stop-worker", LeaseDuration: time.Second, HeartbeatInterval: time.Millisecond,
 				IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Millisecond,
-				TerminalCaptureRequired: func(_ context.Context, claimed store.JobLease) (bool, error) {
-					if len(cleaner.stopLabels) != 1 {
-						t.Fatal("capture exemption was evaluated before stop/revocation")
-					}
-					if claimed.ID != lease.ID || claimed.LeaseToken != lease.LeaseToken {
-						t.Fatal("capture exemption did not receive the recovery fence")
-					}
-					return false, fenceErr
-				},
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -319,15 +316,73 @@ func TestStopWorkerPreparationOnlyCleanupUsesDurableCaptureExemption(t *testing.
 	}
 }
 
+func TestStopWorkerPreparationOnlyCleanupFenceLossRetainsRuntimeAndWorkspace(t *testing.T) {
+	lease := staleRuntimeLease()
+	durable := &stopWorkerStore{lease: &lease, cleanupFenceErr: errRecoveryFenceLost, cleanupContext: turnexecution.StopCleanup{
+		AssignmentID: lease.AgentParticipantID, DiscardWorkspace: true,
+	}}
+	durable.terminalCaptureRequired = func(staleRuntimeJob) (bool, error) { return false, nil }
+	cleaner := &recordingRuntimeCleaner{}
+	workspaces := &recordingWorkspaceDiscarder{}
+	worker := newStopWorkerWithWorkspace(t, durable, cleaner, workspaces, time.Second, time.Millisecond, time.Millisecond)
+
+	processed, err := worker.ProcessNext(context.Background())
+	if !processed || !errors.Is(err, errRecoveryFenceLost) || !strings.Contains(err.Error(), "validate preparation-only runtime cleanup") {
+		t.Fatalf("ProcessNext() = (%t, %v), want preparation-only cleanup fence loss", processed, err)
+	}
+	if len(cleaner.stopLabels) != 1 || cleaner.callCount() != 0 || len(workspaces.captureRequests) != 0 ||
+		len(workspaces.cleanedScratch) != 0 || workspaces.callCount() != 0 || durable.acknowledgements != 0 {
+		t.Fatalf("stale preparation-only proof authorized cleanup: stops %d, removals %d, captures %d, scratch %v, discards %d, acknowledgements %d",
+			len(cleaner.stopLabels), cleaner.callCount(), len(workspaces.captureRequests), workspaces.cleanedScratch, workspaces.callCount(), durable.acknowledgements)
+	}
+}
+
+func TestStopWorkerCleansTurnScratchAfterRemovalBeforeDiscardAndAcknowledgement(t *testing.T) {
+	lease := staleRuntimeLease()
+	failure := errors.New("scratch volume temporarily unavailable")
+	for _, scratchErr := range []error{nil, failure} {
+		t.Run(fmt.Sprint(scratchErr), func(t *testing.T) {
+			claimed := lease
+			operations := []string{}
+			durable := &stopWorkerStore{lease: &claimed, cleanupContext: turnexecution.StopCleanup{
+				AssignmentID: lease.AgentParticipantID, DiscardWorkspace: true,
+			}}
+			cleaner := &recordingRuntimeCleaner{operations: &operations}
+			workspaces := &recordingWorkspaceDiscarder{operations: &operations, scratchErr: scratchErr}
+			worker := newStopWorkerWithWorkspace(t, durable, cleaner, workspaces, time.Second, time.Millisecond, time.Millisecond)
+
+			processed, err := worker.ProcessNext(context.Background())
+			if !processed || !errors.Is(err, scratchErr) {
+				t.Fatalf("ProcessNext() = (%t, %v), want %v", processed, err, scratchErr)
+			}
+			if want := []string{lease.AgentParticipantID + "/" + lease.AgentTurnID}; !reflect.DeepEqual(workspaces.cleanedScratch, want) {
+				t.Fatalf("cleaned scratch = %v, want %v", workspaces.cleanedScratch, want)
+			}
+			if scratchErr == nil {
+				if !reflect.DeepEqual(operations, []string{"stop", "capture", "remove", "scratch", "discard"}) || durable.acknowledgements != 1 {
+					t.Fatalf("cleanup operations = %v, acknowledgements %d", operations, durable.acknowledgements)
+				}
+				return
+			}
+			if !strings.Contains(err.Error(), "clean recovered Agent Turn scratch") ||
+				!reflect.DeepEqual(operations, []string{"stop", "capture", "remove", "scratch"}) ||
+				durable.acknowledgements != 0 || durable.failureAcknowledgements != 1 {
+				t.Fatalf("failed scratch cleanup = %v, operations %v, acknowledgements (%d, %d)",
+					err, operations, durable.acknowledgements, durable.failureAcknowledgements)
+			}
+		})
+	}
+}
+
 func TestStopWorkerDoesNotDiscardReviewerWorkspaceAfterRecoveryFenceLoss(t *testing.T) {
 	lease := staleRuntimeLease()
-	durable := &stopWorkerStore{lease: &lease, cleanupContext: store.AgentTurnRuntimeCleanupContext{
-		AssignmentID: lease.AgentParticipantID, Role: workflow.RoleReviewer, DiscardWorkspace: true,
-	}, cleanupFenceErr: store.ErrAgentTurnRecoveryFenceLost}
+	durable := &stopWorkerStore{lease: &lease, cleanupContext: turnexecution.StopCleanup{
+		AssignmentID: lease.AgentParticipantID, DiscardWorkspace: true,
+	}, cleanupFenceErr: errRecoveryFenceLost}
 	discarder := &recordingWorkspaceDiscarder{}
 	worker := newStopWorkerWithWorkspace(t, durable, &recordingRuntimeCleaner{}, discarder, 100*time.Millisecond, time.Millisecond, time.Millisecond)
 	processed, err := worker.ProcessNext(context.Background())
-	if !processed || !errors.Is(err, store.ErrAgentTurnRecoveryFenceLost) {
+	if !processed || !errors.Is(err, errRecoveryFenceLost) {
 		t.Fatalf("ProcessNext() = (%t, %v), want lost recovery fence", processed, err)
 	}
 	if discarder.callCount() != 0 || durable.acknowledgements != 0 || durable.failureAcknowledgements != 0 {
@@ -338,9 +393,8 @@ func TestStopWorkerDoesNotDiscardReviewerWorkspaceAfterRecoveryFenceLoss(t *test
 
 func TestStopWorkerRetainsRecoveredDeveloperWorkspace(t *testing.T) {
 	lease := staleRuntimeLease()
-	durable := &stopWorkerStore{lease: &lease, cleanupContext: store.AgentTurnRuntimeCleanupContext{
+	durable := &stopWorkerStore{lease: &lease, cleanupContext: turnexecution.StopCleanup{
 		AssignmentID: lease.AgentParticipantID,
-		Role:         workflow.RoleDeveloper,
 	}}
 	discarder := &recordingWorkspaceDiscarder{}
 	worker := newStopWorkerWithWorkspace(t, durable, &recordingRuntimeCleaner{}, discarder, 100*time.Millisecond, 5*time.Millisecond, time.Millisecond)
@@ -359,9 +413,8 @@ func TestStopWorkerRetainsRecoveredDeveloperWorkspace(t *testing.T) {
 
 func TestStopWorkerReviewerDiscardFailureConsumesOneClaimedAttempt(t *testing.T) {
 	lease := staleRuntimeLease()
-	durable := &stopWorkerStore{lease: &lease, cleanupContext: store.AgentTurnRuntimeCleanupContext{
+	durable := &stopWorkerStore{lease: &lease, cleanupContext: turnexecution.StopCleanup{
 		AssignmentID:     lease.AgentParticipantID,
-		Role:             workflow.RoleReviewer,
 		DiscardWorkspace: true,
 	}}
 	failure := errors.New("workspace temporarily unavailable")
@@ -373,7 +426,7 @@ func TestStopWorkerReviewerDiscardFailureConsumesOneClaimedAttempt(t *testing.T)
 		t.Fatalf("ProcessNext() = (%t, %v), want one failed discard attempt", processed, err)
 	}
 	if discarder.callCount() != 1 || durable.claims.Load() != 1 {
-		t.Fatalf("DiscardWorkspace()/ClaimJobKind() calls = (%d, %d), want (1, 1)", discarder.callCount(), durable.claims.Load())
+		t.Fatalf("DiscardWorkspace()/ClaimStaleRuntimeStop() calls = (%d, %d), want (1, 1)", discarder.callCount(), durable.claims.Load())
 	}
 	if durable.failureAcknowledgements != 1 || durable.acknowledgements != 0 {
 		t.Fatalf("failure/success acknowledgements = (%d, %d), want (1, 0)", durable.failureAcknowledgements, durable.acknowledgements)
@@ -384,9 +437,8 @@ func TestStopWorkerCleanupContextFailureConsumesOneClaimedAttempt(t *testing.T) 
 	lease := staleRuntimeLease()
 	durable := &stopWorkerStore{
 		lease: &lease,
-		cleanupContext: store.AgentTurnRuntimeCleanupContext{
+		cleanupContext: turnexecution.StopCleanup{
 			AssignmentID: lease.AgentParticipantID,
-			Role:         workflow.RoleDeveloper,
 		},
 		cleanupContextResults: []error{errors.New("database temporarily unavailable")},
 	}
@@ -406,11 +458,11 @@ func TestStopWorkerCleanupContextFailureConsumesOneClaimedAttempt(t *testing.T) 
 
 func TestStopWorkerReturnsCleanupContextFenceLossWithoutRetry(t *testing.T) {
 	lease := staleRuntimeLease()
-	durable := &stopWorkerStore{lease: &lease, cleanupContextResults: []error{store.ErrAgentTurnRecoveryFenceLost}}
+	durable := &stopWorkerStore{lease: &lease, cleanupContextResults: []error{errRecoveryFenceLost}}
 	worker := newStopWorker(t, durable, &recordingRuntimeCleaner{}, 100*time.Millisecond, time.Millisecond, time.Second)
 
 	processed, err := worker.ProcessNext(context.Background())
-	if !processed || !errors.Is(err, store.ErrAgentTurnRecoveryFenceLost) {
+	if !processed || !errors.Is(err, errRecoveryFenceLost) {
 		t.Fatalf("ProcessNext() = (%t, %v), want prompt recovery fence loss", processed, err)
 	}
 	if durable.cleanupContextCallCount() != 1 || durable.acknowledgements != 0 {
@@ -433,7 +485,7 @@ func TestStopWorkerRuntimeCleanupFailureConsumesOneClaimedAttempt(t *testing.T) 
 		t.Fatalf("EnsureAbsent() calls = %d, want 1 within one claim", cleaner.callCount())
 	}
 	if durable.claims.Load() != 1 {
-		t.Fatalf("ClaimJobKind() calls = %d, want one durable attempt", durable.claims.Load())
+		t.Fatalf("ClaimStaleRuntimeStop() calls = %d, want one durable attempt", durable.claims.Load())
 	}
 	if durable.failureAcknowledgements != 1 || durable.acknowledgements != 0 || durable.failureDelay != 5*time.Millisecond {
 		t.Fatalf("failure/success acknowledgements = (%d, %d), delay %s", durable.failureAcknowledgements, durable.acknowledgements, durable.failureDelay)
@@ -466,7 +518,7 @@ func TestStopWorkerRunReportsFailureWithoutBusyLoop(t *testing.T) {
 	durable := &stopWorkerStore{lease: &lease}
 	cleaner := &recordingRuntimeCleaner{results: []error{errors.New("Docker unavailable")}}
 	reported := make(chan error, 1)
-	worker, err := agentturn.NewStopWorker(durable, cleaner, &recordingWorkspaceDiscarder{}, agentturn.StopWorkerConfig{
+	worker, err := turnexecution.NewStopWorker(durable, cleaner, &recordingWorkspaceDiscarder{}, turnexecution.StopWorkerConfig{
 		ClaimOwner: "runtime-stop-worker", LeaseDuration: 100 * time.Millisecond,
 		HeartbeatInterval: time.Millisecond, IdlePollInterval: 50 * time.Millisecond,
 		CleanupRetryInterval: time.Millisecond, OnError: func(err error) { reported <- err },
@@ -487,7 +539,7 @@ func TestStopWorkerRunReportsFailureWithoutBusyLoop(t *testing.T) {
 	}
 	time.Sleep(5 * time.Millisecond)
 	if claims := durable.claims.Load(); claims != 1 {
-		t.Fatalf("ClaimJobKind() calls before idle delay elapsed = %d, want 1", claims)
+		t.Fatalf("ClaimStaleRuntimeStop() calls before idle delay elapsed = %d, want 1", claims)
 	}
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
@@ -497,20 +549,20 @@ func TestStopWorkerRunReportsFailureWithoutBusyLoop(t *testing.T) {
 
 func TestStopWorkerCancelsCleanupAndStopsPollingWhenHeartbeatFenceIsStale(t *testing.T) {
 	lease := staleRuntimeLease()
-	durable := &stopWorkerStore{lease: &lease, heartbeatErr: store.ErrJobLeaseLost}
+	durable := &stopWorkerStore{lease: &lease, heartbeatErr: errJobLeaseLost}
 	cleaner := &recordingRuntimeCleaner{blockUntilCanceled: true}
 	durable.cleaner = cleaner
 	worker := newStopWorker(t, durable, cleaner, 100*time.Millisecond, time.Millisecond, time.Millisecond)
 
 	err := worker.Run(context.Background())
-	if !errors.Is(err, store.ErrJobLeaseLost) {
-		t.Fatalf("Run() error = %v, want ErrJobLeaseLost", err)
+	if !errors.Is(err, errJobLeaseLost) {
+		t.Fatalf("Run() error = %v, want lost job lease", err)
 	}
 	if !cleaner.wasCanceled() {
 		t.Fatal("EnsureAbsent() context was not canceled after heartbeat fence loss")
 	}
 	if durable.claims.Load() != 1 {
-		t.Fatalf("ClaimJobKind() calls = %d, want no polling after fence loss", durable.claims.Load())
+		t.Fatalf("ClaimStaleRuntimeStop() calls = %d, want no polling after fence loss", durable.claims.Load())
 	}
 	if durable.acknowledgements != 0 {
 		t.Fatalf("stale worker acknowledgements = %d, want zero", durable.acknowledgements)
@@ -533,20 +585,18 @@ func TestStopWorkerReturnsIdleWithoutCleanup(t *testing.T) {
 
 func TestStopWorkerRejectsInvalidJobIdentityWithoutCleanupOrAcknowledgement(t *testing.T) {
 	lease := staleRuntimeLease()
-	lease.AgentSessionID = "invalid-session"
+	invalid := errors.New("stale Runtime Process stop job has invalid identity")
+	lease.keyErr = invalid
 	durable := &stopWorkerStore{lease: &lease}
 	cleaner := &recordingRuntimeCleaner{}
 	worker := newStopWorker(t, durable, cleaner, time.Second, time.Millisecond, time.Millisecond)
 
 	processed, err := worker.ProcessNext(context.Background())
-	if err == nil || !processed {
+	if !errors.Is(err, invalid) || !processed {
 		t.Fatalf("ProcessNext() = (%t, %v), want invalid claimed job", processed, err)
 	}
-	if strings.Contains(err.Error(), lease.AgentSessionID) {
-		t.Fatalf("ProcessNext() error exposes invalid identity: %v", err)
-	}
-	if cleaner.callCount() != 0 || durable.acknowledgements != 0 {
-		t.Fatalf("invalid identity cleanup/acknowledgements = (%d, %d)", cleaner.callCount(), durable.acknowledgements)
+	if cleaner.callCount() != 0 || durable.acknowledgements != 0 || durable.failureAcknowledgements != 0 || durable.cleanupContextCallCount() != 0 {
+		t.Fatalf("invalid identity cleanup/acknowledgements = (%d, %d, %d)", cleaner.callCount(), durable.acknowledgements, durable.failureAcknowledgements)
 	}
 }
 
@@ -567,7 +617,7 @@ func TestStopWorkerRunPollsWhileNoJobIsAvailable(t *testing.T) {
 		t.Fatalf("Run() error = %v, want context.Canceled", err)
 	}
 	if durable.claims.Load() < 3 {
-		t.Fatalf("ClaimJobKind() calls = %d, want idle polling", durable.claims.Load())
+		t.Fatalf("ClaimStaleRuntimeStop() calls = %d, want idle polling", durable.claims.Load())
 	}
 	if cleaner.callCount() != 0 {
 		t.Fatalf("EnsureAbsent() calls = %d without a job", cleaner.callCount())
@@ -575,52 +625,49 @@ func TestStopWorkerRunPollsWhileNoJobIsAvailable(t *testing.T) {
 }
 
 func TestNewStopWorkerValidatesConfiguration(t *testing.T) {
-	valid := agentturn.StopWorkerConfig{
+	valid := turnexecution.StopWorkerConfig{
 		ClaimOwner: "runtime-stop-worker", LeaseDuration: 2 * time.Microsecond,
 		HeartbeatInterval: time.Microsecond, IdlePollInterval: time.Microsecond,
 		CleanupRetryInterval: time.Microsecond,
 	}
 	for _, test := range []struct {
 		name   string
-		mutate func(*agentturn.StopWorkerConfig)
+		mutate func(*turnexecution.StopWorkerConfig)
 	}{
-		{name: "empty owner", mutate: func(config *agentturn.StopWorkerConfig) { config.ClaimOwner = "" }},
-		{name: "zero lease", mutate: func(config *agentturn.StopWorkerConfig) { config.LeaseDuration = 0 }},
-		{name: "zero heartbeat", mutate: func(config *agentturn.StopWorkerConfig) { config.HeartbeatInterval = 0 }},
-		{name: "heartbeat equals lease", mutate: func(config *agentturn.StopWorkerConfig) { config.HeartbeatInterval = config.LeaseDuration }},
-		{name: "zero poll", mutate: func(config *agentturn.StopWorkerConfig) { config.IdlePollInterval = 0 }},
-		{name: "zero cleanup retry", mutate: func(config *agentturn.StopWorkerConfig) { config.CleanupRetryInterval = 0 }},
+		{name: "empty owner", mutate: func(config *turnexecution.StopWorkerConfig) { config.ClaimOwner = "" }},
+		{name: "zero lease", mutate: func(config *turnexecution.StopWorkerConfig) { config.LeaseDuration = 0 }},
+		{name: "zero heartbeat", mutate: func(config *turnexecution.StopWorkerConfig) { config.HeartbeatInterval = 0 }},
+		{name: "heartbeat equals lease", mutate: func(config *turnexecution.StopWorkerConfig) { config.HeartbeatInterval = config.LeaseDuration }},
+		{name: "zero poll", mutate: func(config *turnexecution.StopWorkerConfig) { config.IdlePollInterval = 0 }},
+		{name: "zero cleanup retry", mutate: func(config *turnexecution.StopWorkerConfig) { config.CleanupRetryInterval = 0 }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := valid
 			test.mutate(&config)
-			if _, err := agentturn.NewStopWorker(&stopWorkerStore{}, &recordingRuntimeCleaner{}, &recordingWorkspaceDiscarder{}, config); err == nil {
+			if _, err := turnexecution.NewStopWorker(&stopWorkerStore{}, &recordingRuntimeCleaner{}, &recordingWorkspaceDiscarder{}, config); err == nil {
 				t.Fatal("NewStopWorker() error = nil, want validation error")
 			}
 		})
 	}
 	var nilDiscarder *recordingWorkspaceDiscarder
-	if _, err := agentturn.NewStopWorker(&stopWorkerStore{}, &recordingRuntimeCleaner{}, nilDiscarder, valid); err == nil {
+	if _, err := turnexecution.NewStopWorker(&stopWorkerStore{}, &recordingRuntimeCleaner{}, nilDiscarder, valid); err == nil {
 		t.Fatal("NewStopWorker() with nil workspace discarder error = nil, want validation error")
 	}
 }
 
-func newStopWorker(t *testing.T, durable *stopWorkerStore, cleaner *recordingRuntimeCleaner, lease, heartbeat, retry time.Duration) *agentturn.StopWorker {
+func newStopWorker(t *testing.T, durable *stopWorkerStore, cleaner *recordingRuntimeCleaner, lease, heartbeat, retry time.Duration) *turnexecution.StopWorker {
 	t.Helper()
 	return newStopWorkerWithWorkspace(t, durable, cleaner, &recordingWorkspaceDiscarder{}, lease, heartbeat, retry)
 }
 
-func newStopWorkerWithWorkspace(t *testing.T, durable *stopWorkerStore, cleaner *recordingRuntimeCleaner, workspaces *recordingWorkspaceDiscarder, lease, heartbeat, retry time.Duration) *agentturn.StopWorker {
+func newStopWorkerWithWorkspace(t *testing.T, durable *stopWorkerStore, cleaner *recordingRuntimeCleaner, workspaces *recordingWorkspaceDiscarder, lease, heartbeat, retry time.Duration) *turnexecution.StopWorker {
 	t.Helper()
 	durable.cleaner = cleaner
 	durable.workspaces = workspaces
 	if durable.cleanupContext.AssignmentID == "" && durable.lease != nil {
-		durable.cleanupContext = store.AgentTurnRuntimeCleanupContext{
-			AssignmentID: durable.lease.AgentParticipantID,
-			Role:         workflow.RoleDeveloper,
-		}
+		durable.cleanupContext = turnexecution.StopCleanup{AssignmentID: durable.lease.AgentParticipantID}
 	}
-	worker, err := agentturn.NewStopWorker(durable, cleaner, workspaces, agentturn.StopWorkerConfig{
+	worker, err := turnexecution.NewStopWorker(durable, cleaner, workspaces, turnexecution.StopWorkerConfig{
 		ClaimOwner: "runtime-stop-worker", LeaseDuration: lease, HeartbeatInterval: heartbeat,
 		IdlePollInterval: time.Millisecond, CleanupRetryInterval: retry,
 	})
@@ -630,44 +677,57 @@ func newStopWorkerWithWorkspace(t *testing.T, durable *stopWorkerStore, cleaner 
 	return worker
 }
 
-func staleRuntimeLease() store.JobLease {
-	return store.JobLease{Job: store.Job{
-		JobSpec: store.JobSpec{
-			Queue: store.AgentTurnRecoveryQueue, Kind: store.StopStaleRuntimeJobKind,
-			AgentParticipantID: "10000000-0000-4000-8000-000000000001",
-			AgentSessionID:     "20000000-0000-4000-8000-000000000001",
-			AgentTurnID:        "30000000-0000-4000-8000-000000000001",
-			ExecutionEpoch:     7,
-		},
-		ID: "40000000-0000-4000-8000-000000000001", Status: store.JobLeased,
-		AttemptCount: 1, LeaseOwner: "runtime-stop-worker", LeaseToken: "50000000-0000-4000-8000-000000000001",
-	}, Attempt: 1}
+var (
+	errRecoveryFenceLost = fmt.Errorf("%w: recovery fence lost", execution.ErrAuthorityLost)
+	errJobLeaseLost      = fmt.Errorf("%w: job lease lost", execution.ErrAuthorityLost)
+)
+
+// staleRuntimeJob is the identity of one claimed stale-runtime stop job.
+type staleRuntimeJob struct {
+	ID, LeaseToken     string
+	AgentParticipantID string
+	AgentSessionID     string
+	AgentTurnID        string
+	ExecutionEpoch     int64
+	keyErr             error
 }
 
+func staleRuntimeLease() staleRuntimeJob {
+	return staleRuntimeJob{
+		ID: "40000000-0000-4000-8000-000000000001", LeaseToken: "50000000-0000-4000-8000-000000000001",
+		AgentParticipantID: "10000000-0000-4000-8000-000000000001",
+		AgentSessionID:     "20000000-0000-4000-8000-000000000001",
+		AgentTurnID:        "30000000-0000-4000-8000-000000000001",
+		ExecutionEpoch:     7,
+	}
+}
+
+// stopWorkerStore is the durable stop-job source; each claim binds a
+// stopWorkerJob to the claimed job.
 type stopWorkerStore struct {
 	mutex sync.Mutex
-	lease *store.JobLease
+	lease *staleRuntimeJob
 
 	claims                             atomic.Int32
-	claimQueue, claimKind, claimOwner  string
+	claimOwner                         string
 	claimDuration                      time.Duration
 	heartbeats                         int
 	heartbeatExtension                 time.Duration
 	heartbeatErr                       error
 	acknowledgements                   int
-	acknowledged                       store.JobLease
+	acknowledged                       staleRuntimeJob
 	cleanupCallsAtAcknowledgement      int
 	cleaner                            *recordingRuntimeCleaner
-	cleanupContext                     store.AgentTurnRuntimeCleanupContext
+	cleanupContext                     turnexecution.StopCleanup
 	cleanupContextResults              []error
 	cleanupContextCalls                int
-	cleanupContextLease                store.JobLease
+	cleanupContextLease                staleRuntimeJob
 	cleanupFenceErr                    error
 	discardCallsAtAcknowledgement      int
 	discardSuccessesAtAcknowledgement  int
 	workspaces                         *recordingWorkspaceDiscarder
 	failureAcknowledgements            int
-	failureAcknowledged                store.JobLease
+	failureAcknowledged                staleRuntimeJob
 	failureDelay                       time.Duration
 	failureErr                         error
 	failureAcknowledgementErr          error
@@ -679,14 +739,49 @@ type stopWorkerStore struct {
 	inCleanupFence                     bool
 	neverStartedResource               string
 	neverStartedErr                    error
+	terminalCaptureRequired            func(staleRuntimeJob) (bool, error)
 }
 
-func (durable *stopWorkerStore) RecordRecoveredRuntimeNeverStarted(_ context.Context, _ store.JobLease, resource string) error {
+func (durable *stopWorkerStore) ClaimStaleRuntimeStop(_ context.Context, owner string, duration time.Duration) (turnexecution.StopJob, bool, error) {
+	durable.claims.Add(1)
+	durable.mutex.Lock()
+	defer durable.mutex.Unlock()
+	durable.claimOwner, durable.claimDuration = owner, duration
+	lease := durable.lease
+	durable.lease = nil
+	if lease == nil {
+		return nil, false, nil
+	}
+	return &stopWorkerJob{store: durable, job: *lease}, true, nil
+}
+
+type stopWorkerJob struct {
+	store *stopWorkerStore
+	job   staleRuntimeJob
+}
+
+func (job *stopWorkerJob) Attributes() []attribute.KeyValue {
+	return []attribute.KeyValue{attribute.String("agent_turn_id", job.job.AgentTurnID)}
+}
+
+func (job *stopWorkerJob) Key() (execution.Key, error) {
+	if job.job.keyErr != nil {
+		return execution.Key{}, job.job.keyErr
+	}
+	return execution.Key{
+		AssignmentID: job.job.AgentParticipantID, AgentSessionID: job.job.AgentSessionID,
+		AgentTurnID: job.job.AgentTurnID, ExecutionEpoch: job.job.ExecutionEpoch,
+	}, nil
+}
+
+func (job *stopWorkerJob) RecordNeverStarted(_ context.Context, resource string) error {
+	durable := job.store
 	durable.neverStartedResource = resource
 	return durable.neverStartedErr
 }
 
-func (durable *stopWorkerStore) RecordRecoveredRuntimeOOM(_ context.Context, _ store.JobLease, id string, code int) error {
+func (job *stopWorkerJob) RecordRuntimeOOM(_ context.Context, id string, code int) error {
+	durable := job.store
 	durable.oomID, durable.oomExitCode = id, code
 	if durable.cleaner != nil {
 		durable.cleanupCallsAtOOM = durable.cleaner.callCount()
@@ -694,17 +789,15 @@ func (durable *stopWorkerStore) RecordRecoveredRuntimeOOM(_ context.Context, _ s
 	return durable.oomErr
 }
 
-func (durable *stopWorkerStore) ClaimJobKind(_ context.Context, queue, kind, owner string, duration time.Duration) (*store.JobLease, error) {
-	durable.claims.Add(1)
-	durable.mutex.Lock()
-	defer durable.mutex.Unlock()
-	durable.claimQueue, durable.claimKind, durable.claimOwner, durable.claimDuration = queue, kind, owner, duration
-	lease := durable.lease
-	durable.lease = nil
-	return lease, nil
+func (job *stopWorkerJob) TerminalCaptureRequired(context.Context) (bool, error) {
+	if job.store.terminalCaptureRequired == nil {
+		return true, nil
+	}
+	return job.store.terminalCaptureRequired(job.job)
 }
 
-func (durable *stopWorkerStore) HeartbeatJob(_ context.Context, _ store.JobLease, extension time.Duration) error {
+func (job *stopWorkerJob) Heartbeat(_ context.Context, extension time.Duration) error {
+	durable := job.store
 	durable.mutex.Lock()
 	defer durable.mutex.Unlock()
 	durable.heartbeats++
@@ -718,11 +811,12 @@ func (durable *stopWorkerStore) heartbeatCount() int {
 	return durable.heartbeats
 }
 
-func (durable *stopWorkerStore) GetAgentTurnRuntimeCleanupContext(_ context.Context, lease store.JobLease) (store.AgentTurnRuntimeCleanupContext, error) {
+func (job *stopWorkerJob) CleanupContext(context.Context) (turnexecution.StopCleanup, error) {
+	durable := job.store
 	durable.mutex.Lock()
 	defer durable.mutex.Unlock()
 	durable.cleanupContextCalls++
-	durable.cleanupContextLease = lease
+	durable.cleanupContextLease = job.job
 	var result error
 	if len(durable.cleanupContextResults) != 0 {
 		result = durable.cleanupContextResults[0]
@@ -742,7 +836,8 @@ func (durable *stopWorkerStore) cleanupContextCallCount() int {
 	return durable.cleanupContextCalls
 }
 
-func (durable *stopWorkerStore) WithRecoveredRuntimeCleanupFence(ctx context.Context, _ store.JobLease, operation func(context.Context) error) error {
+func (job *stopWorkerJob) WithCleanupFence(ctx context.Context, operation func(context.Context) error) error {
+	durable := job.store
 	if durable.cleanupFenceErr != nil {
 		return durable.cleanupFenceErr
 	}
@@ -751,11 +846,12 @@ func (durable *stopWorkerStore) WithRecoveredRuntimeCleanupFence(ctx context.Con
 	return operation(ctx)
 }
 
-func (durable *stopWorkerStore) AcknowledgeRecoveredRuntimeStopped(_ context.Context, lease store.JobLease) (store.AgentTurnRecovery, error) {
+func (job *stopWorkerJob) AcknowledgeStopped(context.Context) error {
+	durable := job.store
 	durable.mutex.Lock()
 	defer durable.mutex.Unlock()
 	durable.acknowledgements++
-	durable.acknowledged = lease
+	durable.acknowledged = job.job
 	if durable.cleaner != nil {
 		durable.cleanupCallsAtAcknowledgement = durable.cleaner.callCount()
 	}
@@ -763,18 +859,19 @@ func (durable *stopWorkerStore) AcknowledgeRecoveredRuntimeStopped(_ context.Con
 		durable.discardCallsAtAcknowledgement = durable.workspaces.callCount()
 		durable.discardSuccessesAtAcknowledgement = durable.workspaces.successCount()
 	}
-	return store.AgentTurnRecovery{}, nil
+	return nil
 }
 
-func (durable *stopWorkerStore) AcknowledgeRecoveredRuntimeStopFailure(_ context.Context, lease store.JobLease, cause error, delay time.Duration) (store.AgentTurnRuntimeStopFailureAcknowledgement, error) {
+func (job *stopWorkerJob) AcknowledgeStopFailure(_ context.Context, cause error, delay time.Duration) error {
+	durable := job.store
 	durable.mutex.Lock()
 	defer durable.mutex.Unlock()
 	durable.failureAcknowledgements++
-	durable.failureAcknowledged = lease
+	durable.failureAcknowledged = job.job
 	durable.failureErr = cause
 	durable.failureDelay = delay
 	durable.heartbeatsAtFailureAcknowledgement = durable.heartbeats
-	return store.AgentTurnRuntimeStopFailureAcknowledgement{RetryScheduled: true}, durable.failureAcknowledgementErr
+	return durable.failureAcknowledgementErr
 }
 
 type recordingRuntimeCleaner struct {
@@ -869,6 +966,8 @@ type recordingWorkspaceDiscarder struct {
 	operations      *[]string
 	discardedRefs   []execution.WorkspaceRef
 	captureHook     func()
+	scratchErr      error
+	cleanedScratch  []string
 }
 
 func (discarder *recordingWorkspaceDiscarder) Capture(_ context.Context, request execution.CaptureRequest) (execution.CaptureRef, error) {
@@ -917,8 +1016,16 @@ func (discarder *recordingWorkspaceDiscarder) Discard(ctx context.Context, ref e
 	})
 }
 
-func (*recordingWorkspaceDiscarder) CleanupTurnPaths(ctx context.Context, _, _ string, fence workspace.WorkspaceFence) error {
-	return fence(ctx, func(context.Context) error { return nil })
+func (discarder *recordingWorkspaceDiscarder) CleanupTurnPaths(ctx context.Context, assignmentID, turnID string, fence workspace.WorkspaceFence) error {
+	return fence(ctx, func(context.Context) error {
+		discarder.mutex.Lock()
+		defer discarder.mutex.Unlock()
+		if discarder.operations != nil {
+			*discarder.operations = append(*discarder.operations, "scratch")
+		}
+		discarder.cleanedScratch = append(discarder.cleanedScratch, assignmentID+"/"+turnID)
+		return discarder.scratchErr
+	})
 }
 
 func (discarder *recordingWorkspaceDiscarder) callCount() int {

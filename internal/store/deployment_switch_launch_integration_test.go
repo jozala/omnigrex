@@ -29,6 +29,7 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -106,10 +107,10 @@ func TestDeploymentSwitchLaunchesPreparedTurnWithCurrentGuidanceAndFrozenInputs(
 	// Deployment B was started with its own operator guidance files. Nothing
 	// composed at preparation can stand in for them.
 	operatorB := switchedDeploymentOperator(t, "DEPLOYMENT_B_COMMON_GUIDANCE", "DEPLOYMENT_B_DEVELOPER_GUIDANCE")
-	launch := func(launcher *agentturn.Launcher) (*agentturn.RuntimeHandle, error) {
+	launch := func(launcher *integrationLauncher) (*turnexecution.RuntimeHandle, error) {
 		launchCtx, stop := context.WithTimeout(ctx, 10*time.Second)
 		defer stop()
-		return launcher.Launch(launchCtx, agentturn.LaunchRequest{
+		return launcher.Launch(launchCtx, integrationLaunchRequest{
 			Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/acme/widgets.git",
 			DefaultBranchName: "main", DefaultBranchSHA: "default-sha", InitialFeatureBranch: "omnigrex/issue-12",
 			RepositoryCredential: "fixture-credential", ProviderCredentialJSON: json.RawMessage(`{"openai":{"type":"api_key","key":"fixture-provider-key"}}`),
@@ -121,7 +122,7 @@ func TestDeploymentSwitchLaunchesPreparedTurnWithCurrentGuidanceAndFrozenInputs(
 	rejected := &switchedDeploymentFactory{}
 	rejectedGateway := &switchedDeploymentGateway{}
 	handle, err := launch(switchedDeploymentLauncher(t, database, launchRegistry, states, rejected, rejectedGateway, operatorB, nil))
-	if handle != nil || !errors.Is(err, agentturn.ErrRuntimeBinding) {
+	if handle != nil || !errors.Is(err, turnexecution.ErrRuntimeBinding) {
 		t.Fatalf("deployment B launch outside its allowlist = (%v, %v), want ErrRuntimeBinding", handle, err)
 	}
 	if rejected.created || rejectedGateway.registered || len(rejected.transport.frames()) != 0 {
@@ -142,7 +143,7 @@ func TestDeploymentSwitchLaunchesPreparedTurnWithCurrentGuidanceAndFrozenInputs(
 	if handle != nil {
 		t.Cleanup(func() { _ = handle.Cleanup(context.Background()) })
 	}
-	if errors.Is(err, agentturn.ErrRuntimeBinding) {
+	if errors.Is(err, turnexecution.ErrRuntimeBinding) {
 		t.Fatalf("deployment B launch inside its allowlist was rejected: %v", err)
 	}
 	frames := accepted.transport.frames()
@@ -187,7 +188,7 @@ func TestDeploymentSwitchLaunchesPreparedTurnWithCurrentGuidanceAndFrozenInputs(
 	}
 }
 
-func switchedDeploymentLauncher(t *testing.T, database *store.Store, registry profile.Registry, states execution.RetainedState, factory *switchedDeploymentFactory, gateway *switchedDeploymentGateway, operator agentinstructions.Operator, allowlist []string) *agentturn.Launcher {
+func switchedDeploymentLauncher(t *testing.T, database *store.Store, registry profile.Registry, states execution.RetainedState, factory *switchedDeploymentFactory, gateway *switchedDeploymentGateway, operator agentinstructions.Operator, allowlist []string) *integrationLauncher {
 	t.Helper()
 	definition, err := workflow.NewBuiltinDefinition(role.BuiltinCatalog())
 	if err != nil {
@@ -199,16 +200,12 @@ func switchedDeploymentLauncher(t *testing.T, database *store.Store, registry pr
 	if err != nil {
 		t.Fatal(err)
 	}
-	launcher, err := agentturn.NewLauncher(agentturn.LauncherConfig{
+	return newIntegrationLauncher(t, integrationLaunchConfig{
 		Store: database, Registry: registry, Workspace: singleConnectionWorkspace{}, Gateway: gateway, Execution: factory, States: states,
 		DeveloperCredentials: &integrationCredentialProvider{credential: "fixture-credential"}, ReviewerCredentials: &integrationCredentialProvider{credential: "fixture-credential"},
 		MemoryBytes: 512 << 20, PathEnvironmentAllowlist: allowlist, Materializer: materializer,
-		AgentAdapters: map[string]agentturn.TurnAdapter{"pi-rpc/v2": pi.TurnAdapter{StartupTimeout: 2 * time.Second}},
+		AgentAdapters: map[string]turnexecution.TurnAdapter{"pi-rpc/v2": pi.TurnAdapter{StartupTimeout: 2 * time.Second}},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return launcher
 }
 
 func switchedDeploymentOperator(t *testing.T, common, developer string) agentinstructions.Operator {
