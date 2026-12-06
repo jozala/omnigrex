@@ -721,6 +721,19 @@ func (store *Store) GetClosureTurnRuntimeIdentity(ctx context.Context, lease Job
 	if barrier.SourceTurnID == "" {
 		return AgentTurnRuntimeIdentity{}, ErrClosureSettlementFenceLost
 	}
+	if barrier.SourceRecovered {
+		// Recovery's stop observes OOM evidence and captures the workspace
+		// before it removes the Runtime Process. Closure waits for that
+		// durable stop, then confirms the exact identity absent.
+		var recoveryStopped bool
+		if err := tx.QueryRow(ctx, `SELECT runtime_stopped_at IS NOT NULL FROM agent_turns WHERE id = $1`,
+			barrier.SourceTurnID).Scan(&recoveryStopped); err != nil {
+			return AgentTurnRuntimeIdentity{}, fmt.Errorf("read recovered closure Turn stop: %w", err)
+		}
+		if !recoveryStopped {
+			return AgentTurnRuntimeIdentity{}, ErrClosureSettlementUnsettled
+		}
+	}
 	identity := AgentTurnRuntimeIdentity{
 		AssignmentID: job.AgentParticipantID, AgentSessionID: job.AgentSessionID,
 		AgentTurnID: job.AgentTurnID, ExecutionEpoch: job.ExecutionEpoch,
@@ -848,6 +861,14 @@ func (store *Store) ListClosureMutationsForReconciliation(ctx context.Context, l
 	if err := requireClosureRuntimeStopped(ctx, tx, barrier); err != nil {
 		return nil, err
 	}
+	if barrier.SourceRecovered {
+		// Recovery's mutation reconciliation is the single reconciler of the
+		// fenced Turn; closure settlement waits for its retirement.
+		if err := tx.Commit(ctx); err != nil {
+			return nil, fmt.Errorf("commit closure mutation reconciliation list: %w", err)
+		}
+		return nil, nil
+	}
 	rows, err := tx.Query(ctx, mutationSelect+`
 WHERE agent_turn_id = $1 AND execution_epoch = $2 AND kind = 'MUTATION'
   AND state IN ('UNKNOWN', 'RECONCILING')
@@ -878,8 +899,10 @@ func (store *Store) AcknowledgeClosureActionFailure(ctx context.Context, lease J
 	return store.acknowledgeClosureActionFailure(ctx, lease, cause, retryable, retryDelay, true)
 }
 
-// AcknowledgeClosureSettlementWait releases a settlement lease with delay when
-// its healthy stop dependency has not crossed the durable barrier yet.
+// AcknowledgeClosureSettlementWait releases a closure Job lease with delay,
+// consuming no attempt, while a healthy dependency has not crossed its durable
+// barrier yet: the closure stop for settlement, or the stop of the recovery
+// that fenced the source Turn for the closure stop.
 func (store *Store) AcknowledgeClosureSettlementWait(ctx context.Context, lease JobLease, retryDelay time.Duration) (WorkflowActionFailureAcknowledgement, error) {
 	return store.acknowledgeClosureActionFailure(ctx, lease, ErrClosureSettlementUnsettled, true, retryDelay, false)
 }
@@ -992,7 +1015,7 @@ func (store *Store) ReconcileClosureMutation(ctx context.Context, lease JobLease
 	if err != nil {
 		return MutationReservation{}, err
 	}
-	if barrier.SourceTurnID == "" || barrier.RuntimeStoppedAt == nil {
+	if barrier.SourceTurnID == "" || barrier.RuntimeStoppedAt == nil || barrier.SourceRecovered {
 		return MutationReservation{}, ErrClosureSettlementUnsettled
 	}
 	update, err := tx.Exec(ctx, `
@@ -1074,8 +1097,9 @@ func (store *Store) CompleteClosureSettlement(ctx context.Context, lease JobLeas
 	if err != nil {
 		return ClosureSettlement{}, fmt.Errorf("rehydrate closure settlement Workflow: %w", err)
 	}
+	sourceActive := barrier.SourceTurnID != "" && !barrier.SourceRecovered
 	if snapshot.State != workflow.StateClosing || snapshot.Closure == nil || snapshot.Closure.ID != barrier.ClosureID ||
-		(barrier.SourceTurnID == "") != (snapshot.ActiveTurn == nil) {
+		sourceActive != (snapshot.ActiveTurn != nil) {
 		return ClosureSettlement{}, fmt.Errorf("closure settlement aggregate does not match barrier: %w", ErrClosureSettlementFenceLost)
 	}
 	if err := cancelPendingAgentTurnPreparationsTx(ctx, tx, barrier.WorkflowID); err != nil {
@@ -1246,6 +1270,12 @@ type lockedClosureBarrier struct {
 	WorkflowRevision, CurrentWorkflowRevision                             int64
 	ExecutionEpoch, ControlRevision                                       int64
 	RuntimeStoppedAt, SettledAt                                           *time.Time
+	// SourceRecovered reports that expired-execution recovery fenced the
+	// source Turn after closure began. Recovery then owns its stop and
+	// mutation reconciliation and retires it without reduction; closure
+	// confirms the exact Runtime Process absent after recovery's stop and
+	// settles after that retirement.
+	SourceRecovered bool
 }
 
 func (barrier lockedClosureBarrier) settlement() ClosureSettlement {
@@ -1331,23 +1361,33 @@ WHERE id = $1 AND status = 'CLOSING' FOR UPDATE`, payload.WorkflowID).Scan(&work
 	}
 	barrier.CurrentWorkflowRevision = workflowRevision
 	if barrier.SourceTurnID != "" {
-		var workflowID, attemptID, assignmentID, sessionID, status string
+		var workflowID, attemptID, assignmentID, sessionID string
+		var status AgentTurnStatus
 		var epoch, turnControlRevision, sessionControlRevision int64
-		var admissionOpen bool
+		var active, admissionOpen, recoveryStarted bool
 		if err := tx.QueryRow(ctx, `
 SELECT assignment.workflow_id::text, turn.workflow_attempt_id::text, assignment.id::text,
        session.id::text, turn.execution_epoch, turn.control_revision,
-       session.control_revision, turn.status, turn.mutation_admission_open
+       session.control_revision, turn.status, turn.active, turn.mutation_admission_open,
+       turn.recovery_started_at IS NOT NULL
 FROM agent_turns AS turn
 JOIN agent_sessions AS session ON session.id = turn.agent_session_id
 JOIN agent_participants AS assignment ON assignment.id = session.agent_participant_id
 WHERE turn.id = $1 FOR UPDATE`, barrier.SourceTurnID).Scan(
 			&workflowID, &attemptID, &assignmentID, &sessionID, &epoch, &turnControlRevision,
-			&sessionControlRevision, &status, &admissionOpen,
+			&sessionControlRevision, &status, &active, &admissionOpen, &recoveryStarted,
 		); err != nil || workflowID != job.WorkflowID || attemptID != job.WorkflowAttemptID ||
 			assignmentID != job.AgentParticipantID || sessionID != job.AgentSessionID ||
 			epoch != job.ExecutionEpoch || turnControlRevision != barrier.ControlRevision ||
-			sessionControlRevision != barrier.ControlRevision || status != string(AgentTurnCancelling) || admissionOpen {
+			sessionControlRevision != barrier.ControlRevision || admissionOpen {
+			return Job{}, closureJobPayload{}, lockedClosureBarrier{}, ErrClosureSettlementFenceLost
+		}
+		// Closure moved its live source Turn to CANCELLING. If the process
+		// owning it died before closure settled, expired-execution recovery
+		// fenced that same Turn/epoch with its own stop and mutation barriers.
+		barrier.SourceRecovered = !active && recoveryStarted &&
+			(status == AgentTurnInterrupted || status == AgentTurnReconciling)
+		if !barrier.SourceRecovered && (!active || status != AgentTurnCancelling) {
 			return Job{}, closureJobPayload{}, lockedClosureBarrier{}, ErrClosureSettlementFenceLost
 		}
 	}
@@ -1355,6 +1395,18 @@ WHERE turn.id = $1 FOR UPDATE`, barrier.SourceTurnID).Scan(
 }
 
 func settleClosedAgentTurnTx(ctx context.Context, tx pgx.Tx, barrier lockedClosureBarrier) error {
+	if barrier.SourceRecovered {
+		// Recovery already ended the execution, released its slot, and
+		// retired the fenced Turn for closure with its stop and mutation proofs.
+		var retired bool
+		if err := tx.QueryRow(ctx, `
+SELECT recovery_settled_at IS NOT NULL AND recovery_continuation = $3
+FROM agent_turns WHERE id = $1 AND execution_epoch = $2 AND NOT active`,
+			barrier.SourceTurnID, barrier.ExecutionEpoch, recoveryContinuationClosureCancelled).Scan(&retired); err != nil || !retired {
+			return ErrClosureSettlementFenceLost
+		}
+		return nil
+	}
 	var executionJob Job
 	executionJob, err := scanJob(tx.QueryRow(ctx, jobSelect+`
  WHERE kind = $1 AND agent_turn_id = $2 AND execution_epoch = $3 FOR UPDATE`,
@@ -1371,43 +1423,12 @@ func settleClosedAgentTurnTx(ctx context.Context, tx pgx.Tx, barrier lockedClosu
 		return ErrClosureSettlementFenceLost
 	}
 	if corroborating {
-		var verifierID string
-		if err := tx.QueryRow(ctx, `
-SELECT verification_job_id::text FROM agent_turn_corroborations
-WHERE agent_turn_id = $1 AND execution_epoch = $2 AND state = 'PENDING' FOR UPDATE`,
-			barrier.SourceTurnID, barrier.ExecutionEpoch).Scan(&verifierID); err != nil {
-			return ErrClosureSettlementFenceLost
+		cancelled, err := cancelPendingTerminalCorroborationTx(ctx, tx, barrier.SourceTurnID, barrier.ExecutionEpoch,
+			"Issue closure cancelled terminal corroboration", ErrClosureSettlementFenceLost)
+		if err != nil {
+			return err
 		}
-		verifier, err := scanJob(tx.QueryRow(ctx, jobSelect+` WHERE id = $1 FOR UPDATE`, verifierID))
-		if err != nil || verifier.Kind != VerifyTerminalIntentJobKind || verifier.AgentTurnID != barrier.SourceTurnID ||
-			verifier.ExecutionEpoch != barrier.ExecutionEpoch ||
-			verifier.Status != JobAvailable && verifier.Status != JobLeased {
-			return ErrClosureSettlementFenceLost
-		}
-		if verifier.Status == JobLeased {
-			result, err := tx.Exec(ctx, `
-UPDATE job_attempts SET status = 'FAILED', finished_at = clock_timestamp(),
-    retryable = FALSE, last_error = 'Issue closure cancelled terminal corroboration'
-WHERE job_id = $1 AND attempt_number = $2 AND lease_token = $3 AND status = 'LEASED'`,
-				verifier.ID, verifier.AttemptCount, verifier.LeaseToken)
-			if err != nil || result.RowsAffected() != 1 {
-				return ErrClosureSettlementFenceLost
-			}
-		}
-		result, err := tx.Exec(ctx, `
-UPDATE jobs SET status = 'CANCELLED', lease_owner = NULL, lease_token = NULL,
-    leased_at = NULL, lease_expires_at = NULL, heartbeat_at = NULL,
-    updated_at = clock_timestamp(), completed_at = clock_timestamp(),
-    last_error = 'Issue closure cancelled terminal corroboration'
-WHERE id = $1 AND status IN ('AVAILABLE', 'LEASED')`, verifier.ID)
-		if err != nil || result.RowsAffected() != 1 {
-			return ErrClosureSettlementFenceLost
-		}
-		result, err = tx.Exec(ctx, `
-UPDATE agent_turn_corroborations SET state = 'CANCELLED', resolved_at = clock_timestamp()
-WHERE agent_turn_id = $1 AND execution_epoch = $2 AND state = 'PENDING'`,
-			barrier.SourceTurnID, barrier.ExecutionEpoch)
-		if err != nil || result.RowsAffected() != 1 {
+		if !cancelled {
 			return ErrClosureSettlementFenceLost
 		}
 	} else if retired {
@@ -1504,6 +1525,54 @@ UPDATE jobs SET status = 'CANCELLED', lease_owner = NULL, lease_token = NULL,
     leased_at = NULL, lease_expires_at = NULL, heartbeat_at = NULL,
     updated_at = clock_timestamp(), completed_at = clock_timestamp(), last_error = $2
 WHERE id = $1 AND status IN ('AVAILABLE', 'LEASED')`, delivery.ID, reason)
+	if err != nil || result.RowsAffected() != 1 {
+		return false, fenceErr
+	}
+	return true, nil
+}
+
+// cancelPendingTerminalCorroborationTx retires the pending terminal
+// corroboration of a Turn whose control another owner took: its verifier Job
+// is cancelled and the record is CANCELLED, while the result checkpoint stays
+// as evidence. It reports false when no corroboration is pending.
+func cancelPendingTerminalCorroborationTx(ctx context.Context, tx pgx.Tx, turnID string, epoch int64, reason string, fenceErr error) (bool, error) {
+	var verifierID string
+	err := tx.QueryRow(ctx, `
+SELECT verification_job_id::text FROM agent_turn_corroborations
+WHERE agent_turn_id = $1 AND execution_epoch = $2 AND state = 'PENDING' FOR UPDATE`,
+		turnID, epoch).Scan(&verifierID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lock pending terminal corroboration: %w", err)
+	}
+	verifier, err := scanJob(tx.QueryRow(ctx, jobSelect+` WHERE id = $1 FOR UPDATE`, verifierID))
+	if err != nil || verifier.Kind != VerifyTerminalIntentJobKind || verifier.AgentTurnID != turnID ||
+		verifier.ExecutionEpoch != epoch || verifier.Status != JobAvailable && verifier.Status != JobLeased {
+		return false, fenceErr
+	}
+	if verifier.Status == JobLeased {
+		result, err := tx.Exec(ctx, `
+UPDATE job_attempts SET status = 'FAILED', finished_at = clock_timestamp(),
+    retryable = FALSE, last_error = $4
+WHERE job_id = $1 AND attempt_number = $2 AND lease_token = $3 AND status = 'LEASED'`,
+			verifier.ID, verifier.AttemptCount, verifier.LeaseToken, reason)
+		if err != nil || result.RowsAffected() != 1 {
+			return false, fenceErr
+		}
+	}
+	result, err := tx.Exec(ctx, `
+UPDATE jobs SET status = 'CANCELLED', lease_owner = NULL, lease_token = NULL,
+    leased_at = NULL, lease_expires_at = NULL, heartbeat_at = NULL,
+    updated_at = clock_timestamp(), completed_at = clock_timestamp(), last_error = $2
+WHERE id = $1 AND status IN ('AVAILABLE', 'LEASED')`, verifier.ID, reason)
+	if err != nil || result.RowsAffected() != 1 {
+		return false, fenceErr
+	}
+	result, err = tx.Exec(ctx, `
+UPDATE agent_turn_corroborations SET state = 'CANCELLED', resolved_at = clock_timestamp()
+WHERE agent_turn_id = $1 AND execution_epoch = $2 AND state = 'PENDING'`, turnID, epoch)
 	if err != nil || result.RowsAffected() != 1 {
 		return false, fenceErr
 	}

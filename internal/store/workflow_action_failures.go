@@ -180,6 +180,30 @@ FROM workflow_action_failures WHERE source_job_id = $1`, job.ID).Scan(&existingI
 	return true, nil
 }
 
+// recordResultDeliveryFailureTx records the one Workflow action failure of an
+// exhausted result-ready Job as an operational diagnostic. It is TERMINAL at
+// once and has no escalation Job: delivery keeps retrying, and the pending
+// result is itself a completion barrier of the legacy escalation, which could
+// therefore only run after the result was consumed or retired, when a Human
+// Handoff would be wrong. The safety Human Handoff scheduled with it surfaces
+// the stuck delivery instead. The record is keyed by the result-ready Job, so
+// a delivery that exhausts again keeps its first record.
+func recordResultDeliveryFailureTx(ctx context.Context, tx pgx.Tx, job Job) error {
+	if job.Kind != ConsumeAgentTurnResultJobKind {
+		return ErrWorkflowDecisionInvalid
+	}
+	if _, err := tx.Exec(ctx, `
+INSERT INTO workflow_action_failures (
+    source_job_id, workflow_id, source_kind, diagnostic, observed_at, status, resolved_at
+)
+VALUES ($1, $2, $3, $4, $5, 'TERMINAL', clock_timestamp())
+ON CONFLICT (source_job_id) DO NOTHING`, job.ID, job.WorkflowID, job.Kind,
+		resultDeliverySafetyDiagnostic, observedJobTime(job)); err != nil {
+		return fmt.Errorf("record exhausted Agent Turn result delivery: %w", err)
+	}
+	return nil
+}
+
 // ApplyNextWorkflowActionFailureEscalation atomically claims and applies one escalation whose completion barriers are clear.
 func (store *Store) ApplyNextWorkflowActionFailureEscalation(ctx context.Context, owner string, lease time.Duration) (*WorkflowActionFailureEscalation, error) {
 	if strings.TrimSpace(owner) == "" {

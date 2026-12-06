@@ -29,6 +29,14 @@ const (
 	resultDeliverySafetyDiagnostic    = "Agent Turn result delivery failed three times; delivery retries will continue."
 )
 
+// enqueueSafetyHandoffTx schedules the one safety Human Handoff of an exhausted
+// irreversible source Job. A safety diagnostic is published against the
+// Workflow's current state and is never superseded by a revision change, so
+// the Job is identified by its source-Job idempotency key, reason, and
+// diagnostic: the revision and pull request in its payload only record the
+// context when it was first scheduled. A later exhaustion of the same
+// continuing Job after the Workflow changed therefore finds it instead of
+// conflicting.
 func enqueueSafetyHandoffTx(ctx context.Context, tx pgx.Tx, source Job, reason, diagnostic string) (bool, error) {
 	if strings.TrimSpace(reason) == "" || strings.TrimSpace(diagnostic) == "" {
 		return false, ErrWorkflowDecisionInvalid
@@ -88,14 +96,19 @@ ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING`,
 	}
 	var matching bool
 	if err := tx.QueryRow(ctx, `
-SELECT workflow_id = $2 AND kind = $3 AND payload = $4::jsonb
+SELECT workflow_id = $2 AND kind = $3 AND payload->>'reason' = $4 AND payload->>'diagnostic' = $5
+   AND COALESCE((payload->>'safety_diagnostic')::boolean, false)
 FROM jobs WHERE idempotency_key = $1`, idempotencyKey, source.WorkflowID,
-		PublishHumanHandoffJobKind, encoded).Scan(&matching); err != nil || !matching {
+		PublishHumanHandoffJobKind, reason, diagnostic).Scan(&matching); err != nil || !matching {
 		return false, ErrJobIdempotencyConflict
 	}
 	return false, nil
 }
 
+// continueIrreversibleJobAfterExhaustionTx keeps an exhausted irreversible Job
+// retrying and schedules its one safety Human Handoff, which surfaces the
+// condition without reducing the Workflow. It reports whether the Job
+// continues and whether this exhaustion scheduled the handoff.
 func continueIrreversibleJobAfterExhaustionTx(ctx context.Context, tx pgx.Tx, job Job) (bool, bool, error) {
 	var reason, diagnostic string
 	switch job.Kind {
@@ -150,6 +163,9 @@ FOR UPDATE`, job.AgentTurnID, job.ExecutionEpoch, job.Kind, job.ID).Scan(&unsett
 		// While Issue closure owns the Turn it retires the result itself;
 		// delivery only waits and needs no Human Handoff.
 		if handoff {
+			if err := recordResultDeliveryFailureTx(ctx, tx, job); err != nil {
+				return false, false, err
+			}
 			reason, diagnostic = resultDeliverySafetyHandoffReason, resultDeliverySafetyDiagnostic
 		}
 	default:

@@ -89,6 +89,21 @@ func TestClosureStopWorkerDoesNotAcknowledgeAfterFenceLoss(t *testing.T) {
 	}
 }
 
+func TestClosureStopWorkerWaitsForRecoveryStopWithoutCleaningOrFailing(t *testing.T) {
+	lease := closureLease(store.StopAgentTurnJobKind, true)
+	durable := &closureStopStore{lease: &lease, identityErr: store.ErrClosureSettlementUnsettled}
+	cleaner := &closureCleaner{}
+	worker := newClosureStopWorker(t, durable, cleaner)
+
+	processed, err := worker.ProcessNext(context.Background())
+	if !processed || err != nil {
+		t.Fatalf("ProcessNext() = (%t, %v)", processed, err)
+	}
+	if cleaner.callCount() != 0 || durable.waits != 1 || durable.retryDelay != 10*time.Millisecond || durable.failures != 0 || durable.acknowledgements != 0 {
+		t.Fatalf("cleanup/wait/delay/failure/ack = %d/%d/%s/%d/%d", cleaner.callCount(), durable.waits, durable.retryDelay, durable.failures, durable.acknowledgements)
+	}
+}
+
 func TestClosureStopWorkerCancelsCleanupAfterHeartbeatLeaseLoss(t *testing.T) {
 	lease := closureLease(store.StopAgentTurnJobKind, true)
 	durable := &closureStopStore{
@@ -320,6 +335,7 @@ type closureStopStore struct {
 	failures                          int
 	failureRetryable                  bool
 	retryDelay                        time.Duration
+	waits                             int
 }
 
 func (durable *closureStopStore) ClaimJobKind(_ context.Context, queue, kind, owner string, _ time.Duration) (*store.JobLease, error) {
@@ -425,6 +441,14 @@ func (durable *closureSettlementStore) CompleteClosureSettlement(context.Context
 	durable.completions++
 	durable.operations = append(durable.operations, "complete")
 	return store.ClosureSettlement{}, durable.completeErr
+}
+
+func (durable *closureStopStore) AcknowledgeClosureSettlementWait(_ context.Context, _ store.JobLease, delay time.Duration) (store.WorkflowActionFailureAcknowledgement, error) {
+	durable.mutex.Lock()
+	defer durable.mutex.Unlock()
+	durable.waits++
+	durable.retryDelay = delay
+	return store.WorkflowActionFailureAcknowledgement{RetryScheduled: true}, nil
 }
 
 func (durable *closureSettlementStore) AcknowledgeClosureActionFailure(_ context.Context, _ store.JobLease, _ error, retryable bool, _ time.Duration) (store.WorkflowActionFailureAcknowledgement, error) {
