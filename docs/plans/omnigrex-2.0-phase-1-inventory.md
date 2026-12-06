@@ -230,9 +230,9 @@ Slices S6 and S8 add pending-result interaction tests for them but do not move t
 | `internal/agentturn/envelope.go:83-84` | `BuildEventEnvelope` reads Role policy for the prompt | S4 (`PromptPreparer`) |
 | `internal/runtime/pi/turn.go:73` | Pi builds a one-Role catalog from the request | S4 |
 | `internal/runtime/pi/diagnostic.go:33`, `:43` | Diagnostic fixture Profile | S4 |
-| `internal/mcp/gateway.go:105`, `:248`, `:291-294`, `:347`, `:355`, `:366`, `:1585` | Gateway defaults the catalog, validates tool names, selects the Role grant at `Register`, and lists tools through `toolsForScope` at registration and `tools/list` | S2 (zero grant), S5 (compiled grant input) |
-| `internal/mcp/tools.go:140-141`, `:204`, `:249-254` | `capabilitiesForRole`, `toolsForScope` (empty `AllowedTools` expands to the Role grant), `validatePolicyTools` | S2, S5 |
-| `internal/mcp/github/provider.go:667-668`, `:1278`, `:1292-1293`, `:1364-1367` | `submitReview`, `validateInvocation`, `ValidateInvocation`, `credential` select Role credential authority | S5, S7a (moved into the GitHub providers) |
+| `internal/mcp/legacyworkflow/registrar.go:64-65`, `:70-79`, `:91`, `:101-104` | Legacy registrar defaults the catalog, validates policy tool names, looks up the Role policy at `Register`, and bounds the explicit grant by it; the generic gateway only checks the explicit grant against its registered capabilities and never sees a Role | S2 (zero grant), S5 (compiled grant input), S7a (neutral gateway scope) |
+| `internal/mcp/github/provider.go:174-175` | GitHub provider defaults the catalog for its own Role checks | S5, S7a |
+| `internal/mcp/github/provider.go:676-677`, `:1287`, `:1303-1304`, `:1377-1381` | `submitReview`, `validateInvocation`, `ValidateInvocation`, `credential` select Role credential authority | S5, S7a (moved into the GitHub providers) |
 | `internal/mcp/github/reconciler.go:615-622`, `:644-648`, `:665` | `credentialForTool`, `validReconciliationScope`, including `retiredRoleRecoveryAuthority` | S7a (moved into the GitHub providers; the retired-Role exception is kept) |
 | `internal/store/store.go:20`, `:26`, `:41`, `:54`, `:112-114` | Store configuration and Role validation | Retained; neutral ports must not require it (S5, S9, audited in S11) |
 | `internal/store/turns.go:2129` | `bindReviewerActorForSubmitReview` Reviewer authority during mutation recording and recovery | S5 (bound through the legacy adapter), S7 |

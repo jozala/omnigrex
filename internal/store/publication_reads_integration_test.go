@@ -41,7 +41,7 @@ func TestGatewayReadsDurablePublishedHeadWithoutRebindingAuthority(t *testing.T)
 			backend := newBackend()
 			scope := replayGatewayScope(lease, execution, base)
 			if existingPR {
-				scope.PullRequest = &mcp.PullRequestScope{ID: 654, Number: 23}
+				scope.PullRequest = &mcpgithub.PullRequestScope{ID: 654, Number: 23}
 			}
 			gateway, registration := openReplayGateway(t, database, backend, scope)
 			for _, name := range []string{mcp.ToolGetPullRequest, mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads, mcp.ToolGetHandoff} {
@@ -192,7 +192,7 @@ func TestGatewayReadsAfterExistingPRRetryRepairsHeadAndReplaysPublication(t *tes
 			}
 			scopeFor := func(lease store.AgentTurnLease, execution store.AgentTurnExecutionContext, head string) legacyworkflow.Scope {
 				scope := replayGatewayScope(lease, execution, head)
-				scope.PullRequest = &mcp.PullRequestScope{ID: 654, Number: 23}
+				scope.PullRequest = &mcpgithub.PullRequestScope{ID: 654, Number: 23}
 				return scope
 			}
 			root, lease, execution := start(store.AgentTurn{}, base)

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
@@ -401,8 +402,8 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 	grant := LegacyToolGrant(rolePolicy)
 	registration, err := launcher.gateway.Register(legacyworkflow.Scope{
 		Lease: request.Lease, WorkflowID: execution.WorkflowID, Role: execution.Participant.Role,
-		Repository: mcp.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name},
-		Issue:      mcp.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number}, PullRequest: pullRequest,
+		Repository: mcpgithub.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name},
+		Issue:      mcpgithub.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number}, PullRequest: pullRequest,
 		Branch: branch, BranchExists: execution.Publication != nil || execution.ChangeProposal != nil,
 		RecoveredPublication: execution.Publication != nil,
 		DefaultBranch:        request.DefaultBranchName, HeadSHA: headSHA, AllowedTools: slices.Clone(grant),
@@ -888,7 +889,7 @@ func validateRuntimeProfileBinding(runtimeProfile runtimeprofile.Profile, execut
 	return nil
 }
 
-func checkoutSelection(execution store.AgentTurnExecutionContext, request LaunchRequest, policy role.Policy) (string, string, string, *mcp.PullRequestScope, error) {
+func checkoutSelection(execution store.AgentTurnExecutionContext, request LaunchRequest, policy role.Policy) (string, string, string, *mcpgithub.PullRequestScope, error) {
 	if execution.ChangeProposal == nil {
 		if policy.Role != execution.Participant.Role || policy.RequiresChangeProposal {
 			return "", "", "", nil, fmt.Errorf("%w: Role requires a Change Proposal", ErrRuntimeBinding)
@@ -898,9 +899,9 @@ func checkoutSelection(execution store.AgentTurnExecutionContext, request Launch
 				(publication.PullRequestID == 0) != (publication.PullRequestNumber == 0) {
 				return "", "", "", nil, fmt.Errorf("%w: in-progress publication", ErrRuntimeBinding)
 			}
-			var pullRequest *mcp.PullRequestScope
+			var pullRequest *mcpgithub.PullRequestScope
 			if publication.PullRequestID > 0 {
-				pullRequest = &mcp.PullRequestScope{ID: publication.PullRequestID, Number: publication.PullRequestNumber}
+				pullRequest = &mcpgithub.PullRequestScope{ID: publication.PullRequestID, Number: publication.PullRequestNumber}
 			}
 			return publication.HeadSHA, publication.HeadRef, publication.HeadSHA, pullRequest, nil
 		}
@@ -914,7 +915,7 @@ func checkoutSelection(execution store.AgentTurnExecutionContext, request Launch
 		return "", "", "", nil, fmt.Errorf("%w: Pull Request base branch", ErrRuntimeBinding)
 	}
 	return proposal.HeadSHA, proposal.HeadRef, proposal.HeadSHA,
-		&mcp.PullRequestScope{ID: proposal.PullRequestID, Number: proposal.PullRequestNumber}, nil
+		&mcpgithub.PullRequestScope{ID: proposal.PullRequestID, Number: proposal.PullRequestNumber}, nil
 }
 
 func runtimeRequirements(profile runtimeprofile.Profile) []execution.Requirement {

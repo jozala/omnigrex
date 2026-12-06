@@ -840,8 +840,8 @@ type (
 func phaseNineGatewayScope(lease store.AgentTurnLease, execution store.AgentTurnExecutionContext) legacyworkflow.Scope {
 	return legacyworkflow.Scope{
 		Lease: lease, WorkflowID: execution.WorkflowID, Role: execution.Participant.Role,
-		Repository: mcp.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name},
-		Issue:      mcp.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number},
+		Repository: mcpgithub.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name},
+		Issue:      mcpgithub.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number},
 		Branch:     "omnigrex/issue-12", DefaultBranch: "main", HeadSHA: strings.Repeat("1", 40),
 		ExpiresAt: lease.LeaseExpiresAt.Add(-time.Millisecond),
 	}

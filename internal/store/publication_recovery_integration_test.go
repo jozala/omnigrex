@@ -147,7 +147,7 @@ func TestRecoveredPRRequestsReviewWithoutOpeningDuplicate(t *testing.T) {
 		t.Fatalf("bound next Turn = %#v, error %v", bound, err)
 	}
 	scope := replayGatewayScope(nextLease, bound, head)
-	scope.PullRequest = &mcp.PullRequestScope{ID: bound.Publication.PullRequestID, Number: bound.Publication.PullRequestNumber}
+	scope.PullRequest = &mcpgithub.PullRequestScope{ID: bound.Publication.PullRequestID, Number: bound.Publication.PullRequestNumber}
 	scope.BranchExists = true
 	scope.RecoveredPublication = true
 	nextGateway, nextRegistration := openReplayGateway(t, database, backend, scope)

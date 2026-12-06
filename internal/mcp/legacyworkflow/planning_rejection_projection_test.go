@@ -42,7 +42,7 @@ func TestPlanningRejectionProjectionBudgetsEncodedBytes(t *testing.T) {
 			args := json.RawMessage(`{"operation_id":"reject","content":{"title":"Local checklist","summary":"No retention.","unresolved_decisions":[],"status":"proposed","changes":"Settled scope","requirements_brief":"Local checklist with no retention.","technical_plan":"Local CLI. Test reset.","investigated_commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","evidence":["README.md"]}}`)
 			invoke := func() json.RawMessage {
 				t.Helper()
-				raw, err := backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolPublishPlanCheckpoint, Class: mcp.MutationTool, Scope: scope, OperationID: mcptest.ReconciliationMutationID, Arguments: args})
+				raw, err := backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolPublishPlanCheckpoint, Class: mcp.MutationTool, Scope: mcptest.Bind(scope), OperationID: mcptest.ReconciliationMutationID, Arguments: args})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -127,7 +127,7 @@ func TestPlanningRejectionRecoveryUsesIdenticalBoundedProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected, err := backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolPublishPlanCheckpoint, Class: mcp.MutationTool, Scope: scope, OperationID: mutation.ID, Arguments: json.RawMessage(request)})
+	expected, err := backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolPublishPlanCheckpoint, Class: mcp.MutationTool, Scope: mcptest.Bind(scope), OperationID: mutation.ID, Arguments: json.RawMessage(request)})
 	if err != nil {
 		t.Fatal(err)
 	}

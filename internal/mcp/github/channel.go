@@ -20,12 +20,13 @@ func (provider *Provider) CollaborationPublisher(invocation mcp.Invocation) coll
 	if provider.clarificationPublisher != nil {
 		return provider.clarificationPublisher
 	}
+	scope := TurnScopeOf(invocation.Scope)
 	return githubapi.ClarificationPublisher{API: provider.github,
 		Credential: func(ctx context.Context) (string, error) {
-			return provider.credential(ctx, mcp.ToolRequestClarification, invocation.Scope.Role, invocation.Scope.Repository)
+			return provider.credential(ctx, mcp.ToolRequestClarification, scope.Role, scope.Repository)
 		},
-		Owner: invocation.Scope.Repository.Owner, Repository: invocation.Scope.Repository.Name, IssueNumber: int(invocation.Scope.Issue.Number),
-		Marker: githubapi.Marker{WorkflowID: invocation.Scope.WorkflowID, AgentParticipantID: invocation.Scope.AgentParticipantID, OperationID: invocation.OperationID}}
+		Owner: scope.Repository.Owner, Repository: scope.Repository.Name, IssueNumber: int(scope.Issue.Number),
+		Marker: githubapi.Marker{WorkflowID: scope.WorkflowID, AgentParticipantID: invocation.Scope.AgentParticipantID, OperationID: invocation.OperationID}}
 }
 
 // SignCollaborationArguments renders the channel signature into the reserved arguments.

@@ -10,13 +10,13 @@ import (
 // PublishedHead is the head that this Turn's own publications reached, or the
 // bound head before any publication.
 func (provider *Provider) PublishedHead(scope mcp.ToolScope) string {
-	return provider.currentPublishedHead(scope)
+	return provider.currentPublishedHead(TurnScopeOf(scope))
 }
 
 // PublishedPullRequest is the Pull Request that this Turn's own publications
 // opened or restored, if any. It never rebinds the Turn's authority.
-func (provider *Provider) PublishedPullRequest(scope mcp.ToolScope) *mcp.PullRequestScope {
-	return provider.currentPullRequest(scope)
+func (provider *Provider) PublishedPullRequest(scope mcp.ToolScope) *PullRequestScope {
+	return provider.currentPullRequest(TurnScopeOf(scope))
 }
 
 // Observation reads GitHub under the credential authority that the Role
@@ -24,7 +24,7 @@ func (provider *Provider) PublishedPullRequest(scope mcp.ToolScope) *mcp.PullReq
 type Observation struct {
 	provider   *Provider
 	credential string
-	repository mcp.RepositoryScope
+	repository RepositoryScope
 }
 
 func (*Observation) String() string   { return "GitHub observation" }
@@ -33,11 +33,12 @@ func (*Observation) GoString() string { return "github.Observation{<credential r
 // Observe acquires a fresh credential for invocation's tool. It fails with
 // mcp.ErrToolDependency when no credential is available.
 func (provider *Provider) Observe(ctx context.Context, invocation mcp.Invocation) (*Observation, error) {
-	credential, err := provider.credential(ctx, invocation.Name, invocation.Scope.Role, invocation.Scope.Repository)
+	scope := TurnScopeOf(invocation.Scope)
+	credential, err := provider.credential(ctx, invocation.Name, scope.Role, scope.Repository)
 	if err != nil {
 		return nil, mcp.ErrToolDependency
 	}
-	return &Observation{provider: provider, credential: credential, repository: invocation.Scope.Repository}, nil
+	return &Observation{provider: provider, credential: credential, repository: scope.Repository}, nil
 }
 
 // PullRequest reads one Pull Request of the scoped repository. A failure is a

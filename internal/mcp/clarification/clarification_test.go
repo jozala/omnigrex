@@ -28,7 +28,7 @@ func TestSignedClarificationPublishesBeforeReturningWaiting(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			result, err := backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolRequestClarification, Class: mcp.MutationTool, Scope: mcptest.ToolScope(role), OperationID: mcptest.ReconciliationMutationID, Arguments: json.RawMessage(`{"operation_id":"ask1","questions":[{"id":"Q1","body":"Which compatibility policy?"}],"signature":"persisted-signature"}`)})
+			result, err := backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolRequestClarification, Class: mcp.MutationTool, Scope: mcptest.Bind(mcptest.ToolScope(role)), OperationID: mcptest.ReconciliationMutationID, Arguments: json.RawMessage(`{"operation_id":"ask1","questions":[{"id":"Q1","body":"Which compatibility policy?"}],"signature":"persisted-signature"}`)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -48,7 +48,7 @@ func TestClarificationLostPublicationResponseReconcilesWithoutAnotherPost(t *tes
 		t.Fatal(err)
 	}
 	request := json.RawMessage(`{"operation_id":"ask1","questions":[{"id":"Q1","body":"Which policy?"}],"signature":"persisted-signature"}`)
-	_, err = backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolRequestClarification, Class: mcp.MutationTool, Scope: mcptest.ToolScope(workflow.RoleDeveloper), OperationID: mcptest.ReconciliationMutationID, Arguments: request})
+	_, err = backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolRequestClarification, Class: mcp.MutationTool, Scope: mcptest.Bind(mcptest.ToolScope(workflow.RoleDeveloper)), OperationID: mcptest.ReconciliationMutationID, Arguments: request})
 	if !mcp.IsOutcomeUnknown(err) || ledger.Published {
 		t.Fatalf("uncertain publication acted delivered: %t %v", ledger.Published, err)
 	}
@@ -96,7 +96,7 @@ func TestClarificationMCPUsesAlternatePublisherForExecutionAndRecovery(t *testin
 		t.Fatal(err)
 	}
 	request := json.RawMessage(`{"operation_id":"ask1","questions":[{"id":"Q1","body":"Policy?"}]}`)
-	_, err = backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolRequestClarification, Class: mcp.MutationTool, Scope: mcptest.ToolScope(workflow.RoleDeveloper), OperationID: mcptest.ReconciliationMutationID, Arguments: request})
+	_, err = backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolRequestClarification, Class: mcp.MutationTool, Scope: mcptest.Bind(mcptest.ToolScope(workflow.RoleDeveloper)), OperationID: mcptest.ReconciliationMutationID, Arguments: request})
 	if err != nil || !ledger.Published || ledger.Source.Channel != "web" || api.IssueCommentRequest.Body != "" {
 		t.Fatal("alternate delivery touched GitHub", err)
 	}
@@ -116,7 +116,7 @@ func TestCollaborationReadAdmitsNonzeroRecordAndChunkOffsets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetCollaborationRecord, Class: mcp.ReadTool, Scope: mcptest.ToolScope(workflow.RoleDeveloper), Arguments: json.RawMessage(`{"collection":"human_input","index":1,"offset":4096}`)})
+	result, err := backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetCollaborationRecord, Class: mcp.ReadTool, Scope: mcptest.Bind(mcptest.ToolScope(workflow.RoleDeveloper)), Arguments: json.RawMessage(`{"collection":"human_input","index":1,"offset":4096}`)})
 	if err != nil || !strings.Contains(string(result), "second record, second chunk") {
 		t.Fatalf("pagination rejected: %s %v", result, err)
 	}
@@ -128,7 +128,7 @@ func TestResolveClarificationForwardsOrchestratorReservationIdentity(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	invocation := mcp.Invocation{Name: mcp.ToolResolveClarification, Class: mcp.MutationTool, Scope: mcptest.ToolScope(workflow.RoleDeveloper), OperationID: mcptest.ReconciliationMutationID, Arguments: json.RawMessage(`{"operation_id":"agent-label","round_id":"R1","resolutions":[{"question_id":"Q1","response_ids":["A1"],"explanation":"Explicit interpretation"}]}`)}
+	invocation := mcp.Invocation{Name: mcp.ToolResolveClarification, Class: mcp.MutationTool, Scope: mcptest.Bind(mcptest.ToolScope(workflow.RoleDeveloper)), OperationID: mcptest.ReconciliationMutationID, Arguments: json.RawMessage(`{"operation_id":"agent-label","round_id":"R1","resolutions":[{"question_id":"Q1","response_ids":["A1"],"explanation":"Explicit interpretation"}]}`)}
 	if _, err := backend.Execute(context.Background(), invocation); err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestPlannerQuestionRoundsAreBoundedBeforePublication(t *testing.T) {
 			scope := mcptest.ToolScope(role.Planner)
 			scope.PullRequest = nil
 			scope.AgentProfileName, scope.RoleDisplayName = "planner", "Planner"
-			result, err := backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolRequestClarification, Class: mcp.MutationTool, Scope: scope, OperationID: mcptest.ReconciliationMutationID, Arguments: args})
+			result, err := backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolRequestClarification, Class: mcp.MutationTool, Scope: mcptest.Bind(scope), OperationID: mcptest.ReconciliationMutationID, Arguments: args})
 			if count > 5 {
 				if err != nil || !collaboration.IsRequestRejection(result) || ledger.Round.ID != "" || ledger.Published {
 					t.Fatalf("oversized round admitted: %+v %v", ledger, err)

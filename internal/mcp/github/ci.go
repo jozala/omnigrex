@@ -187,7 +187,7 @@ func mapCIError(err error) error {
 	return newCIDiagnosticError(CIDiagnosticUnavailable, "unavailable", detail.HTTPStatus, detail.RequestID)
 }
 
-func (provider *Provider) ciCredential(ctx context.Context, scope mcp.ToolScope) (string, error) {
+func (provider *Provider) ciCredential(ctx context.Context, scope TurnScope) (string, error) {
 	credential, err := provider.credential(ctx, mcp.ToolGetCheckRuns, scope.Role, scope.Repository)
 	if err != nil {
 		return "", newCIDiagnosticError(CIDiagnosticUnavailable, "unavailable", 0, "")
@@ -247,18 +247,19 @@ func decodeCIArguments(raw json.RawMessage, destination any) error {
 }
 
 func (provider *Provider) getCheckRunDiagnostics(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
+	scope := TurnScopeOf(invocation.Scope)
 	var arguments checkDiagnosticsArguments
 	if decodeCIArguments(stripReservedSignatureArgument(invocation), &arguments) != nil || arguments.CheckRunID <= 0 || len(arguments.Cursor) > 4096 {
 		return nil, newCIDiagnosticError(CIDiagnosticInvalidContinuation, "invalid_arguments", 0, "")
 	}
-	credential, err := provider.ciCredential(ctx, invocation.Scope)
+	credential, err := provider.ciCredential(ctx, scope)
 	if err != nil {
 		return nil, err
 	}
-	mapping := provider.ciMapping(ctx, credential, invocation.Scope)
-	actualHead := invocation.Scope.HeadSHA
+	mapping := provider.ciMapping(ctx, credential, scope)
+	actualHead := scope.HeadSHA
 	if api, ok := provider.github.(ciEvidenceAPI); ok {
-		check, callErr := api.GetCheckRunMetadata(ctx, credential, invocation.Scope.Repository.Owner, invocation.Scope.Repository.Name, arguments.CheckRunID)
+		check, callErr := api.GetCheckRunMetadata(ctx, credential, scope.Repository.Owner, scope.Repository.Name, arguments.CheckRunID)
 		if callErr != nil {
 			return nil, mapCIError(callErr)
 		}
@@ -267,7 +268,7 @@ func (provider *Provider) getCheckRunDiagnostics(ctx context.Context, invocation
 		}
 		actualHead = check.HeadSHA
 	}
-	diagnostics, err := provider.github.GetCheckRunDiagnostics(ctx, credential, invocation.Scope.Repository.Owner, invocation.Scope.Repository.Name, arguments.CheckRunID, arguments.Cursor, invocation.Scope.Repository.ID, actualHead)
+	diagnostics, err := provider.github.GetCheckRunDiagnostics(ctx, credential, scope.Repository.Owner, scope.Repository.Name, arguments.CheckRunID, arguments.Cursor, scope.Repository.ID, actualHead)
 	if err != nil {
 		return nil, mapCIError(err)
 	}
@@ -278,15 +279,15 @@ func (provider *Provider) getCheckRunDiagnostics(ctx context.Context, invocation
 }
 
 func (provider *Provider) listCIRuns(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
+	scope := TurnScopeOf(invocation.Scope)
 	var arguments listRunsArguments
 	if decodeCIArguments(stripReservedSignatureArgument(invocation), &arguments) != nil || len(arguments.Cursor) > 4096 {
 		return nil, newCIDiagnosticError(CIDiagnosticInvalidContinuation, "invalid_arguments", 0, "")
 	}
-	credential, err := provider.ciCredential(ctx, invocation.Scope)
+	credential, err := provider.ciCredential(ctx, scope)
 	if err != nil {
 		return nil, err
 	}
-	scope := invocation.Scope
 	mapping := provider.ciMapping(ctx, credential, scope)
 	head, err := githubapi.CICursorReadHead(arguments.Cursor, mapping)
 	if err != nil {
@@ -334,6 +335,7 @@ func (provider *Provider) listCIRuns(ctx context.Context, invocation mcp.Invocat
 }
 
 func (provider *Provider) getCIRun(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
+	scope := TurnScopeOf(invocation.Scope)
 	var arguments getRunArguments
 	if decodeCIArguments(stripReservedSignatureArgument(invocation), &arguments) != nil || arguments.RunID <= 0 || len(arguments.Cursor) > 4096 {
 		return nil, newCIDiagnosticError(CIDiagnosticInvalidContinuation, "invalid_arguments", 0, "")
@@ -345,12 +347,12 @@ func (provider *Provider) getCIRun(ctx context.Context, invocation mcp.Invocatio
 		}
 		attempt = *arguments.Attempt
 	}
-	credential, err := provider.ciCredential(ctx, invocation.Scope)
+	credential, err := provider.ciCredential(ctx, scope)
 	if err != nil {
 		return nil, err
 	}
-	mapping := provider.ciMapping(ctx, credential, invocation.Scope)
-	run, err := provider.github.GetWorkflowRun(ctx, credential, invocation.Scope.Repository.Owner, invocation.Scope.Repository.Name, arguments.RunID)
+	mapping := provider.ciMapping(ctx, credential, scope)
+	run, err := provider.github.GetWorkflowRun(ctx, credential, scope.Repository.Owner, scope.Repository.Name, arguments.RunID)
 	if err != nil {
 		return nil, mapCIError(err)
 	}
@@ -358,7 +360,7 @@ func (provider *Provider) getCIRun(ctx context.Context, invocation mcp.Invocatio
 		return nil, newCIDiagnosticError(CIDiagnosticScopeRejected, "scope_rejected", 0, "")
 	}
 	actualHead := run.HeadSHA
-	detail, err := provider.github.GetWorkflowRunDetail(ctx, credential, invocation.Scope.Repository.Owner, invocation.Scope.Repository.Name, arguments.RunID, attempt, arguments.Cursor, invocation.Scope.Repository.ID, actualHead)
+	detail, err := provider.github.GetWorkflowRunDetail(ctx, credential, scope.Repository.Owner, scope.Repository.Name, arguments.RunID, attempt, arguments.Cursor, scope.Repository.ID, actualHead)
 	if err != nil {
 		return nil, mapCIError(err)
 	}
@@ -377,6 +379,7 @@ func (provider *Provider) getCIRun(ctx context.Context, invocation mcp.Invocatio
 }
 
 func (provider *Provider) getCIJobLogs(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
+	turn := TurnScopeOf(invocation.Scope)
 	var arguments jobLogsArguments
 	if decodeCIArguments(stripReservedSignatureArgument(invocation), &arguments) != nil || arguments.JobID <= 0 || len(arguments.Cursor) > 4096 {
 		return nil, newCIDiagnosticError(CIDiagnosticInvalidContinuation, "invalid_arguments", 0, "")
@@ -391,17 +394,17 @@ func (provider *Provider) getCIJobLogs(ctx context.Context, invocation mcp.Invoc
 		}
 		maxBytes = *arguments.MaxBytes
 	}
-	credential, err := provider.ciCredential(ctx, invocation.Scope)
+	credential, err := provider.ciCredential(ctx, turn)
 	if err != nil {
 		return nil, err
 	}
-	owner := invocation.Scope.Repository.Owner
-	repository := invocation.Scope.Repository.Name
+	owner := turn.Repository.Owner
+	repository := turn.Repository.Name
 	job, err := provider.github.GetCIJob(ctx, credential, owner, repository, arguments.JobID)
 	if err != nil {
 		return nil, mapCIError(err)
 	}
-	mapping := provider.ciMapping(ctx, credential, invocation.Scope)
+	mapping := provider.ciMapping(ctx, credential, turn)
 	run, runErr := provider.github.GetWorkflowRun(ctx, credential, owner, repository, job.RunID)
 	if runErr != nil {
 		return nil, mapCIError(runErr)
@@ -429,7 +432,7 @@ func (provider *Provider) getCIJobLogs(ctx context.Context, invocation mcp.Invoc
 		return nil, newCIDiagnosticError(CIDiagnosticStepFilterUnsupported, "step_filter_unsupported", 0, "")
 	}
 	scope := githubapi.JobScope{ID: job.ID, RunID: job.RunID, RunAttempt: job.RunAttempt, HeadSHA: actualHead}
-	excerpt, err := provider.github.GetCIJobLogExcerpt(ctx, credential, owner, repository, scope, arguments.Cursor, maxBytes, invocation.Scope.Repository.ID)
+	excerpt, err := provider.github.GetCIJobLogExcerpt(ctx, credential, owner, repository, scope, arguments.Cursor, maxBytes, turn.Repository.ID)
 	if err != nil {
 		mapped := mapCIError(err)
 		if job.Status != "completed" {
@@ -447,6 +450,7 @@ func (provider *Provider) getCIJobLogs(ctx context.Context, invocation mcp.Invoc
 }
 
 func (provider *Provider) searchCIJobLogs(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
+	turn := TurnScopeOf(invocation.Scope)
 	var arguments searchLogsArguments
 	if decodeCIArguments(stripReservedSignatureArgument(invocation), &arguments) != nil || arguments.JobID <= 0 || len(arguments.Cursor) > 4096 {
 		return nil, newCIDiagnosticError(CIDiagnosticInvalidContinuation, "invalid_arguments", 0, "")
@@ -461,17 +465,17 @@ func (provider *Provider) searchCIJobLogs(ctx context.Context, invocation mcp.In
 		}
 		contextLines = *arguments.ContextLines
 	}
-	credential, err := provider.ciCredential(ctx, invocation.Scope)
+	credential, err := provider.ciCredential(ctx, turn)
 	if err != nil {
 		return nil, err
 	}
-	owner := invocation.Scope.Repository.Owner
-	repository := invocation.Scope.Repository.Name
+	owner := turn.Repository.Owner
+	repository := turn.Repository.Name
 	job, err := provider.github.GetCIJob(ctx, credential, owner, repository, arguments.JobID)
 	if err != nil {
 		return nil, mapCIError(err)
 	}
-	mapping := provider.ciMapping(ctx, credential, invocation.Scope)
+	mapping := provider.ciMapping(ctx, credential, turn)
 	run, runErr := provider.github.GetWorkflowRun(ctx, credential, owner, repository, job.RunID)
 	if runErr != nil {
 		return nil, mapCIError(runErr)
@@ -481,7 +485,7 @@ func (provider *Provider) searchCIJobLogs(ctx context.Context, invocation mcp.In
 	}
 	actualHead := run.HeadSHA
 	scope := githubapi.JobScope{ID: job.ID, RunID: job.RunID, RunAttempt: job.RunAttempt, HeadSHA: actualHead}
-	result, err := provider.github.SearchCIJobLogs(ctx, credential, owner, repository, scope, arguments.Query, contextLines, arguments.Cursor, invocation.Scope.Repository.ID)
+	result, err := provider.github.SearchCIJobLogs(ctx, credential, owner, repository, scope, arguments.Query, contextLines, arguments.Cursor, turn.Repository.ID)
 	if err != nil {
 		mapped := mapCIError(err)
 		if job.Status != "completed" {

@@ -14,14 +14,15 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/telemetry"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/baggage"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -61,22 +62,6 @@ type Config struct {
 	Random                      io.Reader
 }
 
-type RepositoryScope struct {
-	ID    int64  `json:"id"`
-	Owner string `json:"owner"`
-	Name  string `json:"name"`
-}
-
-type IssueScope struct {
-	ID     int64 `json:"id"`
-	Number int64 `json:"number"`
-}
-
-type PullRequestScope struct {
-	ID     int64 `json:"id"`
-	Number int64 `json:"number"`
-}
-
 // TokenScope is the complete authority captured by one per-Turn token. The
 // bound ledger is its only authority; the gateway never sees a lease, owner
 // token, raw application Profile, or Workflow.
@@ -89,38 +74,64 @@ type TokenScope struct {
 	// ProviderAuthEntitled is the validated entitlement to runtime provider
 	// authentication for this live Turn.
 	ProviderAuthEntitled bool
-	// Scope is credential-free application correlation passed unchanged to
-	// capabilities. Its execution identity is always taken from the ledger.
-	Scope ToolScope
+	// Correlation labels the Turn's diagnostics. The gateway copies it into
+	// logs and telemetry without interpreting it.
+	Correlation Correlation
+	// Context is the capability context bound to this registration. The
+	// gateway passes it to capabilities without interpreting it.
+	Context CapabilityContext
 	// Ports is the optional application adapter bound to this registration.
 	Ports TurnPorts
 }
 
-// ToolScope is credential-free context passed to capabilities. The gateway
-// fills its Agent Participant, Session, Turn, and execution epoch from the
-// bound ledger authority and otherwise carries the application correlation
-// without interpreting it.
+// ToolScope is the credential-free scope passed to capabilities: the
+// execution identity of the registered Turn, always taken from the bound
+// ledger authority, with the binding-supplied correlation and capability
+// context, which the gateway carries without interpreting.
 type ToolScope struct {
-	RuntimeProfileName    string            `json:"runtime_profile_name"`
-	RuntimeProfileVersion string            `json:"runtime_profile_version"`
-	WorkflowID            string            `json:"workflow_id"`
-	AgentParticipantID    string            `json:"agent_participant_id"`
-	AgentSessionID        string            `json:"agent_session_id"`
-	AgentTurnID           string            `json:"agent_turn_id"`
-	ExecutionEpoch        int64             `json:"execution_epoch"`
-	Stage                 string            `json:"stage,omitempty"`
-	Role                  role.ID           `json:"role"`
-	AgentProfileName      string            `json:"agent_profile_name"`
-	RoleDisplayName       string            `json:"role_display_name"`
-	Repository            RepositoryScope   `json:"repository"`
-	Issue                 IssueScope        `json:"issue"`
-	PullRequest           *PullRequestScope `json:"pull_request,omitempty"`
-	Branch                string            `json:"branch"`
-	BranchExists          bool              `json:"branch_exists,omitempty"`
-	RecoveredPublication  bool              `json:"recovered_publication,omitempty"`
-	DefaultBranch         string            `json:"default_branch"`
-	HeadSHA               string            `json:"head_sha"`
-	TurnCreatedAt         time.Time         `json:"turn_created_at"`
+	RuntimeProfileName    string
+	RuntimeProfileVersion string
+	AgentParticipantID    string
+	AgentSessionID        string
+	AgentTurnID           string
+	ExecutionEpoch        int64
+	Correlation           Correlation
+	Context               CapabilityContext
+}
+
+// Label is one credential-free diagnostic label.
+type Label struct{ Key, Value string }
+
+// Correlation is credential-free correlation that a binding supplies at
+// registration. Owner labels the application record that owns the Turn and
+// precedes the execution identity in failure logs and tool telemetry; Labels
+// follow the execution identity in tool telemetry. A label without a key is
+// omitted, and telemetry also omits empty values.
+type Correlation struct {
+	Owner  Label
+	Labels []Label
+}
+
+func (correlation Correlation) ownerFields() []any {
+	if correlation.Owner.Key == "" {
+		return nil
+	}
+	return []any{correlation.Owner.Key, correlation.Owner.Value}
+}
+
+func (label Label) attribute() []attribute.KeyValue {
+	if label.Key == "" {
+		return nil
+	}
+	return []attribute.KeyValue{attribute.String(label.Key, label.Value)}
+}
+
+// CapabilityContext is application context that a binding validates and
+// binds at registration. The gateway never reads it; each capability group
+// reads its own view through an interface it defines. CloneCapabilityContext
+// returns a copy that shares no mutable state with the receiver.
+type CapabilityContext interface {
+	CloneCapabilityContext() CapabilityContext
 }
 
 // Invocation is one credential-free tool call. During mutation execution,
@@ -328,12 +339,12 @@ func (gateway *Gateway) Register(scope TokenScope) (Registration, error) {
 	if !gateway.now().Before(scope.ExpiresAt) {
 		return Registration{}, fmt.Errorf("%w: expired token scope", ErrInvalidConfiguration)
 	}
-	if scope.Scope.PullRequest != nil && (scope.Scope.PullRequest.ID <= 0 || scope.Scope.PullRequest.Number <= 0) {
-		return Registration{}, fmt.Errorf("%w: Pull Request scope", ErrInvalidConfiguration)
-	}
-	toolScope := scope.Scope.Clone()
-	toolScope.AgentParticipantID, toolScope.AgentSessionID = key.AssignmentID, key.AgentSessionID
-	toolScope.AgentTurnID, toolScope.ExecutionEpoch = key.AgentTurnID, key.ExecutionEpoch
+	toolScope := ToolScope{
+		RuntimeProfileName: key.RuntimeProfileName, RuntimeProfileVersion: key.RuntimeProfileVersion,
+		AgentParticipantID: key.AssignmentID, AgentSessionID: key.AgentSessionID,
+		AgentTurnID: key.AgentTurnID, ExecutionEpoch: key.ExecutionEpoch,
+		Correlation: scope.Correlation, Context: scope.Context,
+	}.Clone()
 	tools, granted, err := gateway.grantedTools(scope.AllowedTools, toolScope)
 	if err != nil {
 		return Registration{}, err
@@ -543,9 +554,9 @@ func (gateway *Gateway) retireGrant(registration *grant) {
 
 // Clone returns a copy that shares no mutable state with scope.
 func (scope ToolScope) Clone() ToolScope {
-	if scope.PullRequest != nil {
-		pullRequest := *scope.PullRequest
-		scope.PullRequest = &pullRequest
+	scope.Correlation.Labels = slices.Clone(scope.Correlation.Labels)
+	if scope.Context != nil {
+		scope.Context = scope.Context.CloneCapabilityContext()
 	}
 	return scope
 }
@@ -1170,15 +1181,14 @@ func (gateway *Gateway) logMutationFailure(ctx context.Context, invocation Invoc
 	if gateway.logger == nil {
 		return
 	}
-	fields := []any{
-		"workflow_id", invocation.Scope.WorkflowID,
+	fields := append(invocation.Scope.Correlation.ownerFields(),
 		"agent_turn_id", invocation.Scope.AgentTurnID,
 		"execution_epoch", invocation.Scope.ExecutionEpoch,
 		"mutation_id", reservation.ID,
 		"operation_id", reservation.OperationID,
 		"tool_name", invocation.Name,
 		"failure_code", failure.FailureCode(),
-	}
+	)
 	gateway.logger.WarnContext(ctx, "MCP mutation failed", append(fields, failure.FailureDetails()...)...)
 }
 

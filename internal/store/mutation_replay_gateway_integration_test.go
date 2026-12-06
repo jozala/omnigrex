@@ -223,8 +223,8 @@ func acquireReplayGatewayTurn(t *testing.T, database *store.Store, pool *pgxpool
 func replayGatewayScope(lease store.AgentTurnLease, execution store.AgentTurnExecutionContext, head string) legacyworkflow.Scope {
 	return legacyworkflow.Scope{
 		Lease: lease, WorkflowID: execution.WorkflowID, Role: workflow.RoleDeveloper,
-		Repository: mcp.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name},
-		Issue:      mcp.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number},
+		Repository: mcpgithub.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name},
+		Issue:      mcpgithub.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number},
 		Branch:     "omnigrex/issue-" + fmt.Sprint(execution.Issue.Number), DefaultBranch: "main", HeadSHA: head,
 		ExpiresAt: lease.LeaseExpiresAt.Add(-time.Second),
 	}
@@ -311,11 +311,11 @@ func replayGatewayRPC(t *testing.T, gateway *mcp.Gateway, registration mcp.Regis
 
 type replayGatewayCredentials struct{}
 
-func (replayGatewayCredentials) DeveloperCredential(context.Context, mcp.RepositoryScope) (string, error) {
+func (replayGatewayCredentials) DeveloperCredential(context.Context, mcpgithub.RepositoryScope) (string, error) {
 	return "developer-token", nil
 }
 
-func (replayGatewayCredentials) ReviewerCredential(context.Context, mcp.RepositoryScope) (string, error) {
+func (replayGatewayCredentials) ReviewerCredential(context.Context, mcpgithub.RepositoryScope) (string, error) {
 	return "reviewer-token", nil
 }
 
@@ -495,9 +495,9 @@ func TestGatewaySignedReviewerReviewReconcilesToWorkflowOutcome(t *testing.T) {
 	}
 	scope := legacyworkflow.Scope{
 		Lease: lease, WorkflowID: execution.WorkflowID, Role: workflow.RoleReviewer,
-		Repository: mcp.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name},
-		Issue:      mcp.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number},
-		PullRequest: &mcp.PullRequestScope{
+		Repository: mcpgithub.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name},
+		Issue:      mcpgithub.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number},
+		PullRequest: &mcpgithub.PullRequestScope{
 			ID: proposal.PullRequestID, Number: proposal.PullRequestNumber,
 		},
 		Branch: proposal.HeadRef, DefaultBranch: proposal.BaseRef, HeadSHA: head,

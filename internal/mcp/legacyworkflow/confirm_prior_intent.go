@@ -33,7 +33,8 @@ func (confirmPriorIntentTool) Definition() mcp.ToolDefinition {
 	}, "operation_id", "source_invocation_id"), Class: mcp.MutationTool}
 }
 
-func confirmationMetadata(scope mcp.ToolScope) mcp.MutationMetadata {
+func confirmationMetadata(toolScope mcp.ToolScope) mcp.MutationMetadata {
+	scope := mcpgithub.TurnScopeOf(toolScope)
 	return mcp.MutationMetadata{ExternalService: "omnigrex", ExternalResourceID: scope.WorkflowID, ExpectedSHA: scope.HeadSHA}
 }
 
@@ -63,6 +64,7 @@ func (tool confirmPriorIntentTool) Execute(ctx context.Context, invocation mcp.I
 	if err := tool.github.ValidateInvocation(invocation, tool.Definition()); err != nil {
 		return nil, err
 	}
+	scope := mcpgithub.TurnScopeOf(invocation.Scope)
 	intents, ok := invocation.Ports.(PriorTerminalIntentPorts)
 	if !ok {
 		return nil, mcp.ErrToolDependency
@@ -95,10 +97,10 @@ func (tool confirmPriorIntentTool) Execute(ctx context.Context, invocation mcp.I
 	var reviewID int64
 	var reviewNode, reviewState, reviewCommit string
 	var reviewActor int64
-	switch invocation.Scope.Role {
+	switch scope.Role {
 	case role.Developer:
 		if source.ToolName != mcp.ToolRequestReview || (source.ExternalService != "omnigrex" && source.ExternalService != "github") ||
-			source.ExternalResourceID != fmt.Sprintf("%d:%s", invocation.Scope.Repository.ID, invocation.Scope.Branch) {
+			source.ExternalResourceID != fmt.Sprintf("%d:%s", scope.Repository.ID, scope.Branch) {
 			return nil, mcp.ErrToolPrecondition
 		}
 		var result struct {
@@ -117,8 +119,8 @@ func (tool confirmPriorIntentTool) Execute(ctx context.Context, invocation mcp.I
 			return nil, mcp.ErrToolPrecondition
 		}
 	case role.Reviewer:
-		if source.ToolName != mcp.ToolSubmitReview || source.ExternalService != "github" || invocation.Scope.PullRequest == nil ||
-			source.ExternalResourceID != fmt.Sprintf("%d:%d", invocation.Scope.Repository.ID, invocation.Scope.PullRequest.ID) {
+		if source.ToolName != mcp.ToolSubmitReview || source.ExternalService != "github" || scope.PullRequest == nil ||
+			source.ExternalResourceID != fmt.Sprintf("%d:%d", scope.Repository.ID, scope.PullRequest.ID) {
 			return nil, mcp.ErrToolPrecondition
 		}
 		var result struct {
@@ -135,8 +137,8 @@ func (tool confirmPriorIntentTool) Execute(ctx context.Context, invocation mcp.I
 			return nil, mcp.ErrToolPrecondition
 		}
 		reviewID, reviewNode, reviewState, reviewCommit, reviewActor = result.ReviewID, result.NodeID, result.State, result.CommitID, result.ActorID
-		number = invocation.Scope.PullRequest.Number
-		expectedPullRequestID = invocation.Scope.PullRequest.ID
+		number = scope.PullRequest.Number
+		expectedPullRequestID = scope.PullRequest.ID
 	default:
 		return nil, mcp.ErrToolNotAuthorized
 	}
@@ -145,12 +147,12 @@ func (tool confirmPriorIntentTool) Execute(ctx context.Context, invocation mcp.I
 		return nil, err
 	}
 	if current.State != "open" || current.Merged || current.ID != expectedPullRequestID || current.Number != int(number) ||
-		current.Head.Ref != invocation.Scope.Branch || current.Head.SHA != source.ExpectedSHA ||
-		current.Base.Ref != invocation.Scope.DefaultBranch ||
-		invocation.Scope.PullRequest != nil && current.ID != invocation.Scope.PullRequest.ID {
+		current.Head.Ref != scope.Branch || current.Head.SHA != source.ExpectedSHA ||
+		current.Base.Ref != scope.DefaultBranch ||
+		scope.PullRequest != nil && current.ID != scope.PullRequest.ID {
 		return nil, mcp.ErrToolPrecondition
 	}
-	if invocation.Scope.Role == role.Reviewer {
+	if scope.Role == role.Reviewer {
 		reviews, err := observation.PullRequestReviews(ctx, number)
 		if err != nil {
 			return nil, err

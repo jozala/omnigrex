@@ -53,7 +53,7 @@ func TestPlanningCheckpointLostResponseUsesExactPairWithoutRepost(t *testing.T) 
 	scope.RoleDisplayName = "Planner"
 	c := collaboration.PlanningContent{Summary: "A complete local checklist with no retained personal data.", UnresolvedDecisions: []string{}, Title: "Rough idea", Status: "proposed", Changes: "No retention.", RequirementsBrief: "Ephemeral local onboarding; no external accounts.", TechnicalPlan: "Separate transient state, UI and tests. Verify reset discards status.", InvestigatedCommit: strings.Repeat("a", 40), Evidence: []string{"README.md"}}
 	request, _ := json.Marshal(map[string]any{"operation_id": "pair", "content": c, "signature": "persisted-signature"})
-	_, err = backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolPublishPlanCheckpoint, Class: mcp.MutationTool, Scope: scope, OperationID: mcptest.ReconciliationMutationID, Arguments: request})
+	_, err = backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolPublishPlanCheckpoint, Class: mcp.MutationTool, Scope: mcptest.Bind(scope), OperationID: mcptest.ReconciliationMutationID, Arguments: request})
 	if !mcp.IsOutcomeUnknown(err) || ledger.revision.Published {
 		t.Fatal("uncertain pair treated as published", err)
 	}
@@ -110,7 +110,7 @@ func TestPlanningCompletionLostAcknowledgmentReconcilesWithoutReapplying(t *test
 	scope := mcptest.ToolScope(role.Planner)
 	scope.PullRequest = nil
 	request := json.RawMessage(`{"operation_id":"complete","revision_id":"P1","repository_commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","evidence":"Only documentation changed.","material_decisions_resolved":true}`)
-	_, err = backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolCompletePlanning, Class: mcp.MutationTool, Scope: scope, OperationID: mcptest.ReconciliationMutationID, Arguments: request})
+	_, err = backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolCompletePlanning, Class: mcp.MutationTool, Scope: mcptest.Bind(scope), OperationID: mcptest.ReconciliationMutationID, Arguments: request})
 	if !mcp.IsOutcomeUnknown(err) {
 		t.Fatalf("committed effect classified as definite failure: %v", err)
 	}
@@ -133,7 +133,7 @@ func TestPlanningCompletionLostAcknowledgmentReconcilesWithoutReapplying(t *test
 		t.Fatal("completion reapplied", ledger.calls)
 	}
 	ledger.err = collaboration.ErrInvalid
-	_, err = backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolCompletePlanning, Class: mcp.MutationTool, Scope: scope, OperationID: mcptest.ReconciliationMutationID, Arguments: request})
+	_, err = backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolCompletePlanning, Class: mcp.MutationTool, Scope: mcptest.Bind(scope), OperationID: mcptest.ReconciliationMutationID, Arguments: request})
 	if !errors.Is(err, mcp.ErrInvalidInvocation) || mcp.IsOutcomeUnknown(err) {
 		t.Fatal("invalid completion not definite", err)
 	}
@@ -160,7 +160,7 @@ func TestPlanningExpectedNonPublicationIsNormalResultNotPublication(t *testing.T
 			scope.PullRequest = nil
 			request, _ := json.Marshal(map[string]any{"operation_id": "pending", "content": collaboration.PlanningContent{Summary: "A complete local checklist with no retained personal data.", UnresolvedDecisions: []string{}, Title: "CLI", Status: "draft", Changes: "Scope", RequirementsBrief: "Users", TechnicalPlan: "Local. Test reset.", InvestigatedCommit: strings.Repeat("a", 40), Evidence: []string{"README.md"}}})
 			invoke := func() (json.RawMessage, error) {
-				return backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolPublishPlanCheckpoint, Class: mcp.MutationTool, Scope: scope, OperationID: mcptest.ReconciliationMutationID, Arguments: request})
+				return backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolPublishPlanCheckpoint, Class: mcp.MutationTool, Scope: mcptest.Bind(scope), OperationID: mcptest.ReconciliationMutationID, Arguments: request})
 			}
 			validRequest := request
 			request = json.RawMessage(`{"operation_id":"malformed","content":{}}`)
@@ -228,7 +228,7 @@ func TestOversizeCompletePairReturnsActionableDefiniteNonPublication(t *testing.
 	scope.PullRequest = nil
 	c := collaboration.PlanningContent{Title: "Complete pair", Summary: "Local checklist.", UnresolvedDecisions: []string{}, Status: "proposed", Changes: "Settled scope.", RequirementsBrief: strings.Repeat("界", 22000), TechnicalPlan: "Complete technical plan.", InvestigatedCommit: strings.Repeat("a", 40), Evidence: []string{"README.md"}}
 	args, _ := json.Marshal(map[string]any{"operation_id": "oversize", "content": c, "signature": "Planner"})
-	raw, err := backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolPublishPlanCheckpoint, Class: mcp.MutationTool, Scope: scope, OperationID: mcptest.ReconciliationMutationID, Arguments: args})
+	raw, err := backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolPublishPlanCheckpoint, Class: mcp.MutationTool, Scope: mcptest.Bind(scope), OperationID: mcptest.ReconciliationMutationID, Arguments: args})
 	if err != nil {
 		t.Fatal("definite size rejection became opaque tool failure", err)
 	}

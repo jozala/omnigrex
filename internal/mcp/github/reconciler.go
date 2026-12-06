@@ -249,7 +249,7 @@ func (reconciler *ProductionReconciler) reconcileOpenPullRequest(ctx context.Con
 	if len(matches) == 1 && !conflict {
 		matched := matches[0]
 		matched.Head.SHA = mutation.ExpectedSHA
-		result, err := encodePullRequestResult(matched, mcp.RepositoryScope{ID: reconciliation.Repository.ID, Owner: reconciliation.Repository.Owner, Name: reconciliation.Repository.Name})
+		result, err := encodePullRequestResult(matched, RepositoryScope{ID: reconciliation.Repository.ID, Owner: reconciliation.Repository.Owner, Name: reconciliation.Repository.Name})
 		if err != nil {
 			return unresolvedReconciliation(), nil
 		}
@@ -573,7 +573,7 @@ func foundReviewRequest(pullRequestID, pullRequestNumber int64, head string) (Mu
 	return foundReconciliation(result), nil
 }
 
-func encodePullRequestResult(pr githubapi.PullRequest, repository mcp.RepositoryScope) (json.RawMessage, error) {
+func encodePullRequestResult(pr githubapi.PullRequest, repository RepositoryScope) (json.RawMessage, error) {
 	// Retain lifecycle observations; closed/merged artifacts prove a successful
 	// operation but cannot establish an active settlement association.
 	if pr.State != "open" && pr.State != "closed" ||
@@ -624,7 +624,7 @@ func (reconciler *ProductionReconciler) credentialForTool(ctx context.Context, r
 	if !granted {
 		return "", ErrInvalidMutationReconciliation
 	}
-	scope := mcp.RepositoryScope{ID: repository.ID, Owner: repository.Owner, Name: repository.Name}
+	scope := RepositoryScope{ID: repository.ID, Owner: repository.Owner, Name: repository.Name}
 	var credential string
 	var err error
 	switch authority {

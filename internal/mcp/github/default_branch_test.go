@@ -132,7 +132,7 @@ func TestRefreshGatewaySnapshotFreshnessReplayAndRoleBoundaries(t *testing.T) {
 				scope.HeadSHA = mcptest.HeadSHA
 				scope.Lease.AgentProfileConfig = json.RawMessage(fmt.Sprintf(`{"name":"fixture","role":%q}`, role))
 				if role == workflow.RoleReviewer {
-					scope.PullRequest = &mcp.PullRequestScope{ID: 789, Number: 23}
+					scope.PullRequest = &mcpgithub.PullRequestScope{ID: 789, Number: 23}
 					scope.Lease.ChangeProposalID = "proposal"
 					scope.Lease.ExpectedHeadSHA = scope.HeadSHA
 				}

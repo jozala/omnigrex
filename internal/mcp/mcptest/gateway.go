@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
@@ -34,8 +35,8 @@ func ValidScope(now time.Time) legacyworkflow.Scope {
 		},
 		WorkflowID:    "workflow-1",
 		Role:          workflow.RoleDeveloper,
-		Repository:    mcp.RepositoryScope{ID: 9123, Owner: "acme", Name: "widgets"},
-		Issue:         mcp.IssueScope{ID: 456, Number: 12},
+		Repository:    mcpgithub.RepositoryScope{ID: 9123, Owner: "acme", Name: "widgets"},
+		Issue:         mcpgithub.IssueScope{ID: 456, Number: 12},
 		Branch:        "omnigrex/issue-12",
 		DefaultBranch: "main",
 		HeadSHA:       HeadSHA,
@@ -410,7 +411,7 @@ func GrantScope(now time.Time, roleID workflow.Role) legacyworkflow.Scope {
 		scope.Lease.AgentProfileConfig = json.RawMessage(`{"role":"REVIEWER","name":"review-specialist"}`)
 		scope.Lease.ChangeProposalID = "proposal-1"
 		scope.Lease.ExpectedHeadSHA = scope.HeadSHA
-		scope.PullRequest = &mcp.PullRequestScope{ID: 654, Number: 23}
+		scope.PullRequest = &mcpgithub.PullRequestScope{ID: 654, Number: 23}
 	}
 	return scope
 }

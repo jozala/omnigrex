@@ -49,7 +49,7 @@ func TestProductionReadDiagnosticsAcrossSanitization(t *testing.T) {
 					t.Fatalf("mismatch: %v", entries)
 				}
 				scope := mcptest.ToolScope(workflow.RoleDeveloper)
-				_, err := mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetIssue, Class: mcp.ReadTool, Scope: scope, Arguments: json.RawMessage(`{}`)})
+				_, err := mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetIssue, Class: mcp.ReadTool, Scope: mcptest.Bind(scope), Arguments: json.RawMessage(`{}`)})
 				if !errors.Is(err, mcp.ErrToolPrecondition) {
 					t.Fatalf("lost precondition: %v", err)
 				}

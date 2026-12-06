@@ -31,7 +31,7 @@ type fixture struct {
 func (f *fixture) record(invocation mcp.Invocation) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.invocations = append(f.invocations, string(invocation.Scope.Role)+":"+invocation.Name)
+	f.invocations = append(f.invocations, string(mcpgithub.TurnScopeOf(invocation.Scope).Role)+":"+invocation.Name)
 	if invocation.Class == mcp.ReadTool {
 		f.reads++
 	}
@@ -112,17 +112,17 @@ func main() {
 			panic(err)
 		}
 		keys = append(keys, key)
-		scope := mcp.ToolScope{
-			RuntimeProfileName: key.RuntimeProfileName, RuntimeProfileVersion: key.RuntimeProfileVersion,
+		scope := mcpgithub.Scope{
 			WorkflowID: "fixture-workflow", Role: id, AgentProfileName: "fixture", RoleDisplayName: string(id),
-			Repository: mcp.RepositoryScope{ID: 1, Owner: "fixture", Name: "repository"}, Issue: mcp.IssueScope{ID: 1, Number: 1},
+			Repository: mcpgithub.RepositoryScope{ID: 1, Owner: "fixture", Name: "repository"}, Issue: mcpgithub.IssueScope{ID: 1, Number: 1},
 			Branch: "omnigrex/issue-1", DefaultBranch: "main", HeadSHA: "1111111111111111111111111111111111111111",
 			TurnCreatedAt: time.Now(),
 		}
 		if id == role.Reviewer {
-			scope.PullRequest = &mcp.PullRequestScope{ID: 2, Number: 2}
+			scope.PullRequest = &mcpgithub.PullRequestScope{ID: 2, Number: 2}
 		}
-		if _, err := gateway.Register(mcp.TokenScope{Ledger: ledger, AllowedTools: policy.MCPTools, ExpiresAt: time.Now().Add(10 * time.Minute), Scope: scope}); err != nil {
+		if _, err := gateway.Register(mcp.TokenScope{Ledger: ledger, AllowedTools: policy.MCPTools, ExpiresAt: time.Now().Add(10 * time.Minute),
+			Correlation: legacyworkflow.Correlation(scope.WorkflowID, id, ""), Context: legacyworkflow.Context{GitHub: scope}}); err != nil {
 			panic(err)
 		}
 	}

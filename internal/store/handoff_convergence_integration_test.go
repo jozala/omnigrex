@@ -59,7 +59,7 @@ func TestBlockedHandoffConvergesAcrossDeferredSynchronization(t *testing.T) {
 				t.Fatal(err)
 			}
 			scope := replayGatewayScope(lease, execution, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-			scope.PullRequest = &mcp.PullRequestScope{ID: proposal.PullRequestID, Number: proposal.PullRequestNumber}
+			scope.PullRequest = &mcpgithub.PullRequestScope{ID: proposal.PullRequestID, Number: proposal.PullRequestNumber}
 			scope.Branch = proposal.HeadRef
 			gateway, registration := openReplayGateway(t, database, backend, scope)
 			sourceHead := proposal.HeadSHA

@@ -9,6 +9,7 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -55,21 +56,31 @@ func ReplayInvocation(scope mcp.ToolScope, source store.MutationReservation) mcp
 // HeadSHA is the scoped head revision of every fixture Turn.
 const HeadSHA = "0123456789abcdef0123456789abcdef01234567"
 
-// ToolScope is the fixture tool scope of role.
-func ToolScope(role workflow.Role) mcp.ToolScope {
+// ToolScope is the fixture execution identity and GitHub Scope of role. Bind
+// turns it into the tool scope of an invocation.
+func ToolScope(role workflow.Role) mcpgithub.TurnScope {
 	profile, display := "implementation-specialist", "Developer"
 	if role == workflow.RoleReviewer {
 		profile, display = "review-specialist", "Reviewer"
 	}
-	return mcp.ToolScope{
-		WorkflowID: "workflow-1", AgentParticipantID: "assignment-1", AgentSessionID: "session-1",
-		AgentTurnID: "turn-1", ExecutionEpoch: 4, Role: role,
-		AgentProfileName: profile, RoleDisplayName: display,
-		Repository: mcp.RepositoryScope{ID: 9123, Owner: "acme", Name: "widgets"},
-		Issue:      mcp.IssueScope{ID: 456, Number: 12}, PullRequest: &mcp.PullRequestScope{ID: 654, Number: 23},
-		Branch: "omnigrex/issue-12", DefaultBranch: "main", HeadSHA: HeadSHA,
-		TurnCreatedAt: time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC),
+	return mcpgithub.TurnScope{
+		ToolScope: mcp.ToolScope{AgentParticipantID: "assignment-1", AgentSessionID: "session-1", AgentTurnID: "turn-1", ExecutionEpoch: 4},
+		Scope: mcpgithub.Scope{
+			WorkflowID: "workflow-1", Role: role, AgentProfileName: profile, RoleDisplayName: display,
+			Repository: mcpgithub.RepositoryScope{ID: 9123, Owner: "acme", Name: "widgets"},
+			Issue:      mcpgithub.IssueScope{ID: 456, Number: 12}, PullRequest: &mcpgithub.PullRequestScope{ID: 654, Number: 23},
+			Branch: "omnigrex/issue-12", DefaultBranch: "main", HeadSHA: HeadSHA,
+			TurnCreatedAt: time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC),
+		},
 	}
+}
+
+// Bind is the tool scope that carries scope's execution identity with its
+// GitHub Scope bound as the legacy capability context.
+func Bind(scope mcpgithub.TurnScope) mcp.ToolScope {
+	tool := scope.ToolScope
+	tool.Context = legacyworkflow.Context{GitHub: scope.Scope.Clone()}
+	return tool
 }
 
 // Signature is the participant signature of role in ToolScope.
@@ -301,7 +312,7 @@ type Credentials struct {
 	Err                           error
 }
 
-func (credentials *Credentials) DeveloperCredential(context.Context, mcp.RepositoryScope) (string, error) {
+func (credentials *Credentials) DeveloperCredential(context.Context, mcpgithub.RepositoryScope) (string, error) {
 	credentials.DeveloperCalls++
 	if credentials.Err != nil {
 		return "", credentials.Err
@@ -309,7 +320,7 @@ func (credentials *Credentials) DeveloperCredential(context.Context, mcp.Reposit
 	return credentials.Developer, nil
 }
 
-func (credentials *Credentials) ReviewerCredential(context.Context, mcp.RepositoryScope) (string, error) {
+func (credentials *Credentials) ReviewerCredential(context.Context, mcpgithub.RepositoryScope) (string, error) {
 	credentials.ReviewerCalls++
 	if credentials.Err != nil {
 		return "", credentials.Err

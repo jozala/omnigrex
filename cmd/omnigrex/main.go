@@ -711,11 +711,11 @@ type roleRepositoryCredentials struct {
 	reviewer  *githubapi.RepositoryInstallationCredentialProvider
 }
 
-func (credentials roleRepositoryCredentials) DeveloperCredential(ctx context.Context, repository mcp.RepositoryScope) (string, error) {
+func (credentials roleRepositoryCredentials) DeveloperCredential(ctx context.Context, repository mcpgithub.RepositoryScope) (string, error) {
 	return credentials.developer.RepositoryCredential(ctx, repository.Owner, repository.Name)
 }
 
-func (credentials roleRepositoryCredentials) ReviewerCredential(ctx context.Context, repository mcp.RepositoryScope) (string, error) {
+func (credentials roleRepositoryCredentials) ReviewerCredential(ctx context.Context, repository mcpgithub.RepositoryScope) (string, error) {
 	return credentials.reviewer.RepositoryCredential(ctx, repository.Owner, repository.Name)
 }
 

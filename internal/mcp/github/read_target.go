@@ -12,7 +12,7 @@ import (
 // mutation fencing. Only the GitHub-path capability can attach it to an Invocation.
 type publicationReadTarget struct {
 	HeadSHA     string
-	PullRequest *mcp.PullRequestScope
+	PullRequest *PullRequestScope
 }
 
 func publicationBoundRead(name string) bool {
@@ -29,7 +29,7 @@ func publicationBoundRead(name string) bool {
 // resolvePublicationRead uses only the exact live Turn/epoch ledger, including
 // acknowledged ancestor replays. It deliberately does not consult GitHub's
 // current branch tip or the process-local mutation planning maps.
-func (provider *Provider) resolvePublicationRead(scope mcp.ToolScope, mutations []store.MutationReservation) (publicationReadTarget, error) {
+func (provider *Provider) resolvePublicationRead(scope TurnScope, mutations []store.MutationReservation) (publicationReadTarget, error) {
 	target := publicationReadTarget{HeadSHA: scope.HeadSHA, PullRequest: scope.Clone().PullRequest}
 	if scope.Role != role.Developer {
 		return target, nil

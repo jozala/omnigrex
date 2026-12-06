@@ -21,9 +21,9 @@ type Scope struct {
 	Lease                store.AgentTurnLease
 	WorkflowID           string
 	Role                 workflow.Role
-	Repository           mcp.RepositoryScope
-	Issue                mcp.IssueScope
-	PullRequest          *mcp.PullRequestScope
+	Repository           mcpgithub.RepositoryScope
+	Issue                mcpgithub.IssueScope
+	PullRequest          *mcpgithub.PullRequestScope
 	Branch               string
 	BranchExists         bool
 	RecoveredPublication bool
@@ -107,7 +107,6 @@ func (registrar *Registrar) Register(scope Scope) (mcp.Registration, error) {
 	if err != nil {
 		return mcp.Registration{}, err
 	}
-	key := ledger.Authority().Key
 	var profile struct {
 		Name  string `json:"name"`
 		Model string `json:"model"`
@@ -117,7 +116,7 @@ func (registrar *Registrar) Register(scope Scope) (mcp.Registration, error) {
 	if metadata, ok := registrar.roleCatalog.Lookup(scope.Role); ok {
 		displayName = metadata.DisplayName
 	}
-	var pullRequest *mcp.PullRequestScope
+	var pullRequest *mcpgithub.PullRequestScope
 	if scope.PullRequest != nil {
 		clone := *scope.PullRequest
 		pullRequest = &clone
@@ -125,14 +124,13 @@ func (registrar *Registrar) Register(scope Scope) (mcp.Registration, error) {
 	return registrar.gateway.Register(mcp.TokenScope{
 		Ledger: ledger, Ports: ledger.ports(), AllowedTools: slices.Clone(scope.AllowedTools), ExpiresAt: scope.ExpiresAt,
 		ProviderAuthEntitled: strings.HasPrefix(profile.Model, "openai/"),
-		Scope: mcp.ToolScope{
-			RuntimeProfileName: key.RuntimeProfileName, RuntimeProfileVersion: key.RuntimeProfileVersion,
-			WorkflowID: scope.WorkflowID, Stage: string(scope.Lease.Stage), Role: scope.Role,
-			AgentProfileName: profile.Name, RoleDisplayName: displayName,
+		Correlation:          Correlation(scope.WorkflowID, scope.Role, string(scope.Lease.Stage)),
+		Context: Context{GitHub: mcpgithub.Scope{
+			WorkflowID: scope.WorkflowID, Role: scope.Role, AgentProfileName: profile.Name, RoleDisplayName: displayName,
 			Repository: scope.Repository, Issue: scope.Issue, PullRequest: pullRequest,
 			Branch: scope.Branch, BranchExists: scope.BranchExists, RecoveredPublication: scope.RecoveredPublication,
 			DefaultBranch: scope.DefaultBranch, HeadSHA: scope.HeadSHA, TurnCreatedAt: scope.Lease.CreatedAt,
-		},
+		}},
 	})
 }
 

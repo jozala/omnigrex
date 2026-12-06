@@ -77,7 +77,7 @@ func (tool readTool) Definition() mcp.ToolDefinition { return tool.definition }
 
 func (tool readTool) Execute(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
 	var bound boundOperations
-	if publicationBoundRead(invocation.Name) && invocation.Scope.Role == role.Developer {
+	if publicationBoundRead(invocation.Name) && TurnScopeOf(invocation.Scope).Role == role.Developer {
 		target, err := tool.provider.resolvePublicationReadTarget(ctx, invocation)
 		if err != nil {
 			return nil, err
@@ -97,13 +97,14 @@ func (tool mutationTool) Definition() mcp.ToolDefinition { return tool.definitio
 
 // AuthorizeCall applies the tool-specific Pull Request scope checks.
 func (tool mutationTool) AuthorizeCall(invocation mcp.Invocation) error {
+	scope := TurnScopeOf(invocation.Scope)
 	switch tool.definition.Name {
 	case mcp.ToolSubmitReview, mcp.ToolCommentOnPullRequest:
-		if invocation.Scope.PullRequest == nil {
+		if scope.PullRequest == nil {
 			return &mcp.CallRejection{Message: "tool is unavailable in this turn"}
 		}
 	case mcp.ToolOpenPR:
-		if invocation.Scope.PullRequest != nil {
+		if scope.PullRequest != nil {
 			return &mcp.CallRejection{Message: "tool is unavailable in this turn"}
 		}
 	}
@@ -118,7 +119,7 @@ func (tool mutationTool) PrepareArguments(invocation mcp.Invocation) (json.RawMe
 }
 
 func (tool mutationTool) PlanMutation(ctx context.Context, invocation mcp.Invocation) (mcp.MutationMetadata, error) {
-	invocation.Mutation = gitHubMutationMetadata(invocation.Name, invocation.Scope)
+	invocation.Mutation = gitHubMutationMetadata(invocation.Name, TurnScopeOf(invocation.Scope))
 	return tool.provider.planMutation(ctx, invocation)
 }
 
@@ -168,18 +169,19 @@ func (tool mutationTool) Execute(ctx context.Context, invocation mcp.Invocation)
 }
 
 func (provider *Provider) resolvePublicationReadTarget(ctx context.Context, invocation mcp.Invocation) (publicationReadTarget, error) {
+	scope := TurnScopeOf(invocation.Scope)
 	ports, ok := invocation.Ports.(PublicationReadPorts)
 	if !ok {
 		return publicationReadTarget{}, mcp.ErrToolDependency
 	}
-	mutations, err := ports.ListPublicationReads(ctx, !invocation.Scope.RecoveredPublication)
+	mutations, err := ports.ListPublicationReads(ctx, !scope.RecoveredPublication)
 	if err != nil {
 		return publicationReadTarget{}, mcp.ErrToolDependency
 	}
-	return provider.resolvePublicationRead(invocation.Scope, mutations)
+	return provider.resolvePublicationRead(scope, mutations)
 }
 
-func gitHubMutationMetadata(tool string, scope mcp.ToolScope) mcp.MutationMetadata {
+func gitHubMutationMetadata(tool string, scope TurnScope) mcp.MutationMetadata {
 	metadata := mcp.MutationMetadata{ExternalService: "github"}
 	switch tool {
 	case mcp.ToolRefreshDefaultBranch:
@@ -237,7 +239,7 @@ func signedPublicationTool(tool string) bool {
 // replaced with the validated participant identity. Rejections are
 // *CallRejection with a safe message.
 func signPublicationArguments(invocation mcp.Invocation) (json.RawMessage, error) {
-	tool, args, scope := invocation.Name, invocation.Arguments, invocation.Scope
+	tool, args, scope := invocation.Name, invocation.Arguments, TurnScopeOf(invocation.Scope)
 	invalid := &mcp.CallRejection{Message: "invalid tool arguments"}
 	if !signedPublicationTool(tool) {
 		return nil, invalid

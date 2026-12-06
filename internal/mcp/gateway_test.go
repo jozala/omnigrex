@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -101,8 +102,8 @@ func TestReadToolCallIsFencedScopedAndRecorded(t *testing.T) {
 		t.Fatalf("tools/call response = %d %s", response.Code, response.Body.String())
 	}
 	call := backend.SingleCall(t)
-	if call.Name != mcp.ToolGetIssue || call.Class != mcp.ReadTool || call.Scope.WorkflowID != "workflow-1" ||
-		call.Scope.AgentSessionID != "session-1" || call.Scope.ExecutionEpoch != 4 || call.Scope.Repository.ID != 9123 || call.Scope.Issue.Number != 12 {
+	if call.Name != mcp.ToolGetIssue || call.Class != mcp.ReadTool || mcpgithub.TurnScopeOf(call.Scope).WorkflowID != "workflow-1" ||
+		call.Scope.AgentSessionID != "session-1" || call.Scope.ExecutionEpoch != 4 || mcpgithub.TurnScopeOf(call.Scope).Repository.ID != 9123 || mcpgithub.TurnScopeOf(call.Scope).Issue.Number != 12 {
 		t.Fatalf("backend invocation = %#v", call)
 	}
 	if durable.ValidationCount() != 3 || ledger.Count() != 1 || len(ledger.Records[0].Result) == 0 || string(ledger.Records[0].Result) != `{"number":12,"title":"Fix it"}` {
@@ -177,7 +178,7 @@ func TestReviewerCannotCallDeveloperMutation(t *testing.T) {
 	scope.Lease.AgentProfileConfig = json.RawMessage(`{"role":"REVIEWER","name":"review-specialist"}`)
 	scope.Lease.ChangeProposalID = "proposal-1"
 	scope.Lease.ExpectedHeadSHA = scope.HeadSHA
-	scope.PullRequest = &mcp.PullRequestScope{ID: 654, Number: 23}
+	scope.PullRequest = &mcpgithub.PullRequestScope{ID: 654, Number: 23}
 	registration, err := gateway.Register(scope)
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)

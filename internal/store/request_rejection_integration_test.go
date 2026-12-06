@@ -74,7 +74,7 @@ func TestRequestRejectionGatewayConversationAndCorrection(t *testing.T) {
 				}
 				scope := replayGatewayScope(lease, execution, strings.Repeat("a", 40))
 				scope.Role = r
-				scope.PullRequest = &mcp.PullRequestScope{ID: proposal.PullRequestID, Number: proposal.PullRequestNumber}
+				scope.PullRequest = &mcpgithub.PullRequestScope{ID: proposal.PullRequestID, Number: proposal.PullRequestNumber}
 				scope.Branch = proposal.HeadRef
 				gateway, registration := openReplayGateway(t, database, backend, scope)
 				call := func(tool string, args map[string]any) string {

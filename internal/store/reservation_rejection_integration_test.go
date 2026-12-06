@@ -47,7 +47,7 @@ func TestLateSteeringRejectedReviewYieldsAndDeliversToRetainedSession(t *testing
 				t.Fatal(err)
 			}
 			scope := replayGatewayScope(lease, execution, productionFixtureHead)
-			scope.PullRequest = &mcp.PullRequestScope{ID: int64((3980 + i) * 100), Number: int64(3980 + i)}
+			scope.PullRequest = &mcpgithub.PullRequestScope{ID: int64((3980 + i) * 100), Number: int64(3980 + i)}
 			gateway, registration := openReplayGateway(t, database, backend, scope)
 			if reject {
 				_, err := database.ReserveMutation(ctx, lease, store.MutationSpec{ToolName: mcp.ToolRequestReview, OperationID: "direct-blocked", Request: json.RawMessage(`{"operation_id":"direct-blocked","summary":"Ready"}`)})
@@ -172,7 +172,7 @@ func TestSucceededRefreshRecoveryCompletesBothSelectorBranches(t *testing.T) {
 				t.Fatal(err)
 			}
 			scope := replayGatewayScope(lease, execution, productionFixtureHead)
-			scope.PullRequest = &mcp.PullRequestScope{ID: int64((3985 + i) * 100), Number: int64(3985 + i)}
+			scope.PullRequest = &mcpgithub.PullRequestScope{ID: int64((3985 + i) * 100), Number: int64(3985 + i)}
 			gateway, registration := openReplayGateway(t, database, backend, scope)
 			callReplayGatewayTool(t, gateway, registration, mcp.ToolRequestClarification, map[string]any{"operation_id": "yield", "questions": []any{}}, false)
 			if err := gateway.CloseAndDrain(ctx, registration); err != nil {
@@ -219,10 +219,10 @@ func TestSucceededRefreshRecoveryCompletesBothSelectorBranches(t *testing.T) {
 type noRecoveryGitHub struct{ mcpgithub.GitHubAPI }
 type noRecoveryCredentials struct{}
 
-func (noRecoveryCredentials) DeveloperCredential(context.Context, mcp.RepositoryScope) (string, error) {
+func (noRecoveryCredentials) DeveloperCredential(context.Context, mcpgithub.RepositoryScope) (string, error) {
 	panic("unexpected credentials")
 }
-func (noRecoveryCredentials) ReviewerCredential(context.Context, mcp.RepositoryScope) (string, error) {
+func (noRecoveryCredentials) ReviewerCredential(context.Context, mcpgithub.RepositoryScope) (string, error) {
 	panic("unexpected credentials")
 }
 

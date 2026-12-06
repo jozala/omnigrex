@@ -99,7 +99,7 @@ func TestReviewThreadReadFailureLogsSafeDiagnosticWithoutDisclosingGitHubError(t
 			}
 			scope := mcptest.ValidScope(now)
 			scope.HeadSHA = mcptest.HeadSHA
-			scope.PullRequest = &mcp.PullRequestScope{ID: 654, Number: 23}
+			scope.PullRequest = &mcpgithub.PullRequestScope{ID: 654, Number: 23}
 			registration, err := gateway.Register(scope)
 			if err != nil {
 				t.Fatal(err)
@@ -151,7 +151,7 @@ func TestScopedPullRequestMismatchLogsReadPreconditionFailure(t *testing.T) {
 	}
 	scope := mcptest.ValidScope(now)
 	scope.HeadSHA = mcptest.HeadSHA
-	scope.PullRequest = &mcp.PullRequestScope{ID: 654, Number: 23}
+	scope.PullRequest = &mcpgithub.PullRequestScope{ID: 654, Number: 23}
 	registration, err := gateway.Register(scope)
 	if err != nil {
 		t.Fatal(err)
@@ -418,7 +418,7 @@ func TestReviewHeadObservationFailureRetainsSafeGitHubDiagnostics(t *testing.T) 
 			}
 			scope := mcptest.ValidScope(now)
 			scope.HeadSHA = mcptest.HeadSHA
-			scope.PullRequest = &mcp.PullRequestScope{ID: 654, Number: 23}
+			scope.PullRequest = &mcpgithub.PullRequestScope{ID: 654, Number: 23}
 			registration, err := gateway.Register(scope)
 			if err != nil {
 				t.Fatal(err)

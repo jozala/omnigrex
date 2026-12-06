@@ -12,6 +12,7 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -733,11 +734,11 @@ type mcpBoundaryCredentials struct {
 	reviewer *cacheProvider
 }
 
-func (credentials *mcpBoundaryCredentials) DeveloperCredential(context.Context, mcp.RepositoryScope) (string, error) {
+func (credentials *mcpBoundaryCredentials) DeveloperCredential(context.Context, mcpgithub.RepositoryScope) (string, error) {
 	return "developer-static-token", nil
 }
 
-func (credentials *mcpBoundaryCredentials) ReviewerCredential(ctx context.Context, scope mcp.RepositoryScope) (string, error) {
+func (credentials *mcpBoundaryCredentials) ReviewerCredential(ctx context.Context, scope mcpgithub.RepositoryScope) (string, error) {
 	return credentials.reviewer.RepositoryCredential(ctx, scope.Owner, scope.Name)
 }
 
@@ -785,15 +786,18 @@ func TestMCPSubmitReviewRefreshesCacheForDirectReconciliation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			scope := mcp.ToolScope{
-				WorkflowID: outcomeWorkflowID, AgentParticipantID: outcomeAssignmentID,
-				AgentSessionID: outcomeSessionID, AgentTurnID: outcomeTurnID, ExecutionEpoch: 7,
-				Role: workflow.RoleReviewer, AgentProfileName: "review-specialist", RoleDisplayName: "Reviewer",
-				Repository:  mcp.RepositoryScope{ID: 41, Owner: "acme", Name: "widgets"},
-				Issue:       mcp.IssueScope{ID: 51, Number: 61},
-				PullRequest: &mcp.PullRequestScope{ID: 901, Number: 23},
-				Branch:      "feature/work", DefaultBranch: "main", HeadSHA: outcomeHead,
-				TurnCreatedAt: start,
+			scope := mcpgithub.TurnScope{
+				ToolScope: mcp.ToolScope{
+					AgentParticipantID: outcomeAssignmentID, AgentSessionID: outcomeSessionID, AgentTurnID: outcomeTurnID, ExecutionEpoch: 7,
+				},
+				Scope: mcpgithub.Scope{
+					WorkflowID: outcomeWorkflowID, Role: workflow.RoleReviewer, AgentProfileName: "review-specialist", RoleDisplayName: "Reviewer",
+					Repository:  mcpgithub.RepositoryScope{ID: 41, Owner: "acme", Name: "widgets"},
+					Issue:       mcpgithub.IssueScope{ID: 51, Number: 61},
+					PullRequest: &mcpgithub.PullRequestScope{ID: 901, Number: 23},
+					Branch:      "feature/work", DefaultBranch: "main", HeadSHA: outcomeHead,
+					TurnCreatedAt: start,
+				},
 			}
 			// The prompt outlives the Turn-start token; submit_review through
 			// the GitHub provider refreshes the shared cache. The replacement
@@ -808,7 +812,7 @@ func TestMCPSubmitReviewRefreshesCacheForDirectReconciliation(t *testing.T) {
 			}
 			result, err := submitReview.Execute(context.Background(), mcp.Invocation{
 				Name: mcp.ToolSubmitReview, Arguments: []byte(arguments),
-				Scope: scope, Class: mcp.MutationTool, OperationID: "submit-1", Ports: noPriorReview{},
+				Scope: mcptest.Bind(scope), Class: mcp.MutationTool, OperationID: "submit-1", Ports: noPriorReview{},
 			})
 			if err != nil {
 				t.Fatalf("Execute(submit_review) error = %v", err)

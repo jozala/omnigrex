@@ -80,7 +80,7 @@ func BindQuestionLimit(definition mcp.ToolDefinition, scope mcp.ToolScope) mcp.T
 	properties["questions"] = questions
 	definition.InputSchema["properties"] = properties
 	limit := 50
-	if scope.Role == role.Planner {
+	if mcpgithub.TurnScopeOf(scope).Role == role.Planner {
 		limit = 5
 	}
 	definition.Description += fmt.Sprintf(" This Role may submit at most %d questions; count mistakes return actionable admission rejection.", limit)
@@ -145,7 +145,8 @@ func (tool planningCheckpointTool) Execute(ctx context.Context, invocation mcp.I
 	if json.Unmarshal(invocation.Arguments, &args) != nil {
 		return nil, mcp.ErrInvalidInvocation
 	}
-	operation := collaboration.Publication{WorkflowID: invocation.Scope.WorkflowID, Publisher: tool.channel.CollaborationPublisher(invocation), SaveArtifact: clarification.PublicationArtifacts(invocation), RejectCheckpoint: func(ctx context.Context, id, reason string) error {
+	workflowID := clarification.ScopeOf(invocation.Scope).WorkflowID
+	operation := collaboration.Publication{WorkflowID: workflowID, Publisher: tool.channel.CollaborationPublisher(invocation), SaveArtifact: clarification.PublicationArtifacts(invocation), RejectCheckpoint: func(ctx context.Context, id, reason string) error {
 		rejections, ok := invocation.Ports.(planningRejectionPorts)
 		if !ok {
 			return mcp.ErrToolDependency
@@ -155,7 +156,7 @@ func (tool planningCheckpointTool) Execute(ctx context.Context, invocation mcp.I
 		}
 		return nil
 	}, Confirm: func(ctx context.Context, id string, source collaboration.Source) error {
-		if err := ports.ConfirmPlanningPublication(ctx, invocation.Scope.WorkflowID, id, source); err != nil {
+		if err := ports.ConfirmPlanningPublication(ctx, workflowID, id, source); err != nil {
 			return mcp.OutcomeUnknown(err)
 		}
 		return nil

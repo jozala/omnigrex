@@ -37,7 +37,7 @@ func TestConfirmPriorReviewerIntentDoesNotSubmitDuplicateGitHubReview(t *testing
 	}
 	invocation := mcp.Invocation{
 		Name: mcp.ToolConfirmPriorTerminalIntent, Class: mcp.MutationTool, Ports: reader,
-		Scope: mcptest.ToolScope(workflow.RoleReviewer), OperationID: "confirm-review",
+		Scope: mcptest.Bind(mcptest.ToolScope(workflow.RoleReviewer)), OperationID: "confirm-review",
 		Arguments: json.RawMessage(`{"operation_id":"confirm-review","source_invocation_id":"` + sourceID + `"}`),
 	}
 	result, err := mcptest.Direct(t, backend).Execute(context.Background(), invocation)
@@ -94,7 +94,7 @@ func TestConfirmPriorDeveloperIntentUsesVerifiedSourcePRWithoutNewTurnPRScope(t 
 	scope.PullRequest = nil // The retry's scope need not inherit the old PR binding.
 	invocation := mcp.Invocation{
 		Name: mcp.ToolConfirmPriorTerminalIntent, Class: mcp.MutationTool, Ports: reader,
-		Scope: scope, OperationID: "confirm-developer",
+		Scope: mcptest.Bind(scope), OperationID: "confirm-developer",
 		Arguments: json.RawMessage(`{"operation_id":"confirm-developer","source_invocation_id":"` + sourceID + `"}`),
 	}
 	if result, err := mcptest.Direct(t, backend).Execute(context.Background(), invocation); err != nil || !json.Valid(result) ||

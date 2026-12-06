@@ -71,7 +71,7 @@ func TestRequestReviewLostResponseRequiresExactPublicationEvidence(t *testing.T)
 	}
 	mutation := mcptest.ReconciliationMutation(mcp.ToolRequestReview, string(invocation.Arguments))
 	mutation.OperationID = "handoff-1"
-	mutation.ExternalResourceID = "9123:" + invocation.Scope.Branch
+	mutation.ExternalResourceID = "9123:" + mcpgithub.TurnScopeOf(invocation.Scope).Branch
 	mutation.ExpectedSHA = mcptest.HeadSHA
 	for _, test := range []struct {
 		name     string
@@ -131,7 +131,7 @@ func TestGetHandoffUsesOnlyTheAuthorizedScope(t *testing.T) {
 	}
 	for _, role := range []workflow.Role{workflow.RoleDeveloper, workflow.RoleReviewer} {
 		scope := mcptest.ToolScope(role)
-		result, err := mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetHandoff, Scope: scope, Class: mcp.ReadTool, Arguments: json.RawMessage(`{}`)})
+		result, err := mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetHandoff, Scope: mcptest.Bind(scope), Class: mcp.ReadTool, Arguments: json.RawMessage(`{}`)})
 		if err != nil || string(result) != "null" || reader.workflow != scope.WorkflowID || reader.repo != scope.Repository.ID || reader.pr != scope.PullRequest.ID || reader.head != scope.HeadSHA {
 			t.Fatalf("get_handoff = %s, %v, scope %#v", result, err, reader)
 		}
@@ -143,7 +143,7 @@ func TestGetHandoffUsesOnlyTheAuthorizedScope(t *testing.T) {
 
 func handoffInvocation() mcp.Invocation {
 	return mcp.Invocation{
-		Name: mcp.ToolRequestReview, Class: mcp.MutationTool, Scope: mcptest.ToolScope(workflow.RoleDeveloper),
+		Name: mcp.ToolRequestReview, Class: mcp.MutationTool, Scope: mcptest.Bind(mcptest.ToolScope(workflow.RoleDeveloper)),
 		OperationID: mcptest.ReconciliationMutationID,
 		Arguments:   json.RawMessage(`{"operation_id":"handoff-1","summary":"Fixed the regression. go test ./...: passed","signature":"persisted-signature"}`),
 	}

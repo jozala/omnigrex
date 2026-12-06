@@ -26,16 +26,16 @@ type defaultBranchResolver interface {
 }
 
 type defaultBranchResult struct {
-	Reason         string              `json:"reason,omitempty"`
-	Status         string              `json:"status"`
-	Repository     mcp.RepositoryScope `json:"repository"`
-	Branch         string              `json:"branch"`
-	SHA            string              `json:"sha,omitempty"`
-	Ref            string              `json:"ref,omitempty"`
-	ObservedAt     time.Time           `json:"observed_at"`
-	ReobservedAt   *time.Time          `json:"reobserved_at,omitempty"`
-	ObservedBranch string              `json:"observed_branch,omitempty"`
-	ObservedSHA    string              `json:"observed_sha,omitempty"`
+	Reason         string          `json:"reason,omitempty"`
+	Status         string          `json:"status"`
+	Repository     RepositoryScope `json:"repository"`
+	Branch         string          `json:"branch"`
+	SHA            string          `json:"sha,omitempty"`
+	Ref            string          `json:"ref,omitempty"`
+	ObservedAt     time.Time       `json:"observed_at"`
+	ReobservedAt   *time.Time      `json:"reobserved_at,omitempty"`
+	ObservedBranch string          `json:"observed_branch,omitempty"`
+	ObservedSHA    string          `json:"observed_sha,omitempty"`
 }
 
 func (provider *Provider) refreshDefaultBranch(ctx context.Context, invocation mcp.Invocation, installFence func(context.Context, func(context.Context) error) error) (json.RawMessage, error) {
@@ -45,7 +45,7 @@ func (provider *Provider) refreshDefaultBranch(ctx context.Context, invocation m
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	scope := invocation.Scope
+	scope := TurnScopeOf(invocation.Scope)
 	result := defaultBranchResult{Status: "unavailable", Repository: scope.Repository, Branch: scope.DefaultBranch, ObservedAt: time.Now().UTC()}
 	finish := func() (json.RawMessage, error) { return json.Marshal(result) }
 	credential, err := provider.credential(ctx, invocation.Name, scope.Role, scope.Repository)
@@ -90,7 +90,7 @@ func (provider *Provider) refreshDefaultBranch(ctx context.Context, invocation m
 	if snapshot.SHA != first.CommitSHA || snapshot.Ref != ref {
 		return nil, mcp.ErrToolPrecondition
 	}
-	key := snapshotExecutionKey(scope)
+	key := snapshotExecutionKey(scope.ToolScope)
 	installCtx, stop := context.WithTimeout(ctx, 30*time.Second)
 	defer stop()
 	err = provider.installer.InstallSnapshot(installCtx, execution.WorkspaceRef{Key: key}, snapshot, installFence)

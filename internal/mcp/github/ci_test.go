@@ -122,9 +122,9 @@ func ciBackend(t *testing.T, client *githubapi.APIClient, role workflow.Role) (*
 		t.Fatal(err)
 	}
 	scope := mcptest.ToolScope(role)
-	scope.Repository = mcp.RepositoryScope{ID: 9123, Owner: "acme", Name: "widgets"}
+	scope.Repository = mcpgithub.RepositoryScope{ID: 9123, Owner: "acme", Name: "widgets"}
 	scope.HeadSHA = ciRegressionHead
-	return backend, scope
+	return backend, mcptest.Bind(scope)
 }
 
 func ciExecute(t *testing.T, backend *mcpgithub.Provider, scope mcp.ToolScope, name, arguments string) json.RawMessage {
@@ -533,7 +533,7 @@ func TestCIDiagnosticStatesAndPermissionsAreDistinguishable(t *testing.T) {
 	}
 	scope := mcptest.ToolScope(workflow.RoleDeveloper)
 	scope.HeadSHA = ciRegressionHead
-	_, err = mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolListCIRuns, Arguments: json.RawMessage(`{}`), Scope: scope, Class: mcp.ReadTool})
+	_, err = mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolListCIRuns, Arguments: json.RawMessage(`{}`), Scope: mcptest.Bind(scope), Class: mcp.ReadTool})
 	if err == nil || !strings.Contains(err.Error(), "unauthorized") {
 		t.Fatalf("permission error = %v", err)
 	}

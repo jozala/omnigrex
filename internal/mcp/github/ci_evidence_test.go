@@ -179,7 +179,7 @@ func TestExistingCIToolsExposePolicyStatusesAndVerifiedTestMerge(t *testing.T) {
 			t.Fatalf("%s=%s", tool.name, raw)
 		}
 	}
-	if scope.HeadSHA != ciRegressionHead {
+	if mcpgithub.TurnScopeOf(scope).HeadSHA != ciRegressionHead {
 		t.Fatal("review authority changed")
 	}
 	raw = ciExecute(t, backend, scope, mcp.ToolGetPullRequest, `{}`)

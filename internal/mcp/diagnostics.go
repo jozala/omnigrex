@@ -17,9 +17,10 @@ import (
 type diagnosticContextKey struct{}
 
 type callDiagnostic struct {
-	id, workflowID, turnID string
-	epoch                  int64
-	started                time.Time
+	id, turnID string
+	owner      Correlation
+	epoch      int64
+	started    time.Time
 }
 
 var diagnosticSequence atomic.Uint64
@@ -36,7 +37,7 @@ func newDiagnosticPrefix(entropy io.Reader) string {
 func withCallDiagnostic(request *http.Request, scope ToolScope) *http.Request {
 	diagnostic := callDiagnostic{
 		id: fmt.Sprintf("%s-%x", diagnosticPrefix, diagnosticSequence.Add(1)), started: time.Now(),
-		workflowID: scope.WorkflowID, turnID: scope.AgentTurnID, epoch: scope.ExecutionEpoch,
+		owner: scope.Correlation, turnID: scope.AgentTurnID, epoch: scope.ExecutionEpoch,
 	}
 	return request.WithContext(context.WithValue(request.Context(), diagnosticContextKey{}, diagnostic))
 }
@@ -55,11 +56,11 @@ func (gateway *Gateway) logCallFailure(ctx context.Context, message, tool string
 		return
 	}
 	failure = sanitizeReadFailure(failure)
-	fields := []any{
-		"workflow_id", diagnostic.workflowID, "agent_turn_id", diagnostic.turnID, "execution_epoch", diagnostic.epoch,
+	fields := append(diagnostic.owner.ownerFields(),
+		"agent_turn_id", diagnostic.turnID, "execution_epoch", diagnostic.epoch,
 		"diagnostic_call_id", diagnostic.id, "duration_ms", time.Since(diagnostic.started).Milliseconds(),
 		"failure_code", failure.code, "failure_stage", failure.stage, "failure_reason", failure.reason,
-	}
+	)
 	if _, found := gateway.capabilities[tool]; found {
 		fields = append(fields, "tool_name", tool)
 	}

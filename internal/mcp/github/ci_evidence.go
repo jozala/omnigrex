@@ -19,7 +19,7 @@ type ciEvidenceAPI interface {
 	GetCheckRunMetadata(context.Context, string, string, string, int64) (githubapi.CheckRun, error)
 }
 
-func (provider *Provider) ciMapping(ctx context.Context, token string, scope mcp.ToolScope) githubapi.CITargetMapping {
+func (provider *Provider) ciMapping(ctx context.Context, token string, scope TurnScope) githubapi.CITargetMapping {
 	mapping := githubapi.CITargetMapping{RepositoryID: scope.Repository.ID, ReviewedHead: scope.HeadSHA, State: "head_only", ObservedAt: time.Now().UTC()}
 	api, ok := provider.github.(ciEvidenceAPI)
 	if !ok {
@@ -72,15 +72,15 @@ func marshalCIResult(value any, mapping githubapi.CITargetMapping) (json.RawMess
 }
 
 func (provider *Provider) getCIEvidence(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
+	scope := TurnScopeOf(invocation.Scope)
 	var arguments listRunsArguments
 	if decodeCIArguments(stripReservedSignatureArgument(invocation), &arguments) != nil || len(arguments.Cursor) > 4096 {
 		return nil, newCIDiagnosticError(CIDiagnosticInvalidContinuation, "invalid_arguments", 0, "")
 	}
-	token, err := provider.ciCredential(ctx, invocation.Scope)
+	token, err := provider.ciCredential(ctx, scope)
 	if err != nil {
 		return nil, err
 	}
-	scope := invocation.Scope
 	mapping := provider.ciMapping(ctx, token, scope)
 	inventory := githubapi.CIInventory{Availability: githubapi.CIUnavailable, Branch: scope.DefaultBranch, ObservedAt: time.Now().UTC(), Requirements: []githubapi.CIRequirement{}, Unresolved: []githubapi.CIUnresolvedRule{}, Failures: []githubapi.CIEvidenceFailure{{Operation: "policy", Code: "unavailable"}}}
 	var observed []githubapi.CIObservation

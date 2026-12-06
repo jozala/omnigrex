@@ -14,8 +14,8 @@ func TestPublicationReadTargetValidatesExactEvidenceChain(t *testing.T) {
 	const base = "0123456789abcdef0123456789abcdef01234567"
 	const first = "1123456789abcdef0123456789abcdef01234567"
 	const final = "2123456789abcdef0123456789abcdef01234567"
-	scope := mcp.ToolScope{Role: workflow.RoleDeveloper, AgentTurnID: "turn", ExecutionEpoch: 2,
-		Repository: mcp.RepositoryScope{ID: 123, Owner: "acme", Name: "widgets"}, Branch: "omnigrex/issue-115", DefaultBranch: "main", HeadSHA: base}
+	scope := TurnScope{ToolScope: mcp.ToolScope{AgentTurnID: "turn", ExecutionEpoch: 2}, Scope: Scope{Role: workflow.RoleDeveloper,
+		Repository: RepositoryScope{ID: 123, Owner: "acme", Name: "widgets"}, Branch: "omnigrex/issue-115", DefaultBranch: "main", HeadSHA: base}}
 	publish := func(number int64, before, after string) store.MutationReservation {
 		raw, _ := json.Marshal(map[string]any{"head": after, "branch": scope.Branch, "changed": before != after})
 		return store.MutationReservation{ID: "publish", AgentTurnID: scope.AgentTurnID, ExecutionEpoch: 2, InvocationNumber: number,
@@ -28,7 +28,7 @@ func TestPublicationReadTargetValidatesExactEvidenceChain(t *testing.T) {
 	backend := &Provider{}
 	chain := []store.MutationReservation{publish(1, base, first), open, publish(3, first, final)}
 	target, err := backend.resolvePublicationRead(scope, chain)
-	if err != nil || target.HeadSHA != final || !reflect.DeepEqual(target.PullRequest, &mcp.PullRequestScope{ID: 456, Number: 23}) {
+	if err != nil || target.HeadSHA != final || !reflect.DeepEqual(target.PullRequest, &PullRequestScope{ID: 456, Number: 23}) {
 		t.Fatalf("target = %#v, %v", target, err)
 	}
 	if scope.HeadSHA != base || scope.PullRequest != nil {
@@ -36,22 +36,22 @@ func TestPublicationReadTargetValidatesExactEvidenceChain(t *testing.T) {
 	}
 	tests := []struct {
 		name   string
-		mutate func(*mcp.ToolScope, []store.MutationReservation)
+		mutate func(*TurnScope, []store.MutationReservation)
 	}{
-		{"another turn", func(_ *mcp.ToolScope, m []store.MutationReservation) { m[0].AgentTurnID = "other" }},
-		{"another epoch", func(_ *mcp.ToolScope, m []store.MutationReservation) { m[0].ExecutionEpoch++ }},
-		{"another repository", func(_ *mcp.ToolScope, m []store.MutationReservation) { m[0].ExternalResourceID = "999:" + scope.Branch }},
-		{"another branch", func(_ *mcp.ToolScope, m []store.MutationReservation) {
+		{"another turn", func(_ *TurnScope, m []store.MutationReservation) { m[0].AgentTurnID = "other" }},
+		{"another epoch", func(_ *TurnScope, m []store.MutationReservation) { m[0].ExecutionEpoch++ }},
+		{"another repository", func(_ *TurnScope, m []store.MutationReservation) { m[0].ExternalResourceID = "999:" + scope.Branch }},
+		{"another branch", func(_ *TurnScope, m []store.MutationReservation) {
 			m[0].Result = json.RawMessage(`{"head":"` + first + `","branch":"other","changed":true}`)
 		}},
-		{"unrelated proposed head", func(_ *mcp.ToolScope, m []store.MutationReservation) { m[2].ProposedSHA = first }},
-		{"missing captured head", func(_ *mcp.ToolScope, m []store.MutationReservation) { m[0].ProposedSHA = "" }},
-		{"unsuccessful mutation", func(_ *mcp.ToolScope, m []store.MutationReservation) { m[0].State = store.MutationUnknown }},
-		{"out of order", func(_ *mcp.ToolScope, m []store.MutationReservation) { m[1].InvocationNumber = 1 }},
-		{"unrelated PR", func(s *mcp.ToolScope, _ []store.MutationReservation) {
-			s.PullRequest = &mcp.PullRequestScope{ID: 999, Number: 99}
+		{"unrelated proposed head", func(_ *TurnScope, m []store.MutationReservation) { m[2].ProposedSHA = first }},
+		{"missing captured head", func(_ *TurnScope, m []store.MutationReservation) { m[0].ProposedSHA = "" }},
+		{"unsuccessful mutation", func(_ *TurnScope, m []store.MutationReservation) { m[0].State = store.MutationUnknown }},
+		{"out of order", func(_ *TurnScope, m []store.MutationReservation) { m[1].InvocationNumber = 1 }},
+		{"unrelated PR", func(s *TurnScope, _ []store.MutationReservation) {
+			s.PullRequest = &PullRequestScope{ID: 999, Number: 99}
 		}},
-		{"unrelated PR head", func(_ *mcp.ToolScope, m []store.MutationReservation) {
+		{"unrelated PR head", func(_ *TurnScope, m []store.MutationReservation) {
 			m[1].Result = json.RawMessage(`{"version":1,"repository_id":123,"repository_owner":"acme","repository_name":"widgets","base_ref":"main","base_sha":"0123456789abcdef0123456789abcdef01234567","head_ref":"omnigrex/issue-115","status":"OPEN","pull_request_id":456,"node_id":"PR_456","number":23,"html_url":"https://github.test/pull/23","head_sha":"` + base + `"}`)
 		}},
 	}
@@ -70,7 +70,7 @@ func TestPublicationReadTargetValidatesExactEvidenceChain(t *testing.T) {
 	// not the starting authority, and the replay must not disable reads.
 	repaired := scope.Clone()
 	repaired.HeadSHA = first
-	repaired.PullRequest = &mcp.PullRequestScope{ID: 456, Number: 23}
+	repaired.PullRequest = &PullRequestScope{ID: 456, Number: 23}
 	for _, evidence := range [][]store.MutationReservation{chain[:1], {chain[0], chain[2]}} {
 		want := first
 		if len(evidence) > 1 {
@@ -107,7 +107,7 @@ func TestPublicationReadTargetValidatesExactEvidenceChain(t *testing.T) {
 
 	// An existing PR retains its identity while Developer publications advance only
 	// the observation head. Reviewer reads stay frozen even in the presence of evidence.
-	scope.PullRequest = &mcp.PullRequestScope{ID: 456, Number: 23}
+	scope.PullRequest = &PullRequestScope{ID: 456, Number: 23}
 	if target, err := backend.resolvePublicationRead(scope, chain); err != nil || target.HeadSHA != final {
 		t.Fatalf("existing PR: %#v, %v", target, err)
 	}
