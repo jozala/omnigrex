@@ -146,10 +146,20 @@ func publishRecoveredAgentTurnResultTx(ctx context.Context, tx pgx.Tx, authority
 		identity.OwnerTokenSHA256 != hex.EncodeToString(state.originalOwnerHash) {
 		return ErrAgentTurnRecoveryFenceLost
 	}
+	_, technicalJSON, err := encodeAgentTurnTechnicalResult(AgentTurnTechnicalResult{Recovery: &ending})
+	if err != nil {
+		return err
+	}
+	digest, err := agentTurnResultDigest(turn.ID, turn.ExecutionEpoch, technicalJSON)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrAgentTurnResultInvalid, err)
+	}
 	existing, err := readAgentTurnResultTx(ctx, tx, `WHERE agent_turn_id = $1 AND execution_epoch = $2`, turn.ID, turn.ExecutionEpoch)
 	if err == nil {
-		// Only another final recovery acknowledgment published it.
-		if !existing.recovered() || existing.executionJobID != identity.ExecutionJobID {
+		// Only the same recovered result may already be published; any other
+		// checkpoint for this Turn/epoch is a conflict, never replaced.
+		if !existing.recovered() || existing.executionJobID != identity.ExecutionJobID ||
+			!bytes.Equal(existing.digest, digest) {
 			return ErrAgentTurnResultConflict
 		}
 		return nil
@@ -174,14 +184,6 @@ WHERE execution.id = $1 AND execution.kind = 'RUN_AGENT_TURN'
 		&executionAttempt, &executionLeaseOwner, &executionLeaseToken,
 	); err != nil {
 		return ErrAgentTurnRecoveryFenceLost
-	}
-	_, technicalJSON, err := encodeAgentTurnTechnicalResult(AgentTurnTechnicalResult{Recovery: &ending})
-	if err != nil {
-		return err
-	}
-	digest, err := agentTurnResultDigest(turn.ID, turn.ExecutionEpoch, technicalJSON)
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrAgentTurnResultInvalid, err)
 	}
 	route, err := agentTurnResultRouteTx(ctx, tx, turn.ID)
 	if err != nil {
