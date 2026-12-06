@@ -1128,6 +1128,7 @@ Explicit phase-two debt from Option B:
 - A structured generic agent outcome-reporting capability and trusted evidence requirements.
 - GitHub capability providers still bound to legacy publication, Change Proposal, and read-target state.
 - The reusable clarification group still bound to Workflow-keyed collaboration persistence and legacy pending-human-input guards.
+- The legacy event envelope's `mcp_capabilities` still come from the Role Policy and must follow the registered grant once grants can be narrower than the Role Policy, which requires `PromptRefresh` to carry the grant.
 - The clarification and GitHub tool groups still reach legacy collaboration and publication state through registration-bound ports backed by the `legacyworkflow` PostgreSQL binding.
 
 The generic gateway and execution contracts must already be neutral after phase one.

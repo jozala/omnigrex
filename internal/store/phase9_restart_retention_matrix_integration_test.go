@@ -713,7 +713,7 @@ func newPhaseNineExecutionWorker(t *testing.T, workerStore agentturn.ExecutionWo
 		PublicationRecovery: phaseNinePublicationRecoveryFunc(func(context.Context, store.AgentTurnLease, store.AgentTurnExecutionContext, string, string, string) error {
 			return nil
 		}),
-		Definition: workflowConfig.Reducer.Definition(), Policies: workflowConfig.Policies,
+		Policies: workflowConfig.Policies, Prompts: integrationPromptPreparer(t, workflowConfig),
 	}, agentturn.ExecutionWorkerConfig{
 		ClaimOwner: "phase-nine-execution", LeaseDuration: 2 * time.Second, HeartbeatInterval: 200 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, TurnTimeout: 5 * time.Second, CleanupTimeout: 100 * time.Millisecond,

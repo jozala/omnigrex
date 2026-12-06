@@ -65,7 +65,7 @@ func runPiDiagnostic(ctx context.Context, args []string, stdout, stderr io.Write
 	}
 	var connection agent.Connection
 	if *sessions {
-		inputs, inputErr := pi.ConfigurationDiagnostic(role.Developer)
+		inputs, inputErr := composition.PiConfigurationDiagnostic(role.Developer)
 		if inputErr != nil {
 			err = inputErr
 		} else {
@@ -81,7 +81,7 @@ func runPiDiagnostic(ctx context.Context, args []string, stdout, stderr io.Write
 		if *reviewer {
 			roleID = role.Reviewer
 		}
-		inputs, inputErr := pi.ConfigurationDiagnostic(roleID)
+		inputs, inputErr := composition.PiConfigurationDiagnostic(roleID)
 		if inputErr != nil {
 			err = inputErr
 		} else {

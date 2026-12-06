@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/agentinstructions"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/role"
@@ -27,7 +26,6 @@ import (
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/telemetry"
 	"github.com/jozala/omnigrex/internal/turnconfig"
-	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
 	"go.opentelemetry.io/otel/attribute"
 )
@@ -63,7 +61,7 @@ type LauncherStore interface {
 // connection; the Launcher coordinates the durable Session around it.
 type TurnAdapter interface {
 	BuildProcess(runtimeprofile.Profile, execution.Key, string, int64, map[string]string) (execution.Request, error)
-	Configure(context.Context, turnlaunch.Preparation) (turnlaunch.Connect, error)
+	Configure(context.Context, turnlaunch.Preparation) (agent.Connect, error)
 }
 
 // TurnConnection is the prepared agent connection of one launched Turn. Its
@@ -125,8 +123,7 @@ type LauncherConfig struct {
 	StopTimeout              time.Duration
 	Policies                 role.PolicyCatalog
 	PathEnvironmentAllowlist []string
-	Definition               workflow.Definition
-	OperatorInstructions     agentinstructions.Operator
+	Materializer             LaunchMaterializer
 	AgentAdapters            map[string]TurnAdapter
 }
 
@@ -164,8 +161,7 @@ type Launcher struct {
 	stopTimeout              time.Duration
 	policies                 role.PolicyCatalog
 	pathEnvironmentAllowlist []string
-	definition               workflow.Definition
-	operatorInstructions     agentinstructions.Operator
+	materializer             LaunchMaterializer
 	agentAdapters            map[string]TurnAdapter
 }
 
@@ -209,7 +205,8 @@ type RuntimeHandle struct {
 func NewLauncher(config LauncherConfig) (*Launcher, error) {
 	if nilInterface(config.Store) || nilInterface(config.Registry) || nilInterface(config.Workspace) ||
 		nilInterface(config.Gateway) || nilInterface(config.Execution) || nilInterface(config.States) ||
-		nilInterface(config.DeveloperCredentials) || nilInterface(config.ReviewerCredentials) || len(config.AgentAdapters) == 0 {
+		nilInterface(config.DeveloperCredentials) || nilInterface(config.ReviewerCredentials) || nilInterface(config.Materializer) ||
+		len(config.AgentAdapters) == 0 {
 		return nil, fmt.Errorf("%w: dependency is nil", ErrInvalidLauncher)
 	}
 	if config.MemoryBytes <= 0 {
@@ -229,13 +226,6 @@ func NewLauncher(config LauncherConfig) (*Launcher, error) {
 	if len(config.Policies.Roles()) == 0 {
 		config.Policies = role.BuiltinPolicyCatalog()
 	}
-	if !config.Definition.Valid() {
-		var err error
-		config.Definition, err = workflow.NewBuiltinDefinition(role.BuiltinCatalog())
-		if err != nil {
-			return nil, fmt.Errorf("%w: Workflow Definition: %v", ErrInvalidLauncher, err)
-		}
-	}
 	return &Launcher{
 		store: config.Store, registry: config.Registry, workspace: config.Workspace,
 		gateway: config.Gateway, execution: config.Execution,
@@ -244,16 +234,9 @@ func NewLauncher(config LauncherConfig) (*Launcher, error) {
 		memoryBytes: config.MemoryBytes,
 		stopTimeout: config.StopTimeout, policies: config.Policies,
 		pathEnvironmentAllowlist: append([]string(nil), config.PathEnvironmentAllowlist...),
-		definition:               config.Definition, operatorInstructions: config.OperatorInstructions,
-		agentAdapters: cloneAdapters(config.AgentAdapters),
+		materializer:             config.Materializer,
+		agentAdapters:            cloneAdapters(config.AgentAdapters),
 	}, nil
-}
-
-// legacyToolGrant compiles the explicit MCP tool grant for a legacy Workflow
-// Agent Turn: the full tool set of the Role's current Role Policy. The gateway
-// never expands an empty grant, so the Role set is always supplied here.
-func legacyToolGrant(policy role.Policy) []string {
-	return slices.Clone(policy.MCPTools)
 }
 
 // launchCredentialProvider selects the authority for trusted repository preparation.
@@ -415,13 +398,14 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 	request.Lease = refreshedLease
 	resources.lease = refreshedLease
 
+	grant := LegacyToolGrant(rolePolicy)
 	registration, err := launcher.gateway.Register(legacyworkflow.Scope{
 		Lease: request.Lease, WorkflowID: execution.WorkflowID, Role: execution.Participant.Role,
 		Repository: mcp.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name},
 		Issue:      mcp.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number}, PullRequest: pullRequest,
 		Branch: branch, BranchExists: execution.Publication != nil || execution.ChangeProposal != nil,
 		RecoveredPublication: execution.Publication != nil,
-		DefaultBranch:        request.DefaultBranchName, HeadSHA: headSHA, AllowedTools: legacyToolGrant(rolePolicy),
+		DefaultBranch:        request.DefaultBranchName, HeadSHA: headSHA, AllowedTools: slices.Clone(grant),
 		ExpiresAt: request.Lease.LeaseExpiresAt,
 	})
 	resources.registration = registration
@@ -523,19 +507,25 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 	if transport == nil {
 		return nil, errors.New("start restricted Runtime Process: engine returned no transport")
 	}
-	stage, ok := launcher.definition.Stage(execution.Turn.Stage)
-	if !ok || stage.Role != rolePolicy.Role || !launcher.definition.AcceptsPurpose(stage.ID, execution.Turn.Purpose) {
-		return nil, ErrRuntimeBinding
+	// The application launch hook revalidates captured intent against current
+	// policy and composes this deployment's guidance for every launch. Its
+	// rejection keeps the invalid-binding classification and never reaches the
+	// agent adapter.
+	inputs, err := launcher.materializer.Materialize(ctx, LaunchMaterialization{Execution: execution, Grant: slices.Clone(grant)})
+	if err != nil {
+		return nil, fmt.Errorf("materialize checked launch inputs: %w", err)
 	}
-	runtimeBudget := turnConfiguration.StepBudget
-	if runtimeBudget != nil && !piresources.SupportsStepBudget(runtimeProfile.Contract().GoldenResourceContract) {
-		if runtimeBudget.Finite() {
+	if !slices.Equal(inputs.MCPTools, grant) {
+		return nil, fmt.Errorf("%w: materialized MCP tools differ from the registered grant", ErrRuntimeBinding)
+	}
+	if inputs.StepBudget != nil && !piresources.SupportsStepBudget(runtimeProfile.Contract().GoldenResourceContract) {
+		if inputs.StepBudget.Finite() {
 			return nil, fmt.Errorf("%w: finite step budget requires qualified budget-capable Runtime Profile resources", ErrRuntimeBinding)
 		}
-		runtimeBudget = nil // Historical unlimited runtime: usage remains unknown.
+		inputs.StepBudget = nil // Historical unlimited runtime: usage remains unknown.
 	}
 	resources.sessionPreparationAttempted = true
-	prepared, prepareErr := launcher.prepareSession(ctx, adapter, request.Lease, execution.Session, stateRef, turnlaunch.Preparation{Key: runtimeKey(execution), StepBudget: runtimeBudget, Transport: transport, Profile: execution.Turn.AgentProfileConfig, ProfileName: execution.Participant.AgentProfileName, Policy: rolePolicy, Stage: stage, Purpose: execution.Turn.Purpose, Operator: launcher.operatorInstructions, MCP: registration.Server, Credentials: request.ProviderCredentialJSON})
+	prepared, prepareErr := launcher.prepareSession(ctx, adapter, request.Lease, execution.Session, stateRef, turnlaunch.Preparation{Key: runtimeKey(execution), Transport: transport, Inputs: inputs, MCP: registration.Server, Credentials: request.ProviderCredentialJSON})
 	if prepareErr != nil {
 		return nil, fmt.Errorf("prepare Agent Session: %w", prepareErr)
 	}
@@ -557,7 +547,7 @@ func (launcher *Launcher) prepareSession(ctx context.Context, adapter TurnAdapte
 		return nil, err
 	}
 	coordinator := session.NewRuntimeCoordinator(turn, session.Correlation{WorkflowID: lease.JobLease.WorkflowID, RetryOfTurnID: lease.RetryOfTurnID})
-	result, err := coordinator.Prepare(ctx, session.RuntimePrepareRequest{Session: durable.SessionRecord(), State: state, Connect: session.RuntimeConnect(connect)})
+	result, err := coordinator.Prepare(ctx, session.RuntimePrepareRequest{Session: durable.SessionRecord(), State: state, Connect: connect})
 	if err != nil {
 		return nil, err
 	}
