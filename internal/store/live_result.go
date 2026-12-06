@@ -826,7 +826,9 @@ FOR UPDATE OF turn`, job.ID, job.AgentTurnID, job.ExecutionEpoch).Scan(&status, 
 		if active || !recoveryPending {
 			return false, false, nil
 		}
-		closureOwns, err := closureRetiresAgentTurnRecoveryTx(ctx, tx, job.WorkflowID, attemptID)
+		// The Workflow FOR SHARE lock above already excludes closure, so the
+		// ownership read must not upgrade it after the Turn lock.
+		closureOwns, err := closureRetiresAgentTurnRecoveryUnderWorkflowLockTx(ctx, tx, job.WorkflowID, attemptID)
 		if err != nil {
 			return false, false, err
 		}

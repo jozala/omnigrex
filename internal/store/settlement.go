@@ -335,13 +335,25 @@ WHERE id = $1 AND settled_at IS NULL`, settlementID, nullableString(result.Succe
 // the Turn's Workflow Attempt even if the Issue was later reopened or
 // retriggered.
 func closureRetiresAgentTurnRecoveryTx(ctx context.Context, tx pgx.Tx, workflowID, attemptID string) (bool, error) {
+	return readClosureRetirementTx(ctx, tx, workflowID, attemptID, `FOR UPDATE OF workflow, attempt`)
+}
+
+// closureRetiresAgentTurnRecoveryUnderWorkflowLockTx is the same read for a
+// caller that already holds the Workflow lock. It takes no further row lock,
+// so it never upgrades a weaker Workflow lock after the Turn is locked;
+// closure changes Workflow and Attempt state only under the Workflow lock.
+func closureRetiresAgentTurnRecoveryUnderWorkflowLockTx(ctx context.Context, tx pgx.Tx, workflowID, attemptID string) (bool, error) {
+	return readClosureRetirementTx(ctx, tx, workflowID, attemptID, "")
+}
+
+func readClosureRetirementTx(ctx context.Context, tx pgx.Tx, workflowID, attemptID, locking string) (bool, error) {
 	var retires bool
 	if err := tx.QueryRow(ctx, `
 SELECT workflow.status IN ($3, $4) OR (NOT attempt.active AND attempt.status = $5)
 FROM workflows AS workflow
 JOIN workflow_attempts AS attempt ON attempt.workflow_id = workflow.id AND attempt.id = $2
 WHERE workflow.id = $1
-FOR UPDATE OF workflow, attempt`, workflowID, attemptID, workflow.StateClosing, workflow.StateClosed,
+`+locking, workflowID, attemptID, workflow.StateClosing, workflow.StateClosed,
 		workflow.AttemptCompletionIssueClosed).Scan(&retires); err != nil {
 		return false, fmt.Errorf("inspect recovered Agent Turn closure ownership: %w", err)
 	}
