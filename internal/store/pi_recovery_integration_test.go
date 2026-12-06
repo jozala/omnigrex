@@ -33,7 +33,6 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/composition"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/runtime/profile"
-	"github.com/jozala/omnigrex/internal/startup"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -298,7 +297,7 @@ func (f *piWorkflowFixture) testExecutionFault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reconciler, err := startup.NewReconciler(f.database, f.backend.Recovery, f.backend.Recovery, f.backend.Recovery, startup.ReconcilerOptions{MaxPasses: 10, MaxRuntimeProcesses: 100, MaxRecoveries: 100})
+	reconciler, err := turnexecution.NewReconciler(f.database.ExecutionRecovery(), f.backend.Recovery, f.backend.Recovery, f.backend.Recovery, turnexecution.ReconcilerOptions{MaxPasses: 10, MaxRuntimeProcesses: 100, MaxRecoveries: 100})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -814,7 +813,7 @@ func (f *piWorkflowFixture) testClarificationRestart(t *testing.T, role workflow
 	if err != nil {
 		t.Fatal(err)
 	}
-	reconciler, err := startup.NewReconciler(f.database, f.backend.Recovery, f.backend.Recovery, f.backend.Recovery, startup.ReconcilerOptions{MaxPasses: 10, MaxRuntimeProcesses: 100, MaxRecoveries: 100})
+	reconciler, err := turnexecution.NewReconciler(f.database.ExecutionRecovery(), f.backend.Recovery, f.backend.Recovery, f.backend.Recovery, turnexecution.ReconcilerOptions{MaxPasses: 10, MaxRuntimeProcesses: 100, MaxRecoveries: 100})
 	if err != nil {
 		t.Fatal(err)
 	}

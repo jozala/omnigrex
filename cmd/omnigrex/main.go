@@ -33,7 +33,6 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/pi"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/server"
-	"github.com/jozala/omnigrex/internal/startup"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/telemetry"
 	"github.com/jozala/omnigrex/internal/turnexecution"
@@ -358,14 +357,14 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure protected Runtime Profile availability: %w", err)
 	}
-	startupReconciler, err := startup.NewReconciler(database, backend.Recovery, backend.Recovery, backend.Recovery, startup.ReconcilerOptions{
+	startupReconciler, err := turnexecution.NewReconciler(database.ExecutionRecovery(), backend.Recovery, backend.Recovery, backend.Recovery, turnexecution.ReconcilerOptions{
 		MaxPasses: startupMaximumPasses, MaxRuntimeProcesses: startupMaximumRuntimeProcesses,
 		MaxRecoveries: startupMaximumRecoveries,
 	})
 	if err != nil {
 		return fmt.Errorf("configure startup reconciliation: %w", err)
 	}
-	expiredTurnMonitor, err := startup.NewMonitor(database, startup.MonitorOptions{
+	expiredTurnMonitor, err := turnexecution.NewMonitor(database.ExecutionRecovery(), turnexecution.MonitorOptions{
 		PollInterval: settings.AgentTurnPreparationPollInterval, MaxRecoveriesPerPoll: startupMaximumRecoveries,
 		OnError: func(err error) { logger.Error("reconcile expired Agent Turns", "error", err) },
 	})
@@ -705,14 +704,14 @@ type protectedBindingChecker interface {
 }
 
 type startupTurnReconciler interface {
-	Reconcile(context.Context) (startup.ReconciliationResult, error)
+	Reconcile(context.Context) (turnexecution.ReconciliationResult, error)
 }
 
-func prepareStartup(ctx context.Context, timeout time.Duration, bindings protectedBindingChecker, reconciler startupTurnReconciler) (startup.ReconciliationResult, error) {
+func prepareStartup(ctx context.Context, timeout time.Duration, bindings protectedBindingChecker, reconciler startupTurnReconciler) (turnexecution.ReconciliationResult, error) {
 	startupCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if err := bindings.CheckBindings(startupCtx); err != nil {
-		return startup.ReconciliationResult{}, fmt.Errorf("validate protected Runtime Profile bindings during startup: %w", err)
+		return turnexecution.ReconciliationResult{}, fmt.Errorf("validate protected Runtime Profile bindings during startup: %w", err)
 	}
 	result, err := reconciler.Reconcile(startupCtx)
 	if err != nil {

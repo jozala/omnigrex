@@ -172,12 +172,6 @@ func (store *Store) ClaimStaleRuntimeStop(ctx context.Context, owner string, lea
 	return &staleRuntimeStop{store: store, lease: *lease}, true, nil
 }
 
-// StaleRuntimeStop binds the stop platform to one claimed stale-runtime stop
-// job lease.
-func (store *Store) StaleRuntimeStop(lease JobLease) turnexecution.StopJob {
-	return &staleRuntimeStop{store: store, lease: lease}
-}
-
 type staleRuntimeStop struct {
 	store *Store
 	lease JobLease
@@ -294,4 +288,70 @@ func (l authorityLedger) RecordNoExecution(ctx context.Context, key execution.Ke
 func (l authorityLedger) RevokeExecution(ctx context.Context, key execution.Key) (execution.Reservation, bool, error) {
 	reservation, revoked, err := l.ledger.RevokeExecution(ctx, key)
 	return reservation, revoked, AuthorityError(err)
+}
+
+// ExecutionRecovery binds the startup reconciler and the expired-execution
+// monitor to the Agent Turn ledger.
+func (store *Store) ExecutionRecovery() turnexecution.RuntimeAuthority {
+	return executionRecovery{store: store}
+}
+
+type executionRecovery struct {
+	store *Store
+}
+
+func (recovery executionRecovery) RecoverNextExpired(ctx context.Context) (bool, error) {
+	_, recovered, err := recovery.store.ClaimAndRecoverExpiredAgentTurn(ctx)
+	return recovered, err
+}
+
+func (recovery executionRecovery) HasRecoverableExpired(ctx context.Context) (bool, error) {
+	return recovery.store.HasRecoverableExpiredAgentTurn(ctx)
+}
+
+func (recovery executionRecovery) ClassifyRuntime(ctx context.Context, key execution.Key) (turnexecution.RuntimeDisposition, bool, error) {
+	state, found, err := recovery.store.ClassifyAgentTurnRuntime(ctx, key)
+	if err != nil || !found {
+		return "", found, err
+	}
+	return runtimeDisposition(state.Disposition), true, nil
+}
+
+// runtimeDisposition projects the ledger's disposition onto its neutral
+// state. An unknown value is kept, so the reconciler rejects it.
+func runtimeDisposition(disposition AgentTurnRuntimeDisposition) turnexecution.RuntimeDisposition {
+	switch disposition {
+	case AgentTurnRuntimeActive:
+		return turnexecution.RuntimeActive
+	case AgentTurnRuntimeLive:
+		return turnexecution.RuntimeLive
+	case AgentTurnRuntimeExpired:
+		return turnexecution.RuntimeExpired
+	case AgentTurnRuntimeRecovery:
+		return turnexecution.RuntimeRecovery
+	case AgentTurnRuntimeTerminal:
+		return turnexecution.RuntimeTerminal
+	default:
+		return turnexecution.RuntimeDisposition(disposition)
+	}
+}
+
+func (recovery executionRecovery) FenceDuplicateRuntime(ctx context.Context, key execution.Key) error {
+	_, err := recovery.store.FenceDuplicateAgentTurnRuntime(ctx, key)
+	return AuthorityError(err)
+}
+
+func (recovery executionRecovery) RecoverExpired(ctx context.Context, key execution.Key) error {
+	_, err := recovery.store.RecoverExpiredAgentTurn(ctx, key.AgentTurnID, key.ExecutionEpoch)
+	return RecoveryError(err)
+}
+
+// RecoveryError classifies an execution whose ownership has not expired as
+// turnexecution.ErrExecutionNotExpired and lost authority as
+// execution.ErrAuthorityLost, keeping the concrete error and its message.
+func RecoveryError(err error) error {
+	if errors.Is(err, ErrAgentTurnNotExpired) && !errors.Is(err, turnexecution.ErrExecutionNotExpired) {
+		return classifiedError{err: err, class: turnexecution.ErrExecutionNotExpired}
+	}
+	return AuthorityError(err)
 }

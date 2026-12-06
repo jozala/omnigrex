@@ -12,8 +12,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jozala/omnigrex/internal/startup"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
 func TestStartupRecoveryClassifiesAndRecoversExactRuntimeIdentity(t *testing.T) {
@@ -186,11 +187,11 @@ func TestStartupReconcilerFencesLiveDuplicateRuntimeProcessesBeforeCleanup(t *te
 	assertRuntimeDisposition(t, database, ctx, identity, store.AgentTurnRuntimeLive)
 	runtimes := &duplicateStartupRuntimes{
 		database: database,
-		duplicate: startup.DuplicateManagedRuntimeProcess{
+		duplicate: execution.DuplicateProcesses{
 			Identity: identity, Resources: []string{"duplicate-live-a", "duplicate-live-b"},
 		},
 	}
-	reconciler, err := startup.NewReconciler(database, runtimes, runtimes, runtimes, startup.ReconcilerOptions{
+	reconciler, err := turnexecution.NewReconciler(database.ExecutionRecovery(), runtimes, runtimes, runtimes, turnexecution.ReconcilerOptions{
 		MaxPasses: 10, MaxRuntimeProcesses: 10, MaxRecoveries: 10,
 	})
 	if err != nil {
@@ -599,7 +600,7 @@ func TestPeriodicExpiredTurnMonitorLeavesLiveOwnerThenRecoversAfterLeaseExpiry(t
 		AgentTurnID: turn.ID, ExecutionEpoch: turn.ExecutionEpoch,
 		RuntimeProfileName: "pi-rpc", RuntimeProfileVersion: "v2",
 	}
-	monitor, err := startup.NewMonitor(databases[0], startup.MonitorOptions{
+	monitor, err := turnexecution.NewMonitor(databases[0].ExecutionRecovery(), turnexecution.MonitorOptions{
 		PollInterval: 10 * time.Millisecond, MaxRecoveriesPerPoll: 10,
 	})
 	if err != nil {
@@ -631,16 +632,16 @@ func TestPeriodicExpiredTurnMonitorLeavesLiveOwnerThenRecoversAfterLeaseExpiry(t
 
 type duplicateStartupRuntimes struct {
 	database     *store.Store
-	duplicate    startup.DuplicateManagedRuntimeProcess
+	duplicate    execution.DuplicateProcesses
 	absent       bool
 	cleanupCalls int
 }
 
-func (runtimes *duplicateStartupRuntimes) List(context.Context) (startup.RuntimeInventorySnapshot, error) {
+func (runtimes *duplicateStartupRuntimes) List(context.Context) (execution.Snapshot, error) {
 	if runtimes.absent {
-		return startup.RuntimeInventorySnapshot{}, nil
+		return execution.Snapshot{}, nil
 	}
-	return startup.RuntimeInventorySnapshot{Duplicates: []startup.DuplicateManagedRuntimeProcess{runtimes.duplicate}}, nil
+	return execution.Snapshot{Duplicates: []execution.DuplicateProcesses{runtimes.duplicate}}, nil
 }
 
 func (runtimes *duplicateStartupRuntimes) EnsureOrphansAbsent(ctx context.Context, identity store.AgentTurnRuntimeIdentity, _ []string) error {
@@ -660,6 +661,6 @@ func (runtimes *duplicateStartupRuntimes) EnsureAbsent(ctx context.Context, iden
 	return nil
 }
 
-func (*duplicateStartupRuntimes) EnsureMalformedAbsent(context.Context, startup.MalformedManagedRuntimeProcess) error {
+func (*duplicateStartupRuntimes) EnsureMalformedAbsent(context.Context, execution.MalformedProcess) error {
 	return nil
 }

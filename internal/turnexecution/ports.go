@@ -2,7 +2,9 @@
 // platform: it claims a live Turn execution, launches and attaches its Runtime
 // Process, constructs Session coordination around the agent connection,
 // submits the rendered prompt, drains and cleans up every resource it created,
-// publishes the technical result, and stops stale runtimes for recovery.
+// publishes the technical result, and stops stale runtimes for recovery. At
+// startup and periodically it fences expired executions and removes Runtime
+// Processes that the durable authority cannot authorize.
 //
 // The platform never interprets a Workflow, Stage, Purpose, Role Policy,
 // application Profile, or GitHub identity. Durable authority and resources

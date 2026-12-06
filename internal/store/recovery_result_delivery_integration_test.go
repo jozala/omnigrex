@@ -254,7 +254,7 @@ func (database *recoveryPublicationStore) ClaimStaleRuntimeStop(ctx context.Cont
 	if err != nil || lease == nil {
 		return nil, false, err
 	}
-	return recoveryPublicationStopJob{StopJob: database.StaleRuntimeStop(*lease), database: database, lease: *lease}, true, nil
+	return recoveryPublicationStopJob{StopJob: store.StaleRuntimeStopForTest(database.Store, *lease), database: database, lease: *lease}, true, nil
 }
 
 type recoveryPublicationStopJob struct {

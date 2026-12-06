@@ -1,20 +1,13 @@
-package startup
+package turnexecution
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"time"
-
-	"github.com/jozala/omnigrex/internal/store"
 )
 
 const maximumMonitorDuration = 365 * 24 * time.Hour
-
-// ExpiredTurnStore is the database-only recovery authority used by Monitor.
-type ExpiredTurnStore interface {
-	ClaimAndRecoverExpiredAgentTurn(context.Context) (store.AgentTurnRecovery, bool, error)
-}
 
 // MonitorOptions bounds each periodic recovery scan and controls idle polling.
 type MonitorOptions struct {
@@ -23,15 +16,15 @@ type MonitorOptions struct {
 	OnError              func(error)
 }
 
-// Monitor periodically fences expired Agent Turns without inspecting or adopting Runtime Process prompt state.
+// Monitor periodically fences expired executions without inspecting or adopting Runtime Process prompt state.
 type Monitor struct {
-	turns                ExpiredTurnStore
+	turns                ExpiredExecutions
 	pollInterval         time.Duration
 	maxRecoveriesPerPoll int
 	onError              func(error)
 }
 
-func NewMonitor(turns ExpiredTurnStore, options MonitorOptions) (*Monitor, error) {
+func NewMonitor(turns ExpiredExecutions, options MonitorOptions) (*Monitor, error) {
 	if turns == nil || options.PollInterval < time.Microsecond || options.PollInterval > maximumMonitorDuration ||
 		options.MaxRecoveriesPerPoll <= 0 || options.MaxRecoveriesPerPoll > 1_000_000 {
 		return nil, errors.New("create expired Agent Turn monitor: configuration is invalid")
@@ -49,7 +42,7 @@ func (monitor *Monitor) Reconcile(ctx context.Context) (int, error) {
 		if err := ctx.Err(); err != nil {
 			return recovered, err
 		}
-		_, claimed, err := monitor.turns.ClaimAndRecoverExpiredAgentTurn(ctx)
+		claimed, err := monitor.turns.RecoverNextExpired(ctx)
 		if err != nil {
 			return recovered, fmt.Errorf("periodically recover expired Agent Turn: %w", err)
 		}

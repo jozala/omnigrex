@@ -21,7 +21,7 @@ func TestCoreDependencyGraphDoesNotReachExecutionImplementations(t *testing.T) {
 	for _, target := range []struct{ os, arch string }{{"darwin", "arm64"}, {"linux", "amd64"}, {"linux", "arm64"}} {
 		for _, tags := range []string{"", "integration", "microsandbox", "integration,microsandbox"} {
 			command := exec.Command("go", "list", "-deps", "-json", "-tags="+tags,
-				"github.com/jozala/omnigrex/internal/agentturn", "github.com/jozala/omnigrex/internal/startup",
+				"github.com/jozala/omnigrex/internal/agentturn", "github.com/jozala/omnigrex/internal/turnexecution",
 				"github.com/jozala/omnigrex/internal/workflow", "github.com/jozala/omnigrex/internal/workflowaction",
 				"github.com/jozala/omnigrex/internal/store",
 				"github.com/jozala/omnigrex/internal/runtime/execution", "github.com/jozala/omnigrex/internal/runtime/agent",

@@ -88,14 +88,14 @@ func staleRuntimeStopLease() JobLease {
 
 func TestStaleRuntimeStopKeyIsTheExactStoppedExecution(t *testing.T) {
 	lease := staleRuntimeStopLease()
-	key, err := (&Store{}).StaleRuntimeStop(lease).Key()
+	key, err := staleRuntimeStopJob(lease).Key()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if key != (execution.Key{AssignmentID: lease.AgentParticipantID, AgentSessionID: lease.AgentSessionID, AgentTurnID: lease.AgentTurnID, ExecutionEpoch: 7}) {
 		t.Fatalf("Key() = %#v", key)
 	}
-	for _, rendered := range []string{fmt.Sprint((&Store{}).StaleRuntimeStop(lease)), fmt.Sprintf("%#v", (&Store{}).StaleRuntimeStop(lease))} {
+	for _, rendered := range []string{fmt.Sprint(staleRuntimeStopJob(lease)), fmt.Sprintf("%#v", staleRuntimeStopJob(lease))} {
 		if strings.Contains(rendered, lease.LeaseToken) {
 			t.Fatalf("formatted stop job leaks its lease token: %q", rendered)
 		}
@@ -114,7 +114,7 @@ func TestStaleRuntimeStopRejectsInvalidJobIdentityWithoutExposingIt(t *testing.T
 		t.Run(name, func(t *testing.T) {
 			lease := staleRuntimeStopLease()
 			mutate(&lease)
-			_, err := (&Store{}).StaleRuntimeStop(lease).Key()
+			_, err := staleRuntimeStopJob(lease).Key()
 			if err == nil {
 				t.Fatal("Key() error = nil, want invalid identity")
 			}
@@ -122,5 +122,37 @@ func TestStaleRuntimeStopRejectsInvalidJobIdentityWithoutExposingIt(t *testing.T
 				t.Fatalf("Key() error exposes invalid identity: %v", err)
 			}
 		})
+	}
+}
+
+func staleRuntimeStopJob(lease JobLease) turnexecution.StopJob {
+	return &staleRuntimeStop{store: &Store{}, lease: lease}
+}
+
+func TestRecoveryErrorClassifiesUnexpiredExecutionAndLostAuthority(t *testing.T) {
+	unexpired := RecoveryError(fmt.Errorf("recover: %w", ErrAgentTurnNotExpired))
+	if !errors.Is(unexpired, turnexecution.ErrExecutionNotExpired) || !errors.Is(unexpired, ErrAgentTurnNotExpired) ||
+		errors.Is(unexpired, execution.ErrAuthorityLost) || unexpired.Error() != "recover: "+ErrAgentTurnNotExpired.Error() {
+		t.Fatalf("RecoveryError(not expired) = %v", unexpired)
+	}
+	lost := RecoveryError(ErrAgentTurnFenceLost)
+	if !errors.Is(lost, execution.ErrAuthorityLost) || errors.Is(lost, turnexecution.ErrExecutionNotExpired) {
+		t.Fatalf("RecoveryError(fence lost) = %v", lost)
+	}
+	other := errors.New("database unavailable")
+	if RecoveryError(other) != other || RecoveryError(nil) != nil {
+		t.Fatal("RecoveryError changed an unclassified error")
+	}
+}
+
+func TestRuntimeDispositionProjectsEveryLedgerDisposition(t *testing.T) {
+	for ledger, neutral := range map[AgentTurnRuntimeDisposition]turnexecution.RuntimeDisposition{
+		AgentTurnRuntimeActive: turnexecution.RuntimeActive, AgentTurnRuntimeLive: turnexecution.RuntimeLive,
+		AgentTurnRuntimeExpired: turnexecution.RuntimeExpired, AgentTurnRuntimeRecovery: turnexecution.RuntimeRecovery,
+		AgentTurnRuntimeTerminal: turnexecution.RuntimeTerminal, "UNKNOWN": "UNKNOWN",
+	} {
+		if got := runtimeDisposition(ledger); got != neutral {
+			t.Fatalf("runtimeDisposition(%s) = %s, want %s", ledger, got, neutral)
+		}
 	}
 }

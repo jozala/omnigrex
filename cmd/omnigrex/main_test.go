@@ -22,8 +22,8 @@ import (
 	dockerruntime "github.com/jozala/omnigrex/internal/runtime/docker"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
-	"github.com/jozala/omnigrex/internal/startup"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
 func TestDoctorCommandReportsAllChecksAndFailsWhenAnyCheckFails(t *testing.T) {
@@ -424,7 +424,7 @@ func TestStartupDockerAdapterTranslatesInventoryAndCleanupIdentities(t *testing.
 	if !maps.Equal(cleaner.labels, wantLabels) {
 		t.Fatalf("EnsureAbsent() labels = %#v, want %#v", cleaner.labels, wantLabels)
 	}
-	if err := adapter.EnsureMalformedAbsent(context.Background(), startup.MalformedManagedRuntimeProcess{Resource: "malformed"}); err != nil {
+	if err := adapter.EnsureMalformedAbsent(context.Background(), execution.MalformedProcess{Resource: "malformed"}); err != nil {
 		t.Fatalf("EnsureMalformedAbsent() error = %v", err)
 	}
 	if cleaner.malformedContainerID != "malformed" {
@@ -438,9 +438,9 @@ func TestPrepareStartupValidatesBindingsBeforeReconciliation(t *testing.T) {
 		events = append(events, "bindings")
 		return nil
 	}}
-	reconciler := startupReconcilerFake{reconcile: func(context.Context) (startup.ReconciliationResult, error) {
+	reconciler := startupReconcilerFake{reconcile: func(context.Context) (turnexecution.ReconciliationResult, error) {
 		events = append(events, "reconcile")
-		return startup.ReconciliationResult{Passes: 2}, nil
+		return turnexecution.ReconciliationResult{Passes: 2}, nil
 	}}
 
 	result, err := prepareStartup(context.Background(), time.Second, bindings, reconciler)
@@ -453,9 +453,9 @@ func TestPrepareStartupValidatesBindingsBeforeReconciliation(t *testing.T) {
 
 	configurationErr := errors.New("protected binding unavailable")
 	bindings.check = func(context.Context) error { return configurationErr }
-	reconciler.reconcile = func(context.Context) (startup.ReconciliationResult, error) {
+	reconciler.reconcile = func(context.Context) (turnexecution.ReconciliationResult, error) {
 		t.Fatal("reconciliation ran after binding validation failed")
-		return startup.ReconciliationResult{}, nil
+		return turnexecution.ReconciliationResult{}, nil
 	}
 	if _, err := prepareStartup(context.Background(), time.Second, bindings, reconciler); !errors.Is(err, configurationErr) {
 		t.Fatalf("prepareStartup() error = %v, want protected binding failure", err)
@@ -542,10 +542,10 @@ func (checker startupBindingCheckerFake) CheckBindings(ctx context.Context) erro
 }
 
 type startupReconcilerFake struct {
-	reconcile func(context.Context) (startup.ReconciliationResult, error)
+	reconcile func(context.Context) (turnexecution.ReconciliationResult, error)
 }
 
-func (reconciler startupReconcilerFake) Reconcile(ctx context.Context) (startup.ReconciliationResult, error) {
+func (reconciler startupReconcilerFake) Reconcile(ctx context.Context) (turnexecution.ReconciliationResult, error) {
 	return reconciler.reconcile(ctx)
 }
 

@@ -22,7 +22,7 @@ GitHub Apps <- trusted MCP capabilities <- scoped gateway <- Pi runtime
 | `internal/workflow/`, `internal/workflowaction/` | Code-defined Stage graph, state transitions, and durable effects |
 | `internal/store/` | PostgreSQL ledger, jobs, leases, and forward-only migrations |
 | `internal/github/` | Apps, webhook intake, reads, and external mutations |
-| `internal/turnexecution/` | Technical Agent Turn execution: launch, prompt, Session coordination, stop and cleanup, and technical result publication behind neutral ports |
+| `internal/turnexecution/` | Technical Agent Turn execution: launch, prompt, Session coordination, stop and cleanup, technical result publication, and startup and periodic fencing of expired or unauthorized Runtime Processes behind neutral ports |
 | `internal/agentturn/` | Legacy Agent Turn application: preparation, the legacy Turn source for execution, result consumption, settlement, and recovery |
 | `internal/runtime/` | Runtime Profiles, Sessions, Pi adapter, and backend contracts/implementations |
 | `internal/mcp/` | Scoped capability authorization and trusted mutation handling |
