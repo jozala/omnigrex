@@ -18,7 +18,6 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
-	"github.com/jozala/omnigrex/internal/runtime/session"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/telemetry"
 	"github.com/jozala/omnigrex/internal/turnconfig"
@@ -54,7 +53,7 @@ type DefaultBranchResolver interface {
 // ExecutionRuntime is the minimal live runtime retained after launch readiness.
 type ExecutionRuntime interface {
 	CurrentLease() store.AgentTurnLease
-	AgentConnection() session.TurnConnection
+	AgentConnection() TurnConnection
 	ConfirmedOOM() bool
 	CloseMCP(context.Context) error
 	Cleanup(context.Context) error
@@ -414,7 +413,7 @@ func (worker *ExecutionWorker) execute(workCtx, leaseCtx context.Context, heartb
 			}
 			observer := telemetry.NewAgentTurnObserver(string(execution.Participant.Role), budgetConfiguration.StepBudget, worker.agentEventSink)
 			promptStarted := time.Now()
-			outcome, promptErr := runtime.AgentConnection().Prompt(promptCtx, *lease, execution.Session, content, observer)
+			outcome, promptErr := runtime.AgentConnection().Prompt(promptCtx, execution.Session, content, observer)
 			telemetry.RecordPromptDuration(context.WithoutCancel(promptCtx), time.Since(promptStarted), promptErr == nil && (outcome.Status == agent.Completed || outcome.Status == agent.Failed || outcome.Status == agent.Aborted))
 			termination := "unknown"
 			switch outcome.Status {

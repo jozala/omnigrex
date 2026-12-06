@@ -19,7 +19,6 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
-	"github.com/jozala/omnigrex/internal/runtime/session"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
@@ -63,9 +62,11 @@ func TestExecutionWorkerSuccessSequenceAndDelegatedBlockedSettlement(t *testing.
 	if !json.Valid([]byte(content)) {
 		t.Fatalf("prompt content = %#v, want a JSON event envelope", content)
 	}
-	if fixture.prompter.request.Lease.ID != fixture.store.lease.ID || fixture.prompter.request.Lease.ExecutionEpoch != fixture.store.lease.ExecutionEpoch ||
+	// The launched connection admits prompts only under the Turn authority
+	// bound at launch, so the launch carries the current fenced Turn.
+	if fixture.launcher.request.Lease.ID != fixture.store.lease.ID || fixture.launcher.request.Lease.ExecutionEpoch != fixture.store.lease.ExecutionEpoch ||
 		fixture.prompter.request.Session.ID != execution.Session.ID {
-		t.Fatalf("prompt identity = %#v, want current fenced Turn and Session", fixture.prompter.request)
+		t.Fatalf("prompt identity = %#v under launch %#v, want current fenced Turn and Session", fixture.prompter.request, fixture.launcher.request.Lease)
 	}
 }
 
@@ -2097,7 +2098,7 @@ type executionRuntime struct {
 	mutex           sync.Mutex
 	operations      *executionOperations
 	lease           store.AgentTurnLease
-	agent           session.TurnConnection
+	agent           agentturn.TurnConnection
 	drainResults    []error
 	drainWaits      int
 	cleanupResults  []error
@@ -2120,8 +2121,8 @@ func (runtime *executionRuntime) ObserveOOM(context.Context) (bool, error) {
 
 func (runtime *executionRuntime) ConfirmedOOM() bool { return runtime.oomKilled }
 
-func (runtime *executionRuntime) CurrentLease() store.AgentTurnLease      { return runtime.lease }
-func (runtime *executionRuntime) AgentConnection() session.TurnConnection { return runtime.agent }
+func (runtime *executionRuntime) CurrentLease() store.AgentTurnLease        { return runtime.lease }
+func (runtime *executionRuntime) AgentConnection() agentturn.TurnConnection { return runtime.agent }
 func (runtime *executionRuntime) RenewMCP(expiresAt time.Time) bool {
 	runtime.mutex.Lock()
 	defer runtime.mutex.Unlock()
@@ -2200,15 +2201,14 @@ type executionTurnConnection struct {
 }
 
 type executionPromptRequest struct {
-	Lease   store.AgentTurnLease
 	Session store.AgentSession
 	Text    string
 	Sink    agentevent.Sink
 }
 
-func (prompter *executionTurnConnection) Prompt(ctx context.Context, lease store.AgentTurnLease, durable store.AgentSession, text string, sink agentevent.Sink) (agent.Outcome, error) {
+func (prompter *executionTurnConnection) Prompt(ctx context.Context, durable store.AgentSession, text string, sink agentevent.Sink) (agent.Outcome, error) {
 	prompter.operations.add("prompt")
-	prompter.request = executionPromptRequest{Lease: lease, Session: durable, Text: text, Sink: sink}
+	prompter.request = executionPromptRequest{Session: durable, Text: text, Sink: sink}
 	if prompter.prompt != nil {
 		return prompter.prompt(ctx)
 	}

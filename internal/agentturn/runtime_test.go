@@ -27,6 +27,7 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/pi"
 	"github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/runtime/session"
+	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/turnconfig"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -215,17 +216,46 @@ func TestLauncherLaunchesInitialDeveloperFromDefaultBranchUnderEpochFence(t *tes
 	if strings.Contains(string(adapter.request.Credentials), credentials.credential) {
 		t.Fatal("agent adapter received GitHub credentials")
 	}
-	if adapter.request.Lease.ExecutionEpoch != 7 || adapter.request.Session.ID != runtimeTestSession ||
-		adapter.request.State.ParticipantID != runtimeTestAssignment || adapter.request.Transport != engineFactory.engine.process.transport ||
+	key := runtimeTestKey()
+	if adapter.request.Key != key || adapter.request.Transport != engineFactory.engine.process.transport ||
 		adapter.request.ProfileName != "implementation-specialist" || !slices.Equal(adapter.request.Profile, execution.Turn.AgentProfileConfig) {
-		t.Errorf("Session Prepare request = %#v", adapter.request)
+		t.Errorf("agent adapter request = %#v", adapter.request)
 	}
-	if len(states.ensured) != 1 || states.ensured[0] != adapter.request.State || adapter.request.State != engineFactory.request.State ||
-		adapter.request.State.RuntimeProfileSHA256 != runtimeProfile.ContentSHA256() || adapter.request.State.Image != runtimeTestImage {
+	if database.sessionKey != key || database.sessionLease.ID != lease.ID || database.sessionLease.OwnerToken != lease.OwnerToken ||
+		database.sessionLease.JobLease.LeaseToken != lease.JobLease.LeaseToken || database.sessionLease.ControlRevision != lease.ControlRevision {
+		t.Errorf("Session coordination bound to %#v under another lease, want the launched Turn authority", database.sessionKey)
+	}
+	if adapter.identity != (agent.SessionIdentity{AgentSessionID: runtimeTestSession, RuntimeSessionID: runtimeTestSession}) {
+		t.Errorf("agent connection opened Session identity %#v", adapter.identity)
+	}
+	if len(states.ensured) != 1 || states.ensured[0] != database.sessionState || database.sessionState != engineFactory.request.State ||
+		database.sessionState.RuntimeProfileSHA256 != runtimeProfile.ContentSHA256() || database.sessionState.Image != runtimeTestImage {
 		t.Fatal("retained state attachment lost the Session's exact Runtime Profile binding")
 	}
-	if handle.AgentConnection() != client || client.prompts != 0 {
-		t.Errorf("Runtime handle = %#v", handle)
+	if handle.AgentConnection() == nil || client.prompts != 0 {
+		t.Fatalf("Runtime handle = %#v", handle)
+	}
+	active := execution.Session
+	active.Status, active.RuntimeSessionID = store.AgentSessionActive, runtimeTestSession
+	promptCtx, cancelPrompt := context.WithTimeout(context.Background(), time.Second)
+	defer cancelPrompt()
+	if outcome, err := handle.AgentConnection().Prompt(promptCtx, active, "work", agentevent.NoopSink{}); err != nil || outcome.Status != agent.Completed || client.prompts != 1 {
+		t.Fatalf("coordinated prompt = (%#v, %v), prompts = %d", outcome, err, client.prompts)
+	}
+}
+
+func TestLaunchedConnectionRefusesPromptAfterBoundAuthorityIsLost(t *testing.T) {
+	operations := []string{}
+	handle, resources := launchRuntimeForCleanupTest(t, &operations, nil)
+	t.Cleanup(func() { _ = handle.Cleanup(context.Background()) })
+	resources.store.sessionAuthorityLost = true
+	active := resources.store.execution.Session
+	active.Status, active.RuntimeSessionID = store.AgentSessionActive, active.ID
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	outcome, err := handle.AgentConnection().Prompt(ctx, active, "must-not-run", agentevent.NoopSink{})
+	if !errors.Is(err, execution.ErrAuthorityLost) || outcome.Status != agent.Rejected || outcome.Admitted || resources.client.prompts != 0 {
+		t.Fatalf("Prompt() after authority loss = (%#v, %v), runtime prompts = %d", outcome, err, resources.client.prompts)
 	}
 }
 
@@ -1457,7 +1487,9 @@ func TestLauncherFailureCleansResourcesAndRedactsEveryCredential(t *testing.T) {
 			t.Errorf("Launch() error exposes credential %q: %v", secret, err)
 		}
 	}
-	wantSuffix := []string{"session-prepare", "execution", "mcp-close-and-drain", "agent-close", "process-stop", "turn-fence", "unprompted-cleanup", "process-remove", "docker-close"}
+	// Session coordination closes the connection whose preparation failed
+	// before launch cleanup drains MCP authority and stops the process.
+	wantSuffix := []string{"session-prepare", "agent-close", "execution", "mcp-close-and-drain", "process-stop", "turn-fence", "unprompted-cleanup", "process-remove", "docker-close"}
 	if len(operations) < len(wantSuffix) || !reflect.DeepEqual(operations[len(operations)-len(wantSuffix):], wantSuffix) {
 		t.Fatalf("failure operations = %v, want suffix %v", operations, wantSuffix)
 	}
@@ -1720,6 +1752,10 @@ type runtimeStore struct {
 	inCleanupFence         bool
 	unpromptedCleanupErr   error
 	unpromptedCleanupCalls int
+	sessionLease           store.AgentTurnLease
+	sessionKey             execution.Key
+	sessionState           execution.StateRef
+	sessionAuthorityLost   bool
 }
 
 func (database *runtimeStore) RecordAgentTurnUnpromptedCleanup(ctx context.Context, lease store.AgentTurnLease) error {
@@ -2109,17 +2145,33 @@ func (*runtimeTransport) Read([]byte) (int, error)       { return 0, io.EOF }
 func (*runtimeTransport) Write(data []byte) (int, error) { return len(data), nil }
 func (*runtimeTransport) Close() error                   { return nil }
 
+// runtimeTurnConnection is the agent connection that the fake adapter opens
+// and launch Session coordination prepares and prompts.
 type runtimeTurnConnection struct {
-	operations *[]string
-	closed     int
-	prompts    int
-	closeErr   error
+	operations       *[]string
+	runtimeSessionID string
+	closed           int
+	prompts          int
+	closeErr         error
+	prepareErr       error
 }
 
-func (client *runtimeTurnConnection) Prompt(context.Context, store.AgentTurnLease, store.AgentSession, string, agentevent.Sink) (agent.Outcome, error) {
+func (client *runtimeTurnConnection) Prepare(context.Context) (agent.Ready, error) {
+	if client.prepareErr != nil {
+		return agent.Ready{}, client.prepareErr
+	}
+	return agent.Ready{RuntimeSessionID: client.runtimeSessionID, Capabilities: json.RawMessage(`{"history_replay":true,"session_continuation":true,"state_format":"pi-session/v3"}`)}, nil
+}
+func (client *runtimeTurnConnection) PreparedSessionID() string { return client.runtimeSessionID }
+func (*runtimeTurnConnection) Replay(context.Context, agent.HistoryCursor, agentevent.Sink) (agent.HistoryCursor, error) {
+	return agent.HistoryCursor{}, nil
+}
+func (*runtimeTurnConnection) SetAgentEventContext(agentevent.Context) {}
+func (client *runtimeTurnConnection) Prompt(context.Context, string, agentevent.Sink) (agent.Outcome, error) {
 	client.prompts++
 	return agent.Outcome{Status: agent.Completed}, nil
 }
+func (*runtimeTurnConnection) Cancel(context.Context) error { return nil }
 func (client *runtimeTurnConnection) Close() error {
 	if client.operations != nil {
 		*client.operations = append(*client.operations, "agent-close")
@@ -2128,9 +2180,12 @@ func (client *runtimeTurnConnection) Close() error {
 	return client.closeErr
 }
 
+// runtimeTurnAdapter configures the fake connection. Its err fails the
+// connection's Session preparation, as a runtime that cannot resume would.
 type runtimeTurnAdapter struct {
 	operations  *[]string
-	request     session.TurnPreparation
+	request     turnlaunch.Preparation
+	identity    agent.SessionIdentity
 	connection  *runtimeTurnConnection
 	err         error
 	prepareHook func()
@@ -2140,7 +2195,7 @@ func (*runtimeTurnAdapter) BuildProcess(p profile.Profile, key execution.Key, wo
 	return (pi.TurnAdapter{}).BuildProcess(p, key, workflowID, memory, tools)
 }
 
-func (preparer *runtimeTurnAdapter) Prepare(_ context.Context, request session.TurnPreparation) (session.TurnConnection, error) {
+func (preparer *runtimeTurnAdapter) Configure(_ context.Context, request turnlaunch.Preparation) (turnlaunch.Connect, error) {
 	*preparer.operations = append(*preparer.operations, "session-prepare")
 	preparer.request = request
 	if preparer.prepareHook != nil {
@@ -2149,11 +2204,57 @@ func (preparer *runtimeTurnAdapter) Prepare(_ context.Context, request session.T
 	if preparer.connection == nil {
 		preparer.connection = &runtimeTurnConnection{operations: preparer.operations}
 	}
-	return preparer.connection, preparer.err
+	preparer.connection.prepareErr = preparer.err
+	return func(_ context.Context, identity agent.SessionIdentity) (agent.Connection, error) {
+		preparer.identity = identity
+		preparer.connection.runtimeSessionID = identity.RuntimeSessionID
+		return preparer.connection, nil
+	}, nil
 }
 
-func runtimeAdapters(adapter session.TurnAdapter) map[string]session.TurnAdapter {
-	return map[string]session.TurnAdapter{"pi-rpc/v2": adapter}
+func runtimeTestKey() execution.Key {
+	return execution.Key{AssignmentID: runtimeTestAssignment, AgentSessionID: runtimeTestSession, AgentTurnID: runtimeTestTurn, ExecutionEpoch: 7, RuntimeProfileName: "pi-rpc", RuntimeProfileVersion: "v2"}
+}
+
+// runtimeTurnSession is the fake durable Session bound to the launched Turn.
+type runtimeTurnSession struct {
+	database  *runtimeStore
+	authority execution.TurnAuthority
+}
+
+func (database *runtimeStore) AgentTurnSession(lease store.AgentTurnLease, key execution.Key) (session.TurnSession, error) {
+	database.sessionLease, database.sessionKey = lease, key
+	return &runtimeTurnSession{database: database, authority: execution.TurnAuthority{Key: key, ControlRevision: lease.ControlRevision}}, nil
+}
+
+func (s *runtimeTurnSession) Authority() execution.TurnAuthority { return s.authority }
+func (s *runtimeTurnSession) Validate(context.Context) error     { return s.authorityErr() }
+func (s *runtimeTurnSession) authorityErr() error {
+	if s.database.sessionAuthorityLost {
+		return fmt.Errorf("fake Turn fence lost: %w", execution.ErrAuthorityLost)
+	}
+	return nil
+}
+func (s *runtimeTurnSession) ReserveRuntime(context.Context) (session.Record, error) {
+	record := s.database.execution.Session.SessionRecord()
+	record.RuntimeSessionID = record.ID
+	return record, nil
+}
+func (s *runtimeTurnSession) BindRuntime(_ context.Context, ready agent.Ready) (session.Record, error) {
+	record := s.database.execution.Session.SessionRecord()
+	record.RuntimeSessionID, record.RuntimeCapabilities, record.Status = ready.RuntimeSessionID, ready.Capabilities, session.StatusActive
+	return record, nil
+}
+func (s *runtimeTurnSession) MarkStateInitialized(_ context.Context, ref execution.StateRef) error {
+	s.database.sessionState = ref
+	return nil
+}
+func (s *runtimeTurnSession) ValidatePromptFence(context.Context, string) error {
+	return s.authorityErr()
+}
+
+func runtimeAdapters(adapter agentturn.TurnAdapter) map[string]agentturn.TurnAdapter {
+	return map[string]agentturn.TurnAdapter{"pi-rpc/v2": adapter}
 }
 
 type runtimeRetainedState struct {

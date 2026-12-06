@@ -66,7 +66,7 @@ type neutralPromptFixture struct {
 	text    string
 }
 
-func (f *neutralPromptFixture) Prompt(_ context.Context, _ store.AgentTurnLease, _ store.AgentSession, text string, _ agentevent.Sink) (agent.Outcome, error) {
+func (f *neutralPromptFixture) Prompt(_ context.Context, _ store.AgentSession, text string, _ agentevent.Sink) (agent.Outcome, error) {
 	f.text = text
 	return f.outcome, nil
 }

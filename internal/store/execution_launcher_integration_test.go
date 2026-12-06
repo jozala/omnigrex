@@ -22,7 +22,7 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/runtime/pi"
 	"github.com/jozala/omnigrex/internal/runtime/profile"
-	"github.com/jozala/omnigrex/internal/runtime/session"
+	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/turnconfig"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -141,7 +141,7 @@ WHERE agent_turn_id = $1 AND execution_epoch = $2`, lease.ID, lease.ExecutionEpo
 	if err := database.BindExecutionBackend(ctx, states.Binding()); err != nil {
 		t.Fatal(err)
 	}
-	launcher, err := agentturn.NewLauncher(agentturn.LauncherConfig{Store: database, Registry: registry, Workspace: workspaces, Gateway: singleConnectionGateway{}, Execution: factory, AgentAdapters: map[string]session.TurnAdapter{"pi-rpc/v2": adapter}, States: states, DeveloperCredentials: &integrationCredentialProvider{credential: "fixture-credential"}, ReviewerCredentials: &integrationCredentialProvider{credential: "fixture-credential"}, MemoryBytes: 512 << 20})
+	launcher, err := agentturn.NewLauncher(agentturn.LauncherConfig{Store: database, Registry: registry, Workspace: workspaces, Gateway: singleConnectionGateway{}, Execution: factory, AgentAdapters: map[string]agentturn.TurnAdapter{"pi-rpc/v2": adapter}, States: states, DeveloperCredentials: &integrationCredentialProvider{credential: "fixture-credential"}, ReviewerCredentials: &integrationCredentialProvider{credential: "fixture-credential"}, MemoryBytes: 512 << 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,19 +331,32 @@ func (singleConnectionAdapter) BuildProcess(p profile.Profile, key execution.Key
 	return (pi.TurnAdapter{}).BuildProcess(p, key, workflowID, memory, tools)
 }
 
-func (adapter singleConnectionAdapter) Prepare(context.Context, session.TurnPreparation) (session.TurnConnection, error) {
+func (adapter singleConnectionAdapter) Configure(context.Context, turnlaunch.Preparation) (turnlaunch.Connect, error) {
 	if adapter.prepareErr != nil {
 		return nil, adapter.prepareErr
 	}
-	return singleConnectionTurn{}, nil
+	return func(_ context.Context, identity agent.SessionIdentity) (agent.Connection, error) {
+		return singleConnectionTurn{runtimeSessionID: identity.RuntimeSessionID}, nil
+	}, nil
 }
 
-type singleConnectionTurn struct{}
+// singleConnectionTurn is prepared by the real Session coordination, whose
+// durable reservation and binding share the sole pool connection.
+type singleConnectionTurn struct{ runtimeSessionID string }
 
-func (singleConnectionTurn) Prompt(context.Context, store.AgentTurnLease, store.AgentSession, string, agentevent.Sink) (agent.Outcome, error) {
+func (turn singleConnectionTurn) Prepare(context.Context) (agent.Ready, error) {
+	return agent.Ready{RuntimeSessionID: turn.runtimeSessionID, Capabilities: json.RawMessage(`{"history_replay":true,"session_continuation":true,"state_format":"pi-session/v3"}`)}, nil
+}
+func (turn singleConnectionTurn) PreparedSessionID() string { return turn.runtimeSessionID }
+func (singleConnectionTurn) Replay(context.Context, agent.HistoryCursor, agentevent.Sink) (agent.HistoryCursor, error) {
+	return agent.HistoryCursor{}, errors.New("unexpected fixture replay")
+}
+func (singleConnectionTurn) SetAgentEventContext(agentevent.Context) {}
+func (singleConnectionTurn) Prompt(context.Context, string, agentevent.Sink) (agent.Outcome, error) {
 	return agent.Outcome{Status: agent.Rejected}, errors.New("unexpected fixture prompt")
 }
-func (singleConnectionTurn) Close() error { return nil }
+func (singleConnectionTurn) Cancel(context.Context) error { return nil }
+func (singleConnectionTurn) Close() error                 { return nil }
 
 func (singleConnectionWorkspace) WithParticipantStorageWriter(ctx context.Context, _ string, operation func(context.Context) error) error {
 	return operation(ctx)

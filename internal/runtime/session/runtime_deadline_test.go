@@ -10,7 +10,6 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
-	"github.com/jozala/omnigrex/internal/store"
 )
 
 type timedDiagnosticConnection struct {
@@ -31,25 +30,24 @@ func (c *timedDiagnosticConnection) CompletePreparation(err error) error {
 	return err
 }
 
-type blockingDiagnosticBinding struct{ *diagnosticBindingStore }
+type blockingDiagnosticTurn struct{ diagnosticTurn }
 
-func (b blockingDiagnosticBinding) BindAgentSessionRuntime(ctx context.Context, _ store.AgentTurnLease, _ agent.Ready) (store.AgentSession, error) {
+func (b blockingDiagnosticTurn) BindRuntime(ctx context.Context, _ agent.Ready) (Record, error) {
 	<-ctx.Done()
-	return store.AgentSession{}, ctx.Err()
+	return Record{}, ctx.Err()
 }
 
 func TestRuntimeCoordinatorRetainsAdapterDeadlineThroughDurableBinding(t *testing.T) {
 	id, participant, turnID := uuid.NewString(), uuid.NewString(), uuid.NewString()
-	s := store.AgentSession{ID: id, AgentParticipantID: participant, Status: store.AgentSessionCreating, ControlOwner: store.SessionControlAutomation, ControlRevision: 1, NextExecutionEpoch: 2, RuntimeImageDigest: "diagnostic", RuntimeProfileContentSHA256: "diagnostic"}
-	lease := store.AgentTurnLease{AgentTurn: store.AgentTurn{ID: turnID, AgentSessionID: id, AgentParticipantID: participant, ExecutionEpoch: 1}}
-	lease.ControlRevision = 1
-	lease.JobLease.AgentTurnID, lease.JobLease.AgentSessionID, lease.JobLease.AgentParticipantID, lease.JobLease.ExecutionEpoch = turnID, id, participant, 1
+	s := Record{ID: id, ParticipantID: participant, Status: StatusCreating, ControlOwner: ControlAutomation, ControlRevision: 1, NextExecutionEpoch: 2, RuntimeImageDigest: "diagnostic", RuntimeProfileContentSHA256: "diagnostic"}
+	authority := execution.TurnAuthority{Key: execution.Key{AssignmentID: participant, AgentSessionID: id, AgentTurnID: turnID, ExecutionEpoch: 1}, ControlRevision: 1}
 	ref := execution.StateRef{ID: participant, ParticipantID: participant, SessionID: id, Backend: execution.BackendBinding{Family: "diagnostic", Version: 1, Namespace: uuid.NewString()}, Format: "pi-session/v3", RuntimeProfileSHA256: "diagnostic", Image: "diagnostic"}
 	connection := &timedDiagnosticConnection{deadline: time.Now().Add(50 * time.Millisecond)}
 	connection.Connection = diagnosticConnectionID{id: id}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	_, err := NewRuntimeCoordinator(blockingDiagnosticBinding{&diagnosticBindingStore{session: s}}).Prepare(ctx, RuntimePrepareRequest{Session: s, State: ref, Lease: lease, Connect: func(context.Context, agent.SessionIdentity) (agent.Connection, error) { return connection, nil }})
+	turn := blockingDiagnosticTurn{(&diagnosticLedger{session: s}).turn(authority)}
+	_, err := NewRuntimeCoordinator(turn, Correlation{}).Prepare(ctx, RuntimePrepareRequest{Session: s, State: ref, Connect: func(context.Context, agent.SessionIdentity) (agent.Connection, error) { return connection, nil }})
 	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(connection.completed, context.DeadlineExceeded) || !connection.closed || ctx.Err() != nil {
 		t.Fatalf("durable binding exceeded adapter deadline or connection remained open: %v, completed=%v, closed=%t, parent=%v", err, connection.completed, connection.closed, ctx.Err())
 	}

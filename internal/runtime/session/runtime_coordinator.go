@@ -9,49 +9,33 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
-	"github.com/jozala/omnigrex/internal/store"
 )
-
-// RuntimeBindingStore owns identity reservations, control and admission. Agent
-// implementations never receive these database operations or lease authority.
-type RuntimeBindingStore interface {
-	ValidateTurnFence(context.Context, store.AgentTurnLease) error
-	ReserveAgentSessionRuntime(context.Context, store.AgentTurnLease) (store.AgentSession, error)
-	BindAgentSessionRuntime(context.Context, store.AgentTurnLease, agent.Ready) (store.AgentSession, error)
-	MarkAgentTurnStateInitialized(context.Context, store.AgentTurnLease, execution.StateRef) error
-	ValidateRuntimeSessionPromptFence(context.Context, store.AgentTurnLease, string) error
-	AcquireHumanPromptLease(context.Context, string, int64, string, time.Duration) (store.HumanPromptLease, error)
-	HeartbeatHumanPromptLease(context.Context, store.HumanPromptLease, time.Duration) error
-	ReleaseHumanPromptLease(context.Context, store.HumanPromptLease) error
-}
 
 // RuntimeConnect installs exact ephemeral inputs only after durable admission.
 // Environment stop/removal and exclusive state attachment belong to its owner.
 type RuntimeConnect func(context.Context, agent.SessionIdentity) (agent.Connection, error)
 
 type RuntimePrepareRequest struct {
-	Lease   store.AgentTurnLease
-	Session store.AgentSession
+	Session Record
 	State   execution.StateRef
 	Connect RuntimeConnect
 }
 
 type RuntimeResult struct {
-	Session     store.AgentSession
+	Session     Record
 	Connection  agent.Connection
 	Disposition Disposition
 }
 
 type RuntimePromptRequest struct {
-	Lease      store.AgentTurnLease
-	Session    store.AgentSession
+	Session    Record
 	Connection agent.Connection
 	Text       string
 	Sink       agentevent.Sink
 }
 
 type RuntimeHumanPromptRequest struct {
-	Session           store.AgentSession
+	Session           Record
 	Connect           RuntimeConnect
 	Text              string
 	Sink              agentevent.Sink
@@ -59,33 +43,39 @@ type RuntimeHumanPromptRequest struct {
 	HeartbeatInterval time.Duration
 }
 
-type RuntimeCoordinator struct{ store RuntimeBindingStore }
+// RuntimeCoordinator coordinates the runtime Session of one Turn execution
+// under the authority its TurnSession is bound to. Agent implementations never
+// receive these durable operations or the authority.
+type RuntimeCoordinator struct {
+	turn        TurnSession
+	correlation Correlation
+}
 
-func NewRuntimeCoordinator(bindingStore RuntimeBindingStore) *RuntimeCoordinator {
-	return &RuntimeCoordinator{store: bindingStore}
+func NewRuntimeCoordinator(turn TurnSession, correlation Correlation) *RuntimeCoordinator {
+	return &RuntimeCoordinator{turn: turn, correlation: correlation}
 }
 
 // Prepare reserves identity before calling the adapter, and revalidates the
 // fence before adopting its result. It never authorizes or submits a prompt.
 func (c *RuntimeCoordinator) Prepare(ctx context.Context, request RuntimePrepareRequest) (result RuntimeResult, err error) {
-	if c == nil || c.store == nil || request.Connect == nil {
+	if c == nil || c.turn == nil || request.Connect == nil {
 		return RuntimeResult{}, errors.New("prepare Agent Session: dependency is nil")
 	}
-	s, lease, ref := request.Session, request.Lease, request.State
-	if !runtimeTurnIdentity(s, lease) || s.NextExecutionEpoch-1 != lease.ExecutionEpoch || s.Status != store.AgentSessionCreating && s.Status != store.AgentSessionActive {
+	s, authority, ref := request.Session, c.turn.Authority(), request.State
+	if !runtimeTurnIdentity(s, authority) || s.NextExecutionEpoch-1 != authority.Key.ExecutionEpoch || s.Status != StatusCreating && s.Status != StatusActive {
 		return RuntimeResult{}, ErrTurnIdentityMismatch
 	}
-	if ref.Validate() != nil || ref.ParticipantID != s.AgentParticipantID || ref.SessionID != s.ID || ref.RuntimeProfileSHA256 != s.RuntimeProfileContentSHA256 || ref.Image != s.RuntimeImageDigest {
+	if ref.Validate() != nil || ref.ParticipantID != s.ParticipantID || ref.SessionID != s.ID || ref.RuntimeProfileSHA256 != s.RuntimeProfileContentSHA256 || ref.Image != s.RuntimeImageDigest {
 		return RuntimeResult{}, ErrStatePathMismatch
 	}
-	reserved, err := c.store.ReserveAgentSessionRuntime(ctx, lease)
+	reserved, err := c.turn.ReserveRuntime(ctx)
 	if err != nil {
 		return RuntimeResult{}, err
 	}
 	if reserved.ID != s.ID || reserved.RuntimeSessionID == "" {
 		return RuntimeResult{}, agent.ErrSession
 	}
-	if err := c.store.ValidateTurnFence(ctx, lease); err != nil {
+	if err := c.turn.Validate(ctx); err != nil {
 		return RuntimeResult{}, err
 	}
 	connection, err := request.Connect(ctx, agent.SessionIdentity{AgentSessionID: reserved.ID, RuntimeSessionID: reserved.RuntimeSessionID, MustExist: len(reserved.RuntimeCapabilities) != 0})
@@ -117,7 +107,7 @@ func (c *RuntimeCoordinator) Prepare(ctx context.Context, request RuntimePrepare
 			_ = connection.Close()
 		}
 	}()
-	connection.SetAgentEventContext(runtimeEventContext(lease, reserved))
+	connection.SetAgentEventContext(c.eventContext(authority, reserved))
 	ready, err := connection.Prepare(ctx)
 	if err != nil {
 		return RuntimeResult{}, err
@@ -125,14 +115,14 @@ func (c *RuntimeCoordinator) Prepare(ctx context.Context, request RuntimePrepare
 	if ready.RuntimeSessionID != reserved.RuntimeSessionID {
 		return RuntimeResult{}, agent.ErrSession
 	}
-	if err := c.store.ValidateTurnFence(ctx, lease); err != nil {
+	if err := c.turn.Validate(ctx); err != nil {
 		return RuntimeResult{}, err
 	}
-	bound, err := c.store.BindAgentSessionRuntime(ctx, lease, ready)
+	bound, err := c.turn.BindRuntime(ctx, ready)
 	if err != nil {
 		return RuntimeResult{}, err
 	}
-	if err := c.store.MarkAgentTurnStateInitialized(ctx, lease, ref); err != nil {
+	if err := c.turn.MarkStateInitialized(ctx, ref); err != nil {
 		return RuntimeResult{}, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -143,31 +133,48 @@ func (c *RuntimeCoordinator) Prepare(ctx context.Context, request RuntimePrepare
 }
 
 func (c *RuntimeCoordinator) Prompt(ctx context.Context, request RuntimePromptRequest) (agent.Outcome, error) {
-	if c == nil || c.store == nil || request.Connection == nil {
+	if c == nil || c.turn == nil || request.Connection == nil {
 		return agent.Outcome{Status: agent.Rejected}, agent.ErrNotReady
 	}
 	if _, bounded := ctx.Deadline(); !bounded {
 		return agent.Outcome{Status: agent.Rejected}, errors.New("Agent Turn prompt requires a deadline")
 	}
-	if !runtimeTurnIdentity(request.Session, request.Lease) || request.Session.Status != store.AgentSessionActive || request.Session.RuntimeSessionID == "" {
+	authority := c.turn.Authority()
+	if !runtimeTurnIdentity(request.Session, authority) || request.Session.Status != StatusActive || request.Session.RuntimeSessionID == "" {
 		return agent.Outcome{Status: agent.Rejected}, ErrTurnIdentityMismatch
 	}
 	if request.Connection.PreparedSessionID() != request.Session.RuntimeSessionID {
 		return agent.Outcome{Status: agent.Rejected}, agent.ErrSession
 	}
-	if err := c.store.ValidateRuntimeSessionPromptFence(ctx, request.Lease, request.Session.RuntimeSessionID); err != nil {
+	if err := c.turn.ValidatePromptFence(ctx, request.Session.RuntimeSessionID); err != nil {
 		return agent.Outcome{Status: agent.Rejected}, err
 	}
-	request.Connection.SetAgentEventContext(runtimeEventContext(request.Lease, request.Session))
+	request.Connection.SetAgentEventContext(c.eventContext(authority, request.Session))
 	return request.Connection.Prompt(ctx, request.Text, request.Sink)
+}
+
+func (c *RuntimeCoordinator) eventContext(authority execution.TurnAuthority, s Record) agentevent.Context {
+	return agentevent.Context{WorkflowID: c.correlation.WorkflowID, RetryOfTurnID: c.correlation.RetryOfTurnID, AssignmentID: s.ParticipantID, AgentSessionID: s.ID, TurnID: authority.Key.AgentTurnID, ExecutionEpoch: uint64(authority.Key.ExecutionEpoch), ControlRevision: uint64(authority.ControlRevision)}
+}
+
+func runtimeTurnIdentity(s Record, authority execution.TurnAuthority) bool {
+	return s.ID != "" && s.ID == authority.Key.AgentSessionID && s.ParticipantID != "" && s.ParticipantID == authority.Key.AssignmentID && s.ControlOwner == ControlAutomation && s.ControlRevision > 0 && s.ControlRevision == authority.ControlRevision && authority.Key.ExecutionEpoch > 0
+}
+
+// HumanPromptCoordinator admits human prompts to retained Sessions under human
+// control through a durable HumanPromptAdmission.
+type HumanPromptCoordinator struct{ admission HumanPromptAdmission }
+
+func NewHumanPromptCoordinator(admission HumanPromptAdmission) *HumanPromptCoordinator {
+	return &HumanPromptCoordinator{admission: admission}
 }
 
 // HumanPrompt holds one durable admission from exact reopening through complete
 // replay and prompt settlement. Uncertain execution preserves its token, denying
 // another writer until the execution owner establishes a stopped boundary.
-func (c *RuntimeCoordinator) HumanPrompt(ctx context.Context, request RuntimeHumanPromptRequest) (agent.Outcome, error) {
+func (c *HumanPromptCoordinator) HumanPrompt(ctx context.Context, request RuntimeHumanPromptRequest) (agent.Outcome, error) {
 	s := request.Session
-	if c == nil || c.store == nil || request.Connect == nil || request.Sink == nil || s.ID == "" || s.RuntimeSessionID == "" || s.ControlRevision <= 0 || s.ControlOwner != store.SessionControlHuman || s.Status != store.AgentSessionActive && s.Status != store.AgentSessionRetained {
+	if c == nil || c.admission == nil || request.Connect == nil || request.Sink == nil || s.ID == "" || s.RuntimeSessionID == "" || s.ControlRevision <= 0 || s.ControlOwner != ControlHuman || s.Status != StatusActive && s.Status != StatusRetained {
 		return agent.Outcome{Status: agent.Rejected}, ErrHumanPromptIdentityMismatch
 	}
 	if _, bounded := ctx.Deadline(); !bounded {
@@ -177,15 +184,18 @@ func (c *RuntimeCoordinator) HumanPrompt(ctx context.Context, request RuntimeHum
 	if err != nil {
 		return agent.Outcome{Status: agent.Rejected}, err
 	}
-	lease, err := c.store.AcquireHumanPromptLease(ctx, s.ID, s.ControlRevision, s.RuntimeSessionID, duration)
+	lease, err := c.admission.AcquireHumanPromptLease(ctx, s.ID, s.ControlRevision, s.RuntimeSessionID, duration)
 	if err != nil {
 		return agent.Outcome{Status: agent.Rejected}, err
+	}
+	if lease == nil {
+		return agent.Outcome{Status: agent.Rejected}, errors.New("human prompt admission returned no lease")
 	}
 	workCtx, cancel := context.WithCancelCause(ctx)
 	heartbeatCtx, stopHeartbeat := context.WithCancel(workCtx)
 	done := make(chan error, 1)
 	go func() {
-		err := heartbeatHumanPromptLease(heartbeatCtx, c.store, lease, duration, interval)
+		err := heartbeatHumanPromptLease(heartbeatCtx, lease, duration, interval)
 		if err != nil {
 			cancel(err)
 		}
@@ -200,7 +210,7 @@ func (c *RuntimeCoordinator) HumanPrompt(ctx context.Context, request RuntimeHum
 		operationErr = agent.ErrNotReady
 	}
 	if operationErr == nil {
-		connection.SetAgentEventContext(agentevent.Context{AssignmentID: s.AgentParticipantID, AgentSessionID: s.ID, ControlRevision: uint64(s.ControlRevision)})
+		connection.SetAgentEventContext(agentevent.Context{AssignmentID: s.ParticipantID, AgentSessionID: s.ID, ControlRevision: uint64(s.ControlRevision)})
 		var ready agent.Ready
 		ready, operationErr = connection.Prepare(workCtx)
 		if operationErr == nil && ready.RuntimeSessionID != s.RuntimeSessionID {
@@ -217,7 +227,7 @@ func (c *RuntimeCoordinator) HumanPrompt(ctx context.Context, request RuntimeHum
 			_, operationErr = connection.Replay(workCtx, agent.HistoryCursor{}, request.Sink)
 		}
 		if operationErr == nil {
-			operationErr = c.store.HeartbeatHumanPromptLease(workCtx, lease, duration)
+			operationErr = lease.Heartbeat(workCtx, duration)
 		}
 		if operationErr == nil {
 			outcome, operationErr = connection.Prompt(workCtx, request.Text, request.Sink)
@@ -233,16 +243,8 @@ func (c *RuntimeCoordinator) HumanPrompt(ctx context.Context, request RuntimeHum
 	}
 	releaseCtx, stopRelease := context.WithTimeout(context.WithoutCancel(ctx), humanPromptReleaseTimeout)
 	defer stopRelease()
-	if err := c.store.ReleaseHumanPromptLease(releaseCtx, lease); err != nil {
+	if err := lease.Release(releaseCtx); err != nil {
 		operationErr = errors.Join(operationErr, err, ErrHumanPromptOutcomeUncertain)
 	}
 	return outcome, operationErr
-}
-
-func runtimeTurnIdentity(s store.AgentSession, lease store.AgentTurnLease) bool {
-	return s.ID != "" && s.ID == lease.AgentSessionID && s.AgentParticipantID != "" && s.AgentParticipantID == lease.AgentParticipantID && s.ControlOwner == store.SessionControlAutomation && s.ControlRevision > 0 && s.ControlRevision == lease.ControlRevision && lease.ExecutionEpoch > 0 && lease.JobLease.AgentSessionID == s.ID && lease.JobLease.AgentParticipantID == s.AgentParticipantID && lease.JobLease.AgentTurnID == lease.ID && lease.JobLease.ExecutionEpoch == lease.ExecutionEpoch
-}
-
-func runtimeEventContext(lease store.AgentTurnLease, s store.AgentSession) agentevent.Context {
-	return agentevent.Context{WorkflowID: lease.JobLease.WorkflowID, RetryOfTurnID: lease.RetryOfTurnID, AssignmentID: s.AgentParticipantID, AgentSessionID: s.ID, TurnID: lease.ID, ExecutionEpoch: uint64(lease.ExecutionEpoch), ControlRevision: uint64(lease.ControlRevision)}
 }
