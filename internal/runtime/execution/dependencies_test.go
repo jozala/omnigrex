@@ -57,6 +57,10 @@ func TestSessionAndPiGraphsDoNotReachStoreWorkflowOrSessionOwner(t *testing.T) {
 		internal + "runtime/session": {internal + "store", internal + "workflow", internal + "github"},
 		internal + "runtime/pi":      {internal + "store", internal + "runtime/session", internal + "github"},
 	}
+	// Application Profile and instruction composition stay with the execution
+	// owner and the legacy launch materializer, never Session coordination.
+	forbidden[internal+"runtime/session"] = append(forbidden[internal+"runtime/session"],
+		internal+"agentinstructions", internal+"agentprofile", internal+"role", internal+"runtime/profile")
 	reported := map[string]bool{}
 	for _, target := range []struct{ os, arch string }{{"darwin", "arm64"}, {"linux", "amd64"}, {"linux", "arm64"}} {
 		for _, tags := range []string{"", "integration", "microsandbox", "integration,microsandbox"} {
@@ -172,6 +176,12 @@ func boundaryImportForbidden(owner, dependency string) bool {
 	if packageFamily(owner, "runtime/session") && (packageFamily(dependency, internal+"store") || packageFamily(dependency, internal+"workflow")) {
 		return true
 	}
+	// Session coordination never interprets application Profiles, Role
+	// policy, Runtime Profiles, or composed instructions.
+	if packageFamily(owner, "runtime/session") && (packageFamily(dependency, internal+"agentinstructions") || packageFamily(dependency, internal+"agentprofile") ||
+		packageFamily(dependency, internal+"role") || packageFamily(dependency, internal+"runtime/profile")) {
+		return true
+	}
 	// The execution owner, not Pi, constructs Session coordination. Only the Pi
 	// adapter package itself is held to this rule; its fixture command is a
 	// composition root.
@@ -221,6 +231,11 @@ func TestBoundaryRulesRejectLeakageAndPermitOwnedComposition(t *testing.T) {
 		{"runtime/session", "github.com/jozala/omnigrex/internal/store/migrations", true},
 		{"runtime/session", "github.com/jozala/omnigrex/internal/workflow", true},
 		{"runtime/session", "github.com/jozala/omnigrex/internal/runtime/execution", false},
+		{"runtime/session", "github.com/jozala/omnigrex/internal/agentinstructions", true},
+		{"runtime/session", "github.com/jozala/omnigrex/internal/agentprofile", true},
+		{"runtime/session", "github.com/jozala/omnigrex/internal/role", true},
+		{"runtime/session", "github.com/jozala/omnigrex/internal/runtime/profile", true},
+		{"runtime/session", "github.com/jozala/omnigrex/internal/runtime/agent", false},
 		{"runtime/pi", "github.com/jozala/omnigrex/internal/store", true},
 		{"runtime/pi", "github.com/jozala/omnigrex/internal/runtime/session", true},
 		{"runtime/pi", "github.com/jozala/omnigrex/internal/runtime/agent", false},

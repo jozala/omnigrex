@@ -244,6 +244,21 @@ func TestLauncherLaunchesInitialDeveloperFromDefaultBranchUnderEpochFence(t *tes
 	}
 }
 
+func TestLaunchedConnectionRefusesPromptAfterBoundAuthorityIsLost(t *testing.T) {
+	operations := []string{}
+	handle, resources := launchRuntimeForCleanupTest(t, &operations, nil)
+	t.Cleanup(func() { _ = handle.Cleanup(context.Background()) })
+	resources.store.sessionAuthorityLost = true
+	active := resources.store.execution.Session
+	active.Status, active.RuntimeSessionID = store.AgentSessionActive, active.ID
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	outcome, err := handle.AgentConnection().Prompt(ctx, active, "must-not-run", agentevent.NoopSink{})
+	if !errors.Is(err, execution.ErrAuthorityLost) || outcome.Status != agent.Rejected || outcome.Admitted || resources.client.prompts != 0 {
+		t.Fatalf("Prompt() after authority loss = (%#v, %v), runtime prompts = %d", outcome, err, resources.client.prompts)
+	}
+}
+
 func TestLauncherInjectsApprovedDiskBackedPathsIntoTurn(t *testing.T) {
 	operations := []string{}
 	runtimeProfile := runtimeLauncherProfile(t)
@@ -1740,6 +1755,7 @@ type runtimeStore struct {
 	sessionLease           store.AgentTurnLease
 	sessionKey             execution.Key
 	sessionState           execution.StateRef
+	sessionAuthorityLost   bool
 }
 
 func (database *runtimeStore) RecordAgentTurnUnpromptedCleanup(ctx context.Context, lease store.AgentTurnLease) error {
@@ -2212,7 +2228,13 @@ func (database *runtimeStore) AgentTurnSession(lease store.AgentTurnLease, key e
 }
 
 func (s *runtimeTurnSession) Authority() execution.TurnAuthority { return s.authority }
-func (*runtimeTurnSession) Validate(context.Context) error       { return nil }
+func (s *runtimeTurnSession) Validate(context.Context) error     { return s.authorityErr() }
+func (s *runtimeTurnSession) authorityErr() error {
+	if s.database.sessionAuthorityLost {
+		return fmt.Errorf("fake Turn fence lost: %w", execution.ErrAuthorityLost)
+	}
+	return nil
+}
 func (s *runtimeTurnSession) ReserveRuntime(context.Context) (session.Record, error) {
 	record := s.database.execution.Session.SessionRecord()
 	record.RuntimeSessionID = record.ID
@@ -2227,7 +2249,9 @@ func (s *runtimeTurnSession) MarkStateInitialized(_ context.Context, ref executi
 	s.database.sessionState = ref
 	return nil
 }
-func (*runtimeTurnSession) ValidatePromptFence(context.Context, string) error { return nil }
+func (s *runtimeTurnSession) ValidatePromptFence(context.Context, string) error {
+	return s.authorityErr()
+}
 
 func runtimeAdapters(adapter agentturn.TurnAdapter) map[string]agentturn.TurnAdapter {
 	return map[string]agentturn.TurnAdapter{"pi-rpc/v2": adapter}
