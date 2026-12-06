@@ -662,6 +662,112 @@ func TestLauncherRejectsRuntimeProfileDriftBeforeWorkspaceSideEffects(t *testing
 	}
 }
 
+func TestLauncherRejectsExecutionContextNotBoundToTheLeaseBeforeRuntimeResolution(t *testing.T) {
+	proposal := &store.AgentTurnChangeProposal{
+		ID: "60000000-0000-4000-8000-000000000001", PullRequestID: 61, PullRequestNumber: 23,
+		BaseRef: "trunk", HeadRef: "feature", HeadSHA: runtimeTestPRHeadSHA,
+	}
+	for _, testCase := range []struct {
+		name     string
+		role     workflow.Role
+		proposal *store.AgentTurnChangeProposal
+		mutate   func(*store.AgentTurnExecutionContext, *store.AgentTurnLease)
+	}{
+		{name: "Workflow", role: workflow.RoleDeveloper, mutate: func(execution *store.AgentTurnExecutionContext, _ *store.AgentTurnLease) {
+			execution.WorkflowID = "70000000-0000-4000-8000-000000000099"
+		}},
+		{name: "Session epoch", role: workflow.RoleDeveloper, mutate: func(execution *store.AgentTurnExecutionContext, _ *store.AgentTurnLease) {
+			execution.Session.NextExecutionEpoch++
+		}},
+		{name: "Issue", role: workflow.RoleDeveloper, mutate: func(execution *store.AgentTurnExecutionContext, _ *store.AgentTurnLease) {
+			execution.Issue.Number = 0
+		}},
+		{name: "unbound Change Proposal in lease", role: workflow.RoleDeveloper, mutate: func(_ *store.AgentTurnExecutionContext, lease *store.AgentTurnLease) {
+			lease.ExpectedHeadSHA = runtimeTestPRHeadSHA
+		}},
+		{name: "Change Proposal head", role: workflow.RoleReviewer, proposal: proposal, mutate: func(execution *store.AgentTurnExecutionContext, _ *store.AgentTurnLease) {
+			changed := *execution.ChangeProposal
+			changed.HeadSHA = strings.Repeat("d", 40)
+			execution.ChangeProposal = &changed
+		}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			operations := []string{}
+			runtimeProfile := runtimeLauncherProfile(t)
+			execution, lease := runtimeExecutionContext(t, runtimeProfile, testCase.role, testCase.proposal)
+			testCase.mutate(&execution, &lease)
+			launcher := runtimeLauncher(t, legacyLaunchConfig{
+				Store:     &runtimeStore{operations: &operations, execution: execution},
+				Registry:  &runtimeRegistry{operations: &operations, runtimeProfile: runtimeProfile},
+				Workspace: &runtimeWorkspace{operations: &operations}, Gateway: &runtimeGateway{operations: &operations},
+				Execution: &runtimeEngineFactory{operations: &operations},
+			})
+
+			handle, err := launcher.Launch(context.Background(), legacyLaunchRequest{
+				Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/acme/widgets.git",
+				DefaultBranchName: "trunk", DefaultBranchSHA: runtimeTestDefaultSHA, InitialFeatureBranch: "omnigrex/issue-17",
+				RepositoryCredential: runtimeTestCredential, ProviderCredentialJSON: json.RawMessage(`{"openai":{"apiKey":"provider-secret"}}`),
+			})
+			if handle != nil || !errors.Is(err, turnexecution.ErrRuntimeBinding) {
+				t.Fatalf("Launch() = (%v, %v), want ErrRuntimeBinding", handle, err)
+			}
+			if !reflect.DeepEqual(operations, []string{"fence", "execution"}) {
+				t.Fatalf("dependency operations = %v, want no Runtime Profile resolution or side effect", operations)
+			}
+		})
+	}
+}
+
+func TestLauncherRejectsLaunchIntentForAnotherExecutionBeforeWorkspaceSideEffects(t *testing.T) {
+	for name, mutate := range map[string]func(*execution.Key){
+		"execution epoch":         func(key *execution.Key) { key.ExecutionEpoch++ },
+		"Runtime Profile version": func(key *execution.Key) { key.RuntimeProfileVersion = "different" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			operations := []string{}
+			runtimeProfile := runtimeLauncherProfile(t)
+			executionContext, lease := runtimeExecutionContext(t, runtimeProfile, workflow.RoleDeveloper, nil)
+			launcher := runtimeLauncher(t, legacyLaunchConfig{
+				Store:     &runtimeStore{operations: &operations, execution: executionContext},
+				Registry:  &runtimeRegistry{operations: &operations, runtimeProfile: runtimeProfile},
+				Workspace: &runtimeWorkspace{operations: &operations}, Gateway: &runtimeGateway{operations: &operations},
+				Execution: &runtimeEngineFactory{operations: &operations},
+			})
+			claim, err := launcher.turns.Bind(lease)
+			if err != nil {
+				t.Fatal(err)
+			}
+			handle, err := launcher.launcher.Launch(context.Background(), turnexecution.LaunchRequest{
+				Turn: foreignAuthorityTurn{Turn: claim.Turn, mutate: mutate}, Application: claim.Application, LeaseDuration: time.Minute,
+				Repository: turnexecution.Repository{
+					URL: "https://github.example/acme/widgets.git", Credential: runtimeTestCredential,
+					DefaultBranch: "trunk", DefaultRevision: runtimeTestDefaultSHA, InitialBranch: "omnigrex/issue-17",
+				},
+				ProviderCredentialJSON: json.RawMessage(`{"openai":{"apiKey":"provider-secret"}}`),
+			})
+			if handle != nil || !errors.Is(err, turnexecution.ErrRuntimeBinding) || !strings.Contains(err.Error(), "launch intent execution identity") {
+				t.Fatalf("Launch() = (%v, %v), want labelled ErrRuntimeBinding", handle, err)
+			}
+			if !reflect.DeepEqual(operations, []string{"fence", "execution", "profile"}) {
+				t.Fatalf("dependency operations = %v, want no workspace, authority, or Runtime Process side effect", operations)
+			}
+		})
+	}
+}
+
+// foreignAuthorityTurn holds live authority over an execution other than the
+// one its application intends to launch.
+type foreignAuthorityTurn struct {
+	turnexecution.Turn
+	mutate func(*execution.Key)
+}
+
+func (turn foreignAuthorityTurn) Authority() execution.TurnAuthority {
+	authority := turn.Turn.Authority()
+	turn.mutate(&authority.Key)
+	return authority
+}
+
 func TestLauncherRejectsReviewerControlPathOverrideBeforeStartingDocker(t *testing.T) {
 	operations := []string{}
 	runtimeProfile := runtimeLauncherProfile(t)

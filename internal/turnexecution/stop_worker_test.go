@@ -161,7 +161,7 @@ func TestStopWorkerCapturesAfterConfirmedStopBeforeRemovalAndReviewerDiscard(t *
 	if processed, err := worker.ProcessNext(context.Background()); !processed || err != nil {
 		t.Fatalf("ProcessNext() = (%t, %v)", processed, err)
 	}
-	if !reflect.DeepEqual(operations, []string{"stop", "capture", "remove", "discard"}) {
+	if !reflect.DeepEqual(operations, []string{"stop", "capture", "remove", "scratch", "discard"}) {
 		t.Fatalf("cleanup ordering = %v", operations)
 	}
 	wantKey := execution.Key{
@@ -311,6 +311,64 @@ func TestStopWorkerPreparationOnlyCleanupUsesDurableCaptureExemption(t *testing.
 				}
 			} else if len(cleaner.stopLabels) != 1 || cleaner.callCount() != 0 || workspaces.callCount() != 0 || durable.acknowledgements != 0 {
 				t.Fatal("stale capture exemption authorized cleanup")
+			}
+		})
+	}
+}
+
+func TestStopWorkerPreparationOnlyCleanupFenceLossRetainsRuntimeAndWorkspace(t *testing.T) {
+	lease := staleRuntimeLease()
+	durable := &stopWorkerStore{lease: &lease, cleanupFenceErr: errRecoveryFenceLost, cleanupContext: turnexecution.StopCleanup{
+		AssignmentID: lease.AgentParticipantID, DiscardWorkspace: true,
+	}}
+	durable.terminalCaptureRequired = func(staleRuntimeJob) (bool, error) { return false, nil }
+	cleaner := &recordingRuntimeCleaner{}
+	workspaces := &recordingWorkspaceDiscarder{}
+	worker := newStopWorkerWithWorkspace(t, durable, cleaner, workspaces, time.Second, time.Millisecond, time.Millisecond)
+
+	processed, err := worker.ProcessNext(context.Background())
+	if !processed || !errors.Is(err, errRecoveryFenceLost) || !strings.Contains(err.Error(), "validate preparation-only runtime cleanup") {
+		t.Fatalf("ProcessNext() = (%t, %v), want preparation-only cleanup fence loss", processed, err)
+	}
+	if len(cleaner.stopLabels) != 1 || cleaner.callCount() != 0 || len(workspaces.captureRequests) != 0 ||
+		len(workspaces.cleanedScratch) != 0 || workspaces.callCount() != 0 || durable.acknowledgements != 0 {
+		t.Fatalf("stale preparation-only proof authorized cleanup: stops %d, removals %d, captures %d, scratch %v, discards %d, acknowledgements %d",
+			len(cleaner.stopLabels), cleaner.callCount(), len(workspaces.captureRequests), workspaces.cleanedScratch, workspaces.callCount(), durable.acknowledgements)
+	}
+}
+
+func TestStopWorkerCleansTurnScratchAfterRemovalBeforeDiscardAndAcknowledgement(t *testing.T) {
+	lease := staleRuntimeLease()
+	failure := errors.New("scratch volume temporarily unavailable")
+	for _, scratchErr := range []error{nil, failure} {
+		t.Run(fmt.Sprint(scratchErr), func(t *testing.T) {
+			claimed := lease
+			operations := []string{}
+			durable := &stopWorkerStore{lease: &claimed, cleanupContext: turnexecution.StopCleanup{
+				AssignmentID: lease.AgentParticipantID, DiscardWorkspace: true,
+			}}
+			cleaner := &recordingRuntimeCleaner{operations: &operations}
+			workspaces := &recordingWorkspaceDiscarder{operations: &operations, scratchErr: scratchErr}
+			worker := newStopWorkerWithWorkspace(t, durable, cleaner, workspaces, time.Second, time.Millisecond, time.Millisecond)
+
+			processed, err := worker.ProcessNext(context.Background())
+			if !processed || !errors.Is(err, scratchErr) {
+				t.Fatalf("ProcessNext() = (%t, %v), want %v", processed, err, scratchErr)
+			}
+			if want := []string{lease.AgentParticipantID + "/" + lease.AgentTurnID}; !reflect.DeepEqual(workspaces.cleanedScratch, want) {
+				t.Fatalf("cleaned scratch = %v, want %v", workspaces.cleanedScratch, want)
+			}
+			if scratchErr == nil {
+				if !reflect.DeepEqual(operations, []string{"stop", "capture", "remove", "scratch", "discard"}) || durable.acknowledgements != 1 {
+					t.Fatalf("cleanup operations = %v, acknowledgements %d", operations, durable.acknowledgements)
+				}
+				return
+			}
+			if !strings.Contains(err.Error(), "clean recovered Agent Turn scratch") ||
+				!reflect.DeepEqual(operations, []string{"stop", "capture", "remove", "scratch"}) ||
+				durable.acknowledgements != 0 || durable.failureAcknowledgements != 1 {
+				t.Fatalf("failed scratch cleanup = %v, operations %v, acknowledgements (%d, %d)",
+					err, operations, durable.acknowledgements, durable.failureAcknowledgements)
 			}
 		})
 	}
@@ -908,6 +966,8 @@ type recordingWorkspaceDiscarder struct {
 	operations      *[]string
 	discardedRefs   []execution.WorkspaceRef
 	captureHook     func()
+	scratchErr      error
+	cleanedScratch  []string
 }
 
 func (discarder *recordingWorkspaceDiscarder) Capture(_ context.Context, request execution.CaptureRequest) (execution.CaptureRef, error) {
@@ -956,8 +1016,16 @@ func (discarder *recordingWorkspaceDiscarder) Discard(ctx context.Context, ref e
 	})
 }
 
-func (*recordingWorkspaceDiscarder) CleanupTurnPaths(ctx context.Context, _, _ string, fence workspace.WorkspaceFence) error {
-	return fence(ctx, func(context.Context) error { return nil })
+func (discarder *recordingWorkspaceDiscarder) CleanupTurnPaths(ctx context.Context, assignmentID, turnID string, fence workspace.WorkspaceFence) error {
+	return fence(ctx, func(context.Context) error {
+		discarder.mutex.Lock()
+		defer discarder.mutex.Unlock()
+		if discarder.operations != nil {
+			*discarder.operations = append(*discarder.operations, "scratch")
+		}
+		discarder.cleanedScratch = append(discarder.cleanedScratch, assignmentID+"/"+turnID)
+		return discarder.scratchErr
+	})
 }
 
 func (discarder *recordingWorkspaceDiscarder) callCount() int {

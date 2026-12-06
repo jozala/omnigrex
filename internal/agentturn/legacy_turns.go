@@ -44,6 +44,13 @@ type MCPRegistrar interface {
 	Register(legacyworkflow.Scope) (mcp.Registration, error)
 }
 
+// The legacy registrar issues the per-turn MCP authority whose lifecycle the
+// platform Launcher manages.
+var _ interface {
+	MCPRegistrar
+	turnexecution.CapabilityLifecycle
+} = (*legacyworkflow.Registrar)(nil)
+
 // LegacyLaunchInputs materializes the checked launch inputs of one legacy
 // launch. LegacyLaunchMaterializer is the production implementation.
 type LegacyLaunchInputs interface {

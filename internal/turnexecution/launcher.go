@@ -232,7 +232,7 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 	// The launch intent identifies the claimed execution itself; terminal
 	// evidence and Session coordination are bound to that same key.
 	if intent.Key != turn.Authority().Key {
-		return nil, ErrRuntimeBinding
+		return nil, fmt.Errorf("%w: launch intent execution identity", ErrRuntimeBinding)
 	}
 	if err := launcher.execution.CheckRequirements(runtimeRequirements(runtimeProfile)); err != nil {
 		return nil, fmt.Errorf("validate repository environment capabilities: %w", err)
