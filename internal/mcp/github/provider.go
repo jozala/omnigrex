@@ -71,10 +71,10 @@ type WorkspacePublisher interface {
 }
 
 type RequestReviewMutation struct {
-	Scope       TurnScope `json:"scope"`
-	OperationID string    `json:"operation_id"`
-	HeadSHA     string    `json:"head_sha"`
-	Summary     string    `json:"summary"`
+	Scope       TurnScope
+	OperationID string `json:"operation_id"`
+	HeadSHA     string `json:"head_sha"`
+	Summary     string `json:"summary"`
 }
 
 // WorkflowMutations performs orchestrator-owned mutations and returns credential-free durable JSON objects.

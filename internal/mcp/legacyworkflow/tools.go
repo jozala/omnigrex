@@ -91,11 +91,15 @@ func BindQuestionLimit(definition mcp.ToolDefinition, scope mcp.ToolScope) mcp.T
 type workflowMutation struct{}
 
 func (workflowMutation) PlanMutation(_ context.Context, invocation mcp.Invocation) (mcp.MutationMetadata, error) {
-	return clarification.WorkflowMutationMetadata(invocation.Scope), nil
+	return clarification.WorkflowMutationMetadata(invocation.Scope)
 }
 
 func (workflowMutation) RestoreMutationReplay(_ context.Context, invocation mcp.Invocation, source mcp.MutationReservation) error {
-	return mcp.ValidateReplaySource(invocation, source, clarification.WorkflowMutationMetadata(invocation.Scope), false)
+	expected, err := clarification.WorkflowMutationMetadata(invocation.Scope)
+	if err != nil {
+		return err
+	}
+	return mcp.ValidateReplaySource(invocation, source, expected, false)
 }
 
 type planningPorts interface {
@@ -145,7 +149,11 @@ func (tool planningCheckpointTool) Execute(ctx context.Context, invocation mcp.I
 	if json.Unmarshal(invocation.Arguments, &args) != nil {
 		return nil, mcp.ErrInvalidInvocation
 	}
-	workflowID := clarification.ScopeOf(invocation.Scope).WorkflowID
+	clarificationScope, err := clarification.ScopeOf(invocation.Scope)
+	if err != nil {
+		return nil, err
+	}
+	workflowID := clarificationScope.WorkflowID
 	operation := collaboration.Publication{WorkflowID: workflowID, Publisher: tool.channel.CollaborationPublisher(invocation), SaveArtifact: clarification.PublicationArtifacts(invocation), RejectCheckpoint: func(ctx context.Context, id, reason string) error {
 		rejections, ok := invocation.Ports.(planningRejectionPorts)
 		if !ok {
