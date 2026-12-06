@@ -750,8 +750,9 @@ func (store *Store) ListAgentTurnResultPublicationMutations(ctx context.Context,
 // AcknowledgeAgentTurnResultDeliveryFailure releases a failed delivery attempt
 // without marking the result consumed. While Issue closure owns the Turn, the
 // attempt is a wait that consumes no delivery budget. Exhausted delivery keeps
-// the result pending and its retries alive, and schedules one safety Human
-// Handoff. Delivery retries never touch Workflow budgets.
+// the result pending and its retries alive, schedules one safety Human
+// Handoff, and records one TERMINAL Workflow action failure as its diagnostic.
+// Delivery retries never touch Workflow budgets.
 func (store *Store) AcknowledgeAgentTurnResultDeliveryFailure(ctx context.Context, lease JobLease, cause error, retryDelay time.Duration) (AgentTurnResultDeliveryAcknowledgement, error) {
 	if cause == nil {
 		return AgentTurnResultDeliveryAcknowledgement{}, errors.New("acknowledge Agent Turn result delivery failure: cause is nil")

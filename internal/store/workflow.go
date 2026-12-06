@@ -1542,8 +1542,8 @@ WHERE id = $1 AND execution_epoch = $2 AND active`, guard.TurnID, int64(guard.Ep
 		}
 		return nil
 	}
-	if job.Status == JobSucceeded {
-		return retirePendingAgentTurnResultForHandoffTx(ctx, tx, turn)
+	if job.Status == JobSucceeded || job.Status == JobFailed {
+		return retireAgentTurnResultForHandoffTx(ctx, tx, turn, job)
 	}
 	if job.Status != JobLeased || job.LeaseToken == "" || job.AttemptCount <= 0 {
 		return ErrAgentTurnFenceLost
@@ -1594,31 +1594,39 @@ WHERE id = $1 AND stop_runtime_job_id = $2
 	return nil
 }
 
-// retirePendingAgentTurnResultForHandoffTx retires a published live result
-// that no consumer has interpreted when a Human Handoff takes the Turn, as
-// Issue closure does: delivery is cancelled, the checkpoint is kept as
-// evidence, the Turn is interrupted, and nothing is reduced. A result already
-// consumed or handed to corroboration is not pending, so the fence is lost.
-func retirePendingAgentTurnResultForHandoffTx(ctx context.Context, tx pgx.Tx, turn lockedTurn) error {
+// retireAgentTurnResultForHandoffTx retires the result of a Turn whose
+// execution already ended when a Human Handoff takes it, as Issue closure
+// does: a live or recovered result handed to terminal corroboration has its
+// verification cancelled, and a published live result that no consumer has
+// interpreted has its delivery cancelled. The checkpoint is kept as evidence,
+// the Turn is interrupted, and nothing is reduced. A result already consumed
+// is not pending, so the fence is lost.
+func retireAgentTurnResultForHandoffTx(ctx context.Context, tx pgx.Tx, turn lockedTurn, execution Job) error {
 	// The handoff's preceding action already closed admission and moved the
-	// pending Turn from SETTLING to CANCELLING.
+	// pending or corroborating Turn to CANCELLING.
 	if turn.Status != AgentTurnCancelling || turn.ownerToken != "" || turn.MutationAdmissionOpen {
 		return ErrAgentTurnFenceLost
 	}
-	var resultJobID string
-	err := tx.QueryRow(ctx, `
-SELECT result_job_id::text FROM agent_turn_results
-WHERE agent_turn_id = $1 AND execution_epoch = $2 AND recovery_job_id IS NULL`,
-		turn.ID, turn.ExecutionEpoch).Scan(&resultJobID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrAgentTurnFenceLost
-	}
-	if err != nil {
-		return fmt.Errorf("read Human Handoff Agent Turn result: %w", err)
-	}
-	retired, err := cancelAgentTurnResultDeliveryTx(ctx, tx, resultJobID, "Workflow Definition incompatible", ErrAgentTurnFenceLost)
+	retired, err := cancelPendingTerminalCorroborationTx(ctx, tx, turn.ID, turn.ExecutionEpoch, "Workflow Definition incompatible", ErrAgentTurnFenceLost)
 	if err != nil {
 		return err
+	}
+	if !retired && execution.Status == JobSucceeded {
+		var resultJobID string
+		err := tx.QueryRow(ctx, `
+SELECT result_job_id::text FROM agent_turn_results
+WHERE agent_turn_id = $1 AND execution_epoch = $2 AND recovery_job_id IS NULL`,
+			turn.ID, turn.ExecutionEpoch).Scan(&resultJobID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrAgentTurnFenceLost
+		}
+		if err != nil {
+			return fmt.Errorf("read Human Handoff Agent Turn result: %w", err)
+		}
+		retired, err = cancelAgentTurnResultDeliveryTx(ctx, tx, resultJobID, "Workflow Definition incompatible", ErrAgentTurnFenceLost)
+		if err != nil {
+			return err
+		}
 	}
 	if !retired {
 		return ErrAgentTurnFenceLost

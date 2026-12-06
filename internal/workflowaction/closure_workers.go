@@ -38,6 +38,7 @@ type ClosureStopStore interface {
 	GetClosureTurnRuntimeIdentity(context.Context, store.JobLease) (store.AgentTurnRuntimeIdentity, error)
 	AcknowledgeClosureTurnStopped(context.Context, store.JobLease) (store.ClosureSettlement, error)
 	AcknowledgeClosureActionFailure(context.Context, store.JobLease, error, bool, time.Duration) (store.WorkflowActionFailureAcknowledgement, error)
+	AcknowledgeClosureSettlementWait(context.Context, store.JobLease, time.Duration) (store.WorkflowActionFailureAcknowledgement, error)
 }
 
 // ClosureSettlementStore is the durable boundary for SETTLE_CLOSURE work.
@@ -133,6 +134,17 @@ func (worker *ClosureStopWorker) ProcessNext(ctx context.Context) (bool, error) 
 		return true, nil
 	}
 	if ctx.Err() != nil || staleClosureFence(operationErr) {
+		return true, operationErr
+	}
+	if errors.Is(operationErr, store.ErrClosureSettlementUnsettled) {
+		// Recovery fenced the source Turn and has not stopped it yet.
+		acknowledgement, acknowledgeErr := worker.store.AcknowledgeClosureSettlementWait(ctx, *lease, worker.retryDelay)
+		if acknowledgeErr != nil {
+			return true, errors.Join(operationErr, fmt.Errorf("acknowledge closure stop wait for recovery: %w", acknowledgeErr))
+		}
+		if acknowledgement.RetryScheduled {
+			return true, nil
+		}
 		return true, operationErr
 	}
 	_, acknowledgeErr := worker.store.AcknowledgeClosureActionFailure(ctx, *lease, operationErr, retryableClosureFailure(operationErr), worker.retryDelay)
