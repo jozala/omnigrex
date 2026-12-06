@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -15,7 +16,18 @@ var ErrAgentTurnPublicationConflict = errors.New("Agent Turn in-progress publica
 func (store *Store) ListParticipantPublicationMutations(ctx context.Context, lease AgentTurnLease) ([]MutationReservation, error) {
 	var mutations []MutationReservation
 	err := store.withLockedAgentTurnLeaseStatus(ctx, lease, "read Participant publication mutations", true, func(tx pgx.Tx, turn lockedTurn) error {
-		rows, err := tx.Query(ctx, `
+		var err error
+		mutations, err = listParticipantPublicationMutationsTx(ctx, tx, lease.JobLease.WorkflowID, lease.AgentParticipantID, lease.ID, turn.CreatedAt)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read Participant publication mutations: %w", err)
+	}
+	return mutations, nil
+}
+
+func listParticipantPublicationMutationsTx(ctx context.Context, tx pgx.Tx, workflowID, participantID, turnID string, turnCreatedAt time.Time) ([]MutationReservation, error) {
+	rows, err := tx.Query(ctx, `
 SELECT mutation.id::text, mutation.agent_turn_id::text, mutation.execution_epoch, mutation.invocation_number,
        COALESCE(mutation.operation_id, ''), mutation.tool_name, mutation.request, mutation.state,
        COALESCE(mutation.external_service, ''), COALESCE(mutation.external_resource_id, ''), COALESCE(mutation.expected_sha, ''), COALESCE(mutation.proposed_sha, ''), mutation.history_publication,
@@ -29,24 +41,20 @@ WHERE source_turn.workflow_id = $1 AND source_session.agent_participant_id = $2
   AND mutation.tool_name IN ('publish_changes', 'open_pr')
   AND mutation.state = 'SUCCEEDED'
 ORDER BY source_turn.created_at, mutation.invocation_number`,
-			lease.JobLease.WorkflowID, lease.AgentParticipantID, lease.ID, turn.CreatedAt)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			mutation, err := scanMutation(rows)
-			if err != nil {
-				return err
-			}
-			mutations = append(mutations, mutation)
-		}
-		return rows.Err()
-	})
+		workflowID, participantID, turnID, turnCreatedAt)
 	if err != nil {
-		return nil, fmt.Errorf("read Participant publication mutations: %w", err)
+		return nil, err
 	}
-	return mutations, nil
+	defer rows.Close()
+	var mutations []MutationReservation
+	for rows.Next() {
+		mutation, err := scanMutation(rows)
+		if err != nil {
+			return nil, err
+		}
+		mutations = append(mutations, mutation)
+	}
+	return mutations, rows.Err()
 }
 
 // BindAgentTurnPublication records a corroborated publication under the live

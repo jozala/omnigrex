@@ -64,12 +64,18 @@ func TestExecutionBudgetMetricsFollowSettlementNotSummaryPressure(t *testing.T) 
 			}
 			fixture.outcomes.observation = executionObservation(outcome, store.AgentTurnSucceeded)
 			fixture.outcomes.observation.Completion.Outcome, _ = json.Marshal(agent.OutcomeEvidence{Admitted: true, Status: agent.Completed, StepBudget: b, StepBudgetExhausted: exhausted})
-			// A failed settlement attempt must not create a duplicate handoff count.
-			fixture.store.settleResults = []error{errors.New("temporary settlement failure"), nil}
+			// A failed consumption attempt must not create a duplicate handoff
+			// count; the redelivered result records it exactly once.
+			transient := errors.New("temporary settlement failure")
+			fixture.store.consumeResults = []error{transient, nil}
 			fixture.config.CleanupTimeout = time.Millisecond
-			processed, err := fixture.worker(t).ProcessNext(context.Background())
-			if err != nil || !processed || fixture.store.settled.Outcome != outcome {
-				t.Fatalf("settlement changed: %v %v", processed, err)
+			pipeline := fixture.worker(t)
+			processed, err := pipeline.ProcessNext(context.Background())
+			if !processed || !errors.Is(err, transient) {
+				t.Fatalf("first delivery = %v %v, want the transient consumption failure", processed, err)
+			}
+			if err := pipeline.deliverAgain(t); err != nil || fixture.store.settled.Outcome != outcome || fixture.store.settlementCommits != 1 {
+				t.Fatalf("settlement changed: %v, %#v, %d commits", err, fixture.store.settled, fixture.store.settlementCommits)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()

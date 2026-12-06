@@ -102,7 +102,7 @@ func TestInitialPublicationAssociationWithoutReadiness(t *testing.T) {
 				if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, lease, "completed", ""); err != nil {
 					t.Fatal(err)
 				}
-				ledger, err := database.ListAgentTurnMutationInvocations(ctx, lease)
+				ledger, err := listLiveTurnMutations(t, database, ctx, lease)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -113,7 +113,7 @@ func TestInitialPublicationAssociationWithoutReadiness(t *testing.T) {
 					}
 				}
 				prompt := json.RawMessage(`{"admitted":true,"status":"completed"}`)
-				if _, err := database.BeginTerminalCorroboration(ctx, lease, source, prompt, "", "transient_transport"); err != nil {
+				if _, err := handLiveTurnToCorroboration(t, database, ctx, lease, source, prompt, "", "transient_transport"); err != nil {
 					t.Fatal(err)
 				}
 				verifier, err := database.ClaimJobKind(ctx, "agent-turn-recovery", store.VerifyTerminalIntentJobKind, "association-verifier", time.Minute)
@@ -234,9 +234,9 @@ func TestInitialPublicationAssociationWithoutReadiness(t *testing.T) {
 						observation = successfulSettlementObservation(outcome, nil)
 						observation.Diagnostic = "Required fixture unavailable"
 					}
-					settled, errSettle = database.SettleAgentTurn(ctx, lease, observation)
+					settled, errSettle = settleLiveTurn(t, database, ctx, lease, observation)
 					if errSettle == nil {
-						replay, err := databases[0].SettleAgentTurn(ctx, lease, observation)
+						replay, err := settleLiveTurn(t, databases[0], ctx, lease, observation)
 						if err != nil || replay != settled {
 							t.Fatalf("settlement replay = %#v, %v", replay, err)
 						}
@@ -388,7 +388,7 @@ func TestPublicationAssociationRequiresSuccessfulMatchingEvidence(t *testing.T) 
 			if err := database.CloseMutationAdmission(ctx, lease); err != nil {
 				t.Fatal(err)
 			}
-			settled, err := database.SettleAgentTurn(ctx, lease, observation)
+			settled, err := settleLiveTurn(t, database, ctx, lease, observation)
 			if test == "no open" || test == "failed open" {
 				if err != nil || settled.ChangeProposalID != "" || settled.State != workflow.StateNeedsHuman {
 					t.Fatalf("nonpublication adopted: %#v, %v", settled, err)
@@ -397,7 +397,7 @@ func TestPublicationAssociationRequiresSuccessfulMatchingEvidence(t *testing.T) 
 				if err == nil {
 					t.Fatal("action conflict committed association")
 				}
-				assertSettlementRolledBack(t, pool, ctx, fixture.workflowID, lease.ID, workflow.StateDeveloping)
+				assertSettlementRolledBack(t, pool, ctx, fixture.workflowID, lease.ID, workflow.StateDeveloping, consumptionRefused)
 			} else if !errors.Is(err, store.ErrAgentTurnPublicationConflict) && !errors.Is(err, store.ErrAgentTurnChangeProposalConflict) {
 				t.Fatalf("contradictory evidence error = %v", err)
 			}
@@ -442,13 +442,11 @@ func TestInitialAssociationOpensExactlyBoundRecoveredBranch(t *testing.T) {
 			if err := database.CloseMutationAdmission(ctx, lease); err != nil {
 				t.Fatal(err)
 			}
-			ledger, err := database.ListAgentTurnMutationInvocations(ctx, lease)
+			ledger, err := listLiveTurnMutations(t, database, ctx, lease)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := database.FinalizeAgentTurn(ctx, lease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "Interrupted before opening PR"}); err != nil {
-				t.Fatal(err)
-			}
+			finishPublishedTurnForFixture(t, pool, ctx, lease, store.AgentTurnFailed, "Interrupted before opening PR")
 			_, retryLease, retryExecution := acquireReplayGatewayTurn(t, database, pool, fixture, root, "recovered-branch")
 			if err := database.BindAgentTurnPublication(ctx, retryLease, store.AgentTurnPublication{HeadRef: api.branch, HeadSHA: head, BaseRef: "main", SourcePublishMutationID: ledger[0].ID}); err != nil {
 				t.Fatal(err)
@@ -466,7 +464,7 @@ func TestInitialAssociationOpensExactlyBoundRecoveredBranch(t *testing.T) {
 			if err := database.CloseMutationAdmission(ctx, retryLease); err != nil {
 				t.Fatal(err)
 			}
-			settled, err := databases[1].SettleAgentTurn(ctx, retryLease, successfulSettlementObservation(workflow.TurnOutcomeBlocked, nil))
+			settled, err := settleLiveTurn(t, databases[1], ctx, retryLease, successfulSettlementObservation(workflow.TurnOutcomeBlocked, nil))
 			if err != nil || settled.ChangeProposalID == "" || settled.SuccessorJobID != "" {
 				t.Fatalf("bound branch settlement = %#v, %v", settled, err)
 			}
@@ -514,7 +512,7 @@ func TestPendingSynchronizationDistinguishesMissingAssociationFromIdentityMismat
 			if err := database.CloseMutationAdmission(ctx, lease); err != nil {
 				t.Fatal(err)
 			}
-			settled, err := database.SettleAgentTurn(ctx, lease, successfulSettlementObservation(workflow.TurnOutcomeBlocked, nil))
+			settled, err := settleLiveTurn(t, database, ctx, lease, successfulSettlementObservation(workflow.TurnOutcomeBlocked, nil))
 			if err != nil {
 				t.Fatal(err)
 			}

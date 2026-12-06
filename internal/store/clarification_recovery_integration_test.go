@@ -111,7 +111,7 @@ func TestClarificationRecordedPromptRecovery(t *testing.T) {
 							t.Fatalf("published clarification fell into infrastructure retry: %+v %v", recovery, err)
 						}
 					} else {
-						if _, err = database.BeginTerminalCorroboration(ctx, lease, mutation.ID, json.RawMessage(`{"admitted":true,"status":"completed"}`), "", "transient_transport"); err != nil {
+						if _, err = handLiveTurnToCorroboration(t, database, ctx, lease, mutation.ID, json.RawMessage(`{"admitted":true,"status":"completed"}`), "", "transient_transport"); err != nil {
 							t.Fatal(err)
 						}
 					}
@@ -199,7 +199,7 @@ func TestClarificationRevalidationAfterExplicitHumanHandoffRecovery(t *testing.T
 			if err = database.CloseMutationAdmissionWithPromptEvidence(ctx, lease, "completed", ""); err != nil {
 				t.Fatal(err)
 			}
-			if _, err = database.BeginTerminalCorroboration(ctx, lease, mutation.ID, json.RawMessage(`{"admitted":true,"status":"completed"}`), "", "transient_transport"); err != nil {
+			if _, err = handLiveTurnToCorroboration(t, database, ctx, lease, mutation.ID, json.RawMessage(`{"admitted":true,"status":"completed"}`), "", "transient_transport"); err != nil {
 				t.Fatal(err)
 			}
 			verifier, err := database.ClaimJobKind(ctx, "agent-turn-recovery", store.VerifyTerminalIntentJobKind, "verification", time.Minute)

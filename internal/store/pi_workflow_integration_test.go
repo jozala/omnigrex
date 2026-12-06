@@ -576,7 +576,11 @@ func newPiWorkflowFixture(t *testing.T, mode string) *piWorkflowFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker, err := agentturn.NewExecutionWorker(agentturn.ExecutionWorkerDependencies{Store: database, DeveloperCredentials: &integrationCredentialProvider{credential: "developer-token"}, ReviewerCredentials: &integrationCredentialProvider{credential: "reviewer-token"}, DefaultBranch: workflowQualificationBranch{head: head}, Launcher: launcher, Outcomes: outcomes, Workspace: workspaces, PublicationRecovery: agentturn.NewPublicationRecoveryWithCredentials(database, workspaces, github, &integrationCredentialProvider{credential: "developer-token"}), Policies: configuration.Policies, Prompts: integrationPromptPreparer(t, configuration)}, agentturn.ExecutionWorkerConfig{ClaimOwner: "qualified-workflow", LeaseDuration: 30 * time.Second, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, TurnTimeout: 3 * time.Minute, CleanupTimeout: 30 * time.Second, ConcurrencyLimit: 1, ProviderCredentialJSON: json.RawMessage(`{"controlled":{"type":"api_key","key":"workflow-only-provider-key"}}`)})
+	worker, err := agentturn.NewExecutionWorker(agentturn.ExecutionWorkerDependencies{Store: database, DeveloperCredentials: &integrationCredentialProvider{credential: "developer-token"}, ReviewerCredentials: &integrationCredentialProvider{credential: "reviewer-token"}, DefaultBranch: workflowQualificationBranch{head: head}, Launcher: launcher, Workspace: workspaces, PublicationRecovery: agentturn.NewPublicationRecoveryWithCredentials(database, workspaces, github, &integrationCredentialProvider{credential: "developer-token"}), Policies: configuration.Policies, Prompts: integrationPromptPreparer(t, configuration)}, agentturn.ExecutionWorkerConfig{ClaimOwner: "qualified-workflow", LeaseDuration: 30 * time.Second, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, TurnTimeout: 3 * time.Minute, CleanupTimeout: 30 * time.Second, ConcurrencyLimit: 1, ProviderCredentialJSON: json.RawMessage(`{"controlled":{"type":"api_key","key":"workflow-only-provider-key"}}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	consumer, err := agentturn.NewResultConsumer(agentturn.ResultConsumerDependencies{Store: database, Outcomes: outcomes}, agentturn.ResultConsumerConfig{ClaimOwner: "qualified-workflow-results", LeaseDuration: 30 * time.Second, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -600,7 +604,7 @@ func newPiWorkflowFixture(t *testing.T, mode string) *piWorkflowFixture {
 		preparer = agentturn.NewPreparerWithChangeProposalVerifier(loader, agentprofile.SingletonSelector{}, registry, database, github)
 	}
 	preparer.SetReviewGate(&agentturn.ReviewGate{Store: database, Source: workflowQualificationProfiles{head: head}, Observer: github})
-	f := &piWorkflowFixture{ctx: ctx, database: database, databaseURL: url, password: secret, settings: settings, runtime: p, backend: backend, fault: fault, launcher: launcher, preparer: preparer, worker: worker, workspaces: workspaces, github: github, authority: authority, workflowID: application.WorkflowID, head: head, git: git}
+	f := &piWorkflowFixture{ctx: ctx, database: database, databaseURL: url, password: secret, settings: settings, runtime: p, backend: backend, fault: fault, launcher: launcher, preparer: preparer, worker: &piWorkflowPipeline{execution: worker, consumer: consumer}, workspaces: workspaces, github: github, authority: authority, workflowID: application.WorkflowID, head: head, git: git}
 	t.Cleanup(func() {
 		f.cleanup(t)
 		_ = f.backend.Close()

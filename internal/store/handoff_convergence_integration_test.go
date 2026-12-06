@@ -81,12 +81,12 @@ func TestBlockedHandoffConvergesAcrossDeferredSynchronization(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			observation, err := outcomes.Reconcile(ctx, agentturn.OutcomeReconciliation{Lease: lease, Execution: execution, PromptResponse: &agent.Outcome{Admitted: true, Status: agent.Completed}})
+			observation, err := outcomes.Reconcile(ctx, agentturn.OutcomeReconciliation{Lease: lease, Delivery: liveResultDelivery(t, database, ctx, lease), Execution: execution, PromptResponse: &agent.Outcome{Admitted: true, Status: agent.Completed}})
 			if err != nil || observation.HandoffContext == nil {
 				t.Fatalf("context reconciliation = %#v, %v", observation, err)
 			}
 
-			settled, err := database.SettleAgentTurn(ctx, lease, observation)
+			settled, err := settleLiveTurn(t, database, ctx, lease, observation)
 			if err != nil || settled.State != workflow.StateNeedsHuman || settled.ReconciliationJobID == "" {
 				t.Fatalf("blocked settlement = (%#v, %v)", settled, err)
 			}

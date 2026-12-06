@@ -45,7 +45,7 @@ func TestWaitingDeveloperContinuesAfterReviewerOnlyAttempts(t *testing.T) {
 					observation.Review = &workflow.ReviewIdentity{ID: reviewID, NodeID: fmt.Sprintf("PRR_%d", reviewID), ChangeProposalID: proposal.PullRequestID, ActorID: 9001, HeadSHA: proposal.HeadSHA}
 					observation.AuthorizedReviewerActorID = 9001
 				}
-				result, err := database.SettleAgentTurn(ctx, lease, observation)
+				result, err := settleLiveTurn(t, database, ctx, lease, observation)
 				if err != nil {
 					t.Fatal(err)
 				}

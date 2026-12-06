@@ -120,8 +120,10 @@ func (worker *Worker) ProcessNext(ctx context.Context) (bool, error) {
 	if failErr != nil {
 		return true, errors.Join(operationErr, fmt.Errorf("record Assignment collection failure: %w", failErr))
 	}
-	if errors.Is(operationErr, store.ErrAgentTurnRecoveryUnsettled) && acknowledgement.RetryScheduled {
-		// Pending Agent Turn recovery is a durable wait, not a collection failure.
+	if (errors.Is(operationErr, store.ErrAgentTurnRecoveryUnsettled) || errors.Is(operationErr, store.ErrAgentTurnResultPending)) &&
+		acknowledgement.RetryScheduled {
+		// Pending Agent Turn recovery or an uninterpreted live result is a
+		// durable wait, not a collection failure.
 		return true, nil
 	}
 	return true, operationErr

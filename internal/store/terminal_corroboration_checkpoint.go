@@ -83,7 +83,8 @@ FROM agent_turns WHERE id = $1 AND execution_epoch = $2`, turnID, epoch).Scan(&e
 }
 
 func createTerminalCorroborationCheckpointTx(ctx context.Context, tx pgx.Tx, executionJob Job, turn lockedTurn,
-	sourceID string, promptOutcome json.RawMessage, promptError, failureCode, ownerID string, ownerHash []byte) (TerminalCorroboration, error) {
+	sourceID string, promptOutcome json.RawMessage, promptError, failureCode, ownerID string, ownerHash []byte,
+	resultJobID string) (TerminalCorroboration, error) {
 	if !validUUID(sourceID) || !validCorroborationPrompt(promptOutcome, promptError) ||
 		!validCorroborationFailureCode(failureCode) || ownerID == "" || len(ownerHash) != sha256.Size {
 		return TerminalCorroboration{}, ErrTerminalCorroborationConflict
@@ -114,11 +115,12 @@ RETURNING id::text`, verificationJobID, VerifyTerminalIntentJobKind,
 INSERT INTO agent_turn_corroborations (agent_turn_id, execution_epoch, workflow_id,
     workflow_attempt_id, source_invocation_id, execution_job_id,
     execution_owner_id, execution_owner_token_sha256, prompt_outcome, prompt_error,
-    state, last_failure_code, verification_job_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'PENDING', $11, $12)
+    state, last_failure_code, verification_job_id, result_job_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'PENDING', $11, $12, $13)
 RETURNING pending_since`, turn.ID, turn.ExecutionEpoch, executionJob.WorkflowID,
 		turn.WorkflowAttemptID, sourceID, executionJob.ID, ownerID, ownerHash,
-		nullableJSON(promptOutcome), nullableString(promptError), failureCode, verificationJobID).Scan(&checkpoint.PendingSince); err != nil {
+		nullableJSON(promptOutcome), nullableString(promptError), failureCode, verificationJobID,
+		nullableString(resultJobID)).Scan(&checkpoint.PendingSince); err != nil {
 		return TerminalCorroboration{}, fmt.Errorf("persist terminal corroboration checkpoint: %w", err)
 	}
 	return checkpoint, nil
@@ -149,7 +151,7 @@ SELECT COALESCE(prompt_stop_reason, ''), COALESCE(prompt_error_class, ''),
 		outcome = json.RawMessage(`{"admitted":true,"status":"completed"}`)
 	}
 	if _, err := createTerminalCorroborationCheckpointTx(ctx, tx, executionJob, turn, sourceID,
-		outcome, errorClass, "runtime_interrupted_after_prompt", originalOwnerID, originalOwnerHash); err != nil {
+		outcome, errorClass, "runtime_interrupted_after_prompt", originalOwnerID, originalOwnerHash, ""); err != nil {
 		return false, err
 	}
 	updated, err := tx.Exec(ctx, `

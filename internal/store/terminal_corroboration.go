@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -315,59 +314,80 @@ func corroborationReadError(err error) error {
 	return err
 }
 
-// BeginTerminalCorroboration atomically transfers a stopped, drained live
-// Turn's authority from its execution job/slot to a durable verification job.
-// The caller must never invoke this before Runtime Process cleanup succeeds.
-func (store *Store) BeginTerminalCorroboration(ctx context.Context, lease AgentTurnLease, sourceInvocationID string, promptOutcome json.RawMessage, promptError, failureCode string) (TerminalCorroboration, error) {
-	if !validUUID(sourceInvocationID) || !validSettlementLease(lease) || !validCorroborationPrompt(promptOutcome, promptError) ||
-		!validCorroborationFailureCode(failureCode) {
+// HandAgentTurnResultToCorroboration is the result consumer's alternative
+// receipt when fresh evidence for the published result's sole terminal intent
+// is temporarily unavailable. Under the exact live delivery lease it records
+// a bounded terminal corroboration bound to the result checkpoint and
+// acknowledges delivery in the same transaction. The verifier then owns the
+// pending Turn under its own Job authority.
+func (store *Store) HandAgentTurnResultToCorroboration(ctx context.Context, lease JobLease, sourceInvocationID, failureCode string) (TerminalCorroboration, error) {
+	if !validUUID(sourceInvocationID) || !validCorroborationFailureCode(failureCode) {
 		return TerminalCorroboration{}, ErrTerminalCorroborationConflict
 	}
-	if promptError == "" {
-		// Persist only the admitted completion, never caller-supplied text.
-		promptOutcome = json.RawMessage(`{"admitted":true,"status":"completed"}`)
+	if !validAgentTurnResultLease(lease) {
+		return TerminalCorroboration{}, ErrJobLeaseLost
 	}
 	tx, err := store.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return TerminalCorroboration{}, fmt.Errorf("begin terminal corroboration: %w", err)
+		return TerminalCorroboration{}, fmt.Errorf("begin terminal corroboration hand-off: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
-		"terminal-corroboration:"+lease.ID+":"+fmt.Sprint(lease.ExecutionEpoch)); err != nil {
-		return TerminalCorroboration{}, fmt.Errorf("serialize terminal corroboration: %w", err)
+		"terminal-corroboration:"+lease.AgentTurnID+":"+fmt.Sprint(lease.ExecutionEpoch)); err != nil {
+		return TerminalCorroboration{}, fmt.Errorf("serialize terminal corroboration hand-off: %w", err)
 	}
 	var existing TerminalCorroboration
+	var existingResultJobID string
 	err = tx.QueryRow(ctx, `
 SELECT agent_turn_id::text, execution_epoch, workflow_id::text, workflow_attempt_id::text,
        source_invocation_id::text, verification_job_id::text, execution_job_id::text, prompt_outcome,
-       COALESCE(prompt_error, ''), pending_since, COALESCE(last_failure_code, '')
-FROM agent_turn_corroborations WHERE agent_turn_id = $1 FOR UPDATE`, lease.ID).Scan(
+       COALESCE(prompt_error, ''), pending_since, COALESCE(last_failure_code, ''),
+       COALESCE(result_job_id::text, '')
+FROM agent_turn_corroborations WHERE agent_turn_id = $1 FOR UPDATE`, lease.AgentTurnID).Scan(
 		&existing.TurnID, &existing.ExecutionEpoch, &existing.WorkflowID, &existing.WorkflowAttemptID,
 		&existing.SourceInvocationID, &existing.VerificationJobID, &existing.ExecutionJobID, &existing.PromptOutcome,
-		&existing.PromptError, &existing.PendingSince, &existing.LastFailureCode,
+		&existing.PromptError, &existing.PendingSince, &existing.LastFailureCode, &existingResultJobID,
 	)
 	if err == nil {
-		if existing.ExecutionEpoch != lease.ExecutionEpoch || existing.WorkflowID != lease.JobLease.WorkflowID ||
-			existing.WorkflowAttemptID != lease.WorkflowAttemptID || existing.SourceInvocationID != sourceInvocationID ||
-			existing.PromptError != promptError ||
-			!sameCorroborationPrompt(existing.PromptOutcome, promptOutcome) {
+		// Only the delivery attempt whose hand-off was recorded may replay it.
+		var replay bool
+		if err := tx.QueryRow(ctx, `
+SELECT EXISTS (SELECT 1 FROM job_attempts WHERE job_id = $1 AND attempt_number = $2
+    AND lease_owner = $3 AND lease_token = $4 AND status = 'SUCCEEDED')`,
+			lease.ID, lease.Attempt, lease.LeaseOwner, lease.LeaseToken).Scan(&replay); err != nil {
+			return TerminalCorroboration{}, fmt.Errorf("verify terminal corroboration hand-off replay: %w", err)
+		}
+		if existingResultJobID != lease.ID || !replay || existing.ExecutionEpoch != lease.ExecutionEpoch ||
+			existing.WorkflowID != lease.WorkflowID {
+			return TerminalCorroboration{}, ErrJobLeaseLost
+		}
+		if existing.SourceInvocationID != sourceInvocationID {
 			return TerminalCorroboration{}, ErrTerminalCorroborationConflict
 		}
 		if err := tx.Commit(ctx); err != nil {
-			return TerminalCorroboration{}, fmt.Errorf("commit repeated terminal corroboration: %w", err)
+			return TerminalCorroboration{}, fmt.Errorf("commit repeated terminal corroboration hand-off: %w", err)
 		}
 		return existing, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return TerminalCorroboration{}, fmt.Errorf("read terminal corroboration checkpoint: %w", err)
 	}
-	job, turn, role, _, err := lockLiveAgentTurnSettlement(ctx, tx, lease)
+	delivery, err := lockAgentTurnResultDeliveryTx(ctx, tx, lease)
 	if err != nil {
 		return TerminalCorroboration{}, err
 	}
-	if turn.Status != AgentTurnSettling {
-		return TerminalCorroboration{}, ErrAgentTurnFenceLost
+	if err := delivery.requirePending(); err != nil {
+		return TerminalCorroboration{}, err
 	}
+	role, _, err := lockedSettlementWorkflowTx(ctx, tx, delivery.execution, delivery.turn)
+	if err != nil {
+		return TerminalCorroboration{}, err
+	}
+	promptOutcome, promptError, eligible := corroborationPromptFromResult(delivery.result.Technical)
+	if !eligible {
+		return TerminalCorroboration{}, ErrTerminalCorroborationConflict
+	}
+	turn := delivery.turn
 	var recordedStop, recordedError string
 	var recorded bool
 	if err := tx.QueryRow(ctx, `
@@ -386,46 +406,46 @@ SELECT COALESCE(prompt_stop_reason, ''), COALESCE(prompt_error_class, ''),
 	} else if !valid {
 		return TerminalCorroboration{}, ErrTerminalCorroborationConflict
 	}
-	ownerHash := sha256.Sum256([]byte(lease.OwnerToken))
-	checkpoint, err := createTerminalCorroborationCheckpointTx(ctx, tx, job, turn, sourceInvocationID,
-		promptOutcome, promptError, failureCode, lease.OwnerID, ownerHash[:])
+	source := delivery.result
+	checkpoint, err := createTerminalCorroborationCheckpointTx(ctx, tx, delivery.execution, turn, sourceInvocationID,
+		promptOutcome, promptError, failureCode, source.executionOwnerID, source.executionOwnerHash, delivery.job.ID)
 	if err != nil {
 		return TerminalCorroboration{}, err
 	}
-	const result = `{"pending_terminal_corroboration":true}`
-	completedAttempt, err := tx.Exec(ctx, `
-UPDATE job_attempts SET status = 'SUCCEEDED', finished_at = clock_timestamp(), result = $4
-WHERE job_id = $1 AND lease_token = $2 AND attempt_number = $3 AND status = 'LEASED'`,
-		job.ID, job.LeaseToken, job.AttemptCount, result)
-	if err != nil || completedAttempt.RowsAffected() != 1 {
-		return TerminalCorroboration{}, ErrAgentTurnFenceLost
-	}
-	completedJob, err := tx.Exec(ctx, `
-UPDATE jobs SET status = 'SUCCEEDED', lease_owner = NULL, lease_token = NULL,
-    leased_at = NULL, lease_expires_at = NULL, heartbeat_at = NULL,
-    updated_at = clock_timestamp(), completed_at = clock_timestamp(), result = $3
-WHERE id = $1 AND lease_token = $2 AND status = 'LEASED'`, job.ID, job.LeaseToken, result)
-	if err != nil || completedJob.RowsAffected() != 1 {
-		return TerminalCorroboration{}, ErrAgentTurnFenceLost
-	}
-	released, err := tx.Exec(ctx, `DELETE FROM agent_turn_slots
-WHERE agent_turn_id = $1 AND owner_token = $2`, turn.ID, lease.OwnerToken)
-	if err != nil || released.RowsAffected() != 1 {
-		return TerminalCorroboration{}, ErrAgentTurnFenceLost
+	if err := completeAgentTurnResultDeliveryTx(ctx, tx, delivery.job, json.RawMessage(`{"pending_terminal_corroboration":true}`)); err != nil {
+		return TerminalCorroboration{}, err
 	}
 	updated, err := tx.Exec(ctx, `
-UPDATE agent_turns SET status = 'CORROBORATING', owner_id = NULL, owner_token = NULL,
-    leased_at = NULL, lease_expires_at = NULL, heartbeat_at = NULL
-WHERE id = $1 AND execution_epoch = $2 AND status = 'SETTLING'
-  AND owner_token = $3 AND active AND NOT mutation_admission_open`,
-		turn.ID, turn.ExecutionEpoch, lease.OwnerToken)
-	if err != nil || updated.RowsAffected() != 1 {
+UPDATE agent_turns SET status = 'CORROBORATING'
+WHERE id = $1 AND execution_epoch = $2 AND control_revision = $3 AND status = 'SETTLING'
+  AND owner_token IS NULL AND active AND NOT mutation_admission_open`,
+		turn.ID, turn.ExecutionEpoch, turn.ControlRevision)
+	if err != nil {
+		return TerminalCorroboration{}, fmt.Errorf("hand Agent Turn result to corroboration: %w", err)
+	}
+	if updated.RowsAffected() != 1 {
 		return TerminalCorroboration{}, ErrAgentTurnFenceLost
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return TerminalCorroboration{}, fmt.Errorf("commit terminal corroboration checkpoint: %w", err)
+		return TerminalCorroboration{}, fmt.Errorf("commit terminal corroboration hand-off: %w", err)
 	}
 	return checkpoint, nil
+}
+
+// corroborationPromptFromResult derives the credential-free prompt ending a
+// corroboration preserves. Only an admitted completion or an eligible prompt
+// error class qualifies; caller-supplied text is never persisted.
+func corroborationPromptFromResult(technical AgentTurnTechnicalResult) (json.RawMessage, string, bool) {
+	if response := technical.PromptResponse; response != nil {
+		if !response.Admitted || response.Status != "completed" || response.LimitReached {
+			return nil, "", false
+		}
+		return json.RawMessage(`{"admitted":true,"status":"completed"}`), "", true
+	}
+	if eligibleCorroborationError(technical.PromptError) {
+		return nil, technical.PromptError, true
+	}
+	return nil, "", false
 }
 
 func validCorroborationPrompt(outcome json.RawMessage, promptError string) bool {
@@ -463,19 +483,6 @@ func validCorroborationPrompt(outcome json.RawMessage, promptError string) bool 
 		}
 	}
 	return true
-}
-
-func sameCorroborationPrompt(left, right json.RawMessage) bool {
-	if len(left) == 0 || len(right) == 0 {
-		return len(left) == 0 && len(right) == 0
-	}
-	var a, b any
-	if json.Unmarshal(left, &a) != nil || json.Unmarshal(right, &b) != nil {
-		return false
-	}
-	leftJSON, leftErr := json.Marshal(a)
-	rightJSON, rightErr := json.Marshal(b)
-	return leftErr == nil && rightErr == nil && string(leftJSON) == string(rightJSON)
 }
 
 func validCorroborationFailureCode(code string) bool {

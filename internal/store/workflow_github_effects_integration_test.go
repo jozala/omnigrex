@@ -395,7 +395,7 @@ WHERE workflow.id = $1`, fixture.workflowID, originID, jobID, activeTurn.ID, mut
 	if err := databases[0].CloseMutationAdmission(ctx, turnLease); err != nil {
 		t.Fatal(err)
 	}
-	settlement, err := databases[0].SettleAgentTurn(ctx, turnLease, failedSettlementObservation("runtime failed after mutation completion"))
+	settlement, err := settleLiveTurn(t, databases[0], ctx, turnLease, failedSettlementObservation("runtime failed after mutation completion"))
 	if err != nil || settlement.SuccessorJobID == "" || settlement.Revision != 4 {
 		t.Fatalf("SettleAgentTurn() = (%#v, %v)", settlement, err)
 	}

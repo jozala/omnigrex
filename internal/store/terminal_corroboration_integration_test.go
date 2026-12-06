@@ -29,63 +29,73 @@ func TestBeginTerminalCorroborationFencesStoppedTurnAndQueuesOneVerifier(t *test
 	defer cancel()
 	for index, role := range []workflow.Role{workflow.RoleDeveloper, workflow.RoleReviewer} {
 		t.Run(string(role), func(t *testing.T) {
-			_, lease, proposal := prepareOpenSettlementTurn(t, database, pool, ctx, 951+index, role, "review-head")
-			tool := "request_review"
-			service := "omnigrex"
-			resource := fmt.Sprintf("%d:%s", proposal.RepositoryID, proposal.HeadRef)
-			request := json.RawMessage(`{"operation_id":"terminal-checkpoint","summary":"Ready"}`)
-			result := json.RawMessage(fmt.Sprintf(`{"outcome":"REVIEW_REQUESTED","pull_request_id":%d,"pull_request_number":%d,"head_sha":%q}`,
-				proposal.PullRequestID, proposal.PullRequestNumber, proposal.HeadSHA))
-			if role == workflow.RoleReviewer {
-				tool = "submit_review"
-				service = "github"
-				resource = fmt.Sprintf("%d:%d", proposal.RepositoryID, proposal.PullRequestID)
-				request = json.RawMessage(`{"operation_id":"terminal-checkpoint","event":"APPROVE","body":"Ready","comments":[]}`)
-				result = json.RawMessage(fmt.Sprintf(`{"review_id":%d,"node_id":"PRR_verifier","state":"APPROVED","commit_id":%q,"actor_id":%d,"html_url":"https://github.test/review"}`,
-					int64(951+index)*1000+1, proposal.HeadSHA, (951+index)*100+2))
+			// Each published technical result is immutable, so every prompt
+			// ending is published for its own terminal Turn.
+			terminalTurn := func(number int) (store.AgentTurnLease, *store.AgentTurnSettlementChangeProposal, store.MutationReservation) {
+				t.Helper()
+				_, lease, proposal := prepareOpenSettlementTurn(t, database, pool, ctx, number, role, "review-head")
+				tool := "request_review"
+				service := "omnigrex"
+				resource := fmt.Sprintf("%d:%s", proposal.RepositoryID, proposal.HeadRef)
+				request := json.RawMessage(`{"operation_id":"terminal-checkpoint","summary":"Ready"}`)
+				result := json.RawMessage(fmt.Sprintf(`{"outcome":"REVIEW_REQUESTED","pull_request_id":%d,"pull_request_number":%d,"head_sha":%q}`,
+					proposal.PullRequestID, proposal.PullRequestNumber, proposal.HeadSHA))
+				if role == workflow.RoleReviewer {
+					tool = "submit_review"
+					service = "github"
+					resource = fmt.Sprintf("%d:%d", proposal.RepositoryID, proposal.PullRequestID)
+					request = json.RawMessage(`{"operation_id":"terminal-checkpoint","event":"APPROVE","body":"Ready","comments":[]}`)
+					result = json.RawMessage(fmt.Sprintf(`{"review_id":%d,"node_id":"PRR_verifier","state":"APPROVED","commit_id":%q,"actor_id":%d,"html_url":"https://github.test/review"}`,
+						int64(number)*1000+1, proposal.HeadSHA, number*100+2))
+				}
+				mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{
+					OperationID: "terminal-checkpoint", ToolName: tool,
+					Request: request, ExternalService: service, ExternalResourceID: resource,
+					ExpectedSHA: proposal.HeadSHA,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := database.StartMutation(ctx, lease, mutation.ID); err != nil {
+					t.Fatal(err)
+				}
+				if err := database.CompleteMutation(ctx, lease, mutation.ID, result); err != nil {
+					t.Fatal(err)
+				}
+				if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, lease, "completed", ""); err != nil {
+					t.Fatal(err)
+				}
+				return lease, proposal, mutation
 			}
-			mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{
-				OperationID: "terminal-checkpoint", ToolName: tool,
-				Request: request, ExternalService: service, ExternalResourceID: resource,
-				ExpectedSHA: proposal.HeadSHA,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := database.StartMutation(ctx, lease, mutation.ID); err != nil {
-				t.Fatal(err)
-			}
-			if err := database.CompleteMutation(ctx, lease, mutation.ID, result); err != nil {
-				t.Fatal(err)
-			}
-			if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, lease, "completed", ""); err != nil {
-				t.Fatal(err)
-			}
+			lease, proposal, mutation := terminalTurn(951 + index)
 			prompt := json.RawMessage(`{"admitted":true,"status":"completed"}`)
-			for _, invalid := range []json.RawMessage{
+			for invalidIndex, invalid := range []json.RawMessage{
 				json.RawMessage(`{"admitted":false,"status":"completed"}`),
 				json.RawMessage(`{"admitted":true,"status":"completed","limit_reached":true}`),
 				json.RawMessage(`{"admitted":true,"status":"aborted"}`),
 			} {
-				if _, err := database.BeginTerminalCorroboration(ctx, lease, mutation.ID, invalid, "", "transient_transport"); !errors.Is(err, store.ErrTerminalCorroborationConflict) {
+				invalidLease, _, invalidMutation := terminalTurn(9510 + index*10 + invalidIndex)
+				if _, err := handLiveTurnToCorroboration(t, database, ctx, invalidLease, invalidMutation.ID, invalid, "", "transient_transport"); !errors.Is(err, store.ErrTerminalCorroborationConflict) {
 					t.Fatalf("ineligible prompt %s created a checkpoint: %v", invalid, err)
 				}
 			}
-			checkpoint, err := database.BeginTerminalCorroboration(ctx, lease, mutation.ID, prompt, "", "transient_transport")
+			checkpoint, err := handLiveTurnToCorroboration(t, database, ctx, lease, mutation.ID, prompt, "", "transient_transport")
 			if err != nil {
 				t.Fatalf("BeginTerminalCorroboration() error = %v", err)
 			}
 			if checkpoint.TurnID != lease.ID || checkpoint.SourceInvocationID != mutation.ID || checkpoint.VerificationJobID == "" || checkpoint.PendingSince.IsZero() {
 				t.Fatalf("checkpoint = %#v", checkpoint)
 			}
-			again, err := database.BeginTerminalCorroboration(ctx, lease, mutation.ID, prompt, "", "transient_transport")
+			again, err := handLiveTurnToCorroboration(t, database, ctx, lease, mutation.ID, prompt, "", "transient_transport")
 			if err != nil || again.VerificationJobID != checkpoint.VerificationJobID || !again.PendingSince.Equal(checkpoint.PendingSince) {
 				t.Fatalf("idempotent checkpoint = (%#v, %v), original %#v", again, err, checkpoint)
 			}
-			if _, err := database.BeginTerminalCorroboration(ctx, lease, mutation.ID, nil, "FAILURE", "transient_transport"); !errors.Is(err, store.ErrTerminalCorroborationConflict) {
+			// A different prompt ending cannot replace the published result
+			// the checkpoint was handed off from.
+			if _, err := database.PublishAgentTurnResult(ctx, lease, store.AgentTurnTechnicalResult{PromptError: "FAILURE", PromptDiagnostic: "prompt failed"}); !errors.Is(err, store.ErrAgentTurnResultConflict) {
 				t.Fatalf("conflicting checkpoint error = %v", err)
 			}
-			if _, err := database.BeginTerminalCorroboration(ctx, lease, mutation.ID, prompt, "", "credentialshapedsecret"); !errors.Is(err, store.ErrTerminalCorroborationConflict) {
+			if _, err := handLiveTurnToCorroboration(t, database, ctx, lease, mutation.ID, prompt, "", "credentialshapedsecret"); !errors.Is(err, store.ErrTerminalCorroborationConflict) {
 				t.Fatalf("unrecognized failure code error = %v", err)
 			}
 			var turnStatus, executionJobStatus, verificationJobStatus, workflowStatus string
@@ -490,37 +500,45 @@ func TestRecordedIneligiblePromptCannotBecomeTerminalRecoveryOrConfirmation(t *t
 			database := databases[0]
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			const number = 998
-			fixture, lease, proposal := prepareOpenSettlementTurn(t, database, pool, ctx, number, workflow.RoleDeveloper, "")
-			spec := store.MutationSpec{
-				OperationID: "review-before-ineligible-outcome", ToolName: "request_review",
-				Request:         json.RawMessage(`{"operation_id":"review-before-ineligible-outcome","summary":"Ready"}`),
-				ExternalService: "omnigrex", ExternalResourceID: fmt.Sprintf("%d:%s", number, proposal.HeadRef),
-				ExpectedSHA: proposal.HeadSHA,
-			}
-			mutation, err := database.ReserveMutation(ctx, lease, spec)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := database.StartMutation(ctx, lease, mutation.ID); err != nil {
-				t.Fatal(err)
-			}
-			if err := database.CompleteMutation(ctx, lease, mutation.ID, json.RawMessage(fmt.Sprintf(`{"outcome":"REVIEW_REQUESTED","pull_request_id":%d,"pull_request_number":%d,"head_sha":%q}`,
-				proposal.PullRequestID, proposal.PullRequestNumber, proposal.HeadSHA))); err != nil {
-				t.Fatal(err)
-			}
-			if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, lease, test.stop, test.errorClass); err != nil {
-				t.Fatal(err)
-			}
-			if test.outcome != nil {
-				if _, err := pool.Exec(ctx, `UPDATE agent_turns SET outcome = $2 WHERE id = $1`, lease.ID, test.outcome); err != nil {
+			ineligibleTurn := func(number int) (agentFixture, store.AgentTurnLease, store.MutationSpec, store.MutationReservation) {
+				t.Helper()
+				fixture, lease, proposal := prepareOpenSettlementTurn(t, database, pool, ctx, number, workflow.RoleDeveloper, "")
+				spec := store.MutationSpec{
+					OperationID: "review-before-ineligible-outcome", ToolName: "request_review",
+					Request:         json.RawMessage(`{"operation_id":"review-before-ineligible-outcome","summary":"Ready"}`),
+					ExternalService: "omnigrex", ExternalResourceID: fmt.Sprintf("%d:%s", number, proposal.HeadRef),
+					ExpectedSHA: proposal.HeadSHA,
+				}
+				mutation, err := database.ReserveMutation(ctx, lease, spec)
+				if err != nil {
 					t.Fatal(err)
 				}
+				if _, err := database.StartMutation(ctx, lease, mutation.ID); err != nil {
+					t.Fatal(err)
+				}
+				if err := database.CompleteMutation(ctx, lease, mutation.ID, json.RawMessage(fmt.Sprintf(`{"outcome":"REVIEW_REQUESTED","pull_request_id":%d,"pull_request_number":%d,"head_sha":%q}`,
+					proposal.PullRequestID, proposal.PullRequestNumber, proposal.HeadSHA))); err != nil {
+					t.Fatal(err)
+				}
+				if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, lease, test.stop, test.errorClass); err != nil {
+					t.Fatal(err)
+				}
+				if test.outcome != nil {
+					if _, err := pool.Exec(ctx, `UPDATE agent_turns SET outcome = $2 WHERE id = $1`, lease.ID, test.outcome); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return fixture, lease, spec, mutation
 			}
-			if _, err := database.BeginTerminalCorroboration(ctx, lease, mutation.ID,
+			// A published result is never recovered, so the live hand-off
+			// guard is exercised on its own Turn: the recorded ineligible
+			// ending cannot be replaced by a completed checkpoint.
+			_, live, _, liveMutation := ineligibleTurn(997)
+			if _, err := handLiveTurnToCorroboration(t, database, ctx, live, liveMutation.ID,
 				json.RawMessage(`{"admitted":true,"status":"completed"}`), "", "transient_transport"); !errors.Is(err, store.ErrTerminalCorroborationConflict) {
 				t.Fatalf("limited prompt ending was replaced by completed checkpoint: %v", err)
 			}
+			fixture, lease, spec, mutation := ineligibleTurn(998)
 			if _, err := database.BeginAgentTurnRecovery(ctx, lease); err != nil {
 				t.Fatal(err)
 			}
@@ -702,7 +720,7 @@ func TestIssueClosureCancelsPendingTerminalCorroboration(t *testing.T) {
 	if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, lease, "completed", ""); err != nil {
 		t.Fatal(err)
 	}
-	checkpoint, err := database.BeginTerminalCorroboration(ctx, lease, mutation.ID,
+	checkpoint, err := handLiveTurnToCorroboration(t, database, ctx, lease, mutation.ID,
 		json.RawMessage(`{"admitted":true,"status":"completed"}`), "", "transient_transport")
 	if err != nil {
 		t.Fatal(err)
@@ -781,7 +799,7 @@ func TestTerminalCorroborationExhaustionHandsOffWithoutAgentRetry(t *testing.T) 
 	if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, lease, "completed", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.BeginTerminalCorroboration(ctx, lease, mutation.ID,
+	if _, err := handLiveTurnToCorroboration(t, database, ctx, lease, mutation.ID,
 		json.RawMessage(`{"admitted":true,"status":"completed"}`), "", "transient_transport"); err != nil {
 		t.Fatal(err)
 	}
@@ -1042,7 +1060,7 @@ func TestTerminalCorroborationWorkerSettlesOriginalDeveloperWithoutAnotherPrompt
 	if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, lease, "completed", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.BeginTerminalCorroboration(ctx, lease, mutation.ID,
+	if _, err := handLiveTurnToCorroboration(t, database, ctx, lease, mutation.ID,
 		json.RawMessage(`{"admitted":true,"status":"completed"}`), "", "transient_transport"); err != nil {
 		t.Fatal(err)
 	}
@@ -1170,7 +1188,7 @@ func TestTerminalCorroborationWorkerAcceptsExistingReviewerReviewOnce(t *testing
 	if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, lease, "completed", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.BeginTerminalCorroboration(ctx, lease, mutation.ID,
+	if _, err := handLiveTurnToCorroboration(t, database, ctx, lease, mutation.ID,
 		json.RawMessage(`{"admitted":true,"status":"completed"}`), "", "rate_limited"); err != nil {
 		t.Fatal(err)
 	}
@@ -1246,7 +1264,7 @@ func TestTerminalReviewerRevalidationAfterHumanTriggerCountsOneCycle(t *testing.
 	if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, lease, "completed", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.BeginTerminalCorroboration(ctx, lease, mutation.ID,
+	if _, err := handLiveTurnToCorroboration(t, database, ctx, lease, mutation.ID,
 		json.RawMessage(`{"admitted":true,"status":"completed"}`), "", "permission_denied"); err != nil {
 		t.Fatal(err)
 	}
@@ -1468,7 +1486,7 @@ VALUES ($1, $2, $3, 'owner', 'repo', $4, $5, 'PR_981', 'OPEN', TRUE,
 	if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, lease, "completed", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.BeginTerminalCorroboration(ctx, lease, mutation.ID,
+	if _, err := handLiveTurnToCorroboration(t, database, ctx, lease, mutation.ID,
 		json.RawMessage(`{"admitted":true,"status":"completed"}`), "", "permission_denied"); err != nil {
 		t.Fatal(err)
 	}
@@ -1677,7 +1695,7 @@ func TestRetryTurnExposesOnlyItsSuccessfulAncestorTerminalIntent(t *testing.T) {
 	if err := database.CloseMutationAdmission(ctx, original); err != nil {
 		t.Fatal(err)
 	}
-	settled, err := database.SettleAgentTurn(ctx, original, failedSettlementObservation("agent response unavailable"))
+	settled, err := settleLiveTurn(t, database, ctx, original, failedSettlementObservation("agent response unavailable"))
 	if err != nil || settled.Reason != workflow.ReasonInfrastructureRetry {
 		t.Fatalf("settle lost-response Turn = (%#v, %v)", settled, err)
 	}
@@ -1761,7 +1779,7 @@ WHERE id = $1 AND status = 'AVAILABLE'`, settled.SuccessorJobID); err != nil {
 	if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, retryLease, "completed", ""); err != nil {
 		t.Fatal(err)
 	}
-	checkpoint, err := database.BeginTerminalCorroboration(ctx, retryLease, confirmation.ID,
+	checkpoint, err := handLiveTurnToCorroboration(t, database, ctx, retryLease, confirmation.ID,
 		json.RawMessage(`{"admitted":true,"status":"completed"}`), "", "transient_transport")
 	if err != nil || checkpoint.SourceInvocationID != confirmation.ID {
 		t.Fatalf("checkpoint confirmed intent = (%#v, %v)", checkpoint, err)
@@ -1825,7 +1843,7 @@ func TestReplayedTerminalMutationCanEnterDurableCorroboration(t *testing.T) {
 	if err := database.CloseMutationAdmission(ctx, original); err != nil {
 		t.Fatal(err)
 	}
-	settled, err := database.SettleAgentTurn(ctx, original, failedSettlementObservation("fresh Pull Request unavailable"))
+	settled, err := settleLiveTurn(t, database, ctx, original, failedSettlementObservation("fresh Pull Request unavailable"))
 	if err != nil || settled.Reason != workflow.ReasonInfrastructureRetry {
 		t.Fatalf("original Turn = (%#v, %v)", settled, err)
 	}
@@ -1856,7 +1874,7 @@ WHERE id = $1 AND status = 'AVAILABLE'`, settled.SuccessorJobID); err != nil {
 	if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, retryLease, "completed", ""); err != nil {
 		t.Fatal(err)
 	}
-	checkpoint, err := database.BeginTerminalCorroboration(ctx, retryLease, source.ID,
+	checkpoint, err := handLiveTurnToCorroboration(t, database, ctx, retryLease, source.ID,
 		json.RawMessage(`{"admitted":true,"status":"completed"}`), "", "transient_transport")
 	if err != nil || checkpoint.SourceInvocationID != source.ID || checkpoint.TurnID != retry.ID {
 		t.Fatalf("replayed intent checkpoint = (%#v, %v)", checkpoint, err)
@@ -1917,7 +1935,7 @@ func TestReplayedReviewerReviewCorroboratesWithoutAnotherSubmission(t *testing.T
 	if err := database.CloseMutationAdmission(ctx, original); err != nil {
 		t.Fatal(err)
 	}
-	settled, err := database.SettleAgentTurn(ctx, original, failedSettlementObservation("fresh review observation unavailable"))
+	settled, err := settleLiveTurn(t, database, ctx, original, failedSettlementObservation("fresh review observation unavailable"))
 	if err != nil || settled.Reason != workflow.ReasonInfrastructureRetry {
 		t.Fatalf("original Reviewer Turn = (%#v, %v)", settled, err)
 	}
@@ -1951,7 +1969,7 @@ WHERE id = $1 AND status = 'AVAILABLE'`, settled.SuccessorJobID); err != nil {
 	if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, retryLease, "completed", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.BeginTerminalCorroboration(ctx, retryLease, source.ID,
+	if _, err := handLiveTurnToCorroboration(t, database, ctx, retryLease, source.ID,
 		json.RawMessage(`{"admitted":true,"status":"completed"}`), "", "review_not_visible_yet"); err != nil {
 		t.Fatal(err)
 	}
@@ -2022,7 +2040,7 @@ func TestConflictingAncestorTerminalIntentsCannotBeConfirmed(t *testing.T) {
 	if err := database.CloseMutationAdmission(ctx, original); err != nil {
 		t.Fatal(err)
 	}
-	settled, err := database.SettleAgentTurn(ctx, original, failedSettlementObservation("conflicting terminal evidence"))
+	settled, err := settleLiveTurn(t, database, ctx, original, failedSettlementObservation("conflicting terminal evidence"))
 	if err != nil || settled.Reason != workflow.ReasonInfrastructureRetry {
 		t.Fatalf("settle conflicting Turn = (%#v, %v)", settled, err)
 	}
@@ -2079,7 +2097,7 @@ func TestReviewerSynchronizationCancelsLeasedPriorIntentVerifier(t *testing.T) {
 	if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, lease, "completed", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.BeginTerminalCorroboration(ctx, lease, mutation.ID,
+	if _, err := handLiveTurnToCorroboration(t, database, ctx, lease, mutation.ID,
 		json.RawMessage(`{"admitted":true,"status":"completed"}`), "", "rate_limited"); err != nil {
 		t.Fatal(err)
 	}
@@ -2188,7 +2206,7 @@ func TestReplayedAndDirectConflictingAncestorIntentsCannotBeConfirmed(t *testing
 	if err := database.CloseMutationAdmission(ctx, original); err != nil {
 		t.Fatal(err)
 	}
-	first, err := database.SettleAgentTurn(ctx, original, failedSettlementObservation("lost prompt response"))
+	first, err := settleLiveTurn(t, database, ctx, original, failedSettlementObservation("lost prompt response"))
 	if err != nil || first.Reason != workflow.ReasonInfrastructureRetry {
 		t.Fatalf("first settlement = (%#v, %v)", first, err)
 	}
@@ -2232,7 +2250,7 @@ WHERE id = $1 AND status = 'AVAILABLE'`, first.SuccessorJobID); err != nil {
 	if err := database.CloseMutationAdmission(ctx, retryLease); err != nil {
 		t.Fatal(err)
 	}
-	second, err := database.SettleAgentTurn(ctx, retryLease, failedSettlementObservation("duplicate terminal evidence"))
+	second, err := settleLiveTurn(t, database, ctx, retryLease, failedSettlementObservation("duplicate terminal evidence"))
 	if err != nil || second.Reason != workflow.ReasonInfrastructureRetry {
 		t.Fatalf("second settlement = (%#v, %v)", second, err)
 	}
@@ -2308,7 +2326,7 @@ func TestConfirmationOfSameAncestorEffectRemainsConfirmableAfterInterruptedRetry
 	if err := database.CloseMutationAdmission(ctx, original); err != nil {
 		t.Fatal(err)
 	}
-	first, err := database.SettleAgentTurn(ctx, original, failedSettlementObservation("lost agent response"))
+	first, err := settleLiveTurn(t, database, ctx, original, failedSettlementObservation("lost agent response"))
 	if err != nil || first.Reason != workflow.ReasonInfrastructureRetry {
 		t.Fatalf("original settlement = (%#v, %v)", first, err)
 	}
@@ -2348,7 +2366,7 @@ WHERE id = $1 AND status = 'AVAILABLE'`, first.SuccessorJobID); err != nil {
 	if err := database.CloseMutationAdmission(ctx, retryLease); err != nil {
 		t.Fatal(err)
 	}
-	second, err := database.SettleAgentTurn(ctx, retryLease, failedSettlementObservation("confirmation prompt cancelled"))
+	second, err := settleLiveTurn(t, database, ctx, retryLease, failedSettlementObservation("confirmation prompt cancelled"))
 	if err != nil || second.Reason != workflow.ReasonInfrastructureRetry {
 		t.Fatalf("confirmation settlement = (%#v, %v)", second, err)
 	}
@@ -2423,7 +2441,7 @@ func TestIneligibleTerminalOutcomesCannotBeConfirmedOrReplayed(t *testing.T) {
 					Status: store.AgentTurnInterrupted, Outcome: test.outcome, LastError: test.diagnostic,
 				},
 			}
-			settled, err := database.SettleAgentTurn(ctx, original, observation)
+			settled, err := settleLiveTurn(t, database, ctx, original, observation)
 			if err != nil || settled.Reason != workflow.ReasonInfrastructureRetry {
 				t.Fatalf("cancelled settlement = (%#v, %v)", settled, err)
 			}
@@ -2486,7 +2504,7 @@ func TestRevalidationIncompatibleDefinitionCreatesHumanHandoff(t *testing.T) {
 	if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, original, "completed", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.BeginTerminalCorroboration(ctx, original, mutation.ID,
+	if _, err := handLiveTurnToCorroboration(t, database, ctx, original, mutation.ID,
 		json.RawMessage(`{"admitted":true,"status":"completed"}`), "", "transient_transport"); err != nil {
 		t.Fatal(err)
 	}
@@ -2574,7 +2592,7 @@ func TestCancelledReviewerReviewInRetryRequiresHumanNotDuplicateSubmission(t *te
 		t.Fatal(err)
 	}
 	const diagnostic = "Agent prompt was cancelled"
-	settled, err := database.SettleAgentTurn(ctx, original, store.AgentTurnSettlementObservation{
+	settled, err := settleLiveTurn(t, database, ctx, original, store.AgentTurnSettlementObservation{
 		ObservedAt: time.Now().UTC(), Outcome: workflow.TurnOutcomeInfrastructureFailed,
 		Diagnostic: diagnostic, Completion: store.AgentTurnCompletion{
 			Status: store.AgentTurnInterrupted, Outcome: json.RawMessage(`{"admitted":true,"status":"aborted"}`), LastError: diagnostic,

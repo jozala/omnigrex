@@ -1358,7 +1358,14 @@ func settleClosedAgentTurnTx(ctx context.Context, tx pgx.Tx, barrier lockedClosu
 	if err != nil {
 		return fmt.Errorf("lock closed Agent Turn execution job: %w", err)
 	}
-	corroborating := executionJob.Status == JobSucceeded || executionJob.Status == JobFailed
+	retired, err := retirePendingAgentTurnResultTx(ctx, tx, barrier)
+	if err != nil {
+		return err
+	}
+	corroborating := !retired && (executionJob.Status == JobSucceeded || executionJob.Status == JobFailed)
+	if retired && executionJob.Status != JobSucceeded {
+		return ErrClosureSettlementFenceLost
+	}
 	if corroborating {
 		var verifierID string
 		if err := tx.QueryRow(ctx, `
@@ -1399,6 +1406,8 @@ WHERE agent_turn_id = $1 AND execution_epoch = $2 AND state = 'PENDING'`,
 		if err != nil || result.RowsAffected() != 1 {
 			return ErrClosureSettlementFenceLost
 		}
+	} else if retired {
+		// The published execution already completed and released its slot.
 	} else if executionJob.Status == JobLeased {
 		result, err := tx.Exec(ctx, `
 UPDATE job_attempts
@@ -1415,7 +1424,7 @@ WHERE job_id = $1 AND attempt_number = $2 AND lease_token = $3 AND status = 'LEA
 	if _, err := tx.Exec(ctx, `DELETE FROM agent_turn_slots WHERE agent_turn_id = $1`, barrier.SourceTurnID); err != nil {
 		return fmt.Errorf("release closed Agent Turn slot: %w", err)
 	}
-	if !corroborating {
+	if !corroborating && !retired {
 		result, err := tx.Exec(ctx, `
 UPDATE jobs
 SET status = 'CANCELLED', lease_owner = NULL, lease_token = NULL, leased_at = NULL,
@@ -1439,6 +1448,55 @@ WHERE id = $1 AND agent_session_id = $2 AND workflow_attempt_id = $3
 		return ErrClosureSettlementFenceLost
 	}
 	return nil
+}
+
+// retirePendingAgentTurnResultTx retires a published live result that no
+// consumer has interpreted when Issue closure owns its Turn. Its delivery is
+// cancelled and its checkpoint is kept as audit evidence; no business
+// reduction applies, exactly like closure of a recovery-owned Turn.
+func retirePendingAgentTurnResultTx(ctx context.Context, tx pgx.Tx, barrier lockedClosureBarrier) (bool, error) {
+	var resultJobID string
+	err := tx.QueryRow(ctx, `
+SELECT result_job_id::text FROM agent_turn_results
+WHERE agent_turn_id = $1 AND execution_epoch = $2`, barrier.SourceTurnID, barrier.ExecutionEpoch).Scan(&resultJobID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read closed Agent Turn result: %w", err)
+	}
+	delivery, err := scanJob(tx.QueryRow(ctx, jobSelect+` WHERE id = $1 FOR UPDATE`, resultJobID))
+	if err != nil {
+		return false, fmt.Errorf("lock closed Agent Turn result delivery: %w", err)
+	}
+	switch delivery.Status {
+	case JobSucceeded:
+		// Consumed or handed to corroboration; the result is not pending.
+		return false, nil
+	case JobAvailable, JobLeased:
+	default:
+		return false, ErrClosureSettlementFenceLost
+	}
+	if delivery.Status == JobLeased {
+		result, err := tx.Exec(ctx, `
+UPDATE job_attempts SET status = 'FAILED', finished_at = clock_timestamp(),
+    retryable = FALSE, last_error = 'Issue closure retired the pending Agent Turn result'
+WHERE job_id = $1 AND attempt_number = $2 AND lease_token = $3 AND status = 'LEASED'`,
+			delivery.ID, delivery.AttemptCount, delivery.LeaseToken)
+		if err != nil || result.RowsAffected() != 1 {
+			return false, ErrClosureSettlementFenceLost
+		}
+	}
+	result, err := tx.Exec(ctx, `
+UPDATE jobs SET status = 'CANCELLED', lease_owner = NULL, lease_token = NULL,
+    leased_at = NULL, lease_expires_at = NULL, heartbeat_at = NULL,
+    updated_at = clock_timestamp(), completed_at = clock_timestamp(),
+    last_error = 'Issue closure retired the pending Agent Turn result'
+WHERE id = $1 AND status IN ('AVAILABLE', 'LEASED')`, delivery.ID)
+	if err != nil || result.RowsAffected() != 1 {
+		return false, ErrClosureSettlementFenceLost
+	}
+	return true, nil
 }
 
 func validateReconciledMutationOutcome(action string, outcome RecoveredMutationOutcome) (json.RawMessage, error) {

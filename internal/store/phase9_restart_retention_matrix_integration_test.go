@@ -123,6 +123,11 @@ func TestPhaseNineActivePromptLossRetriesSameSessionInFreshRuntimeProcess(t *tes
 	if !lost.processed || !errors.Is(lost.err, context.Canceled) {
 		t.Fatalf("first ProcessNext() = (%t, %v)", lost.processed, lost.err)
 	}
+	// The interrupted prompt's technical result was published; the result
+	// consumer settles it and schedules the retry.
+	if processed, err := newPhaseNineResultConsumer(t, database, "phase-nine-lost-prompt-results").ProcessNext(ctx); err != nil || !processed {
+		t.Fatalf("lost prompt result consumer ProcessNext() = (%t, %v)", processed, err)
+	}
 
 	retry := prepareTurn(t, database, ctx, claimPreparationJob(t, database, ctx), "restart-profile", "openai/restart")
 	if retry.Session.ID != root.Session.ID || retry.Turn.RetryOfTurnID != root.Turn.ID {
@@ -137,6 +142,9 @@ func TestPhaseNineActivePromptLossRetriesSameSessionInFreshRuntimeProcess(t *tes
 	})
 	if processed, err := secondWorker.ProcessNext(ctx); err != nil || !processed {
 		t.Fatalf("fresh ProcessNext() = (%t, %v)", processed, err)
+	}
+	if processed, err := newPhaseNineResultConsumer(t, database, "phase-nine-results").ProcessNext(ctx); err != nil || !processed {
+		t.Fatalf("fresh result consumer ProcessNext() = (%t, %v)", processed, err)
 	}
 	var runtimeSessionID string
 	var turns, settlements int
@@ -246,15 +254,21 @@ func TestPhaseNineSettlementCommitResponseLossDoesNotRecoverOrDuplicateSuccessor
 	application := triggerPreparationWorkflow(t, database, ctx,
 		"7b300000-0000-4000-8000-000000000001", "7b300000-0000-4000-8000-000000000002")
 	prepareTurn(t, database, ctx, claimPreparationJob(t, database, ctx), "settlement-profile", "openai/settlement")
-	lossStore := &phaseNineSettlementResponseLossStore{Store: database}
-	worker := newPhaseNineExecutionWorker(t, lossStore,
+	worker := newPhaseNineExecutionWorker(t, database,
 		&phaseNineExecutionLauncher{store: database},
 		&phaseNineExecutionPrompter{prompt: func(context.Context) (agent.Outcome, error) {
 			return agent.Outcome{}, errors.New("runtime transport failed")
 		}})
-	processed, err := worker.ProcessNext(ctx)
+	// The worker reports the prompt failure after publishing it.
+	if processed, err := worker.ProcessNext(ctx); !processed || err == nil || errors.Is(err, store.ErrAgentTurnFenceLost) {
+		t.Fatalf("execution ProcessNext() = (%t, %v), want the published prompt failure", processed, err)
+	}
+	// The settlement now commits in the result consumer, whose response is
+	// lost after the commit.
+	lossStore := &phaseNineSettlementResponseLossStore{Store: database}
+	processed, err := newPhaseNineResultConsumer(t, lossStore, "phase-nine-lossy-results").ProcessNext(ctx)
 	if !processed || !errors.Is(err, store.ErrAgentTurnFenceLost) {
-		t.Fatalf("ProcessNext() with lost settlement response = (%t, %v)", processed, err)
+		t.Fatalf("result consumer ProcessNext() with lost settlement response = (%t, %v)", processed, err)
 	}
 
 	replacement := newPhaseNineExecutionWorker(t, database,
@@ -262,6 +276,9 @@ func TestPhaseNineSettlementCommitResponseLossDoesNotRecoverOrDuplicateSuccessor
 		&phaseNineExecutionPrompter{})
 	if processed, err := replacement.ProcessNext(ctx); err != nil || processed {
 		t.Fatalf("replacement ProcessNext() = (%t, %v), want idle", processed, err)
+	}
+	if processed, err := newPhaseNineResultConsumer(t, database, "phase-nine-replacement-results").ProcessNext(ctx); err != nil || processed {
+		t.Fatalf("replacement result consumer ProcessNext() = (%t, %v), want idle", processed, err)
 	}
 	var settlements, successors, recoveries int
 	if err := pool.QueryRow(ctx, `
@@ -708,7 +725,7 @@ func newPhaseNineExecutionWorker(t *testing.T, workerStore agentturn.ExecutionWo
 	worker, err := agentturn.NewExecutionWorker(agentturn.ExecutionWorkerDependencies{
 		Store: workerStore, DeveloperCredentials: credential, ReviewerCredentials: credential,
 		DefaultBranch: phaseNineDefaultBranch{}, Launcher: launcher,
-		Outcomes: phaseNineOutcomeReconciler{}, Workspace: phaseNineWorkspace{},
+		Workspace: phaseNineWorkspace{},
 		PublicationRecovery: phaseNinePublicationRecoveryFunc(func(context.Context, store.AgentTurnLease, store.AgentTurnExecutionContext, string, string, string) error {
 			return nil
 		}),
@@ -724,6 +741,20 @@ func newPhaseNineExecutionWorker(t *testing.T, workerStore agentturn.ExecutionWo
 	return worker
 }
 
+func newPhaseNineResultConsumer(t *testing.T, consumerStore agentturn.ResultConsumerStore, owner string) *agentturn.ResultConsumer {
+	t.Helper()
+	consumer, err := agentturn.NewResultConsumer(agentturn.ResultConsumerDependencies{
+		Store: consumerStore, Outcomes: phaseNineOutcomeReconciler{},
+	}, agentturn.ResultConsumerConfig{
+		ClaimOwner: owner, LeaseDuration: 2 * time.Second, HeartbeatInterval: 200 * time.Millisecond,
+		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return consumer
+}
+
 type phaseNinePublicationRecoveryFunc func(context.Context, store.AgentTurnLease, store.AgentTurnExecutionContext, string, string, string) error
 
 func (recover phaseNinePublicationRecoveryFunc) Recover(ctx context.Context, lease store.AgentTurnLease, execution store.AgentTurnExecutionContext, url, credential, base string) error {
@@ -736,8 +767,8 @@ type phaseNineSettlementResponseLossStore struct {
 	lost  bool
 }
 
-func (database *phaseNineSettlementResponseLossStore) SettleAgentTurn(ctx context.Context, lease store.AgentTurnLease, observation store.AgentTurnSettlementObservation) (store.AgentTurnSettlement, error) {
-	settlement, err := database.Store.SettleAgentTurn(ctx, lease, observation)
+func (database *phaseNineSettlementResponseLossStore) ConsumeAgentTurnResult(ctx context.Context, lease store.JobLease, observation store.AgentTurnSettlementObservation) (store.AgentTurnSettlement, error) {
+	settlement, err := database.Store.ConsumeAgentTurnResult(ctx, lease, observation)
 	if err != nil {
 		return settlement, err
 	}

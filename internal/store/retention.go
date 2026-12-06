@@ -92,16 +92,23 @@ func (store *Store) AcknowledgeAssignmentCollectionFailure(ctx context.Context, 
 	}
 	retryScheduled := retryable && job.AttemptCount < job.MaxAttempts
 	acknowledgement := WorkflowActionFailureAcknowledgement{JobID: job.ID, WorkflowID: job.WorkflowID}
+	// Each wait is confirmed by durable state, never by the caller's cause alone.
 	recoveryWait := false
-	if errors.Is(cause, ErrAgentTurnRecoveryUnsettled) &&
-		(generation.Status == retentionScheduled || generation.Status == retentionCollecting) {
-		if err := tx.QueryRow(ctx, unsettledRecoveryForWorkflowSQL, job.WorkflowID).Scan(&recoveryWait); err != nil {
-			return WorkflowActionFailureAcknowledgement{}, fmt.Errorf("check Assignment collection Agent Turn recovery: %w", err)
+	if generation.Status == retentionScheduled || generation.Status == retentionCollecting {
+		if errors.Is(cause, ErrAgentTurnRecoveryUnsettled) {
+			if err := tx.QueryRow(ctx, unsettledRecoveryForWorkflowSQL, job.WorkflowID).Scan(&recoveryWait); err != nil {
+				return WorkflowActionFailureAcknowledgement{}, fmt.Errorf("check Assignment collection Agent Turn recovery: %w", err)
+			}
+		} else if errors.Is(cause, ErrAgentTurnResultPending) {
+			if err := tx.QueryRow(ctx, pendingAgentTurnResultForWorkflowSQL, job.WorkflowID).Scan(&recoveryWait); err != nil {
+				return WorkflowActionFailureAcknowledgement{}, fmt.Errorf("check Assignment collection Agent Turn result: %w", err)
+			}
 		}
 	}
 	invalidTargets := errors.Is(cause, ErrInvalidAssignmentCleanupTargets)
 	if recoveryWait {
-		// Waiting for a pending recovery to retire is not a collection failure.
+		// Waiting for a pending recovery or live result to retire is not a
+		// collection failure.
 		retryable, retryScheduled = true, true
 		if _, err := tx.Exec(ctx, `UPDATE jobs SET max_attempts = max_attempts + 1 WHERE id = $1`, job.ID); err != nil {
 			return WorkflowActionFailureAcknowledgement{}, err
@@ -386,6 +393,15 @@ func (store *Store) AuthorizeAssignmentCollection(ctx context.Context, lease Job
 	}
 	if recoveryUnsettled {
 		return AssignmentCollectionAuthorization{}, ErrAgentTurnRecoveryUnsettled
+	}
+	// A published live result still awaiting its consumer protects the same
+	// retained evidence.
+	var resultPending bool
+	if err := tx.QueryRow(ctx, pendingAgentTurnResultForWorkflowSQL, job.WorkflowID).Scan(&resultPending); err != nil {
+		return AssignmentCollectionAuthorization{}, fmt.Errorf("check Assignment collection Agent Turn result: %w", err)
+	}
+	if resultPending {
+		return AssignmentCollectionAuthorization{}, ErrAgentTurnResultPending
 	}
 	targets, err := readRetentionTargets(ctx, tx, generation.ID)
 	if err != nil {
