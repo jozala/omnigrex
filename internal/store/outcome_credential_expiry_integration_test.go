@@ -13,6 +13,7 @@ import (
 	"github.com/jozala/omnigrex/internal/agentturn"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/store"
@@ -448,7 +449,7 @@ VALUES ($1, $2, $3, 'owner', 'repo', $4, $5, $6, 'OPEN', TRUE,
 				}
 				// The prompt outlives the Turn-start token before submitting.
 				clock.Advance(6 * time.Minute)
-				scope := mcp.TokenScope{
+				scope := legacyworkflow.Scope{
 					Lease: lease, WorkflowID: execution.WorkflowID, Role: workflow.RoleReviewer,
 					Repository:  mcp.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name},
 					Issue:       mcp.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number},

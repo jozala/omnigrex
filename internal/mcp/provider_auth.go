@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"strings"
 
 	"github.com/jozala/omnigrex/internal/providerauth"
 )
@@ -24,10 +23,9 @@ type RuntimeCredentialProvider interface {
 func (gateway *Gateway) serveProviderAuth(w http.ResponseWriter, r *http.Request, registration *grant) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
-	var profile struct {
-		Model string `json:"model"`
-	}
-	if gateway.providerAuth == nil || json.Unmarshal(registration.scope.Lease.AgentProfileConfig, &profile) != nil || !strings.HasPrefix(profile.Model, "openai/") {
+	// Only an explicit entitlement validated by the registering application
+	// admits provider authentication; the gateway never reads a Profile.
+	if gateway.providerAuth == nil || !registration.entitled {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
@@ -43,7 +41,7 @@ func (gateway *Gateway) serveProviderAuth(w http.ResponseWriter, r *http.Request
 		}
 		// Renewal may have waited for a remote response. Recheck authorization
 		// and durable fencing before returning the resulting credential.
-		if !gateway.grantLive(registration) || gateway.store.ValidateTurnFence(r.Context(), registration.scope.Lease) != nil {
+		if !gateway.grantLive(registration) || registration.ledger.Validate(r.Context()) != nil {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}

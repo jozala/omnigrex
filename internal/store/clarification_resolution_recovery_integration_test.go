@@ -12,6 +12,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
@@ -130,7 +131,7 @@ func TestClarificationResolutionRecoveryRequiresThisOperationsEffect(t *testing.
 				if _, err = database.AcknowledgeRecoveredRuntimeStopped(ctx, *stopLease); err != nil {
 					t.Fatal(err)
 				}
-				reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{GitHub: &replayGatewayGitHub{}, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{}, Clarifications: database})
+				reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &replayGatewayGitHub{}, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{}, Clarifications: database})
 				if err != nil {
 					t.Fatal(err)
 				}

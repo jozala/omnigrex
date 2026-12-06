@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/runtime/docker"
@@ -316,7 +317,7 @@ func (singleConnectionWorkspace) Discard(ctx context.Context, _ execution.Worksp
 
 type singleConnectionGateway struct{}
 
-func (singleConnectionGateway) Register(mcp.TokenScope) (mcp.Registration, error) {
+func (singleConnectionGateway) Register(legacyworkflow.Scope) (mcp.Registration, error) {
 	return mcp.Registration{}, nil
 }
 func (singleConnectionGateway) Renew(mcp.Registration, time.Time) bool                { return true }

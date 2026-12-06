@@ -6,8 +6,8 @@ import (
 	"errors"
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/role"
-	"github.com/jozala/omnigrex/internal/store"
 	"strings"
 	"testing"
 )
@@ -17,7 +17,7 @@ type planningLedger struct {
 	revision collaboration.PlanningRevision
 }
 
-func (f *planningLedger) ReservePlanningCheckpoint(_ context.Context, _ store.AgentTurnLease, id string, c collaboration.PlanningContent) (collaboration.PlanningRevision, error) {
+func (f *planningLedger) ReservePlanningCheckpoint(_ context.Context, id string, c collaboration.PlanningContent) (collaboration.PlanningRevision, error) {
 	f.revision = collaboration.PlanningRevision{Reference: "P1", ID: "P" + id, ParticipantID: reconciliationContext().Turn.AgentParticipantID, TurnID: reconciliationContext().Turn.ID, Content: c, ProcedureVersion: collaboration.DiscoveryProcedureVersion, OriginalRequest: collaboration.OriginalRequest{Title: "Original idea", Body: "Keep the request unchanged.", Source: collaboration.Source{Channel: "fixture", ID: "issue"}}}
 	return f.revision, nil
 }
@@ -40,7 +40,7 @@ func TestPlanningCheckpointLostResponseUsesExactPairWithoutRepost(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: credentials, Publisher: &backendPublisher{}, Workflow: mcp.LedgerWorkflowMutations{}, Clarifications: ledger, Policies: policies})
+	backend, err := newLegacyToolBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: credentials, Publisher: &backendPublisher{}, Workflow: mcp.LedgerWorkflowMutations{}, Policies: policies}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestPlanningCheckpointLostResponseUsesExactPairWithoutRepost(t *testing.T) 
 	if !mcp.IsOutcomeUnknown(err) || ledger.revision.Published {
 		t.Fatal("uncertain pair treated as published", err)
 	}
-	reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{GitHub: api, Credentials: credentials, Publications: &reconciliationPublications{}, Clarifications: ledger, Policies: policies})
+	reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: api, Credentials: credentials, Publications: &reconciliationPublications{}, Clarifications: ledger, Policies: policies})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ type planningCompletionLedger struct {
 	err        error
 }
 
-func (f *planningCompletionLedger) CompletePlanning(_ context.Context, _ store.AgentTurnLease, op, revision, commit, evidence string, _ bool) error {
+func (f *planningCompletionLedger) CompletePlanning(_ context.Context, op, revision, commit, evidence string, _ bool) error {
 	f.calls++
 	if f.err != nil {
 		return f.err
@@ -100,7 +100,7 @@ func (f *planningCompletionLedger) GetPlanningValidation(context.Context, string
 }
 func TestPlanningCompletionLostAcknowledgmentReconcilesWithoutReapplying(t *testing.T) {
 	ledger := &planningCompletionLedger{}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: &backendGitHub{}, Credentials: &backendCredentials{developer: "fixture"}, Publisher: &backendPublisher{}, Workflow: mcp.LedgerWorkflowMutations{}, Clarifications: ledger})
+	backend, err := newLegacyToolBackend(mcp.ProductionBackendConfig{GitHub: &backendGitHub{}, Credentials: &backendCredentials{developer: "fixture"}, Publisher: &backendPublisher{}, Workflow: mcp.LedgerWorkflowMutations{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestPlanningCompletionLostAcknowledgmentReconcilesWithoutReapplying(t *test
 	if !mcp.IsOutcomeUnknown(err) {
 		t.Fatalf("committed effect classified as definite failure: %v", err)
 	}
-	reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{GitHub: &backendGitHub{}, Credentials: &backendCredentials{developer: "fixture"}, Publications: &reconciliationPublications{}, Clarifications: ledger})
+	reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &backendGitHub{}, Credentials: &backendCredentials{developer: "fixture"}, Publications: &reconciliationPublications{}, Clarifications: ledger})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ type rejectingPlanningLedger struct {
 	err error
 }
 
-func (f *rejectingPlanningLedger) ReservePlanningCheckpoint(context.Context, store.AgentTurnLease, string, collaboration.PlanningContent) (collaboration.PlanningRevision, error) {
+func (f *rejectingPlanningLedger) ReservePlanningCheckpoint(context.Context, string, collaboration.PlanningContent) (collaboration.PlanningRevision, error) {
 	return collaboration.PlanningRevision{}, f.err
 }
 func TestPlanningExpectedNonPublicationIsNormalResultNotPublication(t *testing.T) {
@@ -149,7 +149,7 @@ func TestPlanningExpectedNonPublicationIsNormalResultNotPublication(t *testing.T
 		t.Run(reason, func(t *testing.T) {
 			ledger := &rejectingPlanningLedger{err: &collaboration.CheckpointNotApplied{Reason: reason}}
 			api := &clarificationLostGitHub{backendGitHub: &backendGitHub{}}
-			backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: &backendCredentials{developer: "fixture"}, Publisher: &backendPublisher{}, Workflow: mcp.LedgerWorkflowMutations{}, Clarifications: ledger})
+			backend, err := newLegacyToolBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: &backendCredentials{developer: "fixture"}, Publisher: &backendPublisher{}, Workflow: mcp.LedgerWorkflowMutations{}}, ledger)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -200,12 +200,12 @@ func TestPlanningExpectedNonPublicationIsNormalResultNotPublication(t *testing.T
 	}
 }
 
-func (f *planningLedger) SaveCollaborationArtifact(_ context.Context, _ store.AgentTurnLease, id string, artifact collaboration.RenderedPublication) error {
+func (f *planningLedger) SaveCollaborationArtifact(_ context.Context, id string, artifact collaboration.RenderedPublication) error {
 	f.revision.Artifact = &artifact
 	return nil
 }
 
-func (f *planningLedger) RejectPlanningPublication(_ context.Context, _ store.AgentTurnLease, id, reason string) error {
+func (f *planningLedger) RejectPlanningPublication(_ context.Context, id, reason string) error {
 	if id != f.revision.ID || reason != "payload_too_large" {
 		return collaboration.ErrInvalid
 	}
@@ -216,7 +216,7 @@ func (f *planningLedger) RejectPlanningPublication(_ context.Context, _ store.Ag
 func TestOversizeCompletePairReturnsActionableDefiniteNonPublication(t *testing.T) {
 	ledger := &planningLedger{}
 	api := &clarificationLostGitHub{backendGitHub: &backendGitHub{}}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: &backendCredentials{developer: "fixture"}, Publisher: &backendPublisher{}, Workflow: mcp.LedgerWorkflowMutations{}, Clarifications: ledger})
+	backend, err := newLegacyToolBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: &backendCredentials{developer: "fixture"}, Publisher: &backendPublisher{}, Workflow: mcp.LedgerWorkflowMutations{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}

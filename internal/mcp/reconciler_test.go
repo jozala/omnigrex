@@ -10,6 +10,7 @@ import (
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/publication"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -667,7 +668,7 @@ func TestProductionReconcilerDiscoversRequestReviewPullRequestWithoutChangePropo
 
 func newProductionReconciler(t *testing.T, api mcp.GitHubAPI, publications mcp.PublicationReconciler) *mcp.ProductionReconciler {
 	t.Helper()
-	reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{
+	reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult,
 		GitHub: api, Credentials: &backendCredentials{developer: "developer-secret", reviewer: "reviewer-secret"}, Publications: publications,
 	})
 	if err != nil {

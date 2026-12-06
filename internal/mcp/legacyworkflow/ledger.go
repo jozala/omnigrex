@@ -1,0 +1,351 @@
+// Package legacyworkflow adapts the legacy fixed Workflow to the generic MCP
+// gateway: the PostgreSQL ledger binding of one Agent Turn lease, the
+// registration path that compiles and bounds the Role grant, the
+// Workflow-owned planning and blocking tools, and the static composition of
+// every tool group in advertisement order.
+package legacyworkflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync"
+
+	"github.com/jozala/omnigrex/internal/collaboration"
+	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
+	"github.com/jozala/omnigrex/internal/store"
+)
+
+// Store is the lease-fenced durable Turn state of the legacy binding.
+// *store.Store implements it and every optional port interface below.
+type Store interface {
+	ValidateTurnFence(context.Context, store.AgentTurnLease) error
+	ReserveMutation(context.Context, store.AgentTurnLease, store.MutationSpec) (store.MutationReservation, error)
+	AcknowledgeMutationReplay(context.Context, store.AgentTurnLease, string, store.MutationSpec) error
+	StartMutation(context.Context, store.AgentTurnLease, string) (store.MutationReservation, error)
+	CompleteMutation(context.Context, store.AgentTurnLease, string, json.RawMessage) error
+	FailMutation(context.Context, store.AgentTurnLease, string, error) error
+	MarkMutationUnknown(context.Context, store.AgentTurnLease, string, error) error
+	RecordReadInvocation(context.Context, store.AgentTurnLease, store.ReadInvocation) (store.ReadInvocationRecord, error)
+	RecordProposedPublicationTip(context.Context, store.AgentTurnLease, string, string) error
+}
+
+// The optional Store capabilities below back application ports. A Store
+// without one fails the dependent tool closed with mcp.ErrToolDependency.
+type (
+	publicationReadStore interface {
+		ListAgentTurnPublicationReads(context.Context, store.AgentTurnLease, bool) ([]store.MutationReservation, error)
+	}
+	snapshotFenceStore interface {
+		WithSnapshotInstallationFence(context.Context, store.AgentTurnLease, execution.Key, func(context.Context) error) error
+	}
+	priorIntentStore interface {
+		GetConfirmablePriorTerminalIntent(context.Context, store.AgentTurnLease, string) (store.MutationReservation, error)
+		HasPriorSuccessfulReviewForTurn(context.Context, store.AgentTurnLease) (bool, error)
+	}
+	recordStore interface {
+		GetCollaborationRecord(context.Context, string, string, string, string, int, int) (collaboration.RecordPage, error)
+	}
+	rejectionRecordStore interface {
+		GetPlanningRejectionRecord(context.Context, string, string, string, string, int, int) (collaboration.RecordPage, error)
+	}
+	clarificationStore interface {
+		SaveCollaborationArtifact(context.Context, store.AgentTurnLease, string, collaboration.RenderedPublication) error
+		ConfirmClarificationPublication(context.Context, string, string, collaboration.Source) error
+		RequestClarification(context.Context, store.AgentTurnLease, string, []collaboration.Question, func(collaboration.Round) error) (collaboration.Round, error)
+	}
+	resolutionStore interface {
+		ResolveClarification(context.Context, store.AgentTurnLease, string, string, []collaboration.Resolution) error
+	}
+	assessmentStore interface {
+		AssessHumanInput(context.Context, store.AgentTurnLease, string, []collaboration.Assessment) error
+	}
+	planningStore interface {
+		ReservePlanningCheckpoint(context.Context, store.AgentTurnLease, string, collaboration.PlanningContent) (collaboration.PlanningRevision, error)
+		ConfirmPlanningPublication(context.Context, string, string, collaboration.Source) error
+		RejectPlanningPublication(context.Context, store.AgentTurnLease, string, string) error
+	}
+	planningCompletionStore interface {
+		CompletePlanning(context.Context, store.AgentTurnLease, string, string, string, string, bool) error
+	}
+)
+
+// binding is the registration-bound ledger and application ports of one
+// Agent Turn lease. Every operation runs under the lease's durable fence.
+type binding struct {
+	lease store.AgentTurnLease
+	db    Store
+
+	mutex   sync.Mutex
+	records map[string]store.MutationReservation
+}
+
+var (
+	_ mcp.Ledger                    = (*binding)(nil)
+	_ mcp.TurnPorts                 = (*binding)(nil)
+	_ mcp.PublicationReadPorts      = (*binding)(nil)
+	_ mcp.PublicationTipPorts       = (*binding)(nil)
+	_ mcp.SnapshotInstallationPorts = (*binding)(nil)
+	_ mcp.ReviewHistoryPorts        = (*binding)(nil)
+	_ mcp.PriorTerminalIntentPorts  = (*binding)(nil)
+	_ mcp.ReplaySourcePorts         = (*binding)(nil)
+	_ planningPorts                 = (*binding)(nil)
+	_ planningCompletionPorts       = (*binding)(nil)
+)
+
+// NewLedger binds the durable ledger of one Agent Turn lease. The returned
+// binding also serves the legacy Workflow tools' Turn ports.
+func NewLedger(database Store, lease store.AgentTurnLease) (mcp.Ledger, error) {
+	if database == nil || lease.ID == "" || lease.AgentParticipantID == "" || lease.AgentSessionID == "" || lease.ExecutionEpoch <= 0 {
+		return nil, fmt.Errorf("%w: legacy Turn ledger", mcp.ErrInvalidConfiguration)
+	}
+	return &binding{lease: lease, db: database, records: make(map[string]store.MutationReservation)}, nil
+}
+
+func (b *binding) Authority() execution.TurnAuthority {
+	return execution.TurnAuthority{
+		Key: execution.Key{
+			AssignmentID: b.lease.AgentParticipantID, AgentSessionID: b.lease.AgentSessionID,
+			AgentTurnID: b.lease.ID, ExecutionEpoch: b.lease.ExecutionEpoch,
+		},
+		ControlRevision: b.lease.ControlRevision,
+	}
+}
+
+func (b *binding) Validate(ctx context.Context) error {
+	return ledgerError(b.db.ValidateTurnFence(ctx, b.lease))
+}
+
+// ledgerError maps durable Store outcomes to the neutral ledger contract,
+// keeping the original chain for diagnostics.
+func ledgerError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, store.ErrAgentTurnFenceLost) {
+		return fmt.Errorf("%w: %w", execution.ErrAuthorityLost, err)
+	}
+	for _, mapping := range []struct{ from, to error }{
+		{store.ErrMutationOperationConflict, mcp.ErrMutationOperationConflict},
+		{store.ErrMutationAdmissionClosed, mcp.ErrMutationAdmissionClosed},
+		{store.ErrMutationStateConflict, mcp.ErrMutationStateConflict},
+	} {
+		if errors.Is(err, mapping.from) {
+			return fmt.Errorf("%w: %w", mapping.to, err)
+		}
+	}
+	return err
+}
+
+func mutationSpec(request mcp.MutationRequest) store.MutationSpec {
+	return store.MutationSpec{
+		OperationID: request.OperationID, ToolName: request.ToolName, Request: request.Arguments,
+		ExternalService: request.Metadata.ExternalService, ExternalResourceID: request.Metadata.ExternalResourceID,
+		ExpectedSHA: request.Metadata.ExpectedSHA,
+	}
+}
+
+func (b *binding) ReserveMutation(ctx context.Context, request mcp.MutationRequest) (mcp.MutationReservation, error) {
+	record, err := b.db.ReserveMutation(ctx, b.lease, mutationSpec(request))
+	if err != nil {
+		var rejection *store.MutationReservationRejection
+		if errors.As(err, &rejection) {
+			return mcp.MutationReservation{}, admissionRejection(request.ToolName, rejection)
+		}
+		return mcp.MutationReservation{}, ledgerError(err)
+	}
+	b.mutex.Lock()
+	b.records[record.ID] = record
+	b.mutex.Unlock()
+	return mcp.MutationReservation{
+		ID: record.ID, Provenance: mcp.MutationProvenance{AgentTurnID: record.AgentTurnID, ExecutionEpoch: record.ExecutionEpoch},
+		OperationID: record.OperationID, ToolName: record.ToolName, Arguments: append(json.RawMessage(nil), record.Request...),
+		Metadata: mcp.MutationMetadata{
+			ExternalService: record.ExternalService, ExternalResourceID: record.ExternalResourceID, ExpectedSHA: record.ExpectedSHA,
+		},
+		State: mcp.MutationState(record.State), Result: append(json.RawMessage(nil), record.Result...), LastError: record.LastError,
+	}, nil
+}
+
+// admissionRejection supplies the safe agent-visible explanation of the
+// legacy business admission rules, and the actionable result of a
+// count-only clarification rejection.
+func admissionRejection(tool string, rejection *store.MutationReservationRejection) *mcp.MutationRejection {
+	mapped := &mcp.MutationRejection{Cause: ledgerError(rejection.Cause)}
+	var validation *collaboration.RequestValidationError
+	switch {
+	case tool == mcp.ToolRequestClarification && errors.As(rejection.Cause, &validation) && validation.Code == "question_limit_exceeded":
+		if result, err := collaboration.RequestRejectionResult(validation); err == nil {
+			mapped.Result = result
+		}
+	case errors.Is(rejection.Cause, store.ErrUnresolvedClarification):
+		mapped.Message = store.ErrUnresolvedClarification.Error()
+	case errors.Is(rejection.Cause, store.ErrPendingHumanInput):
+		mapped.Message = store.ErrPendingHumanInput.Error()
+	}
+	return mapped
+}
+
+func (b *binding) AcknowledgeReplay(ctx context.Context, sourceID string, request mcp.MutationRequest) error {
+	return ledgerError(b.db.AcknowledgeMutationReplay(ctx, b.lease, sourceID, mutationSpec(request)))
+}
+
+func (b *binding) StartMutation(ctx context.Context, id string) error {
+	_, err := b.db.StartMutation(ctx, b.lease, id)
+	return ledgerError(err)
+}
+
+func (b *binding) CompleteMutation(ctx context.Context, id string, result json.RawMessage) error {
+	return ledgerError(b.db.CompleteMutation(ctx, b.lease, id, result))
+}
+
+func (b *binding) FailMutation(ctx context.Context, id string, cause error) error {
+	return ledgerError(b.db.FailMutation(ctx, b.lease, id, cause))
+}
+
+func (b *binding) MarkMutationUnknown(ctx context.Context, id string, cause error) error {
+	return ledgerError(b.db.MarkMutationUnknown(ctx, b.lease, id, cause))
+}
+
+func (b *binding) RecordRead(ctx context.Context, read mcp.ReadEvidence) error {
+	_, err := b.db.RecordReadInvocation(ctx, b.lease, store.ReadInvocation{
+		ToolName: read.ToolName, Request: read.Request, Result: read.Result, LastError: read.LastError,
+		StartedAt: read.StartedAt, FinishedAt: read.FinishedAt,
+	})
+	return ledgerError(err)
+}
+
+// ReplaySource returns the complete legacy record of a reservation that this
+// binding returned, including its publication evidence.
+func (b *binding) ReplaySource(id string) (store.MutationReservation, bool) {
+	b.mutex.Lock()
+	defer b.mutex.Unlock()
+	record, ok := b.records[id]
+	return record, ok
+}
+
+func (b *binding) RecordProposedPublicationTip(ctx context.Context, mutationID, tip string) error {
+	return b.db.RecordProposedPublicationTip(ctx, b.lease, mutationID, tip)
+}
+
+func (b *binding) ListPublicationReads(ctx context.Context, includeReplays bool) ([]store.MutationReservation, error) {
+	reads, ok := b.db.(publicationReadStore)
+	if !ok {
+		return nil, mcp.ErrToolDependency
+	}
+	return reads.ListAgentTurnPublicationReads(ctx, b.lease, includeReplays)
+}
+
+func (b *binding) WithSnapshotInstallationFence(ctx context.Context, key execution.Key, apply func(context.Context) error) error {
+	fenced, ok := b.db.(snapshotFenceStore)
+	if !ok {
+		return mcp.ErrToolDependency
+	}
+	return fenced.WithSnapshotInstallationFence(ctx, b.lease, key, apply)
+}
+
+func (b *binding) HasPriorSuccessfulReview(ctx context.Context) (bool, error) {
+	intents, ok := b.db.(priorIntentStore)
+	if !ok {
+		return false, mcp.ErrToolDependency
+	}
+	return intents.HasPriorSuccessfulReviewForTurn(ctx, b.lease)
+}
+
+func (b *binding) GetConfirmablePriorTerminalIntent(ctx context.Context, sourceID string) (store.MutationReservation, error) {
+	intents, ok := b.db.(priorIntentStore)
+	if !ok {
+		return store.MutationReservation{}, mcp.ErrToolDependency
+	}
+	return intents.GetConfirmablePriorTerminalIntent(ctx, b.lease, sourceID)
+}
+
+func (b *binding) GetCollaborationRecord(ctx context.Context, workflowID, participant, turn, collection string, index, offset int) (collaboration.RecordPage, error) {
+	records, ok := b.db.(recordStore)
+	if !ok {
+		return collaboration.RecordPage{}, mcp.ErrToolDependency
+	}
+	return records.GetCollaborationRecord(ctx, workflowID, participant, turn, collection, index, offset)
+}
+
+func (b *binding) GetPlanningRejectionRecord(ctx context.Context, workflowID, participant, turn, rejection string, index, offset int) (collaboration.RecordPage, error) {
+	records, ok := b.db.(rejectionRecordStore)
+	if !ok {
+		return collaboration.RecordPage{}, mcp.ErrToolDependency
+	}
+	return records.GetPlanningRejectionRecord(ctx, workflowID, participant, turn, rejection, index, offset)
+}
+
+func (b *binding) SaveCollaborationArtifact(ctx context.Context, id string, artifact collaboration.RenderedPublication) error {
+	clarifications, ok := b.db.(clarificationStore)
+	if !ok {
+		return mcp.ErrToolDependency
+	}
+	return clarifications.SaveCollaborationArtifact(ctx, b.lease, id, artifact)
+}
+
+func (b *binding) ConfirmClarificationPublication(ctx context.Context, workflowID, roundID string, source collaboration.Source) error {
+	clarifications, ok := b.db.(clarificationStore)
+	if !ok {
+		return mcp.ErrToolDependency
+	}
+	return clarifications.ConfirmClarificationPublication(ctx, workflowID, roundID, source)
+}
+
+func (b *binding) RequestClarification(ctx context.Context, operationID string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
+	clarifications, ok := b.db.(clarificationStore)
+	if !ok {
+		return collaboration.Round{}, mcp.ErrToolDependency
+	}
+	return clarifications.RequestClarification(ctx, b.lease, operationID, questions, preflight)
+}
+
+func (b *binding) ResolveClarification(ctx context.Context, operationID, roundID string, resolutions []collaboration.Resolution) error {
+	resolver, ok := b.db.(resolutionStore)
+	if !ok {
+		return mcp.ErrToolDependency
+	}
+	return resolver.ResolveClarification(ctx, b.lease, operationID, roundID, resolutions)
+}
+
+func (b *binding) AssessHumanInput(ctx context.Context, operationID string, assessments []collaboration.Assessment) error {
+	assessor, ok := b.db.(assessmentStore)
+	if !ok {
+		return mcp.ErrToolDependency
+	}
+	return assessor.AssessHumanInput(ctx, b.lease, operationID, assessments)
+}
+
+func (b *binding) ReservePlanningCheckpoint(ctx context.Context, operationID string, content collaboration.PlanningContent) (collaboration.PlanningRevision, error) {
+	planning, ok := b.db.(planningStore)
+	if !ok {
+		return collaboration.PlanningRevision{}, mcp.ErrToolDependency
+	}
+	return planning.ReservePlanningCheckpoint(ctx, b.lease, operationID, content)
+}
+
+func (b *binding) ConfirmPlanningPublication(ctx context.Context, workflowID, id string, source collaboration.Source) error {
+	planning, ok := b.db.(planningStore)
+	if !ok {
+		return mcp.ErrToolDependency
+	}
+	return planning.ConfirmPlanningPublication(ctx, workflowID, id, source)
+}
+
+func (b *binding) RejectPlanningPublication(ctx context.Context, id, reason string) error {
+	planning, ok := b.db.(planningStore)
+	if !ok {
+		return mcp.ErrToolDependency
+	}
+	return planning.RejectPlanningPublication(ctx, b.lease, id, reason)
+}
+
+func (b *binding) CompletePlanning(ctx context.Context, operationID, revision, commit, evidence string, resolved bool) error {
+	planning, ok := b.db.(planningCompletionStore)
+	if !ok {
+		return mcp.ErrToolDependency
+	}
+	return planning.CompletePlanning(ctx, b.lease, operationID, revision, commit, evidence, resolved)
+}

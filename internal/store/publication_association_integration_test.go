@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/publication"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -191,7 +192,7 @@ func TestInitialPublicationAssociationWithoutReadiness(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{}})
+						reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: api, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{}})
 						if err != nil {
 							t.Fatal(err)
 						}

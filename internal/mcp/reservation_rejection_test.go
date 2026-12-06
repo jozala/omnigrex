@@ -18,7 +18,7 @@ func TestDefiniteReservationRejectionAllowsYieldWithoutErasingAmbiguity(t *testi
 			now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
 			durable := &rejectionStore{fakeStore: &fakeStore{}, ambiguous: ambiguous}
 			backend := &recordingBackend{result: []byte(`{"outcome":"CLARIFICATION_WAIT","round_id":""}`)}
-			gateway, err := mcp.New(mcp.Config{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend, Now: func() time.Time { return now }})
+			gateway, err := newLegacyGateway(legacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend, Now: func() time.Time { return now }})
 			if err != nil {
 				t.Fatal(err)
 			}

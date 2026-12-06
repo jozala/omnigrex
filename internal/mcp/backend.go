@@ -22,7 +22,6 @@ import (
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
 
@@ -75,23 +74,9 @@ type RequestReviewMutation struct {
 	Summary     string    `json:"summary"`
 }
 
-type ReportBlockedMutation struct {
-	Context     *workflow.HandoffContext `json:"context,omitempty"`
-	Scope       ToolScope                `json:"scope"`
-	OperationID string                   `json:"operation_id"`
-	Reason      string                   `json:"reason"`
-	Details     string                   `json:"details,omitempty"`
-}
-
 // WorkflowMutations performs orchestrator-owned mutations and returns credential-free durable JSON objects.
 type WorkflowMutations interface {
 	RequestReview(context.Context, RequestReviewMutation) (json.RawMessage, error)
-	ReportBlocked(context.Context, ReportBlockedMutation) (json.RawMessage, error)
-}
-
-type PriorTerminalIntentReader interface {
-	GetConfirmablePriorTerminalIntent(context.Context, store.AgentTurnLease, string) (store.MutationReservation, error)
-	HasPriorSuccessfulReviewForTurn(context.Context, store.AgentTurnLease) (bool, error)
 }
 
 type HandoffReader interface {
@@ -114,30 +99,18 @@ func (LedgerWorkflowMutations) RequestReview(_ context.Context, request RequestR
 	}{"REVIEW_REQUESTED", request.Scope.PullRequest.ID, request.Scope.PullRequest.Number, request.HeadSHA})
 }
 
-func (LedgerWorkflowMutations) ReportBlocked(_ context.Context, request ReportBlockedMutation) (json.RawMessage, error) {
-	if request.OperationID == "" || strings.TrimSpace(request.Reason) == "" || request.Context.Validate() != nil {
-		return nil, ErrInvalidInvocation
-	}
-	return json.Marshal(struct {
-		Outcome string                   `json:"outcome"`
-		Reason  string                   `json:"reason"`
-		Details string                   `json:"details,omitempty"`
-		Context *workflow.HandoffContext `json:"context,omitempty"`
-	}{"BLOCKED", request.Reason, request.Details, request.Context})
-}
-
 var _ WorkflowMutations = LedgerWorkflowMutations{}
 
 type ProductionBackendConfig struct {
+	// ClarificationPublisher optionally replaces GitHub comment publication
+	// for the clarification channel.
 	ClarificationPublisher collaboration.Publisher
-	Clarifications         ClarificationStore
 	Snapshots              SnapshotAcquirer
 	Installer              execution.SnapshotInstaller
 	GitHub                 GitHubAPI
 	Credentials            RepositoryCredentials
 	Publisher              WorkspacePublisher
 	Workflow               WorkflowMutations
-	PriorIntents           PriorTerminalIntentReader
 	Handoffs               HandoffReader
 	GitRemoteBaseURL       string
 	Policies               role.PolicyCatalog
@@ -146,14 +119,12 @@ type ProductionBackendConfig struct {
 
 type ProductionBackend struct {
 	clarificationPublisher collaboration.Publisher
-	clarifications         ClarificationStore
 	snapshots              SnapshotAcquirer
 	installer              execution.SnapshotInstaller
 	github                 GitHubAPI
 	credentials            RepositoryCredentials
 	publisher              WorkspacePublisher
 	workflow               WorkflowMutations
-	priorIntents           PriorTerminalIntentReader
 	handoffs               HandoffReader
 	remoteBase             gitremote.BaseURL
 	policies               role.PolicyCatalog
@@ -185,12 +156,13 @@ type publicationHead struct {
 }
 
 var (
-	_ Backend                = (*ProductionBackend)(nil)
-	_ MutationPlanner        = (*ProductionBackend)(nil)
-	_ MutationReplayRestorer = (*ProductionBackend)(nil)
-	_ TurnReleaser           = (*ProductionBackend)(nil)
-	_ GitHubAPI              = (*githubapi.APIClient)(nil)
-	_ WorkspacePublisher     = (*workspace.Lifecycle)(nil)
+	_ Backend                 = (*ProductionBackend)(nil)
+	_ legacyMutationPlanner   = (*ProductionBackend)(nil)
+	_ legacyReplayRestorer    = (*ProductionBackend)(nil)
+	_ publicationReadResolver = (*ProductionBackend)(nil)
+	_ TurnReleaser            = (*ProductionBackend)(nil)
+	_ GitHubAPI               = (*githubapi.APIClient)(nil)
+	_ WorkspacePublisher      = (*workspace.Lifecycle)(nil)
 )
 
 func NewProductionBackend(config ProductionBackendConfig) (*ProductionBackend, error) {
@@ -203,17 +175,14 @@ func NewProductionBackend(config ProductionBackendConfig) (*ProductionBackend, e
 	if len(config.RoleCatalog.IDs()) == 0 {
 		config.RoleCatalog = role.BuiltinCatalog()
 	}
-	if err := validatePolicyTools(config.Policies); err != nil {
-		return nil, ErrInvalidBackendConfiguration
-	}
 	remoteBase, err := gitremote.ParseBaseURL(config.GitRemoteBaseURL)
 	if err != nil {
 		return nil, ErrInvalidBackendConfiguration
 	}
 	return &ProductionBackend{
 		snapshots: config.Snapshots, installer: config.Installer, github: config.GitHub, credentials: config.Credentials, publisher: config.Publisher,
-		workflow: config.Workflow, priorIntents: config.PriorIntents, remoteBase: remoteBase, policies: config.Policies, roleCatalog: config.RoleCatalog,
-		handoffs: config.Handoffs, clarificationPublisher: config.ClarificationPublisher, clarifications: config.Clarifications,
+		workflow: config.Workflow, remoteBase: remoteBase, policies: config.Policies, roleCatalog: config.RoleCatalog,
+		handoffs: config.Handoffs, clarificationPublisher: config.ClarificationPublisher,
 		publicationLocks: make(map[publicationTurn]*sync.Mutex), publishedHeads: make(map[publicationTurn]publicationHead),
 		plannedHeads:      make(map[publicationPlan]string),
 		restoredMutations: make(map[publicationTurn]map[string][sha256.Size]byte),
@@ -241,47 +210,6 @@ func (backend *ProductionBackend) Execute(ctx context.Context, invocation Invoca
 	switch tool.Name {
 	case ToolRefreshDefaultBranch:
 		return backend.refreshDefaultBranch(ctx, invocation)
-	case ToolGetCollaborationRecord:
-		var args struct {
-			Collection  string `json:"collection"`
-			RejectionID string `json:"rejection_id"`
-			Index       int    `json:"index"`
-			Offset      int    `json:"offset"`
-		}
-		if json.Unmarshal(invocation.Arguments, &args) != nil {
-			return nil, ErrInvalidInvocation
-		}
-		var page collaboration.RecordPage
-		if args.Collection == "planning_rejection" {
-			reader, ok := backend.clarifications.(interface {
-				GetPlanningRejectionRecord(context.Context, string, string, string, string, int, int) (collaboration.RecordPage, error)
-			})
-			if !ok {
-				return nil, ErrToolDependency
-			}
-			if args.RejectionID == "" {
-				return nil, ErrInvalidInvocation
-			}
-			page, err = reader.GetPlanningRejectionRecord(ctx, invocation.Scope.WorkflowID, invocation.Scope.AgentParticipantID, invocation.Scope.AgentTurnID, args.RejectionID, args.Index, args.Offset)
-		} else {
-			reader, ok := backend.clarifications.(interface {
-				GetCollaborationRecord(context.Context, string, string, string, string, int, int) (collaboration.RecordPage, error)
-			})
-			if !ok {
-				return nil, ErrToolDependency
-			}
-			if args.RejectionID != "" {
-				return nil, ErrInvalidInvocation
-			}
-			page, err = reader.GetCollaborationRecord(ctx, invocation.Scope.WorkflowID, invocation.Scope.AgentParticipantID, invocation.Scope.AgentTurnID, args.Collection, args.Index, args.Offset)
-		}
-		if errors.Is(err, collaboration.ErrInvalid) {
-			return nil, ErrInvalidInvocation
-		}
-		if err != nil {
-			return nil, ErrToolDependency
-		}
-		return json.Marshal(page)
 	case ToolGetHandoff:
 		if backend.handoffs == nil {
 			return nil, ErrToolDependency
@@ -305,18 +233,6 @@ func (backend *ProductionBackend) Execute(ctx context.Context, invocation Invoca
 		return backend.searchCIJobLogs(ctx, invocation)
 	case ToolRequestReview:
 		return backend.requestReview(ctx, invocation)
-	case ToolCompletePlanning:
-		return backend.completePlanning(ctx, invocation)
-	case ToolPublishPlanCheckpoint:
-		return backend.publishPlanningCheckpoint(ctx, invocation)
-	case ToolRequestClarification:
-		return backend.requestClarification(ctx, invocation)
-	case ToolAssessHumanInput:
-		return backend.assessHumanInput(ctx, invocation)
-	case ToolResolveClarification:
-		return backend.resolveClarification(ctx, invocation)
-	case ToolReportBlocked:
-		return backend.reportBlocked(ctx, invocation)
 	case ToolConfirmPriorTerminalIntent:
 		return backend.confirmPriorTerminalIntent(ctx, invocation)
 	}
@@ -638,22 +554,6 @@ func reviewHandoffBody(summary, head string) string {
 	return fmt.Sprintf("## Review handoff\n\nHead: `%s`\n\n%s", head, summary)
 }
 
-func (backend *ProductionBackend) reportBlocked(ctx context.Context, invocation Invocation) (json.RawMessage, error) {
-	var arguments struct {
-		Context *workflow.HandoffContext `json:"context,omitempty"`
-		Reason  string                   `json:"reason"`
-		Details string                   `json:"details"`
-	}
-	if json.Unmarshal(invocation.Arguments, &arguments) != nil || arguments.Context.Validate() != nil {
-		return nil, ErrInvalidInvocation
-	}
-	result, err := backend.workflow.ReportBlocked(ctx, ReportBlockedMutation{
-		Scope: cloneToolScope(invocation.Scope), OperationID: invocation.OperationID,
-		Reason: arguments.Reason, Details: arguments.Details, Context: arguments.Context,
-	})
-	return canonicalWorkflowResult(result, err)
-}
-
 func canonicalWorkflowResult(result json.RawMessage, err error) (json.RawMessage, error) {
 	if err != nil {
 		if IsOutcomeUnknown(err) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -670,14 +570,6 @@ func canonicalWorkflowResult(result json.RawMessage, err error) (json.RawMessage
 		return nil, OutcomeUnknown(ErrToolPrecondition)
 	}
 	return canonical, nil
-}
-
-func cloneToolScope(scope ToolScope) ToolScope {
-	if scope.PullRequest != nil {
-		pullRequest := *scope.PullRequest
-		scope.PullRequest = &pullRequest
-	}
-	return scope
 }
 
 func (backend *ProductionBackend) openPullRequest(ctx context.Context, invocation Invocation, credential string) (json.RawMessage, error) {
@@ -779,14 +671,16 @@ func (backend *ProductionBackend) submitReview(ctx context.Context, invocation I
 	if !ok || !granted || authority != role.ReviewerAuthority || invocation.Scope.PullRequest == nil {
 		return nil, ErrToolNotAuthorized
 	}
-	if backend.priorIntents != nil {
-		alreadySubmitted, err := backend.priorIntents.HasPriorSuccessfulReviewForTurn(ctx, invocation.lease)
-		if err != nil {
-			return nil, ErrToolDependency
-		}
-		if alreadySubmitted {
-			return nil, ErrToolPrecondition
-		}
+	history, ok := invocation.Ports.(ReviewHistoryPorts)
+	if !ok {
+		return nil, ErrToolDependency
+	}
+	alreadySubmitted, err := history.HasPriorSuccessfulReview(ctx)
+	if err != nil {
+		return nil, ErrToolDependency
+	}
+	if alreadySubmitted {
+		return nil, ErrToolPrecondition
 	}
 	var arguments struct {
 		Event    githubapi.ReviewEvent    `json:"event"`
@@ -1092,7 +986,7 @@ func markerFree(body string) bool {
 // reservations reach the backend with it present. Identity comparison shares
 // the store's canonical interpretation via store.WithoutReservationSignature.
 func stripReservedSignatureArgument(invocation Invocation) json.RawMessage {
-	if invocation.Name != ToolPublishPlanCheckpoint && invocation.Name != ToolRequestClarification && invocation.Name != ToolCommentOnIssue && invocation.Name != ToolCommentOnPullRequest && invocation.Name != ToolSubmitReview && invocation.Name != ToolRequestReview {
+	if !signedPublicationTool(invocation.Name) {
 		return invocation.Arguments
 	}
 	stripped := store.WithoutReservationSignature(invocation.Name, invocation.Arguments)
@@ -1407,7 +1301,7 @@ func (backend *ProductionBackend) validateInvocation(invocation Invocation) (Too
 	// reservation after validating agent input, so it is kept out of the
 	// public tool schema and stripped before input validation. Publication
 	// below uses the reservation value verbatim.
-	if validateToolArguments(stripReservedSignatureArgument(invocation), tool) != nil || !validToolScope(policy, invocation.Scope) {
+	if ValidateArguments(stripReservedSignatureArgument(invocation), tool.InputSchema) != nil || !validToolScope(policy, invocation.Scope) {
 		return ToolDefinition{}, ErrInvalidInvocation
 	}
 	if !scopeAllowsBackendTool(invocation.Scope, invocation.Name) {
@@ -1428,7 +1322,7 @@ func validToolScope(policy role.Policy, scope ToolScope) bool {
 		scope.ExecutionEpoch > 0 && policy.Role == scope.Role &&
 		scope.Repository.ID > 0 && validRepositoryPart(scope.Repository.Owner) && validRepositoryPart(scope.Repository.Name) &&
 		scope.Issue.ID > 0 && scope.Issue.Number > 0 && scope.Issue.Number <= int64(^uint(0)>>1) &&
-		validBranchResourceName(scope.Branch) && validBranchResourceName(scope.DefaultBranch) && validRevision(scope.HeadSHA) && !scope.TurnCreatedAt.IsZero()
+		ValidBranchResourceName(scope.Branch) && ValidBranchResourceName(scope.DefaultBranch) && validRevision(scope.HeadSHA) && !scope.TurnCreatedAt.IsZero()
 	if !valid || scope.PullRequest != nil && (scope.PullRequest.ID <= 0 || scope.PullRequest.Number <= 0 || scope.PullRequest.Number > int64(^uint(0)>>1)) {
 		return false
 	}
@@ -1470,7 +1364,7 @@ func matchesScopedPullRequest(pullRequest githubapi.PullRequest, scope ToolScope
 		pullRequest.Head.SHA == scope.HeadSHA && pullRequest.Head.Ref == scope.Branch && pullRequest.Base.Ref == scope.DefaultBranch
 }
 
-func (backend *ProductionBackend) credential(ctx context.Context, tool string, roleID workflow.Role, repository RepositoryScope) (string, error) {
+func (backend *ProductionBackend) credential(ctx context.Context, tool string, roleID role.ID, repository RepositoryScope) (string, error) {
 	var credential string
 	var err error
 	policy, ok := backend.policies.Lookup(roleID)

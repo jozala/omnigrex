@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/providerauth"
 	"github.com/jozala/omnigrex/internal/store"
 )
@@ -32,7 +31,7 @@ func TestRuntimeCredentialsRequireLiveOpenAITurnAuthority(t *testing.T) {
 			provider := &runtimeCredentials{access: func() (providerauth.AccessToken, error) {
 				return providerauth.AccessToken{Access: "private-access-token", ExpiresAt: now.Add(time.Hour), Generation: "generation"}, nil
 			}}
-			gateway, err := mcp.New(mcp.Config{EndpointURL: "http://gateway.test/mcp", Store: durable, Backend: fakeBackend{}, ProviderAuth: provider, Now: func() time.Time { return now }})
+			gateway, err := newLegacyGateway(legacyConfig{EndpointURL: "http://gateway.test/mcp", Store: durable, Backend: fakeBackend{}, ProviderAuth: provider, Now: func() time.Time { return now }})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -92,7 +91,7 @@ func TestRuntimeCredentialsRequireLiveOpenAITurnAuthority(t *testing.T) {
 func TestRuntimeCredentialFailureReportsUseClosedVocabulary(t *testing.T) {
 	now := time.Now()
 	provider := &runtimeCredentials{}
-	gateway, err := mcp.New(mcp.Config{EndpointURL: "http://gateway.test/mcp", Store: &fakeStore{}, Backend: fakeBackend{}, ProviderAuth: provider, Now: func() time.Time { return now }})
+	gateway, err := newLegacyGateway(legacyConfig{EndpointURL: "http://gateway.test/mcp", Store: &fakeStore{}, Backend: fakeBackend{}, ProviderAuth: provider, Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +122,7 @@ func TestRuntimeCredentialsAreUnavailableUnderMCPPath(t *testing.T) {
 		accessCalls++
 		return providerauth.AccessToken{Access: "private-access-token"}, nil
 	}}
-	gateway, err := mcp.New(mcp.Config{EndpointURL: "http://gateway.test/mcp", Store: &fakeStore{}, Backend: fakeBackend{}, ProviderAuth: provider, Now: func() time.Time { return now }})
+	gateway, err := newLegacyGateway(legacyConfig{EndpointURL: "http://gateway.test/mcp", Store: &fakeStore{}, Backend: fakeBackend{}, ProviderAuth: provider, Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}

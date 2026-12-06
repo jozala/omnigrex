@@ -16,6 +16,7 @@ import (
 	"github.com/jozala/omnigrex/internal/agentturn"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/retention"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
@@ -763,28 +764,16 @@ func (backend *phaseNineAmbiguousBackend) RestoreMutationReplay(context.Context,
 	return nil
 }
 
-func openPhaseNineGateway(t *testing.T, database mcp.Store, backend mcp.Backend, scope mcp.TokenScope) (*mcp.Gateway, mcp.Registration) {
+func openPhaseNineGateway(t *testing.T, database legacyworkflow.Store, backend mcp.Backend, scope legacyworkflow.Scope) (*mcp.Gateway, mcp.Registration) {
 	t.Helper()
-	scope.AllowedTools = builtinRoleGrant(t, scope.Role)
-	gateway, err := mcp.New(mcp.Config{
-		EndpointURL: "https://gateway.internal/mcp", Store: database, Backend: backend,
+	return openLegacyGateway(t, database, backend, mcp.Config{
 		Now:                        func() time.Time { return scope.Lease.CreatedAt.Add(time.Millisecond) },
 		MutationFenceCheckInterval: time.Hour, Random: bytes.NewReader(bytes.Repeat([]byte{42}, 64)),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	registration, err := gateway.Register(scope)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replayGatewayRPC(t, gateway, registration, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"`+mcp.ProtocolVersion+`","capabilities":{},"clientInfo":{"name":"phase-nine","version":"1"}}}`)
-	replayGatewayRPC(t, gateway, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}`)
-	return gateway, registration
+	}, scope)
 }
 
-func phaseNineGatewayScope(lease store.AgentTurnLease, execution store.AgentTurnExecutionContext) mcp.TokenScope {
-	return mcp.TokenScope{
+func phaseNineGatewayScope(lease store.AgentTurnLease, execution store.AgentTurnExecutionContext) legacyworkflow.Scope {
+	return legacyworkflow.Scope{
 		Lease: lease, WorkflowID: execution.WorkflowID, Role: execution.Participant.Role,
 		Repository: mcp.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name},
 		Issue:      mcp.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number},
