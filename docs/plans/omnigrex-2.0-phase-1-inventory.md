@@ -3,7 +3,7 @@
 ## Status and purpose
 
 This document is the delivery record of slice S1 "Safety net and inventory" of the phase-one execution-platform plan (`omnigrex-2.0-phase-1-execution-platform.md`, sections 9, 10 WP1, and 11.1).
-It maps every legacy behavior listed in section 11.1 to the named tests that protect it, records the gap test added by S1, inventories every legacy reducer and settlement-policy call and every `role.PolicyCatalog` use on lifecycle paths, and proposes the minimal shared contracts that S3 and S5 both need.
+It maps every legacy behavior listed in section 11.1 to the named tests that protect it, records the gap tests added by S1, inventories every legacy reducer and settlement-policy call and every `role.PolicyCatalog` use on lifecycle paths, and proposes the minimal shared contracts that S3 and S5 both need.
 Line references describe the S1 baseline (`main` at `1341bb9`) and must be rechecked after edits.
 Boundary scenarios for the new result protocol (live result delivery, recovery publication, pending-result closure, duplicate delivery, delivery exhaustion) are not part of S1; they are the red tests of S6 to S8.
 
@@ -129,7 +129,7 @@ Disabling the guard makes both subtests fail (the first transfer succeeds, the s
 Characterization and code reading of closure during pending expired-execution recovery show the following current behavior.
 
 1. Recovery acknowledgments fail while the Workflow is still `CLOSING`.
-   `settleAgentTurnRecoveryTx` reduces a `TurnSettledEvent`, which is illegal in `CLOSING` (`internal/workflow/validation.go:265-266`), so `AcknowledgeRecoveredRuntimeStopped` without unsettled mutations returns `ErrAgentTurnSettlementRejected` (disposition `ILLEGAL`) and rolls back the acknowledgment.
+   `settleAgentTurnRecoveryTx` reduces a `TurnSettledEvent`, which is illegal in `CLOSING` (`internal/workflow/validation.go:265-266`), so `AcknowledgeRecoveredRuntimeStopped` without unsettled mutations and `CompleteAgentTurnMutationReconciliation` both return `ErrAgentTurnSettlementRejected` (disposition `ILLEGAL`) and roll back the acknowledgment.
    `AgentTurnMutationReconciliationExhausted` is also illegal in `CLOSING` (`:285-286`), so mutation-reconciliation exhaustion fails its decision validation and returns `ErrAgentTurnRecoveryFenceLost` (`internal/store/mutation_recovery.go:423-428`).
 2. Closure settlement does not wait for the recovery barriers.
    `RecoverExpiredAgentTurn` deactivates the Turn, so the closure barrier has no source Turn and `CompleteClosureSettlement` (`internal/store/workflow_acknowledgements.go:1026`) completes immediately, makes the Workflow `CLOSED`, and schedules Assignment collection while the stop and mutation barriers are unacknowledged.
@@ -189,7 +189,7 @@ They run inside job claiming and failure acknowledgment, so every worker reaches
 | `internal/store/jobs.go:330` | `reclaimExpiredJobsTx` from `ClaimJobKind` | Lease-expired final attempt of an irreversible job continues with a safety Human Handoff | every worker's `ClaimJobKind` | S1b, S7, S8 |
 | `internal/store/jobs.go:347`, `internal/store/workflow_action_failures.go:358-385` | `reclaimExpiredJobsTx` to `exhaustExpiredWorkflowActionTx` to `requestWorkflowActionFailureEscalationTx` (`:128`) | Lease-expired final attempt of an exhaustion-aware Workflow action records a failure escalation for the Human Handoff reducer path (`:265`) | every worker's `ClaimJobKind` | S8 (integrate result-delivery failure) |
 | `internal/store/mutation_recovery.go:138` | `AcknowledgeRecoveredRuntimeStopFailure` | Stop-recovery exhaustion continues with a safety Human Handoff | `internal/agentturn/stop_worker.go:146` | S1b, S7 |
-| `internal/store/workflow_acknowledgements.go:916` | `acknowledgeClosureActionFailure` via `AcknowledgeClosureActionFailure`, `AcknowledgeClosureSettlementWait` | Closure stop or settlement exhaustion continues with a safety Human Handoff | `internal/workflowaction/closure_workers.go:138`, `:193` | S8 |
+| `internal/store/workflow_acknowledgements.go:916` | `acknowledgeClosureActionFailure` via `AcknowledgeClosureActionFailure` (the `AcknowledgeClosureSettlementWait` path only raises `max_attempts`) | Closure stop or settlement exhaustion continues with a safety Human Handoff | `internal/workflowaction/closure_workers.go:138`, `:193` | S8 |
 | `internal/store/retention.go:112`, `:120` | `AcknowledgeAssignmentCollectionFailure` | Invalid cleanup targets create a terminal safety Human Handoff; collection exhaustion continues with a safety Human Handoff | `internal/retention/worker.go:119` | S6 (pending-result evidence), S8 |
 | `internal/store/workflow_acknowledgements.go:74` | `AcknowledgePendingEventReconciliationFailure` | Pending-event reconciliation failure escalation | pending-event reconciliation worker | Retained; S6 verifies pending-result exclusion |
 | `internal/store/workflow_github_effects.go:447` | `acknowledgeWorkflowGitHubEffect` | GitHub effect exhaustion escalation | GitHub effect workers | Retained |
