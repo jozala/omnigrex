@@ -19,9 +19,12 @@ A non-legacy consumer acknowledges with its receipt, which finishes the Turn, or
 The legacy consumer claims and releases through the same port but never acknowledges through it: its settlement, terminal corroboration hand-off, or recovery policy records the receipt in the same transaction that commits its business write, fenced by the same delivery lease.
 The platform owns durable, idempotent Turn submission: the same request identity with the same canonical request returns the existing acceptance, the same identity with a different request is a conflict, and a new identity on a Session that still has an unfinished Turn is refused as busy and records nothing.
 A Turn is unfinished from acceptance until its result is consumed, including recovery and a pending result; queueing of further work stays with coordinators.
+A request's capability grant is a set: canonicalization sorts it, so the same names in another order are the same request.
 Cancellation is a recorded request, not proof that execution stopped.
 Before the execution is claimed, cancellation publishes a cancelled technical result without launching a Runtime Process.
 A running execution learns of the request through its lease refresh, keeps its lease, revokes MCP admission, lets already admitted mutations finish, and then publishes its cancelled result.
+A request that reaches the execution before it launched, including while the Turn is described, finalizes the same way without launch.
+The worker's own shutdown is also a cancellation and drains admitted mutations, as the phase-one platform contract requires; a Turn deadline, lost lease, or failure instead cancels admitted mutations into durable recovery.
 After publication, cancellation changes nothing, and repeating it is idempotent.
 Issue closure keeps its own stop and settlement ownership and is not expressed through request cancellation.
 
@@ -37,7 +40,8 @@ A non-legacy request is admitted under a legacy owner record in PostgreSQL durin
 Results consumed before this change have no consumption receipt.
 A cancelled-before-claim result has no execution provenance, so its checkpoint allows absent execution columns only for that shape.
 The legacy consumer no longer reads the Job queue directly; it obtains the delivery lease of a claimed delivery from the Store to fence its reads and consumption.
-The gateway has two shutdown operations: close and drain cancels admitted mutations for every non-cancellation ending, and drain lets them finish for a requested cancellation.
+The gateway has two shutdown operations: close and drain cancels admitted mutations for every ending that is not a cancellation, and drain lets them finish for a cancellation request or worker shutdown.
+Only a non-legacy route may hold a checkpoint without execution provenance or settle a recovery as `RESULT_CONSUMED`; SQL checks keep both out of the legacy route.
 
 ## Links
 - [Phase-one execution platform plan](../plans/omnigrex-2.0-phase-1-execution-platform.md), sections 6, 7, 11.2, 11.3, and 13, slice S10.
