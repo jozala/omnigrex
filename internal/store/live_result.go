@@ -107,7 +107,7 @@ type AgentTurnResultContext struct {
 type AgentTurnResultDeliveryAcknowledgement struct {
 	// Waiting means Issue closure owns the pending result; the attempt consumed no delivery budget.
 	Waiting bool
-	// EscalationScheduled means exhausted delivery recorded its Workflow action failure escalation.
+	// EscalationScheduled means exhausted delivery scheduled its safety Human Handoff.
 	EscalationScheduled bool
 }
 
@@ -750,9 +750,9 @@ func (store *Store) ListAgentTurnResultPublicationMutations(ctx context.Context,
 // AcknowledgeAgentTurnResultDeliveryFailure releases a failed delivery attempt
 // without marking the result consumed. While Issue closure owns the Turn, the
 // attempt is a wait that consumes no delivery budget. Exhausted delivery keeps
-// the result pending and its retries alive, and records one Workflow action
-// failure for the result-ready Job. Delivery retries never touch Workflow
-// budgets.
+// the result pending and its retries alive, schedules one safety Human
+// Handoff, and records one TERMINAL Workflow action failure as its diagnostic.
+// Delivery retries never touch Workflow budgets.
 func (store *Store) AcknowledgeAgentTurnResultDeliveryFailure(ctx context.Context, lease JobLease, cause error, retryDelay time.Duration) (AgentTurnResultDeliveryAcknowledgement, error) {
 	if cause == nil {
 		return AgentTurnResultDeliveryAcknowledgement{}, errors.New("acknowledge Agent Turn result delivery failure: cause is nil")
@@ -796,15 +796,13 @@ func (store *Store) AcknowledgeAgentTurnResultDeliveryFailure(ctx context.Contex
 }
 
 // continueExhaustedAgentTurnResultDeliveryTx keeps an exhausted, still
-// pending delivery alive. It reports whether the delivery failure escalates:
-// not while Issue closure owns the Turn's retirement.
-func continueExhaustedAgentTurnResultDeliveryTx(ctx context.Context, tx pgx.Tx, job Job) (pending, escalate bool, err error) {
-	// The Workflow is locked before the Turn, as delivery and closure do, so
-	// lease reclamation cannot deadlock with them. The lock is exclusive
-	// because recording the Workflow action failure locks the Workflow for
-	// update, which must not upgrade a weaker lock after the Turn lock.
+// pending delivery alive. It reports whether a safety Human Handoff applies:
+// none while Issue closure owns the Turn's retirement.
+func continueExhaustedAgentTurnResultDeliveryTx(ctx context.Context, tx pgx.Tx, job Job) (pending, handoff bool, err error) {
+	// The Workflow is locked before the Turn, as delivery, closure, and the
+	// recovery-job branch do, so lease reclamation cannot deadlock with them.
 	var workflowID string
-	if err := tx.QueryRow(ctx, `SELECT id::text FROM workflows WHERE id = $1 FOR UPDATE`, job.WorkflowID).Scan(&workflowID); err != nil || workflowID != job.WorkflowID {
+	if err := tx.QueryRow(ctx, `SELECT id::text FROM workflows WHERE id = $1 FOR SHARE`, job.WorkflowID).Scan(&workflowID); err != nil || workflowID != job.WorkflowID {
 		return false, false, ErrJobLeaseLost
 	}
 	var status AgentTurnStatus
@@ -829,8 +827,8 @@ FOR UPDATE OF turn`, job.ID, job.AgentTurnID, job.ExecutionEpoch).Scan(&status, 
 		if active || !recoveryPending {
 			return false, false, nil
 		}
-		// The Workflow lock above already excludes closure, so the ownership
-		// read takes no further lock after the Turn lock.
+		// The Workflow FOR SHARE lock above already excludes closure, so the
+		// ownership read must not upgrade it after the Turn lock.
 		closureOwns, err := closureRetiresAgentTurnRecoveryUnderWorkflowLockTx(ctx, tx, job.WorkflowID, attemptID)
 		if err != nil {
 			return false, false, err
