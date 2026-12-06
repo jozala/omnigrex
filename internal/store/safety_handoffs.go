@@ -15,7 +15,6 @@ const (
 	retentionSafetyHandoffReason         = "assignment_collection_exhausted"
 	retentionInvalidTargetsHandoffReason = "assignment_collection_invalid_targets"
 	recoverySafetyHandoffReason          = "agent_turn_recovery_exhausted"
-	resultDeliverySafetyHandoffReason    = "agent_turn_result_delivery_exhausted"
 	irreversibleRetryDelay               = time.Second
 )
 
@@ -26,9 +25,15 @@ const (
 	retentionInvalidTargetsDiagnostic = "Assignment collection stopped because retained runtime-state targets are invalid."
 	recoveryStopSafetyDiagnostic      = "Stale Runtime Process recovery failed three times; safe recovery retries will continue."
 	recoveryMutationSafetyDiagnostic  = "Agent Turn mutation recovery expired three times; safe recovery retries will continue."
-	resultDeliverySafetyDiagnostic    = "Agent Turn result delivery failed three times; delivery retries will continue."
+	resultDeliveryFailureDiagnostic   = "Agent Turn result delivery failed three times; delivery retries will continue."
 )
 
+// enqueueSafetyHandoffTx schedules the one safety Human Handoff of an exhausted
+// irreversible source Job. Its idempotency key names the source Job, and the
+// Job is identified by that key with its reason and diagnostic: the revision
+// and pull request in its payload are the context observed when it was first
+// scheduled, so a later exhaustion of the same continuing Job after the
+// Workflow changed finds it instead of conflicting.
 func enqueueSafetyHandoffTx(ctx context.Context, tx pgx.Tx, source Job, reason, diagnostic string) (bool, error) {
 	if strings.TrimSpace(reason) == "" || strings.TrimSpace(diagnostic) == "" {
 		return false, ErrWorkflowDecisionInvalid
@@ -88,16 +93,23 @@ ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING`,
 	}
 	var matching bool
 	if err := tx.QueryRow(ctx, `
-SELECT workflow_id = $2 AND kind = $3 AND payload = $4::jsonb
+SELECT workflow_id = $2 AND kind = $3 AND payload->>'reason' = $4 AND payload->>'diagnostic' = $5
+   AND COALESCE((payload->>'safety_diagnostic')::boolean, false)
 FROM jobs WHERE idempotency_key = $1`, idempotencyKey, source.WorkflowID,
-		PublishHumanHandoffJobKind, encoded).Scan(&matching); err != nil || !matching {
+		PublishHumanHandoffJobKind, reason, diagnostic).Scan(&matching); err != nil || !matching {
 		return false, ErrJobIdempotencyConflict
 	}
 	return false, nil
 }
 
+// continueIrreversibleJobAfterExhaustionTx keeps an exhausted irreversible Job
+// retrying and reports whether that exhaustion scheduled its escalation.
+// Cleanup and recovery Jobs surface one safety Human Handoff. Exhausted result
+// delivery records one Workflow action failure whose escalation the pending
+// result itself holds back.
 func continueIrreversibleJobAfterExhaustionTx(ctx context.Context, tx pgx.Tx, job Job) (bool, bool, error) {
 	var reason, diagnostic string
+	scheduled := false
 	switch job.Kind {
 	case StopAgentTurnJobKind:
 		reason, diagnostic = closureSafetyHandoffReason, closureStopSafetyDiagnostic
@@ -143,19 +155,20 @@ FOR UPDATE`, job.AgentTurnID, job.ExecutionEpoch, job.Kind, job.ID).Scan(&unsett
 			diagnostic = recoveryMutationSafetyDiagnostic
 		}
 	case ConsumeAgentTurnResultJobKind:
-		pending, handoff, err := continueExhaustedAgentTurnResultDeliveryTx(ctx, tx, job)
+		pending, escalate, err := continueExhaustedAgentTurnResultDeliveryTx(ctx, tx, job)
 		if err != nil || !pending {
 			return false, false, err
 		}
 		// While Issue closure owns the Turn it retires the result itself;
-		// delivery only waits and needs no Human Handoff.
-		if handoff {
-			reason, diagnostic = resultDeliverySafetyHandoffReason, resultDeliverySafetyDiagnostic
+		// delivery only waits and records no failure.
+		if escalate {
+			if scheduled, err = requestWorkflowActionFailureEscalationTx(ctx, tx, job, "", resultDeliveryFailureDiagnostic); err != nil {
+				return false, false, err
+			}
 		}
 	default:
 		return false, false, nil
 	}
-	scheduled := false
 	if reason != "" {
 		var err error
 		scheduled, err = enqueueSafetyHandoffTx(ctx, tx, job, reason, diagnostic)

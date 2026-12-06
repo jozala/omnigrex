@@ -125,11 +125,29 @@ func observedJobTime(job Job) time.Time {
 	return job.CreatedAt
 }
 
+// requestWorkflowActionFailureEscalationTx records the one Workflow action
+// failure of an exhausted source Job and, while the Workflow can still take a
+// Human Handoff, its barrier-safe escalation Job. The record is keyed by the
+// source Job: a Job that keeps retrying after exhaustion, such as result
+// delivery, keeps its first record and escalation when it exhausts again.
 func requestWorkflowActionFailureEscalationTx(ctx context.Context, tx pgx.Tx, job Job, resumeRole workflow.Role, diagnostic string) (bool, error) {
 	observedAt := observedJobTime(job)
 	var state workflow.State
 	if err := tx.QueryRow(ctx, `SELECT status FROM workflows WHERE id = $1 FOR UPDATE`, job.WorkflowID).Scan(&state); err != nil {
 		return false, fmt.Errorf("lock Workflow for action failure: %w", err)
+	}
+	var recordedWorkflowID, recordedKind string
+	err := tx.QueryRow(ctx, `
+SELECT workflow_id::text, source_kind FROM workflow_action_failures WHERE source_job_id = $1`,
+		job.ID).Scan(&recordedWorkflowID, &recordedKind)
+	if err == nil {
+		if recordedWorkflowID != job.WorkflowID || recordedKind != job.Kind {
+			return false, ErrJobIdempotencyConflict
+		}
+		return false, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return false, fmt.Errorf("read Workflow action failure: %w", err)
 	}
 	shouldEscalate := state == workflow.StatePlanning || state == workflow.StatePlanReady || job.Kind == ReconcilePendingEventsJobKind || state == workflow.StateDeveloping ||
 		state == workflow.StateReviewing || state == workflow.StatePRReady
@@ -138,8 +156,7 @@ func requestWorkflowActionFailureEscalationTx(ctx context.Context, tx pgx.Tx, jo
 INSERT INTO workflow_action_failures (
     source_job_id, workflow_id, source_kind, diagnostic, resume_role, observed_at, status, resolved_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, 'TERMINAL', clock_timestamp())
-ON CONFLICT (source_job_id) DO NOTHING`, job.ID, job.WorkflowID, job.Kind, diagnostic,
+VALUES ($1, $2, $3, $4, $5, $6, 'TERMINAL', clock_timestamp())`, job.ID, job.WorkflowID, job.Kind, diagnostic,
 			nullableString(string(resumeRole)), observedAt)
 		return false, err
 	}
@@ -159,23 +176,13 @@ ON CONFLICT (source_job_id) DO NOTHING`, job.ID, job.WorkflowID, job.Kind, diagn
 	if err != nil {
 		return false, fmt.Errorf("enqueue Workflow action failure escalation: %w", err)
 	}
-	result, err := tx.Exec(ctx, `
+	if _, err := tx.Exec(ctx, `
 INSERT INTO workflow_action_failures (
     source_job_id, workflow_id, escalation_job_id, source_kind, diagnostic, resume_role, observed_at, status
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, 'PENDING')
-ON CONFLICT (source_job_id) DO NOTHING`, job.ID, job.WorkflowID, escalationID, job.Kind,
-		diagnostic, nullableString(string(resumeRole)), observedAt)
-	if err != nil {
+VALUES ($1, $2, $3, $4, $5, $6, $7, 'PENDING')`, job.ID, job.WorkflowID, escalationID, job.Kind,
+		diagnostic, nullableString(string(resumeRole)), observedAt); err != nil {
 		return false, fmt.Errorf("record Workflow action failure escalation: %w", err)
-	}
-	if result.RowsAffected() == 0 {
-		var existingID, existingDiagnostic string
-		if err := tx.QueryRow(ctx, `
-SELECT COALESCE(escalation_job_id::text, ''), diagnostic
-FROM workflow_action_failures WHERE source_job_id = $1`, job.ID).Scan(&existingID, &existingDiagnostic); err != nil || existingID != escalationID || existingDiagnostic != diagnostic {
-			return false, ErrJobIdempotencyConflict
-		}
 	}
 	return true, nil
 }
@@ -259,24 +266,43 @@ FOR UPDATE`, leased.ID, payload.SourceJobID, leased.WorkflowID).Scan(&sourceKind
 		return nil, nil
 	}
 	source, err := scanJob(tx.QueryRow(ctx, jobSelect+` WHERE id = $1 AND workflow_id = $2 FOR UPDATE`, payload.SourceJobID, leased.WorkflowID))
-	if err != nil || source.Status != JobFailed || source.Kind != sourceKind {
+	if err != nil || source.Kind != sourceKind {
 		return nil, ErrWorkflowDecisionInvalid
 	}
-	decision, err := applyWorkflowActionExhaustionTx(ctx, tx, store.reducer, source, resumeRole, diagnostic, observedAt)
-	if err != nil {
-		return nil, err
-	}
-	completed, err := completeDeferredEventsAfterReconciliationFailureTx(ctx, tx, source, decision.Snapshot.Revision)
-	if err != nil {
-		return nil, err
-	}
 	status := "TERMINAL"
-	if decision.Disposition == workflow.DispositionApplied {
-		status = "APPLIED"
+	var revision uint64
+	var completed uint32
+	switch {
+	case source.Kind == ConsumeAgentTurnResultJobKind:
+		// Exhausted delivery keeps retrying and never fails its result-ready
+		// Job, and its pending result is a completion barrier, so the
+		// escalation is reached only after the result was consumed or
+		// retired. It then resolves without a late Human Handoff.
+		if source.Status != JobSucceeded && source.Status != JobCancelled {
+			return nil, ErrWorkflowDecisionInvalid
+		}
+		if err := tx.QueryRow(ctx, `SELECT state_revision FROM workflows WHERE id = $1`, leased.WorkflowID).Scan(&revision); err != nil {
+			return nil, fmt.Errorf("read Workflow revision for resolved delivery failure: %w", err)
+		}
+	case source.Status == JobFailed:
+		decision, err := applyWorkflowActionExhaustionTx(ctx, tx, store.reducer, source, resumeRole, diagnostic, observedAt)
+		if err != nil {
+			return nil, err
+		}
+		completed, err = completeDeferredEventsAfterReconciliationFailureTx(ctx, tx, source, decision.Snapshot.Revision)
+		if err != nil {
+			return nil, err
+		}
+		if decision.Disposition == workflow.DispositionApplied {
+			status = "APPLIED"
+		}
+		revision = decision.Snapshot.Revision
+	default:
+		return nil, ErrWorkflowDecisionInvalid
 	}
 	result, err := json.Marshal(map[string]any{
 		"source_job_id": payload.SourceJobID, "handoff_applied": status == "APPLIED",
-		"workflow_revision": decision.Snapshot.Revision, "deferred_events_completed": completed,
+		"workflow_revision": revision, "deferred_events_completed": completed,
 	})
 	if err != nil {
 		return nil, err
@@ -295,7 +321,7 @@ WHERE escalation_job_id = $1 AND status = 'PENDING'`, leased.ID, status)
 	}
 	return &WorkflowActionFailureEscalation{
 		JobID: leased.ID, SourceJobID: source.ID, WorkflowID: source.WorkflowID,
-		HandoffApplied: status == "APPLIED", WorkflowRevision: decision.Snapshot.Revision,
+		HandoffApplied: status == "APPLIED", WorkflowRevision: revision,
 		DeferredEventsCompleted: completed,
 	}, nil
 }
