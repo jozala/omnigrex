@@ -116,8 +116,13 @@ func (worker *Worker) ProcessNext(ctx context.Context) (bool, error) {
 	}
 	retryable := !errors.Is(operationErr, ErrInvalidCleanupTargets) &&
 		!errors.Is(operationErr, store.ErrAssignmentCollectionIncomplete)
-	if _, failErr := worker.store.AcknowledgeAssignmentCollectionFailure(ctx, *lease, operationErr, retryable, worker.retryDelay); failErr != nil {
+	acknowledgement, failErr := worker.store.AcknowledgeAssignmentCollectionFailure(ctx, *lease, operationErr, retryable, worker.retryDelay)
+	if failErr != nil {
 		return true, errors.Join(operationErr, fmt.Errorf("record Assignment collection failure: %w", failErr))
+	}
+	if errors.Is(operationErr, store.ErrAgentTurnRecoveryUnsettled) && acknowledgement.RetryScheduled {
+		// Pending Agent Turn recovery is a durable wait, not a collection failure.
+		return true, nil
 	}
 	return true, operationErr
 }

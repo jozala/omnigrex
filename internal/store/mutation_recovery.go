@@ -402,8 +402,12 @@ WHERE assignment.id = $1 AND assignment.workflow_id = $2`, job.AgentParticipantI
 	}
 	workflowRevision := snapshot.Revision
 	nextContinuation := continuation
+	closureRetires, err := closureRetiresAgentTurnRecoveryTx(ctx, tx, job.WorkflowID, job.WorkflowAttemptID)
+	if err != nil {
+		return AgentTurnMutationReconciliationAcknowledgement{}, err
+	}
 	switch {
-	case continuation == recoveryContinuationPendingInfrastructure && closureRetiresAgentTurnRecovery(snapshot.State):
+	case continuation == recoveryContinuationPendingInfrastructure && closureRetires:
 		// Closure retires the recovery below without a Human Handoff.
 	case continuation == recoveryContinuationPendingInfrastructure:
 		if snapshot.CurrentAttempt == nil {

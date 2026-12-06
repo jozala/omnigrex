@@ -140,6 +140,23 @@ func TestWorkerDoesNotCleanWhenAuthorizationFails(t *testing.T) {
 	}
 }
 
+func TestWorkerWaitsForPendingRecoveryWithoutReportingFailure(t *testing.T) {
+	lease := collectionLease(1)
+	durable := &workerStore{leases: []*store.JobLease{&lease},
+		authorizationErr: store.ErrAgentTurnRecoveryUnsettled}
+	cleaner := &recordingCleaner{store: durable}
+	worker := newWorker(t, durable, cleaner, time.Second, time.Millisecond)
+
+	processed, err := worker.ProcessNext(context.Background())
+	if !processed || err != nil {
+		t.Fatalf("ProcessNext() = (%t, %v), want an acknowledged recovery wait", processed, err)
+	}
+	if len(cleaner.callsSnapshot()) != 0 || durable.finalizations != 0 || durable.failures != 1 || !durable.failureRetryable {
+		t.Fatalf("cleanup/finalization/failure calls = (%d, %d, %d), retryable %t",
+			len(cleaner.callsSnapshot()), durable.finalizations, durable.failures, durable.failureRetryable)
+	}
+}
+
 func TestWorkerHeartbeatFenceLossCancelsCleanupWithoutFinalizationOrFailure(t *testing.T) {
 	lease := collectionLease(1)
 	durable := &workerStore{

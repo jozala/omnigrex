@@ -398,11 +398,11 @@ WHERE id = $1 AND execution_epoch = $2 AND recovery_settled_at IS NULL
 	if continuation != recoveryContinuationPendingInfrastructure || originalOwnerID == "" || len(originalOwnerHash) != sha256.Size {
 		return false, ErrAgentTurnRecoveryFenceLost
 	}
-	var workflowState workflow.State
-	if err := tx.QueryRow(ctx, `SELECT status FROM workflows WHERE id = $1 FOR UPDATE`, authority.WorkflowID).Scan(&workflowState); err != nil {
-		return false, fmt.Errorf("inspect recovered Agent Turn Workflow state: %w", err)
+	closureRetires, err := closureRetiresAgentTurnRecoveryTx(ctx, tx, authority.WorkflowID, turn.WorkflowAttemptID)
+	if err != nil {
+		return false, err
 	}
-	if closureRetiresAgentTurnRecovery(workflowState) {
+	if closureRetires {
 		result, err := tx.Exec(ctx, `
 UPDATE agent_turns
 SET status = 'INTERRUPTED', recovery_settled_at = clock_timestamp(), recovery_continuation = $3
@@ -635,11 +635,24 @@ WHERE id = $1 AND settled_at IS NULL`, settlementID, nullableString(result.Succe
 	return true, nil
 }
 
-// closureRetiresAgentTurnRecovery reports whether Issue closure owns a
-// Workflow in this state, so completed recovery barriers retire without a
-// successor, infrastructure-budget charge, or Human Handoff.
-func closureRetiresAgentTurnRecovery(state workflow.State) bool {
-	return state == workflow.StateClosing || state == workflow.StateClosed
+// closureRetiresAgentTurnRecoveryTx reports whether Issue closure owns the
+// recovered Turn, so its completed recovery barriers retire without a
+// successor, infrastructure-budget charge, or Human Handoff. Closure owns it
+// while the Workflow is closing or closed, and after closure settlement ended
+// the Turn's Workflow Attempt even if the Issue was later reopened or
+// retriggered.
+func closureRetiresAgentTurnRecoveryTx(ctx context.Context, tx pgx.Tx, workflowID, attemptID string) (bool, error) {
+	var retires bool
+	if err := tx.QueryRow(ctx, `
+SELECT workflow.status IN ($3, $4) OR (NOT attempt.active AND attempt.status = $5)
+FROM workflows AS workflow
+JOIN workflow_attempts AS attempt ON attempt.workflow_id = workflow.id AND attempt.id = $2
+WHERE workflow.id = $1
+FOR UPDATE OF workflow, attempt`, workflowID, attemptID, workflow.StateClosing, workflow.StateClosed,
+		workflow.AttemptCompletionIssueClosed).Scan(&retires); err != nil {
+		return false, fmt.Errorf("inspect recovered Agent Turn closure ownership: %w", err)
+	}
+	return retires, nil
 }
 
 func canonicalizeAgentTurnSettlementObservation(observation AgentTurnSettlementObservation) (canonicalSettlementObservation, json.RawMessage, [sha256.Size]byte, error) {
