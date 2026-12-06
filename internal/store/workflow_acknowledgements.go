@@ -1371,43 +1371,12 @@ func settleClosedAgentTurnTx(ctx context.Context, tx pgx.Tx, barrier lockedClosu
 		return ErrClosureSettlementFenceLost
 	}
 	if corroborating {
-		var verifierID string
-		if err := tx.QueryRow(ctx, `
-SELECT verification_job_id::text FROM agent_turn_corroborations
-WHERE agent_turn_id = $1 AND execution_epoch = $2 AND state = 'PENDING' FOR UPDATE`,
-			barrier.SourceTurnID, barrier.ExecutionEpoch).Scan(&verifierID); err != nil {
-			return ErrClosureSettlementFenceLost
+		cancelled, err := cancelPendingTerminalCorroborationTx(ctx, tx, barrier.SourceTurnID, barrier.ExecutionEpoch,
+			"Issue closure cancelled terminal corroboration", ErrClosureSettlementFenceLost)
+		if err != nil {
+			return err
 		}
-		verifier, err := scanJob(tx.QueryRow(ctx, jobSelect+` WHERE id = $1 FOR UPDATE`, verifierID))
-		if err != nil || verifier.Kind != VerifyTerminalIntentJobKind || verifier.AgentTurnID != barrier.SourceTurnID ||
-			verifier.ExecutionEpoch != barrier.ExecutionEpoch ||
-			verifier.Status != JobAvailable && verifier.Status != JobLeased {
-			return ErrClosureSettlementFenceLost
-		}
-		if verifier.Status == JobLeased {
-			result, err := tx.Exec(ctx, `
-UPDATE job_attempts SET status = 'FAILED', finished_at = clock_timestamp(),
-    retryable = FALSE, last_error = 'Issue closure cancelled terminal corroboration'
-WHERE job_id = $1 AND attempt_number = $2 AND lease_token = $3 AND status = 'LEASED'`,
-				verifier.ID, verifier.AttemptCount, verifier.LeaseToken)
-			if err != nil || result.RowsAffected() != 1 {
-				return ErrClosureSettlementFenceLost
-			}
-		}
-		result, err := tx.Exec(ctx, `
-UPDATE jobs SET status = 'CANCELLED', lease_owner = NULL, lease_token = NULL,
-    leased_at = NULL, lease_expires_at = NULL, heartbeat_at = NULL,
-    updated_at = clock_timestamp(), completed_at = clock_timestamp(),
-    last_error = 'Issue closure cancelled terminal corroboration'
-WHERE id = $1 AND status IN ('AVAILABLE', 'LEASED')`, verifier.ID)
-		if err != nil || result.RowsAffected() != 1 {
-			return ErrClosureSettlementFenceLost
-		}
-		result, err = tx.Exec(ctx, `
-UPDATE agent_turn_corroborations SET state = 'CANCELLED', resolved_at = clock_timestamp()
-WHERE agent_turn_id = $1 AND execution_epoch = $2 AND state = 'PENDING'`,
-			barrier.SourceTurnID, barrier.ExecutionEpoch)
-		if err != nil || result.RowsAffected() != 1 {
+		if !cancelled {
 			return ErrClosureSettlementFenceLost
 		}
 	} else if retired {
@@ -1504,6 +1473,54 @@ UPDATE jobs SET status = 'CANCELLED', lease_owner = NULL, lease_token = NULL,
     leased_at = NULL, lease_expires_at = NULL, heartbeat_at = NULL,
     updated_at = clock_timestamp(), completed_at = clock_timestamp(), last_error = $2
 WHERE id = $1 AND status IN ('AVAILABLE', 'LEASED')`, delivery.ID, reason)
+	if err != nil || result.RowsAffected() != 1 {
+		return false, fenceErr
+	}
+	return true, nil
+}
+
+// cancelPendingTerminalCorroborationTx retires the pending terminal
+// corroboration of a Turn whose control another owner took: its verifier Job
+// is cancelled and the record is CANCELLED, while the result checkpoint stays
+// as evidence. It reports false when no corroboration is pending.
+func cancelPendingTerminalCorroborationTx(ctx context.Context, tx pgx.Tx, turnID string, epoch int64, reason string, fenceErr error) (bool, error) {
+	var verifierID string
+	err := tx.QueryRow(ctx, `
+SELECT verification_job_id::text FROM agent_turn_corroborations
+WHERE agent_turn_id = $1 AND execution_epoch = $2 AND state = 'PENDING' FOR UPDATE`,
+		turnID, epoch).Scan(&verifierID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lock pending terminal corroboration: %w", err)
+	}
+	verifier, err := scanJob(tx.QueryRow(ctx, jobSelect+` WHERE id = $1 FOR UPDATE`, verifierID))
+	if err != nil || verifier.Kind != VerifyTerminalIntentJobKind || verifier.AgentTurnID != turnID ||
+		verifier.ExecutionEpoch != epoch || verifier.Status != JobAvailable && verifier.Status != JobLeased {
+		return false, fenceErr
+	}
+	if verifier.Status == JobLeased {
+		result, err := tx.Exec(ctx, `
+UPDATE job_attempts SET status = 'FAILED', finished_at = clock_timestamp(),
+    retryable = FALSE, last_error = $4
+WHERE job_id = $1 AND attempt_number = $2 AND lease_token = $3 AND status = 'LEASED'`,
+			verifier.ID, verifier.AttemptCount, verifier.LeaseToken, reason)
+		if err != nil || result.RowsAffected() != 1 {
+			return false, fenceErr
+		}
+	}
+	result, err := tx.Exec(ctx, `
+UPDATE jobs SET status = 'CANCELLED', lease_owner = NULL, lease_token = NULL,
+    leased_at = NULL, lease_expires_at = NULL, heartbeat_at = NULL,
+    updated_at = clock_timestamp(), completed_at = clock_timestamp(), last_error = $2
+WHERE id = $1 AND status IN ('AVAILABLE', 'LEASED')`, verifier.ID, reason)
+	if err != nil || result.RowsAffected() != 1 {
+		return false, fenceErr
+	}
+	result, err = tx.Exec(ctx, `
+UPDATE agent_turn_corroborations SET state = 'CANCELLED', resolved_at = clock_timestamp()
+WHERE agent_turn_id = $1 AND execution_epoch = $2 AND state = 'PENDING'`, turnID, epoch)
 	if err != nil || result.RowsAffected() != 1 {
 		return false, fenceErr
 	}
