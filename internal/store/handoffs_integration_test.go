@@ -23,6 +23,11 @@ func TestHandoffPublicationRecoveryAndReadScope(t *testing.T) {
 	fixture := seedAgentSession(t, pool, 105)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	// The builtin reducer allows one infrastructure failure; the seeded
+	// Attempt must match it for the recovered settlement to apply.
+	if _, err := pool.Exec(ctx, `UPDATE workflow_attempts SET infrastructure_failure_limit = 1 WHERE id = $1`, fixture.attemptID); err != nil {
+		t.Fatal(err)
+	}
 	const base = "0123456789abcdef0123456789abcdef01234567"
 	const head = "1123456789abcdef0123456789abcdef01234567"
 	const summary = "Fixed the boundary case. go test ./... passed."
@@ -144,6 +149,11 @@ func TestHandoffPublicationRecoveryAndReadScope(t *testing.T) {
 	}, pending.Mutations)
 	if err != nil || after.Outcome != workflow.TurnOutcomeChangeProposalReady {
 		t.Fatalf("confirmed publication cannot complete Stage: %#v, %v", after, err)
+	}
+	settled, err := database.SettleTerminalCorroboration(ctx, *verification, after)
+	if err != nil || settled.Authority != store.AgentTurnSettlementRecovery || settled.RecoveryJobID != verification.ID ||
+		settled.Disposition != workflow.DispositionApplied || settled.Reason != workflow.ReasonChangeProposalReady {
+		t.Fatalf("recovered handoff settlement = (%#v, %v), want an applied RECOVERY change_proposal_ready", settled, err)
 	}
 	handoff, err := database.GetReviewHandoff(ctx, execution.WorkflowID, execution.Repository.ID, 654, head)
 	if err != nil || handoff == nil || handoff.ID != mutation.ID || handoff.HeadSHA != head || handoff.Summary != summary || !handoff.PublicationConfirmed {

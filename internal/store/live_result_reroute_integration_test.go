@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 // liveDeliveries remembers the delivery lease that claimed each result-ready
@@ -216,5 +217,100 @@ FROM jobs AS job WHERE job.id = $1`, published.ResultJobID).Scan(&status, &attem
 	if status != string(store.JobAvailable) || attempts != delivery.Attempt || maxAttempts != attempts+1 || handoffs != 0 {
 		t.Fatalf("closure wait = Job %s, attempts %d of %d, handoffs %d; want an available retry with its attempt restored",
 			status, attempts, maxAttempts, handoffs)
+	}
+}
+
+// TestReconcilingAgentTurnNeverPublishes pins that a Turn closed with an
+// unresolved mutation stays with recovery even after its live execution
+// resolves that mutation: RECONCILING never becomes a publishable result.
+func TestReconcilingAgentTurnNeverPublishes(t *testing.T) {
+	databases, pool := openPhaseFiveStores(t, 1)
+	database := databases[0]
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	_, lease, _ := prepareOpenSettlementTurn(t, database, pool, ctx, 1693, workflow.RoleDeveloper, "")
+	mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{
+		OperationID: "resolved-after-close", ToolName: "comment_on_issue",
+		Request: json.RawMessage(`{"body":"ambiguous"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.StartMutation(ctx, lease, mutation.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.MarkMutationUnknown(ctx, lease, mutation.ID, errors.New("response lost")); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, lease, "completed", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.BeginMutationReconciliation(ctx, lease, mutation.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.FailMutation(ctx, lease, mutation.ID, errors.New("comment was not created")); err != nil {
+		t.Fatal(err)
+	}
+	var turnStatus string
+	var unsettled int
+	if err := pool.QueryRow(ctx, `
+SELECT turn.status, (SELECT count(*) FROM tool_invocations WHERE agent_turn_id = turn.id AND execution_epoch = turn.execution_epoch
+    AND kind = 'MUTATION' AND state NOT IN ('SUCCEEDED', 'FAILED'))
+FROM agent_turns AS turn WHERE turn.id = $1`, lease.ID).Scan(&turnStatus, &unsettled); err != nil {
+		t.Fatal(err)
+	}
+	if turnStatus != string(store.AgentTurnReconciling) || unsettled != 0 {
+		t.Fatalf("resolved Turn = %s with %d unsettled mutations, want RECONCILING with a terminal ledger", turnStatus, unsettled)
+	}
+	if _, err := database.PublishAgentTurnResult(ctx, lease, completedLiveTechnicalResult()); !errors.Is(err, store.ErrAgentTurnMutationsUnsettled) {
+		t.Fatalf("PublishAgentTurnResult() from RECONCILING error = %v, want ErrAgentTurnMutationsUnsettled", err)
+	}
+	assertNoLiveResult(t, pool, ctx, lease)
+}
+
+// TestExpiredResultDeliveryWaitsForClosureWithoutHandoff covers an exhausted
+// delivery whose lease expires while Issue closure owns the pending result:
+// lease reclamation keeps the delivery alive for closure to retire and
+// schedules no safety Human Handoff.
+func TestExpiredResultDeliveryWaitsForClosureWithoutHandoff(t *testing.T) {
+	const number = 1694
+	databases, pool := openPhaseFiveStores(t, 1)
+	database := databases[0]
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	_, lease := prepareLiveResultTurn(t, database, pool, ctx, number)
+	published := publishLiveResult(t, database, ctx, lease, failedLiveTechnicalResult("runtime transport failed"))
+	delivery := claimLiveResultDelivery(t, database, ctx, "expiring-consumer")
+	if _, err := pool.Exec(ctx, `UPDATE jobs SET max_attempts = attempt_count WHERE id = $1`, published.ResultJobID); err != nil {
+		t.Fatal(err)
+	}
+	closeWorkflowDuringRecovery(t, database, pool, ctx, number, time.Time{}, time.Now().UTC().Add(24*time.Hour))
+	for _, expiration := range []string{
+		`UPDATE jobs SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE id = $1`,
+		`UPDATE job_attempts SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE job_id = $1 AND status = 'LEASED'`,
+	} {
+		if _, err := pool.Exec(ctx, expiration, published.ResultJobID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if reclaimed, err := database.ClaimJobKind(ctx, store.AgentTurnResultQueue, store.ConsumeAgentTurnResultJobKind, "reclaiming-consumer", time.Minute); err != nil || reclaimed != nil {
+		t.Fatalf("reclaim exhausted delivery under closure = (%#v, %v), want a delayed retry", reclaimed, err)
+	}
+	var status, attemptStatus, turnStatus string
+	var attempts, maxAttempts, handoffs int
+	if err := pool.QueryRow(ctx, `
+SELECT job.status, job.attempt_count, job.max_attempts,
+       (SELECT status FROM job_attempts WHERE job_id = job.id AND attempt_number = $2),
+       (SELECT status FROM agent_turns WHERE id = job.agent_turn_id),
+       (SELECT count(*) FROM jobs WHERE workflow_id = job.workflow_id
+            AND kind IN ('PUBLISH_HUMAN_HANDOFF', 'ESCALATE_WORKFLOW_ACTION_FAILURE'))
+FROM jobs AS job WHERE job.id = $1`, published.ResultJobID, delivery.Attempt).Scan(
+		&status, &attempts, &maxAttempts, &attemptStatus, &turnStatus, &handoffs); err != nil {
+		t.Fatal(err)
+	}
+	if status != string(store.JobAvailable) || attemptStatus != "EXPIRED" || attempts != delivery.Attempt ||
+		maxAttempts != attempts+1 || turnStatus != string(store.AgentTurnCancelling) || handoffs != 0 {
+		t.Fatalf("reclaimed delivery under closure = Job %s (attempt %s, %d of %d), Turn %s, handoffs %d; want a retry with no Human Handoff",
+			status, attemptStatus, attempts, maxAttempts, turnStatus, handoffs)
 	}
 }
