@@ -26,6 +26,7 @@ import (
 	"github.com/jozala/omnigrex/internal/config"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/runtime/composition"
 	"github.com/jozala/omnigrex/internal/runtime/docker"
 	"github.com/jozala/omnigrex/internal/runtime/environment"
@@ -536,15 +537,19 @@ func newPiWorkflowFixture(t *testing.T, mode string) *piWorkflowFixture {
 		t.Fatal(err)
 	}
 	github := &workflowQualificationGitHub{replayGatewayGitHub: &replayGatewayGitHub{branch: "omnigrex/issue-123", base: "main"}, bare: bare, base: head, advanceDefault: mode == "default-branch-refresh", loseReviewResponse: mode == "lost-terminal-mutation-response"}
-	toolBackend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: github, Credentials: replayGatewayCredentials{}, Publisher: workspaces, Snapshots: workspaces, Installer: backend.Snapshots, Workflow: mcp.LedgerWorkflowMutations{}, PriorIntents: database, Handoffs: database, Clarifications: database, Policies: configuration.Policies})
+	toolBackend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: github, Credentials: replayGatewayCredentials{}, Publisher: workspaces, Snapshots: workspaces, Installer: backend.Snapshots, Workflow: mcp.LedgerWorkflowMutations{}, Handoffs: database, Policies: configuration.Policies})
 	if err != nil {
 		t.Fatal(err)
 	}
-	readLedger, err := mcp.NewStoreReadLedger(database)
+	capabilities, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: toolBackend, Channel: toolBackend})
 	if err != nil {
 		t.Fatal(err)
 	}
-	gateway, err := mcp.New(mcp.Config{EndpointURL: endpoint, Store: database, Ledger: readLedger, Backend: toolBackend, Policies: configuration.Policies, LifecycleContext: ctx, MutationFinalizationTimeout: 30 * time.Second, Now: fault.now})
+	gateway, err := mcp.New(mcp.Config{EndpointURL: endpoint, Capabilities: capabilities, TurnReleasers: []mcp.TurnReleaser{toolBackend}, LifecycleContext: ctx, MutationFinalizationTimeout: 30 * time.Second, Now: fault.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registrar, err := legacyworkflow.NewRegistrar(legacyworkflow.RegistrarConfig{Gateway: gateway, Store: database, Policies: configuration.Policies, Now: fault.now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -557,7 +562,7 @@ func newPiWorkflowFixture(t *testing.T, mode string) *piWorkflowFixture {
 	}), ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(func() { _ = server.Close() })
-	authority := &workflowAuthorityAudit{Gateway: gateway}
+	authority := &workflowAuthorityAudit{Registrar: registrar}
 	factory := &workflowFixtureFactory{Factory: backend.Factory, localImage: localImage, fault: fault}
 	startupTimeout := 2 * time.Minute
 	if mode == "startup-timeout" {
@@ -609,14 +614,14 @@ func newPiWorkflowFixture(t *testing.T, mode string) *piWorkflowFixture {
 }
 
 type workflowAuthorityAudit struct {
-	*mcp.Gateway
+	*legacyworkflow.Registrar
 	mu            sync.Mutex
 	tokens        []string
 	registrations []mcp.Registration
 }
 
-func (g *workflowAuthorityAudit) Register(scope mcp.TokenScope) (mcp.Registration, error) {
-	registration, err := g.Gateway.Register(scope)
+func (g *workflowAuthorityAudit) Register(scope legacyworkflow.Scope) (mcp.Registration, error) {
+	registration, err := g.Registrar.Register(scope)
 	if err == nil {
 		g.mu.Lock()
 		g.registrations = append(g.registrations, registration)

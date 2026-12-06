@@ -20,10 +20,10 @@ import (
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
-func diagnosticGateway(t *testing.T, backend mcp.Backend, durable *fakeStore, ledger mcp.ReadLedger, logs io.Writer) (*mcp.Gateway, mcp.Registration) {
+func diagnosticGateway(t *testing.T, backend mcp.Backend, durable *fakeStore, ledger *recordingLedger, logs io.Writer) (*legacyGateway, mcp.Registration) {
 	t.Helper()
 	now := time.Now()
-	gateway, err := mcp.New(mcp.Config{
+	gateway, err := newLegacyGateway(legacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend, Ledger: ledger,
 		Logger: slog.New(slog.NewJSONHandler(logs, nil)), Now: func() time.Time { return now },
 	})

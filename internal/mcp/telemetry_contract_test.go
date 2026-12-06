@@ -1,14 +1,19 @@
-package mcp
+package mcp_test
 
 import (
-	"github.com/jozala/omnigrex/internal/telemetry"
 	"testing"
+
+	"github.com/jozala/omnigrex/internal/telemetry"
 )
 
 func TestTelemetryToolVocabularyMatchesCatalog(t *testing.T) {
-	for _, tool := range toolCatalog {
-		if !telemetry.KnownMCPToolName(tool.Name) {
-			t.Errorf("missing telemetry tool %s", tool.Name)
+	capabilities, err := testCapabilities(fakeBackend{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, capability := range capabilities {
+		if name := capability.Definition().Name; !telemetry.KnownMCPToolName(name) {
+			t.Errorf("missing telemetry tool %s", name)
 		}
 	}
 	if telemetry.KnownMCPToolName("sentinel-secret") {

@@ -23,6 +23,7 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/providerauth"
 	"github.com/jozala/omnigrex/internal/retention"
 	"github.com/jozala/omnigrex/internal/role"
@@ -273,23 +274,17 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure Assignment workspaces: %w", err)
 	}
-	readLedger, err := mcp.NewStoreReadLedger(database)
-	if err != nil {
-		return fmt.Errorf("configure MCP read ledger: %w", err)
-	}
 	repositoryCredentials := roleRepositoryCredentials{
 		developer: developerRepositoryCredentials,
 		reviewer:  reviewerRepositoryCredentials,
 	}
 	toolBackend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{
 		GitHub:           githubServices.api,
-		Clarifications:   database,
 		Snapshots:        workspaces,
 		Installer:        backend.Snapshots,
 		Credentials:      repositoryCredentials,
 		Publisher:        workspaces,
 		Workflow:         mcp.LedgerWorkflowMutations{},
-		PriorIntents:     database,
 		Handoffs:         database,
 		GitRemoteBaseURL: settings.GitRemoteBaseURL,
 		Policies:         rolePolicies,
@@ -311,20 +306,30 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		runtimeCredentials, subscriptionAccess = subscription, subscription
 		providerRedactor = subscription.Redact
 	}
+	toolCapabilities, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: toolBackend, Channel: toolBackend})
+	if err != nil {
+		return fmt.Errorf("compose MCP tools: %w", err)
+	}
 	toolGateway, err := mcp.New(mcp.Config{
+		Capabilities: toolCapabilities, TurnReleasers: []mcp.TurnReleaser{toolBackend},
 		ProviderAuth: runtimeCredentials,
-		EndpointURL:  settings.MCPEndpointURL, Logger: logger, Store: database, Backend: toolBackend,
-		Ledger: readLedger, LifecycleContext: ctx, MutationFinalizationTimeout: settings.AgentTurnExecutionCleanupTimeout,
+		EndpointURL:  settings.MCPEndpointURL, Logger: logger,
+		LifecycleContext: ctx, MutationFinalizationTimeout: settings.AgentTurnExecutionCleanupTimeout,
 		MutationOperationTimeout: settings.MCPMutationOperationTimeout,
-		Policies:                 rolePolicies,
-		RoleCatalog:              roleCatalog,
 	})
 	if err != nil {
 		return fmt.Errorf("configure MCP Tool Gateway: %w", err)
 	}
+	toolRegistrar, err := legacyworkflow.NewRegistrar(legacyworkflow.RegistrarConfig{
+		Gateway: toolGateway, Store: database, Policies: rolePolicies, RoleCatalog: roleCatalog,
+	})
+	if err != nil {
+		return fmt.Errorf("configure MCP registration: %w", err)
+	}
 	mutationReconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{
 		GitHub: githubServices.api, Credentials: repositoryCredentials, Publications: workspaces, Clarifications: database,
-		GitRemoteBaseURL: settings.GitRemoteBaseURL, Policies: rolePolicies,
+		ReportBlockedResult: legacyworkflow.ReportBlockedResult,
+		GitRemoteBaseURL:    settings.GitRemoteBaseURL, Policies: rolePolicies,
 	})
 	if err != nil {
 		return fmt.Errorf("configure MCP mutation reconciler: %w", err)
@@ -381,7 +386,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		return fmt.Errorf("configure stale Runtime Process stop Worker: %w", err)
 	}
 	runtimeLauncher, err := agentturn.NewLauncher(agentturn.LauncherConfig{
-		Store: database, Registry: runtimeRegistry, Workspace: workspaces, Gateway: toolGateway, States: retainedState,
+		Store: database, Registry: runtimeRegistry, Workspace: workspaces, Gateway: toolRegistrar, States: retainedState,
 		Execution:            backend.Factory,
 		MemoryBytes:          settings.AgentTurnMemoryBytes,
 		DeveloperCredentials: developerRepositoryCredentials, ReviewerCredentials: reviewerRepositoryCredentials,

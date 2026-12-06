@@ -12,6 +12,7 @@ import (
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -36,7 +37,7 @@ func TestGatewayReviewerCIEvidenceWithoutAdmissionGate(t *testing.T) {
 		}
 		return backend
 	}
-	scope := mcp.TokenScope{Lease: lease, WorkflowID: execution.WorkflowID, Role: workflow.RoleReviewer, Repository: mcp.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name}, Issue: mcp.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number}, PullRequest: &mcp.PullRequestScope{ID: proposal.PullRequestID, Number: proposal.PullRequestNumber}, Branch: proposal.HeadRef, DefaultBranch: proposal.BaseRef, HeadSHA: head, ExpiresAt: lease.LeaseExpiresAt.Add(-time.Second)}
+	scope := legacyworkflow.Scope{Lease: lease, WorkflowID: execution.WorkflowID, Role: workflow.RoleReviewer, Repository: mcp.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name}, Issue: mcp.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number}, PullRequest: &mcp.PullRequestScope{ID: proposal.PullRequestID, Number: proposal.PullRequestNumber}, Branch: proposal.HeadRef, DefaultBranch: proposal.BaseRef, HeadSHA: head, ExpiresAt: lease.LeaseExpiresAt.Add(-time.Second)}
 	gateway, registration := openReplayGateway(t, database, newBackend(), scope)
 	response := callReplayGatewayTool(t, gateway, registration, mcp.ToolGetCheckRuns, map[string]any{}, false)
 	for _, text := range []string{`required_policy`, `statuses`, `test_merge_sha`, `terminal_non_success`, `missing`} {

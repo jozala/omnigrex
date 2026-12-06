@@ -11,6 +11,7 @@ import (
 	"github.com/jozala/omnigrex/internal/agentturn"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
@@ -800,7 +801,7 @@ func TestMCPSubmitReviewRefreshesCacheForDirectReconciliation(t *testing.T) {
 			arguments := `{"operation_id":"submit-1","event":"` + test.event + `","body":"` + test.body + `","comments":[]}`
 			result, err := backend.Execute(context.Background(), mcp.Invocation{
 				Name: mcp.ToolSubmitReview, Arguments: []byte(arguments),
-				Scope: scope, Class: mcp.MutationTool, OperationID: "submit-1",
+				Scope: scope, Class: mcp.MutationTool, OperationID: "submit-1", Ports: noPriorReview{},
 			})
 			if err != nil {
 				t.Fatalf("Execute(submit_review) error = %v", err)
@@ -876,3 +877,10 @@ func TestOutcomeReconcilerSkipsAcquisitionWithoutGitHubObservation(t *testing.T)
 		t.Fatalf("blocked must not acquire credentials or read GitHub: provider %d get %d list %d", provider.calls, github.getCalls, github.listCalls)
 	}
 }
+
+// noPriorReview binds a Turn lineage that has not submitted a review.
+type noPriorReview struct{}
+
+func (noPriorReview) Authority() execution.TurnAuthority { return execution.TurnAuthority{} }
+
+func (noPriorReview) HasPriorSuccessfulReview(context.Context) (bool, error) { return false, nil }

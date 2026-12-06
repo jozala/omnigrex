@@ -18,6 +18,7 @@ import (
 	"github.com/jozala/omnigrex/internal/agentinstructions"
 	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
@@ -1970,7 +1971,7 @@ func (lifecycle *runtimeWorkspace) Discard(ctx context.Context, ref execution.Wo
 
 type runtimeGateway struct {
 	operations   *[]string
-	scope        mcp.TokenScope
+	scope        legacyworkflow.Scope
 	registration mcp.Registration
 	err          error
 	revoked      int
@@ -1982,7 +1983,7 @@ type runtimeGateway struct {
 	drainRelease chan struct{}
 }
 
-func (gateway *runtimeGateway) Register(scope mcp.TokenScope) (mcp.Registration, error) {
+func (gateway *runtimeGateway) Register(scope legacyworkflow.Scope) (mcp.Registration, error) {
 	*gateway.operations = append(*gateway.operations, "mcp-register")
 	gateway.scope = scope
 	return gateway.registration, gateway.err

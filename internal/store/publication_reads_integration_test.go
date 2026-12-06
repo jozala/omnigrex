@@ -12,6 +12,7 @@ import (
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
@@ -188,7 +189,7 @@ func TestGatewayReadsAfterExistingPRRetryRepairsHeadAndReplaysPublication(t *tes
 				}
 				return prepared.Turn, lease, execution
 			}
-			scopeFor := func(lease store.AgentTurnLease, execution store.AgentTurnExecutionContext, head string) mcp.TokenScope {
+			scopeFor := func(lease store.AgentTurnLease, execution store.AgentTurnExecutionContext, head string) legacyworkflow.Scope {
 				scope := replayGatewayScope(lease, execution, head)
 				scope.PullRequest = &mcp.PullRequestScope{ID: 654, Number: 23}
 				return scope

@@ -10,6 +10,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -93,7 +94,7 @@ func TestHandoffPublicationRecoveryAndReadScope(t *testing.T) {
 	if lost == nil {
 		t.Fatalf("recovery reconciliation candidates omit the lost handoff: %#v", candidates)
 	}
-	reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{
+	reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult,
 		GitHub: api, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{},
 	})
 	if err != nil {

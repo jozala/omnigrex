@@ -15,6 +15,7 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
@@ -66,7 +67,7 @@ func TestRequestRejectionGatewayConversationAndCorrection(t *testing.T) {
 					t.Fatal(err)
 				}
 				api := &requestRejectionGitHub{}
-				backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{}, Workflow: mcp.LedgerWorkflowMutations{}, Clarifications: database})
+				backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{}, Workflow: mcp.LedgerWorkflowMutations{}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -276,7 +277,7 @@ func TestRequestRejectionLostAcknowledgmentAndEarlierUnsettledPublication(t *tes
 	if _, err = database.AcknowledgeRecoveredRuntimeStopped(ctx, stop); err != nil {
 		t.Fatal(err)
 	}
-	reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{GitHub: &replayGatewayGitHub{}, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{}, Clarifications: databases[1]})
+	reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &replayGatewayGitHub{}, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{}, Clarifications: databases[1]})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +379,7 @@ func TestRequestRejectionGatewayAncestorReplayAcrossCheckoutHeads(t *testing.T) 
 			api := &requestRejectionGitHub{}
 			publisher := &replayGatewayPublisher{}
 			newBackend := func() *mcp.ProductionBackend {
-				backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: mcp.LedgerWorkflowMutations{}, Clarifications: database})
+				backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: mcp.LedgerWorkflowMutations{}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -449,7 +450,7 @@ func TestClarificationRenderPreflightDoesNotClaimQuestionIdentities(t *testing.T
 	fixture := seedAgentSession(t, pool, 9992)
 	_, lease, execution := acquireReplayGatewayTurn(t, database, pool, fixture, store.AgentTurn{}, "preflight-root")
 	api := &requestRejectionGitHub{}
-	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{}, Workflow: mcp.LedgerWorkflowMutations{}, Clarifications: database})
+	backend, err := mcp.NewProductionBackend(mcp.ProductionBackendConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{}, Workflow: mcp.LedgerWorkflowMutations{}})
 	if err != nil {
 		t.Fatal(err)
 	}

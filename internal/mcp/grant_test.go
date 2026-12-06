@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
@@ -98,6 +99,9 @@ func TestRegisterAdvertisesAndAuthorizesExactlyTheExplicitGrant(t *testing.T) {
 	}
 }
 
+// Duplicate, unknown, and blank tools are rejected by the generic gateway;
+// grants beyond the Role Policy are rejected by the legacy registration path.
+// Either way no bearer authority is issued.
 func TestRegisterRejectsInvalidExplicitGrants(t *testing.T) {
 	for _, testCase := range []struct {
 		name  string
@@ -131,8 +135,10 @@ func TestRegisterRejectsInvalidExplicitGrants(t *testing.T) {
 	}
 }
 
-// The current Role Policy configured on the gateway, not the built-in
-// catalog, is the upper bound for an explicit grant.
+// The current Role Policy configured on the legacy registration path, not the
+// built-in catalog, is the upper bound for an explicit grant. The generic
+// gateway never sees a Role Policy; the legacy registrar bounds the grant
+// before any token is issued.
 func TestRegisterBoundsExplicitGrantByConfiguredRolePolicy(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	policies, err := role.NewPolicyCatalog([]role.ID{role.Developer}, []role.Policy{{
@@ -142,7 +148,7 @@ func TestRegisterBoundsExplicitGrantByConfiguredRolePolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gateway, err := mcp.New(mcp.Config{
+	gateway, err := newLegacyGateway(legacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: &recordingBackend{}, Policies: policies,
 		Now: func() time.Time { return now }, Random: strings.NewReader(strings.Repeat("g", 64)),
 	})
@@ -167,7 +173,7 @@ func TestRegisterBoundsExplicitGrantByConfiguredRolePolicy(t *testing.T) {
 	}
 }
 
-func grantScope(now time.Time, roleID workflow.Role) mcp.TokenScope {
+func grantScope(now time.Time, roleID workflow.Role) legacyworkflow.Scope {
 	scope := validScope(now)
 	scope.Role = roleID
 	switch roleID {
@@ -182,7 +188,7 @@ func grantScope(now time.Time, roleID workflow.Role) mcp.TokenScope {
 	return scope
 }
 
-func listToolNames(t *testing.T, gateway *mcp.Gateway, registration mcp.Registration) []string {
+func listToolNames(t *testing.T, gateway *legacyGateway, registration mcp.Registration) []string {
 	t.Helper()
 	response := httptest.NewRecorder()
 	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`))
