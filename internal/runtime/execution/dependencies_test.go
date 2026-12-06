@@ -203,14 +203,17 @@ func boundaryImportForbidden(owner, dependency string) bool {
 // The reusable clarification group does not import GitHub providers or
 // legacy-Workflow tools, and GitHub providers do not import legacy-Workflow
 // tools. The memory ledger binding has no Workflow, Store, or GitHub
-// dependency. Separating internal/mcp from Store and GitHub is S7a and is not
-// asserted here; adapters such as legacyworkflow are checked as adapters.
+// dependency. Slice S7a adds the rest of WP3: the generic core imports
+// neither GitHub clients, the concrete Store, nor application Profile or
+// instruction composition. Adapters such as legacyworkflow and the GitHub
+// providers are checked as adapters.
 func mcpBoundaryImportForbidden(owner, dependency string) bool {
 	const internal = "github.com/jozala/omnigrex/internal/"
 	var forbidden []string
 	switch {
 	case owner == "mcp":
-		forbidden = []string{"workflow", "mcp/legacyworkflow", "mcp/clarification", "mcp/github", "mcp/memoryledger"}
+		forbidden = []string{"workflow", "mcp/legacyworkflow", "mcp/clarification", "mcp/github", "mcp/memoryledger",
+			"github", "store", "agentprofile", "agentinstructions"}
 	case packageFamily(owner, "mcp/clarification"):
 		forbidden = []string{"github", "mcp/github", "mcp/legacyworkflow"}
 	case packageFamily(owner, "mcp/github"):
@@ -366,9 +369,121 @@ func TestBoundaryRulesRejectLeakageAndPermitOwnedComposition(t *testing.T) {
 		{"runtime/pi/fixture", "github.com/jozala/omnigrex/internal/store", false},
 		{"agentturn", "github.com/jozala/omnigrex/internal/runtime/session", false},
 		{"agentturn", "github.com/jozala/omnigrex/internal/store", false},
+		{"mcp", "github.com/jozala/omnigrex/internal/github", true},
+		{"mcp", "github.com/jozala/omnigrex/internal/store", true},
+		{"mcp", "github.com/jozala/omnigrex/internal/store/migrations", true},
+		{"mcp", "github.com/jozala/omnigrex/internal/agentprofile", true},
+		{"mcp", "github.com/jozala/omnigrex/internal/agentinstructions", true},
+		{"mcp", "github.com/jozala/omnigrex/internal/providerauth", false},
+		{"mcp/github", "github.com/jozala/omnigrex/internal/github", false},
+		{"mcp/github", "github.com/jozala/omnigrex/internal/store", false},
+		{"mcp/github", "github.com/jozala/omnigrex/internal/mcp", false},
+		{"mcp/legacyworkflow", "github.com/jozala/omnigrex/internal/mcp/github", false},
+		{"mcp/memoryledger", "github.com/jozala/omnigrex/internal/github", true},
 	} {
 		if got := boundaryImportForbidden(tc.owner, tc.dependency); got != tc.forbidden {
 			t.Errorf("%s -> %s: forbidden=%t", tc.owner, tc.dependency, got)
 		}
+	}
+}
+
+// Phase-one plan sections 5, 8, WP3 exit, and 11.5 as delivered by slice S7a:
+// once the GitHub capability providers live in internal/mcp/github, no build
+// context lets the generic gateway core reach GitHub clients, the concrete
+// Store, the Workflow domain, application Profile or instruction composition,
+// or any of its capability-group children. The reusable clarification group
+// no longer reaches GitHub clients through the core, and the memory ledger
+// binding no longer reaches Store, Workflow, or GitHub through it. The GitHub
+// providers exist and do not reach legacy-Workflow tools; they may still reach
+// legacy Store state, which the plan records as phase-two debt.
+func TestMCPGenericCoreAndReusableGroupsDoNotReachGitHubOrLegacyState(t *testing.T) {
+	const module = "github.com/jozala/omnigrex/internal/"
+	rules := []struct {
+		root     string
+		families []string
+	}{
+		{"mcp", []string{"github", "store", "workflow", "agentprofile", "agentinstructions",
+			"mcp/github", "mcp/legacyworkflow", "mcp/clarification", "mcp/memoryledger"}},
+		{"mcp/clarification", []string{"github", "mcp/github", "mcp/legacyworkflow"}},
+		{"mcp/memoryledger", []string{"github", "store", "workflow", "mcp/github", "mcp/legacyworkflow", "mcp/clarification"}},
+		{"mcp/github", []string{"mcp/legacyworkflow"}},
+	}
+	reported := map[string]bool{}
+	for _, target := range []struct{ os, arch string }{{"darwin", "arm64"}, {"linux", "amd64"}, {"linux", "arm64"}} {
+		for _, tags := range []string{"", "integration", "microsandbox", "integration,microsandbox"} {
+			for _, rule := range rules {
+				root, families := rule.root, rule.families
+				command := exec.Command("go", "list", "-deps", "-json", "-tags="+tags, module+root)
+				command.Env = append(os.Environ(), "GOOS="+target.os, "GOARCH="+target.arch, "CGO_ENABLED=0")
+				output, err := command.Output()
+				if err != nil {
+					// A missing package would make its rule vacuous, so it fails
+					// the test; the other rules are still checked and reported.
+					var exitErr *exec.ExitError
+					if errors.As(err, &exitErr) && !reported[root+" go list"] {
+						reported[root+" go list"] = true
+						t.Errorf("go list %s (%s/%s, tags %q): %v\n%s", root, target.os, target.arch, tags, err, exitErr.Stderr)
+					} else if !errors.As(err, &exitErr) {
+						t.Fatal(err)
+					}
+					continue
+				}
+				decoder := json.NewDecoder(strings.NewReader(string(output)))
+				for {
+					var pkg struct{ ImportPath string }
+					if err := decoder.Decode(&pkg); err == io.EOF {
+						break
+					} else if err != nil {
+						t.Fatal(err)
+					}
+					for _, family := range families {
+						if packageFamily(pkg.ImportPath, module+family) && !reported[root+" "+pkg.ImportPath] {
+							reported[root+" "+pkg.ImportPath] = true
+							t.Errorf("%s reaches %s (%s/%s, tags %q)", root, pkg.ImportPath, target.os, target.arch, tags)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// Slice S7a deletes the temporary GitHub tool path that S5 left in the generic
+// core: the opaque Backend that executed every GitHub-path tool and its
+// GitHubToolCapabilities adapter. The GitHub providers register their own
+// capabilities through the hook contract instead, so no build variant of the
+// generic package keeps either declaration.
+func TestGenericMCPCoreNoLongerDeclaresTheTemporaryGitHubToolPath(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("..", "..", "mcp", "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		checked++
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, declaration := range file.Decls {
+			switch declaration := declaration.(type) {
+			case *ast.FuncDecl:
+				if declaration.Recv == nil && declaration.Name.Name == "GitHubToolCapabilities" {
+					t.Errorf("%s still declares %s", filepath.ToSlash(path), declaration.Name.Name)
+				}
+			case *ast.GenDecl:
+				for _, spec := range declaration.Specs {
+					if typeSpec, ok := spec.(*ast.TypeSpec); ok && typeSpec.Name.Name == "Backend" {
+						t.Errorf("%s still declares type %s", filepath.ToSlash(path), typeSpec.Name.Name)
+					}
+				}
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no generic MCP gateway sources found")
 	}
 }
