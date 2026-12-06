@@ -1,15 +1,14 @@
 package mcp
 
 import (
-	"context"
 	"fmt"
 
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 // publicationReadTarget is derived observation context, never token authority or
-// mutation fencing. Only the gateway can attach it to an Invocation.
+// mutation fencing. Only the GitHub-path capability can attach it to an Invocation.
 type publicationReadTarget struct {
 	HeadSHA     string
 	PullRequest *PullRequestScope
@@ -31,7 +30,7 @@ func publicationBoundRead(name string) bool {
 // current branch tip or the process-local mutation planning maps.
 func (backend *ProductionBackend) resolvePublicationRead(scope ToolScope, mutations []store.MutationReservation) (publicationReadTarget, error) {
 	target := publicationReadTarget{HeadSHA: scope.HeadSHA, PullRequest: cloneToolScope(scope).PullRequest}
-	if scope.Role != workflow.RoleDeveloper {
+	if scope.Role != role.Developer {
 		return target, nil
 	}
 	var previous int64
@@ -78,34 +77,8 @@ func (backend *ProductionBackend) resolvePublicationRead(scope ToolScope, mutati
 	return target, nil
 }
 
-// publicationReadStore must validate the live fence and select only successful
-// publication evidence for this exact Turn/epoch. Replays are included only when
-// the Turn has not already bound a recovered publication as its starting scope.
-type publicationReadStore interface {
-	ListAgentTurnPublicationReads(context.Context, store.AgentTurnLease, bool) ([]store.MutationReservation, error)
-}
-
 type publicationReadResolver interface {
 	resolvePublicationRead(ToolScope, []store.MutationReservation) (publicationReadTarget, error)
-}
-
-func (gateway *Gateway) publicationReadTarget(ctx context.Context, resolver publicationReadResolver, invocation Invocation) (*publicationReadTarget, error) {
-	if invocation.Scope.Role != workflow.RoleDeveloper {
-		return nil, nil
-	}
-	ledger, ok := gateway.store.(publicationReadStore)
-	if !ok {
-		return nil, ErrToolDependency
-	}
-	mutations, err := ledger.ListAgentTurnPublicationReads(ctx, invocation.lease, !invocation.Scope.RecoveredPublication)
-	if err != nil {
-		return nil, ErrToolDependency
-	}
-	target, err := resolver.resolvePublicationRead(invocation.Scope, mutations)
-	if err != nil {
-		return nil, err
-	}
-	return &target, nil
 }
 
 // Absence applies only to observation tools, never PR mutations or errors.

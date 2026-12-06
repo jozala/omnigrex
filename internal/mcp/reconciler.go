@@ -18,7 +18,6 @@ import (
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/uuidtext"
-	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
 
@@ -56,17 +55,22 @@ type MutationReconciler interface {
 type ProductionReconcilerConfig struct {
 	ClarificationPublisher collaboration.Publisher
 	Clarifications         ClarificationStore
-	GitHub                 GitHubAPI
-	Credentials            RepositoryCredentials
-	Publications           PublicationReconciler
-	GitRemoteBaseURL       string
-	Policies               role.PolicyCatalog
+	// ReportBlockedResult rebuilds the durable result of a persisted
+	// report_blocked request. The application that owns the tool supplies it,
+	// so live execution and recovery share one encoding.
+	ReportBlockedResult func(json.RawMessage) (json.RawMessage, error)
+	GitHub              GitHubAPI
+	Credentials         RepositoryCredentials
+	Publications        PublicationReconciler
+	GitRemoteBaseURL    string
+	Policies            role.PolicyCatalog
 }
 
 // ProductionReconciler finds exact GitHub and Git publication artifacts from durable reservation data.
 type ProductionReconciler struct {
 	clarificationPublisher collaboration.Publisher
 	clarifications         ClarificationStore
+	reportBlockedResult    func(json.RawMessage) (json.RawMessage, error)
 	github                 GitHubAPI
 	credentials            RepositoryCredentials
 	publications           PublicationReconciler
@@ -80,7 +84,7 @@ var (
 )
 
 func NewProductionReconciler(config ProductionReconcilerConfig) (*ProductionReconciler, error) {
-	if interfaceNil(config.GitHub) || interfaceNil(config.Credentials) || interfaceNil(config.Publications) {
+	if interfaceNil(config.GitHub) || interfaceNil(config.Credentials) || interfaceNil(config.Publications) || config.ReportBlockedResult == nil {
 		return nil, ErrInvalidReconcilerConfiguration
 	}
 	if len(config.Policies.Roles()) == 0 {
@@ -90,7 +94,7 @@ func NewProductionReconciler(config ProductionReconcilerConfig) (*ProductionReco
 	if err != nil {
 		return nil, ErrInvalidReconcilerConfiguration
 	}
-	return &ProductionReconciler{clarificationPublisher: config.ClarificationPublisher, clarifications: config.Clarifications, github: config.GitHub, credentials: config.Credentials, publications: config.Publications, remoteBase: remoteBase, policies: config.Policies}, nil
+	return &ProductionReconciler{clarificationPublisher: config.ClarificationPublisher, clarifications: config.Clarifications, reportBlockedResult: config.ReportBlockedResult, github: config.GitHub, credentials: config.Credentials, publications: config.Publications, remoteBase: remoteBase, policies: config.Policies}, nil
 }
 
 func (reconciler *ProductionReconciler) Reconcile(ctx context.Context, reconciliation store.AgentTurnMutationReconciliationContext, mutation store.MutationReservation) (MutationReconciliationResult, error) {
@@ -140,7 +144,7 @@ func (reconciler *ProductionReconciler) Reconcile(ctx context.Context, reconcili
 	case ToolRequestReview:
 		return reconciler.reconcileRequestReview(ctx, reconciliation, mutation, marker)
 	case ToolReportBlocked:
-		return reconcileReportBlocked(reconciliation, mutation)
+		return reconciler.reconcileReportBlocked(reconciliation, mutation)
 	default:
 		return MutationReconciliationResult{}, ErrInvalidMutationReconciliation
 	}
@@ -537,26 +541,17 @@ func (reconciler *ProductionReconciler) reconcileRequestReview(ctx context.Conte
 	return foundReviewRequest(pullRequestID, number, mutation.ExpectedSHA)
 }
 
-func reconcileReportBlocked(reconciliation store.AgentTurnMutationReconciliationContext, mutation store.MutationReservation) (MutationReconciliationResult, error) {
+func (reconciler *ProductionReconciler) reconcileReportBlocked(reconciliation store.AgentTurnMutationReconciliationContext, mutation store.MutationReservation) (MutationReconciliationResult, error) {
 	if mutation.ExternalService != "omnigrex" || mutation.ExternalResourceID != reconciliation.WorkflowID || mutation.ExpectedSHA != "" {
 		return MutationReconciliationResult{}, ErrInvalidMutationReconciliation
 	}
-	var request struct {
-		Context *workflow.HandoffContext `json:"context,omitempty"`
-		Reason  string                   `json:"reason"`
-		Details string                   `json:"details"`
-	}
-	if !decodePersistedRequest(mutation.Request, &request) || strings.TrimSpace(request.Reason) == "" || request.Context.Validate() != nil {
+	var request json.RawMessage
+	if !decodePersistedRequest(mutation.Request, &request) {
 		return MutationReconciliationResult{}, ErrInvalidMutationReconciliation
 	}
-	result, err := json.Marshal(struct {
-		Outcome string                   `json:"outcome"`
-		Reason  string                   `json:"reason"`
-		Details string                   `json:"details,omitempty"`
-		Context *workflow.HandoffContext `json:"context,omitempty"`
-	}{"BLOCKED", request.Reason, request.Details, request.Context})
+	result, err := reconciler.reportBlockedResult(request)
 	if err != nil {
-		return MutationReconciliationResult{}, dependencyError("encode blocked result")
+		return MutationReconciliationResult{}, ErrInvalidMutationReconciliation
 	}
 	return foundReconciliation(result), nil
 }
@@ -616,7 +611,7 @@ func encodeReviewResult(review githubapi.Review) (json.RawMessage, error) {
 	}{review.ID, review.NodeID, review.State, review.CommitID, review.User.ID, review.HTMLURL})
 }
 
-func (reconciler *ProductionReconciler) credentialForTool(ctx context.Context, roleID workflow.Role, tool string, repository store.AgentTurnRepository) (string, error) {
+func (reconciler *ProductionReconciler) credentialForTool(ctx context.Context, roleID role.ID, tool string, repository store.AgentTurnRepository) (string, error) {
 	policy, ok := reconciler.policies.Lookup(role.ID(roleID))
 	var authority role.CredentialAuthority
 	var granted bool
@@ -702,7 +697,7 @@ func exactNumericResource(resource string, repositoryID, targetID int64) bool {
 
 func exactBranchResource(resource string, repositoryID int64) (string, bool) {
 	prefix, branch, ok := strings.Cut(resource, ":")
-	if !ok || prefix != strconv.FormatInt(repositoryID, 10) || !validBranchResourceName(branch) {
+	if !ok || prefix != strconv.FormatInt(repositoryID, 10) || !ValidBranchResourceName(branch) {
 		return "", false
 	}
 	return branch, true
@@ -714,13 +709,14 @@ func exactOpenPullRequestResource(resource string, repositoryID int64) (string, 
 		return "", "", false
 	}
 	head, base, ok := strings.Cut(refs, ":")
-	if !ok || !validBranchResourceName(head) || !validBranchResourceName(base) {
+	if !ok || !ValidBranchResourceName(head) || !ValidBranchResourceName(base) {
 		return "", "", false
 	}
 	return head, base, true
 }
 
-func validBranchResourceName(branch string) bool {
+// ValidBranchResourceName reports whether a branch name is safe as an external resource identity.
+func ValidBranchResourceName(branch string) bool {
 	if strings.TrimSpace(branch) != branch || branch == "" || strings.ContainsAny(branch, "~^:?*[\\\x00") {
 		return false
 	}
@@ -896,7 +892,7 @@ func (reconciler *ProductionReconciler) reconcileClarificationResolution(ctx con
 			return unresolvedReconciliation(), err
 		}
 		if rejection != nil {
-			raw, err := resolutionRejectedResult(rejection)
+			raw, err := collaboration.ResolutionRejectionResult(rejection)
 			if err != nil {
 				return unresolvedReconciliation(), err
 			}

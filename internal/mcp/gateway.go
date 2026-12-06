@@ -19,14 +19,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/collaboration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
-	"github.com/jozala/omnigrex/internal/runtime/execution"
-	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/telemetry"
-	"github.com/jozala/omnigrex/internal/workflow"
 	"go.opentelemetry.io/otel/baggage"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -46,55 +42,17 @@ const (
 var (
 	ErrInvalidConfiguration = errors.New("invalid MCP gateway configuration")
 	// ErrMutationDrainUnresolved indicates that at least one admitted mutation did not reach a durable terminal or recoverable state.
-	ErrMutationDrainUnresolved     = errors.New("admitted mutation durable state is unresolved")
-	errMissingAgentProfileIdentity = errors.New("agent profile identity is unavailable for signing")
-	errMissingRoleDisplayName      = errors.New("role display name is unavailable for signing")
+	ErrMutationDrainUnresolved = errors.New("admitted mutation durable state is unresolved")
 )
 
-// Store is the durable fencing and mutation ledger needed by the gateway.
-type Store interface {
-	ValidateTurnFence(context.Context, store.AgentTurnLease) error
-	ReserveMutation(context.Context, store.AgentTurnLease, store.MutationSpec) (store.MutationReservation, error)
-	AcknowledgeMutationReplay(context.Context, store.AgentTurnLease, string, store.MutationSpec) error
-	StartMutation(context.Context, store.AgentTurnLease, string) (store.MutationReservation, error)
-	RecordProposedPublicationTip(context.Context, store.AgentTurnLease, string, string) error
-	CompleteMutation(context.Context, store.AgentTurnLease, string, json.RawMessage) error
-	FailMutation(context.Context, store.AgentTurnLease, string, error) error
-	MarkMutationUnknown(context.Context, store.AgentTurnLease, string, error) error
-}
-
-// Backend performs one authorized tool operation. It never receives the bearer token or lease credentials.
-type Backend interface {
-	Execute(context.Context, Invocation) (json.RawMessage, error)
-}
-
-// MutationPlanner supplies backend-owned reservation metadata before a mutation is admitted.
-type MutationPlanner interface {
-	PlanMutation(context.Context, Invocation) (MutationMetadata, error)
-}
-
-// MutationReplayRestorer validates a successful ancestor result and restores backend turn state without repeating its side effect.
-type MutationReplayRestorer interface {
-	RestoreMutationReplay(context.Context, Invocation, store.MutationReservation) error
-}
-
-// TurnReleaser optionally retires backend state once a registration is closed and drained.
-type TurnReleaser interface {
-	ReleaseTurn(ToolScope)
-}
-
-// ReadLedger optionally records read-tool outcomes without coupling the gateway to a store implementation.
-type ReadLedger interface {
-	RecordRead(context.Context, store.AgentTurnLease, ReadRecord) error
-}
-
 type Config struct {
+	// Capabilities is the static tool set, in advertisement order.
+	Capabilities []Capability
+	// TurnReleasers are notified once each registration is closed and drained.
+	TurnReleasers               []TurnReleaser
 	ProviderAuth                RuntimeCredentialProvider
 	EndpointURL                 string
 	Logger                      *slog.Logger
-	Store                       Store
-	Backend                     Backend
-	Ledger                      ReadLedger
 	LifecycleContext            context.Context
 	MutationFenceCheckInterval  time.Duration
 	MutationFinalizationTimeout time.Duration
@@ -102,8 +60,6 @@ type Config struct {
 	MaxRequestBytes             int64
 	Now                         func() time.Time
 	Random                      io.Reader
-	Policies                    role.PolicyCatalog
-	RoleCatalog                 role.Catalog
 }
 
 type RepositoryScope struct {
@@ -122,26 +78,29 @@ type PullRequestScope struct {
 	Number int64 `json:"number"`
 }
 
-// TokenScope is the complete authority captured by one per-turn token.
+// TokenScope is the complete authority captured by one per-Turn token. The
+// bound ledger is its only authority; the gateway never sees a lease, owner
+// token, raw application Profile, or Workflow.
 type TokenScope struct {
-	RuntimeProfileName    string
-	RuntimeProfileVersion string
-	Lease                 store.AgentTurnLease
-	WorkflowID            string
-	Role                  workflow.Role
-	Repository            RepositoryScope
-	Issue                 IssueScope
-	PullRequest           *PullRequestScope
-	Branch                string
-	BranchExists          bool
-	RecoveredPublication  bool
-	DefaultBranch         string
-	HeadSHA               string
-	AllowedTools          []string
-	ExpiresAt             time.Time
+	// Ledger is the registration-bound persistence port and authority fence.
+	Ledger Ledger
+	// AllowedTools is the explicit compiled grant. It never expands.
+	AllowedTools []string
+	ExpiresAt    time.Time
+	// ProviderAuthEntitled is the validated entitlement to runtime provider
+	// authentication for this live Turn.
+	ProviderAuthEntitled bool
+	// Scope is credential-free application correlation passed unchanged to
+	// capabilities. Its execution identity is always taken from the ledger.
+	Scope ToolScope
+	// Ports is the optional application adapter bound to this registration.
+	Ports TurnPorts
 }
 
-// ToolScope is credential-free context passed to the backend.
+// ToolScope is credential-free context passed to capabilities. The gateway
+// fills its Agent Participant, Session, Turn, and execution epoch from the
+// bound ledger authority and otherwise carries the application correlation
+// without interpreting it.
 type ToolScope struct {
 	RuntimeProfileName    string            `json:"runtime_profile_name"`
 	RuntimeProfileVersion string            `json:"runtime_profile_version"`
@@ -150,7 +109,8 @@ type ToolScope struct {
 	AgentSessionID        string            `json:"agent_session_id"`
 	AgentTurnID           string            `json:"agent_turn_id"`
 	ExecutionEpoch        int64             `json:"execution_epoch"`
-	Role                  workflow.Role     `json:"role"`
+	Stage                 string            `json:"stage,omitempty"`
+	Role                  role.ID           `json:"role"`
 	AgentProfileName      string            `json:"agent_profile_name"`
 	RoleDisplayName       string            `json:"role_display_name"`
 	Repository            RepositoryScope   `json:"repository"`
@@ -164,14 +124,17 @@ type ToolScope struct {
 	TurnCreatedAt         time.Time         `json:"turn_created_at"`
 }
 
+// Invocation is one credential-free tool call. During mutation execution,
+// OperationID is the durable reservation identity.
 type Invocation struct {
-	Name              string
-	Arguments         json.RawMessage
-	Scope             ToolScope
-	Class             ToolClass
-	OperationID       string
-	Mutation          MutationMetadata
-	lease             store.AgentTurnLease
+	Name        string
+	Arguments   json.RawMessage
+	Scope       ToolScope
+	Class       ToolClass
+	OperationID string
+	Mutation    MutationMetadata
+	// Ports is the registration-bound application adapter, if any.
+	Ports             TurnPorts `json:"-"`
 	recordProposedTip func(context.Context, string) error
 	readTarget        *publicationReadTarget
 	installFence      func(context.Context, func(context.Context) error) error
@@ -191,7 +154,7 @@ type unknownOutcomeError struct{ cause error }
 func (err unknownOutcomeError) Error() string { return "mutation outcome is unknown" }
 func (err unknownOutcomeError) Unwrap() error { return err.cause }
 
-// OutcomeUnknown classifies a backend failure for which the external side effect may have happened.
+// OutcomeUnknown classifies a capability failure for which the external side effect may have happened.
 func OutcomeUnknown(cause error) error {
 	if cause == nil {
 		cause = errors.New("unspecified ambiguous backend failure")
@@ -203,15 +166,6 @@ func OutcomeUnknown(cause error) error {
 func IsOutcomeUnknown(err error) bool {
 	var unknown unknownOutcomeError
 	return errors.As(err, &unknown)
-}
-
-type ReadRecord struct {
-	Invocation Invocation
-	Result     json.RawMessage
-	LastError  string
-	StartedAt  time.Time
-	FinishedAt time.Time
-	Succeeded  bool
 }
 
 // Registration is a revocable handle plus an agent-neutral authenticated endpoint.
@@ -235,9 +189,9 @@ type Gateway struct {
 	providerAuth                RuntimeCredentialProvider
 	endpointURL                 string
 	logger                      *slog.Logger
-	store                       Store
-	backend                     Backend
-	ledger                      ReadLedger
+	capabilities                map[string]Capability
+	ordered                     []Capability
+	releasers                   []TurnReleaser
 	maxBody                     int64
 	now                         func() time.Time
 	random                      io.Reader
@@ -245,8 +199,6 @@ type Gateway struct {
 	mutationFenceCheckInterval  time.Duration
 	mutationFinalizationTimeout time.Duration
 	mutationOperationTimeout    time.Duration
-	policies                    role.PolicyCatalog
-	roleCatalog                 role.Catalog
 
 	mutex         sync.RWMutex
 	randomMutex   sync.Mutex
@@ -263,7 +215,13 @@ type mutationGate struct {
 type grant struct {
 	id        uint64
 	tokenHash [sha256.Size]byte
-	scope     TokenScope
+	ledger    Ledger
+	ports     TurnPorts
+	session   string
+	scope     ToolScope
+	entitled  bool
+	tools     []ToolDefinition
+	granted   map[string]ToolDefinition
 
 	mutex        sync.Mutex
 	expiresAt    time.Time
@@ -285,14 +243,24 @@ func New(config Config) (*Gateway, error) {
 	if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") || endpoint.Host == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" {
 		return nil, fmt.Errorf("%w: endpoint URL", ErrInvalidConfiguration)
 	}
-	if config.Store == nil || config.Backend == nil {
-		return nil, fmt.Errorf("%w: Store and Backend are required", ErrInvalidConfiguration)
+	capabilities := make(map[string]Capability, len(config.Capabilities))
+	for _, capability := range config.Capabilities {
+		if capability == nil {
+			return nil, fmt.Errorf("%w: nil capability", ErrInvalidConfiguration)
+		}
+		definition := capability.Definition()
+		if err := validateDefinition(definition); err != nil {
+			return nil, err
+		}
+		if _, duplicate := capabilities[definition.Name]; duplicate {
+			return nil, fmt.Errorf("%w: duplicate capability %q", ErrInvalidConfiguration, definition.Name)
+		}
+		capabilities[definition.Name] = capability
 	}
-	if len(config.Policies.Roles()) == 0 {
-		config.Policies = role.BuiltinPolicyCatalog()
-	}
-	if err := validatePolicyTools(config.Policies); err != nil {
-		return nil, err
+	for _, releaser := range config.TurnReleasers {
+		if releaser == nil {
+			return nil, fmt.Errorf("%w: nil Turn releaser", ErrInvalidConfiguration)
+		}
 	}
 	if config.MaxRequestBytes < 0 {
 		return nil, fmt.Errorf("%w: request size limit", ErrInvalidConfiguration)
@@ -327,16 +295,13 @@ func New(config Config) (*Gateway, error) {
 	if config.LifecycleContext == nil {
 		config.LifecycleContext = context.Background()
 	}
-	if len(config.RoleCatalog.IDs()) == 0 {
-		config.RoleCatalog = role.BuiltinCatalog()
-	}
 	return &Gateway{
 		providerAuth:                config.ProviderAuth,
 		endpointURL:                 config.EndpointURL,
 		logger:                      config.Logger,
-		store:                       config.Store,
-		backend:                     config.Backend,
-		ledger:                      config.Ledger,
+		capabilities:                capabilities,
+		ordered:                     append([]Capability(nil), config.Capabilities...),
+		releasers:                   append([]TurnReleaser(nil), config.TurnReleasers...),
 		maxBody:                     config.MaxRequestBytes,
 		now:                         config.Now,
 		random:                      config.Random,
@@ -344,32 +309,38 @@ func New(config Config) (*Gateway, error) {
 		mutationFenceCheckInterval:  config.MutationFenceCheckInterval,
 		mutationFinalizationTimeout: config.MutationFinalizationTimeout,
 		mutationOperationTimeout:    config.MutationOperationTimeout,
-		policies:                    config.Policies,
-		roleCatalog:                 config.RoleCatalog,
 		registrations:               make(map[[sha256.Size]byte]*grant),
 		gates:                       make(map[string]*mutationGate),
 	}, nil
 }
 
+// Register issues a bearer token for exactly the explicit grant. A nil or
+// empty grant, a duplicate, blank, or unknown tool, a missing ledger, or an
+// expired scope is rejected closed.
 func (gateway *Gateway) Register(scope TokenScope) (Registration, error) {
-	policy, ok := gateway.policies.Lookup(scope.Role)
-	if !ok {
-		return Registration{}, fmt.Errorf("%w: token scope Role policy", ErrInvalidConfiguration)
+	if scope.Ledger == nil {
+		return Registration{}, fmt.Errorf("%w: token scope ledger", ErrInvalidConfiguration)
 	}
-	if err := validateTokenScope(policy, scope); err != nil {
-		return Registration{}, err
+	authority := scope.Ledger.Authority()
+	key := authority.Key
+	if key.AssignmentID == "" || key.AgentSessionID == "" || key.AgentTurnID == "" || key.ExecutionEpoch <= 0 {
+		return Registration{}, fmt.Errorf("%w: token scope authority", ErrInvalidConfiguration)
 	}
-	now := gateway.now()
-	if !now.Before(scope.ExpiresAt) || !now.Before(scope.Lease.LeaseExpiresAt) {
+	if scope.Ports != nil && scope.Ports.Authority() != authority {
+		return Registration{}, fmt.Errorf("%w: token scope ports authority", ErrInvalidConfiguration)
+	}
+	if !gateway.now().Before(scope.ExpiresAt) {
 		return Registration{}, fmt.Errorf("%w: expired token scope", ErrInvalidConfiguration)
 	}
-	tools, err := toolsForScope(gateway.policies, scope)
+	if scope.Scope.PullRequest != nil && (scope.Scope.PullRequest.ID <= 0 || scope.Scope.PullRequest.Number <= 0) {
+		return Registration{}, fmt.Errorf("%w: Pull Request scope", ErrInvalidConfiguration)
+	}
+	toolScope := cloneToolScope(scope.Scope)
+	toolScope.AgentParticipantID, toolScope.AgentSessionID = key.AssignmentID, key.AgentSessionID
+	toolScope.AgentTurnID, toolScope.ExecutionEpoch = key.AgentTurnID, key.ExecutionEpoch
+	tools, granted, err := gateway.grantedTools(scope.AllowedTools, toolScope)
 	if err != nil {
 		return Registration{}, err
-	}
-	scope.AllowedTools = make([]string, len(tools))
-	for index, tool := range tools {
-		scope.AllowedTools[index] = tool.Name
 	}
 	var token string
 	var hash [sha256.Size]byte
@@ -389,15 +360,17 @@ func (gateway *Gateway) Register(scope TokenScope) (Registration, error) {
 		if gateway.registrations[hash] == nil {
 			gateway.nextID++
 			id = gateway.nextID
-			gate := gateway.gates[scope.Lease.AgentSessionID]
+			gate := gateway.gates[key.AgentSessionID]
 			if gate == nil {
 				gate = &mutationGate{channel: make(chan struct{}, 1)}
-				gateway.gates[scope.Lease.AgentSessionID] = gate
+				gateway.gates[key.AgentSessionID] = gate
 			}
 			gate.refs++
 			operationCtx, cancelOps := context.WithCancel(gateway.lifecycle)
 			registeredGrant = &grant{
-				id: id, tokenHash: hash, scope: cloneScope(scope), drained: make(chan struct{}), gate: gate,
+				id: id, tokenHash: hash, ledger: scope.Ledger, ports: scope.Ports, session: key.AgentSessionID,
+				scope: toolScope, entitled: scope.ProviderAuthEntitled, tools: tools, granted: granted,
+				drained: make(chan struct{}), gate: gate,
 				expiresAt: scope.ExpiresAt, operationCtx: operationCtx, cancelOps: cancelOps,
 			}
 			gateway.registrations[hash] = registeredGrant
@@ -414,6 +387,50 @@ func (gateway *Gateway) Register(scope TokenScope) (Registration, error) {
 			Headers: []agent.Header{{Name: "Authorization", Value: "Bearer " + token}},
 		},
 	}, nil
+}
+
+// grantedTools binds the definitions of exactly the explicit grant, in
+// capability order. Zero tools never expand to any wider authority.
+func (gateway *Gateway) grantedTools(allowed []string, scope ToolScope) ([]ToolDefinition, map[string]ToolDefinition, error) {
+	if len(allowed) == 0 {
+		return nil, nil, fmt.Errorf("%w: empty tool grant", ErrInvalidConfiguration)
+	}
+	requested := make(map[string]struct{}, len(allowed))
+	for _, name := range allowed {
+		if _, known := gateway.capabilities[name]; !known {
+			return nil, nil, fmt.Errorf("%w: tool authorization", ErrInvalidConfiguration)
+		}
+		if _, duplicate := requested[name]; duplicate {
+			return nil, nil, fmt.Errorf("%w: duplicate allowed tool", ErrInvalidConfiguration)
+		}
+		requested[name] = struct{}{}
+	}
+	tools := make([]ToolDefinition, 0, len(requested))
+	granted := make(map[string]ToolDefinition, len(requested))
+	for _, capability := range gateway.ordered {
+		definition := capability.Definition()
+		if _, ok := requested[definition.Name]; !ok {
+			continue
+		}
+		if binder, ok := capability.(DefinitionBinder); ok {
+			bound := binder.BindDefinition(cloneToolScope(scope))
+			if bound.Name != definition.Name || bound.Class != definition.Class || validateDefinition(bound) != nil {
+				return nil, nil, fmt.Errorf("%w: bound definition of %q", ErrInvalidConfiguration, definition.Name)
+			}
+			definition = bound
+		}
+		tools = append(tools, definition)
+		granted[definition.Name] = definition
+	}
+	return tools, granted, nil
+}
+
+func validateDefinition(definition ToolDefinition) error {
+	if strings.TrimSpace(definition.Name) == "" || definition.Description == "" ||
+		definition.Class != ReadTool && definition.Class != MutationTool || definition.InputSchema["type"] != "object" {
+		return fmt.Errorf("%w: capability definition %q", ErrInvalidConfiguration, definition.Name)
+	}
+	return nil
 }
 
 // Renew extends one live registration to the durable lease expiration established by a successful heartbeat.
@@ -516,83 +533,24 @@ func (gateway *Gateway) closeGrant(registration *grant, cancelOperations bool) <
 
 func (gateway *Gateway) retireGrant(registration *grant) {
 	registration.retireOnce.Do(func() {
-		if releaser, ok := gateway.backend.(TurnReleaser); ok {
-			releaser.ReleaseTurn(gateway.backendScope(registration.scope))
+		for _, releaser := range gateway.releasers {
+			releaser.ReleaseTurn(cloneToolScope(registration.scope))
 		}
 		gateway.mutex.Lock()
 		defer gateway.mutex.Unlock()
 		registration.gate.refs--
-		if registration.gate.refs == 0 && gateway.gates[registration.scope.Lease.AgentSessionID] == registration.gate {
-			delete(gateway.gates, registration.scope.Lease.AgentSessionID)
+		if registration.gate.refs == 0 && gateway.gates[registration.session] == registration.gate {
+			delete(gateway.gates, registration.session)
 		}
 	})
 }
 
-func validateTokenScope(policy role.Policy, scope TokenScope) error {
-	lease := scope.Lease
-	var profile struct {
-		Role workflow.Role `json:"role"`
-	}
-	if json.Unmarshal(lease.AgentProfileConfig, &profile) != nil || profile.Role != scope.Role {
-		return fmt.Errorf("%w: Role does not match Agent Turn", ErrInvalidConfiguration)
-	}
-	if scope.WorkflowID == "" || scope.WorkflowID != lease.JobLease.WorkflowID ||
-		lease.ID == "" || lease.JobLease.AgentTurnID != lease.ID || lease.AgentSessionID == "" ||
-		lease.JobLease.AgentSessionID != lease.AgentSessionID || lease.AgentParticipantID == "" ||
-		lease.JobLease.AgentParticipantID != lease.AgentParticipantID || lease.ExecutionEpoch <= 0 ||
-		lease.JobLease.ExecutionEpoch != lease.ExecutionEpoch || lease.OwnerID == "" || lease.OwnerToken == "" ||
-		scope.Repository.ID <= 0 || strings.TrimSpace(scope.Repository.Owner) == "" || strings.TrimSpace(scope.Repository.Name) == "" ||
-		scope.Issue.ID <= 0 || scope.Issue.Number <= 0 || scope.ExpiresAt.IsZero() ||
-		lease.LeaseExpiresAt.IsZero() || scope.ExpiresAt.After(lease.LeaseExpiresAt) || policy.Role != scope.Role {
-		return fmt.Errorf("%w: token scope", ErrInvalidConfiguration)
-	}
-	if scope.PullRequest != nil && (scope.PullRequest.ID <= 0 || scope.PullRequest.Number <= 0) {
-		return fmt.Errorf("%w: Pull Request scope", ErrInvalidConfiguration)
-	}
-	if policy.RequiresChangeProposal && scope.PullRequest == nil {
-		return fmt.Errorf("%w: Role requires Pull Request scope", ErrInvalidConfiguration)
-	}
-	if policy.RequiresChangeProposal && (lease.ChangeProposalID == "" || lease.ExpectedHeadSHA == "") {
-		return fmt.Errorf("%w: Role Agent Turn has no Change Proposal", ErrInvalidConfiguration)
-	}
-	if !validBranchResourceName(scope.Branch) || !validBranchResourceName(scope.DefaultBranch) || strings.TrimSpace(scope.HeadSHA) == "" {
-		return fmt.Errorf("%w: repository revision scope", ErrInvalidConfiguration)
-	}
-	if lease.CreatedAt.IsZero() {
-		return fmt.Errorf("%w: Agent Turn creation time", ErrInvalidConfiguration)
-	}
-	if lease.ExpectedHeadSHA != "" && lease.ExpectedHeadSHA != scope.HeadSHA {
-		return fmt.Errorf("%w: head does not match Agent Turn", ErrInvalidConfiguration)
-	}
-	if lease.ChangeProposalID != "" && scope.PullRequest == nil {
-		return fmt.Errorf("%w: missing Pull Request scope", ErrInvalidConfiguration)
-	}
-	return nil
-}
-
-func cloneScope(scope TokenScope) TokenScope {
-	scope.Lease.AgentProfileContentSHA256 = append([]byte(nil), scope.Lease.AgentProfileContentSHA256...)
-	scope.Lease.AgentProfileConfig = append(json.RawMessage(nil), scope.Lease.AgentProfileConfig...)
-	scope.Lease.JobLease.Payload = append(json.RawMessage(nil), scope.Lease.JobLease.Payload...)
-	scope.Lease.JobLease.Result = append(json.RawMessage(nil), scope.Lease.JobLease.Result...)
-	scope.Lease.JobLease.LeasedAt = cloneTime(scope.Lease.JobLease.LeasedAt)
-	scope.Lease.JobLease.LeaseExpiresAt = cloneTime(scope.Lease.JobLease.LeaseExpiresAt)
-	scope.Lease.JobLease.HeartbeatAt = cloneTime(scope.Lease.JobLease.HeartbeatAt)
-	scope.Lease.JobLease.CompletedAt = cloneTime(scope.Lease.JobLease.CompletedAt)
-	scope.AllowedTools = append([]string(nil), scope.AllowedTools...)
+func cloneToolScope(scope ToolScope) ToolScope {
 	if scope.PullRequest != nil {
 		pullRequest := *scope.PullRequest
 		scope.PullRequest = &pullRequest
 	}
 	return scope
-}
-
-func cloneTime(value *time.Time) *time.Time {
-	if value == nil {
-		return nil
-	}
-	clone := *value
-	return &clone
 }
 
 func (gateway *Gateway) ServeHTTP(response http.ResponseWriter, request *http.Request) {
@@ -607,7 +565,7 @@ func (gateway *Gateway) ServeHTTP(response http.ResponseWriter, request *http.Re
 		return
 	}
 	request = withCallDiagnostic(request, registration.scope)
-	if err := gateway.store.ValidateTurnFence(request.Context(), registration.scope.Lease); err != nil {
+	if err := registration.ledger.Validate(request.Context()); err != nil {
 		gateway.logRequestRejected(request, "", "turn_fence", fenceFailureReason(err))
 		response.Header().Set("WWW-Authenticate", "Bearer")
 		http.Error(response, "unauthorized", http.StatusUnauthorized)
@@ -754,30 +712,20 @@ func (gateway *Gateway) callTool(response http.ResponseWriter, request *http.Req
 		writeRPCError(response, rpc.ID, -32602, "invalid tool call")
 		return
 	}
-	if !slicesContains(registration.scope.AllowedTools, params.Name) {
+	tool, granted := registration.granted[params.Name]
+	capability, known := gateway.capabilities[params.Name]
+	if !granted || !known {
 		reason := "disallowed_tool"
-		if _, found := definition(params.Name); !found {
+		if !known {
 			reason = "unknown_tool"
 		}
 		gateway.logRequestRejected(request, params.Name, "tool_authorization", reason)
 		writeRPCError(response, rpc.ID, -32602, "invalid tool call")
 		return
 	}
-	tool, found := definition(params.Name)
-	if !found {
-		gateway.logRequestRejected(request, "", "tool_authorization", "unknown_tool")
-		writeRPCError(response, rpc.ID, -32602, "invalid tool arguments")
-		return
-	}
-	if validateToolArguments(params.Arguments, tool) != nil {
+	if ValidateArguments(params.Arguments, tool.InputSchema) != nil {
 		gateway.logRequestRejected(request, tool.Name, "argument_validation", "invalid_arguments")
 		writeRPCError(response, rpc.ID, -32602, "invalid tool arguments")
-		return
-	}
-	_, publicationReads := gateway.backend.(publicationReadResolver)
-	if !scopeAllowsTool(registration.scope, params.Name) && !(publicationReads && tool.Class == ReadTool && publicationBoundRead(tool.Name)) {
-		gateway.logRequestRejected(request, tool.Name, "tool_authorization", "missing_turn_context")
-		writeToolError(response, rpc.ID, "tool is unavailable in this turn")
 		return
 	}
 	canonicalArguments, err := canonicalJSON(params.Arguments)
@@ -788,11 +736,17 @@ func (gateway *Gateway) callTool(response http.ResponseWriter, request *http.Req
 	}
 	invocation := Invocation{
 		Name: params.Name, Arguments: append(json.RawMessage(nil), canonicalArguments...),
-		Scope: gateway.backendScope(registration.scope), Class: tool.Class,
-		lease: registration.scope.Lease,
+		Scope: cloneToolScope(registration.scope), Class: tool.Class, Ports: registration.ports,
+	}
+	if authorizer, ok := capability.(CallAuthorizer); ok {
+		if err := authorizer.AuthorizeCall(cloneInvocation(invocation)); err != nil {
+			gateway.logRequestRejected(request, tool.Name, "tool_authorization", "missing_turn_context")
+			writeToolError(response, rpc.ID, callRejectionMessage(err, "tool is unavailable in this turn"))
+			return
+		}
 	}
 	if tool.Class == MutationTool {
-		gateway.callMutation(response, request, registration, rpc.ID, invocation)
+		gateway.callMutation(response, request, registration, rpc.ID, capability, invocation)
 		return
 	}
 	if !registration.admit() {
@@ -806,14 +760,8 @@ func (gateway *Gateway) callTool(response http.ResponseWriter, request *http.Req
 	var operationErr error
 	defer operation.Finish(&operationErr)
 	started := gateway.now()
-	recordedInvocation := cloneInvocation(invocation)
-	var result json.RawMessage
-	if resolver, ok := gateway.backend.(publicationReadResolver); ok && publicationBoundRead(invocation.Name) {
-		invocation.readTarget, err = gateway.publicationReadTarget(request.Context(), resolver, invocation)
-	}
-	if err == nil {
-		result, err = gateway.backend.Execute(request.Context(), invocation)
-	}
+	evidence := ReadEvidence{ToolName: invocation.Name, Request: append(json.RawMessage(nil), invocation.Arguments...)}
+	result, err := capability.Execute(request.Context(), invocation)
 	succeeded := err == nil && len(result) != 0 && json.Valid(result)
 	if !succeeded {
 		operationErr = err
@@ -825,25 +773,21 @@ func (gateway *Gateway) callTool(response http.ResponseWriter, request *http.Req
 			gateway.logCallFailure(request.Context(), "MCP read failed", invocation.Name, readFailure{code: "backend_result_invalid", stage: "backend_result_validation", reason: "invalid_result"})
 		}
 	}
-	if gateway.ledger != nil {
-		record := ReadRecord{
-			Invocation: recordedInvocation, StartedAt: started, FinishedAt: gateway.now(), Succeeded: succeeded,
+	evidence.StartedAt, evidence.FinishedAt = started, gateway.now()
+	if succeeded {
+		evidence.Result = append(json.RawMessage(nil), result...)
+	} else {
+		evidence.LastError = "read tool failed"
+	}
+	if err := registration.ledger.RecordRead(context.WithoutCancel(request.Context()), evidence); err != nil {
+		telemetry.SetOutcome(toolCtx, telemetry.Failure, "read_recording_failed")
+		reason := githubapi.CancellationReason(err)
+		if reason == "" {
+			reason = "recording_failed"
 		}
-		if succeeded {
-			record.Result = append(json.RawMessage(nil), result...)
-		} else {
-			record.LastError = "read tool failed"
-		}
-		if err := gateway.ledger.RecordRead(context.WithoutCancel(request.Context()), registration.scope.Lease, record); err != nil {
-			telemetry.SetOutcome(toolCtx, telemetry.Failure, "read_recording_failed")
-			reason := githubapi.CancellationReason(err)
-			if reason == "" {
-				reason = "recording_failed"
-			}
-			gateway.logCallFailure(request.Context(), "MCP read failed", invocation.Name, readFailure{code: "read_recording_failed", stage: "read_recording", reason: reason})
-			writeToolError(response, rpc.ID, "tool call could not be recorded")
-			return
-		}
+		gateway.logCallFailure(request.Context(), "MCP read failed", invocation.Name, readFailure{code: "read_recording_failed", stage: "read_recording", reason: reason})
+		writeToolError(response, rpc.ID, "tool call could not be recorded")
+		return
 	}
 	if !succeeded {
 		if diagnostic := ciToolError(invocation.Name, err); diagnostic != "" {
@@ -864,23 +808,17 @@ func validRequestMetadata(raw json.RawMessage) bool {
 	return json.Unmarshal(raw, &metadata) == nil && metadata != nil
 }
 
-func scopeAllowsTool(scope TokenScope, tool string) bool {
-	switch tool {
-	case ToolSubmitReview, ToolCommentOnPullRequest:
-		return scope.PullRequest != nil
-	case ToolOpenPR:
-		return scope.PullRequest == nil
-	default:
-		return true
+func callRejectionMessage(err error, fallback string) string {
+	var rejection *CallRejection
+	if errors.As(err, &rejection) && rejection.Message != "" {
+		return rejection.Message
 	}
+	return fallback
 }
 
 func cloneInvocation(invocation Invocation) Invocation {
 	invocation.Arguments = append(json.RawMessage(nil), invocation.Arguments...)
-	if invocation.Scope.PullRequest != nil {
-		pullRequest := *invocation.Scope.PullRequest
-		invocation.Scope.PullRequest = &pullRequest
-	}
+	invocation.Scope = cloneToolScope(invocation.Scope)
 	return invocation
 }
 
@@ -890,20 +828,24 @@ type mutationOutcome struct {
 	durablyResolved bool
 }
 
-func (gateway *Gateway) callMutation(response http.ResponseWriter, request *http.Request, registration *grant, id json.RawMessage, invocation Invocation) {
+func (gateway *Gateway) callMutation(response http.ResponseWriter, request *http.Request, registration *grant, id json.RawMessage, capability Capability, invocation Invocation) {
 	operationID, err := requiredStringArgument(invocation.Arguments, "operation_id")
 	if err != nil {
 		writeRPCError(response, id, -32602, "invalid tool arguments")
 		return
 	}
 	invocation.OperationID = operationID
-	invocation.Mutation = mutationMetadata(invocation.Name, registration.scope)
-	signedArguments, toolErr := gateway.signReservationArguments(invocation.Name, invocation.Arguments, registration.scope)
-	if toolErr != "" {
-		writeToolError(response, id, toolErr)
-		return
+	if preparer, ok := capability.(ArgumentPreparer); ok {
+		prepared, err := preparer.PrepareArguments(cloneInvocation(invocation))
+		if err == nil {
+			prepared, err = canonicalJSON(prepared)
+		}
+		if err != nil {
+			writeToolError(response, id, callRejectionMessage(err, "invalid tool arguments"))
+			return
+		}
+		invocation.Arguments = prepared
 	}
-	invocation.Arguments = signedArguments
 	gate := registration.gate.channel
 	select {
 	case gate <- struct{}{}:
@@ -911,7 +853,7 @@ func (gateway *Gateway) callMutation(response http.ResponseWriter, request *http
 		return
 	}
 
-	if err := gateway.store.ValidateTurnFence(request.Context(), registration.scope.Lease); err != nil {
+	if err := registration.ledger.Validate(request.Context()); err != nil {
 		<-gate
 		writeRPCError(response, id, -32001, "tool authorization is stale")
 		return
@@ -955,8 +897,8 @@ func (gateway *Gateway) callMutation(response http.ResponseWriter, request *http
 			cancelOperation()
 		}
 	}()
-	if planner, ok := gateway.backend.(MutationPlanner); ok {
-		invocation.Mutation, err = planner.PlanMutation(operationContext, invocation)
+	if planner, ok := capability.(MutationPlanner); ok {
+		invocation.Mutation, err = planner.PlanMutation(operationContext, cloneInvocation(invocation))
 		if err != nil {
 			observeToolError(operationContext, err)
 			finishCall(true)
@@ -964,43 +906,35 @@ func (gateway *Gateway) callMutation(response http.ResponseWriter, request *http
 			return
 		}
 	}
-	spec := store.MutationSpec{
-		OperationID: operationID, ToolName: invocation.Name, Request: append(json.RawMessage(nil), invocation.Arguments...),
-		ExternalService: invocation.Mutation.ExternalService, ExternalResourceID: invocation.Mutation.ExternalResourceID,
-		ExpectedSHA: invocation.Mutation.ExpectedSHA,
+	mutation := MutationRequest{
+		OperationID: operationID, ToolName: invocation.Name, Arguments: append(json.RawMessage(nil), invocation.Arguments...),
+		Metadata: invocation.Mutation,
 	}
-	reservation, err := gateway.store.ReserveMutation(operationContext, registration.scope.Lease, spec)
+	reservation, err := registration.ledger.ReserveMutation(operationContext, mutation)
 	if err != nil {
 		observeToolError(operationContext, err)
-		var rejection *store.MutationReservationRejection
+		var rejection *MutationRejection
 		provenNotAdmitted := errors.As(err, &rejection) && !IsOutcomeUnknown(err)
 		finishCall(provenNotAdmitted)
-		var validation *collaboration.RequestValidationError
-		if provenNotAdmitted && invocation.Name == ToolRequestClarification && errors.As(rejection.Cause, &validation) && validation.Code == "question_limit_exceeded" {
-			result, resultErr := collaboration.RequestRejectionResult(validation)
-			if resultErr == nil {
-				writeToolResult(response, id, result)
-				return
-			}
-		}
 		switch {
-		case errors.Is(err, store.ErrMutationOperationConflict):
+		case provenNotAdmitted && len(rejection.Result) != 0 && json.Valid(rejection.Result):
+			writeToolResult(response, id, rejection.Result)
+		case errors.Is(err, ErrMutationOperationConflict):
 			writeToolError(response, id, "mutation operation identity conflict")
-		case errors.Is(err, store.ErrUnresolvedClarification):
-			writeToolError(response, id, store.ErrUnresolvedClarification.Error())
-		case errors.Is(err, store.ErrPendingHumanInput):
-			writeToolError(response, id, store.ErrPendingHumanInput.Error())
-		case errors.Is(err, store.ErrMutationAdmissionClosed):
+		case provenNotAdmitted && rejection.Message != "":
+			writeToolError(response, id, rejection.Message)
+		case errors.Is(err, ErrMutationAdmissionClosed):
 			writeToolError(response, id, "mutation admission is closed")
 		default:
 			writeToolError(response, id, "mutation was not admitted")
 		}
 		return
 	}
+	current := MutationProvenance{AgentTurnID: registration.scope.AgentTurnID, ExecutionEpoch: registration.scope.ExecutionEpoch}
 	switch reservation.State {
-	case store.MutationSucceeded:
-		if reservation.AgentTurnID != registration.scope.Lease.ID || reservation.ExecutionEpoch != registration.scope.Lease.ExecutionEpoch {
-			restorer, ok := gateway.backend.(MutationReplayRestorer)
+	case MutationSucceeded:
+		if reservation.Provenance != current {
+			restorer, ok := capability.(MutationReplayRestorer)
 			if !ok {
 				finishCall(true)
 				writeToolError(response, id, "cached mutation replay failed")
@@ -1008,16 +942,13 @@ func (gateway *Gateway) callMutation(response http.ResponseWriter, request *http
 			}
 			replayInvocation := cloneInvocation(invocation)
 			replayInvocation.OperationID = reservation.ID
-			// Retain the source operation's original signature on replay,
-			// including its rendered footer from reservation time.
-			replayInvocation.Arguments = append(json.RawMessage(nil), reservation.Request...)
-			replayInvocation.Mutation = MutationMetadata{
-				ExternalService: reservation.ExternalService, ExternalResourceID: reservation.ExternalResourceID,
-				ExpectedSHA: reservation.ExpectedSHA,
-			}
-			replayErr := restorer.RestoreMutationReplay(operationContext, replayInvocation, reservation)
+			// Retain the source operation's original arguments on replay,
+			// including any rendered signature from reservation time.
+			replayInvocation.Arguments = append(json.RawMessage(nil), reservation.Arguments...)
+			replayInvocation.Mutation = reservation.Metadata
+			replayErr := restorer.RestoreMutationReplay(operationContext, replayInvocation, cloneReservation(reservation))
 			if replayErr == nil {
-				replayErr = gateway.store.AcknowledgeMutationReplay(operationContext, registration.scope.Lease, reservation.ID, spec)
+				replayErr = registration.ledger.AcknowledgeReplay(operationContext, reservation.ID, mutation)
 			}
 			if replayErr != nil {
 				observeToolError(operationContext, replayErr)
@@ -1035,9 +966,9 @@ func (gateway *Gateway) callMutation(response http.ResponseWriter, request *http
 		finishCall(true)
 		writeToolResult(response, id, reservation.Result)
 		return
-	case store.MutationFailed:
-		if reservation.AgentTurnID != registration.scope.Lease.ID || reservation.ExecutionEpoch != registration.scope.Lease.ExecutionEpoch {
-			if replayErr := gateway.store.AcknowledgeMutationReplay(operationContext, registration.scope.Lease, reservation.ID, spec); replayErr != nil {
+	case MutationFailed:
+		if reservation.Provenance != current {
+			if replayErr := registration.ledger.AcknowledgeReplay(operationContext, reservation.ID, mutation); replayErr != nil {
 				observeToolError(operationContext, replayErr)
 				finishCall(true)
 				writeToolError(response, id, "cached mutation replay failed")
@@ -1047,18 +978,20 @@ func (gateway *Gateway) callMutation(response http.ResponseWriter, request *http
 		finishCall(true)
 		writeToolError(response, id, cachedFailureMessage(reservation.LastError))
 		return
-	case store.MutationUnknown, store.MutationReconciling, store.MutationInFlight:
+	case MutationUnknown, MutationReconciling, MutationInFlight:
 		telemetry.SetOutcome(operationContext, telemetry.Failure, "mutation_unresolved")
 		finishCall(true)
 		writeToolError(response, id, "mutation outcome is unresolved")
 		return
-	case store.MutationReserved:
+	case MutationReserved:
 		invocation.OperationID = reservation.ID
 		// Execute exactly what the reservation recorded. A reused RESERVED
-		// mutation (same turn retry or successor turn) carries its original
-		// persisted footer, including an explicitly empty footer for legacy
-		// unsigned reservations. Publication uses its separately recorded tip.
-		invocation.Arguments = ensureReservationSignature(invocation.Name, reservation.Request)
+		// mutation carries its original persisted arguments; the capability
+		// may normalize them for execution.
+		invocation.Arguments = append(json.RawMessage(nil), reservation.Arguments...)
+		if restorer, ok := capability.(ReservedArgumentsRestorer); ok {
+			invocation.Arguments = restorer.ReservedArguments(cloneInvocation(invocation), reservation.Arguments)
+		}
 	default:
 		finishCall(true)
 		writeToolError(response, id, "mutation state is invalid")
@@ -1071,7 +1004,7 @@ func (gateway *Gateway) callMutation(response http.ResponseWriter, request *http
 		defer func() { <-gate }()
 		defer cancelOperation()
 		defer finishOperation()
-		completed := gateway.executeMutation(operationContext, registration.scope.Lease, reservation, invocation)
+		completed := gateway.executeMutation(operationContext, registration.ledger, capability, reservation, invocation)
 		if completed.message == "" {
 			toolSucceeded(operationContext, invocation.Name)
 		}
@@ -1091,6 +1024,12 @@ func (gateway *Gateway) callMutation(response http.ResponseWriter, request *http
 	case <-request.Context().Done():
 		return
 	}
+}
+
+func cloneReservation(reservation MutationReservation) MutationReservation {
+	reservation.Arguments = append(json.RawMessage(nil), reservation.Arguments...)
+	reservation.Result = append(json.RawMessage(nil), reservation.Result...)
+	return reservation
 }
 
 func (registration *grant) admit() bool {
@@ -1124,13 +1063,12 @@ func (registration *grant) drainResult() error {
 	return nil
 }
 
-func (gateway *Gateway) executeMutation(operationContext context.Context, lease store.AgentTurnLease, reservation store.MutationReservation, invocation Invocation) mutationOutcome {
+func (gateway *Gateway) executeMutation(operationContext context.Context, ledger Ledger, capability Capability, reservation MutationReservation, invocation Invocation) mutationOutcome {
 	if err := gateway.finalizeMutation(operationContext, func(ctx context.Context) error {
-		_, err := gateway.store.StartMutation(ctx, lease, reservation.ID)
-		return err
+		return ledger.StartMutation(ctx, reservation.ID)
 	}); err != nil {
 		if failErr := gateway.finalizeMutation(operationContext, func(ctx context.Context) error {
-			return gateway.store.FailMutation(ctx, lease, reservation.ID, errors.New("mutation could not start"))
+			return ledger.FailMutation(ctx, reservation.ID, errors.New("mutation could not start"))
 		}); failErr != nil {
 			return mutationOutcome{message: "mutation durable state is unresolved"}
 		}
@@ -1138,15 +1076,15 @@ func (gateway *Gateway) executeMutation(operationContext context.Context, lease 
 	}
 	if operationContext.Err() != nil {
 		if markErr := gateway.finalizeMutation(operationContext, func(ctx context.Context) error {
-			return gateway.store.MarkMutationUnknown(ctx, lease, reservation.ID, errors.New("backend outcome is ambiguous"))
+			return ledger.MarkMutationUnknown(ctx, reservation.ID, errors.New("backend outcome is ambiguous"))
 		}); markErr != nil {
 			return mutationOutcome{message: "mutation durable state is unresolved"}
 		}
 		return mutationOutcome{message: "mutation outcome is unresolved", durablyResolved: true}
 	}
 
-	backendContext, cancelBackend := context.WithCancel(operationContext)
-	watcherContext, cancelWatcher := context.WithCancel(backendContext)
+	executionContext, cancelExecution := context.WithCancel(operationContext)
+	watcherContext, cancelWatcher := context.WithCancel(executionContext)
 	watcherDone := make(chan struct{})
 	var watcherMutex sync.Mutex
 	stoppingWatcher := false
@@ -1160,11 +1098,11 @@ func (gateway *Gateway) executeMutation(operationContext context.Context, lease 
 			case <-watcherContext.Done():
 				return
 			case <-ticker.C:
-				if err := gateway.store.ValidateTurnFence(watcherContext, lease); err != nil {
+				if err := ledger.Validate(watcherContext); err != nil {
 					watcherMutex.Lock()
 					if !stoppingWatcher {
 						fenceLost = true
-						cancelBackend()
+						cancelExecution()
 					}
 					watcherMutex.Unlock()
 					return
@@ -1173,28 +1111,14 @@ func (gateway *Gateway) executeMutation(operationContext context.Context, lease 
 		}
 	}()
 
-	if invocation.Name == ToolRefreshDefaultBranch {
-		if fenced, ok := gateway.store.(interface {
-			WithSnapshotInstallationFence(context.Context, store.AgentTurnLease, execution.Key, func(context.Context) error) error
-		}); ok {
-			invocation.installFence = func(ctx context.Context, apply func(context.Context) error) error {
-				return fenced.WithSnapshotInstallationFence(ctx, lease, snapshotExecutionKey(invocation.Scope), apply)
-			}
-		}
-	}
-	if invocation.Name == ToolPublishChanges {
-		invocation.recordProposedTip = func(ctx context.Context, head string) error {
-			return gateway.store.RecordProposedPublicationTip(ctx, lease, reservation.ID, head)
-		}
-	}
-	result, err := gateway.backend.Execute(backendContext, invocation)
+	result, err := capability.Execute(executionContext, invocation)
 	watcherMutex.Lock()
 	stoppingWatcher = true
 	cancelWatcher()
 	watcherMutex.Unlock()
 	<-watcherDone
-	operationCanceled := backendContext.Err() != nil
-	cancelBackend()
+	operationCanceled := executionContext.Err() != nil
+	cancelExecution()
 
 	if operationCanceled || err != nil && (IsOutcomeUnknown(err) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 		telemetry.SetOutcome(operationContext, telemetry.Failure, "mutation_unresolved")
@@ -1207,7 +1131,7 @@ func (gateway *Gateway) executeMutation(operationContext context.Context, lease 
 			telemetry.SetOutcome(operationContext, telemetry.Cancelled, "fence_lost")
 		}
 		if markErr := gateway.finalizeMutation(operationContext, func(ctx context.Context) error {
-			return gateway.store.MarkMutationUnknown(ctx, lease, reservation.ID, errors.New("backend outcome is ambiguous"))
+			return ledger.MarkMutationUnknown(ctx, reservation.ID, errors.New("backend outcome is ambiguous"))
 		}); markErr != nil {
 			return mutationOutcome{message: "mutation durable state is unresolved"}
 		}
@@ -1219,7 +1143,7 @@ func (gateway *Gateway) executeMutation(operationContext context.Context, lease 
 			failure = mutationFailure{code: "backend_result_invalid", message: "mutation returned an invalid result"}
 		}
 		if failErr := gateway.finalizeMutation(operationContext, func(ctx context.Context) error {
-			return gateway.store.FailMutation(ctx, lease, reservation.ID, failure)
+			return ledger.FailMutation(ctx, reservation.ID, failure)
 		}); failErr != nil {
 			return mutationOutcome{message: "mutation durable state is unresolved"}
 		}
@@ -1229,7 +1153,7 @@ func (gateway *Gateway) executeMutation(operationContext context.Context, lease 
 	result, err = canonicalJSON(result)
 	if err != nil {
 		if failErr := gateway.finalizeMutation(operationContext, func(ctx context.Context) error {
-			return gateway.store.FailMutation(ctx, lease, reservation.ID, mutationFailure{code: "backend_result_invalid"})
+			return ledger.FailMutation(ctx, reservation.ID, mutationFailure{code: "backend_result_invalid"})
 		}); failErr != nil {
 			return mutationOutcome{message: "mutation durable state is unresolved"}
 		}
@@ -1237,10 +1161,10 @@ func (gateway *Gateway) executeMutation(operationContext context.Context, lease 
 		return mutationOutcome{message: "mutation returned an invalid result", durablyResolved: true}
 	}
 	if err := gateway.finalizeMutation(operationContext, func(ctx context.Context) error {
-		return gateway.store.CompleteMutation(ctx, lease, reservation.ID, result)
+		return ledger.CompleteMutation(ctx, reservation.ID, result)
 	}); err != nil {
 		if markErr := gateway.finalizeMutation(operationContext, func(ctx context.Context) error {
-			return gateway.store.MarkMutationUnknown(ctx, lease, reservation.ID, errors.New("mutation completion is uncertain"))
+			return ledger.MarkMutationUnknown(ctx, reservation.ID, errors.New("mutation completion is uncertain"))
 		}); markErr != nil {
 			return mutationOutcome{message: "mutation durable state is unresolved"}
 		}
@@ -1249,7 +1173,7 @@ func (gateway *Gateway) executeMutation(operationContext context.Context, lease 
 	return mutationOutcome{result: result, durablyResolved: true}
 }
 
-func (gateway *Gateway) logMutationFailure(ctx context.Context, invocation Invocation, reservation store.MutationReservation, failure mutationFailure) {
+func (gateway *Gateway) logMutationFailure(ctx context.Context, invocation Invocation, reservation MutationReservation, failure mutationFailure) {
 	if gateway.logger == nil {
 		return
 	}
@@ -1301,39 +1225,6 @@ func asciiAlphaNumeric(value byte) bool {
 	return value >= 'a' && value <= 'z' || value >= 'A' && value <= 'Z' || value >= '0' && value <= '9'
 }
 
-func mutationMetadata(tool string, scope TokenScope) MutationMetadata {
-	metadata := MutationMetadata{ExternalService: "github"}
-	switch tool {
-	case ToolRefreshDefaultBranch:
-		metadata.ExternalService = "workspace"
-		metadata.ExternalResourceID = fmt.Sprintf("%d:%s:%s:%s:%d", scope.Repository.ID, scope.Lease.AgentParticipantID, scope.Lease.AgentSessionID, scope.Lease.ID, scope.Lease.ExecutionEpoch)
-	case ToolPublishChanges:
-		metadata.ExternalService = "git"
-		metadata.ExternalResourceID = fmt.Sprintf("%d:%s", scope.Repository.ID, scope.Branch)
-		metadata.ExpectedSHA = scope.HeadSHA
-	case ToolOpenPR:
-		metadata.ExternalResourceID = fmt.Sprintf("%d:%s:%s", scope.Repository.ID, scope.Branch, scope.DefaultBranch)
-		metadata.ExpectedSHA = scope.HeadSHA
-	case ToolRequestReview:
-		metadata.ExternalResourceID = fmt.Sprintf("%d:%s", scope.Repository.ID, scope.Branch)
-		metadata.ExpectedSHA = scope.HeadSHA
-	case ToolAssessHumanInput, ToolCompletePlanning, ToolPublishPlanCheckpoint, ToolRequestClarification, ToolResolveClarification, ToolReportBlocked:
-		metadata.ExternalService = "omnigrex"
-		metadata.ExternalResourceID = scope.WorkflowID
-		if tool == ToolRequestClarification {
-			metadata.ExpectedSHA = scope.HeadSHA
-		}
-	case ToolSubmitReview, ToolCommentOnPullRequest:
-		if scope.PullRequest != nil {
-			metadata.ExternalResourceID = fmt.Sprintf("%d:%d", scope.Repository.ID, scope.PullRequest.ID)
-		}
-		metadata.ExpectedSHA = scope.HeadSHA
-	case ToolCommentOnIssue:
-		metadata.ExternalResourceID = fmt.Sprintf("%d:%d", scope.Repository.ID, scope.Issue.ID)
-	}
-	return metadata
-}
-
 func canonicalJSON(raw json.RawMessage) (json.RawMessage, error) {
 	decoder := json.NewDecoder(strings.NewReader(string(raw)))
 	decoder.UseNumber()
@@ -1344,176 +1235,12 @@ func canonicalJSON(raw json.RawMessage) (json.RawMessage, error) {
 	return json.Marshal(value)
 }
 
-// signReservationArguments persists the rendered signature footer with each
-// new comment or review mutation reservation. The footer is stored in the
-// reservation request so recovery reconstructs the exact published body even
-// if a Role display name subsequently changes, and so pre-deployment
-// reservations without a signature stay distinguishable as unsigned. It also
-// checks the complete body, including its signature and hidden marker, before
-// posting, and never truncates agent text. Any agent-supplied signature is
-// replaced with the validated participant identity.
-func (gateway *Gateway) signReservationArguments(tool string, args json.RawMessage, scope TokenScope) (json.RawMessage, string) {
-	if tool != ToolPublishPlanCheckpoint && tool != ToolRequestClarification && tool != ToolCommentOnIssue && tool != ToolCommentOnPullRequest && tool != ToolSubmitReview && tool != ToolRequestReview {
-		return args, ""
-	}
-	var object map[string]json.RawMessage
-	if json.Unmarshal(args, &object) != nil {
-		return nil, "invalid tool arguments"
-	}
-	var body struct {
-		Body string `json:"body"`
-	}
-	if json.Unmarshal(args, &body) != nil {
-		return nil, "invalid tool arguments"
-	}
-	if tool == ToolRequestReview {
-		var handoff struct {
-			Summary string `json:"summary"`
-		}
-		if json.Unmarshal(args, &handoff) != nil {
-			return nil, "invalid tool arguments"
-		}
-		body.Body = reviewHandoffBody(handoff.Summary, scope.HeadSHA)
-	}
-	var inline []string
-	if tool == ToolSubmitReview {
-		var review struct {
-			Comments []struct {
-				Body string `json:"body"`
-			} `json:"comments"`
-		}
-		if json.Unmarshal(args, &review) != nil {
-			return nil, "invalid tool arguments"
-		}
-		for _, comment := range review.Comments {
-			inline = append(inline, comment.Body)
-		}
-	}
-	profile, display, err := gateway.publicationIdentity(scope)
-	if err != nil {
-		return nil, err.Error()
-	}
-	signature := githubapi.RenderSignature(profile, display)
-	object["signature"] = json.RawMessage(strconv.Quote(signature))
-	signed, err := canonicalJSON(mustMarshalJSON(object))
-	if err != nil {
-		return nil, "invalid tool arguments"
-	}
-	markerIdentity := githubapi.Marker{
-		WorkflowID: scope.WorkflowID, AgentParticipantID: scope.Lease.AgentParticipantID, OperationID: placeholderMarkerOperationID,
-	}
-	marker, err := githubapi.RenderMarker(markerIdentity)
-	if err != nil {
-		return nil, "invalid tool arguments"
-	}
-	if tool == ToolSubmitReview {
-		final, err := githubapi.EnsureMarker(githubapi.AppendSignature(body.Body, signature), markerIdentity)
-		if err != nil {
-			return nil, "invalid tool arguments"
-		}
-		if err := githubapi.CheckFinalBodyLength(final); err != nil {
-			return nil, postedBodyTooLongMessage
-		}
-		for _, commentBody := range inline {
-			if err := githubapi.CheckPostedBodyLength(githubapi.AppendSignature(commentBody, signature), ""); err != nil {
-				return nil, postedBodyTooLongMessage
-			}
-		}
-		return signed, ""
-	}
-	if err := githubapi.CheckPostedBodyLength(githubapi.AppendSignature(body.Body, signature), marker); err != nil {
-		return nil, postedBodyTooLongMessage
-	}
-	return signed, ""
-}
-
-// placeholderMarkerOperationID stands in for the reservation UUID when
-// measuring the exact posted length. Reservation IDs are UUIDs, so the
-// placeholder renders a marker of exactly the posted length.
-const placeholderMarkerOperationID = "00000000-0000-4000-8000-000000000000"
-
-const postedBodyTooLongMessage = "comment body with signature exceeds GitHub limit; shorten the body without changing its meaning"
-
-// ensureReservationSignature normalizes reused reservation arguments for
-// execution. Fresh signed reservations already carry the persisted footer;
-// legacy reservations without one gain an explicitly empty footer so the
-// backend publishes them unsigned, exactly as recovery expects. Tools
-// without a signature footer are returned untouched.
-func ensureReservationSignature(tool string, request json.RawMessage) json.RawMessage {
-	if tool != ToolPublishPlanCheckpoint && tool != ToolRequestClarification && tool != ToolCommentOnIssue && tool != ToolCommentOnPullRequest && tool != ToolSubmitReview && tool != ToolRequestReview {
-		return request
-	}
-	var object map[string]json.RawMessage
-	if json.Unmarshal(request, &object) != nil {
-		return request
-	}
-	if _, ok := object["signature"]; ok {
-		return request
-	}
-	object["signature"] = json.RawMessage(`""`)
-	normalized, err := canonicalJSON(mustMarshalJSON(object))
-	if err != nil {
-		return request
-	}
-	return normalized
-}
-
-// publicationIdentity takes the profile name from the Agent Participant's
-// validated Agent Turn identity and pairs it with the deployment-configured
-// Role display name. A missing name is rejected rather than substituted.
-func (gateway *Gateway) publicationIdentity(scope TokenScope) (string, string, error) {
-	var snapshot struct {
-		Name string `json:"name"`
-	}
-	profileName := ""
-	if json.Unmarshal(scope.Lease.AgentProfileConfig, &snapshot) == nil {
-		profileName = snapshot.Name
-	}
-	if profileName == "" {
-		return "", "", errMissingAgentProfileIdentity
-	}
-	metadata, ok := gateway.roleCatalog.Lookup(role.ID(scope.Role))
-	if !ok || metadata.DisplayName == "" {
-		return "", "", errMissingRoleDisplayName
-	}
-	return profileName, metadata.DisplayName, nil
-}
-
 func mustMarshalJSON(value any) json.RawMessage {
 	encoded, err := json.Marshal(value)
 	if err != nil {
 		return nil
 	}
 	return encoded
-}
-
-func (gateway *Gateway) backendScope(scope TokenScope) ToolScope {
-	var pullRequest *PullRequestScope
-	if scope.PullRequest != nil {
-		clone := *scope.PullRequest
-		pullRequest = &clone
-	}
-	profileName, displayName, _ := gateway.publicationIdentity(scope)
-	return ToolScope{
-		RuntimeProfileName: scope.RuntimeProfileName, RuntimeProfileVersion: scope.RuntimeProfileVersion,
-		WorkflowID: scope.WorkflowID, AgentParticipantID: scope.Lease.AgentParticipantID,
-		AgentSessionID: scope.Lease.AgentSessionID, AgentTurnID: scope.Lease.ID,
-		ExecutionEpoch: scope.Lease.ExecutionEpoch, Role: scope.Role,
-		AgentProfileName: profileName, RoleDisplayName: displayName,
-		Repository: scope.Repository, Issue: scope.Issue, PullRequest: pullRequest,
-		Branch: scope.Branch, BranchExists: scope.BranchExists, RecoveredPublication: scope.RecoveredPublication,
-		DefaultBranch: scope.DefaultBranch, HeadSHA: scope.HeadSHA,
-		TurnCreatedAt: scope.Lease.CreatedAt,
-	}
-}
-
-func slicesContains(values []string, wanted string) bool {
-	for _, value := range values {
-		if value == wanted {
-			return true
-		}
-	}
-	return false
 }
 
 func writeToolResult(response http.ResponseWriter, id json.RawMessage, result json.RawMessage) {
@@ -1582,8 +1309,7 @@ func (gateway *Gateway) listTools(response http.ResponseWriter, request *http.Re
 			return
 		}
 	}
-	tools, _ := toolsForScope(gateway.policies, registration.scope)
-	writeRPCResult(response, rpc.ID, map[string]any{"tools": tools})
+	writeRPCResult(response, rpc.ID, map[string]any{"tools": registration.tools})
 }
 
 type rpcRequest struct {

@@ -37,9 +37,18 @@ type agentTurnFence struct {
 	authority execution.TurnAuthority
 }
 
+// ExecutionKey is the execution identity of the leased Agent Turn.
+func (lease AgentTurnLease) ExecutionKey() execution.Key {
+	return execution.Key{
+		AssignmentID: lease.AgentParticipantID, AgentSessionID: lease.AgentSessionID,
+		AgentTurnID: lease.ID, ExecutionEpoch: lease.ExecutionEpoch,
+		RuntimeProfileName: lease.RuntimeProfileName, RuntimeProfileVersion: lease.RuntimeProfileVersion,
+	}
+}
+
 func newAgentTurnFence(store *Store, lease AgentTurnLease, key execution.Key) (agentTurnFence, error) {
 	job := lease.JobLease
-	if key.AgentTurnID != lease.ID || key.AgentSessionID != lease.AgentSessionID || key.AssignmentID != lease.AgentParticipantID || key.ExecutionEpoch != lease.ExecutionEpoch ||
+	if key != lease.ExecutionKey() ||
 		job.AgentTurnID != lease.ID || job.AgentSessionID != lease.AgentSessionID || job.AgentParticipantID != lease.AgentParticipantID || job.ExecutionEpoch != lease.ExecutionEpoch {
 		return agentTurnFence{}, session.ErrTurnIdentityMismatch
 	}
@@ -50,11 +59,18 @@ func (f agentTurnFence) Authority() execution.TurnAuthority { return f.authority
 
 // Validate is the standalone check of the complete current authority chain.
 func (f agentTurnFence) Validate(ctx context.Context) error {
-	return authorityError(f.store.ValidateTurnFence(ctx, f.lease))
+	return AuthorityError(f.store.ValidateTurnFence(ctx, f.lease))
 }
 
 func (f agentTurnFence) String() string   { return "Agent Turn authority" }
 func (f agentTurnFence) GoString() string { return "store.agentTurnFence{<lease redacted>}" }
+
+// AgentTurnAuthority binds the leased Agent Turn's credential-free execution
+// authority: the same fence that AgentTurnSession uses, for adapters that only
+// need its identity and standalone validation.
+func (store *Store) AgentTurnAuthority(lease AgentTurnLease) (execution.AuthorityFence, error) {
+	return newAgentTurnFence(store, lease, lease.ExecutionKey())
+}
 
 // AgentTurnSession binds neutral Session coordination to one claimed Agent Turn
 // lease and its execution identity. Every operation re-checks the complete
@@ -72,7 +88,7 @@ type agentTurnSession struct{ agentTurnFence }
 func (s *agentTurnSession) ReserveRuntime(ctx context.Context) (session.Record, error) {
 	reserved, err := s.store.ReserveAgentSessionRuntime(ctx, s.lease)
 	if err != nil {
-		return session.Record{}, authorityError(err)
+		return session.Record{}, AuthorityError(err)
 	}
 	return reserved.SessionRecord(), nil
 }
@@ -80,17 +96,17 @@ func (s *agentTurnSession) ReserveRuntime(ctx context.Context) (session.Record, 
 func (s *agentTurnSession) BindRuntime(ctx context.Context, ready agent.Ready) (session.Record, error) {
 	bound, err := s.store.BindAgentSessionRuntime(ctx, s.lease, ready)
 	if err != nil {
-		return session.Record{}, authorityError(err)
+		return session.Record{}, AuthorityError(err)
 	}
 	return bound.SessionRecord(), nil
 }
 
 func (s *agentTurnSession) MarkStateInitialized(ctx context.Context, ref execution.StateRef) error {
-	return authorityError(s.store.MarkAgentTurnStateInitialized(ctx, s.lease, ref))
+	return AuthorityError(s.store.MarkAgentTurnStateInitialized(ctx, s.lease, ref))
 }
 
 func (s *agentTurnSession) ValidatePromptFence(ctx context.Context, runtimeSessionID string) error {
-	return authorityError(s.store.ValidateRuntimeSessionPromptFence(ctx, s.lease, runtimeSessionID))
+	return AuthorityError(s.store.ValidateRuntimeSessionPromptFence(ctx, s.lease, runtimeSessionID))
 }
 
 // HumanPromptAdmission admits human prompts through the exact durable Session
@@ -134,7 +150,9 @@ type classifiedError struct{ err, class error }
 func (e classifiedError) Error() string   { return e.err.Error() }
 func (e classifiedError) Unwrap() []error { return []error{e.err, e.class} }
 
-func authorityError(err error) error {
+// AuthorityError classifies a lost Agent Turn fence as execution.ErrAuthorityLost
+// while keeping the concrete store error and its message.
+func AuthorityError(err error) error {
 	if errors.Is(err, ErrAgentTurnFenceLost) && !errors.Is(err, execution.ErrAuthorityLost) {
 		return classifiedError{err: err, class: execution.ErrAuthorityLost}
 	}

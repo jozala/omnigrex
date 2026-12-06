@@ -119,7 +119,7 @@ func TestRefreshGatewaySnapshotFreshnessReplayAndRoleBoundaries(t *testing.T) {
 					t.Fatal(err)
 				}
 				now := time.Now()
-				gateway, err := mcp.New(mcp.Config{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend, Now: func() time.Time { return now }})
+				gateway, err := newLegacyGateway(legacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend, Now: func() time.Time { return now }})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -193,7 +193,7 @@ func TestRefreshGatewayLostFenceNeverInstalls(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	gateway, err := mcp.New(mcp.Config{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend})
+	gateway, err := newLegacyGateway(legacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +239,7 @@ func TestRefreshGatewayFailureAndRepositoryIdentity(t *testing.T) {
 				t.Fatal(err)
 			}
 			now := time.Now()
-			gateway, err := mcp.New(mcp.Config{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend})
+			gateway, err := newLegacyGateway(legacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -298,7 +298,7 @@ func TestRefreshLostResponseAndConcurrentDuplicateUseOneSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	gateway, err := mcp.New(mcp.Config{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend})
+	gateway, err := newLegacyGateway(legacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -27,6 +27,7 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/config"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/runtime/composition"
@@ -405,7 +406,7 @@ func (f *piWorkflowFixture) reconcileMutations(t *testing.T) *mcp.RecoveryWorker
 
 func (f *piWorkflowFixture) mutationWorker(t *testing.T) *mcp.RecoveryWorker {
 	t.Helper()
-	reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{GitHub: f.github, Credentials: replayGatewayCredentials{}, Publications: f.workspaces, Clarifications: f.database, Policies: builtinStoreConfig(t).Policies})
+	reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: f.github, Credentials: replayGatewayCredentials{}, Publications: f.workspaces, Clarifications: f.database, Policies: builtinStoreConfig(t).Policies})
 	if err != nil {
 		t.Fatal(err)
 	}

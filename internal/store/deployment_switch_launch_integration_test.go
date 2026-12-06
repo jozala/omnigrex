@@ -20,6 +20,7 @@ import (
 	"github.com/jozala/omnigrex/internal/agentprofile"
 	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/docker"
@@ -264,7 +265,7 @@ type switchedDeploymentGateway struct {
 	allowedTools []string
 }
 
-func (gateway *switchedDeploymentGateway) Register(scope mcp.TokenScope) (mcp.Registration, error) {
+func (gateway *switchedDeploymentGateway) Register(scope legacyworkflow.Scope) (mcp.Registration, error) {
 	gateway.registered = true
 	gateway.allowedTools = slices.Clone(scope.AllowedTools)
 	return mcp.Registration{Server: agent.MCPEndpoint{Name: "omnigrex", URL: "http://127.0.0.1:8844/mcp", Headers: []agent.Header{{

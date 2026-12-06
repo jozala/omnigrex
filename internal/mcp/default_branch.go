@@ -63,7 +63,7 @@ func (backend *ProductionBackend) refreshDefaultBranch(ctx context.Context, invo
 	}
 	first, err := resolver.ResolveDefaultBranch(ctx, credential, scope.Repository.Owner, scope.Repository.Name)
 	result.ObservedAt = time.Now().UTC()
-	if err != nil || !validRevision(first.CommitSHA) || !validBranchResourceName(first.Name) {
+	if err != nil || !validRevision(first.CommitSHA) || !ValidBranchResourceName(first.Name) {
 		result.Reason = "observation_unavailable"
 		return finish()
 	}
@@ -107,7 +107,7 @@ func (backend *ProductionBackend) refreshDefaultBranch(ctx context.Context, invo
 	second, err := resolver.ResolveDefaultBranch(ctx, credential, scope.Repository.Owner, scope.Repository.Name)
 	now := time.Now().UTC()
 	result.ReobservedAt = &now
-	if err != nil || !validRevision(second.CommitSHA) || !validBranchResourceName(second.Name) {
+	if err != nil || !validRevision(second.CommitSHA) || !ValidBranchResourceName(second.Name) {
 		result.Reason = "reobservation_unavailable"
 		return finish()
 	}
@@ -142,7 +142,7 @@ func reconcileSucceededDefaultBranch(scope store.AgentTurnMutationReconciliation
 	if scope.Turn.AgentSessionID == "" || mutation.ExternalService != "workspace" || mutation.ExternalResourceID != resource ||
 		!decodePersistedRequest(mutation.Result, &result) || result.Repository.ID != scope.Repository.ID ||
 		!strings.EqualFold(result.Repository.Owner, scope.Repository.Owner) || !strings.EqualFold(result.Repository.Name, scope.Repository.Name) ||
-		!validBranchResourceName(result.Branch) || result.ObservedAt.IsZero() ||
+		!ValidBranchResourceName(result.Branch) || result.ObservedAt.IsZero() ||
 		result.ReobservedAt != nil && result.ReobservedAt.Before(result.ObservedAt) {
 		return MutationReconciliationResult{}, ErrInvalidMutationReconciliation
 	}
@@ -158,7 +158,7 @@ func reconcileSucceededDefaultBranch(scope store.AgentTurnMutationReconciliation
 			return MutationReconciliationResult{}, ErrInvalidMutationReconciliation
 		}
 	case "default_branch_changed":
-		if !validBranchResourceName(result.ObservedBranch) || result.ObservedBranch == result.Branch || !validRevision(result.ObservedSHA) || installed && result.ReobservedAt == nil {
+		if !ValidBranchResourceName(result.ObservedBranch) || result.ObservedBranch == result.Branch || !validRevision(result.ObservedSHA) || installed && result.ReobservedAt == nil {
 			return MutationReconciliationResult{}, ErrInvalidMutationReconciliation
 		}
 	case "unavailable":

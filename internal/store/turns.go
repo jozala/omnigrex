@@ -106,6 +106,10 @@ type AgentTurnLease struct {
 	OwnerID        string
 	OwnerToken     string
 	LeaseExpiresAt time.Time
+	// RuntimeProfileName and RuntimeProfileVersion are the Participant's
+	// immutable Runtime Profile identity, part of the Turn's execution key.
+	RuntimeProfileName    string
+	RuntimeProfileVersion string
 }
 
 type agentTurnJobPayload struct {
@@ -352,6 +356,11 @@ LIMIT 1`, AgentTurnQueue, RunAgentTurnJobKind))
 		turn.ownerID != "" || turn.ownerToken != "" || turn.leasePresent {
 		return AgentTurnLease{}, false, ErrAgentTurnFenceLost
 	}
+	var runtimeProfileName, runtimeProfileVersion string
+	if err := tx.QueryRow(ctx, `SELECT runtime_profile_name, runtime_profile_version FROM agent_participants WHERE id = $1`,
+		job.AgentParticipantID).Scan(&runtimeProfileName, &runtimeProfileVersion); err != nil {
+		return AgentTurnLease{}, false, fmt.Errorf("read agent turn runtime profile: %w", err)
+	}
 
 	var attempt int
 	var leasedAt, expiresAt time.Time
@@ -415,6 +424,7 @@ WHERE id = $1 AND execution_epoch = $5 AND control_revision = $6 AND active
 	return AgentTurnLease{
 		AgentTurn: turn.AgentTurn, JobLease: jobLease, OwnerID: ownerID,
 		OwnerToken: ownerToken, LeaseExpiresAt: expiresAt,
+		RuntimeProfileName: runtimeProfileName, RuntimeProfileVersion: runtimeProfileVersion,
 	}, true, nil
 }
 

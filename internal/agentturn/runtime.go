@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
@@ -82,7 +83,7 @@ type RuntimeWorkspace interface {
 
 // MCPRegistrar issues, drains, and revokes exact per-turn MCP authority.
 type MCPRegistrar interface {
-	Register(mcp.TokenScope) (mcp.Registration, error)
+	Register(legacyworkflow.Scope) (mcp.Registration, error)
 	Renew(mcp.Registration, time.Time) bool
 	CloseAndDrain(context.Context, mcp.Registration) error
 	Revoke(mcp.Registration) bool
@@ -105,7 +106,7 @@ type RuntimeBindingResolver interface {
 var (
 	_ LauncherStore    = (*store.Store)(nil)
 	_ RuntimeWorkspace = (*workspace.Lifecycle)(nil)
-	_ MCPRegistrar     = (*mcp.Gateway)(nil)
+	_ MCPRegistrar     = (*legacyworkflow.Registrar)(nil)
 )
 
 // LauncherConfig supplies stable deployment dependencies.
@@ -398,8 +399,7 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 	resources.lease = refreshedLease
 
 	grant := LegacyToolGrant(rolePolicy)
-	registration, err := launcher.gateway.Register(mcp.TokenScope{
-		RuntimeProfileName: execution.Participant.RuntimeProfileName, RuntimeProfileVersion: execution.Participant.RuntimeProfileVersion,
+	registration, err := launcher.gateway.Register(legacyworkflow.Scope{
 		Lease: request.Lease, WorkflowID: execution.WorkflowID, Role: execution.Participant.Role,
 		Repository: mcp.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name},
 		Issue:      mcp.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number}, PullRequest: pullRequest,

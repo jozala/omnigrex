@@ -14,7 +14,7 @@ import (
 	"time"
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
-	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
 type diagnosticContextKey struct{}
@@ -36,10 +36,10 @@ func newDiagnosticPrefix(entropy io.Reader) string {
 	return fmt.Sprintf("%x-%x", time.Now().UnixNano(), os.Getpid())
 }
 
-func withCallDiagnostic(request *http.Request, scope TokenScope) *http.Request {
+func withCallDiagnostic(request *http.Request, scope ToolScope) *http.Request {
 	diagnostic := callDiagnostic{
 		id: fmt.Sprintf("%s-%x", diagnosticPrefix, diagnosticSequence.Add(1)), started: time.Now(),
-		workflowID: scope.WorkflowID, turnID: scope.Lease.ID, epoch: scope.Lease.ExecutionEpoch,
+		workflowID: scope.WorkflowID, turnID: scope.AgentTurnID, epoch: scope.ExecutionEpoch,
 	}
 	return request.WithContext(context.WithValue(request.Context(), diagnosticContextKey{}, diagnostic))
 }
@@ -63,8 +63,8 @@ func (gateway *Gateway) logCallFailure(ctx context.Context, message, tool string
 		"diagnostic_call_id", diagnostic.id, "duration_ms", time.Since(diagnostic.started).Milliseconds(),
 		"failure_code", failure.code, "failure_stage", failure.stage, "failure_reason", failure.reason,
 	}
-	if known, found := definition(tool); found {
-		fields = append(fields, "tool_name", known.Name)
+	if _, found := gateway.capabilities[tool]; found {
+		fields = append(fields, "tool_name", tool)
 	}
 	if failure.field != "" {
 		fields = append(fields, "validation_field", failure.field)
@@ -120,7 +120,7 @@ func fenceFailureReason(err error) string {
 	if reason := githubapi.CancellationReason(err); reason != "" {
 		return reason
 	}
-	if errors.Is(err, store.ErrAgentTurnFenceLost) {
+	if errors.Is(err, execution.ErrAuthorityLost) {
 		return "stale_authorization"
 	}
 	return "dependency_failed"
