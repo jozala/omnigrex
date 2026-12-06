@@ -201,7 +201,7 @@ These nested/overlapping durations are not additive.
 
 Execution traces and correlated completion logs include the Turn's original Profile source commit and retained source SHA-256, exact Participant Runtime Profile name/version/content hash/image, Role, Stage, and purpose.
 The original source hash is **not** recalculated from decoded snapshot JSON.
-Pi preparation adds `configured_model`, `configured_thinking`, and `composed_guidance_sha256`; successful existing model validation adds `effective_model` and allowlisted `effective_thinking` without an extra runtime request.
+The launch materializer adds `composed_guidance_sha256` for the guidance it composes for each launch, and Pi preparation adds `configured_model` and `configured_thinking`; successful existing model validation adds `effective_model` and allowlisted `effective_thinking` without an extra runtime request.
 Prompt processing also records the retained configured step-budget value when available, not as a metric label.
 Runtime launch adds backend family, configured memory bytes and PID limit; these are configuration, not observed usage or proof of enforced effective resources.
 The composed fingerprint covers exactly the bytes produced by `agentinstructions.Operator.Compose`: platform/Stage/purpose/operator/Profile guidance.

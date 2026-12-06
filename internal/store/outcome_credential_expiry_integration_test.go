@@ -477,7 +477,7 @@ VALUES ($1, $2, $3, 'owner', 'repo', $4, $5, $6, 'OPEN', TRUE,
 				PublicationRecovery: phaseNinePublicationRecoveryFunc(func(context.Context, store.AgentTurnLease, store.AgentTurnExecutionContext, string, string, string) error {
 					return nil
 				}),
-				Definition: workflowConfig.Reducer.Definition(), Policies: workflowConfig.Policies,
+				Policies: workflowConfig.Policies, Prompts: integrationPromptPreparer(t, workflowConfig),
 			}, agentturn.ExecutionWorkerConfig{
 				ClaimOwner: "expiry-worker", LeaseDuration: 20 * time.Second, HeartbeatInterval: 2 * time.Second,
 				IdlePollInterval: 10 * time.Millisecond, TurnTimeout: 20 * time.Second, CleanupTimeout: 5 * time.Second,

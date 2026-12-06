@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jozala/omnigrex/internal/agentprofile"
 	"github.com/jozala/omnigrex/internal/role"
+	"github.com/jozala/omnigrex/internal/runtime/agent"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -1478,7 +1479,7 @@ func validateAgentProfileConfigForIdentity(value json.RawMessage, expectedPath s
 	if !validProfileReference(snapshot.Model) {
 		return nil, errors.New("prepare Agent Turn: Agent Profile model must use provider/model syntax")
 	}
-	if snapshot.Thinking != "" && !agentprofile.ValidThinking(snapshot.Thinking) {
+	if snapshot.Thinking != "" && !agent.ValidThinking(snapshot.Thinking) {
 		return nil, fmt.Errorf("%w: prepare Agent Turn: unsupported Pi Profile configuration", agentprofile.ErrInvalidProfile)
 	}
 	if err := agentprofile.ValidatePiPermissions(policy, snapshot.Permissions); err != nil {

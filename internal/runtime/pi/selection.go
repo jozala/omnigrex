@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/jozala/omnigrex/internal/agentprofile"
+	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/telemetry"
 	"go.opentelemetry.io/otel/attribute"
 )
@@ -41,7 +41,7 @@ func (c *connection) configure(ctx context.Context) error {
 	}
 	selection := *c.options.Selection
 	provider, model, ok := strings.Cut(selection.Model, "/")
-	if !ok || provider == "" || model == "" || strings.ContainsAny(selection.Model, " \t\r\n\x00") || selection.Thinking != "" && !agentprofile.ValidThinking(selection.Thinking) {
+	if !ok || provider == "" || model == "" || strings.ContainsAny(selection.Model, " \t\r\n\x00") || selection.Thinking != "" && !agent.ValidThinking(selection.Thinking) {
 		return ErrConfiguration
 	}
 	result, err := c.request(ctx, "get_available_models", nil)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1298,9 +1299,9 @@ func TestNewExecutionWorkerValidatesConfiguration(t *testing.T) {
 			value.Store = nil
 			return value
 		}(), config: validConfig},
-		{name: "missing Definition", deps: func() agentturn.ExecutionWorkerDependencies {
+		{name: "missing prompt preparer", deps: func() agentturn.ExecutionWorkerDependencies {
 			value := validDependencies
-			value.Definition = workflow.Definition{}
+			value.Prompts = nil
 			return value
 		}(), config: validConfig},
 		{name: "missing Role policies", deps: func() agentturn.ExecutionWorkerDependencies {
@@ -1358,6 +1359,40 @@ func TestNewExecutionWorkerValidatesConfiguration(t *testing.T) {
 	}
 }
 
+// The legacy prompt preparer owns the Definition and Role Policy validation
+// the execution worker performed before the prompt port existed.
+func TestNewLegacyPromptPreparerValidatesDefinitionAgainstRolePolicies(t *testing.T) {
+	builtin := rolepkg.BuiltinPolicyCatalog()
+	policies := make([]rolepkg.Policy, 0, len(builtin.Roles()))
+	for _, id := range builtin.Roles() {
+		policy, _ := builtin.Lookup(id)
+		if id == rolepkg.Reviewer {
+			policy.MCPTools = slices.DeleteFunc(slices.Clone(policy.MCPTools), func(tool string) bool { return tool == "submit_review" })
+			delete(policy.ToolCredentialAuthorities, "submit_review")
+		}
+		policies = append(policies, policy)
+	}
+	withoutReview, err := rolepkg.NewPolicyCatalog(builtin.Roles(), policies)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name       string
+		definition workflow.Definition
+		policies   rolepkg.PolicyCatalog
+	}{
+		{name: "missing Definition", policies: builtin},
+		{name: "missing Role policies", definition: builtinDefinition(t)},
+		{name: "Stage Role cannot emit its outcomes", definition: builtinDefinition(t), policies: withoutReview},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if preparer, err := agentturn.NewLegacyPromptPreparer(tc.definition, tc.policies); preparer != nil || !errors.Is(err, agentturn.ErrInvalidExecutionWorker) {
+				t.Fatalf("NewLegacyPromptPreparer() = (%#v, %v), want ErrInvalidExecutionWorker", preparer, err)
+			}
+		})
+	}
+}
+
 func TestNewExecutionWorkerAllowsTurnTimeoutLongerThanRenewableLease(t *testing.T) {
 	fixture := newExecutionWorkerFixture(t, workflow.RoleDeveloper)
 	fixture.config.LeaseDuration = 30 * time.Second
@@ -1380,8 +1415,8 @@ type executionWorkerFixture struct {
 	prompter             *executionTurnConnection
 	outcomes             *executionOutcomes
 	workspace            *executionWorkspace
-	definition           workflow.Definition
 	policies             rolepkg.PolicyCatalog
+	prompts              agentturn.PromptPreparer
 	config               agentturn.ExecutionWorkerConfig
 }
 
@@ -1419,8 +1454,8 @@ func newExecutionWorkerFixture(t *testing.T, role workflow.Role) *executionWorke
 		prompter:             connection,
 		outcomes:             &executionOutcomes{operations: operations, observation: executionObservation(workflow.TurnOutcomeBlocked, store.AgentTurnSucceeded)},
 		workspace:            &executionWorkspace{operations: operations},
-		definition:           builtinDefinition(t),
 		policies:             rolepkg.BuiltinPolicyCatalog(),
+		prompts:              legacyPromptPreparer(t, builtinDefinition(t), rolepkg.BuiltinPolicyCatalog()),
 		config: agentturn.ExecutionWorkerConfig{
 			ClaimOwner: "execution-worker", LeaseDuration: 2 * time.Hour, HeartbeatInterval: time.Hour,
 			IdlePollInterval: time.Millisecond, TurnTimeout: time.Second, CleanupTimeout: time.Second,
@@ -1432,12 +1467,21 @@ func newExecutionWorkerFixture(t *testing.T, role workflow.Role) *executionWorke
 	return fixture
 }
 
+func legacyPromptPreparer(t *testing.T, definition workflow.Definition, policies rolepkg.PolicyCatalog) *agentturn.LegacyPromptPreparer {
+	t.Helper()
+	preparer, err := agentturn.NewLegacyPromptPreparer(definition, policies)
+	if err != nil {
+		t.Fatalf("NewLegacyPromptPreparer() error = %v", err)
+	}
+	return preparer
+}
+
 func (fixture *executionWorkerFixture) dependencies() agentturn.ExecutionWorkerDependencies {
 	return agentturn.ExecutionWorkerDependencies{
 		Store: fixture.store, DeveloperCredentials: fixture.developerCredentials,
 		ReviewerCredentials: fixture.reviewerCredentials, DefaultBranch: fixture.defaultBranch,
 		Launcher: fixture.launcher, Workspace: fixture.workspace,
-		Definition: fixture.definition, Policies: fixture.policies,
+		Policies: fixture.policies, Prompts: fixture.prompts,
 		PublicationRecovery: executionPublicationRecoveryFunc(func(context.Context, store.AgentTurnLease, store.AgentTurnExecutionContext, string, string, string) error {
 			return nil
 		}),

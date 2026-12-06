@@ -21,7 +21,6 @@ import (
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/telemetry"
 	"github.com/jozala/omnigrex/internal/turnconfig"
-	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
 	"go.opentelemetry.io/otel/attribute"
 )
@@ -93,7 +92,7 @@ type ExecutionWorkerDependencies struct {
 	Workspace            ExecutionWorkspace
 	PublicationRecovery  ExecutionPublicationRecovery
 	Policies             role.PolicyCatalog
-	Definition           workflow.Definition
+	Prompts              PromptPreparer
 	AgentEventSink       agentevent.Sink
 }
 
@@ -127,7 +126,7 @@ type ExecutionWorker struct {
 	workspace            ExecutionWorkspace
 	publicationRecovery  ExecutionPublicationRecovery
 	policies             role.PolicyCatalog
-	definition           workflow.Definition
+	prompts              PromptPreparer
 	claimOwner           string
 	leaseDuration        time.Duration
 	heartbeatInterval    time.Duration
@@ -149,7 +148,7 @@ func NewExecutionWorker(dependencies ExecutionWorkerDependencies, config Executi
 	if nilDependency(dependencies.Store) || nilDependency(dependencies.DeveloperCredentials) ||
 		nilDependency(dependencies.ReviewerCredentials) || nilDependency(dependencies.DefaultBranch) ||
 		nilDependency(dependencies.Launcher) || nilDependency(dependencies.Workspace) ||
-		nilDependency(dependencies.PublicationRecovery) {
+		nilDependency(dependencies.PublicationRecovery) || nilDependency(dependencies.Prompts) {
 		return nil, fmt.Errorf("%w: dependency is nil", ErrInvalidExecutionWorker)
 	}
 	if strings.TrimSpace(config.ClaimOwner) == "" || strings.TrimSpace(config.ClaimOwner) != config.ClaimOwner {
@@ -172,14 +171,9 @@ func NewExecutionWorker(dependencies ExecutionWorkerDependencies, config Executi
 		zeroBytes(providerCredential)
 		return nil, fmt.Errorf("%w: Git remote base URL", ErrInvalidExecutionWorker)
 	}
-	if !dependencies.Definition.Valid() || len(dependencies.Policies.Roles()) == 0 ||
-		!sameRoleSet(dependencies.Definition.Roles(), dependencies.Policies.Roles()) {
+	if len(dependencies.Policies.Roles()) == 0 {
 		zeroBytes(providerCredential)
-		return nil, fmt.Errorf("%w: Workflow Definition and Role policies", ErrInvalidExecutionWorker)
-	}
-	if err := dependencies.Definition.ValidateRolePolicies(dependencies.Policies); err != nil {
-		zeroBytes(providerCredential)
-		return nil, fmt.Errorf("%w: Workflow Definition Role capabilities: %v", ErrInvalidExecutionWorker, err)
+		return nil, fmt.Errorf("%w: Role policies", ErrInvalidExecutionWorker)
 	}
 	return &ExecutionWorker{
 		subscription: dependencies.Subscription,
@@ -187,7 +181,7 @@ func NewExecutionWorker(dependencies ExecutionWorkerDependencies, config Executi
 		reviewerCredentials: dependencies.ReviewerCredentials, defaultBranch: dependencies.DefaultBranch,
 		launcher:  dependencies.Launcher,
 		workspace: dependencies.Workspace, publicationRecovery: dependencies.PublicationRecovery,
-		policies: dependencies.Policies, definition: dependencies.Definition, claimOwner: config.ClaimOwner, leaseDuration: config.LeaseDuration,
+		policies: dependencies.Policies, prompts: dependencies.Prompts, claimOwner: config.ClaimOwner, leaseDuration: config.LeaseDuration,
 		heartbeatInterval: config.HeartbeatInterval, idlePollInterval: config.IdlePollInterval,
 		turnTimeout: config.TurnTimeout, cleanupTimeout: config.CleanupTimeout,
 		concurrencyLimit: config.ConcurrencyLimit, providerCredential: providerCredential,
@@ -383,6 +377,18 @@ func (worker *ExecutionWorker) execute(workCtx, leaseCtx context.Context, heartb
 			operationErr = fmt.Errorf("refresh fenced Agent Turn execution context: %w", err)
 		}
 	}
+	// The application prompt hook binds its renderer to the context refreshed
+	// after runtime readiness. Mutation admission opens before the prompt is
+	// rendered, preserving the existing ordering; a failed refresh never opens it.
+	var renderer PromptRenderer
+	if operationErr == nil {
+		renderer, err = worker.prompts.Refresh(workCtx, PromptRefresh{Execution: execution, DefaultBranchSHA: defaultBranch.CommitSHA})
+		if err != nil {
+			operationErr = fmt.Errorf("refresh Agent Turn prompt: %w", err)
+		} else if nilDependency(renderer) {
+			operationErr = errors.New("refresh Agent Turn prompt: preparer returned no renderer")
+		}
+	}
 	if operationErr == nil {
 		if err := worker.store.OpenMutationAdmission(workCtx, *lease); err != nil {
 			operationErr = fmt.Errorf("open Agent Turn mutation admission: %w", err)
@@ -393,13 +399,7 @@ func (worker *ExecutionWorker) execute(workCtx, leaseCtx context.Context, heartb
 	var promptClassification PromptErrorClassification
 	var promptProviderDiagnostic *agent.ProviderDiagnostic
 	if operationErr == nil {
-		currentHead := defaultBranch.CommitSHA
-		if execution.ChangeProposal != nil {
-			currentHead = execution.ChangeProposal.HeadSHA
-		} else if execution.Publication != nil {
-			currentHead = execution.Publication.HeadSHA
-		}
-		content, envelopeErr := BuildEventEnvelope(execution, currentHead, worker.definition, worker.policies)
+		content, envelopeErr := renderer.Render()
 		if envelopeErr != nil {
 			operationErr = fmt.Errorf("build Agent Turn event envelope: %w", envelopeErr)
 		} else {

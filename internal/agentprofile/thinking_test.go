@@ -8,16 +8,17 @@ import (
 
 	"github.com/jozala/omnigrex/internal/agentprofile"
 	"github.com/jozala/omnigrex/internal/role"
+	"github.com/jozala/omnigrex/internal/runtime/agent"
 )
 
 func TestValidThinkingAcceptsNativeMaxVocabulary(t *testing.T) {
 	for _, level := range []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"} {
-		if !agentprofile.ValidThinking(level) {
+		if !agent.ValidThinking(level) {
 			t.Errorf("ValidThinking(%q) = false, want true", level)
 		}
 	}
 	for _, level := range []string{"", " ", "MAX", "XHigh", "x-high", "impossible", "ultra"} {
-		if agentprofile.ValidThinking(level) {
+		if agent.ValidThinking(level) {
 			t.Errorf("ValidThinking(%q) = true, want false", level)
 		}
 	}
@@ -56,7 +57,7 @@ func TestOwnedSessionValidatorMatchesGoThinkingVocabulary(t *testing.T) {
 		if !strings.Contains(text, "'"+level+"'") {
 			t.Errorf("owned Session validator does not accept %q", level)
 		}
-		if !agentprofile.ValidThinking(level) {
+		if !agent.ValidThinking(level) {
 			t.Errorf("Go validator does not accept %q", level)
 		}
 	}

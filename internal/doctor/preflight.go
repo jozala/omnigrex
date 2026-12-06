@@ -14,6 +14,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/agentinstructions"
 	"github.com/jozala/omnigrex/internal/agentprofile"
+	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/config"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/providerauth"
@@ -666,7 +667,11 @@ func validateEffectiveProfile(registry runtimeprofile.Registry, roleID workflow.
 			if len(credentials) > 0 {
 				auth = credentials[0]
 			}
-			err := composition.ValidatePiProfile(profile, policy, operator, stage, purpose, agent.MCPEndpoint{Name: "omnigrex", URL: "http://diagnostic.invalid/mcp", Headers: []agent.Header{{Name: "Authorization", Value: "Bearer fixture-only"}}}, auth)
+			inputs, err := agentturn.LegacyProfileInputs(profile, policy, operator, stage, purpose)
+			if err == nil {
+				inputs.MCPTools = agentturn.LegacyToolGrant(policy)
+				err = composition.ValidatePiLaunchInputs(inputs, agent.MCPEndpoint{Name: "omnigrex", URL: "http://diagnostic.invalid/mcp", Headers: []agent.Header{{Name: "Authorization", Value: "Bearer fixture-only"}}}, auth)
+			}
 			if err != nil {
 				return fmt.Errorf("%s/%s: %w", stageID, purpose, err)
 			}

@@ -1955,7 +1955,7 @@ func agentTurnCoordinator(t *testing.T, database *store.Store, lease store.Agent
 func humanRuntimeConnect(s store.AgentSession, connection interface {
 	agent.Connection
 	setReady(agent.Ready)
-}) session.RuntimeConnect {
+}) agent.Connect {
 	return func(_ context.Context, identity agent.SessionIdentity) (agent.Connection, error) {
 		if identity.AgentSessionID != s.ID || identity.RuntimeSessionID != s.RuntimeSessionID || !identity.MustExist {
 			return nil, agent.ErrSession

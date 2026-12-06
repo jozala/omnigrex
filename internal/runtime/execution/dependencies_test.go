@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -368,6 +369,131 @@ func TestBoundaryRulesRejectLeakageAndPermitOwnedComposition(t *testing.T) {
 		{"agentturn", "github.com/jozala/omnigrex/internal/store", false},
 	} {
 		if got := boundaryImportForbidden(tc.owner, tc.dependency); got != tc.forbidden {
+			t.Errorf("%s -> %s: forbidden=%t", tc.owner, tc.dependency, got)
+		}
+	}
+}
+
+// The Pi adapter consumes checked neutral launch inputs: the legacy launch
+// materializer, not Pi, interprets Workflow Stages and Purposes, decodes the
+// application Agent Profile, applies Role Policy, and composes instructions.
+// The per-launch input carrier it shares with the execution owner is held to
+// the same rule. Runtime Profiles stay available to Pi, which compiles their
+// process contract. Fixture composition roots are separate packages.
+func TestPiAndLaunchInputGraphsDoNotReachApplicationComposition(t *testing.T) {
+	const internal = "github.com/jozala/omnigrex/internal/"
+	application := []string{internal + "store", internal + "workflow", internal + "github", internal + "agentprofile", internal + "agentinstructions", internal + "role"}
+	forbidden := map[string][]string{
+		internal + "runtime/pi":         append(slices.Clone(application), internal+"runtime/session"),
+		internal + "runtime/turnlaunch": append(slices.Clone(application), internal+"runtime/session"),
+	}
+	reported := map[string]bool{}
+	for _, target := range []struct{ os, arch string }{{"darwin", "arm64"}, {"linux", "amd64"}, {"linux", "arm64"}} {
+		for _, tags := range []string{"", "integration", "microsandbox", "integration,microsandbox"} {
+			command := exec.Command("go", "list", "-json", "-tags="+tags, internal+"runtime/pi", internal+"runtime/turnlaunch")
+			command.Env = append(os.Environ(), "GOOS="+target.os, "GOARCH="+target.arch, "CGO_ENABLED=0")
+			output, err := command.Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			decoder := json.NewDecoder(strings.NewReader(string(output)))
+			for {
+				var pkg struct {
+					ImportPath string
+					Deps       []string
+				}
+				if err := decoder.Decode(&pkg); err == io.EOF {
+					break
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				families, ok := forbidden[pkg.ImportPath]
+				if !ok {
+					t.Fatalf("unexpected package %s in go list output", pkg.ImportPath)
+				}
+				for _, dependency := range pkg.Deps {
+					for _, family := range families {
+						if packageFamily(dependency, family) && !reported[pkg.ImportPath+" "+dependency] {
+							reported[pkg.ImportPath+" "+dependency] = true
+							t.Errorf("%s reaches %s (%s/%s, tags %q)", pkg.ImportPath, dependency, target.os, target.arch, tags)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// launchInputImportForbidden extends the production source rules for the Pi
+// adapter and the per-launch input carrier. Only those packages themselves are
+// held to it; the Pi fixture command is a composition root.
+func launchInputImportForbidden(owner, dependency string) bool {
+	const internal = "github.com/jozala/omnigrex/internal/"
+	if owner != "runtime/pi" && owner != "runtime/turnlaunch" {
+		return false
+	}
+	for _, family := range []string{"store", "workflow", "github", "agentprofile", "agentinstructions", "role", "runtime/session"} {
+		if packageFamily(dependency, internal+family) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestProductionSourceKeepsPiOnCheckedLaunchInputs(t *testing.T) {
+	for _, owner := range []string{"runtime/pi", "runtime/turnlaunch"} {
+		directory := filepath.Join("..", "..", filepath.FromSlash(owner))
+		entries, err := os.ReadDir(directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+				continue
+			}
+			path := filepath.Join(directory, entry.Name())
+			file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, imported := range file.Imports {
+				dependency, err := strconv.Unquote(imported.Path.Value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if launchInputImportForbidden(owner, dependency) {
+					t.Errorf("%s imports application composition %s", path, dependency)
+				}
+			}
+		}
+	}
+}
+
+func TestLaunchInputRulesRejectApplicationCompositionAndPermitFixtures(t *testing.T) {
+	for _, tc := range []struct {
+		owner, dependency string
+		forbidden         bool
+	}{
+		{"runtime/pi", "github.com/jozala/omnigrex/internal/workflow", true},
+		{"runtime/pi", "github.com/jozala/omnigrex/internal/agentprofile", true},
+		{"runtime/pi", "github.com/jozala/omnigrex/internal/agentinstructions", true},
+		{"runtime/pi", "github.com/jozala/omnigrex/internal/role", true},
+		{"runtime/pi", "github.com/jozala/omnigrex/internal/store", true},
+		{"runtime/turnlaunch", "github.com/jozala/omnigrex/internal/workflow", true},
+		{"runtime/turnlaunch", "github.com/jozala/omnigrex/internal/role", true},
+		{"runtime/turnlaunch", "github.com/jozala/omnigrex/internal/agentinstructions", true},
+		{"runtime/turnlaunch", "github.com/jozala/omnigrex/internal/runtime/session", true},
+		{"runtime/pi", "github.com/jozala/omnigrex/internal/runtime/profile", false},
+		{"runtime/pi", "github.com/jozala/omnigrex/internal/runtime/turnlaunch", false},
+		{"runtime/pi", "github.com/jozala/omnigrex/internal/stepbudget", false},
+		{"runtime/turnlaunch", "github.com/jozala/omnigrex/internal/stepbudget", false},
+		{"runtime/turnlaunch", "github.com/jozala/omnigrex/internal/runtime/agent", false},
+		{"runtime/pi/fixture", "github.com/jozala/omnigrex/internal/role", false},
+		{"runtime/pi/fixture", "github.com/jozala/omnigrex/internal/agentprofile", false},
+		{"agentturn", "github.com/jozala/omnigrex/internal/agentinstructions", false},
+		{"doctor", "github.com/jozala/omnigrex/internal/agentprofile", false},
+	} {
+		if got := launchInputImportForbidden(tc.owner, tc.dependency); got != tc.forbidden {
 			t.Errorf("%s -> %s: forbidden=%t", tc.owner, tc.dependency, got)
 		}
 	}
