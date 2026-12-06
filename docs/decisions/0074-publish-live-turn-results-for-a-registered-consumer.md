@@ -16,13 +16,17 @@ Publication transfers ownership: the execution Job succeeds, the Turn lease and 
 Each admitted Turn records its result route; the legacy route's consumer applies the legacy settlement policy, or hands the result to terminal corroboration, only under the result-ready Job's own delivery lease.
 That transaction is the only writer of a live settlement, and the corroboration checkpoint is its delivery receipt.
 Issue closure retires a pending result without reduction, and Assignment collection waits while a result is pending.
-Delivery exhaustion goes through the legacy Workflow action failure path: delivery keeps retrying with its checkpoint and barriers, and the exhaustion records exactly one Workflow action failure and escalation for the result-ready Job, however often delivery exhausts again.
-The pending result is a completion barrier of that escalation, so it never reduces the Workflow while the result is pending, and it resolves without a Human Handoff once the result is consumed or retired.
+Delivery exhaustion keeps the result pending: delivery keeps retrying with its checkpoint and barriers and never touches Workflow budgets.
+The first exhaustion of a result-ready Job, through its failure acknowledgment or a lease-expired final attempt, schedules one non-reducing safety Human Handoff (`agent_turn_result_delivery_exhausted`) through the same irreversible-Job continuation as exhausted closure, collection, and recovery Jobs.
+It also records one Workflow action failure for the result-ready Job as a `TERMINAL` diagnostic without an escalation Job, because the pending result is a completion barrier of the legacy action-failure escalation, which could therefore only run after the result was consumed or retired and would never surface a stuck delivery.
+Later exhaustions of the same Job, also after the Workflow revision changed, keep that one handoff and record.
+Exhaustion escalates nothing while Issue closure owns the Turn, because closure retires the result itself and delivery only waits, and a result-ready Job whose result is no longer pending is not continued.
 Startup refuses to run while an active Turn, a Turn with unsettled recovery, or a pending result uses an unregistered route.
 Fenced recovery publishes through the same checkpoint and result-ready Job: the stop or mutation-reconciliation acknowledgment that closes the last recovery barrier records the recovered technical result, including any mutation-reconciliation exhaustion, with the original execution and the acknowledging recovery Job as provenance, and reduces nothing.
 The legacy consumer applies the legacy recovery policy from that durable evidence alone: one `RECOVERY` settlement bound to the result-ready Job, recovered terminal corroboration, or the reconciliation-exhaustion Human Handoff.
 Issue closure retires a recovered result without reduction, as it does a live one, and a definition-incompatible Human Handoff retires a pending live result, or a live or recovered result handed to terminal corroboration, instead of losing its fence.
-When expired-execution recovery fences a Turn that Issue closure was already stopping, recovery owns its mutation reconciliation and retires the Turn as closure-cancelled, while closure still stops the exact Runtime Process and then settles without a second reconciler.
+When expired-execution recovery fences a Turn that Issue closure was already stopping, recovery owns its stop and mutation reconciliation and retires the Turn as closure-cancelled.
+Closure's stop then waits for recovery's stop, which records exit and OOM evidence and captures the workspace before removal, and only confirms the exact Runtime Process absent; closure's settlement neither lists nor reconciles the Turn's mutations and settles after the retirement.
 This supersedes the ADR 0007 reducer-injection clause for live Agent Turn results only: the reducer belongs to the legacy result consumer and other legacy coordinator boundaries, not to execution publication.
 
 ## Rationale
@@ -35,9 +39,10 @@ Converting in-flight pre-change Turns was rejected because their worker would st
 Deployment requires the manual quiescence cutover in the phase-one plan: no Turn admitted before this change may still be active, which startup route validation enforces.
 Recovery acknowledgments no longer choose business continuation, so a recovered Turn stays inactive with its recovery unsettled until its result is consumed or retired.
 Recovery settlements recorded before recovery publication carry no result-ready Job; later ones do.
-Delivery exhaustion has a single escalation, the Workflow action failure, and no longer also schedules the safety Human Handoff that exhausted cleanup and recovery Jobs schedule, because the phase-one plan integrates result-delivery failure into the action-exhaustion barrier policy.
-The tradeoff is that a stuck delivery is visible through its Workflow action failure record and Job diagnostics, not through a GitHub comment, until it is consumed.
-Escalation records are keyed by their source Job, so a Job that keeps retrying after exhaustion never conflicts with its earlier escalation after the Workflow changed.
+Delivery exhaustion has a single escalation, the safety Human Handoff, which reports the stuck delivery on GitHub without stopping or reducing the Workflow; its Workflow action failure record is diagnostic only and never reaches the Human Handoff reducer path.
+Safety Human Handoffs and the delivery failure record are keyed by their source Job, so a Job that keeps retrying after exhaustion never conflicts with its earlier escalation after the Workflow changed.
+A reused safety Human Handoff is published against the Workflow's current state, because safety diagnostics are never superseded by a revision change; the revision in its payload only records when it was first scheduled.
+When closure's stop is acknowledged before recovery fences the Turn, the Runtime Process may already be removed when recovery observes it, so recovery then records no exit or OOM evidence for that Turn.
 
 ## Links
 - [Phase-one execution platform plan](../plans/omnigrex-2.0-phase-1-execution-platform.md), sections 7 and 12, slices S6, S7, and S8.
