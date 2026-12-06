@@ -2,6 +2,7 @@ package execution_test
 
 import (
 	"encoding/json"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -124,7 +125,111 @@ func boundaryImportForbidden(owner, dependency string) bool {
 			return true
 		}
 	}
+	return mcpBoundaryImportForbidden(owner, dependency)
+}
+
+// Phase-one plan sections 5, 8, and 11.5 as delivered by slice S5. The generic
+// MCP gateway core (the internal/mcp package itself) does not import the
+// Workflow domain, its capability-group children, or either ledger binding.
+// The reusable clarification group does not import GitHub providers or
+// legacy-Workflow tools, and GitHub providers do not import legacy-Workflow
+// tools. The memory ledger binding has no Workflow, Store, or GitHub
+// dependency. Separating internal/mcp from Store and GitHub is S7a and is not
+// asserted here; adapters such as legacyworkflow are checked as adapters.
+func mcpBoundaryImportForbidden(owner, dependency string) bool {
+	const internal = "github.com/jozala/omnigrex/internal/"
+	var forbidden []string
+	switch {
+	case owner == "mcp":
+		forbidden = []string{"workflow", "mcp/legacyworkflow", "mcp/clarification", "mcp/github", "mcp/memoryledger"}
+	case packageFamily(owner, "mcp/clarification"):
+		forbidden = []string{"github", "mcp/github", "mcp/legacyworkflow"}
+	case packageFamily(owner, "mcp/github"):
+		forbidden = []string{"mcp/legacyworkflow"}
+	case packageFamily(owner, "mcp/memoryledger"):
+		forbidden = []string{"workflow", "store", "github", "mcp/legacyworkflow", "mcp/clarification", "mcp/github"}
+	}
+	for _, family := range forbidden {
+		if packageFamily(dependency, internal+family) {
+			return true
+		}
+	}
 	return false
+}
+
+// The import rules above are vacuous for packages that do not exist, so prove
+// the S5 packages exist and that no build context lets the generic gateway,
+// the reusable clarification group, or the memory ledger reach
+// legacy-Workflow tools transitively.
+func TestMCPCapabilityGroupsExistAndKeepTheirDependencyDirection(t *testing.T) {
+	const module = "github.com/jozala/omnigrex/internal/"
+	forbidden := map[string][]string{
+		"mcp":                {"mcp/legacyworkflow", "mcp/clarification", "mcp/memoryledger"},
+		"mcp/clarification":  {"mcp/legacyworkflow", "mcp/github"},
+		"mcp/legacyworkflow": nil,
+		"mcp/memoryledger":   {"mcp/legacyworkflow", "mcp/clarification", "mcp/github"},
+	}
+	for _, target := range []struct{ os, arch string }{{"darwin", "arm64"}, {"linux", "amd64"}} {
+		for _, tags := range []string{"", "integration"} {
+			for root, families := range forbidden {
+				command := exec.Command("go", "list", "-deps", "-json", "-tags="+tags, module+root)
+				command.Env = append(os.Environ(), "GOOS="+target.os, "GOARCH="+target.arch, "CGO_ENABLED=0")
+				output, err := command.Output()
+				if err != nil {
+					var exitErr *exec.ExitError
+					if errors.As(err, &exitErr) {
+						t.Fatalf("go list %s (%s/%s, tags %q): %v\n%s", root, target.os, target.arch, tags, err, exitErr.Stderr)
+					}
+					t.Fatal(err)
+				}
+				decoder := json.NewDecoder(strings.NewReader(string(output)))
+				for {
+					var pkg struct{ ImportPath string }
+					if err := decoder.Decode(&pkg); err == io.EOF {
+						break
+					} else if err != nil {
+						t.Fatal(err)
+					}
+					for _, family := range families {
+						if packageFamily(pkg.ImportPath, module+family) {
+							t.Errorf("%s reaches %s (%s/%s, tags %q)", root, pkg.ImportPath, target.os, target.arch, tags)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// Phase-one plan sections 8 and 8.3: TokenScope validation, backend scope,
+// publication identity, and runtime provider authentication in the generic
+// gateway must not parse the raw stored application Profile. Legacy adapters
+// supply validated values instead.
+func TestGenericMCPGatewayDoesNotParseTheRawApplicationProfile(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("..", "..", "mcp", "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		checked++
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			if selector, ok := node.(*ast.SelectorExpr); ok && selector.Sel.Name == "AgentProfileConfig" {
+				t.Errorf("%s reads the raw application Profile through %s", filepath.ToSlash(path), selector.Sel.Name)
+			}
+			return true
+		})
+	}
+	if checked == 0 {
+		t.Fatal("no generic MCP gateway sources found")
+	}
 }
 
 func packageFamily(path, family string) bool {
@@ -158,6 +263,25 @@ func TestBoundaryRulesRejectLeakageAndPermitOwnedComposition(t *testing.T) {
 		{"runtime/pi", "github.com/jozala/omnigrex/internal/runtime/pi/protocol", false},
 		{"runtime/agent", "github.com/jozala/omnigrex/internal/runtime/dockerish", true},
 		{"workspace", "github.com/jozala/omnigrex/internal/runtime/dockerish", false},
+		{"mcp", "github.com/jozala/omnigrex/internal/workflow", true},
+		{"mcp", "github.com/jozala/omnigrex/internal/mcp/legacyworkflow", true},
+		{"mcp", "github.com/jozala/omnigrex/internal/mcp/clarification", true},
+		{"mcp", "github.com/jozala/omnigrex/internal/mcp/github", true},
+		{"mcp", "github.com/jozala/omnigrex/internal/mcp/memoryledger", true},
+		{"mcp", "github.com/jozala/omnigrex/internal/role", false},
+		{"mcp", "github.com/jozala/omnigrex/internal/runtime/execution", false},
+		{"mcp/clarification", "github.com/jozala/omnigrex/internal/github", true},
+		{"mcp/clarification", "github.com/jozala/omnigrex/internal/mcp/github", true},
+		{"mcp/clarification", "github.com/jozala/omnigrex/internal/mcp/legacyworkflow", true},
+		{"mcp/clarification", "github.com/jozala/omnigrex/internal/collaboration", false},
+		{"mcp/clarification", "github.com/jozala/omnigrex/internal/mcp", false},
+		{"mcp/github", "github.com/jozala/omnigrex/internal/mcp/legacyworkflow", true},
+		{"mcp/memoryledger", "github.com/jozala/omnigrex/internal/store", true},
+		{"mcp/memoryledger", "github.com/jozala/omnigrex/internal/workflow", true},
+		{"mcp/memoryledger", "github.com/jozala/omnigrex/internal/mcp", false},
+		{"mcp/legacyworkflow", "github.com/jozala/omnigrex/internal/workflow", false},
+		{"mcp/legacyworkflow", "github.com/jozala/omnigrex/internal/store", false},
+		{"mcp/legacyworkflow", "github.com/jozala/omnigrex/internal/collaboration", false},
 	} {
 		if got := boundaryImportForbidden(tc.owner, tc.dependency); got != tc.forbidden {
 			t.Errorf("%s -> %s: forbidden=%t", tc.owner, tc.dependency, got)
