@@ -2015,41 +2015,83 @@ func (database *executionStore) resultPending() bool {
 
 const executionStoreResultJobID = "70000000-0000-4000-8000-000000000001"
 
-func (database *executionStore) ClaimJobKind(_ context.Context, queue, kind, owner string, _ time.Duration) (*store.JobLease, error) {
+func (database *executionStore) ResultDeliveries() turnexecution.ResultDeliveries {
+	return executionResultDeliveries{database: database}
+}
+
+// executionResultDeliveries claims the fake Store's single pending result
+// on the legacy route.
+type executionResultDeliveries struct{ database *executionStore }
+
+func (deliveries executionResultDeliveries) ClaimResult(_ context.Context, route turnexecution.ResultRoute, owner string, _ time.Duration) (turnexecution.ResultDelivery, bool, error) {
+	database := deliveries.database
 	database.mutex.Lock()
 	defer database.mutex.Unlock()
-	if queue != store.AgentTurnResultQueue || kind != store.ConsumeAgentTurnResultJobKind ||
-		database.published == nil || database.resultDelivered {
-		return nil, nil
+	if route != turnexecution.ResultRoute(store.LegacyAgentTurnResultRoute) {
+		return nil, false, turnexecution.ErrResultRouteUnregistered
+	}
+	if database.published == nil || database.resultDelivered {
+		return nil, false, nil
 	}
 	database.deliveryAttempts++
 	lease := database.publishedLease
-	return &store.JobLease{
-		Job: store.Job{
-			ID: executionStoreResultJobID, Queue: queue, Kind: kind, Status: store.JobLeased,
-			LeaseOwner: owner, LeaseToken: fmt.Sprintf("70000000-0000-4000-8000-%012d", database.deliveryAttempts),
-			AttemptCount: database.deliveryAttempts, MaxAttempts: 3, WorkflowID: lease.JobLease.WorkflowID,
-			WorkflowAttemptID: lease.WorkflowAttemptID, AgentParticipantID: lease.AgentParticipantID,
-			AgentSessionID: lease.AgentSessionID, AgentTurnID: lease.ID, ExecutionEpoch: lease.ExecutionEpoch,
+	return &executionResultDelivery{
+		database: database,
+		lease: store.JobLease{
+			Job: store.Job{
+				ID: executionStoreResultJobID, Queue: store.AgentTurnResultQueue, Kind: store.ConsumeAgentTurnResultJobKind,
+				Status: store.JobLeased, LeaseOwner: owner,
+				LeaseToken:   fmt.Sprintf("70000000-0000-4000-8000-%012d", database.deliveryAttempts),
+				AttemptCount: database.deliveryAttempts, MaxAttempts: 3, WorkflowID: lease.JobLease.WorkflowID,
+				WorkflowAttemptID: lease.WorkflowAttemptID, AgentParticipantID: lease.AgentParticipantID,
+				AgentSessionID: lease.AgentSessionID, AgentTurnID: lease.ID, ExecutionEpoch: lease.ExecutionEpoch,
+			},
+			Attempt: database.deliveryAttempts,
 		},
-		Attempt: database.deliveryAttempts,
-	}, nil
+		result: turnexecution.PublishedResult{
+			AgentTurnID: lease.ID, ExecutionEpoch: lease.ExecutionEpoch, Route: route,
+			Technical: turnexecution.TechnicalResult{
+				PromptResponse: database.published.PromptResponse,
+				PromptError:    turnexecution.PromptErrorClassification(database.published.PromptError),
+			},
+		},
+	}, true, nil
 }
 
-func (*executionStore) HeartbeatJob(context.Context, store.JobLease, time.Duration) error {
+type executionResultDelivery struct {
+	database *executionStore
+	lease    store.JobLease
+	result   turnexecution.PublishedResult
+}
+
+func (delivery *executionResultDelivery) Result() turnexecution.PublishedResult {
+	return delivery.result
+}
+
+func (*executionResultDelivery) Heartbeat(context.Context, time.Duration) error { return nil }
+
+func (delivery *executionResultDelivery) Release(_ context.Context, cause error, retryDelay time.Duration) error {
+	database := delivery.database
+	database.operations.add("delivery-failed")
+	database.mutex.Lock()
+	defer database.mutex.Unlock()
+	database.deliveryFailures = append(database.deliveryFailures, cause)
+	database.deliveryRetryDelays = append(database.deliveryRetryDelays, retryDelay)
 	return nil
 }
 
-func (database *executionStore) GetAgentTurnResult(_ context.Context, turnID string, epoch int64) (store.AgentTurnResult, error) {
-	database.mutex.Lock()
-	defer database.mutex.Unlock()
-	if database.published == nil || turnID != database.publishedLease.ID || epoch != database.publishedLease.ExecutionEpoch {
-		return store.AgentTurnResult{}, store.ErrAgentTurnResultNotFound
-	}
-	return store.AgentTurnResult{
-		AgentTurnID: turnID, ExecutionEpoch: epoch, WorkflowID: database.execution.WorkflowID,
-		Route: store.LegacyAgentTurnResultRoute, ResultJobID: executionStoreResultJobID, Technical: *database.published,
-	}, nil
+// Acknowledge is never reached: the legacy consumer commits its receipt
+// with its settlement.
+func (*executionResultDelivery) Acknowledge(context.Context, turnexecution.ConsumptionReceipt) error {
+	return store.ErrLegacyResultConsumption
+}
+
+func (*executionStore) AgentTurnResultDeliveryLease(delivery turnexecution.ResultDelivery) (store.JobLease, error) {
+	return delivery.(*executionResultDelivery).lease, nil
+}
+
+func (*executionStore) AgentTurnResultDeliveryRelease(turnexecution.ResultDelivery) (store.AgentTurnResultDeliveryAcknowledgement, error) {
+	return store.AgentTurnResultDeliveryAcknowledgement{}, nil
 }
 
 // ConsumeRecoveredAgentTurnResult is never reached: this fake publishes only
@@ -2098,15 +2140,6 @@ func (database *executionStore) HandAgentTurnResultToCorroboration(_ context.Con
 	database.resultDelivered = true
 	database.handedOff = &executionCorroborationHandoff{sourceID: sourceID, code: code, technical: *database.published}
 	return store.TerminalCorroboration{VerificationJobID: "verification-job"}, nil
-}
-
-func (database *executionStore) AcknowledgeAgentTurnResultDeliveryFailure(_ context.Context, _ store.JobLease, cause error, retryDelay time.Duration) (store.AgentTurnResultDeliveryAcknowledgement, error) {
-	database.operations.add("delivery-failed")
-	database.mutex.Lock()
-	defer database.mutex.Unlock()
-	database.deliveryFailures = append(database.deliveryFailures, cause)
-	database.deliveryRetryDelays = append(database.deliveryRetryDelays, retryDelay)
-	return store.AgentTurnResultDeliveryAcknowledgement{}, nil
 }
 
 func (database *executionStore) finalizationState() (active bool, settlements, recoveries, successors, bounded int) {

@@ -53,10 +53,16 @@ func (e *agentTurnExecution) Correlation() session.Correlation {
 	return session.Correlation{WorkflowID: e.lease.JobLease.WorkflowID, RetryOfTurnID: e.lease.RetryOfTurnID}
 }
 
+// Refresh extends the execution lease. After a successful extension it
+// reports a recorded cancellation request of the Turn's request: the
+// execution keeps its authority to drain and publish its cancelled result.
 func (e *agentTurnExecution) Refresh(ctx context.Context, extension time.Duration) (time.Time, error) {
 	refreshed, err := e.store.RefreshAgentTurnLease(ctx, e.lease, extension)
 	if err != nil {
 		return time.Time{}, TurnExecutionError(err)
+	}
+	if refreshed.CancellationRequested {
+		return refreshed.LeaseExpiresAt, turnexecution.ErrCancellationRequested
 	}
 	return refreshed.LeaseExpiresAt, nil
 }
@@ -158,6 +164,9 @@ func TurnExecutionError(err error) error {
 	err = AuthorityError(err)
 	if errors.Is(err, ErrAgentTurnMutationsUnsettled) && !errors.Is(err, turnexecution.ErrMutationsUnsettled) {
 		return classifiedError{err: err, class: turnexecution.ErrMutationsUnsettled}
+	}
+	if errors.Is(err, ErrAgentTurnResultConflict) && !errors.Is(err, turnexecution.ErrResultConflict) {
+		return classifiedError{err: err, class: turnexecution.ErrResultConflict}
 	}
 	return err
 }

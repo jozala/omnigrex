@@ -70,7 +70,7 @@ func runStateCommand(ctx context.Context, args []string, getenv func(string) str
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
-	database, err := store.Open(ctx, settings.DatabaseURL, settings.DatabasePasswordSecretFile, store.Config{Reducer: reducer, Policies: policies})
+	database, err := store.Open(ctx, settings.DatabaseURL, settings.DatabasePasswordSecretFile, store.Config{Reducer: reducer, Policies: policies, ResultRoutes: resultRoutes})
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1

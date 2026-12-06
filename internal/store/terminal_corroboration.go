@@ -376,6 +376,9 @@ SELECT EXISTS (SELECT 1 FROM job_attempts WHERE job_id = $1 AND attempt_number =
 	if err != nil {
 		return TerminalCorroboration{}, err
 	}
+	if err := delivery.requireLegacyRoute(); err != nil {
+		return TerminalCorroboration{}, err
+	}
 	if err := delivery.requirePending(); err != nil {
 		return TerminalCorroboration{}, err
 	}
@@ -412,7 +415,8 @@ SELECT COALESCE(prompt_stop_reason, ''), COALESCE(prompt_error_class, ''),
 	if err != nil {
 		return TerminalCorroboration{}, err
 	}
-	if err := completeAgentTurnResultDeliveryTx(ctx, tx, delivery.job, json.RawMessage(`{"pending_terminal_corroboration":true}`)); err != nil {
+	if err := completeAgentTurnResultDeliveryTx(ctx, tx, delivery.job, "legacy-terminal-corroboration:"+sourceInvocationID,
+		json.RawMessage(`{"pending_terminal_corroboration":true}`)); err != nil {
 		return TerminalCorroboration{}, err
 	}
 	updated, err := tx.Exec(ctx, `

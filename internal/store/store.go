@@ -18,12 +18,17 @@ type Store struct {
 	pool     *pgxpool.Pool
 	reducer  workflow.Reducer
 	policies role.PolicyCatalog
+	// resultRoutes are the result routes the Store admits and delivers.
+	resultRoutes map[AgentTurnResultRoute]bool
 }
 
 // Config contains the deployment semantics required by a writable Store.
 type Config struct {
 	Reducer  workflow.Reducer
 	Policies role.PolicyCatalog
+	// ResultRoutes are the result routes registered by composition. Every
+	// route is delivered through the same result-ready delivery.
+	ResultRoutes []AgentTurnResultRoute
 }
 
 // ReadOnlyStore owns a read-only PostgreSQL pool used for readiness and schema inspection.
@@ -43,6 +48,10 @@ func Open(ctx context.Context, databaseURL, passwordFile string, config Config) 
 	if err := definition.ValidateRolePolicies(config.Policies); err != nil {
 		return nil, fmt.Errorf("open database store: validate Role capabilities: %w", err)
 	}
+	resultRoutes, err := resultRouteSet(config.ResultRoutes)
+	if err != nil {
+		return nil, fmt.Errorf("open database store: %w", err)
+	}
 	pool, err := openPool(ctx, databaseURL, passwordFile, false)
 	if err != nil {
 		return nil, err
@@ -51,7 +60,7 @@ func Open(ctx context.Context, databaseURL, passwordFile string, config Config) 
 		pool.Close()
 		return nil, fmt.Errorf("migrate database: %w", err)
 	}
-	return &Store{pool: pool, reducer: config.Reducer, policies: config.Policies}, nil
+	return &Store{pool: pool, reducer: config.Reducer, policies: config.Policies, resultRoutes: resultRoutes}, nil
 }
 
 // OpenReadOnly connects to PostgreSQL without applying migrations and makes every connection read-only.
