@@ -62,6 +62,12 @@ type SessionIdentity struct {
 	MustExist        bool   `json:"mustExist"`
 }
 
+// Connect opens a configured agent connection for the exact Session identity
+// that durable Session coordination admitted. It installs ephemeral inputs
+// only after that admission; environment stop/removal and exclusive state
+// attachment belong to its owner.
+type Connect func(context.Context, SessionIdentity) (Connection, error)
+
 // HistoryCursor is an opaque append-order position scoped to one exact Session.
 // Persist it only after the sink acknowledges the corresponding Agent Event.
 type HistoryCursor struct {

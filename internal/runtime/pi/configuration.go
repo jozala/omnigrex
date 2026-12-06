@@ -11,12 +11,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jozala/omnigrex/internal/agentinstructions"
-	"github.com/jozala/omnigrex/internal/agentprofile"
-	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
+	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
 	"github.com/jozala/omnigrex/internal/stepbudget"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 var ErrConfiguration = errors.New("Pi configuration is unavailable or unsupported")
@@ -39,14 +36,17 @@ type Configuration struct {
 func (Configuration) String() string   { return "Pi launch configuration (<redacted>)" }
 func (Configuration) GoString() string { return "pi.Configuration{<redacted>}" }
 
-// Render translates a trusted Profile snapshot and the running deployment's
-// instructions. The checkout supplies skills, never Profile or MCP authority.
-func Render(p agentprofile.Profile, policy role.Policy, operator agentinstructions.Operator, stage workflow.StageDefinition, purpose workflow.TurnPurpose, endpoint agent.MCPEndpoint, credentials []byte) (Configuration, error) {
-	if p.Runtime() != "pi-rpc/v2" || p.Role() != policy.Role || stage.Role != policy.Role || agentprofile.ValidatePiPermissions(policy, p.Permissions()) != nil {
+// Render translates checked launch inputs and the selected provider's
+// credential into the Pi launch configuration. The inputs were checked by the
+// application launch materializer; Pi interprets no Profile, Role, or Stage
+// policy. The checkout supplies skills, never Profile or MCP authority.
+func Render(inputs turnlaunch.Inputs, endpoint agent.MCPEndpoint, credentials []byte) (Configuration, error) {
+	provider, _, ok := strings.Cut(inputs.Selection.Model, "/")
+	if !ok || provider == "" {
 		return Configuration{}, ErrConfiguration
 	}
-	provider, _, ok := strings.Cut(p.Model(), "/")
-	if !ok {
+	tools, err := localTools(inputs.Tools)
+	if err != nil || inputs.RepositorySkills && !slices.Contains(tools, "read") {
 		return Configuration{}, ErrConfiguration
 	}
 	// Select just the requested provider. Reject executable key references, OAuth,
@@ -73,23 +73,36 @@ func Render(p agentprofile.Profile, policy role.Policy, operator agentinstructio
 	if err != nil {
 		return Configuration{}, ErrConfiguration
 	}
-	result := Configuration{Selection: agent.ModelSelection{Model: p.Model(), Thinking: p.Thinking()}, Tools: []string{}, Instructions: operator.Compose(policy, stage, purpose, p.Instructions()), MCP: endpoint, MCPTools: slices.Clone(policy.MCPTools), Auth: auth}
+	result := Configuration{Selection: inputs.Selection, Tools: tools, RepositorySkills: inputs.RepositorySkills, Instructions: inputs.Instructions, MCP: endpoint, MCPTools: slices.Clone(inputs.MCPTools), Auth: auth}
+	if inputs.StepBudget != nil {
+		budget := *inputs.StepBudget
+		result.StepBudget = &budget
+	}
 	if subscription {
 		result.Subscription, result.Auth = true, json.RawMessage(`{}`)
-	}
-	for _, name := range []string{"read", "edit", "write", "bash", "grep", "find", "ls"} {
-		if p.Permission(name) == agentprofile.Allow {
-			result.Tools = append(result.Tools, name)
-		}
-	}
-	result.RepositorySkills = p.Permission("skill") == agentprofile.Allow
-	if result.RepositorySkills && p.Permission("read") != agentprofile.Allow {
-		return Configuration{}, ErrConfiguration
 	}
 	if result.validate() != nil {
 		return Configuration{}, ErrConfiguration
 	}
 	return result, nil
+}
+
+// localTools validates the runtime-local tools a launch enables against Pi's
+// built-in tool vocabulary. Each tool is enabled at most once.
+func localTools(requested []string) ([]string, error) {
+	tools := make([]string, 0, len(requested))
+	for _, name := range requested {
+		switch name {
+		case "read", "edit", "write", "bash", "grep", "find", "ls":
+		default:
+			return nil, ErrConfiguration
+		}
+		if slices.Contains(tools, name) {
+			return nil, ErrConfiguration
+		}
+		tools = append(tools, name)
+	}
+	return tools, nil
 }
 
 var environmentReferenceName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)

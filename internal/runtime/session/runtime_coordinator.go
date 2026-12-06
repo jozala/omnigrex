@@ -11,14 +11,10 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
-// RuntimeConnect installs exact ephemeral inputs only after durable admission.
-// Environment stop/removal and exclusive state attachment belong to its owner.
-type RuntimeConnect func(context.Context, agent.SessionIdentity) (agent.Connection, error)
-
 type RuntimePrepareRequest struct {
 	Session Record
 	State   execution.StateRef
-	Connect RuntimeConnect
+	Connect agent.Connect
 }
 
 type RuntimeResult struct {
@@ -36,7 +32,7 @@ type RuntimePromptRequest struct {
 
 type RuntimeHumanPromptRequest struct {
 	Session           Record
-	Connect           RuntimeConnect
+	Connect           agent.Connect
 	Text              string
 	Sink              agentevent.Sink
 	LeaseDuration     time.Duration

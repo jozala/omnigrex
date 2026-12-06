@@ -23,6 +23,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jozala/omnigrex/internal/agentinstructions"
 	"github.com/jozala/omnigrex/internal/agentprofile"
+	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/providerauth"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
@@ -257,8 +258,12 @@ func providerSmokeConfiguration(model string, credentials []byte, endpoint agent
 		return pi.Configuration{}, pi.ErrConfiguration
 	}
 	policy, _ := role.BuiltinPolicyCatalog().Lookup(role.Reviewer)
-	policy.MCPTools = []string{"get_issue"}
-	return pi.Render(p, policy, agentinstructions.Operator{}, workflow.StageDefinition{Role: role.Reviewer, Instructions: instructions}, workflow.TurnPurpose("provider_smoke"), endpoint, credentials)
+	inputs, err := agentturn.LegacyProfileInputs(p, policy, agentinstructions.Operator{}, workflow.StageDefinition{Role: role.Reviewer, Instructions: instructions}, workflow.TurnPurpose("provider_smoke"))
+	if err != nil {
+		return pi.Configuration{}, pi.ErrConfiguration
+	}
+	inputs.MCPTools = []string{"get_issue"}
+	return pi.Render(inputs, endpoint, credentials)
 }
 
 func liveMCPEndpoint(t *testing.T, token string, calls *atomic.Int32, subscription ...*providerauth.Manager) agent.MCPEndpoint {

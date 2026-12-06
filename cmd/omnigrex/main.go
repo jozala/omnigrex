@@ -377,13 +377,23 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure stale Runtime Process stop Worker: %w", err)
 	}
+	launchMaterializer, err := agentturn.NewLegacyLaunchMaterializer(agentturn.LegacyLaunchMaterializerConfig{
+		Definition: definition, Policies: rolePolicies, Operator: operatorInstructions,
+	})
+	if err != nil {
+		return fmt.Errorf("configure Agent Turn launch materializer: %w", err)
+	}
+	promptPreparer, err := agentturn.NewLegacyPromptPreparer(definition, rolePolicies)
+	if err != nil {
+		return fmt.Errorf("configure Agent Turn prompt preparer: %w", err)
+	}
 	runtimeLauncher, err := agentturn.NewLauncher(agentturn.LauncherConfig{
 		Store: database, Registry: runtimeRegistry, Workspace: workspaces, Gateway: toolRegistrar, States: retainedState,
 		Execution:            backend.Factory,
 		MemoryBytes:          settings.AgentTurnMemoryBytes,
 		DeveloperCredentials: developerRepositoryCredentials, ReviewerCredentials: reviewerRepositoryCredentials,
 		Policies: rolePolicies, PathEnvironmentAllowlist: settings.AgentPathEnvironmentAllowlist,
-		Definition: definition, OperatorInstructions: operatorInstructions,
+		Materializer:  launchMaterializer,
 		AgentAdapters: map[string]agentturn.TurnAdapter{"pi-rpc/v2": pi.TurnAdapter{StartupTimeout: settings.PiStartupTimeout}},
 	})
 	if err != nil {
@@ -419,7 +429,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		Workspace:           workspaces,
 		PublicationRecovery: agentturn.NewPublicationRecoveryWithCredentials(database, workspaces, githubServices.api, developerRepositoryCredentials),
 		Policies:            rolePolicies,
-		Definition:          definition,
+		Prompts:             promptPreparer,
 		AgentEventSink:      loggingAgentEventSink{logger: logger},
 	}, agentturn.ExecutionWorkerConfig{
 		ClaimOwner: githubServices.claimOwner + ":execute-agent-turn", LeaseDuration: settings.AgentTurnExecutionLeaseDuration,

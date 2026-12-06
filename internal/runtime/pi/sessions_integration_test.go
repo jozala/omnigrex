@@ -16,6 +16,7 @@ import (
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
+	"github.com/jozala/omnigrex/internal/runtime/composition"
 	"github.com/jozala/omnigrex/internal/runtime/conformance"
 	"github.com/jozala/omnigrex/internal/runtime/docker"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
@@ -62,7 +63,7 @@ func TestPiDurableSessionsAcrossFreshEnvironments(t *testing.T) {
 			defer cancel()
 			participant, sessionID := uuid.NewString(), uuid.NewString()
 			prepare(participant)
-			inputs, err := pi.ConfigurationDiagnostic(roleID)
+			inputs, err := composition.PiConfigurationDiagnostic(roleID)
 			if err != nil {
 				t.Fatal(err)
 			}
