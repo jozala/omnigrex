@@ -252,7 +252,7 @@ func TestLiveResultConsumptionAppliesLegacyPolicyOnceUnderDeliveryAuthority(t *t
 		if _, err := database.ConsumeAgentTurnResult(ctx, forged, observation); !errors.Is(err, store.ErrJobLeaseLost) {
 			t.Fatalf("ConsumeAgentTurnResult() with a forged delivery lease error = %v, want ErrJobLeaseLost", err)
 		}
-		assertLiveResultPending(t, pool, ctx, lease, published)
+		assertLiveResultPendingUnderDelivery(t, pool, ctx, lease, published)
 
 		settled, err := database.ConsumeAgentTurnResult(ctx, delivery, observation)
 		if err != nil {
@@ -694,9 +694,22 @@ func nullableLiveResultJobID(id string) any {
 // successor, recovery, or budget charge yet.
 func assertLiveResultPending(t *testing.T, pool *pgxpool.Pool, ctx context.Context, lease store.AgentTurnLease, published store.AgentTurnResult) {
 	t.Helper()
+	assertLiveResultPendingWithDelivery(t, pool, ctx, lease, published, store.JobAvailable)
+}
+
+// assertLiveResultPendingUnderDelivery requires the same pending footprint
+// while a consumer holds the result-ready job lease: a refused delivery
+// attempt must neither apply the result nor release the claimed job.
+func assertLiveResultPendingUnderDelivery(t *testing.T, pool *pgxpool.Pool, ctx context.Context, lease store.AgentTurnLease, published store.AgentTurnResult) {
+	t.Helper()
+	assertLiveResultPendingWithDelivery(t, pool, ctx, lease, published, store.JobLeased)
+}
+
+func assertLiveResultPendingWithDelivery(t *testing.T, pool *pgxpool.Pool, ctx context.Context, lease store.AgentTurnLease, published store.AgentTurnResult, deliveryStatus store.JobStatus) {
+	t.Helper()
 	footprint := readLiveResultFootprint(t, pool, ctx, lease, published.ResultJobID)
 	if footprint.TurnStatus != string(store.AgentTurnSettling) || !footprint.TurnActive || footprint.TurnCompleted || footprint.TurnOwned ||
-		footprint.ExecutionJobStatus != string(store.JobSucceeded) || footprint.ResultJobStatus != string(store.JobAvailable) ||
+		footprint.ExecutionJobStatus != string(store.JobSucceeded) || footprint.ResultJobStatus != string(deliveryStatus) ||
 		footprint.ResultJobs != 1 || footprint.Slots != 0 || footprint.Settlements != 0 || footprint.Successors != 0 ||
 		footprint.RecoveryJobs != 0 || footprint.HandoffJobs != 0 || footprint.InfrastructureFailures != 0 {
 		t.Fatalf("pending live result footprint = %+v", footprint)
