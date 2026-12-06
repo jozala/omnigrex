@@ -86,9 +86,10 @@ An `omnigrex:run` trigger starts implementation directly, the Developer hands of
 | --- | --- |
 | Closure of a live Turn waits for stop and mutation acknowledgments | `store: TestClosureSettlementWaitsForStopAndMutationAcknowledgements`, `store: TestIssueClosureClosesMutationAdmissionBeforeEnqueuingStop`, `store: TestPendingIssueClosureReusesExistingStopJob`, `store: TestPhaseNineCloseActiveTurnSurvivesStopAndSettlementProcessLoss` |
 | Closure cancels pending corroboration after recovery | `store: TestIssueClosureCancelsRecoveredPendingTurnWithFailedExecutionJob`, `store: TestIssueClosureCancelsPendingTerminalCorroboration` |
-| Closure during pending expired-execution recovery (stop or mutation barrier unacknowledged) | **Gap test added by S1:** `store: TestIssueClosureDuringPendingExecutionRecoveryKeepsRecoveryBarriers` (see section 2) |
+| Closure transition during pending expired-execution recovery (stop or mutation barrier unacknowledged) | **Gap test added by S1:** `store: TestIssueClosureDuringPendingExecutionRecoveryKeepsRecoveryBarriersThroughClosureTransition` (see section 2); closure settlement and the later acknowledgments are defective and not covered (section 2.1) |
+| Human Session control (cancellation of automation) during pending expired-execution recovery | **Gap test added by S1:** `store: TestHumanSessionControlWaitsForPendingExecutionRecovery` (see section 2) |
 | Closure workers and their failure budgets | `workflowaction: TestClosureSettlementWorkerReconcilesUnknownSuccessAndFailureBeforeCompletion`, `workflowaction: TestClosureStopWorkerDoesNotAcknowledgeAfterFenceLoss`, `store: TestClosureSettlementWaitsDoNotConsumeFailureBudget`, `store: TestClosureStopFailureExhaustionPublishesOnceAndCleanupRecovers` |
-| Cancellation of preparation, review admission, and human control | `store: TestClosureSettlementCancelsInitialPreparationWithoutCreatingEmptyRetention`, `store: TestReviewAdmissionCoalescesSynchronizationAndCancelsOnClosure`, `store: TestFakeHumanControllerFencesAutomationDrainsMutationsAndReturnsControl`, `workflow: TestReopenWhileClosingCancelsClosureAndSettlesDormantWithoutRetention` |
+| Cancellation of preparation, review admission, and human control of a settled Session | `store: TestClosureSettlementCancelsInitialPreparationWithoutCreatingEmptyRetention`, `store: TestReviewAdmissionCoalescesSynchronizationAndCancelsOnClosure`, `store: TestFakeHumanControllerFencesAutomationDrainsMutationsAndReturnsControl`, `workflow: TestReopenWhileClosingCancelsClosureAndSettlesDormantWithoutRetention` |
 
 ### 1.9 Duplicate event or result delivery and failed external actions
 
@@ -109,27 +110,43 @@ S6 must keep each API-level expectation by routing it through the new result-con
 
 ## 2. Gaps and S1 gap tests
 
-Only one listed behavior lacked coverage: closure while expired-execution recovery is still pending.
+Two parts of one listed behavior, "cancellation or closure while execution or mutation recovery is pending", lacked coverage.
 Existing closure tests cover a live Turn (`TestClosureSettlementWaitsForStopAndMutationAcknowledgements`) and a Turn whose recovery barriers were already acknowledged (`TestIssueClosureCancelsRecoveredPendingTurnWithFailedExecutionJob`), but not closure between `RecoverExpiredAgentTurn` and the stop or mutation-reconciliation acknowledgment.
+The unsettled-recovery guard in `TransferAgentSessionControl` (`internal/store/preparation.go:937-947`) was never exercised; `TestTerminalReviewerRevalidationAfterHumanTriggerCountsOneCycle` stops at the earlier pending-revalidation guard (`:925-935`).
 
-S1 adds `TestIssueClosureDuringPendingExecutionRecoveryKeepsRecoveryBarriers` in `internal/store/closure_recovery_integration_test.go`.
-It covers three states: stop pending, stop and mutation reconciliation pending, and mutation reconciliation pending after the stop was acknowledged.
-It asserts only the invariants that every later slice must keep: the Workflow enters `CLOSING`, the Turn stays inactive with its recovery barrier unsettled, closure fabricates no stop evidence, the uncertain mutation stays `UNKNOWN`, the recovery jobs stay available, and no settlement, successor, or infrastructure-budget charge is created.
+S1 adds two characterization tests in `internal/store/closure_recovery_integration_test.go`, sharing the fixture `fenceExpiredDeveloperTurn`.
+
+`TestIssueClosureDuringPendingExecutionRecoveryKeepsRecoveryBarriersThroughClosureTransition` covers three states: stop pending, stop and mutation reconciliation pending, and mutation reconciliation pending after the stop was acknowledged.
+It asserts only what holds through the closure transition and what every later slice must keep: the Workflow enters `CLOSING`, the Turn stays inactive with its recovery barrier unsettled, closure fabricates no stop evidence, the uncertain mutation stays `UNKNOWN`, the recovery jobs stay available, and no settlement, preparation job, other Turn, or infrastructure-budget charge exists.
 It deliberately stops before closure settlement and the later recovery acknowledgments, because that continuation is defective today (section 2.1) and must not be pinned as expected behavior.
 
-### 2.1 Defect found: closure settles past pending recovery barriers
+`TestHumanSessionControlWaitsForPendingExecutionRecovery` covers the stop-pending state and the mutation-pending-after-stop state.
+It first proves that no active Turn and no pending terminal revalidation exist, so the earlier guards cannot answer, and then asserts that a transfer to human control returns `ErrAgentTurnRecoveryUnsettled` and leaves the Session owner and control revision unchanged.
+Disabling the guard makes both subtests fail (the first transfer succeeds, the second reaches the later mutation guard), so the test exercises exactly that branch.
 
-Characterization of the same scenario showed the following current behavior.
+### 2.1 Defect found: closure during pending recovery can stall or crash the process
 
-1. `RecoverExpiredAgentTurn` deactivates the Turn, so the closure barrier has no source Turn and `CompleteClosureSettlement` (`internal/store/workflow_acknowledgements.go:1026`) completes immediately, makes the Workflow `CLOSED`, and schedules Assignment collection while the recovery stop and mutation barriers are still unacknowledged.
-2. A later `AcknowledgeRecoveredRuntimeStopped` (no unsettled mutation) or `CompleteAgentTurnMutationReconciliation` reaches `settleAgentTurnRecoveryTx` (`internal/store/settlement.go:436-441`), finds no current Attempt, and returns `ErrAgentTurnRecoveryFenceLost`.
-   The stop and mutation workers treat that as a stale fence (`internal/agentturn/stop_worker.go:293`, `internal/mcp/recovery_worker.go:265`), so the recovery job is retried without ever recording `runtime_stopped_at` or settling the recovery barrier.
-3. If mutation reconciliation exhausts after that closure, `AcknowledgeAgentTurnMutationReconciliationFailure` dereferences the nil current Attempt at `internal/store/mutation_recovery.go:405` and panics inside the recovery worker.
+Characterization and code reading of closure during pending expired-execution recovery show the following current behavior.
+
+1. Recovery acknowledgments fail while the Workflow is still `CLOSING`.
+   `settleAgentTurnRecoveryTx` reduces a `TurnSettledEvent`, which is illegal in `CLOSING` (`internal/workflow/validation.go:265-266`), so `AcknowledgeRecoveredRuntimeStopped` without unsettled mutations returns `ErrAgentTurnSettlementRejected` (disposition `ILLEGAL`) and rolls back the acknowledgment.
+   `AgentTurnMutationReconciliationExhausted` is also illegal in `CLOSING` (`:285-286`), so mutation-reconciliation exhaustion fails its decision validation and returns `ErrAgentTurnRecoveryFenceLost` (`internal/store/mutation_recovery.go:423-428`).
+2. Closure settlement does not wait for the recovery barriers.
+   `RecoverExpiredAgentTurn` deactivates the Turn, so the closure barrier has no source Turn and `CompleteClosureSettlement` (`internal/store/workflow_acknowledgements.go:1026`) completes immediately, makes the Workflow `CLOSED`, and schedules Assignment collection while the stop and mutation barriers are unacknowledged.
+   `AuthorizeAssignmentCollection` (`internal/store/retention.go:351-388`) does not check for pending recovery either.
+3. After `CLOSED`, `settleAgentTurnRecoveryTx` finds no current Attempt (`internal/store/settlement.go:436-441`), so a stop acknowledgment without unsettled mutations and `CompleteAgentTurnMutationReconciliation` return `ErrAgentTurnRecoveryFenceLost`; `runtime_stopped_at` and the recovery settlement are never recorded.
+4. The stop path crash-loops the process.
+   `StopWorker.Run` returns on a stale fence (`internal/agentturn/stop_worker.go:268-270`, classified at `:292`), and `runServices` (`cmd/omnigrex/main.go:858-872`) then cancels every service, so the process exits.
+   After restart the stop job is reclaimed when its lease expires, and `continueIrreversibleJobAfterExhaustionTx` (`internal/store/safety_handoffs.go:112-153`) keeps raising `max_attempts` while `recovery_settled_at IS NULL`, so the loop never ends.
+5. The mutation path retries forever or crashes.
+   `RecoveryWorker.Run` reports the error and keeps polling (`internal/mcp/recovery_worker.go:236-256`; the stale fence is classified at `:264`); reclaim and the same `max_attempts` extension retry the job indefinitely.
+   If the job reaches its failure acknowledgment after `CLOSED`, `AcknowledgeAgentTurnMutationReconciliationFailure` dereferences the nil current Attempt at `internal/store/mutation_recovery.go:405` and panics in the worker goroutine, which exits the process; reclaim after restart repeats the panic.
+6. A reopened and retriggered Workflow stays stuck, because preparation rejects every new Turn while any recovery barrier of the Workflow is unsettled (`internal/store/preparation.go:377-386`), and that barrier can no longer settle.
 
 This contradicts plan sections 6.5 and 7.4: closure must not settle past required stop and mutation barriers, and closure retires recovery-pending results only with their recorded technical proofs.
 S1 does not change production behavior.
-The fix belongs with the slice that owns closure of recovery-pending results (S8, or S7 if S8 is folded into it), whose red tests should extend the S1 test past closure settlement and the recovery acknowledgments.
-Because item 3 can crash the process, the orchestrator may prefer a separate minimal fix before S6.
+The fix is a required separate slice, S1b, that must merge before S6; it is not optional and not deferred to S8.
+S1b starts with red tests that extend `TestIssueClosureDuringPendingExecutionRecoveryKeepsRecoveryBarriersThroughClosureTransition` through recovery acknowledgment in `CLOSING`, closure settlement, Assignment collection, mutation-reconciliation exhaustion, and reopen with retrigger, and it must also show that neither worker exits or panics.
 
 ## 3. Legacy reducer and settlement-policy inventory
 
@@ -150,17 +167,35 @@ The tables list every reducer call (`Reduce`, `DefinitionCompatible`, `Definitio
 | `internal/store/mutation_recovery.go:504` | `CompleteAgentTurnMutationReconciliation` | Mutation acknowledgment invokes `settleAgentTurnRecoveryTx` | `internal/mcp/recovery_worker.go:205` | S7 |
 | `internal/store/mutation_recovery.go:405-414`, persisted at `:429`, then `:460` | `AcknowledgeAgentTurnMutationReconciliationFailure` | Mutation-recovery exhaustion reduces to Human Handoff, then invokes `settleAgentTurnRecoveryTx` | `internal/mcp/recovery_worker.go:125` | S7 (worker publishes the failure fact; legacy handler keeps Human Handoff policy) |
 | `internal/store/turns.go:944` | `CompleteAgentTurnRecovery` | Read-only check that recovery settled | `internal/mcp/recovery_worker.go:137`, `:208` | S7 (observe publication instead of settlement) |
-| `internal/store/mutation_recovery.go:116` via `continueIrreversibleJobAfterExhaustionTx` (`internal/store/safety_handoffs.go:97`) | `AcknowledgeRecoveredRuntimeStopFailure` | Stop exhaustion keeps authority and may schedule a safety Human Handoff | `internal/agentturn/stop_worker.go:146` | S7 (keep; verify with pending result) |
+| `internal/store/mutation_recovery.go:138` via `continueIrreversibleJobAfterExhaustionTx` (`internal/store/safety_handoffs.go:97`) | `AcknowledgeRecoveredRuntimeStopFailure` | Stop exhaustion keeps authority and may schedule a safety Human Handoff | `internal/agentturn/stop_worker.go:146` | S7 (keep; verify with pending result) |
 | `internal/store/terminal_revalidation.go:155`, `:170`, `:173`, `:240`, persisted at `:273` | `applyTerminalRevalidation` via `SettleTerminalRevalidation`, `CompleteTerminalRevalidationHandoff` | Revalidation reduction and handoff | `internal/agentturn/terminal_corroboration_worker.go:233`, `:313` | S7 |
 | `internal/store/terminal_revalidation.go:390`, `:393` | `RedirectRevalidationToFreshTurn` | Direct redirect scheduling of a fresh Turn | `internal/agentturn/terminal_corroboration_worker.go:289` | S7 |
-| `internal/store/workflow_acknowledgements.go:1107`, persisted at `:1148` | `CompleteClosureSettlement` | Closure reduction, retention scheduling | `internal/workflowaction/closure_workers.go:202`, `:232` | S6 (live pending result), S8 (recovery-pending result; section 2.1 defect) |
+| `internal/store/workflow_acknowledgements.go:1107`, persisted at `:1148` | `CompleteClosureSettlement` | Closure reduction, retention scheduling | `internal/workflowaction/closure_workers.go:202`, `:232` | S1b (wait for pending recovery barriers; section 2.1), S6 (live pending result), S8 (recovery-pending result) |
+| `internal/store/retention.go:351-388` | `AuthorizeAssignmentCollection` | Irrevocable collection authorization; does not check pending recovery or pending results | `internal/retention/worker.go:126` | S1b (pending recovery), S6 (pending result evidence) |
 | `internal/store/retention.go:485`, persisted at `:522` | `FinalizeAssignmentCollection` | Retention completion reduction | `internal/retention/worker.go:139` | S6 (protect pending-result evidence) |
 | `internal/store/workflow_action_failures.go:80`, `:265` | `applyWorkflowActionExhaustionTx` via `ApplyNextWorkflowActionFailureEscalation` | Action exhaustion reduction to Human Handoff | `internal/workflowaction/failure_worker.go:51` | S8 (integrate result-delivery failure) |
 | `internal/store/turns.go:460` | `BeginAgentTurnRecovery` | No reducer; live handoff into recovery | `internal/agentturn/execution_worker.go:817` | S7, moved in S9 |
 | `internal/store/turns.go:674`, `:712`; `internal/store/startup_recovery.go:36`, `:128` | `RecoverExpiredAgentTurn`, `recoverExpiredAgentTurnTx`, `ClaimAndRecoverExpiredAgentTurn`, `FenceDuplicateAgentTurnRuntime` | No reducer; enqueue stop and mutation jobs | `internal/startup/reconciler.go:109`, `:204`, `:218`; `internal/startup/monitor.go:52` | S6 (recognize a published pending result), moved in S9 |
 | `internal/store/workflow.go:1540-1590` | definition-incompatible handoff inside event application | Calls `recoverExpiredAgentTurnTx` and sets `DEFINITION_HANDOFF` continuation | event intake | S7 (keep continuation through publication) |
 
-### 3.2 Legacy paths retained in phase one
+### 3.2 Human Handoff policy reached from lifecycle paths
+
+These paths decide a safety or failure Human Handoff without a reducer call, or reach the reducer only through a later escalation job.
+They run inside job claiming and failure acknowledgment, so every worker reaches them.
+
+| Location | Function | Decision made | Lifecycle caller | Slice |
+| --- | --- | --- | --- | --- |
+| `internal/store/safety_handoffs.go:97-158` | `continueIrreversibleJobAfterExhaustionTx` | For exhausted closure stop or settlement, collection, stop-stale-runtime, and mutation-reconciliation jobs: enqueue a safety Human Handoff (`enqueueSafetyHandoffTx`, `:146`) and raise `max_attempts` so the job continues; for recovery jobs this keys on `recovery_settled_at IS NULL` | all callers below | S1b (closed Workflow), S7 (recovery jobs publish instead of settle), S8 (closure) |
+| `internal/store/jobs.go:330` | `reclaimExpiredJobsTx` from `ClaimJobKind` | Lease-expired final attempt of an irreversible job continues with a safety Human Handoff | every worker's `ClaimJobKind` | S1b, S7, S8 |
+| `internal/store/jobs.go:347`, `internal/store/workflow_action_failures.go:358-385` | `reclaimExpiredJobsTx` to `exhaustExpiredWorkflowActionTx` to `requestWorkflowActionFailureEscalationTx` (`:128`) | Lease-expired final attempt of an exhaustion-aware Workflow action records a failure escalation for the Human Handoff reducer path (`:265`) | every worker's `ClaimJobKind` | S8 (integrate result-delivery failure) |
+| `internal/store/mutation_recovery.go:138` | `AcknowledgeRecoveredRuntimeStopFailure` | Stop-recovery exhaustion continues with a safety Human Handoff | `internal/agentturn/stop_worker.go:146` | S1b, S7 |
+| `internal/store/workflow_acknowledgements.go:916` | `acknowledgeClosureActionFailure` via `AcknowledgeClosureActionFailure`, `AcknowledgeClosureSettlementWait` | Closure stop or settlement exhaustion continues with a safety Human Handoff | `internal/workflowaction/closure_workers.go:138`, `:193` | S8 |
+| `internal/store/retention.go:112`, `:120` | `AcknowledgeAssignmentCollectionFailure` | Invalid cleanup targets create a terminal safety Human Handoff; collection exhaustion continues with a safety Human Handoff | `internal/retention/worker.go:119` | S6 (pending-result evidence), S8 |
+| `internal/store/workflow_acknowledgements.go:74` | `AcknowledgePendingEventReconciliationFailure` | Pending-event reconciliation failure escalation | pending-event reconciliation worker | Retained; S6 verifies pending-result exclusion |
+| `internal/store/workflow_github_effects.go:447` | `acknowledgeWorkflowGitHubEffect` | GitHub effect exhaustion escalation | GitHub effect workers | Retained |
+
+
+### 3.3 Legacy paths retained in phase one
 
 These stay in the legacy coordinator and SQL.
 Slices S6 and S8 add pending-result interaction tests for them but do not move them.
@@ -182,12 +217,13 @@ Slices S6 and S8 add pending-result interaction tests for them but do not move t
 | --- | --- | --- |
 | `internal/agentturn/runtime.go:106`, `:145`, `:209-210`, `:225`, `:271` | Launcher defaults to the built-in catalog and looks up the Role policy at launch | S2 (explicit grant), S4 (materializer returns checked policy), S9 (moved) |
 | `internal/agentturn/execution_worker.go:97`, `:132`, `:179-184`, `:194` | Worker validates Definition Roles against the catalog | S4, S9 |
+| `internal/agentturn/execution_worker.go:405` | Worker passes the catalog to `BuildEventEnvelope` | S4 (`PromptPreparer`) |
 | `internal/agentturn/execution_worker.go:274`, `:305` | Role credential authority for launch credentials and the Reviewer pre-launch check | S9 (behind a trusted resource adapter) |
 | `internal/agentturn/stop_worker.go:51`, `:69`, `:91-92`, `:97` | Stored but never read | S9 (remove with the move) |
 | `internal/agentturn/envelope.go:83-84` | `BuildEventEnvelope` reads Role policy for the prompt | S4 (`PromptPreparer`) |
 | `internal/runtime/pi/turn.go:73` | Pi builds a one-Role catalog from the request | S4 |
 | `internal/runtime/pi/diagnostic.go:33`, `:43` | Diagnostic fixture Profile | S4 |
-| `internal/mcp/gateway.go:105`, `:248`, `:291-294`, `:347`, `:355` | Gateway defaults the catalog, validates tool names, and selects the Role grant at `Register` | S2 (zero grant), S5 (compiled grant input) |
+| `internal/mcp/gateway.go:105`, `:248`, `:291-294`, `:347`, `:355`, `:366`, `:1585` | Gateway defaults the catalog, validates tool names, selects the Role grant at `Register`, and lists tools through `toolsForScope` at registration and `tools/list` | S2 (zero grant), S5 (compiled grant input) |
 | `internal/mcp/tools.go:140-141`, `:204`, `:249-254` | `capabilitiesForRole`, `toolsForScope` (empty `AllowedTools` expands to the Role grant), `validatePolicyTools` | S2, S5 |
 | `internal/mcp/backend.go:143`, `:159`, `:200-206`, `:215`, `:777`, `:1402`, `:1476` | `submitReview`, `validateInvocation`, `credential` select Role credential authority | S5, S7a |
 | `internal/mcp/reconciler.go:63`, `:74`, `:86-93`, `:620`, `:649` | `credentialForTool`, `validReconciliationScope`, including `retiredRoleRecoveryAuthority` | S7a (keep the retired-Role exception) |
@@ -242,7 +278,9 @@ var ErrAuthorityLost = errors.New("execution authority lost")
 ```
 
 S3 builds its Session ports on top of `AuthorityFence`, for example `ReserveRuntime(ctx)`, `BindRuntime(ctx, agent.Ready)`, `MarkStateInitialized(ctx, StateRef)`, and `ValidatePromptFence(ctx, runtimeSessionID)`, all bound to the same authority.
-S5 builds the registration-bound ledger on the same fence, so `ValidateTurnFence(ctx, lease)` becomes `fence.Validate(ctx)` and per-Session serialization keys on `Authority().Key.AgentSessionID`.
+S5 builds the registration-bound ledger on the same fence, and per-Session serialization keys on `Authority().Key.AgentSessionID`.
+`fence.Validate(ctx)` is only for standalone checks, such as the gateway's periodic mutation-fence check and Session preparation steps that write nothing.
+Mutating ledger and Session operations (reserve, start, complete, fail, mark unknown, record read, bind runtime) must re-check the complete authority inside their own transaction, as `ReserveMutation` and `StartMutation` do today; a prior `Validate` call is never a substitute.
 `TokenScope.Lease` is replaced by the bound fence and ledger in S5, not by exporting the lease.
 The PostgreSQL binding for both slices is one adapter that wraps `store.Store.ValidateTurnFence` with a privately held `store.AgentTurnLease` and maps `store.ErrAgentTurnFenceLost` to `ErrAuthorityLost`.
 No production code for these contracts is added in S1; whichever of S3 and S5 lands first adds them with its red dependency test.
