@@ -17,9 +17,10 @@ CREATE TABLE agent_turn_requests (
     cancellation_requested_at timestamp with time zone
 );
 
--- A request cancelled before its execution was claimed publishes its
--- cancelled technical result without any execution. Its checkpoint has no
--- execution provenance; every other checkpoint keeps all of it.
+-- A neutral request cancelled before its execution was claimed publishes
+-- its cancelled technical result without any execution. Its checkpoint has
+-- no execution provenance; every other checkpoint, and every checkpoint on
+-- the legacy route, keeps all of it.
 ALTER TABLE agent_turn_results
     ALTER COLUMN execution_job_id DROP NOT NULL,
     ALTER COLUMN execution_job_attempt_number DROP NOT NULL,
@@ -34,7 +35,8 @@ ALTER TABLE agent_turn_results ADD CONSTRAINT agent_turn_results_execution_shape
     OR (execution_job_id IS NULL AND execution_job_attempt_number IS NULL
         AND execution_job_lease_owner IS NULL AND execution_job_lease_token IS NULL
         AND execution_owner_id IS NULL AND execution_owner_token_sha256 IS NULL
-        AND recovery_job_id IS NULL AND technical->>'prompt_error' = 'CANCELLATION'));
+        AND recovery_job_id IS NULL AND technical->>'prompt_error' = 'CANCELLATION'
+        AND route <> 'LEGACY_WORKFLOW'));
 
 -- Every consumption of a result, on every route, is acknowledged under the
 -- delivery lease of its result-ready job with one consumption receipt. The
@@ -54,10 +56,13 @@ CREATE TABLE agent_turn_result_receipts (
 );
 
 -- A recovered result consumed on a non-legacy route settles its recovery
--- without any Workflow policy.
+-- without any Workflow policy. Legacy Turns never settle that way.
 ALTER TABLE agent_turns DROP CONSTRAINT agent_turns_recovery_continuation_check;
 ALTER TABLE agent_turns ADD CONSTRAINT agent_turns_recovery_continuation_check CHECK
     (recovery_continuation IN ('PENDING_INFRASTRUCTURE_FAILURE', 'INFRASTRUCTURE_FAILURE_APPLIED',
                                'MUTATION_RECONCILIATION_HANDOFF_APPLIED', 'WORKFLOW_DEFINITION_HANDOFF_APPLIED',
                                'TERMINAL_CORROBORATION_PENDING', 'TERMINAL_CORROBORATION_APPLIED',
                                'CLOSURE_CANCELLED', 'RESULT_CONSUMED'));
+ALTER TABLE agent_turns ADD CONSTRAINT agent_turns_result_consumed_route_check CHECK
+    (recovery_continuation IS DISTINCT FROM 'RESULT_CONSUMED'
+        OR result_route IS NOT NULL AND result_route <> 'LEGACY_WORKFLOW');

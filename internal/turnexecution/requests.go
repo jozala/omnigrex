@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -27,7 +28,10 @@ type TurnRequest struct {
 	// Intent is the canonical logical intent: opaque application input
 	// references and provenance, as a JSON object.
 	Intent json.RawMessage
-	// Capabilities is the explicit requested capability grant.
+	// Capabilities is the explicit requested capability grant. A grant is a
+	// set: its order is not significant, so canonicalization sorts it and a
+	// request repeated with the same names in another order is the same
+	// request. Names must be unique.
 	Capabilities []string
 	// Route is the registered result route, bound at admission.
 	Route ResultRoute
@@ -142,6 +146,7 @@ func Canonicalize(request TurnRequest) (CanonicalTurnRequest, error) {
 		seen[capability] = true
 		capabilities = append(capabilities, capability)
 	}
+	slices.Sort(capabilities)
 	canonical := TurnRequest{
 		ID: request.ID, SessionID: request.SessionID, Intent: intent, Capabilities: capabilities, Route: request.Route,
 	}
