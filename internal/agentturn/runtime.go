@@ -416,7 +416,6 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 	resources.lease = refreshedLease
 
 	registration, err := launcher.gateway.Register(legacyworkflow.Scope{
-		RuntimeProfileName: execution.Participant.RuntimeProfileName, RuntimeProfileVersion: execution.Participant.RuntimeProfileVersion,
 		Lease: request.Lease, WorkflowID: execution.WorkflowID, Role: execution.Participant.Role,
 		Repository: mcp.RepositoryScope{ID: execution.Repository.ID, Owner: execution.Repository.Owner, Name: execution.Repository.Name},
 		Issue:      mcp.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number}, PullRequest: pullRequest,

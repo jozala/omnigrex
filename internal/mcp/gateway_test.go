@@ -20,6 +20,7 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/role"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
@@ -2123,6 +2124,25 @@ func (fake *fakeStore) ValidateTurnFence(_ context.Context, lease store.AgentTur
 	fake.validations++
 	fake.validationLeases = append(fake.validationLeases, lease)
 	return fake.validateErr
+}
+
+// AgentTurnAuthority binds a fence that validates through the fake and
+// classifies fence loss exactly as the store's Agent Turn fence does.
+func (fake *fakeStore) AgentTurnAuthority(lease store.AgentTurnLease) (execution.AuthorityFence, error) {
+	return fakeTurnFence{store: fake, lease: lease}, nil
+}
+
+type fakeTurnFence struct {
+	store *fakeStore
+	lease store.AgentTurnLease
+}
+
+func (fence fakeTurnFence) Authority() execution.TurnAuthority {
+	return execution.TurnAuthority{Key: fence.lease.ExecutionKey(), ControlRevision: fence.lease.ControlRevision}
+}
+
+func (fence fakeTurnFence) Validate(ctx context.Context) error {
+	return store.AuthorityError(fence.store.ValidateTurnFence(ctx, fence.lease))
 }
 
 func (fake *fakeStore) validationCount() int {

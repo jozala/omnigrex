@@ -17,21 +17,19 @@ import (
 // Scope is the legacy per-Turn authority: the fenced Agent Turn lease, the
 // Workflow Role, and the GitHub resource scope of the Turn.
 type Scope struct {
-	RuntimeProfileName    string
-	RuntimeProfileVersion string
-	Lease                 store.AgentTurnLease
-	WorkflowID            string
-	Role                  workflow.Role
-	Repository            mcp.RepositoryScope
-	Issue                 mcp.IssueScope
-	PullRequest           *mcp.PullRequestScope
-	Branch                string
-	BranchExists          bool
-	RecoveredPublication  bool
-	DefaultBranch         string
-	HeadSHA               string
-	AllowedTools          []string
-	ExpiresAt             time.Time
+	Lease                store.AgentTurnLease
+	WorkflowID           string
+	Role                 workflow.Role
+	Repository           mcp.RepositoryScope
+	Issue                mcp.IssueScope
+	PullRequest          *mcp.PullRequestScope
+	Branch               string
+	BranchExists         bool
+	RecoveredPublication bool
+	DefaultBranch        string
+	HeadSHA              string
+	AllowedTools         []string
+	ExpiresAt            time.Time
 }
 
 func (Scope) String() string   { return "legacy MCP token scope" }
@@ -108,10 +106,7 @@ func (registrar *Registrar) Register(scope Scope) (mcp.Registration, error) {
 	if err != nil {
 		return mcp.Registration{}, err
 	}
-	ports, ok := portsFor(ledger)
-	if !ok {
-		return mcp.Registration{}, fmt.Errorf("%w: legacy Turn ports", mcp.ErrInvalidConfiguration)
-	}
+	key := ledger.Authority().Key
 	var profile struct {
 		Name  string `json:"name"`
 		Model string `json:"model"`
@@ -127,10 +122,10 @@ func (registrar *Registrar) Register(scope Scope) (mcp.Registration, error) {
 		pullRequest = &clone
 	}
 	return registrar.gateway.Register(mcp.TokenScope{
-		Ledger: ledger, Ports: ports, AllowedTools: slices.Clone(scope.AllowedTools), ExpiresAt: scope.ExpiresAt,
+		Ledger: ledger, Ports: ledger.ports(), AllowedTools: slices.Clone(scope.AllowedTools), ExpiresAt: scope.ExpiresAt,
 		ProviderAuthEntitled: strings.HasPrefix(profile.Model, "openai/"),
 		Scope: mcp.ToolScope{
-			RuntimeProfileName: scope.RuntimeProfileName, RuntimeProfileVersion: scope.RuntimeProfileVersion,
+			RuntimeProfileName: key.RuntimeProfileName, RuntimeProfileVersion: key.RuntimeProfileVersion,
 			WorkflowID: scope.WorkflowID, Stage: string(scope.Lease.Stage), Role: scope.Role,
 			AgentProfileName: profile.Name, RoleDisplayName: displayName,
 			Repository: scope.Repository, Issue: scope.Issue, PullRequest: pullRequest,

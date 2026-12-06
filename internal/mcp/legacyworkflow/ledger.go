@@ -18,10 +18,12 @@ import (
 	"github.com/jozala/omnigrex/internal/store"
 )
 
-// Store is the lease-fenced durable Turn state of the legacy binding.
+// Store is the lease-fenced durable Turn state of the legacy ledger.
 // *store.Store implements it and every optional port interface below.
 type Store interface {
-	ValidateTurnFence(context.Context, store.AgentTurnLease) error
+	// AgentTurnAuthority binds the lease's execution authority, shared with
+	// the Session fence of the same execution.
+	AgentTurnAuthority(store.AgentTurnLease) (execution.AuthorityFence, error)
 	ReserveMutation(context.Context, store.AgentTurnLease, store.MutationSpec) (store.MutationReservation, error)
 	AcknowledgeMutationReplay(context.Context, store.AgentTurnLease, string, store.MutationSpec) error
 	StartMutation(context.Context, store.AgentTurnLease, string) (store.MutationReservation, error)
@@ -72,9 +74,11 @@ type (
 	}
 )
 
-// binding is the registration-bound ledger and application ports of one
-// Agent Turn lease. Every operation runs under the lease's durable fence.
-type binding struct {
+// TurnLedger is the registration-bound ledger of one Agent Turn lease. Its
+// authority is the store's Agent Turn fence, and every operation runs under
+// that fence.
+type TurnLedger struct {
+	fence execution.AuthorityFence
 	lease store.AgentTurnLease
 	db    Store
 
@@ -83,28 +87,25 @@ type binding struct {
 }
 
 // String and GoString keep the lease's owner token out of formatted output.
-func (*binding) String() string   { return "legacy Agent Turn ledger" }
-func (*binding) GoString() string { return "legacyworkflow.binding{<lease redacted>}" }
+func (*TurnLedger) String() string   { return "legacy Agent Turn ledger" }
+func (*TurnLedger) GoString() string { return "legacyworkflow.TurnLedger{<lease redacted>}" }
 
-// turnPorts is the application view of one binding that capabilities
+// turnPorts is the application view of one TurnLedger that capabilities
 // receive. It deliberately exposes no Ledger method, so a capability cannot
 // reserve, settle, or record outside the gateway's per-Session serialization
 // and drain.
-type turnPorts struct{ ledger *binding }
+type turnPorts struct{ ledger *TurnLedger }
 
 func (turnPorts) String() string   { return "legacy Agent Turn ports" }
 func (turnPorts) GoString() string { return "legacyworkflow.turnPorts{<lease redacted>}" }
 
-// portsFor returns the application ports of a ledger created by NewLedger.
-func portsFor(ledger mcp.Ledger) (turnPorts, bool) {
-	bound, ok := ledger.(*binding)
-	return turnPorts{ledger: bound}, ok
-}
+// ports returns the capability view of this ledger.
+func (ledger *TurnLedger) ports() turnPorts { return turnPorts{ledger: ledger} }
 
 func (p turnPorts) Authority() execution.TurnAuthority { return p.ledger.Authority() }
 
 var (
-	_ mcp.Ledger                    = (*binding)(nil)
+	_ mcp.Ledger                    = (*TurnLedger)(nil)
 	_ mcp.TurnPorts                 = turnPorts{}
 	_ mcp.PublicationReadPorts      = turnPorts{}
 	_ mcp.PublicationTipPorts       = turnPorts{}
@@ -129,27 +130,26 @@ var (
 	_ planningCompletionStore = (*store.Store)(nil)
 )
 
-// NewLedger binds the durable ledger of one Agent Turn lease.
-func NewLedger(database Store, lease store.AgentTurnLease) (mcp.Ledger, error) {
-	if database == nil || lease.ID == "" || lease.AgentParticipantID == "" || lease.AgentSessionID == "" || lease.ExecutionEpoch <= 0 {
+// NewLedger binds the durable ledger of one Agent Turn lease to the store's
+// Agent Turn fence.
+func NewLedger(database Store, lease store.AgentTurnLease) (*TurnLedger, error) {
+	if database == nil {
 		return nil, fmt.Errorf("%w: legacy Turn ledger", mcp.ErrInvalidConfiguration)
 	}
-	return &binding{lease: lease, db: database, records: make(map[string]store.MutationReservation)}, nil
-}
-
-func (b *binding) Authority() execution.TurnAuthority {
-	return execution.TurnAuthority{
-		Key: execution.Key{
-			AssignmentID: b.lease.AgentParticipantID, AgentSessionID: b.lease.AgentSessionID,
-			AgentTurnID: b.lease.ID, ExecutionEpoch: b.lease.ExecutionEpoch,
-		},
-		ControlRevision: b.lease.ControlRevision,
+	fence, err := database.AgentTurnAuthority(lease)
+	if err != nil {
+		return nil, fmt.Errorf("%w: legacy Turn ledger: %w", mcp.ErrInvalidConfiguration, err)
 	}
+	key := fence.Authority().Key
+	if key.AgentTurnID == "" || key.AssignmentID == "" || key.AgentSessionID == "" || key.ExecutionEpoch <= 0 {
+		return nil, fmt.Errorf("%w: legacy Turn ledger", mcp.ErrInvalidConfiguration)
+	}
+	return &TurnLedger{fence: fence, lease: lease, db: database, records: make(map[string]store.MutationReservation)}, nil
 }
 
-func (b *binding) Validate(ctx context.Context) error {
-	return ledgerError(b.db.ValidateTurnFence(ctx, b.lease))
-}
+func (b *TurnLedger) Authority() execution.TurnAuthority { return b.fence.Authority() }
+
+func (b *TurnLedger) Validate(ctx context.Context) error { return ledgerError(b.fence.Validate(ctx)) }
 
 // ledgerError maps durable Store outcomes to the neutral ledger contract,
 // keeping the original chain for diagnostics.
@@ -157,8 +157,8 @@ func ledgerError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, store.ErrAgentTurnFenceLost) {
-		return fmt.Errorf("%w: %w", execution.ErrAuthorityLost, err)
+	if err = store.AuthorityError(err); errors.Is(err, execution.ErrAuthorityLost) {
+		return err
 	}
 	for _, mapping := range []struct{ from, to error }{
 		{store.ErrMutationOperationConflict, mcp.ErrMutationOperationConflict},
@@ -180,7 +180,7 @@ func mutationSpec(request mcp.MutationRequest) store.MutationSpec {
 	}
 }
 
-func (b *binding) ReserveMutation(ctx context.Context, request mcp.MutationRequest) (mcp.MutationReservation, error) {
+func (b *TurnLedger) ReserveMutation(ctx context.Context, request mcp.MutationRequest) (mcp.MutationReservation, error) {
 	record, err := b.db.ReserveMutation(ctx, b.lease, mutationSpec(request))
 	if err != nil {
 		var rejection *store.MutationReservationRejection
@@ -221,28 +221,28 @@ func admissionRejection(tool string, rejection *store.MutationReservationRejecti
 	return mapped
 }
 
-func (b *binding) AcknowledgeReplay(ctx context.Context, sourceID string, request mcp.MutationRequest) error {
+func (b *TurnLedger) AcknowledgeReplay(ctx context.Context, sourceID string, request mcp.MutationRequest) error {
 	return ledgerError(b.db.AcknowledgeMutationReplay(ctx, b.lease, sourceID, mutationSpec(request)))
 }
 
-func (b *binding) StartMutation(ctx context.Context, id string) error {
+func (b *TurnLedger) StartMutation(ctx context.Context, id string) error {
 	_, err := b.db.StartMutation(ctx, b.lease, id)
 	return ledgerError(err)
 }
 
-func (b *binding) CompleteMutation(ctx context.Context, id string, result json.RawMessage) error {
+func (b *TurnLedger) CompleteMutation(ctx context.Context, id string, result json.RawMessage) error {
 	return ledgerError(b.db.CompleteMutation(ctx, b.lease, id, result))
 }
 
-func (b *binding) FailMutation(ctx context.Context, id string, cause error) error {
+func (b *TurnLedger) FailMutation(ctx context.Context, id string, cause error) error {
 	return ledgerError(b.db.FailMutation(ctx, b.lease, id, cause))
 }
 
-func (b *binding) MarkMutationUnknown(ctx context.Context, id string, cause error) error {
+func (b *TurnLedger) MarkMutationUnknown(ctx context.Context, id string, cause error) error {
 	return ledgerError(b.db.MarkMutationUnknown(ctx, b.lease, id, cause))
 }
 
-func (b *binding) RecordRead(ctx context.Context, read mcp.ReadEvidence) error {
+func (b *TurnLedger) RecordRead(ctx context.Context, read mcp.ReadEvidence) error {
 	_, err := b.db.RecordReadInvocation(ctx, b.lease, store.ReadInvocation{
 		ToolName: read.ToolName, Request: read.Request, Result: read.Result, LastError: read.LastError,
 		StartedAt: read.StartedAt, FinishedAt: read.FinishedAt,
@@ -251,7 +251,7 @@ func (b *binding) RecordRead(ctx context.Context, read mcp.ReadEvidence) error {
 }
 
 // ReplaySource returns the complete legacy record of a reservation that this
-// binding returned, including its publication evidence.
+// ledger returned, including its publication evidence.
 func (p turnPorts) ReplaySource(id string) (store.MutationReservation, bool) {
 	p.ledger.mutex.Lock()
 	defer p.ledger.mutex.Unlock()
