@@ -420,6 +420,23 @@ func (runtime *contractRuntime) Configure(_ context.Context, preparation turnlau
 	}, nil
 }
 
+// ObserveKeyExit, EnsureKeyStopped, and EnsureKeyAbsent are the exact-key
+// runtime cleaner of the real StopWorker during expired-execution recovery.
+func (runtime *contractRuntime) ObserveKeyExit(_ context.Context, key execution.Key) (execution.ExitObservation, error) {
+	runtime.record("recovery-observe", key)
+	return execution.ExitObservation{Resource: execution.Ref("process-" + key.AgentTurnID), Exited: true}, nil
+}
+
+func (runtime *contractRuntime) EnsureKeyStopped(_ context.Context, key execution.Key) error {
+	runtime.record("recovery-stop", key)
+	return nil
+}
+
+func (runtime *contractRuntime) EnsureKeyAbsent(_ context.Context, key execution.Key) error {
+	runtime.record("recovery-absent", key)
+	return nil
+}
+
 type contractEngine struct {
 	runtime *contractRuntime
 	ledger  execution.Ledger
@@ -917,6 +934,33 @@ func (fixture *contractPlatform) worker(options contractOptions) *turnexecution.
 		fixture.t.Fatalf("NewExecutionWorker() error = %v", err)
 	}
 	return worker
+}
+
+// stopWorker is the real stale-runtime recovery worker over the memory
+// platform's stop jobs and the controlled runtime.
+func (fixture *contractPlatform) stopWorker() *turnexecution.StopWorker {
+	fixture.t.Helper()
+	worker, err := turnexecution.NewStopWorker(fixture.platform, fixture.runtime, fixture.runtime, turnexecution.StopWorkerConfig{
+		ClaimOwner: "contract-stop-worker", LeaseDuration: 5 * time.Second, HeartbeatInterval: 500 * time.Millisecond,
+		IdlePollInterval: 10 * time.Millisecond, CleanupRetryInterval: 10 * time.Millisecond,
+	})
+	if err != nil {
+		fixture.t.Fatalf("NewStopWorker() error = %v", err)
+	}
+	return worker
+}
+
+// cancel requests cancellation of requestID and requires that a repeated
+// request returns the same acceptance.
+func (fixture *contractPlatform) cancel(requestID, turnID string) {
+	fixture.t.Helper()
+	cancellation, err := fixture.platform.Cancel(context.Background(), requestID)
+	if err != nil || cancellation.RequestID != requestID || cancellation.AgentTurnID != turnID {
+		fixture.t.Fatalf("Cancel(%s) = (%#v, %v), want the accepted cancellation of Turn %s", requestID, cancellation, err, turnID)
+	}
+	if again, err := fixture.platform.Cancel(context.Background(), requestID); err != nil || again != cancellation {
+		fixture.t.Fatalf("repeated Cancel(%s) = (%#v, %v), want the same acceptance %#v", requestID, again, err, cancellation)
+	}
 }
 
 // process runs one ProcessNext call and requires that it executed a Turn.

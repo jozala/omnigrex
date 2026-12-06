@@ -6,10 +6,12 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -33,9 +35,18 @@ import (
 // request whose Session is not that owner's Session is ErrTurnRequestInvalid.
 // Executions are claimed through the existing production claim
 // (ClaimAndAcquireAgentTurn) and bound with AgentTurnExecution.
+//
+// ResultDelivery.Acknowledge is the only consumption mechanism for every
+// route, the legacy route included; the binding may record a neutral
+// consumption receipt beside the legacy settlement or corroboration records
+// committed in the same transaction.
 
 func TestPostgresTurnRequestConformance(t *testing.T) {
 	runTurnRequestConformance(t, newPostgresPlatformHarness)
+}
+
+func TestPostgresCancellationConformance(t *testing.T) {
+	runCancellationConformance(t, newPostgresPlatformHarness)
 }
 
 func TestPostgresTurnExecutionConformance(t *testing.T) {
@@ -105,4 +116,48 @@ func (harness *postgresPlatformHarness) Claim(ctx context.Context, owner string,
 
 func (harness *postgresPlatformHarness) Deliveries() turnexecution.ResultDeliveries {
 	return harness.database.ResultDeliveries()
+}
+
+// TestPostgresLegacyRouteResultsAreDeliveredThroughResultDeliveries requires
+// one delivery path: a live result published by the legacy composition on
+// the legacy route is claimed through the same ResultDeliveries port as every
+// other route, with one owner at a time. How the legacy consumer commits its
+// settlement through Acknowledge is left to the implementation.
+func TestPostgresLegacyRouteResultsAreDeliveredThroughResultDeliveries(t *testing.T) {
+	databases, _ := openPhaseFiveStores(t, 2)
+	database := databases[0]
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	triggerPreparationWorkflow(t, database, ctx, "7c100000-0000-4000-8000-000000000001", "7c100000-0000-4000-8000-000000000002")
+	prepared := prepareTurn(t, database, ctx, claimPreparationJob(t, database, ctx), "legacy-route-profile", "openai/legacy-route")
+	turn := prepared.Turn
+
+	var prompts atomic.Int32
+	worker := newPhaseNineExecutionWorker(t, database, &phaseNineExecutionLauncher{store: database},
+		countingLivePrompter(&prompts, agent.Outcome{Admitted: true, Status: agent.Completed}, nil))
+	if processed, err := worker.ProcessNext(ctx); err != nil || !processed {
+		t.Fatalf("execution ProcessNext() = (%t, %v)", processed, err)
+	}
+	published, err := database.GetAgentTurnResult(ctx, turn.ID, turn.ExecutionEpoch)
+	if err != nil {
+		t.Fatalf("GetAgentTurnResult() error = %v", err)
+	}
+
+	legacyRoute := turnexecution.ResultRoute(store.LegacyAgentTurnResultRoute)
+	delivery, claimed, err := databases[1].ResultDeliveries().ClaimResult(ctx, legacyRoute, "legacy-consumer", time.Minute)
+	if err != nil || !claimed {
+		t.Fatalf("ClaimResult(%s) = (%t, %v), want the legacy live result", legacyRoute, claimed, err)
+	}
+	result := delivery.Result()
+	if result.AgentTurnID != turn.ID || result.ExecutionEpoch != turn.ExecutionEpoch || result.Route != legacyRoute || result.Digest == "" ||
+		result.Technical.PromptResponse == nil || result.Technical.PromptResponse.Status != agent.Completed ||
+		result.Technical.Capture.SHA256 != published.Technical.Capture.SHA256 {
+		t.Fatalf("legacy delivery = %#v, want the published legacy result %#v", result, published)
+	}
+	if duplicate, again, err := database.ResultDeliveries().ClaimResult(ctx, legacyRoute, "legacy-consumer-2", time.Minute); err != nil || again {
+		t.Fatalf("second ClaimResult(%s) = (%#v, %t, %v), want the leased delivery excluded", legacyRoute, duplicate, again, err)
+	}
+	if prompts.Load() != 1 {
+		t.Fatalf("prompts = %d, want exactly one", prompts.Load())
+	}
 }

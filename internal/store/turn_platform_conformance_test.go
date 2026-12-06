@@ -9,10 +9,11 @@ package store_test
 //
 //   - Turn request submission (turnexecution.TurnRequests): idempotent
 //     durable acceptance, conflicting intent, observable rollback of rejected
-//     requests, and lost acknowledgments.
+//     requests, lost acknowledgments, and cancellation requests.
 //   - Turn execution (turnexecution.Turn and the execution claim behind
 //     turnexecution.TurnSource): exact lease/epoch/control authority,
-//     conditional writes, single-writer exclusion, capacity, admission
+//     conditional writes, single-writer exclusion, Session serialization
+//     (ErrSessionBusy), capacity, admission
 //     closure, result publication and its replay, and ownership transfer.
 //   - Result delivery (turnexecution.ResultDeliveries): route binding,
 //     delivery ownership, failed attempts, consumption acknowledgment and its
@@ -112,6 +113,34 @@ func requireNoClaim(t *testing.T, harness platformHarness, limit int, reason str
 	if turn, claimed := claimWithLease(t, harness, "probe-"+uuid.NewString()[:8], time.Minute, limit); claimed {
 		t.Fatalf("Claim() acquired Turn %s, want none: %s", turn.Authority().Key.AgentTurnID, reason)
 	}
+}
+
+// requireSessionBusy requires that a new request identity is refused while
+// the Session has an unfinished Turn; the refusal records nothing.
+func requireSessionBusy(t *testing.T, session platformSession, request turnexecution.TurnRequest, reason string) {
+	t.Helper()
+	if acceptance, err := session.Requests.Submit(context.Background(), request); !errors.Is(err, turnexecution.ErrSessionBusy) {
+		t.Fatalf("Submit(%s) while %s = (%#v, %v), want ErrSessionBusy", request.ID, reason, acceptance, err)
+	}
+}
+
+// requireNextTurn submits a previously refused request once the Session is
+// free and requires that it is accepted as new and is the next claim.
+func requireNextTurn(t *testing.T, harness platformHarness, session platformSession, request turnexecution.TurnRequest) turnexecution.Turn {
+	t.Helper()
+	acceptance := submitPlatform(t, session, request)
+	if acceptance.Existing {
+		t.Fatalf("Submit(%s) after consumption = %#v, want a new request: the refusal recorded nothing", request.ID, acceptance)
+	}
+	turn := claimPlatform(t, harness, "worker-next", 8)
+	if key := turn.Authority().Key; key.AgentTurnID != acceptance.AgentTurnID || key.AgentSessionID != session.ID {
+		t.Fatalf("claim after consumption = %#v, want the next Turn %s", key, acceptance.AgentTurnID)
+	}
+	return turn
+}
+
+func cancelledTechnical() turnexecution.TechnicalResult {
+	return turnexecution.TechnicalResult{PromptError: turnexecution.PromptErrorCancellation, PromptDiagnostic: "cancelled"}
 }
 
 func completedTechnical() turnexecution.TechnicalResult {
@@ -325,6 +354,113 @@ func runTurnRequestConformance(t *testing.T, newHarness platformHarnessFactory) 
 	})
 }
 
+// runCancellationConformance specifies the section 6.5 cancellation request
+// where it is observable through the ports: acceptance and its idempotence,
+// a request cancelled before its claim, an executing Turn that keeps its
+// authority to drain and publish, and a cancellation after publication. How
+// an executing Turn's worker learns of the request is proved end to end by
+// the 11.2 platform contract tests.
+func runCancellationConformance(t *testing.T, newHarness platformHarnessFactory) {
+	ctx := context.Background()
+
+	cancel := func(t *testing.T, session platformSession, acceptance turnexecution.TurnAcceptance) {
+		t.Helper()
+		cancellation, err := session.Requests.Cancel(ctx, acceptance.RequestID)
+		if err != nil || cancellation.RequestID != acceptance.RequestID || cancellation.AgentTurnID != acceptance.AgentTurnID {
+			t.Fatalf("Cancel(%s) = (%#v, %v), want the request's accepted cancellation", acceptance.RequestID, cancellation, err)
+		}
+		if again, err := session.Requests.Cancel(ctx, acceptance.RequestID); err != nil || again != cancellation {
+			t.Fatalf("repeated Cancel(%s) = (%#v, %v), want the same acceptance %#v", acceptance.RequestID, again, err, cancellation)
+		}
+	}
+
+	t.Run("unknown request", func(t *testing.T) {
+		harness := newHarness(t)
+		session := harness.NewSession(t)
+		if cancellation, err := session.Requests.Cancel(ctx, "request-"+uuid.NewString()); !errors.Is(err, turnexecution.ErrTurnRequestInvalid) {
+			t.Fatalf("Cancel() of an unknown request = (%#v, %v), want ErrTurnRequestInvalid", cancellation, err)
+		}
+	})
+
+	t.Run("before claim", func(t *testing.T) {
+		harness := newHarness(t)
+		session := harness.NewSession(t)
+		request := platformRequest(session, "request-"+uuid.NewString(), "count")
+		acceptance := submitPlatform(t, session, request)
+		cancel(t, session, acceptance)
+		requireNoClaim(t, harness, 8, "a request cancelled before its claim is never launched")
+		delivery := awaitDelivery(t, harness, conformanceRoute, "consumer-1")
+		result := delivery.Result()
+		if result.RequestID != request.ID || result.AgentTurnID != acceptance.AgentTurnID || result.Route != conformanceRoute ||
+			result.Technical.PromptResponse != nil || result.Technical.PromptError != turnexecution.PromptErrorCancellation {
+			t.Fatalf("result of a request cancelled before its claim = %#v, want its cancelled ending", result)
+		}
+		if replay := submitPlatform(t, session, request); !replay.Existing || replay.AgentTurnID != acceptance.AgentTurnID {
+			t.Fatalf("replayed Submit() of a cancelled request = %#v, want the existing request", replay)
+		}
+		next := platformRequest(session, "request-"+uuid.NewString(), "next")
+		requireSessionBusy(t, session, next, "the cancelled result is pending consumption")
+		consumeDelivery(t, delivery)
+		cancel(t, session, acceptance)
+		requireNoDelivery(t, harness, conformanceRoute, "cancellation after consumption publishes nothing")
+		requireNextTurn(t, harness, session, next)
+	})
+
+	t.Run("while executing", func(t *testing.T) {
+		harness := newHarness(t)
+		session := harness.NewSession(t)
+		acceptance := submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "count"))
+		turn := claimPlatform(t, harness, "worker-1", 8)
+		if err := turn.OpenMutationAdmission(ctx); err != nil {
+			t.Fatalf("OpenMutationAdmission() error = %v", err)
+		}
+		cancel(t, session, acceptance)
+		// Cancellation is a request, not a fence: the execution keeps its
+		// authority to drain admitted mutations and publish.
+		if err := turn.Validate(ctx); err != nil {
+			t.Fatalf("Validate() after Cancel() error = %v, want authority kept for the drain", err)
+		}
+		// Refresh may surface the cancellation request, never lost authority.
+		if _, err := turn.Refresh(ctx, time.Minute); errors.Is(err, execution.ErrAuthorityLost) {
+			t.Fatalf("Refresh() after Cancel() error = %v, want authority kept for the drain", err)
+		}
+		if err := turn.CloseMutationAdmissionWithPromptEvidence(ctx, "", turnexecution.PromptErrorCancellation); err != nil {
+			t.Fatalf("CloseMutationAdmissionWithPromptEvidence() after Cancel() error = %v", err)
+		}
+		if err := turn.PublishResult(ctx, cancelledTechnical()); err != nil {
+			t.Fatalf("PublishResult() of the cancelled execution error = %v", err)
+		}
+		delivery := requireDelivery(t, harness, conformanceRoute, "consumer-1", time.Minute)
+		if result := delivery.Result(); result.AgentTurnID != acceptance.AgentTurnID || result.Technical.PromptError != turnexecution.PromptErrorCancellation {
+			t.Fatalf("published result = %#v, want the cancelled ending", result)
+		}
+		requireNoDelivery(t, harness, conformanceRoute, "a cancelled execution publishes one result")
+		consumeDelivery(t, delivery)
+	})
+
+	t.Run("after publication", func(t *testing.T) {
+		harness := newHarness(t)
+		session := harness.NewSession(t)
+		acceptance := submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "count"))
+		publishPlatform(t, claimPlatform(t, harness, "worker-1", 8))
+		published := requireDelivery(t, harness, conformanceRoute, "consumer-1", time.Minute)
+		digest := published.Result().Digest
+		if err := published.Release(ctx, errors.New("consumer restarting"), 0); err != nil {
+			t.Fatalf("Release() error = %v", err)
+		}
+		cancel(t, session, acceptance)
+		delivery := awaitDelivery(t, harness, conformanceRoute, "consumer-2")
+		result := delivery.Result()
+		if result.AgentTurnID != acceptance.AgentTurnID || result.Digest != digest ||
+			result.Technical.PromptResponse == nil || result.Technical.PromptError != "" {
+			t.Fatalf("result after a late cancellation = %#v, want the unchanged published result", result)
+		}
+		consumeDelivery(t, delivery)
+		cancel(t, session, acceptance)
+		requireNoDelivery(t, harness, conformanceRoute, "cancellation after consumption publishes nothing")
+	})
+}
+
 func runTurnExecutionConformance(t *testing.T, newHarness platformHarnessFactory) {
 	ctx := context.Background()
 
@@ -416,20 +552,33 @@ func runTurnExecutionConformance(t *testing.T, newHarness platformHarnessFactory
 	t.Run("Session serialization and pending-result exclusion", func(t *testing.T) {
 		harness := newHarness(t)
 		session := harness.NewSession(t)
-		first := submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "first"))
-		turn := claimPlatform(t, harness, "worker-1", 8)
-		second := submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "second"))
-		if second.Existing || second.AgentTurnID == first.AgentTurnID {
-			t.Fatalf("second request = %#v, want its own accepted Turn", second)
+		firstRequest := platformRequest(session, "request-"+uuid.NewString(), "first")
+		first := submitPlatform(t, session, firstRequest)
+		second := platformRequest(session, "request-"+uuid.NewString(), "second")
+		// busy checks one point of the first Turn's life: a new identity is
+		// refused, the existing one still replays, and a conflicting replay
+		// is still a conflict.
+		busy := func(reason string) {
+			t.Helper()
+			requireSessionBusy(t, session, second, reason)
+			if replay := submitPlatform(t, session, firstRequest); !replay.Existing || replay.AgentTurnID != first.AgentTurnID {
+				t.Fatalf("replayed Submit() while %s = %#v, want the existing request", reason, replay)
+			}
+			conflicting := firstRequest
+			conflicting.Capabilities = []string{"counter_increment", "counter_read"}
+			if _, err := session.Requests.Submit(ctx, conflicting); !errors.Is(err, turnexecution.ErrTurnRequestConflict) {
+				t.Fatalf("conflicting Submit() while %s error = %v, want ErrTurnRequestConflict", reason, err)
+			}
 		}
+		busy("the first Turn is accepted and not yet claimed")
+		turn := claimPlatform(t, harness, "worker-1", 8)
+		busy("the first Turn is executing")
 		requireNoClaim(t, harness, 8, "the Session's first Turn is executing")
 		publishPlatform(t, turn)
+		busy("the first result is pending consumption")
 		requireNoClaim(t, harness, 8, "the Session's first result is pending consumption")
 		consumeDelivery(t, requireDelivery(t, harness, conformanceRoute, "consumer-1", time.Minute))
-		next := claimPlatform(t, harness, "worker-2", 8)
-		if next.Authority().Key.AgentTurnID != second.AgentTurnID || next.Authority().Key.AgentSessionID != session.ID {
-			t.Fatalf("next claim = %#v, want the serialized second Turn", next.Authority().Key)
-		}
+		next := requireNextTurn(t, harness, session, second)
 		if next.Authority().Key.ExecutionEpoch <= turn.Authority().Key.ExecutionEpoch {
 			t.Fatalf("execution epochs = %d then %d, want a strictly newer epoch", turn.Authority().Key.ExecutionEpoch, next.Authority().Key.ExecutionEpoch)
 		}
@@ -639,31 +788,30 @@ func runResultDeliveryConformance(t *testing.T, newHarness platformHarnessFactor
 		harness := newHarness(t)
 		session := harness.NewSession(t)
 		published := publishOn(t, harness, session, conformanceRoute)
-		next := submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "next"))
+		next := platformRequest(session, "request-"+uuid.NewString(), "next")
 		failed := requireDelivery(t, harness, conformanceRoute, "consumer-1", time.Minute)
 		if err := failed.Release(ctx, errors.New("evidence temporarily unavailable"), 0); err != nil {
 			t.Fatalf("Release() error = %v", err)
 		}
 		requireAuthorityLostError(t, "released Acknowledge()", failed.Acknowledge(ctx, turnexecution.ConsumptionReceipt{ID: "after-release"}))
+		requireSessionBusy(t, session, next, "a released delivery is not consumed")
 		requireNoClaim(t, harness, 8, "a released delivery is not consumed")
 		retried := awaitDelivery(t, harness, conformanceRoute, "consumer-2")
 		if retried.Result().AgentTurnID != published.AgentTurnID {
 			t.Fatalf("retried delivery = %#v, want the released result", retried.Result())
 		}
 		consumeDelivery(t, retried)
-		if turn := claimPlatform(t, harness, "worker-next", 8); turn.Authority().Key.AgentTurnID != next.AgentTurnID {
-			t.Fatalf("claim after consumption = %#v, want the next Turn", turn.Authority().Key)
-		}
+		requireNextTurn(t, harness, session, next)
 	})
 
 	t.Run("consumption acknowledgment", func(t *testing.T) {
 		harness := newHarness(t)
 		session := harness.NewSession(t)
 		publishOn(t, harness, session, conformanceRoute)
-		next := submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "next"))
+		next := platformRequest(session, "request-"+uuid.NewString(), "next")
 		delivery := requireDelivery(t, harness, conformanceRoute, "consumer-1", time.Minute)
 		receipt := turnexecution.ConsumptionReceipt{ID: "receipt-" + delivery.Result().RequestID}
-		requireNoClaim(t, harness, 8, "the result is pending until its consumption commits")
+		requireSessionBusy(t, session, next, "the result is pending until its consumption commits")
 		if err := delivery.Acknowledge(ctx, receipt); err != nil {
 			t.Fatalf("Acknowledge() error = %v", err)
 		}
@@ -675,26 +823,22 @@ func runResultDeliveryConformance(t *testing.T, newHarness platformHarnessFactor
 			t.Fatalf("conflicting Acknowledge() error = %v, want ErrResultConflict", err)
 		}
 		requireNoDelivery(t, harness, conformanceRoute, "a consumed result is never delivered again")
-		if turn := claimPlatform(t, harness, "worker-next", 8); turn.Authority().Key.AgentTurnID != next.AgentTurnID {
-			t.Fatalf("claim after consumption = %#v, want the next Turn", turn.Authority().Key)
-		}
+		requireNextTurn(t, harness, session, next)
 	})
 
 	t.Run("stale consumption commit rolls back", func(t *testing.T) {
 		harness := newHarness(t)
 		session := harness.NewSession(t)
 		publishOn(t, harness, session, conformanceRoute)
-		next := submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "next"))
+		next := platformRequest(session, "request-"+uuid.NewString(), "next")
 		const lease = 500 * time.Millisecond
 		stale := requireDelivery(t, harness, conformanceRoute, "consumer-1", lease)
 		time.Sleep(3 * lease)
 		current := awaitDelivery(t, harness, conformanceRoute, "consumer-2")
 		requireAuthorityLostError(t, "stale Acknowledge()", stale.Acknowledge(ctx, turnexecution.ConsumptionReceipt{ID: "stale"}))
-		requireNoClaim(t, harness, 8, "the stale consumer's acknowledgment committed nothing")
+		requireSessionBusy(t, session, next, "the stale consumer's acknowledgment committed nothing")
 		consumeDelivery(t, current)
-		if turn := claimPlatform(t, harness, "worker-next", 8); turn.Authority().Key.AgentTurnID != next.AgentTurnID {
-			t.Fatalf("claim after consumption = %#v, want the next Turn", turn.Authority().Key)
-		}
+		requireNextTurn(t, harness, session, next)
 	})
 }
 
@@ -747,6 +891,10 @@ type inertApplication struct{ turnexecution.TurnApplication }
 
 func TestMemoryTurnRequestConformance(t *testing.T) {
 	runTurnRequestConformance(t, newMemoryPlatformHarness)
+}
+
+func TestMemoryCancellationConformance(t *testing.T) {
+	runCancellationConformance(t, newMemoryPlatformHarness)
 }
 
 func TestMemoryTurnExecutionConformance(t *testing.T) {

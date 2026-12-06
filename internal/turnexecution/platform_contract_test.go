@@ -26,8 +26,16 @@ package turnexecution_test
 //	type TurnAcceptance struct { RequestID, AgentTurnID string; Existing bool }
 //	type TurnRequests interface {
 //		Submit(context.Context, TurnRequest) (TurnAcceptance, error)
+//		Cancel(ctx context.Context, requestID string) (TurnCancellation, error) // section 6.5 cancellation request
 //	}
-//	var ErrTurnRequestConflict, ErrTurnRequestInvalid, ErrResultRouteUnregistered, ErrResultConflict error
+//	type TurnCancellation struct { RequestID, AgentTurnID string }
+//	var ErrTurnRequestConflict, ErrTurnRequestInvalid, ErrResultRouteUnregistered, ErrResultConflict, ErrSessionBusy error
+//	type RecoveryEnding struct {
+//		RuntimeOOM, MutationReconciliationExhausted bool
+//		MutationReconciliationDiagnostic          string
+//	}
+//	// TechnicalResult gains Recovery *RecoveryEnding: the technical ending of
+//	// an execution that fenced recovery stopped and reconciled.
 //	type PublishedResult struct {
 //		RequestID, AgentTurnID string
 //		ExecutionEpoch         int64
@@ -48,10 +56,27 @@ package turnexecution_test
 //
 // Same identity and canonically equal intent resolve to the existing request
 // (Existing is true); the same identity with any other Session, intent,
-// capability list, or route is ErrTurnRequestConflict. A request for a
-// Session with an earlier unconsumed Turn is accepted and serialized behind
-// it. Lost delivery authority is execution.ErrAuthorityLost; a replayed
-// publication or acknowledgment that differs is ErrResultConflict.
+// capability list, or route is ErrTurnRequestConflict. Phase one keeps the
+// current one-unfinished-Turn-per-Session serialization (plan sections 6.3
+// and 7.6), and queueing is the coordinator's job: a new request identity for
+// a Session that has an unfinished Turn (accepted and not yet claimed,
+// executing, recovering, or with its result pending consumption) is
+// ErrSessionBusy, creates nothing, and may be retried; once the result is
+// consumed a new request is accepted and runs with a strictly newer execution
+// epoch. Request validation, route registration, and identity replay or
+// conflict are decided before Session availability, so a replay of an
+// existing identity still resolves while the Session is busy. Lost delivery
+// authority is execution.ErrAuthorityLost; a replayed publication or
+// acknowledgment that differs is ErrResultConflict.
+//
+// Cancel records a cancellation request; its acceptance is not proof of
+// completion (section 6.5). It is idempotent per request identity, and an
+// unknown identity is ErrTurnRequestInvalid. A request cancelled before it
+// is claimed is never launched: the platform publishes its cancelled result
+// (PromptErrorCancellation) without a claim. A request cancelled while it
+// executes ends its prompt, drains every admitted mutation, and publishes
+// the cancelled result. A cancellation after publication leaves the
+// published result unchanged.
 //
 // internal/turnexecution/memory (the neutral memory bindings; the S9
 // dependency rules already name this package):
@@ -74,7 +99,10 @@ package turnexecution_test
 //	type Session struct { ParticipantID, SessionID string; Runtime runtimeprofile.Binding }
 //	func (*Platform) ProvisionSession(Session) error // owner record, outside the port contract
 //	// *Platform implements turnexecution.TurnRequests, turnexecution.TurnSource,
-//	// turnexecution.ResultDeliveries, and turnexecution.ExpiredExecutions.
+//	// turnexecution.ResultDeliveries, turnexecution.ExpiredExecutions, and
+//	// turnexecution.StopJobs: recovery fences an expired execution, the real
+//	// StopWorker stops and reconciles it, and its stop acknowledgment
+//	// publishes exactly one recovered result.
 
 import (
 	"context"
@@ -99,6 +127,7 @@ var (
 	_ turnexecution.TurnSource        = (*memory.Platform)(nil)
 	_ turnexecution.ResultDeliveries  = (*memory.Platform)(nil)
 	_ turnexecution.ExpiredExecutions = (*memory.Platform)(nil)
+	_ turnexecution.StopJobs          = (*memory.Platform)(nil)
 	_ memory.Applications             = (*contractCoordinator)(nil)
 )
 
@@ -305,30 +334,43 @@ func TestPlatformSerializesTurnsOfOneSessionUntilTheirResultIsConsumed(t *testin
 	fixture := newContractPlatform(t)
 	worker := fixture.worker(contractOptions{ConcurrencyLimit: 4})
 	release := fixture.counter.block("hold-a")
-	first := fixture.submit(fixture.request("request-a", "alpha", contractIntent{Task: "first", Actions: []contractAction{{Tool: contractIncrement, OperationID: "hold-a", Amount: 1}}}, contractIncrement))
-	second := fixture.submit(fixture.request("request-b", "alpha", contractIntent{Task: "second", Actions: []contractAction{{Tool: contractIncrement, OperationID: "op-b", Amount: 1}}}, contractIncrement))
-	if second.Existing || second.AgentTurnID == first.AgentTurnID {
-		t.Fatalf("second request in the same Session = %#v, want its own accepted Turn", second)
+	firstRequest := fixture.request("request-a", "alpha", contractIntent{Task: "first", Actions: []contractAction{{Tool: contractIncrement, OperationID: "hold-a", Amount: 1}}}, contractIncrement)
+	first := fixture.submit(firstRequest)
+	secondRequest := fixture.request("request-b", "alpha", contractIntent{Task: "second", Actions: []contractAction{{Tool: contractIncrement, OperationID: "op-b", Amount: 1}}}, contractIncrement)
+	// busy requires that the Session refuses a new request identity while
+	// it has an unfinished Turn, and still resolves the existing one.
+	busy := func(reason string) {
+		t.Helper()
+		if acceptance, err := fixture.platform.Submit(context.Background(), secondRequest); !errors.Is(err, turnexecution.ErrSessionBusy) {
+			t.Fatalf("Submit() of a second request while %s = (%#v, %v), want ErrSessionBusy", reason, acceptance, err)
+		}
+		if replay := fixture.submit(firstRequest); !replay.Existing || replay.AgentTurnID != first.AgentTurnID {
+			t.Fatalf("replayed Submit() while %s = %#v, want the existing request", reason, replay)
+		}
+		conflicting := firstRequest
+		conflicting.Capabilities = []string{contractIncrement, contractRead}
+		if _, err := fixture.platform.Submit(context.Background(), conflicting); !errors.Is(err, turnexecution.ErrTurnRequestConflict) {
+			t.Fatalf("conflicting Submit() while %s error = %v, want ErrTurnRequestConflict", reason, err)
+		}
 	}
+	busy("the first Turn is accepted and not yet claimed")
 	other := fixture.submit(fixture.request("request-c", "beta", contractIntent{Task: "other", Actions: []contractAction{{Tool: contractIncrement, OperationID: "op-c", Amount: 1}}}, contractIncrement))
 
 	running := fixture.background(context.Background(), worker)
 	fixture.counter.awaitEntered(t, "hold-a")
-	// Capacity remains, but the Session has a live writer: only the other
-	// Session's Turn is claimable.
+	busy("the first Turn is executing")
+	// Another Session is unaffected by the busy one.
 	fixture.process(worker)
 	if prompts := fixture.runtime.promptsOf(other.AgentTurnID); len(prompts) != 1 {
 		t.Fatalf("prompts of the other Session's Turn = %#v, want it to run beside the busy Session", prompts)
 	}
-	fixture.idle(worker, "the Session's first Turn is still executing")
-	if prompts := fixture.runtime.promptsOf(second.AgentTurnID); len(prompts) != 0 {
-		t.Fatalf("second Turn prompted while the first Turn of its Session was executing: %#v", prompts)
-	}
+	fixture.idle(worker, "the busy Session's refused request admitted no Turn")
 
 	close(release)
 	awaitProcessed(t, running, false)
 	// The first Turn's result is published but not yet consumed: the pending
-	// result keeps the Session excluded.
+	// result keeps the Session busy.
+	busy("the first result is pending consumption")
 	fixture.idle(worker, "the Session's first result is pending consumption")
 	consumed := map[string]bool{}
 	for range 2 {
@@ -338,9 +380,18 @@ func TestPlatformSerializesTurnsOfOneSessionUntilTheirResultIsConsumed(t *testin
 		t.Fatalf("consumed results = %v, want both executed Turns", consumed)
 	}
 
+	// The refused identity was never recorded, so the coordinator's retry
+	// after consumption is a new request.
+	second := fixture.submit(secondRequest)
+	if second.Existing || second.AgentTurnID == first.AgentTurnID {
+		t.Fatalf("second request after consumption = %#v, want its own new Turn", second)
+	}
 	fixture.process(worker)
 	if prompts := fixture.runtime.promptsOf(second.AgentTurnID); len(prompts) != 1 {
 		t.Fatalf("prompts of the second Turn = %#v, want one after the first result was consumed", prompts)
+	}
+	if executed := fixture.counter.executed(); !slices.Equal(executed, []string{"hold-a", "op-c", "op-b"}) {
+		t.Fatalf("counter executions = %v, want the refused request to run only after its retry", executed)
 	}
 	// The second Turn continued the retained Agent Session rather than
 	// replacing it with an empty conversation.
@@ -534,7 +585,7 @@ func TestPublishedResultSurvivesWorkerAndConsumerLoss(t *testing.T) {
 	fixture := newContractPlatform(t)
 	worker := fixture.worker(contractOptions{})
 	first := fixture.submit(fixture.request("request-a", "alpha", contractIntent{Task: "first"}, contractIncrement))
-	second := fixture.submit(fixture.request("request-b", "alpha", contractIntent{Task: "second"}, contractIncrement))
+	secondRequest := fixture.request("request-b", "alpha", contractIntent{Task: "second"}, contractIncrement)
 	fixture.process(worker)
 	// The execution worker is not used again: the durable result-ready
 	// delivery is discoverable without it or any callback.
@@ -557,11 +608,14 @@ func TestPublishedResultSurvivesWorkerAndConsumerLoss(t *testing.T) {
 	if err := lost.Acknowledge(context.Background(), turnexecution.ConsumptionReceipt{ID: "stale"}); !errors.Is(err, execution.ErrAuthorityLost) {
 		t.Fatalf("stale consumer Acknowledge() error = %v, want execution.ErrAuthorityLost", err)
 	}
-	replacement := fixture.worker(contractOptions{})
-	fixture.idle(replacement, "the stale consumer's failed acknowledgment kept the Session excluded")
+	if _, err := fixture.platform.Submit(context.Background(), secondRequest); !errors.Is(err, turnexecution.ErrSessionBusy) {
+		t.Fatalf("Submit() after the stale acknowledgment error = %v, want ErrSessionBusy: the result is still pending", err)
+	}
 	if err := recovered.Acknowledge(context.Background(), turnexecution.ConsumptionReceipt{ID: "consumed-request-a"}); err != nil {
 		t.Fatalf("Acknowledge() error = %v", err)
 	}
+	second := fixture.submit(secondRequest)
+	replacement := fixture.worker(contractOptions{})
 	fixture.process(replacement)
 	if prompts := fixture.runtime.promptsOf(second.AgentTurnID); len(prompts) != 1 {
 		t.Fatalf("prompts of the next Turn = %#v, want it after the recovered consumption", prompts)
@@ -775,5 +829,198 @@ func TestLeaseLossStopsTheTurnWithoutPublicationOrAnotherPrompt(t *testing.T) {
 	fixture.idle(unaffected, "recovery never relaunches the prompt")
 	if prompts := fixture.runtime.promptRecords(); len(prompts) != 1 {
 		t.Fatalf("prompts = %d, want exactly one", len(prompts))
+	}
+}
+
+func TestCancellationRequestBeforeClaimPublishesACancelledResultWithoutLaunch(t *testing.T) {
+	fixture := newContractPlatform(t)
+	worker := fixture.worker(contractOptions{})
+	request := fixture.request("request-1", "alpha", contractIntent{Task: "count", Actions: []contractAction{{Tool: contractIncrement, OperationID: "op-1", Amount: 1}}}, contractIncrement)
+	acceptance := fixture.submit(request)
+	if _, err := fixture.platform.Cancel(context.Background(), "request-unknown"); !errors.Is(err, turnexecution.ErrTurnRequestInvalid) {
+		t.Fatalf("Cancel() of an unknown request error = %v, want ErrTurnRequestInvalid", err)
+	}
+	fixture.cancel(request.ID, acceptance.AgentTurnID)
+
+	fixture.idle(worker, "a request cancelled before its claim is never launched")
+	result := fixture.consume()
+	if result.RequestID != request.ID || result.AgentTurnID != acceptance.AgentTurnID || result.Technical.PromptResponse != nil ||
+		result.Technical.PromptError != turnexecution.PromptErrorCancellation {
+		t.Fatalf("published result = %#v, want the cancelled ending of the unlaunched request", result)
+	}
+	if operations := fixture.runtime.operationsOf(acceptance.AgentTurnID); len(operations) != 0 {
+		t.Fatalf("runtime operations of the cancelled request = %v, want no launch", operations)
+	}
+	if prompts, materializations := fixture.runtime.promptRecords(), fixture.coordinator.materializationRecords(); len(prompts) != 0 || len(materializations) != 0 {
+		t.Fatalf("prompts %#v, materializations %#v, want none for a request cancelled before its claim", prompts, materializations)
+	}
+	if executed := fixture.counter.executed(); len(executed) != 0 {
+		t.Fatalf("counter executions = %v, want none", executed)
+	}
+	// A cancellation after consumption changes nothing, and the Session is
+	// free for the coordinator's next request.
+	fixture.cancel(request.ID, acceptance.AgentTurnID)
+	fixture.noResult("the cancelled result was consumed")
+	next := fixture.submit(fixture.request("request-2", "alpha", contractIntent{Task: "next"}, contractIncrement))
+	fixture.process(worker)
+	if prompts := fixture.runtime.promptsOf(next.AgentTurnID); len(prompts) != 1 {
+		t.Fatalf("prompts of the next request = %#v, want one", prompts)
+	}
+}
+
+func TestCancellationRequestDrainsAnAdmittedMutationThenPublishesTheCancelledTurn(t *testing.T) {
+	fixture := newContractPlatform(t)
+	worker := fixture.worker(contractOptions{HeartbeatInterval: 50 * time.Millisecond})
+	release := fixture.counter.block("slow")
+	request := fixture.request("request-1", "alpha", contractIntent{Task: "slow", Actions: []contractAction{
+		{Tool: contractIncrement, OperationID: "slow", Amount: 5},
+		{Wait: true},
+		{Tool: contractIncrement, OperationID: "after-cancel", Amount: 1},
+	}}, contractIncrement)
+	acceptance := fixture.submit(request)
+
+	// The worker's own context is never cancelled: only the coordinator's
+	// cancellation request ends the Turn.
+	running := fixture.background(context.Background(), worker)
+	fixture.counter.awaitEntered(t, "slow")
+	fixture.cancel(request.ID, acceptance.AgentTurnID)
+	time.Sleep(500 * time.Millisecond)
+	fixture.noResult("the admitted mutation has not drained")
+	select {
+	case err := <-running:
+		t.Fatalf("ProcessNext() returned %v before the admitted mutation drained", err)
+	default:
+	}
+
+	close(release)
+	awaitProcessed(t, running, true)
+	if executed := fixture.counter.executed(); !slices.Equal(executed, []string{"slow"}) {
+		t.Fatalf("counter executions = %v, want only the admitted mutation and none after cancellation", executed)
+	}
+	if value, _ := fixture.counter.current(); value != 5 {
+		t.Fatalf("counter = %d, want the admitted mutation to survive cancellation", value)
+	}
+	result := fixture.consume()
+	if result.AgentTurnID != acceptance.AgentTurnID || result.Technical.PromptResponse != nil ||
+		result.Technical.PromptError != turnexecution.PromptErrorCancellation {
+		t.Fatalf("published result = %#v, want a cancelled prompt after the drain", result.Technical)
+	}
+	if prompts := fixture.runtime.promptRecords(); len(prompts) != 1 {
+		t.Fatalf("prompts = %d, want exactly one", len(prompts))
+	}
+	if !fixture.runtime.allProcessesRemoved() {
+		t.Fatal("Runtime Process was not stopped and removed")
+	}
+	fixture.cancel(request.ID, acceptance.AgentTurnID)
+	fixture.idle(worker, "a cancelled Turn is never relaunched")
+	fixture.noResult("a cancelled Turn publishes one result")
+}
+
+func TestCancellationRequestAfterPublicationLeavesThePublishedResultUnchanged(t *testing.T) {
+	fixture := newContractPlatform(t)
+	worker := fixture.worker(contractOptions{})
+	request := fixture.request("request-1", "alpha", contractIntent{Task: "count", Actions: []contractAction{{Tool: contractIncrement, OperationID: "op-1", Amount: 1}}}, contractIncrement)
+	acceptance := fixture.submit(request)
+	fixture.process(worker)
+
+	fixture.cancel(request.ID, acceptance.AgentTurnID)
+	result := fixture.consume()
+	if response := result.Technical.PromptResponse; result.AgentTurnID != acceptance.AgentTurnID || response == nil ||
+		!response.Admitted || response.Status != agent.Completed || result.Technical.PromptError != "" {
+		t.Fatalf("published result after a late cancellation = %#v, want the unchanged completed result", result.Technical)
+	}
+	if value, _ := fixture.counter.current(); value != 1 {
+		t.Fatalf("counter = %d, want the completed mutation", value)
+	}
+	fixture.cancel(request.ID, acceptance.AgentTurnID)
+	fixture.noResult("a late cancellation publishes nothing")
+	fixture.idle(worker, "a late cancellation relaunches nothing")
+	if prompts := fixture.runtime.promptRecords(); len(prompts) != 1 {
+		t.Fatalf("prompts = %d, want exactly one", len(prompts))
+	}
+}
+
+func TestExpiredExecutionRecoveryPublishesExactlyOneRecoveredResult(t *testing.T) {
+	fixture := newContractPlatform(t)
+	source := &leaseLosingSource{inner: fixture.platform}
+	const lease = time.Second
+	worker := fixture.worker(contractOptions{LeaseDuration: lease, HeartbeatInterval: 100 * time.Millisecond, Turns: func(turnexecution.TurnSource) turnexecution.TurnSource { return source }})
+	request := fixture.request("request-1", "alpha", contractIntent{Task: "lose", Actions: []contractAction{
+		{Tool: contractIncrement, OperationID: "op-1", Amount: 1},
+		{Wait: true},
+	}}, contractIncrement)
+	acceptance := fixture.submit(request)
+
+	running := fixture.background(context.Background(), worker)
+	fixture.runtime.awaitWaiting(t, acceptance.AgentTurnID)
+	source.mutex.Lock()
+	source.lose = true
+	source.mutex.Unlock()
+	awaitProcessed(t, running, true)
+	time.Sleep(2 * lease)
+	source.mutex.Lock()
+	claimed := slices.Clone(source.claimed)
+	source.mutex.Unlock()
+	if len(claimed) != 1 {
+		t.Fatalf("claims = %d, want one", len(claimed))
+	}
+	lost := claimed[0].Authority().Key
+
+	stopWorker := fixture.stopWorker()
+	if processed, err := stopWorker.ProcessNext(context.Background()); err != nil || processed {
+		t.Fatalf("stop ProcessNext() before recovery = (%t, %v), want nothing to stop until recovery fences the execution", processed, err)
+	}
+	recovered, err := fixture.platform.RecoverNextExpired(context.Background())
+	if err != nil || !recovered {
+		t.Fatalf("RecoverNextExpired() = (%t, %v), want the expired execution fenced into recovery", recovered, err)
+	}
+	// The fenced epoch can no longer publish, and recovery keeps the
+	// Session busy until its recovered result is consumed.
+	if err := claimed[0].PublishResult(context.Background(), turnexecution.TechnicalResult{PromptError: turnexecution.PromptErrorFailure}); err == nil {
+		t.Fatal("the fenced execution published a result")
+	}
+	fixture.noResult("recovery has not stopped the fenced execution")
+	next := fixture.request("request-2", "alpha", contractIntent{Task: "next"}, contractIncrement)
+	if _, err := fixture.platform.Submit(context.Background(), next); !errors.Is(err, turnexecution.ErrSessionBusy) {
+		t.Fatalf("Submit() while the Session's Turn is recovering error = %v, want ErrSessionBusy", err)
+	}
+
+	if processed, err := stopWorker.ProcessNext(context.Background()); err != nil || !processed {
+		t.Fatalf("stop ProcessNext() = (%t, %v), want the fenced execution stopped and recovered", processed, err)
+	}
+	if processed, err := stopWorker.ProcessNext(context.Background()); err != nil || processed {
+		t.Fatalf("second stop ProcessNext() = (%t, %v), want nothing left to stop", processed, err)
+	}
+	if operations := fixture.runtime.operationsOf(acceptance.AgentTurnID); !slices.Contains(operations, "recovery-stop") || !slices.Contains(operations, "recovery-absent") {
+		t.Fatalf("runtime operations = %v, want the exact-key recovery stop", operations)
+	}
+	delivery, found := fixture.claimResult("consumer-1", time.Minute)
+	if !found {
+		t.Fatal("no recovered result is claimable after the recovery stop")
+	}
+	if _, duplicate := fixture.claimResult("consumer-2", time.Minute); duplicate {
+		t.Fatal("recovery published a second result-ready delivery")
+	}
+	result := delivery.Result()
+	if result.RequestID != request.ID || result.AgentTurnID != acceptance.AgentTurnID || result.ExecutionEpoch != lost.ExecutionEpoch ||
+		result.Technical.Recovery == nil || result.Technical.PromptResponse != nil || result.Technical.PromptError != "" {
+		t.Fatalf("recovered result = %#v, want the recovery ending of the fenced epoch", result)
+	}
+	if err := delivery.Acknowledge(context.Background(), turnexecution.ConsumptionReceipt{ID: "consumed-request-1"}); err != nil {
+		t.Fatalf("Acknowledge() error = %v", err)
+	}
+	fixture.noResult("the recovered result was consumed once")
+	if prompts := fixture.runtime.promptRecords(); len(prompts) != 1 {
+		t.Fatalf("prompts = %d, want exactly one: recovery never prompts again", len(prompts))
+	}
+	if executed := fixture.counter.executed(); !slices.Equal(executed, []string{"op-1"}) {
+		t.Fatalf("counter executions = %v, want only the mutation before the lease loss", executed)
+	}
+
+	unaffected := fixture.worker(contractOptions{})
+	successor := fixture.submit(next)
+	fixture.process(unaffected)
+	if launch := launchOf(t, fixture, successor.AgentTurnID); launch.Key.ExecutionEpoch <= lost.ExecutionEpoch {
+		t.Fatalf("successor epoch = %d, want newer than the recovered epoch %d", launch.Key.ExecutionEpoch, lost.ExecutionEpoch)
 	}
 }
