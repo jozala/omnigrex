@@ -114,10 +114,10 @@ func (materializer *LegacyLaunchMaterializer) Materialize(ctx context.Context, r
 // registered capability grant.
 func LegacyProfileInputs(profile agentprofile.Profile, policy role.Policy, operator agentinstructions.Operator, stage workflow.StageDefinition, purpose workflow.TurnPurpose) (turnlaunch.Inputs, error) {
 	if profile.Runtime() != runtimeprofile.PiRuntimeName+"/"+runtimeprofile.PiRuntimeVersion || profile.Role() != policy.Role || stage.Role != policy.Role {
-		return turnlaunch.Inputs{}, fmt.Errorf("%w: Agent Profile does not serve the Stage Role on the Pi runtime", ErrRuntimeBinding)
+		return turnlaunch.Inputs{}, profileBindingError("Agent Profile does not serve the Stage Role on the Pi runtime")
 	}
 	if err := agentprofile.ValidatePiPermissions(policy, profile.Permissions()); err != nil {
-		return turnlaunch.Inputs{}, fmt.Errorf("%w: Agent Profile permissions exceed the Role policy", ErrRuntimeBinding)
+		return turnlaunch.Inputs{}, profileBindingError("Agent Profile permissions exceed the Role policy")
 	}
 	inputs := turnlaunch.Inputs{
 		Selection:        agent.ModelSelection{Model: profile.Model(), Thinking: profile.Thinking()},
@@ -131,10 +131,19 @@ func LegacyProfileInputs(profile agentprofile.Profile, policy role.Policy, opera
 		}
 	}
 	if inputs.RepositorySkills && profile.Permission("read") != agentprofile.Allow {
-		return turnlaunch.Inputs{}, fmt.Errorf("%w: repository skills require the read tool", ErrRuntimeBinding)
+		return turnlaunch.Inputs{}, profileBindingError("Agent Profile repository skills require the read tool")
 	}
 	return inputs, nil
 }
+
+// profileBindingError is an Agent Profile that cannot be launched under the
+// current Role Policy and Stage. It is classified as ErrRuntimeBinding at
+// launch, while its text describes only the Profile so that checks run
+// without a Runtime Process, such as doctor preflight, stay accurate.
+type profileBindingError string
+
+func (err profileBindingError) Error() string    { return string(err) }
+func (profileBindingError) Is(target error) bool { return target == ErrRuntimeBinding }
 
 // LegacyToolGrant compiles the explicit MCP tool grant for a legacy Workflow
 // Agent Turn: the full tool set of the Role's current Role Policy. The gateway

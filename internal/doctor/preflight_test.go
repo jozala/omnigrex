@@ -107,6 +107,33 @@ func TestEffectivePiProfileAcceptsComposedInstructionsWithinPiBudget(t *testing.
 	}
 }
 
+// A Profile that cannot serve its Role is reported as a Profile problem; doctor
+// runs no Runtime Process, so the text must not suggest one.
+func TestEffectivePiProfileRejectionDescribesTheProfile(t *testing.T) {
+	runtime, err := runtimeprofile.NewPiV2(
+		"registry.example/omnigrex/pi@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		runtimeprofile.Platform{OS: "linux", Arch: "amd64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := runtimeprofile.NewRegistry(runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	definition, err := workflow.NewBuiltinDefinition(role.BuiltinCatalog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewer, err := agentprofile.Parse(".omnigrex/team/reviewer.md", []byte("---\nname: reviewer\nrole: REVIEWER\nruntime: pi-rpc/v2\nmodel: openai/gpt-4o-mini\npermissions:\n  read: allow\n---\nReview.\n"), role.BuiltinPolicyCatalog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = validateEffectiveProfile(registry, role.Developer, reviewer, agentinstructions.Operator{}, definition, []byte(`{"openai":{"type":"api_key","key":"fixture-only"}}`))
+	if err == nil || !strings.Contains(err.Error(), "Agent Profile") || strings.Contains(err.Error(), "Runtime Process") {
+		t.Fatalf("validateEffectiveProfile() error = %v, want a Profile-only diagnostic", err)
+	}
+}
+
 func TestValidateReviewerWebhookConfiguration(t *testing.T) {
 	tests := []struct {
 		name          string
