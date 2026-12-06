@@ -2,10 +2,15 @@
 
 ## Document status and purpose
 
-This is a standalone implementation plan, not a record of completed implementation.
+**Status: implemented on main through delivery slices S1 to S11; pending final phase-one qualification.**
+Phase one is qualified, and phase two may start, only when every gate in section 11.6 passes on main, including the Microsandbox gates on the authorized Linux/KVM qualification host.
+The delivery record and lifecycle acknowledgment audit are in the [phase-one inventory](omnigrex-2.0-phase-1-inventory.md); the remaining Option B debt is listed in section 13.
+Deployment requires the manual [execution platform cutover](../operators/upgrades.md#execution-platform-cutover-precondition).
+
+This document remains the authoritative plan for the extraction, not a description of current behavior; use the [architecture overview](../contributors/architecture.md) and the decision log for that.
 The product direction and scope decisions identified as agreed below were confirmed by Mariusz in the planning conversation.
 The detailed technical design may be revised when a reviewer identifies a better boundary or a correctness problem.
-Implementation is authorized slice by slice under the delivery slices and delivery process in section 10.
+Implementation was authorized slice by slice under the delivery slices and delivery process in section 10.
 Production deployment, release tags, and deletion of existing deployment state are not authorized by this document alone.
 
 **Revision after architectural review: Mariusz approved Option B.**
@@ -1118,23 +1123,37 @@ Phase two runs on a long-lived integration branch with slice PRs into it and one
 It starts only after phase one passes all of its gates on main; a production release of phase one is not required first (Q27).
 The Q numbers refer to the decision index in the phase-two plan.
 
-Explicit phase-two debt from Option B:
+Explicit phase-two debt from Option B, as delivered on main through slice S11.
+Each item names where the debt lives; the [phase-one inventory](omnigrex-2.0-phase-1-inventory.md) sections 3, 4, and 6 list the individual legacy call sites.
 
-- Workflow-keyed platform tables, foreign keys, active-Turn/successor indexes, and owner-specific admission.
-- Legacy purpose/outcome enumerations and hardcoded SQL budget limits.
-- Legacy coordinator policy retained inside Store methods and presentation code.
-- The legacy PostgreSQL result consumer and its business finalization transaction.
-- Generic Work Item/resource persistence and actual non-GitHub production owner support.
-- A structured generic agent outcome-reporting capability and trusted evidence requirements.
-- GitHub capability providers still bound to legacy publication, Change Proposal, and read-target state.
-- The reusable clarification group still bound to Workflow-keyed collaboration persistence and legacy pending-human-input guards.
-- The legacy event envelope's `mcp_capabilities` still come from the Role Policy and must follow the registered grant once grants can be narrower than the Role Policy, which requires `PromptRefresh` to carry the grant.
-- The clarification and GitHub tool groups still reach legacy collaboration and publication state through registration-bound ports backed by the `legacyworkflow` PostgreSQL binding.
-- The technical execution platform (`internal/turnexecution`) still claims legacy Workflow-keyed Agent Turn leases and stale-runtime stop jobs, and fences expired or unauthorized executions, through PostgreSQL bindings in `internal/store` (`AgentTurnExecution`, `ClaimStaleRuntimeStop`, `ExecutionRecovery`), and the legacy Turn source in `internal/agentturn` still selects repository credentials by Role.
-- Neutral Turn requests are persisted beside Workflow-keyed Agent Turn rows (`agent_turn_requests`) and admitted in PostgreSQL only under a legacy owner record (`(*Store).TurnRequests(AgentTurnSpec)`), with the owner's Workflow Attempt, Stage, Purpose, and Agent Profile provenance; a neutral Session owner and Workflow-free request persistence remain phase-two work.
-- Provider-neutral resource references (section 8.2) are not introduced: phase-one neutral requests carry intent and capability names only, and resource identity stays in the GitHub-bound providers.
-- PostgreSQL `TurnRequests` records a request's intent and capability grant but does not apply them: an admitted Turn launches with its legacy owner's Agent Profile and Role grant, so the section 8.2 fail-closed grant rules apply only to legacy-compiled grants in phase one.
-- Legacy Workflow policy still reaches non-legacy routes through shared Workflow-keyed rows: result delivery exhaustion schedules the legacy safety Human Handoff and records a `TERMINAL` Workflow action failure (`AcknowledgeAgentTurnResultDeliveryFailure`, `continueIrreversibleJobAfterExhaustionTx`), Issue closure and the definition-incompatible Human Handoff retire pending results of every route, and the definition handoff's retirement expects an executed Turn, so a pending cancelled-before-claim result loses its fence there instead of being retired.
+Persistence and schema:
+
+- Workflow-keyed platform tables, foreign keys, active-Turn and successor indexes, and owner-specific admission: `agent_turns`, `agent_sessions`, `agent_participants`, and `jobs` carry Workflow and Workflow Attempt keys, and `agent_turns_one_active_workflow_idx` excludes concurrent Turns per Workflow (`internal/store/migrations/000001_baseline.sql`).
+- Legacy purpose and outcome enumerations and hardcoded SQL budget limits kept as defense in depth: `agent_turns_purpose_check` and `ci_repair_usage` (`internal/store/migrations/000007_ci_qualified_admission.sql`), the `workflow_outcome` enumeration (`000006_planning.sql`), and `workflow_attempts_failure_budget_check` (`000001_baseline.sql`).
+- Generic Work Item and resource persistence and actual non-GitHub production owner support: Workflows are keyed by GitHub repository and Issue identity (`workflows` table, `internal/store/workflow.go`).
+- Neutral Turn requests are persisted beside Workflow-keyed Agent Turn rows (`agent_turn_requests`, `internal/store/migrations/000013_turn_requests_and_result_receipts.sql`) and admitted in PostgreSQL only under a legacy owner record (`(*Store).TurnRequests(AgentTurnSpec)`, `internal/store/turn_requests.go`), with the owner's Workflow Attempt, Stage, Purpose, and Agent Profile provenance; a neutral Session owner and Workflow-free request persistence remain phase-two work.
+- PostgreSQL `TurnRequests` records a request's intent and capability grant but does not apply them: `admitTurnRequestTx` (`internal/store/turn_requests.go`) launches the admitted Turn with its legacy owner's Agent Profile, and the legacy registrar (`internal/mcp/legacyworkflow/registrar.go`) compiles the owner's Role grant, so the section 8.2 fail-closed grant rules apply only to legacy-compiled grants in phase one.
+- The technical execution platform still claims legacy Workflow-keyed Agent Turn leases and stale-runtime stop Jobs, and fences expired or unauthorized executions, through PostgreSQL bindings in `internal/store/turn_execution.go` (`AgentTurnExecution`, `ClaimStaleRuntimeStop`, `ExecutionRecovery`); the legacy Turn source (`internal/agentturn/legacy_turns.go`) still selects repository credentials by Role.
+- `FinalizeAgentTurn` (`internal/store/turns.go`) completes a live Turn and its execution Job without an execution-result checkpoint; it has no production caller and survives only as a fixture of `internal/store` integration tests, which should finish Turns through result publication and consumption instead.
+
+Legacy coordination and result consumption:
+
+- Legacy coordinator policy retained inside Store methods and presentation code: event application, deferred-event replay, CI routing, human-input continuation, planning, closure, retention, and action escalation (inventory sections 3.1 to 3.3), and label and waiting presentation (`internal/store/workflow_github_effects.go`, `internal/store/human_input_presentation.go`).
+- The legacy PostgreSQL result consumer and its business finalization transactions: `internal/agentturn/result_consumer.go` with `ConsumeAgentTurnResult` (`internal/store/settlement.go`), `ConsumeRecoveredAgentTurnResult` (`internal/store/recovery_result.go`), and `HandAgentTurnResultToCorroboration` (`internal/store/terminal_corroboration.go`), plus terminal corroboration, revalidation, and redirect scheduling (`internal/store/terminal_corroboration_settlement.go`, `internal/store/terminal_revalidation.go`).
+- A structured generic agent outcome-reporting capability and trusted evidence requirements: business outcomes are still inferred by the legacy outcome reconciler from GitHub evidence and legacy terminal tools (`internal/agentturn/outcome_reconciler.go`, `internal/store/terminal_corroboration_checkpoint.go`).
+- Legacy Workflow policy still reaches every route through shared Workflow-keyed rows.
+  Exhausted result delivery schedules the legacy safety Human Handoff and records a `TERMINAL` Workflow action failure (`AcknowledgeAgentTurnResultDeliveryFailure` in `internal/store/live_result.go`, `continueIrreversibleJobAfterExhaustionTx` in `internal/store/safety_handoffs.go`, `recordResultDeliveryFailureTx` in `internal/store/workflow_action_failures.go`).
+  Exhausted stale-runtime stop and mutation-reconciliation Jobs of the platform escalate through the same Workflow-keyed safety Human Handoff.
+  Recovery barrier completion reads legacy Issue-closure ownership and then retires the recovery instead of publishing it (`completeAgentTurnRecoveryBarrierTx` in `internal/store/recovery_result.go`, `closureRetiresAgentTurnRecoveryTx` in `internal/store/settlement.go`).
+  Issue closure and the definition-incompatible Human Handoff retire pending results of every route (`CompleteClosureSettlement` in `internal/store/workflow_acknowledgements.go`, `retireAgentTurnResultForHandoffTx` in `internal/store/workflow.go`), and the definition handoff's retirement expects an executed Turn, so a pending cancelled-before-claim result loses its fence there instead of being retired.
+
+Capabilities and gateway:
+
+- GitHub capability providers are still bound to legacy state: `internal/mcp/github` reaches publication, Change Proposal, and read-target state through registration-bound ports typed with `store.MutationReservation` (`tools.go`), its `Scope` carries legacy Workflow and Role correlation for markers, credential selection, and signatures (`scope.go`), and it selects credential authority through Role Policy (`provider.go`, `reconciler.go`, including `retiredRoleRecoveryAuthority`).
+- The reusable clarification group (`internal/mcp/clarification`) is still bound to Workflow-keyed collaboration persistence and the legacy pending-human-input guards through ports backed by the `legacyworkflow` PostgreSQL binding (`internal/mcp/legacyworkflow`).
+- Durable reconciliation of mutations left unknown by expired execution has no capability-neutral path: the legacy-Workflow recovery worker (`internal/mcp/legacyworkflow/recovery_worker.go`) drives one GitHub-provider reconciler (`internal/mcp/github/reconciler.go`) that also reconciles clarification and legacy-Workflow tools, its candidate selection hardcodes legacy tool names (`recoveryCandidatePredicate` in `internal/store/mutation_recovery.go`), and the capability hook contract (`internal/mcp/capability.go`) has no reconciliation hook, so any other capability's unknown mutation is rejected as an invalid reconciliation.
+- The legacy event envelope's `mcp_capabilities` still come from Role Policy (`BuildEventEnvelope` in `internal/agentturn/envelope.go`) and must follow the registered grant once grants can be narrower than the Role Policy, which requires `PromptRefresh` (`internal/turnexecution/ports.go`) to carry the grant.
+- Provider-neutral resource references (section 8.2) are not introduced: phase-one neutral requests carry intent and capability names only (`internal/turnexecution/requests.go`), and resource identity stays in the GitHub-bound providers.
 
 The generic gateway and execution contracts must already be neutral after phase one.
 The concrete GitHub provider context, the clarification group's bound persistence, legacy-Workflow tools, and PostgreSQL schema need not be.
