@@ -36,7 +36,7 @@ func builtinStoreConfig(t *testing.T) store.Config {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return store.Config{Reducer: reducer, Policies: role.BuiltinPolicyCatalog()}
+	return store.Config{Reducer: reducer, Policies: role.BuiltinPolicyCatalog(), ResultRoutes: legacyResultRoutes}
 }
 
 func storeConfigForReducer(t *testing.T, reducer workflow.Reducer) store.Config {
@@ -45,8 +45,11 @@ func storeConfigForReducer(t *testing.T, reducer workflow.Reducer) store.Config 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return store.Config{Reducer: reducer, Policies: policies}
+	return store.Config{Reducer: reducer, Policies: policies, ResultRoutes: legacyResultRoutes}
 }
+
+// legacyResultRoutes registers the legacy consumer's route, as production composition does.
+var legacyResultRoutes = []store.AgentTurnResultRoute{store.LegacyAgentTurnResultRoute}
 
 func TestRunExecutesMigrationsExactlyOnceUnderConcurrentCalls(t *testing.T) {
 	postgres := startIsolatedPostgres(t)

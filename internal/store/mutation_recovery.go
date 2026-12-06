@@ -395,7 +395,7 @@ WHERE agent_turn_id = $1 AND execution_epoch = $2 AND kind = 'MUTATION'
 	if err := completeRecoveryJobTx(ctx, tx, job, jobResult); err != nil {
 		return AgentTurnMutationReconciliationAcknowledgement{}, err
 	}
-	if err := completeAgentTurnRecoveryBarrierTx(ctx, tx, job, diagnostic); err != nil {
+	if err := store.completeAgentTurnRecoveryBarrierTx(ctx, tx, job, diagnostic); err != nil {
 		return AgentTurnMutationReconciliationAcknowledgement{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -439,7 +439,7 @@ SELECT EXISTS (
 	if err := completeRecoveryJobTx(ctx, tx, job, json.RawMessage(`{"mutations_reconciled":true}`)); err != nil {
 		return AgentTurnRecovery{}, err
 	}
-	if err := completeAgentTurnRecoveryBarrierTx(ctx, tx, job, ""); err != nil {
+	if err := store.completeAgentTurnRecoveryBarrierTx(ctx, tx, job, ""); err != nil {
 		return AgentTurnRecovery{}, err
 	}
 	recovery, err := readAgentTurnRecovery(ctx, tx, job.AgentTurnID, job.ExecutionEpoch)

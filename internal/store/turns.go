@@ -51,6 +51,9 @@ const (
 	recoveryContinuationTerminalPending       = "TERMINAL_CORROBORATION_PENDING"
 	recoveryContinuationTerminalApplied       = "TERMINAL_CORROBORATION_APPLIED"
 	recoveryContinuationClosureCancelled      = "CLOSURE_CANCELLED"
+	// recoveryContinuationResultConsumed settles the recovery of a recovered
+	// result consumed on a non-legacy route, without Workflow policy.
+	recoveryContinuationResultConsumed = "RESULT_CONSUMED"
 )
 
 // AgentTurnStatus is the durable lifecycle state of an Agent Turn.
@@ -110,6 +113,9 @@ type AgentTurnLease struct {
 	// immutable Runtime Profile identity, part of the Turn's execution key.
 	RuntimeProfileName    string
 	RuntimeProfileVersion string
+	// CancellationRequested reports, as of the last lease refresh, a recorded
+	// cancellation request of the Turn's neutral request.
+	CancellationRequested bool
 }
 
 type agentTurnJobPayload struct {
@@ -437,8 +443,12 @@ func (store *Store) RefreshAgentTurnLease(ctx context.Context, lease AgentTurnLe
 		return AgentTurnLease{}, err
 	}
 	var expiresAt time.Time
+	var cancellationRequested bool
 	err := store.withLockedAgentTurnLeaseStatus(ctx, lease, "heartbeat agent turn", true, func(tx pgx.Tx, _ lockedTurn) error {
-		if err := tx.QueryRow(ctx, `SELECT clock_timestamp() + $1 * interval '1 microsecond'`, extension.Microseconds()).Scan(&expiresAt); err != nil {
+		if err := tx.QueryRow(ctx, `
+SELECT clock_timestamp() + $1 * interval '1 microsecond',
+       EXISTS (SELECT 1 FROM agent_turn_requests WHERE agent_turn_id = $2 AND cancellation_requested_at IS NOT NULL)`,
+			extension.Microseconds(), lease.ID).Scan(&expiresAt, &cancellationRequested); err != nil {
 			return err
 		}
 		updates := []struct {
@@ -466,6 +476,7 @@ func (store *Store) RefreshAgentTurnLease(ctx context.Context, lease AgentTurnLe
 	}
 	lease.LeaseExpiresAt = expiresAt
 	lease.JobLease.Job.LeaseExpiresAt = &expiresAt
+	lease.CancellationRequested = cancellationRequested
 	return lease, nil
 }
 
@@ -879,7 +890,7 @@ WHERE id = $1 AND agent_session_id = $2 AND execution_epoch = $3
 	if err := completeRecoveryJobTx(ctx, tx, job, json.RawMessage(`{"runtime_stopped":true}`)); err != nil {
 		return AgentTurnRecovery{}, err
 	}
-	if err := completeAgentTurnRecoveryBarrierTx(ctx, tx, job, ""); err != nil {
+	if err := store.completeAgentTurnRecoveryBarrierTx(ctx, tx, job, ""); err != nil {
 		return AgentTurnRecovery{}, err
 	}
 	recovery, err := readAgentTurnRecovery(ctx, tx, job.AgentTurnID, job.ExecutionEpoch)

@@ -22,7 +22,7 @@ GitHub Apps <- trusted MCP capabilities <- scoped gateway <- Pi runtime
 | `internal/workflow/`, `internal/workflowaction/` | Code-defined Stage graph, state transitions, and durable effects |
 | `internal/store/` | PostgreSQL ledger, jobs, leases, and forward-only migrations |
 | `internal/github/` | Apps, webhook intake, reads, and external mutations |
-| `internal/turnexecution/` | Technical Agent Turn execution: launch, prompt, Session coordination, stop and cleanup, technical result publication, and startup and periodic fencing of expired or unauthorized Runtime Processes behind neutral ports |
+| `internal/turnexecution/` | Technical Agent Turn execution: idempotent Turn requests and cancellation, launch, prompt, Session coordination, stop and cleanup, technical result publication and delivery, and startup and periodic fencing of expired or unauthorized Runtime Processes behind neutral ports; `internal/turnexecution/memory` is the neutral memory binding used by tests |
 | `internal/agentturn/` | Legacy Agent Turn application: preparation, the legacy Turn source for execution, result consumption, settlement, and recovery |
 | `internal/runtime/` | Runtime Profiles, Sessions, Pi adapter, and backend contracts/implementations |
 | `internal/mcp/` | Scoped capability authorization and trusted mutation handling |
@@ -34,6 +34,10 @@ A Work Item has a Workflow and bounded Workflow Attempts.
 Stage Assignments select durable Agent Participants with their own Agent Sessions and immutable Runtime Profiles.
 An Execution Backend creates disposable environments; it does not own the business Workflow or durable conversation identity.
 Repository code runs without GitHub credentials and reaches business capabilities through authenticated, scoped MCP.
+
+Every Turn result reaches its coordinator through one delivery path: a published technical result is claimed, heartbeated, released, and acknowledged through the neutral result delivery of its registered route, and every consumption records one receipt under the delivery lease.
+The legacy result consumer records its receipt in the transaction of its settlement, terminal corroboration hand-off, or recovery policy.
+See [decision 0075](../decisions/0075-deliver-every-turn-result-through-one-consumption-path.md).
 
 ## Publication-derived MCP reads
 

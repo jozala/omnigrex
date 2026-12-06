@@ -118,6 +118,26 @@ func (ledgers *Ledgers) Reads(key execution.Key) []mcp.ReadEvidence {
 	return reads
 }
 
+// Unsettled returns the reservations admitted by one Turn execution that have
+// not reached a terminal state, in admission order.
+func (ledgers *Ledgers) Unsettled(key execution.Key) []mcp.MutationReservation {
+	ledgers.mutex.Lock()
+	defer ledgers.mutex.Unlock()
+	if _, err := ledgers.exact(key); err != nil {
+		return nil
+	}
+	var unsettled []mcp.MutationReservation
+	for index := 1; index <= ledgers.next; index++ {
+		reservation := ledgers.mutations[fmt.Sprintf("memory-mutation-%d", index)]
+		if reservation == nil || reservation.Provenance.AgentTurnID != key.AgentTurnID ||
+			reservation.State == mcp.MutationSucceeded || reservation.State == mcp.MutationFailed {
+			continue
+		}
+		unsettled = append(unsettled, clone(*reservation))
+	}
+	return unsettled
+}
+
 func (ledgers *Ledgers) exact(key execution.Key) (*turnState, error) {
 	turn := ledgers.turns[key.AgentTurnID]
 	if turn == nil || turn.authority.Key != key {

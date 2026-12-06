@@ -75,7 +75,7 @@ func (state recoveredAgentTurnState) barriersClosed() bool {
 // closure already owns the recovered Turn, it instead retires the recovery
 // with its recorded stop and mutation proofs and publishes nothing. exhaustion
 // is the mutation-reconciliation exhaustion fact, if the caller recorded one.
-func completeAgentTurnRecoveryBarrierTx(ctx context.Context, tx pgx.Tx, authority Job, exhaustion string) error {
+func (store *Store) completeAgentTurnRecoveryBarrierTx(ctx context.Context, tx pgx.Tx, authority Job, exhaustion string) error {
 	if authority.Kind != StopStaleRuntimeJobKind && authority.Kind != ReconcileAgentTurnMutationsJobKind ||
 		exhaustion != "" && authority.Kind != ReconcileAgentTurnMutationsJobKind {
 		return ErrAgentTurnRecoveryFenceLost
@@ -128,7 +128,7 @@ FROM job_attempts WHERE job_id = $1 AND attempt_number = $2`,
 	default:
 		return ErrAgentTurnRecoveryFenceLost
 	}
-	return publishRecoveredAgentTurnResultTx(ctx, tx, authority, turn, state, AgentTurnRecoveryEnding{
+	return store.publishRecoveredAgentTurnResultTx(ctx, tx, authority, turn, state, AgentTurnRecoveryEnding{
 		RuntimeOOM: state.runtimeOOM, MutationReconciliationExhausted: exhaustion != "",
 		MutationReconciliationDiagnostic: exhaustion,
 	})
@@ -137,7 +137,7 @@ FROM job_attempts WHERE job_id = $1 AND attempt_number = $2`,
 // publishRecoveredAgentTurnResultTx inserts the immutable recovered result
 // checkpoint and its result-ready job. The checkpoint keeps the original
 // execution authority and the acknowledging recovery job as provenance.
-func publishRecoveredAgentTurnResultTx(ctx context.Context, tx pgx.Tx, authority Job, turn lockedTurn, state recoveredAgentTurnState, ending AgentTurnRecoveryEnding) error {
+func (store *Store) publishRecoveredAgentTurnResultTx(ctx context.Context, tx pgx.Tx, authority Job, turn lockedTurn, state recoveredAgentTurnState, ending AgentTurnRecoveryEnding) error {
 	if state.originalOwnerID == "" || len(state.originalOwnerHash) != sha256.Size {
 		return ErrAgentTurnRecoveryFenceLost
 	}
@@ -190,28 +190,9 @@ WHERE execution.id = $1 AND execution.kind = 'RUN_AGENT_TURN'
 	if err != nil {
 		return err
 	}
-	kind, registered := agentTurnResultJobKinds[route]
-	if !registered {
-		return fmt.Errorf("%w: %s", ErrAgentTurnResultRouteUnregistered, route)
-	}
-	payload, err := json.Marshal(map[string]any{
-		"agent_turn_id": turn.ID, "execution_epoch": turn.ExecutionEpoch, "route": route,
-	})
+	resultJobID, err := store.enqueueAgentTurnResultDeliveryTx(ctx, tx, authority, route)
 	if err != nil {
 		return err
-	}
-	resultJobID, err := insertJobTx(ctx, tx, jobInsert{
-		queue: AgentTurnResultQueue, kind: kind, payload: payload,
-		priority: agentTurnResultJobPriority, maxAttempts: agentTurnResultJobMaxAttempts,
-		idempotencyKey: fmt.Sprintf("agent-turn-result:%s:%d", turn.ID, turn.ExecutionEpoch),
-		scope: jobInsertScope{
-			workflowID: authority.WorkflowID, workflowAttemptID: authority.WorkflowAttemptID,
-			agentParticipantID: authority.AgentParticipantID, agentSessionID: authority.AgentSessionID,
-			agentTurnID: turn.ID, executionEpoch: turn.ExecutionEpoch,
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("enqueue recovered Agent Turn result delivery: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
 INSERT INTO agent_turn_results (
@@ -380,6 +361,9 @@ SELECT EXISTS (
 		if err != nil {
 			return AgentTurnRecovery{}, err
 		}
+		if err := delivery.requireLegacyRoute(); err != nil {
+			return AgentTurnRecovery{}, err
+		}
 		if !delivery.result.recovered() || delivery.turn.active ||
 			delivery.turn.Status != AgentTurnInterrupted && delivery.turn.Status != AgentTurnReconciling {
 			return AgentTurnRecovery{}, ErrAgentTurnFenceLost
@@ -396,7 +380,8 @@ SELECT EXISTS (
 		if err != nil {
 			return AgentTurnRecovery{}, err
 		}
-		if err := completeAgentTurnResultDeliveryTx(ctx, tx, delivery.job, receipt); err != nil {
+		receiptID := fmt.Sprintf("legacy-recovery:%s:%d", delivery.turn.ID, delivery.turn.ExecutionEpoch)
+		if err := completeAgentTurnResultDeliveryTx(ctx, tx, delivery.job, receiptID, receipt); err != nil {
 			return AgentTurnRecovery{}, err
 		}
 	}

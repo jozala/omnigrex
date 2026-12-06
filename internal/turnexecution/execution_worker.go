@@ -31,7 +31,10 @@ type ExecutionRuntime interface {
 	AgentConnection() TurnConnection
 	PreparedStepBudget() *stepbudget.Limit
 	ConfirmedOOM() bool
+	// CloseMCP revokes MCP authority and cancels admitted mutations.
 	CloseMCP(context.Context) error
+	// DrainMCP revokes MCP authority and lets admitted mutations finish.
+	DrainMCP(context.Context) error
 	Cleanup(context.Context) error
 }
 
@@ -176,14 +179,23 @@ func (worker *ExecutionWorker) ProcessNext(ctx context.Context) (processed bool,
 
 func (worker *ExecutionWorker) execute(workCtx, leaseCtx context.Context, heartbeat *executionHeartbeat, claim Claim, secrets *[]string) (bool, error) {
 	turn, application := claim.Turn, claim.Application
+	// A cancellation request may end the work before or while the Turn is
+	// described. The execution still holds its lease, so it reads its fenced
+	// description under the lease and finalizes as cancelled without launch.
 	description, err := application.Describe(workCtx)
+	if err != nil && cancellationRequested(workCtx) {
+		description, err = application.Describe(leaseCtx)
+	}
 	if err != nil {
 		return false, fmt.Errorf("get fenced Agent Turn execution context: %w", err)
 	}
 	telemetry.AddAttributes(workCtx, description.Attributes...)
 	var operationErr error
+	if cancellationRequested(workCtx) {
+		operationErr = context.Cause(workCtx)
+	}
 	usingSubscription := false
-	if !nilDependency(worker.subscription) && description.ProviderAuthEntitled {
+	if operationErr == nil && !nilDependency(worker.subscription) && description.ProviderAuthEntitled {
 		usingSubscription = true
 		operationErr = worker.subscription.Check()
 	}
@@ -324,7 +336,20 @@ func (worker *ExecutionWorker) execute(workCtx, leaseCtx context.Context, heartb
 	if promptClassification == "" && SubscriptionPromptFailure(ClassifyPromptError(operationErr)) {
 		promptClassification = ClassifyPromptError(operationErr)
 	}
-	return worker.finalize(leaseCtx, turn, *secrets, runtime, promptResponse, promptClassification, promptProviderDiagnostic, operationErr)
+	// A cancelled Turn stops admitting work but keeps the effects it already
+	// admitted: its in-flight mutations finish before its cancelled result is
+	// published. This covers a coordinator's cancellation request and the
+	// worker's own shutdown. A deadline, lease loss, or failure cancels them
+	// into durable recovery.
+	cause := context.Cause(workCtx)
+	cancelled := errors.Is(cause, ErrCancellationRequested) || errors.Is(cause, context.Canceled)
+	return worker.finalize(leaseCtx, turn, *secrets, runtime, promptResponse, promptClassification, promptProviderDiagnostic, operationErr, cancelled)
+}
+
+// cancellationRequested reports whether a coordinator's cancellation request
+// ended the work.
+func cancellationRequested(workCtx context.Context) bool {
+	return errors.Is(context.Cause(workCtx), ErrCancellationRequested)
 }
 
 func (worker *ExecutionWorker) finalizePrerequisiteConflict(ctx context.Context, turn Turn) (bool, error) {
@@ -359,7 +384,7 @@ func (worker *ExecutionWorker) publish(leaseCtx context.Context, turn Turn, tech
 	)
 }
 
-func (worker *ExecutionWorker) finalize(leaseCtx context.Context, turn Turn, diagnosticSecrets []string, runtime ExecutionRuntime, promptResponse *agent.Outcome, promptClassification PromptErrorClassification, promptProviderDiagnostic *agent.ProviderDiagnostic, operationErr error) (bool, error) {
+func (worker *ExecutionWorker) finalize(leaseCtx context.Context, turn Turn, diagnosticSecrets []string, runtime ExecutionRuntime, promptResponse *agent.Outcome, promptClassification PromptErrorClassification, promptProviderDiagnostic *agent.ProviderDiagnostic, operationErr error, cancelled bool) (bool, error) {
 	if lostLease(leaseCtx, operationErr) {
 		return false, errors.Join(operationErr, worker.cleanupWithoutFence(leaseCtx, runtime))
 	}
@@ -382,7 +407,7 @@ func (worker *ExecutionWorker) finalize(leaseCtx context.Context, turn Turn, dia
 	if closeErr != nil {
 		return false, errors.Join(operationErr, closeErr, worker.cleanupWithoutFence(leaseCtx, runtime))
 	}
-	drainRecoveryRequired, drainErr := worker.drainRuntime(leaseCtx, runtime)
+	drainRecoveryRequired, drainErr := worker.drainRuntime(leaseCtx, runtime, cancelled)
 	if drainErr != nil {
 		return false, errors.Join(operationErr, wrapExecutionError("close and drain Agent Turn MCP authority", drainErr), worker.cleanupWithoutFence(leaseCtx, runtime))
 	}
@@ -472,8 +497,20 @@ func (worker *ExecutionWorker) startHeartbeat(parent context.Context, turn Turn)
 	initial := make(chan error, 1)
 	renewal := &heartbeatRenewal{}
 	go func() {
+		cancelled := false
 		refresh := func() error {
 			expiresAt, err := turn.Refresh(heartbeatCtx, worker.leaseDuration)
+			if errors.Is(err, ErrCancellationRequested) && !errors.Is(err, execution.ErrAuthorityLost) {
+				// The coordinator requested cancellation: the lease was still
+				// extended. End the work once, but keep the lease and its
+				// finalization authority so admitted mutations drain and the
+				// cancelled result is published.
+				if !cancelled {
+					cancelled = true
+					cancelWork(err)
+				}
+				err = nil
+			}
 			if err != nil {
 				return err
 			}
@@ -565,12 +602,16 @@ func (worker *ExecutionWorker) cleanupWithRetry(leaseCtx context.Context, runtim
 	return cleanupErr
 }
 
-func (worker *ExecutionWorker) drainRuntime(leaseCtx context.Context, runtime ExecutionRuntime) (bool, error) {
+func (worker *ExecutionWorker) drainRuntime(leaseCtx context.Context, runtime ExecutionRuntime, keepAdmitted bool) (bool, error) {
 	if nilDependency(runtime) {
 		return false, nil
 	}
+	closeMCP := runtime.CloseMCP
+	if keepAdmitted {
+		closeMCP = runtime.DrainMCP
+	}
 	for {
-		err := worker.withFinalizationTimeout(leaseCtx, runtime.CloseMCP)
+		err := worker.withFinalizationTimeout(leaseCtx, closeMCP)
 		switch {
 		case err == nil:
 			return false, nil

@@ -2137,6 +2137,10 @@ func (gateway *runtimeGateway) Revoke(mcp.Registration) bool {
 	return true
 }
 
+func (gateway *runtimeGateway) Drain(ctx context.Context, registration mcp.Registration) error {
+	return gateway.CloseAndDrain(ctx, registration)
+}
+
 func (gateway *runtimeGateway) CloseAndDrain(ctx context.Context, _ mcp.Registration) error {
 	*gateway.operations = append(*gateway.operations, "mcp-close-and-drain")
 	gateway.drained++

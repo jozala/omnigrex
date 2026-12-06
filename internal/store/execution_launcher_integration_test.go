@@ -320,6 +320,7 @@ func (singleConnectionGateway) Register(legacyworkflow.Scope) (mcp.Registration,
 }
 func (singleConnectionGateway) Renew(mcp.Registration, time.Time) bool                { return true }
 func (singleConnectionGateway) CloseAndDrain(context.Context, mcp.Registration) error { return nil }
+func (singleConnectionGateway) Drain(context.Context, mcp.Registration) error         { return nil }
 func (singleConnectionGateway) Revoke(mcp.Registration) bool                          { return true }
 
 // integrationLaunchMaterializer is the legacy application launch hook of a

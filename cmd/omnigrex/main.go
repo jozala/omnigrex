@@ -44,6 +44,10 @@ import (
 
 var version = "dev"
 
+// resultRoutes are the result routes with a consumer in this composition:
+// the legacy Workflow result consumer.
+var resultRoutes = []store.AgentTurnResultRoute{store.LegacyAgentTurnResultRoute}
+
 const (
 	startupMaximumPasses           = 100
 	startupMaximumRuntimeProcesses = 100_000
@@ -189,7 +193,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	}
 	startupCtx, startupCancel := context.WithTimeout(ctx, settings.ReadinessTimeout)
 	database, err := store.Open(startupCtx, settings.DatabaseURL, settings.DatabasePasswordSecretFile, store.Config{
-		Reducer: reducer, Policies: rolePolicies,
+		Reducer: reducer, Policies: rolePolicies, ResultRoutes: resultRoutes,
 	})
 	startupCancel()
 	if err != nil {
@@ -199,7 +203,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	// Every admitted Turn and pending live result must have a registered
 	// consumer before any worker starts; pending work is never remapped.
 	routeCtx, routeCancel := context.WithTimeout(ctx, settings.ReadinessTimeout)
-	err = database.ValidateAgentTurnResultRoutes(routeCtx, store.LegacyAgentTurnResultRoute)
+	err = database.ValidateAgentTurnResultRoutes(routeCtx, resultRoutes...)
 	routeCancel()
 	if err != nil {
 		return fmt.Errorf("validate Agent Turn result routes: %w", err)

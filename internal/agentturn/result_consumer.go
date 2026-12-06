@@ -25,17 +25,20 @@ type ExecutionOutcomeReconciler interface {
 
 var _ ExecutionOutcomeReconciler = (*OutcomeReconciler)(nil)
 
-// ResultConsumerStore is the legacy result consumer's durable boundary. Every
-// write is fenced by the claimed result-ready job's exact delivery lease.
+// ResultConsumerStore is the legacy result consumer's durable boundary. The
+// legacy route is delivered through the same neutral result delivery as every
+// route: a claimed delivery is heartbeated and released through it. Every
+// legacy write is fenced by the delivery's exact result-ready job lease, and
+// its settlement, terminal corroboration hand-off, or recovery policy commits
+// together with the delivery's consumption receipt.
 type ResultConsumerStore interface {
-	ClaimJobKind(context.Context, string, string, string, time.Duration) (*store.JobLease, error)
-	HeartbeatJob(context.Context, store.JobLease, time.Duration) error
-	GetAgentTurnResult(context.Context, string, int64) (store.AgentTurnResult, error)
+	ResultDeliveries() turnexecution.ResultDeliveries
+	AgentTurnResultDeliveryLease(turnexecution.ResultDelivery) (store.JobLease, error)
+	AgentTurnResultDeliveryRelease(turnexecution.ResultDelivery) (store.AgentTurnResultDeliveryAcknowledgement, error)
 	GetAgentTurnResultContext(context.Context, store.JobLease) (store.AgentTurnResultContext, error)
 	ConsumeAgentTurnResult(context.Context, store.JobLease, store.AgentTurnSettlementObservation) (store.AgentTurnSettlement, error)
 	ConsumeRecoveredAgentTurnResult(context.Context, store.JobLease) (store.AgentTurnRecovery, error)
 	HandAgentTurnResultToCorroboration(context.Context, store.JobLease, string, string) (store.TerminalCorroboration, error)
-	AcknowledgeAgentTurnResultDeliveryFailure(context.Context, store.JobLease, error, time.Duration) (store.AgentTurnResultDeliveryAcknowledgement, error)
 }
 
 var _ ResultConsumerStore = (*store.Store)(nil)
@@ -107,15 +110,19 @@ func (consumer *ResultConsumer) Run(ctx context.Context) error {
 // ProcessNext claims at most one result-ready job and consumes it, hands it
 // to terminal corroboration, or releases it for a later delivery attempt.
 func (consumer *ResultConsumer) ProcessNext(ctx context.Context) (processed bool, err error) {
-	lease, err := consumer.store.ClaimJobKind(ctx, store.AgentTurnResultQueue, store.ConsumeAgentTurnResultJobKind,
-		consumer.config.ClaimOwner, consumer.config.LeaseDuration)
+	delivery, claimed, err := consumer.store.ResultDeliveries().ClaimResult(ctx,
+		turnexecution.ResultRoute(store.LegacyAgentTurnResultRoute), consumer.config.ClaimOwner, consumer.config.LeaseDuration)
 	if err != nil {
 		return false, fmt.Errorf("claim Agent Turn result delivery: %w", err)
 	}
-	if lease == nil {
+	if !claimed {
 		return false, nil
 	}
-	ctx, operation := telemetry.StartOperation(ctx, telemetry.AgentTurnReconcileOutcome, jobAttributes(*lease)...)
+	lease, err := consumer.store.AgentTurnResultDeliveryLease(delivery)
+	if err != nil {
+		return true, fmt.Errorf("claim Agent Turn result delivery: %w", err)
+	}
+	ctx, operation := telemetry.StartOperation(ctx, telemetry.AgentTurnReconcileOutcome, jobAttributes(lease)...)
 	defer finishOperation(ctx, operation, &err)
 
 	workCtx, cancelWork := context.WithCancelCause(ctx)
@@ -131,7 +138,7 @@ func (consumer *ResultConsumer) ProcessNext(ctx context.Context) (processed bool
 			case <-workCtx.Done():
 				return
 			case <-ticker.C:
-				if err := consumer.store.HeartbeatJob(workCtx, *lease, consumer.config.LeaseDuration); err != nil {
+				if err := delivery.Heartbeat(workCtx, consumer.config.LeaseDuration); err != nil {
 					heartbeatMutex.Lock()
 					heartbeatErr = err
 					heartbeatMutex.Unlock()
@@ -141,7 +148,7 @@ func (consumer *ResultConsumer) ProcessNext(ctx context.Context) (processed bool
 			}
 		}
 	}()
-	deliveryErr := consumer.deliver(workCtx, *lease)
+	deliveryErr := consumer.deliver(workCtx, lease, delivery.Result())
 	cancelWork(nil)
 	<-heartbeatDone
 	if deliveryErr == nil {
@@ -155,9 +162,12 @@ func (consumer *ResultConsumer) ProcessNext(ctx context.Context) (processed bool
 		// released or acknowledged by this one.
 		return true, errors.Join(deliveryErr, wrapExecutionError("heartbeat Agent Turn result delivery", lost))
 	}
-	acknowledgement, ackErr := consumer.store.AcknowledgeAgentTurnResultDeliveryFailure(ctx, *lease, deliveryErr, consumer.config.RetryDelay)
+	if releaseErr := delivery.Release(ctx, deliveryErr, consumer.config.RetryDelay); releaseErr != nil {
+		return true, errors.Join(deliveryErr, fmt.Errorf("release Agent Turn result delivery: %w", releaseErr))
+	}
+	acknowledgement, ackErr := consumer.store.AgentTurnResultDeliveryRelease(delivery)
 	if ackErr != nil {
-		return true, errors.Join(deliveryErr, fmt.Errorf("acknowledge Agent Turn result delivery failure: %w", ackErr))
+		return true, errors.Join(deliveryErr, fmt.Errorf("release Agent Turn result delivery: %w", ackErr))
 	}
 	if acknowledgement.Waiting {
 		// Issue closure owns the pending result; this is a durable wait.
@@ -173,12 +183,8 @@ type resultCorroborationHandoff struct {
 	code               string
 }
 
-func (consumer *ResultConsumer) deliver(ctx context.Context, lease store.JobLease) error {
-	published, err := consumer.store.GetAgentTurnResult(ctx, lease.AgentTurnID, lease.ExecutionEpoch)
-	if err != nil {
-		return fmt.Errorf("read published Agent Turn result: %w", err)
-	}
-	if published.ResultJobID != lease.ID {
+func (consumer *ResultConsumer) deliver(ctx context.Context, lease store.JobLease, published turnexecution.PublishedResult) error {
+	if published.AgentTurnID != lease.AgentTurnID || published.ExecutionEpoch != lease.ExecutionEpoch {
 		return fmt.Errorf("read published Agent Turn result: %w", store.ErrJobLeaseLost)
 	}
 	if published.Technical.Recovery != nil {

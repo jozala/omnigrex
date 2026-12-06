@@ -159,6 +159,9 @@ func (store *Store) ConsumeAgentTurnResult(ctx context.Context, lease JobLease, 
 	if err != nil {
 		return AgentTurnSettlement{}, err
 	}
+	if err := delivery.requireLegacyRoute(); err != nil {
+		return AgentTurnSettlement{}, err
+	}
 	if err := delivery.requirePending(); err != nil {
 		return AgentTurnSettlement{}, err
 	}
@@ -743,7 +746,7 @@ func finalizeConsumedAgentTurn(ctx context.Context, tx pgx.Tx, delivery lockedAg
 	if err != nil {
 		return fmt.Errorf("encode consumed Agent Turn result: %w", err)
 	}
-	if err := completeAgentTurnResultDeliveryTx(ctx, tx, job, jobResult); err != nil {
+	if err := completeAgentTurnResultDeliveryTx(ctx, tx, job, "legacy-settlement:"+settlementID, jobResult); err != nil {
 		return err
 	}
 	turnUpdate, err := tx.Exec(ctx, `

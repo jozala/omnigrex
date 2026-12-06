@@ -23,6 +23,15 @@ const (
 	PromptErrorSubscriptionConfiguration PromptErrorClassification = "SUBSCRIPTION_CONFIGURATION"
 )
 
+func (class PromptErrorClassification) valid() bool {
+	switch class {
+	case PromptErrorDeadline, PromptErrorCancellation, PromptErrorFailure, PromptErrorInvalidResponse,
+		PromptErrorSubscriptionQuota, PromptErrorSubscriptionAuth, PromptErrorSubscriptionConfiguration:
+		return true
+	}
+	return false
+}
+
 // ClassifyPromptError maps prompt errors to the terminal Agent Turn status contract.
 func ClassifyPromptError(err error) PromptErrorClassification {
 	switch {
@@ -42,7 +51,7 @@ func ClassifyPromptError(err error) PromptErrorClassification {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return PromptErrorDeadline
 	}
-	if errors.Is(err, context.Canceled) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, ErrCancellationRequested) {
 		return PromptErrorCancellation
 	}
 	return PromptErrorFailure

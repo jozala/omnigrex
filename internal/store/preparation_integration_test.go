@@ -359,7 +359,7 @@ func TestPrepareAgentTurnSupportsPolicyDefinedRole(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	database, err := openTimedStore(t, ctx, postgres.databaseURL(false), passwordFile, store.Config{Reducer: reducer, Policies: policies})
+	database, err := openTimedStore(t, ctx, postgres.databaseURL(false), passwordFile, store.Config{Reducer: reducer, Policies: policies, ResultRoutes: legacyResultRoutes})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1668,7 +1668,7 @@ func TestHumanControlHonorsRolePolicy(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	database, err := openTimedStore(t, ctx, postgres.databaseURL(false), passwordFile, store.Config{Reducer: reducer, Policies: policies})
+	database, err := openTimedStore(t, ctx, postgres.databaseURL(false), passwordFile, store.Config{Reducer: reducer, Policies: policies, ResultRoutes: legacyResultRoutes})
 	if err != nil {
 		t.Fatal(err)
 	}
