@@ -10,6 +10,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -71,7 +72,7 @@ func TestHandoffPublicationRecoveryAndReadScope(t *testing.T) {
 	if mutation.State != store.MutationUnknown || mutation.ExternalService != "github" {
 		t.Fatalf("handoff did not retain uncertain external effect: %#v", mutation)
 	}
-	reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{
+	reconciler, err := mcp.NewProductionReconciler(mcp.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult,
 		GitHub: api, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{},
 	})
 	if err != nil {

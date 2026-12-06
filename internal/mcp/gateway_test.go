@@ -18,7 +18,9 @@ import (
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/role"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
@@ -85,7 +87,7 @@ func TestReadToolCallIsFencedScopedAndRecorded(t *testing.T) {
 	durable := &fakeStore{}
 	backend := &recordingBackend{result: json.RawMessage(`{"number":12,"title":"Fix it"}`)}
 	ledger := &recordingLedger{}
-	gateway, err := mcp.New(mcp.Config{
+	gateway, err := newLegacyGateway(legacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend, Ledger: ledger,
 		Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x31}, 32)),
 	})
@@ -108,7 +110,7 @@ func TestReadToolCallIsFencedScopedAndRecorded(t *testing.T) {
 		call.Scope.AgentSessionID != "session-1" || call.Scope.ExecutionEpoch != 4 || call.Scope.Repository.ID != 9123 || call.Scope.Issue.Number != 12 {
 		t.Fatalf("backend invocation = %#v", call)
 	}
-	if durable.validationCount() != 3 || ledger.count() != 1 || !ledger.records[0].Succeeded || string(ledger.records[0].Result) != `{"number":12,"title":"Fix it"}` {
+	if durable.validationCount() != 3 || ledger.count() != 1 || len(ledger.records[0].Result) == 0 || string(ledger.records[0].Result) != `{"number":12,"title":"Fix it"}` {
 		t.Fatalf("fence calls = %d, read records = %#v", durable.validationCount(), ledger.records)
 	}
 }
@@ -143,7 +145,7 @@ func TestReadToolDoesNotReturnDataWhenLedgerRecordingFails(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	backend := &recordingBackend{result: json.RawMessage(`{"number":12,"secret":"dependency-secret"}`)}
 	ledger := &recordingLedger{err: errors.New("database-secret write failed")}
-	gateway, err := mcp.New(mcp.Config{
+	gateway, err := newLegacyGateway(legacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: backend, Ledger: ledger,
 		Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x32}, 32)),
 	})
@@ -239,7 +241,7 @@ func TestReviewThreadReadFailureLogsSafeDiagnosticWithoutDisclosingGitHubError(t
 			}
 			var logs bytes.Buffer
 			ledger := &recordingLedger{err: test.ledgerErr}
-			gateway, err := mcp.New(mcp.Config{
+			gateway, err := newLegacyGateway(legacyConfig{
 				EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: backend, Ledger: ledger,
 				Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
 				Now:    func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x32}, 32)),
@@ -291,7 +293,7 @@ func TestScopedPullRequestMismatchLogsReadPreconditionFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	gateway, err := mcp.New(mcp.Config{
+	gateway, err := newLegacyGateway(legacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: backend,
 		Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
 		Now:    func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x32}, 32)),
@@ -569,7 +571,7 @@ func TestOverlappingSameSessionRegistrationsStaySerializedAndRetireTheirGate(t *
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	durable := &fakeStore{}
 	backend := &serialBackend{entered: make(chan string, 2), releaseFirst: make(chan struct{})}
-	gateway, err := mcp.New(mcp.Config{
+	gateway, err := newLegacyGateway(legacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 		Now: func() time.Time { return now },
 	})
@@ -637,7 +639,7 @@ func TestRegistrationChurnReturnsGatewayStateToBaseline(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	const registrationCount = 100
 	backend := &releasingBackend{released: make(chan mcp.ToolScope, registrationCount)}
-	gateway, err := mcp.New(mcp.Config{
+	gateway, err := newLegacyGateway(legacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: backend,
 		Now: func() time.Time { return now },
 	})
@@ -844,7 +846,7 @@ func TestMutationFenceLossCancelsBackendAndDrainsAsUnresolved(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	durable := &fakeStore{unknownErr: errors.New("unknown database-secret")}
 	backend := &cancelingBackend{started: make(chan struct{}), finished: make(chan struct{})}
-	gateway, err := mcp.New(mcp.Config{
+	gateway, err := newLegacyGateway(legacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 		MutationFenceCheckInterval: 100 * time.Microsecond,
 		Now:                        func() time.Time { return now },
@@ -900,7 +902,7 @@ func TestMutationLifecycleCancellationFinalizesUnknownAndDrains(t *testing.T) {
 	lifecycle, cancelLifecycle := context.WithCancel(context.WithValue(context.Background(), lifecycleContextKey{}, lifecycleValue))
 	durable := &fakeStore{unknownObserved: make(chan mutationContextObservation, 1)}
 	backend := &cancelingBackend{started: make(chan struct{}), finished: make(chan struct{})}
-	gateway, err := mcp.New(mcp.Config{
+	gateway, err := newLegacyGateway(legacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 		LifecycleContext: lifecycle, MutationFenceCheckInterval: time.Hour, MutationFinalizationTimeout: time.Second,
 		Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x36}, 32)),
@@ -949,7 +951,7 @@ func TestMutationOperationDeadlineCancelsBlockedBackendAndPersistsUnknown(t *tes
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	durable := &fakeStore{unknownObserved: make(chan mutationContextObservation, 1)}
 	backend := &cancelingBackend{started: make(chan struct{}), finished: make(chan struct{})}
-	gateway, err := mcp.New(mcp.Config{
+	gateway, err := newLegacyGateway(legacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 		MutationOperationTimeout: 50 * time.Millisecond, MutationFenceCheckInterval: time.Hour, MutationFinalizationTimeout: time.Second,
 		Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x38}, 32)),
@@ -1000,7 +1002,7 @@ func TestCloseAndDrainCancelsBlockedMutationAndPersistsUnknown(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	durable := &fakeStore{unknownObserved: make(chan mutationContextObservation, 1)}
 	backend := &cancelingBackend{started: make(chan struct{}), finished: make(chan struct{})}
-	gateway, err := mcp.New(mcp.Config{
+	gateway, err := newLegacyGateway(legacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 		MutationOperationTimeout: time.Hour, MutationFenceCheckInterval: time.Hour, MutationFinalizationTimeout: time.Second,
 		Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x39}, 32)),
@@ -1060,7 +1062,7 @@ func TestSuccessfulShortMutationStopsFenceWatcher(t *testing.T) {
 	durable := &fakeStore{}
 	backend := &recordingBackend{result: json.RawMessage(`{"comment_id":42}`)}
 	const interval = 50 * time.Millisecond
-	gateway, err := mcp.New(mcp.Config{
+	gateway, err := newLegacyGateway(legacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 		MutationFenceCheckInterval: interval,
 		Now:                        func() time.Time { return now },
@@ -1373,7 +1375,7 @@ func TestTransportRejectsOriginAndInvalidContentNegotiation(t *testing.T) {
 
 func TestTransportRejectsOversizedRequests(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	gateway, err := mcp.New(mcp.Config{
+	gateway, err := newLegacyGateway(legacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: fakeBackend{},
 		MaxRequestBytes: 128, Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x44}, 32)),
 	})
@@ -1397,7 +1399,7 @@ func TestTransportRejectsOversizedRequests(t *testing.T) {
 func TestNewRejectsInvalidMutationFenceCheckInterval(t *testing.T) {
 	const maximum = 365 * 24 * time.Hour
 	for _, interval := range []time.Duration{-time.Second, time.Nanosecond, maximum + time.Microsecond} {
-		_, err := mcp.New(mcp.Config{
+		_, err := newLegacyGateway(legacyConfig{
 			EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: fakeBackend{},
 			MutationFenceCheckInterval: interval,
 		})
@@ -1407,7 +1409,7 @@ func TestNewRejectsInvalidMutationFenceCheckInterval(t *testing.T) {
 	}
 
 	for _, interval := range []time.Duration{0, time.Microsecond, maximum} {
-		if _, err := mcp.New(mcp.Config{
+		if _, err := newLegacyGateway(legacyConfig{
 			EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: fakeBackend{},
 			MutationFenceCheckInterval: interval,
 		}); err != nil {
@@ -1419,7 +1421,7 @@ func TestNewRejectsInvalidMutationFenceCheckInterval(t *testing.T) {
 func TestNewRejectsInvalidMutationFinalizationTimeout(t *testing.T) {
 	const maximum = 365 * 24 * time.Hour
 	for _, timeout := range []time.Duration{-time.Second, time.Nanosecond, maximum + time.Microsecond} {
-		_, err := mcp.New(mcp.Config{
+		_, err := newLegacyGateway(legacyConfig{
 			EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: fakeBackend{},
 			MutationFinalizationTimeout: timeout,
 		})
@@ -1429,7 +1431,7 @@ func TestNewRejectsInvalidMutationFinalizationTimeout(t *testing.T) {
 	}
 
 	for _, timeout := range []time.Duration{0, time.Microsecond, maximum} {
-		if _, err := mcp.New(mcp.Config{
+		if _, err := newLegacyGateway(legacyConfig{
 			EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: fakeBackend{},
 			MutationFinalizationTimeout: timeout,
 		}); err != nil {
@@ -1441,7 +1443,7 @@ func TestNewRejectsInvalidMutationFinalizationTimeout(t *testing.T) {
 func TestNewRejectsInvalidMutationOperationTimeout(t *testing.T) {
 	const maximum = 365 * 24 * time.Hour
 	for _, timeout := range []time.Duration{-time.Second, time.Nanosecond, maximum + time.Microsecond} {
-		_, err := mcp.New(mcp.Config{
+		_, err := newLegacyGateway(legacyConfig{
 			EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: fakeBackend{},
 			MutationOperationTimeout: timeout,
 		})
@@ -1451,7 +1453,7 @@ func TestNewRejectsInvalidMutationOperationTimeout(t *testing.T) {
 	}
 
 	for _, timeout := range []time.Duration{0, time.Microsecond, maximum} {
-		if _, err := mcp.New(mcp.Config{
+		if _, err := newLegacyGateway(legacyConfig{
 			EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: fakeBackend{},
 			MutationOperationTimeout: timeout,
 		}); err != nil {
@@ -1475,7 +1477,7 @@ func TestRegisteredTokenIsAcceptedOnlyBeforeItsExpiry(t *testing.T) {
 			current := now
 
 			durable := &fakeStore{}
-			gateway, err := mcp.New(mcp.Config{
+			gateway, err := newLegacyGateway(legacyConfig{
 				EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: fakeBackend{},
 				Now: func() time.Time { return current }, Random: bytes.NewReader(bytes.Repeat([]byte{0x45}, 32)),
 			})
@@ -1508,7 +1510,7 @@ func TestRenewedRegistrationIsAcceptedPastItsOriginalExpiry(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	current := now
 	durable := &fakeStore{}
-	gateway, err := mcp.New(mcp.Config{
+	gateway, err := newLegacyGateway(legacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: fakeBackend{},
 		Now: func() time.Time { return current }, Random: bytes.NewReader(bytes.Repeat([]byte{0x46}, 32)),
 	})
@@ -1621,7 +1623,7 @@ func TestPublicationHeadConflictHasDurableAndSafeDiagnosis(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	gateway, err := mcp.New(mcp.Config{
+	gateway, err := newLegacyGateway(legacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 		Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Now: func() time.Time { return now },
 		Random: bytes.NewReader(bytes.Repeat([]byte{0x21}, 32)),
@@ -1675,7 +1677,7 @@ func TestGitHubRejectionExposesOnlySafeStatusAndRequestID(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	gateway, err := mcp.New(mcp.Config{
+	gateway, err := newLegacyGateway(legacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 		Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Now: func() time.Time { return now },
 		Random: bytes.NewReader(bytes.Repeat([]byte{0x22}, 32)),
@@ -1760,7 +1762,7 @@ func TestReviewHeadObservationFailureRetainsSafeGitHubDiagnostics(t *testing.T) 
 				t.Fatal(err)
 			}
 			var logs bytes.Buffer
-			gateway, err := mcp.New(mcp.Config{
+			gateway, err := newLegacyGateway(legacyConfig{
 				EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 				Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Now: func() time.Time { return now },
 				Random: bytes.NewReader(bytes.Repeat([]byte{0x23}, 32)),
@@ -1930,7 +1932,7 @@ func TestCloseAndDrainAggregatesUnresolvedStatusAcrossAdmittedMutations(t *testi
 
 func TestRegistrationProvidesAuthenticatedPiMCPInitialization(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	gateway, err := mcp.New(mcp.Config{
+	gateway, err := newLegacyGateway(legacyConfig{
 		EndpointURL: "https://gateway.internal/mcp",
 		Store:       &fakeStore{},
 		Backend:     fakeBackend{},
@@ -1981,8 +1983,8 @@ func TestRegistrationProvidesAuthenticatedPiMCPInitialization(t *testing.T) {
 	}
 }
 
-func validScope(now time.Time) mcp.TokenScope {
-	return mcp.TokenScope{
+func validScope(now time.Time) legacyworkflow.Scope {
+	return legacyworkflow.Scope{
 		Lease: store.AgentTurnLease{
 			AgentTurn: store.AgentTurn{
 				AgentTurnSpec: store.AgentTurnSpec{AgentSessionID: "session-1", AgentProfileConfig: json.RawMessage(`{"role":"DEVELOPER","name":"implementation-specialist"}`)},
@@ -2026,7 +2028,7 @@ func rpcRequest(t *testing.T, registration mcp.Registration, protocolVersion, bo
 	return request
 }
 
-func assertUnauthorizedCall(t *testing.T, gateway *mcp.Gateway, registration mcp.Registration) {
+func assertUnauthorizedCall(t *testing.T, gateway *legacyGateway, registration mcp.Registration) {
 	t.Helper()
 	response := httptest.NewRecorder()
 	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"get_issue","arguments":{}}}`))
@@ -2035,7 +2037,7 @@ func assertUnauthorizedCall(t *testing.T, gateway *mcp.Gateway, registration mcp
 	}
 }
 
-func assertUnresolvedDrain(t *testing.T, gateway *mcp.Gateway, registration mcp.Registration) {
+func assertUnresolvedDrain(t *testing.T, gateway *legacyGateway, registration mcp.Registration) {
 	t.Helper()
 	err := gateway.CloseAndDrain(context.Background(), registration)
 	if !errors.Is(err, mcp.ErrMutationDrainUnresolved) || strings.Contains(err.Error(), "secret") {
@@ -2043,9 +2045,9 @@ func assertUnresolvedDrain(t *testing.T, gateway *mcp.Gateway, registration mcp.
 	}
 }
 
-func newTestGateway(t *testing.T, now time.Time, durable *fakeStore, backend mcp.Backend) *mcp.Gateway {
+func newTestGateway(t *testing.T, now time.Time, durable *fakeStore, backend mcp.Backend) *legacyGateway {
 	t.Helper()
-	gateway, err := mcp.New(mcp.Config{
+	gateway, err := newLegacyGateway(legacyConfig{
 		EndpointURL: "https://gateway.internal/mcp",
 		Store:       durable, Backend: backend,
 		Now:    func() time.Time { return now },
@@ -2057,7 +2059,7 @@ func newTestGateway(t *testing.T, now time.Time, durable *fakeStore, backend mcp
 	return gateway
 }
 
-func initialize(t *testing.T, gateway *mcp.Gateway, registration mcp.Registration) {
+func initialize(t *testing.T, gateway *legacyGateway, registration mcp.Registration) {
 	t.Helper()
 	response := httptest.NewRecorder()
 	gateway.ServeHTTP(response, rpcRequest(t, registration, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"omnigrex-pi","version":"1.0.4"}}}`))
@@ -2094,6 +2096,14 @@ type fakeStore struct {
 	unknownObserved    chan mutationContextObservation
 	reserveStarted     chan struct{}
 	releaseReserve     chan struct{}
+	reads              []store.ReadInvocation
+}
+
+func (fake *fakeStore) RecordReadInvocation(_ context.Context, lease store.AgentTurnLease, read store.ReadInvocation) (store.ReadInvocationRecord, error) {
+	fake.mutex.Lock()
+	defer fake.mutex.Unlock()
+	fake.reads = append(fake.reads, read)
+	return store.ReadInvocationRecord{AgentTurnID: lease.ID, ExecutionEpoch: lease.ExecutionEpoch, ToolName: read.ToolName}, nil
 }
 
 func (fake *fakeStore) ListAgentTurnPublicationReads(_ context.Context, _ store.AgentTurnLease, _ bool) ([]store.MutationReservation, error) {
@@ -2114,6 +2124,25 @@ func (fake *fakeStore) ValidateTurnFence(_ context.Context, lease store.AgentTur
 	fake.validations++
 	fake.validationLeases = append(fake.validationLeases, lease)
 	return fake.validateErr
+}
+
+// AgentTurnAuthority binds a fence that validates through the fake and
+// classifies fence loss exactly as the store's Agent Turn fence does.
+func (fake *fakeStore) AgentTurnAuthority(lease store.AgentTurnLease) (execution.AuthorityFence, error) {
+	return fakeTurnFence{store: fake, lease: lease}, nil
+}
+
+type fakeTurnFence struct {
+	store *fakeStore
+	lease store.AgentTurnLease
+}
+
+func (fence fakeTurnFence) Authority() execution.TurnAuthority {
+	return execution.TurnAuthority{Key: fence.lease.ExecutionKey(), ControlRevision: fence.lease.ControlRevision}
+}
+
+func (fence fakeTurnFence) Validate(ctx context.Context) error {
+	return store.AuthorityError(fence.store.ValidateTurnFence(ctx, fence.lease))
 }
 
 func (fake *fakeStore) validationCount() int {
@@ -2334,12 +2363,6 @@ func (backend *recordingBackend) singleCall(t *testing.T) mcp.Invocation {
 	return backend.calls[0]
 }
 
-type recordingLedger struct {
-	mutex   sync.Mutex
-	records []mcp.ReadRecord
-	err     error
-}
-
 type blockingBackend struct {
 	started         chan struct{}
 	release         chan struct{}
@@ -2417,19 +2440,6 @@ func testMutationID(index int) string {
 	return fmt.Sprintf("10000000-0000-4000-8000-%012d", index)
 }
 
-func (ledger *recordingLedger) RecordRead(_ context.Context, _ store.AgentTurnLease, record mcp.ReadRecord) error {
-	ledger.mutex.Lock()
-	defer ledger.mutex.Unlock()
-	ledger.records = append(ledger.records, record)
-	return ledger.err
-}
-
-func (ledger *recordingLedger) count() int {
-	ledger.mutex.Lock()
-	defer ledger.mutex.Unlock()
-	return len(ledger.records)
-}
-
 func TestPRAbsenceIsRecordedAndRecordingFailureFailsClosed(t *testing.T) {
 	for _, failRecording := range []bool{false, true} {
 		t.Run(fmt.Sprint(failRecording), func(t *testing.T) {
@@ -2444,7 +2454,7 @@ func TestPRAbsenceIsRecordedAndRecordingFailureFailsClosed(t *testing.T) {
 			if failRecording {
 				ledger.err = errors.New("private recording failure")
 			}
-			gateway, err := mcp.New(mcp.Config{EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: backend, Ledger: ledger, Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x32}, 32))})
+			gateway, err := newLegacyGateway(legacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: backend, Ledger: ledger, Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x32}, 32))})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -2467,7 +2477,7 @@ func TestPRAbsenceIsRecordedAndRecordingFailureFailsClosed(t *testing.T) {
 				t.Fatal("missing read records")
 			}
 			for _, record := range ledger.records {
-				if !record.Succeeded || string(record.Result) != `{"status":"no_pr_target"}` {
+				if !(len(record.Result) != 0) || string(record.Result) != `{"status":"no_pr_target"}` {
 					t.Fatal(record)
 				}
 			}
@@ -2486,7 +2496,7 @@ func TestMissingPublicationEvidenceNeverBecomesAbsence(t *testing.T) {
 	}
 	durable := &fakeStore{publicationErr: errors.New("ledger unavailable")}
 	ledger := &recordingLedger{}
-	gateway, err := mcp.New(mcp.Config{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend, Ledger: ledger, Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x32}, 32))})
+	gateway, err := newLegacyGateway(legacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend, Ledger: ledger, Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x32}, 32))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2505,7 +2515,7 @@ func TestMissingPublicationEvidenceNeverBecomesAbsence(t *testing.T) {
 		}
 	}
 	for _, record := range ledger.records {
-		if record.Succeeded {
+		if len(record.Result) != 0 {
 			t.Fatal("ledger failure recorded as success")
 		}
 	}

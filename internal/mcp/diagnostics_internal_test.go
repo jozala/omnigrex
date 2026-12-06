@@ -52,7 +52,7 @@ func TestDiagnosticPrefixHasNonFailingFallback(t *testing.T) {
 func TestFinalLogBoundaryDiscardsUntrustedDiagnosticValues(t *testing.T) {
 	var logs bytes.Buffer
 	gateway := &Gateway{logger: slog.New(slog.NewJSONHandler(&logs, nil))}
-	request := withCallDiagnostic(httptest.NewRequest(http.MethodPost, "/mcp", nil), TokenScope{})
+	request := withCallDiagnostic(httptest.NewRequest(http.MethodPost, "/mcp", nil), ToolScope{})
 	gateway.logCallFailure(request.Context(), "MCP read failed", "secret-tool", readFailure{
 		code: "secret-code", stage: "secret-stage", reason: "secret-reason", field: "secret-field", requestID: "secret-header", httpStatus: 999,
 	})

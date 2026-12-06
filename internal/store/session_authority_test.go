@@ -15,6 +15,7 @@ func sessionAuthorityLease() (AgentTurnLease, execution.Key) {
 		AgentTurn: AgentTurn{AgentTurnSpec: AgentTurnSpec{AgentSessionID: "session", ControlRevision: 5}, ID: "turn", AgentParticipantID: "participant", ExecutionEpoch: 3},
 		JobLease:  JobLease{Job: Job{LeaseToken: "job-lease-secret", JobSpec: JobSpec{AgentParticipantID: "participant", AgentSessionID: "session", AgentTurnID: "turn", ExecutionEpoch: 3}}},
 		OwnerID:   "owner", OwnerToken: "owner-token-secret",
+		RuntimeProfileName: "pi-rpc", RuntimeProfileVersion: "v2",
 	}
 	return lease, execution.Key{AssignmentID: "participant", AgentSessionID: "session", AgentTurnID: "turn", ExecutionEpoch: 3, RuntimeProfileName: "pi-rpc", RuntimeProfileVersion: "v2"}
 }
@@ -41,6 +42,7 @@ func TestAgentTurnSessionRejectsLeaseOutsideExecutionIdentity(t *testing.T) {
 		"other Session":          func(_ *AgentTurnLease, key *execution.Key) { key.AgentSessionID = "other" },
 		"other Participant":      func(_ *AgentTurnLease, key *execution.Key) { key.AssignmentID = "other" },
 		"other epoch":            func(_ *AgentTurnLease, key *execution.Key) { key.ExecutionEpoch++ },
+		"other Runtime Profile":  func(_ *AgentTurnLease, key *execution.Key) { key.RuntimeProfileVersion = "v3" },
 		"job for another Turn":   func(lease *AgentTurnLease, _ *execution.Key) { lease.JobLease.AgentTurnID = "other" },
 		"job for another epoch":  func(lease *AgentTurnLease, _ *execution.Key) { lease.JobLease.ExecutionEpoch++ },
 		"job for other Session":  func(lease *AgentTurnLease, _ *execution.Key) { lease.JobLease.AgentSessionID = "other" },
@@ -67,7 +69,7 @@ func TestAgentTurnSessionClassifiesFenceLossWithoutChangingIt(t *testing.T) {
 		"validate":       func() error { return turn.Validate(t.Context()) },
 		"reserve":        func() error { _, err := turn.ReserveRuntime(t.Context()); return err },
 		"prompt fence":   func() error { return turn.ValidatePromptFence(t.Context(), "session") },
-		"bound sentinel": func() error { return authorityError(ErrAgentTurnFenceLost) },
+		"bound sentinel": func() error { return AuthorityError(ErrAgentTurnFenceLost) },
 	} {
 		err := operation()
 		if !errors.Is(err, ErrAgentTurnFenceLost) || !errors.Is(err, execution.ErrAuthorityLost) || err.Error() != ErrAgentTurnFenceLost.Error() {
@@ -75,8 +77,8 @@ func TestAgentTurnSessionClassifiesFenceLossWithoutChangingIt(t *testing.T) {
 		}
 	}
 	other := errors.New("dependency unavailable")
-	if err := authorityError(other); err != other {
-		t.Fatalf("authorityError() reclassified %v as %v", other, err)
+	if err := AuthorityError(other); err != other {
+		t.Fatalf("AuthorityError() reclassified %v as %v", other, err)
 	}
 }
 

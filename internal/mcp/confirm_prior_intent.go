@@ -6,14 +6,15 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 // confirmPriorTerminalIntent records the agent's fresh decision while using
 // only the old, fenced MCP result. It never submits a second GitHub review.
 func (backend *ProductionBackend) confirmPriorTerminalIntent(ctx context.Context, invocation Invocation) (json.RawMessage, error) {
-	if backend.priorIntents == nil {
+	intents, ok := invocation.Ports.(PriorTerminalIntentPorts)
+	if !ok {
 		return nil, ErrToolDependency
 	}
 	var arguments struct {
@@ -24,7 +25,7 @@ func (backend *ProductionBackend) confirmPriorTerminalIntent(ctx context.Context
 		arguments.OperationID == "" || arguments.SourceInvocationID == "" {
 		return nil, ErrInvalidInvocation
 	}
-	source, err := backend.priorIntents.GetConfirmablePriorTerminalIntent(ctx, invocation.lease, arguments.SourceInvocationID)
+	source, err := intents.GetConfirmablePriorTerminalIntent(ctx, arguments.SourceInvocationID)
 	if err != nil {
 		if errors.Is(err, store.ErrMutationOperationConflict) || errors.Is(err, store.ErrAgentTurnFenceLost) {
 			return nil, ErrToolPrecondition
@@ -45,7 +46,7 @@ func (backend *ProductionBackend) confirmPriorTerminalIntent(ctx context.Context
 	var reviewNode, reviewState, reviewCommit string
 	var reviewActor int64
 	switch invocation.Scope.Role {
-	case workflow.RoleDeveloper:
+	case role.Developer:
 		if source.ToolName != ToolRequestReview || (source.ExternalService != "omnigrex" && source.ExternalService != "github") ||
 			source.ExternalResourceID != fmt.Sprintf("%d:%s", invocation.Scope.Repository.ID, invocation.Scope.Branch) {
 			return nil, ErrToolPrecondition
@@ -65,7 +66,7 @@ func (backend *ProductionBackend) confirmPriorTerminalIntent(ctx context.Context
 		if knownPR != nil && (knownPR.ID != result.PullRequestID || knownPR.Number != number) {
 			return nil, ErrToolPrecondition
 		}
-	case workflow.RoleReviewer:
+	case role.Reviewer:
 		if source.ToolName != ToolSubmitReview || source.ExternalService != "github" || invocation.Scope.PullRequest == nil ||
 			source.ExternalResourceID != fmt.Sprintf("%d:%d", invocation.Scope.Repository.ID, invocation.Scope.PullRequest.ID) {
 			return nil, ErrToolPrecondition
@@ -100,7 +101,7 @@ func (backend *ProductionBackend) confirmPriorTerminalIntent(ctx context.Context
 		invocation.Scope.PullRequest != nil && current.ID != invocation.Scope.PullRequest.ID {
 		return nil, ErrToolPrecondition
 	}
-	if invocation.Scope.Role == workflow.RoleReviewer {
+	if invocation.Scope.Role == role.Reviewer {
 		reviews, err := backend.github.ListPullRequestReviews(ctx, credential, invocation.Scope.Repository.Owner,
 			invocation.Scope.Repository.Name, int(number))
 		if err != nil {

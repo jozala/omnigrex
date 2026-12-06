@@ -15,6 +15,7 @@ import (
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -22,7 +23,7 @@ const ciRegressionHead = "16d6f971a458044c1d6445171d20e0c3ef9b12fd"
 const ciRegressionRun = 37244848238
 const ciRegressionJob = 111560587662
 
-func validScopeForCI() mcp.TokenScope {
+func validScopeForCI() legacyworkflow.Scope {
 	scope := validScope(time.Now())
 	scope.HeadSHA = ciRegressionHead
 	return scope
@@ -548,7 +549,7 @@ func TestCIGatewayExposesDistinctErrorsWithoutRawLogs(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	gateway, err := mcp.New(mcp.Config{
+	gateway, err := newLegacyGateway(legacyConfig{
 		EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: backend,
 		Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
 	})
