@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/providerauth"
 	"github.com/jozala/omnigrex/internal/store"
 )
@@ -27,15 +28,15 @@ func TestRuntimeCredentialsRequireLiveOpenAITurnAuthority(t *testing.T) {
 	for _, scenario := range []string{"valid", "missing-token", "revoked", "expired", "fenced", "fence-lost-during-refresh", "different-provider", "quota"} {
 		t.Run(scenario, func(t *testing.T) {
 			now := time.Now()
-			durable := &fakeStore{}
+			durable := &mcptest.LegacyStore{}
 			provider := &runtimeCredentials{access: func() (providerauth.AccessToken, error) {
 				return providerauth.AccessToken{Access: "private-access-token", ExpiresAt: now.Add(time.Hour), Generation: "generation"}, nil
 			}}
-			gateway, err := newLegacyGateway(legacyConfig{EndpointURL: "http://gateway.test/mcp", Store: durable, Backend: fakeBackend{}, ProviderAuth: provider, Now: func() time.Time { return now }})
+			gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{EndpointURL: "http://gateway.test/mcp", Store: durable, Backend: mcptest.FakeBackend{}, ProviderAuth: provider, Now: func() time.Time { return now }})
 			if err != nil {
 				t.Fatal(err)
 			}
-			scope := validScope(now)
+			scope := mcptest.ValidScope(now)
 			scope.Lease.AgentProfileConfig = json.RawMessage(`{"role":"DEVELOPER","name":"developer","model":"openai/gpt-6.1-sol"}`)
 			if scenario == "different-provider" {
 				scope.Lease.AgentProfileConfig = json.RawMessage(`{"role":"DEVELOPER","name":"developer","model":"other/model"}`)
@@ -57,10 +58,10 @@ func TestRuntimeCredentialsRequireLiveOpenAITurnAuthority(t *testing.T) {
 			case "expired":
 				now = now.Add(2 * time.Hour)
 			case "fenced":
-				durable.setValidateError(store.ErrAgentTurnFenceLost)
+				durable.SetValidateError(store.ErrAgentTurnFenceLost)
 			case "fence-lost-during-refresh":
 				provider.access = func() (providerauth.AccessToken, error) {
-					durable.setValidateError(store.ErrAgentTurnFenceLost)
+					durable.SetValidateError(store.ErrAgentTurnFenceLost)
 					return providerauth.AccessToken{Access: "private-access-token"}, nil
 				}
 			case "different-provider":
@@ -91,11 +92,11 @@ func TestRuntimeCredentialsRequireLiveOpenAITurnAuthority(t *testing.T) {
 func TestRuntimeCredentialFailureReportsUseClosedVocabulary(t *testing.T) {
 	now := time.Now()
 	provider := &runtimeCredentials{}
-	gateway, err := newLegacyGateway(legacyConfig{EndpointURL: "http://gateway.test/mcp", Store: &fakeStore{}, Backend: fakeBackend{}, ProviderAuth: provider, Now: func() time.Time { return now }})
+	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{EndpointURL: "http://gateway.test/mcp", Store: &mcptest.LegacyStore{}, Backend: mcptest.FakeBackend{}, ProviderAuth: provider, Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope := validScope(now)
+	scope := mcptest.ValidScope(now)
 	scope.Lease.AgentProfileConfig = json.RawMessage(`{"role":"DEVELOPER","name":"developer","model":"openai/fixture"}`)
 	registration, err := gateway.Register(scope)
 	if err != nil {
@@ -122,11 +123,11 @@ func TestRuntimeCredentialsAreUnavailableUnderMCPPath(t *testing.T) {
 		accessCalls++
 		return providerauth.AccessToken{Access: "private-access-token"}, nil
 	}}
-	gateway, err := newLegacyGateway(legacyConfig{EndpointURL: "http://gateway.test/mcp", Store: &fakeStore{}, Backend: fakeBackend{}, ProviderAuth: provider, Now: func() time.Time { return now }})
+	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{EndpointURL: "http://gateway.test/mcp", Store: &mcptest.LegacyStore{}, Backend: mcptest.FakeBackend{}, ProviderAuth: provider, Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope := validScope(now)
+	scope := mcptest.ValidScope(now)
 	scope.Lease.AgentProfileConfig = json.RawMessage(`{"role":"DEVELOPER","name":"developer","model":"openai/fixture"}`)
 	registration, err := gateway.Register(scope)
 	if err != nil {

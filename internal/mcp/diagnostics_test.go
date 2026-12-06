@@ -5,64 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
-	"time"
 
-	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
-	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
-
-func diagnosticGateway(t *testing.T, backend any, durable *fakeStore, ledger *recordingLedger, logs io.Writer) (*legacyGateway, mcp.Registration) {
-	t.Helper()
-	now := time.Now()
-	gateway, err := newLegacyGateway(legacyConfig{
-		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend, Ledger: ledger,
-		Logger: slog.New(slog.NewJSONHandler(logs, nil)), Now: func() time.Time { return now },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	scope := validScope(now)
-	scope.HeadSHA = productionHeadSHA
-	registration, err := gateway.Register(scope)
-	if err != nil {
-		t.Fatal(err)
-	}
-	initialize(t, gateway, registration)
-	return gateway, registration
-}
-
-func diagnosticEntries(t *testing.T, logs *bytes.Buffer) []map[string]any {
-	t.Helper()
-	var entries []map[string]any
-	decoder := json.NewDecoder(bytes.NewReader(logs.Bytes()))
-	for {
-		var entry map[string]any
-		if err := decoder.Decode(&entry); errors.Is(err, io.EOF) {
-			break
-		} else if err != nil {
-			t.Fatal(err)
-		}
-		entries = append(entries, entry)
-	}
-	for _, secret := range []string{"private-sentinel", "credential-sentinel", "lease-secret"} {
-		if strings.Contains(logs.String(), secret) {
-			t.Fatalf("logs disclosed %s", secret)
-		}
-	}
-	return entries
-}
-
-const diagnosticCall = `{"jsonrpc":"2.0","id":"private-sentinel","method":"tools/call","params":{"name":"get_issue","arguments":{}}}`
 
 func TestAuthenticatedRejectionDiagnostics(t *testing.T) {
 	for _, test := range []struct {
@@ -72,7 +23,7 @@ func TestAuthenticatedRejectionDiagnostics(t *testing.T) {
 		fence                           error
 	}{
 		{name: "malformed", body: `{"private-sentinel":`, stage: "request_validation", reason: "invalid_json", status: 400},
-		{name: "trailing", body: diagnosticCall + `{}`, stage: "request_validation", reason: "trailing_json", status: 400},
+		{name: "trailing", body: mcptest.DiagnosticCall + `{}`, stage: "request_validation", reason: "trailing_json", status: 400},
 		{name: "version", body: `{"jsonrpc":"1.0","method":"tools/call"}`, stage: "request_validation", reason: "invalid_jsonrpc_version", status: 400},
 		{name: "missing method", body: `{"jsonrpc":"2.0"}`, stage: "request_validation", reason: "missing_method", status: 400},
 		{name: "invalid ID", body: `{"jsonrpc":"2.0","id":{},"method":"tools/call"}`, stage: "request_validation", reason: "invalid_request_id", status: 200},
@@ -95,25 +46,25 @@ func TestAuthenticatedRejectionDiagnostics(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var logs bytes.Buffer
-			backend := &recordingBackend{}
-			ledger := &recordingLedger{}
-			durable := &fakeStore{}
-			gateway, registration := diagnosticGateway(t, backend, durable, ledger, &logs)
-			durable.setValidateError(test.fence)
+			backend := &mcptest.RecordingBackend{}
+			ledger := &mcptest.RecordingLedger{}
+			durable := &mcptest.LegacyStore{}
+			gateway, registration := mcptest.DiagnosticGateway(t, backend, durable, ledger, &logs)
+			durable.SetValidateError(test.fence)
 			body := test.body
 			if body == "" {
-				body = diagnosticCall
+				body = mcptest.DiagnosticCall
 			}
-			request := rpcRequest(t, registration, mcp.ProtocolVersion, body)
+			request := mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body)
 			if test.modify != nil {
 				test.modify(request)
 			}
 			response := httptest.NewRecorder()
 			gateway.ServeHTTP(response, request)
-			if response.Code != test.status || backend.count() != 0 || ledger.count() != 0 {
-				t.Fatalf("response=%d backend=%d ledger=%d", response.Code, backend.count(), ledger.count())
+			if response.Code != test.status || backend.Count() != 0 || ledger.Count() != 0 {
+				t.Fatalf("response=%d backend=%d ledger=%d", response.Code, backend.Count(), ledger.Count())
 			}
-			entries := diagnosticEntries(t, &logs)
+			entries := mcptest.DiagnosticEntries(t, &logs)
 			if len(entries) != 1 {
 				t.Fatalf("entries = %v", entries)
 			}
@@ -152,11 +103,11 @@ func TestReadFailureCorrelationAndEventCounts(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var logs bytes.Buffer
-			backend := &recordingBackend{result: test.result, err: test.cause}
-			ledger := &recordingLedger{err: test.ledgerError}
-			gateway, registration := diagnosticGateway(t, backend, &fakeStore{}, ledger, &logs)
-			gateway.ServeHTTP(httptest.NewRecorder(), rpcRequest(t, registration, mcp.ProtocolVersion, diagnosticCall))
-			entries := diagnosticEntries(t, &logs)
+			backend := &mcptest.RecordingBackend{Result: test.result, Err: test.cause}
+			ledger := &mcptest.RecordingLedger{Err: test.ledgerError}
+			gateway, registration := mcptest.DiagnosticGateway(t, backend, &mcptest.LegacyStore{}, ledger, &logs)
+			gateway.ServeHTTP(httptest.NewRecorder(), mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, mcptest.DiagnosticCall))
+			entries := mcptest.DiagnosticEntries(t, &logs)
 			wantCount := 1
 			if test.code == "" {
 				wantCount = 0
@@ -187,14 +138,14 @@ func TestReadFailureCorrelationAndEventCounts(t *testing.T) {
 
 func TestConcurrentCallsHaveDistinctDiagnosticIDs(t *testing.T) {
 	var logs bytes.Buffer // slog's JSON handler serializes writes.
-	gateway, registration := diagnosticGateway(t, &recordingBackend{err: context.Canceled}, &fakeStore{}, nil, &logs)
+	gateway, registration := mcptest.DiagnosticGateway(t, &mcptest.RecordingBackend{Err: context.Canceled}, &mcptest.LegacyStore{}, nil, &logs)
 	var group sync.WaitGroup
 	for range 20 {
-		request := rpcRequest(t, registration, mcp.ProtocolVersion, diagnosticCall)
+		request := mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, mcptest.DiagnosticCall)
 		group.Go(func() { gateway.ServeHTTP(httptest.NewRecorder(), request) })
 	}
 	group.Wait()
-	entries := diagnosticEntries(t, &logs)
+	entries := mcptest.DiagnosticEntries(t, &logs)
 	ids := make(map[any]bool)
 	for _, entry := range entries {
 		if entry["diagnostic_call_id"] == "" || ids[entry["diagnostic_call_id"]] {
@@ -209,109 +160,11 @@ func TestConcurrentCallsHaveDistinctDiagnosticIDs(t *testing.T) {
 
 func TestAuthenticationBlindSpotRemainsQuiet(t *testing.T) {
 	var logs bytes.Buffer
-	gateway, registration := diagnosticGateway(t, &recordingBackend{}, &fakeStore{}, nil, &logs)
+	gateway, registration := mcptest.DiagnosticGateway(t, &mcptest.RecordingBackend{}, &mcptest.LegacyStore{}, nil, &logs)
 	gateway.Revoke(registration)
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, diagnosticCall))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, mcptest.DiagnosticCall))
 	if response.Code != 401 || logs.Len() != 0 {
 		t.Fatalf("response=%d logs=%s", response.Code, &logs)
 	}
-}
-
-func TestProductionReadDiagnosticsAcrossSanitization(t *testing.T) {
-	for _, test := range []struct {
-		name, code, stage string
-		credentialError   error
-		mismatch          bool
-	}{
-		{"credential cancel", "canceled", "credential_acquisition", context.Canceled, false},
-		{"credential deadline", "deadline_exceeded", "credential_acquisition", context.DeadlineExceeded, false},
-		{"scoped issue", "read_precondition_failed", "scoped_identity_validation", nil, true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			api := &diagnosticGitHub{issueID: 999}
-			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api,
-				Credentials: &backendCredentials{developer: "credential-sentinel", err: test.credentialError}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			var logs bytes.Buffer
-			gateway, registration := diagnosticGateway(t, backend, &fakeStore{}, nil, &logs)
-			gateway.ServeHTTP(httptest.NewRecorder(), rpcRequest(t, registration, mcp.ProtocolVersion, diagnosticCall))
-			entries := diagnosticEntries(t, &logs)
-			if len(entries) != 1 || entries[0]["failure_code"] != test.code || entries[0]["failure_stage"] != test.stage {
-				t.Fatalf("entries=%v", entries)
-			}
-			if _, ok := entries[0]["github_http_status"]; ok {
-				t.Fatalf("unknown status: %v", entries)
-			}
-			if test.mismatch {
-				if entries[0]["failure_reason"] != "identity_mismatch" {
-					t.Fatalf("mismatch: %v", entries)
-				}
-				scope := productionToolScope(workflow.RoleDeveloper)
-				_, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetIssue, Class: mcp.ReadTool, Scope: scope, Arguments: json.RawMessage(`{}`)})
-				if !errors.Is(err, mcp.ErrToolPrecondition) {
-					t.Fatalf("lost precondition: %v", err)
-				}
-			} else if len(api.calls) != 0 {
-				t.Fatalf("credential failure reached API")
-			}
-		})
-	}
-}
-
-func TestSuccessfulGitHubResponseFailureReachesGateway(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("X-GitHub-Request-Id", "A41A:2AF0FB:6AAAD0:6A71D9:6ABC2962")
-		_, _ = io.WriteString(w, `{"id":123,"node_id":"I_123","number":12,"title":"private-sentinel","state":"invalid","html_url":"https://github.test/acme/widgets/issues/12"}`)
-	}))
-	defer server.Close()
-	api, err := githubapi.NewAPIClient(server.Client(), server.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api,
-		Credentials: &backendCredentials{developer: "credential-sentinel"}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var logs bytes.Buffer
-	gateway, registration := diagnosticGateway(t, backend, &fakeStore{}, nil, &logs)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // The fixture backend below still returns its actual independent validation failure.
-	_, failure := api.GetIssue(context.Background(), "credential-sentinel", "acme", "widgets", 12)
-	if failure == nil {
-		t.Fatal("expected fixture failure")
-	}
-	request := rpcRequest(t, registration, mcp.ProtocolVersion, diagnosticCall)
-	gateway.ServeHTTP(httptest.NewRecorder(), request)
-	entries := diagnosticEntries(t, &logs)
-	if len(entries) != 1 || entries[0]["failure_code"] != "github_invalid_response" || entries[0]["github_http_status"] != float64(200) || entries[0]["failure_reason"] != "invalid_state" || entries[0]["validation_field"] != "issue.state" {
-		t.Fatalf("entries=%v", entries)
-	}
-	// A canceled request context is not evidence that this backend validation error was cancellation.
-	logs.Reset()
-	stub, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: &diagnosticGitHub{issueError: failure},
-		Credentials: &backendCredentials{developer: "credential-sentinel"}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	gateway, registration = diagnosticGateway(t, stub, &fakeStore{}, nil, &logs)
-	gateway.ServeHTTP(httptest.NewRecorder(), rpcRequest(t, registration, mcp.ProtocolVersion, diagnosticCall).WithContext(ctx))
-	entries = diagnosticEntries(t, &logs)
-	if len(entries) != 1 || entries[0]["failure_code"] != "github_invalid_response" {
-		t.Fatalf("context replaced actual error: %v", entries)
-	}
-}
-
-type diagnosticGitHub struct {
-	backendGitHub
-	issueID    int64
-	issueError error
-}
-
-func (api *diagnosticGitHub) GetIssue(_ context.Context, credential, owner, repository string, number int) (githubapi.Issue, error) {
-	api.record(mcp.ToolGetIssue, credential, owner, repository, number, "")
-	return githubapi.Issue{ID: api.issueID, Number: number}, api.issueError
 }

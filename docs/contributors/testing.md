@@ -15,6 +15,10 @@ Use `mise run docs-site-check` for the Astro/Starlight build and generated-site 
 Use `mise exec -- go test -race ./.github/workflows` for the website and application CI contracts, which are not included by `go test ./...` because the directory is hidden.
 See [mise.toml](../../mise.toml) for the exact executable commands.
 
+Tests live in the package whose code they specify.
+Fixtures shared by the MCP gateway, GitHub capability provider, clarification, and legacy Workflow tests live in `internal/mcp/mcptest`, which only tests import.
+The dead-code gate exempts that package and fails if any production package imports it.
+
 ## Docker-backed integration
 
 ```sh

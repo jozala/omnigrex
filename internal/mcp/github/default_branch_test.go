@@ -1,4 +1,4 @@
-package mcp_test
+package github_test
 
 import (
 	"context"
@@ -14,13 +14,14 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 type refreshStore struct {
-	fakeStore
+	mcptest.LegacyStore
 	fenceErr error
 	fences   int
 }
@@ -34,7 +35,7 @@ func (s *refreshStore) WithSnapshotInstallationFence(ctx context.Context, lease 
 }
 
 type refreshAPI struct {
-	backendGitHub
+	mcptest.GitHub
 	observations []githubapi.DefaultBranch
 	calls        int
 	credential   string
@@ -114,21 +115,21 @@ func TestRefreshGatewaySnapshotFreshnessReplayAndRoleBoundaries(t *testing.T) {
 				acquirer := &refreshAcquirer{}
 				installer := &refreshInstaller{}
 				durable := &refreshStore{}
-				credentials := &backendCredentials{developer: "developer-secret", reviewer: "reviewer-secret"}
-				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: credentials, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}, Snapshots: acquirer, Installer: installer})
+				credentials := &mcptest.Credentials{Developer: "developer-secret", Reviewer: "reviewer-secret"}
+				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: credentials, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}, Snapshots: acquirer, Installer: installer})
 				if err != nil {
 					t.Fatal(err)
 				}
 				now := time.Now()
-				gateway, err := newLegacyGateway(legacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend, Now: func() time.Time { return now }})
+				gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend, Now: func() time.Time { return now }})
 				if err != nil {
 					t.Fatal(err)
 				}
-				scope := validScope(now)
+				scope := mcptest.ValidScope(now)
 				scope.Role = role
-				scope.AllowedTools = builtinRoleGrant(role)
+				scope.AllowedTools = mcptest.BuiltinRoleGrant(role)
 				scope.DefaultBranch = "trunk"
-				scope.HeadSHA = productionHeadSHA
+				scope.HeadSHA = mcptest.HeadSHA
 				scope.Lease.AgentProfileConfig = json.RawMessage(fmt.Sprintf(`{"name":"fixture","role":%q}`, role))
 				if role == workflow.RoleReviewer {
 					scope.PullRequest = &mcp.PullRequestScope{ID: 789, Number: 23}
@@ -139,12 +140,12 @@ func TestRefreshGatewaySnapshotFreshnessReplayAndRoleBoundaries(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				initialize(t, gateway, registration)
+				mcptest.Initialize(t, gateway, registration)
 				call := func(op string, extra string) string {
 					t.Helper()
 					body := fmt.Sprintf(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"refresh_default_branch","arguments":{"operation_id":%q%s}}}`, op, extra)
 					response := httptest.NewRecorder()
-					gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, body))
+					gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 					return response.Body.String()
 				}
 				first := call("observe-1", "")
@@ -161,7 +162,7 @@ func TestRefreshGatewaySnapshotFreshnessReplayAndRoleBoundaries(t *testing.T) {
 				if api.calls != wantCalls {
 					t.Fatalf("replay re-observed: %d", api.calls)
 				}
-				if credentials.reviewerCalls != 0 || api.credential != "developer-secret" {
+				if credentials.ReviewerCalls != 0 || api.credential != "developer-secret" {
 					t.Fatal("wrong credential authority")
 				}
 				if status == "current" || status == "stale" {
@@ -186,29 +187,29 @@ func TestRefreshGatewaySnapshotFreshnessReplayAndRoleBoundaries(t *testing.T) {
 }
 
 func TestRefreshGatewayLostFenceNeverInstalls(t *testing.T) {
-	api := &refreshAPI{observations: []githubapi.DefaultBranch{{Name: "main", CommitSHA: productionHeadSHA}}}
+	api := &refreshAPI{observations: []githubapi.DefaultBranch{{Name: "main", CommitSHA: mcptest.HeadSHA}}}
 	installer := &refreshInstaller{}
 	durable := &refreshStore{fenceErr: store.ErrAgentTurnFenceLost}
-	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: &backendCredentials{developer: "secret"}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}, Snapshots: &refreshAcquirer{}, Installer: installer})
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "secret"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}, Snapshots: &refreshAcquirer{}, Installer: installer})
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	gateway, err := newLegacyGateway(legacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend})
+	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend})
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope := validScope(now)
-	scope.HeadSHA = productionHeadSHA
+	scope := mcptest.ValidScope(now)
+	scope.HeadSHA = mcptest.HeadSHA
 	registration, err := gateway.Register(scope)
 	if err != nil {
 		t.Fatal(err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 	body := `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"refresh_default_branch","arguments":{"operation_id":"fenced"}}}`
 	for range 2 {
 		response := httptest.NewRecorder()
-		gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, body))
+		gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 		if !strings.Contains(response.Body.String(), `"isError":true`) {
 			t.Fatal(response.Body.String())
 		}
@@ -221,7 +222,7 @@ func TestRefreshGatewayLostFenceNeverInstalls(t *testing.T) {
 func TestRefreshGatewayFailureAndRepositoryIdentity(t *testing.T) {
 	for _, failure := range []string{"wrong_repository", "acquisition", "installation", "default_renamed_after_delivery"} {
 		t.Run(failure, func(t *testing.T) {
-			api := &refreshAPI{observations: []githubapi.DefaultBranch{{Name: "main", CommitSHA: productionHeadSHA}, {Name: "main", CommitSHA: productionHeadSHA}}}
+			api := &refreshAPI{observations: []githubapi.DefaultBranch{{Name: "main", CommitSHA: mcptest.HeadSHA}, {Name: "main", CommitSHA: mcptest.HeadSHA}}}
 			acquirer := &refreshAcquirer{}
 			installer := &refreshInstaller{}
 			durable := &refreshStore{}
@@ -235,27 +236,27 @@ func TestRefreshGatewayFailureAndRepositoryIdentity(t *testing.T) {
 			case "default_renamed_after_delivery":
 				api.observations[1].Name = "renamed"
 			}
-			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: &backendCredentials{developer: "secret"}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}, Snapshots: acquirer, Installer: installer})
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "secret"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}, Snapshots: acquirer, Installer: installer})
 			if err != nil {
 				t.Fatal(err)
 			}
 			now := time.Now()
-			gateway, err := newLegacyGateway(legacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend})
+			gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend})
 			if err != nil {
 				t.Fatal(err)
 			}
-			scope := validScope(now)
-			scope.HeadSHA = productionHeadSHA
+			scope := mcptest.ValidScope(now)
+			scope.HeadSHA = mcptest.HeadSHA
 			registration, err := gateway.Register(scope)
 			if err != nil {
 				t.Fatal(err)
 			}
-			initialize(t, gateway, registration)
+			mcptest.Initialize(t, gateway, registration)
 			body := `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"refresh_default_branch","arguments":{"operation_id":"same-snapshot"}}}`
 			first := ""
 			for range 2 {
 				response := httptest.NewRecorder()
-				gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, body))
+				gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 				got := response.Body.String()
 				if strings.Contains(got, "secret") {
 					t.Fatal("diagnostics leaked")
@@ -289,34 +290,34 @@ func TestRefreshGatewayFailureAndRepositoryIdentity(t *testing.T) {
 }
 
 func TestRefreshLostResponseAndConcurrentDuplicateUseOneSnapshot(t *testing.T) {
-	api := &refreshAPI{observations: []githubapi.DefaultBranch{{Name: "main", CommitSHA: productionHeadSHA}}}
+	api := &refreshAPI{observations: []githubapi.DefaultBranch{{Name: "main", CommitSHA: mcptest.HeadSHA}}}
 	acquirer := &refreshAcquirer{}
 	entered, release := make(chan struct{}, 2), make(chan struct{})
 	installer := &refreshInstaller{entered: entered, release: release}
 	durable := &refreshStore{}
-	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: &backendCredentials{developer: "secret"}, Publisher: &backendPublisher{}, Workflow: &backendWorkflow{}, Snapshots: acquirer, Installer: installer})
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "secret"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}, Snapshots: acquirer, Installer: installer})
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	gateway, err := newLegacyGateway(legacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend})
+	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend})
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope := validScope(now)
-	scope.HeadSHA = productionHeadSHA
+	scope := mcptest.ValidScope(now)
+	scope.HeadSHA = mcptest.HeadSHA
 	registration, err := gateway.Register(scope)
 	if err != nil {
 		t.Fatal(err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 	body := `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"refresh_default_branch","arguments":{"operation_id":"lost-response"}}}`
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	firstDone := make(chan struct{})
 	go func() {
 		defer close(firstDone)
-		request := rpcRequest(t, registration, mcp.ProtocolVersion, body).WithContext(ctx)
+		request := mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body).WithContext(ctx)
 		gateway.ServeHTTP(httptest.NewRecorder(), request)
 	}()
 	select {
@@ -333,7 +334,7 @@ func TestRefreshLostResponseAndConcurrentDuplicateUseOneSnapshot(t *testing.T) {
 	replay := make(chan string, 1)
 	go func() {
 		response := httptest.NewRecorder()
-		gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, body))
+		gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 		replay <- response.Body.String()
 	}()
 	select {

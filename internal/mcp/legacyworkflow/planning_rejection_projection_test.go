@@ -1,4 +1,4 @@
-package mcp_test
+package legacyworkflow_test
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/role"
 )
 
@@ -29,26 +30,26 @@ func TestPlanningRejectionProjectionBudgetsEncodedBytes(t *testing.T) {
 					decisions[0].CorrectionReferences = append(decisions[0].CorrectionReferences, fmt.Sprintf("A%d", n+3))
 				}
 			}
-			ledger := &rejectingPlanningLedger{err: &collaboration.CheckpointNotApplied{OperationID: "P" + reconciliationMutationID, Reason: "historical_decisions_unresolved", Decisions: decisions}}
+			ledger := &rejectingPlanningLedger{err: &collaboration.CheckpointNotApplied{OperationID: "P" + mcptest.ReconciliationMutationID, Reason: "historical_decisions_unresolved", Decisions: decisions}}
 			before, _ := json.Marshal(decisions)
-			api := &clarificationLostGitHub{backendGitHub: &backendGitHub{}}
-			backend, err := newLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &backendCredentials{developer: "fixture"}, Publisher: &backendPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}}, ledger)
+			api := &mcptest.ClarificationLostGitHub{GitHub: &mcptest.GitHub{}}
+			backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}}, ledger)
 			if err != nil {
 				t.Fatal(err)
 			}
-			scope := productionToolScope(role.Planner)
+			scope := mcptest.ToolScope(role.Planner)
 			scope.PullRequest = nil
 			args := json.RawMessage(`{"operation_id":"reject","content":{"title":"Local checklist","summary":"No retention.","unresolved_decisions":[],"status":"proposed","changes":"Settled scope","requirements_brief":"Local checklist with no retention.","technical_plan":"Local CLI. Test reset.","investigated_commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","evidence":["README.md"]}}`)
 			invoke := func() json.RawMessage {
 				t.Helper()
-				raw, err := backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolPublishPlanCheckpoint, Class: mcp.MutationTool, Scope: scope, OperationID: reconciliationMutationID, Arguments: args})
+				raw, err := backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolPublishPlanCheckpoint, Class: mcp.MutationTool, Scope: scope, OperationID: mcptest.ReconciliationMutationID, Arguments: args})
 				if err != nil {
 					t.Fatal(err)
 				}
 				return raw
 			}
 			raw := invoke()
-			if len(raw) > 16*1024 || !reflect.DeepEqual(raw, invoke()) || api.posts != 0 {
+			if len(raw) > 16*1024 || !reflect.DeepEqual(raw, invoke()) || api.Posts != 0 {
 				t.Fatal("unbounded, unstable, or published rejection")
 			}
 			var result struct {
@@ -71,7 +72,7 @@ func TestPlanningRejectionProjectionBudgetsEncodedBytes(t *testing.T) {
 				if result.Retrieval != nil || len(result.Decisions) != 1 {
 					t.Fatal("small result lost inline path")
 				}
-			} else if result.Retrieval == nil || result.Retrieval.Collection != "planning_rejection" || result.Retrieval.RejectionID != "P"+reconciliationMutationID || result.Retrieval.Index != len(result.Decisions) || result.Retrieval.Offset != 0 || len(result.Decisions) == len(decisions) {
+			} else if result.Retrieval == nil || result.Retrieval.Collection != "planning_rejection" || result.Retrieval.RejectionID != "P"+mcptest.ReconciliationMutationID || result.Retrieval.Index != len(result.Decisions) || result.Retrieval.Offset != 0 || len(result.Decisions) == len(decisions) {
 				t.Fatal("missing remaining prerequisites")
 			}
 			if mode == "single-large-record" && len(result.Decisions) != 0 {
@@ -102,7 +103,7 @@ func (f *projectionRecoveryLedger) ReconcilePlanningNonPublication(context.Conte
 }
 
 func TestPlanningRejectionRecoveryUsesIdenticalBoundedProjection(t *testing.T) {
-	scope := productionToolScope(role.Planner)
+	scope := mcptest.ToolScope(role.Planner)
 	scope.PullRequest = nil
 	request := `{"operation_id":"pair","content":{"title":"Local checklist","summary":"No retention.","unresolved_decisions":[],"status":"proposed","changes":"Settled scope","requirements_brief":"Local checklist with no retention.","technical_plan":"Local CLI. Test reset.","investigated_commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","evidence":["README.md"]}}`
 	var args struct {
@@ -111,9 +112,9 @@ func TestPlanningRejectionRecoveryUsesIdenticalBoundedProjection(t *testing.T) {
 	if err := json.Unmarshal([]byte(request), &args); err != nil {
 		t.Fatal(err)
 	}
-	recovery := reconciliationContext()
+	recovery := mcptest.ReconciliationContext()
 	recovery.Role = role.Planner
-	mutation := reconciliationMutation(mcp.ToolPublishPlanCheckpoint, request)
+	mutation := mcptest.ReconciliationMutation(mcp.ToolPublishPlanCheckpoint, request)
 	mutation.ExternalService = "omnigrex"
 	mutation.ExternalResourceID = recovery.WorkflowID
 	receipt := &collaboration.CheckpointNotApplied{OperationID: "P" + mutation.ID, ParticipantID: recovery.Turn.AgentParticipantID, TurnID: mutation.AgentTurnID, Content: args.Content, Reason: "historical_decisions_unresolved"}
@@ -121,8 +122,8 @@ func TestPlanningRejectionRecoveryUsesIdenticalBoundedProjection(t *testing.T) {
 		receipt.Decisions = append(receipt.Decisions, collaboration.StaleDecision{RoundReference: fmt.Sprintf("R%d", n), QuestionID: strings.Repeat("q", 128), EvidenceReferences: []string{"A1"}, CorrectionReferences: []string{"A2"}})
 	}
 	ledger := &projectionRecoveryLedger{receipt: receipt, rejectingPlanningLedger: rejectingPlanningLedger{err: receipt}}
-	api := &backendGitHub{}
-	backend, err := newLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &backendCredentials{developer: "fixture"}, Publisher: &backendPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}}, ledger)
+	api := &mcptest.GitHub{}
+	backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +131,7 @@ func TestPlanningRejectionRecoveryUsesIdenticalBoundedProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: api, Credentials: &backendCredentials{developer: "fixture"}, Publications: &reconciliationPublications{}, Clarifications: ledger})
+	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: api, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger})
 	if err != nil {
 		t.Fatal(err)
 	}

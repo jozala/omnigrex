@@ -1,13 +1,14 @@
-package mcp_test
+package legacyworkflow_test
 
 import (
 	"testing"
 
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/telemetry"
 )
 
 func TestTelemetryToolVocabularyMatchesCatalog(t *testing.T) {
-	capabilities, err := testCapabilities(fakeBackend{})
+	capabilities, err := mcptest.LegacyCapabilities(mcptest.FakeBackend{})
 	if err != nil {
 		t.Fatal(err)
 	}

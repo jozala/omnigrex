@@ -1,4 +1,4 @@
-package mcp_test
+package github_test
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -194,7 +195,7 @@ func TestTestMergeAuthorityInvalidatedAcrossEveryDiagnosticPath(t *testing.T) {
 		for _, tool := range []struct{ name, args string }{
 			{mcp.ToolGetCheckRunDiagnostics, `{"check_run_id":501}`}, {mcp.ToolGetCIRun, `{"run_id":601}`}, {mcp.ToolGetCIJobLogs, `{"job_id":701}`}, {mcp.ToolSearchCIJobLogs, `{"job_id":701,"query":"FAIL"}`},
 		} {
-			_, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: tool.name, Arguments: json.RawMessage(tool.args), Scope: scope, Class: mcp.ReadTool})
+			_, err := mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: tool.name, Arguments: json.RawMessage(tool.args), Scope: scope, Class: mcp.ReadTool})
 			if err == nil || !strings.Contains(err.Error(), "scope_rejected") {
 				t.Fatalf("mode %d %s: %v", state, tool.name, err)
 			}
@@ -202,7 +203,7 @@ func TestTestMergeAuthorityInvalidatedAcrossEveryDiagnosticPath(t *testing.T) {
 	}
 	for _, state := range []int64{7, 8, 9} {
 		mode.Store(state)
-		_, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetCIJobLogs, Arguments: json.RawMessage(`{"job_id":701}`), Scope: scope, Class: mcp.ReadTool})
+		_, err := mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetCIJobLogs, Arguments: json.RawMessage(`{"job_id":701}`), Scope: scope, Class: mcp.ReadTool})
 		if err == nil {
 			t.Fatalf("mode %d accepted foreign source/parent", state)
 		}
@@ -225,7 +226,7 @@ func TestCIReadsRejectReusedRepositoryNameWithDifferentIdentity(t *testing.T) {
 	for _, tool := range []struct{ name, args string }{
 		{mcp.ToolGetCheckRuns, `{}`}, {mcp.ToolGetCheckRunDiagnostics, `{"check_run_id":501}`}, {mcp.ToolListCIRuns, `{}`}, {mcp.ToolGetCIRun, `{"run_id":601}`}, {mcp.ToolGetCIJobLogs, `{"job_id":701}`}, {mcp.ToolSearchCIJobLogs, `{"job_id":701,"query":"FAIL"}`},
 	} {
-		_, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: tool.name, Arguments: json.RawMessage(tool.args), Scope: scope, Class: mcp.ReadTool})
+		_, err := mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: tool.name, Arguments: json.RawMessage(tool.args), Scope: scope, Class: mcp.ReadTool})
 		if err == nil || !strings.Contains(err.Error(), "scope_rejected") {
 			t.Fatalf("%s accepted a different repository ID at the scoped name: %v", tool.name, err)
 		}

@@ -1,4 +1,4 @@
-package mcp_test
+package mcptest
 
 import (
 	"context"
@@ -18,15 +18,15 @@ import (
 	"github.com/jozala/omnigrex/internal/store"
 )
 
-// legacyConfig is the shared test composition of the legacy Workflow
+// LegacyConfig is the shared test composition of the legacy Workflow
 // gateway: the generic gateway, the legacy registration path, and the legacy
 // ledger binding over a test Store.
-type legacyConfig struct {
+type LegacyConfig struct {
 	EndpointURL string
 	Store       legacyworkflow.Store
 	// Backend is the production *mcpgithub.Provider or a fake toolBackend.
 	Backend                     any
-	Ledger                      *recordingLedger
+	Ledger                      *RecordingLedger
 	Logger                      *slog.Logger
 	LifecycleContext            context.Context
 	MaxRequestBytes             int64
@@ -39,21 +39,22 @@ type legacyConfig struct {
 	Policies                    role.PolicyCatalog
 }
 
-// legacyGateway serves the generic gateway and registers legacy Turn scopes.
-type legacyGateway struct {
+// LegacyGateway serves the generic gateway and registers legacy Turn scopes.
+type LegacyGateway struct {
 	*mcp.Gateway
 	registrar *legacyworkflow.Registrar
 }
 
-func (gateway *legacyGateway) Register(scope legacyworkflow.Scope) (mcp.Registration, error) {
+func (gateway *LegacyGateway) Register(scope legacyworkflow.Scope) (mcp.Registration, error) {
 	return gateway.registrar.Register(scope)
 }
 
-func newLegacyGateway(config legacyConfig) (*legacyGateway, error) {
+// NewLegacyGateway composes the generic gateway with the legacy Workflow registrar.
+func NewLegacyGateway(config LegacyConfig) (*LegacyGateway, error) {
 	if config.Backend == nil || config.Store == nil {
 		return nil, mcp.ErrInvalidConfiguration
 	}
-	capabilities, err := testCapabilities(config.Backend)
+	capabilities, err := LegacyCapabilities(config.Backend)
 	if err != nil {
 		return nil, err
 	}
@@ -81,22 +82,22 @@ func newLegacyGateway(config legacyConfig) (*legacyGateway, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &legacyGateway{Gateway: gateway, registrar: registrar}, nil
+	return &LegacyGateway{Gateway: gateway, registrar: registrar}, nil
 }
 
-// toolBackend executes composed tools in place of their capabilities.
-type toolBackend interface {
+// ToolBackend executes composed tools in place of their capabilities.
+type ToolBackend interface {
 	Execute(context.Context, mcp.Invocation) (json.RawMessage, error)
 }
 
-// testCapabilities is the legacy composition. A production GitHub provider
+// LegacyCapabilities is the legacy composition. A production GitHub provider
 // runs the real tool groups. A fake backend executes every tool, while each
 // tool keeps the real definition and hooks of the production composition.
-func testCapabilities(configured any) ([]mcp.Capability, error) {
+func LegacyCapabilities(configured any) ([]mcp.Capability, error) {
 	if production, ok := configured.(*mcpgithub.Provider); ok {
 		return legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: production, Channel: production})
 	}
-	backend, ok := configured.(toolBackend)
+	backend, ok := configured.(ToolBackend)
 	if !ok {
 		return nil, mcp.ErrInvalidConfiguration
 	}
@@ -104,7 +105,7 @@ func testCapabilities(configured any) ([]mcp.Capability, error) {
 	if err != nil {
 		return nil, err
 	}
-	if legacy, ok := backend.(legacyToolBackend); ok {
+	if legacy, ok := backend.(LegacyToolBackend); ok {
 		// The tool hooks share the provider's per-Turn publication progress.
 		provider = legacy.Provider
 	}
@@ -137,7 +138,7 @@ type (
 // backendExecuted keeps a composed tool's definition and hooks and executes it through a fake backend.
 type backendExecuted struct {
 	capability mcp.Capability
-	backend    toolBackend
+	backend    ToolBackend
 }
 
 func (tool backendExecuted) Definition() mcp.ToolDefinition { return tool.capability.Definition() }
@@ -195,30 +196,30 @@ func (tool backendExecuted) Execute(ctx context.Context, invocation mcp.Invocati
 	return tool.backend.Execute(ctx, invocation)
 }
 
-// recordingLedger records the read evidence that the legacy binding persists.
-type recordingLedger struct {
-	mutex   sync.Mutex
-	records []store.ReadInvocation
-	err     error
+// RecordingLedger records the read evidence that the legacy binding persists.
+type RecordingLedger struct {
+	Mutex   sync.Mutex
+	Records []store.ReadInvocation
+	Err     error
 }
 
-func (ledger *recordingLedger) record(read store.ReadInvocation) error {
-	ledger.mutex.Lock()
-	defer ledger.mutex.Unlock()
-	ledger.records = append(ledger.records, read)
-	return ledger.err
+func (ledger *RecordingLedger) Record(read store.ReadInvocation) error {
+	ledger.Mutex.Lock()
+	defer ledger.Mutex.Unlock()
+	ledger.Records = append(ledger.Records, read)
+	return ledger.Err
 }
 
-func (ledger *recordingLedger) count() int {
-	ledger.mutex.Lock()
-	defer ledger.mutex.Unlock()
-	return len(ledger.records)
+func (ledger *RecordingLedger) Count() int {
+	ledger.Mutex.Lock()
+	defer ledger.Mutex.Unlock()
+	return len(ledger.Records)
 }
 
-// readRecordingStore routes durable read evidence to a recordingLedger.
+// readRecordingStore routes durable read evidence to a RecordingLedger.
 type readRecordingStore struct {
 	legacyworkflow.Store
-	ledger *recordingLedger
+	ledger *RecordingLedger
 }
 
 func (durable readRecordingStore) ListAgentTurnPublicationReads(ctx context.Context, lease store.AgentTurnLease, includeReplays bool) ([]store.MutationReservation, error) {
@@ -232,34 +233,35 @@ func (durable readRecordingStore) ListAgentTurnPublicationReads(ctx context.Cont
 }
 
 func (durable readRecordingStore) RecordReadInvocation(_ context.Context, _ store.AgentTurnLease, read store.ReadInvocation) (store.ReadInvocationRecord, error) {
-	return store.ReadInvocationRecord{}, durable.ledger.record(read)
+	return store.ReadInvocationRecord{}, durable.ledger.Record(read)
 }
 
-// legacyToolBackend executes the composed legacy tools directly with
+// LegacyToolBackend executes the composed legacy tools directly with
 // registration-bound ports, exactly as the gateway hands them to a tool.
-type legacyToolBackend struct {
+type LegacyToolBackend struct {
 	*mcpgithub.Provider
 	ports        mcp.TurnPorts
 	capabilities map[string]mcp.Capability
 }
 
-func newLegacyToolBackend(config mcpgithub.ProviderConfig, ports mcp.TurnPorts) (legacyToolBackend, error) {
+// NewLegacyToolBackend composes the legacy tools over a production GitHub provider bound to ports.
+func NewLegacyToolBackend(config mcpgithub.ProviderConfig, ports mcp.TurnPorts) (LegacyToolBackend, error) {
 	backend, err := mcpgithub.NewProvider(config)
 	if err != nil {
-		return legacyToolBackend{}, err
+		return LegacyToolBackend{}, err
 	}
 	composed, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: backend, Channel: backend})
 	if err != nil {
-		return legacyToolBackend{}, err
+		return LegacyToolBackend{}, err
 	}
 	capabilities := make(map[string]mcp.Capability, len(composed))
 	for _, capability := range composed {
 		capabilities[capability.Definition().Name] = capability
 	}
-	return legacyToolBackend{Provider: backend, ports: ports, capabilities: capabilities}, nil
+	return LegacyToolBackend{Provider: backend, ports: ports, capabilities: capabilities}, nil
 }
 
-func (backend legacyToolBackend) Execute(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
+func (backend LegacyToolBackend) Execute(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
 	capability, ok := backend.capabilities[invocation.Name]
 	if !ok {
 		return nil, mcp.ErrToolNotAuthorized
@@ -281,16 +283,17 @@ func (backend legacyToolBackend) Execute(ctx context.Context, invocation mcp.Inv
 	return capability.Execute(ctx, invocation)
 }
 
-// directProvider calls the composed tools of one GitHub provider directly,
+// DirectProvider calls the composed tools of one GitHub provider directly,
 // as the gateway does after admission, with the registration-bound ports a
 // test supplies. Without test ports, a call has no publication evidence and
 // records no proposed tip, and no snapshot installation fence is bound.
-type directProvider struct {
+type DirectProvider struct {
 	provider     *mcpgithub.Provider
 	capabilities map[string]mcp.Capability
 }
 
-func direct(t *testing.T, provider *mcpgithub.Provider) directProvider {
+// Direct returns the direct invoker of the composed tools of provider.
+func Direct(t *testing.T, provider *mcpgithub.Provider) DirectProvider {
 	t.Helper()
 	composed, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: provider, Channel: provider})
 	if err != nil {
@@ -300,10 +303,10 @@ func direct(t *testing.T, provider *mcpgithub.Provider) directProvider {
 	for _, capability := range composed {
 		capabilities[capability.Definition().Name] = capability
 	}
-	return directProvider{provider: provider, capabilities: capabilities}
+	return DirectProvider{provider: provider, capabilities: capabilities}
 }
 
-func (tools directProvider) capability(name string) (mcp.Capability, error) {
+func (tools DirectProvider) capability(name string) (mcp.Capability, error) {
 	capability, ok := tools.capabilities[name]
 	if !ok {
 		return nil, mcp.ErrToolNotAuthorized
@@ -311,7 +314,7 @@ func (tools directProvider) capability(name string) (mcp.Capability, error) {
 	return capability, nil
 }
 
-func (tools directProvider) Execute(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
+func (tools DirectProvider) Execute(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
 	capability, err := tools.capability(invocation.Name)
 	if err != nil {
 		return nil, err
@@ -322,7 +325,7 @@ func (tools directProvider) Execute(ctx context.Context, invocation mcp.Invocati
 	return capability.Execute(ctx, invocation)
 }
 
-func (tools directProvider) PlanMutation(ctx context.Context, invocation mcp.Invocation) (mcp.MutationMetadata, error) {
+func (tools DirectProvider) PlanMutation(ctx context.Context, invocation mcp.Invocation) (mcp.MutationMetadata, error) {
 	capability, err := tools.capability(invocation.Name)
 	if err != nil {
 		return mcp.MutationMetadata{}, err
@@ -336,7 +339,7 @@ func (tools directProvider) PlanMutation(ctx context.Context, invocation mcp.Inv
 
 // RestoreMutationReplay restores source as the gateway does when the bound
 // ledger returned it to this registration.
-func (tools directProvider) RestoreMutationReplay(ctx context.Context, invocation mcp.Invocation, source store.MutationReservation) error {
+func (tools DirectProvider) RestoreMutationReplay(ctx context.Context, invocation mcp.Invocation, source store.MutationReservation) error {
 	capability, err := tools.capability(invocation.Name)
 	if err != nil {
 		return err
@@ -346,7 +349,7 @@ func (tools directProvider) RestoreMutationReplay(ctx context.Context, invocatio
 		return mcp.ErrToolNotAuthorized
 	}
 	invocation.Ports = replayPorts{source: source}
-	return restorer.RestoreMutationReplay(ctx, invocation, neutralReservation(source))
+	return restorer.RestoreMutationReplay(ctx, invocation, NeutralReservation(source))
 }
 
 // unboundPorts lists no publication evidence and records no proposed tip.
@@ -369,8 +372,8 @@ func (ports replayPorts) ReplaySource(id string) (store.MutationReservation, boo
 	return ports.source, id == ports.source.ID
 }
 
-// composedCapability returns one tool of the production legacy composition.
-func composedCapability(t *testing.T, backend *mcpgithub.Provider, name string) mcp.Capability {
+// ComposedCapability returns one tool of the production legacy composition.
+func ComposedCapability(t *testing.T, backend *mcpgithub.Provider, name string) mcp.Capability {
 	t.Helper()
 	composed, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: backend, Channel: backend})
 	if err != nil {
@@ -385,8 +388,8 @@ func composedCapability(t *testing.T, backend *mcpgithub.Provider, name string) 
 	return nil
 }
 
-// neutralReservation is the neutral ledger view of a legacy reservation.
-func neutralReservation(record store.MutationReservation) mcp.MutationReservation {
+// NeutralReservation is the neutral ledger view of a legacy reservation.
+func NeutralReservation(record store.MutationReservation) mcp.MutationReservation {
 	return mcp.MutationReservation{
 		ID: record.ID, Provenance: mcp.MutationProvenance{AgentTurnID: record.AgentTurnID, ExecutionEpoch: record.ExecutionEpoch},
 		OperationID: record.OperationID, ToolName: record.ToolName, Arguments: record.Request,

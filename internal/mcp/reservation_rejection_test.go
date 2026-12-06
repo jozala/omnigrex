@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/store"
 )
 
@@ -16,31 +17,31 @@ func TestDefiniteReservationRejectionAllowsYieldWithoutErasingAmbiguity(t *testi
 	for _, ambiguous := range []bool{false, true} {
 		t.Run(map[bool]string{false: "definite-only", true: "earlier-ambiguous"}[ambiguous], func(t *testing.T) {
 			now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
-			durable := &rejectionStore{fakeStore: &fakeStore{}, ambiguous: ambiguous}
-			backend := &recordingBackend{result: []byte(`{"outcome":"CLARIFICATION_WAIT","round_id":""}`)}
-			gateway, err := newLegacyGateway(legacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend, Now: func() time.Time { return now }})
+			durable := &rejectionStore{LegacyStore: &mcptest.LegacyStore{}, ambiguous: ambiguous}
+			backend := &mcptest.RecordingBackend{Result: []byte(`{"outcome":"CLARIFICATION_WAIT","round_id":""}`)}
+			gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend, Now: func() time.Time { return now }})
 			if err != nil {
 				t.Fatal(err)
 			}
-			registration, err := gateway.Register(validScope(now))
+			registration, err := gateway.Register(mcptest.ValidScope(now))
 			if err != nil {
 				t.Fatal(err)
 			}
-			initialize(t, gateway, registration)
+			mcptest.Initialize(t, gateway, registration)
 			for range 2 {
 				response := httptest.NewRecorder()
-				gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"request_review","arguments":{"operation_id":"blocked","summary":"Ready"}}}`))
+				gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"request_review","arguments":{"operation_id":"blocked","summary":"Ready"}}}`))
 				if !strings.Contains(response.Body.String(), `"isError":true`) {
 					t.Fatal(response.Body.String())
 				}
 			}
 			response := httptest.NewRecorder()
-			gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"request_clarification","arguments":{"operation_id":"yield","questions":[]}}}`))
+			gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"request_clarification","arguments":{"operation_id":"yield","questions":[]}}}`))
 			if strings.Contains(response.Body.String(), `"isError":true`) || !strings.Contains(response.Body.String(), "CLARIFICATION_WAIT") {
 				t.Fatal(response.Body.String())
 			}
-			if len(durable.mutations) != 1 || backend.count() != 1 {
-				t.Fatalf("ledger=%+v calls=%d", durable.mutations, backend.count())
+			if len(durable.Mutations) != 1 || backend.Count() != 1 {
+				t.Fatalf("ledger=%+v calls=%d", durable.Mutations, backend.Count())
 			}
 			err = gateway.CloseAndDrain(t.Context(), registration)
 			if ambiguous && !errors.Is(err, mcp.ErrMutationDrainUnresolved) || !ambiguous && err != nil {
@@ -51,7 +52,7 @@ func TestDefiniteReservationRejectionAllowsYieldWithoutErasingAmbiguity(t *testi
 }
 
 type rejectionStore struct {
-	*fakeStore
+	*mcptest.LegacyStore
 	ambiguous bool
 	calls     int
 }
@@ -64,5 +65,5 @@ func (s *rejectionStore) ReserveMutation(ctx context.Context, lease store.AgentT
 		}
 		return store.MutationReservation{}, &store.MutationReservationRejection{Cause: store.ErrPendingHumanInput}
 	}
-	return s.fakeStore.ReserveMutation(ctx, lease, spec)
+	return s.LegacyStore.ReserveMutation(ctx, lease, spec)
 }

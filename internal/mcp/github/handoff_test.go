@@ -1,4 +1,4 @@
-package mcp_test
+package github_test
 
 import (
 	"context"
@@ -11,16 +11,17 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 func TestRequestReviewWaitsForConfirmedCommentPublication(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
-	api := &handoffGitHub{backendGitHub: &backendGitHub{}, started: started, release: release}
+	api := &handoffGitHub{GitHub: &mcptest.GitHub{}, started: started, release: release}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: api, Credentials: &backendCredentials{developer: "developer-secret"},
-		Publisher: &backendPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
+		GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
+		Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -29,7 +30,7 @@ func TestRequestReviewWaitsForConfirmedCommentPublication(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		result, err := direct(t, backend).Execute(ctx, handoffInvocation())
+		result, err := mcptest.Direct(t, backend).Execute(ctx, handoffInvocation())
 		if err == nil && !strings.Contains(string(result), `"outcome":"REVIEW_REQUESTED"`) {
 			err = errors.New("missing successful handoff outcome")
 		}
@@ -49,29 +50,29 @@ func TestRequestReviewWaitsForConfirmedCommentPublication(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(api.posted.Body, productionHeadSHA) || !strings.Contains(api.posted.Body, "go test ./...: passed") ||
-		!strings.Contains(api.posted.Body, "persisted-signature") || !strings.Contains(api.posted.Body, reconciliationMutationID) {
+	if !strings.Contains(api.posted.Body, mcptest.HeadSHA) || !strings.Contains(api.posted.Body, "go test ./...: passed") ||
+		!strings.Contains(api.posted.Body, "persisted-signature") || !strings.Contains(api.posted.Body, mcptest.ReconciliationMutationID) {
 		t.Fatalf("handoff lacks exact head, evidence, reserved signature, or operation identity: %s", api.posted.Body)
 	}
 }
 
 func TestRequestReviewLostResponseRequiresExactPublicationEvidence(t *testing.T) {
-	api := &handoffGitHub{backendGitHub: &backendGitHub{}, afterPost: context.DeadlineExceeded}
+	api := &handoffGitHub{GitHub: &mcptest.GitHub{}, afterPost: context.DeadlineExceeded}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: api, Credentials: &backendCredentials{developer: "developer-secret"},
-		Publisher: &backendPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
+		GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
+		Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	invocation := handoffInvocation()
-	if _, err := direct(t, backend).Execute(context.Background(), invocation); !mcp.IsOutcomeUnknown(err) {
+	if _, err := mcptest.Direct(t, backend).Execute(context.Background(), invocation); !mcp.IsOutcomeUnknown(err) {
 		t.Fatalf("lost comment response = %v, want uncertain effect", err)
 	}
-	mutation := reconciliationMutation(mcp.ToolRequestReview, string(invocation.Arguments))
+	mutation := mcptest.ReconciliationMutation(mcp.ToolRequestReview, string(invocation.Arguments))
 	mutation.OperationID = "handoff-1"
 	mutation.ExternalResourceID = "9123:" + invocation.Scope.Branch
-	mutation.ExpectedSHA = productionHeadSHA
+	mutation.ExpectedSHA = mcptest.HeadSHA
 	for _, test := range []struct {
 		name     string
 		comments []githubapi.IssueComment
@@ -83,19 +84,19 @@ func TestRequestReviewLostResponseRequiresExactPublicationEvidence(t *testing.T)
 		{"altered summary", []githubapi.IssueComment{{ID: 702, NodeID: "IC_702", HTMLURL: api.posted.HTMLURL, Body: strings.Replace(api.posted.Body, "passed", "failed", 1)}}, mcpgithub.ReconciliationUnresolved},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			observations := &reconciliationGitHub{issueComments: test.comments}
-			reconciler := newProductionReconciler(t, observations, &reconciliationPublications{})
+			observations := &mcptest.ReconciliationGitHub{IssueComments: test.comments}
+			reconciler := mcptest.NewReconciler(t, observations, &mcptest.ReconciliationPublications{})
 			for _, returning := range []bool{false, true} {
-				scope := reconciliationContext()
+				scope := mcptest.ReconciliationContext()
 				if returning {
 					// The new published head differs from the Turn's starting head.
-					scope.Turn.ExpectedHeadSHA = advancedHeadSHA
+					scope.Turn.ExpectedHeadSHA = mcptest.AdvancedHeadSHA
 				}
 				result, err := reconciler.Reconcile(context.Background(), scope, mutation)
 				if err != nil || result.Disposition != test.want {
 					t.Fatalf("returning=%t: reconciliation = %#v, %v", returning, result, err)
 				}
-				if test.want == mcpgithub.ReconciliationFound && !strings.Contains(string(result.Outcome.Result), productionHeadSHA) {
+				if test.want == mcpgithub.ReconciliationFound && !strings.Contains(string(result.Outcome.Result), mcptest.HeadSHA) {
 					t.Fatal("recovery lost the published head")
 				}
 			}
@@ -104,15 +105,15 @@ func TestRequestReviewLostResponseRequiresExactPublicationEvidence(t *testing.T)
 }
 
 func TestRequestReviewRejectedPublicationCannotSucceed(t *testing.T) {
-	api := &backendGitHub{mutationErr: &githubapi.PermissionError{APIError: &githubapi.APIError{StatusCode: 403}}}
+	api := &mcptest.GitHub{MutationErr: &githubapi.PermissionError{APIError: &githubapi.APIError{StatusCode: 403}}}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: api, Credentials: &backendCredentials{developer: "developer-secret"},
-		Publisher: &backendPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
+		GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
+		Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := direct(t, backend).Execute(context.Background(), handoffInvocation())
+	result, err := mcptest.Direct(t, backend).Execute(context.Background(), handoffInvocation())
 	if err == nil || result != nil {
 		t.Fatalf("rejected publication returned handoff success: %s, %v", result, err)
 	}
@@ -120,36 +121,36 @@ func TestRequestReviewRejectedPublicationCannotSucceed(t *testing.T) {
 
 func TestGetHandoffUsesOnlyTheAuthorizedScope(t *testing.T) {
 	reader := &handoffReader{}
-	credentials := &backendCredentials{}
+	credentials := &mcptest.Credentials{}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: &backendGitHub{}, Credentials: credentials, Publisher: &backendPublisher{},
+		GitHub: &mcptest.GitHub{}, Credentials: credentials, Publisher: &mcptest.Publisher{},
 		Workflow: mcpgithub.LedgerWorkflowMutations{}, Handoffs: reader,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, role := range []workflow.Role{workflow.RoleDeveloper, workflow.RoleReviewer} {
-		scope := productionToolScope(role)
-		result, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetHandoff, Scope: scope, Class: mcp.ReadTool, Arguments: json.RawMessage(`{}`)})
+		scope := mcptest.ToolScope(role)
+		result, err := mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetHandoff, Scope: scope, Class: mcp.ReadTool, Arguments: json.RawMessage(`{}`)})
 		if err != nil || string(result) != "null" || reader.workflow != scope.WorkflowID || reader.repo != scope.Repository.ID || reader.pr != scope.PullRequest.ID || reader.head != scope.HeadSHA {
 			t.Fatalf("get_handoff = %s, %v, scope %#v", result, err, reader)
 		}
 	}
-	if credentials.developerCalls != 0 || credentials.reviewerCalls != 0 {
+	if credentials.DeveloperCalls != 0 || credentials.ReviewerCalls != 0 {
 		t.Fatal("internal handoff read acquired external credentials")
 	}
 }
 
 func handoffInvocation() mcp.Invocation {
 	return mcp.Invocation{
-		Name: mcp.ToolRequestReview, Class: mcp.MutationTool, Scope: productionToolScope(workflow.RoleDeveloper),
-		OperationID: reconciliationMutationID,
+		Name: mcp.ToolRequestReview, Class: mcp.MutationTool, Scope: mcptest.ToolScope(workflow.RoleDeveloper),
+		OperationID: mcptest.ReconciliationMutationID,
 		Arguments:   json.RawMessage(`{"operation_id":"handoff-1","summary":"Fixed the regression. go test ./...: passed","signature":"persisted-signature"}`),
 	}
 }
 
 type handoffGitHub struct {
-	*backendGitHub
+	*mcptest.GitHub
 	started   chan struct{}
 	release   chan struct{}
 	afterPost error
@@ -165,7 +166,7 @@ func (api *handoffGitHub) CreatePullRequestComment(ctx context.Context, credenti
 			return githubapi.IssueComment{}, ctx.Err()
 		}
 	}
-	comment, err := api.backendGitHub.CreatePullRequestComment(ctx, credential, owner, repository, number, request)
+	comment, err := api.GitHub.CreatePullRequestComment(ctx, credential, owner, repository, number, request)
 	api.posted = comment
 	if api.afterPost != nil {
 		return githubapi.IssueComment{}, api.afterPost

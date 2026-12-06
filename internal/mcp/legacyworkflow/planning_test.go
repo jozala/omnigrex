@@ -1,25 +1,27 @@
-package mcp_test
+package legacyworkflow_test
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
+	"testing"
+
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/role"
-	"strings"
-	"testing"
 )
 
 type planningLedger struct {
-	clarificationLedger
+	mcptest.ClarificationLedger
 	revision collaboration.PlanningRevision
 }
 
 func (f *planningLedger) ReservePlanningCheckpoint(_ context.Context, id string, c collaboration.PlanningContent) (collaboration.PlanningRevision, error) {
-	f.revision = collaboration.PlanningRevision{Reference: "P1", ID: "P" + id, ParticipantID: reconciliationContext().Turn.AgentParticipantID, TurnID: reconciliationContext().Turn.ID, Content: c, ProcedureVersion: collaboration.DiscoveryProcedureVersion, OriginalRequest: collaboration.OriginalRequest{Title: "Original idea", Body: "Keep the request unchanged.", Source: collaboration.Source{Channel: "fixture", ID: "issue"}}}
+	f.revision = collaboration.PlanningRevision{Reference: "P1", ID: "P" + id, ParticipantID: mcptest.ReconciliationContext().Turn.AgentParticipantID, TurnID: mcptest.ReconciliationContext().Turn.ID, Content: c, ProcedureVersion: collaboration.DiscoveryProcedureVersion, OriginalRequest: collaboration.OriginalRequest{Title: "Original idea", Body: "Keep the request unchanged.", Source: collaboration.Source{Channel: "fixture", ID: "issue"}}}
 	return f.revision, nil
 }
 func (f *planningLedger) ConfirmPlanningPublication(_ context.Context, _, id string, source collaboration.Source) error {
@@ -35,54 +37,54 @@ func (f *planningLedger) GetPlanningCheckpoint(context.Context, string, string) 
 }
 func TestPlanningCheckpointLostResponseUsesExactPairWithoutRepost(t *testing.T) {
 	ledger := &planningLedger{}
-	api := &clarificationLostGitHub{backendGitHub: &backendGitHub{}}
-	credentials := &backendCredentials{developer: "developer-secret"}
+	api := &mcptest.ClarificationLostGitHub{GitHub: &mcptest.GitHub{}}
+	credentials := &mcptest.Credentials{Developer: "developer-secret"}
 	policies, err := role.NewBuiltinPolicyCatalog([]role.ID{role.Planner})
 	if err != nil {
 		t.Fatal(err)
 	}
-	backend, err := newLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: credentials, Publisher: &backendPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Policies: policies}, ledger)
+	backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: credentials, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Policies: policies}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope := productionToolScope(role.Planner)
+	scope := mcptest.ToolScope(role.Planner)
 	scope.PullRequest = nil
 	scope.AgentProfileName = "planner"
 	scope.RoleDisplayName = "Planner"
 	c := collaboration.PlanningContent{Summary: "A complete local checklist with no retained personal data.", UnresolvedDecisions: []string{}, Title: "Rough idea", Status: "proposed", Changes: "No retention.", RequirementsBrief: "Ephemeral local onboarding; no external accounts.", TechnicalPlan: "Separate transient state, UI and tests. Verify reset discards status.", InvestigatedCommit: strings.Repeat("a", 40), Evidence: []string{"README.md"}}
 	request, _ := json.Marshal(map[string]any{"operation_id": "pair", "content": c, "signature": "persisted-signature"})
-	_, err = backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolPublishPlanCheckpoint, Class: mcp.MutationTool, Scope: scope, OperationID: reconciliationMutationID, Arguments: request})
+	_, err = backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolPublishPlanCheckpoint, Class: mcp.MutationTool, Scope: scope, OperationID: mcptest.ReconciliationMutationID, Arguments: request})
 	if !mcp.IsOutcomeUnknown(err) || ledger.revision.Published {
 		t.Fatal("uncertain pair treated as published", err)
 	}
-	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: api, Credentials: credentials, Publications: &reconciliationPublications{}, Clarifications: ledger, Policies: policies})
+	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: api, Credentials: credentials, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger, Policies: policies})
 	if err != nil {
 		t.Fatal(err)
 	}
-	recoveryScope := reconciliationContext()
+	recoveryScope := mcptest.ReconciliationContext()
 	recoveryScope.Role = role.Planner
-	mutation := reconciliationMutation(mcp.ToolPublishPlanCheckpoint, string(request))
+	mutation := mcptest.ReconciliationMutation(mcp.ToolPublishPlanCheckpoint, string(request))
 	mutation.ExternalService = "omnigrex"
 	mutation.ExternalResourceID = recoveryScope.WorkflowID
-	api.tamper = true
+	api.Tamper = true
 	result, err := reconciler.Reconcile(t.Context(), recoveryScope, mutation)
 	if err != nil || result.Disposition != mcpgithub.ReconciliationUnresolved || ledger.revision.Published {
 		t.Fatal("tampered pair accepted", result, err)
 	}
-	api.tamper = false
+	api.Tamper = false
 	result, err = reconciler.Reconcile(t.Context(), recoveryScope, mutation)
-	if err != nil || result.Disposition != mcpgithub.ReconciliationFound || !ledger.revision.Published || api.posts != 1 {
-		t.Fatal("recovery failed", result, err, api.posts)
+	if err != nil || result.Disposition != mcpgithub.ReconciliationFound || !ledger.revision.Published || api.Posts != 1 {
+		t.Fatal("recovery failed", result, err, api.Posts)
 	}
 	for _, want := range []string{"Complete requirements brief", "Complete technical plan", "persisted-signature", "Original idea", "confirm-plan"} {
-		if !strings.Contains(api.posted.Body, want) {
+		if !strings.Contains(api.Posted.Body, want) {
 			t.Fatal("presentation missing", want)
 		}
 	}
 }
 
 type planningCompletionLedger struct {
-	clarificationLedger
+	mcptest.ClarificationLedger
 	validation collaboration.PlanRevalidation
 	calls      int
 	err        error
@@ -93,7 +95,7 @@ func (f *planningCompletionLedger) CompletePlanning(_ context.Context, op, revis
 	if f.err != nil {
 		return f.err
 	}
-	f.validation = collaboration.PlanRevalidation{SourceInvocationID: op, RevisionID: revision, RepositoryCommit: commit, Evidence: evidence, ParticipantID: reconciliationContext().Turn.AgentParticipantID}
+	f.validation = collaboration.PlanRevalidation{SourceInvocationID: op, RevisionID: revision, RepositoryCommit: commit, Evidence: evidence, ParticipantID: mcptest.ReconciliationContext().Turn.AgentParticipantID}
 	return errors.New("commit acknowledgment lost")
 }
 func (f *planningCompletionLedger) GetPlanningValidation(context.Context, string, string) (collaboration.PlanRevalidation, error) {
@@ -101,24 +103,24 @@ func (f *planningCompletionLedger) GetPlanningValidation(context.Context, string
 }
 func TestPlanningCompletionLostAcknowledgmentReconcilesWithoutReapplying(t *testing.T) {
 	ledger := &planningCompletionLedger{}
-	backend, err := newLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: &backendGitHub{}, Credentials: &backendCredentials{developer: "fixture"}, Publisher: &backendPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}}, ledger)
+	backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope := productionToolScope(role.Planner)
+	scope := mcptest.ToolScope(role.Planner)
 	scope.PullRequest = nil
 	request := json.RawMessage(`{"operation_id":"complete","revision_id":"P1","repository_commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","evidence":"Only documentation changed.","material_decisions_resolved":true}`)
-	_, err = backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolCompletePlanning, Class: mcp.MutationTool, Scope: scope, OperationID: reconciliationMutationID, Arguments: request})
+	_, err = backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolCompletePlanning, Class: mcp.MutationTool, Scope: scope, OperationID: mcptest.ReconciliationMutationID, Arguments: request})
 	if !mcp.IsOutcomeUnknown(err) {
 		t.Fatalf("committed effect classified as definite failure: %v", err)
 	}
-	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &backendGitHub{}, Credentials: &backendCredentials{developer: "fixture"}, Publications: &reconciliationPublications{}, Clarifications: ledger})
+	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger})
 	if err != nil {
 		t.Fatal(err)
 	}
-	recovery := reconciliationContext()
+	recovery := mcptest.ReconciliationContext()
 	recovery.Role = role.Planner
-	mutation := reconciliationMutation(mcp.ToolCompletePlanning, string(request))
+	mutation := mcptest.ReconciliationMutation(mcp.ToolCompletePlanning, string(request))
 	mutation.ExternalService = "omnigrex"
 	mutation.ExternalResourceID = recovery.WorkflowID
 	for range 2 {
@@ -131,7 +133,7 @@ func TestPlanningCompletionLostAcknowledgmentReconcilesWithoutReapplying(t *test
 		t.Fatal("completion reapplied", ledger.calls)
 	}
 	ledger.err = collaboration.ErrInvalid
-	_, err = backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolCompletePlanning, Class: mcp.MutationTool, Scope: scope, OperationID: reconciliationMutationID, Arguments: request})
+	_, err = backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolCompletePlanning, Class: mcp.MutationTool, Scope: scope, OperationID: mcptest.ReconciliationMutationID, Arguments: request})
 	if !errors.Is(err, mcp.ErrInvalidInvocation) || mcp.IsOutcomeUnknown(err) {
 		t.Fatal("invalid completion not definite", err)
 	}
@@ -149,16 +151,16 @@ func TestPlanningExpectedNonPublicationIsNormalResultNotPublication(t *testing.T
 	for _, reason := range []string{"late_input", "unread_input", "historical_decisions_unresolved"} {
 		t.Run(reason, func(t *testing.T) {
 			ledger := &rejectingPlanningLedger{err: &collaboration.CheckpointNotApplied{Reason: reason}}
-			api := &clarificationLostGitHub{backendGitHub: &backendGitHub{}}
-			backend, err := newLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &backendCredentials{developer: "fixture"}, Publisher: &backendPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}}, ledger)
+			api := &mcptest.ClarificationLostGitHub{GitHub: &mcptest.GitHub{}}
+			backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}}, ledger)
 			if err != nil {
 				t.Fatal(err)
 			}
-			scope := productionToolScope(role.Planner)
+			scope := mcptest.ToolScope(role.Planner)
 			scope.PullRequest = nil
 			request, _ := json.Marshal(map[string]any{"operation_id": "pending", "content": collaboration.PlanningContent{Summary: "A complete local checklist with no retained personal data.", UnresolvedDecisions: []string{}, Title: "CLI", Status: "draft", Changes: "Scope", RequirementsBrief: "Users", TechnicalPlan: "Local. Test reset.", InvestigatedCommit: strings.Repeat("a", 40), Evidence: []string{"README.md"}}})
 			invoke := func() (json.RawMessage, error) {
-				return backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolPublishPlanCheckpoint, Class: mcp.MutationTool, Scope: scope, OperationID: reconciliationMutationID, Arguments: request})
+				return backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolPublishPlanCheckpoint, Class: mcp.MutationTool, Scope: scope, OperationID: mcptest.ReconciliationMutationID, Arguments: request})
 			}
 			validRequest := request
 			request = json.RawMessage(`{"operation_id":"malformed","content":{}}`)
@@ -172,8 +174,8 @@ func TestPlanningExpectedNonPublicationIsNormalResultNotPublication(t *testing.T
 				wantStatus = "not_applied"
 			}
 			var result map[string]any
-			if err != nil || json.Unmarshal(raw, &result) != nil || result["status"] != wantStatus || result["publication"] != "not_applied" || result["reason"] != reason || result["revision_id"] != nil || result["source"] != nil || api.posts != 0 {
-				t.Fatal(string(raw), err, api.posts)
+			if err != nil || json.Unmarshal(raw, &result) != nil || result["status"] != wantStatus || result["publication"] != "not_applied" || result["reason"] != reason || result["revision_id"] != nil || result["source"] != nil || api.Posts != 0 {
+				t.Fatal(string(raw), err, api.Posts)
 			}
 			want := "request_clarification_empty_questions"
 			if reason == "unread_input" {
@@ -216,17 +218,17 @@ func (f *planningLedger) RejectPlanningPublication(_ context.Context, id, reason
 
 func TestOversizeCompletePairReturnsActionableDefiniteNonPublication(t *testing.T) {
 	ledger := &planningLedger{}
-	api := &clarificationLostGitHub{backendGitHub: &backendGitHub{}}
-	backend, err := newLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &backendCredentials{developer: "fixture"}, Publisher: &backendPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}}, ledger)
+	api := &mcptest.ClarificationLostGitHub{GitHub: &mcptest.GitHub{}}
+	backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope := productionToolScope(role.Planner)
+	scope := mcptest.ToolScope(role.Planner)
 	scope.AgentProfileName = "planner"
 	scope.PullRequest = nil
 	c := collaboration.PlanningContent{Title: "Complete pair", Summary: "Local checklist.", UnresolvedDecisions: []string{}, Status: "proposed", Changes: "Settled scope.", RequirementsBrief: strings.Repeat("界", 22000), TechnicalPlan: "Complete technical plan.", InvestigatedCommit: strings.Repeat("a", 40), Evidence: []string{"README.md"}}
 	args, _ := json.Marshal(map[string]any{"operation_id": "oversize", "content": c, "signature": "Planner"})
-	raw, err := backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolPublishPlanCheckpoint, Class: mcp.MutationTool, Scope: scope, OperationID: reconciliationMutationID, Arguments: args})
+	raw, err := backend.Execute(t.Context(), mcp.Invocation{Name: mcp.ToolPublishPlanCheckpoint, Class: mcp.MutationTool, Scope: scope, OperationID: mcptest.ReconciliationMutationID, Arguments: args})
 	if err != nil {
 		t.Fatal("definite size rejection became opaque tool failure", err)
 	}
@@ -234,7 +236,7 @@ func TestOversizeCompletePairReturnsActionableDefiniteNonPublication(t *testing.
 	if err = json.Unmarshal(raw, &result); err != nil {
 		t.Fatal(err)
 	}
-	if result["publication"] != "not_applied" || result["reason"] != "payload_too_large" || result["next_action"] != "rewrite_complete_pair" || result["revision_id"] != nil || result["source"] != nil || api.posts != 0 || !ledger.revision.PublicationFailed || ledger.revision.Content.RequirementsBrief != c.RequirementsBrief {
-		t.Fatal("partial publication, truncation, or ambiguous outcome", string(raw), api.posts)
+	if result["publication"] != "not_applied" || result["reason"] != "payload_too_large" || result["next_action"] != "rewrite_complete_pair" || result["revision_id"] != nil || result["source"] != nil || api.Posts != 0 || !ledger.revision.PublicationFailed || ledger.revision.Content.RequirementsBrief != c.RequirementsBrief {
+		t.Fatal("partial publication, truncation, or ambiguous outcome", string(raw), api.Posts)
 	}
 }

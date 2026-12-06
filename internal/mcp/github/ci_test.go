@@ -1,4 +1,4 @@
-package mcp_test
+package github_test
 
 import (
 	"bytes"
@@ -17,6 +17,7 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -25,7 +26,7 @@ const ciRegressionRun = 37244848238
 const ciRegressionJob = 111560587662
 
 func validScopeForCI() legacyworkflow.Scope {
-	scope := validScope(time.Now())
+	scope := mcptest.ValidScope(time.Now())
 	scope.HeadSHA = ciRegressionHead
 	return scope
 }
@@ -114,13 +115,13 @@ func ciRegressionServer(t *testing.T, logContent string) (*httptest.Server, *git
 func ciBackend(t *testing.T, client *githubapi.APIClient, role workflow.Role) (*mcpgithub.Provider, mcp.ToolScope) {
 	t.Helper()
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: client, Credentials: &backendCredentials{developer: "developer-secret", reviewer: "reviewer-secret"},
-		Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
+		GitHub: client, Credentials: &mcptest.Credentials{Developer: "developer-secret", Reviewer: "reviewer-secret"},
+		Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope := productionToolScope(role)
+	scope := mcptest.ToolScope(role)
 	scope.Repository = mcp.RepositoryScope{ID: 9123, Owner: "acme", Name: "widgets"}
 	scope.HeadSHA = ciRegressionHead
 	return backend, scope
@@ -128,7 +129,7 @@ func ciBackend(t *testing.T, client *githubapi.APIClient, role workflow.Role) (*
 
 func ciExecute(t *testing.T, backend *mcpgithub.Provider, scope mcp.ToolScope, name, arguments string) json.RawMessage {
 	t.Helper()
-	result, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: name, Arguments: json.RawMessage(arguments), Scope: scope, Class: mcp.ReadTool})
+	result, err := mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: name, Arguments: json.RawMessage(arguments), Scope: scope, Class: mcp.ReadTool})
 	if err != nil {
 		t.Fatalf("Execute(%s) error = %v", name, err)
 	}
@@ -252,7 +253,7 @@ func TestCIScopeRejectionForgedAndCrossHead(t *testing.T) {
 			default:
 				tool = mcp.ToolGetCIJobLogs
 			}
-			_, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: tool, Arguments: json.RawMessage(test.arguments), Scope: scope, Class: mcp.ReadTool})
+			_, err := mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: tool, Arguments: json.RawMessage(test.arguments), Scope: scope, Class: mcp.ReadTool})
 			if err == nil || !strings.Contains(err.Error(), "ci diagnostics ") {
 				t.Fatalf("forged call error = %v", err)
 			}
@@ -282,21 +283,21 @@ func TestCIScopeRejectionForgedAndCrossHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	crossBackend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: crossClient, Credentials: &backendCredentials{developer: "developer-secret"},
-		Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
+		GitHub: crossClient, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
+		Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = direct(t, crossBackend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetCheckRunDiagnostics, Arguments: json.RawMessage(`{"check_run_id":501}`), Scope: scope, Class: mcp.ReadTool})
+	_, err = mcptest.Direct(t, crossBackend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetCheckRunDiagnostics, Arguments: json.RawMessage(`{"check_run_id":501}`), Scope: scope, Class: mcp.ReadTool})
 	if err == nil || !strings.Contains(err.Error(), "scope_rejected") {
 		t.Fatalf("cross-head error = %v", err)
 	}
-	_, err = direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetCIJobLogs, Arguments: json.RawMessage(fmt.Sprintf(`{"job_id":%d,"step_number":99}`, ciRegressionJob)), Scope: scope, Class: mcp.ReadTool})
+	_, err = mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetCIJobLogs, Arguments: json.RawMessage(fmt.Sprintf(`{"job_id":%d,"step_number":99}`, ciRegressionJob)), Scope: scope, Class: mcp.ReadTool})
 	if err == nil || !strings.Contains(err.Error(), "scope_rejected") {
 		t.Fatalf("invalid step error = %v", err)
 	}
-	_, err = direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetCIJobLogs, Arguments: json.RawMessage(fmt.Sprintf(`{"job_id":%d,"cursor":"bad"}`, ciRegressionJob)), Scope: scope, Class: mcp.ReadTool})
+	_, err = mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetCIJobLogs, Arguments: json.RawMessage(fmt.Sprintf(`{"job_id":%d,"cursor":"bad"}`, ciRegressionJob)), Scope: scope, Class: mcp.ReadTool})
 	if err == nil || !strings.Contains(err.Error(), "invalid_continuation") {
 		t.Fatalf("invalid cursor error = %v", err)
 	}
@@ -337,7 +338,7 @@ func TestCIStepSelectorReturnsExplicitUnsupported(t *testing.T) {
 	for _, role := range []workflow.Role{workflow.RoleDeveloper, workflow.RoleReviewer} {
 		t.Run(string(role), func(t *testing.T) {
 			backend, scope := ciBackend(t, client, role)
-			_, err := direct(t, backend).Execute(context.Background(), mcp.Invocation{
+			_, err := mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{
 				Name:      mcp.ToolGetCIJobLogs,
 				Arguments: json.RawMessage(fmt.Sprintf(`{"job_id":%d,"step_number":13}`, ciRegressionJob)),
 				Scope:     scope, Class: mcp.ReadTool,
@@ -524,15 +525,15 @@ func TestCIDiagnosticStatesAndPermissionsAreDistinguishable(t *testing.T) {
 		t.Fatal(err)
 	}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: client, Credentials: &backendCredentials{developer: "developer-secret"},
-		Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
+		GitHub: client, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
+		Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope := productionToolScope(workflow.RoleDeveloper)
+	scope := mcptest.ToolScope(workflow.RoleDeveloper)
 	scope.HeadSHA = ciRegressionHead
-	_, err = direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolListCIRuns, Arguments: json.RawMessage(`{}`), Scope: scope, Class: mcp.ReadTool})
+	_, err = mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolListCIRuns, Arguments: json.RawMessage(`{}`), Scope: scope, Class: mcp.ReadTool})
 	if err == nil || !strings.Contains(err.Error(), "unauthorized") {
 		t.Fatalf("permission error = %v", err)
 	}
@@ -543,15 +544,15 @@ func TestCIGatewayExposesDistinctErrorsWithoutRawLogs(t *testing.T) {
 	server, client := ciRegressionServer(t, logContent)
 	defer server.Close()
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: client, Credentials: &backendCredentials{developer: "developer-secret"},
-		Publisher: &backendPublisher{}, Workflow: &backendWorkflow{},
+		GitHub: client, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
+		Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	gateway, err := newLegacyGateway(legacyConfig{
-		EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: backend,
+	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+		EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: backend,
 		Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
 	})
 	if err != nil {
@@ -562,9 +563,9 @@ func TestCIGatewayExposesDistinctErrorsWithoutRawLogs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	initialize(t, gateway, registration)
+	mcptest.Initialize(t, gateway, registration)
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_ci_job_logs","arguments":{"job_id":999999}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_ci_job_logs","arguments":{"job_id":999999}}}`))
 	body := response.Body.String()
 	if !strings.Contains(body, "missing") && !strings.Contains(body, "scope_rejected") {
 		t.Fatalf("gateway missing response = %s", body)

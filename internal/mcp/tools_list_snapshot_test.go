@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -28,18 +29,18 @@ func TestToolsListSnapshotPerBuiltinRole(t *testing.T) {
 	for _, roleID := range []workflow.Role{workflow.RolePlanner, workflow.RoleDeveloper, workflow.RoleReviewer} {
 		t.Run(string(roleID), func(t *testing.T) {
 			now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-			gateway := newTestGateway(t, now, &fakeStore{}, fakeBackend{})
-			scope := grantScope(now, roleID)
-			scope.AllowedTools = builtinRoleGrant(roleID)
+			gateway := mcptest.NewTestGateway(t, now, &mcptest.LegacyStore{}, mcptest.FakeBackend{})
+			scope := mcptest.GrantScope(now, roleID)
+			scope.AllowedTools = mcptest.BuiltinRoleGrant(roleID)
 			registration, err := gateway.Register(scope)
 			if err != nil {
 				t.Fatalf("Register() error = %v", err)
 			}
 			t.Cleanup(func() { gateway.Revoke(registration) })
-			initialize(t, gateway, registration)
+			mcptest.Initialize(t, gateway, registration)
 
 			response := httptest.NewRecorder()
-			gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`))
+			gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`))
 			if response.Code != http.StatusOK {
 				t.Fatalf("tools/list status = %d, body = %s", response.Code, response.Body.String())
 			}

@@ -1,4 +1,4 @@
-package mcp_test
+package legacyworkflow_test
 
 import (
 	"encoding/json"
@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
@@ -22,7 +23,7 @@ func TestPlannerToolDiscoveryPreservesOtherRoleSchemas(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	gateway, err := newLegacyGateway(legacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: &fakeStore{}, Backend: fakeBackend{}, Policies: policies, Now: func() time.Time { return now }})
+	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: mcptest.FakeBackend{}, Policies: policies, Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,15 +32,15 @@ func TestPlannerToolDiscoveryPreservesOtherRoleSchemas(t *testing.T) {
 		if !ok {
 			t.Fatalf("Role Policy %s missing", roleID)
 		}
-		scope := grantScope(now, roleID)
+		scope := mcptest.GrantScope(now, roleID)
 		scope.AllowedTools = policy.MCPTools
 		registration, err := gateway.Register(scope)
 		if err != nil {
 			t.Fatal(err)
 		}
-		initialize(t, gateway, registration)
+		mcptest.Initialize(t, gateway, registration)
 		response := httptest.NewRecorder()
-		gateway.ServeHTTP(response, rpcRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`))
+		gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`))
 		gateway.Revoke(registration)
 		if response.Code != http.StatusOK {
 			t.Fatalf("tools/list = %d %s", response.Code, response.Body.String())
