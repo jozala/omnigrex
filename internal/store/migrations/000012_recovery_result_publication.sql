@@ -29,3 +29,14 @@ ALTER TABLE agent_turn_settlements ADD CONSTRAINT agent_turn_settlements_result_
         AND result_job_lease_owner IS NULL AND result_job_lease_token IS NULL)
     OR (authority IN ('LIVE', 'RECOVERY') AND result_job_id IS NOT NULL AND result_job_attempt_number > 0
         AND result_job_lease_owner <> '' AND result_job_lease_token IS NOT NULL));
+
+-- From now on a RECOVERY settlement of a stop or mutation-reconciliation
+-- recovery is written only by the result consumer, so it must carry its
+-- result-ready job. Terminal corroboration keeps writing its RECOVERY
+-- settlements under the verification job. NOT VALID keeps the historical
+-- recovery settlements applied by the acknowledging recovery job, which carry
+-- none, while every new or updated row is checked.
+ALTER TABLE agent_turn_settlements ADD CONSTRAINT agent_turn_settlements_recovery_result_job_check
+    CHECK (authority <> 'RECOVERY'
+        OR recovery_job_kind NOT IN ('STOP_STALE_RUNTIME', 'RECONCILE_AGENT_TURN_MUTATIONS')
+        OR result_job_id IS NOT NULL) NOT VALID;
