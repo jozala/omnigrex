@@ -396,7 +396,7 @@ func TestPublicationAssociationRequiresSuccessfulMatchingEvidence(t *testing.T) 
 				if err == nil {
 					t.Fatal("action conflict committed association")
 				}
-				assertSettlementRolledBack(t, pool, ctx, fixture.workflowID, lease.ID, workflow.StateDeveloping)
+				assertSettlementRolledBack(t, pool, ctx, fixture.workflowID, lease.ID, workflow.StateDeveloping, consumptionRefused)
 			} else if !errors.Is(err, store.ErrAgentTurnPublicationConflict) && !errors.Is(err, store.ErrAgentTurnChangeProposalConflict) {
 				t.Fatalf("contradictory evidence error = %v", err)
 			}

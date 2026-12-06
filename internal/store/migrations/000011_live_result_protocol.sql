@@ -8,6 +8,11 @@
 -- manual quiescence cutover instead of a compatibility path.
 ALTER TABLE agent_turns ADD COLUMN result_route text;
 ALTER TABLE agent_turns ADD CONSTRAINT agent_turns_result_route_check CHECK (result_route <> '');
+-- Every Turn admitted from now on carries its route while it is active. The
+-- check is NOT VALID so pre-change rows are not rewritten; it still applies to
+-- every new or updated row, and settled pre-change Turns are inactive.
+ALTER TABLE agent_turns ADD CONSTRAINT agent_turns_active_result_route_check
+    CHECK (result_route IS NOT NULL OR NOT active) NOT VALID;
 
 -- One immutable technical result per Turn/epoch. The execution provenance is
 -- retained for audit and settlement provenance; the owner token is only hashed.

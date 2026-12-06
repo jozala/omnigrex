@@ -782,9 +782,12 @@ func lockLiveAgentTurnPublication(ctx context.Context, tx pgx.Tx, lease AgentTur
 		return Job{}, lockedTurn{}, ErrMutationAdmissionClosed
 	}
 	// A Turn whose ledger held unresolved mutations at close is RECONCILING.
-	// It keeps its authority: it reports the unsettled barrier, and once every
-	// mutation is terminal it is as ready to publish as a SETTLING Turn.
-	if turn.Status != AgentTurnSettling && turn.Status != AgentTurnReconciling {
+	// It never publishes: its execution hands the Turn to recovery, which
+	// reconciles those mutations.
+	if turn.Status == AgentTurnReconciling {
+		return Job{}, lockedTurn{}, ErrAgentTurnMutationsUnsettled
+	}
+	if turn.Status != AgentTurnSettling {
 		return Job{}, lockedTurn{}, ErrAgentTurnFenceLost
 	}
 	var admissionClosed, unsettled bool

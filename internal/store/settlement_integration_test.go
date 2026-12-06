@@ -903,7 +903,7 @@ WHERE workflow.id = $1`, fixture.workflowID, deliveryID, settled.ReconciliationJ
 			if _, err := settleLiveTurn(t, database, ctx, lease, observation); !errors.Is(err, store.ErrAgentTurnSettlementRejected) {
 				t.Errorf("reducer rejection %d error = %v", index, err)
 			}
-			assertSettlementRolledBack(t, pool, ctx, fixture.workflowID, lease.ID, workflow.StateReviewing)
+			assertSettlementRolledBack(t, pool, ctx, fixture.workflowID, lease.ID, workflow.StateReviewing, consumptionRefused)
 		}
 	})
 
@@ -919,7 +919,7 @@ WHERE workflow.id = $1`, fixture.workflowID, deliveryID, settled.ReconciliationJ
 		if _, err := settleLiveTurn(t, database, ctx, lease, failedSettlementObservation("runtime failed")); !errors.Is(err, store.ErrAgentTurnMutationsUnsettled) {
 			t.Errorf("settlement with mutation %s error = %v", mutation.ID, err)
 		}
-		assertSettlementRolledBack(t, pool, ctx, fixture.workflowID, lease.ID, workflow.StateDeveloping)
+		assertSettlementRolledBack(t, pool, ctx, fixture.workflowID, lease.ID, workflow.StateDeveloping, publicationRefused)
 	})
 
 	t.Run("stale owner fence rejects settlement", func(t *testing.T) {
@@ -929,7 +929,7 @@ WHERE workflow.id = $1`, fixture.workflowID, deliveryID, settled.ReconciliationJ
 		if _, err := settleLiveTurn(t, database, ctx, stale, failedSettlementObservation("runtime failed")); !errors.Is(err, store.ErrAgentTurnFenceLost) {
 			t.Errorf("stale settlement error = %v", err)
 		}
-		assertSettlementRolledBack(t, pool, ctx, fixture.workflowID, lease.ID, workflow.StateDeveloping)
+		assertSettlementRolledBack(t, pool, ctx, fixture.workflowID, lease.ID, workflow.StateDeveloping, publicationRefused)
 	})
 
 	t.Run("action failure rolls back proposal workflow settlement and finalization", func(t *testing.T) {
@@ -945,7 +945,7 @@ VALUES ('78100000-0000-4000-8000-000000000001', 'workflow', 'PREPARE_AGENT_TURN'
 		if _, err := settleLiveTurn(t, database, ctx, lease, successfulSettlementObservation(workflow.TurnOutcomeChangeProposalReady, proposal)); err == nil {
 			t.Fatal("SettleAgentTurn() action conflict error = nil")
 		}
-		assertSettlementRolledBack(t, pool, ctx, fixture.workflowID, lease.ID, workflow.StateDeveloping)
+		assertSettlementRolledBack(t, pool, ctx, fixture.workflowID, lease.ID, workflow.StateDeveloping, consumptionRefused)
 		var proposals int
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM change_proposals WHERE workflow_id = $1`, fixture.workflowID).Scan(&proposals); err != nil {
 			t.Fatal(err)
@@ -1339,10 +1339,20 @@ WHERE turn.id = $1`, lease.ID, lease.JobLease.ID, lease.JobLease.Attempt).Scan(
 	}
 }
 
+// liveSettlementRefusal names where a refused live settlement stopped.
+type liveSettlementRefusal int
+
+const (
+	// publicationRefused leaves the execution lease owning the Turn.
+	publicationRefused liveSettlementRefusal = iota
+	// consumptionRefused leaves the published result pending under the
+	// delivery lease that claimed it.
+	consumptionRefused
+)
+
 // assertSettlementRolledBack requires that a refused live settlement wrote
-// nothing: either publication was refused and the execution lease still owns
-// the Turn, or the published result is still pending delivery.
-func assertSettlementRolledBack(t *testing.T, pool *pgxpool.Pool, ctx context.Context, workflowID, turnID string, state workflow.State) {
+// nothing beyond the step it reached.
+func assertSettlementRolledBack(t *testing.T, pool *pgxpool.Pool, ctx context.Context, workflowID, turnID string, state workflow.State, refusal liveSettlementRefusal) {
 	t.Helper()
 	var storedState, turnStatus, jobStatus, resultStatus string
 	var active bool
@@ -1359,9 +1369,11 @@ JOIN jobs AS job ON job.agent_turn_id = turn.id AND job.kind = 'RUN_AGENT_TURN'
 WHERE workflow.id = $1`, workflowID, turnID).Scan(&storedState, &turnStatus, &active, &jobStatus, &resultStatus, &settlements); err != nil {
 		t.Fatal(err)
 	}
-	unpublished := jobStatus == string(store.JobLeased) && resultStatus == ""
-	pending := jobStatus == string(store.JobSucceeded) && (resultStatus == string(store.JobLeased) || resultStatus == string(store.JobAvailable))
-	if storedState != string(state) || turnStatus != string(store.AgentTurnSettling) || !active || !unpublished && !pending || settlements != 0 {
+	wantJob, wantResult := string(store.JobLeased), ""
+	if refusal == consumptionRefused {
+		wantJob, wantResult = string(store.JobSucceeded), string(store.JobLeased)
+	}
+	if storedState != string(state) || turnStatus != string(store.AgentTurnSettling) || !active || jobStatus != wantJob || resultStatus != wantResult || settlements != 0 {
 		t.Errorf("rollback = Workflow %s, Turn %s/%t, execution Job %s, result Job %q, settlements %d",
 			storedState, turnStatus, active, jobStatus, resultStatus, settlements)
 	}

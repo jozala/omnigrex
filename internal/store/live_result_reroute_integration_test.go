@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/store"
@@ -160,5 +161,60 @@ UPDATE agent_turns SET status = $3, active = FALSE, completed_at = clock_timesta
 WHERE id = $1 AND execution_epoch = $2 AND active AND status = 'SETTLING'
   AND EXISTS (SELECT 1 FROM delivery)`, lease.ID, lease.ExecutionEpoch, status, lastError); err != nil {
 		t.Fatalf("finish published Turn %s/%d: %v", lease.ID, lease.ExecutionEpoch, err)
+	}
+}
+
+// TestActiveAgentTurnRequiresResultRoute backstops startup route validation:
+// once migrated, no active Turn can exist without the route bound at admission.
+func TestActiveAgentTurnRequiresResultRoute(t *testing.T) {
+	databases, pool := openPhaseFiveStores(t, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	_, lease := prepareLiveResultTurn(t, databases[0], pool, ctx, 1691)
+	_, err := pool.Exec(ctx, `UPDATE agent_turns SET result_route = NULL WHERE id = $1`, lease.ID)
+	var violation *pgconn.PgError
+	if !errors.As(err, &violation) || violation.Code != "23514" || violation.ConstraintName != "agent_turns_active_result_route_check" {
+		t.Fatalf("active Turn without a result route error = %v, want agent_turns_active_result_route_check", err)
+	}
+}
+
+// TestResultDeliveryWaitsForClosureWithoutConsumingAttempts covers a delivery
+// that fails while Issue closure owns the pending result: even on its final
+// attempt the failure is a durable wait, not a consumed attempt or an
+// escalation, because closure retires the result itself.
+func TestResultDeliveryWaitsForClosureWithoutConsumingAttempts(t *testing.T) {
+	const number = 1692
+	databases, pool := openPhaseFiveStores(t, 1)
+	database := databases[0]
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	_, lease := prepareLiveResultTurn(t, database, pool, ctx, number)
+	published := publishLiveResult(t, database, ctx, lease, failedLiveTechnicalResult("runtime transport failed"))
+	delivery := claimLiveResultDelivery(t, database, ctx, "closing-consumer")
+	if _, err := pool.Exec(ctx, `UPDATE jobs SET max_attempts = attempt_count WHERE id = $1`, published.ResultJobID); err != nil {
+		t.Fatal(err)
+	}
+	closeWorkflowDuringRecovery(t, database, pool, ctx, number, time.Time{}, time.Now().UTC().Add(24*time.Hour))
+	var turnStatus string
+	if err := pool.QueryRow(ctx, `SELECT status FROM agent_turns WHERE id = $1`, lease.ID).Scan(&turnStatus); err != nil || turnStatus != string(store.AgentTurnCancelling) {
+		t.Fatalf("Turn under closure = %s, %v; want CANCELLING", turnStatus, err)
+	}
+
+	acknowledgement, err := database.AcknowledgeAgentTurnResultDeliveryFailure(ctx, delivery, errors.New("evidence unavailable"), time.Millisecond)
+	if err != nil || !acknowledgement.Waiting || acknowledgement.EscalationScheduled {
+		t.Fatalf("AcknowledgeAgentTurnResultDeliveryFailure() under closure = (%#v, %v), want a wait", acknowledgement, err)
+	}
+	var status string
+	var attempts, maxAttempts, handoffs int
+	if err := pool.QueryRow(ctx, `
+SELECT job.status, job.attempt_count, job.max_attempts,
+       (SELECT count(*) FROM jobs WHERE workflow_id = job.workflow_id
+            AND kind IN ('PUBLISH_HUMAN_HANDOFF', 'ESCALATE_WORKFLOW_ACTION_FAILURE'))
+FROM jobs AS job WHERE job.id = $1`, published.ResultJobID).Scan(&status, &attempts, &maxAttempts, &handoffs); err != nil {
+		t.Fatal(err)
+	}
+	if status != string(store.JobAvailable) || attempts != delivery.Attempt || maxAttempts != attempts+1 || handoffs != 0 {
+		t.Fatalf("closure wait = Job %s, attempts %d of %d, handoffs %d; want an available retry with its attempt restored",
+			status, attempts, maxAttempts, handoffs)
 	}
 }

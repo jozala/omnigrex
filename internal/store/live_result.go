@@ -385,12 +385,12 @@ WHERE id = $1 AND lease_token = $2 AND attempt_count = $3 AND status = 'LEASED'`
 		return AgentTurnResult{}, ErrAgentTurnFenceLost
 	}
 	// The execution lease fields leave as one group; the result job carries
-	// its own delivery lease from here on. A pending result is always SETTLING.
+	// its own delivery lease from here on.
 	transferred, err := tx.Exec(ctx, `
 UPDATE agent_turns
-SET status = 'SETTLING', owner_id = NULL, owner_token = NULL, leased_at = NULL, lease_expires_at = NULL, heartbeat_at = NULL
+SET owner_id = NULL, owner_token = NULL, leased_at = NULL, lease_expires_at = NULL, heartbeat_at = NULL
 WHERE id = $1 AND execution_epoch = $2 AND control_revision = $3 AND owner_token = $4
-  AND active AND status IN ('SETTLING', 'RECONCILING') AND NOT mutation_admission_open
+  AND active AND status = 'SETTLING' AND NOT mutation_admission_open
   AND mutation_admission_closed_at IS NOT NULL`,
 		turn.ID, turn.ExecutionEpoch, turn.ControlRevision, lease.OwnerToken)
 	if err != nil {
@@ -732,6 +732,12 @@ func (store *Store) AcknowledgeAgentTurnResultDeliveryFailure(ctx context.Contex
 // pending delivery alive. It reports whether a safety Human Handoff applies:
 // none while Issue closure owns the Turn's retirement.
 func continueExhaustedAgentTurnResultDeliveryTx(ctx context.Context, tx pgx.Tx, job Job) (pending, handoff bool, err error) {
+	// The Workflow is locked before the Turn, as delivery, closure, and the
+	// recovery-job branch do, so lease reclamation cannot deadlock with them.
+	var workflowID string
+	if err := tx.QueryRow(ctx, `SELECT id::text FROM workflows WHERE id = $1 FOR SHARE`, job.WorkflowID).Scan(&workflowID); err != nil || workflowID != job.WorkflowID {
+		return false, false, ErrJobLeaseLost
+	}
 	var status AgentTurnStatus
 	var active bool
 	err = tx.QueryRow(ctx, `
