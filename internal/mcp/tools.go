@@ -206,9 +206,11 @@ func toolsForScope(policies role.PolicyCatalog, scope TokenScope) ([]ToolDefinit
 	if err != nil {
 		return nil, err
 	}
+	// A grant is always explicit. An omitted or empty grant never expands to
+	// the Role's tool set; registration rejects it closed instead.
 	requested := scope.AllowedTools
 	if len(requested) == 0 {
-		requested = allowedForRole
+		return nil, fmt.Errorf("%w: empty tool grant", ErrInvalidConfiguration)
 	}
 	requestedSet := make(map[string]struct{}, len(requested))
 	for _, name := range requested {

@@ -125,6 +125,7 @@ func TestRefreshGatewaySnapshotFreshnessReplayAndRoleBoundaries(t *testing.T) {
 				}
 				scope := validScope(now)
 				scope.Role = role
+				scope.AllowedTools = builtinRoleGrant(role)
 				scope.DefaultBranch = "trunk"
 				scope.HeadSHA = productionHeadSHA
 				scope.Lease.AgentProfileConfig = json.RawMessage(fmt.Sprintf(`{"name":"fixture","role":%q}`, role))

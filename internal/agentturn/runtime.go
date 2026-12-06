@@ -8,6 +8,7 @@ import (
 	piresources "github.com/jozala/omnigrex/agent/pi"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -229,6 +230,13 @@ func NewLauncher(config LauncherConfig) (*Launcher, error) {
 	}, nil
 }
 
+// legacyToolGrant compiles the explicit MCP tool grant for a legacy Workflow
+// Agent Turn: the full tool set of the Role's current Role Policy. The gateway
+// never expands an empty grant, so the Role set is always supplied here.
+func legacyToolGrant(policy role.Policy) []string {
+	return slices.Clone(policy.MCPTools)
+}
+
 // launchCredentialProvider selects the authority for trusted repository preparation.
 func (launcher *Launcher) launchCredentialProvider(policy role.Policy) (RepositoryCredentialProvider, error) {
 	switch policy.RepositoryCredentialAuthority {
@@ -395,7 +403,8 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 		Issue:      mcp.IssueScope{ID: execution.Issue.ID, Number: execution.Issue.Number}, PullRequest: pullRequest,
 		Branch: branch, BranchExists: execution.Publication != nil || execution.ChangeProposal != nil,
 		RecoveredPublication: execution.Publication != nil,
-		DefaultBranch:        request.DefaultBranchName, HeadSHA: headSHA, ExpiresAt: request.Lease.LeaseExpiresAt,
+		DefaultBranch:        request.DefaultBranchName, HeadSHA: headSHA, AllowedTools: legacyToolGrant(rolePolicy),
+		ExpiresAt: request.Lease.LeaseExpiresAt,
 	})
 	resources.registration = registration
 	secrets = append(secrets, registrationSecrets(registration)...)

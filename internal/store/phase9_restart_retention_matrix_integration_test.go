@@ -765,6 +765,7 @@ func (backend *phaseNineAmbiguousBackend) RestoreMutationReplay(context.Context,
 
 func openPhaseNineGateway(t *testing.T, database mcp.Store, backend mcp.Backend, scope mcp.TokenScope) (*mcp.Gateway, mcp.Registration) {
 	t.Helper()
+	scope.AllowedTools = builtinRoleGrant(t, scope.Role)
 	gateway, err := mcp.New(mcp.Config{
 		EndpointURL: "https://gateway.internal/mcp", Store: database, Backend: backend,
 		Now:                        func() time.Time { return scope.Lease.CreatedAt.Add(time.Millisecond) },

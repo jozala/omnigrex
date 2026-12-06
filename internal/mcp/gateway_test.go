@@ -18,6 +18,7 @@ import (
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
@@ -320,6 +321,7 @@ func TestReviewerCannotCallDeveloperMutation(t *testing.T) {
 	gateway := newTestGateway(t, now, durable, backend)
 	scope := validScope(now)
 	scope.Role = workflow.RoleReviewer
+	scope.AllowedTools = builtinRoleGrant(workflow.RoleReviewer)
 	scope.Lease.AgentProfileConfig = json.RawMessage(`{"role":"REVIEWER","name":"review-specialist"}`)
 	scope.Lease.ChangeProposalID = "proposal-1"
 	scope.Lease.ExpectedHeadSHA = scope.HeadSHA
@@ -1996,8 +1998,20 @@ func validScope(now time.Time) mcp.TokenScope {
 		Branch:        "omnigrex/issue-12",
 		DefaultBranch: "main",
 		HeadSHA:       "0123456789abcdef",
+		AllowedTools:  builtinRoleGrant(workflow.RoleDeveloper),
 		ExpiresAt:     now.Add(30 * time.Minute),
 	}
+}
+
+// builtinRoleGrant is the explicit grant of every tool in the built-in Role
+// Policy, matching the legacy launcher grant for gateways configured with
+// the built-in Role Policy Catalog.
+func builtinRoleGrant(roleID workflow.Role) []string {
+	policy, ok := role.BuiltinPolicyCatalog().Lookup(roleID)
+	if !ok {
+		panic(fmt.Sprintf("built-in Role Policy %s missing", roleID))
+	}
+	return slices.Clone(policy.MCPTools)
 }
 
 func rpcRequest(t *testing.T, registration mcp.Registration, protocolVersion, body string) *http.Request {
