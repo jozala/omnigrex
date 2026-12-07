@@ -1,0 +1,599 @@
+// Package fakegithub is the stateful in-memory GitHub of the phase-two
+// scenario driver. It is test support and never imported by production code.
+//
+// One Server models one repository with its default branch and other
+// branches, commits whose contents are served at exact SHAs, Issues and Pull
+// Requests sharing one number sequence, labels, comments, reviews, check runs,
+// collaborator permissions, and the installations of GitHub Apps. The real
+// github.APIClient reaches it through URL; installation tokens act as the
+// App's bot account "<slug>[bot]" of type Bot. Humans act through the
+// Server's methods. Every repository mutation, by a human or an App, is
+// recorded in an ordered, normalized mutation log, and emits the signed
+// webhook deliveries GitHub would send, which ProcessNext posts one at a time
+// to the receiver. Token minting, reads, and webhook deliveries are not
+// mutations.
+//
+// The Server is deterministic: identities, SHAs, delivery IDs, and timestamps
+// derive only from the order of operations and the injected clock.
+package fakegithub
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	githubapi "github.com/jozala/omnigrex/internal/github"
+)
+
+// Permission is a human collaborator's repository permission.
+type Permission string
+
+const (
+	Read  Permission = "read"
+	Write Permission = "write"
+)
+
+// App is a GitHub App installed on the repository. The first configured App
+// is the one whose installation the webhook deliveries name.
+type App struct {
+	Slug           string
+	ID             int64
+	InstallationID int64
+}
+
+// Config describes the repository and Apps of one Server.
+type Config struct {
+	Owner, Repository string
+	RepositoryID      int64
+	DefaultBranch     string
+	// Files are the contents of the initial default-branch commit.
+	Files         map[string]string
+	Apps          []App
+	WebhookSecret []byte
+	// Now is the clock of timestamps and installation token expiry.
+	Now func() time.Time
+}
+
+// User is a human account.
+type User struct {
+	ID    int64
+	Login string
+}
+
+// Delivery is one webhook delivery the Server emitted.
+type Delivery struct {
+	ID, Event, Action string
+	Payload           []byte
+}
+
+// Mutation is one normalized repository mutation: the acting login, the
+// HTTP method, and the unescaped REST path without query. A git push is
+// recorded with method PUSH and the path of its branch ref.
+type Mutation struct{ Actor, Method, Path string }
+
+// CommentClass classifies a comment by its Omnigrex markers.
+type CommentClass string
+
+const (
+	// CommentUnmarked has no Omnigrex marker.
+	CommentUnmarked CommentClass = "unmarked"
+	// CommentOmnigrex has only valid Omnigrex markers.
+	CommentOmnigrex CommentClass = "omnigrex"
+	// CommentUntrusted has a malformed Omnigrex-like marker.
+	CommentUntrusted CommentClass = "untrusted"
+)
+
+// ProjectedComment is a comment's author and marker class.
+type ProjectedComment struct {
+	Author string
+	Class  CommentClass
+}
+
+// ProjectedReview is a submitted review.
+type ProjectedReview struct{ Author, State, CommitID string }
+
+// ProjectedCheckRun is a check run.
+type ProjectedCheckRun struct{ HeadSHA, Name, Status, Conclusion string }
+
+// ProjectedIssue is an Issue with its sorted labels and ordered comments.
+type ProjectedIssue struct {
+	Number   int
+	State    string
+	Labels   []string
+	Comments []ProjectedComment
+}
+
+// ProjectedPullRequest is a Pull Request with its sorted labels, ordered
+// comments, and ordered reviews.
+type ProjectedPullRequest struct {
+	Number                             int
+	State, Author, Head, HeadSHA, Base string
+	Labels                             []string
+	Comments                           []ProjectedComment
+	Reviews                            []ProjectedReview
+}
+
+// Projection is the semantic state of the repository: Issues and Pull
+// Requests by number, and check runs in creation order.
+type Projection struct {
+	Issues       []ProjectedIssue
+	PullRequests []ProjectedPullRequest
+	CheckRuns    []ProjectedCheckRun
+}
+
+// ciLogin is the bot account that reports check runs.
+const ciLogin = "github-actions[bot]"
+
+const (
+	htmlBase = "https://github.com"
+	apiBase  = "https://api.github.com"
+)
+
+type account struct {
+	id         int64
+	login      string
+	kind       string
+	permission Permission
+}
+
+type installation struct {
+	app App
+	bot *account
+}
+
+type token struct {
+	app       *installation
+	expiresAt time.Time
+}
+
+type comment struct {
+	id        int64
+	body      string
+	author    *account
+	createdAt time.Time
+}
+
+type review struct {
+	id          int64
+	state       string
+	body        string
+	commitID    string
+	author      *account
+	submittedAt time.Time
+}
+
+type pullRequest struct {
+	headRef, headSHA string
+	baseRef, baseSHA string
+	reviews          []*review
+}
+
+// item is an Issue or, with pull set, a Pull Request.
+type item struct {
+	number    int
+	id        int64
+	title     string
+	body      string
+	state     string
+	author    *account
+	labels    []string
+	comments  []*comment
+	pull      *pullRequest
+	createdAt time.Time
+}
+
+type checkRun struct {
+	id          int64
+	headSHA     string
+	name        string
+	status      string
+	conclusion  string
+	startedAt   time.Time
+	completedAt *time.Time
+}
+
+// Server is the fake GitHub. Its methods are safe for concurrent use.
+type Server struct {
+	owner, repository string
+	repositoryID      int64
+	defaultBranch     string
+	secret            []byte
+	now               func() time.Time
+	http              *httptest.Server
+
+	mutex         sync.Mutex
+	accounts      map[string]*account
+	installations []*installation
+	tokens        map[string]*token
+	nextID        int64
+	nextNumber    int
+	items         map[int]*item
+	labels        []string
+	commits       map[string]*commit
+	commitCount   int
+	branches      map[string]string
+	checkRuns     []*checkRun
+	mutations     []Mutation
+	deliveries    []Delivery
+	delivered     int
+	receiver      http.Handler
+}
+
+// New validates config, records the initial default-branch commit, and starts
+// the HTTP API.
+func New(config Config) (*Server, error) {
+	if !validName(config.Owner) || !validName(config.Repository) || config.RepositoryID <= 0 {
+		return nil, errors.New("fakegithub: repository owner, name, and ID are required")
+	}
+	if !validBranch(config.DefaultBranch) {
+		return nil, fmt.Errorf("fakegithub: invalid default branch %q", config.DefaultBranch)
+	}
+	if len(config.Apps) == 0 || len(config.WebhookSecret) == 0 || config.Now == nil {
+		return nil, errors.New("fakegithub: at least one App, a webhook secret, and a clock are required")
+	}
+	server := &Server{
+		owner: config.Owner, repository: config.Repository, repositoryID: config.RepositoryID,
+		defaultBranch: config.DefaultBranch, secret: slices.Clone(config.WebhookSecret), now: config.Now,
+		accounts: map[string]*account{}, tokens: map[string]*token{}, nextID: 1000,
+		items: map[int]*item{}, commits: map[string]*commit{}, branches: map[string]string{},
+	}
+	for _, app := range config.Apps {
+		if !validName(app.Slug) || app.ID <= 0 || app.InstallationID <= 0 {
+			return nil, fmt.Errorf("fakegithub: invalid App %+v", app)
+		}
+		for _, existing := range server.installations {
+			if existing.app.Slug == app.Slug || existing.app.ID == app.ID || existing.app.InstallationID == app.InstallationID {
+				return nil, fmt.Errorf("fakegithub: duplicate App %+v", app)
+			}
+		}
+		server.installations = append(server.installations, &installation{app: app, bot: server.addAccount(app.Slug+"[bot]", "Bot", "")})
+	}
+	server.addAccount(ciLogin, "Bot", "")
+	for path := range config.Files {
+		if !validPath(path) {
+			return nil, fmt.Errorf("fakegithub: invalid initial file path %q", path)
+		}
+	}
+	server.branches[server.defaultBranch] = server.recordCommit("", config.Files)
+	server.http = httptest.NewServer(http.HandlerFunc(server.serveAPI))
+	return server, nil
+}
+
+// Close stops the HTTP API.
+func (server *Server) Close() { server.http.Close() }
+
+// URL is the base URL of the HTTP API for github.NewAPIClient.
+func (server *Server) URL() string { return server.http.URL }
+
+// AppJWT returns the App JWT of slug that the API accepts for App endpoints.
+// An unknown slug yields a JWT the API rejects.
+func (server *Server) AppJWT(slug string) string { return "fake-app-jwt." + slug }
+
+// App returns the configured App of slug.
+func (server *Server) App(slug string) (App, bool) {
+	for _, installed := range server.installations {
+		if installed.app.Slug == slug {
+			return installed.app, true
+		}
+	}
+	return App{}, false
+}
+
+// AddUser adds a human collaborator with permission. An invalid or
+// duplicate login is a programming error of the scenario and panics.
+func (server *Server) AddUser(login string, permission Permission) User {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	if !validName(login) || strings.HasSuffix(login, "[bot]") || server.accounts[login] != nil {
+		panic(fmt.Sprintf("fakegithub: invalid or duplicate user %q", login))
+	}
+	if permission != Read && permission != Write {
+		panic(fmt.Sprintf("fakegithub: invalid permission %q", permission))
+	}
+	added := server.addAccount(login, "User", permission)
+	return User{ID: added.id, Login: added.login}
+}
+
+// addAccount registers an account. Callers hold the mutex or construct.
+func (server *Server) addAccount(login, kind string, permission Permission) *account {
+	added := &account{id: server.newID(), login: login, kind: kind, permission: permission}
+	server.accounts[login] = added
+	return added
+}
+
+func (server *Server) newID() int64 {
+	server.nextID++
+	return server.nextID
+}
+
+// human resolves a human account. Callers hold the mutex.
+func (server *Server) human(user User) (*account, error) {
+	found := server.accounts[user.Login]
+	if found == nil || found.kind != "User" || found.id != user.ID {
+		return nil, fmt.Errorf("fakegithub: unknown user %+v", user)
+	}
+	return found, nil
+}
+
+// CreateIssue opens an Issue as user and returns its number.
+func (server *Server) CreateIssue(user User, title, body string) (int, error) {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	author, err := server.human(user)
+	if err != nil {
+		return 0, err
+	}
+	if strings.TrimSpace(title) == "" {
+		return 0, errors.New("fakegithub: Issue title is required")
+	}
+	created := server.createIssue(author, title, body)
+	server.logMutation(author, http.MethodPost, server.repositoryPath("/issues"))
+	return created.number, nil
+}
+
+// AddLabel adds label to the Issue or Pull Request number as user.
+func (server *Server) AddLabel(user User, number int, label string) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	actor, err := server.human(user)
+	if err != nil {
+		return err
+	}
+	target := server.items[number]
+	if target == nil {
+		return fmt.Errorf("fakegithub: no Issue or Pull Request #%d", number)
+	}
+	if !validLabel(label) {
+		return fmt.Errorf("fakegithub: invalid label %q", label)
+	}
+	server.addLabels(actor, target, []string{label})
+	server.logMutation(actor, http.MethodPost, server.repositoryPath(fmt.Sprintf("/issues/%d/labels", number)))
+	return nil
+}
+
+// Comment comments on the Issue or Pull Request number as user.
+func (server *Server) Comment(user User, number int, body string) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	author, err := server.human(user)
+	if err != nil {
+		return err
+	}
+	target := server.items[number]
+	if target == nil {
+		return fmt.Errorf("fakegithub: no Issue or Pull Request #%d", number)
+	}
+	if strings.TrimSpace(body) == "" {
+		return errors.New("fakegithub: comment body is required")
+	}
+	server.createComment(author, target, body)
+	server.logMutation(author, http.MethodPost, server.repositoryPath(fmt.Sprintf("/issues/%d/comments", number)))
+	return nil
+}
+
+// SubmitReview submits a review of Pull Request number's current head as user.
+func (server *Server) SubmitReview(user User, number int, event githubapi.ReviewEvent, body string) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	author, err := server.human(user)
+	if err != nil {
+		return err
+	}
+	target := server.items[number]
+	if target == nil || target.pull == nil {
+		return fmt.Errorf("fakegithub: no Pull Request #%d", number)
+	}
+	if _, err := server.submitReview(author, target, event, body, target.pull.headSHA); err != nil {
+		return err
+	}
+	server.logMutation(author, http.MethodPost, server.repositoryPath(fmt.Sprintf("/pulls/%d/reviews", number)))
+	return nil
+}
+
+// SetCheckRun creates or updates the check run name of commit headSHA as the
+// CI bot. Its conclusion is required exactly when status is completed.
+func (server *Server) SetCheckRun(headSHA, name, status, conclusion string) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	if server.commits[headSHA] == nil {
+		return fmt.Errorf("fakegithub: unknown commit %q", headSHA)
+	}
+	if strings.TrimSpace(name) == "" {
+		return errors.New("fakegithub: check run name is required")
+	}
+	switch status {
+	case "queued", "in_progress":
+		if conclusion != "" {
+			return errors.New("fakegithub: only a completed check run has a conclusion")
+		}
+	case "completed":
+		switch conclusion {
+		case "success", "failure", "neutral", "cancelled", "skipped", "timed_out", "action_required":
+		default:
+			return fmt.Errorf("fakegithub: invalid check run conclusion %q", conclusion)
+		}
+	default:
+		return fmt.Errorf("fakegithub: invalid check run status %q", status)
+	}
+	ci := server.accounts[ciLogin]
+	var run *checkRun
+	for _, existing := range server.checkRuns {
+		if existing.headSHA == headSHA && existing.name == name {
+			run = existing
+		}
+	}
+	created := run == nil
+	if created {
+		run = &checkRun{id: server.newID(), headSHA: headSHA, name: name, startedAt: server.now()}
+		server.checkRuns = append(server.checkRuns, run)
+		server.logMutation(ci, http.MethodPost, server.repositoryPath("/check-runs"))
+	} else {
+		server.logMutation(ci, http.MethodPatch, server.repositoryPath(fmt.Sprintf("/check-runs/%d", run.id)))
+	}
+	run.status, run.conclusion, run.completedAt = status, conclusion, nil
+	if status == "completed" {
+		completed := server.now()
+		run.completedAt = &completed
+		server.emit("check_run", "completed", ci, map[string]any{"check_run": server.checkRunPayload(run)})
+	} else if created {
+		server.emit("check_run", "created", ci, map[string]any{"check_run": server.checkRunPayload(run)})
+	}
+	return nil
+}
+
+// Deliveries returns every emitted webhook delivery in order.
+func (server *Server) Deliveries() []Delivery {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	deliveries := make([]Delivery, len(server.deliveries))
+	for index, delivery := range server.deliveries {
+		delivery.Payload = slices.Clone(delivery.Payload)
+		deliveries[index] = delivery
+	}
+	return deliveries
+}
+
+// Mutations returns the ordered mutation log.
+func (server *Server) Mutations() []Mutation {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	return slices.Clone(server.mutations)
+}
+
+// Projection returns the semantic state of the repository.
+func (server *Server) Projection() Projection {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	var projection Projection
+	for number := 1; number <= server.nextNumber; number++ {
+		found := server.items[number]
+		comments := make([]ProjectedComment, 0, len(found.comments))
+		for _, posted := range found.comments {
+			comments = append(comments, ProjectedComment{Author: posted.author.login, Class: classify(posted.body)})
+		}
+		labels := slices.Sorted(slices.Values(found.labels))
+		if found.pull == nil {
+			projection.Issues = append(projection.Issues, ProjectedIssue{Number: number, State: found.state, Labels: labels, Comments: comments})
+			continue
+		}
+		reviews := make([]ProjectedReview, 0, len(found.pull.reviews))
+		for _, submitted := range found.pull.reviews {
+			reviews = append(reviews, ProjectedReview{Author: submitted.author.login, State: submitted.state, CommitID: submitted.commitID})
+		}
+		projection.PullRequests = append(projection.PullRequests, ProjectedPullRequest{
+			Number: number, State: found.state, Author: found.author.login, Head: found.pull.headRef, HeadSHA: found.pull.headSHA,
+			Base: found.pull.baseRef, Labels: labels, Comments: comments, Reviews: reviews,
+		})
+	}
+	for _, run := range server.checkRuns {
+		projection.CheckRuns = append(projection.CheckRuns, ProjectedCheckRun{HeadSHA: run.headSHA, Name: run.name, Status: run.status, Conclusion: run.conclusion})
+	}
+	return projection
+}
+
+func classify(body string) CommentClass {
+	inspection := githubapi.InspectMarkers(body)
+	switch {
+	case inspection.Untrusted:
+		return CommentUntrusted
+	case len(inspection.Markers) != 0:
+		return CommentOmnigrex
+	default:
+		return CommentUnmarked
+	}
+}
+
+// createIssue records a new Issue. Callers hold the mutex.
+func (server *Server) createIssue(author *account, title, body string) *item {
+	server.nextNumber++
+	created := &item{number: server.nextNumber, id: server.newID(), title: title, body: body, state: "open", author: author, createdAt: server.now()}
+	server.items[created.number] = created
+	server.emit("issues", "opened", author, map[string]any{"issue": server.issuePayload(created)})
+	return created
+}
+
+// addLabels adds the labels target does not have yet, creating unknown
+// repository labels as GitHub does. Callers hold the mutex.
+func (server *Server) addLabels(actor *account, target *item, labels []string) {
+	for _, label := range labels {
+		if slices.Contains(target.labels, label) {
+			continue
+		}
+		if !slices.Contains(server.labels, label) {
+			server.labels = append(server.labels, label)
+		}
+		target.labels = append(target.labels, label)
+		server.emitItem(target, "labeled", actor, map[string]any{"label": labelPayload(label)})
+	}
+}
+
+// removeLabel removes label from target. Callers hold the mutex.
+func (server *Server) removeLabel(actor *account, target *item, label string) bool {
+	index := slices.Index(target.labels, label)
+	if index < 0 {
+		return false
+	}
+	target.labels = slices.Delete(target.labels, index, index+1)
+	server.emitItem(target, "unlabeled", actor, map[string]any{"label": labelPayload(label)})
+	return true
+}
+
+// createComment records a comment on target. Callers hold the mutex.
+func (server *Server) createComment(author *account, target *item, body string) *comment {
+	posted := &comment{id: server.newID(), body: body, author: author, createdAt: server.now()}
+	target.comments = append(target.comments, posted)
+	server.emit("issue_comment", "created", author, map[string]any{"issue": server.issuePayload(target), "comment": server.commentPayload(target, posted)})
+	return posted
+}
+
+// submitReview records a review of commitID on target. Callers hold the mutex.
+func (server *Server) submitReview(author *account, target *item, event githubapi.ReviewEvent, body, commitID string) (*review, error) {
+	if target.state != "open" {
+		return nil, fmt.Errorf("fakegithub: Pull Request #%d is not open", target.number)
+	}
+	state := ""
+	switch event {
+	case githubapi.ReviewApprove:
+		state = "APPROVED"
+	case githubapi.ReviewRequestChanges:
+		state = "CHANGES_REQUESTED"
+		if strings.TrimSpace(body) == "" {
+			return nil, errors.New("fakegithub: a change request needs a body")
+		}
+	case "COMMENT":
+		state = "COMMENTED"
+	default:
+		return nil, fmt.Errorf("fakegithub: invalid review event %q", event)
+	}
+	if server.commits[commitID] == nil {
+		return nil, fmt.Errorf("fakegithub: unknown review commit %q", commitID)
+	}
+	submitted := &review{id: server.newID(), state: state, body: body, commitID: commitID, author: author, submittedAt: server.now()}
+	target.pull.reviews = append(target.pull.reviews, submitted)
+	server.emit("pull_request_review", "submitted", author, map[string]any{
+		"pull_request": server.pullRequestPayload(target), "review": server.reviewPayload(target, submitted),
+	})
+	return submitted, nil
+}
+
+// logMutation appends one normalized mutation. Callers hold the mutex.
+func (server *Server) logMutation(actor *account, method, path string) {
+	server.mutations = append(server.mutations, Mutation{Actor: actor.login, Method: method, Path: path})
+}
+
+func (server *Server) repositoryPath(suffix string) string {
+	return "/repos/" + server.owner + "/" + server.repository + suffix
+}
+
+func validName(value string) bool {
+	return value != "" && strings.TrimSpace(value) == value && !strings.ContainsAny(value, "/\\ ")
+}
+
+func validLabel(value string) bool {
+	return strings.TrimSpace(value) == value && value != "" && len(value) <= 50 && !strings.ContainsAny(value, "\r\n,")
+}
