@@ -1,0 +1,26 @@
+mutations:
+  1. alice POST /repos/acme/widgets/issues
+  2. alice POST /repos/acme/widgets/issues/1/labels labels="omnigrex:run"
+  3. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/comments class="omnigrex"
+  4. omnigrex-developer[bot] POST /repos/acme/widgets/labels labels="omnigrex:waiting-for-input"
+  5. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:waiting-for-input"
+  6. omnigrex-developer[bot] POST /repos/acme/widgets/labels labels="omnigrex:plan"
+  7. omnigrex-developer[bot] POST /repos/acme/widgets/labels labels="omnigrex:planning"
+  8. omnigrex-developer[bot] POST /repos/acme/widgets/labels labels="omnigrex:plan-ready"
+  9. omnigrex-developer[bot] POST /repos/acme/widgets/labels labels="omnigrex:developing"
+  10. omnigrex-developer[bot] POST /repos/acme/widgets/labels labels="omnigrex:reviewing"
+  11. omnigrex-developer[bot] POST /repos/acme/widgets/labels labels="omnigrex:pr-ready"
+  12. omnigrex-developer[bot] POST /repos/acme/widgets/labels labels="omnigrex:needs-human"
+  13. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:developing"
+  14. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:run labels="omnigrex:run"
+  15. omnigrex-reviewer[bot] POST /repos/acme/widgets/issues/1/comments class="unmarked"
+admissions:
+  1. profile=developer role=DEVELOPER stage=implementation input=2bde842f3ef4981993d8f38558c04f10865dbd363ef8ee73b67ee3572b6d482c
+issues:
+  #1 open labels=["omnigrex:developing" "omnigrex:waiting-for-input"]
+    comment omnigrex-developer[bot] omnigrex
+    comment omnigrex-reviewer[bot] unmarked
+pull requests:
+  (none)
+check runs:
+  (none)
