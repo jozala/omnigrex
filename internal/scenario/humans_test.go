@@ -116,3 +116,46 @@ func TestHookActsWhileTheTurnIsLive(t *testing.T) {
 		t.Fatalf("agent calls = %+v, want only the comment %+v", got, wantCalls)
 	}
 }
+
+// A third-party App (F0b review): scenario.ThirdPartyApp, "ci-helper", is
+// installed in every Run's repository but is no Omnigrex App, so a
+// scenario can tell "the author is not a User" apart from "the author is
+// Omnigrex". Its bot comments as ci-helper[bot], with user and sender type
+// Bot, through Run.BotComment.
+func TestThirdPartyAppCommentsAsANonOmnigrexBot(t *testing.T) {
+	var stub *stubTarget
+	run := scenario.New(t, scenario.Config{Target: recordingStub(&stub)})
+	alice := run.User("alice", fakegithub.Write)
+	issue := run.OpenIssue(alice, "Question", "Please answer.")
+	if slices.Contains([]string{scenario.DeveloperApp, scenario.ReviewerApp}, scenario.ThirdPartyApp) || scenario.ThirdPartyApp == "" {
+		t.Fatalf("ThirdPartyApp = %q, want an App that is not Omnigrex", scenario.ThirdPartyApp)
+	}
+	run.BotComment(scenario.ThirdPartyApp, issue, "/omnigrex answer R1\nUse English.")
+	run.Step()
+
+	bot := scenario.ThirdPartyApp + "[bot]"
+	if got := issueProjection(t, run.Effects(), issue).Comments; len(got) != 1 || got[0].Author != bot || got[0].Class != fakegithub.CommentUnmarked {
+		t.Fatalf("Issue comments = %+v, want one unmarked comment by %s", got, bot)
+	}
+	deliveries := run.GitHub().Deliveries()
+	last := deliveries[len(deliveries)-1]
+	var payload struct {
+		Comment struct {
+			User struct {
+				Login string `json:"login"`
+				Type  string `json:"type"`
+			} `json:"user"`
+		} `json:"comment"`
+		Sender struct {
+			Login string `json:"login"`
+			Type  string `json:"type"`
+		} `json:"sender"`
+	}
+	if err := json.Unmarshal(last.Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if last.Event != "issue_comment" || payload.Comment.User.Login != bot || payload.Comment.User.Type != "Bot" ||
+		payload.Sender.Login != bot || payload.Sender.Type != "Bot" {
+		t.Fatalf("delivery %s.%s comment user %+v sender %+v, want %s of type Bot", last.Event, last.Action, payload.Comment.User, payload.Sender, bot)
+	}
+}

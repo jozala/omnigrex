@@ -398,8 +398,8 @@ func TestSameScenarioYieldsByteIdenticalTranscripts(t *testing.T) {
 			t.Errorf("transcript does not mention %q:\n%s", want, first)
 		}
 	}
-	if digests := inputDigests(t, first); len(digests) != 1 {
-		t.Errorf("transcript input digests = %v, want the one probe admission's:\n%s", digests, first)
+	if inputs := admissionInputs(t, first); !slices.Equal(inputs, []string{"issue #1"}) {
+		t.Errorf("transcript admission inputs = %q, want the one probe admission's [issue #1]:\n%s", inputs, first)
 	}
 }
 
@@ -465,6 +465,7 @@ func (target *stubTarget) Workers() []scenario.Worker {
 }
 
 func (target *stubTarget) Admissions() []scenario.Admission { return nil }
+func (target *stubTarget) Receipts() []scenario.Receipt     { return nil }
 
 func (target *stubTarget) Close() error {
 	target.closed = true

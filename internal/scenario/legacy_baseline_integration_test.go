@@ -423,9 +423,30 @@ func checkActivationToPR(t *testing.T, run *scenario.Run) {
 }
 
 // duplicate-binding-delivery: the duplicate deliveries add nothing; the
-// transcript is exactly that of activation-to-pr.
+// transcript is exactly that of activation-to-pr. They add nothing because
+// the webhook inbox deduplicated both replays by delivery ID, not because the
+// Workflow absorbed them: the target received the labeled delivery three
+// times and accepted it once, and accepted every other delivery once.
 func checkDuplicateBindingDelivery(t *testing.T, run *scenario.Run) {
 	checkActivationToPR(t, run)
+	labeled := labeledDelivery(t, run, runLabel).ID
+	accepted := map[string]int{}
+	deduplicated := map[string]int{}
+	for _, receipt := range run.Receipts() {
+		if receipt.Accepted {
+			accepted[receipt.DeliveryID]++
+		} else {
+			deduplicated[receipt.DeliveryID]++
+		}
+	}
+	for _, delivery := range run.GitHub().Deliveries() {
+		if accepted[delivery.ID] != 1 {
+			t.Errorf("delivery %s (%s.%s) accepted %d times by the inbox, want once; receipts %+v", delivery.ID, delivery.Event, delivery.Action, accepted[delivery.ID], run.Receipts())
+		}
+	}
+	if want := map[string]int{labeled: 2}; labeled == "" || !reflect.DeepEqual(deduplicated, want) {
+		t.Errorf("deliveries deduplicated by the inbox = %v, want both replays of the labeled delivery %s; receipts %+v", deduplicated, labeled, run.Receipts())
+	}
 	reference := scenario.Play(t, baselineScenario(t, "activation-to-pr"), legacytarget.New(t))
 	if got, want := run.Transcript(), reference.Transcript(); !bytes.Equal(got, want) {
 		t.Errorf("transcript with duplicate deliveries differs from activation-to-pr\nwith duplicates:\n%s\nactivation-to-pr:\n%s", got, want)
@@ -654,9 +675,10 @@ func checkClarificationRoundTrip(t *testing.T, run *scenario.Run) {
 	wantStateOnBoth(t, effects, reviewingLabel, true)
 }
 
-// non-user-comment-not-an-answer: the answer command of an App bot is no
-// answer: it is neither acknowledged nor admits a Turn, and the Issue keeps
-// waiting for input while developing.
+// non-user-comment-not-an-answer: the answer command of a third-party App's
+// bot, which is no Omnigrex App, is no answer: it is neither acknowledged
+// nor admits a Turn, and the Issue keeps waiting for input while
+// developing.
 func checkNonUserCommentNotAnAnswer(t *testing.T, run *scenario.Run) {
 	effects := run.Effects()
 	wantTurns(t, effects, developerTurn)
@@ -665,25 +687,39 @@ func checkNonUserCommentNotAnAnswer(t *testing.T, run *scenario.Run) {
 	issue := workItem(t, effects)
 	want := []fakegithub.ProjectedComment{
 		{Author: developerBot, Class: fakegithub.CommentOmnigrex},
-		{Author: legacyReviewerBot, Class: fakegithub.CommentUnmarked},
+		{Author: scenario.ThirdPartyApp + "[bot]", Class: fakegithub.CommentUnmarked},
 	}
 	if !slices.Equal(issue.Comments, want) {
-		t.Errorf("Issue comments = %+v, want the question and the bot's command, unanswered %+v", issue.Comments, want)
+		t.Errorf("Issue comments = %+v, want the question and the third-party bot's command, unanswered %+v", issue.Comments, want)
 	}
 	wantState(t, "Issue", issue.Labels, developingLabel)
 	wantLabel(t, "Issue", issue.Labels, waitingForInput, true)
 }
 
 // closure-mid-activity: the Issue closed while the Developer's Turn was
-// live; the Workflow stops: no further Turn is admitted, no review is
-// submitted, and no Workflow state label is left on the Issue or on the
-// Change Proposal.
+// live, and legacy handled the closure while the Turn still ran: the
+// closure stopped the Turn's mutation admission and its Runtime Process, so
+// the Turn's hand-off to review never took effect. After the closure no
+// Omnigrex App posts or edits a comment and nothing adds a review, CI wait,
+// or PR-ready label; no further Turn is admitted and no review submitted.
+// The Workflow settled the closure and removed its labels from the Issue
+// and the Change Proposal, which stays open (DIVERGENCES.md, Change
+// Proposal left open on closure).
 func checkClosureMidActivity(t *testing.T, run *scenario.Run) {
 	effects := run.Effects()
 	wantTurns(t, effects, developerTurn)
-	if got := run.AgentCalls(); len(got) < 2 || !slices.Equal(got[:2], []scriptedagent.Call{developerCall(mcp.ToolPublishChanges), developerCall(mcp.ToolOpenPR)}) {
-		t.Errorf("agent calls = %+v, want them to start with the Change Proposal's publication and opening", got)
+	calls := run.AgentCalls()
+	if opening := []scriptedagent.Call{developerCall(mcp.ToolPublishChanges), developerCall(mcp.ToolOpenPR)}; len(calls) < 2 || !slices.Equal(calls[:2], opening) {
+		t.Errorf("agent calls = %+v, want them to start with the Change Proposal's publication and opening", calls)
 	}
+	if len(calls) > 2 {
+		for _, call := range calls[2:] {
+			if call.Status == scriptedagent.Succeeded {
+				t.Errorf("agent calls = %+v, want no call after the closure to succeed, %s did", calls, call.Tool)
+			}
+		}
+	}
+
 	issue := workItem(t, effects)
 	if issue.State != "closed" {
 		t.Errorf("Issue state = %q, want closed", issue.State)
@@ -692,13 +728,39 @@ func checkClosureMidActivity(t *testing.T, run *scenario.Run) {
 		return mutation.Actor == baseline.Maintainer && mutation.Method == "PATCH" && mutation.Details["state"] == "closed"
 	})
 	if opened := firstAfter(effects, -1, pullOpened); opened < 0 || closed < opened {
-		t.Errorf("mutation order: Change Proposal opened %d, Issue closed %d; want the closure inside the Turn after the opening", opened+1, closed+1)
+		t.Fatalf("mutation order: Change Proposal opened %d, Issue closed %d; want the closure inside the Turn after the opening", opened+1, closed+1)
 	}
-	pull := effects.GitHub.PullRequests
-	if len(pull) != 1 || len(pull[0].Reviews) != 0 {
-		t.Fatalf("Pull Requests = %+v, want the one Change Proposal without reviews", pull)
+	for index := closed + 1; index < len(effects.Mutations); index++ {
+		mutation := effects.Mutations[index]
+		if mutation.Actor != developerBot && mutation.Actor != legacyReviewerBot {
+			continue
+		}
+		for _, number := range []int{legacyIssue, legacyPull} {
+			if commentPosted(mutation.Actor, number)(mutation) {
+				t.Errorf("mutation %d %+v posts a comment after the closure (mutation %d)", index+1, mutation, closed+1)
+			}
+			for _, label := range []string{reviewingLabel, waitingForCI, prReadyLabel, needsHumanLabel} {
+				if labelAdded(number, label)(mutation) {
+					t.Errorf("mutation %d %+v adds %s after the closure (mutation %d)", index+1, mutation, label, closed+1)
+				}
+			}
+		}
+		if mutation.Method == "PATCH" && mutation.Path == repositoryPath("/issues/comments") {
+			t.Errorf("mutation %d %+v edits a comment after the closure (mutation %d)", index+1, mutation, closed+1)
+		}
+		if reviewSubmitted(mutation) {
+			t.Errorf("mutation %d %+v submits a review after the closure (mutation %d)", index+1, mutation, closed+1)
+		}
 	}
-	for where, labels := range map[string][]string{"Issue": issue.Labels, "Change Proposal": pull[0].Labels} {
+
+	pulls := effects.GitHub.PullRequests
+	if len(pulls) != 1 || pulls[0].State != "open" || len(pulls[0].Reviews) != 0 || len(pulls[0].Comments) != 0 {
+		t.Fatalf("Pull Requests = %+v, want the one Change Proposal open, without reviews and without a hand-off summary", pulls)
+	}
+	if len(issue.Comments) != 0 {
+		t.Errorf("Issue comments = %+v, want none", issue.Comments)
+	}
+	for where, labels := range map[string][]string{"Issue": issue.Labels, "Change Proposal": pulls[0].Labels} {
 		wantState(t, where, labels, "")
 		wantLabel(t, where, labels, waitingForCI, false)
 	}

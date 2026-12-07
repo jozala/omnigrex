@@ -194,7 +194,7 @@ func changesRequestedLoop(run *scenario.Run, setup Setup) {
 
 // reviewLimitExhaustedHandoff: the Reviewer requests changes three times;
 // after the third request the review limit hands the Work Item to a human
-// instead of starting a fourth fix.
+// instead of starting a third fix.
 func reviewLimitExhaustedHandoff(run *scenario.Run, setup Setup) {
 	maintainer, issue := openIssue(run)
 	scriptProposal(run)
@@ -306,26 +306,41 @@ func clarificationRoundTrip(run *scenario.Run, setup Setup) {
 	run.Step()
 }
 
-// nonUserCommentNotAnAnswer: the Developer asks a question; an App bot, not
-// a human, posts the answer command. It is no answer, so the Developer keeps
-// waiting and no Turn starts.
+// nonUserCommentNotAnAnswer: the Developer asks a question; the bot of a
+// third-party App, which is neither a human nor an Omnigrex App, posts the
+// answer command. A comment whose author is not a User is no answer, so the
+// Developer keeps waiting and no Turn starts. The author is deliberately no
+// Omnigrex App, so the scenario tells "the author is not a User" apart from
+// "Omnigrex ignores the events it caused".
 func nonUserCommentNotAnAnswer(run *scenario.Run, setup Setup) {
 	maintainer, issue := openIssue(run)
 	run.Script(Developer, scriptedagent.Finish(OutcomeNeedsInput, Question))
 	run.AddLabel(maintainer, issue, setup.StartLabel)
 	run.Step()
-	run.BotComment(scenario.ReviewerApp, issue, Answer)
+	run.BotComment(scenario.ThirdPartyApp, issue, Answer)
 	run.Step()
 }
 
 // closureMidActivity: the maintainer closes the Issue while the Developer's
 // Turn is live, after it opened a Change Proposal and before it hands it to
-// review. Work on the Work Item stops: no review starts.
+// review. The hook closes the Issue and then lets the target handle the
+// closure while the Turn stays live, as a production coordinator does
+// concurrently with the Turn: StepOthers delivers the closure webhook and
+// runs every target worker except the one running the Turn. The scripted
+// Finish after the hook therefore meets a coordinator that has already
+// stopped the work: either its Runtime Process is gone and the prompt ends,
+// or its tools refuse the hand-off. Work on the Work Item stops: no review
+// starts.
 func closureMidActivity(run *scenario.Run, setup Setup) {
 	maintainer, issue := openIssue(run)
 	run.Script(Developer,
 		scriptedagent.OpenChangeProposal(proposalTitle, proposalBody),
-		scriptedagent.Hook(func(context.Context) error { return run.GitHub().CloseIssue(maintainer, issue) }),
+		scriptedagent.Hook(func(ctx context.Context) error {
+			if err := run.GitHub().CloseIssue(maintainer, issue); err != nil {
+				return err
+			}
+			return run.StepOthers(ctx)
+		}),
 		scriptedagent.Finish(OutcomePublished, "Added the greeting."),
 	)
 	run.AddLabel(maintainer, issue, setup.StartLabel)
@@ -424,4 +439,49 @@ func labeledDelivery(run *scenario.Run, label string) string {
 		}
 	}
 	return ""
+}
+
+// Divergence is one reviewed difference class of the divergence map,
+// testdata/baseline/DIVERGENCES.md of package scenario: a class of
+// transcript lines in which a coordinator may differ from the legacy goldens.
+// Its ID is the title of its map entry, whose heading is "## <n>. <ID>";
+// the number only orders the entries. Normalize, when set, rewrites a
+// transcript so that the lines of the class compare equal between
+// coordinators; it is nil when the class needs no mechanical waiver, such as
+// a difference no baseline transcript shows, or one that a scenario's Setup
+// already absorbs. Goldens stay the raw transcripts: a parity check
+// normalizes both the golden and the replayed transcript.
+type Divergence struct {
+	ID          string
+	Description string
+	Normalize   func(transcript []byte) []byte
+}
+
+// Divergences is the divergence map as code, in the map's order.
+var Divergences = []Divergence{
+	{ID: "Binding label", Description: "A coordinator starts work with the start label of its Setup."},
+	{ID: "Comment text", Description: "Transcripts compare comments by author, target, and marker class, never by text."},
+	{ID: "`omnigrex:run` actor-check gap", Description: "Legacy accepts omnigrex:run from any actor; later coordinators require write permission."},
+	{ID: "Stage names", Description: "Admissions name the Stages of the coordinator's Definition."},
+	{ID: "`omnigrex:run` as both start and resume label", Description: "Legacy resumes with its start label."},
+	{ID: "State labels on the Change Proposal", Description: "Legacy mirrors its Workflow state label on the Change Proposal."},
+	{ID: "Wait labels and edited progress comments", Description: "Legacy presents CI and input waits with wait labels and edited progress comments."},
+	{ID: "Assessing human input before handing off", Description: "Legacy Developers assess answers and resolve questions before their terminal tool."},
+	{ID: "No separate CI Stage", Description: "Legacy waits for CI inside its review Stage."},
+	{ID: "Change Proposal left open on closure", Description: "Legacy leaves the Change Proposal open when the Issue closes."},
+	{ID: "Comment wording, count, and placement", Description: "Each coordinator decides which comments it posts and where."},
+	{ID: "Repository label provisioning", Description: "Legacy creates its repository labels on first use."},
+	{ID: "Repeated PR-ready label reapplication", Description: "Legacy removes and re-adds omnigrex:pr-ready on every reconcile in the PR-ready state."},
+	{ID: "Infrastructure retry count", Description: "Legacy retries a crashed Runtime Process once."},
+}
+
+// Normalize applies the normalizer of every Divergence that has one, in
+// Divergences order, to transcript.
+func Normalize(transcript []byte) []byte {
+	for _, divergence := range Divergences {
+		if divergence.Normalize != nil {
+			transcript = divergence.Normalize(transcript)
+		}
+	}
+	return transcript
 }

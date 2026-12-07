@@ -1,32 +1,35 @@
 package scenario_test
 
-// The admission input digest (F0b, settling the F0a review finding before
-// the baseline goldens freeze). A target no longer computes an input digest
-// itself. Its coordinator adapter describes each admitted Turn's inputs as a
-// list of scenario.Input references built with IssueInput(number),
+// Admission inputs (F0b, settling the F0a review finding before the
+// baseline goldens freeze). A target never digests or renders inputs itself.
+// Its coordinator adapter describes each admitted Turn's inputs as a list of
+// scenario.Input references built with IssueInput(number),
 // PullRequestInput(number, head commit SHA), ReviewInput(GitHub review id),
 // and AnswerInput(GitHub comment id of an admitted human answer), and the
-// driver defines the digest over them:
+// driver renders them as the canonical symbolized list:
 //
-//   - References are symbolized: commits share the transcript's commit-N
-//     symbols with the mutation log, and review and answer ids get their own
-//     symbols in order of first appearance in the transcript, so a digest
-//     never depends on raw SHAs or allocated ids, only on which references
-//     are equal.
-//   - The symbolized list is canonical: the order a coordinator lists its
-//     inputs in does not matter.
-//   - The transcript renders each admission's digest as input=<64 lowercase
-//     hex digits>, the SHA-256 of the canonical symbolized list; the digest
-//     is never a hash of rendered prompt text.
+//   - References are symbolized: "issue #N", "pull_request #N at commit-K",
+//     where commits share the transcript's commit-N symbols with the mutation
+//     log, and "review-K" and "answer-K", numbered per kind in order of first
+//     appearance in the transcript. A rendering never depends on raw SHAs or
+//     allocated ids, only on which references are equal.
+//   - The list is canonical: Issues by number, then Pull Requests by number
+//     and commit symbol, then reviews, then answers, each by symbol number,
+//     so the order a coordinator lists its inputs in does not matter.
+//   - The transcript renders each admission's list readably, as
+//     inputs=[issue #1, pull_request #2 at commit-1, answer-1], and
+//     inputs=[] for a Turn without inputs; it is never a hash.
 //
-// So the legacy coordinator and the configurable coordinator produce equal
-// digests exactly when their Turns name the same Issue, Pull Request heads,
-// reviews, and answers.
+// So the legacy coordinator and the configurable coordinator render equal
+// admissions exactly when their Turns name the same Issue, Pull Request
+// heads, reviews, and answers, and a parity failure shows which input
+// differs.
 
 import (
 	"encoding/json"
 	"net/http"
 	"regexp"
+	"slices"
 	"testing"
 	"time"
 
@@ -34,21 +37,25 @@ import (
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 )
 
-var inputDigestPattern = regexp.MustCompile(`input=(\S*)`)
+var (
+	admissionLine   = regexp.MustCompile(`(?m)^  \d+\. profile=\S+ role=\S+ stage=\S+ (.*)$`)
+	inputListSyntax = regexp.MustCompile(`^inputs=\[(.*)\]$`)
+)
 
-// inputDigests returns the input digest of every admission line in
-// transcript, failing unless each is 64 lowercase hex digits.
-func inputDigests(t *testing.T, transcript []byte) []string {
+// admissionInputs returns the rendered input list of every admission line in
+// transcript, such as "issue #1, pull_request #2 at commit-1", failing unless
+// each line ends in inputs=[...].
+func admissionInputs(t *testing.T, transcript []byte) []string {
 	t.Helper()
-	var digests []string
-	for _, match := range inputDigestPattern.FindAllSubmatch(transcript, -1) {
-		digest := string(match[1])
-		if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(digest) {
-			t.Fatalf("input digest %q is not 64 lowercase hex digits:\n%s", digest, transcript)
+	var lists []string
+	for _, match := range admissionLine.FindAllSubmatch(transcript, -1) {
+		list := inputListSyntax.FindSubmatch(match[1])
+		if list == nil {
+			t.Fatalf("admission line ends in %q, want inputs=[...]:\n%s", match[1], transcript)
 		}
-		digests = append(digests, digest)
+		lists = append(lists, string(list[1]))
 	}
-	return digests
+	return lists
 }
 
 // admittingTarget accepts every webhook and admits the Turns its admissions
@@ -67,10 +74,11 @@ func (target *admittingTarget) Admissions() []scenario.Admission {
 }
 func (target *admittingTarget) AdvanceClock(time.Duration) error { return nil }
 func (target *admittingTarget) Close() error                     { return nil }
+func (target *admittingTarget) Receipts() []scenario.Receipt     { return nil }
 
 // admittingRun starts a Run with readme as the initial README.md, lets
-// prepare act on it, and returns the input digests of its transcript, whose
-// admissions are inputs(fake GitHub) each.
+// prepare act on it, and returns the rendered input lists of its transcript,
+// whose admissions are inputs(fake GitHub) each.
 func admittingRun(t *testing.T, readme string, prepare func(*scenario.Run), inputs ...func(*fakegithub.Server) []scenario.Input) []string {
 	t.Helper()
 	run := scenario.New(t, scenario.Config{
@@ -90,11 +98,11 @@ func admittingRun(t *testing.T, readme string, prepare func(*scenario.Run), inpu
 	}
 	run.Step()
 	transcript := run.Transcript()
-	digests := inputDigests(t, transcript)
-	if len(digests) != len(inputs) {
-		t.Fatalf("transcript has %d input digests, want one per admission (%d):\n%s", len(digests), len(inputs), transcript)
+	lists := admissionInputs(t, transcript)
+	if len(lists) != len(inputs) {
+		t.Fatalf("transcript has %d admission input lists, want one per admission (%d):\n%s", len(lists), len(inputs), transcript)
 	}
-	return digests
+	return lists
 }
 
 // pushedHead is the commit a push delivery moved its branch to, or "" when
@@ -115,7 +123,68 @@ func atDefaultHead(build func(head string) []scenario.Input) func(*fakegithub.Se
 	return func(github *fakegithub.Server) []scenario.Input { return build(github.DefaultBranchHead()) }
 }
 
-func TestInputDigestIgnoresRawShasAndInputOrder(t *testing.T) {
+func TestAdmissionInputsRenderTheCanonicalSymbolizedList(t *testing.T) {
+	for name, tc := range map[string]struct {
+		prepare func(*scenario.Run)
+		inputs  []func(*fakegithub.Server) []scenario.Input
+		want    []string
+	}{
+		"Issue alone": {nil, []func(*fakegithub.Server) []scenario.Input{fixed(scenario.IssueInput(1))}, []string{"issue #1"}},
+		"no inputs":   {nil, []func(*fakegithub.Server) []scenario.Input{fixed()}, []string{""}},
+		"Issue, Pull Request, and answer listed in another order": {nil, []func(*fakegithub.Server) []scenario.Input{
+			atDefaultHead(func(head string) []scenario.Input {
+				return []scenario.Input{scenario.AnswerInput(9_001), scenario.PullRequestInput(2, head), scenario.IssueInput(1)}
+			}),
+		}, []string{"issue #1, pull_request #2 at commit-1, answer-1"}},
+		"every kind": {nil, []func(*fakegithub.Server) []scenario.Input{
+			atDefaultHead(func(head string) []scenario.Input {
+				return []scenario.Input{
+					scenario.AnswerInput(40), scenario.ReviewInput(31), scenario.PullRequestInput(2, head),
+					scenario.ReviewInput(30), scenario.IssueInput(3), scenario.IssueInput(1),
+				}
+			}),
+		}, []string{"issue #1, issue #3, pull_request #2 at commit-1, review-1, review-2, answer-1"}},
+		"symbols across admissions": {nil, []func(*fakegithub.Server) []scenario.Input{
+			fixed(scenario.IssueInput(1), scenario.ReviewInput(700)),
+			fixed(scenario.IssueInput(1), scenario.ReviewInput(5), scenario.ReviewInput(700), scenario.AnswerInput(700)),
+		}, []string{"issue #1, review-1", "issue #1, review-1, review-2, answer-1"}},
+		"commits shared with the mutation log": {
+			func(run *scenario.Run) {
+				user := run.User("alice", fakegithub.Write)
+				run.PushBranch(user, "feature", map[string]string{"a.txt": "one\n"})
+				run.PushBranch(user, "feature", map[string]string{"a.txt": "two\n"})
+			},
+			[]func(*fakegithub.Server) []scenario.Input{pushedInput(2), pushedInput(1)},
+			[]string{"pull_request #2 at commit-2", "pull_request #2 at commit-1"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := admittingRun(t, "repository\n", tc.prepare, tc.inputs...); !slices.Equal(got, tc.want) {
+				t.Fatalf("admission inputs = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// pushedInput returns the input of Pull Request 2 at the nth commit pushed
+// to any branch, read from the fake's push deliveries.
+func pushedInput(nth int) func(*fakegithub.Server) []scenario.Input {
+	return func(github *fakegithub.Server) []scenario.Input {
+		seen := 0
+		for _, delivery := range github.Deliveries() {
+			if delivery.Event != "push" {
+				continue
+			}
+			seen++
+			if seen == nth {
+				return []scenario.Input{scenario.PullRequestInput(2, pushedHead(delivery))}
+			}
+		}
+		return nil
+	}
+}
+
+func TestAdmissionInputsIgnoreRawShasAndInputOrder(t *testing.T) {
 	first := admittingRun(t, "first repository\n", nil, atDefaultHead(func(head string) []scenario.Input {
 		return []scenario.Input{scenario.IssueInput(1), scenario.PullRequestInput(2, head)}
 	}))
@@ -123,11 +192,11 @@ func TestInputDigestIgnoresRawShasAndInputOrder(t *testing.T) {
 		return []scenario.Input{scenario.PullRequestInput(2, head), scenario.IssueInput(1)}
 	}))
 	if first[0] != second[0] {
-		t.Fatalf("digests differ for the same references at different raw SHAs and in another order: %s and %s", first[0], second[0])
+		t.Fatalf("inputs differ for the same references at different raw SHAs and in another order: %q and %q", first[0], second[0])
 	}
 }
 
-func TestInputDigestNeverRendersRawShas(t *testing.T) {
+func TestAdmissionInputsNeverRenderRawShas(t *testing.T) {
 	var head string
 	run := scenario.New(t, scenario.Config{
 		Files: map[string]string{"README.md": "repository\n"},
@@ -144,29 +213,12 @@ func TestInputDigestNeverRendersRawShas(t *testing.T) {
 	}
 }
 
-func TestInputDigestDistinguishesReferences(t *testing.T) {
+func TestAdmissionInputsDistinguishReferences(t *testing.T) {
 	alice := func(run *scenario.Run) fakegithub.User { return run.User("alice", fakegithub.Write) }
 	pushTwice := func(run *scenario.Run) {
 		user := alice(run)
 		run.PushBranch(user, "feature", map[string]string{"a.txt": "one\n"})
 		run.PushBranch(user, "feature", map[string]string{"a.txt": "two\n"})
-	}
-	// pushed returns the input of Pull Request 2 at the nth commit pushed to
-	// the feature branch, read from the fake's push deliveries.
-	pushed := func(nth int) func(*fakegithub.Server) []scenario.Input {
-		return func(github *fakegithub.Server) []scenario.Input {
-			seen := 0
-			for _, delivery := range github.Deliveries() {
-				if delivery.Event != "push" {
-					continue
-				}
-				seen++
-				if seen == nth {
-					return []scenario.Input{scenario.PullRequestInput(2, pushedHead(delivery))}
-				}
-			}
-			return nil
-		}
 	}
 
 	for name, tc := range map[string]struct {
@@ -175,59 +227,53 @@ func TestInputDigestDistinguishesReferences(t *testing.T) {
 	}{
 		"other Issue":           {nil, fixed(scenario.IssueInput(1)), fixed(scenario.IssueInput(2))},
 		"other Pull Request":    {nil, atDefaultHead(func(h string) []scenario.Input { return []scenario.Input{scenario.PullRequestInput(2, h)} }), atDefaultHead(func(h string) []scenario.Input { return []scenario.Input{scenario.PullRequestInput(3, h)} })},
-		"other head commit":     {pushTwice, pushed(1), pushed(2)},
+		"other head commit":     {pushTwice, pushedInput(1), pushedInput(2)},
 		"review versus answer":  {nil, fixed(scenario.ReviewInput(7)), fixed(scenario.AnswerInput(7))},
 		"another reference":     {nil, fixed(scenario.IssueInput(1)), fixed(scenario.IssueInput(1), scenario.ReviewInput(7))},
 		"one review versus two": {nil, fixed(scenario.ReviewInput(7), scenario.ReviewInput(7)), fixed(scenario.ReviewInput(7), scenario.ReviewInput(8))},
 	} {
 		t.Run(name, func(t *testing.T) {
-			digests := admittingRun(t, "repository\n", tc.prepare, tc.left, tc.right)
-			if digests[0] == digests[1] {
-				t.Fatalf("admissions with different references share digest %s", digests[0])
+			lists := admittingRun(t, "repository\n", tc.prepare, tc.left, tc.right)
+			if lists[0] == lists[1] {
+				t.Fatalf("admissions with different references render alike: %q", lists[0])
 			}
 		})
 	}
 }
 
-func TestInputDigestSymbolizesCommitsWithTheMutationLog(t *testing.T) {
+func TestAdmissionInputsSymbolizeCommitsWithTheMutationLog(t *testing.T) {
 	// One push each, of different content: the pushed commits differ in raw
 	// SHA but are both the transcript's first commit, so an admission at the
-	// pushed head digests equally.
-	digestAtPush := func(content string) string {
+	// pushed head renders equally.
+	inputsAtPush := func(content string) string {
 		prepare := func(run *scenario.Run) {
 			run.PushBranch(run.User("alice", fakegithub.Write), "feature", map[string]string{"a.txt": content})
 		}
-		return admittingRun(t, "repository\n", prepare, func(github *fakegithub.Server) []scenario.Input {
-			for _, delivery := range github.Deliveries() {
-				if delivery.Event == "push" {
-					return []scenario.Input{scenario.PullRequestInput(2, pushedHead(delivery))}
-				}
-			}
-			return nil
-		})[0]
+		return admittingRun(t, "repository\n", prepare, pushedInput(1))[0]
 	}
-	if first, second := digestAtPush("one\n"), digestAtPush("two\n"); first != second {
-		t.Fatalf("admissions at the first pushed commit digest differently across runs: %s and %s", first, second)
+	first, second := inputsAtPush("one\n"), inputsAtPush("two\n")
+	if first != second || first != "pull_request #2 at commit-1" {
+		t.Fatalf("admissions at the first pushed commit render %q and %q, want pull_request #2 at commit-1 both", first, second)
 	}
 }
 
-func TestInputDigestSymbolizesReviewAndAnswerIdentities(t *testing.T) {
+func TestAdmissionInputsSymbolizeReviewAndAnswerIdentities(t *testing.T) {
 	// Raw ids do not matter, only which references are equal within one
 	// transcript.
 	low := admittingRun(t, "repository\n", nil, fixed(scenario.ReviewInput(4_000_001), scenario.AnswerInput(3_000_002)))
 	high := admittingRun(t, "repository\n", nil, fixed(scenario.ReviewInput(9), scenario.AnswerInput(11)))
-	if low[0] != high[0] {
-		t.Fatalf("digests depend on raw review and answer ids: %s and %s", low[0], high[0])
+	if low[0] != high[0] || low[0] != "review-1, answer-1" {
+		t.Fatalf("inputs render %q and %q, want review-1, answer-1 regardless of raw ids", low[0], high[0])
 	}
 
 	// Within one transcript, one id keeps one symbol across admissions, and
 	// a new id gets a new symbol.
 	same := admittingRun(t, "repository\n", nil, fixed(scenario.ReviewInput(7)), fixed(scenario.ReviewInput(7)))
 	if same[0] != same[1] {
-		t.Fatalf("two admissions of the same review digest differently: %v", same)
+		t.Fatalf("two admissions of the same review render differently: %q", same)
 	}
 	other := admittingRun(t, "repository\n", nil, fixed(scenario.ReviewInput(7)), fixed(scenario.ReviewInput(8)))
-	if other[0] == other[1] {
-		t.Fatalf("admissions of different reviews share digest %s", other[0])
+	if want := []string{"review-1", "review-2"}; !slices.Equal(other, want) {
+		t.Fatalf("admissions of different reviews render %q, want %q", other, want)
 	}
 }
