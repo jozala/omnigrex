@@ -6,7 +6,8 @@
 // Requests sharing one number sequence, labels, comments, reviews, check runs,
 // collaborator permissions, and the installations of GitHub Apps. The real
 // github.APIClient reaches it through URL; installation tokens act as the
-// App's bot account "<slug>[bot]" of type Bot. Humans act through the
+// App's bot account "<slug>[bot]" of type Bot, and an App pushes commits
+// with WriteCommit and PushCommit as git does. Humans act through the
 // Server's methods. Every repository mutation, by a human or an App, is
 // recorded in an ordered, normalized mutation log, and emits the signed
 // webhook deliveries GitHub would send, which ProcessNext posts one at a time
@@ -14,12 +15,15 @@
 // mutations.
 //
 // The Server is deterministic: identities, SHAs, delivery IDs, and timestamps
-// derive only from the order of operations and the injected clock.
+// derive only from the order of operations and the injected clock. Each kind
+// of identity has its own sequence, so the mutation log never depends on
+// token minting, reads, or unrelated objects.
 package fakegithub
 
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -72,9 +76,19 @@ type Delivery struct {
 }
 
 // Mutation is one normalized repository mutation: the acting login, the
-// HTTP method, and the unescaped REST path without query. A git push is
-// recorded with method PUSH and the path of its branch ref.
-type Mutation struct{ Actor, Method, Path string }
+// HTTP method, the unescaped REST path without query, and Details, its
+// normalized semantic payload. A git push is recorded with method PUSH and
+// the path of its branch ref. Paths carry no allocated object identity: a
+// check-run update is PATCH of the check-runs collection, identified by its
+// Details. Details keys are "labels" (label names in request order,
+// comma-joined) for label additions and removals, "class" (the comment's
+// marker class, never its text) for comments, "state" for reviews, "head"
+// and "base" for opened Pull Requests, and "name", "head_sha", "status", and
+// "conclusion" for check runs; other mutations have no Details.
+type Mutation struct {
+	Actor, Method, Path string
+	Details             map[string]string
+}
 
 // CommentClass classifies a comment by its Omnigrex markers.
 type CommentClass string
@@ -124,6 +138,25 @@ type Projection struct {
 	Issues       []ProjectedIssue
 	PullRequests []ProjectedPullRequest
 	CheckRuns    []ProjectedCheckRun
+}
+
+// sequence is a kind of allocated object identity. Each kind counts on its
+// own, so no identity depends on token minting or on objects of another kind.
+type sequence int
+
+const (
+	accountIDs sequence = iota
+	itemIDs
+	commentIDs
+	reviewIDs
+	checkRunIDs
+	tokenIDs
+	sequenceKinds
+)
+
+// sequenceBase keeps the identities of different kinds apart.
+var sequenceBase = [sequenceKinds]int64{
+	accountIDs: 1000, itemIDs: 2_000_000, commentIDs: 3_000_000, reviewIDs: 4_000_000, checkRunIDs: 5_000_000,
 }
 
 // ciLogin is the bot account that reports check runs.
@@ -210,7 +243,7 @@ type Server struct {
 	accounts      map[string]*account
 	installations []*installation
 	tokens        map[string]*token
-	nextID        int64
+	sequences     [sequenceKinds]int64
 	nextNumber    int
 	items         map[int]*item
 	labels        []string
@@ -239,7 +272,7 @@ func New(config Config) (*Server, error) {
 	server := &Server{
 		owner: config.Owner, repository: config.Repository, repositoryID: config.RepositoryID,
 		defaultBranch: config.DefaultBranch, secret: slices.Clone(config.WebhookSecret), now: config.Now,
-		accounts: map[string]*account{}, tokens: map[string]*token{}, nextID: 1000,
+		accounts: map[string]*account{}, tokens: map[string]*token{},
 		items: map[int]*item{}, commits: map[string]*commit{}, branches: map[string]string{},
 	}
 	for _, app := range config.Apps {
@@ -301,14 +334,16 @@ func (server *Server) AddUser(login string, permission Permission) User {
 
 // addAccount registers an account. Callers hold the mutex or construct.
 func (server *Server) addAccount(login, kind string, permission Permission) *account {
-	added := &account{id: server.newID(), login: login, kind: kind, permission: permission}
+	added := &account{id: server.newID(accountIDs), login: login, kind: kind, permission: permission}
 	server.accounts[login] = added
 	return added
 }
 
-func (server *Server) newID() int64 {
-	server.nextID++
-	return server.nextID
+// newID allocates the next identity of kind. Callers hold the mutex or
+// construct.
+func (server *Server) newID(kind sequence) int64 {
+	server.sequences[kind]++
+	return sequenceBase[kind] + server.sequences[kind]
 }
 
 // human resolves a human account. Callers hold the mutex.
@@ -332,7 +367,7 @@ func (server *Server) CreateIssue(user User, title, body string) (int, error) {
 		return 0, errors.New("fakegithub: Issue title is required")
 	}
 	created := server.createIssue(author, title, body)
-	server.logMutation(author, http.MethodPost, server.repositoryPath("/issues"))
+	server.logMutation(author, http.MethodPost, server.repositoryPath("/issues"), nil)
 	return created.number, nil
 }
 
@@ -352,7 +387,7 @@ func (server *Server) AddLabel(user User, number int, label string) error {
 		return fmt.Errorf("fakegithub: invalid label %q", label)
 	}
 	server.addLabels(actor, target, []string{label})
-	server.logMutation(actor, http.MethodPost, server.repositoryPath(fmt.Sprintf("/issues/%d/labels", number)))
+	server.logMutation(actor, http.MethodPost, server.repositoryPath(fmt.Sprintf("/issues/%d/labels", number)), map[string]string{"labels": label})
 	return nil
 }
 
@@ -372,7 +407,7 @@ func (server *Server) Comment(user User, number int, body string) error {
 		return errors.New("fakegithub: comment body is required")
 	}
 	server.createComment(author, target, body)
-	server.logMutation(author, http.MethodPost, server.repositoryPath(fmt.Sprintf("/issues/%d/comments", number)))
+	server.logMutation(author, http.MethodPost, server.repositoryPath(fmt.Sprintf("/issues/%d/comments", number)), map[string]string{"class": string(classify(body))})
 	return nil
 }
 
@@ -388,10 +423,11 @@ func (server *Server) SubmitReview(user User, number int, event githubapi.Review
 	if target == nil || target.pull == nil {
 		return fmt.Errorf("fakegithub: no Pull Request #%d", number)
 	}
-	if _, err := server.submitReview(author, target, event, body, target.pull.headSHA); err != nil {
+	submitted, err := server.submitReview(author, target, event, body, target.pull.headSHA)
+	if err != nil {
 		return err
 	}
-	server.logMutation(author, http.MethodPost, server.repositoryPath(fmt.Sprintf("/pulls/%d/reviews", number)))
+	server.logMutation(author, http.MethodPost, server.repositoryPath(fmt.Sprintf("/pulls/%d/reviews", number)), map[string]string{"state": submitted.state})
 	return nil
 }
 
@@ -428,13 +464,15 @@ func (server *Server) SetCheckRun(headSHA, name, status, conclusion string) erro
 		}
 	}
 	created := run == nil
+	method := http.MethodPatch
 	if created {
-		run = &checkRun{id: server.newID(), headSHA: headSHA, name: name, startedAt: server.now()}
+		run = &checkRun{id: server.newID(checkRunIDs), headSHA: headSHA, name: name, startedAt: server.now()}
 		server.checkRuns = append(server.checkRuns, run)
-		server.logMutation(ci, http.MethodPost, server.repositoryPath("/check-runs"))
-	} else {
-		server.logMutation(ci, http.MethodPatch, server.repositoryPath(fmt.Sprintf("/check-runs/%d", run.id)))
+		method = http.MethodPost
 	}
+	server.logMutation(ci, method, server.repositoryPath("/check-runs"), map[string]string{
+		"name": name, "head_sha": headSHA, "status": status, "conclusion": conclusion,
+	})
 	run.status, run.conclusion, run.completedAt = status, conclusion, nil
 	if status == "completed" {
 		completed := server.now()
@@ -462,7 +500,12 @@ func (server *Server) Deliveries() []Delivery {
 func (server *Server) Mutations() []Mutation {
 	server.mutex.Lock()
 	defer server.mutex.Unlock()
-	return slices.Clone(server.mutations)
+	mutations := make([]Mutation, len(server.mutations))
+	for index, mutation := range server.mutations {
+		mutation.Details = maps.Clone(mutation.Details)
+		mutations[index] = mutation
+	}
+	return mutations
 }
 
 // Projection returns the semantic state of the repository.
@@ -511,7 +554,7 @@ func classify(body string) CommentClass {
 // createIssue records a new Issue. Callers hold the mutex.
 func (server *Server) createIssue(author *account, title, body string) *item {
 	server.nextNumber++
-	created := &item{number: server.nextNumber, id: server.newID(), title: title, body: body, state: "open", author: author, createdAt: server.now()}
+	created := &item{number: server.nextNumber, id: server.newID(itemIDs), title: title, body: body, state: "open", author: author, createdAt: server.now()}
 	server.items[created.number] = created
 	server.emit("issues", "opened", author, map[string]any{"issue": server.issuePayload(created)})
 	return created
@@ -545,7 +588,7 @@ func (server *Server) removeLabel(actor *account, target *item, label string) bo
 
 // createComment records a comment on target. Callers hold the mutex.
 func (server *Server) createComment(author *account, target *item, body string) *comment {
-	posted := &comment{id: server.newID(), body: body, author: author, createdAt: server.now()}
+	posted := &comment{id: server.newID(commentIDs), body: body, author: author, createdAt: server.now()}
 	target.comments = append(target.comments, posted)
 	server.emit("issue_comment", "created", author, map[string]any{"issue": server.issuePayload(target), "comment": server.commentPayload(target, posted)})
 	return posted
@@ -573,7 +616,7 @@ func (server *Server) submitReview(author *account, target *item, event githubap
 	if server.commits[commitID] == nil {
 		return nil, fmt.Errorf("fakegithub: unknown review commit %q", commitID)
 	}
-	submitted := &review{id: server.newID(), state: state, body: body, commitID: commitID, author: author, submittedAt: server.now()}
+	submitted := &review{id: server.newID(reviewIDs), state: state, body: body, commitID: commitID, author: author, submittedAt: server.now()}
 	target.pull.reviews = append(target.pull.reviews, submitted)
 	server.emit("pull_request_review", "submitted", author, map[string]any{
 		"pull_request": server.pullRequestPayload(target), "review": server.reviewPayload(target, submitted),
@@ -581,9 +624,10 @@ func (server *Server) submitReview(author *account, target *item, event githubap
 	return submitted, nil
 }
 
-// logMutation appends one normalized mutation. Callers hold the mutex.
-func (server *Server) logMutation(actor *account, method, path string) {
-	server.mutations = append(server.mutations, Mutation{Actor: actor.login, Method: method, Path: path})
+// logMutation appends one normalized mutation with its details, which may
+// be nil. Callers hold the mutex.
+func (server *Server) logMutation(actor *account, method, path string, details map[string]string) {
+	server.mutations = append(server.mutations, Mutation{Actor: actor.login, Method: method, Path: path, Details: details})
 }
 
 func (server *Server) repositoryPath(suffix string) string {

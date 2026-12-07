@@ -37,6 +37,8 @@ type request struct {
 	body     []byte
 	app      *installation
 	actor    *account
+	// details is the semantic payload a successful mutation records.
+	details map[string]string
 }
 
 // serveAPI answers one REST call under the Server mutex.
@@ -76,7 +78,7 @@ func (server *Server) serveAPI(response http.ResponseWriter, raw *http.Request) 
 			answer = failure(http.StatusUnauthorized, "Bad credentials")
 		} else {
 			call.actor = call.app.bot
-			status, result, answer = server.serveRepository(call, raw.URL.Path)
+			status, result, answer = server.serveRepository(&call, raw.URL.Path)
 		}
 	}
 	if answer != nil {
@@ -140,7 +142,7 @@ func (server *Server) serveApp(call request) (int, any, *apiError) {
 			return 0, nil, failure(http.StatusNotFound, "Not Found")
 		}
 		expiresAt := server.now().Add(installationTokenLifetime)
-		minted := fmt.Sprintf("ghs_fake_%s_%d", strings.ReplaceAll(call.app.app.Slug, "-", "_"), server.newID())
+		minted := fmt.Sprintf("ghs_fake_%s_%d", strings.ReplaceAll(call.app.app.Slug, "-", "_"), server.newID(tokenIDs))
 		server.tokens[minted] = &token{app: call.app, expiresAt: expiresAt}
 		return http.StatusCreated, map[string]any{
 			"token": minted, "expires_at": expiresAt, "repository_selection": "selected",
@@ -152,19 +154,19 @@ func (server *Server) serveApp(call request) (int, any, *apiError) {
 
 // serveRepository answers the installation-token endpoints of the one
 // repository and records successful mutations.
-func (server *Server) serveRepository(call request, path string) (int, any, *apiError) {
+func (server *Server) serveRepository(call *request, path string) (int, any, *apiError) {
 	segments := call.segments
 	if len(segments) < 3 || segments[0] != "repos" || segments[1] != server.owner || segments[2] != server.repository {
 		return 0, nil, failure(http.StatusNotFound, "Not Found")
 	}
 	status, result, answer := server.route(call, segments[3:])
 	if answer == nil && call.method != http.MethodGet {
-		server.logMutation(call.actor, call.method, path)
+		server.logMutation(call.actor, call.method, path, call.details)
 	}
 	return status, result, answer
 }
 
-func (server *Server) route(call request, rest []string) (int, any, *apiError) {
+func (server *Server) route(call *request, rest []string) (int, any, *apiError) {
 	get := call.method == http.MethodGet
 	post := call.method == http.MethodPost
 	switch {
@@ -225,7 +227,7 @@ func (server *Server) itemOf(number string, pull bool) (*item, *apiError) {
 	return found, nil
 }
 
-func (server *Server) routeIssue(call request, target *item, rest []string) (int, any, *apiError) {
+func (server *Server) routeIssue(call *request, target *item, rest []string) (int, any, *apiError) {
 	switch {
 	case len(rest) == 0 && call.method == http.MethodGet:
 		return ok(server.issuePayload(target))
@@ -242,6 +244,7 @@ func (server *Server) routeIssue(call request, target *item, rest []string) (int
 		if err := json.Unmarshal(call.body, &input); err != nil || strings.TrimSpace(input.Body) == "" {
 			return 0, nil, failure(http.StatusUnprocessableEntity, "Body cannot be blank")
 		}
+		call.details = map[string]string{"class": string(classify(input.Body))}
 		return http.StatusCreated, server.commentPayload(target, server.createComment(call.actor, target, input.Body)), nil
 	case len(rest) == 1 && rest[0] == "labels" && call.method == http.MethodGet:
 		return ok(server.labelsPayload(target))
@@ -258,17 +261,19 @@ func (server *Server) routeIssue(call request, target *item, rest []string) (int
 			}
 		}
 		server.addLabels(call.actor, target, input.Labels)
+		call.details = map[string]string{"labels": strings.Join(input.Labels, ",")}
 		return ok(server.labelsPayload(target))
 	case len(rest) == 2 && rest[0] == "labels" && call.method == http.MethodDelete:
 		if !server.removeLabel(call.actor, target, rest[1]) {
 			return 0, nil, failure(http.StatusNotFound, "Label does not exist")
 		}
+		call.details = map[string]string{"labels": rest[1]}
 		return ok(server.labelsPayload(target))
 	}
 	return 0, nil, failure(http.StatusNotFound, "Not Found")
 }
 
-func (server *Server) routePullRequest(call request, target *item, rest []string) (int, any, *apiError) {
+func (server *Server) routePullRequest(call *request, target *item, rest []string) (int, any, *apiError) {
 	switch {
 	case len(rest) == 0 && call.method == http.MethodGet:
 		return ok(server.pullRequestPayload(target))
@@ -298,6 +303,7 @@ func (server *Server) routePullRequest(call request, target *item, rest []string
 		if err != nil {
 			return 0, nil, failure(http.StatusUnprocessableEntity, "%v", err)
 		}
+		call.details = map[string]string{"state": submitted.state}
 		return ok(server.reviewObject(target, submitted))
 	}
 	return 0, nil, failure(http.StatusNotFound, "Not Found")
@@ -321,7 +327,7 @@ func (server *Server) listPullRequests(query url.Values) (int, any, *apiError) {
 	return ok(pulls)
 }
 
-func (server *Server) openPullRequest(call request) (int, any, *apiError) {
+func (server *Server) openPullRequest(call *request) (int, any, *apiError) {
 	var input struct {
 		Title string `json:"title"`
 		Body  string `json:"body"`
@@ -343,15 +349,16 @@ func (server *Server) openPullRequest(call request) (int, any, *apiError) {
 	}
 	server.nextNumber++
 	opened := &item{
-		number: server.nextNumber, id: server.newID(), title: input.Title, body: input.Body, state: "open", author: call.actor, createdAt: server.now(),
+		number: server.nextNumber, id: server.newID(itemIDs), title: input.Title, body: input.Body, state: "open", author: call.actor, createdAt: server.now(),
 		pull: &pullRequest{headRef: input.Head, headSHA: headSHA, baseRef: input.Base, baseSHA: baseSHA},
 	}
 	server.items[opened.number] = opened
 	server.emit("pull_request", "opened", call.actor, map[string]any{"number": opened.number, "pull_request": server.pullRequestPayload(opened)})
+	call.details = map[string]string{"head": input.Head, "base": input.Base}
 	return http.StatusCreated, server.pullRequestPayload(opened), nil
 }
 
-func (server *Server) createRepositoryLabel(call request) (int, any, *apiError) {
+func (server *Server) createRepositoryLabel(call *request) (int, any, *apiError) {
 	var input struct {
 		Name string `json:"name"`
 	}
@@ -362,6 +369,7 @@ func (server *Server) createRepositoryLabel(call request) (int, any, *apiError) 
 		return 0, nil, failure(http.StatusUnprocessableEntity, "Validation Failed: label already_exists")
 	}
 	server.labels = append(server.labels, input.Name)
+	call.details = map[string]string{"labels": input.Name}
 	server.emit("label", "created", call.actor, map[string]any{"label": labelPayload(input.Name)})
 	return http.StatusCreated, labelPayload(input.Name), nil
 }

@@ -68,38 +68,116 @@ func (server *Server) push(user User, branch string, files map[string]string) (s
 	if !validBranch(branch) {
 		return "", fmt.Errorf("fakegithub: invalid branch %q", branch)
 	}
-	before, exists := server.branches[branch]
-	parent := before
+	parent, exists := server.branches[branch]
 	if !exists {
 		parent = server.branches[server.defaultBranch]
 	}
-	snapshot := maps.Clone(server.commits[parent].files)
-	var added, modified []string
+	head, err := server.writeCommit(parent, files)
+	if err != nil {
+		return "", err
+	}
+	server.advanceBranch(pusher, branch, head)
+	return head, nil
+}
+
+// WriteCommit stores a commit that writes files onto the tree of parent, as
+// a git client creates its objects before pushing them, and returns its SHA.
+// It changes no branch and is no mutation. A commit must change something.
+func (server *Server) WriteCommit(parent string, files map[string]string) (string, error) {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	return server.writeCommit(parent, files)
+}
+
+// HeadMismatchError is a rejected push whose expected branch head, empty for
+// a branch to create, differs from the actual one, empty for a missing branch.
+type HeadMismatchError struct{ Branch, Expected, Actual string }
+
+func (err *HeadMismatchError) Error() string {
+	return fmt.Sprintf("fakegithub: branch %s is at %q, not the expected %q", err.Branch, err.Actual, err.Expected)
+}
+
+// PushCommit moves branch to the stored commit sha as the App bot that
+// credential, an installation token, acts as: a git push over HTTPS with
+// --force-with-lease=<branch>:<expectedHead>. An empty expectedHead creates
+// the branch. A push whose lease does not hold fails with
+// *HeadMismatchError and changes nothing.
+func (server *Server) PushCommit(credential, branch, expectedHead, sha string) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	app := server.appOfToken(credential)
+	if app == nil {
+		return errors.New("fakegithub: push authentication failed")
+	}
+	if !validBranch(branch) || branch == server.defaultBranch {
+		return fmt.Errorf("fakegithub: an App may not push to branch %q", branch)
+	}
+	if server.commits[sha] == nil {
+		return fmt.Errorf("fakegithub: unknown commit %q", sha)
+	}
+	if actual := server.branches[branch]; actual != expectedHead {
+		return &HeadMismatchError{Branch: branch, Expected: expectedHead, Actual: actual}
+	}
+	if sha == expectedHead {
+		return fmt.Errorf("fakegithub: the push leaves branch %s unchanged", branch)
+	}
+	server.advanceBranch(app.bot, branch, sha)
+	return nil
+}
+
+// writeCommit stores the commit that writes files onto parent. Callers hold
+// the mutex.
+func (server *Server) writeCommit(parent string, files map[string]string) (string, error) {
+	base := server.commits[parent]
+	if base == nil {
+		return "", fmt.Errorf("fakegithub: unknown commit %q", parent)
+	}
+	snapshot := maps.Clone(base.files)
+	changed := false
 	for _, path := range slices.Sorted(maps.Keys(files)) {
 		if !validPath(path) {
 			return "", fmt.Errorf("fakegithub: invalid file path %q", path)
 		}
 		previous, present := snapshot[path]
-		switch {
-		case !present:
-			added = append(added, path)
-		case previous != files[path]:
-			modified = append(modified, path)
-		}
+		changed = changed || !present || previous != files[path]
 		snapshot[path] = files[path]
 	}
-	if len(added) == 0 && len(modified) == 0 {
+	if !changed {
 		return "", errors.New("fakegithub: the commit changes nothing")
 	}
-	head := server.recordCommit(parent, snapshot)
+	return server.recordCommit(parent, snapshot), nil
+}
+
+// advanceBranch moves branch to head as pusher, records the push, and emits
+// its push delivery and the pull_request.synchronize of every open Pull
+// Request from branch. Callers hold the mutex.
+func (server *Server) advanceBranch(pusher *account, branch, head string) {
+	before, exists := server.branches[branch]
+	parent := server.commits[head].parent
 	server.branches[branch] = head
-	server.logMutation(pusher, "PUSH", server.repositoryPath("/git/refs/heads/"+branch))
+	server.logMutation(pusher, "PUSH", server.repositoryPath("/git/refs/heads/"+branch), nil)
 	if !exists {
 		before = zeroSHA
 	}
+	var added, modified, removed []string
+	previous, current := server.commits[parent].files, server.commits[head].files
+	for _, path := range slices.Sorted(maps.Keys(current)) {
+		content, present := previous[path]
+		switch {
+		case !present:
+			added = append(added, path)
+		case content != current[path]:
+			modified = append(modified, path)
+		}
+	}
+	for _, path := range slices.Sorted(maps.Keys(previous)) {
+		if _, present := current[path]; !present {
+			removed = append(removed, path)
+		}
+	}
 	headCommit := map[string]any{
 		"id": head, "tree_id": head, "message": "Update " + branch, "timestamp": server.now(),
-		"added": nonNil(added), "modified": nonNil(modified), "removed": []string{},
+		"added": nonNil(added), "modified": nonNil(modified), "removed": nonNil(removed),
 		"author":    map[string]any{"name": pusher.login, "username": pusher.login},
 		"committer": map[string]any{"name": pusher.login, "username": pusher.login},
 	}
@@ -118,7 +196,6 @@ func (server *Server) push(user User, branch string, files map[string]string) (s
 			"number": open.number, "before": before, "after": head, "pull_request": server.pullRequestPayload(open),
 		})
 	}
-	return head, nil
 }
 
 func nonNil(values []string) []string {
