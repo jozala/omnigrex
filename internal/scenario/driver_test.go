@@ -74,6 +74,24 @@ package scenario_test
 // repository authority and ReviewerApp credentials to the Reviewer one.
 // CheckGolden and AssertGolden (with -update) compare transcripts with
 // <dir>/<scenario>.golden, testdata/baseline for AssertGolden.
+//
+// Fix round 1 additions. Each fakegithub.Mutation carries Details, its
+// normalized semantic payload: "labels" (names in request order,
+// comma-joined) for label adds and removals, "class" (the marker class,
+// never the text) for comments, "state" for reviews, "head" and "base" for
+// opened Pull Requests, and "name", "head_sha", "status", and "conclusion"
+// for check runs. The transcript renders Details, and neither depends on
+// object identities allocated for token minting, reads, or unrelated
+// objects. Run also drives CommitDefaultBranch, PushBranch, SubmitReview,
+// and SetCheckRun. The intent vocabulary adds PublishChanges(message), a
+// further publication of the Turn's Change Proposal branch, and Hang(), a
+// terminal intent after which the agent stops responding and its Runtime
+// Process is lost with the Turn unfinished: Step still quiesces, and only
+// lease expiry and the target's platform recovery workers end the Turn. The
+// memory target publishes workspace changes as a bot-authored push to the
+// fake, so publish_changes and open_pr produce a real Change Proposal. The
+// scripted agent records Rejected only for a gateway refusal; a transport
+// or authentication failure is reported, never passed off as a refusal.
 
 import (
 	"bytes"

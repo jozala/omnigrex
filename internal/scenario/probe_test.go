@@ -10,9 +10,16 @@ package scenario_test
 // submits one Turn request whose identity derives from the delivery, and
 // schedules a reminder comment due probeReminderDelay later on the scenario
 // clock. It consumes each Turn result through the neutral result delivery
-// and labels the Issue probe:turn-finished when the prompt completed. It
-// deliberately does not deduplicate deliveries itself, so a replay that
-// reached it would change the effects.
+// and labels the Issue probe:turn-finished when the prompt completed, or
+// probe:turn-recovered when platform recovery ended the Turn. It records
+// every delivery it receives with its sender. It deliberately does not
+// deduplicate deliveries itself, so a replay that reached it would change
+// the effects.
+//
+// The default probe grants only get_issue and comment_on_issue. The
+// publishing probe also grants the Developer Role's publish_changes and
+// open_pr, binds OpenChangeProposal to both, and PublishChanges to
+// publish_changes.
 
 import (
 	"context"
@@ -32,6 +39,7 @@ import (
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/runtime/session"
 	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
 	"github.com/jozala/omnigrex/internal/scenario"
@@ -49,11 +57,28 @@ const (
 	probeTriggerLabel                            = "omnigrex:run"
 )
 
-func probeTarget() scenario.TargetFactory {
+func probeTarget() scenario.TargetFactory { return probeTargetOf(false, nil) }
+
+// publishingProbeTarget returns the publishing probe's target and the
+// deliveries its coordinator received.
+func publishingProbeTarget() (scenario.TargetFactory, func() []string) {
+	var probe *probeCoordinator
+	return probeTargetOf(true, &probe), func() []string { return probe.receivedDeliveries() }
+}
+
+func probeTargetOf(publishing bool, created **probeCoordinator) scenario.TargetFactory {
+	grant := []string{mcp.ToolGetIssue, mcp.ToolCommentOnIssue}
+	if publishing {
+		grant = append(grant, mcp.ToolPublishChanges, mcp.ToolOpenPR)
+	}
 	return memorytarget.New(memorytarget.Config{
 		Routes: []turnexecution.ResultRoute{probeRoute},
 		Coordinator: func(ports memorytarget.Ports) (memorytarget.Coordinator, error) {
-			return &probeCoordinator{ports: ports, requests: map[string]probeIntent{}, sessions: map[int64]string{}}, nil
+			probe := &probeCoordinator{ports: ports, grant: grant, publishing: publishing, requests: map[string]probeIntent{}, sessions: map[int64]string{}}
+			if created != nil {
+				*created = probe
+			}
+			return probe, nil
 		},
 	})
 }
@@ -85,12 +110,23 @@ type probeReminder struct {
 }
 
 type probeCoordinator struct {
-	ports memorytarget.Ports
+	ports      memorytarget.Ports
+	grant      []string
+	publishing bool
 
 	mutex     sync.Mutex
 	requests  map[string]probeIntent
 	sessions  map[int64]string
 	reminders []*probeReminder
+	received  []string
+}
+
+// receivedDeliveries returns "event.action sender/type" of every delivery
+// the target handed to the probe, in order.
+func (probe *probeCoordinator) receivedDeliveries() []string {
+	probe.mutex.Lock()
+	defer probe.mutex.Unlock()
+	return slices.Clone(probe.received)
 }
 
 func (probe *probeCoordinator) token(ctx context.Context) (string, error) {
@@ -98,6 +134,18 @@ func (probe *probeCoordinator) token(ctx context.Context) (string, error) {
 }
 
 func (probe *probeCoordinator) HandleDelivery(ctx context.Context, delivery webhook.Delivery) error {
+	var envelope struct {
+		Sender struct {
+			Login string `json:"login"`
+			Type  string `json:"type"`
+		} `json:"sender"`
+	}
+	if err := json.Unmarshal(delivery.Payload, &envelope); err != nil {
+		return fmt.Errorf("decode delivery %s: %w", delivery.DeliveryID, err)
+	}
+	probe.mutex.Lock()
+	probe.received = append(probe.received, fmt.Sprintf("%s.%s %s/%s", delivery.EventName, delivery.Action, envelope.Sender.Login, envelope.Sender.Type))
+	probe.mutex.Unlock()
 	normalized, err := webhook.Normalize(delivery)
 	if err != nil {
 		return fmt.Errorf("normalize delivery %s (%s.%s): %w", delivery.DeliveryID, delivery.EventName, delivery.Action, err)
@@ -135,7 +183,7 @@ func (probe *probeCoordinator) HandleDelivery(ctx context.Context, delivery webh
 	probe.mutex.Unlock()
 	_, err = probe.ports.Turns.Submit(ctx, turnexecution.TurnRequest{
 		ID: requestID, SessionID: sessionID, Intent: encoded,
-		Capabilities: []string{mcp.ToolGetIssue, mcp.ToolCommentOnIssue}, Route: probeRoute,
+		Capabilities: slices.Clone(probe.grant), Route: probeRoute,
 	})
 	return err
 }
@@ -176,6 +224,8 @@ func (probe *probeCoordinator) consumeResult(ctx context.Context) (bool, error) 
 	label := "probe:turn-failed"
 	if response := result.Technical.PromptResponse; response != nil && response.Status == agent.Completed {
 		label = "probe:turn-finished"
+	} else if result.Technical.Recovery != nil {
+		label = "probe:turn-recovered"
 	}
 	token, err := probe.token(ctx)
 	if err != nil {
@@ -238,15 +288,27 @@ func (probe *probeCoordinator) Intents() scriptedagent.Binding {
 				"operation_id": probeOperationID("comment", intent.Body), "body": intent.Body,
 			}}}, nil
 		case scriptedagent.KindOpenChangeProposal:
-			return []scriptedagent.ToolCall{{Name: mcp.ToolOpenPR, Arguments: map[string]any{
+			open := scriptedagent.ToolCall{Name: mcp.ToolOpenPR, Arguments: map[string]any{
 				"operation_id": probeOperationID("open-pr", intent.Title), "title": intent.Title, "body": intent.Body,
-			}}}, nil
+			}}
+			if !probe.publishing {
+				return []scriptedagent.ToolCall{open}, nil
+			}
+			return []scriptedagent.ToolCall{probePublish(intent.Title), open}, nil
+		case scriptedagent.KindPublishChanges:
+			return []scriptedagent.ToolCall{probePublish(intent.Body)}, nil
 		case scriptedagent.KindFinish:
 			return nil, nil
 		default:
 			return nil, fmt.Errorf("the probe coordinator does not bind intent %q", intent.Kind)
 		}
 	}
+}
+
+func probePublish(message string) scriptedagent.ToolCall {
+	return scriptedagent.ToolCall{Name: mcp.ToolPublishChanges, Arguments: map[string]any{
+		"operation_id": probeOperationID("publish", message), "message": message,
+	}}
 }
 
 func probeOperationID(kind, text string) string {
@@ -352,6 +414,7 @@ func (hooks *probeHooks) RegisterCapabilities(expiresAt time.Time) (turnexecutio
 	}
 	registration, err := application.probe.ports.Gateway.Register(mcp.TokenScope{
 		Ledger: application.claimed.Ledger, AllowedTools: grant, ExpiresAt: expiresAt, Context: scope,
+		Ports: probeTurnPorts{authority: application.claimed.Ledger.Authority()},
 	})
 	return turnexecution.CapabilityRegistration{Registration: registration, Grant: grant}, err
 }
@@ -366,3 +429,12 @@ func (hooks *probeHooks) Materialize(_ context.Context, materialization turnexec
 		Instructions: "Probe coordinator guidance.", MCPTools: slices.Clone(materialization.Grant),
 	}, nil
 }
+
+// probeTurnPorts are the registration ports the GitHub group needs for
+// publish_changes. The probe keeps no publication recovery state, so the
+// proposed tip is accepted without being recorded.
+type probeTurnPorts struct{ authority execution.TurnAuthority }
+
+func (ports probeTurnPorts) Authority() execution.TurnAuthority { return ports.authority }
+
+func (probeTurnPorts) RecordProposedPublicationTip(context.Context, string, string) error { return nil }

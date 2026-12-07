@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -148,6 +149,51 @@ func actorRequests(mutations []fakegithub.Mutation) []actorRequest {
 	return requests
 }
 
+// semanticMutation is an expected mutation with the normalized semantic
+// payload keys it must carry: "labels" (label names in request order,
+// comma-joined) for label adds and removals, "class" (the comment marker
+// class, never the text) for comments, "state" for reviews, "head" and
+// "base" refs for opened Pull Requests, and "name", "head_sha", "status",
+// and "conclusion" for check runs.
+type semanticMutation struct {
+	actorRequest
+	details map[string]string
+}
+
+func (want semanticMutation) matches(got fakegithub.Mutation) bool {
+	if (actorRequest{got.Actor, got.Method, got.Path}) != want.actorRequest {
+		return false
+	}
+	for key, value := range want.details {
+		if got.Details[key] != value {
+			return false
+		}
+	}
+	return true
+}
+
+func requireMutations(t *testing.T, got []fakegithub.Mutation, want []semanticMutation) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("mutation log = %+v, want %+v", got, want)
+	}
+	for index := range want {
+		if !want[index].matches(got[index]) {
+			t.Fatalf("mutation %d = %+v, want %+v", index+1, got[index], want[index])
+		}
+	}
+}
+
+func requireMutation(t *testing.T, got []fakegithub.Mutation, want semanticMutation) {
+	t.Helper()
+	for _, mutation := range got {
+		if want.matches(mutation) {
+			return
+		}
+	}
+	t.Errorf("mutation log %+v has no %+v", got, want)
+}
+
 func path(suffix string) string { return fmt.Sprintf("/repos/%s/%s%s", owner, repository, suffix) }
 
 func TestAppMutationsChangeTheProjectionAndEmitBotWebhooks(t *testing.T) {
@@ -207,6 +253,19 @@ func TestAppMutationsChangeTheProjectionAndEmitBotWebhooks(t *testing.T) {
 	}
 	if got := actorRequests(fixture.fake.Mutations()); !slices.Equal(got, wantMutations) {
 		t.Fatalf("mutation log = %+v, want %+v", got, wantMutations)
+	}
+	requireMutations(t, fixture.fake.Mutations(), []semanticMutation{
+		{wantMutations[0], nil},
+		{wantMutations[1], map[string]string{"labels": "omnigrex:run"}},
+		{wantMutations[2], map[string]string{"class": string(fakegithub.CommentOmnigrex)}},
+		{wantMutations[3], map[string]string{"class": string(fakegithub.CommentUnmarked)}},
+	})
+	for _, mutation := range fixture.fake.Mutations() {
+		for key, value := range mutation.Details {
+			if strings.Contains(value, "Acknowledged") || strings.Contains(value, "Thanks") {
+				t.Fatalf("mutation %+v records comment text in %s; the log keeps only the marker class", mutation, key)
+			}
+		}
 	}
 
 	fixture.deliver()
@@ -424,6 +483,13 @@ func TestPullRequestsReviewsAndCheckRunsMatchTheClientAndNormalizer(t *testing.T
 		if !slices.Contains(mutations, want) {
 			t.Errorf("mutation log %+v has no %+v", mutations, want)
 		}
+	}
+	for _, want := range []semanticMutation{
+		{actorRequest{developerBot, http.MethodPost, path("/pulls")}, map[string]string{"head": "omnigrex/issue-1", "base": "main"}},
+		{actorRequest{"bob", http.MethodPost, path("/pulls/2/reviews")}, map[string]string{"state": "APPROVED"}},
+		{actorRequest{"github-actions[bot]", http.MethodPost, path("/check-runs")}, map[string]string{"name": "ci/test", "head_sha": head, "status": "completed", "conclusion": "success"}},
+	} {
+		requireMutation(t, fixture.fake.Mutations(), want)
 	}
 
 	fixture.deliver()
