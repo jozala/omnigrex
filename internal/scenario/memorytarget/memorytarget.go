@@ -1,0 +1,252 @@
+// Package memorytarget is the unit-tier memory target of the phase-two
+// scenario driver. It is test support and never imported by production code.
+//
+// The target composes the real webhook Handler over an in-memory
+// deduplicating inbox, the memory bindings of the execution platform
+// (internal/turnexecution/memory) on the scenario clock, the real Launcher
+// and ExecutionWorker over the scripted runtime, and the real generic MCP
+// gateway with the GitHub capability group over the fake GitHub. It has no
+// coordinator of its own and never mutates GitHub itself: the coordinator
+// arrives through Config and acts only through Ports.
+package memorytarget
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"sync"
+	"time"
+
+	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/github/webhook"
+	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
+	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
+	"github.com/jozala/omnigrex/internal/scenario"
+	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
+	"github.com/jozala/omnigrex/internal/turnexecution"
+	"github.com/jozala/omnigrex/internal/turnexecution/memory"
+	"github.com/jozala/omnigrex/internal/workspace"
+)
+
+const gatewayURL = "https://mcp.scenario.test/mcp"
+
+// Ports are everything a coordinator on the memory target acts through.
+type Ports struct {
+	// Turns submits and cancels Turn requests; the target records the
+	// admission of every newly accepted request.
+	Turns turnexecution.TurnRequests
+	// Results delivers published Turn results.
+	Results turnexecution.ResultDeliveries
+	// ProvisionSession provisions an Agent Session owner record.
+	ProvisionSession func(memory.Session) error
+	// Runtime is the scripted runtime's Runtime Profile binding for Sessions.
+	Runtime runtimeprofile.Binding
+	// Gateway is the MCP gateway that registers each Turn's grant.
+	Gateway *mcp.Gateway
+	// GitHub is the API client of the fake GitHub.
+	GitHub *githubapi.APIClient
+	// Credential mints an installation token of the App slug.
+	Credential func(ctx context.Context, app string) (string, error)
+	// Now is the scenario clock.
+	Now func() time.Time
+}
+
+// Coordinator is the coordinator seam of the memory target. It receives every
+// newly inserted inbox delivery in arrival order, binds the trusted hooks of
+// claimed Turns, contributes its own workers, describes each accepted Turn
+// request as an Admission, and binds the intent vocabulary to its tools.
+type Coordinator interface {
+	memory.Applications
+	HandleDelivery(context.Context, webhook.Delivery) error
+	Workers() []scenario.Worker
+	Admission(turnexecution.TurnRequest) (scenario.Admission, error)
+	Intents() scriptedagent.Binding
+}
+
+// Config configures the memory target: the registered result routes and the
+// coordinator constructor.
+type Config struct {
+	Routes      []turnexecution.ResultRoute
+	Coordinator func(Ports) (Coordinator, error)
+}
+
+// New returns the factory of memory targets with config.
+func New(config Config) scenario.TargetFactory {
+	return func(environment scenario.Environment) (scenario.Target, error) {
+		return newTarget(config, environment)
+	}
+}
+
+type target struct {
+	handler     *webhook.Handler
+	inbox       *inbox
+	platform    *memory.Platform
+	coordinator Coordinator
+	intents     scriptedagent.Binding
+	workers     []scenario.Worker
+
+	mutex      sync.Mutex
+	admissions []scenario.Admission
+	profiles   map[string]string
+}
+
+func newTarget(config Config, environment scenario.Environment) (*target, error) {
+	if config.Coordinator == nil {
+		return nil, errors.New("memorytarget: a coordinator constructor is required")
+	}
+	client, err := githubapi.NewAPIClient(nil, environment.GitHub.URL())
+	if err != nil {
+		return nil, fmt.Errorf("memorytarget: GitHub API client: %w", err)
+	}
+	apps := appCredentials{github: environment.GitHub, client: client}
+	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
+		GitHub: client, Credentials: apps, Publisher: unboundPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("memorytarget: GitHub capability provider: %w", err)
+	}
+	gateway, err := mcp.New(mcp.Config{
+		Capabilities: provider.Capabilities(), TurnReleasers: []mcp.TurnReleaser{provider},
+		EndpointURL: gatewayURL, Now: environment.Clock.Now,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("memorytarget: MCP gateway: %w", err)
+	}
+
+	built := &target{inbox: &inbox{seen: map[string]bool{}}, profiles: map[string]string{}}
+	built.platform, err = memory.New(memory.Config{Routes: config.Routes, Applications: applications{target: built}, Now: environment.Clock.Now})
+	if err != nil {
+		return nil, fmt.Errorf("memorytarget: execution platform: %w", err)
+	}
+	runtime, err := environment.Agent.Runtime(scriptedagent.RuntimeConfig{Gateway: gateway, Intents: built.bindIntent, Profile: built.profileOf})
+	if err != nil {
+		return nil, err
+	}
+	launcher, err := turnexecution.NewLauncher(turnexecution.LauncherConfig{
+		Registry: runtime, Workspace: runtime, Gateway: gateway, Execution: runtime, States: runtime, MemoryBytes: 1 << 30,
+		AgentAdapters: map[string]turnexecution.TurnAdapter{runtime.AdapterReference(): runtime},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("memorytarget: Launcher: %w", err)
+	}
+	executions, err := turnexecution.NewExecutionWorker(turnexecution.ExecutionWorkerDependencies{
+		Turns: built.platform, Launcher: launcher, Workspace: runtime,
+	}, turnexecution.ExecutionWorkerConfig{
+		ClaimOwner: "scenario-execution-worker", LeaseDuration: 10 * time.Minute, HeartbeatInterval: time.Minute,
+		IdlePollInterval: time.Second, TurnTimeout: time.Minute, CleanupTimeout: 30 * time.Second, ConcurrencyLimit: 1,
+		ProviderCredentialJSON: json.RawMessage(`{"scripted-agent":{"apiKey":"unused"}}`),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("memorytarget: execution worker: %w", err)
+	}
+
+	coordinator, err := config.Coordinator(Ports{
+		Turns: admittingRequests{target: built}, Results: built.platform, ProvisionSession: built.platform.ProvisionSession,
+		Runtime: runtime.Binding(), Gateway: gateway, GitHub: client, Credential: apps.token, Now: environment.Clock.Now,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("memorytarget: coordinator: %w", err)
+	}
+	if coordinator == nil || coordinator.Intents() == nil {
+		return nil, errors.New("memorytarget: the coordinator and its intent binding are required")
+	}
+	built.coordinator, built.intents = coordinator, coordinator.Intents()
+	built.handler, err = webhook.NewHandler(environment.WebhookSecret, built.inbox, nil)
+	if err != nil {
+		return nil, fmt.Errorf("memorytarget: webhook handler: %w", err)
+	}
+	built.workers = append([]scenario.Worker{scenario.WorkerFunc(built.processDelivery), executions}, coordinator.Workers()...)
+	return built, nil
+}
+
+func (target *target) Webhooks() http.Handler { return target.handler }
+
+func (target *target) Workers() []scenario.Worker { return slices.Clone(target.workers) }
+
+func (target *target) Admissions() []scenario.Admission {
+	target.mutex.Lock()
+	defer target.mutex.Unlock()
+	return slices.Clone(target.admissions)
+}
+
+// Close releases nothing: every resource of the target is in memory.
+func (target *target) Close() error { return nil }
+
+// processDelivery hands the next newly inserted inbox delivery to the
+// coordinator.
+func (target *target) processDelivery(ctx context.Context) (bool, error) {
+	delivery, found := target.inbox.next()
+	if !found {
+		return false, nil
+	}
+	if err := target.coordinator.HandleDelivery(ctx, webhook.Delivery{
+		DeliveryID: delivery.DeliveryID, EventName: delivery.EventName, Action: delivery.Action, Payload: delivery.Payload,
+	}); err != nil {
+		return true, fmt.Errorf("memorytarget: coordinator delivery %s (%s.%s): %w", delivery.DeliveryID, delivery.EventName, delivery.Action, err)
+	}
+	return true, nil
+}
+
+func (target *target) bindIntent(intent scriptedagent.Intent) ([]scriptedagent.ToolCall, error) {
+	return target.intents(intent)
+}
+
+// profileOf resolves the Agent Profile of an admitted Turn.
+func (target *target) profileOf(key execution.Key) (string, error) {
+	target.mutex.Lock()
+	defer target.mutex.Unlock()
+	profile, found := target.profiles[key.AgentTurnID]
+	if !found {
+		return "", fmt.Errorf("memorytarget: Turn %s has no admission", key.AgentTurnID)
+	}
+	return profile, nil
+}
+
+// applications binds claimed Turns to the coordinator constructed after the
+// platform.
+type applications struct{ target *target }
+
+func (bound applications) Bind(claimed memory.Execution) (turnexecution.TurnApplication, error) {
+	return bound.target.coordinator.Bind(claimed)
+}
+
+// admittingRequests is the coordinator's Turn request port. It records the
+// coordinator's description of every newly accepted request.
+type admittingRequests struct{ target *target }
+
+func (requests admittingRequests) Submit(ctx context.Context, request turnexecution.TurnRequest) (turnexecution.TurnAcceptance, error) {
+	target := requests.target
+	acceptance, err := target.platform.Submit(ctx, request)
+	if err != nil || acceptance.Existing {
+		return acceptance, err
+	}
+	admission, err := target.coordinator.Admission(request)
+	if err == nil && admission.Profile == "" {
+		err = errors.New("no Agent Profile")
+	}
+	if err != nil {
+		return acceptance, fmt.Errorf("memorytarget: describe accepted Turn request %s: %w", request.ID, err)
+	}
+	target.mutex.Lock()
+	defer target.mutex.Unlock()
+	target.admissions = append(target.admissions, admission)
+	target.profiles[acceptance.AgentTurnID] = admission.Profile
+	return acceptance, nil
+}
+
+func (requests admittingRequests) Cancel(ctx context.Context, requestID string) (turnexecution.TurnCancellation, error) {
+	return requests.target.platform.Cancel(ctx, requestID)
+}
+
+// unboundPublisher fails every workspace publication closed: the scripted
+// runtime has no workspace to publish.
+type unboundPublisher struct{}
+
+func (unboundPublisher) Publish(context.Context, workspace.Publication) (workspace.PublicationResult, error) {
+	return workspace.PublicationResult{}, errors.New("memorytarget: workspace publication is not bound")
+}

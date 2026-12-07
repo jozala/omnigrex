@@ -47,6 +47,13 @@ The [execution platform and generic MCP gateway](architecture.md#execution-platf
 Conformance proves matching port behavior, not PostgreSQL isolation or legacy Workflow policy, which stay covered by the store integration suites.
 When a dependency rule fails, move the dependency behind a port bound by composition rather than widening the rule.
 
+## Scenario driver
+
+The phase-two scenario driver in `internal/scenario` plays scenarios against a target and asserts only their effects: the fake GitHub projection, its ordered mutation log, and Turn admissions.
+It is test support; production code never imports it, which `scripts/deadcode.sh` and the package's guard test enforce.
+Its `memory` target runs in `mise run check` without Docker or PostgreSQL.
+Golden transcripts live in each scenario package's `testdata/baseline/`; after reviewing an intended change, rewrite them with `go test ./<package> -run <Test> -update`.
+
 ## Investigate test duration
 
 The PR `check` job captures the host-side unit, general Docker integration, and Pi protocol test commands with `go test -json -count=1`.
