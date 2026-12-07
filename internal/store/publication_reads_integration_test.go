@@ -209,7 +209,7 @@ func TestGatewayReadsAfterExistingPRRetryRepairsHeadAndReplaysPublication(t *tes
 			if err := database.CloseMutationAdmission(ctx, lease); err != nil {
 				t.Fatal(err)
 			}
-			if err := database.FinalizeAgentTurn(ctx, lease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "prompt interrupted after publication"}); err != nil {
+			if err := store.FinishLiveAgentTurnForTest(ctx, database, lease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "prompt interrupted after publication"}); err != nil {
 				t.Fatal(err)
 			}
 			retry, lease, execution := start(root, repaired)

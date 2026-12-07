@@ -118,7 +118,7 @@ func TestRetryMutationReplayIsExplicitOrderedAndVisibleToOutcomeReconciliation(t
 	if err := database.CloseMutationAdmission(ctx, rootLease); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.FinalizeAgentTurn(ctx, rootLease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "infrastructure failure"}); err != nil {
+	if err := store.FinishLiveAgentTurnForTest(ctx, database, rootLease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "infrastructure failure"}); err != nil {
 		t.Fatal(err)
 	}
 

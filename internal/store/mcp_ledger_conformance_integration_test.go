@@ -134,7 +134,7 @@ func (turn *postgresLedgerTurn) Retry(t *testing.T) ledgerTurn {
 	if err := turn.harness.database.CloseMutationAdmission(ctx, turn.lease); err != nil {
 		t.Fatal(err)
 	}
-	if err := turn.harness.database.FinalizeAgentTurn(ctx, turn.lease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "Agent prompt failed"}); err != nil {
+	if err := store.FinishLiveAgentTurnForTest(ctx, turn.harness.database, turn.lease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "Agent prompt failed"}); err != nil {
 		t.Fatal(err)
 	}
 	return turn.harness.acquire(t, turn.fixture, turn.turn)

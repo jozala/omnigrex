@@ -141,9 +141,9 @@ func listLiveTurnMutations(t *testing.T, database *store.Store, ctx context.Cont
 }
 
 // finishPublishedTurnForFixture ends a published Turn without interpreting
-// its result, as FinalizeAgentTurn ended a live Turn before results were
-// published: the pending delivery is cancelled and the Turn becomes terminal
-// so the scenario can prepare its retry. The checkpoint is retained.
+// its result, as FinishLiveAgentTurnForTest ends an unpublished live Turn:
+// the pending delivery is cancelled and the Turn becomes terminal so the
+// scenario can prepare its retry. The checkpoint is retained.
 func finishPublishedTurnForFixture(t *testing.T, pool *pgxpool.Pool, ctx context.Context, lease store.AgentTurnLease, status store.AgentTurnStatus, lastError string) {
 	t.Helper()
 	if _, err := pool.Exec(ctx, `

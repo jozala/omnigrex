@@ -71,6 +71,16 @@ _Avoid_: Chat, run
 One prompt-response interaction within an Agent Session, including any capability use performed before the response completes.
 _Avoid_: Agent Run, invocation
 
+**Turn Request**:
+An idempotent durable request to execute an already-authorized Agent Turn in a specific Agent Participant and Agent Session.
+Its acceptance does not interpret any business outcome, and its cancellation is a recorded request, not proof that execution stopped.
+_Avoid_: Job, prompt, Workflow action
+
+**Execution-Result Checkpoint**:
+The immutable technical facts of one Agent Turn execution epoch, published for the coordinator's registered result consumer.
+It is not a Workflow outcome and does not by itself release the Agent Session or Workflow for other work.
+_Avoid_: Settlement, Turn outcome, result (alone)
+
 **Runtime Profile**:
 An immutable, versioned contract describing how an Agent Session is executed and restored.
 An Agent Participant retains its exact image, guest platform, and resource contract; qualifying copied state under another image does not rebind the Participant.

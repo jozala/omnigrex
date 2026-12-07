@@ -85,8 +85,8 @@ func TestAgentTurnPreparationSerializesDuplicateDeliveryAndOneActiveTurn(t *test
 	if err := databases[0].CloseMutationAdmission(ctx, lease); err != nil {
 		t.Fatalf("CloseMutationAdmission() error = %v", err)
 	}
-	if err := databases[0].FinalizeAgentTurn(ctx, lease, store.AgentTurnCompletion{Status: store.AgentTurnSucceeded, Outcome: json.RawMessage(`{"ok":true}`)}); err != nil {
-		t.Fatalf("FinalizeAgentTurn() error = %v", err)
+	if err := store.FinishLiveAgentTurnForTest(ctx, databases[0], lease, store.AgentTurnCompletion{Status: store.AgentTurnSucceeded, Outcome: json.RawMessage(`{"ok":true}`)}); err != nil {
+		t.Fatalf("FinishLiveAgentTurnForTest() error = %v", err)
 	}
 	completedJob := readStoredJob(t, pool, ctx, job.ID)
 	if completedJob.Status != store.JobSucceeded {
@@ -773,7 +773,7 @@ WHERE agent_turn_settlement_id = $1 AND kind = 'PREPARE_AGENT_TURN' AND status =
 	if err := database.CloseMutationAdmission(ctx, firstRetryLease); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.FinalizeAgentTurn(ctx, firstRetryLease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "retry process died"}); err != nil {
+	if err := store.FinishLiveAgentTurnForTest(ctx, database, firstRetryLease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "retry process died"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -853,7 +853,7 @@ func TestAgentTurnRetryReturnsOriginalUnsettledMutationReservation(t *testing.T)
 			if err := database.CloseMutationAdmission(ctx, rootLease); err != nil {
 				t.Fatal(err)
 			}
-			if err := database.FinalizeAgentTurn(ctx, rootLease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "infrastructure failure"}); err != nil {
+			if err := store.FinishLiveAgentTurnForTest(ctx, database, rootLease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "infrastructure failure"}); err != nil {
 				t.Fatal(err)
 			}
 
@@ -1741,8 +1741,8 @@ func TestAgentTurnMutationLifecycleAllowsFinalizationAfterTerminalStates(t *test
 	if err := databases[0].CloseMutationAdmission(ctx, lease); err != nil {
 		t.Fatalf("CloseMutationAdmission() error = %v", err)
 	}
-	if err := databases[0].FinalizeAgentTurn(ctx, lease, store.AgentTurnCompletion{Status: store.AgentTurnSucceeded}); err != nil {
-		t.Fatalf("FinalizeAgentTurn() error = %v", err)
+	if err := store.FinishLiveAgentTurnForTest(ctx, databases[0], lease, store.AgentTurnCompletion{Status: store.AgentTurnSucceeded}); err != nil {
+		t.Fatalf("FinishLiveAgentTurnForTest() error = %v", err)
 	}
 }
 

@@ -86,8 +86,8 @@ UPDATE workflows SET status = 'DEVELOPING', desired_assignment_status = 'ACTIVE'
 	if err := databases[0].CloseMutationAdmission(ctx, turnLease); err != nil {
 		t.Fatalf("CloseMutationAdmission() error = %v", err)
 	}
-	if err := databases[0].FinalizeAgentTurn(ctx, turnLease, store.AgentTurnCompletion{Status: store.AgentTurnFailed}); err != nil {
-		t.Fatalf("FinalizeAgentTurn() error = %v", err)
+	if err := store.FinishLiveAgentTurnForTest(ctx, databases[0], turnLease, store.AgentTurnCompletion{Status: store.AgentTurnFailed}); err != nil {
+		t.Fatalf("FinishLiveAgentTurnForTest() error = %v", err)
 	}
 
 	job, err := databases[0].ClaimJobKind(ctx, store.WorkflowActionQueue, store.ReconcilePendingEventsJobKind, "reconciliation-worker", 10*time.Second)
@@ -395,8 +395,8 @@ VALUES ($1, $2, 22, 'owner', 'repo', 220, 22, 'OPEN', 'main', 'base', 'feature',
 	if err := databases[0].CloseMutationAdmission(ctx, turnLease); err != nil {
 		t.Fatalf("CloseMutationAdmission() error = %v", err)
 	}
-	if err := databases[0].FinalizeAgentTurn(ctx, turnLease, store.AgentTurnCompletion{Status: store.AgentTurnFailed}); err != nil {
-		t.Fatalf("FinalizeAgentTurn() error = %v", err)
+	if err := store.FinishLiveAgentTurnForTest(ctx, databases[0], turnLease, store.AgentTurnCompletion{Status: store.AgentTurnFailed}); err != nil {
+		t.Fatalf("FinishLiveAgentTurnForTest() error = %v", err)
 	}
 
 	job, err := databases[0].ClaimJobKind(ctx, store.WorkflowActionQueue, store.ReconcilePendingEventsJobKind, "synchronization-reconciler", 10*time.Second)

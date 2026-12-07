@@ -6,6 +6,8 @@ This document is the delivery record of slice S1 "Safety net and inventory" of t
 It maps every legacy behavior listed in section 11.1 to the named tests that protect it, records the gap tests added by S1, inventories every legacy reducer and settlement-policy call and every `role.PolicyCatalog` use on lifecycle paths, and proposes the minimal shared contracts that S3 and S5 both need.
 Line references describe the S1 baseline (`main` at `1341bb9`) and must be rechecked after edits.
 Boundary scenarios for the new result protocol (live result delivery, recovery publication, pending-result closure, duplicate delivery, delivery exhaustion) are not part of S1; they are the red tests of S6 to S8.
+Later slices record their progress in the Slice column of sections 3 and 4.
+Section 6 is the lifecycle acknowledgment audit of slice S11 (WP6); its line references describe `main` at `07b7ef7`.
 
 ## 1. Behavior coverage map
 
@@ -237,7 +239,7 @@ Slices S6 and S8 add pending-result interaction tests for them but do not move t
 | `internal/mcp/github/provider.go:174-175` | GitHub provider defaults the catalog for its own Role checks | S5, S7a |
 | `internal/mcp/github/provider.go:676-677`, `:1287`, `:1303-1304`, `:1377-1381` | `submitReview`, `validateInvocation`, `ValidateInvocation`, `credential` select Role credential authority | S5, S7a (moved into the GitHub providers) |
 | `internal/mcp/github/reconciler.go:615-622`, `:644-648`, `:665` | `credentialForTool`, `validReconciliationScope`, including `retiredRoleRecoveryAuthority` | S7a (moved into the GitHub providers; the retired-Role exception is kept) |
-| `internal/store/store.go:20`, `:26`, `:41`, `:54`, `:112-114` | Store configuration and Role validation | Retained; neutral ports must not require it (S5, S9, audited in S11) |
+| `internal/store/store.go:20`, `:26`, `:41`, `:54`, `:112-114` | Store configuration and Role validation | Retained; neutral ports must not require it (S5, S9; S11, done: no neutral port requires it, section 6.3) |
 | `internal/store/turns.go:2129` | `bindReviewerActorForSubmitReview` Reviewer authority during mutation recording and recovery | S5 (bound through the legacy adapter), S7 |
 | `internal/store/mutation_recovery.go:87` | `GetAgentTurnRuntimeCleanupContext` reads `DiscardWorkspace` | S7, S9, done: the stop worker receives only the neutral `StopCleanup` from the PostgreSQL binding |
 | `internal/store/settlement.go:856`, `:889` | Live settlement Role checks | S6 |
@@ -294,3 +296,63 @@ Mutating ledger and Session operations (reserve, start, complete, fail, mark unk
 `TokenScope.Lease` is replaced by the bound fence and ledger in S5, not by exporting the lease.
 The PostgreSQL binding for both slices is one adapter that wraps `store.Store.ValidateTurnFence` with a privately held `store.AgentTurnLease` and maps `store.ErrAgentTurnFenceLost` to `ErrAuthorityLost`.
 No production code for these contracts is added in S1; whichever of S3 and S5 lands first adds them with its red dependency test.
+
+## 6. Lifecycle acknowledgment audit (S11)
+
+Slice S11 audited every lifecycle acknowledgment and technical lifecycle method on `main` at `07b7ef7` for direct reducer calls (`Reduce`, `DefinitionIncompatible`, `CorroborationDefinitionIncompatible`, and decision persistence through `persistApplied*`) and for successor scheduling (a `PREPARE_AGENT_TURN` or `RUN_AGENT_TURN` Job other than the Turn's own execution), as WP6 and section 7.6 require.
+"Reduces" means the method applies a Workflow decision or schedules a successor; recovery, stop, delivery, and evidence Jobs are technical and are listed separately.
+Line numbers refer to `07b7ef7`.
+
+### 6.1 Technical lifecycle methods behind the platform ports
+
+These are the PostgreSQL bindings of `internal/turnexecution` ports and the recovery-job acknowledgments; none may reduce.
+
+| Method | Location | Reduces? | Justified by |
+| --- | --- | --- | --- |
+| `ClaimAndAcquireAgentTurn` (legacy `TurnSource`, `internal/agentturn/legacy_turns.go:133`) | `internal/store/turns.go:288` | No; leases the Turn's own execution Job and binds the Turn lease | Plan 6.5 |
+| `RefreshAgentTurnLease`, `WithAgentTurnFence`, `WithAgentTurnCleanupFence` (`Turn.Refresh`, `WithFence`, `WithCleanupFence`) | `internal/store/turns.go:441`, `:1026`, `:1041` | No; lease extension and fencing only | Plan 6.5 |
+| `AgentTurnState`, `MarkAgentTurnStateInitialized`, `ExecutionLedger`, `AgentTurnSession` (`Turn.State`, `MarkStateInitialized`, `Ledger`, `Session`) | `internal/store/retained_state.go:48`, `:134`; `internal/store/execution_reservations.go:17`; `internal/store/session_authority.go:78` | No; retained-state evidence, execution reservations, and Session binding only | Plan 6.5 |
+| `OpenMutationAdmission`, `CloseMutationAdmission`, `CloseMutationAdmissionWithPromptEvidence` (`Turn` admission methods) | `internal/store/turns.go:1002`, `:1013`; `internal/store/terminal_prompt.go:13` | No; toggles mutation admission and records prompt evidence | Plan 6.5 |
+| `ListUnsettledMutations`, `FailMutation`, `MarkMutationUnknown` (`Turn` mutation methods) | `internal/store/turns.go:1521`, `:1500`, `:1508` | No; reads or records mutation ledger state only | Plan 6.5, 8.3 |
+| `PublishAgentTurnResult` (`Turn.PublishResult`) | `internal/store/live_result.go:335` | No; inserts the checkpoint and its result-ready Job only | Plan 7.3, decision 0074 |
+| `BeginAgentTurnRecovery` (`Turn.BeginRecovery`) | `internal/store/turns.go:485` | No; enqueues the stop and mutation-reconciliation recovery Jobs | Plan 6.5 |
+| `RecoverExpiredAgentTurn`, `recoverExpiredAgentTurnTx`, `ClaimAndRecoverExpiredAgentTurn`, `FenceDuplicateAgentTurnRuntime` (`RuntimeAuthority`) | `internal/store/turns.go:699`, `:737`; `internal/store/startup_recovery.go:36`, `:128` | No; recovery Jobs only | Plan 6.5, 7.3 |
+| `AcknowledgeRecoveredRuntimeStopped` (`StopJob.AcknowledgeStopped`) | `internal/store/turns.go:868` | No; closing the last barrier publishes the recovered result (`completeAgentTurnRecoveryBarrierTx`, `internal/store/recovery_result.go:78`, publication at `:140`) | Plan 7.3, decision 0074 |
+| `CompleteAgentTurnMutationReconciliation` | `internal/store/mutation_recovery.go:413` | No; same barrier completion | Plan 7.3, decision 0074 |
+| `AcknowledgeAgentTurnMutationReconciliationFailure` | `internal/store/mutation_recovery.go:317` | No; exhaustion records the unknowable mutations `FAILED`, completes the Job, and publishes the exhaustion fact; the legacy consumer applies the Human Handoff (`internal/store/recovery_result.go:442`) | Plan section 9 (mutation-recovery exhaustion), decision 0074 |
+| Barrier completion while Issue closure owns the Turn | `internal/store/recovery_result.go:118-123`, `retireAgentTurnRecoveryForClosureTx` at `:219`, ownership read `closureRetiresAgentTurnRecoveryTx` at `internal/store/settlement.go:340` | No; retires the recovery `CLOSURE_CANCELLED` with its recorded proofs and publishes nothing | S1b (section 2.1), plan 7.4; reads legacy closure state, recorded as phase-two debt |
+| `AcknowledgeRecoveredRuntimeStopFailure` (`StopJob.AcknowledgeStopFailure`) | `internal/store/mutation_recovery.go:118` | No; exhaustion keeps the Job retrying and schedules one non-reducing safety Human Handoff (`continueIrreversibleJobAfterExhaustionTx`, `internal/store/safety_handoffs.go:112`) | Plan 7.5, section 3.2; escalation policy recorded as phase-two debt |
+| `ReconcileRecoveredMutation` | `internal/store/turns.go:907` | No; records the reconciled mutation and binds the Reviewer actor (Role Policy, section 4) | Plan 8.3 |
+| `CompleteAgentTurnRecovery`, `ValidateAgentTurnResultRoutes` | `internal/store/turns.go:974`; `internal/store/live_result.go:903` | No; read-only | Plan 7.5 |
+| Execution evidence: `RecordAgentTurnRuntimeOOM` (`Turn.RecordRuntimeOOM`), `RecordRecoveredRuntimeOOM`, `RecordRecoveredRuntimeNeverStarted`, `RecordAgentTurnUnpromptedCleanup` (`Turn.RecordUnpromptedCleanup`), `BeginExecutionPhase`, `RecordSetupStopped`, `RecordNoExecution` | `internal/store/runtime_oom.go:16`, `:26`; `internal/store/terminal_capture.go:18`, `:80`; `internal/store/execution_reservations.go:108`, `:141`, `:156` | No; technical evidence only | Plan 6.5 |
+| `TurnRequests.Submit`, `admitTurnRequestTx` | `internal/store/turn_requests.go:37`, `:167` | No; inserts only the requested Turn and its own execution Job | Decision 0075 |
+| `TurnRequests.Cancel`, `publishUnclaimedCancellationTx` | `internal/store/turn_requests.go:241`, `:278` | No; publishes the cancelled-before-claim result | Decision 0075 |
+| `ResultDeliveries.ClaimResult`, `Heartbeat`, `Release` | `internal/store/result_delivery.go:35`, `:163`, `:169`; `Release` calls `AcknowledgeAgentTurnResultDeliveryFailure` at `internal/store/live_result.go:811` | No; exhaustion keeps the result pending, schedules one non-reducing safety Human Handoff, and records one `TERMINAL` diagnostic Workflow action failure (`continueExhaustedAgentTurnResultDeliveryTx` at `:856`, `recordResultDeliveryFailureTx` at `internal/store/workflow_action_failures.go:191`) for every route | Plan 7.5, decision 0074; non-legacy routes recorded as phase-two debt |
+| `ResultDelivery.Acknowledge`, `acknowledgeAgentTurnResult` | `internal/store/result_delivery.go:186`, `:193` | No; records the receipt and finishes the Turn or settles its recovery `RESULT_CONSUMED` without Workflow policy | Decision 0075 |
+| `reclaimExpiredJobsTx` for lifecycle Jobs | `internal/store/jobs.go:288`, continuation at `:330` | No; a lease-expired final attempt of an irreversible Job, including stop and mutation-reconciliation Jobs, continues with the same safety Human Handoff (`internal/store/safety_handoffs.go:131`) | Section 3.2 |
+| `FinalizeAgentTurn` (removed in S11) | `internal/store/turns.go:1545` | No, but it completed a live Turn and its execution Job without a checkpoint, a second writer beside result interpretation | Had no production caller; S11 removed it and its store test fixtures use the test-only `FinishLiveAgentTurnForTest` (`internal/store/export_test.go`) |
+
+### 6.2 Legacy application consumers
+
+These implement legacy business policy under their own delivery, verification, closure, or collection Job authority, never under a technical acknowledgment.
+
+| Method | Location | Reduces? | Justified by |
+| --- | --- | --- | --- |
+| `ConsumeAgentTurnResult` | `internal/store/settlement.go:123`, reducer at `:173`, `:238`, `:240`, persisted at `:288` | Yes | Legacy result consumer under the result-ready Job's delivery lease (plan 7.4, decisions 0074 and 0075) |
+| `ConsumeRecoveredAgentTurnResult` | `internal/store/recovery_result.go:334`, reducer at `:456-465`, `:512`, `:576-578`, persisted at `:481`, `:630` | Yes | Legacy result consumer for recovered results (plan 7.3-7.4, decision 0074) |
+| `HandAgentTurnResultToCorroboration` | `internal/store/terminal_corroboration.go:323` | No; the corroboration record and verification Job are the delivery receipt | Plan 7.4 |
+| `SettleTerminalCorroboration`, `CompleteTerminalCorroborationHandoff` | `internal/store/terminal_corroboration_settlement.go:24`, `:30`, reducer at `:209`, `:262`, `:264`, persisted at `:309` | Yes | Verifier under its verification-job lease bound to the result-ready Job (plan 7.4) |
+| `SettleTerminalRevalidation`, `CompleteTerminalRevalidationHandoff` | `internal/store/terminal_revalidation.go:18`, `:30`, reducer at `:155`, `:170`, `:173`, `:240`, persisted at `:273` | Yes | Plan section 9 (revalidation retains application continuation) |
+| `RedirectRevalidationToFreshTurn` | `internal/store/terminal_revalidation.go:306`, preparation Job at `:424` | Schedules a fresh Turn | Plan section 9 (direct redirect scheduling retained) |
+| `CompleteClosureSettlement` | `internal/store/workflow_acknowledgements.go:1049`, recovered-result retirement at `:1074`, reducer at `:1144`, persisted at `:1185` | Yes | Legacy closure consumer (plan section 9, decision 0074) |
+| `AcknowledgeClosureTurnStopped`, `ReconcileClosureMutation`, `AcknowledgeClosureActionFailure`, `AcknowledgeClosureSettlementWait` | `internal/store/workflow_acknowledgements.go:962`, `:998`, `:898`, `:906` | No; exhaustion schedules the closure safety Human Handoff | Section 3.2 |
+| `AuthorizeAssignmentCollection`, `AcknowledgeAssignmentCollectionFailure` | `internal/store/retention.go:371`, `:73` | No; waits while a result or recovery is pending | S1b, S6 |
+| `FinalizeAssignmentCollection` | `internal/store/retention.go:470`, reducer at `:523`, persisted at `:560` | Yes | Plan section 9 (retention completion retained); unreachable while a result is pending |
+| `ApplyNextWorkflowActionFailureEscalation` | `internal/store/workflow_action_failures.go:208`, reducer at `:80` | Yes | Legacy action escalation (plan section 9); result delivery never reaches it (S8) |
+
+### 6.3 Result
+
+No technical lifecycle acknowledgment calls the reducer, persists a Workflow decision, or schedules a successor Turn; every reduction listed above runs in a legacy application consumer under its own Job authority.
+Nothing had to move to the application result consumer; S11 removed only the unused `FinalizeAgentTurn` writer, which bypassed result interpretation.
+Two non-reducing legacy decisions remain inside technical lifecycle paths and are recorded in the phase-two debt list of the plan (section 13): the closure-ownership check in recovery barrier completion, and the Workflow-keyed safety Human Handoff on exhausted stop and result-delivery Jobs and on lease-expired final attempts of stop and mutation-reconciliation Jobs, with the diagnostic failure record of exhausted result delivery.
+`Store` still holds the reducer and `role.PolicyCatalog` (`internal/store/store.go:19-20`) for its legacy methods; none of the neutral port types (`turnexecution.TurnRequests`, `Turn`, `ResultDeliveries`, `RuntimeAuthority`, `StopJob`, `mcp.Ledger`) exposes or requires either type.

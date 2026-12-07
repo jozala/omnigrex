@@ -27,7 +27,7 @@ The legacy consumer applies the legacy recovery policy from that durable evidenc
 Issue closure retires a recovered result without reduction, as it does a live one, and a definition-incompatible Human Handoff retires a pending live result, or a live or recovered result handed to terminal corroboration, instead of losing its fence.
 When expired-execution recovery fences a Turn that Issue closure was already stopping, recovery owns its stop and mutation reconciliation and retires the Turn as closure-cancelled.
 Closure's stop then waits for recovery's stop, which records exit and OOM evidence and captures the workspace before removal, and only confirms the exact Runtime Process absent; closure's settlement neither lists nor reconciles the Turn's mutations and settles after the retirement.
-This supersedes the ADR 0007 reducer-injection clause for live Agent Turn results only: the reducer belongs to the legacy result consumer and other legacy coordinator boundaries, not to execution publication.
+This supersedes the ADR 0007 reducer-injection clause for Agent Turn results, live and recovered, only: the reducer belongs to the legacy result consumer and other legacy coordinator boundaries, not to execution publication, recovery acknowledgments, or the generic MCP gateway.
 
 ## Rationale
 A durable checkpoint makes a finished prompt survive worker loss without a second prompt or expired-execution recovery adopting the Turn.

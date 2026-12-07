@@ -399,7 +399,7 @@ func TestRequestRejectionGatewayAncestorReplayAcrossCheckoutHeads(t *testing.T) 
 			if err := database.CloseMutationAdmission(ctx, lease); err != nil {
 				t.Fatal(err)
 			}
-			if err := database.FinalizeAgentTurn(ctx, lease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "Agent prompt failed"}); err != nil {
+			if err := store.FinishLiveAgentTurnForTest(ctx, database, lease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "Agent prompt failed"}); err != nil {
 				t.Fatal(err)
 			}
 			_, retryLease, retryExecution := acquireReplayGatewayTurn(t, database, pool, fixture, root, "rejection-retry")

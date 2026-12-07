@@ -11,7 +11,8 @@ Workflow Attempts persist their current Stage and per-Stage review usage, but th
 ## Consequences
 
 The Workflow Reducer is constructed from the deployment Definition and injected into persistence and event-processing boundaries.
-For live Agent Turn results this clause is partially superseded by [decision 0074](../decisions/0074-publish-live-turn-results-for-a-registered-consumer.md): execution publishes a technical result, and only the legacy result consumer applies the reducer to it.
+For Agent Turn results, live and recovered, this clause is partially superseded by [decision 0074](../decisions/0074-publish-live-turn-results-for-a-registered-consumer.md): execution and recovery acknowledgments publish a technical result, and only the legacy result consumer applies the reducer to it.
+The clause still describes the retained legacy coordinator persistence boundary; it is not the contract of the execution platform (`internal/turnexecution`) or the generic MCP gateway (`internal/mcp`), which never receive the reducer.
 Agent Turns record their Stage so retries, recovery, settlement, and audit do not infer responsibility from mutable Workflow state names.
 Startup validates every referenced Role and Role Policy before work is accepted.
 Repository-specific Agent Profile discovery and selection are validated against the exact default-branch commit during preflight and Agent Turn preparation, as described in [ADR 0011](./0011-discover-repository-agent-profiles-and-select-separately.md).

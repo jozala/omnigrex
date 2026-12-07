@@ -206,7 +206,10 @@ func boundaryImportForbidden(owner, dependency string) bool {
 // tools. The memory ledger binding has no Workflow, Store, or GitHub
 // dependency. Slice S7a adds the rest of WP3: the generic core imports
 // neither GitHub clients, the concrete Store, nor application Profile or
-// instruction composition. Adapters such as legacyworkflow and the GitHub
+// instruction composition. Slice S11 adds Role Policy: the generic core and
+// the memory ledger check an explicit compiled grant against registered
+// capabilities and never see a Role; the legacy registrar and the GitHub
+// providers apply Role Policy. Adapters such as legacyworkflow and the GitHub
 // providers are checked as adapters.
 func mcpBoundaryImportForbidden(owner, dependency string) bool {
 	const internal = "github.com/jozala/omnigrex/internal/"
@@ -214,13 +217,13 @@ func mcpBoundaryImportForbidden(owner, dependency string) bool {
 	switch {
 	case owner == "mcp":
 		forbidden = []string{"workflow", "mcp/legacyworkflow", "mcp/clarification", "mcp/github", "mcp/memoryledger",
-			"github", "store", "agentprofile", "agentinstructions"}
+			"github", "store", "agentprofile", "agentinstructions", "role"}
 	case packageFamily(owner, "mcp/clarification"):
 		forbidden = []string{"github", "mcp/github", "mcp/legacyworkflow"}
 	case packageFamily(owner, "mcp/github"):
 		forbidden = []string{"mcp/legacyworkflow"}
 	case packageFamily(owner, "mcp/memoryledger"):
-		forbidden = []string{"workflow", "store", "github", "mcp/legacyworkflow", "mcp/clarification", "mcp/github"}
+		forbidden = []string{"workflow", "store", "github", "mcp/legacyworkflow", "mcp/clarification", "mcp/github", "role"}
 	}
 	for _, family := range forbidden {
 		if packageFamily(dependency, internal+family) {
@@ -341,7 +344,10 @@ func TestBoundaryRulesRejectLeakageAndPermitOwnedComposition(t *testing.T) {
 		{"mcp", "github.com/jozala/omnigrex/internal/mcp/clarification", true},
 		{"mcp", "github.com/jozala/omnigrex/internal/mcp/github", true},
 		{"mcp", "github.com/jozala/omnigrex/internal/mcp/memoryledger", true},
-		{"mcp", "github.com/jozala/omnigrex/internal/role", false},
+		{"mcp", "github.com/jozala/omnigrex/internal/role", true},
+		{"mcp/memoryledger", "github.com/jozala/omnigrex/internal/role", true},
+		{"mcp/legacyworkflow", "github.com/jozala/omnigrex/internal/role", false},
+		{"mcp/github", "github.com/jozala/omnigrex/internal/role", false},
 		{"mcp", "github.com/jozala/omnigrex/internal/runtime/execution", false},
 		{"mcp/clarification", "github.com/jozala/omnigrex/internal/github", true},
 		{"mcp/clarification", "github.com/jozala/omnigrex/internal/mcp/github", true},
@@ -396,17 +402,19 @@ func TestBoundaryRulesRejectLeakageAndPermitOwnedComposition(t *testing.T) {
 // no longer reaches GitHub clients through the core, and the memory ledger
 // binding no longer reaches Store, Workflow, or GitHub through it. The GitHub
 // providers exist and do not reach legacy-Workflow tools; they may still reach
-// legacy Store state, which the plan records as phase-two debt.
+// legacy Store state, which the plan records as phase-two debt. Slice S11
+// adds Role Policy to the families the generic core and the memory ledger
+// must not reach.
 func TestMCPGenericCoreAndReusableGroupsDoNotReachGitHubOrLegacyState(t *testing.T) {
 	const module = "github.com/jozala/omnigrex/internal/"
 	rules := []struct {
 		root     string
 		families []string
 	}{
-		{"mcp", []string{"github", "store", "workflow", "agentprofile", "agentinstructions",
+		{"mcp", []string{"github", "store", "workflow", "agentprofile", "agentinstructions", "role",
 			"mcp/github", "mcp/legacyworkflow", "mcp/clarification", "mcp/memoryledger"}},
 		{"mcp/clarification", []string{"github", "mcp/github", "mcp/legacyworkflow"}},
-		{"mcp/memoryledger", []string{"github", "store", "workflow", "mcp/github", "mcp/legacyworkflow", "mcp/clarification"}},
+		{"mcp/memoryledger", []string{"github", "store", "workflow", "role", "mcp/github", "mcp/legacyworkflow", "mcp/clarification"}},
 		{"mcp/github", []string{"mcp/legacyworkflow"}},
 	}
 	reported := map[string]bool{}

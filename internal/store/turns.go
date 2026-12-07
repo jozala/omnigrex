@@ -1541,73 +1541,6 @@ ORDER BY invocation_number`, lease.ID, lease.ExecutionEpoch)
 	return mutations, err
 }
 
-// FinalizeAgentTurn settles both the turn and its bound execution job after all mutations terminate.
-func (store *Store) FinalizeAgentTurn(ctx context.Context, lease AgentTurnLease, completion AgentTurnCompletion) error {
-	if !terminalAgentTurnStatus(completion.Status) {
-		return errors.New("finalize agent turn: status is not terminal")
-	}
-	var outcome json.RawMessage
-	var err error
-	if len(completion.Outcome) != 0 {
-		outcome, err = canonicalJSON(completion.Outcome)
-		if err != nil {
-			return fmt.Errorf("finalize agent turn: outcome: %w", err)
-		}
-	}
-	return store.withLockedAgentTurnLease(ctx, lease, "finalize agent turn", func(tx pgx.Tx, turn lockedTurn) error {
-		if turn.MutationAdmissionOpen || turn.Status != AgentTurnSettling && turn.Status != AgentTurnReconciling {
-			return ErrMutationAdmissionClosed
-		}
-		var unsettled bool
-		if err := tx.QueryRow(ctx, unsettledMutationsForTurnSQL, lease.ID, lease.ExecutionEpoch).Scan(&unsettled); err != nil {
-			return err
-		}
-		if unsettled {
-			return ErrAgentTurnMutationsUnsettled
-		}
-		jobResult, err := json.Marshal(map[string]any{"turn_status": completion.Status, "outcome": json.RawMessage(outcome)})
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM agent_turn_slots WHERE agent_turn_id = $1 AND owner_token = $2`, lease.ID, lease.OwnerToken); err != nil {
-			return err
-		}
-		attemptResult, err := tx.Exec(ctx, `
-UPDATE job_attempts SET status = 'SUCCEEDED', finished_at = clock_timestamp(), result = $4
-WHERE job_id = $1 AND lease_token = $2 AND attempt_number = $3 AND status = 'LEASED'`,
-			lease.JobLease.ID, lease.JobLease.LeaseToken, lease.JobLease.Attempt, jobResult)
-		if err != nil {
-			return err
-		}
-		if attemptResult.RowsAffected() != 1 {
-			return ErrAgentTurnFenceLost
-		}
-		jobUpdate, err := tx.Exec(ctx, `
-UPDATE jobs SET status = 'SUCCEEDED', lease_owner = NULL, lease_token = NULL, leased_at = NULL,
-lease_expires_at = NULL, heartbeat_at = NULL, updated_at = clock_timestamp(),
-completed_at = clock_timestamp(), result = $4, last_error = NULL
-WHERE id = $1 AND lease_token = $2 AND attempt_count = $3`,
-			lease.JobLease.ID, lease.JobLease.LeaseToken, lease.JobLease.Attempt, jobResult)
-		if err != nil {
-			return err
-		}
-		if jobUpdate.RowsAffected() != 1 {
-			return ErrAgentTurnFenceLost
-		}
-		turnUpdate, err := tx.Exec(ctx, `
-UPDATE agent_turns SET status = $5, active = FALSE, owner_id = NULL, owner_token = NULL,
-leased_at = NULL, lease_expires_at = NULL, heartbeat_at = NULL, completed_at = clock_timestamp(),
-outcome = $6, last_error = NULLIF($7, '')
-WHERE id = $1 AND execution_epoch = $2 AND control_revision = $3 AND owner_token = $4`,
-			lease.ID, lease.ExecutionEpoch, lease.ControlRevision, lease.OwnerToken,
-			completion.Status, nullableJSON(outcome), completion.LastError)
-		if err == nil && turnUpdate.RowsAffected() != 1 {
-			return ErrAgentTurnFenceLost
-		}
-		return err
-	})
-}
-
 type hierarchyIdentity struct {
 	workflowID, attemptID, assignmentID, sessionID string
 }
@@ -2385,10 +2318,6 @@ func workflowAllowsTurns(status string) bool {
 func retryableTurnStatus(status AgentTurnStatus, recoverySettled bool) bool {
 	return status == AgentTurnFailed || status == AgentTurnInterrupted || status == AgentTurnTimedOut ||
 		status == AgentTurnReconciling && recoverySettled
-}
-
-func terminalAgentTurnStatus(status AgentTurnStatus) bool {
-	return status == AgentTurnSucceeded || status == AgentTurnFailed || status == AgentTurnInterrupted || status == AgentTurnTimedOut
 }
 
 func mutationStates(states []MutationState) []string {
