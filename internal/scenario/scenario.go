@@ -90,10 +90,14 @@ type Admission struct{ Profile, Role, Stage, InputDigest string }
 // Target is a system under test. Webhooks is its real webhook endpoint,
 // Workers its deterministic units of work in stepping order, Admissions its
 // admitted Turns in order, and Close releases it when the test ends.
+// AdvanceClock is called after the scenario clock moved forward by d, so a
+// target that keeps its own durable times, such as PostgreSQL lease and
+// availability times, can shift them by d.
 type Target interface {
 	Webhooks() http.Handler
 	Workers() []Worker
 	Admissions() []Admission
+	AdvanceClock(d time.Duration) error
 	Close() error
 }
 
@@ -236,6 +240,31 @@ func (run *Run) PushBranch(user fakegithub.User, branch string, files map[string
 	return sha
 }
 
+// CloseIssue closes the Issue number as user.
+func (run *Run) CloseIssue(user fakegithub.User, number int) {
+	run.t.Helper()
+	if err := run.github.CloseIssue(user, number); err != nil {
+		run.t.Fatalf("scenario: close Issue: %v", err)
+	}
+}
+
+// ReopenIssue reopens the Issue number as user.
+func (run *Run) ReopenIssue(user fakegithub.User, number int) {
+	run.t.Helper()
+	if err := run.github.ReopenIssue(user, number); err != nil {
+		run.t.Fatalf("scenario: reopen Issue: %v", err)
+	}
+}
+
+// BotComment comments on the Issue or Pull Request number as the bot of the
+// App slug, such as an App's answer that is no human's.
+func (run *Run) BotComment(app string, number int, body string) {
+	run.t.Helper()
+	if err := run.github.BotComment(app, number, body); err != nil {
+		run.t.Fatalf("scenario: bot comment: %v", err)
+	}
+}
+
 // SubmitReview submits a review of Pull Request number's head as user.
 func (run *Run) SubmitReview(user fakegithub.User, number int, event githubapi.ReviewEvent, body string) {
 	run.t.Helper()
@@ -295,6 +324,9 @@ func (run *Run) AdvanceClock(d time.Duration) {
 		run.t.Fatalf("scenario: cannot move the clock back by %s", -d)
 	}
 	run.clock.Advance(d)
+	if err := run.target.AdvanceClock(d); err != nil {
+		run.t.Fatalf("scenario: advance the target clock by %s: %v", d, err)
+	}
 }
 
 // Deliver posts delivery, signed with the webhook secret, to the target and

@@ -12,8 +12,9 @@ import (
 	"testing"
 )
 
-// update rewrites golden transcripts instead of comparing them.
-var update = flag.Bool("update", false, "rewrite scenario golden transcripts instead of comparing them")
+// update rewrites golden transcripts instead of comparing them. Its name is
+// namespaced, so it never collides with another package's test flags.
+var update = flag.Bool("scenario.update", false, "rewrite scenario golden transcripts instead of comparing them")
 
 // baselineDirectory holds the golden transcripts, relative to the package
 // directory that go test runs in.
@@ -37,7 +38,7 @@ func CheckGolden(dir, name string, transcript []byte, update bool) error {
 	}
 	golden, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("scenario: golden %s does not exist; run the test with -update to record it", path)
+		return fmt.Errorf("scenario: golden %s does not exist; run the test with -scenario.update to record it", path)
 	}
 	if err != nil {
 		return fmt.Errorf("scenario: read golden: %w", err)
@@ -45,12 +46,12 @@ func CheckGolden(dir, name string, transcript []byte, update bool) error {
 	if bytes.Equal(golden, transcript) {
 		return nil
 	}
-	return fmt.Errorf("scenario: transcript differs from golden %s (rerun with -update to accept it):\n--- golden\n+++ transcript\n%s",
+	return fmt.Errorf("scenario: transcript differs from golden %s (rerun with -scenario.update to accept it):\n--- golden\n+++ transcript\n%s",
 		path, lineDiff(lines(golden), lines(transcript)))
 }
 
 // AssertGolden compares transcript with testdata/baseline/<name>.golden of
-// the test's package, or rewrites it under -update.
+// the test's package, or rewrites it under -scenario.update.
 func AssertGolden(t testing.TB, name string, transcript []byte) {
 	t.Helper()
 	if err := CheckGolden(baselineDirectory, name, transcript, *update); err != nil {

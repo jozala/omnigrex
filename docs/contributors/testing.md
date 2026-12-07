@@ -52,7 +52,7 @@ When a dependency rule fails, move the dependency behind a port bound by composi
 The phase-two scenario driver in `internal/scenario` plays scenarios against a target and asserts only their effects: the fake GitHub projection, its ordered mutation log, and Turn admissions.
 It is test support; production code never imports it, which `scripts/deadcode.sh` and the package's guard test enforce.
 Its `memory` target runs in `mise run check` without Docker or PostgreSQL.
-Golden transcripts live in each scenario package's `testdata/baseline/`; after reviewing an intended change, rewrite them with `go test ./<package> -run <Test> -update`.
+Golden transcripts live in each scenario package's `testdata/baseline/`; after reviewing an intended change, rewrite them with `go test ./<package> -run <Test> -scenario.update`.
 
 ## Investigate test duration
 
