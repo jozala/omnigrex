@@ -13,7 +13,8 @@ import (
 )
 
 // Golden transcripts live in <dir>/<scenario>.golden; F0b records them under
-// testdata/baseline/ with AssertGolden and the -update flag.
+// testdata/baseline/ with AssertGolden and the -scenario.update flag. The
+// flag is namespaced: the scenario package registers no generic -update.
 
 func TestGoldenMismatchFailsWithAReadableDiff(t *testing.T) {
 	directory := t.TempDir()
@@ -27,7 +28,7 @@ func TestGoldenMismatchFailsWithAReadableDiff(t *testing.T) {
 		t.Fatal("CheckGolden() accepted a transcript that differs from the golden")
 	}
 	message := err.Error()
-	for _, want := range []string{path, "-beta", "+BETA", "-update"} {
+	for _, want := range []string{path, "-beta", "+BETA", "-scenario.update"} {
 		if !strings.Contains(message, want) {
 			t.Errorf("mismatch error does not contain %q:\n%s", want, message)
 		}
@@ -45,11 +46,11 @@ func TestGoldenUpdateRewritesTheBaseline(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "testdata", "baseline")
 
 	err := scenario.CheckGolden(directory, "duplicate-binding-delivery", []byte("first\n"), false)
-	if err == nil || !strings.Contains(err.Error(), "-update") {
-		t.Fatalf("CheckGolden() without a golden error = %v, want a failure naming -update", err)
+	if err == nil || !strings.Contains(err.Error(), "-scenario.update") {
+		t.Fatalf("CheckGolden() without a golden error = %v, want a failure naming -scenario.update", err)
 	}
 	if _, statErr := os.Stat(filepath.Join(directory, "duplicate-binding-delivery.golden")); !errors.Is(statErr, fs.ErrNotExist) {
-		t.Fatalf("a comparison without -update created the golden: %v", statErr)
+		t.Fatalf("a comparison without -scenario.update created the golden: %v", statErr)
 	}
 
 	for _, transcript := range []string{"first\n", "second\n"} {
@@ -67,28 +68,31 @@ func TestGoldenUpdateRewritesTheBaseline(t *testing.T) {
 }
 
 func TestAssertGoldenIsControlledByTheUpdateFlag(t *testing.T) {
-	update := flag.Lookup("update")
+	if generic := flag.Lookup("update"); generic != nil {
+		t.Fatalf("a generic -update flag is registered (%q); the scenario update flag must be namespaced", generic.Usage)
+	}
+	update := flag.Lookup("scenario.update")
 	if update == nil {
-		t.Fatal("the scenario package registers no -update flag")
+		t.Fatal("the scenario package registers no -scenario.update flag")
 	}
 	if update.DefValue != "false" {
-		t.Fatalf("-update defaults to %q, want false", update.DefValue)
+		t.Fatalf("-scenario.update defaults to %q, want false", update.DefValue)
 	}
 	previous := update.Value.String()
-	t.Cleanup(func() { _ = flag.Set("update", previous) })
+	t.Cleanup(func() { _ = flag.Set("scenario.update", previous) })
 
 	// AssertGolden resolves testdata/baseline from the test's working
 	// directory, which is the package directory under go test.
 	t.Chdir(t.TempDir())
-	if err := flag.Set("update", "true"); err != nil {
+	if err := flag.Set("scenario.update", "true"); err != nil {
 		t.Fatal(err)
 	}
 	scenario.AssertGolden(t, "review-approve", []byte("recorded\n"))
 	got, err := os.ReadFile(filepath.Join("testdata", "baseline", "review-approve.golden"))
 	if err != nil || string(got) != "recorded\n" {
-		t.Fatalf("golden written under -update = %q (%v), want the transcript", got, err)
+		t.Fatalf("golden written under -scenario.update = %q (%v), want the transcript", got, err)
 	}
-	if err := flag.Set("update", "false"); err != nil {
+	if err := flag.Set("scenario.update", "false"); err != nil {
 		t.Fatal(err)
 	}
 	scenario.AssertGolden(t, "review-approve", []byte("recorded\n"))

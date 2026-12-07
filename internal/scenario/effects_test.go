@@ -8,6 +8,7 @@ package scenario_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"slices"
 	"testing"
 
@@ -150,5 +151,94 @@ func TestRunDrivesDefinitionCommitsPushesReviewsAndCheckRuns(t *testing.T) {
 	}
 	if !slices.Equal(effects.GitHub.CheckRuns, []fakegithub.ProjectedCheckRun{{HeadSHA: head, Name: "ci/test", Status: "completed", Conclusion: "success"}}) {
 		t.Fatalf("projected check runs = %+v", effects.GitHub.CheckRuns)
+	}
+}
+
+func TestHumansCloseAndReopenIssues(t *testing.T) {
+	var stub *stubTarget
+	run := scenario.New(t, scenario.Config{Target: recordingStub(&stub)})
+	alice := run.User("alice", fakegithub.Write)
+	issue := run.OpenIssue(alice, "Close me", "Body")
+
+	run.CloseIssue(alice, issue)
+	run.Step()
+	if state := issueProjection(t, run.Effects(), issue).State; state != "closed" {
+		t.Fatalf("projected Issue state = %q after closing, want closed", state)
+	}
+	if event := normalizedDelivery(t, run, "issues", "closed"); event.Issue == nil || event.Issue.Number != int64(issue) || event.Sender == nil || event.Sender.Login != "alice" {
+		t.Fatalf("normalized issues.closed = %+v, want alice closing #%d", event, issue)
+	}
+
+	run.ReopenIssue(alice, issue)
+	run.Step()
+	if state := issueProjection(t, run.Effects(), issue).State; state != "open" {
+		t.Fatalf("projected Issue state = %q after reopening, want open", state)
+	}
+	if event := normalizedDelivery(t, run, "issues", "reopened"); event.Issue == nil || event.Issue.Number != int64(issue) {
+		t.Fatalf("normalized issues.reopened = %+v, want #%d", event, issue)
+	}
+	if !inOrder(stub.received, []string{"issues.opened", "issues.closed", "issues.reopened"}) {
+		t.Fatalf("target webhooks = %v, want the close and the reopen in order", stub.received)
+	}
+
+	var states []string
+	for _, mutation := range run.Effects().Mutations {
+		if mutation.Actor == "alice" && mutation.Method == "PATCH" && mutation.Path == repositoryPath("/issues/1") {
+			states = append(states, mutation.Details["state"])
+		}
+	}
+	if !slices.Equal(states, []string{"closed", "open"}) {
+		t.Fatalf("alice's Issue state mutations = %v in %+v, want closed then open", states, run.Effects().Mutations)
+	}
+}
+
+func TestBotCommentIsAuthoredByTheAppsBot(t *testing.T) {
+	var stub *stubTarget
+	run := scenario.New(t, scenario.Config{Target: recordingStub(&stub)})
+	alice := run.User("alice", fakegithub.Write)
+	issue := run.OpenIssue(alice, "Question", "Body")
+
+	run.BotComment(scenario.DeveloperApp, issue, "Not an answer from a human.")
+	run.Step()
+
+	comments := issueProjection(t, run.Effects(), issue).Comments
+	if len(comments) != 1 || comments[0].Author != developerBot || comments[0].Class != fakegithub.CommentUnmarked {
+		t.Fatalf("projected comments = %+v, want one unmarked comment by %s", comments, developerBot)
+	}
+	mutations := run.Effects().Mutations
+	last := mutations[len(mutations)-1]
+	if last.Actor != developerBot || last.Method != "POST" || last.Path != repositoryPath("/issues/1/comments") || last.Details["class"] != string(fakegithub.CommentUnmarked) {
+		t.Fatalf("last mutation = %+v, want the bot's comment", last)
+	}
+
+	var created []fakegithub.Delivery
+	for _, delivery := range run.GitHub().Deliveries() {
+		if delivery.Event == "issue_comment" && delivery.Action == "created" {
+			created = append(created, delivery)
+		}
+	}
+	if len(created) != 1 {
+		t.Fatalf("issue_comment.created deliveries = %d, want one", len(created))
+	}
+	var payload struct {
+		Sender struct {
+			Login string `json:"login"`
+			Type  string `json:"type"`
+		} `json:"sender"`
+		Comment struct {
+			User struct {
+				Login string `json:"login"`
+				Type  string `json:"type"`
+			} `json:"user"`
+		} `json:"comment"`
+	}
+	if err := json.Unmarshal(created[0].Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Sender.Login != developerBot || payload.Sender.Type != "Bot" || payload.Comment.User.Login != developerBot || payload.Comment.User.Type != "Bot" {
+		t.Fatalf("issue_comment.created sender and author = %+v, want the Bot %s", payload, developerBot)
+	}
+	if !slices.Contains(stub.received, "issue_comment.created") {
+		t.Fatalf("target webhooks = %v, want the bot's comment", stub.received)
 	}
 }

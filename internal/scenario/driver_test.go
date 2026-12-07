@@ -72,7 +72,7 @@ package scenario_test
 // fake itself. Deliver and Redeliver return the real Handler's HTTP status.
 // The memory target grants DeveloperApp credentials to the Developer
 // repository authority and ReviewerApp credentials to the Reviewer one.
-// CheckGolden and AssertGolden (with -update) compare transcripts with
+// CheckGolden and AssertGolden (with -scenario.update) compare transcripts with
 // <dir>/<scenario>.golden, testdata/baseline for AssertGolden.
 //
 // Fix round 1 additions. Each fakegithub.Mutation carries Details, its
@@ -84,14 +84,36 @@ package scenario_test
 // object identities allocated for token minting, reads, or unrelated
 // objects. Run also drives CommitDefaultBranch, PushBranch, SubmitReview,
 // and SetCheckRun. The intent vocabulary adds PublishChanges(message), a
-// further publication of the Turn's Change Proposal branch, and Hang(), a
-// terminal intent after which the agent stops responding and its Runtime
-// Process is lost with the Turn unfinished: Step still quiesces, and only
-// lease expiry and the target's platform recovery workers end the Turn. The
+// further publication of the Turn's Change Proposal branch, and terminal
+// intents besides Finish (see fix round 2 for their semantics). The
 // memory target publishes workspace changes as a bot-authored push to the
 // fake, so publish_changes and open_pr produce a real Change Proposal. The
 // scripted agent records Rejected only for a gateway refusal; a transport
 // or authentication failure is reported, never passed off as a refusal.
+//
+// Fix round 2 additions. A script ends with exactly one terminal intent:
+// Finish; Hang(), the agent never answers and the Turn ends through the
+// worker's deadline path with a published PromptErrorDeadline result, no
+// wall clock, no clock advance, and no recovery; Crash(), a Runtime Process
+// transport failure with a published PromptErrorFailure result; or
+// WorkerLost(), the worker abandons the Turn as lease lost and only
+// recovery after lease expiry on the scenario clock ends it (endings_test.go
+// and recovery_test.go). Agent.FailCleanup(err) makes the cleanup of the
+// next scripted Runtime Process fail; execution-worker errors other than
+// the scripted ending reach Step and fail the test. Target has a clock hook,
+// AdvanceClock(d) error, which Run.AdvanceClock calls after moving the
+// scenario clock, so a target with its own durable times (PostgreSQL) can
+// shift lease and available-at times. Run.CloseIssue and Run.ReopenIssue
+// change an Issue's state as a human, and an App changes it with PATCH
+// /repos/{owner}/{repo}/issues/{number} and a "state" field; both emit
+// issues.closed and issues.reopened, record the mutation with Details
+// "state", and show in the projection. Run.BotComment(app, number, body)
+// comments as the App's bot. PUSH mutations carry Details "branch",
+// "before", and "after". The transcript renders commit SHAs symbolically,
+// never as hex, keeping equal commits equal across Pull Request heads,
+// review commits, check runs, and pushes. The memory target's publisher
+// checks the expected branch head before it records a proposed tip or
+// allocates a commit. The golden update flag is -scenario.update.
 
 import (
 	"bytes"
@@ -386,6 +408,15 @@ type stubTarget struct {
 	log         []string
 	queues      [2][]string
 	closed      bool
+	// advances records each clock hook call: its duration and the scenario
+	// clock's instant when the target saw it.
+	advances []string
+}
+
+// AdvanceClock is the target clock hook: it records the shift.
+func (target *stubTarget) AdvanceClock(d time.Duration) error {
+	target.advances = append(target.advances, fmt.Sprintf("%s at %s", d, target.environment.Clock.Now().Format(time.RFC3339)))
+	return nil
 }
 
 func (target *stubTarget) Webhooks() http.Handler {
@@ -434,6 +465,22 @@ func (target *stubTarget) Admissions() []scenario.Admission { return nil }
 func (target *stubTarget) Close() error {
 	target.closed = true
 	return nil
+}
+
+// The clock hook is part of every target.
+var _ = scenario.Target.AdvanceClock
+
+func TestAdvanceClockShiftsTheTargetClock(t *testing.T) {
+	var stub *stubTarget
+	run := scenario.New(t, scenario.Config{Target: recordingStub(&stub)})
+	run.AdvanceClock(30 * time.Minute)
+	run.AdvanceClock(24 * time.Hour)
+
+	// The target sees each shift after the scenario clock moved.
+	want := []string{"30m0s at 2026-01-05T09:30:00Z", "24h0m0s at 2026-01-06T09:30:00Z"}
+	if !slices.Equal(stub.advances, want) {
+		t.Fatalf("target clock hook calls = %v, want %v", stub.advances, want)
+	}
 }
 
 func TestStepDeliversWebhooksAndRunsWorkersRoundRobinUntilQuiescent(t *testing.T) {

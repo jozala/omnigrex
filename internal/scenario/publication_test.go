@@ -150,3 +150,48 @@ func TestSecondPublicationSynchronizesTheChangeProposal(t *testing.T) {
 		t.Fatalf("the coordinator received %v, want the bot's pull_request.synchronize", got)
 	}
 }
+
+// headMismatchScenario pre-creates the Change Proposal branch as a human,
+// so a Turn that publishes it as new expects no branch and finds one, then
+// pushes the branch again as the human and returns that commit's SHA. With
+// publish the Turn calls publish_changes; without, it only finishes.
+func headMismatchScenario(t *testing.T, publish bool) (*scenario.Run, []string, string) {
+	t.Helper()
+	target, tips := tipRecordingProbeTarget()
+	run := scenario.New(t, scenario.Config{Target: target, Files: map[string]string{"README.md": "probe repository\n"}})
+	mallory := run.User("mallory", fakegithub.Write)
+	run.PushBranch(mallory, probeBranch, map[string]string{"squatted.txt": "first\n"})
+	script := []scriptedagent.Intent{scriptedagent.Finish("done", "Nothing to publish.")}
+	if publish {
+		script = []scriptedagent.Intent{scriptedagent.PublishChanges("Probe change"), scriptedagent.Finish("done", "Tried to publish.")}
+	}
+	activate(run, script...)
+	later := run.PushBranch(mallory, probeBranch, map[string]string{"squatted.txt": "second\n"})
+	return run, tips(), later
+}
+
+func TestPublicationChecksTheExpectedHeadBeforeItProposesATip(t *testing.T) {
+	run, tips, later := headMismatchScenario(t, true)
+
+	want := []scriptedagent.Call{{Profile: probeProfile, Tool: mcp.ToolPublishChanges, Status: scriptedagent.ToolError}}
+	if got := run.AgentCalls(); !slices.Equal(got, want) {
+		t.Fatalf("agent calls = %+v, want publish_changes to fail on the unexpected branch head", got)
+	}
+	if len(tips) != 0 {
+		t.Fatalf("proposed publication tips = %v, want none for a publication whose expected head does not hold", tips)
+	}
+	if pushes := branchPushes(t, run, probeBranch); len(pushes) != 2 || pushes[0].Sender.Login != "mallory" || pushes[1].Sender.Login != "mallory" {
+		t.Fatalf("pushes of %s = %+v, want only mallory's", probeBranch, pushes)
+	}
+
+	// Commit SHAs follow the order of every commit the fake stores, so a
+	// commit allocated for the rejected publication would change the SHA
+	// of mallory's later commit.
+	_, controlTips, controlLater := headMismatchScenario(t, false)
+	if len(controlTips) != 0 {
+		t.Fatalf("control proposed tips = %v, want none", controlTips)
+	}
+	if later != controlLater {
+		t.Fatalf("a later commit is %s after the rejected publication and %s without it: the publication allocated a commit", later, controlLater)
+	}
+}

@@ -1,13 +1,13 @@
 package scenario_test
 
 // The memory target registers the platform's maintenance workers: an
-// execution whose agent hangs and whose Runtime Process is lost stays
-// unfinished, and once the clock passes its lease, expired-execution
-// recovery and the stale-runtime stop worker end the Turn with a recovery
-// result that the coordinator consumes.
+// execution whose worker loses it (WorkerLost) stays unfinished, and once
+// the clock passes its lease, expired-execution recovery and the
+// stale-runtime stop worker end the Turn with a recovery result that the
+// coordinator consumes.
 
 import (
-	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,31 +15,35 @@ import (
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
+// turnEndings returns the probe's Turn-ending labels of Issue number: every
+// probe:turn-* label.
+func turnEndings(t *testing.T, run *scenario.Run, number int) []string {
+	t.Helper()
+	var labels []string
+	for _, label := range issueProjection(t, run.Effects(), number).Labels {
+		if strings.HasPrefix(label, "probe:turn-") {
+			labels = append(labels, label)
+		}
+	}
+	return labels
+}
+
 func TestAbandonedTurnIsRecoveredAfterItsLeaseExpires(t *testing.T) {
 	run := scenario.New(t, scenario.Config{Target: probeTarget()})
-	issue := activate(run, scriptedagent.Comment("Probe agent reporting."), scriptedagent.Hang())
+	issue := activate(run, scriptedagent.Comment("Probe agent reporting."), scriptedagent.WorkerLost())
 
-	ended := func() []string {
-		var labels []string
-		for _, label := range issueProjection(t, run.Effects(), issue).Labels {
-			if label == "probe:turn-finished" || label == "probe:turn-failed" || label == "probe:turn-recovered" {
-				labels = append(labels, label)
-			}
-		}
-		return labels
-	}
-	if got := ended(); len(got) != 0 {
-		t.Fatalf("Turn ended with %v while its agent hangs inside its lease", got)
+	if got := turnEndings(t, run, issue); len(got) != 0 {
+		t.Fatalf("Turn ended with %v while its lost execution is inside its lease", got)
 	}
 	run.Step()
-	if got := ended(); len(got) != 0 {
+	if got := turnEndings(t, run, issue); len(got) != 0 {
 		t.Fatalf("Turn ended with %v before its lease expired", got)
 	}
 
 	// A day is longer than any execution lease of the target.
 	run.AdvanceClock(24 * time.Hour)
 	run.Step()
-	if got := ended(); !slices.Equal(got, []string{"probe:turn-recovered"}) {
+	if got := turnEndings(t, run, issue); len(got) != 1 || got[0] != "probe:turn-recovered" {
 		t.Fatalf("Turn endings = %v after the lease expired, want platform recovery", got)
 	}
 	if admissions := run.Effects().Admissions; len(admissions) != 1 {

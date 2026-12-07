@@ -10,9 +10,12 @@ package scenario_test
 // submits one Turn request whose identity derives from the delivery, and
 // schedules a reminder comment due probeReminderDelay later on the scenario
 // clock. It consumes each Turn result through the neutral result delivery
-// and labels the Issue probe:turn-finished when the prompt completed, or
-// probe:turn-recovered when platform recovery ended the Turn. It records
-// every delivery it receives with its sender. It deliberately does not
+// and labels the Issue probe:turn-finished when the prompt completed,
+// probe:turn-recovered when platform recovery ended the Turn, or
+// probe:turn-<classification> after a published prompt error, such as
+// probe:turn-deadline and probe:turn-failure. It records every delivery it
+// receives with its sender and every proposed publication tip its Turns'
+// registration ports accept. It deliberately does not
 // deduplicate deliveries itself, so a replay that reached it would change
 // the effects.
 //
@@ -64,6 +67,13 @@ func probeTarget() scenario.TargetFactory { return probeTargetOf(false, nil) }
 func publishingProbeTarget() (scenario.TargetFactory, func() []string) {
 	var probe *probeCoordinator
 	return probeTargetOf(true, &probe), func() []string { return probe.receivedDeliveries() }
+}
+
+// tipRecordingProbeTarget returns the publishing probe's target and the
+// proposed publication tips its Turns' registration ports accepted.
+func tipRecordingProbeTarget() (scenario.TargetFactory, func() []string) {
+	var probe *probeCoordinator
+	return probeTargetOf(true, &probe), func() []string { return probe.proposedTips() }
 }
 
 func probeTargetOf(publishing bool, created **probeCoordinator) scenario.TargetFactory {
@@ -119,6 +129,15 @@ type probeCoordinator struct {
 	sessions  map[int64]string
 	reminders []*probeReminder
 	received  []string
+	tips      []string
+}
+
+// proposedTips returns every proposed publication tip the probe's
+// registration ports accepted, in order.
+func (probe *probeCoordinator) proposedTips() []string {
+	probe.mutex.Lock()
+	defer probe.mutex.Unlock()
+	return slices.Clone(probe.tips)
 }
 
 // receivedDeliveries returns "event.action sender/type" of every delivery
@@ -226,6 +245,8 @@ func (probe *probeCoordinator) consumeResult(ctx context.Context) (bool, error) 
 		label = "probe:turn-finished"
 	} else if result.Technical.Recovery != nil {
 		label = "probe:turn-recovered"
+	} else if classification := result.Technical.PromptError; classification != "" {
+		label = "probe:turn-" + strings.ToLower(string(classification))
 	}
 	token, err := probe.token(ctx)
 	if err != nil {
@@ -414,7 +435,7 @@ func (hooks *probeHooks) RegisterCapabilities(expiresAt time.Time) (turnexecutio
 	}
 	registration, err := application.probe.ports.Gateway.Register(mcp.TokenScope{
 		Ledger: application.claimed.Ledger, AllowedTools: grant, ExpiresAt: expiresAt, Context: scope,
-		Ports: probeTurnPorts{authority: application.claimed.Ledger.Authority()},
+		Ports: probeTurnPorts{authority: application.claimed.Ledger.Authority(), probe: application.probe},
 	})
 	return turnexecution.CapabilityRegistration{Registration: registration, Grant: grant}, err
 }
@@ -431,10 +452,18 @@ func (hooks *probeHooks) Materialize(_ context.Context, materialization turnexec
 }
 
 // probeTurnPorts are the registration ports the GitHub group needs for
-// publish_changes. The probe keeps no publication recovery state, so the
-// proposed tip is accepted without being recorded.
-type probeTurnPorts struct{ authority execution.TurnAuthority }
+// publish_changes. The probe keeps no publication recovery state: it accepts
+// every proposed tip and only remembers it for assertions.
+type probeTurnPorts struct {
+	authority execution.TurnAuthority
+	probe     *probeCoordinator
+}
 
 func (ports probeTurnPorts) Authority() execution.TurnAuthority { return ports.authority }
 
-func (probeTurnPorts) RecordProposedPublicationTip(context.Context, string, string) error { return nil }
+func (ports probeTurnPorts) RecordProposedPublicationTip(_ context.Context, _ string, tip string) error {
+	ports.probe.mutex.Lock()
+	defer ports.probe.mutex.Unlock()
+	ports.probe.tips = append(ports.probe.tips, tip)
+	return nil
+}
