@@ -7,9 +7,17 @@ package scriptedagent_test
 // calls EnsureKeyStopped or EnsureKeyAbsent for the key of a live Turn,
 // such as from a hook that lets the target act while the Turn is live, the
 // prompt performs none of its remaining intents and ends with ErrStopped,
-// which wraps agent.ErrTransport like a crash. A stopped prompt is a
-// scripted ending, never a script failure: Err stays nil and
-// OnlyScriptedEnding holds. Stopping another key changes nothing.
+// which wraps agent.ErrTransport like a crash. A stopped prompt is never a
+// script failure, so Err stays nil, but neither is it a scripted ending on
+// its own: OnlyScriptedEnding does not hold for it, because only the target
+// knows whether it stopped the Turn itself, such as for a closure, and a
+// stop it did not cause must fail the Step. Stopping another key changes
+// nothing.
+//
+// StopLiveTurn(ctx) stops the Runtime Process of the live Turn whose hook
+// received ctx as an external removal would, such as an operator removing
+// its container, without the target asking for it. Outside a hook's
+// context it returns an error.
 
 import (
 	"context"
@@ -83,8 +91,8 @@ func TestStoppingALiveTurnEndsItsPrompt(t *testing.T) {
 			if err := scripted.Err(); err != nil {
 				t.Fatalf("Err() = %v, want a stopped prompt to be no script failure", err)
 			}
-			if !scriptedagent.OnlyScriptedEnding(err) {
-				t.Fatalf("OnlyScriptedEnding(%v) = false, want a stop to be a scripted ending", err)
+			if scriptedagent.OnlyScriptedEnding(err) {
+				t.Fatalf("OnlyScriptedEnding(%v) = true, want a stop to be the target's to accept", err)
 			}
 		})
 	}
@@ -103,5 +111,27 @@ func TestStoppingAnotherKeyLeavesTheLiveTurnRunning(t *testing.T) {
 				t.Fatalf("calls = %+v, want both comments", got)
 			}
 		})
+	}
+}
+
+func TestStopLiveTurnStopsTheTurnOfTheHook(t *testing.T) {
+	stopFromHook := func(_ *scriptedagent.Runtime, ctx context.Context, _ execution.Key) error {
+		return scriptedagent.StopLiveTurn(ctx)
+	}
+	scripted, _, err := promptStoppedBy(t, liveKey, stopFromHook)
+	if !errors.Is(err, scriptedagent.ErrStopped) {
+		t.Fatalf("Prompt() error = %v, want ErrStopped", err)
+	}
+	if got := scripted.Calls(); len(got) != 1 {
+		t.Fatalf("calls = %+v, want only the comment before the stop", got)
+	}
+	if err := scripted.Err(); err != nil {
+		t.Fatalf("Err() = %v, want no script failure", err)
+	}
+}
+
+func TestStopLiveTurnNeedsAHookContext(t *testing.T) {
+	if err := scriptedagent.StopLiveTurn(context.Background()); err == nil {
+		t.Fatal("StopLiveTurn() outside a hook succeeded, want an error")
 	}
 }

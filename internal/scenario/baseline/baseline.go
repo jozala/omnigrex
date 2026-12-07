@@ -457,28 +457,48 @@ type Divergence struct {
 	Normalize   func(transcript []byte) []byte
 }
 
-// Divergences is the divergence map as code, in the map's order.
-var Divergences = []Divergence{
-	{ID: "Binding label", Description: "A coordinator starts work with the start label of its Setup."},
-	{ID: "Comment text", Description: "Transcripts compare comments by author, target, and marker class, never by text."},
-	{ID: "`omnigrex:run` actor-check gap", Description: "Legacy accepts omnigrex:run from any actor; later coordinators require write permission."},
-	{ID: "Stage names", Description: "Admissions name the Stages of the coordinator's Definition."},
-	{ID: "`omnigrex:run` as both start and resume label", Description: "Legacy resumes with its start label."},
-	{ID: "State labels on the Change Proposal", Description: "Legacy mirrors its Workflow state label on the Change Proposal."},
-	{ID: "Wait labels and edited progress comments", Description: "Legacy presents CI and input waits with wait labels and edited progress comments."},
-	{ID: "Assessing human input before handing off", Description: "Legacy Developers assess answers and resolve questions before their terminal tool."},
-	{ID: "No separate CI Stage", Description: "Legacy waits for CI inside its review Stage."},
-	{ID: "Change Proposal left open on closure", Description: "Legacy leaves the Change Proposal open when the Issue closes."},
-	{ID: "Comment wording, count, and placement", Description: "Each coordinator decides which comments it posts and where."},
-	{ID: "Repository label provisioning", Description: "Legacy creates its repository labels on first use."},
-	{ID: "Repeated PR-ready label reapplication", Description: "Legacy removes and re-adds omnigrex:pr-ready on every reconcile in the PR-ready state."},
-	{ID: "Infrastructure retry count", Description: "Legacy retries a crashed Runtime Process once."},
+// Divergences returns the divergence map as code, in the map's order, as a
+// fresh slice on every call, so no caller can change the reviewed waivers.
+// Every entry is declared here; the normalizers of the mechanical waivers
+// are dropCommentEdits, dropLabelProvisioning, and dropPRReadyReapplication:
+//
+//   - dropCommentEdits drops every comment edit, a PATCH of
+//     /repos/{owner}/{repo}/issues/comments, and nothing else.
+//   - dropLabelProvisioning drops every repository label creation, a POST
+//     of /repos/{owner}/{repo}/labels, and nothing else.
+//   - dropPRReadyReapplication drops only removals of omnigrex:pr-ready
+//     from an Issue or Pull Request that the same actor re-adds to it later
+//     in the same run of its consecutive label mutations, together with that
+//     re-addition. Every other label mutation stays, including an addition
+//     of omnigrex:pr-ready that is later removed.
+//
+// Each normalizer numbers the remaining mutations consecutively from 1 and
+// leaves the other sections unchanged.
+func Divergences() []Divergence {
+	return []Divergence{
+		{ID: "Binding label", Description: "A coordinator starts work with the start label of its Setup."},
+		{ID: "Comment text", Description: "Transcripts compare comments by author, target, and marker class, never by text."},
+		{ID: "`omnigrex:run` actor-check gap", Description: "Legacy accepts omnigrex:run from any actor; later coordinators require write permission."},
+		{ID: "Stage names", Description: "Admissions name the Stages of the coordinator's Definition."},
+		{ID: "`omnigrex:run` as both start and resume label", Description: "Legacy resumes with its start label."},
+		{ID: "State labels on the Change Proposal", Description: "Legacy mirrors its Workflow state label on the Change Proposal."},
+		{ID: "Wait labels and edited progress comments", Description: "Legacy presents CI and input waits with wait labels and edited progress comments.", Normalize: dropCommentEdits},
+		{ID: "Assessing human input before handing off", Description: "Legacy Developers assess answers and resolve questions before their terminal tool."},
+		{ID: "No separate CI Stage", Description: "Legacy waits for CI inside its review Stage."},
+		{ID: "Change Proposal left open on closure", Description: "Legacy leaves the Change Proposal open when the Issue closes."},
+		{ID: "Comment wording, count, and placement", Description: "Each coordinator decides which comments it posts and where."},
+		{ID: "Repository label provisioning", Description: "Legacy creates its repository labels on first use.", Normalize: dropLabelProvisioning},
+		{ID: "Repeated PR-ready label reapplication", Description: "Legacy removes and re-adds omnigrex:pr-ready on every reconcile in the PR-ready state.", Normalize: dropPRReadyReapplication},
+		{ID: "Infrastructure retry count", Description: "Legacy retries a crashed Runtime Process once."},
+		{ID: "Review-loop budget", Description: "Legacy hands off on the third change request, after two fixes."},
+		{ID: "Review as a fix Turn input", Description: "Legacy fix Turns do not reference the review that requested the changes."},
+	}
 }
 
 // Normalize applies the normalizer of every Divergence that has one, in
 // Divergences order, to transcript.
 func Normalize(transcript []byte) []byte {
-	for _, divergence := range Divergences {
+	for _, divergence := range Divergences() {
 		if divergence.Normalize != nil {
 			transcript = divergence.Normalize(transcript)
 		}

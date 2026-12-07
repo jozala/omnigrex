@@ -393,9 +393,14 @@ func answerCommentID(t *testing.T, run *scenario.Run) int64 {
 
 // activation-to-pr: one Developer Turn on the Issue alone opens the Change
 // Proposal as the Developer App from omnigrex/issue-1 and hands it to review
-// with a summary comment on it. The Developer App consumed omnigrex:run. The
-// Issue and the Change Proposal are reviewing and waiting for CI, which never
-// reports, so no Reviewer Turn is admitted.
+// with a summary comment on it. The activation's label reconcile, which the
+// label worker converges to the current Workflow state, completes before
+// the Turn acts, as in production, where the label worker polls about once
+// a second and a Turn takes minutes: the Developer App adds
+// omnigrex:developing to the Issue and consumes omnigrex:run before it
+// pushes or opens the Change Proposal. The Issue and the Change Proposal
+// end reviewing and waiting for CI, which never reports, so no Reviewer
+// Turn is admitted.
 func checkActivationToPR(t *testing.T, run *scenario.Run) {
 	effects := run.Effects()
 	admissions := wantTurns(t, effects, developerTurn)
@@ -417,8 +422,15 @@ func checkActivationToPR(t *testing.T, run *scenario.Run) {
 		t.Errorf("Issue state = %q, want open", issue.State)
 	}
 	wantStateOnBoth(t, effects, reviewingLabel, true)
-	if lastOf(effects, labelRemoved(developerBot, legacyIssue, runLabel)) < 0 {
-		t.Errorf("the Developer App never removed %s from the Issue", runLabel)
+	firstPush := firstAfter(effects, -1, func(mutation fakegithub.Mutation) bool {
+		return mutation.Method == "PUSH" && mutation.Actor == developerBot
+	})
+	opened := firstAfter(effects, -1, pullOpened)
+	developing := firstAfter(effects, -1, labelAddedBy(developerBot, legacyIssue, developingLabel))
+	consumed := firstAfter(effects, -1, labelRemoved(developerBot, legacyIssue, runLabel))
+	if developing < 0 || consumed < 0 || firstPush < 0 || opened < 0 || developing > firstPush || consumed > firstPush {
+		t.Errorf("mutation order: %s added %d, %s removed %d, first push %d, Change Proposal opened %d; want the activation's labels before the Turn's first push",
+			developingLabel, developing+1, runLabel, consumed+1, firstPush+1, opened+1)
 	}
 }
 
@@ -700,8 +712,10 @@ func checkNonUserCommentNotAnAnswer(t *testing.T, run *scenario.Run) {
 // live, and legacy handled the closure while the Turn still ran: the
 // closure stopped the Turn's mutation admission and its Runtime Process, so
 // the Turn's hand-off to review never took effect. After the closure no
-// Omnigrex App posts or edits a comment and nothing adds a review, CI wait,
-// or PR-ready label; no further Turn is admitted and no review submitted.
+// Omnigrex App posts or edits a comment and nothing adds a developing,
+// review, CI wait, PR-ready, or needs-human label: the activation's
+// developing label was applied before the Turn acted and is only removed
+// after the closure; no further Turn is admitted and no review submitted.
 // The Workflow settled the closure and removed its labels from the Issue
 // and the Change Proposal, which stays open (DIVERGENCES.md, Change
 // Proposal left open on closure).
@@ -739,7 +753,7 @@ func checkClosureMidActivity(t *testing.T, run *scenario.Run) {
 			if commentPosted(mutation.Actor, number)(mutation) {
 				t.Errorf("mutation %d %+v posts a comment after the closure (mutation %d)", index+1, mutation, closed+1)
 			}
-			for _, label := range []string{reviewingLabel, waitingForCI, prReadyLabel, needsHumanLabel} {
+			for _, label := range []string{developingLabel, reviewingLabel, waitingForCI, prReadyLabel, needsHumanLabel} {
 				if labelAdded(number, label)(mutation) {
 					t.Errorf("mutation %d %+v adds %s after the closure (mutation %d)", index+1, mutation, label, closed+1)
 				}
@@ -801,4 +815,31 @@ func checkInfraRetryLimit(t *testing.T, run *scenario.Run) {
 		t.Errorf("Issue comments = %+v, want the one Human Handoff comment %+v", issue.Comments, want)
 	}
 	wantState(t, "Issue", issue.Labels, needsHumanLabel)
+}
+
+// A stop the legacy coordinator did not cause is no scripted ending: when
+// the Runtime Process of a live Turn disappears without a closure, as if an
+// operator removed its container, the execution worker's error reaches Step
+// and fails the scenario instead of being absorbed like the closure's stop.
+func TestLegacyFailsTheStepOnAStopWithoutClosure(t *testing.T) {
+	recorder := &fatalRecorder{TB: t}
+	unstopped := scenario.Scenario{
+		Name:  "stop-without-closure",
+		Files: baselineScenario(t, "activation-to-pr").Files,
+		Play: func(run *scenario.Run) {
+			maintainer := run.User(baseline.Maintainer, fakegithub.Write)
+			issue := run.OpenIssue(maintainer, "Add a greeting", "Add a file with a friendly greeting.")
+			run.Script(baseline.Developer,
+				scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting."),
+				scriptedagent.Hook(scriptedagent.StopLiveTurn),
+				scriptedagent.Finish(baseline.OutcomePublished, "Added the greeting."),
+			)
+			run.AddLabel(maintainer, issue, legacySetup.StartLabel)
+			run.Step()
+		},
+	}
+	failure := recorder.failureOf(func() { scenario.Play(recorder, unstopped, legacytarget.New(t)) })
+	if !strings.Contains(failure, scriptedagent.ErrStopped.Error()) {
+		t.Fatalf("Step failure = %q, want the unexplained stop %q to fail the Step", failure, scriptedagent.ErrStopped)
+	}
 }
