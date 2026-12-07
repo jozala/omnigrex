@@ -2,6 +2,9 @@ package scenario
 
 import (
 	"bytes"
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"maps"
 	"slices"
@@ -32,10 +35,60 @@ func (symbols commitSymbols) of(sha string) string {
 	return symbol
 }
 
+// identitySymbols names the review and answer ids of a transcript in order
+// of first appearance, one sequence per kind: review-1, answer-1, and so on.
+type identitySymbols map[InputKind]map[int64]string
+
+func (symbols identitySymbols) of(kind InputKind, id int64) string {
+	byID := symbols[kind]
+	if byID == nil {
+		byID = map[int64]string{}
+		symbols[kind] = byID
+	}
+	symbol, found := byID[id]
+	if !found {
+		symbol = fmt.Sprintf("%s-%d", kind, len(byID)+1)
+		byID[id] = symbol
+	}
+	return symbol
+}
+
+// inputDigest is the SHA-256, in lowercase hex, of the canonical symbolized
+// list of inputs. Each reference is symbolized: commits by the transcript's
+// commit symbols and review and answer ids by identity symbols. The list is
+// canonical: references are symbolized in a fixed order and sorted, so the
+// order a coordinator lists them in never matters and the digest never
+// depends on raw SHAs or allocated ids, only on which references are equal.
+func inputDigest(inputs []Input, commits commitSymbols, identities identitySymbols) string {
+	ordered := slices.SortedFunc(slices.Values(inputs), func(left, right Input) int {
+		return cmp.Or(cmp.Compare(left.Kind, right.Kind), cmp.Compare(left.Number, right.Number),
+			cmp.Compare(left.ID, right.ID), cmp.Compare(left.Commit, right.Commit))
+	})
+	references := make([]string, 0, len(ordered))
+	for _, input := range ordered {
+		var reference string
+		switch input.Kind {
+		case InputIssue:
+			reference = fmt.Sprintf("issue #%d", input.Number)
+		case InputPullRequest:
+			reference = fmt.Sprintf("pull_request #%d at %s", input.Number, commits.of(input.Commit))
+		case InputReview, InputAnswer:
+			reference = identities.of(input.Kind, input.ID)
+		default:
+			reference = fmt.Sprintf("unknown %q", input.Kind)
+		}
+		references = append(references, reference)
+	}
+	slices.Sort(references)
+	digest := sha256.Sum256([]byte(strings.Join(references, "\n")))
+	return hex.EncodeToString(digest[:])
+}
+
 // transcript serializes effects canonically: one section per kind of effect
 // in a fixed order, one line per effect with mutation details in key order,
 // labels, check names, and detail values quoted, and commits named by
-// commitSymbols. Equal effects always serialize to equal bytes.
+// commitSymbols. Each admission renders the digest of its inputs, see
+// inputDigest. Equal effects always serialize to equal bytes.
 func transcript(effects Effects) []byte {
 	var out bytes.Buffer
 	symbols := commitSymbols{}
@@ -60,9 +113,10 @@ func transcript(effects Effects) []byte {
 	}
 
 	section("admissions", len(effects.Admissions) == 0)
+	identities := identitySymbols{}
 	for index, admission := range effects.Admissions {
 		fmt.Fprintf(&out, "  %d. profile=%s role=%s stage=%s input=%s\n", index+1,
-			admission.Profile, admission.Role, admission.Stage, admission.InputDigest)
+			admission.Profile, admission.Role, admission.Stage, inputDigest(admission.Inputs, symbols, identities))
 	}
 
 	section("issues", len(effects.GitHub.Issues) == 0)

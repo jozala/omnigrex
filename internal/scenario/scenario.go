@@ -10,6 +10,8 @@
 // target's workers to quiescence without sleeping. Scenarios assert only
 // Effects: the semantic projection of the fake, its ordered mutation log, and
 // the Turn admissions of the target, serialized canonically by Transcript.
+// An admission's inputs are digested by the driver over their symbolized,
+// canonical references, never by the target.
 package scenario
 
 import (
@@ -84,8 +86,48 @@ func (clock *Clock) Advance(d time.Duration) {
 }
 
 // Admission describes one Turn a target admitted: its Agent Profile, Role,
-// Stage, and the digest of its inputs.
-type Admission struct{ Profile, Role, Stage, InputDigest string }
+// Stage, and references to its inputs. The driver, not the target, digests
+// the inputs (see Transcript), so coordinators whose Turns name the same
+// inputs produce equal digests.
+type Admission struct {
+	Profile, Role, Stage string
+	Inputs               []Input
+}
+
+// InputKind is the kind of one Turn input reference.
+type InputKind string
+
+const (
+	InputIssue       InputKind = "issue"
+	InputPullRequest InputKind = "pull_request"
+	InputReview      InputKind = "review"
+	InputAnswer      InputKind = "answer"
+)
+
+// Input references one input of an admitted Turn: an Issue or Pull Request
+// by number, a Pull Request at its head commit, or a review or human answer
+// by its GitHub id. Build it with IssueInput, PullRequestInput, ReviewInput,
+// or AnswerInput.
+type Input struct {
+	Kind   InputKind
+	Number int
+	Commit string
+	ID     int64
+}
+
+// IssueInput references the Issue number.
+func IssueInput(number int) Input { return Input{Kind: InputIssue, Number: number} }
+
+// PullRequestInput references the Pull Request number at head, a commit SHA.
+func PullRequestInput(number int, head string) Input {
+	return Input{Kind: InputPullRequest, Number: number, Commit: head}
+}
+
+// ReviewInput references the submitted review with GitHub id.
+func ReviewInput(id int64) Input { return Input{Kind: InputReview, ID: id} }
+
+// AnswerInput references the human answer comment with GitHub id.
+func AnswerInput(id int64) Input { return Input{Kind: InputAnswer, ID: id} }
 
 // Target is a system under test. Webhooks is its real webhook endpoint,
 // Workers its deterministic units of work in stepping order, Admissions its
@@ -207,6 +249,14 @@ func (run *Run) AddLabel(user fakegithub.User, number int, label string) {
 	run.t.Helper()
 	if err := run.github.AddLabel(user, number, label); err != nil {
 		run.t.Fatalf("scenario: add label: %v", err)
+	}
+}
+
+// RemoveLabel removes label from the Issue or Pull Request number as user.
+func (run *Run) RemoveLabel(user fakegithub.User, number int, label string) {
+	run.t.Helper()
+	if err := run.github.RemoveLabel(user, number, label); err != nil {
+		run.t.Fatalf("scenario: remove label: %v", err)
 	}
 }
 

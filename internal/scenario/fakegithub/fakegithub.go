@@ -393,6 +393,27 @@ func (server *Server) AddLabel(user User, number int, label string) error {
 	return nil
 }
 
+// RemoveLabel removes label from the Issue or Pull Request number as user,
+// as DELETE /repos/{owner}/{repo}/issues/{number}/labels/{name} does. An
+// absent label is an error and changes nothing.
+func (server *Server) RemoveLabel(user User, number int, label string) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	actor, err := server.human(user)
+	if err != nil {
+		return err
+	}
+	target := server.items[number]
+	if target == nil {
+		return fmt.Errorf("fakegithub: no Issue or Pull Request #%d", number)
+	}
+	if !server.removeLabel(actor, target, label) {
+		return fmt.Errorf("fakegithub: #%d has no label %q", number, label)
+	}
+	server.logMutation(actor, http.MethodDelete, server.repositoryPath(fmt.Sprintf("/issues/%d/labels/%s", number, label)), map[string]string{"labels": label})
+	return nil
+}
+
 // Comment comments on the Issue or Pull Request number as user.
 func (server *Server) Comment(user User, number int, body string) error {
 	server.mutex.Lock()

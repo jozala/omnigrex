@@ -2,9 +2,11 @@
 // driver. It is test support and never imported by production code.
 //
 // Scenarios script what an agent does in one Turn with the portable intent
-// vocabulary (Comment, OpenChangeProposal, PublishChanges) and one terminal
-// intent (Finish, Hang, Crash, WorkerLost). A target binds the vocabulary to
-// MCP tool calls of its own coordinator (Binding). The Runtime replaces Pi as
+// vocabulary (Comment, OpenChangeProposal, PublishChanges, AssessInput), the
+// Hook intent that acts while the Turn is live, and one terminal intent
+// (Finish, Hang, Crash, WorkerLost). A target binds the vocabulary to MCP
+// tool calls of its own coordinator (Binding), given the Turn's Agent
+// Profile and prompt. The Runtime replaces Pi as
 // the Runtime Process backend below the real Launcher: when a Turn is
 // prompted, its connection takes the next script queued for the Turn's Agent
 // Profile, issues each bound tool call through the real MCP gateway with the
@@ -31,16 +33,20 @@ const (
 	KindComment            Kind = "comment"
 	KindOpenChangeProposal Kind = "open_change_proposal"
 	KindPublishChanges     Kind = "publish_changes"
+	KindAssessInput        Kind = "assess_input"
+	KindHook               Kind = "hook"
 	KindFinish             Kind = "finish"
 	KindHang               Kind = "hang"
 	KindCrash              Kind = "crash"
 	KindWorkerLost         Kind = "worker_lost"
 )
 
-// Intent is one portable step of a scripted Turn.
+// Intent is one portable step of a scripted Turn. Action is the action of
+// a Hook.
 type Intent struct {
 	Kind                          Kind
 	Body, Title, Outcome, Summary string
+	Action                        func(context.Context) error
 }
 
 // Comment comments body on the Turn's Work Item.
@@ -54,6 +60,17 @@ func OpenChangeProposal(title, body string) Intent {
 // PublishChanges publishes the Turn's workspace changes to its Change
 // Proposal branch again, with message.
 func PublishChanges(message string) Intent { return Intent{Kind: KindPublishChanges, Body: message} }
+
+// AssessInput assesses every human input delivered to the Turn with
+// explanation and resolves the clarification questions those inputs answer.
+// The target's binding learns the inputs from the Turn's prompt.
+func AssessInput(explanation string) Intent { return Intent{Kind: KindAssessInput, Body: explanation} }
+
+// Hook runs action while the Turn is live, between the intents around it,
+// such as a human closing the Issue in the middle of a Turn. It binds to no
+// tool call: the scripted agent runs action itself. A failing action fails
+// the prompt as a script failure, and the intents after it do not run.
+func Hook(action func(context.Context) error) Intent { return Intent{Kind: KindHook, Action: action} }
 
 // Finish completes the prompt; the Turn's result is its response.
 func Finish(outcome, summary string) Intent {
@@ -112,9 +129,18 @@ type ToolCall struct {
 	Arguments map[string]any
 }
 
-// Binding binds one intent to the tool calls of a target's coordinator. An
-// intent may bind to no call.
-type Binding func(Intent) ([]ToolCall, error)
+// Turn is the scripted Turn a Binding binds for: its Agent Profile and the
+// exact prompt it was given. A real agent learns the identities it must
+// name, such as the human inputs delivered to it, from its prompt; so does a
+// binding.
+type Turn struct {
+	Profile string
+	Prompt  string
+}
+
+// Binding binds one intent of turn to the tool calls of a target's
+// coordinator. An intent may bind to no call.
+type Binding func(turn Turn, intent Intent) ([]ToolCall, error)
 
 // Status is the gateway's answer to one tool call.
 type Status string
@@ -161,7 +187,11 @@ func (agent *Agent) Queue(profile string, intents []Intent) error {
 	for index, intent := range intents {
 		terminal := false
 		switch intent.Kind {
-		case KindComment, KindOpenChangeProposal, KindPublishChanges:
+		case KindComment, KindOpenChangeProposal, KindPublishChanges, KindAssessInput:
+		case KindHook:
+			if intent.Action == nil {
+				return errors.New("scriptedagent: a hook needs an action")
+			}
 		case KindFinish, KindHang, KindCrash, KindWorkerLost:
 			terminal = true
 		default:

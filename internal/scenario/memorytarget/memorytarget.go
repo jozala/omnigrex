@@ -208,8 +208,8 @@ func (target *target) processDelivery(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-func (target *target) bindIntent(intent scriptedagent.Intent) ([]scriptedagent.ToolCall, error) {
-	return target.intents(intent)
+func (target *target) bindIntent(turn scriptedagent.Turn, intent scriptedagent.Intent) ([]scriptedagent.ToolCall, error) {
+	return target.intents(turn, intent)
 }
 
 // profileOf resolves the Agent Profile of an admitted Turn.

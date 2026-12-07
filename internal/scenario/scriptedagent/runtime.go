@@ -214,7 +214,7 @@ func (connection *connection) Cancel(context.Context) error            { return 
 func (connection *connection) Close() error                            { return nil }
 
 // Prompt performs the next script of the Turn's Agent Profile and completes.
-func (connection *connection) Prompt(ctx context.Context, _ string, _ agentevent.Sink) (agent.Outcome, error) {
+func (connection *connection) Prompt(ctx context.Context, prompt string, _ agentevent.Sink) (agent.Outcome, error) {
 	scripted := connection.runtime.agent
 	profile, err := connection.runtime.config.Profile(connection.key)
 	if err != nil {
@@ -227,11 +227,18 @@ func (connection *connection) Prompt(ctx context.Context, _ string, _ agentevent
 	if err := connection.initialize(ctx); err != nil {
 		return agent.Outcome{Status: agent.Unknown}, scripted.fail(err)
 	}
+	turn := Turn{Profile: profile, Prompt: prompt}
 	for _, intent := range intents {
 		if ending, found := endings[intent.Kind]; found {
 			return agent.Outcome{Admitted: true, Status: agent.Unknown}, ending
 		}
-		calls, err := connection.runtime.config.Intents(intent)
+		if intent.Kind == KindHook {
+			if err := intent.Action(ctx); err != nil {
+				return agent.Outcome{Admitted: true, Status: agent.Unknown}, scripted.fail(fmt.Errorf("scriptedagent: hook: %w", err))
+			}
+			continue
+		}
+		calls, err := connection.runtime.config.Intents(turn, intent)
 		if err != nil {
 			return agent.Outcome{Admitted: true, Status: agent.Unknown}, scripted.fail(fmt.Errorf("scriptedagent: bind %s intent: %w", intent.Kind, err))
 		}
