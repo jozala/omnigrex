@@ -179,6 +179,37 @@ func TestHandlerDurablyAcceptsUnsupportedEventWithoutParsingPayload(t *testing.T
 	}
 }
 
+func TestHandlerRecordsTheActionOfOtherAuthenticatedEvents(t *testing.T) {
+	const secret = "webhook-secret"
+	for _, tc := range []struct {
+		event, body, action string
+	}{
+		{"check_run", `{"action":"completed","check_run":{"id":1},"repository":"not validated"}`, "completed"},
+		{"push", `{"ref":"refs/heads/main","repository":{"id":9123}}`, ""},
+		{"check_suite", `{"action":7}`, ""},
+	} {
+		inbox := &recordingInbox{inserted: true}
+		handler, err := webhook.NewHandler([]byte(secret), inbox, nil)
+		if err != nil {
+			t.Fatalf("NewHandler() error = %v", err)
+		}
+		request := signedRequest([]byte(tc.body), secret)
+		request.Header.Set("X-GitHub-Delivery", validDeliveryID())
+		request.Header.Set("X-GitHub-Event", tc.event)
+		response := httptest.NewRecorder()
+
+		handler.ServeHTTP(response, request)
+
+		if response.Code != http.StatusAccepted || inbox.calls != 1 {
+			t.Fatalf("%s webhook = status %d, writes %d; want 202, 1", tc.event, response.Code, inbox.calls)
+		}
+		delivery := inbox.deliveries[0]
+		if delivery.EventName != tc.event || delivery.Action != tc.action || delivery.RepositoryID != 0 || delivery.IssueNumber != 0 || string(delivery.Payload) != tc.body {
+			t.Errorf("%s delivery = %#v, want action %q and no validated identity", tc.event, delivery, tc.action)
+		}
+	}
+}
+
 func TestHandlerOnlyAcceptsPost(t *testing.T) {
 	inbox := &recordingInbox{}
 	handler, err := webhook.NewHandler([]byte("webhook-secret"), inbox, nil)
