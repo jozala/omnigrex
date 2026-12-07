@@ -49,7 +49,8 @@ The configurable coordinator applies an optional Stage status label and the labe
 This is acceptable, because state presentation is configurable (plan section 3.11), and the template decides in F2 which labels it mirrors.
 It affects every scenario that opens a Change Proposal, which is every scenario except `blocked-outcome-handoff`, `infra-retry-limit`, and `non-user-comment-not-an-answer`.
 `closure-mid-activity` is the exception among them: it opens a Change Proposal, but the closure stops the Turn before its hand-off, so no state label ever reaches the Change Proposal.
-This entry also waives the order, and only the order, of Omnigrex label mutations and Omnigrex comments: of state labels and wait labels alike, on the Issue as well as on the Change Proposal.
+This entry also waives the order, and only the order, of Omnigrex label mutations relative to each other and to Omnigrex comments: of state labels and wait labels alike, on the Issue as well as on the Change Proposal.
+The order of comments relative to each other is not waived.
 It covers order between independent legacy workers, such as the label worker's changes before the Human Handoff comment worker's comments, and order within one reconcile, such as its additions before its removals.
 That order follows the scenario target's worker list, which production does not guarantee.
 The existence of every label change and every comment is not waived by this sentence: the label changes, the comments, and the final labels stay compared under their own entries, and only their interleaving does not.
