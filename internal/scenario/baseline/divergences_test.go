@@ -29,7 +29,6 @@ var (
 	waiversNormalized = []string{
 		"Wait labels and edited progress comments",
 		"Repository label provisioning",
-		"Repeated PR-ready label reapplication",
 	}
 )
 
@@ -106,34 +105,6 @@ func TestWaitPresentationNormalizerDropsCommentEdits(t *testing.T) {
 	want := transcriptOf(
 		`alice POST /repos/acme/widgets/issues`,
 		`omnigrex-reviewer[bot] POST /repos/acme/widgets/pulls/2/reviews state="APPROVED"`,
-	)
-	if !bytes.Equal(got, want) {
-		t.Fatalf("normalized transcript:\n%s\nwant:\n%s", got, want)
-	}
-}
-
-func TestPRReadyReapplicationNormalizerKeepsNetLabelChanges(t *testing.T) {
-	normalize := normalizer(t, "Repeated PR-ready label reapplication")
-	// One reconcile run of the Developer App: the Issue ends with pr-ready
-	// added and reviewing removed, and the Pull Request's pr-ready is removed
-	// and re-added, which changes nothing.
-	got := normalize(transcriptOf(
-		`alice POST /repos/acme/widgets/issues`,
-		`omnigrex-reviewer[bot] POST /repos/acme/widgets/pulls/2/reviews state="APPROVED"`,
-		`omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:reviewing labels="omnigrex:reviewing"`,
-		`omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:pr-ready"`,
-		`omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:pr-ready labels="omnigrex:pr-ready"`,
-		`omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/2/labels/omnigrex:pr-ready labels="omnigrex:pr-ready"`,
-		`omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:pr-ready"`,
-		`omnigrex-developer[bot] POST /repos/acme/widgets/issues/2/labels labels="omnigrex:pr-ready"`,
-		`alice PATCH /repos/acme/widgets/issues/1 state="closed"`,
-	))
-	want := transcriptOf(
-		`alice POST /repos/acme/widgets/issues`,
-		`omnigrex-reviewer[bot] POST /repos/acme/widgets/pulls/2/reviews state="APPROVED"`,
-		`omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:reviewing labels="omnigrex:reviewing"`,
-		`omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:pr-ready"`,
-		`alice PATCH /repos/acme/widgets/issues/1 state="closed"`,
 	)
 	if !bytes.Equal(got, want) {
 		t.Fatalf("normalized transcript:\n%s\nwant:\n%s", got, want)
@@ -256,12 +227,11 @@ func TestDivergencesCannotBeChangedByCallers(t *testing.T) {
 // Each normalizer drops only the lines of its own class from every golden
 // and keeps every other mutation, in order.
 func TestNormalizersDropOnlyTheirOwnClassFromEveryGolden(t *testing.T) {
-	commentEdit := regexp.MustCompile(`^\S+ PATCH /repos/acme/widgets/issues/comments( |$)`)
+	commentEdit := regexp.MustCompile(`^\S+ PATCH /repos/acme/widgets/issues/comments class="omnigrex"( |$)`)
 	labelCreation := regexp.MustCompile(`^\S+ POST /repos/acme/widgets/labels( |$)`)
 	droppable := map[string]func(string) bool{
 		"Wait labels and edited progress comments": commentEdit.MatchString,
 		"Repository label provisioning":            labelCreation.MatchString,
-		"Repeated PR-ready label reapplication":    prReadyChange,
 	}
 	for name, golden := range goldenTranscripts(t) {
 		before := mutationsOf(golden)
@@ -277,16 +247,13 @@ func TestNormalizersDropOnlyTheirOwnClassFromEveryGolden(t *testing.T) {
 					t.Errorf("%s dropped %q from %s.golden, which is outside its class", id, line, name)
 				}
 			}
-			if id == "Repeated PR-ready label reapplication" {
-				wantBalancedPRReadyDrops(t, name, dropped)
-			}
 		}
 	}
 }
 
 // The keep set of the whole normalization: every needs-human label change,
-// every label change other than omnigrex:pr-ready, and every comment post
-// of every golden survives baseline.Normalize.
+// every label change of an Issue or Pull Request, and every comment post of
+// every golden survives baseline.Normalize.
 func TestNormalizeKeepsHandoffsLabelChangesAndCommentsOfEveryGolden(t *testing.T) {
 	issueLabel := regexp.MustCompile(`^\S+ (POST|DELETE) /repos/acme/widgets/issues/\d+/labels(/\S+)? `)
 	commentPost := regexp.MustCompile(`^\S+ POST /repos/acme/widgets/issues/\d+/comments( |$)`)
@@ -300,7 +267,7 @@ func TestNormalizeKeepsHandoffsLabelChangesAndCommentsOfEveryGolden(t *testing.T
 		for _, line := range mutationsOf(golden) {
 			switch {
 			case strings.Contains(line, "omnigrex:needs-human") && !labelCreation.MatchString(line),
-				issueLabel.MatchString(line) && !prReadyChange(line),
+				issueLabel.MatchString(line),
 				commentPost.MatchString(line):
 				want[line]++
 			}
@@ -309,83 +276,6 @@ func TestNormalizeKeepsHandoffsLabelChangesAndCommentsOfEveryGolden(t *testing.T
 			if kept[line] < count {
 				t.Errorf("Normalize kept %d of %d %q in %s.golden", kept[line], count, line, name)
 			}
-		}
-	}
-}
-
-func TestPRReadyNormalizerDropsOnlyOneActorsRemoveThenReaddPairs(t *testing.T) {
-	normalize := normalizer(t, "Repeated PR-ready label reapplication")
-	const (
-		developer       = "omnigrex-developer[bot]"
-		removeIssue     = developer + ` DELETE /repos/acme/widgets/issues/1/labels/omnigrex:pr-ready labels="omnigrex:pr-ready"`
-		addIssue        = developer + ` POST /repos/acme/widgets/issues/1/labels labels="omnigrex:pr-ready"`
-		removePull      = developer + ` DELETE /repos/acme/widgets/issues/2/labels/omnigrex:pr-ready labels="omnigrex:pr-ready"`
-		addPull         = developer + ` POST /repos/acme/widgets/issues/2/labels labels="omnigrex:pr-ready"`
-		removeReviewing = developer + ` DELETE /repos/acme/widgets/issues/1/labels/omnigrex:reviewing labels="omnigrex:reviewing"`
-		addReviewing    = developer + ` POST /repos/acme/widgets/issues/1/labels labels="omnigrex:reviewing"`
-		removeNeeds     = developer + ` DELETE /repos/acme/widgets/issues/1/labels/omnigrex:needs-human labels="omnigrex:needs-human"`
-		addNeeds        = developer + ` POST /repos/acme/widgets/issues/1/labels labels="omnigrex:needs-human"`
-		humanRemove     = `alice DELETE /repos/acme/widgets/issues/1/labels/omnigrex:pr-ready labels="omnigrex:pr-ready"`
-		review          = `omnigrex-reviewer[bot] POST /repos/acme/widgets/pulls/2/reviews state="APPROVED"`
-	)
-	for name, tc := range map[string]struct{ in, want []string }{
-		"interleaved reapplication on the Issue and the Pull Request": {
-			[]string{removeIssue, removePull, addIssue, addPull}, nil,
-		},
-		"another label removed and re-added": {
-			[]string{removeReviewing, addReviewing}, []string{removeReviewing, addReviewing},
-		},
-		"needs-human removed and re-added": {
-			[]string{removeNeeds, addNeeds}, []string{removeNeeds, addNeeds},
-		},
-		"removal by a human, re-addition by the Developer App": {
-			[]string{humanRemove, addIssue}, []string{humanRemove, addIssue},
-		},
-		"addition of a present label, then its removal": {
-			[]string{addIssue, removeIssue}, []string{addIssue, removeIssue},
-		},
-		"another mutation between removal and re-addition": {
-			[]string{removeIssue, review, addIssue}, []string{removeIssue, review, addIssue},
-		},
-		"removal without a re-addition": {
-			[]string{removeIssue, removeReviewing}, []string{removeIssue, removeReviewing},
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			if got, want := normalize(transcriptOf(tc.in...)), transcriptOf(tc.want...); !bytes.Equal(got, want) {
-				t.Fatalf("normalized transcript:\n%s\nwant:\n%s", got, want)
-			}
-		})
-	}
-}
-
-var prReadyLine = regexp.MustCompile(`^\S+ (POST /repos/acme/widgets/issues/\d+/labels|DELETE /repos/acme/widgets/issues/\d+/labels/omnigrex:pr-ready) labels="omnigrex:pr-ready"$`)
-
-// prReadyChange reports whether line adds or removes omnigrex:pr-ready on
-// an Issue or Pull Request.
-func prReadyChange(line string) bool { return prReadyLine.MatchString(line) }
-
-// wantBalancedPRReadyDrops checks that the dropped pr-ready changes pair
-// up: as many removals as re-additions per actor and target.
-func wantBalancedPRReadyDrops(t *testing.T, name string, dropped []string) {
-	t.Helper()
-	target := regexp.MustCompile(`^(\S+) (POST|DELETE) /repos/acme/widgets/issues/(\d+)/`)
-	balance := map[string]int{}
-	for _, line := range dropped {
-		match := target.FindStringSubmatch(line)
-		if match == nil {
-			continue
-		}
-		key := match[1] + " #" + match[3]
-		if match[2] == "DELETE" {
-			balance[key]++
-		} else {
-			balance[key]--
-		}
-	}
-	for key, count := range balance {
-		if count != 0 {
-			t.Errorf("the PR-ready normalizer dropped unbalanced pr-ready changes of %s from %s.golden: %q", key, name, dropped)
 		}
 	}
 }
@@ -419,4 +309,44 @@ func subsequenceRemainder(before, after []string) ([]string, bool) {
 		dropped = append(dropped, line)
 	}
 	return dropped, next == len(after)
+}
+
+func TestCommentEditNormalizerKeepsEditsOfOtherAuthorsComments(t *testing.T) {
+	normalize := normalizer(t, "Wait labels and edited progress comments")
+	humanEdit := `alice PATCH /repos/acme/widgets/issues/comments class="unmarked" number="1"`
+	thirdPartyEdit := `ci-helper[bot] PATCH /repos/acme/widgets/issues/comments class="unmarked" number="1"`
+	got := normalize(transcriptOf(
+		`omnigrex-developer[bot] PATCH /repos/acme/widgets/issues/comments class="omnigrex" number="1"`,
+		humanEdit,
+		thirdPartyEdit,
+		`omnigrex-developer[bot] PATCH /repos/acme/widgets/issues/comments class="omnigrex" number="2"`,
+	))
+	if want := transcriptOf(humanEdit, thirdPartyEdit); !bytes.Equal(got, want) {
+		t.Fatalf("normalized transcript:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// No waiver is dead: every normalizer rewrites at least one golden.
+func TestEveryNormalizerRewritesSomeGolden(t *testing.T) {
+	goldens := goldenTranscripts(t)
+	for _, divergence := range baseline.Divergences() {
+		if divergence.Normalize == nil {
+			continue
+		}
+		rewrites := false
+		for _, golden := range goldens {
+			rewrites = rewrites || !bytes.Equal(divergence.Normalize(bytes.Clone(golden)), golden)
+		}
+		if !rewrites {
+			t.Errorf("the normalizer of %q rewrites no golden; a dead waiver could only hide differences of a later coordinator", divergence.ID)
+		}
+	}
+}
+
+func TestDivergenceMapHasNoPRReadyReapplicationWaiver(t *testing.T) {
+	for _, divergence := range baseline.Divergences() {
+		if strings.Contains(divergence.ID, "PR-ready") {
+			t.Errorf("Divergence %q waives PR-ready label churn, which no golden shows and Q19's level-based projection must not hide", divergence.ID)
+		}
+	}
 }

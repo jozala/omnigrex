@@ -460,20 +460,18 @@ type Divergence struct {
 // Divergences returns the divergence map as code, in the map's order, as a
 // fresh slice on every call, so no caller can change the reviewed waivers.
 // Every entry is declared here; the normalizers of the mechanical waivers
-// are dropCommentEdits, dropLabelProvisioning, and dropPRReadyReapplication:
+// are dropCommentEdits and dropLabelProvisioning:
 //
-//   - dropCommentEdits drops every comment edit, a PATCH of
-//     /repos/{owner}/{repo}/issues/comments, and nothing else.
+//   - dropCommentEdits drops every edit of an Omnigrex comment, a PATCH of
+//     /repos/{owner}/{repo}/issues/comments whose class is omnigrex, and
+//     nothing else: an edit of a human's or another App's comment stays.
 //   - dropLabelProvisioning drops every repository label creation, a POST
 //     of /repos/{owner}/{repo}/labels, and nothing else.
-//   - dropPRReadyReapplication drops only removals of omnigrex:pr-ready
-//     from an Issue or Pull Request that the same actor re-adds to it later
-//     in the same run of its consecutive label mutations, together with that
-//     re-addition. Every other label mutation stays, including an addition
-//     of omnigrex:pr-ready that is later removed.
 //
 // Each normalizer numbers the remaining mutations consecutively from 1 and
-// leaves the other sections unchanged.
+// leaves the other sections unchanged. A waiver whose normalizer rewrites no
+// golden is dead and does not belong in the map: after F1 it could only
+// rewrite the configurable coordinator's replay and hide real differences.
 func Divergences() []Divergence {
 	return []Divergence{
 		{ID: "Binding label", Description: "A coordinator starts work with the start label of its Setup."},
@@ -488,7 +486,6 @@ func Divergences() []Divergence {
 		{ID: "Change Proposal left open on closure", Description: "Legacy leaves the Change Proposal open when the Issue closes."},
 		{ID: "Comment wording, count, and placement", Description: "Each coordinator decides which comments it posts and where."},
 		{ID: "Repository label provisioning", Description: "Legacy creates its repository labels on first use.", Normalize: dropLabelProvisioning},
-		{ID: "Repeated PR-ready label reapplication", Description: "Legacy removes and re-adds omnigrex:pr-ready on every reconcile in the PR-ready state.", Normalize: dropPRReadyReapplication},
 		{ID: "Infrastructure retry count", Description: "Legacy retries a crashed Runtime Process once."},
 		{ID: "Review-loop budget", Description: "Legacy hands off on the third change request, after two fixes."},
 		{ID: "Review as a fix Turn input", Description: "Legacy fix Turns do not reference the review that requested the changes."},

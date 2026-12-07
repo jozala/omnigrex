@@ -36,12 +36,15 @@ package scenario_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/scenario"
@@ -822,24 +825,103 @@ func checkInfraRetryLimit(t *testing.T, run *scenario.Run) {
 // operator removed its container, the execution worker's error reaches Step
 // and fails the scenario instead of being absorbed like the closure's stop.
 func TestLegacyFailsTheStepOnAStopWithoutClosure(t *testing.T) {
-	recorder := &fatalRecorder{TB: t}
-	unstopped := scenario.Scenario{
-		Name:  "stop-without-closure",
+	failure := stepFailure(t, stoppingScenario(t, func(*scenario.Run, fakegithub.User) []scriptedagent.Intent {
+		return []scriptedagent.Intent{
+			scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting."),
+			scriptedagent.Hook(scriptedagent.StopLiveTurn),
+		}
+	}), legacytarget.New(t))
+	if !strings.Contains(failure, scriptedagent.ErrStopped.Error()) {
+		t.Fatalf("Step failure = %q, want the unexplained stop %q to fail the Step", failure, scriptedagent.ErrStopped)
+	}
+}
+
+// The legacy coordinator itself stops a live Turn without any closure: the
+// hook moves the clock past the Turn's execution lease and lets the target
+// act, so expired-Turn recovery fences the Turn and the stale Runtime
+// Process stop worker stops its live process. The Turn has made no GitHub
+// mutation yet, so recovery has nothing to reconcile. The target caused
+// that stop, but no closure explains it, so the Step fails: only a
+// closure's stop is an expected end of a live Turn.
+func TestLegacyFailsTheStepWhenItStopsALiveTurnWithoutClosure(t *testing.T) {
+	failure := stepFailure(t, stoppingScenario(t, func(run *scenario.Run, _ fakegithub.User) []scriptedagent.Intent {
+		return []scriptedagent.Intent{scriptedagent.Hook(func(ctx context.Context) error {
+			run.AdvanceClock(24 * time.Hour)
+			return run.StepOthers(ctx)
+		})}
+	}), legacytarget.New(t))
+	if !strings.Contains(failure, scriptedagent.ErrStopped.Error()) {
+		t.Fatalf("Step failure = %q, want the recovery's stop of the live Turn %q to fail the Step", failure, scriptedagent.ErrStopped)
+	}
+}
+
+// A closure does not explain a stop that came from outside: the Runtime
+// Process of the live Turn disappears, as if an operator removed it, and
+// only then does the target handle the Issue's closure. The Workflow is
+// closed and its closure barrier records the process stopped, but the
+// target did not stop it, so the Step fails.
+func TestLegacyFailsTheStepOnAnOutsideStopDuringClosure(t *testing.T) {
+	failure := stepFailure(t, stoppingScenario(t, func(run *scenario.Run, maintainer fakegithub.User) []scriptedagent.Intent {
+		return []scriptedagent.Intent{
+			scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting."),
+			scriptedagent.Hook(func(ctx context.Context) error {
+				if err := scriptedagent.StopLiveTurn(ctx); err != nil {
+					return err
+				}
+				if err := run.GitHub().CloseIssue(maintainer, legacyIssue); err != nil {
+					return err
+				}
+				return run.StepOthers(ctx)
+			}),
+		}
+	}), legacytarget.New(t))
+	if !strings.Contains(failure, scriptedagent.ErrStopped.Error()) {
+		t.Fatalf("Step failure = %q, want the outside stop %q to fail the Step despite the closure", failure, scriptedagent.ErrStopped)
+	}
+}
+
+// A closure's stop is absorbed only alone: any other failure of the same
+// execution, such as a Runtime Process cleanup that fails, still fails the
+// Step and shows in its failure.
+func TestLegacyFailsTheStepOnAClosureStopWithAnotherFailure(t *testing.T) {
+	cleanupFailure := errors.New("PROBE cleanup failed")
+	factory := legacytarget.New(t)
+	failing := func(environment scenario.Environment) (scenario.Target, error) {
+		environment.Agent.FailCleanup(cleanupFailure)
+		return factory(environment)
+	}
+	failure := stepFailure(t, baselineScenario(t, "closure-mid-activity"), failing)
+	if !strings.Contains(failure, cleanupFailure.Error()) {
+		t.Fatalf("Step failure = %q, want the closure stop's joined cleanup failure %q to fail the Step", failure, cleanupFailure)
+	}
+}
+
+// stoppingScenario activates the Developer, whose Turn performs the intents
+// script returns for the Run and the maintainer and would then hand off to
+// review.
+func stoppingScenario(t *testing.T, script func(*scenario.Run, fakegithub.User) []scriptedagent.Intent) scenario.Scenario {
+	t.Helper()
+	return scenario.Scenario{
+		Name:  "stop-a-live-turn",
 		Files: baselineScenario(t, "activation-to-pr").Files,
 		Play: func(run *scenario.Run) {
 			maintainer := run.User(baseline.Maintainer, fakegithub.Write)
 			issue := run.OpenIssue(maintainer, "Add a greeting", "Add a file with a friendly greeting.")
-			run.Script(baseline.Developer,
-				scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting."),
-				scriptedagent.Hook(scriptedagent.StopLiveTurn),
-				scriptedagent.Finish(baseline.OutcomePublished, "Added the greeting."),
-			)
+			run.Script(baseline.Developer, append(script(run, maintainer), scriptedagent.Finish(baseline.OutcomePublished, "Added the greeting."))...)
 			run.AddLabel(maintainer, issue, legacySetup.StartLabel)
 			run.Step()
 		},
 	}
-	failure := recorder.failureOf(func() { scenario.Play(recorder, unstopped, legacytarget.New(t)) })
-	if !strings.Contains(failure, scriptedagent.ErrStopped.Error()) {
-		t.Fatalf("Step failure = %q, want the unexplained stop %q to fail the Step", failure, scriptedagent.ErrStopped)
+}
+
+// stepFailure plays played on target and returns the fatal failure of the
+// driver, failing the test when the scenario played without one.
+func stepFailure(t *testing.T, played scenario.Scenario, target scenario.TargetFactory) string {
+	t.Helper()
+	recorder := &fatalRecorder{TB: t}
+	failure := recorder.failureOf(func() { scenario.Play(recorder, played, target) })
+	if failure == "" {
+		t.Fatalf("%s played without failing the Step", played.Name)
 	}
+	return failure
 }
