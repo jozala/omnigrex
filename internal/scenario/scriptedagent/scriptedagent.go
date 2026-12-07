@@ -2,13 +2,13 @@
 // driver. It is test support and never imported by production code.
 //
 // Scenarios script what an agent does in one Turn with the portable intent
-// vocabulary (Comment, OpenChangeProposal, Finish). A target binds the
-// vocabulary to MCP tool calls of its own coordinator (Binding). The Runtime
-// replaces Pi as the Runtime Process backend below the real Launcher: when a
-// Turn is prompted, its connection takes the next script queued for the
-// Turn's Agent Profile, issues each bound tool call through the real MCP
-// gateway with the Turn's own registered credential, records each call's
-// outcome, and completes the prompt.
+// vocabulary (Comment, OpenChangeProposal, PublishChanges, Finish, Hang). A
+// target binds the vocabulary to MCP tool calls of its own coordinator
+// (Binding). The Runtime replaces Pi as the Runtime Process backend below the
+// real Launcher: when a Turn is prompted, its connection takes the next script
+// queued for the Turn's Agent Profile, issues each bound tool call through the
+// real MCP gateway with the Turn's own registered credential, records each
+// call's outcome, and completes the prompt, or abandons it on Hang.
 package scriptedagent
 
 import (
@@ -16,6 +16,8 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+
+	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
 // Kind is the kind of one intent.
@@ -24,7 +26,9 @@ type Kind string
 const (
 	KindComment            Kind = "comment"
 	KindOpenChangeProposal Kind = "open_change_proposal"
+	KindPublishChanges     Kind = "publish_changes"
 	KindFinish             Kind = "finish"
+	KindHang               Kind = "hang"
 )
 
 // Intent is one portable step of a scripted Turn.
@@ -41,11 +45,26 @@ func OpenChangeProposal(title, body string) Intent {
 	return Intent{Kind: KindOpenChangeProposal, Title: title, Body: body}
 }
 
-// Finish ends the Turn with outcome and summary. It is the last intent of
-// every script.
+// PublishChanges publishes the Turn's workspace changes to its Change
+// Proposal branch again, with message.
+func PublishChanges(message string) Intent { return Intent{Kind: KindPublishChanges, Body: message} }
+
+// Finish ends the Turn with outcome and summary. A script ends with exactly
+// one Finish or Hang.
 func Finish(outcome, summary string) Intent {
 	return Intent{Kind: KindFinish, Outcome: outcome, Summary: summary}
 }
+
+// Hang ends a script without finishing its Turn: the agent stops responding
+// and the Runtime Process is lost with the Turn unfinished. The prompt fails
+// with ErrHung, which wraps execution.ErrAuthorityLost, so the executing
+// worker abandons the execution as one that lost its lease does: it cleans
+// up the Runtime Process but neither publishes a result nor hands the Turn to
+// recovery. Only lease expiry and the platform's recovery workers end it.
+func Hang() Intent { return Intent{Kind: KindHang} }
+
+// ErrHung is the prompt failure of a Turn whose script hangs.
+var ErrHung = fmt.Errorf("scriptedagent: the agent hung and its Runtime Process was lost: %w", execution.ErrAuthorityLost)
 
 // ToolCall is one MCP tool call that an intent binds to.
 type ToolCall struct {
@@ -65,9 +84,13 @@ const (
 	Succeeded Status = "succeeded"
 	// ToolError is a tool result that reports a tool failure.
 	ToolError Status = "tool_error"
-	// Rejected is a call the gateway refused, such as a tool outside the
-	// Turn's grant.
+	// Rejected is a call the gateway refused with a JSON-RPC error, such as
+	// a tool outside the Turn's grant.
 	Rejected Status = "rejected"
+	// Unanswered is a call that got no MCP answer: the transport or the
+	// endpoint's authentication failed, such as an HTTP 401 for a revoked
+	// credential.
+	Unanswered Status = "unanswered"
 )
 
 // Call is one tool call the agent issued and the gateway's answer.
@@ -89,19 +112,22 @@ type Agent struct {
 func New() *Agent { return &Agent{scripts: map[string][][]Intent{}} }
 
 // Queue appends the script of one Turn of profile. A script is a sequence of
-// known intents that ends with its only Finish.
+// known intents that ends with its only terminal intent, Finish or Hang.
 func (agent *Agent) Queue(profile string, intents []Intent) error {
 	if profile == "" || len(intents) == 0 {
 		return errors.New("scriptedagent: a script needs a profile and intents")
 	}
 	for index, intent := range intents {
+		terminal := false
 		switch intent.Kind {
-		case KindComment, KindOpenChangeProposal, KindFinish:
+		case KindComment, KindOpenChangeProposal, KindPublishChanges:
+		case KindFinish, KindHang:
+			terminal = true
 		default:
 			return fmt.Errorf("scriptedagent: unknown intent kind %q", intent.Kind)
 		}
-		if last := index == len(intents)-1; (intent.Kind == KindFinish) != last {
-			return errors.New("scriptedagent: a script ends with its only Finish")
+		if last := index == len(intents)-1; terminal != last {
+			return errors.New("scriptedagent: a script ends with its only Finish or Hang")
 		}
 	}
 	agent.mutex.Lock()

@@ -158,7 +158,16 @@ func (engine engine) Create(ctx context.Context, spec execution.Request, _ io.Wr
 }
 
 func (engine) EnsureAbsent(context.Context) error { return nil }
-func (engine) Close() error                       { return nil }
+
+// ObserveKeyExit observes the scripted process of key as exited: it never
+// outlives its prompt.
+func (runtime *Runtime) ObserveKeyExit(_ context.Context, key execution.Key) (execution.ExitObservation, error) {
+	return execution.ExitObservation{Resource: execution.Ref("scripted-" + key.AgentTurnID), Exited: true}, nil
+}
+
+func (runtime *Runtime) EnsureKeyStopped(context.Context, execution.Key) error { return nil }
+func (runtime *Runtime) EnsureKeyAbsent(context.Context, execution.Key) error  { return nil }
+func (engine) Close() error                                                    { return nil }
 
 // process is a Runtime Process that exists only as its lifecycle.
 type process struct{}
@@ -215,6 +224,9 @@ func (connection *connection) Prompt(ctx context.Context, _ string, _ agentevent
 		return agent.Outcome{Status: agent.Unknown}, scripted.fail(err)
 	}
 	for _, intent := range intents {
+		if intent.Kind == KindHang {
+			return agent.Outcome{Admitted: true, Status: agent.Unknown}, ErrHung
+		}
 		calls, err := connection.runtime.config.Intents(intent)
 		if err != nil {
 			return agent.Outcome{Admitted: true, Status: agent.Unknown}, scripted.fail(fmt.Errorf("scriptedagent: bind %s intent: %w", intent.Kind, err))
@@ -244,8 +256,9 @@ func (connection *connection) initialize(ctx context.Context) error {
 	return nil
 }
 
-// call issues one tool call. A JSON-RPC error or any HTTP refusal is
-// Rejected; a tool result is Succeeded or ToolError.
+// call issues one tool call. A JSON-RPC error is Rejected, a tool result is
+// Succeeded or ToolError, and an HTTP failure without an MCP answer, such as
+// a refused credential, is Unanswered.
 func (connection *connection) call(ctx context.Context, call ToolCall) (Status, error) {
 	connection.nextID++
 	params, err := json.Marshal(map[string]any{"name": call.Name, "arguments": call.Arguments})
@@ -255,7 +268,7 @@ func (connection *connection) call(ctx context.Context, call ToolCall) (Status, 
 	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":%s}`, connection.nextID, params)
 	status, answer := connection.rpc(ctx, mcp.ProtocolVersion, []byte(body))
 	if status != http.StatusOK {
-		return Rejected, nil
+		return Unanswered, nil
 	}
 	var payload struct {
 		Result *struct {
