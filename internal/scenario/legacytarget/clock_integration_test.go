@@ -7,6 +7,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestMain(m *testing.M) { os.Exit(Main(m)) }
@@ -17,11 +19,12 @@ func TestMain(m *testing.M) { os.Exit(Main(m)) }
 // zone-less times, a generated time column, and a view.
 func TestAdvanceMovesEveryPersistedTimeBackAndKeepsTriggersOutsideTheShift(t *testing.T) {
 	ctx := context.Background()
-	clock, err := openDatabaseClock(ctx, shared.Database(t))
+	pool, err := pgxpool.New(ctx, shared.Database(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer clock.close()
+	defer pool.Close()
+	clock := &databaseClock{pool: pool}
 	for _, statement := range []string{
 		`CREATE TABLE events (id int PRIMARY KEY, at timestamptz NOT NULL, local_at timestamp, settled_at timestamptz,
 			day_after timestamptz GENERATED ALWAYS AS (local_at + interval '1 day') STORED)`,

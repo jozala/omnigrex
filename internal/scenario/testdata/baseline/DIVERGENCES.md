@@ -49,6 +49,8 @@ The configurable coordinator applies an optional Stage status label and the labe
 This is acceptable, because state presentation is configurable (plan section 3.11), and the template decides in F2 which labels it mirrors.
 It affects every scenario that opens a Change Proposal, which is every scenario except `blocked-outcome-handoff`, `infra-retry-limit`, and `non-user-comment-not-an-answer`.
 `closure-mid-activity` is the exception among them: it opens a Change Proposal, but the closure stops the Turn before its hand-off, so no state label ever reaches the Change Proposal.
+This entry also waives the order of Omnigrex label mutations, on the Issue as well as on the Change Proposal, relative to each other and to Omnigrex comments, wherever independent legacy workers produce them, such as the label worker's changes before the Human Handoff comment worker's comments, or a reconcile's additions before its removals.
+That order follows the scenario target's worker list, which production does not guarantee, so the label changes themselves and the final labels stay compared, but not their interleaving.
 
 ## 7. Wait labels and edited progress comments
 
@@ -56,7 +58,7 @@ The legacy coordinator shows a CI wait with `omnigrex:waiting-for-ci` on the Iss
 It shows a clarification wait with `omnigrex:waiting-for-input` on the Issue.
 The configurable coordinator presents waits through its CI Stage, its clarification adapter, and its configured actions, which may label, comment, or edit differently.
 This is acceptable, because wait presentation is configurable, while the wait itself shows in the admissions, which stay compared.
-Its normalizer drops every comment edit (`PATCH .../issues/comments`), and the wait labels remain covered by this entry.
+Its normalizer drops every edit of an Omnigrex comment (`PATCH .../issues/comments` of class `omnigrex`) and keeps edits of other comments, and the wait labels remain covered by this entry.
 It affects every scenario that waits for CI, which is every scenario with a Change Proposal except `closure-mid-activity`, whose Turn the closure stops before any CI wait, and `clarification-round-trip` and `non-user-comment-not-an-answer` for the input wait.
 
 ## 8. Assessing human input before handing off
@@ -96,23 +98,14 @@ This is acceptable, because repository label creation is presentation and change
 Its normalizer drops every repository label creation (`POST .../labels`).
 It affects every scenario.
 
-## 13. Repeated PR-ready label reapplication
-
-A legacy label reconcile in the PR-ready state first removes every state label and then adds `omnigrex:pr-ready` again, so a reconcile that finds the Issue or the Change Proposal already PR-ready shows a removal and a re-addition of the same label in one run of its label mutations.
-The configurable coordinator projects labels level-based and need not reapply an unchanged label.
-This is acceptable, because the final labels are the same, and the extra pairs are redundant writes rather than behavior.
-Its normalizer drops only one actor's removal of `omnigrex:pr-ready` from a target that the same run of its label mutations re-adds, together with that re-addition, and keeps every other label change.
-No current golden shows such a pair: with Turns stepped last, every label reconcile finishes before the next state change, so each PR-ready transition in the goldens is a real one, such as the removal and later re-addition around the push in `stale-review-on-push`.
-The entry stays because the legacy reconcile still writes such pairs when two reconciles of the PR-ready state run back to back, as the goldens recorded under the earlier stepping order showed.
-
-## 14. Infrastructure retry count
+## 13. Infrastructure retry count
 
 The legacy coordinator retries a crashed Runtime Process once and then hands the Work Item to a human, so `infra-retry-limit` shows two admissions of the same Developer Turn inputs.
 The configurable coordinator retries under a deployment-owned infrastructure retry limit, which may allow a different number of attempts.
 This is acceptable when the deployment configures the legacy limit, and the Human Handoff and its presentation stay compared.
 It affects `infra-retry-limit`.
 
-## 15. Review-loop budget
+## 14. Review-loop budget
 
 The legacy coordinator hands the Work Item to a human on the third changes-requested review, after the Developer addressed two, so `review-limit-exhausted-handoff` shows three review admissions and two fix admissions.
 The illustrative template of plan section 4 sets `max_activations_per_attempt: 3` on `review_fix`, which would admit a third fix instead of handing off.
@@ -120,7 +113,7 @@ Parity therefore needs `review_fix` limited to 2 activations per attempt in the 
 This is expected, because the budget is part of each Definition, while the Human Handoff and its admissions stay compared.
 It affects `review-limit-exhausted-handoff` and, in principle, `changes-requested-loop`.
 
-## 16. Review as a fix Turn input
+## 15. Review as a fix Turn input
 
 A legacy Developer Turn that addresses requested changes does not reference the review as an input, so its admission shows only the Issue and the Change Proposal at the reviewed commit.
 The configurable coordinator passes the triggering event payload, which is the changes-requested review, as a Stage input of `review_fix` (Q17), with its source activation and Stage provenance (Q18).

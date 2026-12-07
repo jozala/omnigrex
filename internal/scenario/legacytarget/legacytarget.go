@@ -41,10 +41,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/agentinstructions"
 	"github.com/jozala/omnigrex/internal/agentprofile"
 	"github.com/jozala/omnigrex/internal/agentturn"
@@ -116,10 +118,13 @@ func New(t testing.TB) scenario.TargetFactory {
 
 type target struct {
 	database *store.Store
-	clock    *databaseClock
-	runtime  *scriptedagent.Runtime
-	handler  http.Handler
-	workers  []scenario.Worker
+	// pool is a direct connection pool to the target's database, for the
+	// clock shift and for reading legacy state the store does not expose.
+	pool    *pgxpool.Pool
+	clock   *databaseClock
+	runtime *scriptedagent.Runtime
+	handler http.Handler
+	workers []scenario.Worker
 
 	mutex      sync.Mutex
 	receipts   []scenario.Receipt
@@ -158,9 +163,10 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 			_ = built.Close()
 		}
 	}()
-	if built.clock, err = openDatabaseClock(ctx, databaseURL); err != nil {
-		return nil, err
+	if built.pool, err = pgxpool.New(ctx, databaseURL); err != nil {
+		return nil, fmt.Errorf("legacytarget: open the database pool: %w", err)
 	}
+	built.clock = &databaseClock{pool: built.pool}
 	if err := database.ValidateAgentTurnResultRoutes(ctx, resultRoutes...); err != nil {
 		return nil, fmt.Errorf("legacytarget: validate Agent Turn result routes: %w", err)
 	}
@@ -442,8 +448,8 @@ func (target *target) AdvanceClock(d time.Duration) error {
 // Close closes the database connections; the database itself is dropped
 // when the test ends.
 func (target *target) Close() error {
-	if target.clock != nil {
-		target.clock.close()
+	if target.pool != nil {
+		target.pool.Close()
 	}
 	target.database.Close()
 	return nil
@@ -547,24 +553,43 @@ func (target *target) claim(turn string) {
 	target.claimed = turn
 }
 
+// stopPathLines are the only errors the execution worker joins for a live
+// Turn that the legacy closure stopped, one line each in its message: the
+// prompt's scriptedagent.ErrStopped, the Agent Turn fence that the stop's
+// cancellation removed, and the stopped workspace's capture refused for
+// that lost fence. The prompt's line is required; the others may be absent.
+var (
+	stoppedPromptLine = "prompt Agent Turn: " + scriptedagent.ErrStopped.Error()
+	stopPathLines     = map[string]bool{
+		stoppedPromptLine:                   true,
+		store.ErrAgentTurnFenceLost.Error(): true,
+		"capture stopped Agent Turn workspace: admit terminal workspace capture: " + store.ErrAgentTurnFenceLost.Error(): true,
+	}
+)
+
 // stoppedByClosure reports whether err, the execution worker's error for
 // the Turn it claimed in this ProcessNext, is the expected end of a live
-// Turn that the legacy closure stopped. The worker sanitizes its joined
-// errors into one opaque error that keeps errors.Is but does not unwrap, so
-// the decision rests on causes and on target state, never on the message:
+// Turn that the legacy closure stopped, and nothing else. All of these must
+// hold:
 //
-//   - err is the prompt's scriptedagent.ErrStopped and the Agent Turn fence
-//     that the stop's cancellation removed (store.ErrAgentTurnFenceLost);
+//   - err is the prompt's scriptedagent.ErrStopped and the lost Agent Turn
+//     fence (store.ErrAgentTurnFenceLost), by errors.Is;
+//   - err carries no other failure. The worker sanitizes its joined errors
+//     into one opaque error that keeps errors.Is but does not unwrap, and
+//     errors.Is cannot prove that nothing else was joined, so this rests on
+//     the message, which renders one line per joined error: every line must
+//     be one of stopPathLines, at most once each, with the prompt's line
+//     present. A joined cleanup failure, for one, adds a line of its own;
 //   - the scripted runtime recorded that the target, not an outside actor,
 //     stopped that Turn's live prompt (Runtime.StoppedByTarget); and
 //   - the Turn's Workflow is closed, and its closure barrier, the record the
 //     closure stop worker acts on, names that Turn as its source and
 //     records its Runtime Process stopped.
 //
-// A stop without a closure, such as an operator removing the Runtime
-// Process, or any other cause fails the Step.
+// A stop without a closure, a stop from outside, or a closure stop joined
+// with any other failure fails the Step.
 func (target *target) stoppedByClosure(ctx context.Context, err error) (bool, error) {
-	if !errors.Is(err, scriptedagent.ErrStopped) || !errors.Is(err, store.ErrAgentTurnFenceLost) {
+	if !errors.Is(err, scriptedagent.ErrStopped) || !errors.Is(err, store.ErrAgentTurnFenceLost) || !onlyStopPath(err.Error()) {
 		return false, nil
 	}
 	target.mutex.Lock()
@@ -574,7 +599,7 @@ func (target *target) stoppedByClosure(ctx context.Context, err error) (bool, er
 		return false, nil
 	}
 	var closed bool
-	if err := target.clock.pool.QueryRow(ctx, `
+	if err := target.pool.QueryRow(ctx, `
 SELECT EXISTS (
     SELECT 1
     FROM workflow_closure_barriers barrier
@@ -586,4 +611,18 @@ SELECT EXISTS (
 		return false, fmt.Errorf("legacytarget: read the closure of Agent Turn %s: %w", turn, err)
 	}
 	return closed, nil
+}
+
+// onlyStopPath reports whether every line of message is one of
+// stopPathLines, at most once each, and the stopped prompt's line is one of
+// them.
+func onlyStopPath(message string) bool {
+	seen := map[string]bool{}
+	for _, line := range strings.Split(message, "\n") {
+		if !stopPathLines[line] || seen[line] {
+			return false
+		}
+		seen[line] = true
+	}
+	return seen[stoppedPromptLine]
 }

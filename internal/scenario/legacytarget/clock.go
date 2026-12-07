@@ -41,16 +41,6 @@ type databaseClock struct {
 	pool *pgxpool.Pool
 }
 
-func openDatabaseClock(ctx context.Context, databaseURL string) (*databaseClock, error) {
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		return nil, fmt.Errorf("legacytarget: open the database clock: %w", err)
-	}
-	return &databaseClock{pool: pool}, nil
-}
-
-func (clock *databaseClock) close() { clock.pool.Close() }
-
 // advance moves every persisted time back by d.
 func (clock *databaseClock) advance(ctx context.Context, d time.Duration) error {
 	if d <= 0 {

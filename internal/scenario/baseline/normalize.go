@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
@@ -27,9 +26,14 @@ func (parsed mutation) String() string {
 	return parsed.actor + " " + parsed.method + " " + parsed.path + parsed.details
 }
 
-// commentEdit matches an edit of an Issue or Pull Request comment.
+// omnigrexClass matches the omnigrex marker class among a mutation's
+// details.
+var omnigrexClass = regexp.MustCompile(`(^| )class="omnigrex"( |$)`)
+
+// commentEdit matches an edit of an Omnigrex comment on an Issue or Pull
+// Request. An edit of a human's or another App's comment does not match.
 func commentEdit(parsed mutation) bool {
-	return parsed.method == "PATCH" && strings.HasSuffix(parsed.path, "/issues/comments")
+	return parsed.method == "PATCH" && strings.HasSuffix(parsed.path, "/issues/comments") && omnigrexClass.MatchString(parsed.details)
 }
 
 // repositoryLabelCreation matches the creation of a repository label.
@@ -52,98 +56,6 @@ func dropMutations(drop func(mutation) bool) func([]byte) []byte {
 			}
 			return kept
 		})
-	}
-}
-
-var (
-	labelAddition = regexp.MustCompile(`^/repos/[^/]+/[^/]+/issues/(\d+)/labels$`)
-	labelRemoval  = regexp.MustCompile(`^/repos/[^/]+/[^/]+/issues/(\d+)/labels/[^/]+$`)
-	labelsDetail  = regexp.MustCompile(`^ labels=("(?:[^"\\]|\\.)*")$`)
-)
-
-// labelChange is a mutation that adds or removes one label of one Issue or
-// Pull Request.
-type labelChange struct {
-	target, label string
-	added         bool
-}
-
-// labelChangeOf parses parsed as a labelChange.
-func labelChangeOf(parsed mutation) (labelChange, bool) {
-	var target []string
-	switch parsed.method {
-	case "POST":
-		target = labelAddition.FindStringSubmatch(parsed.path)
-	case "DELETE":
-		target = labelRemoval.FindStringSubmatch(parsed.path)
-	}
-	detail := labelsDetail.FindStringSubmatch(parsed.details)
-	if target == nil || detail == nil {
-		return labelChange{}, false
-	}
-	label, err := strconv.Unquote(detail[1])
-	if err != nil || label == "" || strings.Contains(label, ",") {
-		return labelChange{}, false
-	}
-	return labelChange{target: target[1], label: label, added: parsed.method == "POST"}, true
-}
-
-// prReadyLabel is the label of the legacy PR-ready state.
-const prReadyLabel = "omnigrex:pr-ready"
-
-// dropPRReadyReapplication drops each removal of omnigrex:pr-ready from an
-// Issue or Pull Request that the same actor re-adds to it later in the same
-// run of its consecutive label mutations, together with that re-addition:
-// the removal pairs with the next omnigrex:pr-ready change of the same
-// target in the run when that change is an addition. Every other mutation
-// stays, including an addition of omnigrex:pr-ready that is later removed,
-// a removal by one actor and re-addition by another, and a pair with any
-// other mutation between them.
-func dropPRReadyReapplication(transcript []byte) []byte {
-	return rewriteMutations(transcript, func(mutations []mutation) []mutation {
-		dropped := make([]bool, len(mutations))
-		for start := 0; start < len(mutations); {
-			end := start + 1
-			if _, ok := labelChangeOf(mutations[start]); ok {
-				for end < len(mutations) && mutations[end].actor == mutations[start].actor {
-					if _, ok := labelChangeOf(mutations[end]); !ok {
-						break
-					}
-					end++
-				}
-				pairReapplications(mutations[start:end], dropped[start:end])
-			}
-			start = end
-		}
-		kept := make([]mutation, 0, len(mutations))
-		for index, parsed := range mutations {
-			if !dropped[index] {
-				kept = append(kept, parsed)
-			}
-		}
-		return kept
-	})
-}
-
-// pairReapplications marks in dropped every omnigrex:pr-ready removal of
-// run, one actor's run of label changes, whose target's next
-// omnigrex:pr-ready change in the run is an addition, and that addition.
-func pairReapplications(run []mutation, dropped []bool) {
-	for removal, parsed := range run {
-		change, _ := labelChangeOf(parsed)
-		if change.added || change.label != prReadyLabel || dropped[removal] {
-			continue
-		}
-		for next := removal + 1; next < len(run); next++ {
-			following, _ := labelChangeOf(run[next])
-			if following.label != prReadyLabel || following.target != change.target {
-				continue
-			}
-			if following.added {
-				dropped[removal], dropped[next] = true, true
-			}
-			break
-		}
 	}
 }
 
