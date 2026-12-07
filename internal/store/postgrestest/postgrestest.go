@@ -1,0 +1,217 @@
+// Package postgrestest is the PostgreSQL harness of the integration test
+// tier: a disposable, hardened PostgreSQL container and the empty databases
+// that tests create on it. It is test support and never imported by
+// production code.
+//
+// A Server is one container started with docker run --rm, a read-only root
+// file system, tmpfs storage, no capabilities, and durability settings left
+// on. Callers own its lifetime and remove it with Close. Shared starts one
+// Server lazily per test binary and hands out an empty, unmigrated database
+// per test, dropped when the test ends; the binary's TestMain closes it.
+package postgrestest
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/url"
+	"os/exec"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// The pinned image and the credentials of every Server.
+const (
+	Image    = "postgres:18-alpine@sha256:b40d931bd0e7ce6eecc59a5a6ac3b3c04a01e559750e73e7086b6dbd7f8bf545"
+	User     = "omnigrex"
+	Password = "integration-secret"
+	// Database is the database the container creates at startup.
+	Database = "omnigrex"
+)
+
+// Phases observes the fixture phases of a Server: it is called when a phase
+// begins and returns the function called with the phase's outcome. A nil
+// Phases observes nothing.
+type Phases func(phase string) func(error)
+
+func (phases Phases) begin(phase string) func(error) {
+	if phases == nil {
+		return func(error) {}
+	}
+	return phases(phase)
+}
+
+// URL is the connection URL of database on the server at hostPort, a
+// host:port address, with
+// the password when withPassword is set.
+func URL(hostPort, database string, withPassword bool) string {
+	user := url.User(User)
+	if withPassword {
+		user = url.UserPassword(User, Password)
+	}
+	return (&url.URL{Scheme: "postgres", User: user, Host: hostPort, Path: "/" + database, RawQuery: "sslmode=disable"}).String()
+}
+
+// ContainerName is a fresh container name owned by this process.
+func ContainerName() string {
+	return "omnigrex-postgres-test-" + uuid.NewString()
+}
+
+// Server is one running PostgreSQL container.
+type Server struct {
+	// Name is the container name.
+	Name string
+	// HostPort is the published port on 127.0.0.1.
+	HostPort string
+	// Admin is a one-connection pool to Database for administration.
+	Admin *pgxpool.Pool
+}
+
+// StartServer starts the container name and waits until it accepts
+// connections. On failure it returns the partially started Server, whose
+// Close removes whatever was created, together with the error.
+func StartServer(name string, phases Phases) (*Server, error) {
+	if _, err := exec.LookPath("docker"); err != nil {
+		return nil, err
+	}
+	server := &Server{Name: name}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	args := []string{"run", "--detach", "--rm", "--name", server.Name, "--user", "70:70", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+		"--tmpfs", "/var/lib/postgresql:rw,noexec,nosuid,nodev,size=256m,uid=70,gid=70,mode=0700",
+		"--tmpfs", "/var/run/postgresql:rw,noexec,nosuid,nodev,size=16m,uid=70,gid=70,mode=0750",
+		"--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m,uid=70,gid=70,mode=0700",
+		"--env", "POSTGRES_USER=" + User, "--env", "POSTGRES_PASSWORD=" + Password, "--env", "POSTGRES_DB=" + Database,
+		"--publish", "127.0.0.1::5432", Image,
+		// Reusing the process must not let WAL grow beyond the bounded fixture
+		// disk. Keep fsync and synchronous commits enabled, rather than hiding
+		// durability behavior to accelerate tests.
+		"postgres", "-c", "max_wal_size=64MB", "-c", "min_wal_size=32MB", "-c", "checkpoint_timeout=30s"}
+	finish := phases.begin("postgres_start")
+	output, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+	finish(err)
+	if err != nil {
+		return server, fmt.Errorf("start PostgreSQL: %w\n%s", err, output)
+	}
+	finish = phases.begin("postgres_port")
+	output, err = exec.CommandContext(ctx, "docker", "port", server.Name, "5432/tcp").CombinedOutput()
+	if err != nil {
+		finish(err)
+		return server, fmt.Errorf("PostgreSQL port: %w\n%s", err, output)
+	}
+	_, port, err := net.SplitHostPort(strings.TrimSpace(string(output)))
+	finish(err)
+	if err != nil {
+		return server, err
+	}
+	server.HostPort = net.JoinHostPort("127.0.0.1", port)
+	configuration, err := pgxpool.ParseConfig(URL(server.HostPort, Database, true))
+	if err != nil {
+		return server, err
+	}
+	configuration.MaxConns = 1
+	server.Admin, err = pgxpool.NewWithConfig(ctx, configuration)
+	if err != nil {
+		return server, err
+	}
+	finish = phases.begin("postgres_ready")
+	ready, cancelReady := context.WithTimeout(ctx, 30*time.Second)
+	defer cancelReady()
+	for {
+		ping, cancelPing := context.WithTimeout(ready, time.Second)
+		err = server.Admin.Ping(ping)
+		cancelPing()
+		if err == nil {
+			finish(nil)
+			return server, nil
+		}
+		select {
+		case <-ready.Done():
+			finish(ready.Err())
+			return server, fmt.Errorf("PostgreSQL readiness: %w", ready.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// Close removes the container and everything in it.
+func (server *Server) Close(phases Phases) error {
+	if server.Admin != nil {
+		server.Admin.Close()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	finish := phases.begin("postgres_remove")
+	output, err := exec.CommandContext(ctx, "docker", "rm", "--force", server.Name).CombinedOutput()
+	if strings.Contains(strings.ToLower(string(output)), "no such container") {
+		err = nil
+	}
+	finish(err)
+	if err != nil {
+		return fmt.Errorf("remove PostgreSQL: %w\n%s", err, output)
+	}
+	return nil
+}
+
+// CreateDatabase creates the empty database name from template0.
+func (server *Server) CreateDatabase(ctx context.Context, name string) error {
+	_, err := server.Admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" TEMPLATE template0")
+	return err
+}
+
+// DropDatabase drops the database name, terminating its connections.
+func (server *Server) DropDatabase(ctx context.Context, name string) error {
+	_, err := server.Admin.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)")
+	return err
+}
+
+// Shared is one Server started lazily for a whole test binary. Its zero
+// value is ready to use; the binary's TestMain calls Close after the tests.
+type Shared struct {
+	once      sync.Once
+	server    *Server
+	err       error
+	databases atomic.Uint64
+}
+
+// Database creates an empty, unmigrated database for t on the shared Server,
+// registered for removal before it is created, and returns its connection
+// URL with the password.
+func (shared *Shared) Database(t testing.TB) string {
+	t.Helper()
+	shared.once.Do(func() { shared.server, shared.err = StartServer(ContainerName(), nil) })
+	if shared.err != nil {
+		t.Fatalf("start shared PostgreSQL: %v", shared.err)
+	}
+	server := shared.server
+	name := fmt.Sprintf("fixture_%d", shared.databases.Add(1))
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.DropDatabase(ctx, name); err != nil {
+			t.Errorf("remove PostgreSQL database %s: %v", name, err)
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := server.CreateDatabase(ctx, name); err != nil {
+		t.Fatalf("create PostgreSQL database: %v", err)
+	}
+	return URL(server.HostPort, name, true)
+}
+
+// Close removes the shared Server if one was started, also after a failed
+// start.
+func (shared *Shared) Close() error {
+	if shared.server == nil {
+		return nil
+	}
+	return shared.server.Close(nil)
+}

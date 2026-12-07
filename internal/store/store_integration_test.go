@@ -16,14 +16,14 @@ import (
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/store/migrations"
+	"github.com/jozala/omnigrex/internal/store/postgrestest"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 const (
-	postgresImage    = "postgres:18-alpine@sha256:b40d931bd0e7ce6eecc59a5a6ac3b3c04a01e559750e73e7086b6dbd7f8bf545"
-	postgresUser     = "omnigrex"
-	postgresPassword = "integration-secret"
-	postgresDatabase = "omnigrex"
+	postgresUser     = postgrestest.User
+	postgresPassword = postgrestest.Password
+	postgresDatabase = postgrestest.Database
 )
 
 func builtinStoreConfig(t *testing.T) store.Config {
