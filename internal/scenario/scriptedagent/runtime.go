@@ -1,0 +1,293 @@
+package scriptedagent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/runtime/agent"
+	"github.com/jozala/omnigrex/internal/runtime/agentevent"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
+	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
+	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
+	"github.com/jozala/omnigrex/internal/turnconfig"
+	"github.com/jozala/omnigrex/internal/workspace"
+)
+
+// runtimeImage is the exact image the scripted Runtime Profile binds. No
+// image is ever pulled or run.
+const runtimeImage = "registry.example/scripted-agent@sha256:5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c"
+
+// RuntimeConfig binds the scripted Runtime to one target.
+type RuntimeConfig struct {
+	// Gateway is the MCP gateway that the registered endpoint URL names.
+	Gateway http.Handler
+	// Intents binds the intent vocabulary to the target's tools.
+	Intents Binding
+	// Profile resolves the Agent Profile of a launched Turn.
+	Profile func(execution.Key) (string, error)
+}
+
+// Runtime is the scripted Runtime Process backend below the real Launcher:
+// Runtime Profile resolution, the execution engine and its processes, the
+// workspace and its captures, retained state, and the agent adapter. It
+// creates no process, file, or container.
+type Runtime struct {
+	agent   *Agent
+	config  RuntimeConfig
+	profile runtimeprofile.Profile
+
+	mutex    sync.Mutex
+	captures map[execution.Key]execution.CaptureRef
+}
+
+// Runtime returns the scripted Runtime backend of this agent for one target.
+func (agent *Agent) Runtime(config RuntimeConfig) (*Runtime, error) {
+	if config.Gateway == nil || config.Intents == nil || config.Profile == nil {
+		return nil, errors.New("scriptedagent: the runtime needs a gateway, an intent binding, and a Profile resolver")
+	}
+	profile, err := runtimeprofile.NewPiV2(runtimeImage, runtimeprofile.Platform{OS: "linux", Arch: "amd64"})
+	if err != nil {
+		return nil, fmt.Errorf("scriptedagent: Runtime Profile: %w", err)
+	}
+	return &Runtime{agent: agent, config: config, profile: profile, captures: map[execution.Key]execution.CaptureRef{}}, nil
+}
+
+// Binding is the Runtime Profile binding of Agent Sessions on this runtime.
+func (runtime *Runtime) Binding() runtimeprofile.Binding { return runtime.profile.Binding() }
+
+// AdapterReference is the Launcher's agent adapter key of this runtime.
+func (runtime *Runtime) AdapterReference() string {
+	contract := runtime.profile.Contract()
+	return contract.Name + "/" + contract.Version
+}
+
+func (runtime *Runtime) ResolveBinding(binding runtimeprofile.Binding) (runtimeprofile.Profile, error) {
+	if binding != runtime.Binding() {
+		return runtimeprofile.Profile{}, fmt.Errorf("scriptedagent: unknown Runtime Profile binding %#v", binding)
+	}
+	return runtime.profile, nil
+}
+
+func (runtime *Runtime) CheckRequirements([]execution.Requirement) error { return nil }
+
+func (runtime *Runtime) New(_ execution.Request, ledger execution.Ledger) (execution.Engine, error) {
+	return engine{ledger: ledger}, nil
+}
+
+func (runtime *Runtime) WithParticipantStorageWriter(ctx context.Context, _ string, operation func(context.Context) error) error {
+	return operation(ctx)
+}
+
+func (runtime *Runtime) Prepare(ctx context.Context, preparation workspace.Preparation) (execution.WorkspaceRef, error) {
+	if err := preparation.Checkout.Fence(ctx, func(context.Context) error { return nil }); err != nil {
+		return execution.WorkspaceRef{}, err
+	}
+	return execution.WorkspaceRef{Key: preparation.Key, Seed: strings.ToLower(preparation.Checkout.Revision)}, nil
+}
+
+func (runtime *Runtime) Capture(_ context.Context, request execution.CaptureRequest) (execution.CaptureRef, error) {
+	ref := execution.CaptureRef{Request: request, SHA256: strings.Repeat("c", 64)}
+	runtime.mutex.Lock()
+	defer runtime.mutex.Unlock()
+	runtime.captures[request.Workspace.Key] = ref
+	return ref, nil
+}
+
+func (runtime *Runtime) TerminalCapture(_ context.Context, key execution.Key) (execution.CaptureRef, error) {
+	runtime.mutex.Lock()
+	defer runtime.mutex.Unlock()
+	ref, found := runtime.captures[key]
+	if !found {
+		return execution.CaptureRef{}, errors.New("scriptedagent: no terminal capture")
+	}
+	return ref, nil
+}
+
+func (runtime *Runtime) PrepareTurnPaths(context.Context, string, string, turnconfig.Configuration, workspace.WorkspaceFence) (map[string]string, error) {
+	return map[string]string{}, nil
+}
+
+func (runtime *Runtime) CleanupTurnPaths(context.Context, string, string, workspace.WorkspaceFence) error {
+	return nil
+}
+
+func (runtime *Runtime) Discard(context.Context, execution.WorkspaceRef, workspace.WorkspaceFence) error {
+	return nil
+}
+
+func (runtime *Runtime) Ensure(context.Context, execution.StateRef) error  { return nil }
+func (runtime *Runtime) Inspect(context.Context, execution.StateRef) error { return nil }
+func (runtime *Runtime) Collect(context.Context, execution.StateRef) error { return nil }
+
+func (runtime *Runtime) BuildProcess(profile runtimeprofile.Profile, key execution.Key, _ string, memoryBytes int64, _ map[string]string) (execution.Request, error) {
+	return execution.Request{Key: key, Image: profile.Contract().Image, MemoryBytes: memoryBytes, PIDsLimit: 64}, nil
+}
+
+// Configure returns the connection to the scripted agent of one launch.
+func (runtime *Runtime) Configure(_ context.Context, preparation turnlaunch.Preparation) (agent.Connect, error) {
+	return func(_ context.Context, identity agent.SessionIdentity) (agent.Connection, error) {
+		return &connection{runtime: runtime, key: preparation.Key, endpoint: preparation.MCP, identity: identity}, nil
+	}, nil
+}
+
+// engine admits one scripted Runtime Process through the execution ledger,
+// as a real backend does before it creates a resource.
+type engine struct{ ledger execution.Ledger }
+
+func (engine engine) Create(ctx context.Context, spec execution.Request, _ io.Writer) (execution.Process, error) {
+	if _, _, err := engine.ledger.ReserveExecution(ctx, spec.Key, strings.Repeat("d", 64)); err != nil {
+		return nil, err
+	}
+	if err := engine.ledger.BeginExecutionPhase(ctx, spec.Key, execution.Main); err != nil {
+		return nil, err
+	}
+	if err := engine.ledger.BindExecution(ctx, spec.Key, execution.Ref("scripted-"+spec.Key.AgentTurnID)); err != nil {
+		return nil, err
+	}
+	return process{}, nil
+}
+
+func (engine) EnsureAbsent(context.Context) error { return nil }
+func (engine) Close() error                       { return nil }
+
+// process is a Runtime Process that exists only as its lifecycle.
+type process struct{}
+
+func (process) Start(context.Context) error               { return nil }
+func (process) Transport() io.ReadWriteCloser             { return transport{} }
+func (process) Stop(context.Context, time.Duration) error { return nil }
+func (process) Remove(context.Context) error              { return nil }
+func (process) ObserveExit(context.Context) (execution.ExitObservation, error) {
+	return execution.ExitObservation{}, nil
+}
+
+type transport struct{}
+
+func (transport) Read([]byte) (int, error)    { return 0, io.EOF }
+func (transport) Write(p []byte) (int, error) { return len(p), nil }
+func (transport) Close() error                { return nil }
+
+// connection is the scripted agent of one launched Turn.
+type connection struct {
+	runtime  *Runtime
+	key      execution.Key
+	endpoint agent.MCPEndpoint
+	identity agent.SessionIdentity
+	nextID   int
+}
+
+func (connection *connection) Prepare(context.Context) (agent.Ready, error) {
+	return agent.Ready{RuntimeSessionID: connection.identity.RuntimeSessionID, Capabilities: json.RawMessage(`{"scripted":true}`)}, nil
+}
+
+func (connection *connection) PreparedSessionID() string { return connection.identity.RuntimeSessionID }
+
+func (connection *connection) Replay(_ context.Context, cursor agent.HistoryCursor, _ agentevent.Sink) (agent.HistoryCursor, error) {
+	return cursor, nil
+}
+
+func (connection *connection) SetAgentEventContext(agentevent.Context) {}
+func (connection *connection) Cancel(context.Context) error            { return nil }
+func (connection *connection) Close() error                            { return nil }
+
+// Prompt performs the next script of the Turn's Agent Profile and completes.
+func (connection *connection) Prompt(ctx context.Context, _ string, _ agentevent.Sink) (agent.Outcome, error) {
+	scripted := connection.runtime.agent
+	profile, err := connection.runtime.config.Profile(connection.key)
+	if err != nil {
+		return agent.Outcome{Status: agent.Unknown}, scripted.fail(fmt.Errorf("scriptedagent: Profile of Turn %s: %w", connection.key.AgentTurnID, err))
+	}
+	intents, found := scripted.next(profile)
+	if !found {
+		return agent.Outcome{Status: agent.Unknown}, scripted.fail(fmt.Errorf("scriptedagent: no script queued for Profile %q", profile))
+	}
+	if err := connection.initialize(ctx); err != nil {
+		return agent.Outcome{Status: agent.Unknown}, scripted.fail(err)
+	}
+	for _, intent := range intents {
+		calls, err := connection.runtime.config.Intents(intent)
+		if err != nil {
+			return agent.Outcome{Admitted: true, Status: agent.Unknown}, scripted.fail(fmt.Errorf("scriptedagent: bind %s intent: %w", intent.Kind, err))
+		}
+		for _, call := range calls {
+			status, err := connection.call(ctx, call)
+			if err != nil {
+				return agent.Outcome{Admitted: true, Status: agent.Unknown}, scripted.fail(err)
+			}
+			scripted.record(Call{Profile: profile, Tool: call.Name, Status: status})
+		}
+	}
+	return agent.Outcome{Admitted: true, Status: agent.Completed}, nil
+}
+
+func (connection *connection) initialize(ctx context.Context) error {
+	initialize := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"` + mcp.ProtocolVersion +
+		`","capabilities":{},"clientInfo":{"name":"scripted-agent","version":"1"}}}`
+	if status, body := connection.rpc(ctx, "", []byte(initialize)); status != http.StatusOK {
+		return fmt.Errorf("scriptedagent: MCP initialize answered %d: %s", status, body)
+	}
+	initialized := `{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}`
+	if status, body := connection.rpc(ctx, mcp.ProtocolVersion, []byte(initialized)); status != http.StatusAccepted && status != http.StatusOK {
+		return fmt.Errorf("scriptedagent: MCP initialized notification answered %d: %s", status, body)
+	}
+	connection.nextID = 1
+	return nil
+}
+
+// call issues one tool call. A JSON-RPC error or any HTTP refusal is
+// Rejected; a tool result is Succeeded or ToolError.
+func (connection *connection) call(ctx context.Context, call ToolCall) (Status, error) {
+	connection.nextID++
+	params, err := json.Marshal(map[string]any{"name": call.Name, "arguments": call.Arguments})
+	if err != nil {
+		return "", fmt.Errorf("scriptedagent: encode %s arguments: %w", call.Name, err)
+	}
+	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":%s}`, connection.nextID, params)
+	status, answer := connection.rpc(ctx, mcp.ProtocolVersion, []byte(body))
+	if status != http.StatusOK {
+		return Rejected, nil
+	}
+	var payload struct {
+		Result *struct {
+			IsError bool `json:"isError"`
+		} `json:"result"`
+		Error *json.RawMessage `json:"error"`
+	}
+	if err := json.Unmarshal(answer, &payload); err != nil || (payload.Result == nil) == (payload.Error == nil) {
+		return "", fmt.Errorf("scriptedagent: %s answered an invalid JSON-RPC response: %s", call.Name, answer)
+	}
+	switch {
+	case payload.Error != nil:
+		return Rejected, nil
+	case payload.Result.IsError:
+		return ToolError, nil
+	default:
+		return Succeeded, nil
+	}
+}
+
+// rpc posts one JSON-RPC message to the gateway with the endpoint's headers.
+func (connection *connection) rpc(ctx context.Context, protocol string, body []byte) (int, []byte) {
+	request := httptest.NewRequest(http.MethodPost, connection.endpoint.URL, bytes.NewReader(body)).WithContext(ctx)
+	for _, header := range connection.endpoint.Headers {
+		request.Header.Set(header.Name, header.Value)
+	}
+	request.Header.Set("Accept", "application/json, text/event-stream")
+	request.Header.Set("Content-Type", "application/json")
+	if protocol != "" {
+		request.Header.Set("MCP-Protocol-Version", protocol)
+	}
+	response := httptest.NewRecorder()
+	connection.runtime.config.Gateway.ServeHTTP(response, request)
+	return response.Code, response.Body.Bytes()
+}
