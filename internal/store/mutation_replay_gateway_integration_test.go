@@ -65,7 +65,7 @@ func TestGatewayRestoresAncestorPublicationReplayForFreshOutcomeReconciliation(t
 	if err := database.CloseMutationAdmission(ctx, rootLease); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.FinalizeAgentTurn(ctx, rootLease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "Agent prompt failed"}); err != nil {
+	if err := store.FinishLiveAgentTurnForTest(ctx, database, rootLease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "Agent prompt failed"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -169,7 +169,7 @@ func TestGatewayMalformedAncestorReplayFailsClosedWithoutLedgerEvidence(t *testi
 	if err := database.CloseMutationAdmission(ctx, rootLease); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.FinalizeAgentTurn(ctx, rootLease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "prompt failed"}); err != nil {
+	if err := store.FinishLiveAgentTurnForTest(ctx, database, rootLease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "prompt failed"}); err != nil {
 		t.Fatal(err)
 	}
 

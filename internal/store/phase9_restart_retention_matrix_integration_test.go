@@ -454,7 +454,7 @@ func TestPhaseNineCollectionRetainsPostgreSQLHistoryAndProductionPreparationCrea
 	if err := database.CloseMutationAdmission(ctx, lease); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.FinalizeAgentTurn(ctx, lease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "test terminal"}); err != nil {
+	if err := store.FinishLiveAgentTurnForTest(ctx, database, lease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "test terminal"}); err != nil {
 		t.Fatal(err)
 	}
 	observedAt := time.Now().UTC().Add(-2 * time.Hour)

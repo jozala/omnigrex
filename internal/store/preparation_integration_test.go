@@ -1529,8 +1529,8 @@ func TestFakeHumanControllerFencesAutomationDrainsMutationsAndReturnsControl(t *
 	if err := database.CloseMutationAdmission(ctx, lease); err != nil {
 		t.Fatalf("CloseMutationAdmission() error = %v", err)
 	}
-	if err := database.FinalizeAgentTurn(ctx, lease, store.AgentTurnCompletion{Status: store.AgentTurnFailed}); err != nil {
-		t.Fatalf("FinalizeAgentTurn() error = %v", err)
+	if err := store.FinishLiveAgentTurnForTest(ctx, database, lease, store.AgentTurnCompletion{Status: store.AgentTurnFailed}); err != nil {
+		t.Fatalf("FinishLiveAgentTurnForTest() error = %v", err)
 	}
 
 	human, err := database.TransferAgentSessionControl(ctx, active.ID, active.ControlRevision, store.SessionControlHuman, "human-1")
@@ -2959,8 +2959,8 @@ func settleAcquiredTurn(t *testing.T, database *store.Store, ctx context.Context
 	} else {
 		completion.LastError = "test failure"
 	}
-	if err := database.FinalizeAgentTurn(ctx, lease, completion); err != nil {
-		t.Fatalf("FinalizeAgentTurn() error = %v", err)
+	if err := store.FinishLiveAgentTurnForTest(ctx, database, lease, completion); err != nil {
+		t.Fatalf("FinishLiveAgentTurnForTest() error = %v", err)
 	}
 }
 

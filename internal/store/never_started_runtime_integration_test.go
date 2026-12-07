@@ -400,7 +400,7 @@ func TestRecoveredNeverStartedProofRejectsMutationReplayWithNoCurrentInvocations
 	if err := database.CloseMutationAdmission(ctx, prior); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.FinalizeAgentTurn(ctx, prior, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "prior prompt failed"}); err != nil {
+	if err := store.FinishLiveAgentTurnForTest(ctx, database, prior, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "prior prompt failed"}); err != nil {
 		t.Fatal(err)
 	}
 	_, lease, _ := acquireReplayGatewayTurn(t, database, pool, fixture, root, "never-started-replay-retry")
