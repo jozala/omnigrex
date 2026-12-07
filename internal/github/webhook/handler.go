@@ -109,6 +109,16 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		// Only the action (and repository identity when present) is extracted
 		// leniently here; strict validation happens during processing.
 		_ = json.Unmarshal(body, &envelope)
+	} else {
+		// Every other authenticated event is stored without validation. Its
+		// top-level action, such as check_run.completed, is recorded when the
+		// payload carries one, so consumers can select deliveries by event
+		// and action; any other payload is stored with an empty action.
+		var other struct {
+			Action string `json:"action"`
+		}
+		_ = json.Unmarshal(body, &other)
+		envelope.Action = other.Action
 	}
 
 	headers := make(map[string]string)

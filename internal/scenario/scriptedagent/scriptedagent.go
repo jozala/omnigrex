@@ -1,0 +1,236 @@
+// Package scriptedagent is the scripted agent of the phase-two scenario
+// driver. It is test support and never imported by production code.
+//
+// Scenarios script what an agent does in one Turn with the portable intent
+// vocabulary (Comment, OpenChangeProposal, PublishChanges) and one terminal
+// intent (Finish, Hang, Crash, WorkerLost). A target binds the vocabulary to
+// MCP tool calls of its own coordinator (Binding). The Runtime replaces Pi as
+// the Runtime Process backend below the real Launcher: when a Turn is
+// prompted, its connection takes the next script queued for the Turn's Agent
+// Profile, issues each bound tool call through the real MCP gateway with the
+// Turn's own registered credential, records each call's outcome, and ends the
+// prompt as the terminal intent says.
+package scriptedagent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/jozala/omnigrex/internal/runtime/agent"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
+)
+
+// Kind is the kind of one intent.
+type Kind string
+
+const (
+	KindComment            Kind = "comment"
+	KindOpenChangeProposal Kind = "open_change_proposal"
+	KindPublishChanges     Kind = "publish_changes"
+	KindFinish             Kind = "finish"
+	KindHang               Kind = "hang"
+	KindCrash              Kind = "crash"
+	KindWorkerLost         Kind = "worker_lost"
+)
+
+// Intent is one portable step of a scripted Turn.
+type Intent struct {
+	Kind                          Kind
+	Body, Title, Outcome, Summary string
+}
+
+// Comment comments body on the Turn's Work Item.
+func Comment(body string) Intent { return Intent{Kind: KindComment, Body: body} }
+
+// OpenChangeProposal opens a Change Proposal with title and body.
+func OpenChangeProposal(title, body string) Intent {
+	return Intent{Kind: KindOpenChangeProposal, Title: title, Body: body}
+}
+
+// PublishChanges publishes the Turn's workspace changes to its Change
+// Proposal branch again, with message.
+func PublishChanges(message string) Intent { return Intent{Kind: KindPublishChanges, Body: message} }
+
+// Finish completes the prompt; the Turn's result is its response.
+func Finish(outcome, summary string) Intent {
+	return Intent{Kind: KindFinish, Outcome: outcome, Summary: summary}
+}
+
+// Hang is an agent that never answers. The prompt ends at once with ErrHung,
+// which wraps context.DeadlineExceeded as the worker's Turn deadline does,
+// so the real ExecutionWorker takes its deadline path and publishes a result
+// classified as a deadline, without any wall clock.
+func Hang() Intent { return Intent{Kind: KindHang} }
+
+// Crash is a Runtime Process whose transport fails. The prompt ends with
+// ErrCrashed, which wraps agent.ErrTransport, and the worker publishes a
+// failure result.
+func Crash() Intent { return Intent{Kind: KindCrash} }
+
+// WorkerLost is a worker that loses the Turn's execution. The prompt ends
+// with ErrWorkerLost, which wraps execution.ErrAuthorityLost, so the worker
+// abandons the execution as one whose lease it lost: it cleans up the
+// Runtime Process but neither publishes a result nor hands the Turn to
+// recovery. Only recovery after the lease expires ends the Turn.
+func WorkerLost() Intent { return Intent{Kind: KindWorkerLost} }
+
+// The prompt errors of the scripted endings other than Finish.
+var (
+	ErrHung       = fmt.Errorf("scriptedagent: the agent never answered: %w", context.DeadlineExceeded)
+	ErrCrashed    = fmt.Errorf("scriptedagent: the Runtime Process crashed: %w", agent.ErrTransport)
+	ErrWorkerLost = fmt.Errorf("scriptedagent: the worker lost the execution: %w", execution.ErrAuthorityLost)
+)
+
+// endings maps each terminal intent but Finish to its prompt error.
+var endings = map[Kind]error{KindHang: ErrHung, KindCrash: ErrCrashed, KindWorkerLost: ErrWorkerLost}
+
+// OnlyScriptedEnding reports whether err, an execution worker's error, is a
+// scripted ending and nothing else. The worker joins every further failure,
+// such as a failed Runtime Process cleanup, into its error, and a joined
+// error renders one line per error, so the ending alone is an error that is
+// the ending, renders as one line, and ends with the ending's own message.
+func OnlyScriptedEnding(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := err.Error()
+	for _, ending := range endings {
+		if errors.Is(err, ending) && !strings.Contains(message, "\n") && strings.HasSuffix(message, ending.Error()) {
+			return true
+		}
+	}
+	return false
+}
+
+// ToolCall is one MCP tool call that an intent binds to.
+type ToolCall struct {
+	Name      string
+	Arguments map[string]any
+}
+
+// Binding binds one intent to the tool calls of a target's coordinator. An
+// intent may bind to no call.
+type Binding func(Intent) ([]ToolCall, error)
+
+// Status is the gateway's answer to one tool call.
+type Status string
+
+const (
+	// Succeeded is a tool result.
+	Succeeded Status = "succeeded"
+	// ToolError is a tool result that reports a tool failure.
+	ToolError Status = "tool_error"
+	// Rejected is a call the gateway refused with a JSON-RPC error, such as
+	// a tool outside the Turn's grant.
+	Rejected Status = "rejected"
+	// Unanswered is a call that got no MCP answer: the transport or the
+	// endpoint's authentication failed, such as an HTTP 401 for a revoked
+	// credential.
+	Unanswered Status = "unanswered"
+)
+
+// Call is one tool call the agent issued and the gateway's answer.
+type Call struct {
+	Profile, Tool string
+	Status        Status
+}
+
+// Agent holds the queued scripts and records every call. Its methods are
+// safe for concurrent use.
+type Agent struct {
+	mutex          sync.Mutex
+	scripts        map[string][][]Intent
+	calls          []Call
+	failures       []error
+	cleanupFailure error
+}
+
+// New returns an agent without scripts.
+func New() *Agent { return &Agent{scripts: map[string][][]Intent{}} }
+
+// Queue appends the script of one Turn of profile. A script is a sequence of
+// known intents that ends with its only terminal intent.
+func (agent *Agent) Queue(profile string, intents []Intent) error {
+	if profile == "" || len(intents) == 0 {
+		return errors.New("scriptedagent: a script needs a profile and intents")
+	}
+	for index, intent := range intents {
+		terminal := false
+		switch intent.Kind {
+		case KindComment, KindOpenChangeProposal, KindPublishChanges:
+		case KindFinish, KindHang, KindCrash, KindWorkerLost:
+			terminal = true
+		default:
+			return fmt.Errorf("scriptedagent: unknown intent kind %q", intent.Kind)
+		}
+		if last := index == len(intents)-1; terminal != last {
+			return errors.New("scriptedagent: a script ends with its only terminal intent")
+		}
+	}
+	agent.mutex.Lock()
+	defer agent.mutex.Unlock()
+	agent.scripts[profile] = append(agent.scripts[profile], slices.Clone(intents))
+	return nil
+}
+
+// Calls returns every call the agent issued, in order.
+func (agent *Agent) Calls() []Call {
+	agent.mutex.Lock()
+	defer agent.mutex.Unlock()
+	return slices.Clone(agent.calls)
+}
+
+// Err reports every prompt the agent could not perform as scripted, such as
+// a Turn without a queued script or an intent its target cannot bind.
+func (agent *Agent) Err() error {
+	agent.mutex.Lock()
+	defer agent.mutex.Unlock()
+	return errors.Join(agent.failures...)
+}
+
+// FailCleanup makes stopping and removing the next launched Runtime Process
+// fail with err.
+func (agent *Agent) FailCleanup(err error) {
+	agent.mutex.Lock()
+	defer agent.mutex.Unlock()
+	agent.cleanupFailure = err
+}
+
+// takeCleanupFailure hands the pending cleanup failure to a launched process.
+func (agent *Agent) takeCleanupFailure() error {
+	agent.mutex.Lock()
+	defer agent.mutex.Unlock()
+	failure := agent.cleanupFailure
+	agent.cleanupFailure = nil
+	return failure
+}
+
+// next takes the next script queued for profile.
+func (agent *Agent) next(profile string) ([]Intent, bool) {
+	agent.mutex.Lock()
+	defer agent.mutex.Unlock()
+	queued := agent.scripts[profile]
+	if len(queued) == 0 {
+		return nil, false
+	}
+	agent.scripts[profile] = queued[1:]
+	return queued[0], true
+}
+
+func (agent *Agent) record(call Call) {
+	agent.mutex.Lock()
+	defer agent.mutex.Unlock()
+	agent.calls = append(agent.calls, call)
+}
+
+// fail records and returns a failure to perform a prompt as scripted.
+func (agent *Agent) fail(err error) error {
+	agent.mutex.Lock()
+	defer agent.mutex.Unlock()
+	agent.failures = append(agent.failures, err)
+	return err
+}
