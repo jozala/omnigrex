@@ -93,10 +93,10 @@ func probeTargetOf(publishing bool, created **probeCoordinator) scenario.TargetF
 	})
 }
 
-// probeDigest is the probe's input digest of a Turn on one Issue.
-func probeDigest(issueNumber int64) string {
-	digest := sha256.Sum256([]byte(fmt.Sprintf("probe-input issue=%d", issueNumber)))
-	return hex.EncodeToString(digest[:])
+// probeInputs are the input references of a probe Turn on one Issue: the
+// Issue alone.
+func probeInputs(issueNumber int64) []scenario.Input {
+	return []scenario.Input{scenario.IssueInput(int(issueNumber))}
 }
 
 func probeWorkflowID(issueNumber int64) string {
@@ -296,13 +296,13 @@ func (probe *probeCoordinator) Admission(request turnexecution.TurnRequest) (sce
 	if err := json.Unmarshal(request.Intent, &intent); err != nil {
 		return scenario.Admission{}, err
 	}
-	return scenario.Admission{Profile: probeProfile, Role: string(role.Developer), Stage: probeStage, InputDigest: probeDigest(intent.IssueNumber)}, nil
+	return scenario.Admission{Profile: probeProfile, Role: string(role.Developer), Stage: probeStage, Inputs: probeInputs(intent.IssueNumber)}, nil
 }
 
 // Intents binds the scenario intent vocabulary to the probe's tools.
 // Finish ends the prompt without a tool call: the probe has no outcome tool.
 func (probe *probeCoordinator) Intents() scriptedagent.Binding {
-	return func(intent scriptedagent.Intent) ([]scriptedagent.ToolCall, error) {
+	return func(_ scriptedagent.Turn, intent scriptedagent.Intent) ([]scriptedagent.ToolCall, error) {
 		switch intent.Kind {
 		case scriptedagent.KindComment:
 			return []scriptedagent.ToolCall{{Name: mcp.ToolCommentOnIssue, Arguments: map[string]any{

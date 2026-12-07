@@ -51,7 +51,7 @@ package scenario_test
 //
 // Effects. Scenarios assert only scenario.Effects: the semantic projection
 // of fake GitHub state, the ordered mutation log, and the Turn admissions as
-// (Profile, Role, Stage, InputDigest). Run.Transcript is their canonical
+// (Profile, Role, Stage, Inputs). Run.Transcript is their canonical
 // serialization: two runs of one scenario are byte-identical. Inputs that
 // do not mutate GitHub, such as a redelivered webhook, never appear in it.
 //
@@ -125,6 +125,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -329,9 +330,9 @@ func TestScriptedAgentActsThroughTheGatewayWithTheTurnGrant(t *testing.T) {
 
 	effects := run.Effects()
 	wantAdmissions := []scenario.Admission{{
-		Profile: probeProfile, Role: string(role.Developer), Stage: probeStage, InputDigest: probeDigest(int64(issue)),
+		Profile: probeProfile, Role: string(role.Developer), Stage: probeStage, Inputs: []scenario.Input{scenario.IssueInput(issue)},
 	}}
-	if !slices.Equal(effects.Admissions, wantAdmissions) {
+	if !reflect.DeepEqual(effects.Admissions, wantAdmissions) {
 		t.Fatalf("admissions = %+v, want %+v", effects.Admissions, wantAdmissions)
 	}
 
@@ -392,10 +393,13 @@ func TestSameScenarioYieldsByteIdenticalTranscripts(t *testing.T) {
 	if !bytes.Equal(first, second) {
 		t.Fatalf("transcripts differ between runs\nfirst:\n%s\nsecond:\n%s", first, second)
 	}
-	for _, want := range []string{developerBot, "alice", repositoryPath("/issues/1/comments"), probeProfile, probeStage, probeDigest(1)} {
+	for _, want := range []string{developerBot, "alice", repositoryPath("/issues/1/comments"), probeProfile, probeStage} {
 		if !bytes.Contains(first, []byte(want)) {
 			t.Errorf("transcript does not mention %q:\n%s", want, first)
 		}
+	}
+	if digests := inputDigests(t, first); len(digests) != 1 {
+		t.Errorf("transcript input digests = %v, want the one probe admission's:\n%s", digests, first)
 	}
 }
 
