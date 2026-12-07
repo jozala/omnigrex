@@ -18,7 +18,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -101,13 +100,14 @@ var (
 	ErrHung       = fmt.Errorf("scriptedagent: the agent never answered: %w", context.DeadlineExceeded)
 	ErrCrashed    = fmt.Errorf("scriptedagent: the Runtime Process crashed: %w", agent.ErrTransport)
 	ErrWorkerLost = fmt.Errorf("scriptedagent: the worker lost the execution: %w", execution.ErrAuthorityLost)
-	// ErrStopped ends the prompt of a live Turn whose Runtime Process the
-	// target stopped or removed, through Runtime.EnsureKeyStopped or
-	// Runtime.EnsureKeyAbsent, such as from a hook that lets the target act
-	// while the Turn is live. Like Pi, whose transport closes with its
-	// process, the agent performs none of its remaining intents. It wraps
-	// agent.ErrTransport, and it is a scripted ending, not a script failure.
-	ErrStopped = fmt.Errorf("scriptedagent: the target stopped the Runtime Process: %w", agent.ErrTransport)
+	// ErrStopped ends the prompt of a live Turn whose Runtime Process was
+	// stopped or removed: by the target, through Runtime.EnsureKeyStopped or
+	// Runtime.EnsureKeyAbsent, or from outside, through StopLiveTurn. Like
+	// Pi, whose transport closes with its process, the agent performs none of
+	// its remaining intents. It wraps agent.ErrTransport and is no script
+	// failure, but neither is it a scripted ending on its own: only the
+	// target knows whether it caused the stop (see Runtime.StoppedByTarget).
+	ErrStopped = fmt.Errorf("scriptedagent: the Runtime Process was stopped: %w", agent.ErrTransport)
 )
 
 // endings maps each terminal intent but Finish to its prompt error.
@@ -123,7 +123,7 @@ func OnlyScriptedEnding(err error) bool {
 		return false
 	}
 	message := err.Error()
-	for _, ending := range append(slices.Collect(maps.Values(endings)), ErrStopped) {
+	for _, ending := range endings {
 		if errors.Is(err, ending) && !strings.Contains(message, "\n") && strings.HasSuffix(message, ending.Error()) {
 			return true
 		}

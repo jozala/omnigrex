@@ -41,7 +41,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -118,6 +117,7 @@ func New(t testing.TB) scenario.TargetFactory {
 type target struct {
 	database *store.Store
 	clock    *databaseClock
+	runtime  *scriptedagent.Runtime
 	handler  http.Handler
 	workers  []scenario.Worker
 
@@ -126,6 +126,8 @@ type target struct {
 	admissions []scenario.Admission
 	profiles   map[string]string
 	operations int
+	// claimed is the Agent Turn the execution worker claimed last.
+	claimed string
 }
 
 func newTarget(ctx context.Context, environment scenario.Environment, databaseURL, passwordFile string) (built *target, err error) {
@@ -191,6 +193,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	if err != nil {
 		return nil, err
 	}
+	built.runtime = runtime
 	githubProvider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: roles, Publisher: runtime.Publishing(publisher), Workflow: mcpgithub.LedgerWorkflowMutations{},
 		Handoffs: database, Policies: rolePolicies, RoleCatalog: roleCatalog,
@@ -377,7 +380,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 		return nil, fmt.Errorf("legacytarget: webhook handler: %w", err)
 	}
 	built.workers = []scenario.Worker{
-		processor, reconciliation, preparation, scriptedEndings{executions}, results,
+		processor, reconciliation, preparation, scenario.RunsTurns(scriptedEndings{worker: executions, target: built}), results,
 		scenario.WorkerFunc(corroboration.ProcessOne), staleStops, mutationRecovery,
 		scenario.WorkerFunc(func(ctx context.Context) (bool, error) {
 			recovered, err := expiredTurns.Reconcile(ctx)
@@ -484,6 +487,7 @@ func (turns admittingTurns) ClaimAndAcquireAgentTurn(ctx context.Context, owner 
 	defer target.mutex.Unlock()
 	target.admissions = append(target.admissions, admission)
 	target.profiles[execution.Turn.ID] = admission.Profile
+	target.claimed = execution.Turn.ID
 	return acquired, found, nil
 }
 
@@ -512,42 +516,74 @@ func admission(execution store.AgentTurnExecutionContext) (scenario.Admission, e
 // scriptedEndings is the execution worker. A Turn that ends as its script
 // says, such as a crashed Runtime Process, ends the worker's ProcessNext
 // with exactly that scripted ending, which is no target failure. So does a
-// live Turn that the legacy coordinator stopped, in exactly the shape its
-// stop path produces (see stoppedByClosure). Any other error, even one
-// joined with an ending, reaches Step.
+// live Turn that the legacy closure stopped (see stoppedByClosure). Any
+// other error, even one joined with an ending, reaches Step.
 type scriptedEndings struct {
 	worker *turnexecution.ExecutionWorker
+	target *target
 }
 
 func (executions scriptedEndings) ProcessNext(ctx context.Context) (bool, error) {
+	executions.target.claim("")
 	processed, err := executions.worker.ProcessNext(ctx)
-	if scriptedagent.OnlyScriptedEnding(err) || stoppedByClosure(err) {
+	if scriptedagent.OnlyScriptedEnding(err) {
 		return processed, nil
+	}
+	if err != nil && errors.Is(err, scriptedagent.ErrStopped) {
+		closed, closureErr := executions.target.stoppedByClosure(ctx, err)
+		if closureErr != nil {
+			return processed, errors.Join(err, closureErr)
+		}
+		if closed {
+			return processed, nil
+		}
 	}
 	return processed, err
 }
 
-// stoppedByClosureMessage is the execution worker's whole error message for
-// a live Turn that the legacy closure stop worker stopped, and nothing
-// else: the prompt's scriptedagent.ErrStopped ending, the Agent Turn fence
-// that the stop's cancellation removed, and the stopped workspace's capture
-// refused for that lost fence, joined in the order the worker joins them.
-var stoppedByClosureMessage = strings.Join([]string{
-	"prompt Agent Turn: " + scriptedagent.ErrStopped.Error(),
-	store.ErrAgentTurnFenceLost.Error(),
-	"capture stopped Agent Turn workspace: admit terminal workspace capture: " + store.ErrAgentTurnFenceLost.Error(),
-}, "\n")
+func (target *target) claim(turn string) {
+	target.mutex.Lock()
+	defer target.mutex.Unlock()
+	target.claimed = turn
+}
 
-// stoppedByClosure reports whether err is exactly the execution worker's
-// error for a live Turn that the legacy coordinator stopped while it ran.
-// The worker sanitizes its joined errors into one opaque error that keeps
-// errors.Is through its cause but neither unwraps nor exposes the joined
-// parts, so the parts can be recognized only by the error's message. The
-// match is therefore the narrowest available: the whole message must equal
-// stoppedByClosureMessage, and errors.Is must still find both ErrStopped
-// and the lost fence. Any other wording, cause, or extra joined error fails
-// the Step.
-func stoppedByClosure(err error) bool {
-	return err != nil && err.Error() == stoppedByClosureMessage &&
-		errors.Is(err, scriptedagent.ErrStopped) && errors.Is(err, store.ErrAgentTurnFenceLost)
+// stoppedByClosure reports whether err, the execution worker's error for
+// the Turn it claimed in this ProcessNext, is the expected end of a live
+// Turn that the legacy closure stopped. The worker sanitizes its joined
+// errors into one opaque error that keeps errors.Is but does not unwrap, so
+// the decision rests on causes and on target state, never on the message:
+//
+//   - err is the prompt's scriptedagent.ErrStopped and the Agent Turn fence
+//     that the stop's cancellation removed (store.ErrAgentTurnFenceLost);
+//   - the scripted runtime recorded that the target, not an outside actor,
+//     stopped that Turn's live prompt (Runtime.StoppedByTarget); and
+//   - the Turn's Workflow is closed, and its closure barrier, the record the
+//     closure stop worker acts on, names that Turn as its source and
+//     records its Runtime Process stopped.
+//
+// A stop without a closure, such as an operator removing the Runtime
+// Process, or any other cause fails the Step.
+func (target *target) stoppedByClosure(ctx context.Context, err error) (bool, error) {
+	if !errors.Is(err, scriptedagent.ErrStopped) || !errors.Is(err, store.ErrAgentTurnFenceLost) {
+		return false, nil
+	}
+	target.mutex.Lock()
+	turn := target.claimed
+	target.mutex.Unlock()
+	if turn == "" || !target.runtime.StoppedByTarget(turn) {
+		return false, nil
+	}
+	var closed bool
+	if err := target.clock.pool.QueryRow(ctx, `
+SELECT EXISTS (
+    SELECT 1
+    FROM workflow_closure_barriers barrier
+    JOIN workflows workflow ON workflow.id = barrier.workflow_id
+    WHERE barrier.source_turn_id = $1::uuid
+      AND barrier.runtime_stopped_at IS NOT NULL
+      AND workflow.closed_at IS NOT NULL
+)`, turn).Scan(&closed); err != nil {
+		return false, fmt.Errorf("legacytarget: read the closure of Agent Turn %s: %w", turn, err)
+	}
+	return closed, nil
 }

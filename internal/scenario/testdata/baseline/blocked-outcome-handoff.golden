@@ -8,9 +8,11 @@ mutations:
   7. omnigrex-developer[bot] POST /repos/acme/widgets/labels labels="omnigrex:reviewing"
   8. omnigrex-developer[bot] POST /repos/acme/widgets/labels labels="omnigrex:pr-ready"
   9. omnigrex-developer[bot] POST /repos/acme/widgets/labels labels="omnigrex:needs-human"
-  10. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:needs-human"
+  10. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:developing"
   11. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:run labels="omnigrex:run"
-  12. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/comments class="omnigrex"
+  12. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:needs-human"
+  13. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:developing labels="omnigrex:developing"
+  14. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/comments class="omnigrex"
 admissions:
   1. profile=developer role=DEVELOPER stage=implementation inputs=[issue #1]
 issues:

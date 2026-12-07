@@ -8,26 +8,11 @@ import (
 	"strings"
 )
 
-// The normalizers of the mechanical waivers of the divergence map, and the
-// map entries that F0b's review added after the scenario definitions. The
-// declarations of Divergences stay with the scenarios; init completes them
-// in map order.
-func init() {
-	normalizers := map[string]func([]byte) []byte{
-		"Wait labels and edited progress comments": dropMutations(commentEdit),
-		"Repository label provisioning":            dropMutations(repositoryLabelCreation),
-		"Repeated PR-ready label reapplication":    netLabelChanges,
-	}
-	for index := range Divergences {
-		if normalize, found := normalizers[Divergences[index].ID]; found {
-			Divergences[index].Normalize = normalize
-		}
-	}
-	Divergences = append(Divergences,
-		Divergence{ID: "Review-loop budget", Description: "Legacy hands off on the third change request, after two fixes."},
-		Divergence{ID: "Review as a fix Turn input", Description: "Legacy fix Turns do not reference the review that requested the changes."},
-	)
-}
+// The normalizers of the mechanical waivers of Divergences.
+var (
+	dropCommentEdits      = dropMutations(commentEdit)
+	dropLabelProvisioning = dropMutations(repositoryLabelCreation)
+)
 
 // mutationLine is one line of a transcript's mutations section:
 // "  <n>. <actor> <method> <path>[ <key>=<quoted value>...]".
@@ -103,70 +88,63 @@ func labelChangeOf(parsed mutation) (labelChange, bool) {
 	return labelChange{target: target[1], label: label, added: parsed.method == "POST"}, true
 }
 
-// netLabelChanges reduces each run of consecutive single-label changes by
-// one actor to its net changes per target and label: a label added or
-// removed and then restored changes nothing and is dropped, and a label
-// changed several times in one direction keeps its last change, at the
-// position of its first. Mutations outside such runs are kept. Reduction
-// repeats until nothing changes, because dropping a run can join two runs
-// of another actor.
-func netLabelChanges(transcript []byte) []byte {
-	for {
-		reduced := rewriteMutations(transcript, reduceLabelRuns)
-		if bytes.Equal(reduced, transcript) {
-			return reduced
+// prReadyLabel is the label of the legacy PR-ready state.
+const prReadyLabel = "omnigrex:pr-ready"
+
+// dropPRReadyReapplication drops each removal of omnigrex:pr-ready from an
+// Issue or Pull Request that the same actor re-adds to it later in the same
+// run of its consecutive label mutations, together with that re-addition:
+// the removal pairs with the next omnigrex:pr-ready change of the same
+// target in the run when that change is an addition. Every other mutation
+// stays, including an addition of omnigrex:pr-ready that is later removed,
+// a removal by one actor and re-addition by another, and a pair with any
+// other mutation between them.
+func dropPRReadyReapplication(transcript []byte) []byte {
+	return rewriteMutations(transcript, func(mutations []mutation) []mutation {
+		dropped := make([]bool, len(mutations))
+		for start := 0; start < len(mutations); {
+			end := start + 1
+			if _, ok := labelChangeOf(mutations[start]); ok {
+				for end < len(mutations) && mutations[end].actor == mutations[start].actor {
+					if _, ok := labelChangeOf(mutations[end]); !ok {
+						break
+					}
+					end++
+				}
+				pairReapplications(mutations[start:end], dropped[start:end])
+			}
+			start = end
 		}
-		transcript = reduced
-	}
+		kept := make([]mutation, 0, len(mutations))
+		for index, parsed := range mutations {
+			if !dropped[index] {
+				kept = append(kept, parsed)
+			}
+		}
+		return kept
+	})
 }
 
-func reduceLabelRuns(mutations []mutation) []mutation {
-	reduced := make([]mutation, 0, len(mutations))
-	for start := 0; start < len(mutations); {
-		if _, ok := labelChangeOf(mutations[start]); !ok {
-			reduced = append(reduced, mutations[start])
-			start++
+// pairReapplications marks in dropped every omnigrex:pr-ready removal of
+// run, one actor's run of label changes, whose target's next
+// omnigrex:pr-ready change in the run is an addition, and that addition.
+func pairReapplications(run []mutation, dropped []bool) {
+	for removal, parsed := range run {
+		change, _ := labelChangeOf(parsed)
+		if change.added || change.label != prReadyLabel || dropped[removal] {
 			continue
 		}
-		end := start + 1
-		for end < len(mutations) && mutations[end].actor == mutations[start].actor {
-			if _, ok := labelChangeOf(mutations[end]); !ok {
-				break
+		for next := removal + 1; next < len(run); next++ {
+			following, _ := labelChangeOf(run[next])
+			if following.label != prReadyLabel || following.target != change.target {
+				continue
 			}
-			end++
-		}
-		reduced = append(reduced, netOf(mutations[start:end])...)
-		start = end
-	}
-	return reduced
-}
-
-// netOf reduces one run of label changes by one actor.
-func netOf(run []mutation) []mutation {
-	type key struct{ target, label string }
-	first, last := map[key]int{}, map[key]int{}
-	var order []key
-	for index, parsed := range run {
-		change, _ := labelChangeOf(parsed)
-		current := key{change.target, change.label}
-		if _, seen := first[current]; !seen {
-			first[current] = index
-			order = append(order, current)
-		}
-		last[current] = index
-	}
-	net := make([]mutation, 0, len(order))
-	for _, current := range order {
-		opening, _ := labelChangeOf(run[first[current]])
-		closing, _ := labelChangeOf(run[last[current]])
-		// A first addition means the label was absent before the run, and a
-		// first removal that it was present; the last change is its state
-		// after the run.
-		if opening.added == closing.added {
-			net = append(net, run[last[current]])
+			if following.added {
+				dropped[removal], dropped[next] = true, true
+			}
+			break
 		}
 	}
-	return net
 }
 
 // rewriteMutations rewrites the mutations section of transcript with

@@ -74,6 +74,21 @@ type WorkerFunc func(context.Context) (bool, error)
 // ProcessNext calls f.
 func (f WorkerFunc) ProcessNext(ctx context.Context) (bool, error) { return f(ctx) }
 
+// RunsTurns marks worker as one that runs Agent Turns. In production every
+// worker polls on its own, about once a second, while a Turn takes minutes,
+// so the work an event creates outside Turns completes before the agent of
+// a Turn acts. Step and StepOthers therefore run the dispatcher and every
+// unmarked worker to quiescence before each ProcessNext of a marked one.
+func RunsTurns(worker Worker) Worker { return turnWorker{worker} }
+
+// turnWorker is a worker marked by RunsTurns.
+type turnWorker struct{ Worker }
+
+func runsTurns(worker Worker) bool {
+	_, marked := worker.(turnWorker)
+	return marked
+}
+
 // Clock is the scenario clock. It moves only when the driver advances it.
 type Clock struct {
 	mutex sync.Mutex
@@ -371,7 +386,9 @@ func (run *Run) AgentCalls() []scriptedagent.Call { return run.agent.Calls() }
 
 // Step runs rounds until one processes nothing. A round calls ProcessNext
 // once on the fake GitHub webhook dispatcher and then once on every target
-// worker in order.
+// worker in order, except that before a worker marked by RunsTurns it runs
+// the dispatcher and every unmarked worker to quiescence, so a Turn starts
+// only once nothing else is left to do.
 func (run *Run) Step() {
 	run.t.Helper()
 	if err := run.rounds(run.t.Context()); err != nil {
@@ -391,27 +408,76 @@ func (run *Run) Step() {
 func (run *Run) StepOthers(ctx context.Context) error { return run.rounds(ctx) }
 
 func (run *Run) rounds(ctx context.Context) error {
-	for range maximumRounds {
+	_, err := run.untilQuiescent(func() (bool, error) {
 		processed := false
 		for index, worker := range run.workers {
-			if !run.enter(index) {
-				continue
+			if runsTurns(worker) {
+				others, err := run.untilQuiescent(func() (bool, error) { return run.others(ctx) })
+				if err != nil {
+					return false, err
+				}
+				processed = processed || others
 			}
-			done, err := worker.ProcessNext(ctx)
-			run.leave(index)
+			done, err := run.process(ctx, index)
 			if err != nil {
-				return fmt.Errorf("scenario: step worker %d: %w", index, err)
+				return false, err
 			}
 			processed = processed || done
 		}
+		return processed, nil
+	})
+	return err
+}
+
+// others calls ProcessNext once on the dispatcher and every unmarked worker
+// that is not busy, and reports whether any processed an item.
+func (run *Run) others(ctx context.Context) (bool, error) {
+	processed := false
+	for index, worker := range run.workers {
+		if runsTurns(worker) {
+			continue
+		}
+		done, err := run.process(ctx, index)
+		if err != nil {
+			return false, err
+		}
+		processed = processed || done
+	}
+	return processed, nil
+}
+
+// untilQuiescent repeats round until it processes nothing, reporting
+// whether any repetition processed an item. It checks the scripted agent
+// after every repetition and bounds them by maximumRounds.
+func (run *Run) untilQuiescent(round func() (bool, error)) (bool, error) {
+	progressed := false
+	for range maximumRounds {
+		processed, err := round()
+		if err != nil {
+			return false, err
+		}
 		if err := run.agent.Err(); err != nil {
-			return fmt.Errorf("scenario: scripted agent: %w", err)
+			return false, fmt.Errorf("scenario: scripted agent: %w", err)
 		}
 		if !processed {
-			return nil
+			return progressed, nil
 		}
+		progressed = true
 	}
-	return fmt.Errorf("scenario: the target did not quiesce within %d rounds", maximumRounds)
+	return false, fmt.Errorf("scenario: the target did not quiesce within %d rounds", maximumRounds)
+}
+
+// process calls ProcessNext on worker index unless it is busy.
+func (run *Run) process(ctx context.Context, index int) (bool, error) {
+	if !run.enter(index) {
+		return false, nil
+	}
+	done, err := run.workers[index].ProcessNext(ctx)
+	run.leave(index)
+	if err != nil {
+		return false, fmt.Errorf("scenario: step worker %d: %w", index, err)
+	}
+	return done, nil
 }
 
 // enter marks worker index busy, unless it already is.

@@ -171,7 +171,7 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 	if err != nil {
 		return nil, fmt.Errorf("memorytarget: webhook handler: %w", err)
 	}
-	built.workers = append([]scenario.Worker{scenario.WorkerFunc(built.processDelivery), scriptedEndings{executions}}, maintenance...)
+	built.workers = append([]scenario.Worker{scenario.WorkerFunc(built.processDelivery), scenario.RunsTurns(scriptedEndings{executions})}, maintenance...)
 	built.workers = append(built.workers, coordinator.Workers()...)
 	return built, nil
 }

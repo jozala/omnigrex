@@ -58,9 +58,10 @@ type Runtime struct {
 	captures map[execution.Key]execution.CaptureRef
 	heads    map[execution.Key]string
 	sealed   map[execution.CaptureRequest]string
-	// stopped are the keys whose Runtime Process the target stopped or
-	// removed.
-	stopped map[execution.Key]bool
+	// live are the keys with a prompt in progress, stopped the keys whose
+	// live prompt a stop ended, and stoppedByTarget those of them that the
+	// target stopped.
+	live, stopped, stoppedByTarget map[execution.Key]bool
 }
 
 // Runtime returns the scripted Runtime backend of this agent for one target.
@@ -74,7 +75,7 @@ func (agent *Agent) Runtime(config RuntimeConfig) (*Runtime, error) {
 	}
 	return &Runtime{
 		agent: agent, config: config, profile: profile, captures: map[execution.Key]execution.CaptureRef{},
-		heads: map[execution.Key]string{}, sealed: map[execution.CaptureRequest]string{}, stopped: map[execution.Key]bool{},
+		heads: map[execution.Key]string{}, sealed: map[execution.CaptureRequest]string{}, live: map[execution.Key]bool{}, stopped: map[execution.Key]bool{}, stoppedByTarget: map[execution.Key]bool{},
 	}, nil
 }
 
@@ -233,27 +234,84 @@ func (runtime *Runtime) ObserveKeyExit(_ context.Context, key execution.Key) (ex
 // prompt of key performs none of its remaining intents and ends with
 // ErrStopped.
 func (runtime *Runtime) EnsureKeyStopped(_ context.Context, key execution.Key) error {
-	runtime.stop(key)
+	runtime.stop(key, true)
 	return nil
 }
 
 // EnsureKeyAbsent removes the scripted Runtime Process of key, which stops
 // it as EnsureKeyStopped does.
 func (runtime *Runtime) EnsureKeyAbsent(_ context.Context, key execution.Key) error {
-	runtime.stop(key)
+	runtime.stop(key, true)
 	return nil
 }
 
-func (runtime *Runtime) stop(key execution.Key) {
+// StoppedByTarget reports whether the target, through EnsureKeyStopped or
+// EnsureKeyAbsent, stopped a live prompt of the Agent Turn agentTurnID, as
+// opposed to a stop from outside (StopLiveTurn) or a cleanup after the
+// prompt ended.
+func (runtime *Runtime) StoppedByTarget(agentTurnID string) bool {
 	runtime.mutex.Lock()
 	defer runtime.mutex.Unlock()
+	for key := range runtime.stoppedByTarget {
+		if key.AgentTurnID == agentTurnID {
+			return true
+		}
+	}
+	return false
+}
+
+// stop stops the live prompt of key, if there is one and nothing stopped it
+// yet, and records whether the target did.
+func (runtime *Runtime) stop(key execution.Key, byTarget bool) {
+	runtime.mutex.Lock()
+	defer runtime.mutex.Unlock()
+	if !runtime.live[key] || runtime.stopped[key] {
+		return
+	}
 	runtime.stopped[key] = true
+	if byTarget {
+		runtime.stoppedByTarget[key] = true
+	}
 }
 
 func (runtime *Runtime) isStopped(key execution.Key) bool {
 	runtime.mutex.Lock()
 	defer runtime.mutex.Unlock()
 	return runtime.stopped[key]
+}
+
+// setLive marks key's prompt as in progress or ended.
+func (runtime *Runtime) setLive(key execution.Key, live bool) {
+	runtime.mutex.Lock()
+	defer runtime.mutex.Unlock()
+	if live {
+		runtime.live[key] = true
+	} else {
+		delete(runtime.live, key)
+	}
+}
+
+// liveTurn is the context value through which a hook reaches the Runtime
+// Process of the live Turn that runs it.
+type liveTurn struct {
+	runtime *Runtime
+	key     execution.Key
+}
+
+type liveTurnKey struct{}
+
+// StopLiveTurn stops the Runtime Process of the live Turn whose hook
+// received ctx from outside the target, as an operator removing its
+// container would: the prompt performs none of its remaining intents and
+// ends with ErrStopped, and StoppedByTarget does not report it. Outside a
+// hook's context it returns an error.
+func StopLiveTurn(ctx context.Context) error {
+	turn, ok := ctx.Value(liveTurnKey{}).(liveTurn)
+	if !ok {
+		return errors.New("scriptedagent: StopLiveTurn outside a hook of a live Turn")
+	}
+	turn.runtime.stop(turn.key, false)
+	return nil
 }
 
 func (engine) Close() error { return nil }
@@ -304,7 +362,7 @@ func (connection *connection) Cancel(context.Context) error            { return 
 func (connection *connection) Close() error                            { return nil }
 
 // Prompt performs the next script of the Turn's Agent Profile and completes,
-// unless the target stops the Turn's Runtime Process while it is live.
+// unless the Turn's Runtime Process is stopped while it is live.
 func (connection *connection) Prompt(ctx context.Context, prompt string, _ agentevent.Sink) (agent.Outcome, error) {
 	scripted := connection.runtime.agent
 	profile, err := connection.runtime.config.Profile(connection.key)
@@ -319,6 +377,9 @@ func (connection *connection) Prompt(ctx context.Context, prompt string, _ agent
 		return agent.Outcome{Status: agent.Unknown}, scripted.fail(err)
 	}
 	turn := Turn{Profile: profile, Prompt: prompt}
+	connection.runtime.setLive(connection.key, true)
+	defer connection.runtime.setLive(connection.key, false)
+	hookContext := context.WithValue(ctx, liveTurnKey{}, liveTurn{runtime: connection.runtime, key: connection.key})
 	for _, intent := range intents {
 		if connection.runtime.isStopped(connection.key) {
 			return agent.Outcome{Admitted: true, Status: agent.Unknown}, ErrStopped
@@ -327,7 +388,7 @@ func (connection *connection) Prompt(ctx context.Context, prompt string, _ agent
 			return agent.Outcome{Admitted: true, Status: agent.Unknown}, ending
 		}
 		if intent.Kind == KindHook {
-			if err := intent.Action(ctx); err != nil {
+			if err := intent.Action(hookContext); err != nil {
 				return agent.Outcome{Admitted: true, Status: agent.Unknown}, scripted.fail(fmt.Errorf("scriptedagent: hook: %w", err))
 			}
 			continue

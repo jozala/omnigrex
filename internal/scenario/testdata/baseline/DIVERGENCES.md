@@ -19,7 +19,7 @@ It affects the human label mutation and the label's later removal in every scena
 Transcripts project comments by marker class only (`omnigrex` or `unmarked`) and never by their text.
 The wording of summaries, review progress comments, Human Handoff comments, and acknowledgements therefore differs freely between coordinators.
 This is acceptable, because comment text is presentation that the plan lets each Definition configure, while the comment's author, target, and class stay compared.
-It affects every scenario with an Omnigrex comment, which is every baseline scenario.
+It affects every scenario with an Omnigrex comment, which is every baseline scenario except `closure-mid-activity`, whose stopped Turn posts none.
 
 ## 3. `omnigrex:run` actor-check gap
 
@@ -48,6 +48,7 @@ The legacy coordinator projects its Workflow state label (`omnigrex:developing`,
 The configurable coordinator applies an optional Stage status label and the label actions its Definition configures, which need not target the Change Proposal.
 This is acceptable, because state presentation is configurable (plan section 3.11), and the template decides in F2 which labels it mirrors.
 It affects every scenario that opens a Change Proposal, which is every scenario except `blocked-outcome-handoff`, `infra-retry-limit`, and `non-user-comment-not-an-answer`.
+`closure-mid-activity` is the exception among them: it opens a Change Proposal, but the closure stops the Turn before its hand-off, so no state label ever reaches the Change Proposal.
 
 ## 7. Wait labels and edited progress comments
 
@@ -56,7 +57,7 @@ It shows a clarification wait with `omnigrex:waiting-for-input` on the Issue.
 The configurable coordinator presents waits through its CI Stage, its clarification adapter, and its configured actions, which may label, comment, or edit differently.
 This is acceptable, because wait presentation is configurable, while the wait itself shows in the admissions, which stay compared.
 Its normalizer drops every comment edit (`PATCH .../issues/comments`), and the wait labels remain covered by this entry.
-It affects every scenario that waits for CI, which is every scenario with a Change Proposal, and `clarification-round-trip` and `non-user-comment-not-an-answer` for the input wait.
+It affects every scenario that waits for CI, which is every scenario with a Change Proposal except `closure-mid-activity`, whose Turn the closure stops before any CI wait, and `clarification-round-trip` and `non-user-comment-not-an-answer` for the input wait.
 
 ## 8. Assessing human input before handing off
 
@@ -85,7 +86,7 @@ It affects `closure-mid-activity`.
 Besides the text of entry 2, the legacy coordinator decides which comments exist: a summary comment on the Change Proposal for each handoff to review, a progress comment on the Issue and the Change Proposal for each CI wait, a Human Handoff comment on the Issue and on the Change Proposal when there is one, the clarification question on the Issue, and an acknowledgement of each human answer on the Issue.
 The configurable coordinator posts the comments its Definition's actions configure, so their number and their targets may differ.
 This is acceptable, because comments are one-off effects owned by hooks (plan section 3.11), and the template reproduces them where F2 decides to.
-It affects every scenario.
+It affects every scenario except `closure-mid-activity`, which has no Omnigrex comment.
 
 ## 12. Repository label provisioning
 
@@ -97,11 +98,12 @@ It affects every scenario.
 
 ## 13. Repeated PR-ready label reapplication
 
-Each legacy label reconcile in the PR-ready state first removes every state label and then adds `omnigrex:pr-ready` again, so each queued reconcile shows a removal and a re-addition of the same label on the Issue and the Change Proposal.
+A legacy label reconcile in the PR-ready state first removes every state label and then adds `omnigrex:pr-ready` again, so a reconcile that finds the Issue or the Change Proposal already PR-ready shows a removal and a re-addition of the same label in one run of its label mutations.
 The configurable coordinator projects labels level-based and need not reapply an unchanged label.
 This is acceptable, because the final labels are the same, and the extra pairs are redundant writes rather than behavior.
-Its normalizer reduces each run of consecutive label changes by one actor to the net change per target and label.
-It affects `review-approve`, `changes-requested-loop`, `ci-pass-then-review`, and `stale-review-on-push`.
+Its normalizer drops only one actor's removal of `omnigrex:pr-ready` from a target that the same run of its label mutations re-adds, together with that re-addition, and keeps every other label change.
+No current golden shows such a pair: with Turns stepped last, every label reconcile finishes before the next state change, so each PR-ready transition in the goldens is a real one, such as the removal and later re-addition around the push in `stale-review-on-push`.
+The entry stays because the legacy reconcile still writes such pairs when two reconciles of the PR-ready state run back to back, as the goldens recorded under the earlier stepping order showed.
 
 ## 14. Infrastructure retry count
 

@@ -9,38 +9,57 @@ import (
 	"github.com/jozala/omnigrex/internal/store"
 )
 
-// TestStoppedByClosureAcceptsOnlyTheExactStopPath pins the execution worker
-// errors that a live Turn stopped by the legacy closure may end with: only
-// the exact stop-path combination is a scripted ending, and any other
-// joined error still fails the Step.
-func TestStoppedByClosureAcceptsOnlyTheExactStopPath(t *testing.T) {
+// TestStoppedByClosureNeedsTheStopCauses pins the cause gate of
+// stoppedByClosure: an error that lacks the stopped prompt or the lost
+// fence is no closure stop, whatever its message says, and is decided
+// before any target state is read. The target-state conditions are covered
+// by closure-mid-activity and TestLegacyFailsTheStepOnAStopWithoutClosure.
+func TestStoppedByClosureNeedsTheStopCauses(t *testing.T) {
 	prompt := fmt.Errorf("prompt Agent Turn: %w", scriptedagent.ErrStopped)
 	capture := fmt.Errorf("capture stopped Agent Turn workspace: admit terminal workspace capture: %w", store.ErrAgentTurnFenceLost)
+	stopPath := errors.Join(prompt, store.ErrAgentTurnFenceLost, capture)
 	for _, test := range []struct {
 		name string
 		err  error
-		want bool
 	}{
-		{"the stop path", errors.Join(prompt, store.ErrAgentTurnFenceLost, capture), true},
-		{"the stop path behind an opaque sanitizing wrapper", opaque{errors.Join(prompt, store.ErrAgentTurnFenceLost, capture)}, true},
-		{"no error", nil, false},
-		{"the stopped prompt alone", prompt, false},
-		{"an extra joined error", errors.Join(prompt, store.ErrAgentTurnFenceLost, capture, errors.New("remove Runtime Process")), false},
-		{"another capture failure", errors.Join(prompt, store.ErrAgentTurnFenceLost, fmt.Errorf("capture stopped Agent Turn workspace: %w", errors.New("disk full"))), false},
-		{"a crash instead of a stop", errors.Join(fmt.Errorf("prompt Agent Turn: %w", scriptedagent.ErrCrashed), store.ErrAgentTurnFenceLost, capture), false},
-		{"the message without the stopped cause", errors.New(errors.Join(prompt, store.ErrAgentTurnFenceLost, capture).Error()), false},
+		{"no error", nil},
+		{"the stopped prompt alone", prompt},
+		{"the lost fence alone", store.ErrAgentTurnFenceLost},
+		{"a crash instead of a stop", errors.Join(fmt.Errorf("prompt Agent Turn: %w", scriptedagent.ErrCrashed), store.ErrAgentTurnFenceLost, capture)},
+		{"the stop path's message without its causes", errors.New(stopPath.Error())},
+		{"the stop path's message behind an opaque wrapper without its causes", opaque{message: stopPath.Error(), cause: errors.New("unrelated")}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := stoppedByClosure(test.err); got != test.want {
-				t.Fatalf("stoppedByClosure(%v) = %v, want %v", test.err, got, test.want)
+			// A target without runtime or database: the gate must decide
+			// before reaching either.
+			closed, err := (&target{}).stoppedByClosure(t.Context(), test.err)
+			if closed || err != nil {
+				t.Fatalf("stoppedByClosure(%v) = %v, %v, want false, nil", test.err, closed, err)
 			}
 		})
 	}
 }
 
+// TestStoppedByClosureNeedsAClaimedTurn pins the first state gate: with the
+// stop causes present, an error for no Turn that the target claimed is no
+// closure stop.
+func TestStoppedByClosureNeedsAClaimedTurn(t *testing.T) {
+	stopPath := opaque{
+		message: "prompt Agent Turn: stopped\nagent turn fence lost",
+		cause:   errors.Join(scriptedagent.ErrStopped, store.ErrAgentTurnFenceLost),
+	}
+	closed, err := (&target{}).stoppedByClosure(t.Context(), stopPath)
+	if closed || err != nil {
+		t.Fatalf("stoppedByClosure() without a claimed Turn = %v, %v, want false, nil", closed, err)
+	}
+}
+
 // opaque mirrors the execution worker's sanitized launch error: it keeps
 // the message and errors.Is of its cause but does not unwrap.
-type opaque struct{ cause error }
+type opaque struct {
+	message string
+	cause   error
+}
 
-func (err opaque) Error() string        { return err.cause.Error() }
+func (err opaque) Error() string        { return err.message }
 func (err opaque) Is(target error) bool { return errors.Is(err.cause, target) }
