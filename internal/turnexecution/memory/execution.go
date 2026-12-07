@@ -96,7 +96,7 @@ func (platform *Platform) Claim(_ context.Context, owner string, leaseDuration t
 		return turnexecution.Claim{}, false, errors.New("claim memory Turn execution: invalid owner, lease, or concurrency limit")
 	}
 	platform.mutex.Lock()
-	now := time.Now()
+	now := platform.now()
 	occupied := 0
 	var next *turnState
 	for _, turn := range platform.turns {
@@ -145,7 +145,7 @@ func (claimed *claimedTurn) String() string { return "memory Turn execution" }
 // Callers hold the platform mutex.
 func (claimed *claimedTurn) live() bool {
 	turn := claimed.turn
-	return turn.phase == phaseExecuting && turn.claim == claimed.claim && time.Now().Before(turn.leaseExpiresAt)
+	return turn.phase == phaseExecuting && turn.claim == claimed.claim && claimed.platform.now().Before(turn.leaseExpiresAt)
 }
 
 // locked runs operation under the platform mutex when the claim is live.
@@ -183,7 +183,7 @@ func (claimed *claimedTurn) Refresh(_ context.Context, extension time.Duration) 
 	var expiresAt time.Time
 	var cancelled bool
 	err := claimed.locked(func(turn *turnState) error {
-		turn.leaseExpiresAt = time.Now().Add(extension)
+		turn.leaseExpiresAt = claimed.platform.now().Add(extension)
 		expiresAt, cancelled = turn.leaseExpiresAt, turn.request.cancelled
 		return nil
 	})

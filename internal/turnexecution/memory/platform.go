@@ -54,6 +54,9 @@ type Config struct {
 	Routes []turnexecution.ResultRoute
 	// Applications binds the coordinator's trusted hooks to each claimed Turn.
 	Applications Applications
+	// Now is the platform clock of leases and delivery availability. It
+	// defaults to the wall clock; a scenario driver injects its own clock.
+	Now func() time.Time
 }
 
 // Applications binds the trusted application hooks of one claimed Turn
@@ -86,6 +89,7 @@ type Platform struct {
 	applications Applications
 	routes       map[turnexecution.ResultRoute]bool
 	ledgers      *memoryledger.Ledgers
+	now          func() time.Time
 
 	mutex      sync.Mutex
 	sessions   map[string]*sessionState
@@ -120,8 +124,12 @@ func New(config Config) (*Platform, error) {
 		}
 		routes[route] = true
 	}
+	now := config.Now
+	if now == nil {
+		now = time.Now
+	}
 	return &Platform{
-		applications: config.Applications, routes: routes, ledgers: memoryledger.New(),
+		applications: config.Applications, routes: routes, ledgers: memoryledger.New(), now: now,
 		sessions: map[string]*sessionState{}, requests: map[string]*requestState{},
 	}, nil
 }

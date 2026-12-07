@@ -76,7 +76,7 @@ func publication(turn *turnState, technical turnexecution.TechnicalResult) (turn
 func (platform *Platform) publishLocked(turn *turnState, published turnexecution.PublishedResult, claim uint64) {
 	turn.result = &resultState{published: published, claim: claim}
 	turn.phase = phasePublished
-	platform.deliveries = append(platform.deliveries, &deliveryState{turn: turn, availableAt: time.Now()})
+	platform.deliveries = append(platform.deliveries, &deliveryState{turn: turn, availableAt: platform.now()})
 }
 
 // ClaimResult implements turnexecution.ResultDeliveries.
@@ -89,7 +89,7 @@ func (platform *Platform) ClaimResult(_ context.Context, route turnexecution.Res
 	}
 	platform.mutex.Lock()
 	defer platform.mutex.Unlock()
-	now := time.Now()
+	now := platform.now()
 	for _, delivery := range platform.deliveries {
 		if delivery.consumed || delivery.turn.result.published.Route != route ||
 			delivery.lease != 0 && now.Before(delivery.expiresAt) || now.Before(delivery.availableAt) {
@@ -116,7 +116,7 @@ func (claimed *resultDelivery) Result() turnexecution.PublishedResult {
 // hold the mutex.
 func (claimed *resultDelivery) live() bool {
 	delivery := claimed.delivery
-	return !delivery.consumed && delivery.lease == claimed.lease && time.Now().Before(delivery.expiresAt)
+	return !delivery.consumed && delivery.lease == claimed.lease && claimed.platform.now().Before(delivery.expiresAt)
 }
 
 func (claimed *resultDelivery) Heartbeat(_ context.Context, extension time.Duration) error {
@@ -128,7 +128,7 @@ func (claimed *resultDelivery) Heartbeat(_ context.Context, extension time.Durat
 	if !claimed.live() {
 		return execution.ErrAuthorityLost
 	}
-	claimed.delivery.expiresAt = time.Now().Add(extension)
+	claimed.delivery.expiresAt = claimed.platform.now().Add(extension)
 	return nil
 }
 
@@ -141,7 +141,7 @@ func (claimed *resultDelivery) Release(_ context.Context, _ error, retryDelay ti
 	if !claimed.live() {
 		return execution.ErrAuthorityLost
 	}
-	claimed.delivery.lease, claimed.delivery.availableAt = 0, time.Now().Add(retryDelay)
+	claimed.delivery.lease, claimed.delivery.availableAt = 0, claimed.platform.now().Add(retryDelay)
 	return nil
 }
 
@@ -178,7 +178,7 @@ func (platform *Platform) recoverLocked(turn *turnState) error {
 			return err
 		}
 	}
-	platform.stops = append(platform.stops, &stopJobState{turn: turn, availableAt: time.Now()})
+	platform.stops = append(platform.stops, &stopJobState{turn: turn, availableAt: platform.now()})
 	return nil
 }
 
@@ -189,7 +189,7 @@ func (platform *Platform) RecoverNextExpired(context.Context) (bool, error) {
 	for {
 		platform.mutex.Lock()
 		var expired *turnState
-		now := time.Now()
+		now := platform.now()
 		for _, turn := range platform.turns {
 			if turn.phase == phaseExecuting && !now.Before(turn.leaseExpiresAt) {
 				expired = turn
@@ -205,7 +205,7 @@ func (platform *Platform) RecoverNextExpired(context.Context) (bool, error) {
 		platform.mutex.Lock()
 		recovered := false
 		var err error
-		if expired.phase == phaseExecuting && !time.Now().Before(expired.leaseExpiresAt) {
+		if expired.phase == phaseExecuting && !platform.now().Before(expired.leaseExpiresAt) {
 			err, recovered = platform.recoverLocked(expired), true
 		}
 		platform.mutex.Unlock()
@@ -223,7 +223,7 @@ func (platform *Platform) ClaimStaleRuntimeStop(_ context.Context, owner string,
 	}
 	platform.mutex.Lock()
 	defer platform.mutex.Unlock()
-	now := time.Now()
+	now := platform.now()
 	for _, job := range platform.stops {
 		if job.done || job.lease != 0 && now.Before(job.expiresAt) || now.Before(job.availableAt) {
 			continue
@@ -245,7 +245,7 @@ func (claimed *stopJob) locked(operation func(*turnState) error) error {
 	claimed.platform.mutex.Lock()
 	defer claimed.platform.mutex.Unlock()
 	job := claimed.job
-	if job.done || job.lease != claimed.lease || !time.Now().Before(job.expiresAt) || job.turn.phase != phaseRecovering {
+	if job.done || job.lease != claimed.lease || !claimed.platform.now().Before(job.expiresAt) || job.turn.phase != phaseRecovering {
 		return execution.ErrAuthorityLost
 	}
 	return operation(job.turn)
@@ -266,7 +266,7 @@ func (claimed *stopJob) Heartbeat(_ context.Context, extension time.Duration) er
 		return errors.New("heartbeat memory stale-runtime stop: invalid extension")
 	}
 	return claimed.locked(func(*turnState) error {
-		claimed.job.expiresAt = time.Now().Add(extension)
+		claimed.job.expiresAt = claimed.platform.now().Add(extension)
 		return nil
 	})
 }
@@ -357,7 +357,7 @@ func (claimed *stopJob) AcknowledgeStopFailure(_ context.Context, _ error, retry
 		return errors.New("acknowledge memory stale-runtime stop failure: negative retry delay")
 	}
 	return claimed.locked(func(*turnState) error {
-		claimed.job.lease, claimed.job.availableAt = 0, time.Now().Add(retryDelay)
+		claimed.job.lease, claimed.job.availableAt = 0, claimed.platform.now().Add(retryDelay)
 		return nil
 	})
 }
