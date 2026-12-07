@@ -62,10 +62,13 @@ Its identity is the Turn and execution epoch; there is no separate result identi
 When live execution has stopped, drained, and cleaned up, one transaction publishes the checkpoint with a result-ready Job on the Turn's registered result route, completes the execution Job, releases the execution slot, and transfers ownership out of the execution worker.
 The Turn stays `SETTLING` and active until its result is consumed, so no other writer can bypass interpretation.
 After expired-execution recovery, the stop or mutation-reconciliation acknowledgment that closes the last recovery barrier publishes the recovered result in the same way and reduces nothing.
-Technical stop, recovery, and delivery acknowledgments never choose business continuation; exhausted irreversible Jobs only keep retrying and surface one non-reducing safety Human Handoff.
+Technical stop, recovery, and delivery acknowledgments never choose business continuation.
+An exhausted stale-runtime stop or result-delivery Job, and a stop or mutation-reconciliation Job whose final attempt's lease expires, only keeps retrying and surfaces one non-reducing safety Human Handoff.
+An acknowledged mutation-reconciliation exhaustion instead records the unknowable mutations `FAILED`, completes the Job, and publishes that fact with the recovered result, and the legacy result consumer applies the Human Handoff.
 
 Every Turn result reaches its coordinator through one delivery path: a published technical result is claimed, heartbeated, released, and acknowledged through the neutral result delivery of its registered route, and every consumption records one receipt under the delivery lease.
-The legacy result consumer records its receipt in the transaction of its settlement, terminal corroboration hand-off, or recovery policy, and only that consumer applies the Workflow Reducer to a Turn result.
+The legacy result consumer records its receipt in the transaction of its settlement, terminal corroboration hand-off, or recovery policy.
+The Workflow Reducer belongs to the legacy result consumer and other legacy coordinator boundaries, such as terminal corroboration and revalidation settlement under their verification-job lease, not to execution publication, recovery acknowledgments, or the generic MCP gateway.
 Issue closure retires a pending result without reduction, and Assignment collection waits while a result is pending.
 Startup refuses to run while active or pending work uses an unregistered route.
 See [decision 0074](../decisions/0074-publish-live-turn-results-for-a-registered-consumer.md) and [decision 0075](../decisions/0075-deliver-every-turn-result-through-one-consumption-path.md).
