@@ -41,6 +41,14 @@ type RuntimeConfig struct {
 // Runtime Profile resolution, the execution engine and its processes, the
 // workspace and its captures, retained state, and the agent adapter. It
 // creates no process, file, or container.
+//
+// A scripted workspace has no files. Its committed history is a commit of
+// the repository: the checkout revision it was prepared at, moved by each
+// publication of the workspace that Publishing records, because a scripted
+// agent never commits anything it does not publish. A capture seals the
+// commit its workspace is at, and CaptureTreesEqual compares that commit
+// with an observed revision: in the scenario repository every publication
+// commit has a tree of its own, so equal trees are equal commits.
 type Runtime struct {
 	agent   *Agent
 	config  RuntimeConfig
@@ -48,6 +56,8 @@ type Runtime struct {
 
 	mutex    sync.Mutex
 	captures map[execution.Key]execution.CaptureRef
+	heads    map[execution.Key]string
+	sealed   map[execution.CaptureRequest]string
 }
 
 // Runtime returns the scripted Runtime backend of this agent for one target.
@@ -59,7 +69,10 @@ func (agent *Agent) Runtime(config RuntimeConfig) (*Runtime, error) {
 	if err != nil {
 		return nil, fmt.Errorf("scriptedagent: Runtime Profile: %w", err)
 	}
-	return &Runtime{agent: agent, config: config, profile: profile, captures: map[execution.Key]execution.CaptureRef{}}, nil
+	return &Runtime{
+		agent: agent, config: config, profile: profile, captures: map[execution.Key]execution.CaptureRef{},
+		heads: map[execution.Key]string{}, sealed: map[execution.CaptureRequest]string{},
+	}, nil
 }
 
 // Binding is the Runtime Profile binding of Agent Sessions on this runtime.
@@ -92,7 +105,11 @@ func (runtime *Runtime) Prepare(ctx context.Context, preparation workspace.Prepa
 	if err := preparation.Checkout.Fence(ctx, func(context.Context) error { return nil }); err != nil {
 		return execution.WorkspaceRef{}, err
 	}
-	return execution.WorkspaceRef{Key: preparation.Key, Seed: strings.ToLower(preparation.Checkout.Revision)}, nil
+	revision := strings.ToLower(preparation.Checkout.Revision)
+	runtime.mutex.Lock()
+	defer runtime.mutex.Unlock()
+	runtime.heads[preparation.Key] = revision
+	return execution.WorkspaceRef{Key: preparation.Key, Seed: revision}, nil
 }
 
 func (runtime *Runtime) Capture(_ context.Context, request execution.CaptureRequest) (execution.CaptureRef, error) {
@@ -100,7 +117,48 @@ func (runtime *Runtime) Capture(_ context.Context, request execution.CaptureRequ
 	runtime.mutex.Lock()
 	defer runtime.mutex.Unlock()
 	runtime.captures[request.Workspace.Key] = ref
+	runtime.sealed[request] = runtime.heads[request.Workspace.Key]
 	return ref, nil
+}
+
+// CaptureTreesEqual reports whether the commit that ref sealed is the
+// observed revision.
+func (runtime *Runtime) CaptureTreesEqual(_ context.Context, ref execution.CaptureRef, observation workspace.PublicationObservation) (bool, error) {
+	runtime.mutex.Lock()
+	defer runtime.mutex.Unlock()
+	head, found := runtime.sealed[ref.Request]
+	if !found || head == "" {
+		return false, errors.New("scriptedagent: no sealed workspace capture")
+	}
+	return head == strings.ToLower(observation.Revision), nil
+}
+
+// Publisher publishes a workspace's committed history, as the GitHub
+// capability group's publish_changes does.
+type Publisher interface {
+	Publish(context.Context, workspace.Publication) (workspace.PublicationResult, error)
+}
+
+// Publishing returns publisher recording each successful publication as
+// the committed history of the published workspace.
+func (runtime *Runtime) Publishing(publisher Publisher) Publisher {
+	return recordingPublisher{runtime: runtime, publisher: publisher}
+}
+
+type recordingPublisher struct {
+	runtime   *Runtime
+	publisher Publisher
+}
+
+func (recording recordingPublisher) Publish(ctx context.Context, publication workspace.Publication) (workspace.PublicationResult, error) {
+	result, err := recording.publisher.Publish(ctx, publication)
+	if err != nil {
+		return result, err
+	}
+	recording.runtime.mutex.Lock()
+	defer recording.runtime.mutex.Unlock()
+	recording.runtime.heads[publication.Capture.Workspace.Key] = strings.ToLower(result.Head)
+	return result, nil
 }
 
 func (runtime *Runtime) TerminalCapture(_ context.Context, key execution.Key) (execution.CaptureRef, error) {
@@ -190,6 +248,10 @@ func (transport) Read([]byte) (int, error)    { return 0, io.EOF }
 func (transport) Write(p []byte) (int, error) { return len(p), nil }
 func (transport) Close() error                { return nil }
 
+// sessionCapabilities are the Agent Session capabilities of the Pi v2
+// Runtime Profile contract that the scripted runtime binds.
+var sessionCapabilities = json.RawMessage(`{"history_replay":true,"session_continuation":true,"state_format":"` + runtimeprofile.PiStateContractVersion + `"}`)
+
 // connection is the scripted agent of one launched Turn.
 type connection struct {
 	runtime  *Runtime
@@ -200,7 +262,7 @@ type connection struct {
 }
 
 func (connection *connection) Prepare(context.Context) (agent.Ready, error) {
-	return agent.Ready{RuntimeSessionID: connection.identity.RuntimeSessionID, Capabilities: json.RawMessage(`{"scripted":true}`)}, nil
+	return agent.Ready{RuntimeSessionID: connection.identity.RuntimeSessionID, Capabilities: sessionCapabilities}, nil
 }
 
 func (connection *connection) PreparedSessionID() string { return connection.identity.RuntimeSessionID }
