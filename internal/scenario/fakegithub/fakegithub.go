@@ -82,7 +82,9 @@ type Delivery struct {
 // check-run update is PATCH of the check-runs collection, identified by its
 // Details. Details keys are "labels" (label names in request order,
 // comma-joined) for label additions and removals, "class" (the comment's
-// marker class, never its text) for comments, "state" for reviews and for
+// marker class, never its text) for comments, together with "number" (the
+// Issue or Pull Request a comment is on) for comment edits and deletions,
+// which are PATCH and DELETE of the comments collection, "state" for reviews and for
 // Issue state changes, "head" and "base" for opened Pull Requests, "name",
 // "head_sha", "status", and "conclusion" for check runs, and "branch",
 // "before", and "after" for pushes, whose before is the zero SHA when the
@@ -191,6 +193,7 @@ type comment struct {
 	body      string
 	author    *account
 	createdAt time.Time
+	updatedAt time.Time
 }
 
 type review struct {
@@ -251,12 +254,15 @@ type Server struct {
 	labels        []string
 	commits       map[string]*commit
 	commitCount   int
-	branches      map[string]string
-	checkRuns     []*checkRun
-	mutations     []Mutation
-	deliveries    []Delivery
-	delivered     int
-	receiver      http.Handler
+	// merges are the test merge commits of open Pull Requests by SHA, with
+	// their base and head parents.
+	merges     map[string][2]string
+	branches   map[string]string
+	checkRuns  []*checkRun
+	mutations  []Mutation
+	deliveries []Delivery
+	delivered  int
+	receiver   http.Handler
 }
 
 // New validates config, records the initial default-branch commit, and starts
@@ -275,7 +281,7 @@ func New(config Config) (*Server, error) {
 		owner: config.Owner, repository: config.Repository, repositoryID: config.RepositoryID,
 		defaultBranch: config.DefaultBranch, secret: slices.Clone(config.WebhookSecret), now: config.Now,
 		accounts: map[string]*account{}, tokens: map[string]*token{},
-		items: map[int]*item{}, commits: map[string]*commit{}, branches: map[string]string{},
+		items: map[int]*item{}, commits: map[string]*commit{}, merges: map[string][2]string{}, branches: map[string]string{},
 	}
 	for _, app := range config.Apps {
 		if !validName(app.Slug) || app.ID <= 0 || app.InstallationID <= 0 {
@@ -681,7 +687,7 @@ func (server *Server) removeLabel(actor *account, target *item, label string) bo
 
 // createComment records a comment on target. Callers hold the mutex.
 func (server *Server) createComment(author *account, target *item, body string) *comment {
-	posted := &comment{id: server.newID(commentIDs), body: body, author: author, createdAt: server.now()}
+	posted := &comment{id: server.newID(commentIDs), body: body, author: author, createdAt: server.now(), updatedAt: server.now()}
 	target.comments = append(target.comments, posted)
 	server.emit("issue_comment", "created", author, map[string]any{"issue": server.issuePayload(target), "comment": server.commentPayload(target, posted)})
 	return posted

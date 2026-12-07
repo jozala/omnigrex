@@ -207,7 +207,44 @@ func (server *Server) resolveRef(ref string) string {
 	if server.commits[ref] != nil {
 		return ref
 	}
+	if _, found := server.merges[ref]; found {
+		return ref
+	}
 	return ""
+}
+
+// testMerge is the test merge commit of an open Pull Request from head onto
+// the current tip of base, which GitHub computes for every mergeable open
+// Pull Request. The fake repository has no conflicts, so every open Pull
+// Request is mergeable. Test merge commits have no files and take no part in
+// the commit sequence: their SHA derives only from their parents, and they
+// never appear in the mutation log. Callers hold the mutex.
+func (server *Server) testMerge(base, head string) string {
+	digest := sha1.New()
+	fmt.Fprintf(digest, "test merge\nbase %s\nhead %s\n", base, head)
+	sha := hex.EncodeToString(digest.Sum(nil))
+	server.merges[sha] = [2]string{base, head}
+	return sha
+}
+
+// gitCommit is the Git commit object of sha with its parents. Callers hold
+// the mutex.
+func (server *Server) gitCommit(sha string) (map[string]any, bool) {
+	var parents []string
+	if merge, found := server.merges[sha]; found {
+		parents = merge[:]
+	} else if snapshot := server.commits[sha]; snapshot != nil {
+		if snapshot.parent != "" {
+			parents = []string{snapshot.parent}
+		}
+	} else {
+		return nil, false
+	}
+	listed := make([]any, 0, len(parents))
+	for _, parent := range parents {
+		listed = append(listed, map[string]any{"sha": parent, "url": server.apiURL("/git/commits/" + parent)})
+	}
+	return map[string]any{"sha": sha, "node_id": "C_" + sha, "url": server.apiURL("/git/commits/" + sha), "parents": listed}, true
 }
 
 var errNotFound = errors.New("not found")
@@ -235,4 +272,28 @@ func validPath(value string) bool {
 		}
 	}
 	return true
+}
+
+// changedFiles are the files a Pull Request changes from its base commit to
+// its head, in path order. The fake reports no textual patch, as GitHub does
+// for files without a diff, so they offer no commentable lines. Callers hold
+// the mutex.
+func (server *Server) changedFiles(target *item) []any {
+	base, head := server.commits[target.pull.baseSHA].files, server.commits[target.pull.headSHA].files
+	changed := []any{}
+	for _, path := range slices.Sorted(maps.Keys(head)) {
+		previous, present := base[path]
+		switch {
+		case !present:
+			changed = append(changed, map[string]any{"filename": path, "status": "added", "patch": nil})
+		case previous != head[path]:
+			changed = append(changed, map[string]any{"filename": path, "status": "modified", "patch": nil})
+		}
+	}
+	for _, path := range slices.Sorted(maps.Keys(base)) {
+		if _, present := head[path]; !present {
+			changed = append(changed, map[string]any{"filename": path, "status": "removed", "patch": nil})
+		}
+	}
+	return changed
 }
