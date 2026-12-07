@@ -30,8 +30,8 @@ mutations:
   29. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/comments class="omnigrex"
   30. omnigrex-developer[bot] POST /repos/acme/widgets/issues/2/comments class="omnigrex"
 admissions:
-  1. profile=developer role=DEVELOPER stage=implementation input=2bde842f3ef4981993d8f38558c04f10865dbd363ef8ee73b67ee3572b6d482c
-  2. profile=developer role=DEVELOPER stage=implementation input=efc080f1efe30dc3b18dd6eddb8b91890ed4bbd63a0725073e163e0d63e157cd
+  1. profile=developer role=DEVELOPER stage=implementation inputs=[issue #1]
+  2. profile=developer role=DEVELOPER stage=implementation inputs=[issue #1, pull_request #2 at commit-1]
 issues:
   #1 open labels=["omnigrex:reviewing" "omnigrex:waiting-for-ci"]
     comment omnigrex-developer[bot] omnigrex

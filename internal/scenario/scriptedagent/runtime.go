@@ -58,6 +58,9 @@ type Runtime struct {
 	captures map[execution.Key]execution.CaptureRef
 	heads    map[execution.Key]string
 	sealed   map[execution.CaptureRequest]string
+	// stopped are the keys whose Runtime Process the target stopped or
+	// removed.
+	stopped map[execution.Key]bool
 }
 
 // Runtime returns the scripted Runtime backend of this agent for one target.
@@ -71,7 +74,7 @@ func (agent *Agent) Runtime(config RuntimeConfig) (*Runtime, error) {
 	}
 	return &Runtime{
 		agent: agent, config: config, profile: profile, captures: map[execution.Key]execution.CaptureRef{},
-		heads: map[execution.Key]string{}, sealed: map[execution.CaptureRequest]string{},
+		heads: map[execution.Key]string{}, sealed: map[execution.CaptureRequest]string{}, stopped: map[execution.Key]bool{},
 	}, nil
 }
 
@@ -226,9 +229,34 @@ func (runtime *Runtime) ObserveKeyExit(_ context.Context, key execution.Key) (ex
 	return execution.ExitObservation{Resource: execution.Ref("scripted-" + key.AgentTurnID), Exited: true}, nil
 }
 
-func (runtime *Runtime) EnsureKeyStopped(context.Context, execution.Key) error { return nil }
-func (runtime *Runtime) EnsureKeyAbsent(context.Context, execution.Key) error  { return nil }
-func (engine) Close() error                                                    { return nil }
+// EnsureKeyStopped stops the scripted Runtime Process of key: a live
+// prompt of key performs none of its remaining intents and ends with
+// ErrStopped.
+func (runtime *Runtime) EnsureKeyStopped(_ context.Context, key execution.Key) error {
+	runtime.stop(key)
+	return nil
+}
+
+// EnsureKeyAbsent removes the scripted Runtime Process of key, which stops
+// it as EnsureKeyStopped does.
+func (runtime *Runtime) EnsureKeyAbsent(_ context.Context, key execution.Key) error {
+	runtime.stop(key)
+	return nil
+}
+
+func (runtime *Runtime) stop(key execution.Key) {
+	runtime.mutex.Lock()
+	defer runtime.mutex.Unlock()
+	runtime.stopped[key] = true
+}
+
+func (runtime *Runtime) isStopped(key execution.Key) bool {
+	runtime.mutex.Lock()
+	defer runtime.mutex.Unlock()
+	return runtime.stopped[key]
+}
+
+func (engine) Close() error { return nil }
 
 // process is a Runtime Process that exists only as its lifecycle. Its
 // cleanup failure, set by Agent.FailCleanup, fails its stop and removal.
@@ -275,7 +303,8 @@ func (connection *connection) SetAgentEventContext(agentevent.Context) {}
 func (connection *connection) Cancel(context.Context) error            { return nil }
 func (connection *connection) Close() error                            { return nil }
 
-// Prompt performs the next script of the Turn's Agent Profile and completes.
+// Prompt performs the next script of the Turn's Agent Profile and completes,
+// unless the target stops the Turn's Runtime Process while it is live.
 func (connection *connection) Prompt(ctx context.Context, prompt string, _ agentevent.Sink) (agent.Outcome, error) {
 	scripted := connection.runtime.agent
 	profile, err := connection.runtime.config.Profile(connection.key)
@@ -291,6 +320,9 @@ func (connection *connection) Prompt(ctx context.Context, prompt string, _ agent
 	}
 	turn := Turn{Profile: profile, Prompt: prompt}
 	for _, intent := range intents {
+		if connection.runtime.isStopped(connection.key) {
+			return agent.Outcome{Admitted: true, Status: agent.Unknown}, ErrStopped
+		}
 		if ending, found := endings[intent.Kind]; found {
 			return agent.Outcome{Admitted: true, Status: agent.Unknown}, ending
 		}

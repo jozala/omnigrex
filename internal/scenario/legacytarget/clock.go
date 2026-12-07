@@ -27,8 +27,16 @@ import (
 // The shift is test-only and runs with session_replication_role set to
 // replica for its transaction, so the immutability triggers of append-only
 // tables, which guard domain changes, do not reject a change of time
-// reference. The scenario driver advances the clock only between steps,
-// when the target is quiescent and holds no lease.
+// reference. Setting session_replication_role needs a superuser, which the
+// integration PostgreSQL's POSTGRES_USER is (package postgrestest); a
+// database role without it cannot run this clock. The scenario driver
+// advances the clock only between steps, when the target is quiescent and
+// holds no lease.
+//
+// The shift stands in for a clock the legacy coordinator cannot inject. A
+// future target whose workers and database queries read an injected Go
+// clock advances that clock instead and must not also shift the database
+// times, or every persisted time would move twice as far as d.
 type databaseClock struct {
 	pool *pgxpool.Pool
 }

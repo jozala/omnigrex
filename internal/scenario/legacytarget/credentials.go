@@ -7,39 +7,38 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/scenario"
-	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 )
 
-// appCredentials is the repository installation credential provider of one
-// scenario App: each call mints a fresh installation token of the App from
-// the fake GitHub, only for the scenario repository. Fresh tokens never
-// expire within a step, whatever the scenario clock says.
-type appCredentials struct {
-	github *fakegithub.Server
-	api    *githubapi.APIClient
-	slug   string
+// appJWT is the App JWT provider of one scenario App: the fake GitHub's JWT
+// of the App, in place of the signer that cmd/omnigrex builds from the
+// App's private key.
+type appJWT struct {
+	environment scenario.Environment
+	slug        string
 }
 
-func (credentials appCredentials) RepositoryCredential(ctx context.Context, owner, repository string) (string, error) {
-	if owner != scenario.Owner || repository != scenario.Repository {
-		return "", fmt.Errorf("legacytarget: no installation of %s on repository %s/%s", credentials.slug, owner, repository)
-	}
-	app, found := credentials.github.App(credentials.slug)
-	if !found {
-		return "", fmt.Errorf("legacytarget: unknown App %q", credentials.slug)
-	}
-	minted, err := credentials.api.CreateInstallationToken(ctx, credentials.github.AppJWT(credentials.slug), app.InstallationID)
+func (provider appJWT) AppJWT(context.Context) (string, error) {
+	return provider.environment.GitHub.AppJWT(provider.slug), nil
+}
+
+// repositoryCredentials is the production repository installation
+// credential provider of the scenario App slug, as cmd/omnigrex composes it
+// with the App's exact required permissions. Its token cache reads the
+// scenario clock, which also dates the fake's tokens, so cached tokens
+// expire when the scenario clock passes their lifetime.
+func repositoryCredentials(environment scenario.Environment, api *githubapi.APIClient, slug string, permissions githubapi.InstallationPermissions) (*githubapi.RepositoryInstallationCredentialProvider, error) {
+	provider, err := githubapi.NewRepositoryInstallationCredentialProvider(appJWT{environment: environment, slug: slug}, api, permissions, environment.Clock)
 	if err != nil {
-		return "", err
+		return nil, fmt.Errorf("legacytarget: %s repository credentials: %w", slug, err)
 	}
-	return minted.Token, nil
+	return provider, nil
 }
 
 // roleCredentials are the Role repository credentials of the GitHub
 // capability group: the Developer App's for the Developer authority and the
 // Reviewer App's for the Reviewer authority, as cmd/omnigrex composes them.
 type roleCredentials struct {
-	developer, reviewer appCredentials
+	developer, reviewer *githubapi.RepositoryInstallationCredentialProvider
 }
 
 func (credentials roleCredentials) DeveloperCredential(ctx context.Context, repository mcpgithub.RepositoryScope) (string, error) {

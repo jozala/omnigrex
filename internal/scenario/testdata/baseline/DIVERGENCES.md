@@ -4,6 +4,8 @@ The goldens in this directory record the legacy coordinator on the baseline scen
 The configurable coordinator replays the same scenarios and must match each golden except for the difference classes listed here.
 Each entry says what differs, why the difference is acceptable or expected, and which scenarios it affects.
 An entry covers a class of transcript lines, not single lines, and a difference outside every entry is a parity failure.
+The entries mirror `baseline.Divergences` in order, one heading per Divergence ID.
+A mechanical entry has a `Normalize` function there, and `baseline.Normalize` applies them all to both transcripts before comparison.
 
 ## 1. Binding label
 
@@ -30,7 +32,7 @@ It affects the label additions of every scenario only in principle, and new scen
 
 Legacy admissions report the legacy Stage IDs `implementation` and `review`, and a Developer Turn that repairs CI or addresses requested changes is also `implementation`.
 The configurable coordinator reports the Stage names of its Definition, such as `development`, `ci_fix`, `review`, and `review_fix` in the legacy-equivalent template.
-This is expected, because Stage names come from the Definition, while the Profile, Role, and input digest of each admission stay compared.
+This is expected, because Stage names come from the Definition, while the Profile, Role, and rendered inputs of each admission stay compared.
 It affects the admissions of every scenario.
 
 ## 5. `omnigrex:run` as both start and resume label
@@ -53,13 +55,14 @@ The legacy coordinator shows a CI wait with `omnigrex:waiting-for-ci` on the Iss
 It shows a clarification wait with `omnigrex:waiting-for-input` on the Issue.
 The configurable coordinator presents waits through its CI Stage, its clarification adapter, and its configured actions, which may label, comment, or edit differently.
 This is acceptable, because wait presentation is configurable, while the wait itself shows in the admissions, which stay compared.
+Its normalizer drops every comment edit (`PATCH .../issues/comments`), and the wait labels remain covered by this entry.
 It affects every scenario that waits for CI, which is every scenario with a Change Proposal, and `clarification-round-trip` and `non-user-comment-not-an-answer` for the input wait.
 
 ## 8. Assessing human input before handing off
 
 The legacy Developer must call `assess_human_input` for every delivered answer and `resolve_clarification` for every question of its round before the legacy terminal tools accept its outcome.
 The scenarios express this as the portable `AssessInput` intent, which the legacy binding maps to those two tools and the configurable binding maps to whatever its tools require.
-This is acceptable, because tool calls are not part of the transcript, and the admission of the answering Turn, with the answer in its input digest, stays compared.
+This is acceptable, because tool calls are not part of the transcript, and the admission of the answering Turn, with the answer among its inputs, stays compared.
 It affects `clarification-round-trip`.
 
 ## 9. No separate CI Stage
@@ -74,39 +77,50 @@ It affects `ci-pass-then-review`, `ci-fail-repair-limit`, `ci-timeout`, and ever
 When the Issue is closed, the legacy coordinator stops the Workflow and removes its state labels, but leaves the Change Proposal open.
 The configurable coordinator may close the Change Proposal or leave it open, as its `on_cancel` actions configure.
 This is acceptable, because closing a Change Proposal is a configurable action, while the stopped work shows in the admissions.
+The legacy closure stops the live Turn before it reaches an outcome, so the golden has no summary comment, review label, or CI wait after the closure, and the configurable coordinator must stop it as early.
 It affects `closure-mid-activity`.
 
-## 11. A live Turn finishes after closure
-
-The legacy coordinator does not interrupt the live Turn when the Issue is closed: the Turn still hands off, posts its summary comment, and its review state labels, CI wait label, and progress comments appear before the closure removes them.
-The configurable coordinator stops active work when the Issue closes, so the late summary comment and the transient labels may be missing.
-This is acceptable, because the final state is the same: the Issue is closed, no state label remains, and no review Turn is admitted.
-It affects `closure-mid-activity`.
-
-## 12. Comment wording, count, and placement
+## 11. Comment wording, count, and placement
 
 Besides the text of entry 2, the legacy coordinator decides which comments exist: a summary comment on the Change Proposal for each handoff to review, a progress comment on the Issue and the Change Proposal for each CI wait, a Human Handoff comment on the Issue and on the Change Proposal when there is one, the clarification question on the Issue, and an acknowledgement of each human answer on the Issue.
 The configurable coordinator posts the comments its Definition's actions configure, so their number and their targets may differ.
 This is acceptable, because comments are one-off effects owned by hooks (plan section 3.11), and the template reproduces them where F2 decides to.
 It affects every scenario.
 
-## 13. Repository label provisioning
+## 12. Repository label provisioning
 
 The legacy Developer App creates its state labels in the repository on the first label reconcile of a Workflow, and creates `omnigrex:waiting-for-ci` and `omnigrex:waiting-for-input` when a wait first needs them.
 The configurable coordinator creates only the labels its Definition and GitHub settings name, at the time its adapters choose.
 This is acceptable, because repository label creation is presentation and changes no Work Item.
+Its normalizer drops every repository label creation (`POST .../labels`).
 It affects every scenario.
 
-## 14. Repeated PR-ready label reapplication
+## 13. Repeated PR-ready label reapplication
 
 Each legacy label reconcile in the PR-ready state first removes every state label and then adds `omnigrex:pr-ready` again, so each queued reconcile shows a removal and a re-addition of the same label on the Issue and the Change Proposal.
 The configurable coordinator projects labels level-based and need not reapply an unchanged label.
 This is acceptable, because the final labels are the same, and the extra pairs are redundant writes rather than behavior.
+Its normalizer reduces each run of consecutive label changes by one actor to the net change per target and label.
 It affects `review-approve`, `changes-requested-loop`, `ci-pass-then-review`, and `stale-review-on-push`.
 
-## 15. Infrastructure retry count
+## 14. Infrastructure retry count
 
 The legacy coordinator retries a crashed Runtime Process once and then hands the Work Item to a human, so `infra-retry-limit` shows two admissions of the same Developer Turn inputs.
 The configurable coordinator retries under a deployment-owned infrastructure retry limit, which may allow a different number of attempts.
 This is acceptable when the deployment configures the legacy limit, and the Human Handoff and its presentation stay compared.
 It affects `infra-retry-limit`.
+
+## 15. Review-loop budget
+
+The legacy coordinator hands the Work Item to a human on the third changes-requested review, after the Developer addressed two, so `review-limit-exhausted-handoff` shows three review admissions and two fix admissions.
+The illustrative template of plan section 4 sets `max_activations_per_attempt: 3` on `review_fix`, which would admit a third fix instead of handing off.
+Parity therefore needs `review_fix` limited to 2 activations per attempt in the legacy-equivalent template, which F2 must set or justify.
+This is expected, because the budget is part of each Definition, while the Human Handoff and its admissions stay compared.
+It affects `review-limit-exhausted-handoff` and, in principle, `changes-requested-loop`.
+
+## 16. Review as a fix Turn input
+
+A legacy Developer Turn that addresses requested changes does not reference the review as an input, so its admission shows only the Issue and the Change Proposal at the reviewed commit.
+The configurable coordinator passes the triggering event payload, which is the changes-requested review, as a Stage input of `review_fix` (Q17), with its source activation and Stage provenance (Q18).
+This is expected, because Stage inputs come from the Definition's fixed source set, while the Profile, Role, and the Issue and Change Proposal inputs stay compared.
+It affects `changes-requested-loop` and `review-limit-exhausted-handoff`.

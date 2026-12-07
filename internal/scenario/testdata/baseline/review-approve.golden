@@ -42,8 +42,8 @@ mutations:
   41. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:pr-ready"
   42. omnigrex-developer[bot] POST /repos/acme/widgets/issues/2/labels labels="omnigrex:pr-ready"
 admissions:
-  1. profile=developer role=DEVELOPER stage=implementation input=2bde842f3ef4981993d8f38558c04f10865dbd363ef8ee73b67ee3572b6d482c
-  2. profile=reviewer role=REVIEWER stage=review input=efc080f1efe30dc3b18dd6eddb8b91890ed4bbd63a0725073e163e0d63e157cd
+  1. profile=developer role=DEVELOPER stage=implementation inputs=[issue #1]
+  2. profile=reviewer role=REVIEWER stage=review inputs=[issue #1, pull_request #2 at commit-1]
 issues:
   #1 open labels=["omnigrex:pr-ready"]
     comment omnigrex-developer[bot] omnigrex

@@ -94,10 +94,10 @@ mutations:
   93. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/comments class="omnigrex"
   94. omnigrex-developer[bot] POST /repos/acme/widgets/issues/2/comments class="omnigrex"
 admissions:
-  1. profile=developer role=DEVELOPER stage=implementation input=2bde842f3ef4981993d8f38558c04f10865dbd363ef8ee73b67ee3572b6d482c
-  2. profile=developer role=DEVELOPER stage=implementation input=efc080f1efe30dc3b18dd6eddb8b91890ed4bbd63a0725073e163e0d63e157cd
-  3. profile=developer role=DEVELOPER stage=implementation input=b8db68e3ff1c17a2ac12d3a6e2ff41a9667b0646401e87cc343d1e5195129f27
-  4. profile=developer role=DEVELOPER stage=implementation input=fe687c310c45d1fab810087fbfae74294b59b6883360e49c837cf1b64e746030
+  1. profile=developer role=DEVELOPER stage=implementation inputs=[issue #1]
+  2. profile=developer role=DEVELOPER stage=implementation inputs=[issue #1, pull_request #2 at commit-1]
+  3. profile=developer role=DEVELOPER stage=implementation inputs=[issue #1, pull_request #2 at commit-2]
+  4. profile=developer role=DEVELOPER stage=implementation inputs=[issue #1, pull_request #2 at commit-3]
 issues:
   #1 open labels=["omnigrex:needs-human"]
     comment omnigrex-developer[bot] omnigrex

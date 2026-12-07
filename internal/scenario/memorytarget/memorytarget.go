@@ -178,6 +178,8 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 
 func (target *target) Webhooks() http.Handler { return target.handler }
 
+func (target *target) Receipts() []scenario.Receipt { return target.inbox.decisions() }
+
 func (target *target) Workers() []scenario.Worker { return slices.Clone(target.workers) }
 
 func (target *target) Admissions() []scenario.Admission {

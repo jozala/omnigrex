@@ -3,6 +3,7 @@ package memorytarget
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
@@ -14,22 +15,32 @@ import (
 
 // inbox is the in-memory durable inbox behind the real webhook Handler. It
 // deduplicates deliveries by delivery ID and keeps new ones in arrival
-// order until the target hands them to the coordinator.
+// order until the target hands them to the coordinator. It records its
+// decision on every delivery as a receipt.
 type inbox struct {
-	mutex   sync.Mutex
-	seen    map[string]bool
-	pending []store.WebhookDelivery
+	mutex    sync.Mutex
+	seen     map[string]bool
+	pending  []store.WebhookDelivery
+	receipts []scenario.Receipt
 }
 
 func (inbox *inbox) InsertWebhookDelivery(_ context.Context, delivery store.WebhookDelivery) (bool, error) {
 	inbox.mutex.Lock()
 	defer inbox.mutex.Unlock()
 	if inbox.seen[delivery.DeliveryID] {
+		inbox.receipts = append(inbox.receipts, scenario.Receipt{DeliveryID: delivery.DeliveryID})
 		return false, nil
 	}
 	inbox.seen[delivery.DeliveryID] = true
+	inbox.receipts = append(inbox.receipts, scenario.Receipt{DeliveryID: delivery.DeliveryID, Accepted: true})
 	inbox.pending = append(inbox.pending, delivery)
 	return true, nil
+}
+
+func (inbox *inbox) decisions() []scenario.Receipt {
+	inbox.mutex.Lock()
+	defer inbox.mutex.Unlock()
+	return slices.Clone(inbox.receipts)
 }
 
 func (inbox *inbox) next() (store.WebhookDelivery, bool) {

@@ -18,8 +18,9 @@
 // Runtime replaces Pi and the execution backend, including its Workspace,
 // the fake GitHub replaces GitHub through the real API client, and the
 // shared fakegithub.Publisher is the Git remote of publications. The
-// repository installation credentials mint installation tokens from the fake
-// GitHub. Components that act only on events no baseline scenario emits are
+// production repository installation credential providers mint installation
+// tokens from the fake GitHub with the fake's App JWTs in place of signed
+// ones. Components that act only on events no baseline scenario emits are
 // not composed: installation provisioning (its webhook processor and label
 // provisioning worker), Assignment retention, which acts after the 30-day
 // retention period on host storage the scripted runtime does not have, and
@@ -40,6 +41,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -58,6 +60,7 @@ import (
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
+	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/store/postgrestest"
 	"github.com/jozala/omnigrex/internal/turnexecution"
@@ -119,6 +122,7 @@ type target struct {
 	workers  []scenario.Worker
 
 	mutex      sync.Mutex
+	receipts   []scenario.Receipt
 	admissions []scenario.Admission
 	profiles   map[string]string
 	operations int
@@ -163,9 +167,15 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: GitHub API client: %w", err)
 	}
-	developer := appCredentials{github: environment.GitHub, api: api, slug: scenario.DeveloperApp}
-	reviewer := appCredentials{github: environment.GitHub, api: api, slug: scenario.ReviewerApp}
-	repositoryCredentials := roleCredentials{developer: developer, reviewer: reviewer}
+	developer, err := repositoryCredentials(environment, api, scenario.DeveloperApp, githubapi.DeveloperAppPermissions())
+	if err != nil {
+		return nil, err
+	}
+	reviewer, err := repositoryCredentials(environment, api, scenario.ReviewerApp, githubapi.ReviewerAppPermissions())
+	if err != nil {
+		return nil, err
+	}
+	roles := roleCredentials{developer: developer, reviewer: reviewer}
 	publisher, err := fakegithub.NewPublisher(environment.GitHub)
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: workspace publisher: %w", err)
@@ -182,7 +192,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 		return nil, err
 	}
 	githubProvider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: api, Credentials: repositoryCredentials, Publisher: runtime.Publishing(publisher), Workflow: mcpgithub.LedgerWorkflowMutations{},
+		GitHub: api, Credentials: roles, Publisher: runtime.Publishing(publisher), Workflow: mcpgithub.LedgerWorkflowMutations{},
 		Handoffs: database, Policies: rolePolicies, RoleCatalog: roleCatalog,
 	})
 	if err != nil {
@@ -206,7 +216,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 		return nil, fmt.Errorf("legacytarget: MCP registrar: %w", err)
 	}
 	mutationReconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{
-		GitHub: api, Credentials: repositoryCredentials, Publications: publisher, Clarifications: database,
+		GitHub: api, Credentials: roles, Publications: publisher, Clarifications: database,
 		ReportBlockedResult: legacyworkflow.ReportBlockedResult, Policies: rolePolicies,
 	})
 	if err != nil {
@@ -229,6 +239,10 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	profileLoader := agentprofile.NewLoader(api, rolePolicies)
 	preparer := agentturn.NewPreparerWithChangeProposalVerifier(profileLoader, agentprofile.SingletonSelector{}, runtimeRegistry, database, api)
 	preparer.SetReviewGate(&agentturn.ReviewGate{Store: database, Source: api, Observer: api})
+	// The deployment default Agent Turn step limit when
+	// OMNIGREX_AGENT_MAX_STEPS is unset: unlimited, so Role and Agent Profile
+	// limits decide.
+	preparer.SetDefaultMaxSteps(stepbudget.Limit{})
 	preparation, err := agentturn.NewWorker(database, developer, preparer, agentturn.WorkerConfig{
 		ClaimOwner: claimOwner + ":prepare-agent-turn", LeaseDuration: leaseDuration, HeartbeatInterval: heartbeatInterval,
 		IdlePollInterval: pollInterval, RetryDelay: retryDelay,
@@ -358,7 +372,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: Workflow closure settlement worker: %w", err)
 	}
-	built.handler, err = webhook.NewHandler(environment.WebhookSecret, database, nil)
+	built.handler, err = webhook.NewHandler(environment.WebhookSecret, receivingInbox{DeliveryInbox: database, target: built}, nil)
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: webhook handler: %w", err)
 	}
@@ -390,6 +404,30 @@ func (target *target) Admissions() []scenario.Admission {
 	target.mutex.Lock()
 	defer target.mutex.Unlock()
 	return slices.Clone(target.admissions)
+}
+
+func (target *target) Receipts() []scenario.Receipt {
+	target.mutex.Lock()
+	defer target.mutex.Unlock()
+	return slices.Clone(target.receipts)
+}
+
+// receivingInbox is the durable webhook inbox, which records its decision
+// on every delivery the Handler authenticated as a receipt.
+type receivingInbox struct {
+	webhook.DeliveryInbox
+	target *target
+}
+
+func (inbox receivingInbox) InsertWebhookDelivery(ctx context.Context, delivery store.WebhookDelivery) (bool, error) {
+	inserted, err := inbox.DeliveryInbox.InsertWebhookDelivery(ctx, delivery)
+	if err != nil {
+		return inserted, err
+	}
+	inbox.target.mutex.Lock()
+	defer inbox.target.mutex.Unlock()
+	inbox.target.receipts = append(inbox.target.receipts, scenario.Receipt{DeliveryID: delivery.DeliveryID, Accepted: inserted})
+	return inserted, nil
 }
 
 // AdvanceClock moves every persisted time of the database back by d. See
@@ -473,16 +511,43 @@ func admission(execution store.AgentTurnExecutionContext) (scenario.Admission, e
 
 // scriptedEndings is the execution worker. A Turn that ends as its script
 // says, such as a crashed Runtime Process, ends the worker's ProcessNext
-// with exactly that scripted ending, which is no target failure; any other
-// error, even one joined with the ending, reaches Step.
+// with exactly that scripted ending, which is no target failure. So does a
+// live Turn that the legacy coordinator stopped, in exactly the shape its
+// stop path produces (see stoppedByClosure). Any other error, even one
+// joined with an ending, reaches Step.
 type scriptedEndings struct {
 	worker *turnexecution.ExecutionWorker
 }
 
 func (executions scriptedEndings) ProcessNext(ctx context.Context) (bool, error) {
 	processed, err := executions.worker.ProcessNext(ctx)
-	if scriptedagent.OnlyScriptedEnding(err) {
+	if scriptedagent.OnlyScriptedEnding(err) || stoppedByClosure(err) {
 		return processed, nil
 	}
 	return processed, err
+}
+
+// stoppedByClosureMessage is the execution worker's whole error message for
+// a live Turn that the legacy closure stop worker stopped, and nothing
+// else: the prompt's scriptedagent.ErrStopped ending, the Agent Turn fence
+// that the stop's cancellation removed, and the stopped workspace's capture
+// refused for that lost fence, joined in the order the worker joins them.
+var stoppedByClosureMessage = strings.Join([]string{
+	"prompt Agent Turn: " + scriptedagent.ErrStopped.Error(),
+	store.ErrAgentTurnFenceLost.Error(),
+	"capture stopped Agent Turn workspace: admit terminal workspace capture: " + store.ErrAgentTurnFenceLost.Error(),
+}, "\n")
+
+// stoppedByClosure reports whether err is exactly the execution worker's
+// error for a live Turn that the legacy coordinator stopped while it ran.
+// The worker sanitizes its joined errors into one opaque error that keeps
+// errors.Is through its cause but neither unwraps nor exposes the joined
+// parts, so the parts can be recognized only by the error's message. The
+// match is therefore the narrowest available: the whole message must equal
+// stoppedByClosureMessage, and errors.Is must still find both ErrStopped
+// and the lost fence. Any other wording, cause, or extra joined error fails
+// the Step.
+func stoppedByClosure(err error) bool {
+	return err != nil && err.Error() == stoppedByClosureMessage &&
+		errors.Is(err, scriptedagent.ErrStopped) && errors.Is(err, store.ErrAgentTurnFenceLost)
 }

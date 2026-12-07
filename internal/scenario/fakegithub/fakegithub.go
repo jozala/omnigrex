@@ -43,11 +43,14 @@ const (
 )
 
 // App is a GitHub App installed on the repository. The first configured App
-// is the one whose installation the webhook deliveries name.
+// is the one whose installation the webhook deliveries name. Permissions
+// are the installation permissions its tokens report; nil reports the
+// fake's default set.
 type App struct {
 	Slug           string
 	ID             int64
 	InstallationID int64
+	Permissions    map[string]string
 }
 
 // Config describes the repository and Apps of one Server.

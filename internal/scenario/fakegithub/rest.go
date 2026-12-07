@@ -20,6 +20,10 @@ import (
 // installationTokenLifetime is the lifetime of a minted installation token.
 const installationTokenLifetime = time.Hour
 
+// defaultPermissions are the installation permissions of an App configured
+// without its own.
+var defaultPermissions = map[string]string{"contents": "write", "issues": "write", "pull_requests": "write", "checks": "read", "metadata": "read"}
+
 // apiError is an HTTP error answer of the REST API.
 type apiError struct {
 	status  int
@@ -69,7 +73,21 @@ func (server *Server) serveAPI(response http.ResponseWriter, raw *http.Request) 
 	var status int
 	var result any
 	var answer *apiError
-	if call.segments[0] == "app" {
+	if len(call.segments) == 4 && call.segments[0] == "repos" && call.segments[3] == "installation" {
+		// The repository installation endpoint authenticates the App by JWT.
+		call.app = server.appOfJWT(credential)
+		switch {
+		case !bearer || call.app == nil:
+			answer = failure(http.StatusUnauthorized, "A JSON web token could not be decoded")
+		case raw.Method != http.MethodGet || call.segments[1] != server.owner || call.segments[2] != server.repository:
+			answer = failure(http.StatusNotFound, "Not Found")
+		default:
+			status, result = http.StatusOK, map[string]any{
+				"id": call.app.app.InstallationID, "app_id": call.app.app.ID, "app_slug": call.app.app.Slug,
+				"account": map[string]any{"login": server.owner, "type": "Organization"}, "repository_selection": "selected",
+			}
+		}
+	} else if call.segments[0] == "app" {
 		call.app = server.appOfJWT(credential)
 		if !bearer || call.app == nil {
 			answer = failure(http.StatusUnauthorized, "A JSON web token could not be decoded")
@@ -146,11 +164,15 @@ func (server *Server) serveApp(call request) (int, any, *apiError) {
 			return 0, nil, failure(http.StatusNotFound, "Not Found")
 		}
 		expiresAt := server.now().Add(installationTokenLifetime)
+		permissions := call.app.app.Permissions
+		if permissions == nil {
+			permissions = defaultPermissions
+		}
 		minted := fmt.Sprintf("ghs_fake_%s_%d", strings.ReplaceAll(call.app.app.Slug, "-", "_"), server.newID(tokenIDs))
 		server.tokens[minted] = &token{app: call.app, expiresAt: expiresAt}
 		return http.StatusCreated, map[string]any{
 			"token": minted, "expires_at": expiresAt, "repository_selection": "selected",
-			"permissions": map[string]string{"contents": "write", "issues": "write", "pull_requests": "write", "checks": "read", "metadata": "read"},
+			"permissions": permissions,
 		}, nil
 	}
 	return 0, nil, failure(http.StatusNotFound, "Not Found")
