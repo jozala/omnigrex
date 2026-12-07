@@ -80,51 +80,6 @@ func (server *Server) push(user User, branch string, files map[string]string) (s
 	return head, nil
 }
 
-// WriteCommit stores a commit that writes files onto the tree of parent, as
-// a git client creates its objects before pushing them, and returns its SHA.
-// It changes no branch and is no mutation. A commit must change something.
-func (server *Server) WriteCommit(parent string, files map[string]string) (string, error) {
-	server.mutex.Lock()
-	defer server.mutex.Unlock()
-	return server.writeCommit(parent, files)
-}
-
-// HeadMismatchError is a rejected push whose expected branch head, empty for
-// a branch to create, differs from the actual one, empty for a missing branch.
-type HeadMismatchError struct{ Branch, Expected, Actual string }
-
-func (err *HeadMismatchError) Error() string {
-	return fmt.Sprintf("fakegithub: branch %s is at %q, not the expected %q", err.Branch, err.Actual, err.Expected)
-}
-
-// PushCommit moves branch to the stored commit sha as the App bot that
-// credential, an installation token, acts as: a git push over HTTPS with
-// --force-with-lease=<branch>:<expectedHead>. An empty expectedHead creates
-// the branch. A push whose lease does not hold fails with
-// *HeadMismatchError and changes nothing.
-func (server *Server) PushCommit(credential, branch, expectedHead, sha string) error {
-	server.mutex.Lock()
-	defer server.mutex.Unlock()
-	app := server.appOfToken(credential)
-	if app == nil {
-		return errors.New("fakegithub: push authentication failed")
-	}
-	if !validBranch(branch) || branch == server.defaultBranch {
-		return fmt.Errorf("fakegithub: an App may not push to branch %q", branch)
-	}
-	if server.commits[sha] == nil {
-		return fmt.Errorf("fakegithub: unknown commit %q", sha)
-	}
-	if actual := server.branches[branch]; actual != expectedHead {
-		return &HeadMismatchError{Branch: branch, Expected: expectedHead, Actual: actual}
-	}
-	if sha == expectedHead {
-		return fmt.Errorf("fakegithub: the push leaves branch %s unchanged", branch)
-	}
-	server.advanceBranch(app.bot, branch, sha)
-	return nil
-}
-
 // writeCommit stores the commit that writes files onto parent. Callers hold
 // the mutex.
 func (server *Server) writeCommit(parent string, files map[string]string) (string, error) {
@@ -153,12 +108,14 @@ func (server *Server) writeCommit(parent string, files map[string]string) (strin
 // Request from branch. Callers hold the mutex.
 func (server *Server) advanceBranch(pusher *account, branch, head string) {
 	before, exists := server.branches[branch]
-	parent := server.commits[head].parent
-	server.branches[branch] = head
-	server.logMutation(pusher, "PUSH", server.repositoryPath("/git/refs/heads/"+branch), nil)
 	if !exists {
 		before = zeroSHA
 	}
+	parent := server.commits[head].parent
+	server.branches[branch] = head
+	server.logMutation(pusher, "PUSH", server.repositoryPath("/git/refs/heads/"+branch), map[string]string{
+		"branch": branch, "before": before, "after": head,
+	})
 	var added, modified, removed []string
 	previous, current := server.commits[parent].files, server.commits[head].files
 	for _, path := range slices.Sorted(maps.Keys(current)) {

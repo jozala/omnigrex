@@ -6,8 +6,8 @@
 // Requests sharing one number sequence, labels, comments, reviews, check runs,
 // collaborator permissions, and the installations of GitHub Apps. The real
 // github.APIClient reaches it through URL; installation tokens act as the
-// App's bot account "<slug>[bot]" of type Bot, and an App pushes commits
-// with WriteCommit and PushCommit as git does. Humans act through the
+// App's bot account "<slug>[bot]" of type Bot, and an App's workspace
+// publications push as that bot through Publisher. Humans act through the
 // Server's methods. Every repository mutation, by a human or an App, is
 // recorded in an ordered, normalized mutation log, and emits the signed
 // webhook deliveries GitHub would send, which ProcessNext posts one at a time
@@ -82,9 +82,11 @@ type Delivery struct {
 // check-run update is PATCH of the check-runs collection, identified by its
 // Details. Details keys are "labels" (label names in request order,
 // comma-joined) for label additions and removals, "class" (the comment's
-// marker class, never its text) for comments, "state" for reviews, "head"
-// and "base" for opened Pull Requests, and "name", "head_sha", "status", and
-// "conclusion" for check runs; other mutations have no Details.
+// marker class, never its text) for comments, "state" for reviews and for
+// Issue state changes, "head" and "base" for opened Pull Requests, "name",
+// "head_sha", "status", and "conclusion" for check runs, and "branch",
+// "before", and "after" for pushes, whose before is the zero SHA when the
+// push creates the branch; other mutations have no Details.
 type Mutation struct {
 	Actor, Method, Path string
 	Details             map[string]string
@@ -411,6 +413,61 @@ func (server *Server) Comment(user User, number int, body string) error {
 	return nil
 }
 
+// CloseIssue closes the open Issue number as user.
+func (server *Server) CloseIssue(user User, number int) error {
+	return server.changeIssueState(user, number, "closed")
+}
+
+// ReopenIssue reopens the closed Issue number as user.
+func (server *Server) ReopenIssue(user User, number int) error {
+	return server.changeIssueState(user, number, "open")
+}
+
+func (server *Server) changeIssueState(user User, number int, state string) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	actor, err := server.human(user)
+	if err != nil {
+		return err
+	}
+	target := server.items[number]
+	if target == nil || target.pull != nil {
+		return fmt.Errorf("fakegithub: no Issue #%d", number)
+	}
+	if target.state == state {
+		return fmt.Errorf("fakegithub: Issue #%d is already %s", number, state)
+	}
+	server.setState(actor, target, state)
+	server.logMutation(actor, http.MethodPatch, server.repositoryPath(fmt.Sprintf("/issues/%d", number)), map[string]string{"state": state})
+	return nil
+}
+
+// BotComment comments body on the Issue or Pull Request number as the bot of
+// the App slug, as the App's own REST call would.
+func (server *Server) BotComment(slug string, number int, body string) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	var bot *account
+	for _, installed := range server.installations {
+		if installed.app.Slug == slug {
+			bot = installed.bot
+		}
+	}
+	if bot == nil {
+		return fmt.Errorf("fakegithub: unknown App %q", slug)
+	}
+	target := server.items[number]
+	if target == nil {
+		return fmt.Errorf("fakegithub: no Issue or Pull Request #%d", number)
+	}
+	if strings.TrimSpace(body) == "" {
+		return errors.New("fakegithub: comment body is required")
+	}
+	server.createComment(bot, target, body)
+	server.logMutation(bot, http.MethodPost, server.repositoryPath(fmt.Sprintf("/issues/%d/comments", number)), map[string]string{"class": string(classify(body))})
+	return nil
+}
+
 // SubmitReview submits a review of Pull Request number's current head as user.
 func (server *Server) SubmitReview(user User, number int, event githubapi.ReviewEvent, body string) error {
 	server.mutex.Lock()
@@ -573,6 +630,21 @@ func (server *Server) addLabels(actor *account, target *item, labels []string) {
 		target.labels = append(target.labels, label)
 		server.emitItem(target, "labeled", actor, map[string]any{"label": labelPayload(label)})
 	}
+}
+
+// setState moves target to state, open or closed, and emits closed or
+// reopened. A target already in state changes nothing, as on GitHub.
+// Callers hold the mutex.
+func (server *Server) setState(actor *account, target *item, state string) {
+	if target.state == state {
+		return
+	}
+	target.state = state
+	action := "closed"
+	if state == "open" {
+		action = "reopened"
+	}
+	server.emitItem(target, action, actor, map[string]any{})
 }
 
 // removeLabel removes label from target. Callers hold the mutex.

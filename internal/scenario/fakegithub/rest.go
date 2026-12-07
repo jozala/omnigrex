@@ -1,6 +1,7 @@
 package fakegithub
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -230,6 +231,18 @@ func (server *Server) itemOf(number string, pull bool) (*item, *apiError) {
 func (server *Server) routeIssue(call *request, target *item, rest []string) (int, any, *apiError) {
 	switch {
 	case len(rest) == 0 && call.method == http.MethodGet:
+		return ok(server.issuePayload(target))
+	case len(rest) == 0 && call.method == http.MethodPatch:
+		var input struct {
+			State *string `json:"state"`
+		}
+		decoder := json.NewDecoder(bytes.NewReader(call.body))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&input); err != nil || input.State == nil || *input.State != "open" && *input.State != "closed" {
+			return 0, nil, failure(http.StatusUnprocessableEntity, "fakegithub models only the state of an Issue update")
+		}
+		server.setState(call.actor, target, *input.State)
+		call.details = map[string]string{"state": *input.State}
 		return ok(server.issuePayload(target))
 	case len(rest) == 1 && rest[0] == "comments" && call.method == http.MethodGet:
 		comments := make([]any, 0, len(target.comments))

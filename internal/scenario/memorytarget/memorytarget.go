@@ -30,6 +30,7 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/scenario"
+	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/turnexecution/memory"
@@ -106,9 +107,9 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 		return nil, fmt.Errorf("memorytarget: GitHub API client: %w", err)
 	}
 	apps := appCredentials{github: environment.GitHub, client: client}
-	publisher, err := newBotPublisher(environment.GitHub)
+	publisher, err := fakegithub.NewPublisher(environment.GitHub)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("memorytarget: workspace publisher: %w", err)
 	}
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: client, Credentials: apps, Publisher: publisher, Workflow: mcpgithub.LedgerWorkflowMutations{},
@@ -170,7 +171,7 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 	if err != nil {
 		return nil, fmt.Errorf("memorytarget: webhook handler: %w", err)
 	}
-	built.workers = append([]scenario.Worker{scenario.WorkerFunc(built.processDelivery), abandoningHungTurns{executions}}, maintenance...)
+	built.workers = append([]scenario.Worker{scenario.WorkerFunc(built.processDelivery), scriptedEndings{executions}}, maintenance...)
 	built.workers = append(built.workers, coordinator.Workers()...)
 	return built, nil
 }
@@ -184,6 +185,10 @@ func (target *target) Admissions() []scenario.Admission {
 	defer target.mutex.Unlock()
 	return slices.Clone(target.admissions)
 }
+
+// AdvanceClock shifts nothing: the memory platform reads the scenario clock
+// itself.
+func (target *target) AdvanceClock(time.Duration) error { return nil }
 
 // Close releases nothing: every resource of the target is in memory.
 func (target *target) Close() error { return nil }
@@ -277,16 +282,17 @@ func maintenanceWorkers(platform *memory.Platform, runtime *scriptedagent.Runtim
 	return []scenario.Worker{recoverExpired, stops}, nil
 }
 
-// abandoningHungTurns is the execution worker. A Turn whose scripted agent
-// hangs ends its ProcessNext with scriptedagent.ErrHung once the worker has
-// abandoned it; that is the scripted ending, not a target failure.
-type abandoningHungTurns struct {
+// scriptedEndings is the execution worker. A Turn that ends as its script
+// says, such as a hung agent, ends the worker's ProcessNext with exactly that
+// scripted ending, which is no target failure; any other error, even one
+// joined with the ending, reaches Step.
+type scriptedEndings struct {
 	worker *turnexecution.ExecutionWorker
 }
 
-func (executions abandoningHungTurns) ProcessNext(ctx context.Context) (bool, error) {
+func (executions scriptedEndings) ProcessNext(ctx context.Context) (bool, error) {
 	processed, err := executions.worker.ProcessNext(ctx)
-	if errors.Is(err, scriptedagent.ErrHung) {
+	if scriptedagent.OnlyScriptedEnding(err) {
 		return processed, nil
 	}
 	return processed, err
