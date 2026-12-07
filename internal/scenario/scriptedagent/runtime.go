@@ -81,7 +81,7 @@ func (runtime *Runtime) ResolveBinding(binding runtimeprofile.Binding) (runtimep
 func (runtime *Runtime) CheckRequirements([]execution.Requirement) error { return nil }
 
 func (runtime *Runtime) New(_ execution.Request, ledger execution.Ledger) (execution.Engine, error) {
-	return engine{ledger: ledger}, nil
+	return engine{agent: runtime.agent, ledger: ledger}, nil
 }
 
 func (runtime *Runtime) WithParticipantStorageWriter(ctx context.Context, _ string, operation func(context.Context) error) error {
@@ -142,7 +142,10 @@ func (runtime *Runtime) Configure(_ context.Context, preparation turnlaunch.Prep
 
 // engine admits one scripted Runtime Process through the execution ledger,
 // as a real backend does before it creates a resource.
-type engine struct{ ledger execution.Ledger }
+type engine struct {
+	agent  *Agent
+	ledger execution.Ledger
+}
 
 func (engine engine) Create(ctx context.Context, spec execution.Request, _ io.Writer) (execution.Process, error) {
 	if _, _, err := engine.ledger.ReserveExecution(ctx, spec.Key, strings.Repeat("d", 64)); err != nil {
@@ -154,7 +157,7 @@ func (engine engine) Create(ctx context.Context, spec execution.Request, _ io.Wr
 	if err := engine.ledger.BindExecution(ctx, spec.Key, execution.Ref("scripted-"+spec.Key.AgentTurnID)); err != nil {
 		return nil, err
 	}
-	return process{}, nil
+	return process{cleanupFailure: engine.agent.takeCleanupFailure()}, nil
 }
 
 func (engine) EnsureAbsent(context.Context) error { return nil }
@@ -169,13 +172,14 @@ func (runtime *Runtime) EnsureKeyStopped(context.Context, execution.Key) error {
 func (runtime *Runtime) EnsureKeyAbsent(context.Context, execution.Key) error  { return nil }
 func (engine) Close() error                                                    { return nil }
 
-// process is a Runtime Process that exists only as its lifecycle.
-type process struct{}
+// process is a Runtime Process that exists only as its lifecycle. Its
+// cleanup failure, set by Agent.FailCleanup, fails its stop and removal.
+type process struct{ cleanupFailure error }
 
-func (process) Start(context.Context) error               { return nil }
-func (process) Transport() io.ReadWriteCloser             { return transport{} }
-func (process) Stop(context.Context, time.Duration) error { return nil }
-func (process) Remove(context.Context) error              { return nil }
+func (process) Start(context.Context) error                       { return nil }
+func (process) Transport() io.ReadWriteCloser                     { return transport{} }
+func (process process) Stop(context.Context, time.Duration) error { return process.cleanupFailure }
+func (process process) Remove(context.Context) error              { return process.cleanupFailure }
 func (process) ObserveExit(context.Context) (execution.ExitObservation, error) {
 	return execution.ExitObservation{}, nil
 }
@@ -224,8 +228,8 @@ func (connection *connection) Prompt(ctx context.Context, _ string, _ agentevent
 		return agent.Outcome{Status: agent.Unknown}, scripted.fail(err)
 	}
 	for _, intent := range intents {
-		if intent.Kind == KindHang {
-			return agent.Outcome{Admitted: true, Status: agent.Unknown}, ErrHung
+		if ending, found := endings[intent.Kind]; found {
+			return agent.Outcome{Admitted: true, Status: agent.Unknown}, ending
 		}
 		calls, err := connection.runtime.config.Intents(intent)
 		if err != nil {
