@@ -49,8 +49,10 @@ The configurable coordinator applies an optional Stage status label and the labe
 This is acceptable, because state presentation is configurable (plan section 3.11), and the template decides in F2 which labels it mirrors.
 It affects every scenario that opens a Change Proposal, which is every scenario except `blocked-outcome-handoff`, `infra-retry-limit`, and `non-user-comment-not-an-answer`.
 `closure-mid-activity` is the exception among them: it opens a Change Proposal, but the closure stops the Turn before its hand-off, so no state label ever reaches the Change Proposal.
-This entry also waives the order of Omnigrex label mutations, on the Issue as well as on the Change Proposal, relative to each other and to Omnigrex comments, wherever independent legacy workers produce them, such as the label worker's changes before the Human Handoff comment worker's comments, or a reconcile's additions before its removals.
-That order follows the scenario target's worker list, which production does not guarantee, so the label changes themselves and the final labels stay compared, but not their interleaving.
+This entry also waives the order, and only the order, of Omnigrex label mutations and Omnigrex comments: of state labels and wait labels alike, on the Issue as well as on the Change Proposal.
+It covers order between independent legacy workers, such as the label worker's changes before the Human Handoff comment worker's comments, and order within one reconcile, such as its additions before its removals.
+That order follows the scenario target's worker list, which production does not guarantee.
+The existence of every label change and every comment is not waived by this sentence: the label changes, the comments, and the final labels stay compared under their own entries, and only their interleaving does not.
 
 ## 7. Wait labels and edited progress comments
 
@@ -88,6 +90,7 @@ It affects `closure-mid-activity`.
 Besides the text of entry 2, the legacy coordinator decides which comments exist: a summary comment on the Change Proposal for each handoff to review, a progress comment on the Issue and the Change Proposal for each CI wait, a Human Handoff comment on the Issue and on the Change Proposal when there is one, the clarification question on the Issue, and an acknowledgement of each human answer on the Issue.
 The configurable coordinator posts the comments its Definition's actions configure, so their number and their targets may differ.
 This is acceptable, because comments are one-off effects owned by hooks (plan section 3.11), and the template reproduces them where F2 decides to.
+The entry does not waive the Human Handoff comment on the Issue: every Human Handoff must still post an Omnigrex comment on the Issue, while its copy on the Change Proposal and the other comments listed here may differ.
 It affects every scenario except `closure-mid-activity`, which has no Omnigrex comment.
 
 ## 12. Repository label provisioning

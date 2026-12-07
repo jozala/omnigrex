@@ -26,14 +26,22 @@ func (parsed mutation) String() string {
 	return parsed.actor + " " + parsed.method + " " + parsed.path + parsed.details
 }
 
-// omnigrexClass matches the omnigrex marker class among a mutation's
-// details.
-var omnigrexClass = regexp.MustCompile(`(^| )class="omnigrex"( |$)`)
+var (
+	// omnigrexClass matches the omnigrex marker class among a mutation's
+	// details.
+	omnigrexClass = regexp.MustCompile(`(^| )class="omnigrex"( |$)`)
+	// omnigrexApp matches the bot account of an Omnigrex App.
+	omnigrexApp = regexp.MustCompile(`^omnigrex-[a-z0-9-]+\[bot\]$`)
+)
 
-// commentEdit matches an edit of an Omnigrex comment on an Issue or Pull
-// Request. An edit of a human's or another App's comment does not match.
+// commentEdit matches an Omnigrex App's edit of an Omnigrex-class comment on
+// an Issue or Pull Request: the editor must be an Omnigrex App and the
+// edited comment must keep the omnigrex marker. An edit by a human or by
+// another App stays, even of a comment that keeps an Omnigrex marker, and
+// so does an Omnigrex App's edit of an unmarked comment.
 func commentEdit(parsed mutation) bool {
-	return parsed.method == "PATCH" && strings.HasSuffix(parsed.path, "/issues/comments") && omnigrexClass.MatchString(parsed.details)
+	return parsed.method == "PATCH" && strings.HasSuffix(parsed.path, "/issues/comments") &&
+		omnigrexApp.MatchString(parsed.actor) && omnigrexClass.MatchString(parsed.details)
 }
 
 // repositoryLabelCreation matches the creation of a repository label.

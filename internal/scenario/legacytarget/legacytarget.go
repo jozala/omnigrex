@@ -120,9 +120,11 @@ type target struct {
 	database *store.Store
 	// pool is a direct connection pool to the target's database, for the
 	// clock shift and for reading legacy state the store does not expose.
-	pool    *pgxpool.Pool
-	clock   *databaseClock
-	runtime *scriptedagent.Runtime
+	pool  *pgxpool.Pool
+	clock *databaseClock
+	// stops tells the target's own stops of live Turns from outside ones:
+	// the scripted runtime.
+	stops   interface{ StoppedByTarget(agentTurnID string) bool }
 	handler http.Handler
 	workers []scenario.Worker
 
@@ -199,7 +201,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	if err != nil {
 		return nil, err
 	}
-	built.runtime = runtime
+	built.stops = runtime
 	githubProvider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: roles, Publisher: runtime.Publishing(publisher), Workflow: mcpgithub.LedgerWorkflowMutations{},
 		Handoffs: database, Policies: rolePolicies, RoleCatalog: roleCatalog,
@@ -595,7 +597,7 @@ func (target *target) stoppedByClosure(ctx context.Context, err error) (bool, er
 	target.mutex.Lock()
 	turn := target.claimed
 	target.mutex.Unlock()
-	if turn == "" || !target.runtime.StoppedByTarget(turn) {
+	if turn == "" || !target.stops.StoppedByTarget(turn) {
 		return false, nil
 	}
 	var closed bool
