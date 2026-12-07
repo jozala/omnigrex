@@ -4,10 +4,13 @@
 // The target composes the real webhook Handler over an in-memory
 // deduplicating inbox, the memory bindings of the execution platform
 // (internal/turnexecution/memory) on the scenario clock, the real Launcher
-// and ExecutionWorker over the scripted runtime, and the real generic MCP
-// gateway with the GitHub capability group over the fake GitHub. It has no
-// coordinator of its own and never mutates GitHub itself: the coordinator
-// arrives through Config and acts only through Ports.
+// and ExecutionWorker over the scripted runtime, the platform's maintenance
+// workers (expired-execution recovery and the stale Runtime Process stop
+// worker) as production composes them, and the real generic MCP gateway with
+// the GitHub capability group over the fake GitHub, whose workspace
+// publications are the App bot's pushes to the fake. It has no coordinator of
+// its own and never mutates GitHub itself: the coordinator arrives through
+// Config and acts only through Ports.
 package memorytarget
 
 import (
@@ -30,7 +33,6 @@ import (
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/turnexecution/memory"
-	"github.com/jozala/omnigrex/internal/workspace"
 )
 
 const gatewayURL = "https://mcp.scenario.test/mcp"
@@ -104,8 +106,12 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 		return nil, fmt.Errorf("memorytarget: GitHub API client: %w", err)
 	}
 	apps := appCredentials{github: environment.GitHub, client: client}
+	publisher, err := newBotPublisher(environment.GitHub)
+	if err != nil {
+		return nil, err
+	}
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: client, Credentials: apps, Publisher: unboundPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
+		GitHub: client, Credentials: apps, Publisher: publisher, Workflow: mcpgithub.LedgerWorkflowMutations{},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("memorytarget: GitHub capability provider: %w", err)
@@ -144,6 +150,10 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 	if err != nil {
 		return nil, fmt.Errorf("memorytarget: execution worker: %w", err)
 	}
+	maintenance, err := maintenanceWorkers(built.platform, runtime)
+	if err != nil {
+		return nil, err
+	}
 
 	coordinator, err := config.Coordinator(Ports{
 		Turns: admittingRequests{target: built}, Results: built.platform, ProvisionSession: built.platform.ProvisionSession,
@@ -160,7 +170,8 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 	if err != nil {
 		return nil, fmt.Errorf("memorytarget: webhook handler: %w", err)
 	}
-	built.workers = append([]scenario.Worker{scenario.WorkerFunc(built.processDelivery), executions}, coordinator.Workers()...)
+	built.workers = append([]scenario.Worker{scenario.WorkerFunc(built.processDelivery), abandoningHungTurns{executions}}, maintenance...)
+	built.workers = append(built.workers, coordinator.Workers()...)
 	return built, nil
 }
 
@@ -243,10 +254,40 @@ func (requests admittingRequests) Cancel(ctx context.Context, requestID string) 
 	return requests.target.platform.Cancel(ctx, requestID)
 }
 
-// unboundPublisher fails every workspace publication closed: the scripted
-// runtime has no workspace to publish.
-type unboundPublisher struct{}
+// maintenanceWorkers are the platform's expired-execution recovery and stale
+// Runtime Process stop workers over the memory platform and the scripted
+// runtime, composed as cmd/omnigrex composes them. Each ProcessNext recovers
+// or stops at most one execution.
+func maintenanceWorkers(platform *memory.Platform, runtime *scriptedagent.Runtime) ([]scenario.Worker, error) {
+	monitor, err := turnexecution.NewMonitor(platform, turnexecution.MonitorOptions{PollInterval: time.Second, MaxRecoveriesPerPoll: 1})
+	if err != nil {
+		return nil, fmt.Errorf("memorytarget: expired Agent Turn monitor: %w", err)
+	}
+	stops, err := turnexecution.NewStopWorker(platform, runtime, runtime, turnexecution.StopWorkerConfig{
+		ClaimOwner: "scenario-stop-worker", LeaseDuration: 10 * time.Minute, HeartbeatInterval: time.Minute,
+		IdlePollInterval: time.Second, CleanupRetryInterval: time.Second,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("memorytarget: stale Runtime Process stop worker: %w", err)
+	}
+	recoverExpired := scenario.WorkerFunc(func(ctx context.Context) (bool, error) {
+		recovered, err := monitor.Reconcile(ctx)
+		return recovered != 0, err
+	})
+	return []scenario.Worker{recoverExpired, stops}, nil
+}
 
-func (unboundPublisher) Publish(context.Context, workspace.Publication) (workspace.PublicationResult, error) {
-	return workspace.PublicationResult{}, errors.New("memorytarget: workspace publication is not bound")
+// abandoningHungTurns is the execution worker. A Turn whose scripted agent
+// hangs ends its ProcessNext with scriptedagent.ErrHung once the worker has
+// abandoned it; that is the scripted ending, not a target failure.
+type abandoningHungTurns struct {
+	worker *turnexecution.ExecutionWorker
+}
+
+func (executions abandoningHungTurns) ProcessNext(ctx context.Context) (bool, error) {
+	processed, err := executions.worker.ProcessNext(ctx)
+	if errors.Is(err, scriptedagent.ErrHung) {
+		return processed, nil
+	}
+	return processed, err
 }

@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
@@ -210,6 +211,45 @@ func (run *Run) Comment(user fakegithub.User, number int, body string) {
 	run.t.Helper()
 	if err := run.github.Comment(user, number, body); err != nil {
 		run.t.Fatalf("scenario: comment: %v", err)
+	}
+}
+
+// CommitDefaultBranch pushes a commit that writes files onto the default
+// branch as user, such as a Workflow Definition change, and returns its SHA.
+func (run *Run) CommitDefaultBranch(user fakegithub.User, files map[string]string) string {
+	run.t.Helper()
+	sha, err := run.github.CommitDefaultBranch(user, files)
+	if err != nil {
+		run.t.Fatalf("scenario: commit the default branch: %v", err)
+	}
+	return sha
+}
+
+// PushBranch pushes a commit that writes files onto branch as user and
+// returns its SHA.
+func (run *Run) PushBranch(user fakegithub.User, branch string, files map[string]string) string {
+	run.t.Helper()
+	sha, err := run.github.PushBranch(user, branch, files)
+	if err != nil {
+		run.t.Fatalf("scenario: push %s: %v", branch, err)
+	}
+	return sha
+}
+
+// SubmitReview submits a review of Pull Request number's head as user.
+func (run *Run) SubmitReview(user fakegithub.User, number int, event githubapi.ReviewEvent, body string) {
+	run.t.Helper()
+	if err := run.github.SubmitReview(user, number, event, body); err != nil {
+		run.t.Fatalf("scenario: submit review: %v", err)
+	}
+}
+
+// SetCheckRun creates or updates the check run name of commit headSHA as the
+// CI bot; conclusion is set exactly when status is completed.
+func (run *Run) SetCheckRun(headSHA, name, status, conclusion string) {
+	run.t.Helper()
+	if err := run.github.SetCheckRun(headSHA, name, status, conclusion); err != nil {
+		run.t.Fatalf("scenario: set check run: %v", err)
 	}
 }
 

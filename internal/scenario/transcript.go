@@ -3,6 +3,8 @@ package scenario
 import (
 	"bytes"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -10,7 +12,8 @@ import (
 )
 
 // transcript serializes effects canonically: one section per kind of effect
-// in a fixed order, one line per effect, labels and check names quoted. Equal effects
+// in a fixed order, one line per effect with mutation details in key order,
+// and labels, check names, and detail values quoted. Equal effects
 // always serialize to equal bytes.
 func transcript(effects Effects) []byte {
 	var out bytes.Buffer
@@ -23,7 +26,11 @@ func transcript(effects Effects) []byte {
 
 	section("mutations", len(effects.Mutations) == 0)
 	for index, mutation := range effects.Mutations {
-		fmt.Fprintf(&out, "  %d. %s %s %s\n", index+1, mutation.Actor, mutation.Method, mutation.Path)
+		fmt.Fprintf(&out, "  %d. %s %s %s", index+1, mutation.Actor, mutation.Method, mutation.Path)
+		for _, key := range slices.Sorted(maps.Keys(mutation.Details)) {
+			fmt.Fprintf(&out, " %s=%s", key, strconv.Quote(mutation.Details[key]))
+		}
+		out.WriteString("\n")
 	}
 
 	section("admissions", len(effects.Admissions) == 0)
