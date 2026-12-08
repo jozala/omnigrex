@@ -60,9 +60,12 @@ type turnState struct {
 	// transition that revokes the execution's authority.
 	fence sync.RWMutex
 
-	ledger           mcp.Ledger
-	admissionOpen    bool
-	admissionClosed  bool
+	ledger          mcp.Ledger
+	admissionOpen   bool
+	admissionClosed bool
+	// prompt is the prompt evidence recorded by the first admission close
+	// that carried it; nil before.
+	prompt           *promptEvidence
 	reservation      *execution.Reservation
 	stateInitialized bool
 	runtimeOOM       bool
@@ -298,17 +301,36 @@ func (claimed *claimedTurn) CloseMutationAdmissionWithPromptEvidence(_ context.C
 	if (stopReason == "") == (class == "") {
 		return errors.New("close memory mutation admission: exactly one prompt ending is required")
 	}
+	evidence := promptEvidence{stopReason: stopReason, class: class}
 	earlyPrerequisite := stopReason == "" && turnexecution.SubscriptionPromptFailure(class)
 	return claimed.locked(func(turn *turnState) error {
-		// Only a subscription failure found before launch closes a Session
-		// still CREATING: admission never opened, so no prompt ran.
-		if !(earlyPrerequisite && turn.ledger == nil && !turn.admissionOpen) {
-			if err := requireBoundRuntime(turn); err != nil {
-				return err
-			}
+		// Recorded evidence replays only identically, as on PostgreSQL.
+		if turn.prompt != nil && *turn.prompt != evidence {
+			return errors.New("close memory mutation admission: prompt evidence conflicts with the recorded evidence")
 		}
-		return claimed.platform.closeAdmissionLocked(turn)
+		// Only a subscription failure found before launch closes a Session
+		// still CREATING: admission never opened, so no prompt ran. After a
+		// plain close the ending is already decided.
+		if earlyPrerequisite && turn.ledger == nil && !turn.admissionOpen {
+			if turn.prompt == nil && turn.admissionClosed {
+				return fmt.Errorf("%w: mutation admission already closed without prompt evidence", execution.ErrAuthorityLost)
+			}
+		} else if err := requireBoundRuntime(turn); err != nil {
+			return err
+		}
+		if err := claimed.platform.closeAdmissionLocked(turn); err != nil {
+			return err
+		}
+		turn.prompt = &evidence
+		return nil
 	})
+}
+
+// promptEvidence is how the prompt of an execution ended: exactly one of a
+// stop reason or an error classification.
+type promptEvidence struct {
+	stopReason string
+	class      turnexecution.PromptErrorClassification
 }
 
 // requireBoundRuntime refuses opening admission and closing it with evidence
