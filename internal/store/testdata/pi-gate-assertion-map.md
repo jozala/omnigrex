@@ -14,7 +14,7 @@ Files: `pi_workflow_integration_test.go` (W), `pi_recovery_integration_test.go` 
 | Assertion | Legacy | Rewritten |
 | --- | --- | --- |
 | Turn completes through the production execution worker, Pi adapter, backend, and gateway | W main loop | W main loop, `requireCompleted` on the delivered result |
-| `no-pr-target`: exactly one PR opened, 4 explicit `no_pr_target` absences before `open_pr` and 4 successful reads after | W `no-pr-target` | W `no-pr-target` |
+| `no-pr-target`: exactly one PR opened, 3 explicit `no_pr_target` absences before `open_pr` and 3 successful reads after (`get_pull_request`, `list_pull_request_reviews`, `list_review_threads`; since V2 without `get_handoff`, see below) | W `no-pr-target` | W `no-pr-target` |
 | No provider key, repository credential, or MCP token in `session.jsonl` | W `no-pr-target`, main, refresh | W `requireSecretFreeHistory` in all three |
 | Clarification keeps one Participant and Session across three rounds, for Developer and Reviewer | W `clarification` | W `clarification` |
 | Bounded `get_collaboration_record` retrieval with more than 1 MiB of history | W `clarification-large-history` | W `clarification-large-history` |
@@ -159,7 +159,7 @@ None is dropped silently: each lives where the table says, or stays with the Tur
 | Cross-check | Stage Turns | Test-only coordinator Turns |
 | --- | --- | --- |
 | Turn identity: the envelope's `agent_turn_id` is the Turn the gate launched, and the Turn-scoped paths (`TMPDIR`, `GOTMPDIR`) name that Turn | A Stage prompt names no Turn. In a fault mode the gate names the Turn in `OMNIGREX_PI_WORKFLOW_TURN` and the path check stays exact; without one, `turn.mjs` requires both paths to name one Turn directory, and their binding to the Turn's identity is proven by `TestLauncherInjectsApprovedDiskBackedPathsIntoTurn` (`internal/turnexecution/launcher_test.go`) and `internal/workspace/turn_paths_test.go` | Unchanged: the envelope's `agent_turn_id`, cross-checked against `OMNIGREX_PI_WORKFLOW_TURN` in a fault mode |
-| `no-pr-target` envelope: `schema_version` 2, `turn_purpose` `INITIAL_DEVELOPMENT`, Role `DEVELOPER`, `pull_request_context.status` `none`, no `pull_request_number` | The explicit initial absence stays asserted through the 4 successful `no_pr_target` reads before `open_pr` and the 4 successful reads after it (W `no-pr-target`); the Role is asserted when the gate binds the Issue (`bind` requires a Developer Turn request); `schema_version`, `turn_purpose`, and `pull_request_context` are envelope fields that a Stage prompt does not have | Unchanged in every test-only mode that renders the envelope |
+| `no-pr-target` envelope: `schema_version` 2, `turn_purpose` `INITIAL_DEVELOPMENT`, Role `DEVELOPER`, `pull_request_context.status` `none`, no `pull_request_number` | The explicit initial absence stays asserted through the 3 successful `no_pr_target` reads before `open_pr` and the 3 successful reads after it (W `no-pr-target`); the Role is asserted when the gate binds the Issue (`bind` requires a Developer Turn request); `schema_version`, `turn_purpose`, and `pull_request_context` are envelope fields that a Stage prompt does not have | Unchanged in every test-only mode that renders the envelope |
 | Role from `triggering_event.role` | `bind` requires the Developer Stage's Turn request to have Role Developer, and since V2 `chained` requires the review Stage's to have Role Reviewer | Unchanged |
 | `request_review` handoff with the published `head_sha` | The Stage ends with `complete_stage` instead, which `requireStageCompleted` requires to succeed exactly once with the `published` outcome, whose evidence the coordinator checks against the head the Turn published | Unchanged |
 
@@ -205,3 +205,11 @@ The Developer's Stage Turn ends with `complete_stage` and `published`, as in V1;
 `default-branch-refresh` keeps its Reviewer and second Developer Turn on the test-only coordinator, since its second Developer Turn is a successor Turn after review, which needs the changes-requested loop of V3.
 `clarification` and `clarification-large-history` stay until V6.
 The R modes `post-publication-cleanup` and `lost-terminal-mutation-response` launch a Reviewer outside a chained Workflow and stay with the rest of the recovery matrix until V3 and V7.
+
+### The `get_handoff` read of `no-pr-target`, removed in V2
+
+Before V2, `no-pr-target` also read `get_handoff`: an explicit `no_pr_target` absence before `open_pr`, and a `null` handoff after it.
+V2 drops `get_handoff` and `request_review` from the built-in Role Policy, because nothing under the configurable coordinator records or consumes a handoff, and the gate composes that coordinator with `role.BuiltinPolicyCatalog()`.
+So the read no longer applies, and `no-pr-target` asserts 3 absences and 3 reads.
+That the built-in Role Policy grants neither tool is asserted by `TestBuiltinRolePolicyGrantsNoHandoffToolsWithoutAConsumer` (`internal/role/handoff_tools_test.go`).
+The next Stage's context comes from its inputs instead: the review Stage's `change_proposal` input, which the main loop's Reviewer Turn uses.

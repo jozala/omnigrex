@@ -183,20 +183,22 @@ try {
       }
     } else if (fault === 'no-pr-target') {
       if (!stage && (envelope.schema_version !== 2 || envelope.triggering_event.turn_purpose !== 'INITIAL_DEVELOPMENT' || role !== 'DEVELOPER' || envelope.pull_request_context?.status !== 'none' || envelope.pull_request_number !== undefined)) throw new Error('missing explicit initial absence');
-      const reads = ['get_pull_request','list_pull_request_reviews','list_review_threads','get_handoff'];
-      for (let i=0; i<Math.min(step,4); i++) {
+      // V2: the built-in Role Policy grants no get_handoff, which nothing
+      // consumes under the configurable coordinator.
+      const reads = ['get_pull_request','list_pull_request_reviews','list_review_threads'];
+      for (let i=0; i<Math.min(step,3); i++) {
         if (result(i)?.status !== 'no_pr_target') throw new Error('absence was not a successful scoped response');
       }
-      if (step < 4) { name = `omnigrex_${reads[step]}`; args = {}; }
-      if (step === 4) { name = 'bash'; args = {command: "printf 'implemented\\n' > feature.txt; git add feature.txt; git commit -m 'Implement after explicit absence'"}; }
-      if (step === 5) { name = 'omnigrex_publish_changes'; args = {operation_id:'controlled-publish'}; }
-      if (step === 6) { if (!result(5).head) throw new Error('publication failed'); name='omnigrex_open_pr'; args={operation_id:'controlled-open',title:'Explicit absence continuation',body:'Scoped absence is normal.'}; }
-      if (step >= 7 && step < 11) {
-        if (step > 7 && result(step-1)?.status === 'no_pr_target') throw new Error('PR target did not advance');
-        name=`omnigrex_${reads[step-7]}`; args={};
+      if (step < 3) { name = `omnigrex_${reads[step]}`; args = {}; }
+      if (step === 3) { name = 'bash'; args = {command: "printf 'implemented\\n' > feature.txt; git add feature.txt; git commit -m 'Implement after explicit absence'"}; }
+      if (step === 4) { name = 'omnigrex_publish_changes'; args = {operation_id:'controlled-publish'}; }
+      if (step === 5) { if (!result(4).head) throw new Error('publication failed'); name='omnigrex_open_pr'; args={operation_id:'controlled-open',title:'Explicit absence continuation',body:'Scoped absence is normal.'}; }
+      if (step >= 6 && step < 9) {
+        if (step > 6 && result(step-1)?.status === 'no_pr_target') throw new Error('PR target did not advance');
+        name=`omnigrex_${reads[step-6]}`; args={};
       }
-      if (step === 11) {
-        if (result(7).number !== result(6).number || result(8).head_sha !== result(5).head || result(9).head_sha !== result(5).head || result(10) !== null) throw new Error('post-open observations disagree');
+      if (step === 9) {
+        if (result(6).number !== result(5).number || result(7).head_sha !== result(4).head || result(8).head_sha !== result(4).head) throw new Error('post-open observations disagree');
         [name, args] = complete('controlled-handoff', 'Validated explicit absence and post-open scoped reads.');
       }
     } else if (fault === 'long-idle') {
