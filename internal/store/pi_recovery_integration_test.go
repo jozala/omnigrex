@@ -454,7 +454,11 @@ func (f *piWorkflowFixture) mutationWorker(t *testing.T) *turnexecution.Mutation
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker, err := legacyworkflow.NewMutationRecoveryWorker(f.database, gateway, policies, turnexecution.MutationRecoveryWorkerConfig{ClaimOwner: "mutation-recovery", LeaseDuration: time.Minute, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
+	recovery, err := legacyworkflow.NewStoreRecovery(f.database, policies)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker, err := legacyworkflow.NewMutationRecoveryWorker(recovery, gateway, turnexecution.MutationRecoveryWorkerConfig{ClaimOwner: "mutation-recovery", LeaseDuration: time.Minute, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}

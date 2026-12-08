@@ -184,15 +184,40 @@ type MutationRecoveryStore interface {
 	clarification.RecoveryLedger
 }
 
-// NewMutationRecoveryWorker composes the mutation recovery Worker over the
-// RECONCILE_AGENT_TURN_MUTATIONS jobs of durable. Each recovered Turn's tool
-// grant comes from policies, and each mutation reconciles through the
-// gateway's capability hooks against durable as the collaboration ledger.
-func NewMutationRecoveryWorker(durable MutationRecoveryStore, gateway turnexecution.MutationReconciler, policies role.PolicyCatalog, config turnexecution.MutationRecoveryWorkerConfig) (*turnexecution.MutationRecoveryWorker, error) {
+// StoreRecovery is the legacy mutation recovery of one Store that is both the
+// recovery job boundary and the collaboration ledger, so its ledger cannot be
+// omitted. The recovery Worker and Issue closure settlement share it.
+type StoreRecovery struct {
+	durable MutationRecoveryStore
+	config  RecoveryConfig
+}
+
+// NewStoreRecovery binds legacy mutation recovery to durable. Each recovered
+// Turn's tool grant comes from policies.
+func NewStoreRecovery(durable MutationRecoveryStore, policies role.PolicyCatalog) (StoreRecovery, error) {
 	if interfaceNil(durable) {
+		return StoreRecovery{}, mcp.ErrInvalidConfiguration
+	}
+	return StoreRecovery{durable: durable, config: RecoveryConfig{Policies: policies, Ledger: durable}}, nil
+}
+
+// Reconciler binds reconciliation of single Store reservations, as Issue
+// closure settlement uses it, to the gateway.
+func (recovery StoreRecovery) Reconciler(gateway turnexecution.MutationReconciler) (*Reconciler, error) {
+	if recovery.durable == nil {
+		return nil, mcp.ErrInvalidConfiguration
+	}
+	return NewReconciler(gateway, recovery.config)
+}
+
+// NewMutationRecoveryWorker composes the mutation recovery Worker over the
+// RECONCILE_AGENT_TURN_MUTATIONS jobs of recovery's Store; each mutation
+// reconciles through the gateway's capability hooks.
+func NewMutationRecoveryWorker(recovery StoreRecovery, gateway turnexecution.MutationReconciler, config turnexecution.MutationRecoveryWorkerConfig) (*turnexecution.MutationRecoveryWorker, error) {
+	if recovery.durable == nil {
 		return nil, turnexecution.ErrInvalidMutationRecoveryWorker
 	}
-	return turnexecution.NewMutationRecoveryWorker(RecoveryJobs(durable, RecoveryConfig{Policies: policies, Ledger: durable}), gateway, config)
+	return turnexecution.NewMutationRecoveryWorker(RecoveryJobs(recovery.durable, recovery.config), gateway, config)
 }
 
 // RecoveryJobs binds the mutation recovery Worker to RECONCILE_AGENT_TURN_MUTATIONS jobs.

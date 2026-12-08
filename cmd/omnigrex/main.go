@@ -344,12 +344,15 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure MCP registration: %w", err)
 	}
-	mutationRecovery := legacyworkflow.RecoveryConfig{Policies: rolePolicies, Ledger: database}
-	mutationReconciler, err := legacyworkflow.NewReconciler(toolGateway, mutationRecovery)
+	mutationRecovery, err := legacyworkflow.NewStoreRecovery(database, rolePolicies)
+	if err != nil {
+		return fmt.Errorf("configure MCP mutation recovery: %w", err)
+	}
+	mutationReconciler, err := mutationRecovery.Reconciler(toolGateway)
 	if err != nil {
 		return fmt.Errorf("configure MCP mutation reconciler: %w", err)
 	}
-	mutationRecoveryWorker, err := legacyworkflow.NewMutationRecoveryWorker(database, toolGateway, rolePolicies, turnexecution.MutationRecoveryWorkerConfig{
+	mutationRecoveryWorker, err := legacyworkflow.NewMutationRecoveryWorker(mutationRecovery, toolGateway, turnexecution.MutationRecoveryWorkerConfig{
 		ClaimOwner:        githubServices.claimOwner + ":reconcile-agent-turn-mutations",
 		LeaseDuration:     settings.AgentTurnPreparationLeaseDuration,
 		HeartbeatInterval: settings.AgentTurnPreparationHeartbeatInterval,

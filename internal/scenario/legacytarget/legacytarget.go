@@ -228,8 +228,11 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: MCP registrar: %w", err)
 	}
-	recovery := legacyworkflow.RecoveryConfig{Policies: rolePolicies, Ledger: database}
-	mutationReconciler, err := legacyworkflow.NewReconciler(gateway, recovery)
+	recovery, err := legacyworkflow.NewStoreRecovery(database, rolePolicies)
+	if err != nil {
+		return nil, fmt.Errorf("legacytarget: MCP mutation recovery: %w", err)
+	}
+	mutationReconciler, err := recovery.Reconciler(gateway)
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: MCP mutation reconciler: %w", err)
 	}
@@ -261,7 +264,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: Agent Turn preparation worker: %w", err)
 	}
-	mutationRecovery, err := legacyworkflow.NewMutationRecoveryWorker(database, gateway, rolePolicies, turnexecution.MutationRecoveryWorkerConfig{
+	mutationRecovery, err := legacyworkflow.NewMutationRecoveryWorker(recovery, gateway, turnexecution.MutationRecoveryWorkerConfig{
 		ClaimOwner: claimOwner + ":reconcile-agent-turn-mutations", LeaseDuration: leaseDuration, HeartbeatInterval: heartbeatInterval,
 		IdlePollInterval: pollInterval, RetryDelay: retryDelay,
 	})
