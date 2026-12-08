@@ -11,8 +11,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
-	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 )
 
@@ -77,7 +77,7 @@ func (coordinator *Coordinator) ApplyPending(context.Context) (bool, error) { re
 
 // Complete implements webhook.Coordinator: it applies one normalized event
 // and then completes its claimed delivery. Only a binding label added to an
-// Issue is a trigger of V1; every other event completes its delivery with no
+// Issue is a trigger; every other event completes its delivery with no
 // other effect. Every effect of a binding is idempotent, so a delivery that
 // is delivered again after an effect, because a failure was returned before
 // its completion, applies once. A binding event that lacks its sender,
@@ -139,9 +139,12 @@ func (coordinator *Coordinator) applyBinding(ctx context.Context, event bindingE
 }
 
 // bind binds the Issue's Work Item to the label's Workflow and starts its
-// first Attempt, or rejects the label. A Work Item bound to the same
-// Workflow resumes the submission of its active activation, so a repeated
-// binding is idempotent; one bound to another Workflow keeps its binding.
+// first Attempt, or rejects the label. The Workflow's Definitions and the
+// repository's GitHub settings file must both load at the default branch
+// (Q7). The Attempt starts with the activation of the Stage of
+// workflow.started, whose start effects run at once. A Work Item bound to
+// the same Workflow resumes its due effects, so a repeated binding is
+// idempotent; one bound to another Workflow keeps its binding.
 func (coordinator *Coordinator) bind(ctx context.Context, credential string, event bindingEvent) error {
 	id := workItemID(event.repository, event.issue)
 	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, id)
@@ -169,6 +172,11 @@ func (coordinator *Coordinator) bind(ctx context.Context, credential string, eve
 	if !found {
 		return coordinator.reject(ctx, credential, event, id, fmt.Sprintf("no Stage of Workflow `%s` is activated by %s.", event.workflow, definition.EventWorkflowStarted))
 	}
+	if _, err := coordinator.settings(ctx, credential, event.repository, set.CommitSHA()); errors.Is(err, githubsettings.ErrInvalid) {
+		return coordinator.reject(ctx, credential, event, id, "the GitHub settings file of the default branch does not load: "+err.Error())
+	} else if err != nil {
+		return err
+	}
 	profile, _ := set.Profile(stage.Profile())
 	snapshot, err := loaded.Snapshot(set.CommitSHA())
 	if err != nil {
@@ -188,12 +196,13 @@ func (coordinator *Coordinator) bind(ctx context.Context, credential string, eve
 		Attempts: []repository.Attempt{{
 			Number: 1, Definition: snapshot.Hash, SourceCommit: snapshot.SourceCommit, State: repository.AttemptActive,
 			Activations: []repository.Activation{{
-				ID: activationID, Stage: stage.Name(), Trigger: definition.EventWorkflowStarted, State: repository.ActivationActive,
+				ID: activationID, Stage: stage.Name(), Trigger: definition.EventWorkflowStarted, State: repository.ActivationPending,
 				Participant: participant.ID, TurnRequestID: activationID,
 			}},
 		}},
 		Participants: []repository.Participant{participant},
 	}
+	engine{item: &item, attempt: 0, definition: loaded}.start(0)
 	created, err := coordinator.config.Repositories.WorkItems.Create(ctx, item)
 	if errors.Is(err, repository.ErrExists) {
 		return coordinator.rebind(ctx, credential, event, created)
@@ -201,7 +210,8 @@ func (coordinator *Coordinator) bind(ctx context.Context, credential string, eve
 	if err != nil {
 		return fmt.Errorf("create Work Item %s: %w", id, err)
 	}
-	return coordinator.submit(ctx, credential, created)
+	coordinator.logRefusals(ctx, repository.WorkItem{}, created)
+	return coordinator.drain(ctx, created.ID)
 }
 
 // rebind handles a binding label of an already bound Work Item.
@@ -209,7 +219,7 @@ func (coordinator *Coordinator) rebind(ctx context.Context, credential string, e
 	if item.Workflow != event.workflow {
 		return coordinator.reject(ctx, credential, event, item.ID, fmt.Sprintf("this Issue is already bound to Workflow `%s`, and a binding never changes.", item.Workflow))
 	}
-	return coordinator.submit(ctx, credential, item)
+	return coordinator.drain(ctx, item.ID)
 }
 
 // participantOf is the one Participant of a Work Item's Workflow for an
@@ -239,32 +249,15 @@ func workItemOfRequest(requestID string) string {
 // Omnigrex comment on the Issue. Both effects are level-based, so a retried
 // delivery repeats neither.
 func (coordinator *Coordinator) reject(ctx context.Context, credential string, event bindingEvent, workItem, reason string) error {
-	github := coordinator.config.GitHub
-	owner, name, number := event.repository.Owner, event.repository.Name, int(event.issue.Number)
-	if err := github.RemoveIssueLabel(ctx, credential, owner, name, number, event.label); err != nil && !notFound(err) {
+	issue := issueOf{coordinator: coordinator, credential: credential, reference: subject{Repository: event.repository, Issue: event.issue}}
+	if err := issue.remove(ctx, event.label); err != nil {
 		return fmt.Errorf("remove the rejected binding label: %w", err)
-	}
-	operation := "binding-rejected-" + event.deliveryID
-	comments, err := github.ListIssueComments(ctx, credential, owner, name, number)
-	if err != nil {
-		return fmt.Errorf("read the Issue comments: %w", err)
-	}
-	for _, comment := range comments {
-		if slices.ContainsFunc(githubapi.ParseMarkers(comment.Body), func(marker githubapi.Marker) bool {
-			return marker.WorkflowID == workItem && marker.OperationID == operation
-		}) {
-			return nil
-		}
-	}
-	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: workItem, OperationID: operation})
-	if err != nil {
-		return err
 	}
 	if runes := []rune(reason); len(runes) > maxReportedReason {
 		reason = string(runes[:maxReportedReason]) + "..."
 	}
 	body := fmt.Sprintf("Omnigrex did not bind this Issue to Workflow `%s` and removed the label `%s`: %s", event.workflow, event.label, reason)
-	if _, err := github.CreateIssueComment(ctx, credential, owner, name, number, githubapi.CommentRequest{Body: body, Marker: marker}); err != nil {
+	if err := issue.comment(ctx, workItem, "binding-rejected-"+event.deliveryID, body); err != nil {
 		return fmt.Errorf("report the rejected binding: %w", err)
 	}
 	return nil

@@ -2,15 +2,18 @@
 // plan sections 3 and 6.4): it binds a Work Item to a repository-owned
 // Workflow by the binding label omnigrex:workflow:<name> (Q9, Q16), starts
 // an Attempt on the Workflow's Definition snapshot (Q8), activates the Stage
-// of the built-in workflow.started event (Q11), runs that agent Stage as one
+// of the built-in workflow.started event (Q11), runs each agent Stage as one
 // Turn of its Participant on the Turn execution platform (Q19, Q22), records
-// the outcome the Turn declares through complete_stage (Q5), and projects
-// COMPLETED on the Issue level-based (Q28).
+// the outcome the Turn declares through complete_stage (Q5), chains Stages
+// through the events that outcome and hook actions emit (Q4), runs the
+// GitHub actions as ordered durable effect jobs (Q14), and projects the
+// Stage status labels and COMPLETED on the Issue level-based (Q19, Q28).
 //
 // The coordinator acts only through its ports: it receives normalized webhook
 // events as the platform's webhook.Coordinator and completes their
 // deliveries, and it uses the Work Item and snapshot repositories, GitHub
-// with the Developer App's credential, the execution platform's Turn requests
+// with the Developer App's credential and, for review evidence, the Reviewer
+// App's, the execution platform's Turn requests
 // and result deliveries, the MCP gateway, and the Agent Session provisioning
 // of the platform binding.
 package coordinator
@@ -19,6 +22,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -47,8 +52,6 @@ const (
 	// Work Item, whose ID is the owner ID (decision D-OWN), so the
 	// platform's owner-scoped invariants hold per Work Item.
 	OwnerKind = "coordinator"
-	// CompletedLabel projects a COMPLETED Attempt on the Issue (Q28).
-	CompletedLabel = "omnigrex:completed"
 	// resultLease is the delivery lease of one result consumption.
 	resultLease = time.Minute
 	// resultRetryDelay delays a released result consumption.
@@ -67,6 +70,8 @@ type GitHub interface {
 	RemoveIssueLabel(ctx context.Context, credential, owner, repository string, issue int, label string) error
 	ListIssueComments(ctx context.Context, credential, owner, repository string, issue int) ([]githubapi.IssueComment, error)
 	CreateIssueComment(ctx context.Context, credential, owner, repository string, issue int, comment githubapi.CommentRequest) (githubapi.IssueComment, error)
+	GetPullRequest(ctx context.Context, credential, owner, repository string, pullRequest int) (githubapi.PullRequest, error)
+	ListPullRequestReviews(ctx context.Context, credential, owner, repository string, pullRequest int) ([]githubapi.Review, error)
 }
 
 // Deliveries is the webhook inbox as the coordinator completes it.
@@ -110,12 +115,19 @@ type Config struct {
 	// Credential returns the Developer App's installation credential for a
 	// repository.
 	Credential func(ctx context.Context, owner, repository string) (string, error)
-	// Apps returns the bot logins of Omnigrex's own GitHub Apps, whose
-	// events never trigger (Q16). They are required: GitHub may report an
-	// App as a collaborator with write permission, so these logins alone
-	// keep Omnigrex's own events from triggering. They are resolved when a
-	// binding is applied, since only GitHub knows an App's login; a binding
-	// is never applied without them.
+	// ReviewerCredential returns the Reviewer App's installation credential
+	// for a repository, through which the coordinator observes the review
+	// evidence of a review outcome (Q5). Without it no review outcome can
+	// be declared.
+	ReviewerCredential func(ctx context.Context, owner, repository string) (string, error)
+	// Apps returns the bot logins of Omnigrex's own GitHub Apps: the
+	// Developer App's, then the Reviewer App's. Their events never trigger
+	// (Q16). They are required: GitHub may report an App as a collaborator
+	// with write permission, so these logins alone keep Omnigrex's own
+	// events from triggering. The Reviewer App's login is the Reviewer
+	// authority of a native review (Q5). They are resolved when needed,
+	// since only GitHub knows an App's login; a binding is never applied
+	// and no review evidence is observed without them.
 	Apps         func(ctx context.Context) ([]string, error)
 	Deliveries   Deliveries
 	Sessions     Sessions
@@ -133,6 +145,9 @@ type Config struct {
 	PathEnvironmentAllowlist []string
 	RemoteBase               gitremote.BaseURL
 	Now                      func() time.Time
+	// Logger reports the coordinator's decisions that it records durably,
+	// such as an effect whose retries were exhausted; nil discards them.
+	Logger *slog.Logger
 }
 
 // Coordinator is the configurable Workflow coordinator.
@@ -162,6 +177,9 @@ func New(config Config) (*Coordinator, error) {
 	case config.RemoteBase.String() == "" || config.Now == nil:
 		return nil, errors.New("coordinator: the Git remote base and clock are required")
 	}
+	if config.Logger == nil {
+		config.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
 	source := contentSource{github: config.GitHub}
 	return &Coordinator{
 		config:      config,
@@ -185,6 +203,31 @@ func (coordinator *Coordinator) apps(ctx context.Context) ([]string, error) {
 		trimmed = append(trimmed, strings.TrimSpace(login))
 	}
 	return trimmed, nil
+}
+
+// reviewerLogin resolves the Reviewer App's bot login, the second of the
+// Omnigrex Apps.
+func (coordinator *Coordinator) reviewerLogin(ctx context.Context) (string, error) {
+	logins, err := coordinator.apps(ctx)
+	if err != nil {
+		return "", err
+	}
+	if len(logins) < 2 {
+		return "", fmt.Errorf("the bot logins of the Omnigrex Apps %q name no Reviewer App", logins)
+	}
+	return logins[1], nil
+}
+
+// reviewerCredential returns the Reviewer App's credential of a repository.
+func (coordinator *Coordinator) reviewerCredential(ctx context.Context, repository Repository) (string, error) {
+	if coordinator.config.ReviewerCredential == nil {
+		return "", errors.New("no Reviewer App credential is configured")
+	}
+	credential, err := coordinator.config.ReviewerCredential(ctx, repository.Owner, repository.Name)
+	if err != nil {
+		return "", fmt.Errorf("acquire the Reviewer App credential of %s/%s: %w", repository.Owner, repository.Name, err)
+	}
+	return credential, nil
 }
 
 // credential returns the Developer App's credential of a repository.

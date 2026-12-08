@@ -224,6 +224,7 @@ type Effect struct {
 	LastError    string
 	FinishedAt   time.Time
 }
+
 // WorkItems stores Work Item aggregates under optimistic revisions.
 type WorkItems interface {
 	// Create stores a new Work Item at revision 1 and returns it. A Work

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
-	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
@@ -16,10 +16,12 @@ const resultConsumer = "configurable-coordinator"
 
 // ConsumeResult consumes at most one published Turn result of the
 // coordinator's route: it ends the Turn's activation with the outcome the
-// Turn declared, completes the Attempt when that outcome ends it (Q28),
-// projects the Work Item on the Issue, and only then acknowledges the
-// result. A failed consumption releases the result for a later retry and is
-// returned.
+// Turn declared (Q5), in one write that also completes the Attempt when that
+// outcome ends it (Q28), emits the events of its actions with the
+// activations they create (Q4), and queues its effects (Q14). It then runs
+// the queued effects, which submit the next Stage's Turn, and only then
+// acknowledges the result. A consumption that fails releases the result,
+// with its cause, for a later retry; that is no error of the worker.
 func (coordinator *Coordinator) ConsumeResult(ctx context.Context) (bool, error) {
 	delivery, claimed, err := coordinator.config.Results.ClaimResult(ctx, coordinator.config.Route, resultConsumer, resultLease)
 	if err != nil || !claimed {
@@ -31,7 +33,7 @@ func (coordinator *Coordinator) ConsumeResult(ctx context.Context) (bool, error)
 		if releaseErr := delivery.Release(ctx, err, resultRetryDelay); releaseErr != nil {
 			return true, errors.Join(err, releaseErr)
 		}
-		return true, err
+		return true, nil
 	}
 	if err := delivery.Acknowledge(ctx, turnexecution.ConsumptionReceipt{ID: "settled-" + requestID}); err != nil {
 		return true, fmt.Errorf("acknowledge the result of Turn request %s: %w", requestID, err)
@@ -39,16 +41,18 @@ func (coordinator *Coordinator) ConsumeResult(ctx context.Context) (bool, error)
 	return true, nil
 }
 
-// settle ends the activation of a Turn request and projects its Work Item.
-// It is idempotent: an ended activation is only projected again.
+// settle ends the activation of a Turn request and runs the Work Item's due
+// effects. It is idempotent: an ended activation only runs the due effects
+// again.
 //
 // An activation can end without an outcome that ends the Attempt: its Turn
 // failed or declared nothing, or it declared an outcome without
-// ends_attempt. V1 keeps that state minimal and explicit: the activation is
-// ENDED, with the declared outcome if one was recorded, and the Attempt stays
-// ACTIVE with no active activation, so nothing is projected and a repeated
-// binding label starts no Turn. This is a known gap: retrying the activation
-// (V3) and handing the Attempt to a human (Human Handoff, V7) resolve it.
+// ends_attempt that activates no further Stage. The state stays minimal and
+// explicit: the activation is ENDED, with the declared outcome if one was
+// recorded, and the Attempt stays ACTIVE with no active activation, so
+// nothing more runs and a repeated binding label starts no Turn. This is a
+// known gap: retrying the activation (V3) and handing the Attempt to a
+// human (Human Handoff, V7) resolve it.
 func (coordinator *Coordinator) settle(ctx context.Context, requestID string) error {
 	for range staleRetries {
 		state, err := coordinator.activation(ctx, workItemOfRequest(requestID), func(activation repository.Activation) bool {
@@ -57,19 +61,20 @@ func (coordinator *Coordinator) settle(ctx context.Context, requestID string) er
 		if err != nil {
 			return err
 		}
-		item := state.item
 		if state.activation.State == repository.ActivationActive {
-			state.activation.State = repository.ActivationEnded
+			var declaration *definition.Declaration
 			if state.activation.Outcome != "" {
-				declaration, err := declared(state.stage, *state.activation)
+				recorded, err := declared(state.stage, *state.activation)
 				if err != nil {
 					return err
 				}
-				if declaration.EndsAttempt {
-					state.attempt.State = repository.AttemptCompleted
-				}
+				declaration = &recorded
 			}
-			item, err = coordinator.config.Repositories.WorkItems.Save(ctx, state.item)
+			index := slices.IndexFunc(state.attempt.Activations, func(activation repository.Activation) bool { return activation.ID == state.activation.ID })
+			item := state.item.Clone()
+			engine{item: &item, attempt: state.attempt.Number - 1, definition: state.definition}.end(index, declaration)
+			coordinator.logRefusals(ctx, state.item, item)
+			_, err := coordinator.config.Repositories.WorkItems.Save(ctx, item)
 			if errors.Is(err, repository.ErrStale) {
 				continue
 			}
@@ -77,37 +82,18 @@ func (coordinator *Coordinator) settle(ctx context.Context, requestID string) er
 				return fmt.Errorf("end activation %s: %w", state.activation.ID, err)
 			}
 		}
-		return coordinator.project(ctx, item)
+		return coordinator.drain(ctx, state.item.ID)
 	}
 	return fmt.Errorf("end the activation of Turn request %s: %w", requestID, repository.ErrStale)
 }
 
-// project projects the Work Item on its Issue, level-based (Q19): the
-// Developer App labels the Issue omnigrex:completed once its latest Attempt
-// is COMPLETED.
-func (coordinator *Coordinator) project(ctx context.Context, item repository.WorkItem) error {
-	if len(item.Attempts) == 0 || item.Attempts[len(item.Attempts)-1].State != repository.AttemptCompleted {
-		return nil
+// logRefusals reports the activations that the change from before to after
+// refused, which the refused events record durably.
+func (coordinator *Coordinator) logRefusals(ctx context.Context, before, after repository.WorkItem) {
+	for _, event := range after.Events[len(before.Events):] {
+		if event.Refusal != "" {
+			coordinator.config.Logger.WarnContext(ctx, "an emitted event activated no Stage",
+				"work_item", after.ID, "event", event.ID, "name", event.Name, "refusal", string(event.Refusal))
+		}
 	}
-	reference, err := decodeSubject(item.Subject)
-	if err != nil {
-		return err
-	}
-	credential, err := coordinator.credential(ctx, reference.Repository)
-	if err != nil {
-		return err
-	}
-	github := coordinator.config.GitHub
-	owner, name, number := reference.Repository.Owner, reference.Repository.Name, int(reference.Issue.Number)
-	labels, err := github.ListIssueLabels(ctx, credential, owner, name, number)
-	if err != nil {
-		return fmt.Errorf("read the Issue labels: %w", err)
-	}
-	if slices.ContainsFunc(labels, func(label githubapi.Label) bool { return label.Name == CompletedLabel }) {
-		return nil
-	}
-	if _, err := github.AddIssueLabels(ctx, credential, owner, name, number, []string{CompletedLabel}); err != nil {
-		return fmt.Errorf("project COMPLETED on the Issue: %w", err)
-	}
-	return nil
 }

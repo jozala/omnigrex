@@ -30,8 +30,9 @@ type RecoveredTurn struct {
 // Work Item as WorkflowID, Role, repository, and Issue), the recovery ports,
 // which read the coordinator's record of the Turn's activation and return
 // the reservation's publication evidence, and the recovery grant of the
-// Turn's Role. A request that is not a coordinator Turn, a reservation of
-// another execution, or a GitHub tool's reservation that
+// Turn's Role. A request that is not a coordinator Turn, a Session that is
+// not the Session of the activation's Participant, a reservation of another
+// execution, or a GitHub tool's reservation that
 // mcpgithub.ValidRecovery does not admit is refused.
 func (coordinator *Coordinator) Recovery(ctx context.Context, recovered RecoveredTurn, reservation mcp.MutationReservation) (mcp.MutationRecovery, error) {
 	turn, err := DecodeTurn(recovered.Request.Intent)
@@ -43,8 +44,16 @@ func (coordinator *Coordinator) Recovery(ctx context.Context, recovered Recovere
 		reservation.Provenance.AgentTurnID != key.AgentTurnID || reservation.Provenance.ExecutionEpoch != key.ExecutionEpoch {
 		return mcp.MutationRecovery{}, fmt.Errorf("%w: the reservation is not of the recovered Turn %s", mcp.ErrInvalidMutationReconciliation, recovered.Request.ID)
 	}
-	if _, err := coordinator.turnActivation(ctx, turn); err != nil {
+	state, err := coordinator.turnActivation(ctx, turn)
+	if err != nil {
 		return mcp.MutationRecovery{}, err
+	}
+	// Only the Session of the Participant that the activation names held
+	// the Turn (Q22): a request and key of another Participant's Session,
+	// even consistent ones, recover nothing.
+	participant, found := state.item.Participant(turn.Profile)
+	if !found || participant.ID != state.activation.Participant || participant.ID != key.AssignmentID || participant.SessionID != key.AgentSessionID {
+		return mcp.MutationRecovery{}, fmt.Errorf("%w: the recovered Session is not the Session of the Participant of activation %s", mcp.ErrInvalidMutationReconciliation, turn.Activation)
 	}
 	recovery := mcp.MutationRecovery{
 		Scope: mcp.ToolScope{

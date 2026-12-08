@@ -29,7 +29,8 @@ import (
 
 // Turn is the logical intent of one agent Stage Turn request: references to
 // the Work Item, its Attempt and activation, the Stage with its Agent
-// Profile and Role, the Stage's input sources, and the step budget resolved
+// Profile and Role, the Stage's input sources, the Change Proposal and the
+// triggering event the Turn works on, if any, and the step budget resolved
 // when the Turn was requested. Every content the Turn launches with is read
 // from these references at launch; the budget is fixed in the request, so a
 // changed operator fallback never changes an admitted Turn.
@@ -44,9 +45,35 @@ type Turn struct {
 	Repository Repository `json:"repository"`
 	Issue      Issue      `json:"issue"`
 	Inputs     []string   `json:"inputs"`
+	// ChangeProposal is the Work Item's Change Proposal at the head that
+	// the triggering event carries, when it carries one (Q17, Q20).
+	ChangeProposal *TurnChangeProposal `json:"change_proposal,omitempty"`
+	// Event is the triggering event when an action emitted it (Q17).
+	Event *TurnEvent `json:"event,omitempty"`
 	// StepBudget is the Agent Profile's max_steps, or the operator's
 	// fallback when the Profile omits it.
 	StepBudget stepbudget.Limit `json:"step_budget"`
+}
+
+// TurnChangeProposal is the Pull Request of the Work Item's Change Proposal
+// a Turn works on: its identity, head and base branches, and the verified
+// head the Turn checks out and reviews.
+type TurnChangeProposal struct {
+	ID      int64  `json:"id"`
+	Number  int64  `json:"number"`
+	Head    string `json:"head"`
+	HeadRef string `json:"head_ref"`
+	BaseRef string `json:"base_ref"`
+}
+
+// TurnEvent is the event that triggered a Turn's activation: its name, its
+// source Stage, the Change Proposal head it carries, if any, and its
+// payload.
+type TurnEvent struct {
+	Name        string          `json:"name"`
+	SourceStage string          `json:"source_stage"`
+	Revision    string          `json:"revision,omitempty"`
+	Payload     json.RawMessage `json:"payload,omitempty"`
 }
 
 // DecodeTurn decodes the intent of a Turn request the coordinator submitted.
@@ -124,46 +151,44 @@ func (coordinator *Coordinator) profile(ctx context.Context, credential string, 
 	return profile, policy, nil
 }
 
-// submit provisions the Session and submits the Turn request of the Work
-// Item's active activation, if it has one. Both are idempotent, so a
-// repeated binding resumes an interrupted submission.
-func (coordinator *Coordinator) submit(ctx context.Context, credential string, item repository.WorkItem) error {
-	attempt, active := item.ActiveAttempt()
-	if !active {
-		return nil
-	}
-	index := slices.IndexFunc(attempt.Activations, func(activation repository.Activation) bool {
-		return activation.State == repository.ActivationActive && activation.TurnRequestID != ""
-	})
-	if index < 0 {
-		return nil
-	}
-	state, err := coordinator.activation(ctx, item.ID, func(activation repository.Activation) bool { return activation.ID == attempt.Activations[index].ID })
+// submit provisions the Session and submits the Turn request of an active
+// activation of the Work Item; an activation that is no longer active
+// submits nothing. Both are idempotent, so a submission retried after a
+// lost response submits the Turn once.
+func (coordinator *Coordinator) submit(ctx context.Context, credential string, item repository.WorkItem, activationID string) error {
+	state, err := coordinator.activation(ctx, item.ID, func(activation repository.Activation) bool { return activation.ID == activationID })
 	if err != nil {
 		return err
 	}
-	reference, err := decodeSubject(item.Subject)
+	if state.activation.State != repository.ActivationActive {
+		return nil
+	}
+	reference, err := decodeSubject(state.item.Subject)
 	if err != nil {
 		return err
 	}
-	participantIndex := slices.IndexFunc(item.Participants, func(participant repository.Participant) bool { return participant.ID == state.activation.Participant })
+	participantIndex := slices.IndexFunc(state.item.Participants, func(participant repository.Participant) bool { return participant.ID == state.activation.Participant })
 	if participantIndex < 0 {
-		return fmt.Errorf("work Item %s has no Participant %s", item.ID, state.activation.Participant)
+		return fmt.Errorf("work Item %s has no Participant %s", state.item.ID, state.activation.Participant)
 	}
-	participant := item.Participants[participantIndex]
-	profile, policy, err := coordinator.profile(ctx, credential, reference.Repository, attempt.SourceCommit, participant.Profile)
+	participant := state.item.Participants[participantIndex]
+	profile, policy, err := coordinator.profile(ctx, credential, reference.Repository, state.attempt.SourceCommit, participant.Profile)
 	if err != nil {
 		return err
 	}
-	if err := coordinator.config.Sessions.ProvisionSession(ctx, ParticipantSession{WorkItem: item.ID, Participant: participant.ID, Session: participant.SessionID}); err != nil {
-		return fmt.Errorf("provision the Agent Session of Participant %s: %w", participant.ID, err)
-	}
-	intent, err := json.Marshal(Turn{
-		WorkItem: item.ID, Workflow: item.Workflow, Attempt: attempt.Number, Activation: state.activation.ID,
+	turn := Turn{
+		WorkItem: state.item.ID, Workflow: state.item.Workflow, Attempt: state.attempt.Number, Activation: state.activation.ID,
 		Stage: state.stage.Name(), Profile: string(profile.Name()), Role: profile.Role(),
 		Repository: reference.Repository, Issue: reference.Issue, Inputs: state.stage.Inputs(),
 		StepBudget: stepbudget.Resolve(profile.MaxSteps(), coordinator.config.StepBudget),
-	})
+	}
+	if err := coordinator.turnInputs(ctx, credential, state, &turn); err != nil {
+		return err
+	}
+	if err := coordinator.config.Sessions.ProvisionSession(ctx, ParticipantSession{WorkItem: state.item.ID, Participant: participant.ID, Session: participant.SessionID}); err != nil {
+		return fmt.Errorf("provision the Agent Session of Participant %s: %w", participant.ID, err)
+	}
+	intent, err := json.Marshal(turn)
 	if err != nil {
 		return err
 	}
@@ -173,6 +198,42 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 	})
 	if err != nil {
 		return fmt.Errorf("submit the Turn of activation %s: %w", state.activation.ID, err)
+	}
+	return nil
+}
+
+// turnInputs resolves the triggering event and the Change Proposal of a
+// Turn: the event an action emitted, and the Work Item's Change Proposal at
+// the head that event carries. A Stage input that the activation cannot
+// provide fails the submission.
+func (coordinator *Coordinator) turnInputs(ctx context.Context, credential string, state activationState, turn *Turn) error {
+	event, triggered := triggeringEvent(state.item, state.activation.ID)
+	if triggered {
+		turn.Event = &TurnEvent{Name: event.Name, SourceStage: event.SourceStage, Revision: event.Revision, Payload: event.Payload}
+	}
+	if triggered && event.Revision != "" && len(state.item.ChangeProposal) != 0 {
+		association, err := completestage.DecodePullRequest(state.item.ChangeProposal)
+		if err != nil {
+			return err
+		}
+		pullRequest, err := coordinator.config.GitHub.GetPullRequest(ctx, credential, turn.Repository.Owner, turn.Repository.Name, int(association.Number))
+		if err != nil {
+			return fmt.Errorf("read the Change Proposal: %w", err)
+		}
+		if pullRequest.ID != association.ID {
+			return fmt.Errorf("pull Request #%d is no longer the Work Item's Change Proposal", association.Number)
+		}
+		turn.ChangeProposal = &TurnChangeProposal{
+			ID: association.ID, Number: association.Number, Head: event.Revision, HeadRef: pullRequest.Head.Ref, BaseRef: pullRequest.Base.Ref,
+		}
+	}
+	for _, input := range turn.Inputs {
+		switch {
+		case input == definition.InputChangeProposal && turn.ChangeProposal == nil:
+			return fmt.Errorf("activation %s has no Change Proposal for its %s input", state.activation.ID, input)
+		case input == definition.InputEvent && turn.Event == nil:
+			return fmt.Errorf("activation %s has no triggering event for its %s input", state.activation.ID, input)
+		}
 	}
 	return nil
 }
@@ -330,11 +391,8 @@ func (prompt prompt) Render() (string, error) {
 	if len(turn.Inputs) != 0 {
 		text.WriteString("\nInputs:\n")
 		for _, input := range turn.Inputs {
-			switch input {
-			case definition.InputIssue:
-				fmt.Fprintf(&text, "- Issue #%d: read it with get_issue.\n", turn.Issue.Number)
-			default:
-				return "", fmt.Errorf("the input source %s is not rendered by this coordinator", input)
+			if err := prompt.renderInput(&text, input); err != nil {
+				return "", err
 			}
 		}
 	}
@@ -345,11 +403,46 @@ func (prompt prompt) Render() (string, error) {
 	return text.String(), nil
 }
 
+// renderInput renders one input source reference (Q17): the Issue, the
+// Change Proposal at the head the Turn works on, or the triggering event
+// with its provenance and payload, whose summary is quoted as reported text.
+func (prompt prompt) renderInput(text *strings.Builder, input string) error {
+	turn := prompt.turn
+	switch {
+	case input == definition.InputIssue:
+		fmt.Fprintf(text, "- Issue #%d: read it with get_issue.\n", turn.Issue.Number)
+	case input == definition.InputChangeProposal && turn.ChangeProposal != nil:
+		fmt.Fprintf(text, "- Change Proposal: Pull Request #%d at head %s.\n", turn.ChangeProposal.Number, turn.ChangeProposal.Head)
+	case input == definition.InputEvent && turn.Event != nil:
+		fmt.Fprintf(text, "- Event %s from Stage %s", turn.Event.Name, turn.Event.SourceStage)
+		if turn.Event.Revision != "" {
+			fmt.Fprintf(text, " at head %s", turn.Event.Revision)
+		}
+		var payload eventPayload
+		if json.Unmarshal(turn.Event.Payload, &payload) == nil && payload.Outcome != "" {
+			fmt.Fprintf(text, ", after outcome %s with the summary %q", payload.Outcome, payload.Summary)
+		}
+		text.WriteString(".\n")
+	default:
+		return fmt.Errorf("the input source %s is not rendered by this coordinator", input)
+	}
+	return nil
+}
+
 // hooks are the trusted hooks of one launch.
 type hooks struct{ application *application }
 
+// Checkout selects the Change Proposal head the Turn works on, or the
+// default revision when it works on none.
 func (hooks hooks) Checkout(repository turnexecution.Repository) (string, error) {
-	return repository.DefaultRevision, nil
+	proposal := hooks.application.turn.ChangeProposal
+	if proposal == nil {
+		return repository.DefaultRevision, nil
+	}
+	if proposal.BaseRef != repository.DefaultBranch {
+		return "", fmt.Errorf("%w: the Change Proposal's base branch is not the default branch", turnexecution.ErrRuntimeBinding)
+	}
+	return proposal.Head, nil
 }
 
 // RegisterCapabilities registers the request's grant, which must still be
@@ -369,14 +462,19 @@ func (hooks hooks) RegisterCapabilities(expiresAt time.Time) (turnexecution.Capa
 	}
 	turn, coordinator := application.turn, application.coordinator
 	metadata, _ := coordinator.config.Roles.Lookup(turn.Role)
+	scope := mcpgithub.Scope{
+		WorkflowID: turn.WorkItem, Role: turn.Role, AgentProfileName: turn.Profile, RoleDisplayName: metadata.DisplayName,
+		Repository: mcpgithub.RepositoryScope{ID: turn.Repository.ID, Owner: turn.Repository.Owner, Name: turn.Repository.Name},
+		Issue:      mcpgithub.IssueScope{ID: turn.Issue.ID, Number: turn.Issue.Number},
+		Branch:     turn.branch(), DefaultBranch: defaultBranch, HeadSHA: revision, TurnCreatedAt: coordinator.config.Now(),
+	}
+	if proposal := turn.ChangeProposal; proposal != nil {
+		scope.PullRequest = &mcpgithub.PullRequestScope{ID: proposal.ID, Number: proposal.Number}
+		scope.Branch, scope.BranchExists, scope.HeadSHA = proposal.HeadRef, true, proposal.Head
+	}
 	registration, err := coordinator.config.Gateway.Register(mcp.TokenScope{
 		Ledger: application.claimed.Ledger, AllowedTools: grant, ExpiresAt: expiresAt,
-		Context: mcpgithub.Scope{
-			WorkflowID: turn.WorkItem, Role: turn.Role, AgentProfileName: turn.Profile, RoleDisplayName: metadata.DisplayName,
-			Repository: mcpgithub.RepositoryScope{ID: turn.Repository.ID, Owner: turn.Repository.Owner, Name: turn.Repository.Name},
-			Issue:      mcpgithub.IssueScope{ID: turn.Issue.ID, Number: turn.Issue.Number},
-			Branch:     turn.branch(), DefaultBranch: defaultBranch, HeadSHA: revision, TurnCreatedAt: coordinator.config.Now(),
-		},
+		Context: scope,
 		Ports: turnPorts{
 			fence: application.claimed.Ledger, platform: application.claimed.Ports, coordinator: coordinator, turn: turn, requestID: application.claimed.Request.ID,
 		},
@@ -427,6 +525,7 @@ var (
 	_ mcpgithub.SnapshotInstallationPorts = turnPorts{}
 	_ mcpgithub.ReviewHistoryPorts        = turnPorts{}
 	_ mcpgithub.ReplaySourcePorts         = turnPorts{}
+	_ completestage.ReviewPorts           = turnPorts{}
 )
 
 func (ports turnPorts) Authority() execution.TurnAuthority { return ports.fence.Authority() }
@@ -496,12 +595,18 @@ func (ports turnPorts) CompleteStage(ctx context.Context, request completestage.
 			}
 			return declared(state.stage, *state.activation)
 		}
-		declaration, err := state.stage.Declare(ctx, ports.turn.Role, request.Outcome, evidence)
+		observed := &observedEvidence{Evidence: evidence}
+		declaration, err := state.stage.Declare(ctx, ports.turn.Role, request.Outcome, observed)
 		if err != nil {
 			return definition.Declaration{}, err
 		}
 		state.activation.Outcome, state.activation.OutcomeHead = declaration.Outcome, declaration.Head
 		state.activation.OutcomeSummary, state.activation.OutcomeOperation = request.Summary, request.OperationID
+		// A verified Change Proposal becomes the Work Item's association
+		// (Q20) in the same write, so a later Stage finds it.
+		if observed.proposal != nil && len(observed.proposal.Reference) != 0 {
+			state.item.ChangeProposal = json.RawMessage(observed.proposal.Reference)
+		}
 		if _, err := ports.coordinator.config.Repositories.WorkItems.SaveFenced(ctx, state.item, ports.fence); errors.Is(err, repository.ErrStale) {
 			continue
 		} else if errors.Is(err, repository.ErrOutcomeUnknown) {
@@ -514,6 +619,67 @@ func (ports turnPorts) CompleteStage(ctx context.Context, request completestage.
 		return declaration, nil
 	}
 	return definition.Declaration{}, fmt.Errorf("record the declared outcome: %w", repository.ErrStale)
+}
+
+// observedEvidence remembers the Change Proposal evidence a declaration
+// observed.
+type observedEvidence struct {
+	definition.Evidence
+	proposal *definition.ChangeProposalEvidence
+}
+
+func (evidence *observedEvidence) ChangeProposal(ctx context.Context) (definition.ChangeProposalEvidence, error) {
+	proposal, err := evidence.Evidence.ChangeProposal(ctx)
+	if err == nil {
+		evidence.proposal = &proposal
+	}
+	return proposal, err
+}
+
+// ObserveReview observes the review evidence of the Turn's declaration (Q5)
+// on GitHub through the Reviewer App's credential: the Work Item's
+// associated Change Proposal, whether it is open, its current head, and
+// the native reviews whose author is the Reviewer App, in submission order.
+func (ports turnPorts) ObserveReview(ctx context.Context) (definition.ReviewEvidence, error) {
+	coordinator, repository := ports.coordinator, ports.turn.Repository
+	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, ports.turn.WorkItem)
+	if err != nil {
+		return definition.ReviewEvidence{}, fmt.Errorf("read Work Item %s: %w", ports.turn.WorkItem, err)
+	}
+	if len(item.ChangeProposal) == 0 {
+		return definition.ReviewEvidence{}, nil
+	}
+	association, err := completestage.DecodePullRequest(item.ChangeProposal)
+	if err != nil {
+		return definition.ReviewEvidence{}, err
+	}
+	reviewer, err := coordinator.reviewerLogin(ctx)
+	if err != nil {
+		return definition.ReviewEvidence{}, err
+	}
+	credential, err := coordinator.reviewerCredential(ctx, repository)
+	if err != nil {
+		return definition.ReviewEvidence{}, err
+	}
+	github := coordinator.config.GitHub
+	pullRequest, err := github.GetPullRequest(ctx, credential, repository.Owner, repository.Name, int(association.Number))
+	if err != nil {
+		return definition.ReviewEvidence{}, fmt.Errorf("read the Change Proposal: %w", err)
+	}
+	if pullRequest.ID != association.ID {
+		return definition.ReviewEvidence{}, nil
+	}
+	reviews, err := github.ListPullRequestReviews(ctx, credential, repository.Owner, repository.Name, int(association.Number))
+	if err != nil {
+		return definition.ReviewEvidence{}, fmt.Errorf("read the Change Proposal's reviews: %w", err)
+	}
+	evidence := definition.ReviewEvidence{Associated: true, Open: pullRequest.State == "open" && !pullRequest.Merged, Head: pullRequest.Head.SHA}
+	for _, review := range reviews {
+		if strings.EqualFold(review.User.Login, reviewer) {
+			evidence.Reviews = append(evidence.Reviews, definition.NativeReview{State: review.State, Commit: review.CommitID})
+		}
+	}
+	return evidence, nil
 }
 
 // Recorded reads the declaration recorded on the Turn's activation, which
