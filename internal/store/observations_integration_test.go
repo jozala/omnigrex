@@ -150,6 +150,27 @@ func TestDurableObservationsTrackExecutionAndUnknownMutations(t *testing.T) {
 	}
 }
 
+// TestDurableObservationsMeasureWebhookRetryDelay covers the webhook backlog
+// of deliveries whose retry was deferred: a delivery whose retry is still
+// scheduled is not pending, and a due retry's age is measured from its retry
+// time, not from when the delivery was received.
+func TestDurableObservationsMeasureWebhookRetryDelay(t *testing.T) {
+	databases, pool := openPhaseFiveStores(t, 1)
+	database, ctx := databases[0], t.Context()
+	if _, err := pool.Exec(ctx, `INSERT INTO webhook_deliveries (delivery_id, event_name, payload, status, received_at, retry_at)
+VALUES (gen_random_uuid(), 'push', '{}'::bytea, 'PENDING', clock_timestamp() - interval '1 hour', clock_timestamp() + interval '1 hour'),
+       (gen_random_uuid(), 'push', '{}'::bytea, 'PENDING', clock_timestamp() - interval '1 hour', clock_timestamp() - interval '10 seconds')`); err != nil {
+		t.Fatal(err)
+	}
+	state, err := database.ObserveDurableState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if webhooks := state.Pending["webhooks"]; webhooks.Count != 1 || webhooks.OldestSeconds < 9 || webhooks.OldestSeconds > 20 {
+		t.Fatalf("webhook retry backlog = %+v, want one due retry about 10 seconds old", webhooks)
+	}
+}
+
 func TestDurableObservationsIncludeReservedCreatingSession(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
 	database, ctx := databases[0], t.Context()

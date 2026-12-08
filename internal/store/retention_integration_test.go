@@ -15,6 +15,7 @@ import (
 	"github.com/jozala/omnigrex/internal/retention"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
 // TestParticipantRetentionRetainsOwnerHierarchyAndCollects covers one
@@ -489,6 +490,83 @@ WHERE generation.owner_kind = $1 AND generation.owner_id = $2`, fixture.owner.Ki
 	if targets, err := claimCollection(t, database, ctx, "collector-after-settlement").Authorize(ctx); err != nil || len(targets) == 0 {
 		t.Fatalf("Authorize() after settled recovery = (%#v, %v)", targets, err)
 	}
+}
+
+// TestParticipantRetentionWaitsForPendingLiveResult covers a live result
+// that was published and is not yet consumed: it still protects the owner's
+// retained state and evidence. Scheduling refuses the owner while the result
+// is pending; a collection that reaches the owner is not authorized, deletes
+// nothing, and each confirmed wait leaves the collection attempt budget
+// intact; once the result is consumed, retention proceeds.
+func TestParticipantRetentionWaitsForPendingLiveResult(t *testing.T) {
+	databases, pool := openPhaseFiveStores(t, 1)
+	database := databases[0]
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	_, lease := prepareLiveResultTurn(t, database, pool, ctx, 2191)
+	published := publishLiveResult(t, database, ctx, lease, failedLiveTechnicalResult("runtime transport failed"))
+	assertLiveResultPending(t, pool, ctx, lease, published)
+	publishedOwner := turnOwner(t, pool, ctx, lease)
+	if err := database.ScheduleParticipantRetention(ctx, publishedOwner, "pending-result", time.Now()); !errors.Is(err, store.ErrParticipantRetentionBusy) {
+		t.Fatalf("ScheduleParticipantRetention() with a pending live result error = %v, want ErrParticipantRetentionBusy", err)
+	}
+
+	// Scheduling refuses an owner with a pending result and a retained
+	// Session admits no Turn, so the collection wait is staged by moving the
+	// published Turn's Participant to an owner already scheduled.
+	fixture := seedAgentSession(t, pool, 2192)
+	scheduleRetention(t, database, ctx, fixture.owner, "pending-result-wait", time.Now())
+	movedParticipant := reassignParticipantOwner(t, pool, ctx, publishedOwner, fixture.owner)
+	remainingAttempts := func() int {
+		t.Helper()
+		var remaining int
+		if err := pool.QueryRow(ctx, `
+SELECT job.max_attempts - job.attempt_count
+FROM participant_retention_generations AS generation JOIN jobs AS job ON job.id = generation.collection_job_id
+WHERE generation.owner_kind = $1 AND generation.owner_id = $2`, fixture.owner.Kind, fixture.owner.ID).Scan(&remaining); err != nil {
+			t.Fatal(err)
+		}
+		return remaining
+	}
+	budget := remainingAttempts()
+	for attempt := 1; attempt <= budget+2; attempt++ {
+		job := claimCollection(t, database, ctx, fmt.Sprintf("pending-result-collector-%d", attempt))
+		targets, authorizeErr := job.Authorize(ctx)
+		if !errors.Is(authorizeErr, store.ErrAgentTurnResultPending) || !errors.Is(authorizeErr, retention.ErrCollectionDeferred) {
+			t.Fatalf("Authorize() attempt %d with a pending live result = (%#v, %v), want a deferred ErrAgentTurnResultPending", attempt, targets, authorizeErr)
+		}
+		if retry, err := job.AcknowledgeFailure(ctx, authorizeErr, true, 0); err != nil || !retry {
+			t.Fatalf("AcknowledgeFailure() attempt %d pending-result wait = (%t, %v)", attempt, retry, err)
+		}
+		if remaining := remainingAttempts(); remaining != budget {
+			t.Fatalf("pending-result wait attempt %d left %d collection attempts, want %d", attempt, remaining, budget)
+		}
+	}
+	if generation, _ := retentionGenerationState(t, pool, ctx, fixture.owner); generation != "SCHEDULED" {
+		t.Fatalf("generation after refused collection = %s, want SCHEDULED", generation)
+	}
+	for _, participantID := range []string{fixture.assignmentID, movedParticipant} {
+		if participantDeleted(t, pool, ctx, participantID) {
+			t.Fatalf("refused collection deleted Participant %s", participantID)
+		}
+	}
+	if stored, err := database.GetAgentTurnResult(ctx, lease.ID, lease.ExecutionEpoch); err != nil || stored.ResultJobID != published.ResultJobID {
+		t.Fatalf("checkpoint after refused collection = (%#v, %v), want the pending result", stored, err)
+	}
+	assertLiveResultPending(t, pool, ctx, lease, published)
+
+	// Consumption ends the protection.
+	if moved := reassignParticipantOwner(t, pool, ctx, fixture.owner, publishedOwner, movedParticipant); moved != movedParticipant {
+		t.Fatalf("restored Participant %s, want %s", moved, movedParticipant)
+	}
+	delivery, claimed, err := database.ResultDeliveries().ClaimResult(ctx, conformanceRoute, "pending-result-consumer", time.Minute)
+	if err != nil || !claimed || delivery.Result().AgentTurnID != lease.ID {
+		t.Fatalf("ClaimResult() = (%v, %t, %v), want the pending live result of %s", delivery, claimed, err, lease.ID)
+	}
+	if err := delivery.Acknowledge(ctx, turnexecution.ConsumptionReceipt{ID: "receipt-pending-result"}); err != nil {
+		t.Fatalf("Acknowledge() error = %v", err)
+	}
+	scheduleRetention(t, database, ctx, publishedOwner, "after-consumption", time.Now())
 }
 
 // reassignParticipantOwner moves the from-owner's Participant (only the one
