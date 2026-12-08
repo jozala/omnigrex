@@ -13,6 +13,67 @@ import (
 	"github.com/jozala/omnigrex/internal/store"
 )
 
+// TestDurableObservationsExcludeScheduledAndClaimedWork covers pending-work
+// eligibility: only due, available, unclaimed work counts. A scheduled job
+// and a cancelled job are excluded, the oldest age is measured from the due
+// job's availability, a fresh Store reads the same durable state, claimed
+// work leaves the backlog, and a failed observation is an error rather than
+// an empty, healthy state.
+func TestDurableObservationsExcludeScheduledAndClaimedWork(t *testing.T) {
+	databases, pool := openPhaseFiveStores(t, 2)
+	ctx := context.Background()
+	state, err := databases[0].ObserveDurableState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.ActiveTurns != 0 || state.UnresolvedMutations != 0 || len(state.Pending) != 0 {
+		t.Fatalf("nonempty state: %+v", state)
+	}
+	turns := map[string]store.AgentTurn{}
+	for number, key := range map[int]string{905: "due", 906: "scheduled", 907: "cancelled"} {
+		fixture := seedAgentSession(t, pool, number)
+		turn, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, fixture.turnSpec())
+		if err != nil {
+			t.Fatal(err)
+		}
+		turns[key] = turn
+	}
+	if _, err := pool.Exec(ctx, `
+UPDATE jobs SET available_at = clock_timestamp() + CASE WHEN agent_turn_id = $1 THEN interval '1 hour' ELSE interval '-10 minutes' END
+WHERE kind = 'RUN_AGENT_TURN'`, turns["scheduled"].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE jobs SET status = 'CANCELLED' WHERE agent_turn_id = $1 AND kind = 'RUN_AGENT_TURN'`, turns["cancelled"].ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, database := range databases { // Fresh process/store reads the same durable state.
+		state, err = database.ObserveDurableState(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pending := state.Pending["execution"]
+		if pending.Count != 1 || pending.OldestSeconds < 599 || pending.OldestSeconds > 610 {
+			t.Fatalf("pending: %+v", pending)
+		}
+	}
+	lease, acquired, err := databases[0].ClaimAndAcquireAgentTurn(ctx, "observer-test", time.Minute, 8)
+	if err != nil || !acquired || lease.ID != turns["due"].ID {
+		t.Fatalf("claim = (%s, %t, %v), want the due Turn %s", lease.ID, acquired, err, turns["due"].ID)
+	}
+	state, err = databases[0].ObserveDurableState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Pending["execution"].Count != 0 || state.Pending["execution"].OldestSeconds != 0 || state.ActiveTurns != 1 {
+		t.Fatalf("claimed/future work counted: %+v", state)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := databases[0].ObserveDurableState(cancelled); err == nil {
+		t.Fatal("failed observation reported as healthy")
+	}
+}
+
 func TestDurableObservationsTrackExecutionAndUnknownMutations(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
