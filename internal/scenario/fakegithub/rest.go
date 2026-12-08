@@ -100,7 +100,7 @@ func (server *Server) serveAPI(response http.ResponseWriter, raw *http.Request) 
 			answer = failure(http.StatusUnauthorized, "Bad credentials")
 		} else {
 			call.actor = call.app.bot
-			fault := server.matchFault(raw.Method, raw.URL.Path, body)
+			fault := server.matchFault(raw.Method, raw.URL.Path, call.actor.login, body)
 			if fault == nil || fault.AfterApply {
 				status, result, answer = server.serveRepository(&call, raw.URL.Path)
 			}

@@ -57,3 +57,29 @@ func TestInjectedFaultsFailMatchingCallsBeforeOrAfterApplying(t *testing.T) {
 		t.Errorf("fault hits = %d, %d, %d, want 1, 1, 3", before(), after(), always())
 	}
 }
+
+// V2 review fix round 1 (I4): a fault with an Actor fails only the calls of
+// the App whose bot login it names, so a scenario can tell which App's
+// credential a read used.
+func TestInjectedFaultsWithAnActorFailOnlyThatAppsCalls(t *testing.T) {
+	fixture := newFixture(t)
+	ctx := context.Background()
+	alice := fixture.fake.AddUser("alice", fakegithub.Write)
+	issue, err := fixture.fake.CreateIssue(alice, "Faults", "Body")
+	fixture.must(err)
+	labels := path("/issues/1/labels")
+
+	other := fixture.fake.InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: labels, Actor: "omnigrex-reviewer[bot]", Status: http.StatusBadGateway, Times: -1})
+	if _, err := fixture.client.ListIssueLabels(ctx, fixture.token, owner, repository, issue); err != nil {
+		t.Fatalf("the Developer App's read under another App's fault error = %v", err)
+	}
+	own := fixture.fake.InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: labels, Actor: developerBot, Status: http.StatusBadGateway, Times: -1})
+	_, err = fixture.client.ListIssueLabels(ctx, fixture.token, owner, repository, issue)
+	var apiErr *githubapi.APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusBadGateway {
+		t.Fatalf("the Developer App's read under its own fault error = %v, want HTTP 502", err)
+	}
+	if other() != 0 || own() != 1 {
+		t.Errorf("fault hits = %d, %d, want 0 and 1", other(), own())
+	}
+}

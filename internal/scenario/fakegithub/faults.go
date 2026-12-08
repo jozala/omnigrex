@@ -13,9 +13,12 @@ import (
 // every matching call when Times is negative: before it applies the call,
 // so GitHub's state, the mutation log, and the webhooks stay unchanged, or,
 // with AfterApply, after it applied the call, as a response lost after a
-// mutation that happened.
+// mutation that happened. A fault with an Actor matches only the calls of
+// the App whose bot login it names, so a scenario can tell which App's
+// credential a call used.
 type Fault struct {
 	Method, Path, Body string
+	Actor              string
 	Status             int
 	AfterApply         bool
 	Times              int
@@ -46,9 +49,9 @@ func (server *Server) InjectFault(fault Fault) (hits func() int) {
 
 // matchFault returns the fault that fails a call, counting the failure, or
 // nil. The caller holds the mutex.
-func (server *Server) matchFault(method, path string, body []byte) *injectedFault {
+func (server *Server) matchFault(method, path, actor string, body []byte) *injectedFault {
 	for _, fault := range server.faults {
-		if fault.Method != method || fault.Path != path || !bytes.Contains(body, []byte(fault.Body)) {
+		if fault.Method != method || fault.Path != path || !bytes.Contains(body, []byte(fault.Body)) || fault.Actor != "" && fault.Actor != actor {
 			continue
 		}
 		if fault.Times >= 0 && fault.hits >= fault.Times {
