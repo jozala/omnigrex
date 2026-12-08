@@ -1,0 +1,107 @@
+package definition_test
+
+// Phase-two V2 review fix round 1, tests T-C2 and T-C8 (plan sections 3.4
+// and 3.11; Q4, Q19, Q28), written before the fix.
+//
+// T-C2: a Definition never names a label that Omnigrex itself owns. The
+// built-in labels are the binding labels omnigrex:workflow:<name> (Q9), the
+// default COMPLETED label omnigrex:completed (Q28), and the legacy labels
+// omnigrex:run and omnigrex:plan. A Stage status_label, and the label of a
+// github_label_add or github_label_remove action of an outcome or an
+// on_start hook, that names one of them is invalid. GitHub compares label
+// names without regard to case, so a name that differs from a built-in
+// label only in case is that label and equally invalid. Two Stages never
+// share a status label, since status labels are mutually exclusive (Q19).
+// The label that the repository's GitHub settings file names as COMPLETED
+// is cross-checked when the Issue is bound (configurabletarget's
+// TestReservedLabelsRejectTheBinding), since the Definition alone does not
+// know it.
+//
+// T-C8: workflow.started is the built-in event that begins every Attempt
+// (Q11); only the coordinator emits it, so an omnigrex_event action that
+// emits it is invalid, in an outcome's actions and in an on_start hook.
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
+)
+
+// builtinLabels are the labels Omnigrex owns, in the spelling Omnigrex uses
+// and in other cases.
+var builtinLabels = []string{
+	"omnigrex:workflow:x", "omnigrex:workflow:y", "omnigrex:completed", "omnigrex:run", "omnigrex:plan",
+	"Omnigrex:Workflow:x", "OMNIGREX:COMPLETED", "omnigrex:Run", "Omnigrex:plan",
+}
+
+// withLabel replaces the label old of reviewChain with label, once.
+func withLabel(t *testing.T, old, label string) string {
+	t.Helper()
+	if !strings.Contains(reviewChain, old) {
+		t.Fatalf("the review chain has no %q", old)
+	}
+	return strings.Replace(reviewChain, old, label, 1)
+}
+
+// T-C2: every place a Definition names a label refuses Omnigrex's own labels.
+func TestParseRejectsBuiltinLabels(t *testing.T) {
+	for _, label := range builtinLabels {
+		for name, content := range map[string]string{
+			"a Stage status label": withLabel(t, "status_label: omnigrex:reviewing", "status_label: "+label),
+			"an on_start label addition": withLabel(t, "      - github_label_add: work:started\n",
+				"      - github_label_add: "+label+"\n"),
+			"an on_start label removal": withLabel(t, "      - github_label_add: work:started\n",
+				"      - github_label_remove: "+label+"\n"),
+			"an outcome label removal": withLabel(t, "          - github_label_remove: work:started\n",
+				"          - github_label_remove: "+label+"\n"),
+			"an outcome label addition": withLabel(t, "          - github_label_remove: work:started\n",
+				"          - github_label_add: "+label+"\n"),
+		} {
+			_, err := definition.Parse(definitionX, []byte(content))
+			wantInvalid(t, name+" "+label, err)
+		}
+	}
+}
+
+// T-C2: labels that only resemble Omnigrex's own are the repository's.
+func TestParseAcceptsLabelsThatOnlyResembleBuiltinLabels(t *testing.T) {
+	for _, label := range []string{"omnigrex:reviewing", "omnigrex:completed-review", "work:completed", "omnigrex:runner", "omnigrex:planning"} {
+		for name, content := range map[string]string{
+			"a Stage status label": withLabel(t, "status_label: omnigrex:reviewing", "status_label: "+label),
+			"an outcome label addition": withLabel(t, "          - github_label_remove: work:started\n",
+				"          - github_label_add: "+label+"\n"),
+		} {
+			if _, err := definition.Parse(definitionX, []byte(content)); err != nil {
+				t.Errorf("%s %s: Parse() error = %v", name, label, err)
+			}
+		}
+	}
+}
+
+// T-C2: two Stages never share a status label, in any case.
+func TestParseRejectsAStatusLabelOfTwoStages(t *testing.T) {
+	for _, label := range []string{"omnigrex:developing", "Omnigrex:Developing"} {
+		content := withLabel(t, "status_label: omnigrex:reviewing", "status_label: "+label)
+		_, err := definition.Parse(definitionX, []byte(content))
+		wantInvalid(t, "the review Stage's status label "+label, err)
+	}
+}
+
+// T-C8: no action emits the built-in workflow.started.
+func TestParseRejectsAnActionThatEmitsWorkflowStarted(t *testing.T) {
+	for name, content := range map[string]string{
+		"an outcome action": withLabel(t, "          - omnigrex_event: proposal.published\n",
+			"          - omnigrex_event: proposal.published\n          - omnigrex_event: workflow.started\n"),
+		"an on_start action": withLabel(t, "      - github_label_add: work:started\n",
+			"      - github_label_add: work:started\n      - omnigrex_event: workflow.started\n"),
+		"the review Stage's on_start action": strings.Replace(reviewChain, "    profile: reviewer\n",
+			"    profile: reviewer\n    on_start:\n      - omnigrex_event: workflow.started\n", 1),
+	} {
+		if content == reviewChain {
+			t.Fatalf("%s: the fixture changes nothing", name)
+		}
+		_, err := definition.Parse(definitionX, []byte(content))
+		wantInvalid(t, name, err)
+	}
+}
