@@ -1,0 +1,465 @@
+package definition_test
+
+// The published JSON Schema of version 1 is generated from the code
+// registries, so the schema and the validator cannot drift (Q7, plan
+// sections 3.1 and 6.5). These tests check the generated schema against
+// Parse on a corpus of documents and on every registered kind, with a small
+// JSON Schema evaluator of the keywords listed in schemaKeywords. A schema
+// that uses any other keyword fails, so the drift check never silently
+// skips part of the schema.
+//
+// Some rules are semantic and need not be expressed in the schema, such as
+// an event that nothing emits or an input that no trigger provides: for those
+// documents only Parse's verdict is checked. Every other document must get
+// the same verdict from both.
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"math/big"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
+)
+
+func generatedSchema(t *testing.T) map[string]any {
+	t.Helper()
+	content, err := definition.Schema()
+	if err != nil {
+		t.Fatalf("Schema() error = %v", err)
+	}
+	again, err := definition.Schema()
+	if err != nil || !bytes.Equal(again, content) {
+		t.Fatalf("Schema() is not deterministic")
+	}
+	schema, ok := decodeJSON(t, content).(map[string]any)
+	if !ok {
+		t.Fatalf("Schema() = %s is not a JSON object", content)
+	}
+	return schema
+}
+
+func TestSchemaUsesOnlyCheckedKeywordsAndClosesEveryObject(t *testing.T) {
+	schema := generatedSchema(t)
+	if schema["$schema"] != "https://json-schema.org/draft/2020-12/schema" {
+		t.Errorf("$schema = %v, want draft 2020-12", schema["$schema"])
+	}
+	walkSchemas(schema, "#", func(path string, node map[string]any) {
+		for keyword := range node {
+			if !schemaKeywords[keyword] {
+				t.Errorf("%s uses keyword %q, which the drift check cannot evaluate", path, keyword)
+			}
+		}
+		// Strict decoding rejects unknown keys, so no object schema may
+		// accept undeclared members.
+		if node["type"] == "object" {
+			additional, present := node["additionalProperties"]
+			if !present || additional == true {
+				t.Errorf("%s is an object schema that accepts undeclared members", path)
+			}
+		}
+	})
+}
+
+// schemaCase is one corpus document with the verdict both checks must give,
+// or, when semantic, an invalid document whose schema verdict is free.
+type schemaCase struct {
+	content  string
+	valid    bool
+	semantic bool
+}
+
+func schemaCorpus() map[string]schemaCase {
+	replace := func(old, replacement string) string { return strings.Replace(walkingSkeleton, old, replacement, 1) }
+	return map[string]schemaCase{
+		"walking skeleton":          {content: walkingSkeleton, valid: true},
+		"reformatted":               {content: reformatted, valid: true},
+		"without optional fields":   {content: "version: 1\nstages:\n  development:\n    profile: developer\n    triggers: [{ omnigrex_event: workflow.started }]\n    outcomes: { published: { kind: change_proposal_published } }\n", valid: true},
+		"ends_attempt false":        {content: replace("ends_attempt: true", "ends_attempt: false"), valid: true},
+		"two outcomes":              {content: walkingSkeleton + "      opened:\n        kind: change_proposal_published\n", valid: true},
+		"no version":                {content: replace("version: 1\n", "")},
+		"version 2":                 {content: replace("version: 1\n", "version: 2\n")},
+		"string version":            {content: replace("version: 1\n", "version: \"1\"\n")},
+		"unknown top-level key":     {content: walkingSkeleton + "name: x\n"},
+		"no stages":                 {content: "version: 1\n"},
+		"empty stages":              {content: "version: 1\nstages: {}\n"},
+		"invalid stage name":        {content: replace("  development:\n", "  Development:\n")},
+		"unknown stage key":         {content: replace("    profile: developer\n", "    profile: developer\n    max_activations_per_attempt: 3\n")},
+		"Stage kind":                {content: replace("    profile: developer\n", "    kind: github_checks\n")},
+		"no profile":                {content: replace("    profile: developer\n", "")},
+		"invalid profile name":      {content: replace("profile: developer", "profile: \"Developer Profile\"")},
+		"non-string instructions":   {content: replace("instructions: Implement the Issue and open one Change Proposal.", "instructions: 7")},
+		"unknown input source":      {content: replace("inputs: [issue]", "inputs: [review]")},
+		"duplicate input":           {content: replace("inputs: [issue]", "inputs: [issue, issue]")},
+		"no triggers":               {content: replace("    triggers:\n      - omnigrex_event: workflow.started\n", "")},
+		"empty triggers":            {content: replace("    triggers:\n      - omnigrex_event: workflow.started\n", "    triggers: []\n")},
+		"unregistered trigger":      {content: replace("omnigrex_event: workflow.started", "github_label: omnigrex:develop")},
+		"empty trigger":             {content: replace("      - omnigrex_event: workflow.started\n", "      - {}\n")},
+		"two trigger kinds":         {content: replace("      - omnigrex_event: workflow.started\n", "      - { omnigrex_event: workflow.started, github_push: change_proposal }\n")},
+		"non-string event":          {content: replace("omnigrex_event: workflow.started", "omnigrex_event: [workflow.started]")},
+		"no outcomes":               {content: strings.Split(walkingSkeleton, "    outcomes:\n")[0]},
+		"empty outcomes":            {content: strings.Split(walkingSkeleton, "    outcomes:\n")[0] + "    outcomes: {}\n"},
+		"invalid outcome name":      {content: replace("      published:\n", "      Published:\n")},
+		"outcome without kind":      {content: replace("        kind: change_proposal_published\n", "")},
+		"unregistered outcome kind": {content: replace("kind: change_proposal_published", "kind: review_approved")},
+		"outcome actions":           {content: walkingSkeleton + "        actions: [{ omnigrex_event: proposal.published }]\n"},
+		"non-boolean ends_attempt":  {content: replace("ends_attempt: true", "ends_attempt: \"true\"")},
+		"event that nothing emits":  {content: replace("omnigrex_event: workflow.started", "omnigrex_event: proposal.published"), semantic: true},
+		"input no trigger provides": {content: replace("inputs: [issue]", "inputs: [change_proposal]"), semantic: true},
+	}
+}
+
+func TestSchemaAndValidatorAgreeOnTheCorpus(t *testing.T) {
+	schema := generatedSchema(t)
+	for name, tc := range schemaCorpus() {
+		schemaErr := validateDocument(t, schema, tc.content)
+		_, parseErr := definition.Parse(definitionX, []byte(tc.content))
+		if !tc.semantic && (schemaErr == nil) != tc.valid {
+			t.Errorf("%s: schema verdict %v, want valid %t", name, schemaErr, tc.valid)
+		}
+		if (parseErr == nil) != tc.valid {
+			t.Errorf("%s: Parse() error = %v, want valid %t", name, parseErr, tc.valid)
+		}
+	}
+}
+
+// Every registered outcome kind is accepted by both the schema and Parse,
+// and a kind outside the registry by neither, so registering a kind in a
+// later slice changes both at once.
+func TestSchemaAndValidatorFollowTheOutcomeKindRegistry(t *testing.T) {
+	schema := generatedSchema(t)
+	registered := definition.Registered().OutcomeKinds
+	if len(registered) == 0 {
+		t.Fatal("no outcome kind is registered")
+	}
+	for _, kind := range append(slices.Clone(registered), "not_registered") {
+		content := strings.Replace(walkingSkeleton, "kind: change_proposal_published", "kind: "+kind, 1)
+		want := slices.Contains(registered, kind)
+		if err := validateDocument(t, schema, content); (err == nil) != want {
+			t.Errorf("outcome kind %s: schema verdict %v, want valid %t", kind, err, want)
+		}
+		if _, err := definition.Parse(definitionX, []byte(content)); (err == nil) != want {
+			t.Errorf("outcome kind %s: Parse() error = %v, want valid %t", kind, err, want)
+		}
+	}
+}
+
+// Every registered trigger kind is a member name of the schema, and no
+// unregistered trigger or action kind of the plan is.
+func TestSchemaNamesExactlyTheRegisteredTriggersAndActions(t *testing.T) {
+	schema := generatedSchema(t)
+	members := map[string]bool{}
+	walkSchemas(schema, "#", func(_ string, node map[string]any) {
+		if properties, ok := node["properties"].(map[string]any); ok {
+			for name := range properties {
+				members[name] = true
+			}
+		}
+	})
+	registered := definition.Registered()
+	kinds := slices.Concat(registered.Triggers, registered.Actions)
+	for _, name := range kinds {
+		if !members[name] {
+			t.Errorf("registered kind %s is not in the schema", name)
+		}
+	}
+	for _, name := range []string{"github_label", "github_command", "github_pull_request_review", "github_push", "omnigrex_event", "github_label_add", "github_label_remove", "github_comment"} {
+		if members[name] && !slices.Contains(kinds, name) {
+			t.Errorf("the schema names %s, which no registry holds", name)
+		}
+	}
+	if members["actions"] != (len(registered.Actions) > 0) {
+		t.Errorf("the schema has an actions member %t with registered actions %q", members["actions"], registered.Actions)
+	}
+}
+
+// Each registered kind lives in a file of its own (plan section 6.5), so
+// parallel slices add files instead of editing shared switches.
+func TestEveryRegisteredKindHasItsOwnFile(t *testing.T) {
+	files := map[string][]string{}
+	err := filepath.WalkDir(".", func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		files[strings.TrimSuffix(entry.Name(), ".go")] = append(files[strings.TrimSuffix(entry.Name(), ".go")], path)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registered := definition.Registered()
+	for registry, names := range map[string][]string{
+		"Stage kind": registered.StageKinds, "trigger": registered.Triggers, "action": registered.Actions, "outcome kind": registered.OutcomeKinds,
+	} {
+		for _, name := range names {
+			if len(files[name]) != 1 {
+				t.Errorf("%s %s is defined in files %q, want exactly one file %s.go", registry, name, files[name], name)
+			}
+		}
+	}
+}
+
+// schemaKeywords are the JSON Schema keywords evaluateSchema implements.
+var schemaKeywords = map[string]bool{
+	"$schema": true, "$id": true, "$defs": true, "$ref": true, "title": true, "description": true,
+	"type": true, "enum": true, "const": true, "oneOf": true,
+	"properties": true, "required": true, "additionalProperties": true, "propertyNames": true, "minProperties": true, "maxProperties": true,
+	"items": true, "minItems": true, "maxItems": true, "uniqueItems": true,
+	"minLength": true, "maxLength": true, "pattern": true, "minimum": true, "maximum": true,
+}
+
+// walkSchemas calls visit on every schema node of schema.
+func walkSchemas(schema map[string]any, path string, visit func(string, map[string]any)) {
+	visit(path, schema)
+	for _, keyword := range []string{"properties", "$defs"} {
+		if children, ok := schema[keyword].(map[string]any); ok {
+			for name, child := range children {
+				if node, ok := child.(map[string]any); ok {
+					walkSchemas(node, path+"/"+keyword+"/"+name, visit)
+				}
+			}
+		}
+	}
+	for _, keyword := range []string{"additionalProperties", "items", "propertyNames"} {
+		if node, ok := schema[keyword].(map[string]any); ok {
+			walkSchemas(node, path+"/"+keyword, visit)
+		}
+	}
+	if alternatives, ok := schema["oneOf"].([]any); ok {
+		for index, alternative := range alternatives {
+			if node, ok := alternative.(map[string]any); ok {
+				walkSchemas(node, fmt.Sprintf("%s/oneOf/%d", path, index), visit)
+			}
+		}
+	}
+}
+
+func decodeJSON(t *testing.T, content []byte) any {
+	t.Helper()
+	decoder := json.NewDecoder(bytes.NewReader(content))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		t.Fatalf("decode JSON %s: %v", content, err)
+	}
+	return value
+}
+
+// validateDocument decodes the YAML document content as JSON data and
+// evaluates schema on it. A document that is no single YAML mapping with
+// string keys is invalid.
+func validateDocument(t *testing.T, schema map[string]any, content string) error {
+	t.Helper()
+	var document any
+	decoder := yaml.NewDecoder(strings.NewReader(content))
+	if err := decoder.Decode(&document); err != nil {
+		return fmt.Errorf("not YAML: %w", err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err == nil {
+		return fmt.Errorf("more than one YAML document")
+	}
+	encoded, err := json.Marshal(document)
+	if err != nil {
+		return fmt.Errorf("not JSON data: %w", err)
+	}
+	return evaluateSchema(schema, schema, decodeJSON(t, encoded), "$")
+}
+
+// evaluateSchema evaluates the keywords of schemaKeywords; root resolves
+// local $ref pointers into $defs.
+func evaluateSchema(root, schema map[string]any, value any, at string) error {
+	if reference, ok := schema["$ref"].(string); ok {
+		name, found := strings.CutPrefix(reference, "#/$defs/")
+		definitions, _ := root["$defs"].(map[string]any)
+		target, resolved := definitions[name].(map[string]any)
+		if !found || !resolved {
+			return fmt.Errorf("%s: unresolvable $ref %q", at, reference)
+		}
+		if err := evaluateSchema(root, target, value, at); err != nil {
+			return err
+		}
+	}
+	if kind, ok := schema["type"].(string); ok && !hasType(value, kind) {
+		return fmt.Errorf("%s: %v is not of type %s", at, value, kind)
+	}
+	if constant, ok := schema["const"]; ok && !jsonEqual(constant, value) {
+		return fmt.Errorf("%s: %v is not %v", at, value, constant)
+	}
+	if enum, ok := schema["enum"].([]any); ok && !slices.ContainsFunc(enum, func(member any) bool { return jsonEqual(member, value) }) {
+		return fmt.Errorf("%s: %v is not one of %v", at, value, enum)
+	}
+	if alternatives, ok := schema["oneOf"].([]any); ok {
+		matched := 0
+		for _, alternative := range alternatives {
+			if node, ok := alternative.(map[string]any); ok && evaluateSchema(root, node, value, at) == nil {
+				matched++
+			}
+		}
+		if matched != 1 {
+			return fmt.Errorf("%s: %v matches %d oneOf alternatives, want exactly one", at, value, matched)
+		}
+	}
+	switch typed := value.(type) {
+	case map[string]any:
+		return evaluateObject(root, schema, typed, at)
+	case []any:
+		return evaluateArray(root, schema, typed, at)
+	case string:
+		length := len([]rune(typed))
+		if minimum, ok := schemaInt(schema, "minLength"); ok && length < minimum {
+			return fmt.Errorf("%s: %q is shorter than %d", at, typed, minimum)
+		}
+		if maximum, ok := schemaInt(schema, "maxLength"); ok && length > maximum {
+			return fmt.Errorf("%s: %q is longer than %d", at, typed, maximum)
+		}
+		if pattern, ok := schema["pattern"].(string); ok && !regexp.MustCompile(pattern).MatchString(typed) {
+			return fmt.Errorf("%s: %q does not match %s", at, typed, pattern)
+		}
+	case json.Number:
+		number, _ := new(big.Rat).SetString(typed.String())
+		for keyword, below := range map[string]bool{"minimum": true, "maximum": false} {
+			if bound, ok := schema[keyword].(json.Number); ok {
+				limit, _ := new(big.Rat).SetString(bound.String())
+				if comparison := number.Cmp(limit); below && comparison < 0 || !below && comparison > 0 {
+					return fmt.Errorf("%s: %s is out of the bound %s %s", at, typed, keyword, bound)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func evaluateObject(root, schema map[string]any, object map[string]any, at string) error {
+	if required, ok := schema["required"].([]any); ok {
+		for _, name := range required {
+			if _, present := object[name.(string)]; !present {
+				return fmt.Errorf("%s: missing required member %v", at, name)
+			}
+		}
+	}
+	if minimum, ok := schemaInt(schema, "minProperties"); ok && len(object) < minimum {
+		return fmt.Errorf("%s: fewer than %d members", at, minimum)
+	}
+	if maximum, ok := schemaInt(schema, "maxProperties"); ok && len(object) > maximum {
+		return fmt.Errorf("%s: more than %d members", at, maximum)
+	}
+	properties, _ := schema["properties"].(map[string]any)
+	for name, member := range object {
+		if names, ok := schema["propertyNames"].(map[string]any); ok {
+			if err := evaluateSchema(root, names, name, at+"."+name+"(name)"); err != nil {
+				return err
+			}
+		}
+		if node, declared := properties[name].(map[string]any); declared {
+			if err := evaluateSchema(root, node, member, at+"."+name); err != nil {
+				return err
+			}
+			continue
+		}
+		switch additional := schema["additionalProperties"].(type) {
+		case bool:
+			if !additional {
+				return fmt.Errorf("%s: undeclared member %q", at, name)
+			}
+		case map[string]any:
+			if err := evaluateSchema(root, additional, member, at+"."+name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func evaluateArray(root, schema map[string]any, array []any, at string) error {
+	if minimum, ok := schemaInt(schema, "minItems"); ok && len(array) < minimum {
+		return fmt.Errorf("%s: fewer than %d items", at, minimum)
+	}
+	if maximum, ok := schemaInt(schema, "maxItems"); ok && len(array) > maximum {
+		return fmt.Errorf("%s: more than %d items", at, maximum)
+	}
+	if unique, _ := schema["uniqueItems"].(bool); unique {
+		for i := range array {
+			for j := i + 1; j < len(array); j++ {
+				if jsonEqual(array[i], array[j]) {
+					return fmt.Errorf("%s: duplicate items %v", at, array[i])
+				}
+			}
+		}
+	}
+	if items, ok := schema["items"].(map[string]any); ok {
+		for index, item := range array {
+			if err := evaluateSchema(root, items, item, fmt.Sprintf("%s[%d]", at, index)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func hasType(value any, kind string) bool {
+	switch kind {
+	case "object":
+		_, ok := value.(map[string]any)
+		return ok
+	case "array":
+		_, ok := value.([]any)
+		return ok
+	case "string":
+		_, ok := value.(string)
+		return ok
+	case "boolean":
+		_, ok := value.(bool)
+		return ok
+	case "integer":
+		number, ok := value.(json.Number)
+		if !ok {
+			return false
+		}
+		rational, valid := new(big.Rat).SetString(number.String())
+		return valid && rational.IsInt()
+	case "number":
+		_, ok := value.(json.Number)
+		return ok
+	case "null":
+		return value == nil
+	}
+	return false
+}
+
+func schemaInt(schema map[string]any, keyword string) (int, bool) {
+	number, ok := schema[keyword].(json.Number)
+	if !ok {
+		return 0, false
+	}
+	value, err := number.Int64()
+	return int(value), err == nil
+}
+
+func jsonEqual(left, right any) bool {
+	leftJSON, leftErr := json.Marshal(left)
+	rightJSON, rightErr := json.Marshal(right)
+	if leftErr != nil || rightErr != nil {
+		return false
+	}
+	return bytes.Equal(normalizedNumbers(leftJSON), normalizedNumbers(rightJSON))
+}
+
+// normalizedNumbers re-encodes JSON so that equal numbers, such as 1 and 1.0,
+// compare equal.
+func normalizedNumbers(content []byte) []byte {
+	var value any
+	if json.Unmarshal(content, &value) != nil {
+		return content
+	}
+	normalized, _ := json.Marshal(value)
+	return normalized
+}
