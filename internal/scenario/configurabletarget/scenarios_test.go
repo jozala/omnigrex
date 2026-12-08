@@ -17,10 +17,10 @@ import (
 	"strings"
 	"testing"
 
+	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
-	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
@@ -56,7 +56,7 @@ func repositoryFiles(definitions map[string]string) map[string]string {
 
 func newRun(t *testing.T, definitions map[string]string) (*scenario.Run, fakegithub.User, int) {
 	t.Helper()
-	run := scenario.New(t, scenario.Config{Target: configurabletarget.Memory(), Files: repositoryFiles(definitions)})
+	run := scenario.New(t, scenario.Config{Target: observed(t, repositorymemory.New()), Files: repositoryFiles(definitions)})
 	maintainer := run.User(baseline.Maintainer, fakegithub.Write)
 	return run, maintainer, run.OpenIssue(maintainer, "Add a greeting", "Add a file with a friendly greeting for new contributors.")
 }

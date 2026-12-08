@@ -50,9 +50,9 @@ import (
 	"slices"
 	"testing"
 
+	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
-	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
@@ -120,7 +120,7 @@ func TestV1Baseline(t *testing.T) {
 		"duplicate-binding-delivery": checkDuplicateBindingDelivery,
 	} {
 		t.Run(name, func(t *testing.T) {
-			run := scenario.Play(t, baselineScenario(t, name), configurabletarget.Memory())
+			run := scenario.Play(t, baselineScenario(t, name), observed(t, repositorymemory.New()))
 			check(t, run)
 			compareWithLegacyGolden(t, name, run.Transcript())
 		})

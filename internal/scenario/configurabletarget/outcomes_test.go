@@ -28,7 +28,6 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
-	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
@@ -125,7 +124,7 @@ func newRecordedRun(t *testing.T, definitions map[string]string) (*scenario.Run,
 	repositories := repositorymemory.New()
 	items := &recordedWorkItems{WorkItems: repositories.WorkItems, t: t}
 	repositories.WorkItems = items
-	run := scenario.New(t, scenario.Config{Target: configurabletarget.MemoryWith(repositories), Files: repositoryFiles(definitions)})
+	run := scenario.New(t, scenario.Config{Target: observed(t, repositories), Files: repositoryFiles(definitions)})
 	maintainer := run.User(baseline.Maintainer, fakegithub.Write)
 	return run, maintainer, run.OpenIssue(maintainer, "Add a greeting", "Add a file with a friendly greeting for new contributors."), items
 }
