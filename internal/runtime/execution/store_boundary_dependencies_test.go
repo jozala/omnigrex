@@ -46,9 +46,9 @@ var storeBoundarySurvivors = []string{
 	// GitHub webhook intake behind its coordinator and inbox ports.
 	"internal/github", "internal/github/webhook",
 	// The reusable collaboration domain and the MCP gateway with its
-	// capability groups, memory ledger, and tool set composition.
+	// capability groups and memory ledger.
 	"internal/collaboration",
-	"internal/mcp", "internal/mcp/github", "internal/mcp/clarification", "internal/mcp/memoryledger", "internal/mcp/toolset",
+	"internal/mcp", "internal/mcp/github", "internal/mcp/clarification", "internal/mcp/memoryledger",
 	// Retained-state collection, doctor, and workspaces.
 	"internal/retention", "internal/doctor", "internal/workspace",
 	// The neutral execution platform and its memory binding; its PostgreSQL

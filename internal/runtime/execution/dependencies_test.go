@@ -24,7 +24,6 @@ func TestCoreDependencyGraphDoesNotReachExecutionImplementations(t *testing.T) {
 				"github.com/jozala/omnigrex/internal/turnexecution", "github.com/jozala/omnigrex/internal/store",
 				"github.com/jozala/omnigrex/internal/runtime/execution", "github.com/jozala/omnigrex/internal/runtime/agent",
 				"github.com/jozala/omnigrex/internal/runtime/session", "github.com/jozala/omnigrex/internal/mcp",
-				"github.com/jozala/omnigrex/internal/mcp/toolset",
 				"github.com/jozala/omnigrex/internal/retention", "github.com/jozala/omnigrex/internal/workspace")
 			command.Env = append(os.Environ(), "GOOS="+target.os, "GOARCH="+target.arch, "CGO_ENABLED=0")
 			output, err := command.Output()
@@ -199,32 +198,25 @@ func boundaryImportForbidden(owner, dependency string) bool {
 
 // MCP capability-group direction. The generic MCP gateway core (the
 // internal/mcp package itself) imports none of its capability-group children,
-// the tool set composition, GitHub clients, the concrete Store, application
+// GitHub clients, the concrete Store, application
 // Profile or instruction composition, or Role Policy: it checks an explicit
 // compiled grant against registered capabilities and never sees a Role. The
 // reusable clarification group does not import GitHub clients or the GitHub
 // capability group. The memory ledger binding has no Store, GitHub, or Role
 // dependency and imports no other capability group. The GitHub capability
 // group applies Role Policy and may use GitHub clients and the Store as an
-// adapter. internal/mcp/toolset composes the production tool set from the
-// clarification and GitHub groups; no group or the core imports it back, and
-// it composes groups only, so it imports no Store, GitHub client, Role Policy,
-// or execution backend itself.
+// adapter.
 func mcpBoundaryImportForbidden(owner, dependency string) bool {
 	const internal = "github.com/jozala/omnigrex/internal/"
 	var forbidden []string
 	switch {
 	case owner == "mcp":
-		forbidden = []string{"mcp/clarification", "mcp/github", "mcp/memoryledger", "mcp/toolset",
+		forbidden = []string{"mcp/clarification", "mcp/github", "mcp/memoryledger",
 			"github", "store", "agentprofile", "agentinstructions", "role"}
 	case packageFamily(owner, "mcp/clarification"):
-		forbidden = []string{"github", "mcp/github", "mcp/toolset"}
-	case packageFamily(owner, "mcp/github"):
-		forbidden = []string{"mcp/toolset"}
+		forbidden = []string{"github", "mcp/github"}
 	case packageFamily(owner, "mcp/memoryledger"):
-		forbidden = []string{"store", "github", "mcp/clarification", "mcp/github", "mcp/toolset", "role"}
-	case packageFamily(owner, "mcp/toolset"):
-		forbidden = []string{"store", "github", "role", "runtime/docker", "runtime/microsandbox"}
+		forbidden = []string{"store", "github", "mcp/clarification", "mcp/github", "role"}
 	}
 	for _, family := range forbidden {
 		if packageFamily(dependency, internal+family) {
@@ -235,18 +227,15 @@ func mcpBoundaryImportForbidden(owner, dependency string) bool {
 }
 
 // The import rules above are vacuous for packages that do not exist, so prove
-// the capability groups and the tool set composition exist and that no build
-// context lets the generic gateway, a capability group, or the memory ledger
-// reach a sibling group or the tool set composition transitively against the
-// dependency direction.
+// the capability groups exist and that no build context lets the generic
+// gateway, a capability group, or the memory ledger reach a sibling group
+// transitively against the dependency direction.
 func TestMCPCapabilityGroupsExistAndKeepTheirDependencyDirection(t *testing.T) {
 	const module = "github.com/jozala/omnigrex/internal/"
 	forbidden := map[string][]string{
-		"mcp":               {"mcp/clarification", "mcp/github", "mcp/memoryledger", "mcp/toolset"},
-		"mcp/clarification": {"mcp/github", "mcp/toolset"},
-		"mcp/github":        {"mcp/toolset"},
-		"mcp/memoryledger":  {"mcp/clarification", "mcp/github", "mcp/toolset"},
-		"mcp/toolset":       nil,
+		"mcp":               {"mcp/clarification", "mcp/github", "mcp/memoryledger"},
+		"mcp/clarification": {"mcp/github"},
+		"mcp/memoryledger":  {"mcp/clarification", "mcp/github"},
 	}
 	for _, target := range []struct{ os, arch string }{{"darwin", "arm64"}, {"linux", "amd64"}} {
 		for _, tags := range []string{"", "integration"} {
@@ -345,31 +334,17 @@ func TestBoundaryRulesRejectLeakageAndPermitOwnedComposition(t *testing.T) {
 		{"mcp", "github.com/jozala/omnigrex/internal/mcp/clarification", true},
 		{"mcp", "github.com/jozala/omnigrex/internal/mcp/github", true},
 		{"mcp", "github.com/jozala/omnigrex/internal/mcp/memoryledger", true},
-		{"mcp", "github.com/jozala/omnigrex/internal/mcp/toolset", true},
 		{"mcp", "github.com/jozala/omnigrex/internal/role", true},
 		{"mcp/memoryledger", "github.com/jozala/omnigrex/internal/role", true},
 		{"mcp/github", "github.com/jozala/omnigrex/internal/role", false},
 		{"mcp", "github.com/jozala/omnigrex/internal/runtime/execution", false},
 		{"mcp/clarification", "github.com/jozala/omnigrex/internal/github", true},
 		{"mcp/clarification", "github.com/jozala/omnigrex/internal/mcp/github", true},
-		{"mcp/clarification", "github.com/jozala/omnigrex/internal/mcp/toolset", true},
 		{"mcp/clarification", "github.com/jozala/omnigrex/internal/collaboration", false},
 		{"mcp/clarification", "github.com/jozala/omnigrex/internal/mcp", false},
-		{"mcp/github", "github.com/jozala/omnigrex/internal/mcp/toolset", true},
 		{"mcp/memoryledger", "github.com/jozala/omnigrex/internal/store", true},
 		{"mcp/memoryledger", "github.com/jozala/omnigrex/internal/mcp/clarification", true},
-		{"mcp/memoryledger", "github.com/jozala/omnigrex/internal/mcp/toolset", true},
 		{"mcp/memoryledger", "github.com/jozala/omnigrex/internal/mcp", false},
-		{"mcp/toolset", "github.com/jozala/omnigrex/internal/store", true},
-		{"mcp/toolset", "github.com/jozala/omnigrex/internal/store/migrations", true},
-		{"mcp/toolset", "github.com/jozala/omnigrex/internal/github", true},
-		{"mcp/toolset", "github.com/jozala/omnigrex/internal/role", true},
-		{"mcp/toolset", "github.com/jozala/omnigrex/internal/runtime/docker", true},
-		{"mcp/toolset", "github.com/jozala/omnigrex/internal/runtime/microsandbox", true},
-		{"mcp/toolset", "github.com/moby/moby/client", true},
-		{"mcp/toolset", "github.com/jozala/omnigrex/internal/mcp", false},
-		{"mcp/toolset", "github.com/jozala/omnigrex/internal/mcp/clarification", false},
-		{"mcp/toolset", "github.com/jozala/omnigrex/internal/mcp/github", false},
 		{"runtime/session", "github.com/jozala/omnigrex/internal/store", true},
 		{"runtime/session", "github.com/jozala/omnigrex/internal/store/migrations", true},
 		{"runtime/session", "github.com/jozala/omnigrex/internal/runtime/execution", false},
@@ -402,12 +377,11 @@ func TestBoundaryRulesRejectLeakageAndPermitOwnedComposition(t *testing.T) {
 
 // No build context lets the generic gateway core reach GitHub clients, the
 // concrete Store, application Profile or instruction composition, Role Policy,
-// any of its capability-group children, or the tool set composition. The
-// reusable clarification group does not reach GitHub clients or the GitHub
-// group through the core, and the memory ledger binding does not reach Store,
-// GitHub, Role Policy, or another group through it. The GitHub capability
-// group may reach GitHub clients and the Store as an adapter, but never the
-// tool set composition that consumes it.
+// or any of its capability-group children. The reusable clarification group
+// does not reach GitHub clients or the GitHub group through the core, and the
+// memory ledger binding does not reach Store, GitHub, Role Policy, or another
+// group through it. The GitHub capability group may reach GitHub clients and
+// the Store as an adapter.
 func TestMCPGenericCoreAndReusableGroupsDoNotReachGitHubOrApplicationState(t *testing.T) {
 	const module = "github.com/jozala/omnigrex/internal/"
 	rules := []struct {
@@ -415,10 +389,9 @@ func TestMCPGenericCoreAndReusableGroupsDoNotReachGitHubOrApplicationState(t *te
 		families []string
 	}{
 		{"mcp", []string{"github", "store", "agentprofile", "agentinstructions", "role",
-			"mcp/github", "mcp/clarification", "mcp/memoryledger", "mcp/toolset"}},
-		{"mcp/clarification", []string{"github", "mcp/github", "mcp/toolset"}},
-		{"mcp/memoryledger", []string{"github", "store", "role", "mcp/github", "mcp/clarification", "mcp/toolset"}},
-		{"mcp/github", []string{"mcp/toolset"}},
+			"mcp/github", "mcp/clarification", "mcp/memoryledger"}},
+		{"mcp/clarification", []string{"github", "mcp/github"}},
+		{"mcp/memoryledger", []string{"github", "store", "role", "mcp/github", "mcp/clarification"}},
 	}
 	reported := map[string]bool{}
 	for _, target := range []struct{ os, arch string }{{"darwin", "arm64"}, {"linux", "amd64"}, {"linux", "arm64"}} {

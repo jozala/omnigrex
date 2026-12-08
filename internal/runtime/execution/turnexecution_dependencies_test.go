@@ -9,7 +9,7 @@ package execution_test
 //     nor any package under it reaches the concrete PostgreSQL Store, GitHub
 //     clients, application Profile or instruction composition, Role Policy
 //     (internal/role), the GitHub or clarification MCP capability groups, the
-//     MCP tool set composition, the application-domain helpers (publication,
+//     application-domain helpers (publication,
 //     reviewpolicy, collaboration), the Pi adapter, or a concrete execution
 //     backend. "Use narrow PostgreSQL-bound authority/resource operations
 //     rather than importing concrete Store into the core": the PostgreSQL
@@ -47,7 +47,7 @@ const turnExecutionPackage = "github.com/jozala/omnigrex/internal/turnexecution"
 // github.com/jozala/omnigrex/internal/.
 var turnExecutionForbiddenFamilies = []string{
 	"store", "github", "agentprofile", "agentinstructions", "role",
-	"mcp/github", "mcp/clarification", "mcp/toolset",
+	"mcp/github", "mcp/clarification",
 	"publication", "reviewpolicy", "collaboration",
 	"runtime/pi",
 }
@@ -144,7 +144,6 @@ func TestTurnExecutionRulesRejectApplicationAndPermitNeutralRuntime(t *testing.T
 		{"turnexecution", internal + "role", true},
 		{"turnexecution", internal + "mcp/github", true},
 		{"turnexecution", internal + "mcp/clarification", true},
-		{"turnexecution", internal + "mcp/toolset", true},
 		{"turnexecution", internal + "publication", true},
 		{"turnexecution", internal + "reviewpolicy", true},
 		{"turnexecution", internal + "collaboration", true},
@@ -242,7 +241,7 @@ func collectTurnExecutionSources(root string) ([]turnExecutionSource, error) {
 func TestLaunchAndPromptPortsAreDeclaredByThePlatformWithNeutralCarriers(t *testing.T) {
 	root := filepath.Clean("../..")
 	const internal = "github.com/jozala/omnigrex/internal/"
-	application := []string{"store", "github", "agentprofile", "agentinstructions", "role", "mcp/github", "mcp/toolset"}
+	application := []string{"store", "github", "agentprofile", "agentinstructions", "role", "mcp/github"}
 	ports := map[string]string{"LaunchMaterializer": "Materialize", "PromptPreparer": "Refresh"}
 
 	type declaration struct {
