@@ -271,11 +271,18 @@ type evidence struct {
 }
 
 // ChangeProposal observes the Change Proposal this Turn's own publications
-// opened or restored (Q20): its current state through the Role Policy's
-// credential for complete_stage, and the head Omnigrex published for the
-// Turn.
+// opened or restored, or, for a Turn bound to the Work Item's Change
+// Proposal, such as a fix after a change request, the bound one once the
+// Turn's publications moved its head (Q20): its current state through the
+// Role Policy's credential for complete_stage, and the head Omnigrex
+// published for the Turn.
 func (evidence evidence) ChangeProposal(ctx context.Context) (definition.ChangeProposalEvidence, error) {
-	published := evidence.github.PublishedPullRequest(evidence.invocation.Scope)
+	scope := evidence.invocation.Scope
+	published := evidence.github.PublishedPullRequest(scope)
+	if bound := mcpgithub.TurnScopeOf(scope); published == nil && bound.PullRequest != nil && evidence.github.PublishedHead(scope) != bound.HeadSHA {
+		pullRequest := *bound.PullRequest
+		published = &pullRequest
+	}
 	if published == nil {
 		return definition.ChangeProposalEvidence{}, nil
 	}

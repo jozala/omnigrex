@@ -1,0 +1,170 @@
+package coordinator
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
+)
+
+// runProjection claims the Work Item's projection job if it is due, runs
+// it, and records its result. It reports whether it claimed the job.
+//
+// The job projects the Work Item apart from its ordered effect queue, as
+// label-only jobs bypass Stage effects (decision 0069), so that a FAILED
+// effect never keeps a Human Handoff from being shown on the Issue. A
+// projection is level-based and reads the state it projects when it runs,
+// so one projection covers every change requested before its claim.
+func (coordinator *Coordinator) runProjection(ctx context.Context, workItem string) (bool, error) {
+	item, claimed, err := coordinator.claimProjection(ctx, workItem)
+	if err != nil || !claimed {
+		return false, err
+	}
+	failure := coordinator.tryClaimed(ctx, "the projection job", item.Projection.ClaimedUntil, func(ctx context.Context) error {
+		return coordinator.projectWorkItem(ctx, item)
+	})
+	return true, coordinator.finishProjection(ctx, workItem, item.Projection, failure)
+}
+
+// claimProjection claims the Work Item's projection job when it is due: its
+// try is counted and a lease holds it, so a concurrent drain never runs it
+// at the same time.
+func (coordinator *Coordinator) claimProjection(ctx context.Context, workItem string) (repository.WorkItem, bool, error) {
+	for range staleRetries {
+		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
+		if err != nil {
+			return repository.WorkItem{}, false, fmt.Errorf("read Work Item %s: %w", workItem, err)
+		}
+		now := coordinator.config.Now()
+		if !item.Projection.Due(now) {
+			return repository.WorkItem{}, false, nil
+		}
+		item.Projection.Tries++
+		item.Projection.ClaimedUntil = now.Add(effectLease)
+		saved, err := coordinator.config.Repositories.WorkItems.Save(ctx, item)
+		if errors.Is(err, repository.ErrStale) {
+			continue
+		}
+		if err != nil {
+			return repository.WorkItem{}, false, fmt.Errorf("claim the projection of Work Item %s: %w", workItem, err)
+		}
+		return saved, true, nil
+	}
+	return repository.WorkItem{}, false, nil
+}
+
+// finishProjection records the result of a claimed projection's try. A
+// successful try projected every change requested before its claim. A
+// failed one is retried with backoff, until the retries of the latest
+// request are exhausted, which is logged; a later change requests the
+// projection again with fresh retries. A claim that another drain took over
+// after its lease records nothing.
+func (coordinator *Coordinator) finishProjection(ctx context.Context, workItem string, claimed repository.Projection, failure error) error {
+	for range staleRetries {
+		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
+		if err != nil {
+			return fmt.Errorf("read Work Item %s: %w", workItem, err)
+		}
+		projection := &item.Projection
+		if !projection.ClaimedUntil.Equal(claimed.ClaimedUntil) {
+			return nil
+		}
+		projection.ClaimedUntil = time.Time{}
+		exhausted := false
+		switch {
+		case failure == nil:
+			projection.Projected, projection.LastError = max(projection.Projected, claimed.Requested), ""
+		case projection.Requested != claimed.Requested:
+			// A later change requested the projection again with fresh
+			// retries, due at once.
+			projection.LastError = recordedError(failure)
+		case projection.Tries >= maxEffectTries:
+			projection.Failed, projection.LastError, exhausted = true, recordedError(failure), true
+		default:
+			projection.NotBefore, projection.LastError = coordinator.config.Now().Add(firstEffectRetry<<(projection.Tries-1)), recordedError(failure)
+		}
+		_, err = coordinator.config.Repositories.WorkItems.Save(ctx, item)
+		if errors.Is(err, repository.ErrStale) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("record the projection of Work Item %s: %w", workItem, err)
+		}
+		if exhausted {
+			coordinator.config.Logger.ErrorContext(ctx, "the projection of a Work Item on its Issue exhausted its retries; the next change of the Work Item projects it again",
+				"work_item", workItem, "tries", projection.Tries, "error", projection.LastError)
+		}
+		return nil
+	}
+	return fmt.Errorf("record the projection of Work Item %s: %w", workItem, repository.ErrStale)
+}
+
+// projectWorkItem projects the Work Item's latest Attempt on its Issue,
+// level-based (Q19, decision 0069): while a Stage with a status label is
+// active, the Issue has that label and no other Stage status label of the
+// Definition, whoever added it; with no active Stage it has none; once the
+// Attempt is COMPLETED it has the COMPLETED label (Q28), and once it is in
+// Human Handoff the Human Handoff label (Q12), of the repository's GitHub
+// settings at the Attempt's commit. Labels are matched as GitHub names
+// them, in any case.
+func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item repository.WorkItem) error {
+	attempt := item.Attempts[len(item.Attempts)-1]
+	restored, err := coordinator.restore(ctx, attempt.Definition)
+	if err != nil {
+		return err
+	}
+	var desired labelNames
+	for _, activation := range attempt.Activations {
+		if stage, found := restored.Stage(activation.Stage); found && activation.State == repository.ActivationActive && stage.StatusLabel() != "" {
+			desired = append(desired, stage.StatusLabel())
+		}
+	}
+	managed := labelNames(restored.StatusLabels())
+	if len(managed) == 0 && attempt.State == repository.AttemptActive {
+		return nil
+	}
+	reference, err := decodeSubject(item.Subject)
+	if err != nil {
+		return err
+	}
+	credential, err := coordinator.credential(ctx, reference.Repository)
+	if err != nil {
+		return err
+	}
+	issue := issueOf{coordinator: coordinator, credential: credential, reference: reference}
+	if attempt.State != repository.AttemptActive {
+		settings, err := coordinator.settings(ctx, credential, reference.Repository, attempt.SourceCommit)
+		if err != nil {
+			return err
+		}
+		label := settings.CompletedLabel
+		if attempt.State == repository.AttemptHumanHandoff {
+			label = settings.HumanHandoffLabel
+		}
+		desired, managed = append(desired, label), append(managed, label)
+	}
+	present, err := issue.labels(ctx)
+	if err != nil {
+		return err
+	}
+	// The managed labels are distinct in any case: Stage status labels
+	// are (Q19), and the binding rejects a Definition that names a
+	// projected label of the settings.
+	for _, label := range managed {
+		_, wanted := desired.find(label)
+		name, found := present.find(label)
+		switch {
+		case wanted && !found:
+			if err := issue.add(ctx, label); err != nil {
+				return err
+			}
+		case !wanted && found:
+			if err := issue.remove(ctx, name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

@@ -33,11 +33,16 @@ const (
 	maxRecordedError = 2000
 )
 
-// ProcessEffects runs the effects of at most one Work Item whose next
-// effect is due, in queue order, and reports whether it found one. An
-// effect that fails is recorded with its retry, or FAILED once its retries
-// are exhausted, and is no error of the worker; only a repository failure
-// is.
+// errPermanent marks the failure of an effect that no retry can cure, such
+// as a Turn submission for a Change Proposal that was replaced (Q20): the
+// effect FAILS at once, without its bounded retries.
+var errPermanent = errors.New("the failure is permanent")
+
+// ProcessEffects runs the effects and the projection job of at most one
+// Work Item that is due, and reports whether it found one. An effect that
+// fails is recorded with its retry, or FAILED once its retries are
+// exhausted or its failure is permanent, and is no error of the worker; only
+// a repository failure is.
 func (coordinator *Coordinator) ProcessEffects(ctx context.Context) (bool, error) {
 	due, err := coordinator.config.Repositories.WorkItems.DueEffects(ctx, coordinator.config.Now(), 1)
 	if err != nil || len(due) == 0 {
@@ -46,14 +51,20 @@ func (coordinator *Coordinator) ProcessEffects(ctx context.Context) (bool, error
 	return true, coordinator.drain(ctx, due[0])
 }
 
-// drain runs the Work Item's due effects in queue order until one fails,
-// none is due, or the queue is empty. The binding and the result
-// consumption drain the effects they queued at once, so the next Turn is
+// drain runs the Work Item's due projection job and its due effects in
+// queue order until nothing is due. The projection runs first whenever it
+// is due, so the Issue shows a change before the effects that follow it,
+// such as the next Turn's submission, take effect. The binding and the
+// result consumption drain what they queued at once, so the next Turn is
 // submitted without waiting for the effect worker.
 func (coordinator *Coordinator) drain(ctx context.Context, workItem string) error {
 	for range maxDrainedEffects {
+		projected, err := coordinator.runProjection(ctx, workItem)
+		if err != nil {
+			return err
+		}
 		ran, err := coordinator.runNextEffect(ctx, workItem)
-		if err != nil || !ran {
+		if err != nil || !ran && !projected {
 			return err
 		}
 	}
@@ -61,31 +72,33 @@ func (coordinator *Coordinator) drain(ctx context.Context, workItem string) erro
 }
 
 // runNextEffect claims the Work Item's next effect if it is due, runs it,
-// and records its result. ran reports whether it took effect.
+// and records its result. ran reports whether it claimed one.
 func (coordinator *Coordinator) runNextEffect(ctx context.Context, workItem string) (bool, error) {
 	item, effect, claimed, err := coordinator.claimEffect(ctx, workItem)
 	if err != nil || !claimed {
 		return false, err
 	}
-	failure := coordinator.tryEffect(ctx, item, effect)
+	failure := coordinator.tryClaimed(ctx, effect.ID, effect.ClaimedUntil, func(ctx context.Context) error {
+		return coordinator.runEffect(ctx, item, effect)
+	})
 	if err := coordinator.finishEffect(ctx, workItem, effect, failure); err != nil {
 		return false, err
 	}
-	return failure == nil, nil
+	return true, nil
 }
 
-// tryEffect runs one try of a claimed effect under a deadline that ends
+// tryClaimed runs one try of a claimed job under a deadline that ends
 // before the claim's lease does, measured on the coordinator's clock: a try
-// that outlived its lease would run at the same time as the next claim of the
-// effect by a concurrent drain.
-func (coordinator *Coordinator) tryEffect(ctx context.Context, item repository.WorkItem, effect repository.Effect) error {
-	left := effect.ClaimedUntil.Sub(coordinator.config.Now()) - effectLeaseMargin
+// that outlived its lease would run at the same time as the next claim of
+// the job by a concurrent drain.
+func (coordinator *Coordinator) tryClaimed(ctx context.Context, job string, claimedUntil time.Time, try func(context.Context) error) error {
+	left := claimedUntil.Sub(coordinator.config.Now()) - effectLeaseMargin
 	if left <= 0 {
-		return fmt.Errorf("the claim of effect %s ended before its try started", effect.ID)
+		return fmt.Errorf("the claim of %s ended before its try started", job)
 	}
 	tryCtx, cancel := context.WithTimeout(ctx, left)
 	defer cancel()
-	return coordinator.runEffect(tryCtx, item, effect)
+	return try(tryCtx)
 }
 
 // claimEffect claims the Work Item's next effect when it is due: its try
@@ -118,27 +131,45 @@ func (coordinator *Coordinator) claimEffect(ctx context.Context, workItem string
 }
 
 // finishEffect records the result of a claimed effect's try: DONE, a retry
-// with backoff, or FAILED once its tries are exhausted, which fails the
-// Work Item closed (Q14). A claim that another drain took over after its
-// lease records nothing.
+// with backoff, or FAILED once its tries are exhausted or its failure is
+// permanent (Q14). An effect that FAILED in an active Attempt moves the
+// Attempt to Human Handoff in the same write (Q12); in an Attempt that is
+// already handed off, it stops the queue and causes no second handoff. The
+// Attempt's completion completes the Attempt in the write that records it
+// DONE (Q28). A claim that another drain took over after its lease records
+// nothing.
 func (coordinator *Coordinator) finishEffect(ctx context.Context, workItem string, claimed repository.Effect, failure error) error {
 	for range staleRetries {
-		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
+		stored, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
 		if err != nil {
 			return fmt.Errorf("read Work Item %s: %w", workItem, err)
 		}
-		index := slices.IndexFunc(item.Effects, func(effect repository.Effect) bool { return effect.ID == claimed.ID })
-		if index < 0 || item.Effects[index].State != repository.EffectPending || item.Effects[index].Tries != claimed.Tries {
+		index := slices.IndexFunc(stored.Effects, func(effect repository.Effect) bool { return effect.ID == claimed.ID })
+		if index < 0 || stored.Effects[index].State != repository.EffectPending || stored.Effects[index].Tries != claimed.Tries {
 			return nil
 		}
+		item := stored.Clone()
 		now := coordinator.config.Now()
 		effect := &item.Effects[index]
+		attempt := &item.Attempts[effect.Attempt-1]
 		effect.ClaimedUntil = time.Time{}
 		switch {
 		case failure == nil:
 			effect.State, effect.FinishedAt = repository.EffectDone, now
-		case effect.Tries >= maxEffectTries:
+			if effect.Kind == effectCompleteAttempt && attempt.State == repository.AttemptActive {
+				attempt.State = repository.AttemptCompleted
+				requestProjection(&item)
+			}
+		case effect.Tries >= maxEffectTries || errors.Is(failure, errPermanent):
 			effect.State, effect.FinishedAt, effect.LastError = repository.EffectFailed, now, recordedError(failure)
+			if attempt.State == repository.AttemptActive {
+				restored, err := coordinator.restore(ctx, attempt.Definition)
+				if err != nil {
+					return err
+				}
+				failed := *effect
+				(&engine{item: &item, attempt: failed.Attempt - 1, definition: restored, stepBudget: coordinator.config.StepBudget}).handOff(effectFailure(failed), nil)
+			}
 		default:
 			effect.NotBefore, effect.LastError = now.Add(firstEffectRetry<<(effect.Tries-1)), recordedError(failure)
 		}
@@ -147,12 +178,13 @@ func (coordinator *Coordinator) finishEffect(ctx context.Context, workItem strin
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("record the result of effect %s: %w", effect.ID, err)
+			return fmt.Errorf("record the result of effect %s: %w", claimed.ID, err)
 		}
-		if effect.State == repository.EffectFailed {
-			coordinator.config.Logger.ErrorContext(ctx, "an effect of a Work Item exhausted its retries; the Work Item fails closed",
-				"work_item", workItem, "effect", effect.ID, "kind", effect.Kind, "tries", effect.Tries, "error", effect.LastError)
+		if failed := item.Effects[index]; failed.State == repository.EffectFailed {
+			coordinator.config.Logger.ErrorContext(ctx, "an effect of a Work Item failed for good; no later effect of its queue runs until its Attempt hands off for it",
+				"work_item", workItem, "effect", failed.ID, "kind", failed.Kind, "tries", failed.Tries, "error", failed.LastError)
 		}
+		coordinator.logChange(ctx, stored, item)
 		return nil
 	}
 	return fmt.Errorf("record the result of effect %s: %w", claimed.ID, repository.ErrStale)
@@ -172,6 +204,10 @@ func recordedError(err error) string {
 // it, a comment carries the Omnigrex marker of its idempotency key and is
 // never posted twice, and a Turn request is submitted under its fixed ID.
 func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.WorkItem, effect repository.Effect) error {
+	if effect.Kind == effectCompleteAttempt {
+		// The completion takes effect in the write that records it.
+		return nil
+	}
 	reference, err := decodeSubject(item.Subject)
 	if err != nil {
 		return err
@@ -188,67 +224,10 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 		return issue.removeLabel(ctx, effect.Value)
 	case definition.ActionComment:
 		return issue.comment(ctx, item.ID, effect.ID, effect.Value)
-	case effectProject:
-		return coordinator.project(ctx, issue, item, effect.Attempt)
 	case effectSubmitTurn:
 		return coordinator.submit(ctx, credential, item, effect)
 	}
 	return fmt.Errorf("the effect kind %s is unknown", effect.Kind)
-}
-
-// project projects an Attempt of the Work Item on its Issue, level-based
-// (Q19, decision 0069): while a Stage with a status label is active, the
-// Issue has that label and no other Stage status label of the Definition,
-// whoever added it; with no active Stage it has none; and once the Attempt
-// is COMPLETED it has the completed label of the repository's GitHub
-// settings at the Attempt's commit (Q28). Labels are matched as GitHub
-// names them, in any case.
-func (coordinator *Coordinator) project(ctx context.Context, issue issueOf, item repository.WorkItem, number int) error {
-	attempt := item.Attempts[number-1]
-	restored, err := coordinator.restore(ctx, attempt.Definition)
-	if err != nil {
-		return err
-	}
-	var desired labelNames
-	for _, activation := range attempt.Activations {
-		if stage, found := restored.Stage(activation.Stage); found && activation.State == repository.ActivationActive && stage.StatusLabel() != "" {
-			desired = append(desired, stage.StatusLabel())
-		}
-	}
-	managed := labelNames(restored.StatusLabels())
-	if attempt.State == repository.AttemptCompleted {
-		settings, err := coordinator.settings(ctx, issue.credential, issue.reference.Repository, attempt.SourceCommit)
-		if err != nil {
-			return err
-		}
-		desired = append(desired, settings.CompletedLabel)
-		managed = append(managed, settings.CompletedLabel)
-	}
-	if len(managed) == 0 {
-		return nil
-	}
-	present, err := issue.labels(ctx)
-	if err != nil {
-		return err
-	}
-	for index, label := range managed {
-		if _, seen := managed[:index].find(label); seen {
-			continue
-		}
-		_, wanted := desired.find(label)
-		name, found := present.find(label)
-		switch {
-		case wanted && !found:
-			if err := issue.add(ctx, label); err != nil {
-				return err
-			}
-		case !wanted && found:
-			if err := issue.remove(ctx, name); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }
 
 // labelNames are label names, which name GitHub labels in any case.
