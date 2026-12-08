@@ -631,9 +631,6 @@ ALTER TABLE ONLY public.agent_turn_slots
 ALTER TABLE ONLY public.agent_turn_slots
     ADD CONSTRAINT agent_turn_slots_pkey PRIMARY KEY (agent_turn_id);
 
-ALTER TABLE public.agent_turns
-    ADD CONSTRAINT agent_turns_active_result_route_check CHECK (((result_route IS NOT NULL) OR (NOT active))) NOT VALID;
-
 ALTER TABLE ONLY public.agent_turns
     ADD CONSTRAINT agent_turns_agent_session_id_execution_epoch_key UNIQUE (agent_session_id, execution_epoch);
 

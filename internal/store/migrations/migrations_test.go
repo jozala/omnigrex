@@ -2,6 +2,7 @@ package migrations
 
 import (
 	"crypto/sha256"
+	"errors"
 	"testing"
 	"testing/fstest"
 )
@@ -46,5 +47,38 @@ func TestDiscoverRejectsInvalidMigrationNamesAndDuplicateVersions(t *testing.T) 
 func TestEmbeddedMigrationsCanBeDiscovered(t *testing.T) {
 	if _, err := discover(Files); err != nil {
 		t.Fatalf("embedded migrations prevent orchestrator startup: %v", err)
+	}
+}
+
+// Any recorded migration with a legacy version and name is legacy history,
+// whatever its checksum, including a legacy build that never shipped; only the
+// exact embedded migration of that version is not.
+func TestLegacyHistoryIsRecognizedWhateverItsChecksum(t *testing.T) {
+	expected, err := discover(Files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clean := expected[0]
+	unshipped := sha256.Sum256([]byte("an unshipped legacy build"))
+	for name, history := range map[string][]recordedMigration{
+		"unshipped legacy baseline":            {{version: 1, name: "baseline", checksum: unshipped[:]}},
+		"clean baseline then unshipped legacy": {{version: clean.version, name: clean.name, checksum: clean.checksum[:]}, {version: 6, name: "planning", checksum: unshipped[:]}},
+		"unshipped last legacy migration":      {{version: 13, name: "turn_requests_and_result_receipts", checksum: unshipped[:]}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, allowPending := range []bool{true, false} {
+				if err := compareHistory(history, expected, allowPending); !errors.Is(err, ErrLegacyMigrationHistory) {
+					t.Fatalf("compareHistory(allowPending=%v) error = %v, want ErrLegacyMigrationHistory", allowPending, err)
+				}
+			}
+		})
+	}
+	if err := compareHistory([]recordedMigration{{version: clean.version, name: clean.name, checksum: clean.checksum[:]}}, expected, false); err != nil {
+		t.Fatalf("compareHistory(clean baseline) error = %v", err)
+	}
+	other := sha256.Sum256([]byte("another release"))
+	err = compareHistory([]recordedMigration{{version: 2, name: "coordinator", checksum: other[:]}}, expected, true)
+	if err == nil || errors.Is(err, ErrLegacyMigrationHistory) {
+		t.Fatalf("compareHistory(unknown non-legacy migration) error = %v, want a history mismatch that is not legacy", err)
 	}
 }
