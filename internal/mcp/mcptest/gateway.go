@@ -93,17 +93,18 @@ func GrantScope(now time.Time, roleID role.ID) Scope {
 
 // Policies is the Role Policy of the gateway fixtures, which serve the tool
 // set of Capabilities: the built-in Role Policy with the clarification group
-// for every Role and without complete_stage, which only the configurable
-// coordinator's Turn ports serve and its own tests cover. The built-in Role
-// Policy grants no clarification tool until V6 composes the group in
-// production.
+// for every Role, with the handoff tools (mcpgithub.HandoffTools), and without
+// complete_stage, which only the configurable coordinator's Turn ports serve
+// and its own tests cover. The built-in Role Policy grants no clarification
+// tool until V6 composes the group in production, and no handoff tool,
+// which only the test coordinator consumes.
 func Policies() role.PolicyCatalog {
 	builtin := role.BuiltinPolicyCatalog()
 	policies := make([]role.Policy, 0, len(builtin.Roles()))
 	for _, id := range builtin.Roles() {
 		policy, _ := builtin.Lookup(id)
 		tools := slices.DeleteFunc(slices.Clone(policy.MCPTools), func(tool string) bool { return tool == "complete_stage" })
-		policy.MCPTools = append(clarificationTools(), tools...)
+		policy.MCPTools = append(append(clarificationTools(), tools...), mcpgithub.HandoffTools(id)...)
 		policies = append(policies, policy)
 	}
 	catalog, err := role.NewPolicyCatalog(builtin.Roles(), policies)

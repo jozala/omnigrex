@@ -186,13 +186,49 @@ func nilDependency(value any) bool {
 	}
 }
 
+// HandoffTools are the handoff tools the provider serves a Role:
+// get_handoff, and the Developer's request_review. The configurable
+// coordinator consumes no handoff, so the built-in Role Policy grants
+// neither (Q4, Q5); a composition that consumes the handoffs they record
+// grants them explicitly.
+func HandoffTools(roleID role.ID) []string {
+	switch roleID {
+	case role.Developer:
+		return []string{mcp.ToolGetHandoff, mcp.ToolRequestReview}
+	case role.Reviewer:
+		return []string{mcp.ToolGetHandoff}
+	}
+	return nil
+}
+
+// handoffPolicies is the built-in Role Policy with every Role's handoff
+// tools: the policy of a composition that names none, under which the
+// provider authorizes every tool it serves a built-in Role. A production
+// composition names the built-in Role Policy itself.
+func handoffPolicies() role.PolicyCatalog {
+	builtin := role.BuiltinPolicyCatalog()
+	policies := make([]role.Policy, 0, len(builtin.Roles()))
+	for _, id := range builtin.Roles() {
+		policy, _ := builtin.Lookup(id)
+		policy.MCPTools = append(slices.Clone(policy.MCPTools), HandoffTools(id)...)
+		policies = append(policies, policy)
+	}
+	catalog, err := role.NewPolicyCatalog(builtin.Roles(), policies)
+	if err != nil {
+		panic(fmt.Sprintf("handoff Role Policy: %v", err))
+	}
+	return catalog
+}
+
+// NewProvider composes the provider. A configuration without Policies
+// authorizes the built-in Role Policy with the handoff tools.
 func NewProvider(config ProviderConfig) (*Provider, error) {
 	if nilDependency(config.GitHub) || nilDependency(config.Credentials) || nilDependency(config.Publisher) ||
 		nilDependency(config.Publications) || nilDependency(config.Workflow) {
 		return nil, ErrInvalidProviderConfiguration
 	}
 	if len(config.Policies.Roles()) == 0 {
-		config.Policies = role.BuiltinPolicyCatalog()
+		config.Policies = handoffPolicies()
 	}
 	if len(config.RoleCatalog.IDs()) == 0 {
 		config.RoleCatalog = role.BuiltinCatalog()
