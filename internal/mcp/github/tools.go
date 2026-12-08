@@ -377,7 +377,7 @@ var toolCatalog = []mcp.ToolDefinition{
 	{Name: mcp.ToolOpenPR, Description: "Open the scoped branch as a Pull Request linked to the Issue.", InputSchema: mcp.ObjectSchema(map[string]any{
 		"operation_id": mcp.OperationIDSchema(), "title": mcp.StringSchema(1, 256), "body": mcp.StringSchema(1, 65536),
 	}, "operation_id", "title", "body"), Class: mcp.MutationTool},
-	{Name: mcp.ToolRequestReview, Description: "Publish a concise handoff summary as a Pull Request comment, then record a durable handoff to the next Stage. Include changes, observed verification, and material limitations, also after requested changes. Do not duplicate the summary in a separate comment.", InputSchema: mcp.ObjectSchema(map[string]any{
+	{Name: mcp.ToolRequestReview, Description: "Publish a concise handoff summary as a Pull Request comment, then record it as a review request handoff for a coordinator that consumes one. Include changes, observed verification, and material limitations, also after requested changes. Do not duplicate the summary in a separate comment.", InputSchema: mcp.ObjectSchema(map[string]any{
 		"operation_id": mcp.OperationIDSchema(), "summary": publicationBodySchema(1),
 	}, "operation_id", "summary"), Class: mcp.MutationTool},
 	{Name: mcp.ToolSubmitReview, Description: "Submit a native review for the scoped Pull Request head.", InputSchema: mcp.ObjectSchema(map[string]any{
