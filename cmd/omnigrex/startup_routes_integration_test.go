@@ -111,6 +111,9 @@ func startupSettings(t *testing.T) config.Config {
 		"OMNIGREX_GITHUB_DEVELOPER_PRIVATE_KEY_FILE": filepath.Join(missing, "developer.pem"),
 		"OMNIGREX_GITHUB_REVIEWER_PRIVATE_KEY_FILE":  filepath.Join(missing, "reviewer.pem"),
 		"OMNIGREX_GITHUB_WEBHOOK_SECRET_FILE":        filepath.Join(missing, "webhook-secret"),
+		"OMNIGREX_PROVIDER_CREDENTIALS_FILE":         filepath.Join(missing, "provider.json"),
+		"OMNIGREX_PI_IMAGE":                          "registry.example/omnigrex/pi@sha256:" + strings.Repeat("a", 64),
+		"OMNIGREX_PI_PLATFORM":                       "linux/arm64",
 	}
 	settings, err := config.Load(func(name string) string { return environment[name] }, func(name string) (string, bool) {
 		value, found := environment[name]
@@ -166,8 +169,8 @@ INSERT INTO agent_sessions (
     id, agent_participant_id, session_number, runtime_session_id, runtime_profile_name,
     runtime_profile_version, runtime_profile_content_sha256, runtime_image_digest, runtime_state_path, status, runtime_capabilities
 )
-VALUES ($1, $2, 1, $1, 'pi-rpc', 'v2', $3, 'sha256:test', $4, 'ACTIVE', $5)`, session, participant, digest, statePath,
-		json.RawMessage(`{"history_replay":true,"session_continuation":true,"state_format":"pi-session/v3"}`)); err != nil {
+VALUES ($1, $2, 1, $6, 'pi-rpc', 'v2', $3, 'sha256:test', $4, 'ACTIVE', $5)`, session, participant, digest, statePath,
+		json.RawMessage(`{"history_replay":true,"session_continuation":true,"state_format":"pi-session/v3"}`), session); err != nil {
 		t.Fatalf("seed Agent Session: %v", err)
 	}
 	if _, err := database.TurnRequests().Submit(ctx, turnexecution.TurnRequest{
