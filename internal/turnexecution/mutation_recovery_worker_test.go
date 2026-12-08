@@ -704,7 +704,8 @@ func (job *recoveryJob) Recovery(_ context.Context, mutation mcp.MutationReserva
 		Scope: mcp.ToolScope{
 			AgentParticipantID: key.AssignmentID, AgentSessionID: key.AgentSessionID, AgentTurnID: key.AgentTurnID, ExecutionEpoch: key.ExecutionEpoch,
 		},
-		Ports: recoveryTurnPorts{authority: execution.TurnAuthority{Key: key}},
+		Ports:        recoveryTurnPorts{authority: execution.TurnAuthority{Key: key}},
+		AllowedTools: []string{recoveryHookedTool, recoveryUnhookedTool},
 	}, nil
 }
 
