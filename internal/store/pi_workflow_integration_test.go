@@ -829,7 +829,8 @@ type workflowQualificationGitHub struct {
 	branch, title, body string
 	issueID             int64
 	issueNumber         int64
-	comments            []githubapi.IssueComment
+	comments            map[int][]githubapi.IssueComment // by Issue or pull request number
+	commentCount        int
 	review              githubapi.Review
 	openCalls           int
 	reviewCalls         int
@@ -973,18 +974,33 @@ func (*workflowQualificationGitHub) GetCheckRunMetadata(context.Context, string,
 	return githubapi.CheckRun{}, errors.New("unexpected check metadata read")
 }
 
-func (g *workflowQualificationGitHub) CreateIssueComment(_ context.Context, _ string, _, _ string, _ int, request githubapi.CommentRequest) (githubapi.IssueComment, error) {
-	g.mutex.Lock()
-	defer g.mutex.Unlock()
-	comment := githubapi.IssueComment{ID: int64(1000 + len(g.comments)), NodeID: fmt.Sprint("IC_", len(g.comments)), HTMLURL: "https://github.com/owner/repo/issues/123#comment", Body: githubapi.JoinBodyParts(request.Body, request.Marker)}
-	g.comments = append(g.comments, comment)
-	return comment, nil
+func (g *workflowQualificationGitHub) CreateIssueComment(_ context.Context, _ string, _, _ string, number int, request githubapi.CommentRequest) (githubapi.IssueComment, error) {
+	return g.comment("issues", number, request), nil
 }
 
-func (g *workflowQualificationGitHub) ListIssueComments(context.Context, string, string, string, int) ([]githubapi.IssueComment, error) {
+// A pull request conversation comment is an issue comment on the pull
+// request's number, as on GitHub, so ListIssueComments of that number lists it.
+func (g *workflowQualificationGitHub) CreatePullRequestComment(_ context.Context, _ string, _, _ string, number int, request githubapi.CommentRequest) (githubapi.IssueComment, error) {
+	return g.comment("pull", number, request), nil
+}
+
+func (g *workflowQualificationGitHub) comment(kind string, number int, request githubapi.CommentRequest) githubapi.IssueComment {
 	g.mutex.Lock()
 	defer g.mutex.Unlock()
-	return append([]githubapi.IssueComment(nil), g.comments...), nil
+	if g.comments == nil {
+		g.comments = make(map[int][]githubapi.IssueComment)
+	}
+	id := int64(1000 + g.commentCount)
+	g.commentCount++
+	comment := githubapi.IssueComment{ID: id, NodeID: fmt.Sprint("IC_", id), HTMLURL: fmt.Sprintf("https://github.com/owner/repo/%s/%d#issuecomment-%d", kind, number, id), Body: githubapi.JoinBodyParts(request.Body, request.Marker)}
+	g.comments[number] = append(g.comments[number], comment)
+	return comment
+}
+
+func (g *workflowQualificationGitHub) ListIssueComments(_ context.Context, _, _, _ string, number int) ([]githubapi.IssueComment, error) {
+	g.mutex.Lock()
+	defer g.mutex.Unlock()
+	return append([]githubapi.IssueComment(nil), g.comments[number]...), nil
 }
 
 func (*workflowQualificationGitHub) ListReviewThreads(_ context.Context, credential, _, _ string, _ int) ([]githubapi.ReviewThread, error) {
