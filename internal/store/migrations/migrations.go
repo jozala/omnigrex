@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -37,6 +38,34 @@ type migration struct {
 	name     string
 	sql      string
 	checksum [sha256.Size]byte
+}
+
+// ErrLegacyMigrationHistory classifies a database migrated by the legacy
+// coordinator. Its schema is not upgraded: the cutover to this release is a
+// fresh install.
+var ErrLegacyMigrationHistory = errors.New("database holds the legacy coordinator migration history; this release has no migration path from legacy data, so the cutover is a fresh install on an empty database")
+
+// legacyHistory identifies every migration the legacy coordinator shipped by
+// its recorded version, name, and SHA-256 checksum.
+var legacyHistory = map[int64]struct{ name, checksum string }{
+	1:  {"baseline", "d60372f5dd419cb3516d1d4177e75dfffc9adad0b3a4ad898fdbfb2f892d3ba5"},
+	2:  {"subscription_prompt_evidence", "916421544ab4be353a207fdf117ebd9a1b7a26385cd3b06af147dfa1e7204bd3"},
+	3:  {"participant_handoff_provenance", "7cf8cfc48f724da9248b1e8b3466570de7c3eed97b56bd7e2a3a919acd94d6e3"},
+	4:  {"review_admission", "9e264c923eec6c089acc5f50eb0f6fc608d59a77bae1a8183189f8030b58835d"},
+	5:  {"work_item_collaboration", "1844a97e6495b12fa048758e9ee6df2e8bc7ab51538a75786d29ebafb8c7c7d1"},
+	6:  {"planning", "c231037b72b7cb307b16f645f63fc585b966c7932a10bc665e1bdedf20b0f239"},
+	7:  {"ci_qualified_admission", "4736169f5aff7276a643a3fe6f3a9fdfb5eaa5265d5551b9a802f45b76f845c0"},
+	8:  {"human_input_presentation", "12cabb08252bb944613c3e5b42af72e3e2b1a584a19083a863cd3f4d4e57f7c5"},
+	9:  {"github_label_write_obligations", "76c3a0fa6d6644aadc346aa16a17a25648b226c18d2f9eb21a1fc4bb56e2ecb6"},
+	10: {"closure_cancelled_recovery", "f421a8c9467e62c27a7ebe70fbd3ede3252a77b5d39d2a4c392f3101d212022f"},
+	11: {"live_result_protocol", "0a360ebddcd4f045e383ddd59ff96577356c754f3f674119d41327149b0eb816"},
+	12: {"recovery_result_publication", "b8166a8acc94cbbef0dd484ccee3a9be3153bb023bad93beebb7ea863567d3c5"},
+	13: {"turn_requests_and_result_receipts", "6e4507e23b313a62691c4770b4c7ce907348e85b613b3512c844503965283685"},
+}
+
+func legacyMigration(version int64, name string, checksum []byte) bool {
+	legacy, ok := legacyHistory[version]
+	return ok && legacy.name == name && hex.EncodeToString(checksum) == legacy.checksum
 }
 
 // Files contains the ordered SQL migrations bundled with the service.
@@ -150,20 +179,40 @@ type historySource interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }
 
+// checkHistory rejects legacy coordinator history before comparing the
+// recorded history with the expected prefix, so that a legacy database is
+// never reported as a checksum mismatch or changed.
 func checkHistory(ctx context.Context, source historySource, expected []migration, allowPending bool) error {
+	type recorded struct {
+		version  int64
+		name     string
+		checksum []byte
+	}
 	rows, err := source.Query(ctx, `SELECT version, name, checksum FROM schema_migrations ORDER BY version`)
 	if err != nil {
 		return fmt.Errorf("read migration history: %w", err)
 	}
-	defer rows.Close()
-	index := 0
+	var history []recorded
 	for rows.Next() {
-		var version int64
-		var name string
-		var checksum []byte
-		if err := rows.Scan(&version, &name, &checksum); err != nil {
+		var entry recorded
+		if err := rows.Scan(&entry.version, &entry.name, &entry.checksum); err != nil {
+			rows.Close()
 			return fmt.Errorf("scan migration history: %w", err)
 		}
+		history = append(history, entry)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read migration history: %w", err)
+	}
+	for _, entry := range history {
+		if legacyMigration(entry.version, entry.name, entry.checksum) {
+			return fmt.Errorf("%w (recorded %06d_%s.sql)", ErrLegacyMigrationHistory, entry.version, entry.name)
+		}
+	}
+	index := 0
+	for _, entry := range history {
+		version, name, checksum := entry.version, entry.name, entry.checksum
 		if index >= len(expected) {
 			return fmt.Errorf("database contains unknown migration %06d_%s.sql", version, name)
 		}
@@ -172,9 +221,6 @@ func checkHistory(ctx context.Context, source historySource, expected []migratio
 			return fmt.Errorf("migration %06d_%s.sql differs from recorded history; incompatible release baseline", migration.version, migration.name)
 		}
 		index++
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("read migration history: %w", err)
 	}
 	if !allowPending && index != len(expected) {
 		migration := expected[index]
