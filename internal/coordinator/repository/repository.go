@@ -29,6 +29,11 @@ var (
 	ErrStale = errors.New("stale revision")
 	// ErrInvalid reports a value or a change that breaks an invariant.
 	ErrInvalid = errors.New("invalid")
+	// ErrOutcomeUnknown reports a write whose commit outcome is unknown: it
+	// may or may not have been stored. A durable binding wraps it when, for
+	// example, the connection is lost during COMMIT; the caller must read the
+	// stored state again before it treats the write as failed.
+	ErrOutcomeUnknown = errors.New("write outcome unknown")
 )
 
 // Repositories are the coordinator's persistence ports. Both share one
@@ -154,7 +159,8 @@ type WorkItems interface {
 	// authority state; as execution.AuthorityFence requires, a Validate
 	// call before the write never stands in for that check. An authority
 	// that no longer holds stores nothing, and its error, which wraps
-	// execution.ErrAuthorityLost, is returned.
+	// execution.ErrAuthorityLost, is returned. A commit whose outcome is
+	// unknown is ErrOutcomeUnknown, as for every write.
 	SaveFenced(ctx context.Context, item WorkItem, fence execution.AuthorityFence) (WorkItem, error)
 }
 
