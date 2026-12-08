@@ -170,6 +170,3 @@ func validPath(value string) bool {
 	}
 	return true
 }
-
-// ValidPath reports whether value is a direct Markdown file under the Agent Profile directory.
-func ValidPath(value string) bool { return validPath(value) }

@@ -99,30 +99,3 @@ func TestInitialDevelopmentExplainsConditionalPRInspection(t *testing.T) {
 		}
 	}
 }
-
-func TestComposedGuidanceFingerprint(t *testing.T) {
-	// Independent SHA-256 vector: no credential-bearing launch config is hashed.
-	if got := agentinstructions.Fingerprint("abc"); got != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
-		t.Fatalf("fingerprint=%s", got)
-	}
-	if agentinstructions.Fingerprint("abc\n") == agentinstructions.Fingerprint("abc") {
-		t.Fatal("fingerprint does not cover exact bytes")
-	}
-}
-
-func TestPlatformOwnsHandoffCommunicationContractForEveryRole(t *testing.T) {
-	instructions, err := agentinstructions.Load("", role.BuiltinPolicyCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, stage := range []agentinstructions.Stage{{ID: "planning", Role: role.Planner}, {ID: "implementation", Role: role.Developer}, {ID: "review", Role: role.Reviewer}} {
-		id := stage.ID
-		policy, _ := role.BuiltinPolicyCatalog().Lookup(stage.Role)
-		text := instructions.Compose(policy, stage, "")
-		for _, want := range []string{"report_blocked", "6000 JSON-encoded bytes", "completed_work", "uncertainty", "Orchestrator supplies authoritative artifact/head association", "Omit unavailable fields rather than guessing"} {
-			if !strings.Contains(text, want) {
-				t.Errorf("%s missing %q", id, want)
-			}
-		}
-	}
-}

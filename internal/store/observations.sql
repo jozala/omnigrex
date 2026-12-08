@@ -19,6 +19,13 @@ WITH due_jobs AS MATERIALIZED (
       AND turn.active AND turn.status IN ('QUEUED', 'STARTING')
       AND turn.agent_session_id = session.id
       AND turn.control_revision = session.control_revision
+      AND job.max_attempts = 1
+      AND jsonb_typeof(job.payload) = 'object'
+      AND job.payload - ARRAY['agent_turn_id', 'agent_session_id', 'execution_epoch', 'control_revision']::text[] = '{}'::jsonb
+      AND job.payload->>'agent_turn_id' = turn.id::text
+      AND job.payload->>'agent_session_id' = session.id::text
+      AND job.payload->'execution_epoch' = to_jsonb(turn.execution_epoch)
+      AND job.payload->'control_revision' = to_jsonb(session.control_revision)
       AND turn.owner_id IS NULL AND turn.owner_token IS NULL AND turn.lease_expires_at IS NULL
     UNION ALL
     SELECT CASE job.kind WHEN 'STOP_STALE_RUNTIME' THEN 'runtime_cleanup' ELSE 'mutation_recovery' END,

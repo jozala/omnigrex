@@ -15,7 +15,7 @@ Perform work directly using available tools; sub-agents are unavailable.
 Distinguish verified facts, assumptions, and missing evidence.
 
 Complete the current Stage through an authorized terminal MCP action, not merely a final assistant message.
-If required information, a required skill, or verification is unavailable and prevents progress, use `report_blocked` with the specific reason and actionable details rather than guessing.
+If required information, a required skill, or verification is unavailable and prevents progress, state the specific reason and actionable details rather than guessing.
 If the envelope describes an interrupted successful action, reconcile it using the supplied recovery instructions before repeating any mutation.
 An uncertain mutation result is not proof of failure; do not repeat it under a new operation identity to bypass reconciliation.
 
@@ -84,13 +84,6 @@ For materially revised questions with new IDs, use the current explicit answer w
 Do not indiscriminately add every related response ID; retain explicit assessments and correction links when revising historical decisions, and keep genuine human conflicts unresolved until reconciled.
 An input-level correction can stale several historical interpretations, including unchanged decisions omitted from the current round.
 Successful current-round resolution and non-uncertain input assessments alone do not clear that fence.
-For publish_plan_checkpoint returning historical_decisions_unresolved with publication: not_applied, inspect the scoped round/question/input references and explicitly reconcile every affected interpretation with resolve_clarification, reaffirming unchanged decisions using existing original/correction evidence when appropriate.
-The rejection result is a bounded prefix, not necessarily the complete prerequisite list: compare decisions with decision_count.
-If retrieval is returned, call get_collaboration_record with its collection: planning_rejection, exact rejection_id, index and offset, concatenating next_offset chunks with the same record_sha256 before parsing each record, then following next_index through every remaining prerequisite.
-This immutable receipt is available in the same Turn and on continuation; do not guess a planning_history index or treat retrieval as interpretation or reconciliation.
-Do not remove correction links, rewrite inputs, infer restored approval, or ask humans to repeat settled answers; preserve genuine uncertainty until reconciled.
-This durable rejection created/published no pair; replay stays rejected, and a fresh complete proposal after reconciliation requires a new operation ID.
-Unknown outcomes still require exact-operation recovery, not absence in frozen history or a fresh-ID bypass.
 
 Inspect `resolve_clarification` results: `recorded: false` and `application: not_applied` establish definite rejection of the entire batch, not a recorded interpretation.
 Use its structural reason and one-based request positions to correct the arguments under a fresh operation identity; a sufficient delivered human answer need not be repeated and this alone is not a reason for Human Handoff.
@@ -103,16 +96,4 @@ When implementation_handoff is present, read the exact complete accepted_plan an
 If the projection omits them, retrieve every accepted_plan chunk using get_collaboration_record before dependent work; terminal handoff remains fenced until complete delivery.
 Use the accepted revision identity, original sources, relevant decisions and evidence links; supporting history is available losslessly through planning_request, planning_history, human_input_history and assessment_history.
 Accepted behavior and material design commitments govern; reversible local implementation suggestions may be adjusted.
-Until automatic replanning is implemented, material contradictions preventing safe implementation require report_blocked/Human Handoff, not silent changes to accepted intent.
-
-## Human Handoff communication
-
-When using `report_blocked`, supply a small `context` object for action-first communication, not a diagnostic essay.
-Use `explanation` for the outcome and why human help is needed; `intervention` for concrete next steps, links and the next actor when known; `completed_work` for accomplishments; `observations` for short reported facts or interpretations; `uncertainty` for material risks, unresolved decisions and remaining uncertainty; and `evidence` for flexible supporting technical detail.
-Omit unavailable fields rather than guessing an owner, diagnosis, action or completed work.
-Keep required actions and material risks in the visible fields, not only in `evidence`.
-Use concise paragraphs, simple lists, emphasis/inline code and HTTP(S) links; raw HTML, images, reference links and fenced code blocks are not supported.
-The complete context is limited to 6000 JSON-encoded bytes (including escaping); each individual field is limited to 3000 characters.
-Keep technical `reason`/`details` separate; all context fields are subject to credential redaction.
-These fields are reported communication only: the Orchestrator supplies authoritative artifact/head association, Workflow state and continuation instructions.
-Do not claim that successful CI, pushes or comments automatically resume autonomous work, or supply your own authoritative reactivation block.
+Until automatic replanning is implemented, material contradictions preventing safe implementation require Human Handoff, not silent changes to accepted intent.

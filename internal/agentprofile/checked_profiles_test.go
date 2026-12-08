@@ -31,16 +31,9 @@ func TestCheckedInRepositoryProfilesUseProductionParser(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read %s: %v", path, err)
 		}
-		profile, err := agentprofile.Parse(path, content, role.BuiltinPolicyCatalog())
+		_, err = agentprofile.Parse(path, content, role.BuiltinPolicyCatalog())
 		if err != nil {
 			t.Fatalf("checked-in Profile %s rejected: %v", path, err)
-		}
-		decoded, err := agentprofile.DecodeSnapshot(profile.CanonicalJSON(), role.BuiltinPolicyCatalog())
-		if err != nil {
-			t.Fatalf("checked-in Profile %s snapshot rejected: %v", path, err)
-		}
-		if decoded.Thinking() != profile.Thinking() || string(decoded.CanonicalJSON()) != string(profile.CanonicalJSON()) {
-			t.Fatalf("checked-in Profile %s snapshot changed thinking %q to %q", path, profile.Thinking(), decoded.Thinking())
 		}
 		count++
 	}

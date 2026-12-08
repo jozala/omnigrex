@@ -24,7 +24,7 @@ func TestValidThinkingAcceptsNativeMaxVocabulary(t *testing.T) {
 	}
 }
 
-func TestPiThinkingMaxSurvivesParseCanonicalAndSnapshot(t *testing.T) {
+func TestPiThinkingMaxSurvivesParseAndCanonicalJSON(t *testing.T) {
 	base := "---\nname: developer\nrole: DEVELOPER\nruntime: pi-rpc/v2\nmodel: openai/o4-mini\nthinking: high\npermissions:\n  read: allow\n---\nImplement carefully.\n"
 	content := []byte(strings.Replace(base, "thinking: high\n", "thinking: max\n", 1))
 	p, err := agentprofile.Parse(".omnigrex/team/developer.md", content, role.BuiltinPolicyCatalog())
@@ -36,13 +36,6 @@ func TestPiThinkingMaxSurvivesParseCanonicalAndSnapshot(t *testing.T) {
 	}
 	if !strings.Contains(string(p.CanonicalJSON()), `"thinking":"max"`) {
 		t.Fatalf("canonical JSON does not preserve max: %s", p.CanonicalJSON())
-	}
-	decoded, err := agentprofile.DecodeSnapshot(p.CanonicalJSON(), role.BuiltinPolicyCatalog())
-	if err != nil {
-		t.Fatalf("DecodeSnapshot(max) error = %v", err)
-	}
-	if decoded.Thinking() != "max" || string(decoded.CanonicalJSON()) != string(p.CanonicalJSON()) {
-		t.Fatalf("snapshot round trip changed max: %q %s", decoded.Thinking(), decoded.CanonicalJSON())
 	}
 }
 
@@ -77,18 +70,8 @@ func TestPiThinkingVocabularyRoundTripsWithoutAliasing(t *testing.T) {
 		if p.Thinking() != level {
 			t.Fatalf("Thinking() = %q, want %q", p.Thinking(), level)
 		}
-		decoded, err := agentprofile.DecodeSnapshot(p.CanonicalJSON(), role.BuiltinPolicyCatalog())
-		if err != nil {
-			t.Fatalf("DecodeSnapshot(%q) error = %v", level, err)
-		}
-		if decoded.Thinking() != level {
-			t.Fatalf("snapshot Thinking() = %q, want %q", decoded.Thinking(), level)
-		}
-		if level == "max" && (decoded.Thinking() == "xhigh" || decoded.Thinking() == "high") {
-			t.Fatalf("max was aliased to %q", decoded.Thinking())
-		}
-		if level == "xhigh" && decoded.Thinking() == "max" {
-			t.Fatalf("xhigh was aliased to max")
+		if !strings.Contains(string(p.CanonicalJSON()), `"thinking":"`+level+`"`) {
+			t.Fatalf("canonical JSON aliased %q: %s", level, p.CanonicalJSON())
 		}
 	}
 }

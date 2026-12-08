@@ -146,9 +146,3 @@ func budgetSignal(ctx context.Context, name, role string) {
 	counter, _ := otel.Meter(Scope).Int64Counter(name, metric.WithUnit("{turn}"))
 	counter.Add(ctx, 1, metric.WithAttributes(attribute.String("role", role)))
 }
-
-// RecordBudgetHandoff records successfully settled incomplete-work handoffs,
-// never summary entry or speculative outcome reconciliation.
-func RecordBudgetHandoff(ctx context.Context, role string) {
-	budgetSignal(ctx, "omnigrex.agent_turn.budget_handoffs", budgetRole(role))
-}

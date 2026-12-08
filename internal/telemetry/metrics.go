@@ -74,7 +74,7 @@ func applicationMetricView(instrument sdkmetric.Instrument) (sdkmetric.Stream, b
 	case "omnigrex.agent_turn.budget_observations":
 		stream.Aggregation = sdkmetric.AggregationDefault{}
 		stream.AttributeFilter = attribute.NewAllowKeysFilter("role", "budget_mode", "completeness", "termination")
-	case "omnigrex.agent_turn.budget_summary", "omnigrex.agent_turn.budget_handoffs":
+	case "omnigrex.agent_turn.budget_summary":
 		stream.Aggregation = sdkmetric.AggregationDefault{}
 		stream.AttributeFilter = attribute.NewAllowKeysFilter("role")
 	case "omnigrex.operation.duration":

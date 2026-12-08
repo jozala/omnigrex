@@ -68,13 +68,6 @@ func StartOperation(ctx context.Context, name OperationName, attrs ...attribute.
 	return ctx, op
 }
 
-// OperationIs allows a shared reconciliation boundary to join its caller-owned
-// attempt without creating duplicate spans for the same logical operation.
-func OperationIs(ctx context.Context, name OperationName) bool {
-	op, ok := ctx.Value(operationKey{}).(*Operation)
-	return ok && op.name == name
-}
-
 // SetOutcome accepts only code-defined categories, never external error text.
 func SetOutcome(ctx context.Context, outcome Outcome, category string) {
 	if op, ok := ctx.Value(operationKey{}).(*Operation); ok {

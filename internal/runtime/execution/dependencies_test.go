@@ -21,11 +21,10 @@ func TestCoreDependencyGraphDoesNotReachExecutionImplementations(t *testing.T) {
 	for _, target := range []struct{ os, arch string }{{"darwin", "arm64"}, {"linux", "amd64"}, {"linux", "arm64"}} {
 		for _, tags := range []string{"", "integration", "microsandbox", "integration,microsandbox"} {
 			command := exec.Command("go", "list", "-deps", "-json", "-tags="+tags,
-				"github.com/jozala/omnigrex/internal/agentturn", "github.com/jozala/omnigrex/internal/turnexecution",
-				"github.com/jozala/omnigrex/internal/workflow", "github.com/jozala/omnigrex/internal/workflowaction",
-				"github.com/jozala/omnigrex/internal/store",
+				"github.com/jozala/omnigrex/internal/turnexecution", "github.com/jozala/omnigrex/internal/store",
 				"github.com/jozala/omnigrex/internal/runtime/execution", "github.com/jozala/omnigrex/internal/runtime/agent",
 				"github.com/jozala/omnigrex/internal/runtime/session", "github.com/jozala/omnigrex/internal/mcp",
+				"github.com/jozala/omnigrex/internal/mcp/toolset",
 				"github.com/jozala/omnigrex/internal/retention", "github.com/jozala/omnigrex/internal/workspace")
 			command.Env = append(os.Environ(), "GOOS="+target.os, "GOARCH="+target.arch, "CGO_ENABLED=0")
 			output, err := command.Output()
@@ -49,18 +48,18 @@ func TestCoreDependencyGraphDoesNotReachExecutionImplementations(t *testing.T) {
 }
 
 // Neutral Session coordination and the Pi adapter must not reach concrete
-// persistence, the legacy Workflow, or GitHub clients. The execution owner
-// constructs the Session coordinator around a Pi connection, so Pi does not
-// depend on Session coordination at all. Fixture composition roots under
-// internal/runtime/pi are separate packages and are not part of this graph.
-func TestSessionAndPiGraphsDoNotReachStoreWorkflowOrSessionOwner(t *testing.T) {
+// persistence or GitHub clients. The execution owner constructs the Session
+// coordinator around a Pi connection, so Pi does not depend on Session
+// coordination at all. Fixture composition roots under internal/runtime/pi are
+// separate packages and are not part of this graph.
+func TestSessionAndPiGraphsDoNotReachStoreGitHubOrSessionOwner(t *testing.T) {
 	const internal = "github.com/jozala/omnigrex/internal/"
 	forbidden := map[string][]string{
-		internal + "runtime/session": {internal + "store", internal + "workflow", internal + "github"},
+		internal + "runtime/session": {internal + "store", internal + "github"},
 		internal + "runtime/pi":      {internal + "store", internal + "runtime/session", internal + "github"},
 	}
 	// Application Profile and instruction composition stay with the execution
-	// owner and the legacy launch materializer, never Session coordination.
+	// owner and the launch materializer, never Session coordination.
 	forbidden[internal+"runtime/session"] = append(forbidden[internal+"runtime/session"],
 		internal+"agentinstructions", internal+"agentprofile", internal+"role", internal+"runtime/profile")
 	reported := map[string]bool{}
@@ -174,8 +173,8 @@ func boundaryImportForbidden(owner, dependency string) bool {
 		return true
 	}
 	// Session coordination is built on neutral authority ports, never on the
-	// concrete Store or legacy Workflow types.
-	if packageFamily(owner, "runtime/session") && (packageFamily(dependency, internal+"store") || packageFamily(dependency, internal+"workflow")) {
+	// concrete Store.
+	if packageFamily(owner, "runtime/session") && packageFamily(dependency, internal+"store") {
 		return true
 	}
 	// Session coordination never interprets application Profiles, Role
@@ -198,32 +197,34 @@ func boundaryImportForbidden(owner, dependency string) bool {
 	return mcpBoundaryImportForbidden(owner, dependency)
 }
 
-// Phase-one plan sections 5, 8, and 11.5 as delivered by slice S5. The generic
-// MCP gateway core (the internal/mcp package itself) does not import the
-// Workflow domain, its capability-group children, or either ledger binding.
-// The reusable clarification group does not import GitHub providers or
-// legacy-Workflow tools, and GitHub providers do not import legacy-Workflow
-// tools. The memory ledger binding has no Workflow, Store, or GitHub
-// dependency. Slice S7a adds the rest of WP3: the generic core imports
-// neither GitHub clients, the concrete Store, nor application Profile or
-// instruction composition. Slice S11 adds Role Policy: the generic core and
-// the memory ledger check an explicit compiled grant against registered
-// capabilities and never see a Role; the legacy registrar and the GitHub
-// providers apply Role Policy. Adapters such as legacyworkflow and the GitHub
-// providers are checked as adapters.
+// MCP capability-group direction. The generic MCP gateway core (the
+// internal/mcp package itself) imports none of its capability-group children,
+// the tool set composition, GitHub clients, the concrete Store, application
+// Profile or instruction composition, or Role Policy: it checks an explicit
+// compiled grant against registered capabilities and never sees a Role. The
+// reusable clarification group does not import GitHub clients or the GitHub
+// capability group. The memory ledger binding has no Store, GitHub, or Role
+// dependency and imports no other capability group. The GitHub capability
+// group applies Role Policy and may use GitHub clients and the Store as an
+// adapter. internal/mcp/toolset composes the production tool set from the
+// clarification and GitHub groups; no group or the core imports it back, and
+// it composes groups only, so it imports no Store, GitHub client, Role Policy,
+// or execution backend itself.
 func mcpBoundaryImportForbidden(owner, dependency string) bool {
 	const internal = "github.com/jozala/omnigrex/internal/"
 	var forbidden []string
 	switch {
 	case owner == "mcp":
-		forbidden = []string{"workflow", "mcp/legacyworkflow", "mcp/clarification", "mcp/github", "mcp/memoryledger",
+		forbidden = []string{"mcp/clarification", "mcp/github", "mcp/memoryledger", "mcp/toolset",
 			"github", "store", "agentprofile", "agentinstructions", "role"}
 	case packageFamily(owner, "mcp/clarification"):
-		forbidden = []string{"github", "mcp/github", "mcp/legacyworkflow"}
+		forbidden = []string{"github", "mcp/github", "mcp/toolset"}
 	case packageFamily(owner, "mcp/github"):
-		forbidden = []string{"mcp/legacyworkflow"}
+		forbidden = []string{"mcp/toolset"}
 	case packageFamily(owner, "mcp/memoryledger"):
-		forbidden = []string{"workflow", "store", "github", "mcp/legacyworkflow", "mcp/clarification", "mcp/github", "role"}
+		forbidden = []string{"store", "github", "mcp/clarification", "mcp/github", "mcp/toolset", "role"}
+	case packageFamily(owner, "mcp/toolset"):
+		forbidden = []string{"store", "github", "role", "runtime/docker", "runtime/microsandbox"}
 	}
 	for _, family := range forbidden {
 		if packageFamily(dependency, internal+family) {
@@ -234,16 +235,18 @@ func mcpBoundaryImportForbidden(owner, dependency string) bool {
 }
 
 // The import rules above are vacuous for packages that do not exist, so prove
-// the S5 packages exist and that no build context lets the generic gateway,
-// the reusable clarification group, or the memory ledger reach
-// legacy-Workflow tools transitively.
+// the capability groups and the tool set composition exist and that no build
+// context lets the generic gateway, a capability group, or the memory ledger
+// reach a sibling group or the tool set composition transitively against the
+// dependency direction.
 func TestMCPCapabilityGroupsExistAndKeepTheirDependencyDirection(t *testing.T) {
 	const module = "github.com/jozala/omnigrex/internal/"
 	forbidden := map[string][]string{
-		"mcp":                {"mcp/legacyworkflow", "mcp/clarification", "mcp/memoryledger"},
-		"mcp/clarification":  {"mcp/legacyworkflow", "mcp/github"},
-		"mcp/legacyworkflow": nil,
-		"mcp/memoryledger":   {"mcp/legacyworkflow", "mcp/clarification", "mcp/github"},
+		"mcp":               {"mcp/clarification", "mcp/github", "mcp/memoryledger", "mcp/toolset"},
+		"mcp/clarification": {"mcp/github", "mcp/toolset"},
+		"mcp/github":        {"mcp/toolset"},
+		"mcp/memoryledger":  {"mcp/clarification", "mcp/github", "mcp/toolset"},
+		"mcp/toolset":       nil,
 	}
 	for _, target := range []struct{ os, arch string }{{"darwin", "arm64"}, {"linux", "amd64"}} {
 		for _, tags := range []string{"", "integration"} {
@@ -279,8 +282,8 @@ func TestMCPCapabilityGroupsExistAndKeepTheirDependencyDirection(t *testing.T) {
 
 // Phase-one plan sections 8 and 8.3: TokenScope validation, backend scope,
 // publication identity, and runtime provider authentication in the generic
-// gateway must not parse the raw stored application Profile. Legacy adapters
-// supply validated values instead.
+// gateway must not parse the raw stored application Profile. Adapters and
+// composition supply validated values instead.
 func TestGenericMCPGatewayDoesNotParseTheRawApplicationProfile(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join("..", "..", "mcp", "*.go"))
 	if err != nil {
@@ -326,10 +329,10 @@ func TestBoundaryRulesRejectLeakageAndPermitOwnedComposition(t *testing.T) {
 		owner, dependency string
 		forbidden         bool
 	}{
-		{"agentturn", "github.com/moby/moby/api/types/container", true},
+		{"turnexecution", "github.com/moby/moby/api/types/container", true},
 		{"runtime/pi", "github.com/superradcompany/microsandbox/sdk/go", true},
 		{"runtime/execution", "github.com/jozala/omnigrex/internal/store", true},
-		{"workflow", "github.com/jozala/omnigrex/internal/runtime/pi", true},
+		{"profilelaunch", "github.com/jozala/omnigrex/internal/runtime/pi", true},
 		{"runtime/composition", "github.com/jozala/omnigrex/internal/runtime/pi", false},
 		{"runtime/docker", "github.com/moby/moby/client", false},
 		{"runtime/execution", "github.com/jozala/omnigrex/internal/uuidtext", false},
@@ -339,31 +342,36 @@ func TestBoundaryRulesRejectLeakageAndPermitOwnedComposition(t *testing.T) {
 		{"runtime/pi", "github.com/jozala/omnigrex/internal/runtime/pi/protocol", false},
 		{"runtime/agent", "github.com/jozala/omnigrex/internal/runtime/dockerish", true},
 		{"workspace", "github.com/jozala/omnigrex/internal/runtime/dockerish", false},
-		{"mcp", "github.com/jozala/omnigrex/internal/workflow", true},
-		{"mcp", "github.com/jozala/omnigrex/internal/mcp/legacyworkflow", true},
 		{"mcp", "github.com/jozala/omnigrex/internal/mcp/clarification", true},
 		{"mcp", "github.com/jozala/omnigrex/internal/mcp/github", true},
 		{"mcp", "github.com/jozala/omnigrex/internal/mcp/memoryledger", true},
+		{"mcp", "github.com/jozala/omnigrex/internal/mcp/toolset", true},
 		{"mcp", "github.com/jozala/omnigrex/internal/role", true},
 		{"mcp/memoryledger", "github.com/jozala/omnigrex/internal/role", true},
-		{"mcp/legacyworkflow", "github.com/jozala/omnigrex/internal/role", false},
 		{"mcp/github", "github.com/jozala/omnigrex/internal/role", false},
 		{"mcp", "github.com/jozala/omnigrex/internal/runtime/execution", false},
 		{"mcp/clarification", "github.com/jozala/omnigrex/internal/github", true},
 		{"mcp/clarification", "github.com/jozala/omnigrex/internal/mcp/github", true},
-		{"mcp/clarification", "github.com/jozala/omnigrex/internal/mcp/legacyworkflow", true},
+		{"mcp/clarification", "github.com/jozala/omnigrex/internal/mcp/toolset", true},
 		{"mcp/clarification", "github.com/jozala/omnigrex/internal/collaboration", false},
 		{"mcp/clarification", "github.com/jozala/omnigrex/internal/mcp", false},
-		{"mcp/github", "github.com/jozala/omnigrex/internal/mcp/legacyworkflow", true},
+		{"mcp/github", "github.com/jozala/omnigrex/internal/mcp/toolset", true},
 		{"mcp/memoryledger", "github.com/jozala/omnigrex/internal/store", true},
-		{"mcp/memoryledger", "github.com/jozala/omnigrex/internal/workflow", true},
+		{"mcp/memoryledger", "github.com/jozala/omnigrex/internal/mcp/clarification", true},
+		{"mcp/memoryledger", "github.com/jozala/omnigrex/internal/mcp/toolset", true},
 		{"mcp/memoryledger", "github.com/jozala/omnigrex/internal/mcp", false},
-		{"mcp/legacyworkflow", "github.com/jozala/omnigrex/internal/workflow", false},
-		{"mcp/legacyworkflow", "github.com/jozala/omnigrex/internal/store", false},
-		{"mcp/legacyworkflow", "github.com/jozala/omnigrex/internal/collaboration", false},
+		{"mcp/toolset", "github.com/jozala/omnigrex/internal/store", true},
+		{"mcp/toolset", "github.com/jozala/omnigrex/internal/store/migrations", true},
+		{"mcp/toolset", "github.com/jozala/omnigrex/internal/github", true},
+		{"mcp/toolset", "github.com/jozala/omnigrex/internal/role", true},
+		{"mcp/toolset", "github.com/jozala/omnigrex/internal/runtime/docker", true},
+		{"mcp/toolset", "github.com/jozala/omnigrex/internal/runtime/microsandbox", true},
+		{"mcp/toolset", "github.com/moby/moby/client", true},
+		{"mcp/toolset", "github.com/jozala/omnigrex/internal/mcp", false},
+		{"mcp/toolset", "github.com/jozala/omnigrex/internal/mcp/clarification", false},
+		{"mcp/toolset", "github.com/jozala/omnigrex/internal/mcp/github", false},
 		{"runtime/session", "github.com/jozala/omnigrex/internal/store", true},
 		{"runtime/session", "github.com/jozala/omnigrex/internal/store/migrations", true},
-		{"runtime/session", "github.com/jozala/omnigrex/internal/workflow", true},
 		{"runtime/session", "github.com/jozala/omnigrex/internal/runtime/execution", false},
 		{"runtime/session", "github.com/jozala/omnigrex/internal/agentinstructions", true},
 		{"runtime/session", "github.com/jozala/omnigrex/internal/agentprofile", true},
@@ -374,8 +382,7 @@ func TestBoundaryRulesRejectLeakageAndPermitOwnedComposition(t *testing.T) {
 		{"runtime/pi", "github.com/jozala/omnigrex/internal/runtime/session", true},
 		{"runtime/pi", "github.com/jozala/omnigrex/internal/runtime/agent", false},
 		{"runtime/pi/fixture", "github.com/jozala/omnigrex/internal/store", false},
-		{"agentturn", "github.com/jozala/omnigrex/internal/runtime/session", false},
-		{"agentturn", "github.com/jozala/omnigrex/internal/store", false},
+		{"store", "github.com/jozala/omnigrex/internal/runtime/session", false},
 		{"mcp", "github.com/jozala/omnigrex/internal/github", true},
 		{"mcp", "github.com/jozala/omnigrex/internal/store", true},
 		{"mcp", "github.com/jozala/omnigrex/internal/store/migrations", true},
@@ -385,7 +392,6 @@ func TestBoundaryRulesRejectLeakageAndPermitOwnedComposition(t *testing.T) {
 		{"mcp/github", "github.com/jozala/omnigrex/internal/github", false},
 		{"mcp/github", "github.com/jozala/omnigrex/internal/store", false},
 		{"mcp/github", "github.com/jozala/omnigrex/internal/mcp", false},
-		{"mcp/legacyworkflow", "github.com/jozala/omnigrex/internal/mcp/github", false},
 		{"mcp/memoryledger", "github.com/jozala/omnigrex/internal/github", true},
 	} {
 		if got := boundaryImportForbidden(tc.owner, tc.dependency); got != tc.forbidden {
@@ -394,28 +400,25 @@ func TestBoundaryRulesRejectLeakageAndPermitOwnedComposition(t *testing.T) {
 	}
 }
 
-// Phase-one plan sections 5, 8, WP3 exit, and 11.5 as delivered by slice S7a:
-// once the GitHub capability providers live in internal/mcp/github, no build
-// context lets the generic gateway core reach GitHub clients, the concrete
-// Store, the Workflow domain, application Profile or instruction composition,
-// or any of its capability-group children. The reusable clarification group
-// no longer reaches GitHub clients through the core, and the memory ledger
-// binding no longer reaches Store, Workflow, or GitHub through it. The GitHub
-// providers exist and do not reach legacy-Workflow tools; they may still reach
-// legacy Store state, which the plan records as phase-two debt. Slice S11
-// adds Role Policy to the families the generic core and the memory ledger
-// must not reach.
-func TestMCPGenericCoreAndReusableGroupsDoNotReachGitHubOrLegacyState(t *testing.T) {
+// No build context lets the generic gateway core reach GitHub clients, the
+// concrete Store, application Profile or instruction composition, Role Policy,
+// any of its capability-group children, or the tool set composition. The
+// reusable clarification group does not reach GitHub clients or the GitHub
+// group through the core, and the memory ledger binding does not reach Store,
+// GitHub, Role Policy, or another group through it. The GitHub capability
+// group may reach GitHub clients and the Store as an adapter, but never the
+// tool set composition that consumes it.
+func TestMCPGenericCoreAndReusableGroupsDoNotReachGitHubOrApplicationState(t *testing.T) {
 	const module = "github.com/jozala/omnigrex/internal/"
 	rules := []struct {
 		root     string
 		families []string
 	}{
-		{"mcp", []string{"github", "store", "workflow", "agentprofile", "agentinstructions", "role",
-			"mcp/github", "mcp/legacyworkflow", "mcp/clarification", "mcp/memoryledger"}},
-		{"mcp/clarification", []string{"github", "mcp/github", "mcp/legacyworkflow"}},
-		{"mcp/memoryledger", []string{"github", "store", "workflow", "role", "mcp/github", "mcp/legacyworkflow", "mcp/clarification"}},
-		{"mcp/github", []string{"mcp/legacyworkflow"}},
+		{"mcp", []string{"github", "store", "agentprofile", "agentinstructions", "role",
+			"mcp/github", "mcp/clarification", "mcp/memoryledger", "mcp/toolset"}},
+		{"mcp/clarification", []string{"github", "mcp/github", "mcp/toolset"}},
+		{"mcp/memoryledger", []string{"github", "store", "role", "mcp/github", "mcp/clarification", "mcp/toolset"}},
+		{"mcp/github", []string{"mcp/toolset"}},
 	}
 	reported := map[string]bool{}
 	for _, target := range []struct{ os, arch string }{{"darwin", "arm64"}, {"linux", "amd64"}, {"linux", "arm64"}} {
@@ -497,15 +500,15 @@ func TestGenericMCPCoreNoLongerDeclaresTheTemporaryGitHubToolPath(t *testing.T) 
 	}
 }
 
-// The Pi adapter consumes checked neutral launch inputs: the legacy launch
-// materializer, not Pi, interprets Workflow Stages and Purposes, decodes the
-// application Agent Profile, applies Role Policy, and composes instructions.
+// The Pi adapter consumes checked neutral launch inputs: the launch
+// materializer (internal/profilelaunch), not Pi, decodes the application Agent
+// Profile, applies Role Policy, and composes instructions.
 // The per-launch input carrier it shares with the execution owner is held to
 // the same rule. Runtime Profiles stay available to Pi, which compiles their
 // process contract. Fixture composition roots are separate packages.
 func TestPiAndLaunchInputGraphsDoNotReachApplicationComposition(t *testing.T) {
 	const internal = "github.com/jozala/omnigrex/internal/"
-	application := []string{internal + "store", internal + "workflow", internal + "github", internal + "agentprofile", internal + "agentinstructions", internal + "role"}
+	application := []string{internal + "store", internal + "github", internal + "agentprofile", internal + "agentinstructions", internal + "role"}
 	forbidden := map[string][]string{
 		internal + "runtime/pi":         append(slices.Clone(application), internal+"runtime/session"),
 		internal + "runtime/turnlaunch": append(slices.Clone(application), internal+"runtime/session"),
@@ -555,7 +558,7 @@ func launchInputImportForbidden(owner, dependency string) bool {
 	if owner != "runtime/pi" && owner != "runtime/turnlaunch" {
 		return false
 	}
-	for _, family := range []string{"store", "workflow", "github", "agentprofile", "agentinstructions", "role", "runtime/session"} {
+	for _, family := range []string{"store", "github", "agentprofile", "agentinstructions", "role", "runtime/session"} {
 		if packageFamily(dependency, internal+family) {
 			return true
 		}
@@ -597,12 +600,11 @@ func TestLaunchInputRulesRejectApplicationCompositionAndPermitFixtures(t *testin
 		owner, dependency string
 		forbidden         bool
 	}{
-		{"runtime/pi", "github.com/jozala/omnigrex/internal/workflow", true},
 		{"runtime/pi", "github.com/jozala/omnigrex/internal/agentprofile", true},
 		{"runtime/pi", "github.com/jozala/omnigrex/internal/agentinstructions", true},
 		{"runtime/pi", "github.com/jozala/omnigrex/internal/role", true},
 		{"runtime/pi", "github.com/jozala/omnigrex/internal/store", true},
-		{"runtime/turnlaunch", "github.com/jozala/omnigrex/internal/workflow", true},
+		{"runtime/turnlaunch", "github.com/jozala/omnigrex/internal/store", true},
 		{"runtime/turnlaunch", "github.com/jozala/omnigrex/internal/role", true},
 		{"runtime/turnlaunch", "github.com/jozala/omnigrex/internal/agentinstructions", true},
 		{"runtime/turnlaunch", "github.com/jozala/omnigrex/internal/runtime/session", true},
@@ -613,7 +615,7 @@ func TestLaunchInputRulesRejectApplicationCompositionAndPermitFixtures(t *testin
 		{"runtime/turnlaunch", "github.com/jozala/omnigrex/internal/runtime/agent", false},
 		{"runtime/pi/fixture", "github.com/jozala/omnigrex/internal/role", false},
 		{"runtime/pi/fixture", "github.com/jozala/omnigrex/internal/agentprofile", false},
-		{"agentturn", "github.com/jozala/omnigrex/internal/agentinstructions", false},
+		{"profilelaunch", "github.com/jozala/omnigrex/internal/agentinstructions", false},
 		{"doctor", "github.com/jozala/omnigrex/internal/agentprofile", false},
 	} {
 		if got := launchInputImportForbidden(tc.owner, tc.dependency); got != tc.forbidden {

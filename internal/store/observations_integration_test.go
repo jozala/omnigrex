@@ -41,16 +41,6 @@ func TestDurableObservationsTrackExecutionAndUnknownMutations(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// An obsolete preparation has a syntactically valid queue status but no current authority.
-	if _, err := pool.Exec(ctx, `INSERT INTO jobs (id, queue, kind, payload, status, max_attempts, workflow_id, workflow_attempt_id)
-SELECT gen_random_uuid(), queue, kind, payload, 'AVAILABLE', 3, workflow_id, workflow_attempt_id
-FROM jobs WHERE kind = 'PREPARE_AGENT_TURN' LIMIT 1`); err != nil {
-		t.Fatal(err)
-	}
-	state, err = database.ObserveDurableState(ctx)
-	if err != nil || state.Pending["preparation"].Count != 0 {
-		t.Fatalf("obsolete preparation included: %+v, %v", state, err)
-	}
 	lease, acquired, err := database.ClaimAndAcquireAgentTurn(ctx, "observation", time.Minute, 1)
 	if err != nil || !acquired || lease.ID != turn.ID {
 		t.Fatalf("acquire: %v", err)
@@ -185,8 +175,8 @@ func TestDurableObservationQueryPlanWithRetainedHistory(t *testing.T) {
 SELECT gen_random_uuid(), 'label_provisioning', 'PROVISION_MANAGED_LABELS', 'SUCCEEDED', 3, clock_timestamp() FROM generate_series(1, 20000)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO tool_invocations (id, agent_turn_id, execution_epoch, operation_lineage_id, invocation_number, tool_name, kind, state, finished_at)
-SELECT gen_random_uuid(), turn.id, turn.execution_epoch, turn.operation_lineage_id, item, 'comment_on_issue', 'MUTATION', 'SUCCEEDED', clock_timestamp()
+	if _, err := pool.Exec(ctx, `INSERT INTO tool_invocations (id, agent_turn_id, execution_epoch, invocation_number, tool_name, kind, state, finished_at)
+SELECT gen_random_uuid(), turn.id, turn.execution_epoch, item, 'comment_on_issue', 'MUTATION', 'SUCCEEDED', clock_timestamp()
 FROM generate_series(1, 20000) item CROSS JOIN agent_turns turn WHERE turn.id = $1`, turn.ID); err != nil {
 		t.Fatal(err)
 	}

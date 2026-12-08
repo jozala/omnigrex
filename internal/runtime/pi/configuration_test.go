@@ -343,7 +343,7 @@ func TestOwnedRunnerReportsSafeConfigurationFailure(t *testing.T) {
 func checkedDeveloperInputs() turnlaunch.Inputs {
 	return turnlaunch.Inputs{
 		Selection: agent.ModelSelection{Model: "openai/o4-mini"}, Tools: []string{"read"}, RepositorySkills: true,
-		Instructions: "CHECKED_CURRENT_DEPLOYMENT_GUIDANCE", MCPTools: []string{"get_issue", "report_blocked"},
+		Instructions: "CHECKED_CURRENT_DEPLOYMENT_GUIDANCE", MCPTools: []string{"get_issue", "submit_review"},
 	}
 }
 
