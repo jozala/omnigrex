@@ -8,7 +8,8 @@
 // workers (expired-execution recovery and the stale Runtime Process stop
 // worker) as production composes them, and the real generic MCP gateway with
 // the GitHub capability group over the fake GitHub, whose workspace
-// publications are the App bot's pushes to the fake. It has no coordinator of
+// publications are the App bot's pushes to the fake, followed by the
+// coordinator's own capabilities. It has no coordinator of
 // its own and never mutates GitHub itself: the coordinator arrives through
 // Config and acts only through Ports.
 package memorytarget
@@ -27,6 +28,7 @@ import (
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/scenario"
@@ -71,11 +73,19 @@ type Coordinator interface {
 	Intents() scriptedagent.Binding
 }
 
-// Config configures the memory target: the registered result routes and the
-// coordinator constructor.
+// Config configures the memory target: the registered result routes, the
+// coordinator constructor, the Role Policy that the GitHub capability group
+// enforces, and the coordinator's own capabilities, which the gateway
+// composes after the GitHub group.
 type Config struct {
 	Routes      []turnexecution.ResultRoute
 	Coordinator func(Ports) (Coordinator, error)
+	// Policies is the Role Policy of the GitHub capability group; the zero
+	// catalog is the built-in one.
+	Policies role.PolicyCatalog
+	// Capabilities optionally composes coordinator-owned tools that observe
+	// GitHub through the target's GitHub capability provider.
+	Capabilities func(*mcpgithub.Provider) ([]mcp.Capability, error)
 }
 
 // New returns the factory of memory targets with config.
@@ -113,13 +123,21 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 	}
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: client, Credentials: apps, Publisher: publisher, Workflow: mcpgithub.LedgerWorkflowMutations{},
-		Publications: publisher,
+		Publications: publisher, Policies: config.Policies,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("memorytarget: GitHub capability provider: %w", err)
 	}
+	capabilities := provider.Capabilities()
+	if config.Capabilities != nil {
+		own, err := config.Capabilities(provider)
+		if err != nil {
+			return nil, fmt.Errorf("memorytarget: coordinator capabilities: %w", err)
+		}
+		capabilities = append(capabilities, own...)
+	}
 	gateway, err := mcp.New(mcp.Config{
-		Capabilities: provider.Capabilities(), TurnReleasers: []mcp.TurnReleaser{provider},
+		Capabilities: capabilities, TurnReleasers: []mcp.TurnReleaser{provider},
 		EndpointURL: gatewayURL, Now: environment.Clock.Now,
 	})
 	if err != nil {

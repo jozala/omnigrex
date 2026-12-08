@@ -66,6 +66,11 @@ func (coordinator *Coordinator) ApplyPending(ctx context.Context) (bool, error) 
 
 // Complete implements webhook.Coordinator.
 func (coordinator *Coordinator) Complete(ctx context.Context, claim webhook.Claim, event webhook.NormalizedEvent, payload json.RawMessage) error {
+	if event.WorkflowBinding != nil {
+		// Workflow binding labels belong to the configurable coordinator;
+		// the legacy Workflow ignores them.
+		return coordinator.store.CompleteWebhookDelivery(ctx, claim.DeliveryID, claim.ClaimToken, store.WebhookCompletion{Outcome: store.WebhookOutcomeIgnored})
+	}
 	locator, eventFactory, err := coordinator.eventFactory(event)
 	if err != nil {
 		return classifyWebhookFailure(fmt.Errorf("map normalized webhook delivery %s: %w", claim.DeliveryID, err))

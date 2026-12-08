@@ -193,6 +193,30 @@ func TestProcessorIgnoresNonRunPullRequestLabelWithoutTransition(t *testing.T) {
 	}
 }
 
+func TestProcessorIgnoresWorkflowBindingLabelWithoutTransition(t *testing.T) {
+	inbox := &processorInbox{claims: []*store.WebhookClaim{{
+		WebhookDelivery: store.WebhookDelivery{
+			DeliveryID: validDeliveryID(),
+			EventName:  "issues",
+			Action:     "labeled",
+			Payload:    []byte(`{"action":"labeled","repository":{"id":9123,"name":"omnigrex","owner":{"login":"jozala"}},"sender":{"id":77,"login":"alice"},"label":{"name":"omnigrex:workflow:x"},"issue":{"id":456,"number":12}}`),
+		},
+		ClaimToken: "323e4567-e89b-12d3-a456-426614174000",
+	}}}
+	processor := newTestProcessor(t, inbox)
+
+	processed, err := processor.ProcessNext(context.Background())
+	if err != nil || !processed {
+		t.Fatalf("ProcessNext() = (%t, %v), want the binding delivery processed", processed, err)
+	}
+	if len(inbox.transitions) != 0 || len(inbox.completions) != 1 {
+		t.Fatalf("transitions/completions = (%#v, %#v), want ignored without transition", inbox.transitions, inbox.completions)
+	}
+	if inbox.completions[0].completion.Outcome != store.WebhookOutcomeIgnored {
+		t.Errorf("completion = %#v, want ignored for a Workflow binding label", inbox.completions[0].completion)
+	}
+}
+
 func TestProcessorPendingReplayRetainsPullRequestActivationSemantics(t *testing.T) {
 	createdAt := time.Date(2026, time.August, 31, 19, 0, 0, 0, time.UTC)
 	payload := json.RawMessage(`{"delivery_id":"223e4567-e89b-12d3-a456-426614174000","event":"pull_request","action":"labeled","repository":{"id":9123,"owner":"jozala","name":"omnigrex"},"label":"omnigrex:run","pull_request":{"id":654,"number":21,"base_ref":"main","base_sha":"base123","head_ref":"feature","head_sha":"head456","workflow_marker_id":"40000000-0000-4000-8000-000000000001"}}`)

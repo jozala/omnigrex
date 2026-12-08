@@ -85,36 +85,58 @@ func (loader *Loader) Load(ctx context.Context, credential, owner, repository st
 		}
 	}
 
+	profiles, err := loader.Profiles(ctx, credential, owner, repository, commitSHA)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	identities := make([]Identity, 0, len(profiles))
+	for _, profile := range profiles {
+		identities = append(identities, Identity{Name: profile.Name(), Role: profile.Role(), Path: profile.Path()})
+	}
+	// The catalog keeps the repository path order of the discovered files.
+	slices.SortFunc(identities, func(left, right Identity) int { return strings.Compare(left.Path, right.Path) })
+	catalog, err := NewCatalog(identities)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return Snapshot{commitSHA: commitSHA, catalog: catalog, policies: loader.policies, profiles: profiles, turnConfiguration: turnConfiguration, environment: environment}, nil
+}
+
+// Profiles strictly loads every Agent Profile of .omnigrex/team at the exact
+// commitSHA, which the caller resolved, so that it can read other repository
+// configuration at that same commit. Any invalid Profile or duplicate name
+// fails the whole load.
+func (loader *Loader) Profiles(ctx context.Context, credential, owner, repository, commitSHA string) (map[Name]Profile, error) {
+	if loader == nil || loader.source == nil {
+		return nil, ErrMissingSource
+	}
+	if !validObjectID(commitSHA) {
+		return nil, ErrInvalidCommitSHA
+	}
 	paths, err := loader.source.ListRepositoryDirectoryFiles(ctx, credential, owner, repository, ".omnigrex/team", commitSHA)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("list Agent Profile directory: %w", err)
+		return nil, fmt.Errorf("list Agent Profile directory: %w", err)
 	}
 	sort.Strings(paths)
 	profiles := make(map[Name]Profile)
-	identities := make([]Identity, 0, len(paths))
 	for _, path := range paths {
 		if !strings.HasSuffix(path, ".md") {
 			continue
 		}
 		content, err := loader.source.FetchRepositoryFile(ctx, credential, owner, repository, path, commitSHA)
 		if err != nil {
-			return Snapshot{}, fmt.Errorf("fetch Agent Profile %s: %w", path, err)
+			return nil, fmt.Errorf("fetch Agent Profile %s: %w", path, err)
 		}
 		profile, err := Parse(path, content, loader.policies)
 		if err != nil {
-			return Snapshot{}, fmt.Errorf("parse Agent Profile %s: %w", path, err)
+			return nil, fmt.Errorf("parse Agent Profile %s: %w", path, err)
 		}
 		if _, duplicate := profiles[profile.Name()]; duplicate {
-			return Snapshot{}, fmt.Errorf("%w: duplicate name %q", ErrInvalidCatalog, profile.Name())
+			return nil, fmt.Errorf("%w: duplicate name %q", ErrInvalidCatalog, profile.Name())
 		}
 		profiles[profile.Name()] = profile
-		identities = append(identities, Identity{Name: profile.Name(), Role: profile.Role(), Path: profile.Path()})
 	}
-	catalog, err := NewCatalog(identities)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	return Snapshot{commitSHA: commitSHA, catalog: catalog, policies: loader.policies, profiles: profiles, turnConfiguration: turnConfiguration, environment: environment}, nil
+	return profiles, nil
 }
 
 func (snapshot Snapshot) Environment() *repoenvironment.Definition {
