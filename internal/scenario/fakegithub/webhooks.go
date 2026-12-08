@@ -176,7 +176,7 @@ func (server *Server) pullRequestPayload(target *item) map[string]any {
 func (server *Server) commentPayload(target *item, posted *comment) map[string]any {
 	return map[string]any{
 		"id": posted.id, "node_id": fmt.Sprintf("IC_%d", posted.id), "body": posted.body, "user": accountPayload(posted.author),
-		"created_at": posted.createdAt, "updated_at": posted.createdAt,
+		"created_at": posted.createdAt, "updated_at": posted.updatedAt,
 		"html_url":  server.htmlURL(fmt.Sprintf("/issues/%d#issuecomment-%d", target.number, posted.id)),
 		"issue_url": server.apiURL(fmt.Sprintf("/issues/%d", target.number)),
 		"url":       server.apiURL(fmt.Sprintf("/issues/comments/%d", posted.id)),

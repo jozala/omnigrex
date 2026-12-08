@@ -53,7 +53,7 @@ func TestGatewayRefusalIsDistinguishedFromTransportFailure(t *testing.T) {
 	}
 	runtime, err := scripted.Runtime(scriptedagent.RuntimeConfig{
 		Gateway: http.HandlerFunc(stubGateway),
-		Intents: func(intent scriptedagent.Intent) ([]scriptedagent.ToolCall, error) {
+		Intents: func(_ scriptedagent.Turn, intent scriptedagent.Intent) ([]scriptedagent.ToolCall, error) {
 			switch {
 			case intent.Kind == scriptedagent.KindComment && intent.Body == "refuse":
 				return []scriptedagent.ToolCall{{Name: "refused_tool", Arguments: map[string]any{}}}, nil
@@ -150,7 +150,7 @@ func promptScript(t *testing.T, intents ...scriptedagent.Intent) (*scriptedagent
 	}
 	runtime, err := scripted.Runtime(scriptedagent.RuntimeConfig{
 		Gateway: http.HandlerFunc(stubGateway),
-		Intents: func(intent scriptedagent.Intent) ([]scriptedagent.ToolCall, error) {
+		Intents: func(_ scriptedagent.Turn, intent scriptedagent.Intent) ([]scriptedagent.ToolCall, error) {
 			if intent.Kind == scriptedagent.KindComment {
 				return []scriptedagent.ToolCall{{Name: "comment_tool", Arguments: map[string]any{"body": intent.Body}}}, nil
 			}

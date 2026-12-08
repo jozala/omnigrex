@@ -171,12 +171,14 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 	if err != nil {
 		return nil, fmt.Errorf("memorytarget: webhook handler: %w", err)
 	}
-	built.workers = append([]scenario.Worker{scenario.WorkerFunc(built.processDelivery), scriptedEndings{executions}}, maintenance...)
+	built.workers = append([]scenario.Worker{scenario.WorkerFunc(built.processDelivery), scenario.RunsTurns(scriptedEndings{executions})}, maintenance...)
 	built.workers = append(built.workers, coordinator.Workers()...)
 	return built, nil
 }
 
 func (target *target) Webhooks() http.Handler { return target.handler }
+
+func (target *target) Receipts() []scenario.Receipt { return target.inbox.decisions() }
 
 func (target *target) Workers() []scenario.Worker { return slices.Clone(target.workers) }
 
@@ -208,8 +210,8 @@ func (target *target) processDelivery(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-func (target *target) bindIntent(intent scriptedagent.Intent) ([]scriptedagent.ToolCall, error) {
-	return target.intents(intent)
+func (target *target) bindIntent(turn scriptedagent.Turn, intent scriptedagent.Intent) ([]scriptedagent.ToolCall, error) {
+	return target.intents(turn, intent)
 }
 
 // profileOf resolves the Agent Profile of an admitted Turn.

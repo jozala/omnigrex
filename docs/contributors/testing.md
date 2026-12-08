@@ -25,7 +25,7 @@ The dead-code gate exempts that package and fails if any production package impo
 mise run test-integration
 ```
 
-This builds the Pi image and checks doctor, Docker runtime, PostgreSQL/store/migrations, and deployment behavior with Docker-backed fixtures.
+This builds the Pi image and checks doctor, Docker runtime, PostgreSQL/store/migrations, deployment, and legacy scenario baseline behavior with Docker-backed fixtures.
 Use Docker Engine or Docker Desktop with enough capacity and network access for fixture images.
 
 The executable documentation examples can be checked independently:
@@ -52,7 +52,8 @@ When a dependency rule fails, move the dependency behind a port bound by composi
 The phase-two scenario driver in `internal/scenario` plays scenarios against a target and asserts only their effects: the fake GitHub projection, its ordered mutation log, and Turn admissions.
 It is test support; production code never imports it, which `scripts/deadcode.sh` and the package's guard test enforce.
 Its `memory` target runs in `mise run check` without Docker or PostgreSQL.
-Golden transcripts live in each scenario package's `testdata/baseline/`; after reviewing an intended change, rewrite them with `go test ./<package> -run <Test> -scenario.update`.
+Its `legacy` target in `internal/scenario/legacytarget` composes the legacy coordinator on PostgreSQL and runs in `mise run test-integration`; `TestLegacyBaseline` records the baseline goldens, and `internal/scenario/testdata/baseline/DIVERGENCES.md` lists the reviewed differences a later coordinator may show against them.
+Golden transcripts live in each scenario package's `testdata/baseline/`; after reviewing an intended change, rewrite them with `go test ./<package> -run <Test> -scenario.update`, adding `-tags=integration` for the legacy baseline.
 
 ## Investigate test duration
 

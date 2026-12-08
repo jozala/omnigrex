@@ -82,7 +82,7 @@ func TestPostgresFixtureCleanupDropsOnlyItsDatabaseDespiteLeakedConnections(t *t
 			t.Fatal(err)
 		}
 	})
-	admin := sharedPostgres.server.admin
+	admin := sharedPostgres.server.Admin
 	var exists bool
 	if err := admin.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", removed.database).Scan(&exists); err != nil || exists {
 		t.Fatalf("temporary fixture database survived cleanup: %t %v", exists, err)

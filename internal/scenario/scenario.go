@@ -3,17 +3,21 @@
 // is test support and never imported by production code.
 //
 // A Run owns a fake GitHub (package fakegithub) for one repository with the
-// DeveloperApp and ReviewerApp installed, a deterministic Clock, and a
-// scripted agent (package scriptedagent), and builds its Target from them.
+// DeveloperApp, ReviewerApp, and ThirdPartyApp installed, a deterministic
+// Clock, and a scripted agent (package scriptedagent), and builds its Target
+// from them.
 // Human actions mutate the fake, which emits signed webhook deliveries.
 // Step delivers them through the target's real webhook endpoint and runs the
 // target's workers to quiescence without sleeping. Scenarios assert only
 // Effects: the semantic projection of the fake, its ordered mutation log, and
 // the Turn admissions of the target, serialized canonically by Transcript.
+// An admission's inputs are rendered by the driver as their symbolized,
+// canonical reference list, never by the target.
 package scenario
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -32,6 +36,10 @@ const (
 	Repository   = "widgets"
 	DeveloperApp = "omnigrex-developer"
 	ReviewerApp  = "omnigrex-reviewer"
+	// ThirdPartyApp is an installed App that is no Omnigrex App, such as a
+	// CI helper, so a scenario can tell "the author is not a User" apart
+	// from "the author is Omnigrex".
+	ThirdPartyApp = "ci-helper"
 )
 
 const (
@@ -45,9 +53,12 @@ var (
 	// start is the deterministic instant every Run's clock starts at.
 	start         = time.Date(2026, time.January, 5, 9, 0, 0, 0, time.UTC)
 	webhookSecret = []byte("scenario-webhook-secret")
-	apps          = []fakegithub.App{
-		{Slug: DeveloperApp, ID: 101, InstallationID: 501},
-		{Slug: ReviewerApp, ID: 102, InstallationID: 502},
+	// The Omnigrex Apps are installed with the exact permissions production
+	// requires of them.
+	apps = []fakegithub.App{
+		{Slug: DeveloperApp, ID: 101, InstallationID: 501, Permissions: githubapi.DeveloperAppPermissions()},
+		{Slug: ReviewerApp, ID: 102, InstallationID: 502, Permissions: githubapi.ReviewerAppPermissions()},
+		{Slug: ThirdPartyApp, ID: 103, InstallationID: 503},
 	}
 )
 
@@ -62,6 +73,21 @@ type WorkerFunc func(context.Context) (bool, error)
 
 // ProcessNext calls f.
 func (f WorkerFunc) ProcessNext(ctx context.Context) (bool, error) { return f(ctx) }
+
+// RunsTurns marks worker as one that runs Agent Turns. In production every
+// worker polls on its own, about once a second, while a Turn takes minutes,
+// so the work an event creates outside Turns completes before the agent of
+// a Turn acts. Step and StepOthers therefore run the dispatcher and every
+// unmarked worker to quiescence before each ProcessNext of a marked one.
+func RunsTurns(worker Worker) Worker { return turnWorker{worker} }
+
+// turnWorker is a worker marked by RunsTurns.
+type turnWorker struct{ Worker }
+
+func runsTurns(worker Worker) bool {
+	_, marked := worker.(turnWorker)
+	return marked
+}
 
 // Clock is the scenario clock. It moves only when the driver advances it.
 type Clock struct {
@@ -84,12 +110,63 @@ func (clock *Clock) Advance(d time.Duration) {
 }
 
 // Admission describes one Turn a target admitted: its Agent Profile, Role,
-// Stage, and the digest of its inputs.
-type Admission struct{ Profile, Role, Stage, InputDigest string }
+// Stage, and references to its inputs. The driver, not the target, renders
+// the inputs (see Transcript), so coordinators whose Turns name the same
+// inputs render equal lists.
+type Admission struct {
+	Profile, Role, Stage string
+	Inputs               []Input
+}
+
+// InputKind is the kind of one Turn input reference.
+type InputKind string
+
+const (
+	InputIssue       InputKind = "issue"
+	InputPullRequest InputKind = "pull_request"
+	InputReview      InputKind = "review"
+	InputAnswer      InputKind = "answer"
+)
+
+// Input references one input of an admitted Turn: an Issue or Pull Request
+// by number, a Pull Request at its head commit, or a review or human answer
+// by its GitHub id. Build it with IssueInput, PullRequestInput, ReviewInput,
+// or AnswerInput.
+type Input struct {
+	Kind   InputKind
+	Number int
+	Commit string
+	ID     int64
+}
+
+// IssueInput references the Issue number.
+func IssueInput(number int) Input { return Input{Kind: InputIssue, Number: number} }
+
+// PullRequestInput references the Pull Request number at head, a commit SHA.
+func PullRequestInput(number int, head string) Input {
+	return Input{Kind: InputPullRequest, Number: number, Commit: head}
+}
+
+// ReviewInput references the submitted review with GitHub id.
+func ReviewInput(id int64) Input { return Input{Kind: InputReview, ID: id} }
+
+// AnswerInput references the human answer comment with GitHub id.
+func AnswerInput(id int64) Input { return Input{Kind: InputAnswer, ID: id} }
+
+// Receipt is a target inbox's decision on one delivery that its webhook
+// endpoint authenticated: Accepted is false when the inbox already held the
+// delivery ID and stored nothing.
+type Receipt struct {
+	DeliveryID string
+	Accepted   bool
+}
 
 // Target is a system under test. Webhooks is its real webhook endpoint,
 // Workers its deterministic units of work in stepping order, Admissions its
-// admitted Turns in order, and Close releases it when the test ends.
+// admitted Turns in order, Receipts its inbox decisions in arrival order,
+// one per authenticated delivery, and Close releases it when the test ends.
+// Receipts are no transcript effect: they tell an inbox deduplication apart
+// from a delivery the coordinator absorbed.
 // AdvanceClock is called after the scenario clock moved forward by d, so a
 // target that keeps its own durable times, such as PostgreSQL lease and
 // availability times, can shift them by d.
@@ -97,6 +174,7 @@ type Target interface {
 	Webhooks() http.Handler
 	Workers() []Worker
 	Admissions() []Admission
+	Receipts() []Receipt
 	AdvanceClock(d time.Duration) error
 	Close() error
 }
@@ -141,6 +219,11 @@ type Run struct {
 	agent   *scriptedagent.Agent
 	target  Target
 	workers []Worker
+
+	// busy marks the workers inside ProcessNext, so StepOthers never
+	// re-enters one.
+	mutex sync.Mutex
+	busy  map[int]bool
 }
 
 // New starts a Run on the target of config and closes it when the test ends.
@@ -171,7 +254,7 @@ func New(t testing.TB, config Config) *Run {
 	github.SetWebhookReceiver(target.Webhooks())
 	return &Run{
 		t: t, clock: clock, github: github, agent: agent, target: target,
-		workers: append([]Worker{github}, target.Workers()...),
+		workers: append([]Worker{github}, target.Workers()...), busy: map[int]bool{},
 	}
 }
 
@@ -207,6 +290,14 @@ func (run *Run) AddLabel(user fakegithub.User, number int, label string) {
 	run.t.Helper()
 	if err := run.github.AddLabel(user, number, label); err != nil {
 		run.t.Fatalf("scenario: add label: %v", err)
+	}
+}
+
+// RemoveLabel removes label from the Issue or Pull Request number as user.
+func (run *Run) RemoveLabel(user fakegithub.User, number int, label string) {
+	run.t.Helper()
+	if err := run.github.RemoveLabel(user, number, label); err != nil {
+		run.t.Fatalf("scenario: remove label: %v", err)
 	}
 }
 
@@ -295,26 +386,115 @@ func (run *Run) AgentCalls() []scriptedagent.Call { return run.agent.Calls() }
 
 // Step runs rounds until one processes nothing. A round calls ProcessNext
 // once on the fake GitHub webhook dispatcher and then once on every target
-// worker in order.
+// worker in order, except that before a worker marked by RunsTurns it runs
+// the dispatcher and every unmarked worker to quiescence, so a Turn starts
+// only once nothing else is left to do.
 func (run *Run) Step() {
 	run.t.Helper()
-	for range maximumRounds {
+	if err := run.rounds(run.t.Context()); err != nil {
+		run.t.Fatal(err)
+	}
+}
+
+// StepOthers runs Step's rounds over the dispatcher and every target worker
+// that is not inside ProcessNext at the time, until a round processes
+// nothing. It lets the target act while one of its workers is busy, such as
+// from a scriptedagent.Hook while the execution worker runs the Turn, as a
+// production coordinator acts concurrently with a Turn. A busy worker is
+// skipped and never re-entered. StepOthers never fails the test: it returns
+// an error, wrapping the worker's, when a worker fails, the scripted agent
+// failed, or the target does not quiesce, so a hook may call it on any
+// goroutine. Outside a Step it is Step returning its error.
+func (run *Run) StepOthers(ctx context.Context) error { return run.rounds(ctx) }
+
+func (run *Run) rounds(ctx context.Context) error {
+	_, err := run.untilQuiescent(func() (bool, error) {
 		processed := false
 		for index, worker := range run.workers {
-			done, err := worker.ProcessNext(run.t.Context())
+			if runsTurns(worker) {
+				others, err := run.untilQuiescent(func() (bool, error) { return run.others(ctx) })
+				if err != nil {
+					return false, err
+				}
+				processed = processed || others
+			}
+			done, err := run.process(ctx, index)
 			if err != nil {
-				run.t.Fatalf("scenario: step worker %d: %v", index, err)
+				return false, err
 			}
 			processed = processed || done
 		}
+		return processed, nil
+	})
+	return err
+}
+
+// others calls ProcessNext once on the dispatcher and every unmarked worker
+// that is not busy, and reports whether any processed an item.
+func (run *Run) others(ctx context.Context) (bool, error) {
+	processed := false
+	for index, worker := range run.workers {
+		if runsTurns(worker) {
+			continue
+		}
+		done, err := run.process(ctx, index)
+		if err != nil {
+			return false, err
+		}
+		processed = processed || done
+	}
+	return processed, nil
+}
+
+// untilQuiescent repeats round until it processes nothing, reporting
+// whether any repetition processed an item. It checks the scripted agent
+// after every repetition and bounds them by maximumRounds.
+func (run *Run) untilQuiescent(round func() (bool, error)) (bool, error) {
+	progressed := false
+	for range maximumRounds {
+		processed, err := round()
+		if err != nil {
+			return false, err
+		}
 		if err := run.agent.Err(); err != nil {
-			run.t.Fatalf("scenario: scripted agent: %v", err)
+			return false, fmt.Errorf("scenario: scripted agent: %w", err)
 		}
 		if !processed {
-			return
+			return progressed, nil
 		}
+		progressed = true
 	}
-	run.t.Fatalf("scenario: the target did not quiesce within %d rounds", maximumRounds)
+	return false, fmt.Errorf("scenario: the target did not quiesce within %d rounds", maximumRounds)
+}
+
+// process calls ProcessNext on worker index unless it is busy.
+func (run *Run) process(ctx context.Context, index int) (bool, error) {
+	if !run.enter(index) {
+		return false, nil
+	}
+	done, err := run.workers[index].ProcessNext(ctx)
+	run.leave(index)
+	if err != nil {
+		return false, fmt.Errorf("scenario: step worker %d: %w", index, err)
+	}
+	return done, nil
+}
+
+// enter marks worker index busy, unless it already is.
+func (run *Run) enter(index int) bool {
+	run.mutex.Lock()
+	defer run.mutex.Unlock()
+	if run.busy[index] {
+		return false
+	}
+	run.busy[index] = true
+	return true
+}
+
+func (run *Run) leave(index int) {
+	run.mutex.Lock()
+	defer run.mutex.Unlock()
+	delete(run.busy, index)
 }
 
 // AdvanceClock moves the scenario clock forward by d.
@@ -363,6 +543,10 @@ func (run *Run) Redeliver(id string) int {
 func (run *Run) Effects() Effects {
 	return Effects{GitHub: run.github.Projection(), Mutations: run.github.Mutations(), Admissions: run.target.Admissions()}
 }
+
+// Receipts returns the target inbox's decisions on every authenticated
+// delivery so far, in arrival order.
+func (run *Run) Receipts() []Receipt { return run.target.Receipts() }
 
 // Transcript is the canonical serialization of Effects.
 func (run *Run) Transcript() []byte { return transcript(run.Effects()) }

@@ -20,6 +20,10 @@ import (
 // installationTokenLifetime is the lifetime of a minted installation token.
 const installationTokenLifetime = time.Hour
 
+// defaultPermissions are the installation permissions of an App configured
+// without its own.
+var defaultPermissions = map[string]string{"contents": "write", "issues": "write", "pull_requests": "write", "checks": "read", "metadata": "read"}
+
 // apiError is an HTTP error answer of the REST API.
 type apiError struct {
 	status  int
@@ -40,6 +44,9 @@ type request struct {
 	actor    *account
 	// details is the semantic payload a successful mutation records.
 	details map[string]string
+	// path, when set, is the identity-free path a successful mutation
+	// records instead of the request path.
+	path string
 }
 
 // serveAPI answers one REST call under the Server mutex.
@@ -66,7 +73,21 @@ func (server *Server) serveAPI(response http.ResponseWriter, raw *http.Request) 
 	var status int
 	var result any
 	var answer *apiError
-	if call.segments[0] == "app" {
+	if len(call.segments) == 4 && call.segments[0] == "repos" && call.segments[3] == "installation" {
+		// The repository installation endpoint authenticates the App by JWT.
+		call.app = server.appOfJWT(credential)
+		switch {
+		case !bearer || call.app == nil:
+			answer = failure(http.StatusUnauthorized, "A JSON web token could not be decoded")
+		case raw.Method != http.MethodGet || call.segments[1] != server.owner || call.segments[2] != server.repository:
+			answer = failure(http.StatusNotFound, "Not Found")
+		default:
+			status, result = http.StatusOK, map[string]any{
+				"id": call.app.app.InstallationID, "app_id": call.app.app.ID, "app_slug": call.app.app.Slug,
+				"account": map[string]any{"login": server.owner, "type": "Organization"}, "repository_selection": "selected",
+			}
+		}
+	} else if call.segments[0] == "app" {
 		call.app = server.appOfJWT(credential)
 		if !bearer || call.app == nil {
 			answer = failure(http.StatusUnauthorized, "A JSON web token could not be decoded")
@@ -143,11 +164,15 @@ func (server *Server) serveApp(call request) (int, any, *apiError) {
 			return 0, nil, failure(http.StatusNotFound, "Not Found")
 		}
 		expiresAt := server.now().Add(installationTokenLifetime)
+		permissions := call.app.app.Permissions
+		if permissions == nil {
+			permissions = defaultPermissions
+		}
 		minted := fmt.Sprintf("ghs_fake_%s_%d", strings.ReplaceAll(call.app.app.Slug, "-", "_"), server.newID(tokenIDs))
 		server.tokens[minted] = &token{app: call.app, expiresAt: expiresAt}
 		return http.StatusCreated, map[string]any{
 			"token": minted, "expires_at": expiresAt, "repository_selection": "selected",
-			"permissions": map[string]string{"contents": "write", "issues": "write", "pull_requests": "write", "checks": "read", "metadata": "read"},
+			"permissions": permissions,
 		}, nil
 	}
 	return 0, nil, failure(http.StatusNotFound, "Not Found")
@@ -161,6 +186,9 @@ func (server *Server) serveRepository(call *request, path string) (int, any, *ap
 		return 0, nil, failure(http.StatusNotFound, "Not Found")
 	}
 	status, result, answer := server.route(call, segments[3:])
+	if call.path != "" {
+		path = call.path
+	}
 	if answer == nil && call.method != http.MethodGet {
 		server.logMutation(call.actor, call.method, path, call.details)
 	}
@@ -181,6 +209,24 @@ func (server *Server) route(call *request, rest []string) (int, any, *apiError) 
 		return ok(map[string]any{"sha": sha, "node_id": "C_" + sha})
 	case len(rest) == 3 && rest[0] == "commits" && rest[2] == "check-runs" && get:
 		return server.listCheckRuns(rest[1])
+	case len(rest) == 3 && rest[0] == "commits" && rest[2] == "statuses" && get:
+		// The repository's CI reports check runs only, never commit statuses.
+		if server.resolveRef(rest[1]) == "" {
+			return 0, nil, failure(http.StatusNotFound, "No commit found for SHA: %s", rest[1])
+		}
+		return ok([]any{})
+	case len(rest) == 3 && rest[0] == "git" && rest[1] == "commits" && get:
+		object, found := server.gitCommit(rest[2])
+		if !found {
+			return 0, nil, failure(http.StatusNotFound, "Not Found")
+		}
+		return ok(object)
+	case len(rest) == 2 && rest[0] == "branches" && get:
+		head, found := server.branches[rest[1]]
+		if !found {
+			return 0, nil, failure(http.StatusNotFound, "Branch not found")
+		}
+		return ok(map[string]any{"name": rest[1], "commit": map[string]any{"sha": head, "url": server.apiURL("/commits/" + head)}, "protected": false})
 	case len(rest) >= 2 && rest[0] == "contents" && get:
 		return server.serveContents(strings.Join(rest[1:], "/"), call.query.Get("ref"))
 	case len(rest) == 1 && rest[0] == "labels" && get:
@@ -197,6 +243,8 @@ func (server *Server) route(call *request, rest []string) (int, any, *apiError) 
 			return 0, nil, failure(http.StatusNotFound, "Not Found")
 		}
 		return ok(map[string]any{"permission": string(collaborator.permission), "role_name": string(collaborator.permission), "user": accountPayload(collaborator)})
+	case len(rest) == 3 && rest[0] == "issues" && rest[1] == "comments":
+		return server.routeComment(call, rest[2])
 	case len(rest) >= 2 && rest[0] == "issues":
 		target, answer := server.itemOf(rest[1], false)
 		if answer != nil {
@@ -286,10 +334,67 @@ func (server *Server) routeIssue(call *request, target *item, rest []string) (in
 	return 0, nil, failure(http.StatusNotFound, "Not Found")
 }
 
+// routeComment answers the endpoints of one Issue or Pull Request comment by
+// its id. An edit or deletion records the identity-free path of the comments
+// collection with the comment's marker class and the number of the Issue or
+// Pull Request it belongs to, and emits issue_comment edited or deleted.
+func (server *Server) routeComment(call *request, id string) (int, any, *apiError) {
+	parsed, err := strconv.ParseInt(id, 10, 64)
+	if err != nil {
+		return 0, nil, failure(http.StatusNotFound, "Not Found")
+	}
+	var target *item
+	index := -1
+	for number := 1; number <= server.nextNumber && index < 0; number++ {
+		target = server.items[number]
+		index = slices.IndexFunc(target.comments, func(posted *comment) bool { return posted.id == parsed })
+	}
+	if index < 0 {
+		return 0, nil, failure(http.StatusNotFound, "Not Found")
+	}
+	posted := target.comments[index]
+	call.path = server.repositoryPath("/issues/comments")
+	switch call.method {
+	case http.MethodGet:
+		return ok(server.commentPayload(target, posted))
+	case http.MethodPatch:
+		var input struct {
+			Body string `json:"body"`
+		}
+		if err := json.Unmarshal(call.body, &input); err != nil || strings.TrimSpace(input.Body) == "" {
+			return 0, nil, failure(http.StatusUnprocessableEntity, "Body cannot be blank")
+		}
+		previous := posted.body
+		posted.body, posted.updatedAt = input.Body, server.now()
+		call.details = map[string]string{"class": string(classify(input.Body)), "number": strconv.Itoa(target.number)}
+		server.emit("issue_comment", "edited", call.actor, map[string]any{
+			"issue": server.issuePayload(target), "comment": server.commentPayload(target, posted),
+			"changes": map[string]any{"body": map[string]any{"from": previous}},
+		})
+		return ok(server.commentPayload(target, posted))
+	case http.MethodDelete:
+		target.comments = slices.Delete(target.comments, index, index+1)
+		call.details = map[string]string{"class": string(classify(posted.body)), "number": strconv.Itoa(target.number)}
+		server.emit("issue_comment", "deleted", call.actor, map[string]any{"issue": server.issuePayload(target), "comment": server.commentPayload(target, posted)})
+		return http.StatusNoContent, nil, nil
+	}
+	return 0, nil, failure(http.StatusNotFound, "Not Found")
+}
+
 func (server *Server) routePullRequest(call *request, target *item, rest []string) (int, any, *apiError) {
 	switch {
 	case len(rest) == 0 && call.method == http.MethodGet:
-		return ok(server.pullRequestPayload(target))
+		// The single Pull Request endpoint reports mergeability, which GitHub
+		// has computed by the time anyone reads it in a scenario.
+		payload := server.pullRequestPayload(target)
+		payload["mergeable"], payload["merge_commit_sha"] = nil, nil
+		if target.state == "open" {
+			payload["mergeable"], payload["mergeable_state"] = true, "clean"
+			payload["merge_commit_sha"] = server.testMerge(server.branches[target.pull.baseRef], target.pull.headSHA)
+		}
+		return ok(payload)
+	case len(rest) == 1 && rest[0] == "files" && call.method == http.MethodGet:
+		return ok(server.changedFiles(target))
 	case len(rest) == 1 && rest[0] == "reviews" && call.method == http.MethodGet:
 		reviews := make([]any, 0, len(target.pull.reviews))
 		for _, submitted := range target.pull.reviews {

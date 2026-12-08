@@ -41,6 +41,14 @@ type RuntimeConfig struct {
 // Runtime Profile resolution, the execution engine and its processes, the
 // workspace and its captures, retained state, and the agent adapter. It
 // creates no process, file, or container.
+//
+// A scripted workspace has no files. Its committed history is a commit of
+// the repository: the checkout revision it was prepared at, moved by each
+// publication of the workspace that Publishing records, because a scripted
+// agent never commits anything it does not publish. A capture seals the
+// commit its workspace is at, and CaptureTreesEqual compares that commit
+// with an observed revision: in the scenario repository every publication
+// commit has a tree of its own, so equal trees are equal commits.
 type Runtime struct {
 	agent   *Agent
 	config  RuntimeConfig
@@ -48,6 +56,12 @@ type Runtime struct {
 
 	mutex    sync.Mutex
 	captures map[execution.Key]execution.CaptureRef
+	heads    map[execution.Key]string
+	sealed   map[execution.CaptureRequest]string
+	// live are the keys with a prompt in progress, stopped the keys whose
+	// live prompt a stop ended, and stoppedByTarget those of them that the
+	// target stopped.
+	live, stopped, stoppedByTarget map[execution.Key]bool
 }
 
 // Runtime returns the scripted Runtime backend of this agent for one target.
@@ -59,7 +73,10 @@ func (agent *Agent) Runtime(config RuntimeConfig) (*Runtime, error) {
 	if err != nil {
 		return nil, fmt.Errorf("scriptedagent: Runtime Profile: %w", err)
 	}
-	return &Runtime{agent: agent, config: config, profile: profile, captures: map[execution.Key]execution.CaptureRef{}}, nil
+	return &Runtime{
+		agent: agent, config: config, profile: profile, captures: map[execution.Key]execution.CaptureRef{},
+		heads: map[execution.Key]string{}, sealed: map[execution.CaptureRequest]string{}, live: map[execution.Key]bool{}, stopped: map[execution.Key]bool{}, stoppedByTarget: map[execution.Key]bool{},
+	}, nil
 }
 
 // Binding is the Runtime Profile binding of Agent Sessions on this runtime.
@@ -92,7 +109,11 @@ func (runtime *Runtime) Prepare(ctx context.Context, preparation workspace.Prepa
 	if err := preparation.Checkout.Fence(ctx, func(context.Context) error { return nil }); err != nil {
 		return execution.WorkspaceRef{}, err
 	}
-	return execution.WorkspaceRef{Key: preparation.Key, Seed: strings.ToLower(preparation.Checkout.Revision)}, nil
+	revision := strings.ToLower(preparation.Checkout.Revision)
+	runtime.mutex.Lock()
+	defer runtime.mutex.Unlock()
+	runtime.heads[preparation.Key] = revision
+	return execution.WorkspaceRef{Key: preparation.Key, Seed: revision}, nil
 }
 
 func (runtime *Runtime) Capture(_ context.Context, request execution.CaptureRequest) (execution.CaptureRef, error) {
@@ -100,7 +121,48 @@ func (runtime *Runtime) Capture(_ context.Context, request execution.CaptureRequ
 	runtime.mutex.Lock()
 	defer runtime.mutex.Unlock()
 	runtime.captures[request.Workspace.Key] = ref
+	runtime.sealed[request] = runtime.heads[request.Workspace.Key]
 	return ref, nil
+}
+
+// CaptureTreesEqual reports whether the commit that ref sealed is the
+// observed revision.
+func (runtime *Runtime) CaptureTreesEqual(_ context.Context, ref execution.CaptureRef, observation workspace.PublicationObservation) (bool, error) {
+	runtime.mutex.Lock()
+	defer runtime.mutex.Unlock()
+	head, found := runtime.sealed[ref.Request]
+	if !found || head == "" {
+		return false, errors.New("scriptedagent: no sealed workspace capture")
+	}
+	return head == strings.ToLower(observation.Revision), nil
+}
+
+// Publisher publishes a workspace's committed history, as the GitHub
+// capability group's publish_changes does.
+type Publisher interface {
+	Publish(context.Context, workspace.Publication) (workspace.PublicationResult, error)
+}
+
+// Publishing returns publisher recording each successful publication as
+// the committed history of the published workspace.
+func (runtime *Runtime) Publishing(publisher Publisher) Publisher {
+	return recordingPublisher{runtime: runtime, publisher: publisher}
+}
+
+type recordingPublisher struct {
+	runtime   *Runtime
+	publisher Publisher
+}
+
+func (recording recordingPublisher) Publish(ctx context.Context, publication workspace.Publication) (workspace.PublicationResult, error) {
+	result, err := recording.publisher.Publish(ctx, publication)
+	if err != nil {
+		return result, err
+	}
+	recording.runtime.mutex.Lock()
+	defer recording.runtime.mutex.Unlock()
+	recording.runtime.heads[publication.Capture.Workspace.Key] = strings.ToLower(result.Head)
+	return result, nil
 }
 
 func (runtime *Runtime) TerminalCapture(_ context.Context, key execution.Key) (execution.CaptureRef, error) {
@@ -168,9 +230,91 @@ func (runtime *Runtime) ObserveKeyExit(_ context.Context, key execution.Key) (ex
 	return execution.ExitObservation{Resource: execution.Ref("scripted-" + key.AgentTurnID), Exited: true}, nil
 }
 
-func (runtime *Runtime) EnsureKeyStopped(context.Context, execution.Key) error { return nil }
-func (runtime *Runtime) EnsureKeyAbsent(context.Context, execution.Key) error  { return nil }
-func (engine) Close() error                                                    { return nil }
+// EnsureKeyStopped stops the scripted Runtime Process of key: a live
+// prompt of key performs none of its remaining intents and ends with
+// ErrStopped.
+func (runtime *Runtime) EnsureKeyStopped(_ context.Context, key execution.Key) error {
+	runtime.stop(key, true)
+	return nil
+}
+
+// EnsureKeyAbsent removes the scripted Runtime Process of key, which stops
+// it as EnsureKeyStopped does.
+func (runtime *Runtime) EnsureKeyAbsent(_ context.Context, key execution.Key) error {
+	runtime.stop(key, true)
+	return nil
+}
+
+// StoppedByTarget reports whether the target, through EnsureKeyStopped or
+// EnsureKeyAbsent, stopped a live prompt of the Agent Turn agentTurnID, as
+// opposed to a stop from outside (StopLiveTurn) or a cleanup after the
+// prompt ended.
+func (runtime *Runtime) StoppedByTarget(agentTurnID string) bool {
+	runtime.mutex.Lock()
+	defer runtime.mutex.Unlock()
+	for key := range runtime.stoppedByTarget {
+		if key.AgentTurnID == agentTurnID {
+			return true
+		}
+	}
+	return false
+}
+
+// stop stops the live prompt of key, if there is one and nothing stopped it
+// yet, and records whether the target did.
+func (runtime *Runtime) stop(key execution.Key, byTarget bool) {
+	runtime.mutex.Lock()
+	defer runtime.mutex.Unlock()
+	if !runtime.live[key] || runtime.stopped[key] {
+		return
+	}
+	runtime.stopped[key] = true
+	if byTarget {
+		runtime.stoppedByTarget[key] = true
+	}
+}
+
+func (runtime *Runtime) isStopped(key execution.Key) bool {
+	runtime.mutex.Lock()
+	defer runtime.mutex.Unlock()
+	return runtime.stopped[key]
+}
+
+// setLive marks key's prompt as in progress or ended.
+func (runtime *Runtime) setLive(key execution.Key, live bool) {
+	runtime.mutex.Lock()
+	defer runtime.mutex.Unlock()
+	if live {
+		runtime.live[key] = true
+	} else {
+		delete(runtime.live, key)
+	}
+}
+
+// liveTurn is the context value through which a hook reaches the Runtime
+// Process of the live Turn that runs it.
+type liveTurn struct {
+	runtime *Runtime
+	key     execution.Key
+}
+
+type liveTurnKey struct{}
+
+// StopLiveTurn stops the Runtime Process of the live Turn whose hook
+// received ctx from outside the target, as an operator removing its
+// container would: the prompt performs none of its remaining intents and
+// ends with ErrStopped, and StoppedByTarget does not report it. Outside a
+// hook's context it returns an error.
+func StopLiveTurn(ctx context.Context) error {
+	turn, ok := ctx.Value(liveTurnKey{}).(liveTurn)
+	if !ok {
+		return errors.New("scriptedagent: StopLiveTurn outside a hook of a live Turn")
+	}
+	turn.runtime.stop(turn.key, false)
+	return nil
+}
+
+func (engine) Close() error { return nil }
 
 // process is a Runtime Process that exists only as its lifecycle. Its
 // cleanup failure, set by Agent.FailCleanup, fails its stop and removal.
@@ -190,6 +334,10 @@ func (transport) Read([]byte) (int, error)    { return 0, io.EOF }
 func (transport) Write(p []byte) (int, error) { return len(p), nil }
 func (transport) Close() error                { return nil }
 
+// sessionCapabilities are the Agent Session capabilities of the Pi v2
+// Runtime Profile contract that the scripted runtime binds.
+var sessionCapabilities = json.RawMessage(`{"history_replay":true,"session_continuation":true,"state_format":"` + runtimeprofile.PiStateContractVersion + `"}`)
+
 // connection is the scripted agent of one launched Turn.
 type connection struct {
 	runtime  *Runtime
@@ -200,7 +348,7 @@ type connection struct {
 }
 
 func (connection *connection) Prepare(context.Context) (agent.Ready, error) {
-	return agent.Ready{RuntimeSessionID: connection.identity.RuntimeSessionID, Capabilities: json.RawMessage(`{"scripted":true}`)}, nil
+	return agent.Ready{RuntimeSessionID: connection.identity.RuntimeSessionID, Capabilities: sessionCapabilities}, nil
 }
 
 func (connection *connection) PreparedSessionID() string { return connection.identity.RuntimeSessionID }
@@ -213,8 +361,9 @@ func (connection *connection) SetAgentEventContext(agentevent.Context) {}
 func (connection *connection) Cancel(context.Context) error            { return nil }
 func (connection *connection) Close() error                            { return nil }
 
-// Prompt performs the next script of the Turn's Agent Profile and completes.
-func (connection *connection) Prompt(ctx context.Context, _ string, _ agentevent.Sink) (agent.Outcome, error) {
+// Prompt performs the next script of the Turn's Agent Profile and completes,
+// unless the Turn's Runtime Process is stopped while it is live.
+func (connection *connection) Prompt(ctx context.Context, prompt string, _ agentevent.Sink) (agent.Outcome, error) {
 	scripted := connection.runtime.agent
 	profile, err := connection.runtime.config.Profile(connection.key)
 	if err != nil {
@@ -227,11 +376,24 @@ func (connection *connection) Prompt(ctx context.Context, _ string, _ agentevent
 	if err := connection.initialize(ctx); err != nil {
 		return agent.Outcome{Status: agent.Unknown}, scripted.fail(err)
 	}
+	turn := Turn{Profile: profile, Prompt: prompt}
+	connection.runtime.setLive(connection.key, true)
+	defer connection.runtime.setLive(connection.key, false)
+	hookContext := context.WithValue(ctx, liveTurnKey{}, liveTurn{runtime: connection.runtime, key: connection.key})
 	for _, intent := range intents {
+		if connection.runtime.isStopped(connection.key) {
+			return agent.Outcome{Admitted: true, Status: agent.Unknown}, ErrStopped
+		}
 		if ending, found := endings[intent.Kind]; found {
 			return agent.Outcome{Admitted: true, Status: agent.Unknown}, ending
 		}
-		calls, err := connection.runtime.config.Intents(intent)
+		if intent.Kind == KindHook {
+			if err := intent.Action(hookContext); err != nil {
+				return agent.Outcome{Admitted: true, Status: agent.Unknown}, scripted.fail(fmt.Errorf("scriptedagent: hook: %w", err))
+			}
+			continue
+		}
+		calls, err := connection.runtime.config.Intents(turn, intent)
 		if err != nil {
 			return agent.Outcome{Admitted: true, Status: agent.Unknown}, scripted.fail(fmt.Errorf("scriptedagent: bind %s intent: %w", intent.Kind, err))
 		}

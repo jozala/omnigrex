@@ -104,3 +104,34 @@ func (server *Server) pushCommit(credential, branch, expected, sha string) error
 	server.advanceBranch(app.bot, branch, sha)
 	return nil
 }
+
+// ErrNotModeled is returned by the publication recovery operations the fake
+// Git remote does not model, so a scenario that reaches them fails loudly
+// instead of recovering against invented evidence.
+var ErrNotModeled = errors.New("fakegithub: publication recovery is not modeled")
+
+// ObserveRemoteBranch returns the head of branch at the remote, or "" when
+// the branch does not exist, as git ls-remote authenticated by credential
+// does.
+func (publisher *Publisher) ObserveRemoteBranch(_ context.Context, repositoryURL, credential, branch string) (string, error) {
+	if repositoryURL != publisher.repositoryURL {
+		return "", fmt.Errorf("fakegithub: no repository at %s", repositoryURL)
+	}
+	server := publisher.server
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	if server.appOfToken(credential) == nil {
+		return "", errors.New("fakegithub: Git authentication failed")
+	}
+	return server.branches[branch], nil
+}
+
+// ReconcilePublication is not modeled: it fails with ErrNotModeled.
+func (publisher *Publisher) ReconcilePublication(context.Context, workspace.PublicationReconciliation) (workspace.PublicationReconciliationResult, error) {
+	return workspace.PublicationReconciliationResult{}, ErrNotModeled
+}
+
+// PrepareRecoveredPublication is not modeled: it fails with ErrNotModeled.
+func (publisher *Publisher) PrepareRecoveredPublication(context.Context, string, string, string, string) error {
+	return ErrNotModeled
+}

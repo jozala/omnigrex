@@ -2,6 +2,7 @@ package scenario
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -32,10 +33,86 @@ func (symbols commitSymbols) of(sha string) string {
 	return symbol
 }
 
+// identitySymbols names the review and answer ids of a transcript in order
+// of first appearance, one sequence per kind: review-1, answer-1, and so on.
+type identitySymbols map[InputKind]map[int64]string
+
+func (symbols identitySymbols) of(kind InputKind, id int64) string {
+	byID := symbols[kind]
+	if byID == nil {
+		byID = map[int64]string{}
+		symbols[kind] = byID
+	}
+	symbol, found := byID[id]
+	if !found {
+		symbol = fmt.Sprintf("%s-%d", kind, len(byID)+1)
+		byID[id] = symbol
+	}
+	return symbol
+}
+
+// symbolNumber is the sequence number of a symbol such as commit-3 or
+// review-2, or 0 for a symbol without one, such as none.
+func symbolNumber(symbol string) int {
+	number, _ := strconv.Atoi(symbol[strings.LastIndex(symbol, "-")+1:])
+	return number
+}
+
+// inputKindOrder is the order of kinds in a canonical input list.
+var inputKindOrder = map[InputKind]int{InputIssue: 1, InputPullRequest: 2, InputReview: 3, InputAnswer: 4}
+
+// renderInputs renders the canonical symbolized list of inputs, such as
+// [issue #1, pull_request #2 at commit-1, answer-1]. Each reference is
+// symbolized: commits by the transcript's commit symbols and review and
+// answer ids by identity symbols, which new references receive in the order
+// of their raw values. The list is canonical: Issues by number, then Pull
+// Requests by number and commit symbol, then reviews, then answers, each by
+// symbol number, so the order a coordinator lists its inputs in never
+// matters and the rendering never depends on raw SHAs or allocated ids,
+// only on which references are equal.
+func renderInputs(inputs []Input, commits commitSymbols, identities identitySymbols) string {
+	type reference struct {
+		kind           int
+		number, symbol int
+		text           string
+	}
+	ordered := slices.SortedFunc(slices.Values(inputs), func(left, right Input) int {
+		return cmp.Or(cmp.Compare(inputKindOrder[left.Kind], inputKindOrder[right.Kind]), cmp.Compare(left.Number, right.Number),
+			cmp.Compare(left.ID, right.ID), cmp.Compare(left.Commit, right.Commit))
+	})
+	references := make([]reference, 0, len(ordered))
+	for _, input := range ordered {
+		current := reference{kind: inputKindOrder[input.Kind], number: input.Number}
+		switch input.Kind {
+		case InputIssue:
+			current.text = fmt.Sprintf("issue #%d", input.Number)
+		case InputPullRequest:
+			commit := commits.of(input.Commit)
+			current.symbol, current.text = symbolNumber(commit), fmt.Sprintf("pull_request #%d at %s", input.Number, commit)
+		case InputReview, InputAnswer:
+			symbol := identities.of(input.Kind, input.ID)
+			current.symbol, current.text = symbolNumber(symbol), symbol
+		default:
+			current.text = fmt.Sprintf("unknown %q", input.Kind)
+		}
+		references = append(references, current)
+	}
+	slices.SortStableFunc(references, func(left, right reference) int {
+		return cmp.Or(cmp.Compare(left.kind, right.kind), cmp.Compare(left.number, right.number),
+			cmp.Compare(left.symbol, right.symbol), cmp.Compare(left.text, right.text))
+	})
+	texts := make([]string, 0, len(references))
+	for _, current := range references {
+		texts = append(texts, current.text)
+	}
+	return "[" + strings.Join(texts, ", ") + "]"
+}
+
 // transcript serializes effects canonically: one section per kind of effect
 // in a fixed order, one line per effect with mutation details in key order,
 // labels, check names, and detail values quoted, and commits named by
-// commitSymbols. Equal effects always serialize to equal bytes.
+// commitSymbols. Each admission renders the canonical list of its inputs,
+// see renderInputs. Equal effects always serialize to equal bytes.
 func transcript(effects Effects) []byte {
 	var out bytes.Buffer
 	symbols := commitSymbols{}
@@ -60,9 +137,10 @@ func transcript(effects Effects) []byte {
 	}
 
 	section("admissions", len(effects.Admissions) == 0)
+	identities := identitySymbols{}
 	for index, admission := range effects.Admissions {
-		fmt.Fprintf(&out, "  %d. profile=%s role=%s stage=%s input=%s\n", index+1,
-			admission.Profile, admission.Role, admission.Stage, admission.InputDigest)
+		fmt.Fprintf(&out, "  %d. profile=%s role=%s stage=%s inputs=%s\n", index+1,
+			admission.Profile, admission.Role, admission.Stage, renderInputs(admission.Inputs, symbols, identities))
 	}
 
 	section("issues", len(effects.GitHub.Issues) == 0)
