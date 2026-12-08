@@ -20,15 +20,24 @@ try {
     if (request.headers.authorization !== 'Bearer workflow-only-provider-key') throw new Error('fixture auth mismatch');
     const userIndex = data.messages.findLastIndex(m => m.role === 'user');
     const prompt = text(data.messages[userIndex].content);
-    const turnID = process.env.OMNIGREX_PI_WORKFLOW_TURN;
+    // The gate names the Turn only in a fault mode, whose environment it
+    // rebinds; without a fault mode the Turn runs with exactly the
+    // environment production binds.
+    const named = process.env.OMNIGREX_PI_WORKFLOW_TURN;
     // The configurable coordinator renders the plain-text prompt of a Stage,
     // which names its outcomes; the test coordinator renders the JSON envelope.
     const stage = prompt.startsWith('Work on Stage ');
     const envelope = stage ? {} : JSON.parse(prompt);
     if (stage && !prompt.includes('\n- published (change_proposal_published)\n')) throw new Error('missing Stage outcomes');
     if (!stage && (!envelope.agent_turn_id || !envelope.agent_session_id)) throw new Error('missing production envelope');
-    if (!turnID || (!stage && envelope.agent_turn_id !== turnID)) throw new Error('Turn identity mismatch');
+    if (!stage && named !== undefined && envelope.agent_turn_id !== named) throw new Error('Turn identity mismatch');
     const tools = '/home/omnigrex/.local/share/omnigrex-tool-data';
+    // A Stage prompt names no Turn: unless the gate named it, the Turn-scoped
+    // paths must name one Turn directory, whose binding to the Turn's identity
+    // the Pi adapter's own tests prove.
+    const scoped = new RegExp(`^${tools.replaceAll(".", "\\.")}/turn/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/build-tmp$`).exec(process.env.TMPDIR ?? '')?.[1];
+    const turnID = stage ? (named ?? scoped) : envelope.agent_turn_id;
+    if (!turnID) throw new Error('Turn identity mismatch');
     const expectedPaths = { TMPDIR: `${tools}/turn/${turnID}/build-tmp`, GOTMPDIR: `${tools}/turn/${turnID}/build-tmp`, GOCACHE: `${tools}/assignment/go-build-cache`, GOPATH: `${tools}/assignment/go-modules` };
     for (const [name, path] of Object.entries(expectedPaths)) {
       if (process.env[name] !== path || !(await stat(path)).isDirectory()) throw new Error('admitted disk-backed path was not preserved');

@@ -142,15 +142,35 @@ The configurable coordinator and the test-only coordinator share one PostgreSQL 
 | W `step-budget-*` | Configurable, with the limit as the Developer Profile's `max_steps`, from which the coordinator resolves the Turn's budget |
 | W `clarification`, `clarification-large-history` | Test-only, until V6 |
 | W `default-branch-refresh` (both Developer Turns and the Reviewer) | Test-only, until V2 and V6 |
-| R, every mode | Test-only, until V3 and V7 |
+| R `interrupted-publication-capture` | Configurable (its one Developer Turn), recovered and reconciled through the production recovery binding `store.CoordinatorExecutions` |
+| R, every other mode | Test-only, until V2, V3, V6, and V7 (see below) |
 
-In a Turn of the configurable coordinator the prompt is the Stage's plain text, which names no Turn identity, so the gate gives `turn.mjs` the Turn identity in `OMNIGREX_PI_WORKFLOW_TURN` and the Turn-scoped path check stays exact for both coordinators.
+In R `interrupted-publication-capture` every platform assertion stays: the configurable coordinator's recovery barrier is checked on its own route (no result to consume) and through the platform's `TurnRequests`, which refuses another Turn in the recovered Session with `ErrSessionBusy`, as it refuses the test-only coordinator's `Submit`.
+Its bounded unresolved reconciliation runs through `store.CoordinatorExecutions`, so a real Pi gate exercises the production recovery binding.
+
 `turn.mjs` checks that the Stage prompt names the `published` outcome, and ends the Stage with `complete_stage` where a test-only coordinator Turn calls `request_review`.
+A gate Turn without a fault mode (the main loop and the step-budget gates) runs with exactly the environment, and the `OMNIGREX_RUNTIME_ENV_KEYS`, that production binds; only a fault mode rebinds it, adding the mode, its control endpoint, and `OMNIGREX_PI_WORKFLOW_TURN`.
+
+### `turn.mjs` prompt cross-checks that do not apply to Stage Turns
+
+The configurable coordinator's prompt is the Stage's plain text (Q17: larger context comes through MCP tools), so the cross-checks of the test-only coordinator's JSON envelope have no counterpart in a Stage Turn.
+None is dropped silently: each lives where the table says, or stays with the Turns of the test-only coordinator, which still render the envelope.
+
+| Cross-check | Stage Turns | Test-only coordinator Turns |
+| --- | --- | --- |
+| Turn identity: the envelope's `agent_turn_id` is the Turn the gate launched, and the Turn-scoped paths (`TMPDIR`, `GOTMPDIR`) name that Turn | A Stage prompt names no Turn. In a fault mode the gate names the Turn in `OMNIGREX_PI_WORKFLOW_TURN` and the path check stays exact; without one, `turn.mjs` requires both paths to name one Turn directory, and their binding to the Turn's identity is proven by `TestPiProcessPreservesApprovedDiskBackedPaths` (`internal/runtime/pi/turn_test.go`) | Unchanged: the envelope's `agent_turn_id`, cross-checked against `OMNIGREX_PI_WORKFLOW_TURN` in a fault mode |
+| `no-pr-target` envelope: `schema_version` 2, `turn_purpose` `INITIAL_DEVELOPMENT`, Role `DEVELOPER`, `pull_request_context.status` `none`, no `pull_request_number` | The explicit initial absence stays asserted through the 4 successful `no_pr_target` reads before `open_pr` and the 4 successful reads after it (W `no-pr-target`); the Role is asserted when the gate binds the Issue (`bind` requires a Developer Turn request); `schema_version`, `turn_purpose`, and `pull_request_context` are envelope fields that a Stage prompt does not have | Unchanged in every test-only mode that renders the envelope |
+| Role from `triggering_event.role` | V1 drives only the Developer's Stage; `bind` requires the Turn request's Role to be Developer | Unchanged |
+| `request_review` handoff with the published `head_sha` | The Stage ends with `complete_stage` instead, which `requireStageCompleted` requires to succeed exactly once with the `published` outcome, whose evidence the coordinator checks against the head the Turn published | Unchanged |
 
 ### Gates the V1 coordinator cannot drive
 
 The V1 coordinator composes one Stage, the Developer's, and its current Role Policy grants no clarification tool (V6 composes them with their coordinator ports).
 So it cannot drive the Reviewer Turn of the main loop and of `default-branch-refresh`, the `clarification` and `clarification-large-history` gates, the second Developer Turn of `default-branch-refresh`, and the R modes `post-publication-cleanup` (Reviewer launch), `lost-terminal-mutation-response` (`submit_review`), and `clarification-restart`.
-The other R modes resubmit or reattach the same owner explicitly (a successor Turn in the same Session, `ErrSessionBusy` on a busy Session, a restarted owner), which the configurable coordinator expresses only through the recovery and retry semantics of V3 and V7.
+R `interrupted-publication-capture` moved to the configurable coordinator in V1 (above): its one Developer Turn is recovered and reconciled without a successor.
+Every other R mode needs what the V1 coordinator cannot express, so it stays:
+`startup-timeout` and the execution faults (`restart-during-creation`, `restart-during-prompt`, `lost-transport`, `runtime-exit-137`, `resource-exhaustion`, `lease-expiry`, `mcp-expiry`, `cleanup-failure`) end in `assertSuccessorAllowed`, a successor Turn in the recovered Session, and the restart modes also reattach a restarted owner; `concurrent-turns` launches two owners' Turns side by side and its `turn.mjs` branch reads each Turn's Issue from the envelope; `lost-terminal-mutation-response` loses a Reviewer's `submit_review`, `post-publication-cleanup` launches a Reviewer, and `clarification-restart` needs clarification.
+The configurable coordinator expresses a successor Turn only through the retry semantics of V3 and V7.
+No R mode loses a `complete_stage` or `open_pr` response; that the production recovery binding reconciles those reservations (FOUND for a recorded declaration or a published Pull Request, DEFINITELY_FAILED for a declaration that was not recorded) is proven on the PostgreSQL scenario target (`postgres_bindings_integration_test.go` in `internal/scenario/configurabletarget`).
 These gates keep their platform assertions on the test-only coordinator (`internal/store/testcoordinator`) until the slice that composes their Stages and tools: V2 for review Stages, V6 for clarification, and V3 and V7 for recovery.
 F2 deletes `internal/store/testcoordinator`.

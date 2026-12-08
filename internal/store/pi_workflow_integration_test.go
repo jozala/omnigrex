@@ -534,11 +534,14 @@ func requireClarificationRejectionRound(t *testing.T, state collaboration.State,
 }
 
 // piGateTurn is one submitted Turn, its Participant, and the result route
-// of its coordinator.
+// of its coordinator. workItem is the Work Item of a configurable
+// coordinator's Turn, whose owner (coordinator.OwnerKind, workItem) owns the
+// Turn's Participant and its Change Proposal (decision D-OWN).
 type piGateTurn struct {
 	participant testcoordinator.Participant
 	turnID      string
 	route       turnexecution.ResultRoute
+	workItem    string
 }
 
 // participant is the Participant of an Agent Profile: the Developer that the
@@ -580,7 +583,7 @@ func (f *piWorkflowFixture) submitTurn(t *testing.T, agentProfile, purpose strin
 		Participant: participant, Purpose: purpose, StepBudget: budget, DiscardWorkspace: participant.Role == role.Reviewer,
 	}
 	if f.developer != nil && participant.Role == role.Reviewer {
-		turn.ChangeProposalOwner = store.Owner{Kind: coordinator.OwnerKind, ID: f.developer.participant.ID}
+		turn.ChangeProposalOwner = store.Owner{Kind: coordinator.OwnerKind, ID: f.developer.workItem}
 	}
 	acceptance, err := f.coordinator.Submit(f.ctx, turn)
 	if err != nil {
@@ -934,19 +937,22 @@ func (f workflowFixtureFactory) New(request execution.Request, ledger execution.
 	// and all launch/state/MCP/capture/result boundaries stay in use.
 	request.Command = append([]string(nil), request.Command...)
 	request.Command[len(request.Command)-1] = "/opt/omnigrex/pi/qualification/turn.mjs"
-	// The fixture model checks the Turn-scoped paths against the Turn's
-	// identity, which the configurable coordinator's prompt does not name.
-	values := make([]string, 0, len(request.Environment))
-	for _, value := range request.Environment {
-		if !strings.HasPrefix(value, "OMNIGREX_RUNTIME_ENV_KEYS=") {
-			values = append(values, value)
-		}
-	}
-	values = append(values, "OMNIGREX_PI_WORKFLOW_TURN="+request.Key.AgentTurnID)
+	// A Turn without a fault mode runs with exactly the environment, and the
+	// OMNIGREX_RUNTIME_ENV_KEYS, that production binds. Only a fault mode
+	// rebinds it, adding the mode, its control endpoint, and the Turn's
+	// identity, which the configurable coordinator's Stage prompt does not
+	// name, so the fixture model checks the Turn-scoped paths exactly.
 	if f.fault != nil && f.fault.mode != "" {
-		values = append(values, "OMNIGREX_PI_WORKFLOW_FAULT="+f.fault.mode, "OMNIGREX_PI_WORKFLOW_CONTROL_URL="+f.fault.controlURL)
+		values := make([]string, 0, len(request.Environment)+3)
+		for _, value := range request.Environment {
+			if !strings.HasPrefix(value, "OMNIGREX_RUNTIME_ENV_KEYS=") {
+				values = append(values, value)
+			}
+		}
+		values = append(values, "OMNIGREX_PI_WORKFLOW_FAULT="+f.fault.mode, "OMNIGREX_PI_WORKFLOW_CONTROL_URL="+f.fault.controlURL,
+			"OMNIGREX_PI_WORKFLOW_TURN="+request.Key.AgentTurnID)
+		request.Environment = environment.BindEnvironment(values)
 	}
-	request.Environment = environment.BindEnvironment(values)
 	if f.localImage != "" {
 		request.Image = f.localImage
 		request.State.Image = f.localImage

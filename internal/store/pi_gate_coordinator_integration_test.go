@@ -47,12 +47,14 @@ const (
 
 // coordinatedModes are the fixture modes whose Developer path the
 // configurable coordinator drives: the main loop and the step-budget gates
-// (and the protected-state gate on its Developer Turn), no-pr-target, and
-// slow bootstrap. The other
-// modes need Stages or tools that V1 does not compose (review, clarification,
-// the second refresh Turn) or explicit resubmission of a recovered Turn
-// (the recovery matrix), so they stay on the test coordinator.
-var coordinatedModes = []string{"", "no-pr-target", "slow-bootstrap"}
+// (and the protected-state gate on its Developer Turn), no-pr-target, slow
+// bootstrap, and the recovery mode interrupted-publication-capture, whose
+// one Developer Turn is recovered and reconciled through the production
+// recovery binding and never succeeded. The other modes need Stages or
+// tools that V1 does not compose (review, clarification, the second refresh
+// Turn) or a successor Turn in the recovered Session or a restarted owner
+// (the rest of the recovery matrix), so they stay on the test coordinator.
+var coordinatedModes = []string{"", "no-pr-target", "slow-bootstrap", "interrupted-publication-capture"}
 
 // piGateDefinition is the walking-skeleton Workflow of the gate repository.
 const piGateDefinition = `version: 1
@@ -157,7 +159,7 @@ func (f *piWorkflowFixture) bind(t *testing.T) piGateTurn {
 	}
 	turn := piGateTurn{
 		participant: testcoordinator.Participant{ID: participant.ID, SessionID: participant.SessionID, Profile: participant.Profile, Role: requested.Role},
-		turnID:      turnID, route: coordinator.ResultRoute,
+		turnID:      turnID, route: coordinator.ResultRoute, workItem: item.ID,
 	}
 	f.developer = &turn
 	return turn
