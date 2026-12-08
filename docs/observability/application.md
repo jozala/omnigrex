@@ -22,6 +22,10 @@ Execution, runtime-originated MCP requests, and later recovery can belong to sep
 Sampling or delivery loss can leave a log's trace link without a stored trace.
 Long execution spans are exported only when they end.
 
+The Workflow coordinator logs two decisions that it also records durably on the Work Item.
+An effect that exhausts its retries logs an error `an effect of a Work Item exhausted its retries; the Work Item fails closed` with `work_item`, `effect`, `kind`, `tries`, and `error`, and its `coordinator_effects` row stays `FAILED` with its last error and finish time.
+An emitted event that would activate a Stage again in the same Attempt, or that an outcome completing the Attempt emits, logs a warning `an emitted event activated no Stage` with `work_item`, `event`, `name`, and `refusal`, and its `coordinator_events` row records the refusal.
+
 ## Metrics
 
 These are OpenTelemetry instrument names, before backend translation.

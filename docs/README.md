@@ -25,11 +25,14 @@ No shell access to the installation is required for everyday GitHub use.
 
 This revision is part of the Omnigrex 2.0 cutover from the legacy code-defined Workflow to a configurable Workflow coordinator.
 The legacy coordinator has been removed: its Stage graph, label management, planning, and Workflow-specific MCP tools are gone.
-The first configurable coordinator runs one agent Stage per repository Workflow.
+The configurable coordinator runs the agent Stages of a repository Workflow.
 A Workflow Definition `.omnigrex/workflows/<name>.yaml` on the default branch, validated against the schema that [`omnigrex workflow-schema`](reference/commands.md#workflow-schema) writes, binds an Issue when a maintainer adds the label `omnigrex:workflow:<name>`.
-The coordinator then starts an Attempt on the Definition snapshot, runs the Stage that `workflow.started` activates as one Turn of its Agent Profile, records the outcome the Turn declares through `complete_stage`, and labels the Issue `omnigrex:completed` when the Attempt completes.
+The coordinator then starts an Attempt on the Definition snapshot, runs the Stage that `workflow.started` activates as one Turn of its Agent Profile, and records the outcome the Turn declares through `complete_stage`.
+An outcome's `omnigrex_event` action activates the Stage that subscribes to the event, such as a Reviewer Stage that declares `review_approved` after its native review of the Change Proposal's current head.
+Outcome and `on_start` actions add or remove Issue labels and post Issue comments in order, and an optional Stage status label shows the active Stage.
+The coordinator labels the Issue `omnigrex:completed`, or the label that [`.omnigrex/github.yaml`](reference/repository-configuration.md#github-settings) names, when the Attempt completes.
 A label that does not bind is removed with one explanatory comment.
-Review Stages, actions, Human Handoff, CI gates, human triggers, and clarification are not available on this branch.
+Review fix loops, Human Handoff, CI gates, human triggers, and clarification are not available on this branch, and a Stage activates at most once per Attempt.
 The execution platform, the generic MCP gateway with its GitHub capabilities and `complete_stage`, Agent Profiles, Role Policies, execution backends, and doctor remain.
 The database starts from one clean schema baseline, and startup refuses a database that holds legacy migration history.
 The cutover is a fresh installation with no migration path from legacy Workflows; its procedure is documented with the release.

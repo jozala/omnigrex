@@ -7,6 +7,8 @@
 | Path | Source revision | Purpose |
 | --- | --- | --- |
 | `.omnigrex/team/*.md` | One pinned latest default-branch commit before each Turn | Required Agent Profiles |
+| `.omnigrex/workflows/<name>.yaml` | The default-branch commit that binds the Issue | Workflow Definitions, validated against [`omnigrex workflow-schema`](commands.md#workflow-schema) |
+| `.omnigrex/github.yaml` | Same commit as the Workflow Definition | Optional [GitHub settings](#github-settings) |
 | `.omnigrex/environment.yaml` | Same commit as Profiles | Optional image/platform/capability request for new Participants |
 | `.omnigrex/review-policy.yaml` | One trusted default-branch revision per logical admission request | Optional Reviewer scheduling policy; only doctor validates it, because review admission is not available on this branch |
 | `.omnigrex/turn-configuration.yaml` | Same commit as Profiles | Optional disk-backed tool-path requests for configured Roles |
@@ -45,6 +47,17 @@ The body follows strict YAML front matter and holds preferences/instructions.
 Filename changes preserve identity when `name` remains unchanged.
 Do not put secrets or a directory README among the Profiles.
 See [configuration examples](../repository-owners/configure-agents.md).
+
+## GitHub settings
+
+`.omnigrex/github.yaml` is optional strict YAML of at most 16 KiB with exactly one document.
+
+| Field | Contract |
+| --- | --- |
+| `version` | `1` |
+| `labels.completed` | Optional label name of 1 to 50 characters that marks a completed Attempt on the Issue; the default is `omnigrex:completed` |
+
+An invalid file rejects the binding like an invalid Workflow Definition, and unknown fields are rejected.
 
 ## Environment
 
