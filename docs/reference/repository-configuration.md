@@ -33,7 +33,7 @@ Omitted permissions default to deny; Reviewer `edit`/`write` cannot be allowed.
 MCP capabilities are authorized independently.
 Delegation, unknown Profile fields, and unknown permissions are unsupported.
 Every direct lowercase Markdown child of `.omnigrex/team/` is treated as configuration.
-Selection requires exactly one Profile for a Role; the configurable coordinator that selects Profiles for Turns is not available on this branch.
+A Workflow Stage names the Profile of its Turns; the coordinator reads it at the commit of the Attempt's Definition snapshot.
 Development requires Developer/Reviewer Profiles; [planning](../users/planning.md) was removed with the legacy coordinator, so a Planner Profile is not used on this revision.
 Doctor validates configured Profiles but does not require the optional Planner Profile.
 
