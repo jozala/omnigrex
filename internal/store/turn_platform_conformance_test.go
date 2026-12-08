@@ -432,6 +432,35 @@ func runCancellationConformance(t *testing.T, newHarness platformHarnessFactory)
 		requireNextTurn(t, harness, session, next)
 	})
 
+	// Phase-one contract (TestCancellationBeforeTheTurnIsDescribedPublishesACancelledResultWithoutLaunch):
+	// a Turn cancelled after its claim and before launch, on a first Turn's
+	// Session that is still CREATING, publishes its cancelled result directly
+	// under the lease fence, without binding a runtime or admitting anything.
+	t.Run("before launch", func(t *testing.T) {
+		harness := newHarness(t)
+		session := harness.NewSession(t)
+		acceptance := submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "count"))
+		turn := claimPlatform(t, harness, "worker-1", 8)
+		cancel(t, session, acceptance)
+		if _, err := turn.Refresh(ctx, time.Minute); !errors.Is(err, turnexecution.ErrCancellationRequested) {
+			t.Fatalf("Refresh() after Cancel() error = %v, want ErrCancellationRequested", err)
+		}
+		if err := turn.CloseMutationAdmission(ctx); err != nil {
+			t.Fatalf("CloseMutationAdmission() of the unlaunched execution error = %v", err)
+		}
+		if err := turn.PublishResult(ctx, cancelledTechnical()); err != nil {
+			t.Fatalf("PublishResult() of the unlaunched cancelled execution error = %v", err)
+		}
+		delivery := requireDelivery(t, harness, conformanceRoute, "consumer-1", time.Minute)
+		if result := delivery.Result(); result.AgentTurnID != acceptance.AgentTurnID || result.Technical.PromptResponse != nil ||
+			result.Technical.PromptError != turnexecution.PromptErrorCancellation {
+			t.Fatalf("published result = %#v, want the cancelled ending without launch", result)
+		}
+		requireNoDelivery(t, harness, conformanceRoute, "an unlaunched cancelled execution publishes one result")
+		consumeDelivery(t, delivery)
+		requireNoClaim(t, harness, 8, "a cancelled Turn is never relaunched")
+	})
+
 	t.Run("while executing", func(t *testing.T) {
 		harness := newHarness(t)
 		session := harness.NewSession(t)
@@ -662,33 +691,54 @@ func runTurnExecutionConformance(t *testing.T, newHarness platformHarnessFactory
 		}
 	})
 
+	// The invariant is no mutation admission and no prompt evidence before a
+	// runtime is bound. A claimed first Turn's Session is still CREATING:
+	// it may not open admission or close it with prompt evidence, because
+	// no prompt can have run, but it may still finalize without launch, as a
+	// pre-launch cancelled, failed, or prerequisite-conflict execution does.
 	t.Run("mutation admission needs a bound runtime", func(t *testing.T) {
 		harness := newHarness(t)
 		session := harness.NewSession(t)
 		submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "count"))
 		turn := claimPlatform(t, harness, "worker-1", 8)
-		// The claimed first Turn's Session is still CREATING: no runtime has
-		// been bound, so nothing may be admitted, closed, or published live.
 		if err := turn.OpenMutationAdmission(ctx); err == nil {
 			t.Fatal("OpenMutationAdmission() succeeded before a runtime was bound")
-		}
-		if err := turn.CloseMutationAdmission(ctx); err == nil {
-			t.Fatal("CloseMutationAdmission() succeeded before a runtime was bound")
 		}
 		if err := turn.CloseMutationAdmissionWithPromptEvidence(ctx, string(agent.Completed), ""); err == nil {
 			t.Fatal("CloseMutationAdmissionWithPromptEvidence() succeeded before a runtime was bound")
 		}
-		if err := turn.PublishResult(ctx, completedTechnical()); err == nil {
-			t.Fatal("PublishResult() succeeded before a runtime was bound")
-		}
-		requireNoDelivery(t, harness, conformanceRoute, "nothing is published before a runtime is bound")
-		// The refusals left the execution's authority intact: once the
-		// runtime is bound, the normal barriers proceed.
+		requireNoDelivery(t, harness, conformanceRoute, "refused admission publishes nothing")
 		if err := turn.Validate(ctx); err != nil {
 			t.Fatalf("Validate() after refused admission error = %v, want authority kept", err)
 		}
-		publishPlatform(t, turn)
-		requireDelivery(t, harness, conformanceRoute, "consumer-1", time.Minute)
+		// Pre-launch finalization stays allowed under the lease fence.
+		if err := turn.CloseMutationAdmission(ctx); err != nil {
+			t.Fatalf("pre-launch CloseMutationAdmission() error = %v, want it allowed under the lease fence", err)
+		}
+		if err := turn.PublishResult(ctx, turnexecution.TechnicalResult{PrerequisiteConflict: true}); err != nil {
+			t.Fatalf("pre-launch PublishResult() error = %v, want it allowed under the lease fence", err)
+		}
+		delivery := requireDelivery(t, harness, conformanceRoute, "consumer-1", time.Minute)
+		if result := delivery.Result(); !result.Technical.PrerequisiteConflict || result.Technical.PromptResponse != nil {
+			t.Fatalf("published result = %#v, want the pre-launch prerequisite conflict", result.Technical)
+		}
+	})
+
+	t.Run("pre-launch finalization keeps the lease fence", func(t *testing.T) {
+		harness := newHarness(t)
+		session := harness.NewSession(t)
+		submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "expiring"))
+		const lease = 400 * time.Millisecond
+		turn, claimed := claimWithLease(t, harness, "worker-1", lease, 1)
+		if !claimed {
+			t.Fatal("Claim() found no runnable Turn")
+		}
+		time.Sleep(3 * lease)
+		requireAuthorityLostError(t, "expired pre-launch CloseMutationAdmission()", turn.CloseMutationAdmission(ctx))
+		if err := turn.PublishResult(ctx, turnexecution.TechnicalResult{PrerequisiteConflict: true}); err == nil {
+			t.Fatal("an expired pre-launch execution published its result")
+		}
+		requireNoDelivery(t, harness, conformanceRoute, "an expired pre-launch execution cannot publish")
 	})
 
 	t.Run("publication barriers roll back", func(t *testing.T) {
