@@ -52,9 +52,10 @@ type MutationRecovery struct {
 	Scope ToolScope
 	Ports TurnPorts
 	// AllowedTools is the recovered Turn's explicit recovery grant, which the
-	// recovery binding supplies from the owner's policy; it may be narrower
-	// than a live registration's grant. The gateway enforces it: a reservation of a tool outside the grant is
-	// never reconciled, and a nil or empty grant authorizes nothing.
+	// recovery binding supplies from the owner's policy at recovery time; it
+	// may differ from the grant the live registration held. The gateway
+	// enforces it: a reservation of a tool outside the grant is never
+	// reconciled, and a nil or empty grant authorizes nothing.
 	AllowedTools []string
 }
 
