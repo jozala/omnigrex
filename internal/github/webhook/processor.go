@@ -14,8 +14,8 @@ import (
 )
 
 // errInvalidProvisioning is a provisioning delivery whose repositories cannot
-// be provisioned as received.
-var errInvalidProvisioning = errors.New("invalid pending normalized event")
+// be provisioned as received. It fails the delivery permanently.
+var errInvalidProvisioning = errors.New("invalid provisioning delivery")
 
 const maximumProvisioningRetryDelay = 365 * 24 * time.Hour
 
@@ -150,6 +150,12 @@ func (processor *Processor) ProcessNext(ctx context.Context) (processed bool, er
 	case NormalizationSupported:
 		if normalization.Event == nil {
 			cause := errors.New("normalize webhook delivery: supported outcome has no event")
+			return true, processor.acknowledgeFailure(ctx, claim, cause, false)
+		}
+		if processor.coordinator == nil {
+			// Claim filtering keeps coordinator events from the provisioning
+			// processor; a misrouted one fails instead of being applied.
+			cause := fmt.Errorf("webhook delivery %s is a coordinator event claimed for provisioning", claim.DeliveryID)
 			return true, processor.acknowledgeFailure(ctx, claim, cause, false)
 		}
 		if handler, ok := processor.collaboration.(PlanningActivationHandler); ok {
