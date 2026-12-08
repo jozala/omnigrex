@@ -1,0 +1,84 @@
+package main
+
+// Phase-two V1 PostgreSQL part: the built-in Role Policy is the current Role
+// Policy of the configurable coordinator, and the production composition
+// serves every tool it grants: a Turn is never granted a tool that no
+// composed capability serves, and complete_stage, through which every Turn
+// declares its Stage outcome (Q5), is served.
+//
+// Expected API of the composition root, written before it exists:
+//
+//	// productionCapabilities is the production MCP tool set over the
+//	// GitHub capability provider: every capability the MCP gateway of the
+//	// composition serves, including complete_stage.
+//	func productionCapabilities(github *mcpgithub.Provider) ([]mcp.Capability, error)
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	githubapi "github.com/jozala/omnigrex/internal/github"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/role"
+	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
+)
+
+func TestProductionToolsServeEveryToolTheBuiltinRolePolicyGrants(t *testing.T) {
+	server, err := fakegithub.New(fakegithub.Config{
+		Owner: "acme", Repository: "widgets", RepositoryID: 9123, DefaultBranch: "main", Files: map[string]string{"README.md": "# widgets\n"},
+		Apps:          []fakegithub.App{{Slug: "omnigrex-developer", ID: 101, InstallationID: 501}},
+		WebhookSecret: []byte("production-tools-test-secret"), Now: time.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Close)
+	client, err := githubapi.NewAPIClient(nil, server.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher, err := fakegithub.NewPublisher(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policies := role.BuiltinPolicyCatalog()
+	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
+		GitHub: client, Credentials: unusedCredentials{}, Publisher: publisher, Publications: publisher,
+		Workflow: mcpgithub.LedgerWorkflowMutations{}, Policies: policies, RoleCatalog: role.BuiltinCatalog(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	capabilities, err := productionCapabilities(provider)
+	if err != nil {
+		t.Fatalf("productionCapabilities() error = %v", err)
+	}
+	var served []string
+	for _, capability := range capabilities {
+		served = append(served, capability.Definition().Name)
+	}
+	if !slices.Contains(served, "complete_stage") {
+		t.Errorf("production tools %v do not serve complete_stage", served)
+	}
+	for _, id := range policies.Roles() {
+		policy, _ := policies.Lookup(id)
+		for _, tool := range policy.MCPTools {
+			if !slices.Contains(served, tool) {
+				t.Errorf("the built-in Role Policy grants %s the tool %s, which no production capability serves", id, tool)
+			}
+		}
+	}
+}
+
+type unusedCredentials struct{}
+
+func (unusedCredentials) DeveloperCredential(context.Context, mcpgithub.RepositoryScope) (string, error) {
+	return "", errors.New("no credential in this test")
+}
+
+func (unusedCredentials) ReviewerCredential(context.Context, mcpgithub.RepositoryScope) (string, error) {
+	return "", errors.New("no credential in this test")
+}

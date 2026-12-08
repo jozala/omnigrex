@@ -124,3 +124,29 @@ func testPolicy(id role.ID) role.Policy {
 		RepositoryCredentialAuthority: role.OrchestratorAuthority,
 	}
 }
+
+// Phase-two V1 PostgreSQL part: the built-in Role Policy is the current Role
+// Policy of the configurable coordinator. Every Role may declare its Stage
+// outcome through complete_stage (Q5); which outcome kinds a Role may
+// declare is the coordinator's check (Q18). No Role is granted a tool that
+// the composition does not serve: the clarification tools return with their
+// coordinator ports in V6, so no Role is granted them, nor a credential
+// authority for them.
+func TestBuiltinPolicyGrantsCompleteStageAndNoClarificationTool(t *testing.T) {
+	catalog := role.BuiltinPolicyCatalog()
+	unserved := []string{"request_clarification", "resolve_clarification", "assess_human_input", "get_collaboration_record"}
+	for _, id := range catalog.Roles() {
+		policy, _ := catalog.Lookup(id)
+		if authority, granted := policy.CredentialAuthorityForTool("complete_stage"); !granted || authority != role.OrchestratorAuthority {
+			t.Errorf("%s complete_stage = (%q, %t), want granted with the Orchestrator authority", id, authority, granted)
+		}
+		for _, tool := range unserved {
+			if _, granted := policy.CredentialAuthorityForTool(tool); granted {
+				t.Errorf("%s is granted %s, which no V1 capability serves", id, tool)
+			}
+			if _, overridden := policy.ToolCredentialAuthorities[tool]; overridden {
+				t.Errorf("%s has a credential authority for the ungranted %s", id, tool)
+			}
+		}
+	}
+}
