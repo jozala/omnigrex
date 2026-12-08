@@ -103,7 +103,7 @@ func TestLaunchMaterializerFreezesPreparedStepBudgetAndComposesCurrentGuidance(t
 				if inputs.StepBudget == nil || inputs.StepBudget.String() != "3" {
 					t.Fatalf("launch %d: step budget = %v, want the prepared budget 3", launch, inputs.StepBudget)
 				}
-				if want := deployment.operator.Compose(policy, stage, request.Execution.Turn.Purpose, captured.Instructions()); inputs.Instructions != want {
+				if want := deployment.operator.Compose(policy, agentturn.LegacyStage(stage, request.Execution.Turn.Purpose), captured.Instructions()); inputs.Instructions != want {
 					t.Fatalf("launch %d: instructions were not composed from the launching deployment:\n%s", launch, inputs.Instructions)
 				}
 				for _, text := range append([]string{captured.Instructions()}, deployment.current...) {

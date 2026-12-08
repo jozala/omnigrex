@@ -11,7 +11,6 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/role"
 )
@@ -33,7 +32,7 @@ func TestPlanningRejectionProjectionBudgetsEncodedBytes(t *testing.T) {
 			ledger := &rejectingPlanningLedger{err: &collaboration.CheckpointNotApplied{OperationID: "P" + mcptest.ReconciliationMutationID, Reason: "historical_decisions_unresolved", Decisions: decisions}}
 			before, _ := json.Marshal(decisions)
 			api := &mcptest.ClarificationLostGitHub{GitHub: &mcptest.GitHub{}}
-			backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}}, ledger)
+			backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -123,7 +122,7 @@ func TestPlanningRejectionRecoveryUsesIdenticalBoundedProjection(t *testing.T) {
 	}
 	ledger := &projectionRecoveryLedger{receipt: receipt, rejectingPlanningLedger: rejectingPlanningLedger{err: receipt}}
 	api := &mcptest.GitHub{}
-	backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}}, ledger)
+	backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,13 +130,13 @@ func TestPlanningRejectionRecoveryUsesIdenticalBoundedProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: api, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger})
+	reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
 		result, err := reconciler.Reconcile(t.Context(), recovery, mutation)
-		if err != nil || result.Disposition != mcpgithub.ReconciliationFound || string(result.Outcome.Result) != string(expected) || len(result.Outcome.Result) > 16*1024 {
+		if err != nil || result.Disposition != mcp.ReconciliationFound || string(result.Outcome.Result) != string(expected) || len(result.Outcome.Result) > 16*1024 {
 			t.Fatal("recovered projection changed", err)
 		}
 	}

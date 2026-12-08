@@ -13,8 +13,10 @@ import (
 
 	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/githubeffects"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -54,7 +56,7 @@ func TestBlockedHandoffConvergesAcrossDeferredSynchronization(t *testing.T) {
 				t.Fatal(err)
 			}
 			publisher := &replayGatewayPublisher{results: []workspace.PublicationResult{{Head: publishedHead, Changed: true}}}
-			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: &replayGatewayGitHub{}, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: mcpgithub.LedgerWorkflowMutations{}})
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: &replayGatewayGitHub{}, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -148,7 +150,7 @@ FROM workflows w JOIN change_proposals p ON p.workflow_id = w.id AND p.active WH
 					}
 				}
 			}
-			worker, err := github.NewHumanHandoffWorker(database, handoffFixtureCredential{}, api, github.VisibleEffectWorkerConfig{
+			worker, err := githubeffects.NewHumanHandoffWorker(database, handoffFixtureCredential{}, api, githubeffects.VisibleEffectWorkerConfig{
 				ClaimOwner: "handoff", LeaseDuration: 20 * time.Second, HeartbeatInterval: 5 * time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 			})
 			if err != nil {

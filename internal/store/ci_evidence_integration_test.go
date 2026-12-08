@@ -14,6 +14,7 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -32,7 +33,7 @@ func TestGatewayReviewerCIEvidenceWithoutAdmissionGate(t *testing.T) {
 	}
 	api := &pgEvidenceGitHub{signedReviewerGitHub: &signedReviewerGitHub{proposal: proposal, head: head}, repoID: execution.Repository.ID, actorID: 12202}
 	newBackend := func() *mcpgithub.Provider {
-		backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{}, Workflow: &replayGatewayWorkflow{}})
+		backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{}, Workflow: &replayGatewayWorkflow{}, Publications: &mcptest.ReconciliationPublications{}})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -7,18 +7,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jozala/omnigrex/internal/agentinstructions"
 	"github.com/jozala/omnigrex/internal/agentprofile"
-	"github.com/jozala/omnigrex/internal/agentturn"
+	"github.com/jozala/omnigrex/internal/profilelaunch"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/pi"
 	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 // ValidatePiLaunchInputs checks that Pi accepts checked launch inputs with the
@@ -29,7 +29,7 @@ func ValidatePiLaunchInputs(inputs turnlaunch.Inputs, endpoint agent.MCPEndpoint
 }
 
 // PiConfigurationDiagnostic composes fixture-only checked inputs for one
-// built-in Role through the legacy launch input path and renders them with
+// built-in Role through the Agent Profile launch input path and renders them with
 // fixture-only credentials. The bearer token selects the Role's disposable
 // authority in the Pi fixture gateway, which registers the Developer and then
 // the Reviewer.
@@ -49,11 +49,11 @@ func PiConfigurationDiagnostic(roleID role.ID) (pi.Configuration, error) {
 	if err != nil {
 		return pi.Configuration{}, err
 	}
-	inputs, err := agentturn.LegacyProfileInputs(profile, policy, agentinstructions.Operator{}, workflow.StageDefinition{Role: roleID, Instructions: "CURRENT_STAGE_OBJECTIVE"}, workflow.TurnPurpose("fixture"))
+	inputs, err := profilelaunch.ProfileInputs(profile, policy, agentinstructions.Operator{}, agentinstructions.Stage{Role: roleID, Instructions: "CURRENT_STAGE_OBJECTIVE", Purpose: "fixture"})
 	if err != nil {
 		return pi.Configuration{}, err
 	}
-	inputs.MCPTools = agentturn.LegacyToolGrant(policy)
+	inputs.MCPTools = slices.Clone(policy.MCPTools)
 	endpoint := agent.MCPEndpoint{Name: "omnigrex", URL: "http://127.0.0.1:8844/mcp", Headers: []agent.Header{{Name: "Authorization", Value: "Bearer " + base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{keyByte}, 32))}}}
 	return pi.Render(inputs, endpoint, []byte(`{"diagnostic":{"type":"api_key","key":"configuration-only-key-$$-$!-$9"},"unrelated":{"type":"api_key","key":"must-not-be-delivered"}}`))
 }

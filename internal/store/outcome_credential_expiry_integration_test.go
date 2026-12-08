@@ -15,6 +15,7 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/runtime/session"
@@ -429,6 +430,7 @@ VALUES ($1, $2, $3, 'owner', 'repo', $4, $5, $6, 'OPEN', TRUE,
 				GitHub: github, Credentials: &workerExpiringCredentials{reviewer: reviewer},
 				Publisher: workerExpiringPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
 				GitRemoteBaseURL: "https://github.com",
+				Publications:     &mcptest.ReconciliationPublications{},
 			})
 			if err != nil {
 				t.Fatal(err)

@@ -1,5 +1,10 @@
 package retention_test
 
+// The retention Worker survives the removal of the legacy coordinator (phase
+// two plan section 6.4, F1a and F1b). These tests pin its behavior against
+// the neutral Collections and CollectionJob ports only, so they keep covering
+// it after the legacy Assignment collection binding is deleted.
+
 import (
 	"context"
 	"errors"
@@ -9,216 +14,246 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/retention"
-	"github.com/jozala/omnigrex/internal/store"
 )
 
-func TestWorkerAuthorizesBeforeDeduplicatedCanonicalCleanupAndExactFinalization(t *testing.T) {
-	lease := collectionLease(1)
-	targets := cleanupTargets()
-	durable := &workerStore{leases: []*store.JobLease{&lease}, authorization: store.AssignmentCollectionAuthorization{Targets: targets}}
-	cleaner := &recordingCleaner{store: durable}
-	worker := newWorker(t, durable, cleaner, time.Second, time.Millisecond)
+const (
+	collectedAssignmentOne = "aaaaaaaa-0000-4000-8000-000000000001"
+	collectedAssignmentTwo = "bbbbbbbb-0000-4000-8000-000000000002"
+	collectedSessionOne    = "cccccccc-0000-4000-8000-000000000001"
+)
+
+func TestWorkerAuthorizesBeforeDeduplicatedCleanupAndFinalizesTheExactTargets(t *testing.T) {
+	targets := collectionTargets()
+	collections := &fakeCollections{jobs: []*fakeCollectionJob{{targets: targets}}}
+	cleaner := &fakeCleaner{collections: collections}
+	worker := newRetentionWorker(t, collections, cleaner, time.Second, time.Millisecond)
 
 	processed, err := worker.ProcessNext(context.Background())
 	if err != nil || !processed {
 		t.Fatalf("ProcessNext() = (%t, %v), want collected", processed, err)
 	}
-	if durable.claimQueue != store.WorkflowActionQueue || durable.claimKind != store.CollectAssignmentsJobKind ||
-		durable.claimOwner != "retention-worker" || durable.claimLease != time.Second {
-		t.Fatalf("ClaimJobKind() = (%q, %q, %q, %s)", durable.claimQueue, durable.claimKind, durable.claimOwner, durable.claimLease)
+	if collections.owner != "retention-worker" || collections.lease != time.Second {
+		t.Fatalf("ClaimCollection() = (%q, %s), want (retention-worker, 1s)", collections.owner, collections.lease)
 	}
-	wantPaths := []cleanupCall{
-		{assignmentID: assignmentOne, path: assignmentPath(assignmentOne)},
-		{assignmentID: assignmentTwo, path: assignmentPath(assignmentTwo)},
+	if calls := cleaner.snapshot(); !slices.Equal(calls, []string{collectedAssignmentOne, collectedAssignmentTwo}) {
+		t.Fatalf("CollectParticipant() calls = %v, want each Assignment once in canonical order", calls)
 	}
-	if calls := cleaner.callsSnapshot(); !slices.Equal(calls, wantPaths) {
-		t.Fatalf("EnsureAbsent() calls = %#v, want %#v", calls, wantPaths)
+	if cleaner.unauthorized {
+		t.Fatal("CollectParticipant() ran before the job authorized deletion")
 	}
-	if cleaner.unauthorizedCall {
-		t.Fatal("EnsureAbsent() was called before durable authorization")
-	}
-	if durable.finalizations != 1 || !slices.Equal(durable.confirmed, targets) {
-		t.Fatalf("FinalizeAssignmentCollection() = %d calls with %#v, want exact %#v", durable.finalizations, durable.confirmed, targets)
-	}
-	if durable.failures != 0 {
-		t.Fatalf("FailJob() calls = %d, want 0", durable.failures)
+	job := collections.claimed[0]
+	if job.finalizations != 1 || !slices.Equal(job.finalized, targets) || job.failures != 0 {
+		t.Fatalf("Finalize() = %d calls with %#v, failures %d; want the exact authorized targets once", job.finalizations, job.finalized, job.failures)
 	}
 }
 
-func TestWorkerValidatesCompleteTargetSetBeforeAnyCleanup(t *testing.T) {
+func TestWorkerRejectsAnIncompleteOrNonCanonicalTargetSetBeforeAnyCleanup(t *testing.T) {
 	for _, test := range []struct {
 		name   string
-		mutate func([]store.AssignmentCleanupTarget) []store.AssignmentCleanupTarget
+		mutate func([]retention.CleanupTarget) []retention.CleanupTarget
 	}{
-		{name: "alternate session path", mutate: func(targets []store.AssignmentCleanupTarget) []store.AssignmentCleanupTarget {
-			targets[1].RuntimeStatePath = assignmentPath(assignmentTwo)
+		{name: "empty", mutate: func([]retention.CleanupTarget) []retention.CleanupTarget { return nil }},
+		{name: "alternate session path", mutate: func(targets []retention.CleanupTarget) []retention.CleanupTarget {
+			targets[1].RuntimeStatePath = collectedPath(collectedAssignmentTwo)
 			return targets
 		}},
-		{name: "session image mismatch", mutate: func(targets []store.AssignmentCleanupTarget) []store.AssignmentCleanupTarget {
+		{name: "session image mismatch", mutate: func(targets []retention.CleanupTarget) []retention.CleanupTarget {
 			targets[1].RuntimeImageDigest = "sha256:other"
 			return targets
 		}},
-		{name: "missing Assignment target", mutate: func(targets []store.AssignmentCleanupTarget) []store.AssignmentCleanupTarget {
+		{name: "missing Assignment target", mutate: func(targets []retention.CleanupTarget) []retention.CleanupTarget {
 			return targets[1:2]
 		}},
-		{name: "uppercase Assignment UUID", mutate: func(targets []store.AssignmentCleanupTarget) []store.AssignmentCleanupTarget {
+		{name: "uppercase Assignment UUID", mutate: func(targets []retention.CleanupTarget) []retention.CleanupTarget {
 			targets[0].AssignmentID = "AAAAAAAA-0000-4000-8000-000000000001"
-			targets[0].RuntimeStatePath = assignmentPath(targets[0].AssignmentID)
+			targets[0].RuntimeStatePath = collectedPath(targets[0].AssignmentID)
 			return targets[:1]
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			lease := collectionLease(1)
-			targets := test.mutate(cleanupTargets())
-			durable := &workerStore{leases: []*store.JobLease{&lease}, authorization: store.AssignmentCollectionAuthorization{Targets: targets}}
-			cleaner := &recordingCleaner{store: durable}
-			worker := newWorker(t, durable, cleaner, time.Second, time.Millisecond)
+			collections := &fakeCollections{jobs: []*fakeCollectionJob{{targets: test.mutate(collectionTargets())}}}
+			cleaner := &fakeCleaner{collections: collections}
+			worker := newRetentionWorker(t, collections, cleaner, time.Second, time.Millisecond)
 
 			processed, err := worker.ProcessNext(context.Background())
 			if !processed || !errors.Is(err, retention.ErrInvalidCleanupTargets) {
 				t.Fatalf("ProcessNext() = (%t, %v), want invalid targets", processed, err)
 			}
-			if len(cleaner.callsSnapshot()) != 0 || durable.finalizations != 0 {
-				t.Fatalf("cleanup/finalizations = (%d, %d), want none", len(cleaner.callsSnapshot()), durable.finalizations)
+			job := collections.claimed[0]
+			if len(cleaner.snapshot()) != 0 || job.finalizations != 0 {
+				t.Fatalf("cleanup/finalizations = (%d, %d), want none", len(cleaner.snapshot()), job.finalizations)
 			}
-			if durable.failures != 1 || durable.failureRetryable {
-				t.Fatalf("FailJob() = %d calls, retryable %t", durable.failures, durable.failureRetryable)
+			if job.failures != 1 || job.retryable {
+				t.Fatalf("AcknowledgeFailure() = %d calls, retryable %t; want one terminal failure", job.failures, job.retryable)
 			}
 		})
 	}
 }
 
-func TestWorkerPartialCleanupConsumesAttemptAndRetryIsIdempotent(t *testing.T) {
-	firstLease, secondLease := collectionLease(1), collectionLease(2)
-	secondLease.LeaseToken = "eeeeeeee-0000-4000-8000-000000000002"
-	targets := cleanupTargets()
-	durable := &workerStore{
-		leases:        []*store.JobLease{&firstLease, &secondLease},
-		authorization: store.AssignmentCollectionAuthorization{Targets: targets},
-	}
-	cleaner := &recordingCleaner{store: durable, results: []error{nil, errors.New("storage unavailable")}}
-	worker := newWorker(t, durable, cleaner, time.Second, 7*time.Millisecond)
+func TestWorkerPartialCleanupConsumesAnAttemptAndTheRetryIsIdempotent(t *testing.T) {
+	targets := collectionTargets()
+	first, second := &fakeCollectionJob{targets: targets, retryScheduled: true}, &fakeCollectionJob{targets: targets}
+	collections := &fakeCollections{jobs: []*fakeCollectionJob{first, second}}
+	cleaner := &fakeCleaner{collections: collections, results: []error{nil, errors.New("storage unavailable")}}
+	worker := newRetentionWorker(t, collections, cleaner, time.Second, 7*time.Millisecond)
 
 	processed, err := worker.ProcessNext(context.Background())
 	if !processed || err == nil {
-		t.Fatalf("first ProcessNext() = (%t, %v), want partial cleanup failure", processed, err)
+		t.Fatalf("first ProcessNext() = (%t, %v), want the partial cleanup failure", processed, err)
 	}
-	if durable.failures != 1 || !durable.failureRetryable || durable.failureDelay != 7*time.Millisecond || durable.finalizations != 0 {
-		t.Fatalf("first failure = calls %d retryable %t delay %s, finalizations %d", durable.failures, durable.failureRetryable, durable.failureDelay, durable.finalizations)
+	if first.failures != 1 || !first.retryable || first.retryDelay != 7*time.Millisecond || first.finalizations != 0 {
+		t.Fatalf("first failure = calls %d retryable %t delay %s, finalizations %d", first.failures, first.retryable, first.retryDelay, first.finalizations)
 	}
 
 	processed, err = worker.ProcessNext(context.Background())
 	if err != nil || !processed {
 		t.Fatalf("retry ProcessNext() = (%t, %v), want collected", processed, err)
 	}
-	want := []cleanupCall{
-		{assignmentID: assignmentOne, path: assignmentPath(assignmentOne)},
-		{assignmentID: assignmentTwo, path: assignmentPath(assignmentTwo)},
-		{assignmentID: assignmentOne, path: assignmentPath(assignmentOne)},
-		{assignmentID: assignmentTwo, path: assignmentPath(assignmentTwo)},
+	want := []string{collectedAssignmentOne, collectedAssignmentTwo, collectedAssignmentOne, collectedAssignmentTwo}
+	if calls := cleaner.snapshot(); !slices.Equal(calls, want) {
+		t.Fatalf("cleanup calls = %v, want the retry to collect every Assignment again: %v", calls, want)
 	}
-	if calls := cleaner.callsSnapshot(); !slices.Equal(calls, want) {
-		t.Fatalf("idempotent cleanup calls = %#v, want %#v", calls, want)
-	}
-	if durable.authorizations != 2 || durable.finalizations != 1 || !slices.Equal(durable.confirmed, targets) {
-		t.Fatalf("authorizations/finalizations = (%d, %d), confirmed %#v", durable.authorizations, durable.finalizations, durable.confirmed)
+	if second.authorizations != 1 || second.finalizations != 1 || !slices.Equal(second.finalized, targets) || second.failures != 0 {
+		t.Fatalf("retry authorizations/finalizations/failures = (%d, %d, %d), finalized %#v",
+			second.authorizations, second.finalizations, second.failures, second.finalized)
 	}
 }
 
-func TestWorkerDoesNotCleanWhenAuthorizationFails(t *testing.T) {
-	lease := collectionLease(1)
-	durable := &workerStore{leases: []*store.JobLease{&lease}, authorizationErr: store.ErrAssignmentCollectionFenceLost}
-	cleaner := &recordingCleaner{store: durable}
-	worker := newWorker(t, durable, cleaner, time.Second, time.Millisecond)
+func TestWorkerDoesNotCleanOrAcknowledgeAfterLosingAuthorization(t *testing.T) {
+	fenceLost := retention.Classified(errors.New("collection generation changed"), retention.ErrCollectionFenceLost)
+	collections := &fakeCollections{jobs: []*fakeCollectionJob{{authorizeErr: fenceLost}}}
+	cleaner := &fakeCleaner{collections: collections}
+	worker := newRetentionWorker(t, collections, cleaner, time.Second, time.Millisecond)
 
 	processed, err := worker.ProcessNext(context.Background())
-	if !processed || !errors.Is(err, store.ErrAssignmentCollectionFenceLost) {
+	if !processed || !errors.Is(err, retention.ErrCollectionFenceLost) {
 		t.Fatalf("ProcessNext() = (%t, %v), want fence loss", processed, err)
 	}
-	if len(cleaner.callsSnapshot()) != 0 || durable.finalizations != 0 || durable.failures != 0 {
-		t.Fatalf("cleanup/finalization/failure calls = (%d, %d, %d)", len(cleaner.callsSnapshot()), durable.finalizations, durable.failures)
+	job := collections.claimed[0]
+	if len(cleaner.snapshot()) != 0 || job.finalizations != 0 || job.failures != 0 {
+		t.Fatalf("cleanup/finalization/failure calls = (%d, %d, %d), want none", len(cleaner.snapshot()), job.finalizations, job.failures)
 	}
 }
 
-func TestWorkerWaitsForPendingTurnWorkWithoutReportingFailure(t *testing.T) {
-	for _, pending := range []error{store.ErrAgentTurnRecoveryUnsettled, store.ErrAgentTurnResultPending} {
-		lease := collectionLease(1)
-		durable := &workerStore{leases: []*store.JobLease{&lease}, authorizationErr: pending}
-		cleaner := &recordingCleaner{store: durable}
-		worker := newWorker(t, durable, cleaner, time.Second, time.Millisecond)
-
-		processed, err := worker.ProcessNext(context.Background())
-		if !processed || err != nil {
-			t.Fatalf("ProcessNext() with %v = (%t, %v), want an acknowledged wait", pending, processed, err)
-		}
-		if len(cleaner.callsSnapshot()) != 0 || durable.finalizations != 0 || durable.failures != 1 || !durable.failureRetryable {
-			t.Fatalf("%v: cleanup/finalization/failure calls = (%d, %d, %d), retryable %t", pending,
-				len(cleaner.callsSnapshot()), durable.finalizations, durable.failures, durable.failureRetryable)
-		}
-	}
-}
-
-func TestWorkerHeartbeatFenceLossCancelsCleanupWithoutFinalizationOrFailure(t *testing.T) {
-	lease := collectionLease(1)
-	durable := &workerStore{
-		leases: []*store.JobLease{&lease}, authorization: store.AssignmentCollectionAuthorization{Targets: cleanupTargets()},
-		heartbeatErr: store.ErrJobLeaseLost,
-	}
-	cleaner := &recordingCleaner{store: durable, blockUntilCanceled: true}
-	worker := newWorker(t, durable, cleaner, 100*time.Millisecond, time.Millisecond)
+func TestWorkerDefersCollectionAsADurableWaitWithoutReportingFailure(t *testing.T) {
+	deferred := retention.Classified(errors.New("Agent Turn recovery is unsettled"), retention.ErrCollectionDeferred)
+	collections := &fakeCollections{jobs: []*fakeCollectionJob{{authorizeErr: deferred, retryScheduled: true}}}
+	cleaner := &fakeCleaner{collections: collections}
+	worker := newRetentionWorker(t, collections, cleaner, time.Second, 3*time.Millisecond)
 
 	processed, err := worker.ProcessNext(context.Background())
-	if !processed || !errors.Is(err, store.ErrJobLeaseLost) {
-		t.Fatalf("ProcessNext() = (%t, %v), want lease loss", processed, err)
+	if !processed || err != nil {
+		t.Fatalf("ProcessNext() = (%t, %v), want an acknowledged wait", processed, err)
 	}
-	if !cleaner.canceled || durable.heartbeats == 0 || durable.finalizations != 0 || durable.failures != 0 {
-		t.Fatalf("canceled/heartbeats/finalizations/failures = (%t, %d, %d, %d)", cleaner.canceled, durable.heartbeats, durable.finalizations, durable.failures)
+	job := collections.claimed[0]
+	if len(cleaner.snapshot()) != 0 || job.finalizations != 0 || job.failures != 1 || !job.retryable || job.retryDelay != 3*time.Millisecond {
+		t.Fatalf("cleanup/finalization/failures = (%d, %d, %d), retryable %t, delay %s; want one retryable acknowledgement",
+			len(cleaner.snapshot()), job.finalizations, job.failures, job.retryable, job.retryDelay)
 	}
 }
 
-func TestWorkerRecordsFinalizeAmbiguityWithoutClaimingDatabaseDeletion(t *testing.T) {
-	lease := collectionLease(1)
-	durable := &workerStore{
-		leases: []*store.JobLease{&lease}, authorization: store.AssignmentCollectionAuthorization{Targets: cleanupTargets()},
-		finalizeErr: errors.New("commit outcome unknown"),
+func TestWorkerReportsADeferralWhoseRetryWasNotScheduled(t *testing.T) {
+	deferred := retention.Classified(errors.New("Agent Turn result is pending"), retention.ErrCollectionDeferred)
+	collections := &fakeCollections{jobs: []*fakeCollectionJob{{authorizeErr: deferred, retryScheduled: false}}}
+	worker := newRetentionWorker(t, collections, &fakeCleaner{collections: collections}, time.Second, time.Millisecond)
+
+	processed, err := worker.ProcessNext(context.Background())
+	if !processed || !errors.Is(err, retention.ErrCollectionDeferred) {
+		t.Fatalf("ProcessNext() = (%t, %v), want the exhausted deferral reported", processed, err)
 	}
-	cleaner := &recordingCleaner{store: durable}
-	worker := newWorker(t, durable, cleaner, time.Second, 3*time.Millisecond)
+	if job := collections.claimed[0]; job.failures != 1 || !job.retryable {
+		t.Fatalf("AcknowledgeFailure() = %d calls, retryable %t; want one retryable acknowledgement", job.failures, job.retryable)
+	}
+}
+
+func TestWorkerAcknowledgesAPermanentCollectionFailureWithoutRetry(t *testing.T) {
+	permanent := retention.Classified(errors.New("collection generation is incomplete"), retention.ErrCollectionPermanent)
+	collections := &fakeCollections{jobs: []*fakeCollectionJob{{authorizeErr: permanent, retryScheduled: true}}}
+	cleaner := &fakeCleaner{collections: collections}
+	worker := newRetentionWorker(t, collections, cleaner, time.Second, time.Millisecond)
+
+	processed, err := worker.ProcessNext(context.Background())
+	if !processed || !errors.Is(err, retention.ErrCollectionPermanent) {
+		t.Fatalf("ProcessNext() = (%t, %v), want the permanent failure", processed, err)
+	}
+	job := collections.claimed[0]
+	if len(cleaner.snapshot()) != 0 || job.failures != 1 || job.retryable {
+		t.Fatalf("cleanup %d, AcknowledgeFailure() = %d calls retryable %t; want one terminal acknowledgement", len(cleaner.snapshot()), job.failures, job.retryable)
+	}
+}
+
+func TestWorkerHeartbeatFenceLossCancelsCleanupWithoutFinalizationOrAcknowledgement(t *testing.T) {
+	leaseLost := retention.Classified(errors.New("job lease lost"), retention.ErrCollectionFenceLost)
+	collections := &fakeCollections{jobs: []*fakeCollectionJob{{targets: collectionTargets(), heartbeatErr: leaseLost}}}
+	cleaner := &fakeCleaner{collections: collections, blockUntilCanceled: true}
+	worker := newRetentionWorker(t, collections, cleaner, 100*time.Millisecond, time.Millisecond)
+
+	processed, err := worker.ProcessNext(context.Background())
+	if !processed || !errors.Is(err, retention.ErrCollectionFenceLost) {
+		t.Fatalf("ProcessNext() = (%t, %v), want lease loss", processed, err)
+	}
+	job := collections.claimed[0]
+	if !cleaner.wasCanceled() || job.heartbeatCount() == 0 || job.finalizations != 0 || job.failures != 0 {
+		t.Fatalf("canceled/heartbeats/finalizations/failures = (%t, %d, %d, %d)", cleaner.wasCanceled(), job.heartbeatCount(), job.finalizations, job.failures)
+	}
+	if job.heartbeatExtension != 100*time.Millisecond {
+		t.Fatalf("Heartbeat() extension = %s, want the lease duration", job.heartbeatExtension)
+	}
+}
+
+func TestWorkerRetriesAnAmbiguousFinalizationAfterConfirmingEveryTarget(t *testing.T) {
+	collections := &fakeCollections{jobs: []*fakeCollectionJob{{targets: collectionTargets(), finalizeErr: errors.New("commit outcome unknown"), retryScheduled: true}}}
+	cleaner := &fakeCleaner{collections: collections}
+	worker := newRetentionWorker(t, collections, cleaner, time.Second, 3*time.Millisecond)
 
 	processed, err := worker.ProcessNext(context.Background())
 	if !processed || err == nil {
-		t.Fatalf("ProcessNext() = (%t, %v), want commit ambiguity", processed, err)
+		t.Fatalf("ProcessNext() = (%t, %v), want the commit ambiguity", processed, err)
 	}
-	if durable.finalizations != 1 || durable.failures != 1 || !durable.failureRetryable {
-		t.Fatalf("finalizations/failures/retryable = (%d, %d, %t)", durable.finalizations, durable.failures, durable.failureRetryable)
+	job := collections.claimed[0]
+	if job.finalizations != 1 || job.failures != 1 || !job.retryable {
+		t.Fatalf("finalizations/failures/retryable = (%d, %d, %t)", job.finalizations, job.failures, job.retryable)
 	}
-	if len(cleaner.callsSnapshot()) != 2 {
-		t.Fatalf("EnsureAbsent() calls = %d, want all paths confirmed before finalization", len(cleaner.callsSnapshot()))
+	if len(cleaner.snapshot()) != 2 {
+		t.Fatalf("CollectParticipant() calls = %d, want every Assignment collected before finalization", len(cleaner.snapshot()))
 	}
 }
 
-func TestWorkerReturnsIdleWithoutAuthorization(t *testing.T) {
-	durable := &workerStore{}
-	cleaner := &recordingCleaner{store: durable}
-	worker := newWorker(t, durable, cleaner, time.Second, time.Millisecond)
+func TestWorkerReturnsIdleWithoutAClaim(t *testing.T) {
+	collections := &fakeCollections{}
+	cleaner := &fakeCleaner{collections: collections}
+	worker := newRetentionWorker(t, collections, cleaner, time.Second, time.Millisecond)
 
 	processed, err := worker.ProcessNext(context.Background())
-	if err != nil || processed || durable.authorizations != 0 || len(cleaner.callsSnapshot()) != 0 {
-		t.Fatalf("ProcessNext() = (%t, %v), authorizations %d cleanup %d", processed, err, durable.authorizations, len(cleaner.callsSnapshot()))
+	if err != nil || processed || len(cleaner.snapshot()) != 0 {
+		t.Fatalf("ProcessNext() = (%t, %v), cleanup %d; want idle", processed, err, len(cleaner.snapshot()))
 	}
 }
 
-func TestNewWorkerValidatesConfiguration(t *testing.T) {
+func TestWorkerReturnsClaimFailure(t *testing.T) {
+	claimErr := errors.New("database unavailable")
+	collections := &fakeCollections{claimErr: claimErr}
+	worker := newRetentionWorker(t, collections, &fakeCleaner{collections: collections}, time.Second, time.Millisecond)
+
+	if processed, err := worker.ProcessNext(context.Background()); processed || !errors.Is(err, claimErr) {
+		t.Fatalf("ProcessNext() = (%t, %v), want the claim failure", processed, err)
+	}
+}
+
+func TestNewWorkerValidatesItsComposition(t *testing.T) {
 	valid := retention.WorkerConfig{
 		ClaimOwner: "retention-worker", LeaseDuration: 2 * time.Microsecond,
 		HeartbeatInterval: time.Microsecond, IdlePollInterval: time.Microsecond,
 		RetryDelay: time.Microsecond,
 	}
+	if _, err := retention.NewWorker(&fakeCollections{}, &fakeCleaner{}, valid); err != nil {
+		t.Fatalf("NewWorker() with a valid composition error = %v", err)
+	}
 	for _, test := range []struct {
 		name   string
 		mutate func(*retention.WorkerConfig)
 	}{
-		{name: "empty owner", mutate: func(config *retention.WorkerConfig) { config.ClaimOwner = "" }},
+		{name: "empty owner", mutate: func(config *retention.WorkerConfig) { config.ClaimOwner = " " }},
 		{name: "zero lease", mutate: func(config *retention.WorkerConfig) { config.LeaseDuration = 0 }},
 		{name: "zero heartbeat", mutate: func(config *retention.WorkerConfig) { config.HeartbeatInterval = 0 }},
 		{name: "heartbeat equals lease", mutate: func(config *retention.WorkerConfig) { config.HeartbeatInterval = config.LeaseDuration }},
@@ -228,24 +263,25 @@ func TestNewWorkerValidatesConfiguration(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			config := valid
 			test.mutate(&config)
-			if _, err := retention.NewWorker(&workerStore{}, &recordingCleaner{}, config); err == nil {
-				t.Fatal("NewWorker() error = nil, want validation error")
+			if _, err := retention.NewWorker(&fakeCollections{}, &fakeCleaner{}, config); err == nil {
+				t.Fatal("NewWorker() error = nil, want a validation error")
 			}
 		})
 	}
-	var nilCleaner *recordingCleaner
-	if _, err := retention.NewWorker(&workerStore{}, nilCleaner, valid); err == nil {
+	var nilCollections *fakeCollections
+	if _, err := retention.NewWorker(nilCollections, &fakeCleaner{}, valid); err == nil {
+		t.Fatal("NewWorker() with typed nil Collections error = nil")
+	}
+	var nilCleaner *fakeCleaner
+	if _, err := retention.NewWorker(&fakeCollections{}, nilCleaner, valid); err == nil {
 		t.Fatal("NewWorker() with typed nil Cleaner error = nil")
 	}
 }
 
-func newWorker(t *testing.T, durable *workerStore, cleaner *recordingCleaner, lease, retry time.Duration) *retention.Worker {
+func newRetentionWorker(t *testing.T, collections *fakeCollections, cleaner *fakeCleaner, lease, retry time.Duration) *retention.Worker {
 	t.Helper()
-	heartbeat := lease / 5
-	if heartbeat < time.Microsecond {
-		heartbeat = time.Microsecond
-	}
-	worker, err := retention.NewWorker(durable, cleaner, retention.WorkerConfig{
+	heartbeat := max(lease/5, time.Microsecond)
+	worker, err := retention.NewWorker(collections, cleaner, retention.WorkerConfig{
 		ClaimOwner: "retention-worker", LeaseDuration: lease, HeartbeatInterval: heartbeat,
 		IdlePollInterval: time.Millisecond, RetryDelay: retry,
 	})
@@ -255,121 +291,131 @@ func newWorker(t *testing.T, durable *workerStore, cleaner *recordingCleaner, le
 	return worker
 }
 
-const (
-	assignmentOne = "aaaaaaaa-0000-4000-8000-000000000001"
-	assignmentTwo = "bbbbbbbb-0000-4000-8000-000000000002"
-	sessionOne    = "cccccccc-0000-4000-8000-000000000001"
-)
-
-func assignmentPath(assignmentID string) string {
+func collectedPath(assignmentID string) string {
 	return "assignment-" + assignmentID + "/runtime-state"
 }
 
-func cleanupTargets() []store.AssignmentCleanupTarget {
-	return []store.AssignmentCleanupTarget{
-		{AssignmentID: assignmentOne, RuntimeStatePath: assignmentPath(assignmentOne), RuntimeImageDigest: "sha256:one"},
-		{AssignmentID: assignmentOne, SessionID: sessionOne, RuntimeStatePath: assignmentPath(assignmentOne), RuntimeImageDigest: "sha256:one"},
-		{AssignmentID: assignmentTwo, RuntimeStatePath: assignmentPath(assignmentTwo), RuntimeImageDigest: "sha256:two"},
+func collectionTargets() []retention.CleanupTarget {
+	return []retention.CleanupTarget{
+		{AssignmentID: collectedAssignmentOne, RuntimeStatePath: collectedPath(collectedAssignmentOne), RuntimeImageDigest: "sha256:one"},
+		{AssignmentID: collectedAssignmentOne, SessionID: collectedSessionOne, RuntimeStatePath: collectedPath(collectedAssignmentOne), RuntimeImageDigest: "sha256:one"},
+		{AssignmentID: collectedAssignmentTwo, RuntimeStatePath: collectedPath(collectedAssignmentTwo), RuntimeImageDigest: "sha256:two"},
 	}
 }
 
-func collectionLease(attempt int) store.JobLease {
-	return store.JobLease{Job: store.Job{
-		JobSpec: store.JobSpec{Queue: store.WorkflowActionQueue, Kind: store.CollectAssignmentsJobKind},
-		ID:      "dddddddd-0000-4000-8000-000000000001", Status: store.JobLeased,
-		AttemptCount: attempt, LeaseOwner: "retention-worker", LeaseToken: "eeeeeeee-0000-4000-8000-000000000001",
-	}, Attempt: attempt}
+// fakeCollections hands out its jobs in order, one per claim.
+type fakeCollections struct {
+	mutex    sync.Mutex
+	jobs     []*fakeCollectionJob
+	claimed  []*fakeCollectionJob
+	claimErr error
+	owner    string
+	lease    time.Duration
 }
 
-type workerStore struct {
+func (collections *fakeCollections) ClaimCollection(_ context.Context, owner string, lease time.Duration) (retention.CollectionJob, bool, error) {
+	collections.mutex.Lock()
+	defer collections.mutex.Unlock()
+	collections.owner, collections.lease = owner, lease
+	if collections.claimErr != nil {
+		return nil, false, collections.claimErr
+	}
+	if len(collections.jobs) == 0 {
+		return nil, false, nil
+	}
+	job := collections.jobs[0]
+	collections.jobs = collections.jobs[1:]
+	collections.claimed = append(collections.claimed, job)
+	return job, true, nil
+}
+
+func (collections *fakeCollections) authorized() bool {
+	collections.mutex.Lock()
+	defer collections.mutex.Unlock()
+	if len(collections.claimed) == 0 {
+		return false
+	}
+	job := collections.claimed[len(collections.claimed)-1]
+	job.mutex.Lock()
+	defer job.mutex.Unlock()
+	return job.authorized
+}
+
+type fakeCollectionJob struct {
 	mutex sync.Mutex
 
-	leases                            []*store.JobLease
-	claimQueue, claimKind, claimOwner string
-	claimLease                        time.Duration
-	authorization                     store.AssignmentCollectionAuthorization
-	authorizationErr                  error
-	authorizations                    int
-	authorized                        bool
-	heartbeats                        int
-	heartbeatErr                      error
-	finalizations                     int
-	confirmed                         []store.AssignmentCleanupTarget
-	finalizeErr                       error
-	failures                          int
-	failureRetryable                  bool
-	failureDelay                      time.Duration
+	targets            []retention.CleanupTarget
+	authorizeErr       error
+	authorizations     int
+	authorized         bool
+	heartbeats         int
+	heartbeatExtension time.Duration
+	heartbeatErr       error
+	finalizations      int
+	finalized          []retention.CleanupTarget
+	finalizeErr        error
+	failures           int
+	retryable          bool
+	retryDelay         time.Duration
+	retryScheduled     bool
 }
 
-func (durable *workerStore) ClaimJobKind(_ context.Context, queue, kind, owner string, lease time.Duration) (*store.JobLease, error) {
-	durable.mutex.Lock()
-	defer durable.mutex.Unlock()
-	durable.claimQueue, durable.claimKind, durable.claimOwner, durable.claimLease = queue, kind, owner, lease
-	if len(durable.leases) == 0 {
-		return nil, nil
+func (job *fakeCollectionJob) Heartbeat(_ context.Context, extension time.Duration) error {
+	job.mutex.Lock()
+	defer job.mutex.Unlock()
+	job.heartbeats++
+	job.heartbeatExtension = extension
+	return job.heartbeatErr
+}
+
+func (job *fakeCollectionJob) heartbeatCount() int {
+	job.mutex.Lock()
+	defer job.mutex.Unlock()
+	return job.heartbeats
+}
+
+func (job *fakeCollectionJob) Authorize(context.Context) ([]retention.CleanupTarget, error) {
+	job.mutex.Lock()
+	defer job.mutex.Unlock()
+	job.authorizations++
+	if job.authorizeErr != nil {
+		return nil, job.authorizeErr
 	}
-	claimed := durable.leases[0]
-	durable.leases = durable.leases[1:]
-	return claimed, nil
+	job.authorized = true
+	return slices.Clone(job.targets), nil
 }
 
-func (durable *workerStore) HeartbeatJob(_ context.Context, _ store.JobLease, _ time.Duration) error {
-	durable.mutex.Lock()
-	defer durable.mutex.Unlock()
-	durable.heartbeats++
-	return durable.heartbeatErr
+func (job *fakeCollectionJob) Finalize(_ context.Context, targets []retention.CleanupTarget) error {
+	job.mutex.Lock()
+	defer job.mutex.Unlock()
+	job.finalizations++
+	job.finalized = slices.Clone(targets)
+	return job.finalizeErr
 }
 
-func (durable *workerStore) AuthorizeAssignmentCollection(_ context.Context, _ store.JobLease) (store.AssignmentCollectionAuthorization, error) {
-	durable.mutex.Lock()
-	defer durable.mutex.Unlock()
-	durable.authorizations++
-	if durable.authorizationErr == nil {
-		durable.authorized = true
-	}
-	return durable.authorization, durable.authorizationErr
+func (job *fakeCollectionJob) AcknowledgeFailure(_ context.Context, _ error, retryable bool, delay time.Duration) (bool, error) {
+	job.mutex.Lock()
+	defer job.mutex.Unlock()
+	job.failures++
+	job.retryable, job.retryDelay = retryable, delay
+	return retryable && job.retryScheduled, nil
 }
 
-func (durable *workerStore) FinalizeAssignmentCollection(_ context.Context, _ store.JobLease, confirmed []store.AssignmentCleanupTarget) (store.AssignmentCollection, error) {
-	durable.mutex.Lock()
-	defer durable.mutex.Unlock()
-	durable.finalizations++
-	durable.confirmed = slices.Clone(confirmed)
-	return store.AssignmentCollection{}, durable.finalizeErr
-}
-
-func (durable *workerStore) AcknowledgeAssignmentCollectionFailure(_ context.Context, _ store.JobLease, _ error, retryable bool, delay time.Duration) (store.WorkflowActionFailureAcknowledgement, error) {
-	durable.mutex.Lock()
-	defer durable.mutex.Unlock()
-	durable.failures++
-	durable.failureRetryable, durable.failureDelay = retryable, delay
-	return store.WorkflowActionFailureAcknowledgement{RetryScheduled: retryable}, nil
-}
-
-type cleanupCall struct {
-	assignmentID string
-	path         string
-}
-
-type recordingCleaner struct {
+type fakeCleaner struct {
 	mutex              sync.Mutex
-	store              *workerStore
-	calls              []cleanupCall
+	collections        *fakeCollections
+	calls              []string
 	results            []error
-	unauthorizedCall   bool
+	unauthorized       bool
 	blockUntilCanceled bool
 	canceled           bool
 }
 
-func (cleaner *recordingCleaner) CollectParticipant(ctx context.Context, assignmentID string) error {
-	path := assignmentPath(assignmentID)
+func (cleaner *fakeCleaner) CollectParticipant(ctx context.Context, assignmentID string) error {
+	authorized := cleaner.collections != nil && cleaner.collections.authorized()
 	cleaner.mutex.Lock()
-	cleaner.calls = append(cleaner.calls, cleanupCall{assignmentID: assignmentID, path: path})
-	if cleaner.store != nil {
-		cleaner.store.mutex.Lock()
-		cleaner.unauthorizedCall = cleaner.unauthorizedCall || !cleaner.store.authorized
-		cleaner.store.mutex.Unlock()
-	}
+	cleaner.calls = append(cleaner.calls, assignmentID)
+	cleaner.unauthorized = cleaner.unauthorized || !authorized
 	block := cleaner.blockUntilCanceled
 	var result error
 	if len(cleaner.results) != 0 {
@@ -387,8 +433,14 @@ func (cleaner *recordingCleaner) CollectParticipant(ctx context.Context, assignm
 	return result
 }
 
-func (cleaner *recordingCleaner) callsSnapshot() []cleanupCall {
+func (cleaner *fakeCleaner) snapshot() []string {
 	cleaner.mutex.Lock()
 	defer cleaner.mutex.Unlock()
 	return slices.Clone(cleaner.calls)
+}
+
+func (cleaner *fakeCleaner) wasCanceled() bool {
+	cleaner.mutex.Lock()
+	defer cleaner.mutex.Unlock()
+	return cleaner.canceled
 }

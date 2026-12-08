@@ -29,7 +29,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -119,7 +119,7 @@ func driveClosureAndRecoveryWorkers(t *testing.T, database *store.Store, pool *p
 	if err != nil {
 		t.Fatal(err)
 	}
-	recoveryMutations, err := legacyworkflow.NewRecoveryWorker(database, phaseNineFoundReconciler{}, legacyworkflow.RecoveryWorkerConfig{
+	recoveryMutations, err := mcptest.NewRecoveryWorker(database, phaseNineFoundReconciler{}, turnexecution.MutationRecoveryWorkerConfig{
 		ClaimOwner: "recovery-mutations-under-closure", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 	})

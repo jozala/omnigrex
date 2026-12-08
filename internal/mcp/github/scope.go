@@ -31,9 +31,9 @@ type PullRequestScope struct {
 // call. An absent PullRequest never grants access to any Pull Request, and
 // HeadSHA is the pinned starting head, never a mutable branch tip.
 //
-// WorkflowID, Role, AgentProfileName, and RoleDisplayName are the legacy
-// Workflow correlation that markers, credential selection, and signatures
-// still use; the plan records that dependency as phase-two debt.
+// WorkflowID, Role, AgentProfileName, and RoleDisplayName are the Work Item
+// correlation and Role identity that markers, credential selection, and
+// signatures use.
 type Scope struct {
 	WorkflowID           string
 	Role                 role.ID

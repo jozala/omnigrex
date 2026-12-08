@@ -52,6 +52,8 @@ import (
 	"github.com/jozala/omnigrex/internal/agentturn"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/githubeffects"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/workflowevents"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
@@ -203,7 +205,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	}
 	built.stops = runtime
 	githubProvider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: api, Credentials: roles, Publisher: runtime.Publishing(publisher), Workflow: mcpgithub.LedgerWorkflowMutations{},
+		GitHub: api, Credentials: roles, Publisher: runtime.Publishing(publisher), Publications: publisher, Workflow: mcpgithub.LedgerWorkflowMutations{},
 		Handoffs: database, Policies: rolePolicies, RoleCatalog: roleCatalog,
 	})
 	if err != nil {
@@ -226,10 +228,11 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: MCP registrar: %w", err)
 	}
-	mutationReconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{
-		GitHub: api, Credentials: roles, Publications: publisher, Clarifications: database,
-		ReportBlockedResult: legacyworkflow.ReportBlockedResult, Policies: rolePolicies,
-	})
+	recovery, err := legacyworkflow.NewStoreRecovery(database, rolePolicies)
+	if err != nil {
+		return nil, fmt.Errorf("legacytarget: MCP mutation recovery: %w", err)
+	}
+	mutationReconciler, err := recovery.Reconciler(gateway)
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: MCP mutation reconciler: %w", err)
 	}
@@ -261,7 +264,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: Agent Turn preparation worker: %w", err)
 	}
-	mutationRecovery, err := legacyworkflow.NewRecoveryWorker(database, mutationReconciler, legacyworkflow.RecoveryWorkerConfig{
+	mutationRecovery, err := legacyworkflow.NewMutationRecoveryWorker(recovery, gateway, turnexecution.MutationRecoveryWorkerConfig{
 		ClaimOwner: claimOwner + ":reconcile-agent-turn-mutations", LeaseDuration: leaseDuration, HeartbeatInterval: heartbeatInterval,
 		IdlePollInterval: pollInterval, RetryDelay: retryDelay,
 	})
@@ -337,34 +340,38 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	}
 	corroboration = corroboration.WithChangeProposalVerifier(api)
 
-	collaboration := &webhook.IssueCollaboration{Store: database, API: api, Credentials: developer}
-	processor, err := webhook.NewProcessor(database, webhook.ProcessorConfig{
-		Collaboration: collaboration, ClaimOwner: claimOwner + ":process-webhooks", LeaseDuration: leaseDuration,
-		IdlePollInterval: pollInterval, RetryDelay: retryDelay, AssignmentRetentionDuration: 30 * 24 * time.Hour,
+	collaboration := &webhook.IssueCollaboration{Store: workflowevents.CollaborationStore{Store: database}, API: api, Credentials: developer}
+	coordinator, err := workflowevents.NewCoordinator(database, 30*24*time.Hour)
+	if err != nil {
+		return nil, fmt.Errorf("legacytarget: webhook processor: %w", err)
+	}
+	processor, err := webhook.NewProcessor(workflowevents.NewInbox(database), webhook.ProcessorConfig{
+		Coordinator: coordinator, Collaboration: collaboration, ClaimOwner: claimOwner + ":process-webhooks", LeaseDuration: leaseDuration,
+		IdlePollInterval: pollInterval, RetryDelay: retryDelay,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: webhook processor: %w", err)
 	}
-	reconciliation, err := webhook.NewReconciliationWorker(database, processor, webhook.ReconciliationWorkerConfig{
+	reconciliation, err := workflowevents.NewReconciliationWorker(database, coordinator, workflowevents.ReconciliationWorkerConfig{
 		ClaimOwner: claimOwner + ":reconcile-pending-events", LeaseDuration: leaseDuration, HeartbeatInterval: heartbeatInterval,
 		IdlePollInterval: pollInterval, RetryDelay: retryDelay,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: pending-event reconciliation worker: %w", err)
 	}
-	effects := githubapi.VisibleEffectWorkerConfig{
+	effects := githubeffects.VisibleEffectWorkerConfig{
 		ClaimOwner: claimOwner + ":github-effects", LeaseDuration: leaseDuration, HeartbeatInterval: heartbeatInterval,
 		IdlePollInterval: pollInterval, RetryDelay: retryDelay,
 	}
-	labels, err := githubapi.NewLabelWorker(database, developer, api, effects)
+	labels, err := githubeffects.NewLabelWorker(database, developer, api, effects)
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: GitHub label worker: %w", err)
 	}
-	handoffs, err := githubapi.NewHumanHandoffWorker(database, developer, api, effects)
+	handoffs, err := githubeffects.NewHumanHandoffWorker(database, developer, api, effects)
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: GitHub Human Handoff worker: %w", err)
 	}
-	collaborationStatus := &webhook.CollaborationStatusWorker{Store: database, Adapter: collaboration, Owner: claimOwner + ":collaboration-status"}
+	collaborationStatus := &workflowevents.CollaborationStatusWorker{Store: database, Adapter: collaboration, Owner: claimOwner + ":collaboration-status"}
 	failures, err := workflowaction.NewFailureWorker(database, workflowaction.FailureWorkerConfig{
 		ClaimOwner: claimOwner + ":escalate-workflow-action-failure", LeaseDuration: leaseDuration, IdlePollInterval: pollInterval,
 	})
@@ -383,7 +390,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: Workflow closure settlement worker: %w", err)
 	}
-	built.handler, err = webhook.NewHandler(environment.WebhookSecret, receivingInbox{DeliveryInbox: database, target: built}, nil)
+	built.handler, err = webhook.NewHandler(environment.WebhookSecret, receivingInbox{DeliveryInbox: workflowevents.DeliveryInbox{Store: database}, target: built}, nil)
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: webhook handler: %w", err)
 	}
@@ -430,7 +437,7 @@ type receivingInbox struct {
 	target *target
 }
 
-func (inbox receivingInbox) InsertWebhookDelivery(ctx context.Context, delivery store.WebhookDelivery) (bool, error) {
+func (inbox receivingInbox) InsertWebhookDelivery(ctx context.Context, delivery webhook.Delivery) (bool, error) {
 	inserted, err := inbox.DeliveryInbox.InsertWebhookDelivery(ctx, delivery)
 	if err != nil {
 		return inserted, err

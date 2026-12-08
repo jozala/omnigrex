@@ -1,4 +1,4 @@
-package github
+package githubeffects
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
@@ -22,8 +23,8 @@ func TestHumanInputOverlayIsIssueOnlyAndIndependent(t *testing.T) {
 				effect.ReadyForSHA = testReadySHA
 			}
 			api := newFakeVisibleEffectAPI()
-			api.issueLabels[17] = []Label{{Name: string(StateDeveloping)}, {Name: "user"}, {Name: WaitingForCI}}
-			api.issueLabels[23] = []Label{{Name: string(StateDeveloping)}, {Name: "pr-user"}}
+			api.issueLabels[17] = []githubapi.Label{{Name: string(githubapi.StateDeveloping)}, {Name: "user"}, {Name: WaitingForCI}}
+			api.issueLabels[23] = []githubapi.Label{{Name: string(githubapi.StateDeveloping)}, {Name: "pr-user"}}
 			if mode != "add" {
 				api.issueLabels[17] = append(api.issueLabels[17], humanInputLabel)
 			}
@@ -48,8 +49,8 @@ func TestHumanInputOverlayIsIssueOnlyAndIndependent(t *testing.T) {
 				t.Fatal("unrelated overlay or user label removed")
 			}
 			if mode == "preparation" || mode == "upgrade" {
-				assertLabelNames(t, api.issueLabels[17], string(StateDeveloping), "user", WaitingForCI)
-				assertLabelNames(t, api.issueLabels[23], string(StateDeveloping), "pr-user")
+				assertLabelNames(t, api.issueLabels[17], string(githubapi.StateDeveloping), "user", WaitingForCI)
+				assertLabelNames(t, api.issueLabels[23], string(githubapi.StateDeveloping), "pr-user")
 			}
 			if mode == "add" {
 				if !labelPresent(api.repositoryLabels, WaitingForInput) {
@@ -69,7 +70,7 @@ func TestHumanInputOverlayIsIssueOnlyAndIndependent(t *testing.T) {
 
 type nonConvergingInputAPI struct{ *fakeVisibleEffectAPI }
 
-func (api nonConvergingInputAPI) AddIssueLabels(context.Context, string, string, string, int, []string) ([]Label, error) {
+func (api nonConvergingInputAPI) AddIssueLabels(context.Context, string, string, string, int, []string) ([]githubapi.Label, error) {
 	return nil, nil
 }
 func TestHumanInputOverlayVerifiesFinalRead(t *testing.T) {
@@ -77,7 +78,7 @@ func TestHumanInputOverlayVerifiesFinalRead(t *testing.T) {
 	effect := testEffect(workflow.StatePlanning, 3)
 	effect.HumanInputWaiting = true
 	worker := &LabelWorker{api: api}
-	if err := worker.reconcileHumanInput(context.Background(), testCredential, effect); !errors.Is(err, ErrLabelReconciliation) {
+	if err := worker.reconcileHumanInput(context.Background(), testCredential, effect); !errors.Is(err, githubapi.ErrLabelReconciliation) {
 		t.Fatal(err)
 	}
 }

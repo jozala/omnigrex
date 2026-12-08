@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/uuidtext"
 )
 
@@ -25,7 +24,7 @@ const maxConcurrentWebhookBodies = 8
 
 // DeliveryInbox is the durable insert boundary used by Handler.
 type DeliveryInbox interface {
-	InsertWebhookDelivery(context.Context, store.WebhookDelivery) (bool, error)
+	InsertWebhookDelivery(context.Context, Delivery) (bool, error)
 }
 
 // Handler authenticates GitHub webhooks and writes them to the durable inbox.
@@ -135,7 +134,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			headers[name] = value
 		}
 	}
-	delivery := store.WebhookDelivery{
+	delivery := Delivery{
 		DeliveryID:      deliveryID,
 		EventName:       eventName,
 		Action:          envelope.Action,

@@ -13,6 +13,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/collaboration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/githubeffects"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
@@ -142,11 +143,11 @@ func TestHumanInputPresentationRacesRetainContinuation(t *testing.T) {
 					}
 					api.unknown = mode == "unknown-outcome"
 				}
-				var workerStore githubapi.VisibleEffectWorkerStore = databases[1]
+				var workerStore githubeffects.VisibleEffectWorkerStore = databases[1]
 				if strings.HasPrefix(mode, "late-expired-enqueue-failure") {
 					workerStore = &failedLabelCorrectionStore{Store: databases[1]}
 				}
-				worker, err := githubapi.NewLabelWorker(workerStore, handoffFixtureCredential{}, api, githubapi.VisibleEffectWorkerConfig{ClaimOwner: "new-worker", LeaseDuration: time.Minute, IdlePollInterval: time.Millisecond, HeartbeatInterval: time.Second, RetryDelay: time.Millisecond})
+				worker, err := githubeffects.NewLabelWorker(workerStore, handoffFixtureCredential{}, api, githubeffects.VisibleEffectWorkerConfig{ClaimOwner: "new-worker", LeaseDuration: time.Minute, IdlePollInterval: time.Millisecond, HeartbeatInterval: time.Second, RetryDelay: time.Millisecond})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -192,7 +193,7 @@ func TestHumanInputPresentationRacesRetainContinuation(t *testing.T) {
 					}
 				}
 				// Start a healthy replacement, with no old in-memory retry state.
-				worker, err = githubapi.NewLabelWorker(databases[0], handoffFixtureCredential{}, api, githubapi.VisibleEffectWorkerConfig{ClaimOwner: "restarted-worker", LeaseDuration: time.Minute, IdlePollInterval: time.Millisecond, HeartbeatInterval: time.Second, RetryDelay: time.Millisecond})
+				worker, err = githubeffects.NewLabelWorker(databases[0], handoffFixtureCredential{}, api, githubeffects.VisibleEffectWorkerConfig{ClaimOwner: "restarted-worker", LeaseDuration: time.Minute, IdlePollInterval: time.Millisecond, HeartbeatInterval: time.Second, RetryDelay: time.Millisecond})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -397,14 +398,14 @@ type inputOverlayAPI struct {
 }
 
 func (a *inputOverlayAPI) ListRepositoryLabels(context.Context, string, string, string) ([]githubapi.Label, error) {
-	return []githubapi.Label{{Name: githubapi.WaitingForInput}}, nil
+	return []githubapi.Label{{Name: githubeffects.WaitingForInput}}, nil
 }
 func (a *inputOverlayAPI) CreateRepositoryLabel(context.Context, string, string, string, githubapi.Label) (githubapi.Label, error) {
 	return githubapi.Label{}, errors.New("unexpected label creation")
 }
 func (a *inputOverlayAPI) ListIssueLabels(context.Context, string, string, string, int) ([]githubapi.Label, error) {
 	if a.present {
-		return []githubapi.Label{{Name: githubapi.WaitingForInput}}, nil
+		return []githubapi.Label{{Name: githubeffects.WaitingForInput}}, nil
 	}
 	return nil, nil
 }
@@ -412,7 +413,7 @@ func (a *inputOverlayAPI) AddIssueLabels(_ context.Context, _, _, _ string, _ in
 	if a.beforeAdd != nil {
 		a.beforeAdd()
 	}
-	if len(names) != 1 || names[0] != githubapi.WaitingForInput {
+	if len(names) != 1 || names[0] != githubeffects.WaitingForInput {
 		return nil, errors.New("unexpected Stage mutation")
 	}
 	a.present = true
@@ -425,7 +426,7 @@ func (a *inputOverlayAPI) AddIssueLabels(_ context.Context, _, _, _ string, _ in
 	return nil, nil
 }
 func (a *inputOverlayAPI) RemoveIssueLabel(_ context.Context, _, _, _ string, _ int, name string) error {
-	if name != githubapi.WaitingForInput {
+	if name != githubeffects.WaitingForInput {
 		return errors.New("unexpected Stage removal")
 	}
 	a.present = false
@@ -466,7 +467,7 @@ func TestHumanInputUpgradeReconciliationUsesCurrentRecords(t *testing.T) {
 				t.Fatal(err)
 			}
 			api := &inputOverlayAPI{present: true}
-			worker, err := githubapi.NewLabelWorker(database, handoffFixtureCredential{}, api, githubapi.VisibleEffectWorkerConfig{ClaimOwner: "upgrade-worker", LeaseDuration: time.Minute, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
+			worker, err := githubeffects.NewLabelWorker(database, handoffFixtureCredential{}, api, githubeffects.VisibleEffectWorkerConfig{ClaimOwner: "upgrade-worker", LeaseDuration: time.Minute, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -566,7 +567,7 @@ func TestRecoveryLabelLateReturnRetainsUncertaintyUntilSourceSucceeds(t *testing
 				if _, err = pool.Exec(ctx, `UPDATE workflow_github_label_writes SET next_probe_at=clock_timestamp() WHERE workflow_id=$1`, fixture.workflowID); err != nil {
 					t.Fatal(err)
 				}
-				worker, err := githubapi.NewLabelWorker(database, handoffFixtureCredential{}, api, githubapi.VisibleEffectWorkerConfig{ClaimOwner: "after-success", LeaseDuration: time.Minute, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
+				worker, err := githubeffects.NewLabelWorker(database, handoffFixtureCredential{}, api, githubeffects.VisibleEffectWorkerConfig{ClaimOwner: "after-success", LeaseDuration: time.Minute, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
 				if err != nil {
 					t.Fatal(err)
 				}

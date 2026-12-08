@@ -9,7 +9,8 @@ import (
 	"testing"
 	"time"
 
-	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflowaction"
 )
@@ -164,9 +165,9 @@ func TestClosureSettlementWorkerReconcilesUnknownSuccessAndFailureBeforeCompleti
 		{ID: "40000000-0000-4000-8000-000000000002", InvocationNumber: 2},
 	}
 	durable := &closureSettlementStore{lease: &lease, mutations: mutations}
-	reconciler := &closureReconciler{results: []mcpgithub.MutationReconciliationResult{
-		{Disposition: mcpgithub.ReconciliationFound, Outcome: store.RecoveredMutationOutcome{State: store.MutationSucceeded, Result: json.RawMessage(`{"comment_id":1}`)}},
-		{Disposition: mcpgithub.ReconciliationDefinitelyFailed, Outcome: store.RecoveredMutationOutcome{State: store.MutationFailed, LastError: "artifact absent"}},
+	reconciler := &closureReconciler{results: []legacyworkflow.Reconciliation{
+		{Disposition: mcp.ReconciliationFound, Outcome: store.RecoveredMutationOutcome{State: store.MutationSucceeded, Result: json.RawMessage(`{"comment_id":1}`)}},
+		{Disposition: mcp.ReconciliationDefinitelyFailed, Outcome: store.RecoveredMutationOutcome{State: store.MutationFailed, LastError: "artifact absent"}},
 	}}
 	worker := newClosureSettlementWorker(t, durable, reconciler)
 
@@ -186,7 +187,7 @@ func TestClosureSettlementWorkerReconcilesUnknownSuccessAndFailureBeforeCompleti
 func TestClosureSettlementWorkerRetriesUnresolvedRemoteOutcome(t *testing.T) {
 	lease := closureLease(store.SettleClosureJobKind, true)
 	durable := &closureSettlementStore{lease: &lease, mutations: []store.MutationReservation{{ID: "40000000-0000-4000-8000-000000000001", InvocationNumber: 1}}}
-	reconciler := &closureReconciler{results: []mcpgithub.MutationReconciliationResult{{Disposition: mcpgithub.ReconciliationUnresolved}}}
+	reconciler := &closureReconciler{results: []legacyworkflow.Reconciliation{{Disposition: mcp.ReconciliationUnresolved}}}
 	worker := newClosureSettlementWorker(t, durable, reconciler)
 
 	processed, err := worker.ProcessNext(context.Background())
@@ -248,7 +249,7 @@ func newClosureStopWorker(t *testing.T, durable workflowaction.ClosureStopStore,
 	return worker
 }
 
-func newClosureSettlementWorker(t *testing.T, durable workflowaction.ClosureSettlementStore, reconciler mcpgithub.MutationReconciler) *workflowaction.ClosureSettlementWorker {
+func newClosureSettlementWorker(t *testing.T, durable workflowaction.ClosureSettlementStore, reconciler workflowaction.MutationReconciler) *workflowaction.ClosureSettlementWorker {
 	t.Helper()
 	worker, err := workflowaction.NewClosureSettlementWorker(durable, reconciler, closureWorkerConfig())
 	if err != nil {
@@ -475,18 +476,18 @@ func (durable *closureSettlementStore) completionCount() int {
 
 type closureReconciler struct {
 	mutex       sync.Mutex
-	results     []mcpgithub.MutationReconciliationResult
+	results     []legacyworkflow.Reconciliation
 	mutationIDs []string
 	calls       int
 }
 
-func (reconciler *closureReconciler) Reconcile(_ context.Context, _ store.AgentTurnMutationReconciliationContext, mutation store.MutationReservation) (mcpgithub.MutationReconciliationResult, error) {
+func (reconciler *closureReconciler) Reconcile(_ context.Context, _ store.AgentTurnMutationReconciliationContext, mutation store.MutationReservation) (legacyworkflow.Reconciliation, error) {
 	reconciler.mutex.Lock()
 	defer reconciler.mutex.Unlock()
 	reconciler.calls++
 	reconciler.mutationIDs = append(reconciler.mutationIDs, mutation.ID)
 	if len(reconciler.results) == 0 {
-		return mcpgithub.MutationReconciliationResult{}, errors.New("unexpected reconciliation")
+		return legacyworkflow.Reconciliation{}, errors.New("unexpected reconciliation")
 	}
 	result := reconciler.results[0]
 	reconciler.results = reconciler.results[1:]

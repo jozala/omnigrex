@@ -16,7 +16,6 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/role"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 func TestValidateDeveloperWebhookURL(t *testing.T) {
@@ -50,10 +49,6 @@ func TestPiDoctorRegistryAndEffectiveCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	definition, err := workflow.NewBuiltinDefinition(role.BuiltinCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, auth := range []struct {
 		value string
 		valid bool
@@ -63,7 +58,7 @@ func TestPiDoctorRegistryAndEffectiveCredentials(t *testing.T) {
 		{`{"openai":{"type":"api","key":"legacy-format"}}`, false},
 		{`{"openai":{"type":"api_key","key":"!executable"}}`, false},
 	} {
-		err := validateEffectiveProfile(state.registry, role.Reviewer, p, agentinstructions.Operator{}, definition, []byte(auth.value))
+		err := validateEffectiveProfile(state.registry, role.Reviewer, p, agentinstructions.Operator{}, []byte(auth.value))
 		if (err == nil) != auth.valid {
 			t.Fatalf("effective credential validity = %v, want %t", err, auth.valid)
 		}
@@ -82,16 +77,12 @@ func TestEffectivePiProfileAcceptsComposedInstructionsWithinPiBudget(t *testing.
 		t.Fatal(err)
 	}
 	policies := role.BuiltinPolicyCatalog()
-	definition, err := workflow.NewBuiltinDefinition(role.BuiltinCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
 	profile, err := agentprofile.Parse(".omnigrex/team/reviewer.md", []byte("---\nname: reviewer\nrole: REVIEWER\nruntime: pi-rpc/v2\nmodel: openai/gpt-4o-mini\npermissions:\n  read: allow\n---\n"+strings.Repeat("p", 75<<10)), policies)
 	if err != nil {
 		t.Fatal(err)
 	}
 	credentials := []byte(`{"openai":{"type":"api_key","key":"fixture-only"}}`)
-	if err := validateEffectiveProfile(registry, role.Reviewer, profile, agentinstructions.Operator{}, definition, credentials); err != nil {
+	if err := validateEffectiveProfile(registry, role.Reviewer, profile, agentinstructions.Operator{}, credentials); err != nil {
 		t.Fatalf("Profile fits without operator additions: %v", err)
 	}
 	dir := t.TempDir()
@@ -102,7 +93,7 @@ func TestEffectivePiProfileAcceptsComposedInstructionsWithinPiBudget(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := validateEffectiveProfile(registry, role.Reviewer, profile, operator, definition, credentials); err != nil {
+	if err := validateEffectiveProfile(registry, role.Reviewer, profile, operator, credentials); err != nil {
 		t.Fatalf("valid Pi instructions were rejected by an obsolete environment-string limit: %v", err)
 	}
 }
@@ -120,15 +111,11 @@ func TestEffectivePiProfileRejectionDescribesTheProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	definition, err := workflow.NewBuiltinDefinition(role.BuiltinCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
 	reviewer, err := agentprofile.Parse(".omnigrex/team/reviewer.md", []byte("---\nname: reviewer\nrole: REVIEWER\nruntime: pi-rpc/v2\nmodel: openai/gpt-4o-mini\npermissions:\n  read: allow\n---\nReview.\n"), role.BuiltinPolicyCatalog())
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = validateEffectiveProfile(registry, role.Developer, reviewer, agentinstructions.Operator{}, definition, []byte(`{"openai":{"type":"api_key","key":"fixture-only"}}`))
+	err = validateEffectiveProfile(registry, role.Developer, reviewer, agentinstructions.Operator{}, []byte(`{"openai":{"type":"api_key","key":"fixture-only"}}`))
 	if err == nil || !strings.Contains(err.Error(), "Agent Profile") || strings.Contains(err.Error(), "Runtime Process") {
 		t.Fatalf("validateEffectiveProfile() error = %v, want a Profile-only diagnostic", err)
 	}

@@ -1,4 +1,4 @@
-package webhook_test
+package workflowevents_test
 
 import (
 	"context"
@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/github/webhook"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/workflowevents"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 func TestReconciliationWorkerReturnsNoWork(t *testing.T) {
 	durable := &reconciliationWorkerStore{}
-	worker := newReconciliationWorker(t, durable, newTestProcessor(t, &processorInbox{}), time.Second, 10*time.Millisecond)
+	worker := newReconciliationWorker(t, durable, newTestCoordinator(t, &processorInbox{}), time.Second, 10*time.Millisecond)
 
 	processed, err := worker.ProcessNext(context.Background())
 	if err != nil || processed {
@@ -41,8 +41,8 @@ func TestReconciliationWorkerAcknowledgesWithProcessorFactoryAndHeartbeats(t *te
 		CreatedAt:  createdAt,
 	}
 	durable := &reconciliationWorkerStore{lease: &lease, record: record, snapshot: dormantSnapshot(), waitForHeartbeat: true}
-	processor := newTestProcessor(t, &processorInbox{})
-	worker := newReconciliationWorker(t, durable, processor, 100*time.Millisecond, time.Millisecond)
+	coordinator := newTestCoordinator(t, &processorInbox{})
+	worker := newReconciliationWorker(t, durable, coordinator, 100*time.Millisecond, time.Millisecond)
 
 	processed, err := worker.ProcessNext(context.Background())
 	if err != nil || !processed {
@@ -81,7 +81,7 @@ func TestReconciliationWorkerFactoryReproducesProcessorPendingTransition(t *test
 
 	lease := pendingEventReconciliationLease(json.RawMessage(`{}`))
 	durable := &reconciliationWorkerStore{lease: &lease, record: record, snapshot: snapshot}
-	worker := newReconciliationWorker(t, durable, processor, time.Second, 10*time.Millisecond)
+	worker := newReconciliationWorker(t, durable, newTestCoordinator(t, inbox), time.Second, 10*time.Millisecond)
 	if processed, err := worker.ProcessNext(context.Background()); err != nil || !processed {
 		t.Fatalf("ReconciliationWorker.ProcessNext() = (%t, %v)", processed, err)
 	}
@@ -104,7 +104,7 @@ func TestReconciliationWorkerDoesNotFailAfterHeartbeatLeaseLoss(t *testing.T) {
 			return store.PendingEventReconciliation{}, ctx.Err()
 		},
 	}
-	worker := newReconciliationWorker(t, durable, newTestProcessor(t, &processorInbox{}), 100*time.Millisecond, time.Millisecond)
+	worker := newReconciliationWorker(t, durable, newTestCoordinator(t, &processorInbox{}), 100*time.Millisecond, time.Millisecond)
 
 	processed, err := worker.ProcessNext(context.Background())
 	if !processed || !errors.Is(err, store.ErrJobLeaseLost) {
@@ -174,7 +174,7 @@ func TestReconciliationWorkerClassifiesFailures(t *testing.T) {
 			lease.Attempt = lease.MaxAttempts
 			lease.AttemptCount = lease.MaxAttempts
 			durable := &reconciliationWorkerStore{lease: &lease, acknowledge: test.acknowledge}
-			worker := newReconciliationWorker(t, durable, newTestProcessor(t, &processorInbox{}), time.Second, 10*time.Millisecond)
+			worker := newReconciliationWorker(t, durable, newTestCoordinator(t, &processorInbox{}), time.Second, 10*time.Millisecond)
 
 			processed, err := worker.ProcessNext(context.Background())
 			if !processed || err == nil {
@@ -212,8 +212,8 @@ func TestReconciliationWorkerRunPollsReportsErrorsAndShutsDown(t *testing.T) {
 		return nil, nil
 	}
 	var reported atomic.Int32
-	processor := newTestProcessor(t, &processorInbox{})
-	worker, err := webhook.NewReconciliationWorker(durable, processor, webhook.ReconciliationWorkerConfig{
+	coordinator := newTestCoordinator(t, &processorInbox{})
+	worker, err := workflowevents.NewReconciliationWorker(durable, coordinator, workflowevents.ReconciliationWorkerConfig{
 		ClaimOwner: "pending-event-worker", LeaseDuration: time.Second, HeartbeatInterval: 10 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, RetryDelay: 25 * time.Millisecond,
 		OnError: func(err error) {
@@ -236,25 +236,27 @@ func TestReconciliationWorkerRunPollsReportsErrorsAndShutsDown(t *testing.T) {
 }
 
 func TestNewReconciliationWorkerValidatesConfiguration(t *testing.T) {
-	valid := webhook.ReconciliationWorkerConfig{
+	valid := workflowevents.ReconciliationWorkerConfig{
 		ClaimOwner: "worker", LeaseDuration: time.Second, HeartbeatInterval: time.Millisecond,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 	}
-	processor := newTestProcessor(t, &processorInbox{})
+	processor := newTestCoordinator(t, &processorInbox{})
 	tests := []struct {
 		name   string
-		store  webhook.ReconciliationWorkerStore
-		worker *webhook.Processor
-		mutate func(*webhook.ReconciliationWorkerConfig)
+		store  workflowevents.ReconciliationWorkerStore
+		worker *workflowevents.Coordinator
+		mutate func(*workflowevents.ReconciliationWorkerConfig)
 	}{
 		{name: "nil store", worker: processor},
 		{name: "nil processor", store: &reconciliationWorkerStore{}},
-		{name: "empty owner", store: &reconciliationWorkerStore{}, worker: processor, mutate: func(config *webhook.ReconciliationWorkerConfig) { config.ClaimOwner = " " }},
-		{name: "zero lease", store: &reconciliationWorkerStore{}, worker: processor, mutate: func(config *webhook.ReconciliationWorkerConfig) { config.LeaseDuration = 0 }},
-		{name: "zero heartbeat", store: &reconciliationWorkerStore{}, worker: processor, mutate: func(config *webhook.ReconciliationWorkerConfig) { config.HeartbeatInterval = 0 }},
-		{name: "heartbeat equals lease", store: &reconciliationWorkerStore{}, worker: processor, mutate: func(config *webhook.ReconciliationWorkerConfig) { config.HeartbeatInterval = config.LeaseDuration }},
-		{name: "zero poll", store: &reconciliationWorkerStore{}, worker: processor, mutate: func(config *webhook.ReconciliationWorkerConfig) { config.IdlePollInterval = 0 }},
-		{name: "zero retry", store: &reconciliationWorkerStore{}, worker: processor, mutate: func(config *webhook.ReconciliationWorkerConfig) { config.RetryDelay = 0 }},
+		{name: "empty owner", store: &reconciliationWorkerStore{}, worker: processor, mutate: func(config *workflowevents.ReconciliationWorkerConfig) { config.ClaimOwner = " " }},
+		{name: "zero lease", store: &reconciliationWorkerStore{}, worker: processor, mutate: func(config *workflowevents.ReconciliationWorkerConfig) { config.LeaseDuration = 0 }},
+		{name: "zero heartbeat", store: &reconciliationWorkerStore{}, worker: processor, mutate: func(config *workflowevents.ReconciliationWorkerConfig) { config.HeartbeatInterval = 0 }},
+		{name: "heartbeat equals lease", store: &reconciliationWorkerStore{}, worker: processor, mutate: func(config *workflowevents.ReconciliationWorkerConfig) {
+			config.HeartbeatInterval = config.LeaseDuration
+		}},
+		{name: "zero poll", store: &reconciliationWorkerStore{}, worker: processor, mutate: func(config *workflowevents.ReconciliationWorkerConfig) { config.IdlePollInterval = 0 }},
+		{name: "zero retry", store: &reconciliationWorkerStore{}, worker: processor, mutate: func(config *workflowevents.ReconciliationWorkerConfig) { config.RetryDelay = 0 }},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -262,16 +264,16 @@ func TestNewReconciliationWorkerValidatesConfiguration(t *testing.T) {
 			if test.mutate != nil {
 				test.mutate(&config)
 			}
-			if _, err := webhook.NewReconciliationWorker(test.store, test.worker, config); err == nil {
+			if _, err := workflowevents.NewReconciliationWorker(test.store, test.worker, config); err == nil {
 				t.Fatal("NewReconciliationWorker() error = nil, want invalid configuration")
 			}
 		})
 	}
 }
 
-func newReconciliationWorker(t *testing.T, durable webhook.ReconciliationWorkerStore, processor *webhook.Processor, lease, heartbeat time.Duration) *webhook.ReconciliationWorker {
+func newReconciliationWorker(t *testing.T, durable workflowevents.ReconciliationWorkerStore, coordinator *workflowevents.Coordinator, lease, heartbeat time.Duration) *workflowevents.ReconciliationWorker {
 	t.Helper()
-	worker, err := webhook.NewReconciliationWorker(durable, processor, webhook.ReconciliationWorkerConfig{
+	worker, err := workflowevents.NewReconciliationWorker(durable, coordinator, workflowevents.ReconciliationWorkerConfig{
 		ClaimOwner: "pending-event-worker", LeaseDuration: lease, HeartbeatInterval: heartbeat,
 		IdlePollInterval: time.Millisecond, RetryDelay: 25 * time.Millisecond,
 	})

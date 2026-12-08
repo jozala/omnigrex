@@ -3,21 +3,28 @@ package webhook
 import (
 	"context"
 	"fmt"
+
 	"github.com/jozala/omnigrex/internal/collaboration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
-	"github.com/jozala/omnigrex/internal/store"
 )
 
 type PlanningActivationHandler interface {
-	AuthorizePlanningActivation(context.Context, store.WebhookClaim, *NormalizedEvent) (bool, error)
+	AuthorizePlanningActivation(context.Context, Claim, *NormalizedEvent) (bool, error)
 }
 
-func (a *IssueCollaboration) AuthorizePlanningActivation(ctx context.Context, claim store.WebhookClaim, event *NormalizedEvent) (bool, error) {
+// PlanningActivationState is the coordinator state of the Work Item that a
+// planning or run activation targets.
+type PlanningActivationState struct {
+	Exists, PlanningOnly bool
+	State                string
+}
+
+func (a *IssueCollaboration) AuthorizePlanningActivation(ctx context.Context, claim Claim, event *NormalizedEvent) (bool, error) {
 	if event.EventName != "issues" || event.Action != "labeled" || event.Issue == nil || event.Label != "omnigrex:plan" && event.Label != "omnigrex:run" {
 		return true, nil
 	}
 	source, ok := a.Store.(interface {
-		GetPlanningActivationState(context.Context, int64, int64, int64) (store.PlanningActivationState, error)
+		GetPlanningActivationState(context.Context, int64, int64, int64) (PlanningActivationState, error)
 	})
 	if !ok {
 		return event.Label != "omnigrex:plan", nil

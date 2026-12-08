@@ -1,4 +1,4 @@
-package github
+package githubeffects
 
 import (
 	"context"
@@ -9,18 +9,19 @@ import (
 	"strings"
 	"time"
 
+	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 const WaitingForCI = "omnigrex:waiting-for-ci"
 
-var waitingLabel = Label{Name: WaitingForCI, Color: "8250df", Description: "Review Stage queued for orchestrator CI observation; no Reviewer Turn running"}
+var waitingLabel = githubapi.Label{Name: WaitingForCI, Color: "8250df", Description: "Review Stage queued for orchestrator CI observation; no Reviewer Turn running"}
 
 type reviewProgressAPI interface {
-	ListIssueComments(context.Context, string, string, string, int) ([]IssueComment, error)
-	CreateIssueComment(context.Context, string, string, string, int, CommentRequest) (IssueComment, error)
-	UpdateIssueComment(context.Context, string, string, string, int, int64, CommentRequest) (IssueComment, error)
+	ListIssueComments(context.Context, string, string, string, int) ([]githubapi.IssueComment, error)
+	CreateIssueComment(context.Context, string, string, string, int, githubapi.CommentRequest) (githubapi.IssueComment, error)
+	UpdateIssueComment(context.Context, string, string, string, int, int64, githubapi.CommentRequest) (githubapi.IssueComment, error)
 	DeleteIssueComment(context.Context, string, string, string, int64) error
 }
 
@@ -64,8 +65,8 @@ func (worker *LabelWorker) reconcileReviewProgress(ctx context.Context, token st
 	if !ok {
 		return nil, errors.New("review progress comment API unavailable")
 	}
-	marker := Marker{WorkflowID: effect.WorkflowID, OperationID: effect.WorkflowID}
-	rendered, err := RenderMarker(marker)
+	marker := githubapi.Marker{WorkflowID: effect.WorkflowID, OperationID: effect.WorkflowID}
+	rendered, err := githubapi.RenderMarker(marker)
 	if err != nil {
 		return nil, err
 	}
@@ -79,12 +80,12 @@ func (worker *LabelWorker) reconcileReviewProgress(ctx context.Context, token st
 		sort.Slice(marked, func(i, j int) bool { return marked[i].ID < marked[j].ID })
 		if len(marked) == 0 {
 			// A lost create response is reconciled on retry by the stable marker.
-			if _, err = api.CreateIssueComment(ctx, token, effect.RepositoryOwner, effect.RepositoryName, target, CommentRequest{Body: body, Marker: rendered}); err != nil {
+			if _, err = api.CreateIssueComment(ctx, token, effect.RepositoryOwner, effect.RepositoryName, target, githubapi.CommentRequest{Body: body, Marker: rendered}); err != nil {
 				return nil, err
 			}
 		} else {
-			if marked[0].Body != JoinBodyParts(body, rendered) {
-				if _, err = api.UpdateIssueComment(ctx, token, effect.RepositoryOwner, effect.RepositoryName, target, marked[0].ID, CommentRequest{Body: body, Marker: rendered}); err != nil {
+			if marked[0].Body != githubapi.JoinBodyParts(body, rendered) {
+				if _, err = api.UpdateIssueComment(ctx, token, effect.RepositoryOwner, effect.RepositoryName, target, marked[0].ID, githubapi.CommentRequest{Body: body, Marker: rendered}); err != nil {
 					return nil, err
 				}
 			}
@@ -99,7 +100,7 @@ func (worker *LabelWorker) reconcileReviewProgress(ctx context.Context, token st
 			return nil, err
 		}
 		final := exactMarkedComments(fresh, marker)
-		if len(final) != 1 || final[0].Body != JoinBodyParts(body, rendered) {
+		if len(final) != 1 || final[0].Body != githubapi.JoinBodyParts(body, rendered) {
 			return nil, ErrHandoffCommentReconciliation
 		}
 		progress[target] = final[0].ID
@@ -138,12 +139,12 @@ func reviewProgressBody(effect store.WorkflowGitHubEffectContext, waiting bool) 
 	var observation struct {
 		Reason  string `json:"release_reason"`
 		Targets []struct {
-			Commit   string                `json:"commit"`
-			Results  []CIRequirementResult `json:"results"`
-			Failures []CIEvidenceFailure   `json:"failures"`
+			Commit   string                          `json:"commit"`
+			Results  []githubapi.CIRequirementResult `json:"results"`
+			Failures []githubapi.CIEvidenceFailure   `json:"failures"`
 		} `json:"targets"`
-		Inventory CIInventory         `json:"expected_ci"`
-		Failures  []CIEvidenceFailure `json:"failures"`
+		Inventory githubapi.CIInventory         `json:"expected_ci"`
+		Failures  []githubapi.CIEvidenceFailure `json:"failures"`
 	}
 	_ = json.Unmarshal(r.Observation, &observation)
 	fmt.Fprintf(&text, "\nAutomatic CI repairs since success reset: %d/3.\n", r.RepairUsage)
@@ -171,7 +172,7 @@ func reviewProgressBody(effect store.WorkflowGitHubEffectContext, waiting bool) 
 		count++
 		fmt.Fprintf(&text, "- Unresolved requirement: %s\n", safeProgressText(rule.Type))
 	}
-	failures := append(append([]CIEvidenceFailure{}, observation.Failures...), observation.Inventory.Failures...)
+	failures := append(append([]githubapi.CIEvidenceFailure{}, observation.Failures...), observation.Inventory.Failures...)
 	for _, target := range observation.Targets {
 		failures = append(failures, target.Failures...)
 	}

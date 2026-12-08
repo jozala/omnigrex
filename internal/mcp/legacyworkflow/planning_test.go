@@ -10,7 +10,6 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/role"
 )
@@ -43,7 +42,7 @@ func TestPlanningCheckpointLostResponseUsesExactPairWithoutRepost(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: credentials, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Policies: policies}, ledger)
+	backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: credentials, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Policies: policies, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +56,7 @@ func TestPlanningCheckpointLostResponseUsesExactPairWithoutRepost(t *testing.T) 
 	if !mcp.IsOutcomeUnknown(err) || ledger.revision.Published {
 		t.Fatal("uncertain pair treated as published", err)
 	}
-	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: api, Credentials: credentials, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger, Policies: policies})
+	reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: api, Credentials: credentials, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger, Policies: policies})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,12 +67,12 @@ func TestPlanningCheckpointLostResponseUsesExactPairWithoutRepost(t *testing.T) 
 	mutation.ExternalResourceID = recoveryScope.WorkflowID
 	api.Tamper = true
 	result, err := reconciler.Reconcile(t.Context(), recoveryScope, mutation)
-	if err != nil || result.Disposition != mcpgithub.ReconciliationUnresolved || ledger.revision.Published {
+	if err != nil || result.Disposition != mcp.ReconciliationUnresolved || ledger.revision.Published {
 		t.Fatal("tampered pair accepted", result, err)
 	}
 	api.Tamper = false
 	result, err = reconciler.Reconcile(t.Context(), recoveryScope, mutation)
-	if err != nil || result.Disposition != mcpgithub.ReconciliationFound || !ledger.revision.Published || api.Posts != 1 {
+	if err != nil || result.Disposition != mcp.ReconciliationFound || !ledger.revision.Published || api.Posts != 1 {
 		t.Fatal("recovery failed", result, err, api.Posts)
 	}
 	for _, want := range []string{"Complete requirements brief", "Complete technical plan", "persisted-signature", "Original idea", "confirm-plan"} {
@@ -103,7 +102,7 @@ func (f *planningCompletionLedger) GetPlanningValidation(context.Context, string
 }
 func TestPlanningCompletionLostAcknowledgmentReconcilesWithoutReapplying(t *testing.T) {
 	ledger := &planningCompletionLedger{}
-	backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}}, ledger)
+	backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +113,7 @@ func TestPlanningCompletionLostAcknowledgmentReconcilesWithoutReapplying(t *test
 	if !mcp.IsOutcomeUnknown(err) {
 		t.Fatalf("committed effect classified as definite failure: %v", err)
 	}
-	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger})
+	reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +124,7 @@ func TestPlanningCompletionLostAcknowledgmentReconcilesWithoutReapplying(t *test
 	mutation.ExternalResourceID = recovery.WorkflowID
 	for range 2 {
 		result, err := reconciler.Reconcile(t.Context(), recovery, mutation)
-		if err != nil || result.Disposition != mcpgithub.ReconciliationFound {
+		if err != nil || result.Disposition != mcp.ReconciliationFound {
 			t.Fatal(result, err)
 		}
 	}
@@ -152,7 +151,7 @@ func TestPlanningExpectedNonPublicationIsNormalResultNotPublication(t *testing.T
 		t.Run(reason, func(t *testing.T) {
 			ledger := &rejectingPlanningLedger{err: &collaboration.CheckpointNotApplied{Reason: reason}}
 			api := &mcptest.ClarificationLostGitHub{GitHub: &mcptest.GitHub{}}
-			backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}}, ledger)
+			backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -219,7 +218,7 @@ func (f *planningLedger) RejectPlanningPublication(_ context.Context, id, reason
 func TestOversizeCompletePairReturnsActionableDefiniteNonPublication(t *testing.T) {
 	ledger := &planningLedger{}
 	api := &mcptest.ClarificationLostGitHub{GitHub: &mcptest.GitHub{}}
-	backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}}, ledger)
+	backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}

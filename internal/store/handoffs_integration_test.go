@@ -11,7 +11,7 @@ import (
 	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -37,6 +37,7 @@ func TestHandoffPublicationRecoveryAndReadScope(t *testing.T) {
 		GitHub: api, Credentials: replayGatewayCredentials{},
 		Publisher: &replayGatewayPublisher{results: []workspace.PublicationResult{{Head: head, Changed: true}}},
 		Workflow:  mcpgithub.LedgerWorkflowMutations{}, Handoffs: database,
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -100,14 +101,12 @@ func TestHandoffPublicationRecoveryAndReadScope(t *testing.T) {
 	if lost == nil {
 		t.Fatalf("recovery reconciliation candidates omit the lost handoff: %#v", candidates)
 	}
-	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult,
-		GitHub: api, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{},
-	})
+	reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	proof, err := reconciler.Reconcile(ctx, reconciliation, *lost)
-	if err != nil || proof.Disposition != mcpgithub.ReconciliationFound {
+	if err != nil || proof.Disposition != mcp.ReconciliationFound {
 		t.Fatalf("lost response was not recovered from the comment: %#v, %v", proof, err)
 	}
 	if _, err := database.ReconcileRecoveredMutation(ctx, mutationLease, mutation.ID, proof.Outcome); err != nil {

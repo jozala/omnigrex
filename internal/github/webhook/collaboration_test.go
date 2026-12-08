@@ -10,7 +10,6 @@ import (
 
 	"github.com/jozala/omnigrex/internal/collaboration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
-	"github.com/jozala/omnigrex/internal/store"
 )
 
 type collaborationFixture struct {
@@ -26,7 +25,7 @@ type collaborationFixture struct {
 func (f *collaborationFixture) FindCollaborationWorkItem(context.Context, int64, int64, int64) (string, error) {
 	return "11111111-1111-4111-8111-111111111111", nil
 }
-func (f *collaborationFixture) AdmitHumanInput(_ context.Context, in store.HumanInputSubmission) (collaboration.Receipt, error) {
+func (f *collaborationFixture) AdmitHumanInput(_ context.Context, in HumanInput) (collaboration.Receipt, error) {
 	f.calls++
 	id := fmt.Sprintf("A00000000-0000-4000-8000-%012d", f.calls)
 	return f.state.Accept(id, in.Command, collaboration.Admission{Active: f.active, Authorized: in.Authorized, ParticipantID: "developer", Actor: in.Actor, Source: in.Source, At: in.At}), nil
@@ -59,9 +58,9 @@ func (f *collaborationFixture) CreateIssueComment(_ context.Context, _ string, _
 	}
 	return comment, nil
 }
-func collaborationClaim(action, body string) store.WebhookClaim {
+func collaborationClaim(action, body string) Claim {
 	raw, _ := json.Marshal(map[string]any{"action": action, "repository": map[string]any{"id": 1, "name": "repo", "owner": map[string]any{"login": "owner"}}, "issue": map[string]any{"id": 2, "number": 3}, "sender": map[string]any{"id": 42}, "comment": map[string]any{"id": 7, "body": body, "html_url": "https://github.com/owner/repo/issues/3#issuecomment-7", "created_at": time.Now(), "user": map[string]any{"id": 42, "login": "maintainer", "type": "User"}}})
-	return store.WebhookClaim{WebhookDelivery: store.WebhookDelivery{EventName: "issue_comment", Action: action, RepositoryID: 1, RepositoryOwner: "owner", RepositoryName: "repo", IssueID: 2, IssueNumber: 3, Payload: raw}, ReceivedAt: time.Now()}
+	return Claim{Delivery: Delivery{EventName: "issue_comment", Action: action, RepositoryID: 1, RepositoryOwner: "owner", RepositoryName: "repo", IssueID: 2, IssueNumber: 3, Payload: raw}, ReceivedAt: time.Now()}
 }
 func TestIssueCommandsQueueOnceAndReconcileAcknowledgment(t *testing.T) {
 	f := &collaborationFixture{authorized: true, active: true, loseResponse: true}

@@ -1,4 +1,4 @@
-package github
+package githubeffects
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
@@ -25,15 +26,15 @@ const (
 func TestManagedLabelStateMapsWorkflowStates(t *testing.T) {
 	tests := []struct {
 		state workflow.State
-		want  WorkflowState
+		want  githubapi.WorkflowState
 	}{
-		{workflow.StateDeveloping, StateDeveloping},
-		{workflow.StateReviewing, StateReviewing},
-		{workflow.StatePRReady, StatePRReady},
-		{workflow.StateNeedsHuman, StateNeedsHuman},
-		{workflow.StateDormant, StateNone},
-		{workflow.StateClosing, StateNone},
-		{workflow.StateClosed, StateNone},
+		{workflow.StateDeveloping, githubapi.StateDeveloping},
+		{workflow.StateReviewing, githubapi.StateReviewing},
+		{workflow.StatePRReady, githubapi.StatePRReady},
+		{workflow.StateNeedsHuman, githubapi.StateNeedsHuman},
+		{workflow.StateDormant, githubapi.StateNone},
+		{workflow.StateClosing, githubapi.StateNone},
+		{workflow.StateClosed, githubapi.StateNone},
 	}
 	for _, test := range tests {
 		got, err := managedLabelState(test.state)
@@ -41,7 +42,7 @@ func TestManagedLabelStateMapsWorkflowStates(t *testing.T) {
 			t.Errorf("managedLabelState(%s) = (%q, %v), want %q", test.state, got, err, test.want)
 		}
 	}
-	if _, err := managedLabelState(workflow.StateAbsent); !errors.Is(err, ErrInvalidWorkflowState) {
+	if _, err := managedLabelState(workflow.StateAbsent); !errors.Is(err, githubapi.ErrInvalidWorkflowState) {
 		t.Errorf("managedLabelState(ABSENT) error = %v, want ErrInvalidWorkflowState", err)
 	}
 }
@@ -50,8 +51,8 @@ func TestLabelWorkerClaimsExactKindAndReconcilesLatestStateOnIssueAndPullRequest
 	workerStore := newFakeVisibleEffectStore(store.ReconcileGitHubLabelsJobKind, testEffect(workflow.StateReviewing, 3))
 	workerStore.effect.JobRevision = 2
 	api := newFakeVisibleEffectAPI()
-	api.issueLabels[17] = []Label{{Name: string(StateRun)}, {Name: string(StateDeveloping)}, {Name: "priority:high"}}
-	api.issueLabels[23] = []Label{{Name: string(StatePRReady)}, {Name: "security-review"}}
+	api.issueLabels[17] = []githubapi.Label{{Name: string(githubapi.StateRun)}, {Name: string(githubapi.StateDeveloping)}, {Name: "priority:high"}}
+	api.issueLabels[23] = []githubapi.Label{{Name: string(githubapi.StatePRReady)}, {Name: "security-review"}}
 	worker := newTestLabelWorker(t, workerStore, api, testWorkerConfig())
 
 	processed, err := worker.ProcessNext(context.Background())
@@ -61,8 +62,8 @@ func TestLabelWorkerClaimsExactKindAndReconcilesLatestStateOnIssueAndPullRequest
 	if workerStore.claimedKind != store.ReconcileGitHubLabelsJobKind {
 		t.Errorf("claim kind = %s, want exact label kind", workerStore.claimedKind)
 	}
-	assertLabelNames(t, api.issueLabels[17], "priority:high", string(StateReviewing))
-	assertLabelNames(t, api.issueLabels[23], "security-review", string(StateReviewing))
+	assertLabelNames(t, api.issueLabels[17], "priority:high", string(githubapi.StateReviewing))
+	assertLabelNames(t, api.issueLabels[23], "security-review", string(githubapi.StateReviewing))
 	if workerStore.ackRevision != 3 || workerStore.ackState != workflow.StateReviewing || workerStore.failure != nil {
 		t.Errorf("acknowledgement = revision %d state %s failure %v", workerStore.ackRevision, workerStore.ackState, workerStore.failure)
 	}
@@ -77,14 +78,14 @@ func TestLabelWorkerDefersActiveLabelsWhileVerificationPending(t *testing.T) {
 	effect.VerificationPending = true
 	workerStore := newFakeVisibleEffectStore(store.ReconcileGitHubLabelsJobKind, effect)
 	api := newFakeVisibleEffectAPI()
-	api.issueLabels[17] = []Label{{Name: string(StateRun)}, {Name: string(StateNeedsHuman)}, {Name: "priority:high"}}
+	api.issueLabels[17] = []githubapi.Label{{Name: string(githubapi.StateRun)}, {Name: string(githubapi.StateNeedsHuman)}, {Name: "priority:high"}}
 	worker := newTestLabelWorker(t, workerStore, api, testWorkerConfig())
 
 	processed, err := worker.ProcessNext(context.Background())
 	if err != nil || !processed {
 		t.Fatalf("ProcessNext() = (%t, %v), want processed", processed, err)
 	}
-	assertLabelNames(t, api.issueLabels[17], string(StateRun), string(StateNeedsHuman), "priority:high")
+	assertLabelNames(t, api.issueLabels[17], string(githubapi.StateRun), string(githubapi.StateNeedsHuman), "priority:high")
 	if !workerStore.acknowledged || workerStore.failure != nil || !strings.Contains(string(workerStore.ackResult), "deferred_pending_verification") {
 		t.Errorf("acknowledgement = acknowledged %t failure %v result %s, want deferred success",
 			workerStore.acknowledged, workerStore.failure, workerStore.ackResult)
@@ -97,14 +98,14 @@ func TestLabelWorkerAppliesActiveLabelsAfterVerificationSucceeds(t *testing.T) {
 	effect.VerificationPending = false
 	workerStore := newFakeVisibleEffectStore(store.ReconcileGitHubLabelsJobKind, effect)
 	api := newFakeVisibleEffectAPI()
-	api.issueLabels[17] = []Label{{Name: string(StateRun)}, {Name: string(StateNeedsHuman)}, {Name: "priority:high"}}
+	api.issueLabels[17] = []githubapi.Label{{Name: string(githubapi.StateRun)}, {Name: string(githubapi.StateNeedsHuman)}, {Name: "priority:high"}}
 	worker := newTestLabelWorker(t, workerStore, api, testWorkerConfig())
 
 	processed, err := worker.ProcessNext(context.Background())
 	if err != nil || !processed {
 		t.Fatalf("ProcessNext() = (%t, %v), want processed", processed, err)
 	}
-	assertLabelNames(t, api.issueLabels[17], "priority:high", string(StateDeveloping))
+	assertLabelNames(t, api.issueLabels[17], "priority:high", string(githubapi.StateDeveloping))
 	if !workerStore.acknowledged || workerStore.failure != nil {
 		t.Errorf("acknowledgement = acknowledged %t failure %v, want success", workerStore.acknowledged, workerStore.failure)
 	}
@@ -117,8 +118,8 @@ func TestLabelWorkerPRReadyHeadRaceClearsManagedStateAndRetries(t *testing.T) {
 	workerStore := newFakeVisibleEffectStore(store.ReconcileGitHubLabelsJobKind, effect)
 	api := newFakeVisibleEffectAPI()
 	api.pullRequest.Head.SHA = testNewSHA
-	api.issueLabels[17] = []Label{{Name: string(StatePRReady)}, {Name: "human:issue"}}
-	api.issueLabels[23] = []Label{{Name: string(StateReviewing)}, {Name: string(StatePRReady)}, {Name: "human:pr"}}
+	api.issueLabels[17] = []githubapi.Label{{Name: string(githubapi.StatePRReady)}, {Name: "human:issue"}}
+	api.issueLabels[23] = []githubapi.Label{{Name: string(githubapi.StateReviewing)}, {Name: string(githubapi.StatePRReady)}, {Name: "human:pr"}}
 	worker := newTestLabelWorker(t, workerStore, api, testWorkerConfig())
 
 	processed, err := worker.ProcessNext(context.Background())
@@ -158,8 +159,8 @@ func TestLabelWorkerPRReadyRequiresRemoteAndBothDurableHeads(t *testing.T) {
 				if err != nil {
 					t.Fatalf("ProcessNext() error = %v", err)
 				}
-				assertLabelNames(t, api.issueLabels[17], string(StatePRReady))
-				assertLabelNames(t, api.issueLabels[23], string(StatePRReady))
+				assertLabelNames(t, api.issueLabels[17], string(githubapi.StatePRReady))
+				assertLabelNames(t, api.issueLabels[23], string(githubapi.StatePRReady))
 			} else if err == nil {
 				t.Fatal("ProcessNext() error = nil, want stale-head failure")
 			}
@@ -220,7 +221,7 @@ func TestHumanHandoffWorkerRecoversAmbiguousCreateByMarker(t *testing.T) {
 	workerStore := newFakeVisibleEffectStore(store.PublishHumanHandoffJobKind, effect)
 	api := newFakeVisibleEffectAPI()
 	api.ambiguousCreate[17] = true
-	api.createErrors[17] = &TransientError{Cause: errors.New("connection reset")}
+	api.createErrors[17] = &githubapi.TransientError{Cause: errors.New("connection reset")}
 	worker := newTestHandoffWorker(t, workerStore, api, testWorkerConfig())
 
 	if _, err := worker.ProcessNext(context.Background()); err != nil {
@@ -236,15 +237,15 @@ func TestHumanHandoffWorkerConvergesDuplicateMarkersAndPreservesOtherComments(t 
 	effect.HandoffReason = string(workflow.ReasonAgentBlocked)
 	workerStore := newFakeVisibleEffectStore(store.PublishHumanHandoffJobKind, effect)
 	api := newFakeVisibleEffectAPI()
-	marker, err := RenderMarker(Marker{WorkflowID: testWorkflowID, OperationID: testJobID})
+	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: testWorkflowID, OperationID: testJobID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherMarker, err := RenderMarker(Marker{WorkflowID: testWorkflowID, OperationID: "other-job"})
+	otherMarker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: testWorkflowID, OperationID: "other-job"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	api.comments[17] = []IssueComment{
+	api.comments[17] = []githubapi.IssueComment{
 		{ID: 2, Body: "second\n\n" + marker},
 		{ID: 1, Body: "first\n\n" + marker},
 		{ID: 3, Body: "other operation\n\n" + otherMarker},
@@ -255,7 +256,7 @@ func TestHumanHandoffWorkerConvergesDuplicateMarkersAndPreservesOtherComments(t 
 	if _, processErr := worker.ProcessNext(context.Background()); processErr != nil {
 		t.Fatalf("ProcessNext() error = %v", processErr)
 	}
-	marked := exactMarkedComments(api.comments[17], Marker{WorkflowID: testWorkflowID, OperationID: testJobID})
+	marked := exactMarkedComments(api.comments[17], githubapi.Marker{WorkflowID: testWorkflowID, OperationID: testJobID})
 	if len(marked) != 1 || marked[0].ID != 1 || fmt.Sprint(api.deletedCommentIDs) != "[2]" || api.issueCreates != 0 {
 		t.Errorf("convergence = marked %#v deleted %v creates %d", marked, api.deletedCommentIDs, api.issueCreates)
 	}
@@ -269,17 +270,17 @@ func TestHumanHandoffWorkerConvergesLateDuplicateObservedOnRetry(t *testing.T) {
 	effect.HandoffReason = string(workflow.ReasonAgentBlocked)
 	workerStore := newFakeVisibleEffectStore(store.PublishHumanHandoffJobKind, effect)
 	api := newFakeVisibleEffectAPI()
-	marker, err := RenderMarker(Marker{WorkflowID: testWorkflowID, OperationID: testJobID})
+	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: testWorkflowID, OperationID: testJobID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	api.comments[17] = []IssueComment{{ID: 101, Body: "retry\n\n" + marker}, {ID: 102, Body: "late completion\n\n" + marker}}
+	api.comments[17] = []githubapi.IssueComment{{ID: 101, Body: "retry\n\n" + marker}, {ID: 102, Body: "late completion\n\n" + marker}}
 	worker := newTestHandoffWorker(t, workerStore, api, testWorkerConfig())
 
 	if _, err := worker.ProcessNext(context.Background()); err != nil {
 		t.Fatalf("ProcessNext() error = %v", err)
 	}
-	if marked := exactMarkedComments(api.comments[17], Marker{WorkflowID: testWorkflowID, OperationID: testJobID}); len(marked) != 1 || marked[0].ID != 101 {
+	if marked := exactMarkedComments(api.comments[17], githubapi.Marker{WorkflowID: testWorkflowID, OperationID: testJobID}); len(marked) != 1 || marked[0].ID != 101 {
 		t.Errorf("late duplicate did not converge: %#v", marked)
 	}
 	if api.issueCreates != 0 {
@@ -292,19 +293,19 @@ func TestHumanHandoffWorkerHandlesAmbiguousAndNotFoundDeletesIdempotently(t *tes
 		name      string
 		deleteErr error
 	}{
-		{name: "ambiguous transport failure", deleteErr: &TransientError{Cause: errors.New("connection reset")}},
-		{name: "already deleted", deleteErr: &APIError{StatusCode: 404, Method: "DELETE", Path: "/issues/comments/2", Message: "not found"}},
+		{name: "ambiguous transport failure", deleteErr: &githubapi.TransientError{Cause: errors.New("connection reset")}},
+		{name: "already deleted", deleteErr: &githubapi.APIError{StatusCode: 404, Method: "DELETE", Path: "/issues/comments/2", Message: "not found"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			effect := testEffect(workflow.StateNeedsHuman, 5)
 			effect.HandoffReason = string(workflow.ReasonAgentBlocked)
 			workerStore := newFakeVisibleEffectStore(store.PublishHumanHandoffJobKind, effect)
 			api := newFakeVisibleEffectAPI()
-			marker, err := RenderMarker(Marker{WorkflowID: testWorkflowID, OperationID: testJobID})
+			marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: testWorkflowID, OperationID: testJobID})
 			if err != nil {
 				t.Fatal(err)
 			}
-			api.comments[17] = []IssueComment{{ID: 1, Body: "first\n\n" + marker}, {ID: 2, Body: "second\n\n" + marker}}
+			api.comments[17] = []githubapi.IssueComment{{ID: 1, Body: "first\n\n" + marker}, {ID: 2, Body: "second\n\n" + marker}}
 			api.deleteErrors[2] = test.deleteErr
 			api.ambiguousDelete[2] = true
 			worker := newTestHandoffWorker(t, workerStore, api, testWorkerConfig())
@@ -312,7 +313,7 @@ func TestHumanHandoffWorkerHandlesAmbiguousAndNotFoundDeletesIdempotently(t *tes
 			if _, err := worker.ProcessNext(context.Background()); err != nil {
 				t.Fatalf("ProcessNext() error = %v", err)
 			}
-			if len(exactMarkedComments(api.comments[17], Marker{WorkflowID: testWorkflowID, OperationID: testJobID})) != 1 || workerStore.failure != nil {
+			if len(exactMarkedComments(api.comments[17], githubapi.Marker{WorkflowID: testWorkflowID, OperationID: testJobID})) != 1 || workerStore.failure != nil {
 				t.Errorf("delete did not converge: comments %#v failure %v", api.comments[17], workerStore.failure)
 			}
 		})
@@ -343,7 +344,7 @@ func TestHumanHandoffWorkerRecordsSupersededCleanupFailure(t *testing.T) {
 	workerStore.ackAcknowledgement.Superseded = true
 	workerStore.ackAcknowledgement.CleanupRequired = true
 	api := newFakeVisibleEffectAPI()
-	api.deleteErrors[101] = &APIError{StatusCode: 403, Method: "DELETE", Path: "/issues/comments/101", Message: testCredential}
+	api.deleteErrors[101] = &githubapi.APIError{StatusCode: 403, Method: "DELETE", Path: "/issues/comments/101", Message: testCredential}
 	worker := newTestHandoffWorker(t, workerStore, api, testWorkerConfig())
 
 	_, err := worker.ProcessNext(context.Background())
@@ -380,9 +381,9 @@ func TestVisibleEffectWorkerRedactsCredentialFromDurableFailureAndClassifiesGitH
 		failure   error
 		retryable bool
 	}{
-		{"transient", &TransientError{Cause: fmt.Errorf("transport exposed %s", testCredential)}, true},
-		{"server", &APIError{StatusCode: 503, Method: "GET", Path: "/labels", Message: testCredential}, true},
-		{"client", &APIError{StatusCode: 404, Method: "GET", Path: "/labels", Message: testCredential}, false},
+		{"transient", &githubapi.TransientError{Cause: fmt.Errorf("transport exposed %s", testCredential)}, true},
+		{"server", &githubapi.APIError{StatusCode: 503, Method: "GET", Path: "/labels", Message: testCredential}, true},
+		{"client", &githubapi.APIError{StatusCode: 404, Method: "GET", Path: "/labels", Message: testCredential}, false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -452,7 +453,7 @@ func TestVisibleEffectFailureCompletesAsSupersededWhenStateChanges(t *testing.T)
 	workerStore := newFakeVisibleEffectStore(store.ReconcileGitHubLabelsJobKind, testEffect(workflow.StateDeveloping, 2))
 	workerStore.failureAcknowledgement.Superseded = true
 	api := newFakeVisibleEffectAPI()
-	api.listRepositoryLabelsErr = &TransientError{Cause: errors.New("temporarily unavailable")}
+	api.listRepositoryLabelsErr = &githubapi.TransientError{Cause: errors.New("temporarily unavailable")}
 	worker := newTestLabelWorker(t, workerStore, api, testWorkerConfig())
 
 	processed, err := worker.ProcessNext(context.Background())
@@ -577,16 +578,16 @@ func TestHumanHandoffWorkerRetriesMarkerScopedCleanupAfterIssueBoundaryCrash(t *
 	effect := testEffect(workflow.StateNeedsHuman, 5)
 	effect.HandoffReason = string(workflow.ReasonAgentBlocked)
 	api := newFakeVisibleEffectAPI()
-	marker, err := RenderMarker(Marker{WorkflowID: testWorkflowID, OperationID: testJobID})
+	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: testWorkflowID, OperationID: testJobID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherMarker, err := RenderMarker(Marker{WorkflowID: testWorkflowID, OperationID: "other-job"})
+	otherMarker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: testWorkflowID, OperationID: "other-job"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	api.comments[17] = []IssueComment{{ID: 101, Body: "Issue\n\n" + marker}, {ID: 201, Body: "other\n\n" + otherMarker}}
-	api.comments[23] = []IssueComment{{ID: 102, Body: "PR\n\n" + marker}, {ID: 202, Body: "human"}}
+	api.comments[17] = []githubapi.IssueComment{{ID: 101, Body: "Issue\n\n" + marker}, {ID: 201, Body: "other\n\n" + otherMarker}}
+	api.comments[23] = []githubapi.IssueComment{{ID: 102, Body: "PR\n\n" + marker}, {ID: 202, Body: "human"}}
 	api.listCommentErrors[23] = errors.New("worker crashed before PR cleanup")
 	effect.CleanupRequired = true
 	effect.CleanupIssueNumber = 17
@@ -595,8 +596,8 @@ func TestHumanHandoffWorkerRetriesMarkerScopedCleanupAfterIssueBoundaryCrash(t *
 	if _, err := newTestHandoffWorker(t, firstStore, api, testWorkerConfig()).ProcessNext(context.Background()); err == nil {
 		t.Fatal("first cleanup error = nil, want PR boundary failure")
 	}
-	if len(exactMarkedComments(api.comments[17], Marker{WorkflowID: testWorkflowID, OperationID: testJobID})) != 0 ||
-		len(exactMarkedComments(api.comments[23], Marker{WorkflowID: testWorkflowID, OperationID: testJobID})) != 1 || firstStore.cleanupAcknowledged {
+	if len(exactMarkedComments(api.comments[17], githubapi.Marker{WorkflowID: testWorkflowID, OperationID: testJobID})) != 0 ||
+		len(exactMarkedComments(api.comments[23], githubapi.Marker{WorkflowID: testWorkflowID, OperationID: testJobID})) != 1 || firstStore.cleanupAcknowledged {
 		t.Fatalf("partial cleanup = Issue %#v PR %#v ack %t", api.comments[17], api.comments[23], firstStore.cleanupAcknowledged)
 	}
 	delete(api.listCommentErrors, 23)
@@ -643,7 +644,7 @@ func testEffect(state workflow.State, revision uint64) store.WorkflowGitHubEffec
 	}
 }
 
-func assertLabelNames(t *testing.T, labels []Label, want ...string) {
+func assertLabelNames(t *testing.T, labels []githubapi.Label, want ...string) {
 	t.Helper()
 	got := make([]string, len(labels))
 	for index, label := range labels {
@@ -742,19 +743,19 @@ func (fake *fakeVisibleEffectStore) AcknowledgeWorkflowGitHubEffectCleanup(conte
 }
 
 type fakeVisibleEffectAPI struct {
-	repositoryLabels                 []Label
-	issueLabels                      map[int][]Label
-	pullRequest                      PullRequest
+	repositoryLabels                 []githubapi.Label
+	issueLabels                      map[int][]githubapi.Label
+	pullRequest                      githubapi.PullRequest
 	getPullRequestCalls              int
 	listRepositoryLabelsErr          error
 	blockRepositoryLabels            chan struct{}
 	waitForContextOnRepositoryLabels bool
-	comments                         map[int][]IssueComment
+	comments                         map[int][]githubapi.IssueComment
 	listCommentErrors                map[int]error
 	createErrors                     map[int]error
 	ambiguousCreate                  map[int]bool
-	issueRequests                    []CommentRequest
-	pullRequestRequests              []CommentRequest
+	issueRequests                    []githubapi.CommentRequest
+	pullRequestRequests              []githubapi.CommentRequest
 	issueCreates                     int
 	pullRequestCreates               int
 	nextCommentID                    int64
@@ -763,17 +764,27 @@ type fakeVisibleEffectAPI struct {
 	ambiguousDelete                  map[int64]bool
 }
 
+// managedLabels is the managed repository label set as the GitHub label
+// reconciler provisions it.
+var managedLabels = func() []githubapi.Label {
+	fake := &fakeVisibleEffectAPI{}
+	if err := githubapi.NewLabelReconciler(fake).EnsureManagedLabels(context.Background(), "token", "owner", "repository"); err != nil {
+		panic(err)
+	}
+	return fake.repositoryLabels
+}()
+
 func newFakeVisibleEffectAPI() *fakeVisibleEffectAPI {
 	return &fakeVisibleEffectAPI{
-		repositoryLabels: append([]Label(nil), managedLabels[:]...), issueLabels: make(map[int][]Label), comments: make(map[int][]IssueComment),
+		repositoryLabels: append([]githubapi.Label(nil), managedLabels[:]...), issueLabels: make(map[int][]githubapi.Label), comments: make(map[int][]githubapi.IssueComment),
 		createErrors: make(map[int]error), ambiguousCreate: make(map[int]bool), nextCommentID: 100,
 		listCommentErrors: make(map[int]error),
 		deleteErrors:      make(map[int64]error), ambiguousDelete: make(map[int64]bool),
-		pullRequest: PullRequest{Number: 23, Head: PullRequestBranch{SHA: testReadySHA}},
+		pullRequest: githubapi.PullRequest{Number: 23, Head: githubapi.PullRequestBranch{SHA: testReadySHA}},
 	}
 }
 
-func (fake *fakeVisibleEffectAPI) ListRepositoryLabels(ctx context.Context, _ string, _ string, _ string) ([]Label, error) {
+func (fake *fakeVisibleEffectAPI) ListRepositoryLabels(ctx context.Context, _ string, _ string, _ string) ([]githubapi.Label, error) {
 	if fake.blockRepositoryLabels != nil {
 		<-fake.blockRepositoryLabels
 	}
@@ -781,25 +792,25 @@ func (fake *fakeVisibleEffectAPI) ListRepositoryLabels(ctx context.Context, _ st
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	return append([]Label(nil), fake.repositoryLabels...), fake.listRepositoryLabelsErr
+	return append([]githubapi.Label(nil), fake.repositoryLabels...), fake.listRepositoryLabelsErr
 }
 
-func (fake *fakeVisibleEffectAPI) CreateRepositoryLabel(_ context.Context, _, _, _ string, label Label) (Label, error) {
+func (fake *fakeVisibleEffectAPI) CreateRepositoryLabel(_ context.Context, _, _, _ string, label githubapi.Label) (githubapi.Label, error) {
 	fake.repositoryLabels = append(fake.repositoryLabels, label)
 	return label, nil
 }
 
-func (fake *fakeVisibleEffectAPI) ListIssueLabels(_ context.Context, _, _, _ string, number int) ([]Label, error) {
-	return append([]Label(nil), fake.issueLabels[number]...), nil
+func (fake *fakeVisibleEffectAPI) ListIssueLabels(_ context.Context, _, _, _ string, number int) ([]githubapi.Label, error) {
+	return append([]githubapi.Label(nil), fake.issueLabels[number]...), nil
 }
 
-func (fake *fakeVisibleEffectAPI) AddIssueLabels(_ context.Context, _, _, _ string, number int, names []string) ([]Label, error) {
+func (fake *fakeVisibleEffectAPI) AddIssueLabels(_ context.Context, _, _, _ string, number int, names []string) ([]githubapi.Label, error) {
 	for _, name := range names {
 		if !fakeHasLabel(fake.issueLabels[number], name) {
-			fake.issueLabels[number] = append(fake.issueLabels[number], Label{Name: name})
+			fake.issueLabels[number] = append(fake.issueLabels[number], githubapi.Label{Name: name})
 		}
 	}
-	return append([]Label(nil), fake.issueLabels[number]...), nil
+	return append([]githubapi.Label(nil), fake.issueLabels[number]...), nil
 }
 
 func (fake *fakeVisibleEffectAPI) RemoveIssueLabel(_ context.Context, _, _, _ string, number int, name string) error {
@@ -813,22 +824,22 @@ func (fake *fakeVisibleEffectAPI) RemoveIssueLabel(_ context.Context, _, _, _ st
 	return nil
 }
 
-func (fake *fakeVisibleEffectAPI) GetPullRequest(context.Context, string, string, string, int) (PullRequest, error) {
+func (fake *fakeVisibleEffectAPI) GetPullRequest(context.Context, string, string, string, int) (githubapi.PullRequest, error) {
 	fake.getPullRequestCalls++
 	return fake.pullRequest, nil
 }
 
-func (fake *fakeVisibleEffectAPI) ListIssueComments(_ context.Context, _, _, _ string, number int) ([]IssueComment, error) {
-	return append([]IssueComment(nil), fake.comments[number]...), fake.listCommentErrors[number]
+func (fake *fakeVisibleEffectAPI) ListIssueComments(_ context.Context, _, _, _ string, number int) ([]githubapi.IssueComment, error) {
+	return append([]githubapi.IssueComment(nil), fake.comments[number]...), fake.listCommentErrors[number]
 }
 
-func (fake *fakeVisibleEffectAPI) CreateIssueComment(_ context.Context, _, _, _ string, number int, request CommentRequest) (IssueComment, error) {
+func (fake *fakeVisibleEffectAPI) CreateIssueComment(_ context.Context, _, _, _ string, number int, request githubapi.CommentRequest) (githubapi.IssueComment, error) {
 	fake.issueCreates++
 	fake.issueRequests = append(fake.issueRequests, request)
 	return fake.createComment(number, request)
 }
 
-func (fake *fakeVisibleEffectAPI) CreatePullRequestComment(_ context.Context, _, _, _ string, number int, request CommentRequest) (IssueComment, error) {
+func (fake *fakeVisibleEffectAPI) CreatePullRequestComment(_ context.Context, _, _, _ string, number int, request githubapi.CommentRequest) (githubapi.IssueComment, error) {
 	fake.pullRequestCreates++
 	fake.pullRequestRequests = append(fake.pullRequestRequests, request)
 	return fake.createComment(number, request)
@@ -850,9 +861,9 @@ func (fake *fakeVisibleEffectAPI) DeleteIssueComment(_ context.Context, _, _, _ 
 	return err
 }
 
-func (fake *fakeVisibleEffectAPI) createComment(number int, request CommentRequest) (IssueComment, error) {
+func (fake *fakeVisibleEffectAPI) createComment(number int, request githubapi.CommentRequest) (githubapi.IssueComment, error) {
 	fake.nextCommentID++
-	comment := IssueComment{ID: fake.nextCommentID, Body: JoinBodyParts(request.Body, request.Marker), HTMLURL: fmt.Sprintf("https://github.com/acme/widgets/issues/%d#issuecomment-%d", number, fake.nextCommentID)}
+	comment := githubapi.IssueComment{ID: fake.nextCommentID, Body: githubapi.JoinBodyParts(request.Body, request.Marker), HTMLURL: fmt.Sprintf("https://github.com/acme/widgets/issues/%d#issuecomment-%d", number, fake.nextCommentID)}
 	err := fake.createErrors[number]
 	if err == nil || fake.ambiguousCreate[number] {
 		fake.comments[number] = append(fake.comments[number], comment)
@@ -860,7 +871,7 @@ func (fake *fakeVisibleEffectAPI) createComment(number int, request CommentReque
 	return comment, err
 }
 
-func fakeHasLabel(labels []Label, name string) bool {
+func fakeHasLabel(labels []githubapi.Label, name string) bool {
 	for _, label := range labels {
 		if label.Name == name {
 			return true
@@ -869,15 +880,15 @@ func fakeHasLabel(labels []Label, name string) bool {
 	return false
 }
 
-func (fake *fakeVisibleEffectAPI) UpdateIssueComment(_ context.Context, _, _, _ string, number int, id int64, request CommentRequest) (IssueComment, error) {
+func (fake *fakeVisibleEffectAPI) UpdateIssueComment(_ context.Context, _, _, _ string, number int, id int64, request githubapi.CommentRequest) (githubapi.IssueComment, error) {
 	for i, comment := range fake.comments[number] {
 		if comment.ID == id {
-			comment.Body = JoinBodyParts(request.Body, request.Marker)
+			comment.Body = githubapi.JoinBodyParts(request.Body, request.Marker)
 			fake.comments[number][i] = comment
 			return comment, nil
 		}
 	}
-	return IssueComment{}, errors.New("comment missing")
+	return githubapi.IssueComment{}, errors.New("comment missing")
 }
 
 func TestReviewWaitingPresentationConvergesWithoutPollingSpam(t *testing.T) {
@@ -886,7 +897,7 @@ func TestReviewWaitingPresentationConvergesWithoutPollingSpam(t *testing.T) {
 	effect.VerificationPending = true // Waiting visibility must survive the normal pre-Turn label barrier.
 	effect.ReviewAdmission = &store.ReviewAdmission{ID: "request", PullRequestNumber: 23, HeadSHA: testReadySHA, Status: "WAITING", Deadline: time.Date(2026, 10, 27, 12, 30, 0, 0, time.UTC), Observation: json.RawMessage(`{"release_reason":"waiting","targets":[{"commit":"head","results":[{"requirement":{"context":"build"},"source":"status","state":"pending"}]}]}`)}
 	api := newFakeVisibleEffectAPI()
-	api.issueLabels[17] = []Label{{Name: "priority:high"}}
+	api.issueLabels[17] = []githubapi.Label{{Name: "priority:high"}}
 	worker := newTestLabelWorker(t, newFakeVisibleEffectStore(store.ReconcileGitHubLabelsJobKind, effect), api, testWorkerConfig())
 	for i := 0; i < 3; i++ {
 		if _, err := worker.reconcile(context.Background(), testCredential, effect, store.JobLease{}); err != nil {
@@ -897,7 +908,7 @@ func TestReviewWaitingPresentationConvergesWithoutPollingSpam(t *testing.T) {
 		t.Fatalf("per-poll comments created: %d", api.issueCreates)
 	}
 	for _, target := range []int{17, 23} {
-		if !fakeHasLabel(api.issueLabels[target], WaitingForCI) || !fakeHasLabel(api.issueLabels[target], string(StateReviewing)) {
+		if !fakeHasLabel(api.issueLabels[target], WaitingForCI) || !fakeHasLabel(api.issueLabels[target], string(githubapi.StateReviewing)) {
 			t.Fatalf("waiting label missing: %+v", api.issueLabels[target])
 		}
 		if !strings.Contains(api.comments[target][0].Body, "No Reviewer Agent Turn is running") {
@@ -966,7 +977,7 @@ func TestLabelWorkerDoesNotWriteWithoutDurableRecoveryObligation(t *testing.T) {
 	cause := errors.New("database unavailable before write")
 	workerStore.labelWriteErr = cause
 	api := newFakeVisibleEffectAPI()
-	api.issueLabels[17] = []Label{{Name: "user-label"}}
+	api.issueLabels[17] = []githubapi.Label{{Name: "user-label"}}
 	processed, err := newTestLabelWorker(t, workerStore, api, testWorkerConfig()).ProcessNext(context.Background())
 	if !processed || err == nil || !strings.Contains(err.Error(), cause.Error()) {
 		t.Fatal(processed, err)

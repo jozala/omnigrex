@@ -259,11 +259,17 @@ SELECT COALESCE(prompt_stop_reason, ''), COALESCE(prompt_error_class, ''),
 	return skipSucceeded, nil
 }
 
+// recoveryCandidatePredicate selects the mutations of a fenced Turn execution
+// that recovery reconciles by state alone: unknown ones, and successful ones
+// whose effect recovery verifies again unless the legacy corroboration
+// exempts them. Its parameters are recoveryCandidateArguments.
 var recoveryCandidatePredicate = `WHERE agent_turn_id = $1 AND execution_epoch = $2 AND kind = 'MUTATION'
-  AND (state IN ('UNKNOWN', 'RECONCILING')
-       OR (state = 'SUCCEEDED' AND NOT (tool_name='request_clarification' AND ` + clarificationRejectionSQL("result") + `) AND (NOT $3 OR tool_name NOT IN
-           ('publish_changes', 'open_pr', 'publish_plan_checkpoint', 'complete_planning', 'request_clarification', 'request_review', 'submit_review', 'confirm_prior_terminal_intent'))))
+  AND (state IN ('UNKNOWN', 'RECONCILING') OR (state = 'SUCCEEDED' AND NOT ` + corroboratedSuccessExemption + `))
 `
+
+func recoveryCandidateArguments(job Job, skipCorroborated bool) []any {
+	return append([]any{job.AgentTurnID, job.ExecutionEpoch}, corroboratedSuccessArguments(skipCorroborated)...)
+}
 
 // ListAgentTurnMutationsForReconciliation returns mutations that require fresh
 // reconciliation in invocation order under the live recovery-job fence after stale Runtime Process stop is durable.
@@ -286,7 +292,7 @@ func (store *Store) ListAgentTurnMutationsForReconciliation(ctx context.Context,
 	}
 	rows, err := tx.Query(ctx, mutationSelect+`
 `+recoveryCandidatePredicate+`
-ORDER BY invocation_number`, job.AgentTurnID, job.ExecutionEpoch, skipSucceeded)
+ORDER BY invocation_number`, recoveryCandidateArguments(job, skipSucceeded)...)
 	if err != nil {
 		return nil, fmt.Errorf("list Agent Turn mutations for reconciliation: %w", err)
 	}
@@ -343,7 +349,7 @@ func (store *Store) AcknowledgeAgentTurnMutationReconciliationFailure(ctx contex
 SELECT count(*), count(*) FILTER (WHERE state IN ('UNKNOWN', 'RECONCILING')),
        count(*) FILTER (WHERE state = 'SUCCEEDED')
 FROM tool_invocations
-`+recoveryCandidatePredicate, job.AgentTurnID, job.ExecutionEpoch, skipSucceeded).Scan(&candidates, &unresolved, &succeeded); err != nil {
+`+recoveryCandidatePredicate, recoveryCandidateArguments(job, skipSucceeded)...).Scan(&candidates, &unresolved, &succeeded); err != nil {
 		return AgentTurnMutationReconciliationAcknowledgement{}, fmt.Errorf("count recovered mutation candidates: %w", err)
 	}
 	if candidates == 0 {

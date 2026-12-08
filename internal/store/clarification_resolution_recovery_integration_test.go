@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
-	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -131,16 +131,16 @@ func TestClarificationResolutionRecoveryRequiresThisOperationsEffect(t *testing.
 				if _, err = database.AcknowledgeRecoveredRuntimeStopped(ctx, *stopLease); err != nil {
 					t.Fatal(err)
 				}
-				reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &replayGatewayGitHub{}, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{}, Clarifications: database})
+				reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: &replayGatewayGitHub{}, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{}, Clarifications: database})
 				if err != nil {
 					t.Fatal(err)
 				}
-				worker, err := legacyworkflow.NewRecoveryWorker(database, reconciler, legacyworkflow.RecoveryWorkerConfig{ClaimOwner: "resolution-recovery", LeaseDuration: time.Minute, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
+				worker, err := mcptest.NewRecoveryWorker(database, reconciler, turnexecution.MutationRecoveryWorkerConfig{ClaimOwner: "resolution-recovery", LeaseDuration: time.Minute, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
 				if err != nil {
 					t.Fatal(err)
 				}
 				processed, err := worker.ProcessNext(ctx)
-				if !processed || (applied && err != nil) || (!applied && !errors.Is(err, legacyworkflow.ErrMutationReconciliationUnresolved)) {
+				if !processed || (applied && err != nil) || (!applied && !errors.Is(err, turnexecution.ErrMutationReconciliationUnresolved)) {
 					t.Fatalf("recovery processed=%t applied=%t error=%v", processed, applied, err)
 				}
 				var mutationState, barrierState string

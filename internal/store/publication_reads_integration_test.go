@@ -13,6 +13,7 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
@@ -32,7 +33,7 @@ func TestGatewayReadsDurablePublishedHeadWithoutRebindingAuthority(t *testing.T)
 			api := &publicationReadGitHub{replayGatewayGitHub: &replayGatewayGitHub{head: base, branch: "omnigrex/issue-115", base: "main"}}
 			handoffs := &publicationHandoffReader{}
 			newBackend := func() *mcpgithub.Provider {
-				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: &replayGatewayWorkflow{}, Handoffs: handoffs})
+				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: &replayGatewayWorkflow{}, Handoffs: handoffs, Publications: &mcptest.ReconciliationPublications{}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -152,7 +153,7 @@ func TestGatewayReadsAfterExistingPRRetryRepairsHeadAndReplaysPublication(t *tes
 			api := &publicationReadGitHub{&replayGatewayGitHub{head: base, branch: "omnigrex/issue-116", base: "main"}}
 			publisher := &replayGatewayPublisher{results: results}
 			newBackend := func() *mcpgithub.Provider {
-				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: &replayGatewayWorkflow{}, Handoffs: database})
+				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: &replayGatewayWorkflow{}, Handoffs: database, Publications: &mcptest.ReconciliationPublications{}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -312,7 +313,7 @@ type publicationHandoffReader struct {
 	repo, pr       int64
 }
 
-func (r *publicationHandoffReader) GetReviewHandoff(_ context.Context, w string, repo, pr int64, head string) (*store.ReviewHandoff, error) {
+func (r *publicationHandoffReader) GetReviewHandoff(_ context.Context, w string, repo, pr int64, head string) (*mcpgithub.ReviewHandoff, error) {
 	r.workflow, r.repo, r.pr, r.head = w, repo, pr, head
 	return nil, nil
 }

@@ -270,23 +270,31 @@ func (b *TurnLedger) RecordRead(ctx context.Context, read mcp.ReadEvidence) erro
 
 // ReplaySource returns the complete legacy record of a reservation that this
 // ledger returned, including its publication evidence.
-func (p turnPorts) ReplaySource(id string) (store.MutationReservation, bool) {
+func (p turnPorts) ReplaySource(id string) (mcpgithub.PublicationRecord, bool) {
 	p.ledger.mutex.Lock()
 	defer p.ledger.mutex.Unlock()
 	record, ok := p.ledger.records[id]
-	return record, ok
+	return PublicationRecord(record), ok
 }
 
 func (p turnPorts) RecordProposedPublicationTip(ctx context.Context, mutationID, tip string) error {
 	return authorityError(p.ledger.db.RecordProposedPublicationTip(ctx, p.ledger.lease, mutationID, tip))
 }
 
-func (p turnPorts) ListPublicationReads(ctx context.Context, includeReplays bool) ([]store.MutationReservation, error) {
+func (p turnPorts) ListPublicationReads(ctx context.Context, includeReplays bool) ([]mcpgithub.PublicationRecord, error) {
 	reads, ok := p.ledger.db.(publicationReadStore)
 	if !ok {
 		return nil, mcp.ErrToolDependency
 	}
-	return portResult(reads.ListAgentTurnPublicationReads(ctx, p.ledger.lease, includeReplays))
+	mutations, err := portResult(reads.ListAgentTurnPublicationReads(ctx, p.ledger.lease, includeReplays))
+	if err != nil {
+		return nil, err
+	}
+	records := make([]mcpgithub.PublicationRecord, 0, len(mutations))
+	for _, mutation := range mutations {
+		records = append(records, PublicationRecord(mutation))
+	}
+	return records, nil
 }
 
 func (p turnPorts) WithSnapshotInstallationFence(ctx context.Context, key execution.Key, apply func(context.Context) error) error {

@@ -1,14 +1,16 @@
-package github
+package githubeffects
 
 import (
 	"context"
+
+	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/store"
 )
 
 // WaitingForInput is an Issue-only observation, outside the exclusive Stage set.
 const WaitingForInput = "omnigrex:waiting-for-input"
 
-var humanInputLabel = Label{Name: WaitingForInput, Color: "fbca04", Description: "Awaiting a human clarification response or exact-plan confirmation"}
+var humanInputLabel = githubapi.Label{Name: WaitingForInput, Color: "fbca04", Description: "Awaiting a human clarification response or exact-plan confirmation"}
 
 func (worker *LabelWorker) reconcileHumanInput(ctx context.Context, token string, effect store.WorkflowGitHubEffectContext) error {
 	target, err := positiveGitHubNumber(effect.IssueNumber)
@@ -44,7 +46,7 @@ func (worker *LabelWorker) reconcileHumanInput(ctx context.Context, token string
 		return err
 	}
 	if labelPresent(final, WaitingForInput) != effect.HumanInputWaiting {
-		return ErrLabelReconciliation
+		return githubapi.ErrLabelReconciliation
 	}
 	return nil
 }

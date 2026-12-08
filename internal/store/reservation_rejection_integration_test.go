@@ -16,8 +16,9 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
@@ -42,7 +43,7 @@ func TestLateSteeringRejectedReviewYieldsAndDeliversToRetainedSession(t *testing
 			if err != nil || receipt.ResponseID == "" {
 				t.Fatal(receipt, err)
 			}
-			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: &publicationReadGitHub{&replayGatewayGitHub{}}, Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{}, Workflow: &replayGatewayWorkflow{}})
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: &publicationReadGitHub{&replayGatewayGitHub{}}, Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{}, Workflow: &replayGatewayWorkflow{}, Publications: &mcptest.ReconciliationPublications{}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -167,7 +168,7 @@ func TestSucceededRefreshRecoveryCompletesBothSelectorBranches(t *testing.T) {
 			if _, err := database.AdmitHumanInput(ctx, store.HumanInputSubmission{WorkflowID: fixture.workflowID, Command: collaboration.Command{Kind: "steer", Body: "Continue."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "pending"}, Authorized: true, At: time.Now()}); err != nil {
 				t.Fatal(err)
 			}
-			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: &publicationReadGitHub{&replayGatewayGitHub{}}, Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{}, Workflow: &replayGatewayWorkflow{}})
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: &publicationReadGitHub{&replayGatewayGitHub{}}, Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{}, Workflow: &replayGatewayWorkflow{}, Publications: &mcptest.ReconciliationPublications{}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -193,11 +194,11 @@ func TestSucceededRefreshRecoveryCompletesBothSelectorBranches(t *testing.T) {
 			if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, stop); err != nil {
 				t.Fatal(err)
 			}
-			reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &noRecoveryGitHub{}, Credentials: noRecoveryCredentials{}, Publications: noRecoveryPublications{}, Clarifications: database})
+			reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: &noRecoveryGitHub{}, Credentials: noRecoveryCredentials{}, Publications: noRecoveryPublications{}, Clarifications: database})
 			if err != nil {
 				t.Fatal(err)
 			}
-			worker, err := legacyworkflow.NewRecoveryWorker(database, reconciler, legacyworkflow.RecoveryWorkerConfig{ClaimOwner: "refresh-recovery", LeaseDuration: 5 * time.Second, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
+			worker, err := mcptest.NewRecoveryWorker(database, reconciler, turnexecution.MutationRecoveryWorkerConfig{ClaimOwner: "refresh-recovery", LeaseDuration: 5 * time.Second, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -13,12 +13,20 @@ import (
 // ErrMalformedPayload identifies an event-specific GitHub payload that cannot be normalized.
 var ErrMalformedPayload = errors.New("malformed GitHub webhook payload")
 
-// Delivery is the durable input consumed by Normalize.
+// Delivery is one authenticated GitHub webhook delivery: the durable inbox
+// record and the input consumed by Normalize, which reads only its identity,
+// event, action, and payload.
 type Delivery struct {
-	DeliveryID string
-	EventName  string
-	Action     string
-	Payload    []byte
+	DeliveryID      string
+	EventName       string
+	Action          string
+	RepositoryID    int64
+	RepositoryOwner string
+	RepositoryName  string
+	IssueID         int64
+	IssueNumber     int64
+	Headers         map[string]string
+	Payload         []byte
 }
 
 // NormalizationOutcome distinguishes supported transitions from intentionally ignored deliveries.

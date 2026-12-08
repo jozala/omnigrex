@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jozala/omnigrex/internal/collaboration"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
@@ -1263,7 +1264,7 @@ func (store *Store) ReserveMutation(ctx context.Context, lease AgentTurnLease, s
 			if err != nil {
 				return err
 			}
-			fingerprint := fmt.Sprintf("%x", sha256.Sum256(WithoutReservationSignature(spec.ToolName, request)))
+			fingerprint := fmt.Sprintf("%x", sha256.Sum256(mcpgithub.WithoutReservationSignature(spec.ToolName, request)))
 			for _, prior := range state.RequestAdmissionRejections {
 				if prior.OperationID == spec.OperationID && prior.OperationLineageID == turn.operationLineageID && prior.ParticipantID == turn.AgentParticipantID {
 					if prior.RequestSHA256 != fingerprint {
@@ -2257,40 +2258,7 @@ func sameAgentMutationDefinition(existing MutationReservation, spec MutationSpec
 	if existing.OperationID != spec.OperationID || existing.ToolName != spec.ToolName {
 		return false
 	}
-	return bytes.Equal(WithoutReservationSignature(existing.ToolName, existing.Request), WithoutReservationSignature(spec.ToolName, spec.Request))
-}
-
-// WithoutReservationSignature removes the persisted rendered signature
-// footer from comment and review requests before comparing mutation
-// identity. The footer depends on the deployment-configured Role display
-// name, which may change between turns; ignoring it keeps replay identity
-// stable while the source reservation's original signature is retained on
-// replay and used for recovery. Agent-supplied bodies are still compared
-// exactly. This is the single interpretation of reservation identity shared
-// by admission, replay, and backend validation.
-func WithoutReservationSignature(toolName string, request json.RawMessage) json.RawMessage {
-	switch toolName {
-	case "publish_plan_checkpoint", "request_clarification", "comment_on_issue", "comment_on_pull_request", "submit_review", "request_review":
-	default:
-		return request
-	}
-	var object map[string]json.RawMessage
-	if json.Unmarshal(request, &object) != nil {
-		return request
-	}
-	if _, ok := object["signature"]; !ok {
-		return request
-	}
-	delete(object, "signature")
-	encoded, err := json.Marshal(object)
-	if err != nil {
-		return request
-	}
-	normalized, err := canonicalJSON(json.RawMessage(encoded))
-	if err != nil {
-		return request
-	}
-	return normalized
+	return bytes.Equal(mcpgithub.WithoutReservationSignature(existing.ToolName, existing.Request), mcpgithub.WithoutReservationSignature(spec.ToolName, spec.Request))
 }
 
 func validateMutationSpec(spec MutationSpec) (json.RawMessage, error) {

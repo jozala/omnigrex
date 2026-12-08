@@ -3,13 +3,20 @@ package mcptest
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/collaboration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/clarification"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
@@ -20,14 +27,47 @@ const (
 	AdvancedHeadSHA          = "2123456789abcdef0123456789abcdef01234567"
 )
 
+// RecoveryReconcilerConfig composes the legacy tools for mutation recovery.
+type RecoveryReconcilerConfig struct {
+	ClarificationPublisher collaboration.Publisher
+	Clarifications         clarification.RecoveryLedger
+	GitHub                 mcpgithub.GitHubAPI
+	Credentials            mcpgithub.RepositoryCredentials
+	Publications           mcpgithub.PublicationReconciler
+	GitRemoteBaseURL       string
+	Policies               role.PolicyCatalog
+}
+
+// NewRecoveryReconciler composes the legacy tools behind a gateway and binds
+// legacy reservation reconciliation to their capability hooks.
+func NewRecoveryReconciler(config RecoveryReconcilerConfig) (*legacyworkflow.Reconciler, error) {
+	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
+		ClarificationPublisher: config.ClarificationPublisher, GitHub: config.GitHub, Credentials: config.Credentials,
+		Publisher: &Publisher{}, Publications: config.Publications, Workflow: mcpgithub.LedgerWorkflowMutations{},
+		GitRemoteBaseURL: config.GitRemoteBaseURL, Policies: config.Policies,
+	})
+	if err != nil {
+		return nil, err
+	}
+	capabilities, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: provider, Channel: provider})
+	if err != nil {
+		return nil, err
+	}
+	gateway, err := mcp.New(mcp.Config{EndpointURL: "https://gateway.internal/mcp", Capabilities: capabilities, TurnReleasers: []mcp.TurnReleaser{provider}})
+	if err != nil {
+		return nil, err
+	}
+	return legacyworkflow.NewReconciler(gateway, legacyworkflow.RecoveryConfig{Policies: config.Policies, Ledger: config.Clarifications})
+}
+
 // NewReconciler builds the production mutation reconciler over api and publications.
-func NewReconciler(t *testing.T, api mcpgithub.GitHubAPI, publications mcpgithub.PublicationReconciler) *mcpgithub.ProductionReconciler {
+func NewReconciler(t *testing.T, api mcpgithub.GitHubAPI, publications mcpgithub.PublicationReconciler) *legacyworkflow.Reconciler {
 	t.Helper()
-	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult,
+	reconciler, err := NewRecoveryReconciler(RecoveryReconcilerConfig{
 		GitHub: api, Credentials: &Credentials{Developer: "developer-secret", Reviewer: "reviewer-secret"}, Publications: publications,
 	})
 	if err != nil {
-		t.Fatalf("NewProductionReconciler() error = %v", err)
+		t.Fatalf("NewRecoveryReconciler() error = %v", err)
 	}
 	return reconciler
 }
@@ -158,4 +198,91 @@ type ReconciliationPublications struct {
 func (publications *ReconciliationPublications) ReconcilePublication(_ context.Context, input workspace.PublicationReconciliation) (workspace.PublicationReconciliationResult, error) {
 	publications.Input = input
 	return publications.Result, publications.Err
+}
+
+// LegacyReconciler reconciles one legacy reservation, as *legacyworkflow.Reconciler does.
+type LegacyReconciler interface {
+	Reconcile(context.Context, store.AgentTurnMutationReconciliationContext, store.MutationReservation) (legacyworkflow.Reconciliation, error)
+}
+
+// NewRecoveryWorker composes the mutation recovery Worker over the legacy
+// recovery jobs of durable and reconciles each claimed mutation through
+// reconciler, with the durable context and record the binding read for it.
+func NewRecoveryWorker(durable legacyworkflow.RecoveryStore, reconciler LegacyReconciler, config turnexecution.MutationRecoveryWorkerConfig) (*turnexecution.MutationRecoveryWorker, error) {
+	recording := &recordingRecoveryStore{RecoveryStore: durable, mutations: map[string]store.MutationReservation{}}
+	return turnexecution.NewMutationRecoveryWorker(legacyRecoveryJobs{legacyworkflow.RecoveryJobs(recording, legacyworkflow.RecoveryConfig{})},
+		legacyReconcilerPort{store: recording, reconciler: reconciler}, config)
+}
+
+// legacyRecoveryJobs leaves recovery scope validation to the legacy
+// reconciler, as the legacy recovery Worker did, so that test reconcilers
+// see every mutation in invocation order.
+type legacyRecoveryJobs struct {
+	turnexecution.MutationReconciliationJobs
+}
+
+func (jobs legacyRecoveryJobs) ClaimMutationReconciliation(ctx context.Context, owner string, lease time.Duration) (turnexecution.MutationReconciliationJob, bool, error) {
+	job, claimed, err := jobs.MutationReconciliationJobs.ClaimMutationReconciliation(ctx, owner, lease)
+	if !claimed {
+		return job, claimed, err
+	}
+	return legacyRecoveryJob{job}, claimed, err
+}
+
+type legacyRecoveryJob struct {
+	turnexecution.MutationReconciliationJob
+}
+
+func (job legacyRecoveryJob) Recovery(ctx context.Context, reservation mcp.MutationReservation) (mcp.MutationRecovery, error) {
+	recovery, err := job.MutationReconciliationJob.Recovery(ctx, reservation)
+	if errors.Is(err, mcp.ErrInvalidMutationReconciliation) {
+		return mcp.MutationRecovery{}, nil
+	}
+	return recovery, err
+}
+
+// recordingRecoveryStore remembers the reconciliation context and records that
+// the recovery binding read last.
+type recordingRecoveryStore struct {
+	legacyworkflow.RecoveryStore
+	mutex          sync.Mutex
+	reconciliation store.AgentTurnMutationReconciliationContext
+	mutations      map[string]store.MutationReservation
+}
+
+func (durable *recordingRecoveryStore) GetAgentTurnMutationReconciliationContext(ctx context.Context, lease store.JobLease) (store.AgentTurnMutationReconciliationContext, error) {
+	reconciliation, err := durable.RecoveryStore.GetAgentTurnMutationReconciliationContext(ctx, lease)
+	if err == nil {
+		durable.mutex.Lock()
+		durable.reconciliation = reconciliation
+		durable.mutex.Unlock()
+	}
+	return reconciliation, err
+}
+
+func (durable *recordingRecoveryStore) ListAgentTurnMutationsForReconciliation(ctx context.Context, lease store.JobLease) ([]store.MutationReservation, error) {
+	mutations, err := durable.RecoveryStore.ListAgentTurnMutationsForReconciliation(ctx, lease)
+	durable.mutex.Lock()
+	defer durable.mutex.Unlock()
+	for _, mutation := range mutations {
+		durable.mutations[mutation.ID] = mutation
+	}
+	return mutations, err
+}
+
+// legacyReconcilerPort reconciles through a legacy reconciler for the Worker.
+type legacyReconcilerPort struct {
+	store      *recordingRecoveryStore
+	reconciler LegacyReconciler
+}
+
+func (port legacyReconcilerPort) ReconcileMutation(ctx context.Context, _ mcp.MutationRecovery, reservation mcp.MutationReservation) (mcp.MutationReconciliation, error) {
+	port.store.mutex.Lock()
+	reconciliation, mutation := port.store.reconciliation, port.store.mutations[reservation.ID]
+	port.store.mutex.Unlock()
+	result, err := port.reconciler.Reconcile(ctx, reconciliation, mutation)
+	if err != nil {
+		return mcp.MutationReconciliation{}, err
+	}
+	return mcp.MutationReconciliation{Disposition: result.Disposition, Result: result.Outcome.Result, LastError: result.Outcome.LastError}, nil
 }

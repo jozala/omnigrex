@@ -117,6 +117,7 @@ func ciBackend(t *testing.T, client *githubapi.APIClient, role workflow.Role) (*
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: client, Credentials: &mcptest.Credentials{Developer: "developer-secret", Reviewer: "reviewer-secret"},
 		Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -285,6 +286,7 @@ func TestCIScopeRejectionForgedAndCrossHead(t *testing.T) {
 	crossBackend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: crossClient, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -527,6 +529,7 @@ func TestCIDiagnosticStatesAndPermissionsAreDistinguishable(t *testing.T) {
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: client, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -546,6 +549,7 @@ func TestCIGatewayExposesDistinctErrorsWithoutRawLogs(t *testing.T) {
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: client, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)

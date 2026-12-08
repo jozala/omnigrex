@@ -9,7 +9,8 @@ import (
 	"testing"
 	"time"
 
-	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/assignmentcollection"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/retention"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
@@ -154,7 +155,7 @@ func TestPhaseNineProductionWiringRecoversBeforeExecutionAndConsumesClosureReten
 	}
 
 	retentionCleaner := &wiringRetentionCleaner{}
-	retentionWorker, err := retention.NewWorker(database, retentionCleaner, retention.WorkerConfig{
+	retentionWorker, err := retention.NewWorker(assignmentcollection.Bind(database), retentionCleaner, retention.WorkerConfig{
 		ClaimOwner: "production-retention", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 	})
@@ -204,8 +205,8 @@ func (cleaner *wiringClosureCleaner) EnsureKeyAbsent(context.Context, store.Agen
 
 type noMutationReconciler struct{}
 
-func (noMutationReconciler) Reconcile(context.Context, store.AgentTurnMutationReconciliationContext, store.MutationReservation) (mcpgithub.MutationReconciliationResult, error) {
-	return mcpgithub.MutationReconciliationResult{}, errors.New("unexpected mutation reconciliation")
+func (noMutationReconciler) Reconcile(context.Context, store.AgentTurnMutationReconciliationContext, store.MutationReservation) (legacyworkflow.Reconciliation, error) {
+	return legacyworkflow.Reconciliation{}, errors.New("unexpected mutation reconciliation")
 }
 
 type wiringImageAvailability struct {

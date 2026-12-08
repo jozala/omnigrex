@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jozala/omnigrex/internal/retention"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
@@ -160,7 +161,7 @@ AND NOT EXISTS (SELECT 1 FROM execution_reservations r
 		return execution.StateRef{}, err
 	}
 	if !allowed {
-		return execution.StateRef{}, ErrAssignmentCollectionFenceLost
+		return execution.StateRef{}, retention.Classified(ErrAssignmentCollectionFenceLost, retention.ErrCollectionFenceLost)
 	}
 	return readStateRef(ctx, store.pool, participantID, "")
 }

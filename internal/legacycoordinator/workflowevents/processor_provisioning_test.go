@@ -1,4 +1,4 @@
-package webhook_test
+package workflowevents_test
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/workflowevents"
 	"github.com/jozala/omnigrex/internal/store"
 )
 
@@ -40,10 +41,9 @@ func TestProcessorProvisionsAddedRepositoriesWithoutEnumeration(t *testing.T) {
 	inbox := &processorInbox{claims: []*store.WebhookClaim{provisioningClaim("installation_repositories", "added",
 		`{"action":"added","installation":{"id":99},"repositories_added":[{"id":9123,"name":"omnigrex","full_name":"jozala/omnigrex"}]}`)}}
 	enumerator := &fakeEnumerator{}
-	processor, err := webhook.NewProvisioningProcessor(inbox, webhook.ProcessorConfig{
+	processor, err := webhook.NewProvisioningProcessor(workflowevents.NewInbox(inbox), webhook.ProcessorConfig{
 		ClaimOwner: "processor-a", LeaseDuration: 30 * time.Second, IdlePollInterval: time.Second,
-		RetryDelay:                  5 * time.Second,
-		AssignmentRetentionDuration: 30 * 24 * time.Hour, Enumerator: enumerator,
+		RetryDelay: 5 * time.Second, Enumerator: enumerator,
 	})
 	if err != nil {
 		t.Fatalf("NewProcessor() error = %v", err)
@@ -76,10 +76,9 @@ func TestProcessorEnumeratesNewInstallationInsteadOfTrustingWebhookList(t *testi
 		{ID: 9123, Owner: "jozala", Name: "omnigrex"},
 		{ID: 9124, Owner: "jozala", Name: "widgets"},
 	}}
-	processor, err := webhook.NewProvisioningProcessor(inbox, webhook.ProcessorConfig{
+	processor, err := webhook.NewProvisioningProcessor(workflowevents.NewInbox(inbox), webhook.ProcessorConfig{
 		ClaimOwner: "processor-a", LeaseDuration: 30 * time.Second, IdlePollInterval: time.Second,
-		RetryDelay:                  5 * time.Second,
-		AssignmentRetentionDuration: 30 * 24 * time.Hour, Enumerator: enumerator,
+		RetryDelay: 5 * time.Second, Enumerator: enumerator,
 	})
 	if err != nil {
 		t.Fatalf("NewProcessor() error = %v", err)
@@ -101,10 +100,9 @@ func TestProcessorRetriesTransientEnumerationFailure(t *testing.T) {
 	inbox := &processorInbox{claims: []*store.WebhookClaim{provisioningClaim("installation", "created",
 		`{"action":"created","installation":{"id":99}}`)}}
 	enumerator := &fakeEnumerator{err: &githubapi.TransientError{Cause: errors.New("unavailable")}}
-	processor, err := webhook.NewProvisioningProcessor(inbox, webhook.ProcessorConfig{
+	processor, err := webhook.NewProvisioningProcessor(workflowevents.NewInbox(inbox), webhook.ProcessorConfig{
 		ClaimOwner: "processor-a", LeaseDuration: 30 * time.Second, IdlePollInterval: time.Second,
-		RetryDelay:                  5 * time.Second,
-		AssignmentRetentionDuration: 30 * 24 * time.Hour, Enumerator: enumerator,
+		RetryDelay: 5 * time.Second, Enumerator: enumerator,
 	})
 	if err != nil {
 		t.Fatalf("NewProcessor() error = %v", err)
@@ -130,9 +128,9 @@ func TestProcessorHonorsRateLimitResetWhenDeferringInstallationEnumeration(t *te
 	enumerator := &fakeEnumerator{err: &githubapi.RateLimitError{
 		APIError: &githubapi.APIError{StatusCode: 403, Method: "GET", Path: "/installation/repositories"}, ResetAt: reset,
 	}}
-	processor, err := webhook.NewProvisioningProcessor(inbox, webhook.ProcessorConfig{
+	processor, err := webhook.NewProvisioningProcessor(workflowevents.NewInbox(inbox), webhook.ProcessorConfig{
 		ClaimOwner: "processor-a", LeaseDuration: 30 * time.Second, IdlePollInterval: time.Second,
-		RetryDelay: 5 * time.Second, AssignmentRetentionDuration: 30 * 24 * time.Hour, Enumerator: enumerator,
+		RetryDelay: 5 * time.Second, Enumerator: enumerator,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -150,9 +148,9 @@ func TestProcessorBacksOffRepeatedTransientEnumeration(t *testing.T) {
 	claim := provisioningClaim("installation", "created", `{"action":"created","installation":{"id":99}}`)
 	claim.AttemptCount = 3
 	inbox := &processorInbox{claims: []*store.WebhookClaim{claim}}
-	processor, err := webhook.NewProvisioningProcessor(inbox, webhook.ProcessorConfig{
+	processor, err := webhook.NewProvisioningProcessor(workflowevents.NewInbox(inbox), webhook.ProcessorConfig{
 		ClaimOwner: "processor-a", LeaseDuration: 30 * time.Second, IdlePollInterval: time.Second,
-		RetryDelay: 5 * time.Second, AssignmentRetentionDuration: 30 * 24 * time.Hour,
+		RetryDelay: 5 * time.Second,
 		Enumerator: &fakeEnumerator{err: &githubapi.TransientError{Cause: errors.New("unavailable")}},
 	})
 	if err != nil {
@@ -166,9 +164,9 @@ func TestProcessorBacksOffRepeatedTransientEnumeration(t *testing.T) {
 
 func TestProcessorTerminallyFailsLostInstallationWithoutSchedulingRetry(t *testing.T) {
 	inbox := &processorInbox{claims: []*store.WebhookClaim{provisioningClaim("installation", "created", `{"action":"created","installation":{"id":99}}`)}}
-	processor, err := webhook.NewProvisioningProcessor(inbox, webhook.ProcessorConfig{
+	processor, err := webhook.NewProvisioningProcessor(workflowevents.NewInbox(inbox), webhook.ProcessorConfig{
 		ClaimOwner: "processor-a", LeaseDuration: 30 * time.Second, IdlePollInterval: time.Second,
-		RetryDelay: 5 * time.Second, AssignmentRetentionDuration: 30 * 24 * time.Hour,
+		RetryDelay: 5 * time.Second,
 		Enumerator: &fakeEnumerator{err: &githubapi.NotInstalledError{InstallationID: 99}},
 	})
 	if err != nil {
@@ -269,10 +267,9 @@ func TestProcessorRenewsClaimDuringSlowEnumeration(t *testing.T) {
 	}
 	inbox := &processorInbox{claims: []*store.WebhookClaim{provisioningClaim("installation", "created",
 		`{"action":"created","installation":{"id":99}}`)}}
-	processor, err := webhook.NewProvisioningProcessor(inbox, webhook.ProcessorConfig{
+	processor, err := webhook.NewProvisioningProcessor(workflowevents.NewInbox(inbox), webhook.ProcessorConfig{
 		ClaimOwner: "processor-a", LeaseDuration: 5 * time.Second, IdlePollInterval: time.Second,
-		RetryDelay:                  5 * time.Second,
-		AssignmentRetentionDuration: 30 * 24 * time.Hour, Enumerator: enumerator,
+		RetryDelay: 5 * time.Second, Enumerator: enumerator,
 	})
 	if err != nil {
 		t.Fatalf("NewProcessor() error = %v", err)
@@ -348,10 +345,9 @@ func TestProcessorKeepsClaimLiveThroughSlowCompletion(t *testing.T) {
 		},
 		release: make(chan struct{}),
 	}
-	processor, err := webhook.NewProvisioningProcessor(durable, webhook.ProcessorConfig{
+	processor, err := webhook.NewProvisioningProcessor(workflowevents.NewInbox(durable), webhook.ProcessorConfig{
 		ClaimOwner: "processor-a", LeaseDuration: 5 * time.Second, IdlePollInterval: time.Second,
-		RetryDelay:                  5 * time.Second,
-		AssignmentRetentionDuration: 30 * 24 * time.Hour,
+		RetryDelay: 5 * time.Second,
 	})
 	if err != nil {
 		t.Fatalf("NewProcessor() error = %v", err)

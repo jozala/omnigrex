@@ -7,7 +7,6 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
-	"github.com/jozala/omnigrex/internal/store"
 )
 
 // The GitHub comment channel of collaboration publication is shared by normal
@@ -52,17 +51,25 @@ func (provider *Provider) FailureRecordMessage(record string) (string, bool) {
 	return failureRecordMessage(record)
 }
 
-func (reconciler *ProductionReconciler) clarificationDelivery(scope store.AgentTurnMutationReconciliationContext, mutation store.MutationReservation) (collaboration.Publisher, error) {
-	if reconciler.clarificationPublisher != nil {
-		return reconciler.clarificationPublisher, nil
+// RecoveryCollaborationPublisher returns the publication channel that
+// recovery reconciles one reserved collaboration publication against, bound to
+// the recovered Turn and its reservation.
+func (provider *Provider) RecoveryCollaborationPublisher(invocation mcp.Invocation, reservation mcp.MutationReservation) (collaboration.Publisher, error) {
+	recovery, ok := RecoveryOf(invocation.Scope)
+	if !ok {
+		return nil, mcp.ErrInvalidMutationReconciliation
 	}
-	if !(mutation.ExternalService == "omnigrex" && mutation.ExternalResourceID == scope.WorkflowID) && !(mutation.ExternalService == "github" && exactNumericResource(mutation.ExternalResourceID, scope.Repository.ID, scope.Issue.ID)) {
-		return nil, ErrInvalidMutationReconciliation
+	if provider.clarificationPublisher != nil {
+		return provider.clarificationPublisher, nil
 	}
-	return githubapi.ClarificationPublisher{API: reconciler.github,
+	metadata := reservation.Metadata
+	if !(metadata.ExternalService == "omnigrex" && metadata.ExternalResourceID == recovery.WorkflowID) && !(metadata.ExternalService == "github" && exactNumericResource(metadata.ExternalResourceID, recovery.Repository.ID, recovery.Issue.ID)) {
+		return nil, mcp.ErrInvalidMutationReconciliation
+	}
+	return githubapi.ClarificationPublisher{API: provider.github,
 		Credential: func(ctx context.Context) (string, error) {
-			return reconciler.credentialForTool(ctx, scope.Role, mutation.ToolName, scope.Repository)
+			return provider.recoveryCredential(ctx, recovery.Role, reservation.ToolName, recovery.Repository)
 		},
-		Owner: scope.Repository.Owner, Repository: scope.Repository.Name, IssueNumber: int(scope.Issue.Number),
-		Marker: githubapi.Marker{WorkflowID: scope.WorkflowID, AgentParticipantID: scope.Turn.AgentParticipantID, OperationID: mutation.ID}}, nil
+		Owner: recovery.Repository.Owner, Repository: recovery.Repository.Name, IssueNumber: int(recovery.Issue.Number),
+		Marker: githubapi.Marker{WorkflowID: recovery.WorkflowID, AgentParticipantID: invocation.Scope.AgentParticipantID, OperationID: reservation.ID}}, nil
 }

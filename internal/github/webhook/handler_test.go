@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/github/webhook"
-	"github.com/jozala/omnigrex/internal/store"
 )
 
 func TestHandlerRejectsInvalidSignatureBeforeParsingOrWriting(t *testing.T) {
@@ -315,7 +314,7 @@ type blockingWebhookInbox struct {
 	release chan struct{}
 }
 
-func (inbox *blockingWebhookInbox) InsertWebhookDelivery(context.Context, store.WebhookDelivery) (bool, error) {
+func (inbox *blockingWebhookInbox) InsertWebhookDelivery(context.Context, webhook.Delivery) (bool, error) {
 	inbox.entered <- struct{}{}
 	<-inbox.release
 	return true, nil
@@ -376,12 +375,12 @@ func TestHandlerRejectsAuthenticatedMalformedHeadersAndEnvelope(t *testing.T) {
 
 type recordingInbox struct {
 	calls      int
-	deliveries []store.WebhookDelivery
+	deliveries []webhook.Delivery
 	inserted   bool
 	err        error
 }
 
-func (inbox *recordingInbox) InsertWebhookDelivery(_ context.Context, delivery store.WebhookDelivery) (bool, error) {
+func (inbox *recordingInbox) InsertWebhookDelivery(_ context.Context, delivery webhook.Delivery) (bool, error) {
 	inbox.calls++
 	inbox.deliveries = append(inbox.deliveries, delivery)
 	return inbox.inserted, inbox.err

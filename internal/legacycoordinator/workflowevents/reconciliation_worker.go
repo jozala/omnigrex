@@ -1,4 +1,4 @@
-package webhook
+package workflowevents
 
 import (
 	"context"
@@ -44,9 +44,9 @@ type ReconciliationWorker struct {
 
 var _ ReconciliationWorkerStore = (*store.Store)(nil)
 
-// NewReconciliationWorker binds reconciliation to the normalized Event semantics configured on processor.
-func NewReconciliationWorker(workerStore ReconciliationWorkerStore, processor *Processor, config ReconciliationWorkerConfig) (*ReconciliationWorker, error) {
-	if workerStore == nil || processor == nil {
+// NewReconciliationWorker binds reconciliation to the normalized Event semantics of coordinator.
+func NewReconciliationWorker(workerStore ReconciliationWorkerStore, coordinator *Coordinator, config ReconciliationWorkerConfig) (*ReconciliationWorker, error) {
+	if workerStore == nil || coordinator == nil {
 		return nil, errors.New("pending-event reconciliation Worker dependency is nil")
 	}
 	if strings.TrimSpace(config.ClaimOwner) == "" {
@@ -61,7 +61,7 @@ func NewReconciliationWorker(workerStore ReconciliationWorkerStore, processor *P
 		return nil, errors.New("pending-event reconciliation Worker polling and retry timing is invalid")
 	}
 	return &ReconciliationWorker{
-		store: workerStore, eventFactory: processor.pendingEventFactory,
+		store: workerStore, eventFactory: coordinator.pendingEventFactory,
 		claimOwner: config.ClaimOwner, leaseDuration: config.LeaseDuration,
 		heartbeatInterval: config.HeartbeatInterval, idlePollInterval: config.IdlePollInterval,
 		retryDelay: config.RetryDelay, onError: config.OnError,
@@ -146,7 +146,7 @@ func (worker *ReconciliationWorker) Run(ctx context.Context) error {
 			if worker.onError != nil {
 				worker.onError(err)
 			}
-			if err := waitForPoll(ctx, worker.idlePollInterval); err != nil {
+			if err := waitReconciliationPoll(ctx, worker.idlePollInterval); err != nil {
 				return err
 			}
 			continue
@@ -154,7 +154,7 @@ func (worker *ReconciliationWorker) Run(ctx context.Context) error {
 		if processed {
 			continue
 		}
-		if err := waitForPoll(ctx, worker.idlePollInterval); err != nil {
+		if err := waitReconciliationPoll(ctx, worker.idlePollInterval); err != nil {
 			return err
 		}
 	}
@@ -175,4 +175,15 @@ func permanentReconciliationFailure(err error) bool {
 		errors.Is(err, store.ErrWorkflowDecisionInvalid) ||
 		errors.Is(err, store.ErrWorkflowSuccessorConflict) ||
 		errors.Is(err, store.ErrWorkflowNotFound)
+}
+
+func waitReconciliationPoll(ctx context.Context, interval time.Duration) error {
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }

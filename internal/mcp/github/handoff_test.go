@@ -12,7 +12,6 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
-	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -22,6 +21,7 @@ func TestRequestReviewWaitsForConfirmedCommentPublication(t *testing.T) {
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -61,6 +61,7 @@ func TestRequestReviewLostResponseRequiresExactPublicationEvidence(t *testing.T)
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -76,12 +77,12 @@ func TestRequestReviewLostResponseRequiresExactPublicationEvidence(t *testing.T)
 	for _, test := range []struct {
 		name     string
 		comments []githubapi.IssueComment
-		want     mcpgithub.MutationReconciliationDisposition
+		want     mcp.ReconciliationDisposition
 	}{
-		{"exact published comment", []githubapi.IssueComment{api.posted}, mcpgithub.ReconciliationFound},
-		{"PR alone is insufficient", nil, mcpgithub.ReconciliationUnresolved},
-		{"duplicate marker", []githubapi.IssueComment{api.posted, api.posted}, mcpgithub.ReconciliationUnresolved},
-		{"altered summary", []githubapi.IssueComment{{ID: 702, NodeID: "IC_702", HTMLURL: api.posted.HTMLURL, Body: strings.Replace(api.posted.Body, "passed", "failed", 1)}}, mcpgithub.ReconciliationUnresolved},
+		{"exact published comment", []githubapi.IssueComment{api.posted}, mcp.ReconciliationFound},
+		{"PR alone is insufficient", nil, mcp.ReconciliationUnresolved},
+		{"duplicate marker", []githubapi.IssueComment{api.posted, api.posted}, mcp.ReconciliationUnresolved},
+		{"altered summary", []githubapi.IssueComment{{ID: 702, NodeID: "IC_702", HTMLURL: api.posted.HTMLURL, Body: strings.Replace(api.posted.Body, "passed", "failed", 1)}}, mcp.ReconciliationUnresolved},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			observations := &mcptest.ReconciliationGitHub{IssueComments: test.comments}
@@ -96,7 +97,7 @@ func TestRequestReviewLostResponseRequiresExactPublicationEvidence(t *testing.T)
 				if err != nil || result.Disposition != test.want {
 					t.Fatalf("returning=%t: reconciliation = %#v, %v", returning, result, err)
 				}
-				if test.want == mcpgithub.ReconciliationFound && !strings.Contains(string(result.Outcome.Result), mcptest.HeadSHA) {
+				if test.want == mcp.ReconciliationFound && !strings.Contains(string(result.Outcome.Result), mcptest.HeadSHA) {
 					t.Fatal("recovery lost the published head")
 				}
 			}
@@ -109,6 +110,7 @@ func TestRequestReviewRejectedPublicationCannotSucceed(t *testing.T) {
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -125,6 +127,7 @@ func TestGetHandoffUsesOnlyTheAuthorizedScope(t *testing.T) {
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &mcptest.GitHub{}, Credentials: credentials, Publisher: &mcptest.Publisher{},
 		Workflow: mcpgithub.LedgerWorkflowMutations{}, Handoffs: reader,
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -179,7 +182,7 @@ type handoffReader struct {
 	repo, pr       int64
 }
 
-func (reader *handoffReader) GetReviewHandoff(_ context.Context, workflow string, repo, pr int64, head string) (*store.ReviewHandoff, error) {
+func (reader *handoffReader) GetReviewHandoff(_ context.Context, workflow string, repo, pr int64, head string) (*mcpgithub.ReviewHandoff, error) {
 	reader.workflow, reader.repo, reader.pr, reader.head = workflow, repo, pr, head
 	return nil, nil
 }

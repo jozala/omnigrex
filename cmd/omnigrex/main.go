@@ -22,6 +22,9 @@ import (
 	"github.com/jozala/omnigrex/internal/doctor"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/assignmentcollection"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/githubeffects"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/workflowevents"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
@@ -62,7 +65,7 @@ func main() {
 		case "doctor":
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
-			os.Exit(runDoctorCommand(ctx, os.Args[2:], os.Getenv, os.Stdout, os.Stderr, doctor.RunProduction, os.LookupEnv))
+			os.Exit(runDoctorCommand(ctx, os.Args[2:], os.Getenv, os.Stdout, os.Stderr, doctor.Production{OpenDatabase: openDoctorDatabase}.Run, os.LookupEnv))
 		case "image-maintenance":
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
@@ -156,6 +159,15 @@ func runDoctorCommand(ctx context.Context, args []string, getenv func(string) st
 		return 1
 	}
 	return 0
+}
+
+// openDoctorDatabase binds doctor's read-only database port to PostgreSQL.
+func openDoctorDatabase(ctx context.Context, databaseURL, passwordFile string) (doctor.Database, error) {
+	database, err := store.OpenReadOnly(ctx, databaseURL, passwordFile)
+	if err != nil {
+		return nil, err
+	}
+	return database, nil
 }
 
 func run(ctx context.Context, settings config.Config, logger *slog.Logger) error {
@@ -289,6 +301,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		Installer:        backend.Snapshots,
 		Credentials:      repositoryCredentials,
 		Publisher:        workspaces,
+		Publications:     workspaces,
 		Workflow:         mcpgithub.LedgerWorkflowMutations{},
 		Handoffs:         database,
 		GitRemoteBaseURL: settings.GitRemoteBaseURL,
@@ -331,15 +344,15 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure MCP registration: %w", err)
 	}
-	mutationReconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{
-		GitHub: githubServices.api, Credentials: repositoryCredentials, Publications: workspaces, Clarifications: database,
-		ReportBlockedResult: legacyworkflow.ReportBlockedResult,
-		GitRemoteBaseURL:    settings.GitRemoteBaseURL, Policies: rolePolicies,
-	})
+	mutationRecovery, err := legacyworkflow.NewStoreRecovery(database, rolePolicies)
+	if err != nil {
+		return fmt.Errorf("configure MCP mutation recovery: %w", err)
+	}
+	mutationReconciler, err := mutationRecovery.Reconciler(toolGateway)
 	if err != nil {
 		return fmt.Errorf("configure MCP mutation reconciler: %w", err)
 	}
-	mutationRecoveryWorker, err := legacyworkflow.NewRecoveryWorker(database, mutationReconciler, legacyworkflow.RecoveryWorkerConfig{
+	mutationRecoveryWorker, err := legacyworkflow.NewMutationRecoveryWorker(mutationRecovery, toolGateway, turnexecution.MutationRecoveryWorkerConfig{
 		ClaimOwner:        githubServices.claimOwner + ":reconcile-agent-turn-mutations",
 		LeaseDuration:     settings.AgentTurnPreparationLeaseDuration,
 		HeartbeatInterval: settings.AgentTurnPreparationHeartbeatInterval,
@@ -490,7 +503,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		return fmt.Errorf("configure terminal corroboration Worker: %w", err)
 	}
 	terminalCorroborationWorker = terminalCorroborationWorker.WithChangeProposalVerifier(githubServices.api)
-	reconciliationWorker, err := webhook.NewReconciliationWorker(database, githubServices.webhookProcessor, webhook.ReconciliationWorkerConfig{
+	reconciliationWorker, err := workflowevents.NewReconciliationWorker(database, githubServices.webhookCoordinator, workflowevents.ReconciliationWorkerConfig{
 		ClaimOwner: githubServices.claimOwner + ":reconcile-pending-events", LeaseDuration: settings.WorkflowEffectLeaseDuration,
 		HeartbeatInterval: settings.WorkflowEffectHeartbeatInterval, IdlePollInterval: settings.WorkflowEffectPollInterval,
 		RetryDelay: settings.WorkflowEffectRetryDelay,
@@ -501,7 +514,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure pending-event reconciliation Worker: %w", err)
 	}
-	labelWorker, err := githubapi.NewLabelWorker(database, developerRepositoryCredentials, githubServices.api, githubapi.VisibleEffectWorkerConfig{
+	labelWorker, err := githubeffects.NewLabelWorker(database, developerRepositoryCredentials, githubServices.api, githubeffects.VisibleEffectWorkerConfig{
 		ClaimOwner: githubServices.claimOwner + ":reconcile-github-labels", LeaseDuration: settings.WorkflowEffectLeaseDuration,
 		HeartbeatInterval: settings.WorkflowEffectHeartbeatInterval, IdlePollInterval: settings.WorkflowEffectPollInterval,
 		RetryDelay: settings.WorkflowEffectRetryDelay,
@@ -512,8 +525,8 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure GitHub label Worker: %w", err)
 	}
-	collaborationStatusWorker := &webhook.CollaborationStatusWorker{Store: database, Adapter: &webhook.IssueCollaboration{Store: database, API: githubServices.api, Credentials: developerRepositoryCredentials}, Owner: githubServices.claimOwner + ":collaboration-status", OnError: func(err error) { logger.Error("publish collaboration milestone", "error", err) }}
-	humanHandoffWorker, err := githubapi.NewHumanHandoffWorker(database, developerRepositoryCredentials, githubServices.api, githubapi.VisibleEffectWorkerConfig{
+	collaborationStatusWorker := &workflowevents.CollaborationStatusWorker{Store: database, Adapter: &webhook.IssueCollaboration{Store: workflowevents.CollaborationStore{Store: database}, API: githubServices.api, Credentials: developerRepositoryCredentials}, Owner: githubServices.claimOwner + ":collaboration-status", OnError: func(err error) { logger.Error("publish collaboration milestone", "error", err) }}
+	humanHandoffWorker, err := githubeffects.NewHumanHandoffWorker(database, developerRepositoryCredentials, githubServices.api, githubeffects.VisibleEffectWorkerConfig{
 		ClaimOwner: githubServices.claimOwner + ":publish-human-handoff", LeaseDuration: settings.WorkflowEffectLeaseDuration,
 		HeartbeatInterval: settings.WorkflowEffectHeartbeatInterval, IdlePollInterval: settings.WorkflowEffectPollInterval,
 		RetryDelay: settings.WorkflowEffectRetryDelay,
@@ -524,7 +537,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure GitHub Human Handoff Worker: %w", err)
 	}
-	provisioningWorker, err := githubapi.NewLabelProvisioningWorker(database, developerRepositoryCredentials, githubServices.api, githubapi.LabelProvisioningWorkerConfig{
+	provisioningWorker, err := githubeffects.NewLabelProvisioningWorker(database, developerRepositoryCredentials, githubServices.api, githubeffects.LabelProvisioningWorkerConfig{
 		ClaimOwner: githubServices.claimOwner + ":provision-managed-labels", LeaseDuration: settings.WorkflowEffectLeaseDuration,
 		HeartbeatInterval: settings.WorkflowEffectHeartbeatInterval, IdlePollInterval: settings.WorkflowEffectPollInterval,
 		RetryDelay: settings.WorkflowEffectRetryDelay,
@@ -563,7 +576,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure Workflow closure settlement Worker: %w", err)
 	}
-	retentionWorker, err := retention.NewWorker(database, retention.NewStorageCleaner(workspaces, retention.NewToolPathCleaner(retention.StateCleaner{Source: database, States: retainedState}, workspaces)), retention.WorkerConfig{
+	retentionWorker, err := retention.NewWorker(assignmentcollection.Bind(database), retention.NewStorageCleaner(workspaces, retention.NewToolPathCleaner(retention.StateCleaner{Source: database, States: retainedState}, workspaces)), retention.WorkerConfig{
 		ClaimOwner:    githubServices.claimOwner + ":collect-retained-assignments",
 		LeaseDuration: settings.WorkflowEffectLeaseDuration, HeartbeatInterval: settings.WorkflowEffectHeartbeatInterval,
 		IdlePollInterval: settings.WorkflowEffectPollInterval, RetryDelay: settings.WorkflowEffectRetryDelay,
@@ -755,6 +768,7 @@ type configuredGitHub struct {
 	reviewerSigner        *githubapi.AppJWTSigner
 	webhookHandler        *webhook.Handler
 	webhookProcessor      *webhook.Processor
+	webhookCoordinator    *workflowevents.Coordinator
 	provisioningProcessor *webhook.Processor
 	claimOwner            string
 }
@@ -787,7 +801,7 @@ func configureGitHub(settings config.Config, database *store.Store, logger *slog
 	if err != nil {
 		return nil, fmt.Errorf("read GitHub webhook secret: %w", err)
 	}
-	handler, err := webhook.NewHandler(webhookSecret, database, func(err error) {
+	handler, err := webhook.NewHandler(webhookSecret, workflowevents.DeliveryInbox{Store: database}, func(err error) {
 		logger.Error("handle GitHub webhook delivery", "error", err)
 	})
 	if err != nil {
@@ -805,33 +819,38 @@ func configureGitHub(settings config.Config, database *store.Store, logger *slog
 	if err != nil {
 		return nil, fmt.Errorf("configure collaboration credentials: %w", err)
 	}
+	coordinator, err := workflowevents.NewCoordinator(database, settings.AssignmentRetentionDuration)
+	if err != nil {
+		return nil, fmt.Errorf("configure GitHub webhook processor: %w", err)
+	}
 	processorConfig := webhook.ProcessorConfig{
-		Collaboration:               &webhook.IssueCollaboration{Store: database, API: api, Credentials: collaborationCredentials},
-		ClaimOwner:                  claimOwner,
-		LeaseDuration:               settings.WebhookLeaseDuration,
-		IdlePollInterval:            settings.WebhookPollInterval,
-		RetryDelay:                  settings.WorkflowEffectRetryDelay,
-		AssignmentRetentionDuration: settings.AssignmentRetentionDuration,
+		Coordinator:      coordinator,
+		Collaboration:    &webhook.IssueCollaboration{Store: workflowevents.CollaborationStore{Store: database}, API: api, Credentials: collaborationCredentials},
+		ClaimOwner:       claimOwner,
+		LeaseDuration:    settings.WebhookLeaseDuration,
+		IdlePollInterval: settings.WebhookPollInterval,
+		RetryDelay:       settings.WorkflowEffectRetryDelay,
 		OnError: func(err error) {
 			logger.ErrorContext(telemetry.ErrorContext(context.Background(), err), "process GitHub Workflow webhook delivery", "error", err)
 		},
 	}
-	processor, err := webhook.NewProcessor(database, processorConfig)
+	processor, err := webhook.NewProcessor(workflowevents.NewInbox(database), processorConfig)
 	if err != nil {
 		return nil, fmt.Errorf("configure GitHub webhook processor: %w", err)
 	}
+	processorConfig.Coordinator = nil
 	processorConfig.ClaimOwner = claimOwner + ":provisioning-webhook"
 	processorConfig.Enumerator = installationEnumerator
 	processorConfig.OnError = func(err error) {
 		logger.ErrorContext(telemetry.ErrorContext(context.Background(), err), "process GitHub provisioning webhook delivery", "error", err)
 	}
-	provisioningProcessor, err := webhook.NewProvisioningProcessor(database, processorConfig)
+	provisioningProcessor, err := webhook.NewProvisioningProcessor(workflowevents.NewInbox(database), processorConfig)
 	if err != nil {
 		return nil, fmt.Errorf("configure GitHub provisioning webhook processor: %w", err)
 	}
 	return &configuredGitHub{
 		api: api, developerSigner: developerSigner, reviewerSigner: reviewerSigner,
-		webhookHandler: handler, webhookProcessor: processor, provisioningProcessor: provisioningProcessor, claimOwner: claimOwner,
+		webhookHandler: handler, webhookProcessor: processor, webhookCoordinator: coordinator, provisioningProcessor: provisioningProcessor, claimOwner: claimOwner,
 	}, nil
 }
 

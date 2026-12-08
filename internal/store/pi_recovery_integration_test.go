@@ -26,6 +26,7 @@ import (
 	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/config"
+	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
@@ -361,7 +362,7 @@ func (f *piWorkflowFixture) testMutationFault(t *testing.T) {
 		f.recover(t, lease, false)
 		worker := f.mutationWorker(t)
 		for range 3 {
-			if processed, err := worker.ProcessNext(f.ctx); !processed || !errors.Is(err, legacyworkflow.ErrMutationReconciliationUnresolved) {
+			if processed, err := worker.ProcessNext(f.ctx); !processed || !errors.Is(err, turnexecution.ErrMutationReconciliationUnresolved) {
 				t.Fatalf("partial-capture bounded recovery: %t %v", processed, err)
 			}
 			time.Sleep(2 * time.Millisecond)
@@ -417,7 +418,7 @@ func (f *piWorkflowFixture) testMutationFault(t *testing.T) {
 	}
 }
 
-func (f *piWorkflowFixture) reconcileMutations(t *testing.T) *legacyworkflow.RecoveryWorker {
+func (f *piWorkflowFixture) reconcileMutations(t *testing.T) *turnexecution.MutationRecoveryWorker {
 	t.Helper()
 	worker := f.mutationWorker(t)
 	if processed, err := worker.ProcessNext(f.ctx); !processed || err != nil {
@@ -427,13 +428,37 @@ func (f *piWorkflowFixture) reconcileMutations(t *testing.T) *legacyworkflow.Rec
 	return worker
 }
 
-func (f *piWorkflowFixture) mutationWorker(t *testing.T) *legacyworkflow.RecoveryWorker {
+// mutationWorker composes mutation recovery after a restart exactly as
+// cmd/omnigrex does: the production GitHub provider and tool composition
+// behind a new gateway, and the production recovery Worker constructor over
+// the Store, which is also the collaboration ledger that clarification and
+// planning recovery read.
+func (f *piWorkflowFixture) mutationWorker(t *testing.T) *turnexecution.MutationRecoveryWorker {
 	t.Helper()
-	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: f.github, Credentials: replayGatewayCredentials{}, Publications: f.workspaces, Clarifications: f.database, Policies: builtinStoreConfig(t).Policies})
+	policies := builtinStoreConfig(t).Policies
+	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
+		GitHub: f.github, Snapshots: f.workspaces, Installer: f.backend.Snapshots, Credentials: replayGatewayCredentials{},
+		Publisher: f.workspaces, Publications: f.workspaces, Workflow: mcpgithub.LedgerWorkflowMutations{}, Handoffs: f.database,
+		Policies: policies,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker, err := legacyworkflow.NewRecoveryWorker(f.database, reconciler, legacyworkflow.RecoveryWorkerConfig{ClaimOwner: "mutation-recovery", LeaseDuration: time.Minute, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
+	capabilities, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: provider, Channel: provider})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateway, err := mcp.New(mcp.Config{
+		EndpointURL: "https://gateway.internal/mcp", Capabilities: capabilities, TurnReleasers: []mcp.TurnReleaser{provider}, LifecycleContext: f.ctx,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovery, err := legacyworkflow.NewStoreRecovery(f.database, policies)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker, err := legacyworkflow.NewMutationRecoveryWorker(recovery, gateway, turnexecution.MutationRecoveryWorkerConfig{ClaimOwner: "mutation-recovery", LeaseDuration: time.Minute, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}

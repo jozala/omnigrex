@@ -1,4 +1,4 @@
-package github_test
+package clarification_test
 
 import (
 	"context"
@@ -8,8 +8,6 @@ import (
 
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/mcp"
-	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 )
 
@@ -19,7 +17,7 @@ func TestResolutionReconciliationMatchesIntentWithOrchestratorCoverage(t *testin
 	actual.ConsideredResponseIDs = []string{"A2", "A3"}
 	actual.OriginOperationID = mcptest.ReconciliationMutationID
 	ledger := &mcptest.ClarificationLedger{Round: collaboration.Round{ID: "R1", ParticipantID: "assignment-1", Resolutions: []collaboration.Resolution{actual}}}
-	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger})
+	reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,12 +27,12 @@ func TestResolutionReconciliationMatchesIntentWithOrchestratorCoverage(t *testin
 	mutation.ExternalService = "omnigrex"
 	mutation.ExternalResourceID = scope.WorkflowID
 	result, err := reconciler.Reconcile(context.Background(), scope, mutation)
-	if err != nil || result.Disposition != mcpgithub.ReconciliationFound {
+	if err != nil || result.Disposition != mcp.ReconciliationFound {
 		t.Fatalf("derived coverage prevented exact intent recovery: %+v %v", result, err)
 	}
 	ledger.Round.Resolutions[0].Explanation = "A different interpretation"
 	result, err = reconciler.Reconcile(context.Background(), scope, mutation)
-	if err != nil || result.Disposition != mcpgithub.ReconciliationUnresolved {
+	if err != nil || result.Disposition != mcp.ReconciliationUnresolved {
 		t.Fatalf("different interpretation reconciled: %+v %v", result, err)
 	}
 }
@@ -42,7 +40,7 @@ func TestResolutionReconciliationMatchesIntentWithOrchestratorCoverage(t *testin
 func TestResolutionRecoveryDoesNotBorrowIdenticalHistoricalEffect(t *testing.T) {
 	resolution := collaboration.Resolution{QuestionID: "Q1", ResponseIDs: []string{"A2"}, Explanation: "The explicit correction governs"}
 	ledger := &mcptest.ClarificationLedger{Round: collaboration.Round{ID: "R1", ParticipantID: "assignment-1", Resolutions: []collaboration.Resolution{resolution}}}
-	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger})
+	reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +52,7 @@ func TestResolutionRecoveryDoesNotBorrowIdenticalHistoricalEffect(t *testing.T) 
 	for _, origin := range []string{"", "00000000-0000-4000-8000-000000000111"} {
 		ledger.Round.Resolutions[0].OriginOperationID = origin
 		result, err := reconciler.Reconcile(context.Background(), scope, mutation)
-		if err != nil || result.Disposition != mcpgithub.ReconciliationUnresolved {
+		if err != nil || result.Disposition != mcp.ReconciliationUnresolved {
 			t.Fatalf("new operation with no effect borrowed historical origin %q: %+v %v", origin, result, err)
 		}
 	}
@@ -80,7 +78,7 @@ func TestResolutionRecoveryRequiresCompleteScopedBatchProof(t *testing.T) {
 				round.Resolutions[1].Explanation = "Different"
 			}
 			ledger := &mcptest.ClarificationLedger{Round: round}
-			reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger})
+			reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -90,9 +88,9 @@ func TestResolutionRecoveryRequiresCompleteScopedBatchProof(t *testing.T) {
 			mutation.ExternalService = "omnigrex"
 			mutation.ExternalResourceID = scope.WorkflowID
 			result, err := reconciler.Reconcile(context.Background(), scope, mutation)
-			expected := mcpgithub.ReconciliationUnresolved
+			expected := mcp.ReconciliationUnresolved
 			if scenario == "complete" {
-				expected = mcpgithub.ReconciliationFound
+				expected = mcp.ReconciliationFound
 			}
 			if err != nil || result.Disposition != expected {
 				t.Fatalf("batch proof = %+v %v; want %s", result, err, expected)
@@ -115,7 +113,7 @@ func (f *durableRejectionLedger) GetResolutionRejection(_ context.Context, _, pa
 
 func TestResolutionRecoveryUsesExactDurableRejectionNotHistoryAbsence(t *testing.T) {
 	ledger := &durableRejectionLedger{rejection: &collaboration.ResolutionValidationError{Code: "response_not_valid_for_question", ResolutionIndex: 2, ResponseIndex: 1}}
-	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger})
+	reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,12 +122,12 @@ func TestResolutionRecoveryUsesExactDurableRejectionNotHistoryAbsence(t *testing
 	mutation.ExternalService = "omnigrex"
 	mutation.ExternalResourceID = scope.WorkflowID
 	result, err := reconciler.Reconcile(context.Background(), scope, mutation)
-	if err != nil || result.Disposition != mcpgithub.ReconciliationFound || !strings.Contains(string(result.Outcome.Result), `"recorded":false`) || strings.Contains(string(result.Outcome.Result), "origin_operation_id") {
+	if err != nil || result.Disposition != mcp.ReconciliationFound || !strings.Contains(string(result.Outcome.Result), `"recorded":false`) || strings.Contains(string(result.Outcome.Result), "origin_operation_id") {
 		t.Fatal(result, err)
 	}
 	ledger.rejection = nil
 	result, err = reconciler.Reconcile(context.Background(), scope, mutation)
-	if err != nil || result.Disposition != mcpgithub.ReconciliationUnresolved {
+	if err != nil || result.Disposition != mcp.ReconciliationUnresolved {
 		t.Fatal("absence converted to rejection", result, err)
 	}
 }

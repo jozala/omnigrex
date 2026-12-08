@@ -16,9 +16,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/agentturn"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/assignmentcollection"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/retention"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
@@ -211,7 +213,7 @@ func TestPhaseNineInFlightMCPMutationRecoversAndReplaysWithoutSecondSideEffect(t
 	if processed, err := stopWorker.ProcessNext(ctx); err != nil || !processed {
 		t.Fatalf("stop ProcessNext() = (%t, %v)", processed, err)
 	}
-	recoveryWorker, err := legacyworkflow.NewRecoveryWorker(database, phaseNineFoundReconciler{}, legacyworkflow.RecoveryWorkerConfig{
+	recoveryWorker, err := mcptest.NewRecoveryWorker(database, phaseNineFoundReconciler{}, turnexecution.MutationRecoveryWorkerConfig{
 		ClaimOwner: "phase-nine-mutation-recovery", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 	})
@@ -877,9 +879,9 @@ func (tool *phaseNineAmbiguousComment) RestoreMutationReplay(_ context.Context, 
 		return mcp.ErrToolDependency
 	}
 	record, found := ports.ReplaySource(source.ID)
-	if !found || record.ID != source.ID || record.AgentTurnID != source.Provenance.AgentTurnID ||
-		record.ExecutionEpoch != source.Provenance.ExecutionEpoch || record.ToolName != source.ToolName ||
-		record.OperationID != source.OperationID || mcp.MutationState(record.State) != source.State {
+	if !found || record.ID != source.ID || record.Provenance.AgentTurnID != source.Provenance.AgentTurnID ||
+		record.Provenance.ExecutionEpoch != source.Provenance.ExecutionEpoch || record.ToolName != source.ToolName ||
+		record.OperationID != source.OperationID || record.State != source.State {
 		return mcp.ErrToolPrecondition
 	}
 	tool.restoreCalls++
@@ -892,7 +894,8 @@ func openPhaseNineGateway(t *testing.T, database legacyworkflow.Store, tool *pha
 	t.Helper()
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: phaseNineUnusedGitHub{}, Credentials: phaseNineUnusedCredentials{}, Publisher: phaseNineUnusedPublisher{},
-		Workflow: mcpgithub.LedgerWorkflowMutations{},
+		Workflow:     mcpgithub.LedgerWorkflowMutations{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -935,9 +938,9 @@ func phaseNineGatewayScope(lease store.AgentTurnLease, execution store.AgentTurn
 
 type phaseNineFoundReconciler struct{}
 
-func (phaseNineFoundReconciler) Reconcile(context.Context, store.AgentTurnMutationReconciliationContext, store.MutationReservation) (mcpgithub.MutationReconciliationResult, error) {
-	return mcpgithub.MutationReconciliationResult{
-		Disposition: mcpgithub.ReconciliationFound,
+func (phaseNineFoundReconciler) Reconcile(context.Context, store.AgentTurnMutationReconciliationContext, store.MutationReservation) (legacyworkflow.Reconciliation, error) {
+	return legacyworkflow.Reconciliation{
+		Disposition: mcp.ReconciliationFound,
 		Outcome:     store.RecoveredMutationOutcome{State: store.MutationSucceeded, Result: json.RawMessage(`{"comment_id":720}`)},
 	}, nil
 }
@@ -1041,9 +1044,9 @@ func (database *phaseNineRetentionResponseLossStore) FinalizeAssignmentCollectio
 	return store.AssignmentCollection{}, store.ErrAssignmentCollectionFenceLost
 }
 
-func newPhaseNineRetentionWorker(t *testing.T, workerStore retention.WorkerStore, cleaner retention.Cleaner, owner string) *retention.Worker {
+func newPhaseNineRetentionWorker(t *testing.T, workerStore assignmentcollection.Store, cleaner retention.Cleaner, owner string) *retention.Worker {
 	t.Helper()
-	worker, err := retention.NewWorker(workerStore, cleaner, retention.WorkerConfig{
+	worker, err := retention.NewWorker(assignmentcollection.Bind(workerStore), cleaner, retention.WorkerConfig{
 		ClaimOwner: owner, LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 	})
