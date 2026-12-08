@@ -261,7 +261,7 @@ WHERE id = $1`, jobID, reason); err != nil {
 	}
 	if _, err := tx.Exec(ctx, `
 UPDATE agent_sessions
-SET status = CASE WHEN runtime_session_id IS NULL THEN 'CREATING' ELSE 'ACTIVE' END,
+SET status = CASE WHEN runtime_capabilities IS NULL THEN 'CREATING' ELSE 'ACTIVE' END,
     retained_at = NULL, updated_at = clock_timestamp()
 WHERE id IN (SELECT session_id FROM participant_retention_targets WHERE retention_generation_id = $1)
   AND status = 'RETAINED'`, generationID); err != nil {
