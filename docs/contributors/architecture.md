@@ -39,7 +39,7 @@ Repository code runs without GitHub credentials and reaches business capabilitie
 The Workflow coordinator decides which Agent Turn should run, interprets its outcome, charges budgets, and chooses continuation.
 The legacy code-defined Workflow coordinator has been removed; production composes the configurable coordinator in `internal/coordinator`.
 It receives normalized webhook events from the webhook Processor, binds an Issue to a repository Workflow by the label `omnigrex:workflow:<name>`, starts an Attempt on the Workflow's Definition snapshot, requests the Turn of the Stage that `workflow.started` activates, records the outcome that the Turn declares through `complete_stage`, and labels the Issue `omnigrex:completed` when the Attempt completes.
-Its Participants are platform owners of kind `coordinator`, and its Work Items, Attempts, activations, Participants, and Definition snapshots are stored in coordinator tables of the clean baseline.
+Each Work Item is the platform owner (kind `coordinator`) of all its Participants, and its Work Items, Attempts, activations, Participants, and Definition snapshots are stored in coordinator tables of the clean baseline.
 On this branch it composes one agent Stage per Workflow; review Stages, actions, Human Handoff, CI gates, human triggers, and clarification are not available on this branch.
 A test-only coordinator in `internal/store/testcoordinator` admits Turns under a non-Workflow owner and drives the Pi gate paths that need those capabilities, until the slices that compose them land.
 The execution platform in `internal/turnexecution` runs an already-authorized Agent Turn and reports technical facts; it never selects a Stage, reduces a Workflow, or starts another Turn because a result was unsuccessful.

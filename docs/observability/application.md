@@ -218,7 +218,7 @@ Layers are `mcp_server` (orchestrator admitted execution including gate waits an
 They are independent populations: server execution may outlive client waiting, and neither counts nor durations should be summed/merged across layers as one population.
 Server recording reuses `mcp.tool.execute` completion without changing admission, authorization, validation, cancellation, detached mutation lifetime, or finalization; pre-admission rejections remain excluded.
 Existing aggregate operation instruments remain intact.
-`KnownMCPToolName(name)` checks the fixed 23-name MCP vocabulary, tested against the authorized catalog; native names are only `read`, `edit`, `write`, `bash`, `grep`, `find`, `ls`.
+`KnownMCPToolName(name)` checks the fixed 24-name MCP vocabulary, tested against the authorized catalog; native names are only `read`, `edit`, `write`, `bash`, `grep`, `find`, `ls`.
 Unknown external/model-supplied names, layers, or outcomes are discarded, not normalized into new series.
 The [live runtime producers](#live-runtime-producers) supply client/native events through the existing live boundary.
 

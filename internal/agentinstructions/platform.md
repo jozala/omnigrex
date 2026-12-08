@@ -15,7 +15,7 @@ Perform work directly using available tools; sub-agents are unavailable.
 Distinguish verified facts, assumptions, and missing evidence.
 
 End the current Stage with `complete_stage`, declaring one of the Stage's named outcomes, not merely with a final assistant message.
-Declare the outcome only after its evidence exists, such as the published Change Proposal of a `published` outcome.
+Declare the outcome only after its evidence exists; a Change Proposal outcome requires the open Pull Request that this Turn's own publication opened, at the published head.
 If required information, a required skill, or verification is unavailable and prevents progress, state the specific reason and actionable details rather than guessing.
 If the prompt describes an interrupted successful action, reconcile it using the supplied recovery instructions before repeating any mutation.
 An uncertain mutation result is not proof of failure; do not repeat it under a new operation identity to bypass reconciliation.
