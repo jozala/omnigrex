@@ -45,13 +45,15 @@ type migration struct {
 // fresh install.
 var ErrLegacyMigrationHistory = errors.New("database holds the legacy coordinator migration history; this release has no migration path from legacy data, so the cutover is a fresh install on an empty database")
 
-// legacyHistory names every migration the legacy coordinator shipped, by
-// version. A recorded migration with one of these versions and names is
-// legacy history whatever its checksum, including a build that never shipped,
-// unless it is exactly the embedded migration of that version. Version 1 shares
-// its name with the clean baseline, so a version-1 baseline that is not the
-// embedded one is legacy only with the shipped legacy checksum or beside the
-// legacy schema; otherwise it is a changed clean baseline.
+// legacyHistory names every migration the legacy coordinator shipped after its
+// chain was squashed, by version. A recorded migration with one of these
+// versions and names is legacy history whatever its checksum, including a
+// build that never shipped, unless it is exactly the embedded migration of
+// that version. Version 1 shares its name with the clean baseline, so a
+// version-1 baseline that is not the embedded one is legacy only with the
+// shipped legacy checksum; otherwise it is a changed clean baseline. Beside
+// the legacy schema, any recorded history is legacy, including the pre-squash
+// chain these names do not cover.
 var legacyHistory = map[int64]string{
 	1:  "baseline",
 	2:  "subscription_prompt_evidence",
@@ -72,7 +74,8 @@ var legacyHistory = map[int64]string{
 const legacyBaselineChecksum = "d60372f5dd419cb3516d1d4177e75dfffc9adad0b3a4ad898fdbfb2f892d3ba5"
 
 // legacySchemaSQL detects the legacy coordinator's Workflow table, which the
-// clean baseline never creates.
+// clean baseline never creates. Every legacy history, pre-squash or not,
+// created it.
 const legacySchemaSQL = `SELECT to_regclass('public.workflows') IS NOT NULL`
 
 // recordedMigration is one row of the recorded migration history.
@@ -82,7 +85,7 @@ type recordedMigration struct {
 	checksum []byte
 }
 
-func legacyMigration(entry recordedMigration, expected []migration, legacySchema bool) bool {
+func legacyMigration(entry recordedMigration, expected []migration) bool {
 	if name, ok := legacyHistory[entry.version]; !ok || name != entry.name {
 		return false
 	}
@@ -92,7 +95,7 @@ func legacyMigration(entry recordedMigration, expected []migration, legacySchema
 		}
 	}
 	if entry.version == 1 {
-		return legacySchema || hex.EncodeToString(entry.checksum) == legacyBaselineChecksum
+		return hex.EncodeToString(entry.checksum) == legacyBaselineChecksum
 	}
 	return true
 }
@@ -250,9 +253,13 @@ func checkHistory(ctx context.Context, source historySource, expected []migratio
 }
 
 // compareHistory classifies recorded history against the expected migrations.
+// Any recorded history beside the legacy schema is legacy history.
 func compareHistory(history []recordedMigration, expected []migration, legacySchema, allowPending bool) error {
+	if legacySchema && len(history) > 0 {
+		return fmt.Errorf("%w (recorded %06d_%s.sql)", ErrLegacyMigrationHistory, history[0].version, history[0].name)
+	}
 	for _, entry := range history {
-		if legacyMigration(entry, expected, legacySchema) {
+		if legacyMigration(entry, expected) {
 			return fmt.Errorf("%w (recorded %06d_%s.sql)", ErrLegacyMigrationHistory, entry.version, entry.name)
 		}
 	}
