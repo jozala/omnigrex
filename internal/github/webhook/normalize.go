@@ -13,6 +13,11 @@ import (
 // ErrMalformedPayload identifies an event-specific GitHub payload that cannot be normalized.
 var ErrMalformedPayload = errors.New("malformed GitHub webhook payload")
 
+// WorkflowBindingLabelPrefix starts the binding label
+// omnigrex:workflow:<name>, which binds an Issue's Work Item to the
+// repository-owned Workflow <name>.
+const WorkflowBindingLabelPrefix = "omnigrex:workflow:"
+
 // Delivery is one authenticated GitHub webhook delivery: the durable inbox
 // record and the input consumed by Normalize, which reads only its identity,
 // event, action, and payload.
@@ -81,6 +86,15 @@ type NormalizedEvent struct {
 	Label              string                         `json:"label,omitempty"`
 	PullRequest        *PullRequest                   `json:"pull_request,omitempty"`
 	Review             *Review                        `json:"review,omitempty"`
+	// WorkflowBinding is set only for an issues.labeled delivery of a
+	// binding label.
+	WorkflowBinding *WorkflowBinding `json:"workflow_binding,omitempty"`
+}
+
+// WorkflowBinding is the Workflow that a binding label names, verbatim; the
+// coordinator validates the name.
+type WorkflowBinding struct {
+	Workflow string `json:"workflow"`
 }
 
 // Repository is a durable GitHub repository identity.
@@ -206,7 +220,7 @@ func Normalize(delivery Delivery) (Normalization, error) {
 			if payload.Label == nil || strings.TrimSpace(payload.Label.Name) == "" {
 				return Normalization{}, malformed("issues.labeled has no label identity")
 			}
-			if payload.Label.Name != "omnigrex:run" && payload.Label.Name != "omnigrex:plan" {
+			if payload.Label.Name != "omnigrex:run" && payload.Label.Name != "omnigrex:plan" && !strings.HasPrefix(payload.Label.Name, WorkflowBindingLabelPrefix) {
 				return Normalization{Outcome: NormalizationIgnored}, nil
 			}
 		case "closed", "reopened":
@@ -274,6 +288,14 @@ func Normalize(delivery Delivery) (Normalization, error) {
 		event.Issue = &Issue{ID: payload.Issue.ID, Number: payload.Issue.Number}
 		if payload.Label != nil {
 			event.Label = payload.Label.Name
+		}
+		if workflow, binding := strings.CutPrefix(event.Label, WorkflowBindingLabelPrefix); binding && delivery.Action == "labeled" {
+			// The coordinator decides a binding by its sender's permission,
+			// so a binding without its sender can never be applied.
+			if event.Sender == nil {
+				return Normalization{}, malformed("issues.labeled binding label has no sender identity")
+			}
+			event.WorkflowBinding = &WorkflowBinding{Workflow: workflow}
 		}
 	case "pull_request", "pull_request_review":
 		if payload.PullRequest == nil || payload.PullRequest.ID <= 0 || payload.PullRequest.Number <= 0 ||
