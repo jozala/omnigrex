@@ -120,15 +120,24 @@ func developerComment(t *testing.T, run *scenario.Run, text string) string {
 	return bodies[0]
 }
 
-// copiers post a copy of an Omnigrex comment, marker included, as someone
-// other than the Developer App.
-var copiers = map[string]func(run *scenario.Run, maintainer fakegithub.User, issue int, body string) error{
-	"a human": func(run *scenario.Run, maintainer fakegithub.User, issue int, body string) error {
+// copier posts a copy of an Omnigrex comment, marker included, as someone
+// other than the Developer App. An App's copy is itself an Omnigrex App
+// mutation, so logged is how omnigrexMutations renders it; a human's copy
+// renders as nothing.
+type copier struct {
+	post   func(run *scenario.Run, maintainer fakegithub.User, issue int, body string) error
+	logged []string
+}
+
+// copiers are the authors of a copy that must not suppress the Developer
+// App's own comment.
+var copiers = map[string]copier{
+	"a human": {post: func(run *scenario.Run, maintainer fakegithub.User, issue int, body string) error {
 		return run.GitHub().Comment(maintainer, issue, body)
-	},
-	"the Reviewer App": func(run *scenario.Run, _ fakegithub.User, issue int, body string) error {
+	}},
+	"the Reviewer App": {post: func(run *scenario.Run, _ fakegithub.User, issue int, body string) error {
 		return run.GitHub().BotComment(scenario.ReviewerApp, issue, body)
-	},
+	}, logged: []string{report}},
 }
 
 // T-C3 (red): a configured github_comment is posted once, recognised by the
@@ -153,7 +162,7 @@ func TestOnlyTheDeveloperAppsCommentSuppressesAConfiguredComment(t *testing.T) {
 				run, maintainer, issue := v2Run(t, target, workflowFile(labelActions))
 				var copyErr error
 				scriptProposal(run, scriptedagent.Hook(func(context.Context) error {
-					copyErr = copier(run, maintainer, issue, copied)
+					copyErr = copier.post(run, maintainer, issue, copied)
 					return copyErr
 				}))
 				run.AddLabel(maintainer, issue, bindingLabelX)
@@ -165,14 +174,16 @@ func TestOnlyTheDeveloperAppsCommentSuppressesAConfiguredComment(t *testing.T) {
 				if got := developerComment(t, run, publishedComment); got != copied {
 					t.Errorf("the Developer App's comment = %q, want %q", got, copied)
 				}
-				wantEffectSequence(t, run, []string{
-					`POST /repos/acme/widgets/issues/1/labels labels="work:started"`,
-					publication[0], publication[1],
+				// The copy, posted in the development Turn after it published,
+				// then the Developer App's own effects and comment.
+				want := []string{`POST /repos/acme/widgets/issues/1/labels labels="work:started"`, publication[0], publication[1]}
+				want = append(want, copier.logged...)
+				wantEffectSequence(t, run, append(want,
 					`DELETE /repos/acme/widgets/issues/1/labels/work:started labels="work:started"`,
 					`POST /repos/acme/widgets/issues/1/labels labels="work:published"`,
 					report,
 					`POST /repos/acme/widgets/issues/1/labels labels="work:announced"`,
-				})
+				))
 			})
 		}
 	})
@@ -196,14 +207,15 @@ func TestOnlyTheDeveloperAppsCommentSuppressesTheBindingRejection(t *testing.T) 
 			t.Run(name, func(t *testing.T) {
 				run, maintainer, issue := v2Run(t, target, invalid)
 				run.AddLabel(maintainer, issue, bindingLabelX)
-				if err := copier(run, maintainer, issue, copied); err != nil {
+				if err := copier.post(run, maintainer, issue, copied); err != nil {
 					t.Fatalf("copy the report: %v", err)
 				}
 				run.Step()
 				if got := developerComment(t, run, "did not bind"); got != copied {
 					t.Errorf("the Developer App's report = %q, want %q", got, copied)
 				}
-				wantOmnigrexMutations(t, run, removal(bindingLabelX), report)
+				// The copy, then the Developer App's own removal and report.
+				wantOmnigrexMutations(t, run, append(slices.Clone(copier.logged), removal(bindingLabelX), report)...)
 			})
 		}
 	})
