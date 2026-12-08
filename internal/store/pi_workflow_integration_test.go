@@ -239,7 +239,12 @@ func TestPiControlledWorkflow(t *testing.T) {
 			if f.github.openCalls != 1 || f.github.reviewCalls != 1 {
 				t.Fatalf("publication/review after clarification: opened=%d reviews=%d", f.github.openCalls, f.github.reviewCalls)
 			}
+			state := f.collaboration(t)
+			for _, agentProfile := range []string{"developer", "reviewer"} {
+				requireClarificationRejectionRound(t, state, f.participant(t, agentProfile))
+			}
 			t.Log("PASS: two question/answer rounds in each retained Developer/Reviewer Session, no Runtime Process while waiting, normal publication and native review")
+			t.Log("PASS: authoritative count admission, durable request and resolution rejections replayed through Pi, no invented interpretation origin, correction provenance")
 		})
 	}
 
@@ -402,6 +407,108 @@ type piWorkflowFixture struct {
 	github                *workflowQualificationGitHub
 	repository            testcoordinator.Repository
 	head, git, root       string
+}
+
+// requireClarificationRejectionRound checks the rejection round that the
+// clarification mode of agent/pi/qualification/turn.mjs adds in each
+// Session (ported from the deleted pi_planning_integration_test.go). Through
+// the real Pi bridge:
+//
+//   - A request with more questions than a round admits is rejected by the
+//     Store's authoritative admission, not by Pi's schema validation, and
+//     its identical replay returns the same recorded rejection
+//     (question_limit_exceeded, one admission rejection).
+//   - A request that rewords a stable question identity is a durable request
+//     rejection, replayed deterministically, and publishes no round
+//     (question_identity_content_changed, one request rejection, two rounds).
+//   - A resolution citing the first round's answer for the second round's
+//     question is a durable resolution rejection, replayed deterministically
+//     (response_not_valid_for_question, one resolution rejection), and the
+//     rejected operation is the origin of no interpretation.
+//   - The assessment of the second answer keeps its correction of the first
+//     answer, and the first round's question is reinterpreted with the
+//     correcting answer, leaving nothing unresolved.
+func requireClarificationRejectionRound(t *testing.T, state collaboration.State, participant testcoordinator.Participant) {
+	t.Helper()
+	var admissions []collaboration.RequestAdmissionRejection
+	for _, rejection := range state.RequestAdmissionRejections {
+		if rejection.ParticipantID == participant.ID {
+			admissions = append(admissions, rejection)
+		}
+	}
+	if len(admissions) != 1 || admissions[0].Validation.Code != "question_limit_exceeded" || admissions[0].Validation.QuestionIndex != 0 {
+		t.Fatalf("%s admission rejections = %+v, want one question_limit_exceeded from the Store's admission", participant.Role, admissions)
+	}
+	var requests []collaboration.RequestRejection
+	for _, rejection := range state.RequestRejections {
+		if rejection.ParticipantID == participant.ID {
+			requests = append(requests, rejection)
+		}
+	}
+	if len(requests) != 1 || requests[0].Validation.Code != "question_identity_content_changed" || requests[0].Validation.QuestionIndex != 1 {
+		t.Fatalf("%s request rejections = %+v, want one durable question_identity_content_changed", participant.Role, requests)
+	}
+	var resolutions []collaboration.ResolutionRejection
+	for _, rejection := range state.ResolutionRejections {
+		if rejection.ParticipantID == participant.ID {
+			resolutions = append(resolutions, rejection)
+		}
+	}
+	if len(resolutions) != 1 || resolutions[0].Validation.Code != "response_not_valid_for_question" {
+		t.Fatalf("%s resolution rejections = %+v, want one durable response_not_valid_for_question", participant.Role, resolutions)
+	}
+	var rounds []collaboration.Round
+	for _, round := range state.Rounds {
+		if round.ParticipantID == participant.ID {
+			rounds = append(rounds, round)
+		}
+		for _, resolution := range round.Resolutions {
+			if resolution.OriginOperationID == resolutions[0].OperationID {
+				t.Fatalf("rejected resolution %s became the origin of interpretation %+v", resolutions[0].OperationID, resolution)
+			}
+		}
+	}
+	if len(rounds) != 2 || !rounds[0].Published || !rounds[1].Published {
+		t.Fatalf("%s rounds = %+v, want exactly the two published rounds: a rejected request publishes none", participant.Role, rounds)
+	}
+	answer := func(round collaboration.Round) string {
+		t.Helper()
+		var ids []string
+		for _, input := range state.Inputs {
+			if input.ParticipantID == participant.ID && input.Kind == "answer" && input.RoundID == round.ID {
+				ids = append(ids, input.ID)
+			}
+		}
+		if len(ids) != 1 {
+			t.Fatalf("%s answers to round %s = %v, want one", participant.Role, round.ID, ids)
+		}
+		return ids[0]
+	}
+	first, second := answer(rounds[0]), answer(rounds[1])
+	corrections := 0
+	for _, assessment := range state.Assessments {
+		if assessment.InputID == second {
+			if assessment.Disposition != "changed" || len(assessment.Corrects) != 1 || assessment.Corrects[0] != first {
+				t.Fatalf("%s assessment of the second answer = %+v, want a change correcting %s", participant.Role, assessment, first)
+			}
+			corrections++
+		}
+	}
+	if corrections != 1 {
+		t.Fatalf("%s assessments of the second answer = %d, want one with its correction provenance", participant.Role, corrections)
+	}
+	var governing *collaboration.Resolution
+	for i := range rounds[0].Resolutions {
+		if resolution := &rounds[0].Resolutions[i]; resolution.QuestionID == rounds[0].Questions[0].ID {
+			governing = resolution
+		}
+	}
+	if governing == nil || len(governing.ResponseIDs) != 1 || governing.ResponseIDs[0] != second {
+		t.Fatalf("%s first-round interpretation = %+v, want the explicit reinterpretation with the correcting answer %s", participant.Role, governing, second)
+	}
+	if state.Unresolved(participant.ID) || state.AssessmentBlocked(participant.ID) {
+		t.Fatalf("%s left clarification unresolved or unassessed after the rejection round", participant.Role)
+	}
 }
 
 // piGateTurn is one submitted Turn and its Participant.

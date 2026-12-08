@@ -21,6 +21,11 @@ Files: `pi_workflow_integration_test.go` (W), `pi_recovery_integration_test.go` 
 | Real Pi reads durably deliver the pending input batch | W `clarification-large-history` | W `clarification-large-history` |
 | No Runtime Process is kept while a question waits | W `clarification` (`active=0`) | W `requireRuntimeRemoved` |
 | Normal publication and native review after clarification (1 PR, 1 review) | W `clarification` | W `clarification` |
+| A clarification request with more questions than a round admits reaches the Store's authoritative admission, not Pi schema validation, and its replay returns the same rejection (`question_limit_exceeded`) | P | W `clarification` (rejection round in each Session) |
+| A request that rewords a stable question identity is a durable request rejection with `next_action` `correct_arguments_new_operation`, no outcome, round, or reference, replayed deterministically (`question_identity_content_changed`) | P | W `clarification` (rejection round in each Session) |
+| A resolution citing another question's answer is a durable resolution rejection, `recorded` false and `application` `not_applied`, replayed deterministically (`response_not_valid_for_question`) | P | W `clarification` (rejection round in each Session) |
+| A rejected resolution is the origin of no interpretation | P | W `clarification` |
+| An assessment's `corrects` keeps correction provenance, and the corrected question is explicitly reinterpreted, leaving nothing unresolved | P | W `clarification` |
 | Refresh keeps the retained Participant, Session, and `RuntimeSessionID` | W `default-branch-refresh` | W `default-branch-refresh` |
 | `refresh_default_branch` reached through Pi MCP discovery, status `current`, for Developer and Reviewer | W `default-branch-refresh` | W `default-branch-refresh` |
 | Snapshot capability never rebinds the Participant's Runtime Profile image | W `default-branch-refresh` | W `default-branch-refresh` |
@@ -91,7 +96,7 @@ None is dropped silently.
 
 | Assertion | Legacy | Re-established by |
 | --- | --- | --- |
-| Planner Workflow: planning Turns, `complete_planning`, `publish_plan_checkpoint`, and plan checkpoints | P, and the `planning` subtest of W | Legacy-only, removed by design: the Planner Stage was deleted (phase-two plan, Q26) |
+| Planner Workflow: planning Turns, `complete_planning`, `publish_plan_checkpoint`, plan checkpoints, their non-publication reasons (`late_input`, `historical_decisions_unresolved`), and the five-question Planner limit | P, and the `planning` subtest of W | Legacy-only, removed by design: the Planner Stage was deleted (phase-two plan, Q26); the clarification-tool assertions of P (`question_limit_exceeded` at the Store's admission, `question_identity_content_changed`, `response_not_valid_for_question`, no invented interpretation origin, `corrects` provenance) are kept in W `clarification`, listed above |
 | Mutation reconciliation exhaustion leads to NeedsHuman with exactly one `PUBLISH_HUMAN_HANDOFF` job whose reason is `agent_turn_mutation_reconciliation_exhausted` | R `interrupted-publication-capture` | V3 `effect-failure-exhausted-handoff` scenario and its Human Handoff; the platform evidence (`MutationReconciliationExhausted`) stays in R |
 | Step-budget exhaustion (limits 1 and 3) settles with `step_budget_exhausted`, moves the Workflow to NeedsHuman, and is not retried, while limit 5 reaches Reviewing | W `step-budget-*` | V7 `infra-retry-limit` scenario and step budget; the budget evidence and the absence of an unrequested Turn stay in W |
 | CI repair usage is 1 during repair and resets to 0 after a successful repair | W `ci-repair` | V4 `ci-fail-repair-limit` scenario |
@@ -103,4 +108,5 @@ None is dropped silently.
 
 The `long-blocked` mode of `agent/pi/qualification/turn.mjs` called the removed `report_blocked` tool; it is now `long-idle`, a long retained transcript without any tool, used as the source Session of the refresh gate.
 F1b deleted the `planning` and `CI_REPAIR` branches of `turn.mjs`, which no gate reaches; their assertions are mapped above.
+The `clarification` mode of `turn.mjs` gained a rejection round in each Session, which carries the clarification-tool assertions of the deleted `planning` branch: in the second Turn a 51-question request and a reworded stable question identity, each sent twice, and in the third Turn an assessment correcting the first answer, an invalid resolution sent twice, and the explicit reinterpretation of the first round; `clarification-restart` is unchanged.
 `turn.mjs` still reads the prompt envelope fields the test coordinator must render (see the API header of `pi_workflow_integration_test.go`).

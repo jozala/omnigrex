@@ -87,28 +87,78 @@ try {
       }
       const rounds = (collections.clarification_history ?? envelope.clarification_history ?? []).filter(r => r.participant_id === envelope.agent_participant_id);
       const input = collections.human_input ?? envelope.human_input ?? [];
-      const actionStep = step - fetched - (input.length?1:0);
-      const prefix = rounds.length > 0 ? 1 : 0;
       if (fetchRequest) { name = 'omnigrex_get_collaboration_record'; args = fetchRequest; }
-      else if(step===fetched && input.length){name='omnigrex_assess_human_input';args={operation_id:`assess-clarification-input-${envelope.agent_turn_id}`,assessments:input.map(i=>({input_id:i.id,evidence_ids:[i.id],disposition:'changed',explanation:'Explicit fixture answer considered for this round.'}))};}
-      else if (actionStep === 0 && prefix) {
-        if (!input.length || input.some(i => !i.id || !i.actor?.id || !i.source?.id)) throw new Error('missing correlated human input');
-        const round = rounds.at(-1);
-        name = 'omnigrex_resolve_clarification'; args = { operation_id: `resolve-${round.id}`, round_id: round.id, resolutions: [{question_id: round.questions[0].id, response_ids: input.map(i=>i.id), explanation: 'The explicit fixture answer resolves this question.'}] };
-      } else if (rounds.length < 2 && actionStep === prefix) {
-        name = 'omnigrex_request_clarification'; args = { operation_id: `ask-${rounds.length+1}`, questions: [{id:`${role}-Q${rounds.length+1}`,body:'Which fixture option should govern?'}] };
-      } else if (rounds.length >= 2) {
-        const normal = actionStep-prefix;
-        if (role === 'DEVELOPER') {
-          if (normal === 0) { name='bash'; args={command: "printf 'clarified\\n' > feature.txt; git add feature.txt; git commit -m 'Implement clarified choice'"}; }
-          if (normal === 1) { name='omnigrex_publish_changes'; args={operation_id:'controlled-publish'}; }
-          if (normal === 2) { name='omnigrex_open_pr'; args={operation_id:'controlled-open',title:'Clarified Change Proposal',body:'Two clarification rounds completed.'}; }
-          if (normal === 3) { name='omnigrex_request_review'; args={operation_id:'controlled-handoff',summary:'Two clarified choices verified.'}; }
-        } else {
-          if (normal === 0) { name='omnigrex_get_check_runs'; args={}; }
-          if (normal === 1) { name='omnigrex_get_pull_request'; args={}; }
-          if (normal === 2) { name='omnigrex_submit_review'; args={operation_id:'controlled-review',event:'APPROVE',body:'Current code reviewed after clarification.',comments:[]}; }
+      else {
+        // The calls after bounded retrieval, in order. Each is built lazily,
+        // so it can first check the results of the calls before it.
+        const calls = [];
+        const add = (tool, value) => calls.push(() => ({ name: tool, args: typeof value === 'function' ? value() : value }));
+        const at = index => result(fetched + index);
+        // An identical-operation replay returns exactly the first result.
+        const replayed = (first, valid, message) => {
+          const a = at(first), b = at(first + 1);
+          if (!valid(a) || !isDeepStrictEqual(a, b)) throw new Error(message);
+        };
+        // The clarification gate adds a rejection round in each Session: a
+        // count mistake rejected by the Store's authoritative admission, a
+        // durable request rejection and a durable resolution rejection, each
+        // replayed deterministically, and an assessment correcting the first
+        // round's answer, which the agent then reinterprets explicitly.
+        const rejections = fault === 'clarification';
+        const corrected = rejections && rounds.length === 2 ? rounds[0].resolutions?.at(-1)?.response_ids?.[0] : undefined;
+        if (rejections && rounds.length === 2 && !corrected) throw new Error('missing the first round answer to correct');
+        const correlated = () => {
+          if (!input.length || input.some(i => !i.id || !i.actor?.id || !i.source?.id)) throw new Error('missing correlated human input');
+        };
+        if (input.length) add('omnigrex_assess_human_input', { operation_id: `assess-clarification-input-${envelope.agent_turn_id}`, assessments: input.map(i => ({ input_id: i.id, evidence_ids: corrected ? [corrected, i.id] : [i.id], ...(corrected ? { corrects: [corrected] } : {}), disposition: 'changed', explanation: corrected ? 'Explicit fixture answer considered for this round; it corrects the first round answer.' : 'Explicit fixture answer considered for this round.' })) });
+        if (rounds.length > 0) {
+          const round = rounds.at(-1);
+          const resolve = { operation_id: `resolve-${round.id}`, round_id: round.id, resolutions: [{ question_id: round.questions[0].id, response_ids: input.map(i => i.id), explanation: 'The explicit fixture answer resolves this question.' }] };
+          if (corrected) {
+            // The first round's answer is history, not evidence for this round's question.
+            const invalid = calls.length;
+            const bad = { operation_id: 'invalid-resolution-evidence', round_id: round.id, resolutions: [{ question_id: round.questions[0].id, response_ids: [corrected], explanation: 'Deliberately invalid older-question evidence.' }] };
+            add('omnigrex_resolve_clarification', () => { correlated(); return bad; });
+            add('omnigrex_resolve_clarification', bad);
+            add('omnigrex_resolve_clarification', () => {
+              replayed(invalid, a => a.status === 'rejected' && a.recorded === false && a.application === 'not_applied' && a.reason === 'response_not_valid_for_question' && a.next_action === 'correct_arguments_new_operation', 'resolution rejection masked by Pi or not replayed');
+              return resolve;
+            });
+            // The correction changed the first round's governing answer.
+            add('omnigrex_resolve_clarification', { operation_id: `reinterpret-${rounds[0].id}`, round_id: rounds[0].id, resolutions: [{ question_id: rounds[0].questions[0].id, response_ids: input.map(i => i.id), explanation: 'The correcting answer replaces the first round answer for this question.' }] });
+          } else add('omnigrex_resolve_clarification', () => { correlated(); return resolve; });
         }
+        if (rounds.length < 2) {
+          const ask = { operation_id: `ask-${rounds.length+1}`, questions: [{ id: `${role}-Q${rounds.length+1}`, body: 'Which fixture option should govern?' }] };
+          if (rejections && rounds.length === 1) {
+            // One more question than a round admits: the Store's admission
+            // rejects the count, not Pi's schema validation.
+            const limit = calls.length;
+            const tooMany = { operation_id: 'too-many-questions', questions: Array.from({ length: 51 }, (_, i) => ({ id: `${role}-extra-${i}`, body: 'Which boundary?' })) };
+            add('omnigrex_request_clarification', tooMany); add('omnigrex_request_clarification', tooMany);
+            // A stable question identity never acquires different content.
+            const changed = { operation_id: 'reword-immutable-question', questions: [{ id: rounds[0].questions[0].id, body: 'A materially different question under the same identity?' }] };
+            add('omnigrex_request_clarification', () => {
+              replayed(limit, a => a.status === 'rejected' && a.publication === 'not_applied' && a.reason === 'question_limit_exceeded' && a.question_index === 0 && a.next_action === 'correct_arguments_new_operation', 'count rejection intercepted by Pi schema instead of authoritative admission');
+              return changed;
+            });
+            add('omnigrex_request_clarification', changed);
+            add('omnigrex_request_clarification', () => {
+              replayed(limit + 2, a => a.status === 'rejected' && a.publication === 'not_applied' && a.reason === 'question_identity_content_changed' && a.question_index === 1 && a.next_action === 'correct_arguments_new_operation' && !a.outcome && !a.round_id && !a.reference, 'request rejection masked by Pi or counted as waiting');
+              return ask;
+            });
+          } else add('omnigrex_request_clarification', ask);
+        } else if (role === 'DEVELOPER') {
+          add('bash', { command: "printf 'clarified\\n' > feature.txt; git add feature.txt; git commit -m 'Implement clarified choice'" });
+          add('omnigrex_publish_changes', { operation_id: 'controlled-publish' });
+          add('omnigrex_open_pr', { operation_id: 'controlled-open', title: 'Clarified Change Proposal', body: 'Two clarification rounds completed.' });
+          add('omnigrex_request_review', { operation_id: 'controlled-handoff', summary: 'Two clarified choices verified.' });
+        } else {
+          add('omnigrex_get_check_runs', {});
+          add('omnigrex_get_pull_request', {});
+          add('omnigrex_submit_review', { operation_id: 'controlled-review', event: 'APPROVE', body: 'Current code reviewed after clarification.', comments: [] });
+        }
+        if (step - fetched < calls.length) ({ name, args } = calls[step - fetched]());
       }
     } else if (fault === 'no-pr-target') {
       if (envelope.schema_version !== 2 || envelope.triggering_event.turn_purpose !== 'INITIAL_DEVELOPMENT' || role !== 'DEVELOPER' || envelope.pull_request_context?.status !== 'none' || envelope.pull_request_number !== undefined) throw new Error('missing explicit initial absence');
