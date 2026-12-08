@@ -3,14 +3,13 @@
 // the execution claim and its authority, result publication and delivery,
 // expired-execution recovery, and stale-runtime stop jobs. It implements the
 // same port contracts as the PostgreSQL bindings without a Workflow graph,
-// Store, application Profile, or GitHub identity. A non-legacy coordinator
-// supplies the trusted application hooks of each claimed Turn through
-// Applications.
+// Store, application Profile, or GitHub identity. The coordinator supplies
+// the trusted application hooks of each claimed Turn through Applications.
 //
 // It models the observable neutral contracts: leases, epochs, conditional
 // transitions, operation identity, admission closure, pending-result
-// exclusion, and replay. It does not reproduce legacy SQL constraints or
-// policy, and it establishes neither database isolation nor durability.
+// exclusion, and replay. It does not reproduce SQL constraints, and it
+// establishes neither database isolation nor durability.
 // Mutation reconciliation is not bound here: a recovered execution whose
 // mutations are still unsettled stays recovering and keeps its Session busy.
 package memory
