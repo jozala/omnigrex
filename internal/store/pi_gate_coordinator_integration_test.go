@@ -60,8 +60,10 @@ const (
 // successor Turn in the recovered Session or a restarted owner (the rest of
 // the recovery matrix), so they stay on the test coordinator. Since V2 the
 // main loop's Reviewer Turn is the configurable coordinator's too: its
-// Issue is bound to piGateReviewWorkflow.
-var coordinatedModes = []string{"", "no-pr-target", "slow-bootstrap", "interrupted-publication-capture"}
+// Issue is bound to piGateReviewWorkflow. Since V6 the clarification paths
+// are the configurable coordinator's: their Issue is bound to
+// piGateClarificationWorkflow (pi_gate_clarification_integration_test.go).
+var coordinatedModes = []string{"", "no-pr-target", "slow-bootstrap", "interrupted-publication-capture", "clarification", "clarification-restart"}
 
 // piGateDefinition is the walking-skeleton Workflow of the gate repository.
 const piGateDefinition = `version: 1
@@ -110,7 +112,10 @@ stages:
 
 // composeConfigurable composes the configurable coordinator over the
 // fixture's Store, the test coordinator's gateway, and the gate's GitHub,
-// with the real webhook Handler and Processor over the durable inbox.
+// with the real webhook Handler and Processor over the durable inbox. The
+// Processor's collaboration handler is the production one (V6):
+// webhook.IssueCollaboration over the Store, the gate's GitHub, and the
+// Developer App's credential, as cmd/omnigrex composes it.
 func (f *piWorkflowFixture) composeConfigurable(t *testing.T, allowedPaths []string) {
 	t.Helper()
 	remote, err := gitremote.ParseBaseURL("https://github.com")
@@ -148,7 +153,9 @@ func (f *piWorkflowFixture) composeConfigurable(t *testing.T, allowedPaths []str
 		t.Fatal(err)
 	}
 	f.processor, err = webhook.NewProcessor(inbox, webhook.ProcessorConfig{
-		Coordinator: f.configurable, ClaimOwner: "pi-gate-webhooks", LeaseDuration: time.Minute,
+		Coordinator:   f.configurable,
+		Collaboration: &webhook.IssueCollaboration{Store: f.database, API: f.github, Credentials: piGateCredentials{}},
+		ClaimOwner:    "pi-gate-webhooks", LeaseDuration: time.Minute,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 	})
 	if err != nil {

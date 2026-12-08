@@ -69,7 +69,7 @@ Files: `pi_workflow_integration_test.go` (W), `pi_recovery_integration_test.go` 
 | Reviewer launches after cleanup recovery and nothing is replayed (1 PR, 1 review) | R `post-publication-cleanup` | R `post-publication-cleanup` |
 | Clarification restart: question published once, no retry, no Runtime Process during the wait | R `clarification-restart` | R `clarification-restart` |
 | Clarification restart keeps the permanent target `R1` as the current round | R `clarification-restart` | R `clarification-restart` |
-| The answer schedules a continuation in the same Participant and Session carrying exactly that response | R `clarification-restart` | R `clarification-restart` (greater epoch, rendered `human_input`) |
+| The answer schedules a continuation in the same Participant and Session carrying exactly that response | R `clarification-restart` | R `clarification-restart` (greater epoch, rendered `human_input`; since V6 the answer delivered to the continued Turn) |
 
 The rewritten gates add platform assertions the legacy gates did not make.
 Every recovered result is delivered once through ResultDeliveries with a `Recovery` ending.
@@ -140,10 +140,11 @@ The configurable coordinator and the test-only coordinator share one PostgreSQL 
 | W `TestPiSlowRepositoryBootstrap` | Configurable |
 | S `TestPiProtectedStateRecovery` | Configurable (its Developer Turn) |
 | W `step-budget-*` | Configurable, with the limit as the Developer Profile's `max_steps`, from which the coordinator resolves the Turn's budget |
-| W `clarification`, `clarification-large-history` | Test-only, until V6 |
+| W `clarification`, `clarification-large-history` | Configurable since V6 (see "V6: the clarification paths on the configurable coordinator") |
 | W `default-branch-refresh` (both Developer Turns and the Reviewer) | Test-only, until V3 and V6 |
 | R `interrupted-publication-capture` | Configurable (its one Developer Turn), recovered and reconciled through the production recovery binding `store.CoordinatorExecutions` |
-| R, every other mode | Test-only, until V2, V3, V6, and V7 (see below) |
+| R `clarification-restart` | Configurable since V6, for the Developer and the Reviewer (see below) |
+| R, every other mode | Test-only, until V3 and V7 (see below) |
 
 In R `interrupted-publication-capture` every platform assertion stays: the configurable coordinator's recovery barrier is checked on its own route (no result to consume) and through the platform's `TurnRequests`, which refuses another Turn in the recovered Session with `ErrSessionBusy`, as it refuses the test-only coordinator's `Submit`.
 Its bounded unresolved reconciliation runs through `store.CoordinatorExecutions`, so a real Pi gate exercises the production recovery binding.
@@ -213,3 +214,30 @@ V2 drops `get_handoff` and `request_review` from the built-in Role Policy, becau
 So the read no longer applies, and `no-pr-target` asserts 3 absences and 3 reads.
 That the built-in Role Policy grants neither tool is asserted by `TestBuiltinRolePolicyGrantsNoHandoffToolsWithoutAConsumer` (`internal/role/handoff_tools_test.go`).
 The next Stage's context comes from its inputs instead: the review Stage's `change_proposal` input, which the main loop's Reviewer Turn uses.
+
+## V6: the clarification paths on the configurable coordinator
+
+Phase-two plan section 6.6: V6 moves the W `clarification` and `clarification-large-history` gates and the R mode `clarification-restart` from the test-only coordinator to the configurable coordinator (`pi_gate_clarification_integration_test.go`).
+Every platform assertion of those paths listed above stays; V6 removes none.
+Their Issue is bound to `piGateClarificationWorkflow` (`piGateClarificationDefinition`), the V2 development and review chain whose development and review Stages each also have a `needs_input` outcome of kind `needs_human_input`.
+Plan section 6.6 also names the second Developer Turn of `default-branch-refresh` for V6, but that Turn is a successor Turn after review, which only the changes-requested loop of V3 expresses, so it stays on the test-only coordinator with that gate's Reviewer until V3 and V6 have both merged.
+
+| Assertion | Where it is asserted |
+| --- | --- |
+| Each Turn that asks publishes its question through `request_clarification` and declares `needs_input` through `complete_stage`, which succeeds exactly once, while the activation and its Attempt stay open | W `clarification`, `clarification-large-history`, R `clarification-restart`, `requireWaiting` |
+| No Turn is requested, nothing is claimable, and no Runtime Process is kept while a question waits | W `clarification`, `requireRuntimeRemoved` and `requireNoTurnRequested`; R `clarification-restart` |
+| The maintainer's answer reaches the Work Item through a signed `issue_comment` webhook, the durable inbox, and the webhook Processor with the production collaboration handler (`webhook.IssueCollaboration`) | Every V6 path, `answer` |
+| The answer schedules the waiting activation's next Turn: a new Turn request of the same Work Item, Attempt, activation, and Stage, in the same Participant and Agent Session (decision 0055, Q22) | W `clarification` (both Roles, two continuations each), R `clarification-restart`, `requireContinuation` |
+| The Developer's third Turn declares `published` (Attempt still `ACTIVE`), which activates the review Stage, and the Reviewer's third Turn declares `approved`, which completes the Attempt | W `clarification`, `requireStageOutcome` |
+| The rejection round of each Session, with the Store's authoritative admission, durable request and resolution rejections, and correction provenance | W `clarification`, `requireClarificationRejectionRound` over the Work Item owner's collaboration state |
+| No provider key, repository credential, or MCP token in either retained Session | W `clarification`, `requireSecretFreeHistory` (new in V6) |
+| A recovered Turn whose `needs_input` declaration was recorded before the crash keeps waiting after recovery, and the continuation's claim has a greater execution epoch in the same Session | R `clarification-restart` |
+
+The test coordinator's `Answer`, `Collaboration`, and `UpdateCollaboration` are no longer used by these paths: the answer is a webhook, and the gate reads and seeds the Work Item owner's collaboration through `Store.GetCollaboration` and `Store.UpdateCollaboration` with the owner `(coordinator.OwnerKind, Work Item)`.
+
+### `turn.mjs` in a clarification Stage Turn
+
+A Stage prompt has no envelope, so `turn.mjs` takes what the `clarification` mode read from the envelope from the platform instead.
+The Role's earlier Turns of the waiting activation are the earlier Stage prompts of its retained Session; a continued Turn retrieves every delivered input and every round with bounded `get_collaboration_record` reads from index 0, following `next_offset` and `next_index`, whatever the prompt inlines.
+The Role's own rounds are those whose questions carry the Role's fixture identities, since a Stage Turn names no Participant.
+The outcome name is the Stage prompt's `needs_human_input` outcome; a Turn that asked ends with `complete_stage` and that outcome, the Developer's last Turn with `complete_stage` and `published` instead of `request_review`, and the Reviewer's last Turn adds `complete_stage` and `approved` after its native review.

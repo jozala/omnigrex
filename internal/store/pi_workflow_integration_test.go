@@ -185,72 +185,15 @@ func TestPiControlledWorkflow(t *testing.T) {
 		f.requireStageCompleted(t, developer)
 	})
 
+	// V6 (plan section 6.6): the configurable coordinator drives the
+	// clarification paths (pi_gate_clarification_integration_test.go).
 	for _, largeHistory := range []bool{false, true} {
 		name := "clarification"
 		if largeHistory {
 			name = "clarification-large-history"
 		}
 		t.Run(name, func(t *testing.T) {
-			f := newPiWorkflowFixture(t, "clarification")
-			for _, agentProfile := range []string{"developer", "reviewer"} {
-				var first piGateTurn
-				for round := 0; round < 3; round++ {
-					turn := f.submit(t, agentProfile, "CLARIFICATION")
-					if round == 0 {
-						first = turn
-					}
-					if turn.participant != first.participant {
-						t.Fatal("clarification replaced Participant or Session continuity")
-					}
-					f.runTurn(t)
-					f.requireCompleted(t, turn)
-					if largeHistory && round > 0 {
-						var reads int
-						if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name='get_collaboration_record' AND state='SUCCEEDED'`, turn.turnID).Scan(&reads); err != nil || reads == 0 {
-							t.Fatalf("bounded retrieval not exercised: %d %v", reads, err)
-						}
-						state := f.collaboration(t)
-						for _, input := range state.Inputs {
-							if input.DeliveredTo == turn.turnID && input.DeliveryPending {
-								t.Fatalf("real Pi reads did not durably deliver batch: %+v", input)
-							}
-						}
-					}
-					if round == 2 {
-						break
-					}
-					// The question ended the Turn: no Runtime Process is kept
-					// while the Session waits, and the Session admits the
-					// next Turn once the answer arrives.
-					f.requireRuntimeRemoved(t, turn)
-					state := f.collaboration(t)
-					if largeHistory && round == 0 {
-						// Seed durable, already-delivered historical fixture records. The actual next
-						// prompt must traverse Pi RPC and retrieve the new answer despite >1 MiB history.
-						if err := f.coordinator.UpdateCollaboration(f.ctx, func(state *collaboration.State) {
-							for i := 0; i < 20; i++ {
-								id := fmt.Sprintf("archive-%s-%d", agentProfile, i)
-								state.Assessments = append(state.Assessments, collaboration.Assessment{OriginOperationID: "historical-fixture", InputID: id, EvidenceIDs: []string{id}, Disposition: "unchanged", Explanation: "Already interpreted historical fixture context."})
-								state.Inputs = append(state.Inputs, collaboration.Input{ID: id, Kind: "steer", Body: strings.Repeat("old context ", 5500), Actor: collaboration.Actor{ID: "fixture-maintainer"}, Source: collaboration.Source{Channel: "qualification", ID: id}, ParticipantID: turn.participant.ID, DeliveredTo: turn.turnID, AcceptedAt: time.Now()})
-							}
-						}); err != nil {
-							t.Fatal(err)
-						}
-					}
-					if response, err := f.coordinator.Answer(f.ctx, state.Rounds[len(state.Rounds)-1].Reference, "Use option one."); err != nil || response == "" {
-						t.Fatal(response, err)
-					}
-				}
-			}
-			if f.github.openCalls != 1 || f.github.reviewCalls != 1 {
-				t.Fatalf("publication/review after clarification: opened=%d reviews=%d", f.github.openCalls, f.github.reviewCalls)
-			}
-			state := f.collaboration(t)
-			for _, agentProfile := range []string{"developer", "reviewer"} {
-				requireClarificationRejectionRound(t, state, f.participant(t, agentProfile))
-			}
-			t.Log("PASS: two question/answer rounds in each retained Developer/Reviewer Session, no Runtime Process while waiting, normal publication and native review")
-			t.Log("PASS: authoritative count admission, durable request and resolution rejections replayed through Pi, no invented interpretation origin, correction provenance")
+			newPiWorkflowFixture(t, "clarification").testClarification(t, largeHistory)
 		})
 	}
 
@@ -446,6 +389,11 @@ type piWorkflowFixture struct {
 	// the review Stage (V2), in the main loop.
 	reviewer *piGateTurn
 	bearers  observedBearers
+	// taken are the further Turns of the configurable coordinator that the
+	// gate took (V6: the continuations of waiting activations), and
+	// answers counts the maintainer's answers it posted.
+	taken   []string
+	answers int
 }
 
 // requireClarificationRejectionRound checks the rejection round that the
@@ -716,15 +664,6 @@ func (f *piWorkflowFixture) session(t *testing.T, participant testcoordinator.Pa
 		t.Fatal(err)
 	}
 	return session
-}
-
-func (f *piWorkflowFixture) collaboration(t *testing.T) collaboration.State {
-	t.Helper()
-	state, err := f.coordinator.Collaboration(f.ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return state
 }
 
 func (f *piWorkflowFixture) history(t *testing.T, participant testcoordinator.Participant) []byte {
@@ -1042,14 +981,18 @@ func (e workflowFixtureEngine) Create(ctx context.Context, _ execution.Request, 
 // it.
 //
 // workflow is the one Workflow Definition the repository holds: empty for
-// the walking skeleton piGateWorkflow, or piGateReviewWorkflow for the V2
+// the walking skeleton piGateWorkflow, piGateReviewWorkflow for the V2
 // development and review chain that the main loop runs on the configurable
-// coordinator.
+// coordinator, or piGateClarificationWorkflow for the V6 chain whose Stages
+// may wait for a human answer.
 type workflowQualificationProfiles struct{ head, maxSteps, workflow string }
 
 func (p workflowQualificationProfiles) workflowFile() (path, content string) {
 	if p.workflow == piGateReviewWorkflow {
 		return piGateReviewWorkflowPath, piGateReviewDefinition
+	}
+	if p.workflow == piGateClarificationWorkflow {
+		return piGateClarificationWorkflowPath, piGateClarificationDefinition
 	}
 	return piGateWorkflowPath, piGateDefinition
 }
