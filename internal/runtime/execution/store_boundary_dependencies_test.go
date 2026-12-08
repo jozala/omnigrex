@@ -34,6 +34,8 @@ const storeBoundaryModule = "github.com/jozala/omnigrex/"
 var storeBoundaryBindings = map[string]string{
 	"internal/store": "the PostgreSQL bindings themselves, their migrations, PostgreSQL test support, and the test-only coordinator of the Pi gates",
 	"cmd/omnigrex":   "the composition root wires the PostgreSQL bindings to the surviving ports",
+	"internal/scenario/postgrestarget": "scenario test support: the configurable coordinator composed on the PostgreSQL bindings as cmd/omnigrex composes it, " +
+		"so V1's scenarios run on PostgreSQL",
 }
 
 // storeBoundarySurvivors are the surviving components that must reach
@@ -133,6 +135,9 @@ func TestStoreBoundaryClassifiesBindingsAndSurvivors(t *testing.T) {
 		{"internal/store/migrations", true},
 		{"internal/store/testcoordinator", true},
 		{"cmd/omnigrex", true},
+		{"internal/scenario/postgrestarget", true},
+		{"internal/scenario/configurabletarget", false},
+		{"internal/scenario/memorytarget", false},
 		{"cmd/omnigrex-environment", false},
 		{"internal/storeish", false},
 		{"internal/github/webhook", false},
