@@ -50,91 +50,11 @@ if [ -n "$orphans" ]; then
   exit 1
 fi
 
-# Functions that production does not reach yet, because the slice that
-# composes them into the production coordinator has not landed. Each is
-# reached from the tests named in reserved_roots, which the second pass
-# below proves, so nothing truly dead is exempt; an entry that production
-# reaches, or that those tests do not reach, fails the gate. One entry per
-# line: the slice that composes it, the file, then the reported function.
-#
-# V6, the clarification group: the clarification capabilities
-# (internal/mcp/clarification) and the collaboration publication and
-# rejection helpers they use (internal/collaboration). No production
-# gateway serves a clarification tool until V6 composes the clarification
-# group with its coordinator ports; until then the gateway fixtures
-# (mcptest) and the test-only coordinator's Pi gates compose them.
-reserved='V6 internal/collaboration/publication.go Publication.Publish
-V6 internal/collaboration/publication.go Publication.Reconcile
-V6 internal/collaboration/publication.go Publication.freeze
-V6 internal/collaboration/request_validation.go IsRequestRejection
-V6 internal/collaboration/results.go ResolutionRejectionResult
-V6 internal/mcp/clarification/clarification.go ScopeOf
-V6 internal/mcp/clarification/clarification.go Capabilities
-V6 internal/mcp/clarification/clarification.go PublicationArtifacts
-V6 internal/mcp/clarification/clarification.go WorkflowMutationMetadata
-V6 internal/mcp/clarification/clarification.go recordTool.Definition
-V6 internal/mcp/clarification/clarification.go recordTool.Execute
-V6 internal/mcp/clarification/clarification.go workflowMutation.PlanMutation
-V6 internal/mcp/clarification/clarification.go workflowMutation.RestoreMutationReplay
-V6 internal/mcp/clarification/clarification.go requestTool.Definition
-V6 internal/mcp/clarification/clarification.go requestTool.BindDefinition
-V6 internal/mcp/clarification/clarification.go requestTool.PrepareArguments
-V6 internal/mcp/clarification/clarification.go requestTool.PlanMutation
-V6 internal/mcp/clarification/clarification.go requestTool.RestoreMutationReplay
-V6 internal/mcp/clarification/clarification.go requestTool.ReservedArguments
-V6 internal/mcp/clarification/clarification.go requestTool.FailureRecordMessage
-V6 internal/mcp/clarification/clarification.go requestTool.Execute
-V6 internal/mcp/clarification/clarification.go assessTool.Definition
-V6 internal/mcp/clarification/clarification.go assessTool.Execute
-V6 internal/mcp/clarification/clarification.go resolveTool.Definition
-V6 internal/mcp/clarification/clarification.go resolveTool.Execute
-V6 internal/mcp/clarification/reconcile.go recoveryOwner
-V6 internal/mcp/clarification/reconcile.go RecoveryLedgerOf
-V6 internal/mcp/clarification/reconcile.go found
-V6 internal/mcp/clarification/reconcile.go unresolved
-V6 internal/mcp/clarification/reconcile.go requestTool.ReconcileMutation
-V6 internal/mcp/clarification/reconcile.go resolveTool.ReconcileMutation
-V6 internal/mcp/clarification/reconcile.go assessTool.ReconcileMutation'
-# The second pass roots: the MCP gateway tests, which compose the
-# clarification group through mcptest, and the store's integration tests,
-# whose Pi gates and collaboration tests drive it through the test-only
-# coordinator.
-reserved_roots='./internal/mcp ./internal/store'
-
 if ! output="$("$@" $roots)"; then
   exit 1
 fi
-if ! rooted="$("$@" -test -tags integration -filter 'github.com/jozala/omnigrex/internal/' $reserved_roots)"; then
-  exit 1
-fi
 
-reported() {
-  printf '%s\n' "$2" | awk -v file="$1" -v name="$3" '
-    { split($1, location, ":"); if (location[1] == file && $0 ~ ": unreachable func: " && substr($0, index($0, ": unreachable func: ") + 20) == name) found = 1 }
-    END { exit found ? 0 : 1 }'
-}
-stale=''
-remaining="$output"
-while read -r slice file name; do
-  if ! reported "$file" "$output" "$name"; then
-    stale="$stale
-production reaches reserved $file $name; remove it from the $slice reserved list"
-  fi
-  if reported "$file" "$rooted" "$name"; then
-    stale="$stale
-nothing reaches reserved $file $name from $reserved_roots; delete it"
-  fi
-  remaining="$(printf '%s\n' "$remaining" | awk -v file="$file" -v name="$name" '
-    { split($1, location, ":"); if (!(location[1] == file && substr($0, index($0, ": unreachable func: ") + 20) == name)) print }')"
-done <<EOF_RESERVED
-$reserved
-EOF_RESERVED
-if [ -n "$stale" ]; then
-  printf '%s\n' "$stale" | sed '/^$/d'
-  exit 1
-fi
-
-unexpected="$(printf '%s\n' "$remaining" | grep -Ev '^(internal/turnexecution/execution_worker\.go:[0-9]+:[0-9]+: unreachable func: (ExecutionWorkerConfig|ExecutionWorker)\.(String|GoString))?$' || true)"
+unexpected="$(printf '%s\n' "$output" | grep -Ev '^(internal/turnexecution/execution_worker\.go:[0-9]+:[0-9]+: unreachable func: (ExecutionWorkerConfig|ExecutionWorker)\.(String|GoString))?$' || true)"
 if [ -n "$unexpected" ]; then
   printf '%s\n' "$unexpected"
   exit 1
