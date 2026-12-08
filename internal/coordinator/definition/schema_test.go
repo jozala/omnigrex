@@ -109,13 +109,31 @@ func schemaCorpus() map[string]schemaCase {
 		"empty outcomes":            {content: strings.Split(walkingSkeleton, "    outcomes:\n")[0] + "    outcomes: {}\n"},
 		"invalid outcome name":      {content: replace("      published:\n", "      Published:\n")},
 		"outcome without kind":      {content: replace("        kind: change_proposal_published\n", "")},
-		"unregistered outcome kind": {content: replace("kind: change_proposal_published", "kind: review_approved")},
-		"outcome actions":           {content: walkingSkeleton + "        actions: [{ omnigrex_event: proposal.published }]\n"},
+		"unregistered outcome kind": {content: replace("kind: change_proposal_published", "kind: review_changes_requested")},
+		"outcome actions":           {content: walkingSkeleton + "        actions: [{ omnigrex_event: proposal.published }]\n", valid: true},
 		"non-boolean ends_attempt":  {content: replace("ends_attempt: true", "ends_attempt: \"true\"")},
 		"event that nothing emits":  {content: replace("omnigrex_event: workflow.started", "omnigrex_event: proposal.published"), semantic: true},
-		// No V1 trigger provides a Change Proposal, so the schema does not
-		// offer the input source either (C8).
-		"change_proposal input": {content: replace("inputs: [issue]", "inputs: [change_proposal]")},
+		// workflow.started provides no Change Proposal; V2 offers the input
+		// source to Stages whose trigger provides one (Q17), so only the
+		// semantic rule rejects it here.
+		"change_proposal input": {content: replace("inputs: [issue]", "inputs: [change_proposal]"), semantic: true},
+		// V2 (v2_test.go): the review chain, hooks, Stage status labels, and
+		// actions, and what V2 still rejects.
+		"review chain":                 {content: reviewChain, valid: true},
+		"on_start hook":                {content: replace("    profile: developer\n", "    profile: developer\n    on_start: [{ github_label_add: omnigrex:developing }]\n"), valid: true},
+		"status label":                 {content: replace("    profile: developer\n", "    profile: developer\n    status_label: omnigrex:developing\n"), valid: true},
+		"every action kind":            {content: walkingSkeleton + "        actions:\n          - github_label_add: work:done\n          - github_label_remove: work:started\n          - github_comment: The work is done.\n          - omnigrex_event: work.done\n", valid: true},
+		"empty actions":                {content: walkingSkeleton + "        actions: []\n"},
+		"unregistered action":          {content: walkingSkeleton + "        actions: [{ github_close: true }]\n"},
+		"action with two kinds":        {content: walkingSkeleton + "        actions: [{ github_label_add: a, github_label_remove: b }]\n"},
+		"empty label action":           {content: walkingSkeleton + "        actions: [{ github_label_add: \"\" }]\n"},
+		"empty comment action":         {content: walkingSkeleton + "        actions: [{ github_comment: \"\" }]\n"},
+		"invalid emitted event":        {content: walkingSkeleton + "        actions: [{ omnigrex_event: Done }]\n"},
+		"ignore_failure":               {content: walkingSkeleton + "        actions: [{ github_comment: Done., ignore_failure: true }]\n"},
+		"non-string status label":      {content: replace("    profile: developer\n", "    profile: developer\n    status_label: [omnigrex:developing]\n")},
+		"on_handoff hook":              {content: replace("    profile: developer\n", "    profile: developer\n    on_handoff: [{ github_comment: Handed off. }]\n")},
+		"event input of an event":      {content: strings.Replace(reviewChain, "inputs: [issue, change_proposal, event]", "inputs: [event]", 1), valid: true},
+		"review subscribed to nothing": {content: strings.Replace(reviewChain, "omnigrex_event: proposal.published\n    outcomes", "omnigrex_event: proposal.ready\n    outcomes", 1), semantic: true},
 	}
 }
 
@@ -154,9 +172,10 @@ func TestSchemaAndValidatorFollowTheOutcomeKindRegistry(t *testing.T) {
 	}
 }
 
-// Every registered trigger kind is a member name of the schema, and no
-// unregistered trigger or action kind of the plan is. V1 registers no
-// action, so the schema offers no actions member (C8).
+// Every registered trigger and action kind is a member name of the schema,
+// and no unregistered trigger or action kind of the plan is. V2 registers
+// the first actions, so the schema offers outcome actions and the on_start
+// hook, and still no member of a construct no merged slice implements.
 func TestSchemaNamesExactlyTheRegisteredTriggersAndActions(t *testing.T) {
 	schema := generatedSchema(t)
 	members := map[string]bool{}
@@ -168,7 +187,7 @@ func TestSchemaNamesExactlyTheRegisteredTriggersAndActions(t *testing.T) {
 		}
 	})
 	registered := definition.Registered()
-	kinds := slices.Clone(registered.Triggers)
+	kinds := append(slices.Clone(registered.Triggers), registered.Actions...)
 	for _, name := range kinds {
 		if !members[name] {
 			t.Errorf("registered kind %s is not in the schema", name)
@@ -179,8 +198,15 @@ func TestSchemaNamesExactlyTheRegisteredTriggersAndActions(t *testing.T) {
 			t.Errorf("the schema names %s, which no registry holds", name)
 		}
 	}
-	if members["actions"] {
-		t.Error("the schema has an actions member, but V1 registers no action")
+	for _, name := range []string{"actions", "on_start", "status_label"} {
+		if !members[name] {
+			t.Errorf("the schema has no %s member, which V2 implements", name)
+		}
+	}
+	for _, name := range []string{"ignore_failure", "on_handoff", "on_cancel", "on_limit_exhausted", "reactivates", "max_activations_per_attempt"} {
+		if members[name] {
+			t.Errorf("the schema names %s, which no merged slice implements", name)
+		}
 	}
 }
 
@@ -200,7 +226,7 @@ func TestEveryRegisteredKindHasItsOwnFile(t *testing.T) {
 	}
 	registered := definition.Registered()
 	for registry, names := range map[string][]string{
-		"Stage kind": registered.StageKinds, "trigger": registered.Triggers, "outcome kind": registered.OutcomeKinds,
+		"Stage kind": registered.StageKinds, "trigger": registered.Triggers, "outcome kind": registered.OutcomeKinds, "action": registered.Actions,
 	} {
 		for _, name := range names {
 			if len(files[name]) != 1 {
