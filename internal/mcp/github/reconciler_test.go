@@ -11,8 +11,7 @@ import (
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/publication"
-	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/workflow"
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
 
@@ -29,15 +28,15 @@ func TestProductionReconcilerFindsExactCommentArtifactUsingReservationIdentity(t
 	}}
 	reconciler := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{})
 	mutation := mcptest.ReconciliationMutation(mcp.ToolCommentOnIssue, `{"operation_id":"caller-key","body":"Visible update"}`)
-	mutation.ExternalResourceID = "9123:456"
-	mutation.State = store.MutationSucceeded
+	mutation.Metadata.ExternalResourceID = "9123:456"
+	mutation.State = mcp.MutationSucceeded
 
 	result, err := reconciler.Reconcile(context.Background(), mcptest.ReconciliationContext(), mutation)
 	if err != nil {
 		t.Fatalf("Reconcile() error = %v", err)
 	}
-	if result.Disposition != mcp.ReconciliationFound || result.Outcome.State != store.MutationSucceeded ||
-		string(result.Outcome.Result) != `{"comment_id":701,"node_id":"IC_701","html_url":"https://github.test/acme/widgets/issues/12#issuecomment-701"}` {
+	if result.Disposition != mcp.ReconciliationFound ||
+		string(result.Result) != `{"comment_id":701,"node_id":"IC_701","html_url":"https://github.test/acme/widgets/issues/12#issuecomment-701"}` {
 		t.Fatalf("Reconcile() = %#v", result)
 	}
 	if api.IssueNumber != 12 || api.Credential != "developer-secret" {
@@ -61,15 +60,15 @@ func TestProductionReconcilerFindsSignedCommentFromPersistedSignature(t *testing
 		}}
 		reconciler := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{})
 		mutation := mcptest.ReconciliationMutation(mcp.ToolCommentOnIssue, reservation)
-		mutation.ExternalResourceID = "9123:456"
-		mutation.State = store.MutationSucceeded
+		mutation.Metadata.ExternalResourceID = "9123:456"
+		mutation.State = mcp.MutationSucceeded
 
 		result, err := reconciler.Reconcile(context.Background(), mcptest.ReconciliationContext(), mutation)
 		if err != nil {
 			t.Fatalf("Reconcile() error = %v", err)
 		}
-		if result.Disposition != mcp.ReconciliationFound || result.Outcome.State != store.MutationSucceeded ||
-			string(result.Outcome.Result) != `{"comment_id":701,"node_id":"IC_701","html_url":"https://github.test/acme/widgets/issues/12#issuecomment-701"}` {
+		if result.Disposition != mcp.ReconciliationFound ||
+			string(result.Result) != `{"comment_id":701,"node_id":"IC_701","html_url":"https://github.test/acme/widgets/issues/12#issuecomment-701"}` {
 			t.Fatalf("Reconcile() = %#v", result)
 		}
 	})
@@ -80,8 +79,8 @@ func TestProductionReconcilerFindsSignedCommentFromPersistedSignature(t *testing
 		}}
 		reconciler := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{})
 		mutation := mcptest.ReconciliationMutation(mcp.ToolCommentOnIssue, reservation)
-		mutation.ExternalResourceID = "9123:456"
-		mutation.State = store.MutationSucceeded
+		mutation.Metadata.ExternalResourceID = "9123:456"
+		mutation.State = mcp.MutationSucceeded
 
 		result, err := reconciler.Reconcile(context.Background(), mcptest.ReconciliationContext(), mutation)
 		if err != nil {
@@ -101,10 +100,10 @@ func TestProductionReconcilerUsesDeveloperCredentialsForReviewerPullRequestComme
 	}}}
 	reconciler := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{})
 	reconciliation := mcptest.ReconciliationContext()
-	reconciliation.Role = workflow.RoleReviewer
+	reconciliation.Role = role.Reviewer
 	mutation := mcptest.ReconciliationMutation(mcp.ToolCommentOnPullRequest, `{"operation_id":"caller-key","body":"Reviewer update"}`)
-	mutation.ExternalResourceID = "9123:654"
-	mutation.State = store.MutationSucceeded
+	mutation.Metadata.ExternalResourceID = "9123:654"
+	mutation.State = mcp.MutationSucceeded
 
 	result, err := reconciler.Reconcile(context.Background(), reconciliation, mutation)
 	if err != nil || result.Disposition != mcp.ReconciliationFound {
@@ -128,14 +127,14 @@ func TestProductionReconcilerFindsExactPullRequestAndReviewArtifacts(t *testing.
 		}}}
 		reconciler := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{})
 		mutation := mcptest.ReconciliationMutation(mcp.ToolOpenPR, `{"operation_id":"caller-open","title":"Implement it","body":"Description"}`)
-		mutation.ExternalResourceID = "9123:omnigrex/issue-12:main"
-		mutation.State = store.MutationSucceeded
+		mutation.Metadata.ExternalResourceID = "9123:omnigrex/issue-12:main"
+		mutation.State = mcp.MutationSucceeded
 
 		result, err := reconciler.Reconcile(context.Background(), reconciliation, mutation)
 		if err != nil || result.Disposition != mcp.ReconciliationFound {
 			t.Fatalf("Reconcile(open_pr) = (%#v, %v)", result, err)
 		}
-		evidence, err := publication.DecodeOpenResult(result.Outcome.Result)
+		evidence, err := publication.DecodeOpenResult(result.Result)
 		want := publication.OpenResult{Version: 1, PullRequestID: 654, NodeID: "PR_654", Number: 23, HTMLURL: "https://github.test/acme/widgets/pull/23", HeadSHA: mcptest.HeadSHA, RepositoryID: 9123, RepositoryOwner: "acme", RepositoryName: "widgets", BaseRef: "main", BaseSHA: "1123456789abcdef0123456789abcdef01234567", HeadRef: "omnigrex/issue-12", Status: "CLOSED"}
 		if err != nil || evidence != want {
 			t.Fatalf("recovered open evidence = %#v, %v; want %#v", evidence, err, want)
@@ -146,7 +145,7 @@ func TestProductionReconcilerFindsExactPullRequestAndReviewArtifacts(t *testing.
 	})
 
 	t.Run("submitted review", func(t *testing.T) {
-		reconciliation.Role = workflow.RoleReviewer
+		reconciliation.Role = role.Reviewer
 		reconciliation.ReviewerActorID = 91
 		api := &mcptest.ReconciliationGitHub{Reviews: []githubapi.Review{{
 			ID: 801, NodeID: "PRR_801", State: "CHANGES_REQUESTED", Body: "Fix this\n\n" + marker,
@@ -155,12 +154,12 @@ func TestProductionReconcilerFindsExactPullRequestAndReviewArtifacts(t *testing.
 		}}}
 		reconciler := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{})
 		mutation := mcptest.ReconciliationMutation(mcp.ToolSubmitReview, `{"operation_id":"caller-review","event":"REQUEST_CHANGES","body":"Fix this","comments":[]}`)
-		mutation.ExternalResourceID = "9123:654"
-		mutation.State = store.MutationSucceeded
+		mutation.Metadata.ExternalResourceID = "9123:654"
+		mutation.State = mcp.MutationSucceeded
 
 		result, err := reconciler.Reconcile(context.Background(), reconciliation, mutation)
 		if err != nil || result.Disposition != mcp.ReconciliationFound ||
-			string(result.Outcome.Result) != `{"review_id":801,"node_id":"PRR_801","state":"CHANGES_REQUESTED","commit_id":"0123456789abcdef0123456789abcdef01234567","actor_id":91,"html_url":"https://github.test/acme/widgets/pull/23#pullrequestreview-801"}` {
+			string(result.Result) != `{"review_id":801,"node_id":"PRR_801","state":"CHANGES_REQUESTED","commit_id":"0123456789abcdef0123456789abcdef01234567","actor_id":91,"html_url":"https://github.test/acme/widgets/pull/23#pullrequestreview-801"}` {
 			t.Fatalf("Reconcile(submit_review) = (%#v, %v)", result, err)
 		}
 		if api.ReviewNumber != 23 || api.Credential != "reviewer-secret" {
@@ -183,7 +182,7 @@ func TestProductionReconcilerVerifiesReservedInlineComments(t *testing.T) {
 		}
 	}
 	reconciliation := mcptest.ReconciliationContext()
-	reconciliation.Role = workflow.RoleReviewer
+	reconciliation.Role = role.Reviewer
 	reconciliation.ReviewerActorID = 91
 	reservation := func(signed bool) string {
 		request := `{"operation_id":"caller-review","event":"REQUEST_CHANGES","body":"Fix this","comments":[{"path":"review.go","line":12,"side":"RIGHT","body":"added"}]}`
@@ -214,8 +213,8 @@ func TestProductionReconcilerVerifiesReservedInlineComments(t *testing.T) {
 		}
 		reconciler := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{})
 		mutation := mcptest.ReconciliationMutation(mcp.ToolSubmitReview, reservation(signed))
-		mutation.ExternalResourceID = "9123:654"
-		mutation.State = store.MutationSucceeded
+		mutation.Metadata.ExternalResourceID = "9123:654"
+		mutation.State = mcp.MutationSucceeded
 
 		result, err := reconciler.Reconcile(context.Background(), reconciliation, mutation)
 		if err != nil {
@@ -249,7 +248,7 @@ func TestProductionReconcilerVerifiesReservedInlineComments(t *testing.T) {
 }
 
 func TestProductionReconcilerRecoversMutationsForRoleRemovedFromPolicyCatalog(t *testing.T) {
-	const retiredRole workflow.Role = "RETIRED_REVIEWER"
+	const retiredRole role.ID = "RETIRED_REVIEWER"
 	marker := mcptest.ReconciliationMarker(t, mcptest.ReconciliationMutationID)
 
 	t.Run("orchestrator-authority operation", func(t *testing.T) {
@@ -260,7 +259,7 @@ func TestProductionReconcilerRecoversMutationsForRoleRemovedFromPolicyCatalog(t 
 		reconciliation := mcptest.ReconciliationContext()
 		reconciliation.Role = retiredRole
 		mutation := mcptest.ReconciliationMutation(mcp.ToolCommentOnIssue, `{"operation_id":"retired-comment","body":"Retired update"}`)
-		mutation.ExternalResourceID = "9123:456"
+		mutation.Metadata.ExternalResourceID = "9123:456"
 
 		result, err := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{}).Reconcile(context.Background(), reconciliation, mutation)
 		if err != nil || result.Disposition != mcp.ReconciliationFound || api.Credential != "developer-secret" {
@@ -277,7 +276,7 @@ func TestProductionReconcilerRecoversMutationsForRoleRemovedFromPolicyCatalog(t 
 		reconciliation := mcptest.ReconciliationContext()
 		reconciliation.Role = retiredRole
 		mutation := mcptest.ReconciliationMutation(mcp.ToolSubmitReview, `{"operation_id":"retired-review","event":"APPROVE","body":"","comments":[]}`)
-		mutation.ExternalResourceID = "9123:654"
+		mutation.Metadata.ExternalResourceID = "9123:654"
 
 		result, err := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{}).Reconcile(context.Background(), reconciliation, mutation)
 		if err != nil || result.Disposition != mcp.ReconciliationFound || api.Credential != "reviewer-secret" {
@@ -299,11 +298,11 @@ func TestProductionReconcilerFindsTurnScopedArtifactsAfterProposalHeadAdvances(t
 			Base: githubapi.PullRequestBranch{Ref: "main", SHA: mcptest.HeadSHA},
 		}}}
 		mutation := mcptest.ReconciliationMutation(mcp.ToolOpenPR, `{"operation_id":"caller-open","title":"Implement it","body":"Description"}`)
-		mutation.ExternalResourceID = "9123:omnigrex/issue-12:main"
+		mutation.Metadata.ExternalResourceID = "9123:omnigrex/issue-12:main"
 
 		result, err := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{}).Reconcile(context.Background(), reconciliation, mutation)
 		if err != nil || result.Disposition != mcp.ReconciliationFound ||
-			!strings.Contains(string(result.Outcome.Result), `"head_sha":"`+mcptest.HeadSHA+`"`) {
+			!strings.Contains(string(result.Result), `"head_sha":"`+mcptest.HeadSHA+`"`) {
 			t.Fatalf("Reconcile(open_pr) = (%#v, %v)", result, err)
 		}
 	})
@@ -314,7 +313,7 @@ func TestProductionReconcilerFindsTurnScopedArtifactsAfterProposalHeadAdvances(t
 			HTMLURL: "https://github.test/acme/widgets/pull/23#issuecomment-702",
 		}}}
 		mutation := mcptest.ReconciliationMutation(mcp.ToolCommentOnPullRequest, `{"operation_id":"caller-comment","body":"Update"}`)
-		mutation.ExternalResourceID = "9123:654"
+		mutation.Metadata.ExternalResourceID = "9123:654"
 
 		result, err := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{}).Reconcile(context.Background(), reconciliation, mutation)
 		if err != nil || result.Disposition != mcp.ReconciliationFound {
@@ -324,7 +323,7 @@ func TestProductionReconcilerFindsTurnScopedArtifactsAfterProposalHeadAdvances(t
 
 	t.Run("submitted review", func(t *testing.T) {
 		reviewContext := reconciliation
-		reviewContext.Role = workflow.RoleReviewer
+		reviewContext.Role = role.Reviewer
 		reviewContext.ReviewerActorID = 91
 		api := &mcptest.ReconciliationGitHub{Reviews: []githubapi.Review{{
 			ID: 801, NodeID: "PRR_801", State: "APPROVED", Body: "Looks good\n\n" + marker,
@@ -332,7 +331,7 @@ func TestProductionReconcilerFindsTurnScopedArtifactsAfterProposalHeadAdvances(t
 			HTMLURL: "https://github.test/acme/widgets/pull/23#pullrequestreview-801",
 		}}}
 		mutation := mcptest.ReconciliationMutation(mcp.ToolSubmitReview, `{"operation_id":"caller-review","event":"APPROVE","body":"Looks good","comments":[]}`)
-		mutation.ExternalResourceID = "9123:654"
+		mutation.Metadata.ExternalResourceID = "9123:654"
 
 		result, err := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{}).Reconcile(context.Background(), reviewContext, mutation)
 		if err != nil || result.Disposition != mcp.ReconciliationFound {
@@ -342,12 +341,12 @@ func TestProductionReconcilerFindsTurnScopedArtifactsAfterProposalHeadAdvances(t
 
 	t.Run("review request", func(t *testing.T) {
 		mutation := mcptest.ReconciliationMutation(mcp.ToolRequestReview, `{"operation_id":"caller-request-review","summary":"Ready"}`)
-		mutation.ExternalService = "omnigrex"
-		mutation.ExternalResourceID = "9123:omnigrex/issue-12"
+		mutation.Metadata.ExternalService = "omnigrex"
+		mutation.Metadata.ExternalResourceID = "9123:omnigrex/issue-12"
 
 		result, err := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{}, &mcptest.ReconciliationPublications{}).Reconcile(context.Background(), reconciliation, mutation)
 		if err != nil || result.Disposition != mcp.ReconciliationFound ||
-			!strings.Contains(string(result.Outcome.Result), `"head_sha":"`+mcptest.HeadSHA+`"`) {
+			!strings.Contains(string(result.Result), `"head_sha":"`+mcptest.HeadSHA+`"`) {
 			t.Fatalf("Reconcile(request_review) = (%#v, %v)", result, err)
 		}
 	})
@@ -361,9 +360,9 @@ func TestProductionReconcilerOpenPullRequestRequiresPersistedExactBase(t *testin
 		Head: githubapi.PullRequestBranch{Ref: "omnigrex/issue-12", SHA: mcptest.HeadSHA},
 		Base: githubapi.PullRequestBranch{Ref: "main", SHA: mcptest.HeadSHA},
 	}
-	newMutation := func(resource string) store.MutationReservation {
+	newMutation := func(resource string) mcpgithub.PublicationRecord {
 		mutation := mcptest.ReconciliationMutation(mcp.ToolOpenPR, `{"operation_id":"caller-open","title":"Implement it","body":"Description"}`)
-		mutation.ExternalResourceID = resource
+		mutation.Metadata.ExternalResourceID = resource
 		return mutation
 	}
 
@@ -425,7 +424,7 @@ func TestProductionReconcilerOpenPullRequestRequiresPersistedExactBase(t *testin
 
 func TestProductionReconcilerBootstrapsReviewerActorFromOneExactReview(t *testing.T) {
 	reconciliation := mcptest.ReconciliationContext()
-	reconciliation.Role = workflow.RoleReviewer
+	reconciliation.Role = role.Reviewer
 	reconciliation.ReviewerActorID = 0
 	marker := mcptest.ReconciliationMarker(t, mcptest.ReconciliationMutationID)
 	api := &mcptest.ReconciliationGitHub{Reviews: []githubapi.Review{{
@@ -435,18 +434,18 @@ func TestProductionReconcilerBootstrapsReviewerActorFromOneExactReview(t *testin
 	}}}
 	reconciler := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{})
 	mutation := mcptest.ReconciliationMutation(mcp.ToolSubmitReview, `{"operation_id":"caller-review","event":"REQUEST_CHANGES","body":"Fix this","comments":[]}`)
-	mutation.ExternalResourceID = "9123:654"
+	mutation.Metadata.ExternalResourceID = "9123:654"
 
 	result, err := reconciler.Reconcile(context.Background(), reconciliation, mutation)
-	if err != nil || result.Disposition != mcp.ReconciliationFound || result.Outcome.State != store.MutationSucceeded ||
-		!strings.Contains(string(result.Outcome.Result), `"actor_id":91`) {
+	if err != nil || result.Disposition != mcp.ReconciliationFound ||
+		!strings.Contains(string(result.Result), `"actor_id":91`) {
 		t.Fatalf("Reconcile(submit_review) = (%#v, %v)", result, err)
 	}
 }
 
 func TestProductionReconcilerLeavesReviewerActorBootstrapConflictsUnresolved(t *testing.T) {
 	reconciliation := mcptest.ReconciliationContext()
-	reconciliation.Role = workflow.RoleReviewer
+	reconciliation.Role = role.Reviewer
 	reconciliation.ReviewerActorID = 0
 	marker := mcptest.ReconciliationMarker(t, mcptest.ReconciliationMutationID)
 	exactReview := githubapi.Review{
@@ -455,7 +454,7 @@ func TestProductionReconcilerLeavesReviewerActorBootstrapConflictsUnresolved(t *
 		HTMLURL: "https://github.test/acme/widgets/pull/23#pullrequestreview-801",
 	}
 	mutation := mcptest.ReconciliationMutation(mcp.ToolSubmitReview, `{"operation_id":"caller-review","event":"REQUEST_CHANGES","body":"Fix this","comments":[]}`)
-	mutation.ExternalResourceID = "9123:654"
+	mutation.Metadata.ExternalResourceID = "9123:654"
 
 	for name, reviews := range map[string][]githubapi.Review{
 		"duplicate": {exactReview, exactReview},
@@ -469,7 +468,7 @@ func TestProductionReconcilerLeavesReviewerActorBootstrapConflictsUnresolved(t *
 			result, err := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{Reviews: reviews}, &mcptest.ReconciliationPublications{}).Reconcile(
 				context.Background(), reconciliation, mutation,
 			)
-			if err != nil || result.Disposition != mcp.ReconciliationUnresolved || result.Outcome.State != "" {
+			if err != nil || result.Disposition != mcp.ReconciliationUnresolved || len(result.Result) != 0 || result.LastError != "" {
 				t.Fatalf("Reconcile(submit_review) = (%#v, %v)", result, err)
 			}
 		})
@@ -478,7 +477,7 @@ func TestProductionReconcilerLeavesReviewerActorBootstrapConflictsUnresolved(t *
 
 func TestProductionReconcilerLeavesReviewUnresolvedForDifferentReviewerActor(t *testing.T) {
 	reconciliation := mcptest.ReconciliationContext()
-	reconciliation.Role = workflow.RoleReviewer
+	reconciliation.Role = role.Reviewer
 	reconciliation.ReviewerActorID = 92
 	marker := mcptest.ReconciliationMarker(t, mcptest.ReconciliationMutationID)
 	api := &mcptest.ReconciliationGitHub{Reviews: []githubapi.Review{{
@@ -488,10 +487,10 @@ func TestProductionReconcilerLeavesReviewUnresolvedForDifferentReviewerActor(t *
 	}}}
 	reconciler := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{})
 	mutation := mcptest.ReconciliationMutation(mcp.ToolSubmitReview, `{"operation_id":"caller-review","event":"REQUEST_CHANGES","body":"Fix this","comments":[]}`)
-	mutation.ExternalResourceID = "9123:654"
+	mutation.Metadata.ExternalResourceID = "9123:654"
 
 	result, err := reconciler.Reconcile(context.Background(), reconciliation, mutation)
-	if err != nil || result.Disposition != mcp.ReconciliationUnresolved || result.Outcome.State != "" {
+	if err != nil || result.Disposition != mcp.ReconciliationUnresolved || len(result.Result) != 0 || result.LastError != "" {
 		t.Fatalf("Reconcile(submit_review) = (%#v, %v)", result, err)
 	}
 }
@@ -504,13 +503,13 @@ func TestProductionReconcilerReconcilesPublicationAndInternalMutations(t *testin
 		}}
 		reconciler := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{}, publications)
 		mutation := mcptest.ReconciliationMutation(mcp.ToolPublishChanges, `{"operation_id":"caller-publish","message":"Publish"}`)
-		mutation.ExternalService = "git"
-		mutation.ExternalResourceID = "9123:omnigrex/issue-12"
-		mutation.State = store.MutationSucceeded
+		mutation.Metadata.ExternalService = "git"
+		mutation.Metadata.ExternalResourceID = "9123:omnigrex/issue-12"
+		mutation.State = mcp.MutationSucceeded
 
 		result, err := reconciler.Reconcile(context.Background(), reconciliation, mutation)
 		if err != nil || result.Disposition != mcp.ReconciliationFound ||
-			string(result.Outcome.Result) != `{"head":"2123456789abcdef0123456789abcdef01234567","branch":"omnigrex/issue-12","changed":true}` {
+			string(result.Result) != `{"head":"2123456789abcdef0123456789abcdef01234567","branch":"omnigrex/issue-12","changed":true}` {
 			t.Fatalf("Reconcile(publish_changes) = (%#v, %v)", result, err)
 		}
 		input := publications.Input
@@ -528,13 +527,13 @@ func TestProductionReconcilerReconcilesPublicationAndInternalMutations(t *testin
 		}}
 		reconciler := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{}, publications)
 		mutation := mcptest.ReconciliationMutation(mcp.ToolPublishChanges, `{"operation_id":"caller-publish"}`)
-		mutation.ExternalService = "git"
-		mutation.ExternalResourceID = "9123:omnigrex/issue-12"
-		mutation.State = store.MutationUnknown
+		mutation.Metadata.ExternalService = "git"
+		mutation.Metadata.ExternalResourceID = "9123:omnigrex/issue-12"
+		mutation.State = mcp.MutationUnknown
 		mutation.ProposedSHA = proposed
 		mutation.HistoryPublication = true
 		result, err := reconciler.Reconcile(context.Background(), reconciliation, mutation)
-		if err != nil || result.Disposition != mcp.ReconciliationFound || result.Outcome.State != store.MutationSucceeded ||
+		if err != nil || result.Disposition != mcp.ReconciliationFound ||
 			publications.Input.ProposedRevision != proposed || publications.Input.BaseRevision != mcptest.HeadSHA {
 			t.Fatalf("reconcile interrupted publication = (%#v, %#v, %v)", result, publications.Input, err)
 		}
@@ -548,14 +547,14 @@ func TestProductionReconcilerReconcilesPublicationAndInternalMutations(t *testin
 	t.Run("report blocked", func(t *testing.T) {
 		reconciler := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{}, &mcptest.ReconciliationPublications{})
 		mutation := mcptest.ReconciliationMutation(mcp.ToolReportBlocked, `{"operation_id":"caller-blocked","reason":"Unavailable","details":"External dependency"}`)
-		mutation.ExternalService = "omnigrex"
-		mutation.ExternalResourceID = "workflow-1"
-		mutation.ExpectedSHA = ""
-		mutation.State = store.MutationSucceeded
+		mutation.Metadata.ExternalService = "omnigrex"
+		mutation.Metadata.ExternalResourceID = "workflow-1"
+		mutation.Metadata.ExpectedSHA = ""
+		mutation.State = mcp.MutationSucceeded
 
 		result, err := reconciler.Reconcile(context.Background(), reconciliation, mutation)
 		if err != nil || result.Disposition != mcp.ReconciliationFound ||
-			string(result.Outcome.Result) != `{"outcome":"BLOCKED","reason":"Unavailable","details":"External dependency"}` {
+			string(result.Result) != `{"outcome":"BLOCKED","reason":"Unavailable","details":"External dependency"}` {
 			t.Fatalf("Reconcile(report_blocked) = (%#v, %v)", result, err)
 		}
 	})
@@ -564,9 +563,9 @@ func TestProductionReconcilerReconcilesPublicationAndInternalMutations(t *testin
 		reconciler := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{}, &mcptest.ReconciliationPublications{})
 		for _, request := range []string{`{"operation_id":"caller-blocked","reason":"Unavailable"}`, `{"operation_id":"caller-blocked","reason":"Unavailable","details":""}`} {
 			mutation := mcptest.ReconciliationMutation(mcp.ToolReportBlocked, request)
-			mutation.ExternalService, mutation.ExternalResourceID, mutation.ExpectedSHA = "omnigrex", "workflow-1", ""
+			mutation.Metadata.ExternalService, mutation.Metadata.ExternalResourceID, mutation.Metadata.ExpectedSHA = "omnigrex", "workflow-1", ""
 			result, err := reconciler.Reconcile(context.Background(), reconciliation, mutation)
-			if err != nil || string(result.Outcome.Result) != `{"outcome":"BLOCKED","reason":"Unavailable"}` {
+			if err != nil || string(result.Result) != `{"outcome":"BLOCKED","reason":"Unavailable"}` {
 				t.Fatalf("legacy recovery changed omitted fields: %#v, %v", result, err)
 			}
 		}
@@ -575,11 +574,11 @@ func TestProductionReconcilerReconcilesPublicationAndInternalMutations(t *testin
 	t.Run("report blocked with context", func(t *testing.T) {
 		reconciler := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{}, &mcptest.ReconciliationPublications{})
 		mutation := mcptest.ReconciliationMutation(mcp.ToolReportBlocked, `{"operation_id":"caller-blocked","reason":"Unavailable","context":{"explanation":"First paragraph.\n\n- Action","evidence":"Flexible evidence"}}`)
-		mutation.ExternalService = "omnigrex"
-		mutation.ExternalResourceID = "workflow-1"
-		mutation.ExpectedSHA = ""
+		mutation.Metadata.ExternalService = "omnigrex"
+		mutation.Metadata.ExternalResourceID = "workflow-1"
+		mutation.Metadata.ExpectedSHA = ""
 		result, err := reconciler.Reconcile(context.Background(), reconciliation, mutation)
-		if err != nil || string(result.Outcome.Result) != `{"outcome":"BLOCKED","reason":"Unavailable","context":{"explanation":"First paragraph.\n\n- Action","evidence":"Flexible evidence"}}` {
+		if err != nil || string(result.Result) != `{"outcome":"BLOCKED","reason":"Unavailable","context":{"explanation":"First paragraph.\n\n- Action","evidence":"Flexible evidence"}}` {
 			t.Fatalf("context recovery = (%#v, %v)", result, err)
 		}
 	})
@@ -587,13 +586,13 @@ func TestProductionReconcilerReconcilesPublicationAndInternalMutations(t *testin
 	t.Run("request review from Change Proposal", func(t *testing.T) {
 		reconciler := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{}, &mcptest.ReconciliationPublications{})
 		mutation := mcptest.ReconciliationMutation(mcp.ToolRequestReview, `{"operation_id":"caller-request-review","summary":"Ready"}`)
-		mutation.ExternalService = "omnigrex"
-		mutation.ExternalResourceID = "9123:omnigrex/issue-12"
-		mutation.State = store.MutationSucceeded
+		mutation.Metadata.ExternalService = "omnigrex"
+		mutation.Metadata.ExternalResourceID = "9123:omnigrex/issue-12"
+		mutation.State = mcp.MutationSucceeded
 
 		result, err := reconciler.Reconcile(context.Background(), reconciliation, mutation)
 		if err != nil || result.Disposition != mcp.ReconciliationFound ||
-			string(result.Outcome.Result) != `{"outcome":"REVIEW_REQUESTED","pull_request_id":654,"pull_request_number":23,"head_sha":"0123456789abcdef0123456789abcdef01234567"}` {
+			string(result.Result) != `{"outcome":"REVIEW_REQUESTED","pull_request_id":654,"pull_request_number":23,"head_sha":"0123456789abcdef0123456789abcdef01234567"}` {
 			t.Fatalf("Reconcile(request_review) = (%#v, %v)", result, err)
 		}
 	})
@@ -602,12 +601,12 @@ func TestProductionReconcilerReconcilesPublicationAndInternalMutations(t *testin
 func TestProductionReconcilerTreatsAbsentExternalArtifactAsUnresolved(t *testing.T) {
 	reconciliation := mcptest.ReconciliationContext()
 	mutation := mcptest.ReconciliationMutation(mcp.ToolCommentOnIssue, `{"operation_id":"caller-key","body":"Visible update"}`)
-	mutation.ExternalResourceID = "9123:456"
+	mutation.Metadata.ExternalResourceID = "9123:456"
 
 	t.Run("not yet visible", func(t *testing.T) {
 		reconciler := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{}, &mcptest.ReconciliationPublications{})
 		result, err := reconciler.Reconcile(context.Background(), reconciliation, mutation)
-		if err != nil || result.Disposition != mcp.ReconciliationUnresolved || result.Outcome.State != "" {
+		if err != nil || result.Disposition != mcp.ReconciliationUnresolved || len(result.Result) != 0 || result.LastError != "" {
 			t.Fatalf("Reconcile(absent) = (%#v, %v)", result, err)
 		}
 	})
@@ -620,7 +619,7 @@ func TestProductionReconcilerTreatsAbsentExternalArtifactAsUnresolved(t *testing
 		}}
 		reconciler := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{})
 		result, err := reconciler.Reconcile(context.Background(), reconciliation, mutation)
-		if err != nil || result.Disposition != mcp.ReconciliationUnresolved || result.Outcome.State != "" {
+		if err != nil || result.Disposition != mcp.ReconciliationUnresolved || len(result.Result) != 0 || result.LastError != "" {
 			t.Fatalf("Reconcile(collision) = (%#v, %v)", result, err)
 		}
 	})
@@ -651,11 +650,11 @@ func TestProductionReconcilerDiscoversRequestReviewPullRequestWithoutChangePropo
 	}}}
 	reconciler := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{})
 	mutation := mcptest.ReconciliationMutation(mcp.ToolRequestReview, `{"operation_id":"caller-review","summary":"Ready"}`)
-	mutation.ExternalService = "omnigrex"
-	mutation.ExternalResourceID = "9123:omnigrex/issue-12"
+	mutation.Metadata.ExternalService = "omnigrex"
+	mutation.Metadata.ExternalResourceID = "9123:omnigrex/issue-12"
 
 	result, err := reconciler.Reconcile(context.Background(), reconciliation, mutation)
-	if err != nil || result.Disposition != mcp.ReconciliationFound || !strings.Contains(string(result.Outcome.Result), `"pull_request_id":654`) {
+	if err != nil || result.Disposition != mcp.ReconciliationFound || !strings.Contains(string(result.Result), `"pull_request_id":654`) {
 		t.Fatalf("Reconcile(discovered request_review) = (%#v, %v)", result, err)
 	}
 }
@@ -664,9 +663,9 @@ func TestInterruptedDefaultSnapshotRecoveryDoesNotReobserveOrInferSuccess(t *tes
 	api := &mcptest.ReconciliationGitHub{}
 	reconciler := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{})
 	mutation := mcptest.ReconciliationMutation(mcp.ToolRefreshDefaultBranch, `{"operation_id":"caller-key"}`)
-	mutation.ExternalService = "workspace"
+	mutation.Metadata.ExternalService = "workspace"
 	result, err := reconciler.Reconcile(t.Context(), mcptest.ReconciliationContext(), mutation)
-	if err != nil || result.Disposition != mcp.ReconciliationUnresolved || len(result.Outcome.Result) != 0 {
+	if err != nil || result.Disposition != mcp.ReconciliationUnresolved || len(result.Result) != 0 {
 		t.Fatalf("interrupted installation became evidence: %+v %v", result, err)
 	}
 	if api.Credential != "" {
