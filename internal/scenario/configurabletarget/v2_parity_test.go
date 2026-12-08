@@ -15,20 +15,16 @@ package configurabletarget_test
 // legacy Reviewer Turn starts after the check run, and V2's before it. That
 // ordering, and the legacy Workflow's waiting-for-ci label, are out of V2's
 // scope: the check run's mutation is not compared on either side, while the
-// check runs section is. Everything else is compared.
+// check runs section is. Everything else is compared, the COMPLETED label
+// exactly: review-approve's repository names it omnigrex:pr-ready, the
+// legacy label, in its GitHub settings file (v2Setup).
 
 import (
 	"bytes"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 )
-
-// completedSymbol names the COMPLETED projection of either coordinator in a
-// scoped transcript: the legacy omnigrex:pr-ready, V2's omnigrex:completed
-// (DIVERGENCES entry 6: Stage and outcome labels are configurable).
-const completedSymbol = "<completed label>"
 
 // v2ReviewApprove is the transcript V2 specifies for review-approve after
 // baseline.Normalize. The order of Omnigrex label changes within one run of
@@ -43,13 +39,13 @@ const v2ReviewApprove = `mutations:
   7. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:developing labels="omnigrex:developing"
   8. omnigrex-reviewer[bot] POST /repos/acme/widgets/pulls/2/reviews state="APPROVED"
   9. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:reviewing labels="omnigrex:reviewing"
-  10. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:completed"
+  10. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:pr-ready"
   11. github-actions[bot] POST /repos/acme/widgets/check-runs conclusion="success" head_sha="commit-1" name="ci" status="completed"
 admissions:
   1. profile=developer role=DEVELOPER stage=development inputs=[issue #1]
   2. profile=reviewer role=REVIEWER stage=review inputs=[issue #1, pull_request #2 at commit-1]
 issues:
-  #1 open labels=["omnigrex:completed" "omnigrex:workflow:x"]
+  #1 open labels=["omnigrex:pr-ready" "omnigrex:workflow:x"]
 pull requests:
   #2 open author=omnigrex-developer[bot] head=omnigrex/issue-1@commit-1 base=main labels=[]
     review omnigrex-reviewer[bot] APPROVED commit-1
@@ -68,12 +64,12 @@ const scopedReviewApprove = `mutations:
   7. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:reviewing"
   8. omnigrex-reviewer[bot] POST /repos/acme/widgets/pulls/2/reviews state="APPROVED"
   9. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:reviewing labels="omnigrex:reviewing"
-  10. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="<completed label>"
+  10. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:pr-ready"
 admissions:
   1. profile=developer role=DEVELOPER stage=development inputs=[issue #1]
   2. profile=reviewer role=REVIEWER stage=review inputs=[issue #1, pull_request #2 at commit-1]
 issues:
-  #1 open labels=["<completed label>"]
+  #1 open labels=["omnigrex:pr-ready"]
 pull requests:
   #2 open author=omnigrex-developer[bot] head=omnigrex/issue-1@commit-1 base=main labels=[]
     review omnigrex-reviewer[bot] APPROVED commit-1
@@ -89,7 +85,6 @@ func v2GoldenRules() []scopeRule {
 		{"V2 scope: the CI gate's label (DIVERGENCES 7, V4)", omnigrexLabels([]int{1}, "omnigrex:waiting-for-ci")},
 		{"V2 scope: the CI gate's ordering (V4)", checkRunMutations},
 		{"V2 scope: legacy comments (DIVERGENCES 11)", omnigrexComments},
-		{"DIVERGENCES 6. COMPLETED label", renameLabel([]int{1}, "omnigrex:pr-ready", completedSymbol)},
 	}
 }
 
@@ -97,7 +92,6 @@ func v2ReplayRules() []scopeRule {
 	return []scopeRule{
 		{"DIVERGENCES 1. Binding label", bindingLabel(bindingLabelX, false)},
 		{"V2 scope: the CI gate's ordering (V4)", checkRunMutations},
-		{"DIVERGENCES 6. COMPLETED label", renameLabel([]int{1}, completedLabel, completedSymbol)},
 	}
 }
 
@@ -151,32 +145,6 @@ func checkRunMutations(parts *transcriptParts) int {
 	return changed
 }
 
-// renameLabel rewrites an Omnigrex App's changes of label from on the
-// Issues numbered numbers, and its projection there, to to.
-func renameLabel(numbers []int, from, to string) func(*transcriptParts) int {
-	return func(parts *transcriptParts) int {
-		changed := 0
-		for index, entry := range parts.mutations {
-			if actor, _, path, _ := mutation(entry); omnigrexApp.MatchString(actor) && onItems(path, numbers) && isLabelChange(entry, from) {
-				entry = strings.Replace(entry, "/labels/"+from+" ", "/labels/"+to+" ", 1)
-				parts.mutations[index] = strings.TrimSuffix(entry, labelDetail(from)) + labelDetail(to)
-				changed++
-			}
-		}
-		for _, lines := range [][]string{parts.issues, parts.pulls} {
-			for index, line := range lines {
-				if slices.ContainsFunc(numbers, func(number int) bool { return strings.HasPrefix(line, "  #"+strconv.Itoa(number)+" ") }) {
-					if rewritten := strings.Replace(line, `"`+from+`"`, `"`+to+`"`, 1); rewritten != line {
-						lines[index] = rewritten
-						changed++
-					}
-				}
-			}
-		}
-		return changed
-	}
-}
-
 func TestV2ScopeRulesOnTheReviewApproveGolden(t *testing.T) {
 	if got := v2Scoped(t, "golden review-approve", readGolden(t, "review-approve"), v2GoldenRules()); string(got) != scopedReviewApprove {
 		t.Errorf("scoped golden review-approve:\n%s\nwant:\n%s", got, scopedReviewApprove)
@@ -209,14 +177,14 @@ func TestV2ScopeRulesDetectEveryOtherDifference(t *testing.T) {
 		},
 		"the review status label stays": func(transcript string) string {
 			transcript = dropLines(transcript, "DELETE /repos/acme/widgets/issues/1/labels/omnigrex:reviewing")
-			return strings.Replace(transcript, `labels=["omnigrex:completed" "omnigrex:workflow:x"]`, `labels=["omnigrex:completed" "omnigrex:reviewing" "omnigrex:workflow:x"]`, 1)
+			return strings.Replace(transcript, `labels=["omnigrex:pr-ready" "omnigrex:workflow:x"]`, `labels=["omnigrex:pr-ready" "omnigrex:reviewing" "omnigrex:workflow:x"]`, 1)
 		},
 		"no COMPLETED projection change": func(transcript string) string {
-			return dropLines(transcript, `labels="omnigrex:completed"`)
+			return dropLines(transcript, `labels="omnigrex:pr-ready"`)
 		},
 		"COMPLETED before the review": func(transcript string) string {
 			lines := strings.Split(transcript, "\n")
-			review, completed := slices.IndexFunc(lines, func(line string) bool { return strings.Contains(line, "pulls/2/reviews") }), slices.IndexFunc(lines, func(line string) bool { return strings.Contains(line, `labels="omnigrex:completed"`) })
+			review, completed := slices.IndexFunc(lines, func(line string) bool { return strings.Contains(line, "pulls/2/reviews") }), slices.IndexFunc(lines, func(line string) bool { return strings.Contains(line, `labels="omnigrex:pr-ready"`) })
 			lines[review], lines[completed] = lines[completed], lines[review]
 			return strings.Join(lines, "\n")
 		},
@@ -228,7 +196,7 @@ func TestV2ScopeRulesDetectEveryOtherDifference(t *testing.T) {
 		},
 		"the binding label consumed": func(transcript string) string {
 			transcript = strings.Replace(transcript, "  11. github-actions", "  11. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:workflow:x labels=\"omnigrex:workflow:x\"\n  12. github-actions", 1)
-			return strings.Replace(transcript, `labels=["omnigrex:completed" "omnigrex:workflow:x"]`, `labels=["omnigrex:completed"]`, 1)
+			return strings.Replace(transcript, `labels=["omnigrex:pr-ready" "omnigrex:workflow:x"]`, `labels=["omnigrex:pr-ready"]`, 1)
 		},
 		"another check run": func(transcript string) string {
 			return strings.Replace(transcript, `completed success`+"\n", "completed failure\n", 1)

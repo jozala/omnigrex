@@ -159,7 +159,9 @@ stages:
 `
 )
 
-// v2Setup is review-approve's setup for the configurable coordinator.
+// v2Setup is review-approve's setup for the configurable coordinator. Its
+// GitHub settings file names the COMPLETED label omnigrex:pr-ready, the
+// legacy one, so the transcript compares with the legacy golden exactly.
 var v2Setup = baseline.Setup{
 	StartLabel:  bindingLabelX,
 	ResumeLabel: legacyStartLabel,
@@ -167,6 +169,7 @@ var v2Setup = baseline.Setup{
 		".omnigrex/team/developer.md": developerProfile,
 		".omnigrex/team/reviewer.md":  reviewerProfile,
 		".omnigrex/workflows/x.yaml":  reviewWorkflow,
+		".omnigrex/github.yaml":       "version: 1\nlabels:\n  completed: omnigrex:pr-ready\n",
 	},
 }
 
