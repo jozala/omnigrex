@@ -309,20 +309,17 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure MCP Tool Gateway: %w", err)
 	}
-	configurable, err := coordinator.New(coordinator.Config{
+	configurable, err := coordinator.New(githubServices.withAppLogins(coordinator.Config{
 		Repositories: database.CoordinatorRepositories(), Policies: rolePolicies, Roles: roleCatalog,
 		GitHub: githubServices.api, Credential: developerRepositoryCredentials.RepositoryCredential,
 		ReviewerCredential: reviewerRepositoryCredentials.RepositoryCredential,
-		Apps:               appLogins{githubServices.developer, githubServices.reviewer}.resolve,
-		DeveloperLogin:     githubServices.developer.resolve,
-		ReviewerLogin:      githubServices.reviewer.resolve,
 		Deliveries:         githubServices.inbox,
 		Sessions:           database.CoordinatorSessions(profiles[0]),
 		Turns:              database.TurnRequests(), Results: database.ResultDeliveries(), Route: coordinator.ResultRoute,
 		Gateway: toolGateway, Publications: database.PublicationTips(), Operator: operatorInstructions,
 		StepBudget: settings.AgentMaxSteps, PathEnvironmentAllowlist: settings.AgentPathEnvironmentAllowlist,
 		RemoteBase: remoteBase, Now: time.Now, Logger: logger,
-	})
+	}))
 	if err != nil {
 		return fmt.Errorf("configure the configurable coordinator: %w", err)
 	}
@@ -678,6 +675,18 @@ func configureGitHub(settings config.Config, database *store.Store, logger *slog
 		developer: &appLogin{api: api, signer: developerSigner}, reviewer: &appLogin{api: api, signer: reviewerSigner},
 		inbox: inbox, webhookHandler: handler, processor: processor, claimOwner: claimOwner,
 	}, nil
+}
+
+// withAppLogins returns config with the bot logins of the Omnigrex Apps
+// that the configurable coordinator takes: Apps, the logins of both Apps,
+// whose events never trigger; DeveloperLogin, the Developer App's; and
+// ReviewerLogin, the Reviewer App's; each resolved from that App's own
+// identity.
+func (github *configuredGitHub) withAppLogins(config coordinator.Config) coordinator.Config {
+	config.Apps = appLogins{github.developer, github.reviewer}.resolve
+	config.DeveloperLogin = github.developer.resolve
+	config.ReviewerLogin = github.reviewer.resolve
+	return config
 }
 
 func readSecret(path string) ([]byte, error) {
