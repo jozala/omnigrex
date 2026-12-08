@@ -312,7 +312,7 @@ type publicationHandoffReader struct {
 	repo, pr       int64
 }
 
-func (r *publicationHandoffReader) GetReviewHandoff(_ context.Context, w string, repo, pr int64, head string) (*store.ReviewHandoff, error) {
+func (r *publicationHandoffReader) GetReviewHandoff(_ context.Context, w string, repo, pr int64, head string) (*mcpgithub.ReviewHandoff, error) {
 	r.workflow, r.repo, r.pr, r.head = w, repo, pr, head
 	return nil, nil
 }

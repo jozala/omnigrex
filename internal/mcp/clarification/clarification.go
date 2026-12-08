@@ -63,6 +63,11 @@ type Channel interface {
 	// FailureRecordMessage renders a durable failure record that the channel
 	// authored as an mcp.MutationFailure.
 	FailureRecordMessage(record string) (string, bool)
+	// RecoveryCollaborationPublisher returns the publisher that recovery
+	// reconciles one reserved publication against, bound to the recovered
+	// Turn and its reservation. An invalid reservation is
+	// mcp.ErrInvalidMutationReconciliation.
+	RecoveryCollaborationPublisher(mcp.Invocation, mcp.MutationReservation) (collaboration.Publisher, error)
 }
 
 // RecordPorts reads frozen collaboration records of the live Turn.

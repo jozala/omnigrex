@@ -301,6 +301,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		Installer:        backend.Snapshots,
 		Credentials:      repositoryCredentials,
 		Publisher:        workspaces,
+		Publications:     workspaces,
 		Workflow:         mcpgithub.LedgerWorkflowMutations{},
 		Handoffs:         database,
 		GitRemoteBaseURL: settings.GitRemoteBaseURL,
@@ -343,15 +344,12 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure MCP registration: %w", err)
 	}
-	mutationReconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{
-		GitHub: githubServices.api, Credentials: repositoryCredentials, Publications: workspaces, Clarifications: database,
-		ReportBlockedResult: legacyworkflow.ReportBlockedResult,
-		GitRemoteBaseURL:    settings.GitRemoteBaseURL, Policies: rolePolicies,
-	})
+	mutationRecovery := legacyworkflow.RecoveryConfig{Policies: rolePolicies, Ledger: database}
+	mutationReconciler, err := legacyworkflow.NewReconciler(toolGateway, mutationRecovery)
 	if err != nil {
 		return fmt.Errorf("configure MCP mutation reconciler: %w", err)
 	}
-	mutationRecoveryWorker, err := legacyworkflow.NewRecoveryWorker(database, mutationReconciler, legacyworkflow.RecoveryWorkerConfig{
+	mutationRecoveryWorker, err := turnexecution.NewMutationRecoveryWorker(legacyworkflow.RecoveryJobs(database, mutationRecovery), toolGateway, turnexecution.MutationRecoveryWorkerConfig{
 		ClaimOwner:        githubServices.claimOwner + ":reconcile-agent-turn-mutations",
 		LeaseDuration:     settings.AgentTurnPreparationLeaseDuration,
 		HeartbeatInterval: settings.AgentTurnPreparationHeartbeatInterval,

@@ -5,12 +5,12 @@ package store_test
 import (
 	"context"
 	"errors"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/legacycoordinator/assignmentcollection"
-	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/retention"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
@@ -205,8 +205,8 @@ func (cleaner *wiringClosureCleaner) EnsureKeyAbsent(context.Context, store.Agen
 
 type noMutationReconciler struct{}
 
-func (noMutationReconciler) Reconcile(context.Context, store.AgentTurnMutationReconciliationContext, store.MutationReservation) (mcpgithub.MutationReconciliationResult, error) {
-	return mcpgithub.MutationReconciliationResult{}, errors.New("unexpected mutation reconciliation")
+func (noMutationReconciler) Reconcile(context.Context, store.AgentTurnMutationReconciliationContext, store.MutationReservation) (legacyworkflow.Reconciliation, error) {
+	return legacyworkflow.Reconciliation{}, errors.New("unexpected mutation reconciliation")
 }
 
 type wiringImageAvailability struct {

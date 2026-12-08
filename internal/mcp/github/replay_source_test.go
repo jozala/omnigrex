@@ -3,6 +3,7 @@ package github_test
 import (
 	"context"
 	"errors"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"testing"
 
 	"github.com/jozala/omnigrex/internal/mcp"
@@ -22,8 +23,8 @@ type replaySourceLedger struct {
 
 func (replaySourceLedger) Authority() execution.TurnAuthority { return execution.TurnAuthority{} }
 
-func (ledger replaySourceLedger) ReplaySource(string) (store.MutationReservation, bool) {
-	return ledger.record, ledger.found
+func (ledger replaySourceLedger) ReplaySource(string) (mcpgithub.PublicationRecord, bool) {
+	return legacyworkflow.PublicationRecord(ledger.record), ledger.found
 }
 
 // A replayed GitHub mutation restores provider state only from the bound

@@ -4,27 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
-// ReviewHandoff is the latest completed handoff for an exact Workflow, PR, and head.
-type ReviewHandoff struct {
-	ID                   string    `json:"id"`
-	HeadSHA              string    `json:"head_sha"`
-	Summary              string    `json:"summary"`
-	PublicationConfirmed bool      `json:"publication_confirmed"`
-	CreatedAt            time.Time `json:"created_at"`
-}
-
-func (store *Store) GetReviewHandoff(ctx context.Context, workflowID string, repositoryID, pullRequestID int64, head string) (*ReviewHandoff, error) {
+// GetReviewHandoff returns the latest completed handoff for an exact Workflow, PR, and head.
+func (store *Store) GetReviewHandoff(ctx context.Context, workflowID string, repositoryID, pullRequestID int64, head string) (*mcpgithub.ReviewHandoff, error) {
 	if !validUUID(workflowID) || repositoryID <= 0 || pullRequestID <= 0 || strings.TrimSpace(head) == "" {
 		return nil, errors.New("invalid handoff scope")
 	}
-	var handoff ReviewHandoff
+	var handoff mcpgithub.ReviewHandoff
 	err := store.pool.QueryRow(ctx, `
 SELECT invocation.id, invocation.expected_sha, invocation.request->>'summary',
        invocation.external_service = 'github', invocation.admitted_at

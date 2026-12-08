@@ -7,13 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/publication"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -193,14 +193,14 @@ func TestInitialPublicationAssociationWithoutReadiness(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: api, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{}})
+						reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{}})
 						if err != nil {
 							t.Fatal(err)
 						}
 						for _, m := range mutations {
 							if m.ToolName == mcp.ToolOpenPR {
 								recovered, err := reconciler.Reconcile(ctx, reconciliation, m)
-								if err != nil || recovered.Disposition != mcpgithub.ReconciliationFound {
+								if err != nil || recovered.Disposition != mcp.ReconciliationFound {
 									t.Fatalf("recover open = %#v, %v", recovered, err)
 								}
 								result, err := publication.DecodeOpenResult(recovered.Outcome.Result)

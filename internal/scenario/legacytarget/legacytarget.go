@@ -205,7 +205,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	}
 	built.stops = runtime
 	githubProvider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: api, Credentials: roles, Publisher: runtime.Publishing(publisher), Workflow: mcpgithub.LedgerWorkflowMutations{},
+		GitHub: api, Credentials: roles, Publisher: runtime.Publishing(publisher), Publications: publisher, Workflow: mcpgithub.LedgerWorkflowMutations{},
 		Handoffs: database, Policies: rolePolicies, RoleCatalog: roleCatalog,
 	})
 	if err != nil {
@@ -228,10 +228,8 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: MCP registrar: %w", err)
 	}
-	mutationReconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{
-		GitHub: api, Credentials: roles, Publications: publisher, Clarifications: database,
-		ReportBlockedResult: legacyworkflow.ReportBlockedResult, Policies: rolePolicies,
-	})
+	recovery := legacyworkflow.RecoveryConfig{Policies: rolePolicies, Ledger: database}
+	mutationReconciler, err := legacyworkflow.NewReconciler(gateway, recovery)
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: MCP mutation reconciler: %w", err)
 	}
@@ -263,7 +261,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: Agent Turn preparation worker: %w", err)
 	}
-	mutationRecovery, err := legacyworkflow.NewRecoveryWorker(database, mutationReconciler, legacyworkflow.RecoveryWorkerConfig{
+	mutationRecovery, err := turnexecution.NewMutationRecoveryWorker(legacyworkflow.RecoveryJobs(database, recovery), gateway, turnexecution.MutationRecoveryWorkerConfig{
 		ClaimOwner: claimOwner + ":reconcile-agent-turn-mutations", LeaseDuration: leaseDuration, HeartbeatInterval: heartbeatInterval,
 		IdlePollInterval: pollInterval, RetryDelay: retryDelay,
 	})

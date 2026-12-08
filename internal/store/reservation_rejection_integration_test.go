@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +18,6 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
@@ -193,11 +194,11 @@ func TestSucceededRefreshRecoveryCompletesBothSelectorBranches(t *testing.T) {
 			if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, stop); err != nil {
 				t.Fatal(err)
 			}
-			reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &noRecoveryGitHub{}, Credentials: noRecoveryCredentials{}, Publications: noRecoveryPublications{}, Clarifications: database})
+			reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: &noRecoveryGitHub{}, Credentials: noRecoveryCredentials{}, Publications: noRecoveryPublications{}, Clarifications: database})
 			if err != nil {
 				t.Fatal(err)
 			}
-			worker, err := legacyworkflow.NewRecoveryWorker(database, reconciler, legacyworkflow.RecoveryWorkerConfig{ClaimOwner: "refresh-recovery", LeaseDuration: 5 * time.Second, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
+			worker, err := mcptest.NewRecoveryWorker(database, reconciler, turnexecution.MutationRecoveryWorkerConfig{ClaimOwner: "refresh-recovery", LeaseDuration: 5 * time.Second, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
 			if err != nil {
 				t.Fatal(err)
 			}

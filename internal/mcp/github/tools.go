@@ -11,17 +11,15 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
-	"github.com/jozala/omnigrex/internal/store"
 )
 
-// The GitHub provider tools still depend on legacy publication, Change
-// Proposal, and read-target state through these registration-bound ports in
-// phase one. That dependency is phase-two debt.
+// The GitHub provider tools read publication, Change Proposal, and
+// read-target state through these registration-bound ports.
 
 // PublicationReadPorts lists the exact live Turn's successful publication
 // evidence used to derive the publication read target.
 type PublicationReadPorts interface {
-	ListPublicationReads(ctx context.Context, includeReplays bool) ([]store.MutationReservation, error)
+	ListPublicationReads(ctx context.Context, includeReplays bool) ([]PublicationRecord, error)
 }
 
 // PublicationTipPorts binds a validated proposed Git tip to the live publication reservation.
@@ -39,10 +37,10 @@ type ReviewHistoryPorts interface {
 	HasPriorSuccessfulReview(context.Context) (bool, error)
 }
 
-// ReplaySourcePorts returns the legacy publication evidence of a reservation
-// that the bound ledger returned to this registration.
+// ReplaySourcePorts returns the publication record of a reservation that the
+// bound ledger returned to this registration.
 type ReplaySourcePorts interface {
-	ReplaySource(string) (store.MutationReservation, bool)
+	ReplaySource(string) (PublicationRecord, bool)
 }
 
 // boundOperations are the operation-specific closures that one invocation
@@ -129,9 +127,8 @@ func (tool mutationTool) RestoreMutationReplay(ctx context.Context, invocation m
 		return mcp.ErrToolDependency
 	}
 	record, found := ports.ReplaySource(source.ID)
-	if !found || record.ID != source.ID || record.AgentTurnID != source.Provenance.AgentTurnID ||
-		record.ExecutionEpoch != source.Provenance.ExecutionEpoch || record.ToolName != source.ToolName ||
-		record.OperationID != source.OperationID || mcp.MutationState(record.State) != source.State {
+	if !found || record.ID != source.ID || record.Provenance != source.Provenance || record.ToolName != source.ToolName ||
+		record.OperationID != source.OperationID || record.State != source.State {
 		return mcp.ErrToolPrecondition
 	}
 	return tool.provider.restoreMutationReplay(ctx, invocation, record)

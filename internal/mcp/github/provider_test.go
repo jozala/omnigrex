@@ -12,7 +12,6 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/publication"
 	"github.com/jozala/omnigrex/internal/store"
@@ -235,8 +234,7 @@ func TestProductionPublicationAndReconciliationUseExactConfiguredRemoteURL(t *te
 	}
 
 	publications := &mcptest.ReconciliationPublications{Result: workspace.PublicationReconciliationResult{Outcome: workspace.PublicationReconciliationUnknown}}
-	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult,
-		GitHub: &mcptest.ReconciliationGitHub{}, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
+	reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: &mcptest.ReconciliationGitHub{}, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publications: publications, GitRemoteBaseURL: remoteBase,
 	})
 	if err != nil {
@@ -275,11 +273,10 @@ func TestProductionMCPConstructorsRejectUnsafeRemoteBaseWithoutCredentialDisclos
 			if backend != nil || !errors.Is(backendErr, mcpgithub.ErrInvalidProviderConfiguration) {
 				t.Fatalf("NewProvider() = (%#v, %v)", backend, backendErr)
 			}
-			reconciler, reconcilerErr := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult,
-				GitHub: &mcptest.ReconciliationGitHub{}, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
+			reconciler, reconcilerErr := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: &mcptest.ReconciliationGitHub{}, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 				Publications: &mcptest.ReconciliationPublications{}, GitRemoteBaseURL: test.remoteBase,
 			})
-			if reconciler != nil || !errors.Is(reconcilerErr, mcpgithub.ErrInvalidReconcilerConfiguration) {
+			if reconciler != nil || !errors.Is(reconcilerErr, mcpgithub.ErrInvalidProviderConfiguration) {
 				t.Fatalf("NewProductionReconciler() = (%#v, %v)", reconciler, reconcilerErr)
 			}
 			if strings.Contains(backendErr.Error(), "credential-sentinel") || strings.Contains(reconcilerErr.Error(), "credential-sentinel") {

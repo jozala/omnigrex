@@ -13,7 +13,6 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -52,7 +51,7 @@ func TestClarificationLostPublicationResponseReconcilesWithoutAnotherPost(t *tes
 	if !mcp.IsOutcomeUnknown(err) || ledger.Published {
 		t.Fatalf("uncertain publication acted delivered: %t %v", ledger.Published, err)
 	}
-	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: api, Credentials: credentials, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger})
+	reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: api, Credentials: credentials, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,12 +59,12 @@ func TestClarificationLostPublicationResponseReconcilesWithoutAnotherPost(t *tes
 	mutation.ExternalResourceID = "9123:456"
 	api.Tamper = true
 	result, err := reconciler.Reconcile(context.Background(), mcptest.ReconciliationContext(), mutation)
-	if err != nil || result.Disposition != mcpgithub.ReconciliationUnresolved || ledger.Published {
+	if err != nil || result.Disposition != mcp.ReconciliationUnresolved || ledger.Published {
 		t.Fatalf("changed question was accepted: %+v %v", result, err)
 	}
 	api.Tamper = false
 	result, err = reconciler.Reconcile(context.Background(), mcptest.ReconciliationContext(), mutation)
-	if err != nil || result.Disposition != mcpgithub.ReconciliationFound || !ledger.Published || api.Posts != 1 || !strings.Contains(string(result.Outcome.Result), ledger.Round.ID) {
+	if err != nil || result.Disposition != mcp.ReconciliationFound || !ledger.Published || api.Posts != 1 || !strings.Contains(string(result.Outcome.Result), ledger.Round.ID) {
 		t.Fatalf("recovery=%+v %v posts=%d", result, err, api.Posts)
 	}
 }
@@ -101,12 +100,12 @@ func TestClarificationMCPUsesAlternatePublisherForExecutionAndRecovery(t *testin
 		t.Fatal("alternate delivery touched GitHub", err)
 	}
 	ledger.Published = false
-	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: api, Credentials: &mcptest.Credentials{}, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger, ClarificationPublisher: publisher})
+	reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: api, Credentials: &mcptest.Credentials{}, Publications: &mcptest.ReconciliationPublications{}, Clarifications: ledger, ClarificationPublisher: publisher})
 	if err != nil {
 		t.Fatal(err)
 	}
 	result, err := reconciler.Reconcile(context.Background(), mcptest.ReconciliationContext(), mcptest.ReconciliationMutation(mcp.ToolRequestClarification, string(request)))
-	if err != nil || result.Disposition != mcpgithub.ReconciliationFound || !ledger.Published || publisher.posts != 1 {
+	if err != nil || result.Disposition != mcp.ReconciliationFound || !ledger.Published || publisher.posts != 1 {
 		t.Fatal(result, err)
 	}
 }

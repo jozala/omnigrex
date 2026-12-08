@@ -8,13 +8,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/store"
@@ -690,7 +692,7 @@ WHERE kind = 'PREPARE_AGENT_TURN' AND payload->>'retry_of_turn_id' = $1`, root.I
 	}
 
 	verification := &successfulMutationVerificationReconciler{}
-	recoveryWorker, err := legacyworkflow.NewRecoveryWorker(database, verification, legacyworkflow.RecoveryWorkerConfig{
+	recoveryWorker, err := mcptest.NewRecoveryWorker(database, verification, turnexecution.MutationRecoveryWorkerConfig{
 		ClaimOwner: "successful-mutation-verifier", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 	})
@@ -2125,12 +2127,12 @@ type successfulMutationVerificationReconciler struct {
 	calls int
 }
 
-func (reconciler *successfulMutationVerificationReconciler) Reconcile(_ context.Context, _ store.AgentTurnMutationReconciliationContext, mutation store.MutationReservation) (mcpgithub.MutationReconciliationResult, error) {
+func (reconciler *successfulMutationVerificationReconciler) Reconcile(_ context.Context, _ store.AgentTurnMutationReconciliationContext, mutation store.MutationReservation) (legacyworkflow.Reconciliation, error) {
 	reconciler.mutex.Lock()
 	reconciler.calls++
 	reconciler.mutex.Unlock()
-	return mcpgithub.MutationReconciliationResult{
-		Disposition: mcpgithub.ReconciliationFound,
+	return legacyworkflow.Reconciliation{
+		Disposition: mcp.ReconciliationFound,
 		Outcome: store.RecoveredMutationOutcome{
 			State: store.MutationSucceeded, Result: append(json.RawMessage(nil), mutation.Result...),
 		},

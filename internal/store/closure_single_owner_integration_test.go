@@ -18,12 +18,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/turnexecution"
@@ -114,7 +114,7 @@ func TestClosureLeavesRecoveryFencedTurnStopAndMutationsToRecovery(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	recoveryMutations, err := legacyworkflow.NewRecoveryWorker(database, recoveryReconciler, legacyworkflow.RecoveryWorkerConfig{
+	recoveryMutations, err := mcptest.NewRecoveryWorker(database, recoveryReconciler, turnexecution.MutationRecoveryWorkerConfig{
 		ClaimOwner: "recovery-mutations-single-owner", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 	})
@@ -255,7 +255,7 @@ type countingMutationReconciler struct {
 	calls int
 }
 
-func (reconciler *countingMutationReconciler) Reconcile(ctx context.Context, reconciliation store.AgentTurnMutationReconciliationContext, mutation store.MutationReservation) (mcpgithub.MutationReconciliationResult, error) {
+func (reconciler *countingMutationReconciler) Reconcile(ctx context.Context, reconciliation store.AgentTurnMutationReconciliationContext, mutation store.MutationReservation) (legacyworkflow.Reconciliation, error) {
 	reconciler.mutex.Lock()
 	reconciler.calls++
 	reconciler.mutex.Unlock()

@@ -273,7 +273,7 @@ func (backend LegacyToolBackend) Execute(ctx context.Context, invocation mcp.Inv
 		definition = binder.BindDefinition(invocation.Scope)
 	}
 	arguments := invocation.Arguments
-	if unsigned := store.WithoutReservationSignature(invocation.Name, arguments); len(unsigned) != 0 {
+	if unsigned := mcpgithub.WithoutReservationSignature(invocation.Name, arguments); len(unsigned) != 0 {
 		arguments = unsigned
 	}
 	if mcp.ValidateArguments(arguments, definition.InputSchema) != nil {
@@ -357,7 +357,7 @@ type unboundPorts struct{}
 
 func (unboundPorts) Authority() execution.TurnAuthority { return execution.TurnAuthority{} }
 
-func (unboundPorts) ListPublicationReads(context.Context, bool) ([]store.MutationReservation, error) {
+func (unboundPorts) ListPublicationReads(context.Context, bool) ([]mcpgithub.PublicationRecord, error) {
 	return nil, nil
 }
 
@@ -368,8 +368,8 @@ type replayPorts struct{ source store.MutationReservation }
 
 func (replayPorts) Authority() execution.TurnAuthority { return execution.TurnAuthority{} }
 
-func (ports replayPorts) ReplaySource(id string) (store.MutationReservation, bool) {
-	return ports.source, id == ports.source.ID
+func (ports replayPorts) ReplaySource(id string) (mcpgithub.PublicationRecord, bool) {
+	return legacyworkflow.PublicationRecord(ports.source), id == ports.source.ID
 }
 
 // ComposedCapability returns one tool of the production legacy composition.
@@ -390,10 +390,5 @@ func ComposedCapability(t *testing.T, backend *mcpgithub.Provider, name string) 
 
 // NeutralReservation is the neutral ledger view of a legacy reservation.
 func NeutralReservation(record store.MutationReservation) mcp.MutationReservation {
-	return mcp.MutationReservation{
-		ID: record.ID, Provenance: mcp.MutationProvenance{AgentTurnID: record.AgentTurnID, ExecutionEpoch: record.ExecutionEpoch},
-		OperationID: record.OperationID, ToolName: record.ToolName, Arguments: record.Request,
-		Metadata: mcp.MutationMetadata{ExternalService: record.ExternalService, ExternalResourceID: record.ExternalResourceID, ExpectedSHA: record.ExpectedSHA},
-		State:    mcp.MutationState(record.State), Result: record.Result, LastError: record.LastError,
-	}
+	return legacyworkflow.PublicationRecord(record).MutationReservation
 }

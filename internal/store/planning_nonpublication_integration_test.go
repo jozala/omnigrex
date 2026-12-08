@@ -6,13 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
-	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
@@ -162,7 +162,7 @@ func TestPlanningNonPublicationRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &replayGatewayGitHub{}, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{}, Clarifications: databases[1]})
+			reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: &replayGatewayGitHub{}, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{}, Clarifications: databases[1]})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -172,12 +172,12 @@ func TestPlanningNonPublicationRecovery(t *testing.T) {
 				if mode == "published-control" {
 					// This fixture has no external artifact. A reservation/confirmation alone
 					// must not turn a failed exact-artifact read into proof of non-publication.
-					if err == nil && result.Disposition == mcpgithub.ReconciliationFound {
+					if err == nil && result.Disposition == mcp.ReconciliationFound {
 						t.Fatal("invented external evidence")
 					}
 					break
 				}
-				if err != nil || result.Disposition != mcpgithub.ReconciliationFound {
+				if err != nil || result.Disposition != mcp.ReconciliationFound {
 					t.Fatal(result, err)
 				}
 				var got map[string]any

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"strings"
 	"sync"
 	"testing"
@@ -212,7 +213,7 @@ func TestPhaseNineInFlightMCPMutationRecoversAndReplaysWithoutSecondSideEffect(t
 	if processed, err := stopWorker.ProcessNext(ctx); err != nil || !processed {
 		t.Fatalf("stop ProcessNext() = (%t, %v)", processed, err)
 	}
-	recoveryWorker, err := legacyworkflow.NewRecoveryWorker(database, phaseNineFoundReconciler{}, legacyworkflow.RecoveryWorkerConfig{
+	recoveryWorker, err := mcptest.NewRecoveryWorker(database, phaseNineFoundReconciler{}, turnexecution.MutationRecoveryWorkerConfig{
 		ClaimOwner: "phase-nine-mutation-recovery", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 	})
@@ -878,9 +879,9 @@ func (tool *phaseNineAmbiguousComment) RestoreMutationReplay(_ context.Context, 
 		return mcp.ErrToolDependency
 	}
 	record, found := ports.ReplaySource(source.ID)
-	if !found || record.ID != source.ID || record.AgentTurnID != source.Provenance.AgentTurnID ||
-		record.ExecutionEpoch != source.Provenance.ExecutionEpoch || record.ToolName != source.ToolName ||
-		record.OperationID != source.OperationID || mcp.MutationState(record.State) != source.State {
+	if !found || record.ID != source.ID || record.Provenance.AgentTurnID != source.Provenance.AgentTurnID ||
+		record.Provenance.ExecutionEpoch != source.Provenance.ExecutionEpoch || record.ToolName != source.ToolName ||
+		record.OperationID != source.OperationID || record.State != source.State {
 		return mcp.ErrToolPrecondition
 	}
 	tool.restoreCalls++
@@ -936,9 +937,9 @@ func phaseNineGatewayScope(lease store.AgentTurnLease, execution store.AgentTurn
 
 type phaseNineFoundReconciler struct{}
 
-func (phaseNineFoundReconciler) Reconcile(context.Context, store.AgentTurnMutationReconciliationContext, store.MutationReservation) (mcpgithub.MutationReconciliationResult, error) {
-	return mcpgithub.MutationReconciliationResult{
-		Disposition: mcpgithub.ReconciliationFound,
+func (phaseNineFoundReconciler) Reconcile(context.Context, store.AgentTurnMutationReconciliationContext, store.MutationReservation) (legacyworkflow.Reconciliation, error) {
+	return legacyworkflow.Reconciliation{
+		Disposition: mcp.ReconciliationFound,
 		Outcome:     store.RecoveredMutationOutcome{State: store.MutationSucceeded, Result: json.RawMessage(`{"comment_id":720}`)},
 	}, nil
 }

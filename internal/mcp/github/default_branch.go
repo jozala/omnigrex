@@ -14,7 +14,6 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
-	"github.com/jozala/omnigrex/internal/store"
 )
 
 type SnapshotAcquirer interface {
@@ -97,7 +96,7 @@ func (provider *Provider) refreshDefaultBranch(ctx context.Context, invocation m
 	// Installation/resumption errors may leave additive bytes behind. They never
 	// become usable success evidence, even if the reference happens to exist.
 	if err != nil {
-		if errors.Is(err, store.ErrAgentTurnFenceLost) || errors.Is(err, execution.ErrUnknownEffect) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		if errors.Is(err, execution.ErrAuthorityLost) || errors.Is(err, execution.ErrUnknownEffect) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, mcp.OutcomeUnknown(err)
 		}
 		result.Reason = "workspace_rejected"
@@ -137,7 +136,7 @@ func snapshotExecutionKey(scope mcp.ToolScope) execution.Key {
 // A completed local observation has no external artifact to rediscover. Validate
 // its durable, exact-epoch receipt without touching the stopped workspace or
 // creating a new observation. This proves historical completion, not freshness.
-func reconcileSucceededDefaultBranch(scope store.AgentTurnMutationReconciliationContext, mutation store.MutationReservation) (MutationReconciliationResult, error) {
+func reconcileSucceededDefaultBranch(scope reconciliationScope, mutation recoveredMutation) (mcp.MutationReconciliation, error) {
 	resource := fmt.Sprintf("%d:%s:%s:%s:%d", scope.Repository.ID, scope.Turn.AgentParticipantID, scope.Turn.AgentSessionID, scope.Turn.ID, scope.Turn.ExecutionEpoch)
 	var result defaultBranchResult
 	if scope.Turn.AgentSessionID == "" || mutation.ExternalService != "workspace" || mutation.ExternalResourceID != resource ||
@@ -145,29 +144,29 @@ func reconcileSucceededDefaultBranch(scope store.AgentTurnMutationReconciliation
 		!strings.EqualFold(result.Repository.Owner, scope.Repository.Owner) || !strings.EqualFold(result.Repository.Name, scope.Repository.Name) ||
 		!ValidBranchResourceName(result.Branch) || result.ObservedAt.IsZero() ||
 		result.ReobservedAt != nil && result.ReobservedAt.Before(result.ObservedAt) {
-		return MutationReconciliationResult{}, ErrInvalidMutationReconciliation
+		return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
 	}
 	identity := sha256.Sum256([]byte(resource + ":" + mutation.ID))
 	installed := result.SHA != "" || result.Ref != ""
 	if installed && (!validRevision(result.SHA) || result.Ref != "refs/omnigrex/default/"+hex.EncodeToString(identity[:])) {
-		return MutationReconciliationResult{}, ErrInvalidMutationReconciliation
+		return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
 	}
 	switch result.Status {
 	case "current", "stale":
 		if !installed || result.ReobservedAt == nil || result.ObservedBranch != result.Branch || !validRevision(result.ObservedSHA) ||
 			(result.Status == "current") != (result.ObservedSHA == result.SHA) || result.Reason != "" {
-			return MutationReconciliationResult{}, ErrInvalidMutationReconciliation
+			return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
 		}
 	case "default_branch_changed":
 		if !ValidBranchResourceName(result.ObservedBranch) || result.ObservedBranch == result.Branch || !validRevision(result.ObservedSHA) || installed && result.ReobservedAt == nil {
-			return MutationReconciliationResult{}, ErrInvalidMutationReconciliation
+			return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
 		}
 	case "unavailable":
 		if result.Reason == "" {
-			return MutationReconciliationResult{}, ErrInvalidMutationReconciliation
+			return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
 		}
 	default:
-		return MutationReconciliationResult{}, ErrInvalidMutationReconciliation
+		return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
 	}
 	return foundReconciliation(mutation.Result), nil
 }

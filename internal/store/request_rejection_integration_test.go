@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -16,7 +17,6 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
@@ -278,7 +278,7 @@ func TestRequestRejectionLostAcknowledgmentAndEarlierUnsettledPublication(t *tes
 	if _, err = database.AcknowledgeRecoveredRuntimeStopped(ctx, stop); err != nil {
 		t.Fatal(err)
 	}
-	reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &replayGatewayGitHub{}, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{}, Clarifications: databases[1]})
+	reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: &replayGatewayGitHub{}, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{}, Clarifications: databases[1]})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +289,7 @@ func TestRequestRejectionLostAcknowledgmentAndEarlierUnsettledPublication(t *tes
 	}
 	blocked.State = store.MutationUnknown
 	recovered, err := reconciler.Reconcile(ctx, recovery, blocked)
-	if err != nil || recovered.Disposition != mcpgithub.ReconciliationFound || !reflect.DeepEqual(requestJSON(t, result), requestJSON(t, recovered.Outcome.Result)) {
+	if err != nil || recovered.Disposition != mcp.ReconciliationFound || !reflect.DeepEqual(requestJSON(t, result), requestJSON(t, recovered.Outcome.Result)) {
 		t.Fatal(recovered, err)
 	}
 	// Absent receipt alone cannot fabricate rejection. Existing stopped-and-fenced
@@ -298,7 +298,7 @@ func TestRequestRejectionLostAcknowledgmentAndEarlierUnsettledPublication(t *tes
 		t.Fatal(err)
 	}
 	recovered, err = reconciler.Reconcile(ctx, recovery, blocked)
-	if err != nil || recovered.Disposition != mcpgithub.ReconciliationDefinitelyFailed || recovered.Outcome.State != store.MutationFailed || collaboration.IsRequestRejection(recovered.Outcome.Result) {
+	if err != nil || recovered.Disposition != mcp.ReconciliationDefinitelyFailed || recovered.Outcome.State != store.MutationFailed || collaboration.IsRequestRejection(recovered.Outcome.Result) {
 		t.Fatal(recovered, err)
 	}
 }
