@@ -924,12 +924,16 @@ func (store *Store) CompleteAgentTurnRecovery(ctx context.Context, turnID string
 }
 
 // OpenMutationAdmission allows the live, job-bound owner to reserve side effects.
+// The first opening is durable: a prompt runs only after admission opened, so
+// mutation_admission_opened_at is the Turn's prompt activity after any close.
 func (store *Store) OpenMutationAdmission(ctx context.Context, lease AgentTurnLease) error {
 	return store.withLockedAgentTurnLease(ctx, lease, "open mutation admission", func(tx pgx.Tx, turn lockedTurn) error {
 		if turn.Status != AgentTurnRunning {
 			return ErrAgentTurnFenceLost
 		}
-		_, err := tx.Exec(ctx, `UPDATE agent_turns SET mutation_admission_open = TRUE, mutation_admission_closed_at = NULL WHERE id = $1`, lease.ID)
+		_, err := tx.Exec(ctx, `UPDATE agent_turns SET mutation_admission_open = TRUE,
+    mutation_admission_opened_at = COALESCE(mutation_admission_opened_at, clock_timestamp()),
+    mutation_admission_closed_at = NULL WHERE id = $1`, lease.ID)
 		return err
 	})
 }

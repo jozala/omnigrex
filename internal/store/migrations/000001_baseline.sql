@@ -302,6 +302,7 @@ CREATE TABLE public.agent_turns (
     lease_expires_at timestamp with time zone,
     heartbeat_at timestamp with time zone,
     mutation_admission_open boolean DEFAULT false NOT NULL,
+    mutation_admission_opened_at timestamp with time zone,
     mutation_admission_closed_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     started_at timestamp with time zone,
