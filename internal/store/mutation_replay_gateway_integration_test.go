@@ -22,6 +22,7 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/store"
@@ -49,6 +50,7 @@ func TestGatewayRestoresAncestorPublicationReplayForFreshOutcomeReconciliation(t
 	workflowMutations := &replayGatewayWorkflow{}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &publicationReadGitHub{github}, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: workflowMutations,
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -177,6 +179,7 @@ func TestGatewayMalformedAncestorReplayFailsClosedWithoutLedgerEvidence(t *testi
 	publisher := &replayGatewayPublisher{}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &replayGatewayGitHub{}, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: &replayGatewayWorkflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -489,6 +492,7 @@ func TestGatewaySignedReviewerReviewReconcilesToWorkflowOutcome(t *testing.T) {
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: github, Credentials: replayGatewayCredentials{},
 		Publisher: &replayGatewayPublisher{}, Workflow: &replayGatewayWorkflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +20,7 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/retention"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
@@ -894,7 +894,8 @@ func openPhaseNineGateway(t *testing.T, database legacyworkflow.Store, tool *pha
 	t.Helper()
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: phaseNineUnusedGitHub{}, Credentials: phaseNineUnusedCredentials{}, Publisher: phaseNineUnusedPublisher{},
-		Workflow: mcpgithub.LedgerWorkflowMutations{},
+		Workflow:     mcpgithub.LedgerWorkflowMutations{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)

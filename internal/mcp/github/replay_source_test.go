@@ -3,11 +3,11 @@ package github_test
 import (
 	"context"
 	"errors"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"testing"
 
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
@@ -55,6 +55,7 @@ func TestReplayRestorationRejectsLedgerRecordThatDiffersFromTheSource(t *testing
 		t.Run(test.name, func(t *testing.T) {
 			provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 				GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Developer: "developer-secret"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+				Publications: &mcptest.ReconciliationPublications{},
 			})
 			if err != nil {
 				t.Fatal(err)

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -85,9 +87,6 @@ func (reconciler *Provider) reconcilePublication(ctx context.Context, reconcilia
 	repositoryURL, err := reconciler.remoteBase.RepositoryURL(reconciliation.Repository.Owner, reconciliation.Repository.Name)
 	if err != nil {
 		return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
-	}
-	if reconciler.publications == nil {
-		return mcp.MutationReconciliation{}, dependencyError("reconcile publication")
 	}
 	observed, err := reconciler.publications.ReconcilePublication(ctx, workspace.PublicationReconciliation{
 		AssignmentID:  reconciliation.Turn.AgentParticipantID,
@@ -568,20 +567,41 @@ func validReconciliationScope(policies role.PolicyCatalog, reconciliation reconc
 	return reconciliation.Turn.ChangeProposalID == reconciliation.ChangeProposal.ID && validRevision(reconciliation.Turn.ExpectedHeadSHA)
 }
 
+// retiredRoleRecoveryAuthorities keep the credential authority of the tools a
+// Role removed from the Policy catalog may still need recovered: the fenced
+// mutation ledger proves their pre-deployment admission, and credential
+// authority remains an operation invariant across Role Policy changes.
+var retiredRoleRecoveryAuthorities = map[string]role.CredentialAuthority{
+	mcp.ToolSubmitReview:         role.ReviewerAuthority,
+	mcp.ToolRefreshDefaultBranch: role.OrchestratorAuthority,
+	mcp.ToolPublishChanges:       role.OrchestratorAuthority,
+	mcp.ToolOpenPR:               role.OrchestratorAuthority,
+	mcp.ToolCommentOnIssue:       role.OrchestratorAuthority,
+	mcp.ToolCommentOnPullRequest: role.OrchestratorAuthority,
+	mcp.ToolRequestReview:        role.OrchestratorAuthority,
+	mcp.ToolReportBlocked:        role.OrchestratorAuthority,
+}
+
 func retiredRoleRecoveryAuthority(roleID role.ID, tool string) (role.CredentialAuthority, bool) {
-	// The fenced mutation ledger proves pre-deployment admission when its Role no longer exists.
-	// Credential authority remains an operation invariant across Role Policy changes.
 	if !role.ValidID(roleID) {
 		return "", false
 	}
-	switch tool {
-	case mcp.ToolSubmitReview:
-		return role.ReviewerAuthority, true
-	case mcp.ToolRefreshDefaultBranch, mcp.ToolPublishChanges, mcp.ToolOpenPR, mcp.ToolCommentOnIssue, mcp.ToolCommentOnPullRequest, mcp.ToolRequestReview, mcp.ToolReportBlocked:
-		return role.OrchestratorAuthority, true
-	default:
-		return "", false
+	authority, ok := retiredRoleRecoveryAuthorities[tool]
+	return authority, ok
+}
+
+// RecoveryGrant is the explicit tool grant that recovery rebuilds for a
+// fenced Turn of roleID: the Role Policy grant, as registration compiles it,
+// or for a Role no longer in the catalog the tools that the retired-Role
+// recovery exception keeps. The gateway enforces it on every reconciliation.
+func RecoveryGrant(policies role.PolicyCatalog, roleID role.ID) []string {
+	if policy, ok := policies.Lookup(roleID); ok {
+		return slices.Clone(policy.MCPTools)
 	}
+	if !role.ValidID(roleID) {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(retiredRoleRecoveryAuthorities))
 }
 
 func exactTurnExpectedHead(reconciliation reconciliationScope, mutation recoveredMutation) bool {

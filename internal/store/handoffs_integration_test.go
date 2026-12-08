@@ -5,13 +5,13 @@ package store_test
 import (
 	"context"
 	"errors"
-	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"testing"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -37,6 +37,7 @@ func TestHandoffPublicationRecoveryAndReadScope(t *testing.T) {
 		GitHub: api, Credentials: replayGatewayCredentials{},
 		Publisher: &replayGatewayPublisher{results: []workspace.PublicationResult{{Head: head, Changed: true}}},
 		Workflow:  mcpgithub.LedgerWorkflowMutations{}, Handoffs: database,
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)

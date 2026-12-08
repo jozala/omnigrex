@@ -32,7 +32,7 @@ func TestPlanningRejectionProjectionBudgetsEncodedBytes(t *testing.T) {
 			ledger := &rejectingPlanningLedger{err: &collaboration.CheckpointNotApplied{OperationID: "P" + mcptest.ReconciliationMutationID, Reason: "historical_decisions_unresolved", Decisions: decisions}}
 			before, _ := json.Marshal(decisions)
 			api := &mcptest.ClarificationLostGitHub{GitHub: &mcptest.GitHub{}}
-			backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}}, ledger)
+			backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -122,7 +122,7 @@ func TestPlanningRejectionRecoveryUsesIdenticalBoundedProjection(t *testing.T) {
 	}
 	ledger := &projectionRecoveryLedger{receipt: receipt, rejectingPlanningLedger: rejectingPlanningLedger{err: receipt}}
 	api := &mcptest.GitHub{}
-	backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}}, ledger)
+	backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "fixture"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}

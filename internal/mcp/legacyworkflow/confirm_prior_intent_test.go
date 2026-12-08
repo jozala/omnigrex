@@ -30,7 +30,8 @@ func TestConfirmPriorReviewerIntentDoesNotSubmitDuplicateGitHubReview(t *testing
 	}}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: credentials, Publisher: &mcptest.Publisher{},
-		Workflow: &mcptest.Workflow{},
+		Workflow:     &mcptest.Workflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -85,7 +86,8 @@ func TestConfirmPriorDeveloperIntentUsesVerifiedSourcePRWithoutNewTurnPRScope(t 
 	credentials := &mcptest.Credentials{Developer: "developer-secret", Reviewer: "reviewer-secret"}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: credentials, Publisher: &mcptest.Publisher{},
-		Workflow: &mcptest.Workflow{},
+		Workflow:     &mcptest.Workflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)

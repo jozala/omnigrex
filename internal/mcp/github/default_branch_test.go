@@ -116,7 +116,7 @@ func TestRefreshGatewaySnapshotFreshnessReplayAndRoleBoundaries(t *testing.T) {
 				installer := &refreshInstaller{}
 				durable := &refreshStore{}
 				credentials := &mcptest.Credentials{Developer: "developer-secret", Reviewer: "reviewer-secret"}
-				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: credentials, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}, Snapshots: acquirer, Installer: installer})
+				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: credentials, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}, Snapshots: acquirer, Installer: installer, Publications: &mcptest.ReconciliationPublications{}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -190,7 +190,7 @@ func TestRefreshGatewayLostFenceNeverInstalls(t *testing.T) {
 	api := &refreshAPI{observations: []githubapi.DefaultBranch{{Name: "main", CommitSHA: mcptest.HeadSHA}}}
 	installer := &refreshInstaller{}
 	durable := &refreshStore{fenceErr: store.ErrAgentTurnFenceLost}
-	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "secret"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}, Snapshots: &refreshAcquirer{}, Installer: installer})
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "secret"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}, Snapshots: &refreshAcquirer{}, Installer: installer, Publications: &mcptest.ReconciliationPublications{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestRefreshGatewayFailureAndRepositoryIdentity(t *testing.T) {
 			case "default_renamed_after_delivery":
 				api.observations[1].Name = "renamed"
 			}
-			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "secret"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}, Snapshots: acquirer, Installer: installer})
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "secret"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}, Snapshots: acquirer, Installer: installer, Publications: &mcptest.ReconciliationPublications{}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -295,7 +295,7 @@ func TestRefreshLostResponseAndConcurrentDuplicateUseOneSnapshot(t *testing.T) {
 	entered, release := make(chan struct{}, 2), make(chan struct{})
 	installer := &refreshInstaller{entered: entered, release: release}
 	durable := &refreshStore{}
-	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "secret"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}, Snapshots: acquirer, Installer: installer})
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "secret"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}, Snapshots: acquirer, Installer: installer, Publications: &mcptest.ReconciliationPublications{}})
 	if err != nil {
 		t.Fatal(err)
 	}

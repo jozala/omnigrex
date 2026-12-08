@@ -24,6 +24,7 @@ func TestProductionBackendUsesDeveloperCredentialsForNonReviewOperations(t *test
 	credentials := &mcptest.Credentials{Developer: "developer-secret", Reviewer: "reviewer-secret"}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: credentials, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatalf("NewProvider() error = %v", err)
@@ -62,6 +63,7 @@ func TestProductionBackendUsesDeveloperCredentialsForAllComments(t *testing.T) {
 	credentials := &mcptest.Credentials{Developer: "developer-secret", Reviewer: "reviewer-secret"}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: credentials, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatalf("NewProvider() error = %v", err)
@@ -91,6 +93,7 @@ func TestProductionBackendPublishesOrderedCommittedHeads(t *testing.T) {
 	credentials := &mcptest.Credentials{Developer: "developer-secret", Reviewer: "reviewer-secret"}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &mcptest.GitHub{}, Credentials: credentials, Publisher: publisher, Workflow: &mcptest.Workflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatalf("NewProvider() error = %v", err)
@@ -127,6 +130,7 @@ func TestRecoveredBranchPublicationUsesVerifiedOldHead(t *testing.T) {
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: publisher, Workflow: &mcptest.Workflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -160,6 +164,7 @@ func TestRecoveredPublicationReplayDoesNotRewindVerifiedHead(t *testing.T) {
 			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 				GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 				Publisher: publisher, Workflow: &mcptest.Workflow{},
+				Publications: &mcptest.ReconciliationPublications{},
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -200,6 +205,7 @@ func TestRequestReviewRejectsPRHeadChangedAfterTurnBegan(t *testing.T) {
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: &mcptest.Publisher{}, Workflow: workflowMutations,
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -220,6 +226,7 @@ func TestProductionPublicationAndReconciliationUseExactConfiguredRemoteURL(t *te
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: publisher, Workflow: &mcptest.Workflow{}, GitRemoteBaseURL: remoteBase,
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatalf("NewProvider() error = %v", err)
@@ -269,6 +276,7 @@ func TestProductionMCPConstructorsRejectUnsafeRemoteBaseWithoutCredentialDisclos
 			backend, backendErr := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 				GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 				Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}, GitRemoteBaseURL: test.remoteBase,
+				Publications: &mcptest.ReconciliationPublications{},
 			})
 			if backend != nil || !errors.Is(backendErr, mcpgithub.ErrInvalidProviderConfiguration) {
 				t.Fatalf("NewProvider() = (%#v, %v)", backend, backendErr)
@@ -291,6 +299,7 @@ func TestProductionBackendReleaseTurnRetiresOnlyExactTurnState(t *testing.T) {
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: publisher, Workflow: &mcptest.Workflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatalf("NewProvider() error = %v", err)
@@ -350,6 +359,7 @@ func TestProductionBackendRestoresOrderedPublicationReplayAndContinues(t *testin
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &mcptest.GitHub{CurrentHead: head2}, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: publisher, Workflow: workflowBackend,
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -402,6 +412,7 @@ func TestProductionBackendRestoresRequestReviewOnlyAndNoChangePublicationInferen
 	workflowBackend := &mcptest.Workflow{RequestReviewResult: json.RawMessage(`{"outcome":"REVIEW_REQUESTED","pull_request_id":654,"pull_request_number":23,"head_sha":"` + head1 + `"}`)}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &mcptest.GitHub{CurrentHead: head1}, Credentials: &mcptest.Credentials{Developer: "developer-secret"}, Publisher: publisher, Workflow: workflowBackend,
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -448,6 +459,7 @@ func TestProductionBackendRejectsMalformedBackwardAndConflictingReplay(t *testin
 	head2 := "6123456789abcdef0123456789abcdef01234567"
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Developer: "developer-secret"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -530,6 +542,7 @@ func TestProductionBackendPerformsMarkedGitHubMutationsAndCommitBoundReview(t *t
 	credentials := &mcptest.Credentials{Developer: "developer-secret", Reviewer: "reviewer-secret"}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: credentials, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatalf("NewProvider() error = %v", err)
@@ -594,6 +607,7 @@ func TestProductionBackendSignsBodylessApproval(t *testing.T) {
 	api := &mcptest.GitHub{}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: &mcptest.Credentials{Reviewer: "reviewer-secret"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatalf("NewProvider() error = %v", err)
@@ -615,6 +629,7 @@ func TestProductionBackendPublishesReservationSignatureVerbatim(t *testing.T) {
 	api := &mcptest.GitHub{}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatalf("NewProvider() error = %v", err)
@@ -645,6 +660,7 @@ func TestProductionBackendRejectsMissingParticipantIdentity(t *testing.T) {
 	api := &mcptest.GitHub{}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatalf("NewProvider() error = %v", err)
@@ -665,6 +681,7 @@ func TestProductionBackendRejectsOversizedSignedBody(t *testing.T) {
 	api := &mcptest.GitHub{}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatalf("NewProvider() error = %v", err)
@@ -697,6 +714,7 @@ func TestProductionBackendRejectsEveryUntrustedOmnigrexLikeBody(t *testing.T) {
 			api := &mcptest.GitHub{}
 			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 				GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+				Publications: &mcptest.ReconciliationPublications{},
 			})
 			if err != nil {
 				t.Fatalf("NewProvider() error = %v", err)
@@ -725,6 +743,7 @@ func TestProductionBackendSubmitsReviewCommentsOnlyForLinesInScopedDiffHunks(t *
 	}}}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: &mcptest.Credentials{Reviewer: "reviewer-secret"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatalf("NewProvider() error = %v", err)
@@ -774,6 +793,7 @@ func TestProductionBackendRejectsReviewCommentsOutsideScopedDiffHunksWithoutSubm
 			api := &mcptest.GitHub{PullRequestFiles: test.files}
 			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 				GitHub: api, Credentials: &mcptest.Credentials{Reviewer: "reviewer-secret"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+				Publications: &mcptest.ReconciliationPublications{},
 			})
 			if err != nil {
 				t.Fatalf("NewProvider() error = %v", err)
@@ -802,6 +822,7 @@ func TestProductionBackendPerformsInternalWorkflowMutationsWithDurableJSON(t *te
 	credentials := &mcptest.Credentials{Developer: "developer-secret", Reviewer: "reviewer-secret"}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &mcptest.GitHub{CurrentHead: publishedHead}, Credentials: credentials, Publisher: publisher, Workflow: workflowBackend,
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatalf("NewProvider() error = %v", err)
@@ -833,8 +854,9 @@ func TestProductionBackendScopesSharedCallerOperationIDByTool(t *testing.T) {
 	publishedHead := "4123456789abcdef0123456789abcdef01234567"
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
-		Publisher: &mcptest.Publisher{Results: []workspace.PublicationResult{{Head: publishedHead, Changed: true}}},
-		Workflow:  &mcptest.Workflow{},
+		Publisher:    &mcptest.Publisher{Results: []workspace.PublicationResult{{Head: publishedHead, Changed: true}}},
+		Workflow:     &mcptest.Workflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -879,6 +901,7 @@ func TestProductionBackendCarriesNewPullRequestIntoSameTurnReviewRequest(t *test
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: &mcptest.Publisher{}, Workflow: workflowBackend,
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatalf("NewProvider() error = %v", err)
@@ -913,6 +936,7 @@ func TestProductionBackendClassifiesSideEffectFailuresWithoutCredentialLeakage(t
 	newBackend := func(api *mcptest.GitHub, publisher *mcptest.Publisher, workflowBackend *mcptest.Workflow) *mcpgithub.Provider {
 		backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 			GitHub: api, Credentials: &mcptest.Credentials{Developer: "credential-super-secret"}, Publisher: publisher, Workflow: workflowBackend,
+			Publications: &mcptest.ReconciliationPublications{},
 		})
 		if err != nil {
 			t.Fatalf("NewProvider() error = %v", err)
@@ -947,6 +971,7 @@ func TestProductionBackendClassifiesSideEffectFailuresWithoutCredentialLeakage(t
 	credentialFailure, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Err: errors.New("credential-super-secret resolution")},
 		Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatalf("NewProvider() error = %v", err)
@@ -977,6 +1002,7 @@ func TestProductionBackendRejectsCrossRoleMutationsBeforeResolvingCredentials(t 
 	credentials := &mcptest.Credentials{Developer: "developer-secret", Reviewer: "reviewer-secret"}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &mcptest.GitHub{}, Credentials: credentials, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatalf("NewProvider() error = %v", err)
@@ -1008,6 +1034,7 @@ func TestSubmitReviewRefusesToDuplicateSuccessfulAncestorReview(t *testing.T) {
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret", Reviewer: "reviewer-secret"},
 		Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1028,7 +1055,7 @@ func TestSubmitReviewRefusesToDuplicateSuccessfulAncestorReview(t *testing.T) {
 func TestPRReadAbsenceIsNotAReadFailure(t *testing.T) {
 	api := &mcptest.GitHub{}
 	credentials := &mcptest.Credentials{}
-	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: credentials, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}})
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: credentials, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}, Publications: &mcptest.ReconciliationPublications{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1077,7 +1104,7 @@ func TestProductionBackendReplaysOnlyDefiniteRequestRejectionAcrossHeads(t *test
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api, publisher := &mcptest.GitHub{}, &mcptest.Publisher{}
-			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{}, Publisher: publisher, Workflow: &mcptest.Workflow{}})
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{}, Publisher: publisher, Workflow: &mcptest.Workflow{}, Publications: &mcptest.ReconciliationPublications{}})
 			if err != nil {
 				t.Fatal(err)
 			}

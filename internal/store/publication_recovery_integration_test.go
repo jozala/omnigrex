@@ -12,6 +12,7 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -29,7 +30,8 @@ func TestFailedTurnPublicationBindsNewSessionOfSameParticipant(t *testing.T) {
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub:      &replayGatewayGitHub{head: head, branch: "omnigrex/issue-196", base: "main"},
 		Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{results: []workspace.PublicationResult{{Head: head, Changed: true}}},
-		Workflow: &replayGatewayWorkflow{},
+		Workflow:     &replayGatewayWorkflow{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -117,8 +119,9 @@ func TestRecoveredPRRequestsReviewWithoutOpeningDuplicate(t *testing.T) {
 	github := &recoveredPRGitHub{replayGatewayGitHub: &replayGatewayGitHub{head: head, branch: "omnigrex/issue-197", base: "main"}}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: github, Credentials: replayGatewayCredentials{},
-		Publisher: &replayGatewayPublisher{results: []workspace.PublicationResult{{Head: head, Changed: true}}},
-		Workflow:  mcpgithub.LedgerWorkflowMutations{},
+		Publisher:    &replayGatewayPublisher{results: []workspace.PublicationResult{{Head: head, Changed: true}}},
+		Workflow:     mcpgithub.LedgerWorkflowMutations{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -21,6 +21,7 @@ func TestRequestReviewWaitsForConfirmedCommentPublication(t *testing.T) {
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -60,6 +61,7 @@ func TestRequestReviewLostResponseRequiresExactPublicationEvidence(t *testing.T)
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -108,6 +110,7 @@ func TestRequestReviewRejectedPublicationCannotSucceed(t *testing.T) {
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -124,6 +127,7 @@ func TestGetHandoffUsesOnlyTheAuthorizedScope(t *testing.T) {
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &mcptest.GitHub{}, Credentials: credentials, Publisher: &mcptest.Publisher{},
 		Workflow: mcpgithub.LedgerWorkflowMutations{}, Handoffs: reader,
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -7,15 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/jozala/omnigrex/internal/legacycoordinator/githubeffects"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/githubeffects"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
@@ -55,7 +56,7 @@ func TestBlockedHandoffConvergesAcrossDeferredSynchronization(t *testing.T) {
 				t.Fatal(err)
 			}
 			publisher := &replayGatewayPublisher{results: []workspace.PublicationResult{{Head: publishedHead, Changed: true}}}
-			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: &replayGatewayGitHub{}, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: mcpgithub.LedgerWorkflowMutations{}})
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: &replayGatewayGitHub{}, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}})
 			if err != nil {
 				t.Fatal(err)
 			}

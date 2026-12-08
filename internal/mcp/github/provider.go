@@ -113,7 +113,7 @@ type ProviderConfig struct {
 	Credentials            RepositoryCredentials
 	Publisher              WorkspacePublisher
 	// Publications reads publication artifacts when recovery reconciles
-	// publish_changes; without it that reconciliation fails as a dependency.
+	// publish_changes. It is required.
 	Publications     PublicationReconciler
 	Workflow         WorkflowMutations
 	Handoffs         HandoffReader
@@ -171,7 +171,7 @@ var (
 )
 
 func NewProvider(config ProviderConfig) (*Provider, error) {
-	if config.GitHub == nil || config.Credentials == nil || config.Publisher == nil || config.Workflow == nil {
+	if config.GitHub == nil || config.Credentials == nil || config.Publisher == nil || config.Publications == nil || config.Workflow == nil {
 		return nil, ErrInvalidProviderConfiguration
 	}
 	if len(config.Policies.Roles()) == 0 {

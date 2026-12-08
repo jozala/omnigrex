@@ -45,7 +45,10 @@ type (
 	unusedCredentials struct {
 		mcpgithub.RepositoryCredentials
 	}
-	unusedPublisher struct{ mcpgithub.WorkspacePublisher }
+	unusedPublisher    struct{ mcpgithub.WorkspacePublisher }
+	unusedPublications struct {
+		mcpgithub.PublicationReconciler
+	}
 )
 
 // turnContext is the capability context of one fixture Turn.
@@ -134,6 +137,7 @@ func main() {
 	f := &fixture{invocations: []string{}}
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: unusedGitHub{}, Credentials: unusedCredentials{}, Publisher: unusedPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
+		Publications: unusedPublications{},
 	})
 	if err != nil {
 		panic(err)

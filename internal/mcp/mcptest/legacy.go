@@ -124,6 +124,7 @@ func LegacyCapabilities(configured any) ([]mcp.Capability, error) {
 func definitionProvider() (*mcpgithub.Provider, error) {
 	return mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: unusedGitHub{}, Credentials: unusedCredentials{}, Publisher: unusedPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
+		Publications: &ReconciliationPublications{},
 	})
 }
 

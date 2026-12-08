@@ -9,8 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/jozala/omnigrex/internal/mcp/mcptest"
-	"github.com/jozala/omnigrex/internal/turnexecution"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +16,9 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
@@ -43,7 +43,7 @@ func TestLateSteeringRejectedReviewYieldsAndDeliversToRetainedSession(t *testing
 			if err != nil || receipt.ResponseID == "" {
 				t.Fatal(receipt, err)
 			}
-			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: &publicationReadGitHub{&replayGatewayGitHub{}}, Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{}, Workflow: &replayGatewayWorkflow{}})
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: &publicationReadGitHub{&replayGatewayGitHub{}}, Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{}, Workflow: &replayGatewayWorkflow{}, Publications: &mcptest.ReconciliationPublications{}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -168,7 +168,7 @@ func TestSucceededRefreshRecoveryCompletesBothSelectorBranches(t *testing.T) {
 			if _, err := database.AdmitHumanInput(ctx, store.HumanInputSubmission{WorkflowID: fixture.workflowID, Command: collaboration.Command{Kind: "steer", Body: "Continue."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "pending"}, Authorized: true, At: time.Now()}); err != nil {
 				t.Fatal(err)
 			}
-			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: &publicationReadGitHub{&replayGatewayGitHub{}}, Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{}, Workflow: &replayGatewayWorkflow{}})
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: &publicationReadGitHub{&replayGatewayGitHub{}}, Credentials: replayGatewayCredentials{}, Publisher: &replayGatewayPublisher{}, Workflow: &replayGatewayWorkflow{}, Publications: &mcptest.ReconciliationPublications{}})
 			if err != nil {
 				t.Fatal(err)
 			}

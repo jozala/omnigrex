@@ -783,6 +783,7 @@ func TestMCPSubmitReviewRefreshesCacheForDirectReconciliation(t *testing.T) {
 				GitHub: api, Credentials: &mcpBoundaryCredentials{reviewer: reviewer},
 				Publisher: mcpBoundaryPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
 				GitRemoteBaseURL: "https://github.com",
+				Publications:     &mcptest.ReconciliationPublications{},
 			})
 			if err != nil {
 				t.Fatal(err)
