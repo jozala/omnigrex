@@ -2,13 +2,9 @@ package configurabletarget_test
 
 // How an activation ends (phase-two V1 review: T2, T4, C2, C3, C5). These
 // scenarios read the coordinator's Work Item, so they run the memory target
-// over repositories the test holds.
-//
-// Expected API of package configurabletarget beside Memory:
-//
-//	// MemoryWith is Memory over the given coordinator repositories, which
-//	// one Run uses alone. Memory() is MemoryWith(memory.New()).
-//	func MemoryWith(repositories repository.Repositories) scenario.TargetFactory
+// over repositories the test holds: MemoryObserved (baseline_test.go) is
+// the target over the given coordinator repositories, which one Run uses
+// alone.
 //
 // V1's state of an activation that ends without an outcome that ends the
 // Attempt (C5, a known gap that V3 retries and V7 hands to a human): the

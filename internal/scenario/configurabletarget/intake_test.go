@@ -5,7 +5,7 @@ package configurabletarget_test
 // these tests checks, when the test ends, that no delivery failed
 // permanently; the scenario that expects one checks exactly that one.
 //
-// Expected API of package configurabletarget beside MemoryWith (K4):
+// Expected API of package configurabletarget (K4):
 //
 //	// Intake observes the webhook intake of the memory targets built over
 //	// it. Its zero value is ready to use, and it is safe for concurrent use.
@@ -23,9 +23,9 @@ package configurabletarget_test
 //		Cause                     string
 //	}
 //
-//	// MemoryObserved is MemoryWith whose targets record their webhook
-//	// intake in intake. MemoryWith(repositories) is MemoryObserved with an
-//	// Intake nobody reads.
+//	// MemoryObserved returns the memory target of the configurable
+//	// coordinator over repositories, which one Run uses alone, recording its
+//	// webhook intake in intake.
 //	func MemoryObserved(repositories repository.Repositories, intake *Intake) scenario.TargetFactory
 
 import (

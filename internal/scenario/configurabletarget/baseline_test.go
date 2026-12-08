@@ -7,14 +7,15 @@ package configurabletarget_test
 // Assumed API of package internal/scenario/configurabletarget, test support
 // like internal/scenario/legacytarget:
 //
-//	// Memory returns the memory target of the configurable coordinator: the
-//	// coordinator with memory repositories (internal/coordinator/repository/
-//	// memory) plugged into internal/scenario/memorytarget, so it runs behind
-//	// the real webhook Handler, the real generic MCP gateway with the GitHub
-//	// group and the generic complete_stage tool, and the turnexecution
-//	// memory bindings. Its Omnigrex Apps are scenario.DeveloperApp and
-//	// scenario.ReviewerApp.
-//	func Memory() scenario.TargetFactory
+//	// MemoryObserved returns the memory target of the configurable
+//	// coordinator: the coordinator over the given repositories, such as the
+//	// memory repositories (internal/coordinator/repository/memory), plugged
+//	// into internal/scenario/memorytarget, so it runs behind the real
+//	// webhook Handler, the real generic MCP gateway with the GitHub group
+//	// and the generic complete_stage tool, and the turnexecution memory
+//	// bindings. It records its webhook intake in intake (intake_test.go).
+//	// Its Omnigrex Apps are scenario.DeveloperApp and scenario.ReviewerApp.
+//	func MemoryObserved(repositories repository.Repositories, intake *Intake) scenario.TargetFactory
 //
 // The memory target reports an admission when the coordinator submits a
 // Turn request: Profile is the Stage's Agent Profile, Role the Profile's
