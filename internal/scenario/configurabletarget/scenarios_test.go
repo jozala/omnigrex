@@ -128,6 +128,10 @@ func TestInvalidDefinitionNoActivation(t *testing.T) {
 			definitions: map[string]string{"x": strings.Replace(walkingSkeleton, "kind: change_proposal_published", "kind: review_approved", 1)},
 			fix:         map[string]string{"x": walkingSkeleton},
 		},
+		"Profile whose Role may not declare the outcome kind (C4)": {
+			definitions: map[string]string{"x": strings.Replace(walkingSkeleton, "profile: developer", "profile: reviewer", 1)},
+			fix:         map[string]string{"x": walkingSkeleton},
+		},
 		"missing Agent Profile": {
 			definitions: map[string]string{"x": strings.Replace(walkingSkeleton, "profile: developer", "profile: implementer", 1)},
 			fix:         map[string]string{"x": walkingSkeleton},

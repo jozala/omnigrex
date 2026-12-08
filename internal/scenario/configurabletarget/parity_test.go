@@ -40,7 +40,9 @@ package configurabletarget_test
 //
 //   - Binding label (entry 1): the human's addition of omnigrex:workflow:x is
 //     compared as the binding label; the label stays on the Issue as the
-//     projection of the binding and is not compared in the projection.
+//     projection of the binding and is not compared in the projection. An
+//     Omnigrex App's removal of it is no part of the class and stays
+//     compared.
 //   - V1 scope, COMPLETED projection (Q19, Q28): the Developer App's addition
 //     of omnigrex:completed to the Issue, and the label in the projection,
 //     are not compared, because the legacy Workflow does not complete at
@@ -123,7 +125,7 @@ type scopeRule struct {
 
 func goldenRules() []scopeRule {
 	return []scopeRule{
-		{"DIVERGENCES 1. Binding label", bindingLabel(legacyStartLabel)},
+		{"DIVERGENCES 1. Binding label", bindingLabel(legacyStartLabel, true)},
 		{"DIVERGENCES 4. Stage names", stageName("implementation", "development")},
 		{"V1 scope: later legacy Stages and Stage labels (DIVERGENCES 6, 7)", omnigrexLabels([]int{1, 2}, "omnigrex:developing", "omnigrex:reviewing", "omnigrex:waiting-for-ci")},
 		{"V1 scope: legacy comments (DIVERGENCES 11)", omnigrexComments},
@@ -132,7 +134,7 @@ func goldenRules() []scopeRule {
 
 func replayRules() []scopeRule {
 	return []scopeRule{
-		{"DIVERGENCES 1. Binding label", bindingLabel(bindingLabelX)},
+		{"DIVERGENCES 1. Binding label", bindingLabel(bindingLabelX, false)},
 		{"V1 scope: COMPLETED projection", omnigrexLabels([]int{1}, completedLabel)},
 	}
 }
@@ -230,6 +232,11 @@ func TestScopeRulesDetectEveryOtherDifference(t *testing.T) {
 		},
 		"a label on the Change Proposal": func(transcript string) string {
 			return strings.Replace(transcript, "base=main labels=[]", "base=main labels=[\"omnigrex:completed\"]", 1)
+		},
+		"the binding label removed by the Developer App": func(transcript string) string {
+			transcript = strings.Replace(transcript, "  5. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels",
+				"  5. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:workflow:x labels=\"omnigrex:workflow:x\"\n  6. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels", 1)
+			return strings.Replace(transcript, " \"omnigrex:workflow:x\"]\n", "]\n", 1)
 		},
 		"a binding label added by an App": func(transcript string) string {
 			return strings.Replace(transcript, "  2. alice POST", "  2. omnigrex-developer[bot] POST", 1)
@@ -386,9 +393,12 @@ func isLabelChange(entry, label string) bool {
 }
 
 // bindingLabel rewrites a human's addition of start to the Work Item Issue
-// to bindingSymbol, drops an Omnigrex App's removal of start from it, and
-// drops start from its projected labels.
-func bindingLabel(start string) func(*transcriptParts) int {
+// to bindingSymbol and drops start from its projected labels. The legacy
+// coordinator consumes its start label, so on the golden side, where
+// consumed is set, the rule also drops an Omnigrex App's removal of start.
+// V1 keeps the binding label, so on the replay side an App's removal of it
+// stays compared and fails the comparison.
+func bindingLabel(start string, consumed bool) func(*transcriptParts) int {
 	return func(parts *transcriptParts) int {
 		changed := 0
 		var kept []string
@@ -399,7 +409,7 @@ func bindingLabel(start string) func(*transcriptParts) int {
 			case method == "POST" && !strings.HasSuffix(actor, "[bot]") && isLabelChange(entry, start):
 				entry = strings.TrimSuffix(entry, labelDetail(start)) + labelDetail(bindingSymbol)
 				changed++
-			case method == "DELETE" && omnigrexApp.MatchString(actor) && isLabelChange(entry, start):
+			case consumed && method == "DELETE" && omnigrexApp.MatchString(actor) && isLabelChange(entry, start):
 				changed++
 				continue
 			}
