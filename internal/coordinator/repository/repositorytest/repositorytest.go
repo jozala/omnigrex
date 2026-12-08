@@ -453,6 +453,7 @@ func RunWorkItems(t *testing.T, binding Binding) {
 		}
 		wantWorkItem(t, "Get() after callers changed their copies", again, want)
 	})
+	runChangeProposalAssociation(t, binding)
 	runWorkItemInvariants(t, binding)
 }
 
