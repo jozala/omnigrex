@@ -58,28 +58,3 @@ type permanentFailure struct{ cause error }
 
 func (failure permanentFailure) Error() string   { return failure.cause.Error() }
 func (failure permanentFailure) Unwrap() []error { return []error{failure.cause, ErrPermanent} }
-
-// InertCoordinator is the production Coordinator until a configurable
-// coordinator exists. It accepts every normalized event and produces no
-// effect: the claimed delivery is completed as ignored and no event is left
-// pending.
-type InertCoordinator struct {
-	inbox Inbox
-}
-
-var _ Coordinator = (*InertCoordinator)(nil)
-
-// NewInertCoordinator returns the Coordinator that completes each event's
-// delivery through inbox without acting on it.
-func NewInertCoordinator(inbox Inbox) *InertCoordinator {
-	return &InertCoordinator{inbox: inbox}
-}
-
-// ApplyPending implements Coordinator. No normalized event is ever pending.
-func (*InertCoordinator) ApplyPending(context.Context) (bool, error) { return false, nil }
-
-// Complete implements Coordinator by completing the claimed delivery as
-// ignored.
-func (coordinator *InertCoordinator) Complete(ctx context.Context, claim Claim, _ NormalizedEvent, _ json.RawMessage) error {
-	return coordinator.inbox.CompleteIgnored(ctx, claim.DeliveryID, claim.ClaimToken)
-}

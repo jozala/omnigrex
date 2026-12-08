@@ -17,12 +17,13 @@ import (
 
 	"github.com/jozala/omnigrex/internal/agentinstructions"
 	"github.com/jozala/omnigrex/internal/config"
+	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/doctor"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
+	"github.com/jozala/omnigrex/internal/gitremote"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/toolset"
 	"github.com/jozala/omnigrex/internal/providerauth"
 	"github.com/jozala/omnigrex/internal/retention"
 	"github.com/jozala/omnigrex/internal/role"
@@ -177,24 +178,33 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	}()
 	roleCatalog := role.BuiltinCatalog()
 	rolePolicies := role.BuiltinPolicyCatalog()
-	// A misconfigured operator guidance directory fails startup. Nothing
-	// composes the guidance yet: the configurable coordinator consumes it
-	// when it composes launch instructions.
-	if _, err := agentinstructions.Load(settings.AgentInstructionsDir, rolePolicies); err != nil {
+	// A misconfigured operator guidance directory fails startup; the
+	// configurable coordinator composes the guidance into launch
+	// instructions.
+	operatorInstructions, err := agentinstructions.Load(settings.AgentInstructionsDir, rolePolicies)
+	if err != nil {
 		return fmt.Errorf("configure operator agent instructions: %w", err)
 	}
+	remoteBase, err := gitremote.ParseBaseURL(settings.GitRemoteBaseURL)
+	if err != nil {
+		return fmt.Errorf("configure the Git remote base: %w", err)
+	}
+	resultRoute := store.AgentTurnResultRoute(coordinator.ResultRoute)
 	startupCtx, startupCancel := context.WithTimeout(ctx, settings.ReadinessTimeout)
-	database, err := store.Open(startupCtx, settings.DatabaseURL, settings.DatabasePasswordSecretFile, store.Config{})
+	database, err := store.Open(startupCtx, settings.DatabaseURL, settings.DatabasePasswordSecretFile, store.Config{
+		ResultRoutes: []store.AgentTurnResultRoute{resultRoute},
+	})
 	startupCancel()
 	if err != nil {
 		return fmt.Errorf("initialize database: %w", err)
 	}
 	closeDatabase = database.Close
-	// No coordinator consumes results yet, so no result route is registered:
-	// a database holding admitted Turns or pending results is refused before
-	// any worker starts; pending work is never remapped.
+	// The configurable coordinator consumes the results of its route, the
+	// only one registered: a database holding admitted Turns or pending
+	// results on any other route is refused before any worker starts;
+	// pending work is never remapped.
 	routeCtx, routeCancel := context.WithTimeout(ctx, settings.ReadinessTimeout)
-	err = database.ValidateAgentTurnResultRoutes(routeCtx)
+	err = database.ValidateAgentTurnResultRoutes(routeCtx, resultRoute)
 	routeCancel()
 	if err != nil {
 		return fmt.Errorf("validate Agent Turn result routes: %w", err)
@@ -283,7 +293,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		defer subscription.Close()
 		runtimeCredentials, subscriptionAccess = subscription, subscription
 	}
-	toolCapabilities, err := toolset.Capabilities(githubProvider)
+	toolCapabilities, err := productionCapabilities(githubProvider)
 	if err != nil {
 		return fmt.Errorf("compose MCP tools: %w", err)
 	}
@@ -297,7 +307,25 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure MCP Tool Gateway: %w", err)
 	}
-	mutationRecoveryWorker, err := turnexecution.NewMutationRecoveryWorker(database.MutationReconciliationJobs(noCoordinator{}), toolGateway, turnexecution.MutationRecoveryWorkerConfig{
+	configurable, err := coordinator.New(coordinator.Config{
+		Repositories: database.CoordinatorRepositories(), Policies: rolePolicies, Roles: roleCatalog,
+		GitHub: githubServices.api, Credential: developerRepositoryCredentials.RepositoryCredential,
+		Apps:       githubServices.apps.resolve,
+		Deliveries: githubServices.inbox,
+		Sessions:   database.CoordinatorSessions(profiles[0]),
+		Turns:      database.TurnRequests(), Results: database.ResultDeliveries(), Route: coordinator.ResultRoute,
+		Gateway: toolGateway, Publications: database.PublicationTips(), Operator: operatorInstructions,
+		StepBudget: settings.AgentMaxSteps, RemoteBase: remoteBase, Now: time.Now,
+	})
+	if err != nil {
+		return fmt.Errorf("configure the configurable coordinator: %w", err)
+	}
+	executions := store.CoordinatorExecutions{Coordinator: configurable}
+	webhookProcessor, err := githubServices.processor(configurable)
+	if err != nil {
+		return err
+	}
+	mutationRecoveryWorker, err := turnexecution.NewMutationRecoveryWorker(database.MutationReconciliationJobs(executions), toolGateway, turnexecution.MutationRecoveryWorkerConfig{
 		ClaimOwner:        githubServices.claimOwner + ":reconcile-agent-turn-mutations",
 		LeaseDuration:     settings.AgentTurnPreparationLeaseDuration,
 		HeartbeatInterval: settings.AgentTurnPreparationHeartbeatInterval,
@@ -365,7 +393,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		return fmt.Errorf("read provider credentials: %w", err)
 	}
 	executionWorker, executionWorkerErr := turnexecution.NewExecutionWorker(turnexecution.ExecutionWorkerDependencies{
-		Turns:          database.TurnSource(noCoordinator{}),
+		Turns:          database.TurnSource(executions),
 		Subscription:   subscriptionAccess,
 		Launcher:       runtimeLauncher,
 		Workspace:      workspaces,
@@ -456,7 +484,10 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		func(ctx context.Context) error {
 			return server.RunHandler(ctx, settings.MCPAddr, settings.ShutdownTimeout, logger, "mcp", toolGateway)
 		},
-		githubServices.webhookProcessor.Run,
+		webhookProcessor.Run,
+		consumeResults(configurable.ConsumeResult, settings.WorkflowEffectPollInterval, settings.WorkflowEffectRetryDelay, func(err error) {
+			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "consume Agent Turn result", "error", err)
+		}),
 		executionWorker.Run,
 		runtimeStopWorker.Run,
 		mutationRecoveryWorker.Run,
@@ -464,29 +495,6 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		retentionWorker.Run,
 		toolCacheMonitor.Run,
 	)
-}
-
-// errNoCoordinator classifies platform work of an owner that no coordinator
-// in this composition binds.
-var errNoCoordinator = errors.New("no coordinator is composed to bind this owner")
-
-// noCoordinator is the platform binding of a composition without a
-// coordinator: no result route is registered, so no Turn is admitted, and
-// any claimed execution or mutation recovery fails closed instead of being
-// bound to application hooks.
-type noCoordinator struct{}
-
-var (
-	_ store.TurnApplications   = noCoordinator{}
-	_ store.MutationRecoveries = noCoordinator{}
-)
-
-func (noCoordinator) Bind(execution store.TurnExecution) (turnexecution.TurnApplication, error) {
-	return nil, fmt.Errorf("%w: owner kind %q", errNoCoordinator, execution.Owner.Kind)
-}
-
-func (noCoordinator) Recovery(_ context.Context, recovered store.RecoveredExecution, _ mcp.MutationReservation) (mcp.MutationRecovery, error) {
-	return mcp.MutationRecovery{}, fmt.Errorf("%w: owner kind %q", errNoCoordinator, recovered.Owner.Kind)
 }
 
 type loggingAgentEventSink struct {
@@ -581,12 +589,16 @@ func (credentials roleRepositoryCredentials) ReviewerCredential(ctx context.Cont
 }
 
 type configuredGitHub struct {
-	api              *githubapi.APIClient
-	developerSigner  *githubapi.AppJWTSigner
-	reviewerSigner   *githubapi.AppJWTSigner
-	webhookHandler   *webhook.Handler
-	webhookProcessor *webhook.Processor
-	claimOwner       string
+	api             *githubapi.APIClient
+	developerSigner *githubapi.AppJWTSigner
+	reviewerSigner  *githubapi.AppJWTSigner
+	apps            *appLogins
+	inbox           store.WebhookInbox
+	webhookHandler  *webhook.Handler
+	// processor composes the webhook Processor over the inbox once the
+	// coordinator that consumes its events exists.
+	processor  func(webhook.Coordinator) (*webhook.Processor, error)
+	claimOwner string
 }
 
 func configureGitHub(settings config.Config, database *store.Store, logger *slog.Logger) (*configuredGitHub, error) {
@@ -632,25 +644,27 @@ func configureGitHub(settings config.Config, database *store.Store, logger *slog
 	if err != nil {
 		return nil, fmt.Errorf("configure collaboration credentials: %w", err)
 	}
-	// The inert coordinator completes every event without effects until the
-	// configurable coordinator is composed.
-	processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
-		Coordinator:      webhook.NewInertCoordinator(inbox),
-		Collaboration:    &webhook.IssueCollaboration{Store: database, API: api, Credentials: collaborationCredentials},
-		ClaimOwner:       claimOwner,
-		LeaseDuration:    settings.WebhookLeaseDuration,
-		IdlePollInterval: settings.WebhookPollInterval,
-		RetryDelay:       settings.WorkflowEffectRetryDelay,
-		OnError: func(err error) {
-			logger.ErrorContext(telemetry.ErrorContext(context.Background(), err), "process GitHub webhook delivery", "error", err)
-		},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("configure GitHub webhook processor: %w", err)
+	processor := func(consumer webhook.Coordinator) (*webhook.Processor, error) {
+		processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
+			Coordinator:      consumer,
+			Collaboration:    &webhook.IssueCollaboration{Store: database, API: api, Credentials: collaborationCredentials},
+			ClaimOwner:       claimOwner,
+			LeaseDuration:    settings.WebhookLeaseDuration,
+			IdlePollInterval: settings.WebhookPollInterval,
+			RetryDelay:       settings.WorkflowEffectRetryDelay,
+			OnError: func(err error) {
+				logger.ErrorContext(telemetry.ErrorContext(context.Background(), err), "process GitHub webhook delivery", "error", err)
+			},
+		})
+		if err != nil {
+			return nil, fmt.Errorf("configure GitHub webhook processor: %w", err)
+		}
+		return processor, nil
 	}
 	return &configuredGitHub{
 		api: api, developerSigner: developerSigner, reviewerSigner: reviewerSigner,
-		webhookHandler: handler, webhookProcessor: processor, claimOwner: claimOwner,
+		apps:  &appLogins{api: api, signers: []githubapi.AppJWTProvider{developerSigner, reviewerSigner}},
+		inbox: inbox, webhookHandler: handler, processor: processor, claimOwner: claimOwner,
 	}, nil
 }
 

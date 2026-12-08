@@ -215,26 +215,6 @@ func TestProcessorHonorsTheRateLimitResetWhenDeferringADelivery(t *testing.T) {
 	}
 }
 
-func TestInertCoordinatorCompletesEveryEventWithoutEffects(t *testing.T) {
-	inbox := &intakeInbox{claims: []*webhook.Claim{intakeClaim("issues", "labeled", runLabelPayload)}}
-	coordinator := webhook.NewInertCoordinator(inbox)
-	if pending, err := coordinator.ApplyPending(context.Background()); pending || err != nil {
-		t.Fatalf("ApplyPending() = (%t, %v), want nothing pending", pending, err)
-	}
-	processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
-		Coordinator: coordinator, ClaimOwner: "processor-a", LeaseDuration: 30 * time.Second, IdlePollInterval: time.Second, RetryDelay: 5 * time.Second,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if processed, err := processor.ProcessNext(context.Background()); !processed || err != nil {
-		t.Fatalf("ProcessNext() = (%t, %v), want the event completed", processed, err)
-	}
-	if len(inbox.ignored) != 1 || inbox.ignored[0].claimToken != intakeClaimToken || len(inbox.failures) != 0 {
-		t.Fatalf("ignored %#v, failures %#v; want the delivery completed as ignored", inbox.ignored, inbox.failures)
-	}
-}
-
 func TestProcessorRetriesAFailedIgnoredCompletion(t *testing.T) {
 	completeErr := errors.New("connection reset")
 	inbox := &intakeInbox{claims: []*webhook.Claim{intakeClaim("push", "", pushPayload)}, ignoreErr: completeErr}

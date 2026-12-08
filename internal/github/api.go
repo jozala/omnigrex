@@ -265,7 +265,10 @@ type APIClient struct {
 }
 
 type AuthenticatedApp struct {
-	ID          int64                   `json:"id"`
+	ID int64 `json:"id"`
+	// Slug names the App's bot user, whose login is the slug with the
+	// suffix [bot].
+	Slug        string                  `json:"slug"`
 	Events      []string                `json:"events"`
 	Permissions InstallationPermissions `json:"permissions"`
 }
