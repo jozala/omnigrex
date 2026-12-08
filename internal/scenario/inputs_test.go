@@ -184,6 +184,38 @@ func pushedInput(nth int) func(*fakegithub.Server) []scenario.Input {
 	}
 }
 
+// Phase-two V2 (Q17, Q18): a Stage triggered by an omnigrex_event may take
+// the triggering event as an input. A coordinator adapter describes it with
+// EventInput(event name, source Stage, revision commit SHA or ""), and the
+// driver renders it after every other kind as "event <name> from <Stage>",
+// with " at commit-K" for its revision reference, so the provenance of the
+// event is visible in the admission and its revision shares the
+// transcript's commit symbols.
+func TestAdmissionInputsRenderTriggeringEvents(t *testing.T) {
+	for name, tc := range map[string]struct {
+		inputs []func(*fakegithub.Server) []scenario.Input
+		want   []string
+	}{
+		"an event with its revision after the other kinds": {[]func(*fakegithub.Server) []scenario.Input{
+			atDefaultHead(func(head string) []scenario.Input {
+				return []scenario.Input{scenario.EventInput("proposal.published", "development", head), scenario.PullRequestInput(2, head), scenario.IssueInput(1)}
+			}),
+		}, []string{"issue #1, pull_request #2 at commit-1, event proposal.published from development at commit-1"}},
+		"an event without a revision": {[]func(*fakegithub.Server) []scenario.Input{
+			fixed(scenario.EventInput("build.done", "build", ""), scenario.IssueInput(1)),
+		}, []string{"issue #1, event build.done from build"}},
+		"events in canonical order": {[]func(*fakegithub.Server) []scenario.Input{
+			fixed(scenario.EventInput("b.done", "build", ""), scenario.EventInput("a.done", "check", ""), scenario.EventInput("a.done", "build", "")),
+		}, []string{"event a.done from build, event a.done from check, event b.done from build"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := admittingRun(t, "repository\n", nil, tc.inputs...); !slices.Equal(got, tc.want) {
+				t.Fatalf("admission inputs = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestAdmissionInputsIgnoreRawShasAndInputOrder(t *testing.T) {
 	first := admittingRun(t, "first repository\n", nil, atDefaultHead(func(head string) []scenario.Input {
 		return []scenario.Input{scenario.IssueInput(1), scenario.PullRequestInput(2, head)}

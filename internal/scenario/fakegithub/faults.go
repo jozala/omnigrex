@@ -1,0 +1,61 @@
+package fakegithub
+
+import (
+	"bytes"
+	"net/http"
+)
+
+// Fault makes REST calls of the Omnigrex Apps fail as GitHub's transient
+// errors and lost responses do, so a scenario can prove that a client
+// retries and that its retries are idempotent. A call matches when its
+// method is Method, its request path is Path, and its JSON body contains
+// Body. The fake answers the next Times matching calls with Status, and
+// every matching call when Times is negative: before it applies the call,
+// so GitHub's state, the mutation log, and the webhooks stay unchanged, or,
+// with AfterApply, after it applied the call, as a response lost after a
+// mutation that happened.
+type Fault struct {
+	Method, Path, Body string
+	Status             int
+	AfterApply         bool
+	Times              int
+}
+
+type injectedFault struct {
+	Fault
+	hits int
+}
+
+// InjectFault adds fault behind the faults injected before it and returns
+// how many calls it has failed so far. A call matches at most one fault, the
+// first matching one with failures left.
+func (server *Server) InjectFault(fault Fault) (hits func() int) {
+	if fault.Status < http.StatusBadRequest {
+		panic("fakegithub: a fault answers an HTTP error status")
+	}
+	injected := &injectedFault{Fault: fault}
+	server.mutex.Lock()
+	server.faults = append(server.faults, injected)
+	server.mutex.Unlock()
+	return func() int {
+		server.mutex.Lock()
+		defer server.mutex.Unlock()
+		return injected.hits
+	}
+}
+
+// matchFault returns the fault that fails a call, counting the failure, or
+// nil. The caller holds the mutex.
+func (server *Server) matchFault(method, path string, body []byte) *injectedFault {
+	for _, fault := range server.faults {
+		if fault.Method != method || fault.Path != path || !bytes.Contains(body, []byte(fault.Body)) {
+			continue
+		}
+		if fault.Times >= 0 && fault.hits >= fault.Times {
+			continue
+		}
+		fault.hits++
+		return fault
+	}
+	return nil
+}

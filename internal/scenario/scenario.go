@@ -126,17 +126,22 @@ const (
 	InputPullRequest InputKind = "pull_request"
 	InputReview      InputKind = "review"
 	InputAnswer      InputKind = "answer"
+	InputEvent       InputKind = "event"
 )
 
 // Input references one input of an admitted Turn: an Issue or Pull Request
-// by number, a Pull Request at its head commit, or a review or human answer
-// by its GitHub id. Build it with IssueInput, PullRequestInput, ReviewInput,
-// or AnswerInput.
+// by number, a Pull Request at its head commit, a review or human answer by
+// its GitHub id, or the omnigrex_event that triggered the Turn's Stage by its
+// name, the Stage that emitted it, and its revision reference. Build it with
+// IssueInput, PullRequestInput, ReviewInput, AnswerInput, or EventInput.
 type Input struct {
 	Kind   InputKind
 	Number int
 	Commit string
 	ID     int64
+	// Event and Source are the event name and the Stage that emitted it of
+	// an event input.
+	Event, Source string
 }
 
 // IssueInput references the Issue number.
@@ -152,6 +157,14 @@ func ReviewInput(id int64) Input { return Input{Kind: InputReview, ID: id} }
 
 // AnswerInput references the human answer comment with GitHub id.
 func AnswerInput(id int64) Input { return Input{Kind: InputAnswer, ID: id} }
+
+// EventInput references the triggering omnigrex_event named event, emitted
+// by the activation of Stage source (provenance, Q18), with revision, a
+// commit SHA, as its revision reference, or "" for an event without one
+// (phase-two plan section 3.4, Q17).
+func EventInput(event, source, revision string) Input {
+	return Input{Kind: InputEvent, Event: event, Source: source, Commit: revision}
+}
 
 // Receipt is a target inbox's decision on one delivery that its webhook
 // endpoint authenticated: Accepted is false when the inbox already held the

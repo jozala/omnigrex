@@ -266,6 +266,7 @@ type Server struct {
 	deliveries []Delivery
 	delivered  int
 	receiver   http.Handler
+	faults     []*injectedFault
 }
 
 // New validates config, records the initial default-branch commit, and starts
