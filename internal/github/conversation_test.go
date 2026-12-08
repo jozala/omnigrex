@@ -20,22 +20,6 @@ func TestConversationPresentationUsesShortTargetsAndCompleteExpandablePair(t *te
 	if strings.Contains(body, "internal-") || strings.Contains(body, "omnigrex:run") || strings.Contains(body, "Repository write permission") {
 		t.Fatal("bookkeeping/procedural boilerplate exposed", body)
 	}
-	brief := "Complete requirements: 界\n\n- Preserve every accepted constraint."
-	plan := "Complete plan: investigate, implement, test.\n\nUnresolved decisions: none."
-	revision := collaboration.PlanningRevision{ID: "internal-pair-uuid", Reference: "P2", Supersedes: "internal-old-pair", SupersedesReference: "P1", Content: collaboration.PlanningContent{Summary: "A complete local checklist with no retained personal data.", UnresolvedDecisions: []string{}, Title: "Local checklist", Status: "proposed", Changes: "Retain no personal data. Unresolved decisions: none.", RequirementsBrief: brief, TechnicalPlan: plan}, Decisions: []collaboration.Input{{ID: "internal-input-uuid", Reference: "A7", Actor: collaboration.Actor{ID: "internal-actor-uuid", Name: "Maintainer"}, Source: collaboration.Source{URL: "https://example.test/answer"}}}}
-	checkpoint := planningCheckpointBody(revision)
-	visible := strings.Split(checkpoint, "<details>")[0]
-	if !strings.Contains(visible, "/omnigrex confirm-plan P2") || !strings.Contains(visible, "Review both complete documents") || strings.Contains(visible, brief) || strings.Contains(visible, "internal-") {
-		t.Fatal("checkpoint entry point is not concise/readable", visible)
-	}
-	for _, want := range []string{"<summary>Complete requirements brief</summary>", "<summary>Complete technical plan</summary>", "<summary>Evidence and history</summary>", brief, plan, "A7", "https://example.test/answer", "can change or disappear"} {
-		if !strings.Contains(checkpoint, want) {
-			t.Fatal("lost document or accessible provenance", want)
-		}
-	}
-	if strings.Contains(checkpoint, "internal-") {
-		t.Fatal("unnecessary diagnostic identities exposed", checkpoint)
-	}
 }
 
 type exactConversationAPI struct {
@@ -80,22 +64,21 @@ func TestFrozenPayloadReconcilesWithoutRendererOrSignatureRegeneration(t *testin
 
 func TestCompletePayloadLimitIncludesUnicodeSignatureAndMarker(t *testing.T) {
 	p := ClarificationPublisher{Marker: Marker{WorkflowID: "workflow", OperationID: "operation"}}
-	revision := collaboration.PlanningRevision{Reference: "P2", Content: collaboration.PlanningContent{Summary: "A complete local checklist with no retained personal data.", UnresolvedDecisions: []string{}, Title: "Plan", Status: "proposed", Changes: "No unresolved decisions.", RequirementsBrief: "界", TechnicalPlan: "Complete plan."}}
-	m := collaboration.PublicationMessage{Checkpoint: &revision, Signature: "Planner signature"}
+	round := collaboration.Round{Reference: "R2", Questions: []collaboration.Question{{ID: "question", Body: "界"}}}
+	m := collaboration.PublicationMessage{Round: round, Signature: "Developer signature"}
 	artifact, err := p.Render(m)
 	if err != nil {
 		t.Fatal(err)
 	}
-	overhead := len(artifact.Body) - len(revision.Content.RequirementsBrief)
-	revision.Content.RequirementsBrief = strings.Repeat("x", MaxPostedBodyLength-overhead-3) + "界"
+	overhead := len(artifact.Body) - len(round.Questions[0].Body)
+	round.Questions[0].Body = strings.Repeat("x", MaxPostedBodyLength-overhead-3) + "界"
+	m.Round = round
 	if err = p.Validate(m); err != nil {
 		t.Fatal("exact Unicode payload boundary rejected", err)
 	}
-	revision.Content.TechnicalPlan += "x"
+	round.Questions[0].Body += "x"
+	m.Round = round
 	if err = p.Validate(m); !errors.Is(err, collaboration.ErrPublicationTooLarge) {
 		t.Fatal("complete payload overflow not actionable", err)
-	}
-	if revision.Content.RequirementsBrief[len(revision.Content.RequirementsBrief)-3:] != "界" || !strings.HasSuffix(revision.Content.TechnicalPlan, "x") {
-		t.Fatal("validator truncated documents")
 	}
 }

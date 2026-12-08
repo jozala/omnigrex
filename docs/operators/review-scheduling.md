@@ -2,6 +2,9 @@
 
 [Operator guide](README.md) · [Repository policy reference](../reference/repository-configuration.md#review-scheduling)
 
+> **Legacy Workflow.** Orchestrator-side review scheduling was removed with the legacy coordinator; this guide records the legacy behavior.
+> See the [current status](../README.md#current-status).
+
 ## Prerequisites and limits
 
 Use a release qualified for both the Docker and Linux/KVM controlled Workflow gates.

@@ -11,7 +11,6 @@ var ErrPublicationTooLarge = errors.New("complete publication exceeds the transp
 type PublicationMessage struct {
 	Artifact   *RenderedPublication
 	WorkflowID string
-	Checkpoint *PlanningRevision
 	Round      Round
 	Signature  string
 }
@@ -39,11 +38,10 @@ type Publisher interface {
 // Publication is the channel-neutral application operation. Reservation precedes
 // the external effect, and only verified delivery is confirmed durably.
 type Publication struct {
-	WorkflowID       string
-	Publisher        Publisher
-	Confirm          func(context.Context, string, Source) error
-	SaveArtifact     func(context.Context, string, RenderedPublication) error
-	RejectCheckpoint func(context.Context, string, string) error
+	WorkflowID   string
+	Publisher    Publisher
+	Confirm      func(context.Context, string, Source) error
+	SaveArtifact func(context.Context, string, RenderedPublication) error
 }
 
 func (p Publication) Publish(ctx context.Context, reserve func(context.Context) (Round, error), provisional Round, signature string) (Round, error) {
@@ -78,46 +76,6 @@ func (p Publication) Reconcile(ctx context.Context, round Round, signature strin
 		return false, err
 	}
 	return true, nil
-}
-
-func (p Publication) PublishCheckpoint(ctx context.Context, reserve func(context.Context) (PlanningRevision, error), signature string) (PlanningRevision, error) {
-	r, err := reserve(ctx)
-	if err != nil {
-		return r, err
-	}
-	m := PublicationMessage{Artifact: r.Artifact, WorkflowID: p.WorkflowID, Checkpoint: &r, Signature: signature}
-	if err = p.Publisher.Validate(m); err != nil {
-		if errors.Is(err, ErrPublicationTooLarge) && p.RejectCheckpoint != nil {
-			if rejectErr := p.RejectCheckpoint(ctx, r.ID, "payload_too_large"); rejectErr != nil {
-				return r, rejectErr
-			}
-			return r, &CheckpointNotApplied{OperationID: r.ID, ParticipantID: r.ParticipantID, TurnID: r.TurnID, Content: r.Content, Reason: "payload_too_large"}
-		}
-		return r, err
-	}
-	if err = p.freeze(ctx, r.ID, &m); err != nil {
-		return r, err
-	}
-	source, err := p.Publisher.Publish(ctx, m)
-	if err != nil {
-		return r, err
-	}
-	if err = p.Confirm(ctx, r.ID, source); err != nil {
-		return r, err
-	}
-	r.Published = true
-	r.Source = &source
-	return r, nil
-}
-func (p Publication) ReconcileCheckpoint(ctx context.Context, r PlanningRevision, signature string) (bool, error) {
-	if _, renders := p.Publisher.(Renderer); renders && r.Artifact == nil {
-		return false, nil
-	}
-	source, found, err := p.Publisher.Reconcile(ctx, PublicationMessage{Artifact: r.Artifact, WorkflowID: p.WorkflowID, Checkpoint: &r, Signature: signature})
-	if err != nil || !found {
-		return false, err
-	}
-	return true, p.Confirm(ctx, r.ID, source)
 }
 
 func (p Publication) freeze(ctx context.Context, id string, m *PublicationMessage) error {

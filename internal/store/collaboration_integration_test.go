@@ -12,9 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/collaboration"
+	"github.com/jozala/omnigrex/internal/github/webhook"
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 func TestClarificationDurableWaitAndInputFences(t *testing.T) {
@@ -22,9 +24,9 @@ func TestClarificationDurableWaitAndInputFences(t *testing.T) {
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	for n, role := range []workflow.Role{workflow.RoleDeveloper, workflow.RoleReviewer} {
-		t.Run(string(role), func(t *testing.T) {
-			fixture, lease, _ := prepareOpenSettlementTurn(t, database, pool, ctx, 960+n, role, "current-head")
+	for n, roleID := range []role.ID{role.Developer, role.Reviewer} {
+		t.Run(string(roleID), func(t *testing.T) {
+			fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, 960+n, roleID, "current-head")
 			request := json.RawMessage(`{"operation_id":"question1","questions":[{"id":"Q1","body":"Compatibility?"},{"id":"Q2","body":"Retention?"}]}`)
 			mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{ToolName: "request_clarification", OperationID: "question1", Request: request, ExternalService: "github", ExternalResourceID: "fixture"})
 			if err != nil {
@@ -37,7 +39,7 @@ func TestClarificationDurableWaitAndInputFences(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			input := store.HumanInputSubmission{WorkflowID: fixture.workflowID, Command: collaboration.Command{Kind: "answer", Target: round.Reference, Body: "1. Preserve compatibility. Cannot decide 2."}, Actor: collaboration.Actor{ID: "maintainer", Name: "M"}, Source: collaboration.Source{Channel: "fixture", ID: "reply-during-publication"}, Authorized: true, At: time.Now()}
+			input := webhook.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "answer", Target: round.Reference, Body: "1. Preserve compatibility. Cannot decide 2."}, Actor: collaboration.Actor{ID: "maintainer", Name: "M"}, Source: collaboration.Source{Channel: "fixture", ID: "reply-during-publication"}, Authorized: true, At: time.Now()}
 			receipt, err := database.AdmitHumanInput(ctx, input)
 			if err != nil || receipt.ResponseID == "" {
 				t.Fatalf("admit = %+v %v", receipt, err)
@@ -46,7 +48,7 @@ func TestClarificationDurableWaitAndInputFences(t *testing.T) {
 			if err != nil || replay.ResponseID != receipt.ResponseID {
 				t.Fatalf("replay=%+v %v", replay, err)
 			}
-			if err = database.ConfirmClarificationPublication(ctx, fixture.workflowID, round.ID, collaboration.Source{Channel: "fixture", ID: "published-question"}); err != nil {
+			if err = database.ConfirmClarificationPublication(ctx, fixture.owner.ID, round.ID, collaboration.Source{Channel: "fixture", ID: "published-question"}); err != nil {
 				t.Fatal(err)
 			}
 			result, _ := json.Marshal(map[string]any{"outcome": "CLARIFICATION_WAIT", "round_id": round.ID})
@@ -57,26 +59,10 @@ func TestClarificationDurableWaitAndInputFences(t *testing.T) {
 			if !errors.Is(err, store.ErrPendingHumanInput) {
 				t.Fatalf("pending input did not fence handoff: %v", err)
 			}
-			if err = database.CloseMutationAdmission(ctx, lease); err != nil {
-				t.Fatal(err)
-			}
-			settled, err := settleLiveTurn(t, database, ctx, lease, store.AgentTurnSettlementObservation{ObservedAt: time.Now(), Outcome: workflow.TurnOutcomeClarificationWait, Completion: store.AgentTurnCompletion{Status: store.AgentTurnSucceeded}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if settled.SuccessorJobID == "" || settled.State == workflow.StateNeedsHuman {
-				t.Fatalf("wait settlement=%+v", settled)
-			}
-			var active bool
-			var attempt string
-			var failures int
-			var revision int
+			endCollaborationTurn(t, database, ctx, lease)
 			var stateRaw []byte
-			if err = pool.QueryRow(ctx, `SELECT turn.active,attempt.id::text,attempt.infrastructure_failures,workflow.state_revision,collab.state FROM agent_turns turn JOIN workflows workflow ON workflow.id=turn.workflow_id JOIN workflow_attempts attempt ON attempt.id=turn.workflow_attempt_id JOIN work_item_collaboration collab ON collab.workflow_id=workflow.id WHERE turn.id=$1`, lease.ID).Scan(&active, &attempt, &failures, &revision, &stateRaw); err != nil {
+			if err = pool.QueryRow(ctx, `SELECT state FROM work_item_collaboration WHERE owner_id=$1`, fixture.owner.ID).Scan(&stateRaw); err != nil {
 				t.Fatal(err)
-			}
-			if active || attempt != fixture.attemptID || failures != 0 {
-				t.Fatalf("wait reset continuity: active=%t attempt=%s retries=%d", active, attempt, failures)
 			}
 			var state collaboration.State
 			if err = json.Unmarshal(stateRaw, &state); err != nil {
@@ -85,21 +71,14 @@ func TestClarificationDurableWaitAndInputFences(t *testing.T) {
 			if len(state.Inputs) != 1 || len(state.Rounds[0].Resolutions) != 0 || state.Inputs[0].DeliveredTo != "" {
 				t.Fatalf("input state=%+v", state)
 			}
-			// A second accepted response coalesces onto the already queued successor.
+			// A second accepted response joins the pending input of the Participant.
 			input.Source.ID = "second"
 			input.Command.Body = "2. Seven days."
 			second, err := databases[1].AdmitHumanInput(ctx, input)
 			if err != nil || second.ResponseID == "" {
 				t.Fatal(second, err)
 			}
-			var jobs int
-			if err = pool.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE workflow_id=$1 AND kind='PREPARE_AGENT_TURN' AND status IN ('AVAILABLE','LEASED')`, fixture.workflowID).Scan(&jobs); err != nil {
-				t.Fatal(err)
-			}
-			if jobs != 1 {
-				t.Fatalf("queued %d concurrent successors", jobs)
-			}
-			// Concurrent and redelivered responses serialize into one durable successor.
+			// Concurrent and redelivered responses serialize into the durable state.
 			var wg sync.WaitGroup
 			outcomes := make(chan error, 4)
 			for _, source := range []string{"concurrent-1", "concurrent-1", "concurrent-2", "concurrent-3"} {
@@ -123,7 +102,7 @@ func TestClarificationDurableWaitAndInputFences(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err = pool.QueryRow(ctx, `SELECT state FROM work_item_collaboration WHERE workflow_id=$1`, fixture.workflowID).Scan(&stateRaw); err != nil {
+			if err = pool.QueryRow(ctx, `SELECT state FROM work_item_collaboration WHERE owner_id=$1`, fixture.owner.ID).Scan(&stateRaw); err != nil {
 				t.Fatal(err)
 			}
 			if err = json.Unmarshal(stateRaw, &state); err != nil {
@@ -132,99 +111,72 @@ func TestClarificationDurableWaitAndInputFences(t *testing.T) {
 			if len(state.Inputs) != 5 {
 				t.Fatalf("concurrent input count=%d", len(state.Inputs))
 			}
-			if err = pool.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE workflow_id=$1 AND kind='PREPARE_AGENT_TURN' AND status IN ('AVAILABLE','LEASED')`, fixture.workflowID).Scan(&jobs); err != nil {
-				t.Fatal(err)
+			if pending, err := database.HasPendingHumanInput(ctx, fixture.owner.ID, lease.AgentParticipantID); err != nil || !pending {
+				t.Fatalf("accepted input pending = (%t, %v), want pending for the Participant", pending, err)
 			}
-			if jobs != 1 {
-				t.Fatalf("concurrent responses allocated %d successors", jobs)
-			}
-			// Lifecycle fencing cannot be bypassed by a steering command.
-			if _, err = pool.Exec(ctx, `UPDATE workflows SET status='NEEDS_HUMAN' WHERE id=$1`, fixture.workflowID); err != nil {
-				t.Fatal(err)
-			}
-			input.Source.ID = "handoff"
+			// An owner without retained state accepts no input, steering included.
+			scheduleRetention(t, database, ctx, fixture.owner, "collaboration-retention", time.Now())
+			collectOwnerParticipants(t, database, ctx, "collaboration-collector")
+			input.Source.ID = "after-collection"
 			input.Command = collaboration.Command{Kind: "steer", Body: "Continue anyway"}
 			rejected, err := database.AdmitHumanInput(ctx, input)
 			if err != nil || rejected.ResponseID != "" {
-				t.Fatalf("handoff bypass=%+v %v", rejected, err)
+				t.Fatalf("input after collection=%+v %v", rejected, err)
 			}
 		})
 	}
 }
 
-func TestHumanSteeringRoutesAfterCommittedStageBeforeParticipantAllocation(t *testing.T) {
+// TestHumanInputBeforeFirstTurnReachesFirstPreparedTurn covers input
+// admitted for an owner whose Participant has no Turn yet: it waits for, and
+// is delivered to, the first Turn that prepares.
+func TestHumanInputBeforeFirstTurnReachesFirstPreparedTurn(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	fixture, lease, proposal := prepareSettlementTurn(t, database, pool, ctx, 965, workflow.RoleDeveloper, "")
-	settled, err := settleLiveTurn(t, database, ctx, lease, successfulSettlementObservation(workflow.TurnOutcomeChangeProposalReady, proposal))
-	if err != nil {
+	fixture := seedAgentSession(t, pool, 965)
+	if err := database.OpenWorkItemCollaboration(ctx, fixture.owner, fixtureWorkItemIssue(965)); err != nil {
 		t.Fatal(err)
 	}
-	receipt, err := database.AdmitHumanInput(ctx, store.HumanInputSubmission{WorkflowID: fixture.workflowID, Command: collaboration.Command{Kind: "steer", Body: "Review the compatibility edge case."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "after-stage-commit"}, Authorized: true, At: time.Now()})
+	receipt, err := database.AdmitHumanInput(ctx, webhook.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Review the compatibility edge case."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "before-first-turn"}, Authorized: true, At: time.Now()})
 	if err != nil || receipt.ResponseID == "" {
 		t.Fatal(receipt, err)
 	}
-	job := claimSettlementSuccessorJob(t, database, pool, ctx, settled.SuccessorJobID, "clarification-preparation")
-	prepared, err := prepareWithFixtureAdmission(t, database, ctx, *job, preparationSpec("head", "provider/test"))
+	turn, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec())
 	if err != nil {
 		t.Fatal(err)
 	}
-	var configuration struct {
-		Inputs []collaboration.Input `json:"human_input"`
-	}
-	if err = json.Unmarshal(prepared.Turn.TurnConfiguration, &configuration); err != nil {
-		t.Fatal(err)
-	}
-	if prepared.Participant.Role != workflow.RoleReviewer || len(configuration.Inputs) != 1 || configuration.Inputs[0].ID != receipt.ResponseID || configuration.Inputs[0].DeliveredTo != prepared.Turn.ID || prepared.Turn.WorkflowAttemptID != fixture.attemptID {
-		t.Fatalf("misrouted input: %+v %+v", prepared, configuration)
+	inputs := preparedCollaborationInputs(t, database, ctx, fixture.owner, fixture.assignmentID, turn.ID)
+	if len(inputs) != 1 || inputs[0].ID != receipt.ResponseID || inputs[0].DeliveredTo != turn.ID || inputs[0].ParticipantID != fixture.assignmentID {
+		t.Fatalf("misrouted input: %+v", inputs)
 	}
 }
 
-func TestHumanInputAcceptedBeforeStageCommitFencesSuccessfulHandoff(t *testing.T) {
+// TestHumanInputDuringTurnFencesHandoffAndReachesNextTurn covers input
+// accepted while a Turn runs: it fences the Turn's handoff and is delivered
+// to the next Turn of the same retained Session.
+func TestHumanInputDuringTurnFencesHandoffAndReachesNextTurn(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	fixture, lease, proposal := prepareSettlementTurn(t, database, pool, ctx, 966, workflow.RoleDeveloper, "")
-	receipt, err := database.AdmitHumanInput(ctx, store.HumanInputSubmission{WorkflowID: fixture.workflowID, Command: collaboration.Command{Kind: "steer", Body: "Consider compatibility before review."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "before-stage-commit"}, Authorized: true, At: time.Now()})
+	fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, 966, role.Developer, "")
+	receipt, err := database.AdmitHumanInput(ctx, webhook.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Consider compatibility before review."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "during-turn"}, Authorized: true, At: time.Now()})
 	if err != nil || receipt.ResponseID == "" {
 		t.Fatal(receipt, err)
 	}
-	settled, err := settleLiveTurn(t, database, ctx, lease, successfulSettlementObservation(workflow.TurnOutcomeChangeProposalReady, proposal))
+	if _, err := database.ReserveMutation(ctx, lease, store.MutationSpec{ToolName: "request_review", OperationID: "handoff", Request: json.RawMessage(`{"operation_id":"handoff"}`), ExternalService: "github", ExternalResourceID: "fixture"}); !errors.Is(err, store.ErrPendingHumanInput) {
+		t.Fatalf("pending input did not fence handoff: %v", err)
+	}
+	endCollaborationTurn(t, database, ctx, lease)
+	next, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if settled.State != workflow.StateDeveloping || settled.SuccessorJobID == "" {
-		t.Fatalf("input was bypassed by handoff: %+v", settled)
-	}
-	var applied, observed, jobOutcome string
-	if err = pool.QueryRow(ctx, `SELECT workflow_outcome,observation->>'outcome',(SELECT result->>'workflow_outcome' FROM jobs WHERE id=settlement.result_job_id) FROM agent_turn_settlements AS settlement WHERE id=$1`, settled.ID).Scan(&applied, &observed, &jobOutcome); err != nil {
-		t.Fatal(err)
-	}
-	if applied != "CLARIFICATION_WAIT" || jobOutcome != applied || observed != "CHANGE_PROPOSAL_READY" {
-		t.Fatalf("observation/applied provenance disagrees: %s %s %s", observed, applied, jobOutcome)
-	}
-	job := claimSettlementSuccessorJob(t, database, pool, ctx, settled.SuccessorJobID, "input-preparation")
-	spec := preparationSpec("head", "provider/test")
-	updateStagePreparation(&spec, workflow.StageImplementation, func(p *store.ParticipantPreparation) {
-		p.Binding.RuntimeImageDigest = "sha256:test"
-		original := fixture.turnSpec()
-		p.Profile = store.AgentProfileSnapshot{CommitSHA: original.AgentProfileCommitSHA, ContentSHA256: original.AgentProfileContentSHA256, Config: original.AgentProfileConfig}
-	})
-	prepared, err := prepareWithFixtureAdmission(t, database, ctx, *job, spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var configuration struct {
-		Inputs []collaboration.Input `json:"human_input"`
-	}
-	if err = json.Unmarshal(prepared.Turn.TurnConfiguration, &configuration); err != nil {
-		t.Fatal(err)
-	}
-	if prepared.Participant.ID != lease.JobLease.AgentParticipantID || prepared.Session.ID != lease.JobLease.AgentSessionID || len(configuration.Inputs) != 1 || configuration.Inputs[0].ID != receipt.ResponseID || prepared.Turn.WorkflowAttemptID != fixture.attemptID {
-		t.Fatalf("continuation did not deliver to retained agent: %+v %+v", prepared, configuration)
+	inputs := preparedCollaborationInputs(t, database, ctx, fixture.owner, lease.AgentParticipantID, next.ID)
+	if next.AgentSessionID != lease.AgentSessionID || len(inputs) != 1 || inputs[0].ID != receipt.ResponseID || inputs[0].DeliveredTo != next.ID {
+		t.Fatalf("continuation did not deliver to the retained Session: %+v %+v", next, inputs)
 	}
 }
 
@@ -233,7 +185,7 @@ func TestKnownFailedQuestionPublicationDoesNotStrandClarificationRecovery(t *tes
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	fixture, lease, _ := prepareOpenSettlementTurn(t, database, pool, ctx, 967, workflow.RoleDeveloper, "")
+	fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, 967, role.Developer, "")
 	request := func(operation string) collaboration.Round {
 		mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{OperationID: operation, ToolName: "request_clarification", Request: json.RawMessage(`{"questions":[{"id":"Q1","body":"Compatibility policy?"}]}`), ExternalService: "github", ExternalResourceID: "fixture-issue"})
 		if err != nil {
@@ -253,11 +205,11 @@ func TestKnownFailedQuestionPublicationDoesNotStrandClarificationRecovery(t *tes
 	}
 	first := request("failed-publication")
 	second := request("retry-after-proven-failure")
-	restored, err := database.GetClarificationRound(ctx, fixture.workflowID, first.ID)
+	restored, err := database.GetClarificationRound(ctx, fixture.owner.ID, first.ID)
 	if err != nil || !restored.PublicationFailed || restored.Published || second.ID == first.ID {
 		t.Fatalf("failed publication recovery: %+v %+v %v", restored, second, err)
 	}
-	if err = database.ConfirmClarificationPublication(ctx, fixture.workflowID, first.ID, collaboration.Source{Channel: "fixture", ID: "unexpected"}); err == nil {
+	if err = database.ConfirmClarificationPublication(ctx, fixture.owner.ID, first.ID, collaboration.Source{Channel: "fixture", ID: "unexpected"}); err == nil {
 		t.Fatal("failed publication later became current")
 	}
 }
@@ -266,7 +218,7 @@ func TestCollaborationRecordRetrievalPreservesOversizedPreparedBatchAndScope(t *
 	databases, pool := openPhaseFiveStores(t, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	fixture, lease, _ := prepareOpenSettlementTurn(t, databases[0], pool, ctx, 9926, workflow.RoleDeveloper, "head")
+	fixture, lease, _ := openCollaborationTurn(t, databases[0], pool, ctx, 9926, role.Developer, "head")
 	var state collaboration.State
 	for i := 0; i < 20; i++ {
 		id := fmt.Sprint(i)
@@ -275,23 +227,22 @@ func TestCollaborationRecordRetrievalPreservesOversizedPreparedBatchAndScope(t *
 			t.Fatal(receipt)
 		}
 	}
-	state.Prepare(lease.AgentParticipantID, lease.ID)
-	config, _ := json.Marshal(state.Project(lease.AgentParticipantID, lease.ID))
-	raw, _ := json.Marshal(state)
-	if len(config) > collaboration.MaxProjectionBytes {
-		t.Fatal("unbounded configuration")
-	}
-	if _, err := pool.Exec(ctx, `INSERT INTO work_item_collaboration(workflow_id,state) VALUES($1,$2) ON CONFLICT(workflow_id) DO UPDATE SET state=EXCLUDED.state`, fixture.workflowID, raw); err != nil {
+	saveCollaborationState(t, pool, ctx, fixture.owner, state)
+	config, err := databases[0].PrepareCollaboration(ctx, fixture.owner, lease.AgentParticipantID, lease.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE agent_turns SET turn_configuration=$2 WHERE id=$1`, lease.ID, config); err != nil {
+	if encoded, _ := json.Marshal(config); len(encoded) > collaboration.MaxProjectionBytes {
+		t.Fatal("unbounded configuration")
+	}
+	if err := pool.QueryRow(ctx, `SELECT state FROM work_item_collaboration WHERE owner_id=$1`, fixture.owner.ID).Scan(&state); err != nil {
 		t.Fatal(err)
 	}
 	for index := 0; index < 20; index++ {
 		var content strings.Builder
 		offset := 0
 		for {
-			page, err := databases[0].GetCollaborationRecord(ctx, fixture.workflowID, lease.AgentParticipantID, lease.ID, "human_input", index, offset)
+			page, err := databases[0].GetCollaborationRecord(ctx, fixture.owner.ID, lease.AgentParticipantID, lease.ID, "human_input", index, offset)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -309,10 +260,10 @@ func TestCollaborationRecordRetrievalPreservesOversizedPreparedBatchAndScope(t *
 			t.Fatal("accepted record changed")
 		}
 	}
-	if _, err := databases[0].GetCollaborationRecord(ctx, fixture.workflowID, lease.AgentParticipantID, lease.ID, "human_input", 20, 0); err == nil {
+	if _, err := databases[0].GetCollaborationRecord(ctx, fixture.owner.ID, lease.AgentParticipantID, lease.ID, "human_input", 20, 0); err == nil {
 		t.Fatal("read beyond frozen batch")
 	}
-	if _, err := databases[0].GetCollaborationRecord(ctx, fixture.workflowID, "00000000-0000-4000-8000-000000000000", lease.ID, "human_input", 0, 0); err == nil {
+	if _, err := databases[0].GetCollaborationRecord(ctx, fixture.owner.ID, "00000000-0000-4000-8000-000000000000", lease.ID, "human_input", 0, 0); err == nil {
 		t.Fatal("cross-participant read")
 	}
 }
@@ -321,10 +272,10 @@ func TestRetrievalOnlyInputFencesHandoffUntilEveryChunkIsRecorded(t *testing.T) 
 	databases, pool := openPhaseFiveStores(t, 2)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	for n, role := range []workflow.Role{workflow.RoleDeveloper, workflow.RoleReviewer} {
-		t.Run(string(role), func(t *testing.T) {
+	for n, roleID := range []role.ID{role.Developer, role.Reviewer} {
+		t.Run(string(roleID), func(t *testing.T) {
 			database := databases[0]
-			fixture, lease, _ := prepareOpenSettlementTurn(t, database, pool, ctx, 9930+n, role, "head")
+			fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, 9930+n, roleID, "head")
 			var state collaboration.State
 			for _, id := range []string{"A1", "A2"} {
 				receipt := state.Accept(id, collaboration.Command{Kind: "steer", Body: strings.Repeat("\\\"界", 12000)}, collaboration.Admission{Active: true, Authorized: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: id}, At: time.Now()})
@@ -332,18 +283,13 @@ func TestRetrievalOnlyInputFencesHandoffUntilEveryChunkIsRecorded(t *testing.T) 
 					t.Fatal(receipt)
 				}
 			}
-			state.Prepare(lease.AgentParticipantID, lease.ID)
-			config, _ := json.Marshal(state.Project(lease.AgentParticipantID, lease.ID))
-			raw, _ := json.Marshal(state)
-			if _, err := pool.Exec(ctx, `INSERT INTO work_item_collaboration(workflow_id,state) VALUES($1,$2)`, fixture.workflowID, raw); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := pool.Exec(ctx, `UPDATE agent_turns SET turn_configuration=$2 WHERE id=$1`, lease.ID, config); err != nil {
+			saveCollaborationState(t, pool, ctx, fixture.owner, state)
+			if _, err := database.PrepareCollaboration(ctx, fixture.owner, lease.AgentParticipantID, lease.ID); err != nil {
 				t.Fatal(err)
 			}
 			assertFenced := func() {
 				t.Helper()
-				for _, tool := range []string{"request_review", "submit_review", "confirm_prior_terminal_intent"} {
+				for _, tool := range []string{"request_review", "submit_review"} {
 					_, err := database.ReserveMutation(ctx, lease, store.MutationSpec{ToolName: tool, OperationID: "handoff-" + tool, Request: json.RawMessage(`{"operation_id":"handoff"}`), ExternalService: "fixture", ExternalResourceID: "resource"})
 					if !errors.Is(err, store.ErrPendingHumanInput) {
 						t.Fatalf("%s bypassed undelivered input: %v", tool, err)
@@ -353,7 +299,7 @@ func TestRetrievalOnlyInputFencesHandoffUntilEveryChunkIsRecorded(t *testing.T) 
 			assertFenced()
 			read := func(index, offset int, mode string) collaboration.RecordPage {
 				t.Helper()
-				page, err := database.GetCollaborationRecord(ctx, fixture.workflowID, lease.AgentParticipantID, lease.ID, "human_input", index, offset)
+				page, err := database.GetCollaborationRecord(ctx, fixture.owner.ID, lease.AgentParticipantID, lease.ID, "human_input", index, offset)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -393,7 +339,7 @@ func TestRetrievalOnlyInputFencesHandoffUntilEveryChunkIsRecorded(t *testing.T) 
 			// Last-chunk-first, duplicate reads, and a hole in the middle must not
 			// acknowledge a record, even after every other record is delivered.
 			var length int
-			if err := pool.QueryRow(ctx, `SELECT char_length(((state->'inputs'->0)-'delivery_pending')::text) FROM work_item_collaboration WHERE workflow_id=$1`, fixture.workflowID).Scan(&length); err != nil {
+			if err := pool.QueryRow(ctx, `SELECT char_length(((state->'inputs'->0)-'delivery_pending')::text) FROM work_item_collaboration WHERE owner_id=$1`, fixture.owner.ID).Scan(&length); err != nil {
 				t.Fatal(err)
 			}
 			read(0, ((length-1)/collaboration.RecordChunkRunes)*collaboration.RecordChunkRunes, "")
@@ -424,12 +370,12 @@ func TestRetrievalOnlyInputFencesHandoffUntilEveryChunkIsRecorded(t *testing.T) 
 			if retried.Content != lastGap.Content || retried.RecordSHA256 != lastGap.RecordSHA256 {
 				t.Fatal("delivery bookkeeping changed retry contents")
 			}
-			pending, err := database.HasPendingHumanInput(ctx, fixture.workflowID, lease.AgentParticipantID)
+			pending, err := database.HasPendingHumanInput(ctx, fixture.owner.ID, lease.AgentParticipantID)
 			if err != nil || pending {
 				t.Fatalf("complete durable coverage did not clear fence: %t %v", pending, err)
 			}
 			tool := "request_review"
-			if role == workflow.RoleReviewer {
+			if roleID == role.Reviewer {
 				tool = "submit_review"
 			}
 			assessDeliveredFixtureInputs(t, database, ctx, lease, "assess-read-input", []string{"A1", "A2"})
@@ -440,58 +386,44 @@ func TestRetrievalOnlyInputFencesHandoffUntilEveryChunkIsRecorded(t *testing.T) 
 	}
 }
 
-func TestRetrievalOnlyInputAlsoFencesSettlementAndReachesRetainedSession(t *testing.T) {
+func TestRetrievalOnlyInputReachesNextTurnOfRetainedSession(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	fixture, lease, proposal := prepareSettlementTurn(t, database, pool, ctx, 9932, workflow.RoleDeveloper, "")
+	fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, 9932, role.Developer, "")
 	var state collaboration.State
 	state.Accept("A1", collaboration.Command{Kind: "steer", Body: strings.Repeat("large direction ", 8000)}, collaboration.Admission{Active: true, Authorized: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "input"}, At: time.Now()})
-	state.Prepare(lease.AgentParticipantID, lease.ID)
-	config, _ := json.Marshal(state.Project(lease.AgentParticipantID, lease.ID))
-	raw, _ := json.Marshal(state)
-	if _, err := pool.Exec(ctx, `INSERT INTO work_item_collaboration(workflow_id,state) VALUES($1,$2)`, fixture.workflowID, raw); err != nil {
+	saveCollaborationState(t, pool, ctx, fixture.owner, state)
+	if _, err := database.PrepareCollaboration(ctx, fixture.owner, lease.AgentParticipantID, lease.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE agent_turns SET turn_configuration=$2 WHERE id=$1`, lease.ID, config); err != nil {
-		t.Fatal(err)
+	if _, err := database.ReserveMutation(ctx, lease, store.MutationSpec{ToolName: "request_review", OperationID: "handoff", Request: json.RawMessage(`{"operation_id":"handoff"}`), ExternalService: "fixture", ExternalResourceID: "resource"}); !errors.Is(err, store.ErrPendingHumanInput) {
+		t.Fatalf("undelivered contents bypassed the handoff fence: %v", err)
 	}
-	settled, err := settleLiveTurn(t, database, ctx, lease, successfulSettlementObservation(workflow.TurnOutcomeChangeProposalReady, proposal))
+	endCollaborationTurn(t, database, ctx, lease)
+	next, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if settled.State != workflow.StateDeveloping || settled.SuccessorJobID == "" {
-		t.Fatal("undelivered contents bypassed settlement fence", settled)
+	if next.AgentSessionID != lease.AgentSessionID {
+		t.Fatal("undelivered input lost Session continuity")
 	}
-	job := claimSettlementSuccessorJob(t, database, pool, ctx, settled.SuccessorJobID, "retry-delivery")
-	spec := preparationSpec("head", "provider/test")
-	updateStagePreparation(&spec, workflow.StageImplementation, func(p *store.ParticipantPreparation) {
-		p.Binding.RuntimeImageDigest = "sha256:test"
-		original := fixture.turnSpec()
-		p.Profile = store.AgentProfileSnapshot{CommitSHA: original.AgentProfileCommitSHA, ContentSHA256: original.AgentProfileContentSHA256, Config: original.AgentProfileConfig}
-	})
-	prepared, err := prepareWithFixtureAdmission(t, database, ctx, *job, spec)
+	config, err := database.PrepareCollaboration(ctx, fixture.owner, lease.AgentParticipantID, next.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if prepared.Participant.ID != lease.AgentParticipantID || prepared.Session.ID != lease.AgentSessionID || prepared.Turn.WorkflowAttemptID != fixture.attemptID {
-		t.Fatal("undelivered input lost Session/Attempt continuity")
-	}
-	var configObject struct {
-		Projection collaboration.Projection `json:"collaboration_projection"`
-	}
-	if err = json.Unmarshal(prepared.Turn.TurnConfiguration, &configObject); err != nil {
+	var projection collaboration.Projection
+	if err = json.Unmarshal(config["collaboration_projection"], &projection); err != nil {
 		t.Fatal(err)
 	}
-	if !configObject.Projection.RetrievalRequired || configObject.Projection.Counts["human_input"] != 1 {
-		t.Fatal("unread input not carried forward", configObject)
+	if !projection.RetrievalRequired || projection.Counts["human_input"] != 1 {
+		t.Fatal("unread input not carried forward", projection)
 	}
-	if err = pool.QueryRow(ctx, `SELECT state FROM work_item_collaboration WHERE workflow_id=$1`, fixture.workflowID).Scan(&raw); err != nil {
+	if err = pool.QueryRow(ctx, `SELECT state FROM work_item_collaboration WHERE owner_id=$1`, fixture.owner.ID).Scan(&state); err != nil {
 		t.Fatal(err)
 	}
-	json.Unmarshal(raw, &state)
-	if !state.Pending(lease.AgentParticipantID) || state.Inputs[0].DeliveredTo != prepared.Turn.ID {
+	if !state.Pending(lease.AgentParticipantID) || state.Inputs[0].DeliveredTo != next.ID {
 		t.Fatal("re-preparation dropped unread contents")
 	}
 }
@@ -501,9 +433,9 @@ func TestObsoleteQuestionRenewalPersistsAfterRequiredEvidenceDelivery(t *testing
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	for n, role := range []workflow.Role{workflow.RoleDeveloper, workflow.RoleReviewer} {
-		t.Run(string(role), func(t *testing.T) {
-			fixture, lease, _ := prepareOpenSettlementTurn(t, database, pool, ctx, 9934+n, role, "restored-premise-head")
+	for n, roleID := range []role.ID{role.Developer, role.Reviewer} {
+		t.Run(string(roleID), func(t *testing.T) {
+			fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, 9934+n, roleID, "restored-premise-head")
 			var state collaboration.State
 			questions := []collaboration.Question{{ID: "Q1", Body: "Artifact retention?"}}
 			if _, err := state.Request("R1", lease.AgentParticipantID, "previous-turn", "old-head", questions); err != nil {
@@ -532,13 +464,8 @@ func TestObsoleteQuestionRenewalPersistsAfterRequiredEvidenceDelivery(t *testing
 			if receipt := state.Accept("A2", collaboration.Command{Kind: "amend", Target: "A1", Body: strings.Repeat("Restored artifact: fourteen days. ", 4000)}, admission); receipt.ResponseID != "A2" {
 				t.Fatal(receipt)
 			}
-			state.Prepare(lease.AgentParticipantID, lease.ID)
-			config, _ := json.Marshal(state.Project(lease.AgentParticipantID, lease.ID))
-			raw, _ := json.Marshal(state)
-			if _, err := pool.Exec(ctx, `INSERT INTO work_item_collaboration(workflow_id,state) VALUES($1,$2)`, fixture.workflowID, raw); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := pool.Exec(ctx, `UPDATE agent_turns SET turn_configuration=$2 WHERE id=$1`, lease.ID, config); err != nil {
+			saveCollaborationState(t, pool, ctx, fixture.owner, state)
+			if _, err := database.PrepareCollaboration(ctx, fixture.owner, lease.AgentParticipantID, lease.ID); err != nil {
 				t.Fatal(err)
 			}
 			resolution := []collaboration.Resolution{{QuestionID: "Q1", ResponseIDs: []string{"A2"}, Explanation: "Current Change Proposal restores the unchanged artifact; the delivered amendment now governs retention"}}
@@ -550,7 +477,7 @@ func TestObsoleteQuestionRenewalPersistsAfterRequiredEvidenceDelivery(t *testing
 				t.Fatal(err)
 			}
 			for offset := 0; ; {
-				page, err := database.GetCollaborationRecord(ctx, fixture.workflowID, lease.AgentParticipantID, lease.ID, "human_input", 0, offset)
+				page, err := database.GetCollaborationRecord(ctx, fixture.owner.ID, lease.AgentParticipantID, lease.ID, "human_input", 0, offset)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -571,11 +498,11 @@ func TestObsoleteQuestionRenewalPersistsAfterRequiredEvidenceDelivery(t *testing
 			if err := database.CompleteMutation(ctx, lease, appliedOperation.ID, json.RawMessage(`{"round_id":"R2","recorded":true}`)); err != nil {
 				t.Fatal(err)
 			}
-			first, err := database.GetClarificationRound(ctx, fixture.workflowID, "R1")
+			first, err := database.GetClarificationRound(ctx, fixture.owner.ID, "R1")
 			if err != nil {
 				t.Fatal(err)
 			}
-			renewed, err := database.GetClarificationRound(ctx, fixture.workflowID, "R2")
+			renewed, err := database.GetClarificationRound(ctx, fixture.owner.ID, "R2")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -583,7 +510,7 @@ func TestObsoleteQuestionRenewalPersistsAfterRequiredEvidenceDelivery(t *testing
 				t.Fatal("renewal lost append-only history", first, renewed)
 			}
 			tool := "request_review"
-			if role == workflow.RoleReviewer {
+			if roleID == role.Reviewer {
 				tool = "submit_review"
 			}
 			assessDeliveredFixtureInputs(t, database, ctx, lease, "assess-renewal", []string{"A1", "A2"})
@@ -591,5 +518,160 @@ func TestObsoleteQuestionRenewalPersistsAfterRequiredEvidenceDelivery(t *testing
 				t.Fatalf("delivered renewed interpretation failed handoff: %v", err)
 			}
 		})
+	}
+}
+
+// endCollaborationTurn ends the live Turn with a recorded prompt failure and
+// consumes its technical result.
+func endCollaborationTurn(t *testing.T, database *store.Store, ctx context.Context, lease store.AgentTurnLease) {
+	t.Helper()
+	if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, lease, "", "FAILURE"); err != nil {
+		t.Fatal(err)
+	}
+	consumeLiveTurn(t, database, ctx, lease, failedLiveTechnicalResult("fixture turn ended"))
+}
+
+// saveCollaborationState replaces the owner's durable collaboration state.
+func saveCollaborationState(t *testing.T, pool *pgxpool.Pool, ctx context.Context, owner store.Owner, state collaboration.State) {
+	t.Helper()
+	raw, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE work_item_collaboration SET state=$2 WHERE owner_kind=$1 AND owner_id=$3`, owner.Kind, raw, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// preparedCollaborationInputs prepares the Turn's collaboration and returns
+// the owner's durable inputs.
+func preparedCollaborationInputs(t *testing.T, database *store.Store, ctx context.Context, owner store.Owner, participantID, turnID string) []collaboration.Input {
+	t.Helper()
+	if _, err := database.PrepareCollaboration(ctx, owner, participantID, turnID); err != nil {
+		t.Fatalf("PrepareCollaboration() error = %v", err)
+	}
+	state, err := database.GetCollaboration(ctx, owner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state.Inputs
+}
+
+// TestWorkItemCollaborationHasOneOwnerPerIssue covers the routing invariant
+// of human input: an Issue's collaboration belongs to exactly one owner, so
+// FindCollaborationWorkItem resolves it deterministically. Opening
+// collaboration for a second owner on the same (repository, Issue) conflicts
+// and records nothing, whatever Issue number it claims, while owners race
+// to open it or open it one after another; the first owner's own replay
+// stays a no-op.
+func TestWorkItemCollaborationHasOneOwnerPerIssue(t *testing.T) {
+	databases, pool := openPhaseFiveStores(t, 2)
+	database := databases[0]
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	issue := fixtureWorkItemIssue(971)
+	first := seedAgentSession(t, pool, 971)
+	if err := database.OpenWorkItemCollaboration(ctx, first.owner, issue); err != nil {
+		t.Fatalf("OpenWorkItemCollaboration(first owner) error = %v", err)
+	}
+	second := seedAgentSession(t, pool, 972)
+	renumbered := issue
+	renumbered.IssueNumber++
+	for name, claimed := range map[string]store.WorkItemIssue{"same Issue": issue, "same Issue under another number": renumbered} {
+		if err := database.OpenWorkItemCollaboration(ctx, second.owner, claimed); !errors.Is(err, store.ErrParticipantConfigurationConflict) {
+			t.Fatalf("OpenWorkItemCollaboration(second owner, %s) error = %v, want ErrParticipantConfigurationConflict", name, err)
+		}
+	}
+	if err := database.OpenWorkItemCollaboration(ctx, first.owner, issue); err != nil {
+		t.Fatalf("replayed OpenWorkItemCollaboration(first owner) error = %v", err)
+	}
+	requireOneCollaborationOwner(t, database, pool, ctx, issue, first.owner)
+
+	// Owners racing to open one Issue: exactly one wins, every other one
+	// conflicts, on both Store instances.
+	contested := fixtureWorkItemIssue(973)
+	const racers = 8
+	owners := make([]store.Owner, racers)
+	for i := range owners {
+		owners[i] = seedAgentSession(t, pool, 980+i).owner
+	}
+	errs := make([]error, racers)
+	start := make(chan struct{})
+	var wait sync.WaitGroup
+	for i := range owners {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			<-start
+			errs[i] = databases[i%len(databases)].OpenWorkItemCollaboration(ctx, owners[i], contested)
+		}()
+	}
+	close(start)
+	wait.Wait()
+	winner := -1
+	for i, err := range errs {
+		switch {
+		case err == nil && winner < 0:
+			winner = i
+		case err == nil:
+			t.Fatalf("owners %s and %s both opened collaboration on one Issue", owners[winner].ID, owners[i].ID)
+		case !errors.Is(err, store.ErrParticipantConfigurationConflict):
+			t.Fatalf("racing OpenWorkItemCollaboration(%s) error = %v, want ErrParticipantConfigurationConflict", owners[i].ID, err)
+		}
+	}
+	if winner < 0 {
+		t.Fatal("no racing owner opened the Issue's collaboration")
+	}
+	requireOneCollaborationOwner(t, database, pool, ctx, contested, owners[winner])
+}
+
+// requireOneCollaborationOwner requires that exactly one collaboration row
+// is bound to the Issue, that it is owner's, and that every lookup of the
+// Issue resolves to owner.
+func requireOneCollaborationOwner(t *testing.T, database *store.Store, pool *pgxpool.Pool, ctx context.Context, issue store.WorkItemIssue, owner store.Owner) {
+	t.Helper()
+	var rows int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM work_item_collaboration WHERE repository_id = $1 AND issue_id = $2`,
+		issue.RepositoryID, issue.IssueID).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 {
+		t.Fatalf("collaboration rows bound to Issue %d = %d, want exactly one owner's", issue.IssueID, rows)
+	}
+	for range 5 {
+		found, err := database.FindCollaborationWorkItem(ctx, issue.RepositoryID, issue.IssueID, issue.IssueNumber)
+		if err != nil || found != owner.ID {
+			t.Fatalf("FindCollaborationWorkItem() = (%q, %v), want the one owner %q", found, err, owner.ID)
+		}
+	}
+}
+
+// TestWorkItemCollaborationOwnerIdentityIsUniqueAcrossKinds covers the owner
+// identity rule of collaboration persistence, whose reads are keyed by owner
+// identity: an owner identity already used under one kind cannot open
+// collaboration, or provision a Participant, under another kind. This passes
+// today through the owner lock; it guards the identity that collaboration
+// reads rely on.
+func TestWorkItemCollaborationOwnerIdentityIsUniqueAcrossKinds(t *testing.T) {
+	databases, pool := openPhaseFiveStores(t, 1)
+	database := databases[0]
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	fixture := seedAgentSession(t, pool, 975)
+	if err := database.OpenWorkItemCollaboration(ctx, fixture.owner, fixtureWorkItemIssue(975)); err != nil {
+		t.Fatal(err)
+	}
+	impostor := store.Owner{Kind: "other", ID: fixture.owner.ID}
+	if err := database.OpenWorkItemCollaboration(ctx, impostor, fixtureWorkItemIssue(976)); !errors.Is(err, store.ErrInvalidOwner) {
+		t.Fatalf("OpenWorkItemCollaboration(same identity, another kind) error = %v, want ErrInvalidOwner", err)
+	}
+	if err := database.ProvisionAgentSession(ctx, store.AgentSessionProvision{
+		Owner: impostor, ParticipantID: "49000000-0000-4000-8000-000000009751", SessionID: "49000000-0000-4000-8000-000000009752", Runtime: fixtureRuntimeBinding(),
+	}); !errors.Is(err, store.ErrInvalidOwner) {
+		t.Fatalf("ProvisionAgentSession(same identity, another kind) error = %v, want ErrInvalidOwner", err)
+	}
+	var rows int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM work_item_collaboration WHERE owner_id = $1`, fixture.owner.ID).Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("collaboration rows of owner identity %q = %d (%v), want one", fixture.owner.ID, rows, err)
 	}
 }

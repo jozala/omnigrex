@@ -9,12 +9,10 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/config"
-	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/composition"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/uuidtext"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 // state export/restore operates on an offline Participant Session-data artifact.
@@ -59,18 +57,7 @@ func runStateCommand(ctx context.Context, args []string, getenv func(string) str
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
-	policies := role.BuiltinPolicyCatalog()
-	definition, err := workflow.NewBuiltinDefinition(role.BuiltinCatalog())
-	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
-		return 1
-	}
-	reducer, err := workflow.NewReducer(definition, workflow.BuiltinInfrastructureRetryLimit)
-	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
-		return 1
-	}
-	database, err := store.Open(ctx, settings.DatabaseURL, settings.DatabasePasswordSecretFile, store.Config{Reducer: reducer, Policies: policies, ResultRoutes: resultRoutes})
+	database, err := store.Open(ctx, settings.DatabaseURL, settings.DatabasePasswordSecretFile, store.Config{})
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1

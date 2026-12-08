@@ -108,9 +108,6 @@ func TestAgentBudgetMetrics(t *testing.T) {
 					}
 				}
 			}
-			if names["omnigrex.agent_turn.budget_handoffs"] {
-				t.Fatal("summary entry misclassified as handoff")
-			}
 			if names["omnigrex.agent_turn.budget_summary"] != tc.summary {
 				t.Fatal("missing independent summary signal")
 			}
@@ -146,7 +143,6 @@ func TestBudgetSeriesBudgetAndFiltering(t *testing.T) {
 				NewAgentTurnObserver(role, &configured, nil).Finish(context.Background(), nil, ending)
 			}
 		}
-		RecordBudgetHandoff(context.Background(), role)
 	}
 	// Even accidentally supplied content/identity dimensions are filtered by views.
 	histogram, _ := otel.Meter(Scope).Float64Histogram("omnigrex.agent_turn.model_iterations", otelmetric.WithUnit("{iteration}"))
@@ -171,9 +167,9 @@ func TestBudgetSeriesBudgetAndFiltering(t *testing.T) {
 			}
 		}
 	}
-	// 140 coverage + 208 usage + 52 limit + 72 ratio + 8 pressure/handoff.
-	if series != 480 {
-		t.Fatalf("budget series=%d want 480", series)
+	// 140 coverage + 208 usage + 52 limit + 72 ratio + 4 pressure.
+	if series != 476 {
+		t.Fatalf("budget series=%d want 476", series)
 	}
 }
 func TestBudgetReplayInvalidAndDisabled(t *testing.T) {
@@ -193,7 +189,6 @@ func TestBudgetReplayInvalidAndDisabled(t *testing.T) {
 	}
 	metricsActive.Store(false)
 	o.Finish(context.Background(), &b, "completed")
-	RecordBudgetHandoff(context.Background(), "private-profile")
 	if err := reader.Collect(context.Background(), &data); err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +214,6 @@ func TestBudgetRecordingDoesNotWaitForFailingExporter(t *testing.T) {
 	o := NewAgentTurnObserver("DEVELOPER", &limit, nil)
 	_ = o.Emit(context.Background(), agentevent.AgentEvent{Kind: "step_budget", Metadata: agentevent.OperationalMetadata{StepBudget: &b}})
 	o.Finish(context.Background(), &b, "completed")
-	RecordBudgetHandoff(context.Background(), "DEVELOPER")
 	if time.Since(start) > time.Second {
 		t.Fatal("metric recording waited for network")
 	}

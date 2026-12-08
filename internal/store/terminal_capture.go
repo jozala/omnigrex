@@ -11,6 +11,16 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
+// agentTurnPromptActivitySQL is true when a prompt may have run for the joined
+// turn. A prompt runs only after mutation admission opened, and the first
+// opening is durable. Other recorded prompt evidence counts too. Only
+// early-prerequisite evidence does not: a subscription failure found before
+// launch, recorded without a stop reason while admission never opened.
+const agentTurnPromptActivitySQL = `(turn.mutation_admission_open
+    OR turn.mutation_admission_opened_at IS NOT NULL
+    OR turn.prompt_recorded_at IS NOT NULL
+       AND COALESCE(turn.prompt_error_class, '') NOT IN ('SUBSCRIPTION_QUOTA', 'SUBSCRIPTION_AUTH', 'SUBSCRIPTION_CONFIGURATION'))`
+
 // RecordRecoveredRuntimeNeverStarted persists an exact-resource observation under
 // the stale-runtime recovery fence after creation dispatch has been revoked.
 // Session binding may predate this execution; only current Turn activity denies
@@ -34,10 +44,8 @@ func (store *Store) RecordRecoveredRuntimeNeverStarted(ctx context.Context, leas
 	var eligible bool
 	if err := tx.QueryRow(ctx, `
 SELECT session.human_prompt_token IS NULL
-    AND turn.prompt_recorded_at IS NULL AND turn.next_invocation_number = 1
+    AND NOT `+agentTurnPromptActivitySQL+` AND turn.next_invocation_number = 1
     AND NOT EXISTS (SELECT 1 FROM tool_invocations
-                    WHERE agent_turn_id = turn.id AND execution_epoch = turn.execution_epoch)
-    AND NOT EXISTS (SELECT 1 FROM tool_invocation_replays
                     WHERE agent_turn_id = turn.id AND execution_epoch = turn.execution_epoch)
 FROM agent_turns AS turn
 JOIN agent_sessions AS session ON session.id = turn.agent_session_id
@@ -86,10 +94,8 @@ func (store *Store) RecordAgentTurnUnpromptedCleanup(ctx context.Context, lease 
 		if err := tx.QueryRow(ctx, `
 SELECT session.status = 'CREATING' AND session.runtime_capabilities IS NULL
     AND session.activated_at IS NULL AND session.human_prompt_token IS NULL
-    AND turn.prompt_recorded_at IS NULL AND turn.next_invocation_number = 1
+    AND NOT `+agentTurnPromptActivitySQL+` AND turn.next_invocation_number = 1
     AND NOT EXISTS (SELECT 1 FROM tool_invocations
-                    WHERE agent_turn_id = turn.id AND execution_epoch = turn.execution_epoch)
-    AND NOT EXISTS (SELECT 1 FROM tool_invocation_replays
                     WHERE agent_turn_id = turn.id AND execution_epoch = turn.execution_epoch)
 FROM agent_turns AS turn
 JOIN agent_sessions AS session ON session.id = turn.agent_session_id
@@ -173,12 +179,9 @@ func (store *Store) AgentTurnTerminalCaptureRequired(ctx context.Context, lease 
 	var activity bool
 	if err := tx.QueryRow(ctx, `
 SELECT session.human_prompt_token IS NOT NULL
-    OR turn.mutation_admission_open
-    OR turn.prompt_recorded_at IS NOT NULL
+    OR `+agentTurnPromptActivitySQL+`
     OR turn.next_invocation_number <> 1
     OR EXISTS (SELECT 1 FROM tool_invocations
-               WHERE agent_turn_id = turn.id AND execution_epoch = turn.execution_epoch)
-    OR EXISTS (SELECT 1 FROM tool_invocation_replays
                WHERE agent_turn_id = turn.id AND execution_epoch = turn.execution_epoch)
 FROM agent_turns AS turn
 JOIN agent_sessions AS session ON session.id = turn.agent_session_id

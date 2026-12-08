@@ -2,22 +2,21 @@ package store
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5"
 	"github.com/jozala/omnigrex/internal/collaboration"
 )
 
 // ReserveCollaborationReceipt gives exactly one contender permission to POST.
 // A losing or restarted contender reconciles the frozen payload, never reposts
 // after an uncertain effect. Admission deduplication alone cannot ensure this.
-func (s *Store) ReserveCollaborationReceipt(ctx context.Context, workflowID, id string, artifact collaboration.RenderedPublication) (collaboration.RenderedPublication, uint64, error) {
-	tx, err := s.pool.Begin(ctx)
+func (s *Store) ReserveCollaborationReceipt(ctx context.Context, ownerID, id string, artifact collaboration.RenderedPublication) (collaboration.RenderedPublication, uint64, error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return collaboration.RenderedPublication{}, 0, err
 	}
-	defer tx.Rollback(ctx)
-	if _, err = rehydrateWorkflow(ctx, tx, workflowID); err != nil {
-		return collaboration.RenderedPublication{}, 0, err
-	}
-	state, err := readCollaborationTx(ctx, tx, workflowID)
+	defer func() { _ = tx.Rollback(ctx) }()
+	state, err := readCollaborationTx(ctx, tx, ownerID)
 	if err != nil {
 		return collaboration.RenderedPublication{}, 0, err
 	}
@@ -37,7 +36,7 @@ func (s *Store) ReserveCollaborationReceipt(ctx context.Context, workflowID, id 
 		}
 		r.PublicationAttempt++
 		r.PublicationRejected = false
-		if err = saveCollaborationTx(ctx, tx, workflowID, state); err != nil {
+		if err = saveCollaborationTx(ctx, tx, ownerID, state); err != nil {
 			return collaboration.RenderedPublication{}, 0, err
 		}
 		if err = tx.Commit(ctx); err != nil {
@@ -50,32 +49,19 @@ func (s *Store) ReserveCollaborationReceipt(ctx context.Context, workflowID, id 
 
 // RejectCollaborationReceipt releases only the caller's proven rejected attempt.
 // A stale or repeated report cannot release a subsequent contender's ownership.
-func (s *Store) RejectCollaborationReceipt(ctx context.Context, workflowID, id string, attempt uint64) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	if _, err = rehydrateWorkflow(ctx, tx, workflowID); err != nil {
-		return err
-	}
-	state, err := readCollaborationTx(ctx, tx, workflowID)
-	if err != nil {
-		return err
-	}
-	for i := range state.Receipts {
-		r := &state.Receipts[i]
-		if r.ID != id {
-			continue
+func (s *Store) RejectCollaborationReceipt(ctx context.Context, ownerID, id string, attempt uint64) error {
+	return s.updateCollaboration(ctx, ownerID, func(state *collaboration.State) error {
+		for i := range state.Receipts {
+			r := &state.Receipts[i]
+			if r.ID != id {
+				continue
+			}
+			if attempt == 0 || r.Artifact == nil || r.PublicationAttempt != attempt {
+				return collaboration.ErrInvalid
+			}
+			r.PublicationRejected = true
+			return nil
 		}
-		if attempt == 0 || r.Artifact == nil || r.PublicationAttempt != attempt {
-			return collaboration.ErrInvalid
-		}
-		r.PublicationRejected = true
-		if err = saveCollaborationTx(ctx, tx, workflowID, state); err != nil {
-			return err
-		}
-		return tx.Commit(ctx)
-	}
-	return collaboration.ErrInvalid
+		return collaboration.ErrInvalid
+	})
 }

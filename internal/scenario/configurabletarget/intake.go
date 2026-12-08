@@ -62,7 +62,7 @@ func (intake *intake) add(delivery webhook.Delivery) {
 	intake.queued = append(intake.queued, webhook.Claim{Delivery: delivery, AttemptCount: 1})
 }
 
-func (intake *intake) ClaimWorkflowDelivery(context.Context, string, time.Duration) (*webhook.Claim, error) {
+func (intake *intake) ClaimDelivery(context.Context, string, time.Duration) (*webhook.Claim, error) {
 	intake.mutex.Lock()
 	defer intake.mutex.Unlock()
 	if len(intake.queued) == 0 {
@@ -76,12 +76,6 @@ func (intake *intake) ClaimWorkflowDelivery(context.Context, string, time.Durati
 	return &claim, nil
 }
 
-// ClaimProvisioningDelivery claims nothing: the workflow Processor claims
-// every delivery of the memory target.
-func (intake *intake) ClaimProvisioningDelivery(context.Context, string, time.Duration) (*webhook.Claim, error) {
-	return nil, nil
-}
-
 func (intake *intake) CompleteDelivery(_ context.Context, deliveryID, claimToken string) error {
 	return intake.release(deliveryID, claimToken)
 }
@@ -90,19 +84,7 @@ func (intake *intake) CompleteIgnored(_ context.Context, deliveryID, claimToken 
 	return intake.release(deliveryID, claimToken)
 }
 
-// CompleteProvisioning completes the delivery: the memory target provisions
-// no repository labels.
-func (intake *intake) CompleteProvisioning(_ context.Context, deliveryID, claimToken string, _ int64, _ []webhook.ProvisioningRepository, _ []string, _ time.Duration) error {
-	return intake.release(deliveryID, claimToken)
-}
-
-func (intake *intake) RenewClaim(_ context.Context, deliveryID, claimToken string, _ time.Duration) error {
-	intake.mutex.Lock()
-	defer intake.mutex.Unlock()
-	return intake.held(deliveryID, claimToken)
-}
-
-func (intake *intake) AcknowledgeFailure(_ context.Context, deliveryID, claimToken string, attemptCount int, cause error, retryable bool) error {
+func (intake *intake) AcknowledgeFailure(_ context.Context, deliveryID, claimToken string, attemptCount int, cause error, retryable bool, _ time.Duration) error {
 	intake.mutex.Lock()
 	defer intake.mutex.Unlock()
 	if err := intake.held(deliveryID, claimToken); err != nil {
@@ -116,10 +98,6 @@ func (intake *intake) AcknowledgeFailure(_ context.Context, deliveryID, claimTok
 	}
 	intake.observed.failed(PermanentFailure{DeliveryID: deliveryID, Event: claim.EventName, Action: claim.Action, Cause: failureText(cause)})
 	return nil
-}
-
-func (intake *intake) AcknowledgeFailureAfter(ctx context.Context, deliveryID, claimToken string, attemptCount int, cause error, retryable bool, _ time.Duration) error {
-	return intake.AcknowledgeFailure(ctx, deliveryID, claimToken, attemptCount, cause, retryable)
 }
 
 // failureText is the recorded text of a failure's cause.

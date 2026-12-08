@@ -41,12 +41,10 @@ import (
 const route turnexecution.ResultRoute = "CONFIGURABLE_COORDINATOR"
 
 // unservedTools are the built-in Role Policy's tools that V1 does not
-// compose: the legacy-only tools that leave with the legacy coordinator
-// (F1b), and the clarification group, which V6 composes with its
-// coordinator ports. The current Role Policy of V1 is the built-in one
-// without them and with complete_stage.
+// compose: the clarification group, which V6 composes with its coordinator
+// ports. The current Role Policy of V1 is the built-in one without them and
+// with complete_stage.
 var unservedTools = []string{
-	mcp.ToolReportBlocked, mcp.ToolConfirmPriorTerminalIntent, mcp.ToolCompletePlanning, mcp.ToolPublishPlanCheckpoint,
 	mcp.ToolRequestClarification, mcp.ToolResolveClarification, mcp.ToolAssessHumanInput, mcp.ToolGetCollaborationRecord,
 }
 

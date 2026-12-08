@@ -36,14 +36,22 @@ type ledgerHarness interface {
 	NewLineage(t *testing.T) ledgerTurn
 }
 
+// lineageHarness is a binding with retry lineage: a successor Turn replays
+// its ancestors' mutations. The PostgreSQL binding has none (a Turn
+// execution has no replay ancestor), so only the memory binding runs the
+// lineage cases.
+type lineageHarness interface {
+	NewLineage(t *testing.T) ledgerTurn
+	// Retry ends turn without success and admits its retry successor in the
+	// same Session and operation lineage. Callers settle every admitted
+	// mutation to a terminal state first.
+	Retry(t *testing.T, turn ledgerTurn) ledgerTurn
+}
+
 // ledgerTurn controls one admitted Turn execution.
 type ledgerTurn interface {
 	// Ledger is the registration-bound ledger for this Turn execution.
 	Ledger() mcp.Ledger
-	// Retry ends this Turn execution without success and admits its retry
-	// successor in the same Session and operation lineage. Callers settle every
-	// admitted mutation to a terminal state first.
-	Retry(t *testing.T) ledgerTurn
 	// CloseAdmission closes new mutation admission while authority stays live.
 	CloseAdmission(t *testing.T)
 	// Revoke makes this Turn execution's authority stale, as a lost lease does.
@@ -111,8 +119,7 @@ func runLedgerConformance(t *testing.T, harness ledgerHarness) {
 	ctx := context.Background()
 
 	t.Run("bound authority", func(t *testing.T) {
-		turn := harness.NewLineage(t)
-		ledger := turn.Ledger()
+		ledger := harness.NewLineage(t).Ledger()
 		authority := ledger.Authority()
 		if authority.Key.AgentSessionID == "" || authority.Key.AgentTurnID == "" || authority.Key.ExecutionEpoch <= 0 {
 			t.Fatalf("Authority() = %#v, want a complete Turn execution identity", authority)
@@ -120,15 +127,6 @@ func runLedgerConformance(t *testing.T, harness ledgerHarness) {
 		if err := ledger.Validate(ctx); err != nil {
 			t.Fatalf("Validate() on live authority error = %v", err)
 		}
-		successor := turn.Retry(t).Ledger()
-		next := successor.Authority()
-		if next.Key.AgentSessionID != authority.Key.AgentSessionID || next.Key.AgentTurnID == authority.Key.AgentTurnID {
-			t.Fatalf("retry authority = %#v, want a new Turn in Session %s", next, authority.Key.AgentSessionID)
-		}
-		if err := successor.Validate(ctx); err != nil {
-			t.Fatalf("successor Validate() error = %v", err)
-		}
-		requireAuthorityLost(t, "ended predecessor Validate()", ledger.Validate(ctx))
 		other := harness.NewLineage(t).Ledger().Authority()
 		if other.Key.AgentSessionID == authority.Key.AgentSessionID {
 			t.Fatalf("independent lineage reused Session %s", other.Key.AgentSessionID)
@@ -243,63 +241,6 @@ func runLedgerConformance(t *testing.T, harness ledgerHarness) {
 		}
 	})
 
-	t.Run("successor replay", func(t *testing.T) {
-		turn := harness.NewLineage(t)
-		ancestor := turn.Ledger()
-		succeededRequest := conformanceRequest("op-succeed", `{"amount":7,"operation_id":"op-succeed"}`)
-		failedRequest := conformanceRequest("op-fail", `{"amount":1,"operation_id":"op-fail"}`)
-		succeeded := reserve(t, ancestor, succeededRequest)
-		if err := ancestor.StartMutation(ctx, succeeded.ID); err != nil {
-			t.Fatal(err)
-		}
-		if err := ancestor.CompleteMutation(ctx, succeeded.ID, json.RawMessage(`{"value":7}`)); err != nil {
-			t.Fatal(err)
-		}
-		failed := reserve(t, ancestor, failedRequest)
-		if err := ancestor.FailMutation(ctx, failed.ID, errors.New("conformance failure")); err != nil {
-			t.Fatal(err)
-		}
-		ancestorProvenance := provenanceOf(ancestor)
-
-		successor := turn.Retry(t).Ledger()
-		replayed := reserve(t, successor, succeededRequest)
-		if replayed.ID != succeeded.ID || replayed.State != mcp.MutationSucceeded || replayed.Provenance != ancestorProvenance ||
-			!jsonEqual(t, replayed.Result, json.RawMessage(`{"value":7}`)) {
-			t.Fatalf("successor reservation = %#v, want the ancestor's SUCCEEDED reservation with ancestor provenance", replayed)
-		}
-		for range 2 {
-			if err := successor.AcknowledgeReplay(ctx, replayed.ID, succeededRequest); err != nil {
-				t.Fatalf("AcknowledgeReplay() error = %v, want idempotent acknowledgment", err)
-			}
-		}
-		replayedFailure := reserve(t, successor, failedRequest)
-		if replayedFailure.ID != failed.ID || replayedFailure.State != mcp.MutationFailed || replayedFailure.LastError != "conformance failure" ||
-			replayedFailure.Provenance != ancestorProvenance {
-			t.Fatalf("successor failed reservation = %#v, want the ancestor's FAILED reservation", replayedFailure)
-		}
-		if err := successor.AcknowledgeReplay(ctx, replayedFailure.ID, failedRequest); err != nil {
-			t.Fatalf("AcknowledgeReplay(FAILED) error = %v", err)
-		}
-
-		_, err := successor.ReserveMutation(ctx, conformanceRequest("op-succeed", `{"amount":9,"operation_id":"op-succeed"}`))
-		requireDefiniteRejection(t, err, mcp.ErrMutationOperationConflict)
-		if err := successor.AcknowledgeReplay(ctx, "missing-reservation", succeededRequest); !errors.Is(err, mcp.ErrMutationOperationConflict) {
-			t.Fatalf("AcknowledgeReplay(unknown source) error = %v, want ErrMutationOperationConflict", err)
-		}
-		if err := successor.AcknowledgeReplay(ctx, failed.ID, succeededRequest); !errors.Is(err, mcp.ErrMutationOperationConflict) {
-			t.Fatalf("AcknowledgeReplay(mismatched source) error = %v, want ErrMutationOperationConflict", err)
-		}
-		if err := successor.StartMutation(ctx, succeeded.ID); !errors.Is(err, mcp.ErrMutationStateConflict) {
-			t.Fatalf("successor StartMutation(ancestor reservation) error = %v, want ErrMutationStateConflict", err)
-		}
-
-		unrelated := harness.NewLineage(t).Ledger()
-		fresh := reserve(t, unrelated, succeededRequest)
-		if fresh.ID == succeeded.ID || fresh.State != mcp.MutationReserved || fresh.Provenance != provenanceOf(unrelated) {
-			t.Fatalf("unrelated lineage reservation = %#v, want a fresh RESERVED reservation of its own", fresh)
-		}
-	})
-
 	t.Run("admission closure", func(t *testing.T) {
 		turn := harness.NewLineage(t)
 		ledger := turn.Ledger()
@@ -410,8 +351,89 @@ func runLedgerConformance(t *testing.T, harness ledgerHarness) {
 	})
 }
 
+// runLedgerLineageConformance specifies retry lineage: a successor Turn in
+// the same Session replays its ancestors' mutations.
+func runLedgerLineageConformance(t *testing.T, harness lineageHarness) {
+	ctx := context.Background()
+
+	t.Run("successor authority", func(t *testing.T) {
+		turn := harness.NewLineage(t)
+		ledger := turn.Ledger()
+		authority := ledger.Authority()
+		successor := harness.Retry(t, turn).Ledger()
+		next := successor.Authority()
+		if next.Key.AgentSessionID != authority.Key.AgentSessionID || next.Key.AgentTurnID == authority.Key.AgentTurnID {
+			t.Fatalf("retry authority = %#v, want a new Turn in Session %s", next, authority.Key.AgentSessionID)
+		}
+		if err := successor.Validate(ctx); err != nil {
+			t.Fatalf("successor Validate() error = %v", err)
+		}
+		requireAuthorityLost(t, "ended predecessor Validate()", ledger.Validate(ctx))
+	})
+
+	t.Run("successor replay", func(t *testing.T) {
+		turn := harness.NewLineage(t)
+		ancestor := turn.Ledger()
+		succeededRequest := conformanceRequest("op-succeed", `{"amount":7,"operation_id":"op-succeed"}`)
+		failedRequest := conformanceRequest("op-fail", `{"amount":1,"operation_id":"op-fail"}`)
+		succeeded := reserve(t, ancestor, succeededRequest)
+		if err := ancestor.StartMutation(ctx, succeeded.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := ancestor.CompleteMutation(ctx, succeeded.ID, json.RawMessage(`{"value":7}`)); err != nil {
+			t.Fatal(err)
+		}
+		failed := reserve(t, ancestor, failedRequest)
+		if err := ancestor.FailMutation(ctx, failed.ID, errors.New("conformance failure")); err != nil {
+			t.Fatal(err)
+		}
+		ancestorProvenance := provenanceOf(ancestor)
+
+		successor := harness.Retry(t, turn).Ledger()
+		replayed := reserve(t, successor, succeededRequest)
+		if replayed.ID != succeeded.ID || replayed.State != mcp.MutationSucceeded || replayed.Provenance != ancestorProvenance ||
+			!jsonEqual(t, replayed.Result, json.RawMessage(`{"value":7}`)) {
+			t.Fatalf("successor reservation = %#v, want the ancestor's SUCCEEDED reservation with ancestor provenance", replayed)
+		}
+		for range 2 {
+			if err := successor.AcknowledgeReplay(ctx, replayed.ID, succeededRequest); err != nil {
+				t.Fatalf("AcknowledgeReplay() error = %v, want idempotent acknowledgment", err)
+			}
+		}
+		replayedFailure := reserve(t, successor, failedRequest)
+		if replayedFailure.ID != failed.ID || replayedFailure.State != mcp.MutationFailed || replayedFailure.LastError != "conformance failure" ||
+			replayedFailure.Provenance != ancestorProvenance {
+			t.Fatalf("successor failed reservation = %#v, want the ancestor's FAILED reservation", replayedFailure)
+		}
+		if err := successor.AcknowledgeReplay(ctx, replayedFailure.ID, failedRequest); err != nil {
+			t.Fatalf("AcknowledgeReplay(FAILED) error = %v", err)
+		}
+
+		_, err := successor.ReserveMutation(ctx, conformanceRequest("op-succeed", `{"amount":9,"operation_id":"op-succeed"}`))
+		requireDefiniteRejection(t, err, mcp.ErrMutationOperationConflict)
+		if err := successor.AcknowledgeReplay(ctx, "missing-reservation", succeededRequest); !errors.Is(err, mcp.ErrMutationOperationConflict) {
+			t.Fatalf("AcknowledgeReplay(unknown source) error = %v, want ErrMutationOperationConflict", err)
+		}
+		if err := successor.AcknowledgeReplay(ctx, failed.ID, succeededRequest); !errors.Is(err, mcp.ErrMutationOperationConflict) {
+			t.Fatalf("AcknowledgeReplay(mismatched source) error = %v, want ErrMutationOperationConflict", err)
+		}
+		if err := successor.StartMutation(ctx, succeeded.ID); !errors.Is(err, mcp.ErrMutationStateConflict) {
+			t.Fatalf("successor StartMutation(ancestor reservation) error = %v, want ErrMutationStateConflict", err)
+		}
+
+		unrelated := harness.NewLineage(t).Ledger()
+		fresh := reserve(t, unrelated, succeededRequest)
+		if fresh.ID == succeeded.ID || fresh.State != mcp.MutationReserved || fresh.Provenance != provenanceOf(unrelated) {
+			t.Fatalf("unrelated lineage reservation = %#v, want a fresh RESERVED reservation of its own", fresh)
+		}
+	})
+
+}
+
 func TestMemoryMCPLedgerConformance(t *testing.T) {
-	runLedgerConformance(t, &memoryLedgerHarness{ledgers: memoryledger.New()})
+	harness := &memoryLedgerHarness{ledgers: memoryledger.New()}
+	runLedgerConformance(t, harness)
+	runLedgerLineageConformance(t, harness)
 }
 
 type memoryLedgerHarness struct {
@@ -451,8 +473,9 @@ type memoryLedgerTurn struct {
 
 func (turn *memoryLedgerTurn) Ledger() mcp.Ledger { return turn.ledger }
 
-func (turn *memoryLedgerTurn) Retry(t *testing.T) ledgerTurn {
+func (harness *memoryLedgerHarness) Retry(t *testing.T, ended ledgerTurn) ledgerTurn {
 	t.Helper()
+	turn := ended.(*memoryLedgerTurn)
 	turn.Revoke(t)
 	next := turn.authority
 	next.Key.AgentTurnID = fmt.Sprintf("%s-turn-%d", next.Key.AgentSessionID, turn.number+1)

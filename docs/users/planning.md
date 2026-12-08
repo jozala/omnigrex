@@ -2,6 +2,9 @@
 
 [User guide](README.md) · [Clarification and steering](clarification.md)
 
+> **Removed.** Planning was removed with the legacy coordinator and returns only in a later, separately designed Planner milestone.
+> This page records the removed legacy behavior; see the [current status](../README.md#current-status).
+
 ## Start and discuss
 
 A collaborator with current repository **write, maintain or admin** permission adds `omnigrex:plan` to an open, unstarted Work Item Issue.

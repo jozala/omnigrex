@@ -2,6 +2,9 @@
 
 [User guide](README.md) · [Human Handoffs](human-handoffs.md)
 
+> **Legacy Workflow.** This guide describes the legacy code-defined Workflow, which this revision does not provide.
+> See the [current status](../README.md#current-status).
+
 Planner, Developer and Reviewer can publish a clarification round on the Work Item Issue.
 A round identifies individual questions and shows the exact round identifier to answer, for example `R7`.
 These short references are permanent within the Work Item; they are not shortened UUIDs or GitHub comment numbers.

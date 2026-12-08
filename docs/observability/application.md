@@ -7,19 +7,18 @@ The application uses OpenTelemetry and OTLP/HTTP; backend-specific configuration
 Logs remain JSON on stdout and use the existing Docker collection route.
 
 Operation instrumentation scope is `github.com/jozala/omnigrex/operations`.
-Fixed operation names are `agent_turn.prepare`, `agent_turn.execute`, `runtime_process.launch`, `agent_turn.reconcile_outcome`, `mcp.tool.execute`, `webhook.process`, `mutation.recover`, and `runtime_process.cleanup`.
+Fixed operation names are `agent_turn.execute`, `runtime_process.launch`, `mcp.tool.execute`, `webhook.process`, `mutation.recover`, and `runtime_process.cleanup`.
+Other operation names, including the removed legacy `agent_turn.prepare` and `agent_turn.reconcile_outcome`, export nothing.
 Only claimed/admitted work creates these spans; idle claims, readiness checks, heartbeats, and individual Agent Events do not.
 
 Operation-start and completion logs expose available domain IDs, Role, and Stage without fetching extra state for telemetry.
-Preparation adds newly committed Participant, Session, and Turn identities at completion.
-Outcome reconciliation preserves the existing `Agent Turn outcome reconciled` completion message, with domain `status` and `domain_outcome` separate from the bounded telemetry `outcome`.
 Context-aware diagnostics and operation logs include `trace_id` and `span_id` only for valid contexts, including unsampled contexts.
 Normal `slog.WithGroup` behavior applies to appended correlation fields; the production logger uses no group around these fields.
 Do not put trace/span IDs or domain IDs into log stream labels.
 
 Execution finalization retains execution trace identity while keeping its independent lease-cancellation semantics.
 Admitted MCP mutation spans outlive HTTP disconnection and end after actual execution and durable finalization.
-Preparation, execution, runtime-originated MCP requests, and later recovery can belong to separate traces; join investigations using domain IDs.
+Execution, runtime-originated MCP requests, and later recovery can belong to separate traces; join investigations using domain IDs.
 Sampling or delivery loss can leave a log's trace link without a stored trace.
 Long execution spans are exported only when they end.
 
@@ -30,11 +29,10 @@ Only the listed attributes are exported; resource metadata is additional.
 
 | Instrument | Kind / unit | Attributes | Semantics |
 | --- | --- | --- | --- |
-| `omnigrex.workflow.count` | Observable gauge / Workflows | `state` | All retained Workflow rows in each of the nine persisted domain states, including `PLANNING`, `PLAN_READY`, `NEEDS_HUMAN`, `PR_READY`, and `CLOSED`. |
-| `omnigrex.agent_turn.active` | Observable gauge / turns | None | Turns in `STARTING`, `RUNNING`, `CANCELLING`, `SETTLING`, `RECONCILING`, or `CORROBORATING`; excludes queued and terminal turns. |
+| `omnigrex.agent_turn.active` | Observable gauge / turns | None | Turns in `STARTING`, `RUNNING`, `CANCELLING`, `SETTLING`, or `RECONCILING`; excludes queued and terminal turns. |
 | `omnigrex.work.pending` | Observable gauge / items | `queue_category` | Due, durably unleased, domain-eligible work in the table below. |
 | `omnigrex.work.oldest_pending_age` | Observable gauge / seconds | `queue_category` | Time since the oldest eligible item's availability; zero when empty. |
-| `omnigrex.mutation.unresolved` | Observable gauge / mutations | None | Mutation rows in `UNKNOWN` or `RECONCILING`, including retained and closed Workflow history until actually resolved. |
+| `omnigrex.mutation.unresolved` | Observable gauge / mutations | None | Mutation rows in `UNKNOWN` or `RECONCILING`, including retained history of finished owners until actually resolved. |
 | `omnigrex.mutation.oldest_unresolved_age` | Observable gauge / seconds | None | Conservative upper bound from mutation `started_at`, falling back to `admitted_at`; zero when empty. |
 | `omnigrex.operation.attempts` | Counter / attempts | `operation`, `outcome` | Completed observed logical attempts, independent of trace sampling. |
 | `omnigrex.operation.duration` | Histogram / seconds | `operation` | Wall-clock duration including internal retry waits and finalization. |
@@ -43,40 +41,35 @@ Only the listed attributes are exported; resource metadata is additional.
 The unresolved-mutation age is not a precise first-UNKNOWN age: the schema does not persist that transition timestamp.
 It includes execution time before ambiguity and does not reset when reconciliation changes `updated_at`.
 Normal `RESERVED`/`IN_FLIGHT` work is not recovery backlog; its later transition to `UNKNOWN`/`RECONCILING` makes it eligible.
-An unresolved mutation remains visible after a recovery Human Handoff; an ordinary Human Handoff without unresolved mutations is not an alert condition.
+An unresolved mutation remains visible until recovery actually resolves it.
 
 Active turns describe durable lifecycle, not live containers or occupied execution slots.
-A stopped Runtime Process with a future-scheduled terminal corroboration remains active while eligible corroboration backlog is zero.
-Use its domain-ID logs to distinguish this waiting lifecycle.
 
 Counters reset on restart, may miss abrupt process death, and are not exactly-once durable completion counts.
 One logical operation records one attempt and one duration; cleanup's bounded internal retries share that operation and expose `retry_count` on the span.
 Later claimed retries count separately.
 Nested operation durations overlap and must not be summed into total execution time.
 Outcome values are `success`, `domain_outcome`, `failure`, `cancelled`, and `timeout`.
-Expected blocked results are domain outcomes; infrastructure errors remain failures even if their retry or Human Handoff was acknowledged successfully.
+Expected domain results, such as an ignored webhook delivery or a Turn's own reported outcome, are domain outcomes; infrastructure errors remain failures even if their retry was acknowledged successfully.
 
 ### Queue Categories
 
 This release observes the following explicit allowlist, not every internal job kind.
-Workflow GitHub label effects, Human Handoff publication, closure/retention actions, and their escalation queues are outside these pending gauges; use their existing diagnostics when investigating those actions.
+Participant retention and collection jobs are outside these pending gauges; use their existing diagnostics when investigating those actions.
+The legacy Workflow state gauge and the `preparation`, `corroboration`, `historical_events`, and `label_provisioning` categories were removed with the legacy coordinator; they are not available on this branch.
 
 | Category | Source and eligibility | Age origin | Threshold guidance |
 | --- | --- | --- | --- |
-| `preparation` | Due `AVAILABLE` preparation jobs with remaining attempts, matching active Workflow revision/Stage/Role/purpose, proposal head, active Attempt, and no active turn or unsettled recovery. | `available_at` | Profile/credential reads and preparation retry configuration. |
-| `execution` | Due `AVAILABLE` execution jobs with remaining attempts and active Workflow/Attempt/Participant, automation-controlled eligible Session, matching queued/starting unowned Turn and control revision. | `available_at` | Configured concurrency, turn timeout, and representative queue length; capacity does not remove pending work. |
+| `execution` | Due `AVAILABLE` execution jobs with remaining attempts, a retained Participant, an automation-controlled `ACTIVE` or `CREATING` Session, and a matching queued/starting unowned Turn and control revision. | `available_at` | Configured concurrency, turn timeout, and representative queue length; capacity does not remove pending work. |
 | `runtime_cleanup` | Due `AVAILABLE` registered stop jobs for the matching inactive interrupted/reconciling Turn epoch with unsettled recovery. | `available_at` | Stop timeout, cleanup retries, and recovery polling. |
 | `mutation_recovery` | Due `AVAILABLE` registered reconciliation jobs for the matching inactive interrupted/reconciling Turn epoch with unsettled recovery, a recorded runtime stop, and successful stop job. | `available_at` | External-read timeout and recovery retry configuration, accounting for time previously spent awaiting cleanup. |
-| `corroboration` | Due `AVAILABLE` verification/revalidation jobs with matching checkpoint, Turn epoch, active Workflow/Attempt, and automation-controlled Session; verification requires pending corroboration, revalidation requires a handed-off failed source and matching current Stage without another active turn. | `available_at` | Terminal corroboration window and backoff. |
-| `webhooks` | Due `PENDING` deliveries with remaining attempts and no earlier blocking reopen delivery/event. | `retry_at`, falling back to `received_at` | Ingress volume, processing time, and external installation-enumeration retries. |
-| `historical_events` | `PENDING` normalized events with remaining attempts, no collecting retention generation, and no earlier pending event for the same Work Item. | `created_at` | Historical-event draining and Workflow processing time. |
-| `label_provisioning` | Due `AVAILABLE` provisioning jobs with remaining attempts. | `available_at` | Repository onboarding volume and GitHub retry timing. |
+| `webhooks` | Due `PENDING` deliveries with remaining attempts. | `retry_at`, falling back to `received_at` | Ingress volume, processing time, and retry backoff. |
 
 Claimed rows are excluded even after lease expiry until existing recovery reclaims them; telemetry never reclaims leases.
 Availability-age timestamps do not persist when a separate domain prerequisite became eligible, so ages can include time spent behind that prerequisite.
 Counts and ages use one database snapshot and one statement timestamp, with negative ages clamped to zero.
 Successful snapshots emit stable zero-valued categories; failed snapshots emit no durable gauges.
-The aggregate query is tested with 20,000 retained rows in each of the Workflow, job, mutation, webhook-delivery, and normalized-event history tables without a new index; production growth remains subject to the observation deadline.
+The aggregate query is tested with 20,000 retained rows in each of the job, mutation, and webhook-delivery history tables without a new index; production growth remains subject to the observation deadline.
 
 ### Series Budget
 
@@ -85,13 +78,12 @@ For one resource identity and classic histogram translation:
 
 | Component | Maximum series |
 | --- | ---: |
-| 8 operations × 5 outcomes | 40 |
-| 8 histograms × (10 finite buckets + infinity bucket + sum + count) | 104 |
-| 9 Workflow states | 9 |
-| 8 pending categories × count and age | 16 |
+| 6 operations × 5 outcomes | 30 |
+| 6 histograms × (10 finite buckets + infinity bucket + sum + count) | 78 |
+| 4 pending categories × count and age | 8 |
 | Active turns and two unresolved-mutation gauges | 3 |
 | Observation failures | 1 |
-| **Application subtotal** | **173** |
+| **Application subtotal** | **120** |
 
 The calculation includes all possible outcome combinations even though attempt series appear only after observation.
 Durable categories and the observation-failure counter emit zeros when healthy and empty.
@@ -109,7 +101,7 @@ Use an authorized deployment agent to perform and record the following work outs
    Configure log-to-trace linking using `trace_id` and trace-to-log lookup scoped to the orchestrator and exact trace ID.
    Confirm no second log-ingestion route and no high-cardinality stream labels.
 2. Discover actual exported names, units, resource labels, histogram translation, and metadata.
-   Create one Workflow Health dashboard with Workflow states/Human Handoffs, active turns, queue count/age, unresolved mutation count/age, operation outcome rates/increases, duration distributions, and domain-ID log/trace links.
+   Create one application health dashboard with active turns, queue count/age, unresolved mutation count/age, operation outcome rates/increases, duration distributions, and domain-ID log/trace links.
    Keep infrastructure panels in the existing infrastructure dashboards.
 3. Configure three alerts with deployment-specific thresholds and sustained observation windows.
    Alert on eligible pending age beyond the category's waiting threshold, unresolved mutations beyond the recovery window adjusted for the conservative age definition, and repeated launch/cleanup/reconciliation failures.
@@ -139,14 +131,12 @@ The owned budget module remains the only iteration counter; failed/cancelled req
 | `omnigrex.agent_turn.budget_utilization` | Histogram / `1` | Same | Per-Turn consumed/limit ratio, finite budgets only. |
 | `omnigrex.agent_turn.budget_observations` | Counter / `{turn}` | Same plus `termination` | Usage coverage and runtime ending, including unknown usage. |
 | `omnigrex.agent_turn.budget_summary` | Counter / `{turn}` | `role` | Summary-only entry, independent of completion verdict. |
-| `omnigrex.agent_turn.budget_handoffs` | Counter / `{turn}` | `role` | Successfully settled incomplete-work step-budget Human Handoffs. |
 
 Role is `DEVELOPER`, `REVIEWER`, `PLANNER`, or `unknown`, never a Profile name.
 Budget mode is `finite`, `unlimited`, or `unknown`; completeness is `complete`, `partial`, or `unknown`.
 Unknown usage produces a coverage counter but no synthetic zero usage or ratio; known finite configuration can still produce a ceiling value.
 Unlimited budgets expose actual usage without a fabricated ceiling or utilization.
 Termination is `completed`, `failed`, `cancelled` (including caller deadline), `transport`, or `unknown`; this is the runtime prompt ending, not the Work Item verdict.
-A successful summary can still settle successfully through terminal MCP corroboration.
 Missing final observation leaves a partial lower bound even when the last known value is zero.
 An orchestrator crash can prevent even the coverage counter: compare with durable active Turns and diagnostics, not an assumed complete usage ledger.
 
@@ -154,8 +144,8 @@ Usage/limit histogram boundaries are `1, 2, 5, 10, 20, 50, 100, 200, 500, 1000` 
 Utilization boundaries are `0.1, 0.25, 0.5, 0.75, 0.9, 1`.
 The utilization histogram aggregates equally weighted per-Turn ratios; sum/count is mean per-Turn utilization, not total consumed divided by total allowance.
 Filter `completeness=complete` for exact usage distributions and inspect partial distributions separately.
-High complete utilization and rising summary entry indicate pressure even without handoffs; ordinary low-utilization early completion does not imply a constraining ceiling.
-Compare handoff rate and correlated settlement logs before increasing ceilings; rising `transport`/`failed` endings call for a different investigation.
+High complete utilization and rising summary entry indicate pressure; ordinary low-utilization early completion does not imply a constraining ceiling.
+Compare summary entry and correlated settlement logs before increasing ceilings; rising `transport`/`failed` endings call for a different investigation.
 Use correlated logs for individual configuration values and Turn/Session/Participant identities.
 No raw provider/tool content, arbitrary metadata, credentials, summaries, Profile names, repository names, or domain IDs are metric attributes.
 
@@ -172,14 +162,14 @@ Ordinary downstream event-sink failures retain their existing behavior; the metr
 History Replay emits separate `history_*` events, never live budget observations; it neither reconstructs the counter nor duplicates metrics.
 No observations are appended to Pi Session history, avoiding per-iteration persistence and additional retained volume.
 Future observation kinds can use the same transport-to-neutral-event boundary and orchestrator consumers without another service.
-Abrupt orchestrator death, exporter failure, and uncertain settlement acknowledgement can lose samples, including handoff counts.
+Abrupt orchestrator death, exporter failure, and uncertain settlement acknowledgement can lose samples, including summary counts.
 
 ### Extended series budget
 
-The 173-series subtotal remains the non-budget baseline.
-This extension adds at most 480 classic series per resource: 140 coverage categories (4 Role categories × 7 mode/completeness combinations × 5 terminations), 208 usage series (16 combinations × 13), 52 finite-ceiling series (4 × 13), 72 ratio series (8 × 9), and 8 summary/handoff counters.
+The 120-series subtotal remains the non-budget baseline.
+This extension adds at most 476 classic series per resource: 140 coverage categories (4 Role categories × 7 mode/completeness combinations × 5 terminations), 208 usage series (16 combinations × 13), 52 finite-ceiling series (4 × 13), 72 ratio series (8 × 9), and 4 summary counters.
 The seven coverage combinations are finite/unlimited with complete/partial/unknown usage, plus unknown mode and unknown usage.
-The step-budget subtotal is **653**, which replaced the earlier 200-series target with a 750-series target and 97 backend metadata series of allowance.
+The step-budget subtotal is **596** (120 + 476), within the 750-series target that replaced the earlier 200-series target.
 The [prompt/tool/storage extension](#revised-bounded-series-budget) defines the current combined target.
 Termination is deliberately excluded from histogram dimensions; compare ending-category counts and correlated logs rather than individually joining aggregate histogram samples.
 Resource identity churn still multiplies retained backend series.
@@ -228,7 +218,7 @@ Layers are `mcp_server` (orchestrator admitted execution including gate waits an
 They are independent populations: server execution may outlive client waiting, and neither counts nor durations should be summed/merged across layers as one population.
 Server recording reuses `mcp.tool.execute` completion without changing admission, authorization, validation, cancellation, detached mutation lifetime, or finalization; pre-admission rejections remain excluded.
 Existing aggregate operation instruments remain intact.
-`KnownMCPToolName(name)` checks the fixed 27-name MCP vocabulary, tested against the authorized catalog; native names are only `read`, `edit`, `write`, `bash`, `grep`, `find`, `ls`.
+`KnownMCPToolName(name)` checks the fixed 23-name MCP vocabulary, tested against the authorized catalog; native names are only `read`, `edit`, `write`, `bash`, `grep`, `find`, `ls`.
 Unknown external/model-supplied names, layers, or outcomes are discarded, not normalized into new series.
 The [live runtime producers](#live-runtime-producers) supply client/native events through the existing live boundary.
 
@@ -282,9 +272,9 @@ VM-root space including `/var/tmp`, host-only Workspace Captures/native log arch
 
 ### Revised bounded series budget
 
-The existing 653 application series remain compatible.
-This extension adds at most **1346** classic series: 61 authorized layer/tool pairs × (5 counters + 13 histogram series) = 1098; two prompt boundaries × 13 = 26; six resources × four statuses = 24; six resources × two usable statuses × 11 allocation histogram series = 132; six filesystem histograms × 11 = 66 (including the live runtime used-byte extension).
-The combined application ceiling is **1999**, with the existing reviewed **2050 total target** allowing 51 backend metadata series, replacing the preceding 750 target.
+The existing 596 application series remain compatible.
+This extension adds at most **1202** classic series: 53 authorized layer/tool pairs × (5 counters + 13 histogram series) = 954; two prompt boundaries × 13 = 26; six resources × four statuses = 24; six resources × two usable statuses × 11 allocation histogram series = 132; six filesystem histograms × 11 = 66 (including the live runtime used-byte extension).
+The combined application ceiling is **1798** (596 + 1202), with the existing reviewed **2050 total target** allowing 252 backend metadata series, replacing the preceding 750 target.
 Executable tests enumerate all combinations and exercise SDK view/filter retention; arbitrary labels remain disallowed.
 Resource identity churn and backend translation can multiply retained series and must be inspected during deployment.
 

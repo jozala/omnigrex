@@ -25,7 +25,7 @@ func TestTurnAdapterRejectsAnotherRuntimeProfileBinding(t *testing.T) {
 			go func() { _, _ = io.Copy(io.Discard, runtime) }()
 			preparation := checkedInputsPreparation(t, client, turnlaunch.Inputs{
 				Selection: agent.ModelSelection{Model: "openai/o4-mini", Thinking: "off"}, Instructions: "CHECKED_CURRENT_DEPLOYMENT_GUIDANCE",
-				MCPTools: []string{"get_issue", "report_blocked"},
+				MCPTools: []string{"get_issue", "submit_review"},
 			})
 			rebind(&preparation)
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)

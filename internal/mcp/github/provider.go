@@ -3,9 +3,9 @@
 // mutations, native review, comments, default-branch snapshots, publication
 // signing, publication read targets, the GitHub collaboration channel, and
 // provider-specific mutation reconciliation. Each tool is an mcp.Capability
-// under the generic gateway's hook contract. In phase one it still reaches
-// legacy publication, Change Proposal, and read-target state through
-// registration-bound ports, which is phase-two debt.
+// under the generic gateway's hook contract. It reaches publication, Change
+// Proposal, and read-target state through registration-bound ports, whose
+// owner-keyed PostgreSQL bindings belong to the platform.
 package github
 
 import (

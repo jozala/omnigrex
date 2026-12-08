@@ -4,42 +4,64 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
-	"sync/atomic"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jozala/omnigrex/internal/runtime/agent"
+	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/turnexecution"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
-// The PostgreSQL bindings of the platform ports run the same conformance
-// suites as the memory bindings. The production platform persistence stays
-// Workflow-keyed in phase one (plan section 7.6), so the fixture provisions a
-// real legacy owner (Workflow, Attempt, Participant, and Session) for each
-// Agent Session, outside the core contract, and binds submission to that
-// owner's legacy application record.
+// Phase-two plan sections 3.13, 6.4 (F1b), 8, and 11 (Q21): the phase-one
+// platform conformance suites keep running on PostgreSQL, now on the clean
+// schema with an owner that is not a Workflow. The fixture provisions an
+// Agent Session for an opaque owner of kind "test"; no Workflow, Attempt,
+// Stage, Purpose, Role, or Agent Profile exists anywhere.
 //
-// Assumed PostgreSQL API, beyond the existing bindings:
+// Assumed PostgreSQL API, written before it exists:
 //
-//	store.Config.ResultRoutes []store.AgentTurnResultRoute   // routes registered by composition
-//	func (*store.Store) TurnRequests(owner store.AgentTurnSpec) turnexecution.TurnRequests
-//	func (*store.Store) ResultDeliveries() turnexecution.ResultDeliveries
+//	// Owner is the opaque coordinator owner of platform records.
+//	type Owner struct{ Kind, ID string }
+//	// AgentSessionProvision is owner provisioning outside the port
+//	// contract: a Participant of the owner, its Agent Session, and the
+//	// Participant's immutable Runtime Profile binding.
+//	type AgentSessionProvision struct {
+//		Owner         Owner
+//		ParticipantID string
+//		SessionID     string
+//		Runtime       runtimeprofile.Binding
+//	}
+//	func (*Store) ProvisionAgentSession(context.Context, AgentSessionProvision) error
+//	// TurnRequests is the neutral submission port; the Session's
+//	// provisioned owner owns every Turn admitted into it. A request for a
+//	// Session that was never provisioned is ErrTurnRequestInvalid.
+//	func (*Store) TurnRequests() turnexecution.TurnRequests
+//	// TurnSource is the production execution claim, binding each claimed
+//	// execution to the coordinator's trusted hooks.
+//	func (*Store) TurnSource(TurnApplications) turnexecution.TurnSource
+//	type TurnApplications interface {
+//		Bind(TurnExecution) (turnexecution.TurnApplication, error)
+//	}
+//	// TurnExecution is one claimed execution as its coordinator sees it,
+//	// the PostgreSQL counterpart of memory.Execution.
+//	type TurnExecution struct {
+//		Owner   Owner
+//		Request turnexecution.TurnRequest
+//		Key     execution.Key
+//		Runtime runtimeprofile.Binding
+//		Ledger  mcp.Ledger                                    // registration-bound mutation ledger
+//		Session func(context.Context) (session.Record, error) // fenced read of the durable Session
+//	}
+//	func (*Store) ResultDeliveries() turnexecution.ResultDeliveries
 //
-// TurnRequests binds neutral submission to the legacy application record of
-// one owner (its Attempt, Stage, Purpose, and Agent Profile provenance); a
-// request whose Session is not that owner's Session is ErrTurnRequestInvalid.
-// Executions are claimed through the existing production claim
-// (ClaimAndAcquireAgentTurn) and bound with AgentTurnExecution.
-//
-// ResultDelivery.Acknowledge is the only consumption mechanism for every
-// route, the legacy route included; the binding may record a neutral
-// consumption receipt beside the legacy settlement or corroboration records
-// committed in the same transaction.
+// store.Open needs no legacy reducer or Workflow Definition: a Config with
+// only ResultRoutes opens the clean schema.
 
 func TestPostgresTurnRequestConformance(t *testing.T) {
 	runTurnRequestConformance(t, newPostgresPlatformHarness)
@@ -57,107 +79,152 @@ func TestPostgresResultDeliveryConformance(t *testing.T) {
 	runResultDeliveryConformance(t, newPostgresPlatformHarness)
 }
 
+// The owner binding is enforced, not assumed: a Session must be provisioned
+// for an owner before it admits a Turn, an owner needs both its kind and its
+// identity, and one Session belongs to exactly one owner.
+func TestPostgresPlatformOwnerProvisioning(t *testing.T) {
+	database, pool := openCleanStore(t, conformanceRoute)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	unprovisioned := platformSession{ID: uuid.NewString(), Requests: database.TurnRequests()}
+	if acceptance, err := unprovisioned.Requests.Submit(ctx, platformRequest(unprovisioned, "unprovisioned", "task")); !errors.Is(err, turnexecution.ErrTurnRequestInvalid) {
+		t.Fatalf("Submit(unprovisioned Session) = (%#v, %v), want ErrTurnRequestInvalid", acceptance, err)
+	}
+	for name, owner := range map[string]store.Owner{
+		"missing kind":     {ID: uuid.NewString()},
+		"missing identity": {Kind: platformOwnerKind},
+	} {
+		if err := database.ProvisionAgentSession(ctx, store.AgentSessionProvision{
+			Owner: owner, ParticipantID: uuid.NewString(), SessionID: uuid.NewString(), Runtime: platformRuntimeBinding(),
+		}); err == nil {
+			t.Errorf("ProvisionAgentSession(%s) accepted an incomplete owner", name)
+		}
+	}
+	harness := &postgresPlatformHarness{database: database, pool: pool}
+	session := harness.NewSession(t)
+	if err := database.ProvisionAgentSession(ctx, store.AgentSessionProvision{
+		Owner: store.Owner{Kind: platformOwnerKind, ID: uuid.NewString()}, ParticipantID: uuid.NewString(), SessionID: session.ID, Runtime: platformRuntimeBinding(),
+	}); err == nil {
+		t.Fatal("ProvisionAgentSession() provisioned one Session for two owners")
+	}
+	acceptance := submitPlatform(t, session, platformRequest(session, "owned", "task"))
+	turn := claimPlatform(t, harness, "owner-worker", 4)
+	if key := turn.Authority().Key; key.AgentTurnID != acceptance.AgentTurnID || key.AgentSessionID != session.ID {
+		t.Fatalf("claimed %#v, want the Turn admitted into the test owner's Session", key)
+	}
+}
+
+const platformOwnerKind = "test"
+
 type postgresPlatformHarness struct {
 	database *store.Store
 	pool     *pgxpool.Pool
-	next     int
 }
 
 func newPostgresPlatformHarness(t *testing.T) platformHarness {
 	t.Helper()
-	postgres := startPostgres(t)
-	passwordFile := filepath.Join(t.TempDir(), "database-password")
-	if err := os.WriteFile(passwordFile, []byte(postgresPassword), 0o600); err != nil {
-		t.Fatalf("write database password: %v", err)
-	}
-	config := builtinStoreConfig(t)
-	config.ResultRoutes = []store.AgentTurnResultRoute{
-		store.LegacyAgentTurnResultRoute,
-		store.AgentTurnResultRoute(conformanceRoute), store.AgentTurnResultRoute(conformanceOtherRoute),
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	database, err := openTimedStore(t, ctx, postgres.databaseURL(false), passwordFile, config)
-	if err != nil {
-		t.Fatalf("store.Open() error = %v", err)
-	}
-	t.Cleanup(database.Close)
-	return &postgresPlatformHarness{database: database, pool: openPool(t, postgres.databaseURL(true))}
+	database, pool := openCleanStore(t, conformanceRoute, conformanceOtherRoute)
+	return &postgresPlatformHarness{database: database, pool: pool}
 }
 
 func (harness *postgresPlatformHarness) NewSession(t *testing.T) platformSession {
 	t.Helper()
-	harness.next++
-	fixture := seedAgentSession(t, harness.pool, harness.next)
-	ctx := context.Background()
-	// The legacy owner admits implementation Turns, as legacy preparation
-	// leaves it; this is owner provisioning outside the core contract.
-	if _, err := harness.pool.Exec(ctx, `
-UPDATE workflows
-SET status = $2, state_revision = GREATEST(state_revision, 1),
-    desired_assignment_status = 'ACTIVE', desired_runtime_state = 'ACTIVE'
-WHERE id = $1`, fixture.workflowID, string(workflow.StateDeveloping)); err != nil {
-		t.Fatal(err)
+	sessionID := uuid.NewString()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := harness.database.ProvisionAgentSession(ctx, store.AgentSessionProvision{
+		Owner:         store.Owner{Kind: platformOwnerKind, ID: uuid.NewString()},
+		ParticipantID: uuid.NewString(), SessionID: sessionID, Runtime: platformRuntimeBinding(),
+	}); err != nil {
+		t.Fatalf("ProvisionAgentSession() error = %v", err)
 	}
-	if _, err := harness.pool.Exec(ctx, `UPDATE workflow_attempts SET current_stage = $2 WHERE id = $1`, fixture.attemptID, workflow.StageImplementation); err != nil {
-		t.Fatal(err)
-	}
-	return platformSession{ID: fixture.sessionID, Requests: harness.database.TurnRequests(fixture.turnSpec())}
+	return platformSession{ID: sessionID, Requests: harness.database.TurnRequests()}
 }
 
 func (harness *postgresPlatformHarness) Claim(ctx context.Context, owner string, leaseDuration time.Duration, limit int) (turnexecution.Turn, bool, error) {
-	lease, acquired, err := harness.database.ClaimAndAcquireAgentTurn(ctx, owner, leaseDuration, limit)
-	if err != nil || !acquired {
+	claim, claimed, err := harness.database.TurnSource(inertStoreApplications{}).Claim(ctx, owner, leaseDuration, limit)
+	if err != nil || !claimed {
 		return nil, false, err
 	}
-	turn, err := harness.database.AgentTurnExecution(lease)
-	return turn, err == nil, err
+	return claim.Turn, true, nil
 }
 
 func (harness *postgresPlatformHarness) Deliveries() turnexecution.ResultDeliveries {
 	return harness.database.ResultDeliveries()
 }
 
-// TestPostgresLegacyRouteResultsAreDeliveredThroughResultDeliveries requires
-// one delivery path: a live result published by the legacy composition on
-// the legacy route is claimed through the same ResultDeliveries port as every
-// other route, with one owner at a time. How the legacy consumer commits its
-// settlement through Acknowledge is left to the implementation.
-func TestPostgresLegacyRouteResultsAreDeliveredThroughResultDeliveries(t *testing.T) {
-	databases, _ := openPhaseFiveStores(t, 2)
-	database := databases[0]
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+func (harness *postgresPlatformHarness) Expired() turnexecution.ExpiredExecutions {
+	return harness.database.ExecutionRecovery()
+}
+
+func (harness *postgresPlatformHarness) StopJobs() turnexecution.StopJobs {
+	return harness.database
+}
+
+// RequireRetentionAvailable schedules retention of the Session's owner,
+// which nothing of its Turns may refuse any longer.
+func (harness *postgresPlatformHarness) RequireRetentionAvailable(t *testing.T, session platformSession) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	triggerPreparationWorkflow(t, database, ctx, "7c100000-0000-4000-8000-000000000001", "7c100000-0000-4000-8000-000000000002")
-	prepared := prepareTurn(t, database, ctx, claimPreparationJob(t, database, ctx), "legacy-route-profile", "openai/legacy-route")
-	turn := prepared.Turn
-
-	var prompts atomic.Int32
-	worker := newPhaseNineExecutionWorker(t, database, &phaseNineExecutionLauncher{store: database},
-		countingLivePrompter(&prompts, agent.Outcome{Admitted: true, Status: agent.Completed}, nil))
-	if processed, err := worker.ProcessNext(ctx); err != nil || !processed {
-		t.Fatalf("execution ProcessNext() = (%t, %v)", processed, err)
+	var owner store.Owner
+	if err := harness.pool.QueryRow(ctx, `
+SELECT participant.owner_kind, participant.owner_id
+FROM agent_sessions AS session
+JOIN agent_participants AS participant ON participant.id = session.agent_participant_id
+WHERE session.id = $1`, session.ID).Scan(&owner.Kind, &owner.ID); err != nil {
+		t.Fatalf("read the Session owner: %v", err)
 	}
-	published, err := database.GetAgentTurnResult(ctx, turn.ID, turn.ExecutionEpoch)
+	if err := harness.database.ScheduleParticipantRetention(ctx, owner, "conformance-"+uuid.NewString()[:8], time.Now()); err != nil {
+		t.Fatalf("ScheduleParticipantRetention() of the Session owner error = %v, want retention available", err)
+	}
+}
+
+// inertStoreApplications binds an application that conformance never
+// launches, as inertApplications does for the memory binding.
+type inertStoreApplications struct{}
+
+func (inertStoreApplications) Bind(store.TurnExecution) (turnexecution.TurnApplication, error) {
+	return inertApplication{}, nil
+}
+
+func platformRuntimeBinding() runtimeprofile.Binding {
+	return runtimeprofile.Binding{Name: "pi-rpc", Version: "v2", ContentSHA256: strings.Repeat("a", 64), Image: "sha256:conformance"}
+}
+
+// openCleanStore opens a Store on a fresh database migrated to the clean
+// baseline, with routes registered by composition, and a direct pool on the
+// same database.
+func openCleanStore(t *testing.T, routes ...turnexecution.ResultRoute) (*store.Store, *pgxpool.Pool) {
+	t.Helper()
+	postgres := startPostgres(t)
+	passwordFile := filepath.Join(t.TempDir(), "database-password")
+	if err := os.WriteFile(passwordFile, []byte(postgresPassword), 0o600); err != nil {
+		t.Fatalf("write database password: %v", err)
+	}
+	config := store.Config{}
+	for _, route := range routes {
+		config.ResultRoutes = append(config.ResultRoutes, store.AgentTurnResultRoute(route))
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	database, err := store.Open(ctx, postgres.databaseURL(false), passwordFile, config)
 	if err != nil {
-		t.Fatalf("GetAgentTurnResult() error = %v", err)
+		t.Fatalf("store.Open(clean baseline) error = %v", err)
 	}
+	t.Cleanup(database.Close)
+	pool, err := pgxpool.New(ctx, postgres.databaseURL(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return database, pool
+}
 
-	legacyRoute := turnexecution.ResultRoute(store.LegacyAgentTurnResultRoute)
-	delivery, claimed, err := databases[1].ResultDeliveries().ClaimResult(ctx, legacyRoute, "legacy-consumer", time.Minute)
-	if err != nil || !claimed {
-		t.Fatalf("ClaimResult(%s) = (%t, %v), want the legacy live result", legacyRoute, claimed, err)
-	}
-	result := delivery.Result()
-	if result.AgentTurnID != turn.ID || result.ExecutionEpoch != turn.ExecutionEpoch || result.Route != legacyRoute || result.Digest == "" ||
-		result.Technical.PromptResponse == nil || result.Technical.PromptResponse.Status != agent.Completed ||
-		result.Technical.Capture.SHA256 != published.Technical.Capture.SHA256 {
-		t.Fatalf("legacy delivery = %#v, want the published legacy result %#v", result, published)
-	}
-	if duplicate, again, err := database.ResultDeliveries().ClaimResult(ctx, legacyRoute, "legacy-consumer-2", time.Minute); err != nil || again {
-		t.Fatalf("second ClaimResult(%s) = (%#v, %t, %v), want the leased delivery excluded", legacyRoute, duplicate, again, err)
-	}
-	if prompts.Load() != 1 {
-		t.Fatalf("prompts = %d, want exactly one", prompts.Load())
-	}
+func TestPostgresPreLaunchFinalizationConformance(t *testing.T) {
+	runPreLaunchFinalizationConformance(t, newPostgresPlatformHarness)
+}
+
+func TestPostgresPreLaunchSubscriptionRecoveryConformance(t *testing.T) {
+	runPreLaunchSubscriptionRecoveryConformance(t, newPostgresPlatformHarness)
 }

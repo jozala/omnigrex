@@ -47,9 +47,6 @@ func (p ClarificationPublisher) body(message collaboration.PublicationMessage) (
 		return message.Artifact.Body, "", nil
 	}
 	body := clarificationBody(message.Round)
-	if message.Checkpoint != nil {
-		body = planningCheckpointBody(*message.Checkpoint)
-	}
 	inspection := InspectMarkers(body)
 	if inspection.Untrusted || len(inspection.Markers) > 0 {
 		return "", "", ErrUntrustedMarkerText

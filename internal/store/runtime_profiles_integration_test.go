@@ -21,30 +21,23 @@ func TestProtectedRuntimeBindingsRemainUntilCollectionFinalization(t *testing.T)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	binding := protectedTestBinding("a", "1")
-	fixture := seedAgentSessionWithRuntimeBindings(t, pool, 61, "DEVELOPER", binding, binding)
+	fixture := seedAgentSessionWithRuntimeBindings(t, pool, 61, binding, binding)
 
 	assertProtectedBindings(t, database, ctx, []runtimeprofile.Binding{binding})
-	prepareClosableFixture(t, pool, fixture)
-	observedAt := time.Now().UTC().Add(-2 * time.Hour)
-	closeAndSettleWithoutTurn(t, database, pool, ctx, fixture, 61,
-		"61000000-0000-4000-8000-000000000611", "protected-closure", "protected-retention",
-		observedAt, observedAt.Add(time.Hour))
-	lease, err := database.ClaimJobKind(ctx, store.WorkflowActionQueue, store.CollectAssignmentsJobKind, "protected-collector", time.Minute)
-	if err != nil || lease == nil {
-		t.Fatalf("claim collection Job = (%#v, %v)", lease, err)
-	}
-	authorization, err := database.AuthorizeAssignmentCollection(ctx, *lease)
+	scheduleRetention(t, database, ctx, fixture.owner, "protected-retention", time.Now())
+	collection := claimCollection(t, database, ctx, "protected-collector")
+	authorized, err := collection.Authorize(ctx)
 	if err != nil {
-		t.Fatalf("AuthorizeAssignmentCollection() error = %v", err)
+		t.Fatalf("Authorize() error = %v", err)
 	}
 	assertProtectedBindings(t, database, ctx, []runtimeprofile.Binding{binding})
-	if _, err := database.FinalizeAssignmentCollection(ctx, *lease, authorization.Targets[:1]); !errors.Is(err, store.ErrAssignmentCollectionIncomplete) {
-		t.Fatalf("partial FinalizeAssignmentCollection() error = %v", err)
+	if err := collection.Finalize(ctx, authorized[:1]); !errors.Is(err, store.ErrParticipantCollectionIncomplete) {
+		t.Fatalf("partial Finalize() error = %v", err)
 	}
 	assertProtectedBindings(t, database, ctx, []runtimeprofile.Binding{binding})
 
-	if _, err := database.FinalizeAssignmentCollection(ctx, *lease, authorization.Targets); err != nil {
-		t.Fatalf("FinalizeAssignmentCollection() error = %v", err)
+	if err := collection.Finalize(ctx, authorized); err != nil {
+		t.Fatalf("Finalize() error = %v", err)
 	}
 	assertProtectedBindings(t, database, ctx, nil)
 }
@@ -56,17 +49,9 @@ func TestProtectedRuntimeBindingsIncludeDistinctActiveAndRetainedDigests(t *test
 	defer cancel()
 	activeBinding := protectedTestBinding("b", "2")
 	retainedBinding := protectedTestBinding("c", "3")
-	seedAgentSessionWithRuntimeBindings(t, pool, 62, "DEVELOPER", activeBinding, activeBinding)
-	retained := seedAgentSessionWithRuntimeBindings(t, pool, 63, "DEVELOPER", retainedBinding, retainedBinding)
-	if _, err := pool.Exec(ctx, `
-UPDATE agent_participants SET status = 'COMPLETED', completed_at = clock_timestamp(), retention_until = clock_timestamp() + interval '1 day'
-WHERE id = $1`, retained.assignmentID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE agent_sessions SET status = 'RETAINED', retained_at = clock_timestamp() WHERE id = $1`, retained.sessionID); err != nil {
-		t.Fatal(err)
-	}
-
+	seedAgentSessionWithRuntimeBindings(t, pool, 62, activeBinding, activeBinding)
+	retained := seedAgentSessionWithRuntimeBindings(t, pool, 63, retainedBinding, retainedBinding)
+	scheduleRetention(t, database, ctx, retained.owner, "retained-digest", time.Now().Add(24*time.Hour))
 	assertProtectedBindings(t, database, ctx, []runtimeprofile.Binding{activeBinding, retainedBinding})
 }
 
@@ -77,7 +62,7 @@ func TestProtectedRuntimeBindingsRejectInconsistentAssignmentAndSession(t *testi
 	defer cancel()
 	assignment := protectedTestBinding("d", "4")
 	session := protectedTestBinding("e", "5")
-	seedAgentSessionWithRuntimeBindings(t, pool, 64, "DEVELOPER", assignment, session)
+	seedAgentSessionWithRuntimeBindings(t, pool, 64, assignment, session)
 
 	if _, err := database.ListProtectedRuntimeBindings(ctx); !errors.Is(err, store.ErrProtectedRuntimeConfigurationConflict) {
 		t.Fatalf("ListProtectedRuntimeBindings() error = %v, want configuration conflict", err)
@@ -96,7 +81,7 @@ func TestProtectedRuntimeBindingsRejectMutableTagsAndLocalImageIDs(t *testing.T)
 			defer cancel()
 			binding := protectedTestBinding("f", "6")
 			binding.Image = image
-			seedAgentSessionWithRuntimeBindings(t, pool, 65+index, "DEVELOPER", binding, binding)
+			seedAgentSessionWithRuntimeBindings(t, pool, 65+index, binding, binding)
 			if _, err := database.ListProtectedRuntimeBindings(ctx); !errors.Is(err, store.ErrProtectedRuntimeConfigurationConflict) {
 				t.Fatalf("ListProtectedRuntimeBindings() error = %v, want configuration conflict", err)
 			}

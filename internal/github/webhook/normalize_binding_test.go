@@ -84,7 +84,7 @@ func TestNormalizeIssuesLabeledWorkflowBinding(t *testing.T) {
 			if event.WorkflowBinding == nil || event.WorkflowBinding.Workflow != workflow {
 				t.Errorf("workflow binding = %#v, want Workflow %q", event.WorkflowBinding, workflow)
 			}
-			if event.PullRequest != nil || event.Review != nil || event.PlanningRequest != nil {
+			if event.PullRequest != nil || event.Review != nil {
 				t.Errorf("unrelated members set: %#v", event)
 			}
 		})

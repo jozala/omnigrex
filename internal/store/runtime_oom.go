@@ -17,7 +17,9 @@ func (store *Store) RecordAgentTurnRuntimeOOM(ctx context.Context, lease AgentTu
 	if !validRuntimeOOMEvidence(resourceRef, exitCode) {
 		return ErrRuntimeOOMEvidenceConflict
 	}
-	return store.withLockedAgentTurnLease(ctx, lease, "record Runtime Process OOM", func(tx pgx.Tx, turn lockedTurn) error {
+	// A Runtime Process can be killed before it binds its Session, which is
+	// then still CREATING; its cleanup records the evidence under the same fence.
+	return store.withLockedAgentTurnLeaseStatus(ctx, lease, "record Runtime Process OOM", true, func(tx pgx.Tx, turn lockedTurn) error {
 		return recordRuntimeOOM(ctx, tx, turn.ID, lease.ExecutionEpoch, resourceRef, exitCode, false)
 	})
 }

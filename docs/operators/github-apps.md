@@ -85,6 +85,9 @@ See [ADR 0005](../adr/0005-use-separate-developer-and-reviewer-github-apps.md) a
 
 ## Clarification command delivery
 
+> **Legacy Workflow.** The legacy coordinator interpreted clarification commands; this revision completes their deliveries without effects.
+> See the [current status](../README.md#current-status).
+
 New Work Item Issue comments require the Developer App's `issue_comment` subscription.
 The orchestrator checks the exact human actor's current repository permission through the metadata-read collaborator-permission endpoint; Issue authorship alone is not authority.
 Accepted input is durable before its visible acknowledgment, so delivery retries reconcile the acknowledgment without queueing the response twice.

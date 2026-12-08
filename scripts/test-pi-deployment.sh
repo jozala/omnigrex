@@ -219,11 +219,12 @@ delivery=123e4567-e89b-42d3-a456-426614174000
 body='{"action":"closed","repository":{"id":9123,"name":"fixture","owner":{"login":"fixture"}},"issue":{"id":456,"number":12}}'
 test "$(send_webhook "$delivery" issues "$webhook_secret" "$body")" = 202
 test "$(send_webhook "$delivery" issues "$webhook_secret" "$body")" = 202
-await_sql "SELECT delivery.status || ':' || count(event.delivery_id)::text FROM webhook_deliveries AS delivery LEFT JOIN normalized_events AS event ON event.delivery_id = delivery.delivery_id WHERE delivery.delivery_id = '$delivery' GROUP BY delivery.status" PROCESSED:1
+# The inert coordinator completes every event without effects until the
+# configurable coordinator exists; the redelivery is processed exactly once.
+await_sql "SELECT status || ':' || attempt_count::text FROM webhook_deliveries WHERE delivery_id = '$delivery'" IGNORED:1
 ignored=323e4567-e89b-42d3-a456-426614174000
 test "$(send_webhook "$ignored" ping "$webhook_secret" 'not JSON')" = 202
 await_sql "SELECT status FROM webhook_deliveries WHERE delivery_id = '$ignored'" IGNORED
-test "$(psql "SELECT count(*) FROM normalized_events WHERE delivery_id = '$ignored'")" = 0
 invalid=223e4567-e89b-42d3-a456-426614174000
 test "$(send_webhook "$invalid" issues wrong-secret "$body")" = 401
 test "$(psql "SELECT count(*) FROM webhook_deliveries WHERE delivery_id = '$invalid'")" = 0
@@ -242,7 +243,7 @@ compose exec -T orchestrator /bin/sh -ec '
 psql "CREATE TABLE deployment_marker (value text); INSERT INTO deployment_marker VALUES ('persistent-ledger')"
 compose up -d --force-recreate --no-deps --wait --wait-timeout 180 postgres
 test "$(psql 'SELECT value FROM deployment_marker')" = persistent-ledger
-test "$(psql "SELECT status FROM webhook_deliveries WHERE delivery_id = '$delivery'")" = PROCESSED
+test "$(psql "SELECT status FROM webhook_deliveries WHERE delivery_id = '$delivery'")" = IGNORED
 postgres_id="$(compose ps --quiet postgres)"
 postgres_ip="$(docker inspect --format "{{(index .NetworkSettings.Networks \"$namespace-backend\").IPAddress}}" "$postgres_id")"
 test -n "$postgres_ip"

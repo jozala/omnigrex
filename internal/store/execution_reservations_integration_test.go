@@ -216,7 +216,7 @@ func TestExecutionAdmissionChecksLiveFenceBeforeEachPhase(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := execution.Key{AssignmentID: fixture.assignmentID, AgentSessionID: fixture.sessionID, AgentTurnID: turn.ID, ExecutionEpoch: turn.ExecutionEpoch, RuntimeProfileName: "pi-rpc", RuntimeProfileVersion: "v2"}
-	ledger := databases[0].ExecutionLedger(lease)
+	ledger := databases[0].ExecutionLedger(lease.ExecutionKey())
 	if _, _, err := ledger.ReserveExecution(ctx, key, strings.Repeat("a", 64)); err != nil {
 		t.Fatal(err)
 	}

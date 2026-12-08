@@ -9,26 +9,25 @@ import (
 
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
-	"github.com/jozala/omnigrex/internal/store"
 )
 
 func TestSucceededDefaultSnapshotRecoveryValidatesHistoricalReceipt(t *testing.T) {
 	scope := mcptest.ReconciliationContext()
 	scope.Turn.AgentSessionID = "session-1"
 	mutation := mcptest.ReconciliationMutation(mcp.ToolRefreshDefaultBranch, `{"operation_id":"caller-key"}`)
-	mutation.State = store.MutationSucceeded
-	mutation.ExternalService = "workspace"
-	mutation.ExternalResourceID = "9123:assignment-1:session-1:turn-1:4"
-	digest := sha256.Sum256([]byte(mutation.ExternalResourceID + ":" + mutation.ID))
+	mutation.State = mcp.MutationSucceeded
+	mutation.Metadata.ExternalService = "workspace"
+	mutation.Metadata.ExternalResourceID = "9123:assignment-1:session-1:turn-1:4"
+	digest := sha256.Sum256([]byte(mutation.Metadata.ExternalResourceID + ":" + mutation.ID))
 	receipt := map[string]any{"status": "current", "repository": map[string]any{"id": 9123, "owner": "acme", "name": "widgets"}, "branch": "main", "sha": mcptest.HeadSHA, "ref": "refs/omnigrex/default/" + hex.EncodeToString(digest[:]), "observed_at": time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC), "reobserved_at": time.Date(2026, 11, 11, 0, 0, 1, 0, time.UTC), "observed_branch": "main", "observed_sha": mcptest.HeadSHA}
 	// Even a plausible receipt cannot promote an interrupted installation.
-	for _, state := range []store.MutationState{store.MutationUnknown, store.MutationReconciling} {
+	for _, state := range []mcp.MutationState{mcp.MutationUnknown, mcp.MutationReconciling} {
 		m := mutation
 		m.State = state
 		m.Result, _ = json.Marshal(receipt)
 		r := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{}, &mcptest.ReconciliationPublications{})
 		got, err := r.Reconcile(t.Context(), scope, m)
-		if err != nil || got.Disposition != mcp.ReconciliationUnresolved || len(got.Outcome.Result) != 0 {
+		if err != nil || got.Disposition != mcp.ReconciliationUnresolved || len(got.Result) != 0 {
 			t.Fatalf("interrupted state %s inferred success: %+v %v", state, got, err)
 		}
 	}
@@ -64,7 +63,7 @@ func TestSucceededDefaultSnapshotRecoveryValidatesHistoricalReceipt(t *testing.T
 				r["status"] = "unavailable"
 				r["reason"] = "reobservation_unavailable"
 			case "wrong-resource":
-				m.ExternalResourceID = "9123:other:session-1:turn-1:4"
+				m.Metadata.ExternalResourceID = "9123:other:session-1:turn-1:4"
 				valid = false
 			case "wrong-ref":
 				r["ref"] = "refs/omnigrex/default/partial"
@@ -73,7 +72,7 @@ func TestSucceededDefaultSnapshotRecoveryValidatesHistoricalReceipt(t *testing.T
 				r["repository"] = map[string]any{"id": 999, "owner": "acme", "name": "widgets"}
 				valid = false
 			case "wrong-epoch":
-				m.ExecutionEpoch++
+				m.Provenance.ExecutionEpoch++
 				valid = false
 			case "wrong-operation":
 				m.OperationID = "different"
@@ -101,7 +100,7 @@ func TestSucceededDefaultSnapshotRecoveryValidatesHistoricalReceipt(t *testing.T
 			reconciler := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{})
 			result, err := reconciler.Reconcile(t.Context(), scope, m)
 			if valid {
-				if err != nil || result.Disposition != mcp.ReconciliationFound || string(result.Outcome.Result) != string(m.Result) {
+				if err != nil || result.Disposition != mcp.ReconciliationFound || string(result.Result) != string(m.Result) {
 					t.Fatalf("result=%+v err=%v", result, err)
 				}
 			} else if err == nil {

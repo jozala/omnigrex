@@ -4,12 +4,13 @@
 
 ## Session retention
 
+> **Legacy Workflow.** Scheduling collection from Issue closure and reopening was legacy Workflow behavior, which this revision does not provide.
+> See the [current status](../README.md#current-status).
+
 Closing an Issue fences new work, settles admitted mutations, completes Participants, and schedules retained Runtime Process state deletion.
 `OMNIGREX_ASSIGNMENT_RETENTION_DURATION` defaults to 30 days (`720h`).
+Startup validates it, and the configurable coordinator consumes it when it schedules retention; that coordinator is not available on this branch, so nothing consumes the setting yet.
 Reopening before collection cancels deletion but does not resume automation.
-For direct-development Work Items, the user must add `omnigrex:run` after reopening.
-Planning Work Items reject that development transition; there is no new completed/closed-planning reopening flow in this increment.
-See [planning](../users/planning.md) for stopping and Human Handoff recovery behavior.
 
 Physical collection is irrevocable once started.
 After collection, a new trigger creates a fresh Assignment Generation with new Participants/Sessions; prior operational history remains in PostgreSQL.
@@ -86,14 +87,14 @@ Deploy the writer and collector changes together on all orchestrators sharing th
 The backing filesystem must provide shared advisory file locks, Linux mount-identity reporting and atomic no-replace directory renames, and the orchestrator must own the configured directories.
 The installation-owned `.participant-storage-locks` control files intentionally remain; never delete or replace them while an orchestrator or Git child might be using them.
 Do not manually recreate old-Participant directories after collection begins.
-Fresh Assignment Generations use different identities.
+New Participants use different identities.
 
 Look for `Participant storage collection` records with `agent_participant_id`, `category`, `status`, `reason`, `allocated_bytes_observed_removed` and `measurement`, and the separate retained-state outcome.
 Allocated bytes are observations of deleted directory blocks and last file links, not apparent sparse sizes or a guarantee of physical release.
 Shared extents, external hardlinks and open handles can delay or prevent physical reclamation; retained-state byte measurement is explicitly unavailable.
 A partial result is never proof of full collection.
-Transient failures use existing collection retries; exhausted retries enter the existing Human Handoff recovery flow.
-After interruption, resolve permission/ownership/mount problems through the normal operator recovery procedure and retry the existing Work Item, rather than editing SQL or marking the generation collected.
+Transient failures use existing collection retries; an authorized collection continues after its retries are exhausted, and reporting that in a Human Handoff is not available on this branch.
+After interruption, resolve permission/ownership/mount problems through the normal operator recovery procedure and let collection continue, rather than editing SQL or marking the generation collected.
 Deep owned trees make restart-safe progress by atomically moving a validated subtree to a collision-protected `.collection-<random ID>` name inside the same authorized category before returning a retryable incomplete result.
 These checkpoints need no special operator action or in-memory cursor; retries validate and remove them as ordinary category contents.
 A checkpoint does not itself reclaim bytes, and collection remains incomplete until every category is absent.

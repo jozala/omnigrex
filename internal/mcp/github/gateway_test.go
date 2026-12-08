@@ -90,8 +90,8 @@ func TestReviewThreadReadFailureLogsSafeDiagnosticWithoutDisclosingGitHubError(t
 			}
 			var logs bytes.Buffer
 			ledger := &mcptest.RecordingLedger{Err: test.ledgerErr}
-			gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
-				EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: backend, Ledger: ledger,
+			gateway, err := mcptest.NewGateway(mcptest.Config{
+				EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.Store{}, Backend: backend, Ledger: ledger,
 				Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
 				Now:    func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x32}, 32)),
 			})
@@ -143,8 +143,8 @@ func TestScopedPullRequestMismatchLogsReadPreconditionFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
-		EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: backend,
+	gateway, err := mcptest.NewGateway(mcptest.Config{
+		EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.Store{}, Backend: backend,
 		Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
 		Now:    func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x32}, 32)),
 	})
@@ -170,7 +170,7 @@ func TestSameTurnMutationsCanShareCallerOperationIDAndUseLatestPublishedHead(t *
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	firstHead := "1123456789abcdef0123456789abcdef01234567"
 	secondHead := "2123456789abcdef0123456789abcdef01234567"
-	durable := &mcptest.LegacyStore{}
+	durable := &mcptest.Store{}
 	api := &mcptest.GitHub{OpenHead: secondHead, CurrentHead: secondHead}
 	publisher := &mcptest.Publisher{Results: []workspace.PublicationResult{
 		{Head: firstHead, Changed: true},
@@ -216,8 +216,8 @@ func TestSameTurnMutationsCanShareCallerOperationIDAndUseLatestPublishedHead(t *
 	}
 	wantHeads := []string{mcptest.HeadSHA, firstHead, mcptest.HeadSHA, secondHead, secondHead}
 	for index, want := range wantHeads {
-		if specs[index].ExpectedSHA != want {
-			t.Errorf("reservation %d ExpectedSHA = %q, want %q", index+1, specs[index].ExpectedSHA, want)
+		if specs[index].Metadata.ExpectedSHA != want {
+			t.Errorf("reservation %d ExpectedSHA = %q, want %q", index+1, specs[index].Metadata.ExpectedSHA, want)
 		}
 	}
 	durable.Mutex.Lock()
@@ -227,14 +227,14 @@ func TestSameTurnMutationsCanShareCallerOperationIDAndUseLatestPublishedHead(t *
 	if firstProposed != firstHead || secondProposed != secondHead {
 		t.Fatalf("durable proposed publication tips = (%q, %q), want (%q, %q)", firstProposed, secondProposed, firstHead, secondHead)
 	}
-	if specs[4].ExternalService != "github" || specs[4].ExternalResourceID != "9123:omnigrex/issue-12" {
+	if specs[4].Metadata.ExternalService != "github" || specs[4].Metadata.ExternalResourceID != "9123:omnigrex/issue-12" {
 		t.Fatalf("request_review reservation metadata = %#v", specs[4])
 	}
-	if specs[3].ExternalService != "github" || specs[3].ExternalResourceID != "9123:omnigrex/issue-12:main" {
+	if specs[3].Metadata.ExternalService != "github" || specs[3].Metadata.ExternalResourceID != "9123:omnigrex/issue-12:main" {
 		t.Fatalf("open_pr reservation metadata = %#v", specs[3])
 	}
 	for index, spec := range specs {
-		if got, want := strings.Contains(string(spec.Request), `"signature"`), spec.ToolName == mcp.ToolRequestReview; got != want {
+		if got, want := strings.Contains(string(spec.Arguments), `"signature"`), spec.ToolName == mcp.ToolRequestReview; got != want {
 			t.Errorf("reservation %d (%s) signature present = %t, want %t", index+1, spec.ToolName, got, want)
 		}
 	}
@@ -249,7 +249,7 @@ func TestSameTurnMutationsCanShareCallerOperationIDAndUseLatestPublishedHead(t *
 		var request struct {
 			Message string `json:"message"`
 		}
-		if err := json.Unmarshal(specs[index].Request, &request); err != nil || request.Message != want {
+		if err := json.Unmarshal(specs[index].Arguments, &request); err != nil || request.Message != want {
 			t.Fatalf("reserved publication %d audit summary = %q, %v; want %q", index+1, request.Message, err, want)
 		}
 	}
@@ -257,7 +257,7 @@ func TestSameTurnMutationsCanShareCallerOperationIDAndUseLatestPublishedHead(t *
 
 func TestOversizedCommentBodyReturnsExplicitLengthError(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{}
+	durable := &mcptest.Store{}
 	backend := &mcptest.RecordingBackend{}
 	gateway := mcptest.NewTestGateway(t, now, durable, backend)
 	registration, err := gateway.Register(mcptest.ValidScope(now))
@@ -284,7 +284,7 @@ func TestOversizedCommentBodyReturnsExplicitLengthError(t *testing.T) {
 
 func TestPublicationHeadConflictHasDurableAndSafeDiagnosis(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{}
+	durable := &mcptest.Store{}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: &mcptest.Publisher{Err: fmt.Errorf("%w: credential-bearing git output", &workspace.UnexpectedHeadError{
@@ -297,7 +297,7 @@ func TestPublicationHeadConflictHasDurableAndSafeDiagnosis(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+	gateway, err := mcptest.NewGateway(mcptest.Config{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 		Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Now: func() time.Time { return now },
 		Random: bytes.NewReader(bytes.Repeat([]byte{0x21}, 32)),
@@ -341,7 +341,7 @@ func TestPublicationHeadConflictHasDurableAndSafeDiagnosis(t *testing.T) {
 
 func TestGitHubRejectionExposesOnlySafeStatusAndRequestID(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{}
+	durable := &mcptest.Store{}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub:      &mcptest.GitHub{MutationErr: &githubapi.APIError{StatusCode: 422, RequestID: "GH-123", Message: "credential-bearing GitHub detail"}},
 		Credentials: &mcptest.Credentials{Developer: "developer-secret"},
@@ -352,7 +352,7 @@ func TestGitHubRejectionExposesOnlySafeStatusAndRequestID(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+	gateway, err := mcptest.NewGateway(mcptest.Config{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 		Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Now: func() time.Time { return now },
 		Random: bytes.NewReader(bytes.Repeat([]byte{0x22}, 32)),
@@ -404,7 +404,7 @@ func TestReviewHeadObservationFailureRetainsSafeGitHubDiagnostics(t *testing.T) 
 		{name: "permission wrapper", err: &githubapi.PermissionError{APIError: &githubapi.APIError{StatusCode: 403, RequestID: "GH-READ-1", Message: "credential-bearing GitHub detail"}}, want: 403},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			durable := &mcptest.LegacyStore{}
+			durable := &mcptest.Store{}
 			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 				GitHub: &mcptest.GitHub{ReadErr: test.err}, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 				Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
@@ -414,7 +414,7 @@ func TestReviewHeadObservationFailureRetainsSafeGitHubDiagnostics(t *testing.T) 
 				t.Fatal(err)
 			}
 			var logs bytes.Buffer
-			gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+			gateway, err := mcptest.NewGateway(mcptest.Config{
 				EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 				Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Now: func() time.Time { return now },
 				Random: bytes.NewReader(bytes.Repeat([]byte{0x23}, 32)),
@@ -464,7 +464,7 @@ func TestPRAbsenceIsRecordedAndRecordingFailureFailsClosed(t *testing.T) {
 			if failRecording {
 				ledger.Err = errors.New("private recording failure")
 			}
-			gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: backend, Ledger: ledger, Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x32}, 32))})
+			gateway, err := mcptest.NewGateway(mcptest.Config{EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.Store{}, Backend: backend, Ledger: ledger, Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x32}, 32))})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -504,9 +504,9 @@ func TestMissingPublicationEvidenceNeverBecomesAbsence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	durable := &mcptest.LegacyStore{PublicationErr: errors.New("ledger unavailable")}
+	durable := &mcptest.Store{PublicationErr: errors.New("ledger unavailable")}
 	ledger := &mcptest.RecordingLedger{}
-	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend, Ledger: ledger, Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x32}, 32))})
+	gateway, err := mcptest.NewGateway(mcptest.Config{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend, Ledger: ledger, Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x32}, 32))})
 	if err != nil {
 		t.Fatal(err)
 	}

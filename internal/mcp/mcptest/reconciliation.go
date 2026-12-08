@@ -3,21 +3,15 @@ package mcptest
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/role"
-	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/turnexecution"
-	"github.com/jozala/omnigrex/internal/workflow"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
 
@@ -27,7 +21,42 @@ const (
 	AdvancedHeadSHA          = "2123456789abcdef0123456789abcdef01234567"
 )
 
-// RecoveryReconcilerConfig composes the legacy tools for mutation recovery.
+// RecoveredTurn is the durable owner state of one fenced Turn that a
+// recovery binding reads. OwnerID is the opaque owner correlation that
+// operation markers carry.
+type RecoveredTurn struct {
+	OwnerID         string
+	Role            role.ID
+	Repository      mcpgithub.RepositoryScope
+	Issue           mcpgithub.IssueScope
+	ChangeProposal  *RecoveredChangeProposal
+	ReviewerActorID int64
+	Turn            RecoveredTurnPin
+}
+
+// RecoveredChangeProposal is the current Change Proposal of a recovered Turn.
+type RecoveredChangeProposal struct {
+	ID                string
+	PullRequestID     int64
+	PullRequestNumber int64
+	BaseRef           string
+	BaseSHA           string
+	HeadRef           string
+	HeadSHA           string
+}
+
+// RecoveredTurnPin is the fenced execution of a recovered Turn and the
+// Change Proposal head it was pinned to.
+type RecoveredTurnPin struct {
+	ID                 string
+	AgentParticipantID string
+	AgentSessionID     string
+	ExecutionEpoch     int64
+	ChangeProposalID   string
+	ExpectedHeadSHA    string
+}
+
+// RecoveryReconcilerConfig composes the tool groups for mutation recovery.
 type RecoveryReconcilerConfig struct {
 	ClarificationPublisher collaboration.Publisher
 	Clarifications         clarification.RecoveryLedger
@@ -38,9 +67,17 @@ type RecoveryReconcilerConfig struct {
 	Policies               role.PolicyCatalog
 }
 
-// NewRecoveryReconciler composes the legacy tools behind a gateway and binds
-// legacy reservation reconciliation to their capability hooks.
-func NewRecoveryReconciler(config RecoveryReconcilerConfig) (*legacyworkflow.Reconciler, error) {
+// Reconciler reconciles recovered mutations through the capability hooks of
+// the composed tool groups behind a real gateway, as production recovery does.
+type Reconciler struct {
+	gateway  *mcp.Gateway
+	policies role.PolicyCatalog
+	ledger   clarification.RecoveryLedger
+}
+
+// NewRecoveryReconciler composes the GitHub and clarification groups behind
+// a gateway and binds recovery to their capability hooks.
+func NewRecoveryReconciler(config RecoveryReconcilerConfig) (*Reconciler, error) {
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		ClarificationPublisher: config.ClarificationPublisher, GitHub: config.GitHub, Credentials: config.Credentials,
 		Publisher: &Publisher{}, Publications: config.Publications, Workflow: mcpgithub.LedgerWorkflowMutations{},
@@ -49,7 +86,7 @@ func NewRecoveryReconciler(config RecoveryReconcilerConfig) (*legacyworkflow.Rec
 	if err != nil {
 		return nil, err
 	}
-	capabilities, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: provider, Channel: provider})
+	capabilities, err := Capabilities(provider)
 	if err != nil {
 		return nil, err
 	}
@@ -57,11 +94,17 @@ func NewRecoveryReconciler(config RecoveryReconcilerConfig) (*legacyworkflow.Rec
 	if err != nil {
 		return nil, err
 	}
-	return legacyworkflow.NewReconciler(gateway, legacyworkflow.RecoveryConfig{Policies: config.Policies, Ledger: config.Clarifications})
+	policies := config.Policies
+	if len(policies.Roles()) == 0 {
+		policies = role.BuiltinPolicyCatalog()
+	}
+	return &Reconciler{gateway: gateway, policies: policies, ledger: config.Clarifications}, nil
 }
 
-// NewReconciler builds the production mutation reconciler over api and publications.
-func NewReconciler(t *testing.T, api mcpgithub.GitHubAPI, publications mcpgithub.PublicationReconciler) *legacyworkflow.Reconciler {
+// NewReconciler composes the GitHub and clarification capability groups
+// behind a real gateway over api and publications with developer-secret and
+// reviewer-secret credentials.
+func NewReconciler(t *testing.T, api mcpgithub.GitHubAPI, publications mcpgithub.PublicationReconciler) *Reconciler {
 	t.Helper()
 	reconciler, err := NewRecoveryReconciler(RecoveryReconcilerConfig{
 		GitHub: api, Credentials: &Credentials{Developer: "developer-secret", Reviewer: "reviewer-secret"}, Publications: publications,
@@ -72,32 +115,104 @@ func NewReconciler(t *testing.T, api mcpgithub.GitHubAPI, publications mcpgithub
 	return reconciler
 }
 
-// ReconciliationContext is the durable context of one unresolved Developer mutation.
-func ReconciliationContext() store.AgentTurnMutationReconciliationContext {
-	return store.AgentTurnMutationReconciliationContext{
-		WorkflowID: "workflow-1", Repository: store.AgentTurnRepository{ID: 9123, Owner: "acme", Name: "widgets"},
-		Issue: store.AgentTurnIssue{ID: 456, Number: 12}, Role: workflow.RoleDeveloper,
-		ChangeProposal: &store.AgentTurnChangeProposal{
+// Reconcile rebuilds the credential-free recovery scope and ports of one
+// recovered mutation, supplies the Role's recovery grant, and dispatches
+// through the gateway. It returns every gateway error unchanged.
+func (reconciler *Reconciler) Reconcile(ctx context.Context, turn RecoveredTurn, record mcpgithub.PublicationRecord) (mcp.MutationReconciliation, error) {
+	recovered := mcpgithub.Recovery{
+		WorkflowID: turn.OwnerID, Role: turn.Role, Repository: turn.Repository, Issue: turn.Issue,
+		TurnChangeProposalID: turn.Turn.ChangeProposalID, ExpectedHeadSHA: turn.Turn.ExpectedHeadSHA, ReviewerActorID: turn.ReviewerActorID,
+	}
+	if proposal := turn.ChangeProposal; proposal != nil {
+		recovered.ChangeProposal = &mcpgithub.RecoveredChangeProposal{
+			ID: proposal.ID, HeadRef: proposal.HeadRef, BaseRef: proposal.BaseRef,
+			PullRequestID: proposal.PullRequestID, PullRequestNumber: proposal.PullRequestNumber,
+		}
+	}
+	// Reconciliation reads durable external state only, so the recovered
+	// scope carries no Runtime Profile identity.
+	key := execution.Key{
+		AssignmentID: turn.Turn.AgentParticipantID, AgentSessionID: turn.Turn.AgentSessionID, AgentTurnID: turn.Turn.ID, ExecutionEpoch: turn.Turn.ExecutionEpoch,
+	}
+	return reconciler.gateway.ReconcileMutation(ctx, mcp.MutationRecovery{
+		Scope: mcp.ToolScope{
+			AgentParticipantID: key.AssignmentID, AgentSessionID: key.AgentSessionID, AgentTurnID: key.AgentTurnID, ExecutionEpoch: key.ExecutionEpoch,
+			Correlation: Correlation(turn.OwnerID, turn.Role), Context: RecoveryContext{GitHub: recovered},
+		},
+		Ports:        recoveryPorts{authority: execution.TurnAuthority{Key: key}, ledger: reconciler.ledger, record: record},
+		AllowedTools: mcpgithub.RecoveryGrant(reconciler.policies, turn.Role),
+	}, record.MutationReservation)
+}
+
+// RecoveryContext is the capability context of one recovered Turn: its
+// GitHub Recovery, which also carries the owner correlation that the
+// clarification group reads.
+type RecoveryContext struct {
+	GitHub mcpgithub.Recovery
+}
+
+// CloneCapabilityContext implements mcp.CapabilityContext.
+func (context RecoveryContext) CloneCapabilityContext() mcp.CapabilityContext {
+	return RecoveryContext{GitHub: context.GitHub.Clone()}
+}
+
+// GitHubRecovery implements mcpgithub.RecoverySource.
+func (context RecoveryContext) GitHubRecovery() mcpgithub.Recovery { return context.GitHub.Clone() }
+
+// ClarificationScope implements clarification.ScopeSource.
+func (context RecoveryContext) ClarificationScope() clarification.Scope {
+	return clarification.Scope{WorkflowID: context.GitHub.WorkflowID, HeadSHA: context.GitHub.ExpectedHeadSHA}
+}
+
+// recoveryPorts are the application ports of one recovered Turn execution.
+type recoveryPorts struct {
+	authority execution.TurnAuthority
+	ledger    clarification.RecoveryLedger
+	record    mcpgithub.PublicationRecord
+}
+
+var (
+	_ mcpgithub.RecoveredMutationPorts = recoveryPorts{}
+	_ clarification.RecoveryPorts      = recoveryPorts{}
+)
+
+func (ports recoveryPorts) Authority() execution.TurnAuthority { return ports.authority }
+
+func (ports recoveryPorts) CollaborationLedger() clarification.RecoveryLedger { return ports.ledger }
+
+func (ports recoveryPorts) RecoveredMutation(id string) (mcpgithub.PublicationRecord, bool) {
+	return ports.record, ports.record.ID == id
+}
+
+// ReconciliationContext is the recovered Turn of one unresolved Developer mutation.
+func ReconciliationContext() RecoveredTurn {
+	return RecoveredTurn{
+		OwnerID: "workflow-1", Role: role.Developer,
+		Repository: mcpgithub.RepositoryScope{ID: 9123, Owner: "acme", Name: "widgets"},
+		Issue:      mcpgithub.IssueScope{ID: 456, Number: 12},
+		ChangeProposal: &RecoveredChangeProposal{
 			ID: "proposal-1", PullRequestID: 654, PullRequestNumber: 23, BaseRef: "main",
 			BaseSHA: "1123456789abcdef0123456789abcdef01234567", HeadRef: "omnigrex/issue-12", HeadSHA: HeadSHA,
 		},
-		Turn: store.AgentTurn{
-			AgentTurnSpec: store.AgentTurnSpec{ChangeProposalID: "proposal-1", ExpectedHeadSHA: HeadSHA},
-			ID:            "turn-1", AgentParticipantID: "assignment-1", ExecutionEpoch: 4, CreatedAt: time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC),
+		Turn: RecoveredTurnPin{
+			ID: "turn-1", AgentParticipantID: "assignment-1", ExecutionEpoch: 4, ChangeProposalID: "proposal-1", ExpectedHeadSHA: HeadSHA,
 		},
 	}
 }
 
 // ReconciliationMutation is one unresolved mutation of ReconciliationContext.
-func ReconciliationMutation(tool, request string) store.MutationReservation {
+func ReconciliationMutation(tool, request string) mcpgithub.PublicationRecord {
 	var arguments struct {
 		OperationID string `json:"operation_id"`
 	}
 	_ = json.Unmarshal([]byte(request), &arguments)
-	return store.MutationReservation{
-		ID: ReconciliationMutationID, AgentTurnID: "turn-1", ExecutionEpoch: 4, InvocationNumber: 1,
-		OperationID: arguments.OperationID, ToolName: tool, Request: json.RawMessage(request), State: store.MutationUnknown,
-		ExternalService: "github", ExpectedSHA: HeadSHA,
+	return mcpgithub.PublicationRecord{
+		MutationReservation: mcp.MutationReservation{
+			ID: ReconciliationMutationID, Provenance: mcp.MutationProvenance{AgentTurnID: "turn-1", ExecutionEpoch: 4},
+			OperationID: arguments.OperationID, ToolName: tool, Arguments: json.RawMessage(request), State: mcp.MutationUnknown,
+			Metadata: mcp.MutationMetadata{ExternalService: "github", ExpectedSHA: HeadSHA},
+		},
+		InvocationNumber: 1,
 	}
 }
 
@@ -198,91 +313,4 @@ type ReconciliationPublications struct {
 func (publications *ReconciliationPublications) ReconcilePublication(_ context.Context, input workspace.PublicationReconciliation) (workspace.PublicationReconciliationResult, error) {
 	publications.Input = input
 	return publications.Result, publications.Err
-}
-
-// LegacyReconciler reconciles one legacy reservation, as *legacyworkflow.Reconciler does.
-type LegacyReconciler interface {
-	Reconcile(context.Context, store.AgentTurnMutationReconciliationContext, store.MutationReservation) (legacyworkflow.Reconciliation, error)
-}
-
-// NewRecoveryWorker composes the mutation recovery Worker over the legacy
-// recovery jobs of durable and reconciles each claimed mutation through
-// reconciler, with the durable context and record the binding read for it.
-func NewRecoveryWorker(durable legacyworkflow.RecoveryStore, reconciler LegacyReconciler, config turnexecution.MutationRecoveryWorkerConfig) (*turnexecution.MutationRecoveryWorker, error) {
-	recording := &recordingRecoveryStore{RecoveryStore: durable, mutations: map[string]store.MutationReservation{}}
-	return turnexecution.NewMutationRecoveryWorker(legacyRecoveryJobs{legacyworkflow.RecoveryJobs(recording, legacyworkflow.RecoveryConfig{})},
-		legacyReconcilerPort{store: recording, reconciler: reconciler}, config)
-}
-
-// legacyRecoveryJobs leaves recovery scope validation to the legacy
-// reconciler, as the legacy recovery Worker did, so that test reconcilers
-// see every mutation in invocation order.
-type legacyRecoveryJobs struct {
-	turnexecution.MutationReconciliationJobs
-}
-
-func (jobs legacyRecoveryJobs) ClaimMutationReconciliation(ctx context.Context, owner string, lease time.Duration) (turnexecution.MutationReconciliationJob, bool, error) {
-	job, claimed, err := jobs.MutationReconciliationJobs.ClaimMutationReconciliation(ctx, owner, lease)
-	if !claimed {
-		return job, claimed, err
-	}
-	return legacyRecoveryJob{job}, claimed, err
-}
-
-type legacyRecoveryJob struct {
-	turnexecution.MutationReconciliationJob
-}
-
-func (job legacyRecoveryJob) Recovery(ctx context.Context, reservation mcp.MutationReservation) (mcp.MutationRecovery, error) {
-	recovery, err := job.MutationReconciliationJob.Recovery(ctx, reservation)
-	if errors.Is(err, mcp.ErrInvalidMutationReconciliation) {
-		return mcp.MutationRecovery{}, nil
-	}
-	return recovery, err
-}
-
-// recordingRecoveryStore remembers the reconciliation context and records that
-// the recovery binding read last.
-type recordingRecoveryStore struct {
-	legacyworkflow.RecoveryStore
-	mutex          sync.Mutex
-	reconciliation store.AgentTurnMutationReconciliationContext
-	mutations      map[string]store.MutationReservation
-}
-
-func (durable *recordingRecoveryStore) GetAgentTurnMutationReconciliationContext(ctx context.Context, lease store.JobLease) (store.AgentTurnMutationReconciliationContext, error) {
-	reconciliation, err := durable.RecoveryStore.GetAgentTurnMutationReconciliationContext(ctx, lease)
-	if err == nil {
-		durable.mutex.Lock()
-		durable.reconciliation = reconciliation
-		durable.mutex.Unlock()
-	}
-	return reconciliation, err
-}
-
-func (durable *recordingRecoveryStore) ListAgentTurnMutationsForReconciliation(ctx context.Context, lease store.JobLease) ([]store.MutationReservation, error) {
-	mutations, err := durable.RecoveryStore.ListAgentTurnMutationsForReconciliation(ctx, lease)
-	durable.mutex.Lock()
-	defer durable.mutex.Unlock()
-	for _, mutation := range mutations {
-		durable.mutations[mutation.ID] = mutation
-	}
-	return mutations, err
-}
-
-// legacyReconcilerPort reconciles through a legacy reconciler for the Worker.
-type legacyReconcilerPort struct {
-	store      *recordingRecoveryStore
-	reconciler LegacyReconciler
-}
-
-func (port legacyReconcilerPort) ReconcileMutation(ctx context.Context, _ mcp.MutationRecovery, reservation mcp.MutationReservation) (mcp.MutationReconciliation, error) {
-	port.store.mutex.Lock()
-	reconciliation, mutation := port.store.reconciliation, port.store.mutations[reservation.ID]
-	port.store.mutex.Unlock()
-	result, err := port.reconciler.Reconcile(ctx, reconciliation, mutation)
-	if err != nil {
-		return mcp.MutationReconciliation{}, err
-	}
-	return mcp.MutationReconciliation{Disposition: result.Disposition, Result: result.Outcome.Result, LastError: result.Outcome.LastError}, nil
 }

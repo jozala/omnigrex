@@ -14,7 +14,7 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
-	"github.com/jozala/omnigrex/internal/workflow"
+	"github.com/jozala/omnigrex/internal/role"
 )
 
 const evidenceMerge = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -140,7 +140,7 @@ func evidenceBackend(t *testing.T) (*mcpgithub.Provider, mcp.ToolScope, *atomic.
 	if err != nil {
 		t.Fatal(err)
 	}
-	backend, scope := ciBackend(t, client, workflow.RoleReviewer)
+	backend, scope := ciBackend(t, client, role.Reviewer)
 	return backend, scope, mode
 }
 func writeEvidenceRun(w http.ResponseWriter, mode int64) {

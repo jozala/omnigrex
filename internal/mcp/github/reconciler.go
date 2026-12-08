@@ -579,7 +579,6 @@ var retiredRoleRecoveryAuthorities = map[string]role.CredentialAuthority{
 	mcp.ToolCommentOnIssue:       role.OrchestratorAuthority,
 	mcp.ToolCommentOnPullRequest: role.OrchestratorAuthority,
 	mcp.ToolRequestReview:        role.OrchestratorAuthority,
-	mcp.ToolReportBlocked:        role.OrchestratorAuthority,
 }
 
 func retiredRoleRecoveryAuthority(roleID role.ID, tool string) (role.CredentialAuthority, bool) {

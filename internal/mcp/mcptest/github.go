@@ -9,21 +9,20 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
-	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
 
 // ReplayMutation is a succeeded mutation reservation used as a replay source.
-func ReplayMutation(id, tool, request, service, resource, expectedSHA, result string) store.MutationReservation {
+func ReplayMutation(id, tool, request, service, resource, expectedSHA, result string) mcpgithub.PublicationRecord {
 	canonicalRequest := CanonicalJSON(json.RawMessage(request))
-	return store.MutationReservation{
-		ID: id, AgentTurnID: "source-turn", ExecutionEpoch: 1, OperationID: ReplayOperationID(canonicalRequest),
-		ToolName: tool, Request: canonicalRequest, State: store.MutationSucceeded,
-		ExternalService: service, ExternalResourceID: resource, ExpectedSHA: expectedSHA, Result: CanonicalJSON(json.RawMessage(result)),
-	}
+	return mcpgithub.PublicationRecord{MutationReservation: mcp.MutationReservation{
+		ID: id, Provenance: mcp.MutationProvenance{AgentTurnID: "source-turn", ExecutionEpoch: 1}, OperationID: ReplayOperationID(canonicalRequest),
+		ToolName: tool, Arguments: canonicalRequest, State: mcp.MutationSucceeded,
+		Metadata: mcp.MutationMetadata{ExternalService: service, ExternalResourceID: resource, ExpectedSHA: expectedSHA},
+		Result:   CanonicalJSON(json.RawMessage(result)),
+	}}
 }
 
 // CanonicalJSON compacts raw for byte comparison.
@@ -46,10 +45,9 @@ func ReplayOperationID(request json.RawMessage) string {
 }
 
 // ReplayInvocation is the invocation that replays source in scope.
-func ReplayInvocation(scope mcp.ToolScope, source store.MutationReservation) mcp.Invocation {
+func ReplayInvocation(scope mcp.ToolScope, source mcpgithub.PublicationRecord) mcp.Invocation {
 	return mcp.Invocation{
-		Name: source.ToolName, Arguments: source.Request, Scope: scope, Class: mcp.MutationTool, OperationID: source.ID,
-		Mutation: mcp.MutationMetadata{ExternalService: source.ExternalService, ExternalResourceID: source.ExternalResourceID, ExpectedSHA: source.ExpectedSHA},
+		Name: source.ToolName, Arguments: source.Arguments, Scope: scope, Class: mcp.MutationTool, OperationID: source.ID, Mutation: source.Metadata,
 	}
 }
 
@@ -58,15 +56,15 @@ const HeadSHA = "0123456789abcdef0123456789abcdef01234567"
 
 // ToolScope is the fixture execution identity and GitHub Scope of role. Bind
 // turns it into the tool scope of an invocation.
-func ToolScope(role workflow.Role) mcpgithub.TurnScope {
+func ToolScope(roleID role.ID) mcpgithub.TurnScope {
 	profile, display := "implementation-specialist", "Developer"
-	if role == workflow.RoleReviewer {
+	if roleID == role.Reviewer {
 		profile, display = "review-specialist", "Reviewer"
 	}
 	return mcpgithub.TurnScope{
 		ToolScope: mcp.ToolScope{AgentParticipantID: "assignment-1", AgentSessionID: "session-1", AgentTurnID: "turn-1", ExecutionEpoch: 4},
 		Scope: mcpgithub.Scope{
-			WorkflowID: "workflow-1", Role: role, AgentProfileName: profile, RoleDisplayName: display,
+			WorkflowID: "workflow-1", Role: roleID, AgentProfileName: profile, RoleDisplayName: display,
 			Repository: mcpgithub.RepositoryScope{ID: 9123, Owner: "acme", Name: "widgets"},
 			Issue:      mcpgithub.IssueScope{ID: 456, Number: 12}, PullRequest: &mcpgithub.PullRequestScope{ID: 654, Number: 23},
 			Branch: "omnigrex/issue-12", DefaultBranch: "main", HeadSHA: HeadSHA,
@@ -76,16 +74,16 @@ func ToolScope(role workflow.Role) mcpgithub.TurnScope {
 }
 
 // Bind is the tool scope that carries scope's execution identity with its
-// GitHub Scope bound as the legacy capability context.
+// GitHub Scope bound as the registered capability context.
 func Bind(scope mcpgithub.TurnScope) mcp.ToolScope {
 	tool := scope.ToolScope
-	tool.Context = legacyworkflow.Context{GitHub: scope.Scope.Clone()}
+	tool.Context = Context{GitHub: scope.Scope.Clone()}
 	return tool
 }
 
 // Signature is the participant signature of role in ToolScope.
-func Signature(role workflow.Role) string {
-	if role == workflow.RoleReviewer {
+func Signature(roleID role.ID) string {
+	if roleID == role.Reviewer {
 		return "_By Omnigrex: `review-specialist` [Reviewer]_"
 	}
 	return "_By Omnigrex: `implementation-specialist` [Developer]_"
@@ -169,34 +167,20 @@ func (api *GitHub) ListPullRequestReviews(_ context.Context, credential, owner, 
 	return []githubapi.Review{}, nil
 }
 
-// PriorIntentReader serves prior terminal intent evidence.
-type PriorIntentReader struct {
-	Source         store.MutationReservation
-	Calls          int
-	Err            error
+// ReviewHistory reports whether the live Turn's lineage already submitted a review.
+type ReviewHistory struct {
 	HasPriorReview bool
 	HasErr         error
 	ReviewChecks   int
 }
 
-func (*PriorIntentReader) Authority() execution.TurnAuthority {
+func (*ReviewHistory) Authority() execution.TurnAuthority {
 	return execution.TurnAuthority{}
 }
 
-func (reader *PriorIntentReader) HasPriorSuccessfulReview(context.Context) (bool, error) {
-	reader.ReviewChecks++
-	return reader.HasPriorReview, reader.HasErr
-}
-
-func (reader *PriorIntentReader) GetConfirmablePriorTerminalIntent(_ context.Context, sourceID string) (store.MutationReservation, error) {
-	reader.Calls++
-	if reader.Err != nil {
-		return store.MutationReservation{}, reader.Err
-	}
-	if reader.Source.ID != sourceID {
-		return store.MutationReservation{}, store.ErrMutationOperationConflict
-	}
-	return reader.Source, nil
+func (history *ReviewHistory) HasPriorSuccessfulReview(context.Context) (bool, error) {
+	history.ReviewChecks++
+	return history.HasPriorReview, history.HasErr
 }
 
 func (api *GitHub) ListReviewThreads(_ context.Context, credential, owner, repository string, number int) ([]githubapi.ReviewThread, error) {

@@ -15,15 +15,14 @@ import (
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/role"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 func TestSignedClarificationPublishesBeforeReturningWaiting(t *testing.T) {
-	for _, role := range []workflow.Role{workflow.RoleDeveloper, workflow.RoleReviewer} {
+	for _, role := range []role.ID{role.Developer, role.Reviewer} {
 		t.Run(string(role), func(t *testing.T) {
 			ledger := &mcptest.ClarificationLedger{}
 			api := &mcptest.GitHub{}
-			backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
+			backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -42,12 +41,12 @@ func TestClarificationLostPublicationResponseReconcilesWithoutAnotherPost(t *tes
 	ledger := &mcptest.ClarificationLedger{}
 	api := &mcptest.ClarificationLostGitHub{GitHub: &mcptest.GitHub{}}
 	credentials := &mcptest.Credentials{Developer: "developer-secret"}
-	backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: credentials, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
+	backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: credentials, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
 	request := json.RawMessage(`{"operation_id":"ask1","questions":[{"id":"Q1","body":"Which policy?"}],"signature":"persisted-signature"}`)
-	_, err = backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolRequestClarification, Class: mcp.MutationTool, Scope: mcptest.Bind(mcptest.ToolScope(workflow.RoleDeveloper)), OperationID: mcptest.ReconciliationMutationID, Arguments: request})
+	_, err = backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolRequestClarification, Class: mcp.MutationTool, Scope: mcptest.Bind(mcptest.ToolScope(role.Developer)), OperationID: mcptest.ReconciliationMutationID, Arguments: request})
 	if !mcp.IsOutcomeUnknown(err) || ledger.Published {
 		t.Fatalf("uncertain publication acted delivered: %t %v", ledger.Published, err)
 	}
@@ -56,7 +55,7 @@ func TestClarificationLostPublicationResponseReconcilesWithoutAnotherPost(t *tes
 		t.Fatal(err)
 	}
 	mutation := mcptest.ReconciliationMutation(mcp.ToolRequestClarification, string(request))
-	mutation.ExternalResourceID = "9123:456"
+	mutation.Metadata.ExternalResourceID = "9123:456"
 	api.Tamper = true
 	result, err := reconciler.Reconcile(context.Background(), mcptest.ReconciliationContext(), mutation)
 	if err != nil || result.Disposition != mcp.ReconciliationUnresolved || ledger.Published {
@@ -64,7 +63,7 @@ func TestClarificationLostPublicationResponseReconcilesWithoutAnotherPost(t *tes
 	}
 	api.Tamper = false
 	result, err = reconciler.Reconcile(context.Background(), mcptest.ReconciliationContext(), mutation)
-	if err != nil || result.Disposition != mcp.ReconciliationFound || !ledger.Published || api.Posts != 1 || !strings.Contains(string(result.Outcome.Result), ledger.Round.ID) {
+	if err != nil || result.Disposition != mcp.ReconciliationFound || !ledger.Published || api.Posts != 1 || !strings.Contains(string(result.Result), ledger.Round.ID) {
 		t.Fatalf("recovery=%+v %v posts=%d", result, err, api.Posts)
 	}
 }
@@ -90,12 +89,12 @@ func TestClarificationMCPUsesAlternatePublisherForExecutionAndRecovery(t *testin
 	publisher := &alternateClarificationPublisher{}
 	// These are required by other backend tools, but must not be used by clarification.
 	api := &mcptest.GitHub{}
-	backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, ClarificationPublisher: publisher, Publications: &mcptest.ReconciliationPublications{}}, ledger)
+	backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, ClarificationPublisher: publisher, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
 	request := json.RawMessage(`{"operation_id":"ask1","questions":[{"id":"Q1","body":"Policy?"}]}`)
-	_, err = backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolRequestClarification, Class: mcp.MutationTool, Scope: mcptest.Bind(mcptest.ToolScope(workflow.RoleDeveloper)), OperationID: mcptest.ReconciliationMutationID, Arguments: request})
+	_, err = backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolRequestClarification, Class: mcp.MutationTool, Scope: mcptest.Bind(mcptest.ToolScope(role.Developer)), OperationID: mcptest.ReconciliationMutationID, Arguments: request})
 	if err != nil || !ledger.Published || ledger.Source.Channel != "web" || api.IssueCommentRequest.Body != "" {
 		t.Fatal("alternate delivery touched GitHub", err)
 	}
@@ -111,11 +110,11 @@ func TestClarificationMCPUsesAlternatePublisherForExecutionAndRecovery(t *testin
 }
 
 func TestCollaborationReadAdmitsNonzeroRecordAndChunkOffsets(t *testing.T) {
-	backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, &mcptest.ClarificationLedger{})
+	backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, &mcptest.ClarificationLedger{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetCollaborationRecord, Class: mcp.ReadTool, Scope: mcptest.Bind(mcptest.ToolScope(workflow.RoleDeveloper)), Arguments: json.RawMessage(`{"collection":"human_input","index":1,"offset":4096}`)})
+	result, err := backend.Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetCollaborationRecord, Class: mcp.ReadTool, Scope: mcptest.Bind(mcptest.ToolScope(role.Developer)), Arguments: json.RawMessage(`{"collection":"human_input","index":1,"offset":4096}`)})
 	if err != nil || !strings.Contains(string(result), "second record, second chunk") {
 		t.Fatalf("pagination rejected: %s %v", result, err)
 	}
@@ -123,11 +122,11 @@ func TestCollaborationReadAdmitsNonzeroRecordAndChunkOffsets(t *testing.T) {
 
 func TestResolveClarificationForwardsOrchestratorReservationIdentity(t *testing.T) {
 	ledger := &mcptest.ClarificationLedger{}
-	backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
+	backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
-	invocation := mcp.Invocation{Name: mcp.ToolResolveClarification, Class: mcp.MutationTool, Scope: mcptest.Bind(mcptest.ToolScope(workflow.RoleDeveloper)), OperationID: mcptest.ReconciliationMutationID, Arguments: json.RawMessage(`{"operation_id":"agent-label","round_id":"R1","resolutions":[{"question_id":"Q1","response_ids":["A1"],"explanation":"Explicit interpretation"}]}`)}
+	invocation := mcp.Invocation{Name: mcp.ToolResolveClarification, Class: mcp.MutationTool, Scope: mcptest.Bind(mcptest.ToolScope(role.Developer)), OperationID: mcptest.ReconciliationMutationID, Arguments: json.RawMessage(`{"operation_id":"agent-label","round_id":"R1","resolutions":[{"question_id":"Q1","response_ids":["A1"],"explanation":"Explicit interpretation"}]}`)}
 	if _, err := backend.Execute(context.Background(), invocation); err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +149,7 @@ func TestPlannerQuestionRoundsAreBoundedBeforePublication(t *testing.T) {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			ledger := &mcptest.ClarificationLedger{Limit: 5}
 			api := &mcptest.GitHub{}
-			backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Policies: policies, Publications: &mcptest.ReconciliationPublications{}}, ledger)
+			backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Policies: policies, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -193,11 +192,11 @@ func (f *rejectingResolutionLedger) ResolveClarification(_ context.Context, _, _
 func TestResolutionGatewayRejectionReplayAndCorrectedRequest(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	ledger := &rejectingResolutionLedger{}
-	backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
+	backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
-	durable := &mcptest.LegacyStore{}
+	durable := &mcptest.Store{}
 	gateway := mcptest.NewTestGateway(t, now, durable, backend)
 	scope := mcptest.ValidScope(now)
 	scope.HeadSHA = mcptest.HeadSHA
@@ -249,11 +248,11 @@ func (f *rejectingRequestLedger) RequestClarification(context.Context, string, [
 func TestRequestGatewayKeepsUnknownErrorsMasked(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	ledger := &rejectingRequestLedger{}
-	backend, err := mcptest.NewLegacyToolBackend(mcpgithub.ProviderConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
+	backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
-	durable := &mcptest.LegacyStore{}
+	durable := &mcptest.Store{}
 	gateway := mcptest.NewTestGateway(t, now, durable, backend)
 	scope := mcptest.ValidScope(now)
 	scope.HeadSHA = mcptest.HeadSHA

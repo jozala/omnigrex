@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,7 +18,6 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/turnexecution"
-	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/moby/moby/api/types/container"
 	mobyclient "github.com/moby/moby/client"
 )
@@ -58,38 +56,25 @@ func TestNeverStartedRuntimeRecoveryCompletesWithRealDocker(t *testing.T) {
 			}
 			database := open()
 			pool := openPool(t, postgres.databaseURL(true))
-			triggerPreparationWorkflow(t, database, ctx,
-				fmt.Sprintf("7d000000-0000-4000-8000-%012d", index+1), fmt.Sprintf("7d100000-0000-4000-8000-%012d", index+1))
-			prepared := prepareTurn(t, database, ctx, claimPreparationJob(t, database, ctx), "never-started-profile", "openai/never-started")
+			// A retained Session already bound a runtime in an earlier Turn;
+			// otherwise the Session is still CREATING.
+			var fixture agentFixture
 			if test.retainedSession {
-				prior := acquireAndBindTurn(t, database, pool, ctx, prepared, "retained-never-started-session")
-				if err := phaseNineMainExecution(ctx, database, prior); err != nil {
-					t.Fatal(err)
-				}
-				if err := database.OpenMutationAdmission(ctx, prior); err != nil {
-					t.Fatal(err)
-				}
-				if err := database.CloseMutationAdmission(ctx, prior); err != nil {
-					t.Fatal(err)
-				}
-				if settled, err := settleLiveTurn(t, database, ctx, prior, failedSettlementObservation("prior runtime failed")); err != nil || settled.Reason != workflow.ReasonInfrastructureRetry {
-					t.Fatalf("prior settlement = (%#v, %v)", settled, err)
-				}
-				current := prepareTurn(t, database, ctx, claimPreparationJob(t, database, ctx), "never-started-profile", "openai/never-started")
-				if current.Session.ID != prepared.Session.ID || current.Session.RuntimeSessionID != prepared.Session.ID || current.Turn.RetryOfTurnID != prepared.Turn.ID {
-					t.Fatal("fixture did not retain the already bound Session")
-				}
-				prepared = current
+				fixture = seedAgentSession(t, pool, 1700+index)
+			} else {
+				fixture = seedCreatingAgentSession(t, pool, 1700+index)
 			}
-			lease, err := acquireFixtureAgentTurn(t, database, pool, ctx, agentTurnExecutionJob(t, pool, ctx, prepared.Turn), prepared.Turn.ControlRevision, "never-started-owner", time.Minute, 1)
+			turn, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec())
 			if err != nil {
 				t.Fatal(err)
 			}
-			key := execution.Key{AssignmentID: lease.AgentParticipantID, AgentSessionID: lease.AgentSessionID,
-				AgentTurnID: lease.ID, ExecutionEpoch: lease.ExecutionEpoch,
-				RuntimeProfileName: prepared.Participant.RuntimeProfileName, RuntimeProfileVersion: prepared.Participant.RuntimeProfileVersion}
+			lease, err := acquireFixtureAgentTurn(t, database, pool, ctx, agentTurnExecutionJob(t, pool, ctx, turn), turn.ControlRevision, "never-started-owner", time.Minute, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := lease.ExecutionKey()
 			digest := strings.Repeat("a", 64)
-			ledger := database.ExecutionLedger(lease)
+			ledger := database.ExecutionLedger(lease.ExecutionKey())
 			if _, _, err := ledger.ReserveExecution(ctx, key, digest); err != nil {
 				t.Fatal(err)
 			}
@@ -183,7 +168,7 @@ func TestNeverStartedRuntimeRecoveryCompletesWithRealDocker(t *testing.T) {
 					t.Fatalf("backend dispatch after recovery = %v", err)
 				}
 			}}
-			worker, err := turnexecution.NewStopWorker(jobs, cleaner, phaseNineWorkspaceDiscarder{captureErr: execution.ErrUnknownEffect, captures: &captures}, turnexecution.StopWorkerConfig{
+			worker, err := turnexecution.NewStopWorker(jobs, cleaner, fakeWorkspaceDiscarder{captureErr: execution.ErrUnknownEffect, captures: &captures}, turnexecution.StopWorkerConfig{
 				ClaimOwner: "never-started-stop", LeaseDuration: 5 * time.Second, HeartbeatInterval: 100 * time.Millisecond,
 				IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Millisecond,
 			})
@@ -241,7 +226,7 @@ func TestRecoveredNeverStartedProofRejectsConflictingEvidence(t *testing.T) {
 			}
 			key := execution.Key{AssignmentID: lease.AgentParticipantID, AgentSessionID: lease.AgentSessionID,
 				AgentTurnID: lease.ID, ExecutionEpoch: lease.ExecutionEpoch, RuntimeProfileName: "pi-rpc", RuntimeProfileVersion: "v2"}
-			ledger := database.ExecutionLedger(lease)
+			ledger := database.ExecutionLedger(lease.ExecutionKey())
 			if _, _, err := ledger.ReserveExecution(ctx, key, strings.Repeat("a", 64)); err != nil {
 				t.Fatal(err)
 			}
@@ -376,75 +361,6 @@ WHERE id = $1`
 				}
 			}
 		})
-	}
-}
-
-func TestRecoveredNeverStartedProofRejectsMutationReplayWithNoCurrentInvocations(t *testing.T) {
-	databases, pool := openPhaseFiveStores(t, 1)
-	database := databases[0]
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	fixture := seedAgentSession(t, pool, 1900)
-	root, prior, _ := acquireReplayGatewayTurn(t, database, pool, fixture, store.AgentTurn{}, "never-started-replay-root")
-	spec := store.MutationSpec{ToolName: "comment_on_issue", OperationID: "never-started-ancestor", Request: json.RawMessage(`{}`)}
-	mutation, err := database.ReserveMutation(ctx, prior, spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := database.StartMutation(ctx, prior, mutation.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := database.CompleteMutation(ctx, prior, mutation.ID, json.RawMessage(`{"ok":true}`)); err != nil {
-		t.Fatal(err)
-	}
-	if err := database.CloseMutationAdmission(ctx, prior); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.FinishLiveAgentTurnForTest(ctx, database, prior, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "prior prompt failed"}); err != nil {
-		t.Fatal(err)
-	}
-	_, lease, _ := acquireReplayGatewayTurn(t, database, pool, fixture, root, "never-started-replay-retry")
-	if err := database.AcknowledgeMutationReplay(ctx, lease, mutation.ID, spec); err != nil {
-		t.Fatal(err)
-	}
-	// Isolate replay evidence from the invocation counter and open admission.
-	if _, err := pool.Exec(ctx, `UPDATE agent_turns SET next_invocation_number = 1 WHERE id = $1`, lease.ID); err != nil {
-		t.Fatal(err)
-	}
-	key := execution.Key{AssignmentID: lease.AgentParticipantID, AgentSessionID: lease.AgentSessionID,
-		AgentTurnID: lease.ID, ExecutionEpoch: lease.ExecutionEpoch, RuntimeProfileName: "pi-rpc", RuntimeProfileVersion: "v2"}
-	ledger := database.ExecutionLedger(lease)
-	if _, _, err := ledger.ReserveExecution(ctx, key, strings.Repeat("a", 64)); err != nil {
-		t.Fatal(err)
-	}
-	if err := ledger.BeginExecutionPhase(ctx, key, execution.Main); err != nil {
-		t.Fatal(err)
-	}
-	if err := ledger.BindExecution(ctx, key, "never-started-replay-main"); err != nil {
-		t.Fatal(err)
-	}
-	expireAgentTurnExecution(t, pool, ctx, lease.JobLease.ID, lease.ID)
-	if _, err := database.RecoverExpiredAgentTurn(ctx, lease.ID, lease.ExecutionEpoch); err != nil {
-		t.Fatal(err)
-	}
-	recovery, err := database.ClaimJobKind(ctx, store.AgentTurnRecoveryQueue, store.StopStaleRuntimeJobKind, "never-started-replay-stop", time.Minute)
-	if err != nil || recovery == nil || recovery.AgentTurnID != lease.ID {
-		t.Fatalf("claim replay recovery = (%#v, %v)", recovery, err)
-	}
-	if _, _, err := database.RevokeExecution(ctx, key); err != nil {
-		t.Fatal(err)
-	}
-	var invocations, replays int
-	if err := pool.QueryRow(ctx, `SELECT
-    (SELECT count(*) FROM tool_invocations WHERE agent_turn_id = $1 AND execution_epoch = $2),
-    (SELECT count(*) FROM tool_invocation_replays WHERE agent_turn_id = $1 AND execution_epoch = $2)`, lease.ID, lease.ExecutionEpoch).Scan(&invocations, &replays); err != nil || invocations != 0 || replays != 1 {
-		t.Fatalf("isolated replay evidence = (invocations %d, replays %d, error %v)", invocations, replays, err)
-	}
-	if err := database.RecordRecoveredRuntimeNeverStarted(ctx, *recovery, "never-started-replay-main"); !errors.Is(err, execution.ErrConflict) {
-		t.Fatalf("replayed activity admitted never-started proof: %v", err)
-	}
-	if required, err := database.AgentTurnTerminalCaptureRequired(ctx, *recovery); err != nil || !required {
-		t.Fatalf("replayed activity capture requirement = (%t, %v)", required, err)
 	}
 }
 

@@ -16,19 +16,15 @@ const cancelledBeforeClaimDiagnostic = "The Turn request was cancelled before it
 
 var _ turnexecution.TurnRequests = (*turnRequests)(nil)
 
-// TurnRequests binds neutral Turn request submission to one owner: the
-// legacy application record (Workflow Attempt, Stage, Purpose, and Agent
-// Profile provenance) of one Agent Session. Phase-one persistence stays
-// Workflow-keyed, so every admitted Turn is an ordinary Agent Turn of that
-// owner. A request for another Session is ErrTurnRequestInvalid; the legacy
-// route is admitted only by legacy preparation.
-func (store *Store) TurnRequests(owner AgentTurnSpec) turnexecution.TurnRequests {
-	return &turnRequests{store: store, owner: owner}
+// TurnRequests is the neutral Turn submission port. The provisioned owner of
+// the request's Session owns every Turn admitted into it; a request for a
+// Session that was never provisioned is ErrTurnRequestInvalid.
+func (store *Store) TurnRequests() turnexecution.TurnRequests {
+	return &turnRequests{store: store}
 }
 
 type turnRequests struct {
 	store *Store
-	owner AgentTurnSpec
 }
 
 // Submit implements turnexecution.TurnRequests. Validation, route
@@ -40,9 +36,6 @@ func (requests *turnRequests) Submit(ctx context.Context, submitted turnexecutio
 		return turnexecution.TurnAcceptance{}, err
 	}
 	route := AgentTurnResultRoute(canonical.Route)
-	if route == LegacyAgentTurnResultRoute {
-		return turnexecution.TurnAcceptance{}, fmt.Errorf("%w: the legacy route is admitted only by legacy preparation", turnexecution.ErrTurnRequestInvalid)
-	}
 	if !requests.store.resultRoutes[route] {
 		return turnexecution.TurnAcceptance{}, fmt.Errorf("%w: %s", turnexecution.ErrResultRouteUnregistered, route)
 	}
@@ -73,12 +66,7 @@ func (requests *turnRequests) Submit(ctx context.Context, submitted turnexecutio
 		return turnexecution.TurnAcceptance{}, fmt.Errorf("read Turn request: %w", err)
 	}
 
-	owner := requests.owner
-	if canonical.SessionID != owner.AgentSessionID || !validUUID(owner.AgentSessionID) || !validUUID(owner.WorkflowAttemptID) ||
-		owner.RetryOfTurnID != "" {
-		return turnexecution.TurnAcceptance{}, fmt.Errorf("%w: the request's Session is not this owner's Session", turnexecution.ErrTurnRequestInvalid)
-	}
-	hierarchy, identity, err := lockTurnRequestOwnerTx(ctx, tx, owner)
+	hierarchy, identity, err := lockTurnRequestSessionTx(ctx, tx, canonical.SessionID)
 	if err != nil {
 		return turnexecution.TurnAcceptance{}, err
 	}
@@ -89,7 +77,7 @@ func (requests *turnRequests) Submit(ctx context.Context, submitted turnexecutio
 	if busy {
 		return turnexecution.TurnAcceptance{}, turnexecution.ErrSessionBusy
 	}
-	turnID, err := requests.store.admitTurnRequestTx(ctx, tx, owner, identity, hierarchy, route)
+	turnID, err := requests.store.admitTurnRequestTx(ctx, tx, identity, hierarchy, route)
 	if err != nil {
 		return turnexecution.TurnAcceptance{}, err
 	}
@@ -114,46 +102,43 @@ func lockTurnRequestIdentityTx(ctx context.Context, tx pgx.Tx, requestID string)
 	return nil
 }
 
-// lockTurnRequestOwnerTx locks the owner's hierarchy, Workflow first, and
-// requires that it admits automation Turns.
-func lockTurnRequestOwnerTx(ctx context.Context, tx pgx.Tx, owner AgentTurnSpec) (lockedHierarchy, hierarchyIdentity, error) {
-	identity := hierarchyIdentity{attemptID: owner.WorkflowAttemptID, sessionID: owner.AgentSessionID}
-	err := tx.QueryRow(ctx, `
-SELECT participant.workflow_id::text, participant.id::text
-FROM agent_sessions AS session
-JOIN agent_participants AS participant ON participant.id = session.agent_participant_id
-JOIN workflow_attempts AS attempt ON attempt.workflow_id = participant.workflow_id
-WHERE session.id = $1 AND attempt.id = $2`, owner.AgentSessionID, owner.WorkflowAttemptID).Scan(
-		&identity.workflowID, &identity.assignmentID)
+// lockTurnRequestSessionTx locks the provisioned Participant and the Session
+// of a request and requires that the Session admits automation Turns.
+func lockTurnRequestSessionTx(ctx context.Context, tx pgx.Tx, sessionID string) (lockedHierarchy, hierarchyIdentity, error) {
+	identity := hierarchyIdentity{sessionID: sessionID}
+	if !validUUID(sessionID) {
+		return lockedHierarchy{}, hierarchyIdentity{}, fmt.Errorf("%w: unknown Session", turnexecution.ErrTurnRequestInvalid)
+	}
+	err := tx.QueryRow(ctx, `SELECT agent_participant_id::text FROM agent_sessions WHERE id = $1`, sessionID).Scan(&identity.participantID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return lockedHierarchy{}, hierarchyIdentity{}, fmt.Errorf("%w: unknown Session owner", turnexecution.ErrTurnRequestInvalid)
+		return lockedHierarchy{}, hierarchyIdentity{}, fmt.Errorf("%w: unknown Session", turnexecution.ErrTurnRequestInvalid)
 	}
 	if err != nil {
-		return lockedHierarchy{}, hierarchyIdentity{}, fmt.Errorf("read Turn request owner: %w", err)
+		return lockedHierarchy{}, hierarchyIdentity{}, fmt.Errorf("read Turn request Session: %w", err)
 	}
-	hierarchy, err := lockHierarchy(ctx, tx, identity, identity.attemptID)
+	hierarchy, err := lockHierarchy(ctx, tx, identity)
+	if errors.Is(err, ErrAgentTurnHierarchyInactive) {
+		return lockedHierarchy{}, hierarchyIdentity{}, fmt.Errorf("%w: the Session's Participant does not admit Turns", turnexecution.ErrTurnRequestInvalid)
+	}
 	if err != nil {
 		return lockedHierarchy{}, hierarchyIdentity{}, err
 	}
-	if !workflowAllowsTurns(hierarchy.workflowStatus) || !hierarchy.attemptActive || hierarchy.assignmentStatus != "ACTIVE" ||
-		hierarchy.controlOwner != SessionControlAutomation || hierarchy.controlRevision <= 0 ||
-		hierarchy.sessionStatus != AgentSessionCreating && hierarchy.sessionStatus != AgentSessionActive {
-		return lockedHierarchy{}, hierarchyIdentity{}, fmt.Errorf("%w: the Session owner does not admit Turns", turnexecution.ErrTurnRequestInvalid)
+	if !hierarchy.allowsAcquisition() || hierarchy.controlRevision <= 0 {
+		return lockedHierarchy{}, hierarchyIdentity{}, fmt.Errorf("%w: the Session does not admit Turns", turnexecution.ErrTurnRequestInvalid)
 	}
 	return hierarchy, identity, nil
 }
 
-// sessionHasUnfinishedTurnTx reports whether the Session or its Workflow has
-// an unfinished Turn: accepted and not yet claimed, executing, recovering, or
-// with a result pending consumption, or unsettled mutations.
+// sessionHasUnfinishedTurnTx reports whether the Session has an unfinished
+// Turn: accepted and not yet claimed, executing, recovering, or with a
+// result pending consumption, or unsettled mutations.
 func sessionHasUnfinishedTurnTx(ctx context.Context, tx pgx.Tx, identity hierarchyIdentity) (bool, error) {
 	var active, recovering, mutations bool
-	if err := tx.QueryRow(ctx, `
-SELECT EXISTS (SELECT 1 FROM agent_turns WHERE (agent_session_id = $1 OR workflow_id = $2) AND active)`,
-		identity.sessionID, identity.workflowID).Scan(&active); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_turns WHERE agent_session_id = $1 AND active)`,
+		identity.sessionID).Scan(&active); err != nil {
 		return false, fmt.Errorf("check Session Turns: %w", err)
 	}
-	if err := tx.QueryRow(ctx, unsettledRecoveryForWorkflowSQL, identity.workflowID).Scan(&recovering); err != nil {
+	if err := tx.QueryRow(ctx, unsettledRecoveryForSessionSQL, identity.sessionID).Scan(&recovering); err != nil {
 		return false, fmt.Errorf("check Session recovery: %w", err)
 	}
 	if err := tx.QueryRow(ctx, unsettledMutationsForSessionSQL, identity.sessionID).Scan(&mutations); err != nil {
@@ -163,8 +148,8 @@ SELECT EXISTS (SELECT 1 FROM agent_turns WHERE (agent_session_id = $1 OR workflo
 }
 
 // admitTurnRequestTx inserts the admitted Agent Turn of a neutral request
-// with its execution job, as legacy preparation admits its Turns.
-func (store *Store) admitTurnRequestTx(ctx context.Context, tx pgx.Tx, owner AgentTurnSpec, identity hierarchyIdentity, hierarchy lockedHierarchy, route AgentTurnResultRoute) (string, error) {
+// with its execution job.
+func (store *Store) admitTurnRequestTx(ctx context.Context, tx pgx.Tx, identity hierarchyIdentity, hierarchy lockedHierarchy, route AgentTurnResultRoute) (string, error) {
 	var turnNumber, executionEpoch int64
 	if err := tx.QueryRow(ctx, `SELECT next_turn_number, next_execution_epoch FROM agent_sessions WHERE id = $1`,
 		identity.sessionID).Scan(&turnNumber, &executionEpoch); err != nil {
@@ -173,30 +158,14 @@ func (store *Store) admitTurnRequestTx(ctx context.Context, tx pgx.Tx, owner Age
 	if turnNumber <= 0 || executionEpoch <= 0 {
 		return "", fmt.Errorf("%w: the Session's Turn sequence is invalid", turnexecution.ErrTurnRequestInvalid)
 	}
-	turnConfiguration := owner.TurnConfiguration
-	if len(turnConfiguration) == 0 {
-		turnConfiguration = json.RawMessage(`{}`)
-	}
-	turnConfiguration, err := canonicalJSON(turnConfiguration)
-	if err != nil || turnConfiguration[0] != '{' {
-		return "", fmt.Errorf("%w: the owner's Turn configuration is not a JSON object", turnexecution.ErrTurnRequestInvalid)
-	}
 	turnID, err := randomUUID()
 	if err != nil {
 		return "", err
 	}
 	if _, err := tx.Exec(ctx, `
-INSERT INTO agent_turns (
-    id, workflow_id, agent_session_id, workflow_attempt_id, turn_number, execution_epoch,
-    operation_lineage_id, status, active, control_revision, agent_profile_commit_sha,
-    agent_profile_content_sha256, agent_profile_config, turn_configuration, stage_id, purpose,
-    change_proposal_id, expected_head_sha, result_route
-)
-VALUES ($1, $2, $3, $4, $5, $6, $1, 'QUEUED', TRUE, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
-		turnID, identity.workflowID, identity.sessionID, identity.attemptID, turnNumber, executionEpoch,
-		hierarchy.controlRevision, owner.AgentProfileCommitSHA, owner.AgentProfileContentSHA256, owner.AgentProfileConfig,
-		turnConfiguration, owner.Stage, owner.Purpose, nullableString(owner.ChangeProposalID),
-		nullableString(owner.ExpectedHeadSHA), route); err != nil {
+INSERT INTO agent_turns (id, agent_session_id, turn_number, execution_epoch, status, active, control_revision, result_route)
+VALUES ($1, $2, $3, $4, 'QUEUED', TRUE, $5, $6)`,
+		turnID, identity.sessionID, turnNumber, executionEpoch, hierarchy.controlRevision, route); err != nil {
 		return "", fmt.Errorf("insert admitted Agent Turn: %w", err)
 	}
 	advanced, err := tx.Exec(ctx, `
@@ -222,8 +191,7 @@ WHERE id = $1 AND control_owner = 'AUTOMATION' AND control_revision = $2
 		queue: AgentTurnQueue, kind: RunAgentTurnJobKind, payload: payload,
 		maxAttempts: 1, idempotencyKey: "run-agent-turn:" + turnID,
 		scope: jobInsertScope{
-			workflowID: identity.workflowID, workflowAttemptID: identity.attemptID,
-			agentParticipantID: identity.assignmentID, agentSessionID: identity.sessionID,
+			agentParticipantID: identity.participantID, agentSessionID: identity.sessionID,
 			agentTurnID: turnID, executionEpoch: executionEpoch,
 		},
 	}); err != nil {
@@ -237,7 +205,7 @@ WHERE id = $1 AND control_owner = 'AUTOMATION' AND control_revision = $2
 // launched: its job is cancelled and its cancelled technical result is
 // published at once. An executing Turn keeps its authority and learns of
 // the request through Refresh. A published, recovering, or consumed Turn is
-// unchanged. Issue closure keeps its own CANCELLING ownership.
+// unchanged.
 func (requests *turnRequests) Cancel(ctx context.Context, requestID string) (turnexecution.TurnCancellation, error) {
 	tx, err := requests.store.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -251,7 +219,7 @@ func (requests *turnRequests) Cancel(ctx context.Context, requestID string) (tur
 	var route AgentTurnResultRoute
 	err = tx.QueryRow(ctx, `SELECT agent_turn_id::text, agent_session_id::text, route FROM agent_turn_requests WHERE id = $1`,
 		requestID).Scan(&turnID, &sessionID, &route)
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && sessionID != requests.owner.AgentSessionID {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return turnexecution.TurnCancellation{}, fmt.Errorf("%w: unknown request", turnexecution.ErrTurnRequestInvalid)
 	}
 	if err != nil {
@@ -272,19 +240,19 @@ WHERE id = $1 AND cancellation_requested_at IS NULL`, requestID); err != nil {
 }
 
 // publishUnclaimedCancellationTx publishes the cancelled result of a Turn
-// whose execution job is still unclaimed. The Workflow is locked before the
+// whose execution job is still unclaimed. The hierarchy is locked before the
 // job, which is skipped when a concurrent claim holds it: that execution then
 // learns of the cancellation through Refresh.
 func (store *Store) publishUnclaimedCancellationTx(ctx context.Context, tx pgx.Tx, turnID string, route AgentTurnResultRoute) error {
 	var identity hierarchyIdentity
 	err := tx.QueryRow(ctx, `
-SELECT turn.workflow_id::text, turn.workflow_attempt_id::text, session.agent_participant_id::text, turn.agent_session_id::text
+SELECT session.agent_participant_id::text, turn.agent_session_id::text
 FROM agent_turns AS turn JOIN agent_sessions AS session ON session.id = turn.agent_session_id
-WHERE turn.id = $1`, turnID).Scan(&identity.workflowID, &identity.attemptID, &identity.assignmentID, &identity.sessionID)
+WHERE turn.id = $1`, turnID).Scan(&identity.participantID, &identity.sessionID)
 	if err != nil {
 		return fmt.Errorf("read cancelled Agent Turn: %w", err)
 	}
-	if _, err := lockHierarchy(ctx, tx, identity, identity.attemptID); err != nil {
+	if _, err := lockHierarchy(ctx, tx, identity); err != nil {
 		return err
 	}
 	job, err := scanJob(tx.QueryRow(ctx, jobSelect+`
@@ -334,9 +302,37 @@ WHERE id = $1 AND execution_epoch = $2 AND active AND status = 'QUEUED' AND owne
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
-INSERT INTO agent_turn_results (agent_turn_id, execution_epoch, workflow_id, route, result_job_id, technical, digest)
-VALUES ($1, $2, $3, $4, $5, $6, $7)`, turn.ID, turn.ExecutionEpoch, job.WorkflowID, route, resultJobID, technicalJSON, digest); err != nil {
+INSERT INTO agent_turn_results (agent_turn_id, execution_epoch, route, result_job_id, technical, digest)
+VALUES ($1, $2, $3, $4, $5, $6)`, turn.ID, turn.ExecutionEpoch, route, resultJobID, technicalJSON, digest); err != nil {
 		return fmt.Errorf("persist cancelled Agent Turn result checkpoint: %w", err)
 	}
 	return nil
+}
+
+// readTurnRequestTx reads the canonical neutral request of one admitted Turn.
+// A stored request that no longer canonicalizes to its recorded digest is
+// corrupt durable state.
+func readTurnRequestTx(ctx context.Context, tx pgx.Tx, turnID string) (turnexecution.TurnRequest, error) {
+	var request turnexecution.TurnRequest
+	var intent, capabilities []byte
+	var digest string
+	err := tx.QueryRow(ctx, `
+SELECT id, agent_session_id::text, route, intent, capabilities, digest
+FROM agent_turn_requests WHERE agent_turn_id = $1`, turnID).Scan(
+		&request.ID, &request.SessionID, &request.Route, &intent, &capabilities, &digest)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return turnexecution.TurnRequest{}, ErrAgentTurnFenceLost
+	}
+	if err != nil {
+		return turnexecution.TurnRequest{}, fmt.Errorf("read Turn request: %w", err)
+	}
+	request.Intent = intent
+	if err := json.Unmarshal(capabilities, &request.Capabilities); err != nil {
+		return turnexecution.TurnRequest{}, fmt.Errorf("decode Turn request capabilities: %w", err)
+	}
+	canonical, err := turnexecution.Canonicalize(request)
+	if err != nil || canonical.Digest != digest {
+		return turnexecution.TurnRequest{}, fmt.Errorf("Turn request %s does not match its recorded digest", request.ID)
+	}
+	return canonical.TurnRequest, nil
 }

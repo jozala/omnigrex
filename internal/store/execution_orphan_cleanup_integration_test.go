@@ -42,7 +42,7 @@ func TestExecutionOrphanCleanupPreservesLegitimateProfileReservation(t *testing.
 			legitimate := execution.Key{AssignmentID: fixture.assignmentID, AgentSessionID: fixture.sessionID, AgentTurnID: turn.ID, ExecutionEpoch: turn.ExecutionEpoch, RuntimeProfileName: "pi-rpc", RuntimeProfileVersion: "v2"}
 			orphan := legitimate
 			orphan.RuntimeProfileVersion = "orphan"
-			ledger := database.ExecutionLedger(lease)
+			ledger := database.ExecutionLedger(lease.ExecutionKey())
 			digest := strings.Repeat("a", 64)
 			if alreadyReserved {
 				if _, fresh, err := ledger.ReserveExecution(ctx, legitimate, digest); err != nil || !fresh {

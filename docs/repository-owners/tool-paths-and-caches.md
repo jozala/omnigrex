@@ -33,7 +33,7 @@ environment-paths:
 
 Publish the file on the default branch.
 It is read from the same pinned commit as Agent Profiles and applies to both Roles.
-Unknown fields, unsupported sizes, unapproved variables, and invalid directories produce a configuration Human Handoff before Runtime Process launch.
+Unknown fields, unsupported sizes, unapproved variables, and invalid directories are rejected before Runtime Process launch.
 See the [configuration reference](../reference/repository-configuration.md#tool-paths) for the validation source.
 
 ## Understand the lifecycle

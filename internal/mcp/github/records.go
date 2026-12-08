@@ -37,7 +37,7 @@ type ReviewHandoff struct {
 // by admission, replay, and backend validation.
 func WithoutReservationSignature(toolName string, request json.RawMessage) json.RawMessage {
 	switch toolName {
-	case mcp.ToolPublishPlanCheckpoint, mcp.ToolRequestClarification, mcp.ToolCommentOnIssue, mcp.ToolCommentOnPullRequest, mcp.ToolSubmitReview, mcp.ToolRequestReview:
+	case mcp.ToolRequestClarification, mcp.ToolCommentOnIssue, mcp.ToolCommentOnPullRequest, mcp.ToolSubmitReview, mcp.ToolRequestReview:
 	default:
 		return request
 	}

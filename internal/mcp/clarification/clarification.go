@@ -2,8 +2,7 @@
 // reading frozen collaboration records, requesting clarification, assessing
 // delivered human input, and resolving clarification rounds. It reaches the
 // publication channel only through the bound Channel port and its Turn state
-// only through registration-bound ports, so it does not depend on GitHub or on
-// the legacy Workflow tools.
+// only through registration-bound ports, so it does not depend on GitHub.
 package clarification
 
 import (
@@ -73,11 +72,6 @@ type Channel interface {
 // RecordPorts reads frozen collaboration records of the live Turn.
 type RecordPorts interface {
 	GetCollaborationRecord(ctx context.Context, workflowID, participant, turn, collection string, index, offset int) (collaboration.RecordPage, error)
-}
-
-// RejectionRecordPorts reads the immutable planning rejection receipts of the live Turn.
-type RejectionRecordPorts interface {
-	GetPlanningRejectionRecord(ctx context.Context, workflowID, participant, turn, rejection string, index, offset int) (collaboration.RecordPage, error)
 }
 
 // ArtifactPorts saves rendered publication artifacts of the live Turn.
@@ -150,15 +144,14 @@ func WorkflowMutationMetadata(scope mcp.ToolScope) (mcp.MutationMetadata, error)
 type recordTool struct{}
 
 func (recordTool) Definition() mcp.ToolDefinition {
-	return mcp.ToolDefinition{Name: mcp.ToolGetCollaborationRecord, Description: "Read a frozen collaboration record in bounded JSON-text chunks. When collaboration_projection.retrieval_required, retrieve all human_input records before interpretation or handoff. Concatenate content chunks using next_offset; then advance next_index. Older input and rounds remain available by collection and index. planning_history counts remain frozen at preparation, even after same-Turn publication; guessed indices do not establish mutation outcome. Exception: planning_rejection reads immutable decision prerequisites by the exact rejection_id returned by publish_plan_checkpoint, including same-Turn receipts. Supply that rejection_id, index and offset; follow all next_offset/next_index links. Other collections reject rejection_id.", InputSchema: mcp.ObjectSchema(map[string]any{"collection": map[string]any{"type": "string", "enum": []string{"human_input", "human_input_history", "clarification_history", "planning_request", "planning_history", "assessment_history", "accepted_plan", "planning_rejection"}}, "rejection_id": mcp.StringSchema(1, 128), "index": mcp.IntegerSchema(0, math.MaxInt32), "offset": mcp.IntegerSchema(0, math.MaxInt32)}, "collection", "index"), Class: mcp.ReadTool}
+	return mcp.ToolDefinition{Name: mcp.ToolGetCollaborationRecord, Description: "Read a frozen collaboration record in bounded JSON-text chunks. When collaboration_projection.retrieval_required, retrieve all human_input records before interpretation or handoff. Concatenate content chunks using next_offset; then advance next_index. Older input and rounds remain available by collection and index. planning_history counts remain frozen at preparation, even after same-Turn publication; guessed indices do not establish mutation outcome.", InputSchema: mcp.ObjectSchema(map[string]any{"collection": map[string]any{"type": "string", "enum": []string{"human_input", "human_input_history", "clarification_history", "planning_request", "planning_history", "assessment_history", "accepted_plan"}}, "index": mcp.IntegerSchema(0, math.MaxInt32), "offset": mcp.IntegerSchema(0, math.MaxInt32)}, "collection", "index"), Class: mcp.ReadTool}
 }
 
 func (recordTool) Execute(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
 	var args struct {
-		Collection  string `json:"collection"`
-		RejectionID string `json:"rejection_id"`
-		Index       int    `json:"index"`
-		Offset      int    `json:"offset"`
+		Collection string `json:"collection"`
+		Index      int    `json:"index"`
+		Offset     int    `json:"offset"`
 	}
 	if json.Unmarshal(invocation.Arguments, &args) != nil {
 		return nil, mcp.ErrInvalidInvocation
@@ -167,27 +160,12 @@ func (recordTool) Execute(ctx context.Context, invocation mcp.Invocation) (json.
 	if err != nil {
 		return nil, err
 	}
-	scope, workflowID := invocation.Scope, clarificationScope.WorkflowID
-	var page collaboration.RecordPage
-	if args.Collection == "planning_rejection" {
-		ports, ok := invocation.Ports.(RejectionRecordPorts)
-		if !ok {
-			return nil, mcp.ErrToolDependency
-		}
-		if args.RejectionID == "" {
-			return nil, mcp.ErrInvalidInvocation
-		}
-		page, err = ports.GetPlanningRejectionRecord(ctx, workflowID, scope.AgentParticipantID, scope.AgentTurnID, args.RejectionID, args.Index, args.Offset)
-	} else {
-		ports, ok := invocation.Ports.(RecordPorts)
-		if !ok {
-			return nil, mcp.ErrToolDependency
-		}
-		if args.RejectionID != "" {
-			return nil, mcp.ErrInvalidInvocation
-		}
-		page, err = ports.GetCollaborationRecord(ctx, workflowID, scope.AgentParticipantID, scope.AgentTurnID, args.Collection, args.Index, args.Offset)
+	ports, ok := invocation.Ports.(RecordPorts)
+	if !ok {
+		return nil, mcp.ErrToolDependency
 	}
+	scope := invocation.Scope
+	page, err := ports.GetCollaborationRecord(ctx, clarificationScope.WorkflowID, scope.AgentParticipantID, scope.AgentTurnID, args.Collection, args.Index, args.Offset)
 	if errors.Is(err, collaboration.ErrInvalid) {
 		return nil, mcp.ErrInvalidInvocation
 	}

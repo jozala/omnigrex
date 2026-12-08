@@ -12,6 +12,9 @@ Distinguish operator-confirmed execution from commands independently rerun by th
 
 ## Omnigrex Repository Gate
 
+> **Legacy Workflow.** This acceptance sequence activates work with `omnigrex:run` and converges to `omnigrex:pr-ready`, which the legacy code-defined Workflow provided; activation, labels, and the Developer-to-Reviewer flow are not available on this branch, so the live dogfood cannot run until the configurable coordinator delivers them.
+> See the [current status](README.md#current-status).
+
 The live dogfood must run against [`jozala/omnigrex`](https://github.com/jozala/omnigrex) after the supported Agent Profiles in `.omnigrex/team/` are merged into its default branch.
 
 Use this acceptance sequence:

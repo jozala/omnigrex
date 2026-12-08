@@ -15,19 +15,16 @@ You may perform both responsibilities yourself.
 - [Repository skills](repository-skills.md): engineering procedures loaded from the working checkout.
 - [Development environments](development-environments.md): prebuilt images, required capabilities, and tool installation.
 - [Tool paths and caches](tool-paths-and-caches.md): disk-backed scratch and reusable caches.
-- [Review scheduling](../reference/repository-configuration.md#review-scheduling): orchestrator-side CI waits or immediate concurrent review.
+- [Review scheduling](../reference/repository-configuration.md#review-scheduling): orchestrator-side CI waits or immediate concurrent review (legacy Workflow, not available on this branch).
 - [Repository configuration reference](../reference/repository-configuration.md): supported files, schemas, and provenance.
 - [Troubleshooting](troubleshooting.md): configuration and onboarding failures.
 
-The current Workflow requires one Developer and one Reviewer Profile.
-Creating another Profile does not add a new Workflow Role or alter the code-defined Workflow.
+Doctor requires one Developer and one Reviewer Profile.
+Creating another Profile does not add a new Role.
 
 [Documentation hub](../README.md)
 
 ## Planning and implementation consent
 
-[Planning and exact-pair authorization](../users/planning.md) are optional; direct `omnigrex:run` development remains available without a Planner Profile.
-For planning Work Items, repository write-or-higher permission and an explicit `/omnigrex implement P2` command for the actual current pair are required before implementation.
-Repository instructions may distinguish material design commitments from reversible implementation suggestions, but cannot bypass explicit consent, publication confirmation, pending-input fences or current repository-relevance validation.
-Unrelated default-branch changes do not automatically invalidate acceptance; the Planner records relevance evidence and material changes require a revised pair and renewed consent.
-Configure normal Developer/Reviewer Profiles and CI policy for the downstream handoff; label projection does not grant implementation authority.
+[Planning and exact-pair authorization](../users/planning.md) were removed with the legacy coordinator; the Planner returns in a later, separately designed milestone.
+A Planner Profile is not used on this revision.

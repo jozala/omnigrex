@@ -58,7 +58,7 @@ CREATE EVENT TRIGGER baseline_test_failure ON ddl_command_end WHEN TAG IN ('CREA
 	}
 	var tables, history int
 	if err := pool.QueryRow(ctx, `SELECT
-    (SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('agent_sessions', 'workflows', 'workspace_captures')),
+    (SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('agent_sessions', 'agent_turns', 'workspace_captures')),
     (SELECT count(*) FROM schema_migrations)`).Scan(&tables, &history); err != nil {
 		t.Fatal(err)
 	}

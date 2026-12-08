@@ -84,7 +84,7 @@ func budgetMetricExport(t *testing.T) func(uint64, uint64, bool, bool) {
 					}
 				}
 			}
-			if !names["omnigrex.agent_turn.model_iterations"] || names["omnigrex.agent_turn.step_limit"] != finite || names["omnigrex.agent_turn.budget_utilization"] != finite || names["omnigrex.agent_turn.budget_summary"] != summary || names["omnigrex.agent_turn.budget_handoffs"] {
+			if !names["omnigrex.agent_turn.model_iterations"] || names["omnigrex.agent_turn.step_limit"] != finite || names["omnigrex.agent_turn.budget_utilization"] != finite || names["omnigrex.agent_turn.budget_summary"] != summary {
 				t.Fatalf("incorrect budget instruments: %v", names)
 			}
 		default:

@@ -24,8 +24,8 @@ func TestResolutionReconciliationMatchesIntentWithOrchestratorCoverage(t *testin
 	request, _ := json.Marshal(map[string]any{"operation_id": "resolve", "round_id": "R1", "resolutions": []collaboration.Resolution{resolution}})
 	scope := mcptest.ReconciliationContext()
 	mutation := mcptest.ReconciliationMutation("resolve_clarification", string(request))
-	mutation.ExternalService = "omnigrex"
-	mutation.ExternalResourceID = scope.WorkflowID
+	mutation.Metadata.ExternalService = "omnigrex"
+	mutation.Metadata.ExternalResourceID = scope.OwnerID
 	result, err := reconciler.Reconcile(context.Background(), scope, mutation)
 	if err != nil || result.Disposition != mcp.ReconciliationFound {
 		t.Fatalf("derived coverage prevented exact intent recovery: %+v %v", result, err)
@@ -47,8 +47,8 @@ func TestResolutionRecoveryDoesNotBorrowIdenticalHistoricalEffect(t *testing.T) 
 	request, _ := json.Marshal(map[string]any{"operation_id": "cancelled-new-operation", "round_id": "R1", "resolutions": []collaboration.Resolution{resolution}})
 	scope := mcptest.ReconciliationContext()
 	mutation := mcptest.ReconciliationMutation("resolve_clarification", string(request))
-	mutation.ExternalService = "omnigrex"
-	mutation.ExternalResourceID = scope.WorkflowID
+	mutation.Metadata.ExternalService = "omnigrex"
+	mutation.Metadata.ExternalResourceID = scope.OwnerID
 	for _, origin := range []string{"", "00000000-0000-4000-8000-000000000111"} {
 		ledger.Round.Resolutions[0].OriginOperationID = origin
 		result, err := reconciler.Reconcile(context.Background(), scope, mutation)
@@ -85,8 +85,8 @@ func TestResolutionRecoveryRequiresCompleteScopedBatchProof(t *testing.T) {
 			request, _ := json.Marshal(map[string]any{"operation_id": "resolve", "round_id": "R1", "resolutions": wanted})
 			scope := mcptest.ReconciliationContext()
 			mutation := mcptest.ReconciliationMutation("resolve_clarification", string(request))
-			mutation.ExternalService = "omnigrex"
-			mutation.ExternalResourceID = scope.WorkflowID
+			mutation.Metadata.ExternalService = "omnigrex"
+			mutation.Metadata.ExternalResourceID = scope.OwnerID
 			result, err := reconciler.Reconcile(context.Background(), scope, mutation)
 			expected := mcp.ReconciliationUnresolved
 			if scenario == "complete" {
@@ -119,10 +119,10 @@ func TestResolutionRecoveryUsesExactDurableRejectionNotHistoryAbsence(t *testing
 	}
 	mutation := mcptest.ReconciliationMutation(mcp.ToolResolveClarification, `{"operation_id":"resolve-rejection","round_id":"R1","resolutions":[{"question_id":"Q1","response_ids":["A1"],"explanation":"Explicit"}]}`)
 	scope := mcptest.ReconciliationContext()
-	mutation.ExternalService = "omnigrex"
-	mutation.ExternalResourceID = scope.WorkflowID
+	mutation.Metadata.ExternalService = "omnigrex"
+	mutation.Metadata.ExternalResourceID = scope.OwnerID
 	result, err := reconciler.Reconcile(context.Background(), scope, mutation)
-	if err != nil || result.Disposition != mcp.ReconciliationFound || !strings.Contains(string(result.Outcome.Result), `"recorded":false`) || strings.Contains(string(result.Outcome.Result), "origin_operation_id") {
+	if err != nil || result.Disposition != mcp.ReconciliationFound || !strings.Contains(string(result.Result), `"recorded":false`) || strings.Contains(string(result.Result), "origin_operation_id") {
 		t.Fatal(result, err)
 	}
 	ledger.rejection = nil

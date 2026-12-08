@@ -13,15 +13,18 @@ GitHub Issue -> Developer -> Pull Request -> Reviewer -> Human review
 
 ## What works today
 
-- A code-defined Developer/Reviewer Workflow started with the `omnigrex:run` label.
+Omnigrex is midway through the Omnigrex 2.0 cutover from its legacy code-defined Workflow to a configurable Workflow coordinator.
+The legacy coordinator, including `omnigrex:run` activation, label management, and planning, has been removed.
+Until the first configurable coordinator lands, webhook deliveries are verified, persisted, and completed without effects, and no Agent Turn is started.
+See the [current status](docs/README.md#current-status) for details.
+
+What remains in place:
+
+- A durable execution platform that runs authorized Agent Turns in persistent Agent Sessions across disposable execution environments.
+- A generic MCP gateway with explicit grants and reusable GitHub and clarification capabilities.
 - Repository-owned Agent Profiles, model selection, skills, and development environments.
 - Separate GitHub Apps for development and independent native reviews.
-- Persistent Agent Sessions across disposable execution environments.
-- Durable human clarification and explicitly addressed answers, amendments, and steering on the Work Item Issue.
-- Optional planning with immutable brief/design pairs and explicit exact-revision implementation authorization.
-- Bounded retries and Review Cycles, with explicit Human Handoff when automation cannot continue.
-- Durable orchestrator-side CI-qualified review admission and bounded Developer repair, with repository-owned immediate-review and expected-check policy.
-- Docker or Linux/KVM Microsandbox execution, with a Docker Compose control plane and PostgreSQL ledger.
+- Docker or Linux/KVM Microsandbox execution, with a Docker Compose control plane and a PostgreSQL ledger built from one clean schema baseline.
 
 Omnigrex is in active early development toward its first dogfooding iteration.
 The current runtime is Pi, and only trusted repositories are supported.
@@ -43,18 +46,7 @@ It is not a list of shipped features.
 If you are self-hosting for your own project, first deploy an installation, then connect the repository, then create your first Work Item.
 There is no separate end-user application to install: GitHub is the everyday interface.
 
-### A first Work Item
-
-After your repository owner and operator have completed setup:
-
-1. Open a small GitHub Issue with explicit acceptance criteria.
-2. Add `omnigrex:run` to the Issue.
-3. Follow the agent comments and linked Pull Request.
-4. Review the result when `omnigrex:pr-ready` appears, or respond to the explanation if `omnigrex:needs-human` appears.
-
-For example, start with a narrowly scoped documentation correction or bug fix whose expected result you can verify.
-See [Workflow and labels](docs/users/workflow-and-labels.md) for activation, review, closing, and reopening behavior.
-CI admission is a point-in-time observation, not a merge guarantee; configure GitHub branch protection for mandatory checks.
+Work Item activation is not available on this revision; the user guides describe the removed legacy Workflow until the configurable coordinator replaces it.
 
 ## Documentation
 

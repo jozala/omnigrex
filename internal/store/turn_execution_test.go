@@ -14,15 +14,15 @@ import (
 func TestAgentTurnExecutionExposesOnlyCredentialFreeAuthority(t *testing.T) {
 	lease, key := sessionAuthorityLease()
 	lease.LeaseExpiresAt = time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	lease.JobLease.WorkflowID, lease.RetryOfTurnID = "workflow", "retried-turn"
-	turn, err := (&Store{}).AgentTurnExecution(lease)
+	lease.Owner = Owner{Kind: "fixture", ID: "owner-1"}
+	turn, err := (&Store{}).agentTurnExecution(lease)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := turn.Authority(); got != (execution.TurnAuthority{Key: key, ControlRevision: 5}) {
 		t.Fatalf("Authority() = %#v", got)
 	}
-	if got := turn.Correlation(); got.WorkflowID != "workflow" || got.RetryOfTurnID != "retried-turn" {
+	if got := turn.Correlation(); got.WorkflowID != "owner-1" || got.RetryOfTurnID != "" {
 		t.Fatalf("Correlation() = %#v", got)
 	}
 	for _, rendered := range []string{fmt.Sprint(turn), fmt.Sprintf("%#v", turn), fmt.Sprintf("%+v", turn)} {
@@ -37,8 +37,8 @@ func TestAgentTurnExecutionExposesOnlyCredentialFreeAuthority(t *testing.T) {
 	} {
 		mutated := lease
 		invalid(&mutated)
-		if _, err := (&Store{}).AgentTurnExecution(mutated); !errors.Is(err, turnexecution.ErrInvalidLaunchRequest) {
-			t.Fatalf("AgentTurnExecution() with an incomplete lease error = %v, want ErrInvalidLaunchRequest", err)
+		if _, err := (&Store{}).agentTurnExecution(mutated); !errors.Is(err, turnexecution.ErrInvalidLaunchRequest) {
+			t.Fatalf("agentTurnExecution() with an incomplete lease error = %v, want ErrInvalidLaunchRequest", err)
 		}
 	}
 }
@@ -75,7 +75,7 @@ func TestStopJobErrorClassifiesLostJobLeaseAndRecoveryFence(t *testing.T) {
 func staleRuntimeStopLease() JobLease {
 	return JobLease{Job: Job{
 		JobSpec: JobSpec{
-			Queue: AgentTurnRecoveryQueue, Kind: StopStaleRuntimeJobKind, WorkflowID: "workflow",
+			Queue: AgentTurnRecoveryQueue, Kind: StopStaleRuntimeJobKind,
 			AgentParticipantID: "10000000-0000-4000-8000-000000000001",
 			AgentSessionID:     "20000000-0000-4000-8000-000000000001",
 			AgentTurnID:        "30000000-0000-4000-8000-000000000001",

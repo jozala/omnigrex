@@ -54,14 +54,13 @@ See [provider authentication](../operators/provider-authentication.md) for login
 
 | Setting | Supplied stack value or binary default |
 | --- | --- |
-| `OMNIGREX_AGENT_MAX_STEPS` | Unset: unlimited; positive decimal integer (1..2147483647) or `unlimited`; explicitly empty is invalid; [step budgets](agent-step-budgets.md) |
+| `OMNIGREX_AGENT_MAX_STEPS` | Unset: unlimited; positive decimal integer (1..2147483647) or `unlimited`; explicitly empty is invalid; validated at startup and consumed by the configurable coordinator, which is not available on this branch; [step budgets](agent-step-budgets.md) |
 | `OMNIGREX_AGENT_TURN_CONCURRENCY_LIMIT` | 2 |
 | `OMNIGREX_AGENT_TURN_MEMORY_MIB` | Compose 1024 MiB; unset binary 512 MiB |
 | `OMNIGREX_AGENT_TURN_EXECUTION_TURN_TIMEOUT` | `2h` |
 | `OMNIGREX_PI_STARTUP_TIMEOUT` | `10m` |
 | `OMNIGREX_AGENT_TURN_EXECUTION_CLEANUP_TIMEOUT` | `10s` |
-| `OMNIGREX_TERMINAL_CORROBORATION_DURATION` | `30m` |
-| `OMNIGREX_ASSIGNMENT_RETENTION_DURATION` | `720h` |
+| `OMNIGREX_ASSIGNMENT_RETENTION_DURATION` | `720h`; validated at startup and consumed by the configurable coordinator when it schedules Participant retention, which is not available on this branch |
 | `OMNIGREX_ASSIGNMENT_TOOL_CACHE_WARNING_MIB` | 1024 MiB, soft warning only |
 | `OMNIGREX_ASSIGNMENT_TOOL_CACHE_POLL_INTERVAL` | `5m` |
 | `OMNIGREX_READINESS_TIMEOUT` | Compose `60s`; unset binary `15s` |

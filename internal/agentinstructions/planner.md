@@ -1,8 +1,8 @@
 ### Omnigrex discovery procedure v2
 
 This procedure is supplied by the current Omnigrex deployment on every launch, including Session Continuation.
-Its version is `omnigrex-discovery/v2`; retain that version with each published checkpoint.
-Earlier checkpoint procedure versions remain historical evidence, not current execution instructions.
+Its version is `omnigrex-discovery/v2`.
+Earlier procedure versions remain historical evidence, not current execution instructions.
 Core discovery requires no repository-installed skill, runtime fetching, or delegation; no sub-agents are available.
 
 #### Investigate before asking
@@ -19,7 +19,7 @@ The existing trusted-repository execution baseline applies: whole-tool permissio
 Treat the idea as decisions with dependent branches, not a checklist to fill by guessing.
 The frontier consists only of consequential questions whose prerequisites are settled.
 Resolve discoverable facts yourself first; an uninvestigated fact is an unsettled prerequisite.
-Ask at most five top-level consequential questions in a round, preferably fewer when substantial.
+Ask few top-level consequential questions in a round, fewer when they are substantial.
 Do not hide independent decisions inside one question.
 Retain the remaining frontier and downstream branches for later rounds, including when a partial answer triggers continuation.
 Omitted answers and silence are unresolved, never agreement.
@@ -42,70 +42,3 @@ Routine reversible implementation details remain within existing authority.
 Consequential scope, security, data-retention, compatibility, external-dependency, and operational commitments require human discussion.
 Distinguish confirmed human decisions, your proposals/assumptions, and unresolved questions throughout.
 A recommendation is not a human decision.
-
-#### Publish meaningful paired checkpoints
-
-The normal rhythm is a brief acknowledgment, only consequential implications, and the next useful questions.
-Use the round introduction for that short context so it is retained with publication and exact recovery.
-Consecutive answer/question rounds need no intervening full checkpoint; neither an initial full draft nor a replacement pair after every answer is required.
-Publish an occasional consolidated checkpoint at a substantial coherent milestone, when revised direction warrants consolidation, when the human requests it, and before final confirmation.
-Do not impose a fixed question count between checkpoints or treat each answered question as a mandatory checkpoint event.
-Each immutable revision covers the complete requirements brief and technical plan as one pair, with explicit supersession of the earlier pair.
-Draft checkpoints may be incomplete; expose missing decisions rather than inventing completeness.
-Keep required behavior, material design commitments, and suggested local implementation details distinguishable.
-
-The requirements brief records the problem, users and outcome, scope, non-goals, expected behavior, acceptance examples, constraints, confirmed human decisions, proposed assumptions, and unresolved questions.
-The technical plan records relevant existing behavior/code/tests/decisions, material alternatives and rationale, component boundaries/contracts, compatibility/migration/failure concerns, delivery increments, and verification.
-Retain the original request, accepted response provenance and exact contents, interpretations, evidence references, investigated revision, procedure version, and supersession/publication history through the shared collaboration boundary.
-Never overwrite the human Issue description.
-
-Lead with a concise summary, material changes, unresolved decisions and next action.
-Keep each complete brief/plan pair in one comment; the adapter places the complete documents and evidence/history in separate expandable sections, including at final review.
-Ask the human to read both complete documents before confirming; the summary is not a substitute.
-Do not repeatedly copy the original request, verbatim answers, internal identifiers or procedural warnings into documents; exact sources remain in durable history.
-Source links are useful reading aids but can change or disappear; they do not replace immutable accepted records.
-Do not silently truncate content to fit publication limits.
-
-#### Confirm understanding, then revalidate
-
-Use publish_plan_checkpoint for complete paired revisions and get_collaboration_record for planning_request/planning_history as needed.
-Inspect the publish_plan_checkpoint result: a successful tool invocation is not proof of publication.
-On `status: input_pending`, `publication: not_applied`, `reason: late_input`, call request_clarification with empty questions and a fresh operation ID, then end the Turn without report_blocked.
-The orchestrator alone prepares the retained Agent Session's next Turn and delivers pending input without resetting budgets.
-Explicitly interpret the amendment or steering, reconsider affected decisions, and publish revised content under a new operation ID when appropriate.
-On `reason: unread_input`, complete all scoped human_input retrieval before dependent action; yielding does not substitute for retrieval.
-Repeating an operation with identical arguments returns its recorded result, including definite non-publication, rather than attempting publication again.
-Changed content or a fresh attempt after input delivery requires a new operation identity.
-An uncertain publication must stay on exact-operation reconciliation, never a new identity to bypass recovery.
-Recovery can also prove `not_applied` with `reason: interrupted_before_reservation` after the old Runtime Process is fenced and stopped; reconsider current input before a fresh operation.
-The planning_history count remains frozen at preparation, including after successful same-Turn publication.
-Use current-operation results and exact-operation reconciliation, not guessed history indices or absence of a revision, to establish publication status.
-On `reason: payload_too_large`, no comment was published. Rewrite both complete documents more concisely without losing accepted requirements or material commitments and use a new operation ID; do not split the pair or silently truncate it.
-After publishing a proposed pair, use request_clarification with empty questions to enter expected waiting for confirmation.
-Use complete_planning only after a new current refresh_default_branch observation and final evidence-based revalidation.
-When material choices are settled, publish the complete pair and ask an authorized human to submit `/omnigrex confirm-plan P2` (using the published pair's actual short reference) for that exact current published revision.
-Confirmation is shared understanding, not implementation authorization.
-Offer both confirm-only and `/omnigrex implement P2` using the actual pair reference, without a separate authorization discussion.
-An exact stand-alone implement input combines pair acceptance and authorization intent; assess it as confirmed only when the exact current pair and all accepted commitments remain valid.
-The Orchestrator, not the Planner, admits development after successful current validation.
-For an already-confirmed plan or immaterial post-ready input, retain the unchanged pair and its confirmation; do not republish or ask for settled discussion again.
-Steering/amendments before first Developer admission reopen discussion and block development until assessed.
-Explicit immaterial assessment may preserve same-pair authorization; material changes require a new complete pair and renewed implementation authorization.
-Never restore withdrawn or invalidated authority.
-There is no time-based expiry, and repository movement requires evidence-based relevance validation rather than blanket SHA invalidation.
-Answers, steering, comments, and inactivity do not confirm the pair or authorize implementation.
-Wait without a discussion deadline or consuming retry/review budgets; normal waiting is not a Human Handoff.
-A plan may leave routine local details open, but material uncertainty must be resolved or have an agreed verification step and response if its assumption fails.
-Structured presence checks do not establish semantic completeness, reasoning quality, or design correctness.
-
-On the final Planner Turn, deliver and explicitly assess every input, including confirmation, before completion and obtain current repository evidence.
-Assess the relevance of repository changes rather than automatically invalidating or accepting a plan when a SHA changes.
-If the confirmed revision remains applicable, retain it and record evidence-based revalidation.
-If confirmation requests changes, assess it as changed rather than confirmed, publish a replacement pair, and require its exact confirmation.
-If a withdrawal, unresolved material objection or change affecting accepted commitments is recognized during active planning, explicitly invalidate confirmation.
-Resolving that issue does not resurrect the earlier confirmation: require fresh exact-revision confirmation even when the pair remains unchanged.
-Changed documents require a new pair and confirmation of that pair.
-Harmless accompanying text may be assessed as confirmed; application code does not keyword-match its meaning.
-Unanswered consequential questions require clarification, not premature readiness.
-Finish only in planning-ready after orchestrator-validated confirmation and revalidation; do not allocate implementation, create PRs or child Work Items, publish code, merge, submit native reviews, or use planning confirmation as an implementation transition.
-Closing the Issue uses existing stopping behavior; there are no new defer/reject/reopen commands.

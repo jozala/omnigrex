@@ -22,9 +22,16 @@ func TestPlannerDiscoveryComesFromCurrentDeploymentWithoutRepositorySkill(t *tes
 	for _, purpose := range []string{"INITIAL_PLANNING", "REACTIVATION", "RETRY"} {
 		stage := agentinstructions.Stage{ID: "planning", Role: policy.Role, Instructions: "Plan only.", Purpose: purpose}
 		current := operator.Compose(policy, stage, "Repository preferences only.")
-		for _, want := range []string{"Omnigrex discovery procedure v2", "at most five", `Word each question so "yes" accepts your recommended answer.`, "Consecutive answer/question rounds need no intervening full checkpoint", "Do not impose a fixed question count", "fresh exact-revision confirmation", "prerequisites", "Investigate repository facts", "unresolved", "confirmed human decisions", "requirements brief", "technical plan", "confirm-plan", "not implementation authorization", "no sub-agents"} {
+		for _, want := range []string{"Omnigrex discovery procedure v2", "top-level consequential questions in a round", `Word each question so "yes" accepts your recommended answer.`, "prerequisites", "Investigate repository facts", "unresolved", "confirmed human decisions", "request_clarification", "no sub-agents"} {
 			if !strings.Contains(current, want) {
 				t.Errorf("%s instructions missing %q", purpose, want)
+			}
+		}
+		// Plan publication, plan confirmation, and planning completion need
+		// planning tools that this deployment does not have.
+		for _, removed := range []string{"at most five", "checkpoint", "requirements brief", "technical plan", "/omnigrex implement", "planning-ready"} {
+			if strings.Contains(current, removed) {
+				t.Errorf("%s instructions still describe the removed planning publication: %q", purpose, removed)
 			}
 		}
 		if strings.Contains(current, "Load `grilling`") {

@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
@@ -21,10 +22,6 @@ import (
 // AgentTurnResultRoute is a trusted result consumer registered by composition
 // and bound to an admitted Agent Turn. It is never an Agent argument.
 type AgentTurnResultRoute string
-
-// LegacyAgentTurnResultRoute delivers live technical results to the legacy
-// Workflow result consumer.
-const LegacyAgentTurnResultRoute AgentTurnResultRoute = "LEGACY_WORKFLOW"
 
 const (
 	// AgentTurnResultQueue holds result-ready jobs.
@@ -55,11 +52,9 @@ var (
 
 const maximumAgentTurnResultRouteBytes = 128
 
-// resultRouteSet validates the result routes registered by composition.
+// resultRouteSet validates the result routes registered by composition. A
+// Store without routes admits no Turn.
 func resultRouteSet(routes []AgentTurnResultRoute) (map[AgentTurnResultRoute]bool, error) {
-	if len(routes) == 0 {
-		return nil, errors.New("at least one result route must be registered")
-	}
 	set := make(map[AgentTurnResultRoute]bool, len(routes))
 	for _, route := range routes {
 		if route == "" || strings.TrimSpace(string(route)) != string(route) || len(route) > maximumAgentTurnResultRouteBytes || set[route] {
@@ -71,7 +66,7 @@ func resultRouteSet(routes []AgentTurnResultRoute) (map[AgentTurnResultRoute]boo
 }
 
 // AgentTurnTechnicalResult carries technical completion facts only; it is not
-// a Workflow outcome. Exactly one of PromptResponse, PromptError,
+// a business outcome. Exactly one of PromptResponse, PromptError,
 // PublicationConflict, and Recovery describes how the execution ended.
 type AgentTurnTechnicalResult struct {
 	PromptResponse           *agent.Outcome
@@ -104,27 +99,11 @@ type AgentTurnRecoveryEnding struct {
 type AgentTurnResult struct {
 	AgentTurnID    string
 	ExecutionEpoch int64
-	WorkflowID     string
 	Route          AgentTurnResultRoute
 	ResultJobID    string
 	Digest         string
 	Technical      AgentTurnTechnicalResult
 	PublishedAt    time.Time
-}
-
-// AgentTurnResultContext is read-only source evidence for a leased result consumer.
-// It grants no execution, mutation, or settlement authority.
-type AgentTurnResultContext struct {
-	Result    AgentTurnResult
-	Execution AgentTurnExecutionContext
-}
-
-// AgentTurnResultDeliveryAcknowledgement reports how a failed delivery attempt was released.
-type AgentTurnResultDeliveryAcknowledgement struct {
-	// Waiting means Issue closure owns the pending result; the attempt consumed no delivery budget.
-	Waiting bool
-	// EscalationScheduled means exhausted delivery scheduled its safety Human Handoff.
-	EscalationScheduled bool
 }
 
 type agentTurnResultRecord struct {
@@ -405,13 +384,13 @@ func (store *Store) PublishAgentTurnResult(ctx context.Context, lease AgentTurnL
 	var publishedAt time.Time
 	if err := tx.QueryRow(ctx, `
 INSERT INTO agent_turn_results (
-    agent_turn_id, execution_epoch, workflow_id, route, result_job_id,
+    agent_turn_id, execution_epoch, route, result_job_id,
     execution_job_id, execution_job_attempt_number, execution_job_lease_owner,
     execution_job_lease_token, execution_owner_id, execution_owner_token_sha256,
     technical, digest
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-RETURNING published_at`, turn.ID, turn.ExecutionEpoch, job.WorkflowID, route, resultJobID,
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+RETURNING published_at`, turn.ID, turn.ExecutionEpoch, route, resultJobID,
 		job.ID, job.AttemptCount, job.LeaseOwner, job.LeaseToken, lease.OwnerID, ownerHash[:],
 		technicalJSON, digest).Scan(&publishedAt); err != nil {
 		return AgentTurnResult{}, fmt.Errorf("persist Agent Turn result checkpoint: %w", err)
@@ -473,7 +452,7 @@ DELETE FROM agent_turn_slots WHERE agent_turn_id = $1 AND agent_session_id = $2
 		return AgentTurnResult{}, fmt.Errorf("commit Agent Turn result publication: %w", err)
 	}
 	return AgentTurnResult{
-		AgentTurnID: turn.ID, ExecutionEpoch: turn.ExecutionEpoch, WorkflowID: job.WorkflowID,
+		AgentTurnID: turn.ID, ExecutionEpoch: turn.ExecutionEpoch,
 		Route: route, ResultJobID: resultJobID, Digest: hex.EncodeToString(digest),
 		Technical: mustDecodePublishedTechnical(technicalJSON), PublishedAt: publishedAt.UTC(),
 	}, nil
@@ -496,7 +475,6 @@ func (store *Store) enqueueAgentTurnResultDeliveryTx(ctx context.Context, tx pgx
 		priority: agentTurnResultJobPriority, maxAttempts: agentTurnResultJobMaxAttempts,
 		idempotencyKey: fmt.Sprintf("agent-turn-result:%s:%d", scope.AgentTurnID, scope.ExecutionEpoch),
 		scope: jobInsertScope{
-			workflowID: scope.WorkflowID, workflowAttemptID: scope.WorkflowAttemptID,
 			agentParticipantID: scope.AgentParticipantID, agentSessionID: scope.AgentSessionID,
 			agentTurnID: scope.AgentTurnID, executionEpoch: scope.ExecutionEpoch,
 		},
@@ -518,21 +496,18 @@ func mustDecodePublishedTechnical(encoded json.RawMessage) AgentTurnTechnicalRes
 }
 
 func agentTurnResultRouteTx(ctx context.Context, tx pgx.Tx, turnID string) (AgentTurnResultRoute, error) {
-	var route *string
+	var route AgentTurnResultRoute
 	if err := tx.QueryRow(ctx, `SELECT result_route FROM agent_turns WHERE id = $1`, turnID).Scan(&route); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", ErrAgentTurnFenceLost
 		}
 		return "", fmt.Errorf("read Agent Turn result route: %w", err)
 	}
-	if route == nil {
-		return "", fmt.Errorf("%w: Agent Turn has no result route", ErrAgentTurnResultRouteUnregistered)
-	}
-	return AgentTurnResultRoute(*route), nil
+	return route, nil
 }
 
 const agentTurnResultSelect = `
-SELECT agent_turn_id::text, execution_epoch, workflow_id::text, route, result_job_id::text,
+SELECT agent_turn_id::text, execution_epoch, route, result_job_id::text,
        COALESCE(execution_job_id::text, ''), COALESCE(execution_job_attempt_number, 0),
        COALESCE(execution_job_lease_owner, ''), COALESCE(execution_job_lease_token::text, ''),
        COALESCE(execution_owner_id, ''), COALESCE(execution_owner_token_sha256, ''::bytea),
@@ -545,7 +520,7 @@ func readAgentTurnResultTx(ctx context.Context, tx pgx.Tx, where string, args ..
 	var record agentTurnResultRecord
 	var technical []byte
 	err := tx.QueryRow(ctx, agentTurnResultSelect+where, args...).Scan(
-		&record.AgentTurnID, &record.ExecutionEpoch, &record.WorkflowID, &record.Route, &record.ResultJobID,
+		&record.AgentTurnID, &record.ExecutionEpoch, &record.Route, &record.ResultJobID,
 		&record.executionJobID, &record.executionAttempt, &record.executionLeaseOwner,
 		&record.executionLeaseToken, &record.executionOwnerID, &record.executionOwnerHash,
 		&technical, &record.digest, &record.PublishedAt, &record.recoveryJobID,
@@ -592,25 +567,16 @@ func (store *Store) GetAgentTurnResult(ctx context.Context, turnID string, epoch
 func validAgentTurnResultLease(lease JobLease) bool {
 	return lease.Queue == AgentTurnResultQueue && lease.Kind == ConsumeAgentTurnResultJobKind &&
 		validUUID(lease.ID) && validUUID(lease.LeaseToken) && lease.Attempt > 0 &&
-		strings.TrimSpace(lease.LeaseOwner) != "" && validUUID(lease.WorkflowID) &&
+		strings.TrimSpace(lease.LeaseOwner) != "" &&
 		validUUID(lease.AgentTurnID) && lease.ExecutionEpoch > 0
 }
 
-// lockAgentTurnResultDeliveryTx locks the Workflow first, like Issue closure
-// and terminal corroboration, so closure retirement and delivery serialize.
-// It then locks the exact live delivery lease, the hierarchy, and the source
-// Turn. The checkpoint and the completed execution job are immutable and only
+// lockAgentTurnResultDeliveryTx locks the exact live delivery lease, the
+// hierarchy, and the source Turn. The checkpoint and the completed execution job are immutable and only
 // read.
 func lockAgentTurnResultDeliveryTx(ctx context.Context, tx pgx.Tx, lease JobLease) (lockedAgentTurnResultDelivery, error) {
 	if !validAgentTurnResultLease(lease) {
 		return lockedAgentTurnResultDelivery{}, ErrJobLeaseLost
-	}
-	var workflowID string
-	if err := tx.QueryRow(ctx, `SELECT id::text FROM workflows WHERE id = $1 FOR UPDATE`, lease.WorkflowID).Scan(&workflowID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return lockedAgentTurnResultDelivery{}, ErrJobLeaseLost
-		}
-		return lockedAgentTurnResultDelivery{}, fmt.Errorf("lock Agent Turn result Workflow: %w", err)
 	}
 	job, err := scanJob(tx.QueryRow(ctx, jobSelect+` WHERE id = $1 FOR UPDATE`, lease.ID))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -625,8 +591,7 @@ func lockAgentTurnResultDeliveryTx(ctx context.Context, tx pgx.Tx, lease JobLeas
 	}
 	if job.Queue != AgentTurnResultQueue || job.Kind != ConsumeAgentTurnResultJobKind || job.Status != JobLeased ||
 		!jobLive || job.LeaseOwner != lease.LeaseOwner || job.LeaseToken != lease.LeaseToken ||
-		job.AttemptCount != lease.Attempt || job.WorkflowID != lease.WorkflowID ||
-		job.WorkflowAttemptID != lease.WorkflowAttemptID || job.AgentParticipantID != lease.AgentParticipantID ||
+		job.AttemptCount != lease.Attempt || job.AgentParticipantID != lease.AgentParticipantID ||
 		job.AgentSessionID != lease.AgentSessionID || job.AgentTurnID != lease.AgentTurnID ||
 		job.ExecutionEpoch != lease.ExecutionEpoch {
 		return lockedAgentTurnResultDelivery{}, ErrJobLeaseLost
@@ -648,8 +613,7 @@ FROM job_attempts WHERE job_id = $1 AND attempt_number = $2 FOR UPDATE`,
 	if err != nil {
 		return lockedAgentTurnResultDelivery{}, err
 	}
-	if result.AgentTurnID != job.AgentTurnID || result.ExecutionEpoch != job.ExecutionEpoch ||
-		result.WorkflowID != job.WorkflowID {
+	if result.AgentTurnID != job.AgentTurnID || result.ExecutionEpoch != job.ExecutionEpoch {
 		return lockedAgentTurnResultDelivery{}, ErrJobLeaseLost
 	}
 	var executionJob Job
@@ -670,12 +634,11 @@ FROM job_attempts WHERE job_id = $1 AND attempt_number = $2 FOR UPDATE`,
 		result.unclaimed() && executionJob.Status == JobCancelled && executionJob.AttemptCount == 0
 	if executionJob.Kind != RunAgentTurnJobKind || !executionEnded ||
 		executionJob.AttemptCount != result.executionAttempt || executionJob.AgentTurnID != job.AgentTurnID ||
-		executionJob.ExecutionEpoch != job.ExecutionEpoch || executionJob.WorkflowID != job.WorkflowID ||
-		executionJob.WorkflowAttemptID != job.WorkflowAttemptID || executionJob.AgentParticipantID != job.AgentParticipantID ||
+		executionJob.ExecutionEpoch != job.ExecutionEpoch || executionJob.AgentParticipantID != job.AgentParticipantID ||
 		executionJob.AgentSessionID != job.AgentSessionID {
 		return lockedAgentTurnResultDelivery{}, ErrAgentTurnFenceLost
 	}
-	hierarchy, err := lockHierarchy(ctx, tx, hierarchyFromJob(executionJob), executionJob.WorkflowAttemptID)
+	hierarchy, err := lockHierarchy(ctx, tx, hierarchyFromJob(executionJob))
 	if err != nil {
 		return lockedAgentTurnResultDelivery{}, err
 	}
@@ -684,33 +647,20 @@ FROM job_attempts WHERE job_id = $1 AND attempt_number = $2 FOR UPDATE`,
 		return lockedAgentTurnResultDelivery{}, err
 	}
 	turn.AgentParticipantID = executionJob.AgentParticipantID
-	if turn.ExecutionEpoch != job.ExecutionEpoch || turn.AgentSessionID != job.AgentSessionID ||
-		turn.WorkflowAttemptID != job.WorkflowAttemptID {
+	if turn.ExecutionEpoch != job.ExecutionEpoch || turn.AgentSessionID != job.AgentSessionID {
 		return lockedAgentTurnResultDelivery{}, ErrAgentTurnFenceLost
 	}
 	return lockedAgentTurnResultDelivery{job: job, execution: executionJob, result: result, turn: turn, hierarchy: hierarchy}, nil
 }
 
-// requireLegacyRoute admits only a result bound to the legacy route to the
-// legacy consumer's settlement policy.
-func (delivery lockedAgentTurnResultDelivery) requireLegacyRoute() error {
-	if delivery.result.Route != LegacyAgentTurnResultRoute {
-		return fmt.Errorf("%w: result route %s", ErrAgentTurnResultRouteMismatch, delivery.result.Route)
-	}
-	return nil
-}
-
 // requirePending accepts only the normal pending-result representation under
-// current automation authority. Closure moves the Turn to CANCELLING and then
-// owns its retirement.
+// current automation authority.
 func (delivery lockedAgentTurnResultDelivery) requirePending() error {
 	turn := delivery.turn
-	// A request cancelled before its claim never launched, so its Session
-	// may still be CREATING.
-	hierarchyAllows := delivery.hierarchy.allowsActiveTurn()
-	if delivery.result.unclaimed() {
-		hierarchyAllows = delivery.hierarchy.allowsAcquisition(turn.AgentTurn)
-	}
+	// A request cancelled before its claim, or a Turn whose launch failed or
+	// was cancelled before a runtime bound its Session, never activated the
+	// Session, so it may still be CREATING.
+	hierarchyAllows := delivery.hierarchy.allowsAcquisition()
 	if !turn.active || turn.Status != AgentTurnSettling || turn.MutationAdmissionOpen ||
 		turn.ownerID != "" || turn.ownerToken != "" || turn.leasePresent ||
 		!hierarchyAllows || delivery.hierarchy.controlRevision != turn.ControlRevision {
@@ -719,181 +669,67 @@ func (delivery lockedAgentTurnResultDelivery) requirePending() error {
 	return nil
 }
 
-func (store *Store) withPendingAgentTurnResult(ctx context.Context, lease JobLease, action string, operation func(pgx.Tx, lockedAgentTurnResultDelivery) error) error {
+// acknowledgeAgentTurnResultDeliveryFailure releases a failed delivery
+// attempt without marking the result consumed. Exhausted delivery keeps the
+// result pending and its retries alive.
+func (store *Store) acknowledgeAgentTurnResultDeliveryFailure(ctx context.Context, lease JobLease, cause error, retryDelay time.Duration) error {
+	if cause == nil {
+		return errors.New("acknowledge Agent Turn result delivery failure: cause is nil")
+	}
+	if retryDelay < 0 || retryDelay > maximumJobDelay {
+		return fmt.Errorf("acknowledge Agent Turn result delivery failure: retry delay must be between zero and %s", maximumJobDelay)
+	}
 	tx, err := store.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return fmt.Errorf("begin %s: %w", action, err)
+		return fmt.Errorf("begin Agent Turn result delivery failure acknowledgement: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	delivery, err := lockAgentTurnResultDeliveryTx(ctx, tx, lease)
 	if err != nil {
 		return err
 	}
-	if err := delivery.requirePending(); err != nil {
-		return err
+	job := delivery.job
+	if job.AttemptCount >= job.MaxAttempts {
+		continued, err := continueIrreversibleJobAfterExhaustionTx(ctx, tx, job)
+		if err != nil {
+			return err
+		}
+		if !continued {
+			return ErrJobLeaseLost
+		}
 	}
-	if err := operation(tx, delivery); err != nil {
+	if err := failLeasedJobTx(ctx, tx, job, sanitizeAgentTurnDiagnostic(cause.Error()), retryDelay); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit %s: %w", action, err)
+		return fmt.Errorf("commit Agent Turn result delivery failure acknowledgement: %w", err)
 	}
 	return nil
 }
 
-// GetAgentTurnResultContext returns the checkpoint and the original execution
-// context under the exact live delivery lease of its result-ready job.
-func (store *Store) GetAgentTurnResultContext(ctx context.Context, lease JobLease) (AgentTurnResultContext, error) {
-	var result AgentTurnResultContext
-	err := store.withPendingAgentTurnResult(ctx, lease, "read Agent Turn result context", func(tx pgx.Tx, delivery lockedAgentTurnResultDelivery) error {
-		execution, err := loadAgentTurnExecutionContextTx(ctx, tx, delivery.job.WorkflowID, delivery.turn)
-		if err != nil {
-			return err
-		}
-		result = AgentTurnResultContext{Result: delivery.result.AgentTurnResult, Execution: execution}
-		return nil
-	})
-	if err != nil {
-		return AgentTurnResultContext{}, err
-	}
-	return result, nil
-}
-
-// ListAgentTurnResultMutations returns the closed, settled mutation ledger of
-// a published Turn under the exact live delivery lease of its result-ready job.
-func (store *Store) ListAgentTurnResultMutations(ctx context.Context, lease JobLease) ([]MutationReservation, error) {
-	var mutations []MutationReservation
-	err := store.withPendingAgentTurnResult(ctx, lease, "list Agent Turn result mutations", func(tx pgx.Tx, delivery lockedAgentTurnResultDelivery) error {
-		rows, err := tx.Query(ctx, mutationLedgerSelect, delivery.turn.ID, delivery.turn.ExecutionEpoch)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			mutation, err := scanMutation(rows)
-			if err != nil {
-				return err
-			}
-			if mutation.State != MutationSucceeded && mutation.State != MutationFailed {
-				return ErrAgentTurnMutationsUnsettled
-			}
-			mutations = append(mutations, mutation)
-		}
-		return rows.Err()
-	})
-	if err != nil {
-		return nil, err
-	}
-	return mutations, nil
-}
-
-// ListAgentTurnResultPublicationMutations reads prior, terminal publication
-// operations of the published Turn's Participant under its delivery lease.
-func (store *Store) ListAgentTurnResultPublicationMutations(ctx context.Context, lease JobLease) ([]MutationReservation, error) {
-	var mutations []MutationReservation
-	err := store.withPendingAgentTurnResult(ctx, lease, "list Agent Turn result publication mutations", func(tx pgx.Tx, delivery lockedAgentTurnResultDelivery) error {
-		var err error
-		mutations, err = listParticipantPublicationMutationsTx(ctx, tx, delivery.job.WorkflowID, delivery.turn.AgentParticipantID, delivery.turn.ID, delivery.turn.CreatedAt)
-		return err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("read Participant publication mutations: %w", err)
-	}
-	return mutations, nil
-}
-
-// AcknowledgeAgentTurnResultDeliveryFailure releases a failed delivery attempt
-// without marking the result consumed. While Issue closure owns the Turn, the
-// attempt is a wait that consumes no delivery budget. Exhausted delivery keeps
-// the result pending and its retries alive, schedules one safety Human
-// Handoff, and records one TERMINAL Workflow action failure as its diagnostic.
-// Delivery retries never touch Workflow budgets.
-func (store *Store) AcknowledgeAgentTurnResultDeliveryFailure(ctx context.Context, lease JobLease, cause error, retryDelay time.Duration) (AgentTurnResultDeliveryAcknowledgement, error) {
-	if cause == nil {
-		return AgentTurnResultDeliveryAcknowledgement{}, errors.New("acknowledge Agent Turn result delivery failure: cause is nil")
-	}
-	if retryDelay < 0 || retryDelay > maximumJobDelay {
-		return AgentTurnResultDeliveryAcknowledgement{}, fmt.Errorf("acknowledge Agent Turn result delivery failure: retry delay must be between zero and %s", maximumJobDelay)
-	}
-	tx, err := store.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return AgentTurnResultDeliveryAcknowledgement{}, fmt.Errorf("begin Agent Turn result delivery failure acknowledgement: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	delivery, err := lockAgentTurnResultDeliveryTx(ctx, tx, lease)
-	if err != nil {
-		return AgentTurnResultDeliveryAcknowledgement{}, err
-	}
-	var acknowledgement AgentTurnResultDeliveryAcknowledgement
-	job := delivery.job
-	if delivery.turn.active && delivery.turn.Status == AgentTurnCancelling {
-		acknowledgement.Waiting = true
-		if _, err := tx.Exec(ctx, `UPDATE jobs SET max_attempts = max_attempts + 1 WHERE id = $1`, job.ID); err != nil {
-			return AgentTurnResultDeliveryAcknowledgement{}, err
-		}
-	} else if job.AttemptCount >= job.MaxAttempts {
-		continued, scheduled, err := continueIrreversibleJobAfterExhaustionTx(ctx, tx, job)
-		if err != nil {
-			return AgentTurnResultDeliveryAcknowledgement{}, err
-		}
-		if !continued {
-			return AgentTurnResultDeliveryAcknowledgement{}, ErrJobLeaseLost
-		}
-		acknowledgement.EscalationScheduled = scheduled
-	}
-	if err := failWorkflowActionJobTx(ctx, tx, job, sanitizeAgentTurnDiagnostic(cause.Error()), true, true, retryDelay); err != nil {
-		return AgentTurnResultDeliveryAcknowledgement{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return AgentTurnResultDeliveryAcknowledgement{}, fmt.Errorf("commit Agent Turn result delivery failure acknowledgement: %w", err)
-	}
-	return acknowledgement, nil
-}
-
-// continueExhaustedAgentTurnResultDeliveryTx keeps an exhausted, still
-// pending delivery alive. It reports whether a safety Human Handoff applies:
-// none while Issue closure owns the Turn's retirement.
-func continueExhaustedAgentTurnResultDeliveryTx(ctx context.Context, tx pgx.Tx, job Job) (pending, handoff bool, err error) {
-	// The Workflow is locked before the Turn, as delivery, closure, and the
-	// recovery-job branch do, so lease reclamation cannot deadlock with them.
-	var workflowID string
-	if err := tx.QueryRow(ctx, `SELECT id::text FROM workflows WHERE id = $1 FOR SHARE`, job.WorkflowID).Scan(&workflowID); err != nil || workflowID != job.WorkflowID {
-		return false, false, ErrJobLeaseLost
-	}
+// continueExhaustedAgentTurnResultDeliveryTx reports whether an exhausted
+// delivery is still pending: a recovered result until its recovery settles,
+// a live one while its Turn waits for interpretation.
+func continueExhaustedAgentTurnResultDeliveryTx(ctx context.Context, tx pgx.Tx, job Job) (bool, error) {
 	var status AgentTurnStatus
 	var active, recovered, recoveryPending bool
-	var attemptID string
-	err = tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 SELECT turn.status, turn.active, result.recovery_job_id IS NOT NULL,
-       turn.recovery_started_at IS NOT NULL AND turn.recovery_settled_at IS NULL,
-       turn.workflow_attempt_id::text
+       turn.recovery_started_at IS NOT NULL AND turn.recovery_settled_at IS NULL
 FROM agent_turn_results AS result
 JOIN agent_turns AS turn ON turn.id = result.agent_turn_id AND turn.execution_epoch = result.execution_epoch
 WHERE result.result_job_id = $1 AND result.agent_turn_id = $2 AND result.execution_epoch = $3
-FOR UPDATE OF turn`, job.ID, job.AgentTurnID, job.ExecutionEpoch).Scan(&status, &active, &recovered, &recoveryPending, &attemptID)
+FOR UPDATE OF turn`, job.ID, job.AgentTurnID, job.ExecutionEpoch).Scan(&status, &active, &recovered, &recoveryPending)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, false, ErrJobLeaseLost
+		return false, ErrJobLeaseLost
 	}
 	if err != nil {
-		return false, false, fmt.Errorf("inspect exhausted Agent Turn result delivery: %w", err)
+		return false, fmt.Errorf("inspect exhausted Agent Turn result delivery: %w", err)
 	}
 	if recovered {
-		// A recovered result stays pending until its recovery barrier settles.
-		if active || !recoveryPending {
-			return false, false, nil
-		}
-		// The Workflow FOR SHARE lock above already excludes closure, so the
-		// ownership read must not upgrade it after the Turn lock.
-		closureOwns, err := closureRetiresAgentTurnRecoveryUnderWorkflowLockTx(ctx, tx, job.WorkflowID, attemptID)
-		if err != nil {
-			return false, false, err
-		}
-		return true, !closureOwns, nil
+		return !active && recoveryPending, nil
 	}
-	if !active || status != AgentTurnSettling && status != AgentTurnCancelling {
-		return false, false, nil
-	}
-	return true, status == AgentTurnSettling, nil
+	return active && status == AgentTurnSettling, nil
 }
 
 // ValidateAgentTurnResultRoutes fails closed when an admitted Turn, a Turn
@@ -943,13 +779,6 @@ WHERE route IS NULL OR NOT (route = ANY($1::text[]))`, accepted)
 	return nil
 }
 
-const pendingAgentTurnResultForWorkflowSQL = `
-SELECT EXISTS (
-    SELECT 1 FROM agent_turn_results AS result
-    JOIN jobs AS delivery ON delivery.id = result.result_job_id
-    WHERE result.workflow_id = $1 AND delivery.status IN ('AVAILABLE', 'LEASED')
-)`
-
 // completeAgentTurnResultDeliveryTx is the consumption acknowledgment of every
 // route: under the exact delivery lease it records the consumption receipt
 // and ends delivery. It runs in the transaction that commits the consumer's
@@ -986,4 +815,100 @@ VALUES ($1, $2, $3, $4, $5)`, job.ID, job.AgentTurnID, job.ExecutionEpoch, recei
 		return fmt.Errorf("record Agent Turn result consumption receipt: %w", err)
 	}
 	return nil
+}
+
+// maxAgentTurnDiagnosticRunes bounds every technical diagnostic persisted
+// with an Agent Turn result.
+const maxAgentTurnDiagnosticRunes = 4096
+
+func sanitizeAgentTurnDiagnostic(value string) string {
+	value = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, value)
+	value = strings.Join(strings.Fields(value), " ")
+	runes := []rune(value)
+	if len(runes) > maxAgentTurnDiagnosticRunes {
+		value = string(runes[:maxAgentTurnDiagnosticRunes])
+	}
+	return value
+}
+
+func validSettlementLease(lease AgentTurnLease) bool {
+	return validUUID(lease.ID) && validUUID(lease.AgentParticipantID) && validUUID(lease.AgentSessionID) &&
+		validUUID(lease.JobLease.ID) && validUUID(lease.JobLease.LeaseToken) && validUUID(lease.OwnerToken) &&
+		lease.ExecutionEpoch > 0 && lease.ControlRevision > 0 && lease.JobLease.Attempt > 0 &&
+		strings.TrimSpace(lease.JobLease.LeaseOwner) != "" && strings.TrimSpace(lease.OwnerID) != ""
+}
+
+// lockLiveAgentTurnPublication locks the exact live execution authority of a
+// stopped Turn whose mutation admission closed with every mutation settled.
+func lockLiveAgentTurnPublication(ctx context.Context, tx pgx.Tx, lease AgentTurnLease) (Job, lockedTurn, error) {
+	job, err := lockAgentTurnJob(ctx, tx, lease.JobLease, true)
+	if err != nil || job.LeaseOwner != lease.JobLease.LeaseOwner || !sameAgentTurnExecutionIdentity(job, lease) {
+		return Job{}, lockedTurn{}, ErrAgentTurnFenceLost
+	}
+	hierarchy, err := lockHierarchy(ctx, tx, hierarchyFromJob(job))
+	if err != nil {
+		return Job{}, lockedTurn{}, err
+	}
+	turn, err := lockAgentTurn(ctx, tx, lease.ID)
+	if err != nil {
+		return Job{}, lockedTurn{}, err
+	}
+	turn.AgentParticipantID = job.AgentParticipantID
+	// A pre-launch failure or cancellation publishes while the Session is
+	// still CREATING; the lease fence below is the same as for ACTIVE.
+	if !hierarchy.allowsAcquisition() || hierarchy.controlRevision != lease.ControlRevision || !turn.active ||
+		turn.AgentParticipantID != lease.AgentParticipantID || turn.AgentSessionID != lease.AgentSessionID ||
+		turn.ExecutionEpoch != lease.ExecutionEpoch || turn.ControlRevision != lease.ControlRevision ||
+		turn.ownerID != lease.OwnerID || turn.ownerToken != lease.OwnerToken || !turn.leaseLive {
+		return Job{}, lockedTurn{}, ErrAgentTurnFenceLost
+	}
+	if turn.MutationAdmissionOpen {
+		return Job{}, lockedTurn{}, ErrMutationAdmissionClosed
+	}
+	// A Turn whose ledger held unresolved mutations at close is RECONCILING.
+	// It never publishes: its execution hands the Turn to recovery, which
+	// reconciles those mutations.
+	if turn.Status == AgentTurnReconciling {
+		return Job{}, lockedTurn{}, ErrAgentTurnMutationsUnsettled
+	}
+	if turn.Status != AgentTurnSettling {
+		return Job{}, lockedTurn{}, ErrAgentTurnFenceLost
+	}
+	var admissionClosed, unsettled bool
+	if err := tx.QueryRow(ctx, `
+SELECT mutation_admission_closed_at IS NOT NULL,
+       EXISTS (SELECT 1 FROM tool_invocations WHERE agent_turn_id = $1
+           AND execution_epoch = $2 AND kind = 'MUTATION'
+           AND state IN ('RESERVED', 'IN_FLIGHT', 'UNKNOWN', 'RECONCILING'))
+FROM agent_turns WHERE id = $1`, turn.ID, turn.ExecutionEpoch).Scan(&admissionClosed, &unsettled); err != nil {
+		return Job{}, lockedTurn{}, fmt.Errorf("inspect Agent Turn publication barrier: %w", err)
+	}
+	if !admissionClosed {
+		return Job{}, lockedTurn{}, ErrMutationAdmissionClosed
+	}
+	if unsettled {
+		return Job{}, lockedTurn{}, ErrAgentTurnMutationsUnsettled
+	}
+	if err := lockAgentTurnSlots(ctx, tx); err != nil {
+		return Job{}, lockedTurn{}, err
+	}
+	var slotLive bool
+	err = tx.QueryRow(ctx, `
+SELECT lease_expires_at > clock_timestamp() FROM agent_turn_slots
+WHERE agent_turn_id = $1 AND agent_session_id = $2 AND execution_epoch = $3
+  AND control_revision = $4 AND owner_id = $5 AND owner_token = $6 FOR UPDATE`,
+		turn.ID, turn.AgentSessionID, turn.ExecutionEpoch, turn.ControlRevision,
+		lease.OwnerID, lease.OwnerToken).Scan(&slotLive)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && !slotLive {
+		return Job{}, lockedTurn{}, ErrAgentTurnFenceLost
+	}
+	if err != nil {
+		return Job{}, lockedTurn{}, fmt.Errorf("lock Agent Turn publication slot: %w", err)
+	}
+	return job, turn, nil
 }

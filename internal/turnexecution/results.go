@@ -35,8 +35,8 @@ type PublishedResult struct {
 }
 
 // ResultDeliveries is the durable result-ready delivery of published results.
-// Every route, the legacy route included, is delivered and consumed through
-// it. An unregistered route is ErrResultRouteUnregistered.
+// Every route is delivered and consumed through it. An unregistered route is
+// ErrResultRouteUnregistered.
 type ResultDeliveries interface {
 	// ClaimResult claims the next result-ready delivery of route under a
 	// delivery lease. False means none is claimable.

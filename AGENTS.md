@@ -16,8 +16,8 @@ Read the minimum repository context needed for the change.
 ## Repository map
 
 - `cmd/omnigrex/` - process entry point.
-- `internal/` - Go implementation: `config`, `workflow`/`workflowaction`, `store`, `github`, `runtime/`, `mcp`, `workspace`, `agentturn`, `doctor`, `deployment`, plus supporting packages.
-- `internal/store/migrations/` - forward-only embedded PostgreSQL migrations.
+- `internal/` - Go implementation: `config`, `store`, `github`, `turnexecution`, `runtime/`, `mcp`, `collaboration`, `workspace`, `doctor`, `deployment`, plus supporting packages.
+- `internal/store/migrations/` - forward-only embedded PostgreSQL migrations, starting from one clean baseline.
 - `agent/pi/` - common non-root Pi Runtime Process image, owned runner, MCP extension, and qualification fixtures.
 - `.omnigrex/team/` - repository Agent Profiles (one per Workflow Role).
 - `compose.yaml`, `Dockerfile`, `mise.toml`, `.env.example` - stack, images, pinned toolchain, and local configuration shape.

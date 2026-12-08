@@ -18,8 +18,6 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workspace"
-
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 func TestRetainedStateBindingsPersistAndFenceWriters(t *testing.T) {
@@ -43,10 +41,8 @@ func TestRetainedStateBindingsPersistAndFenceWriters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture := seedAgentSessionWithRuntimeBindings(t, pool, 993, workflow.RoleDeveloper, runtimeProfile.Binding(), runtimeProfile.Binding())
-	spec := fixture.turnSpec()
-	spec.AgentProfileConfig = agentProfileConfig("developer", workflow.RoleDeveloper, "pi-rpc/v2", "provider/test", "", 0, "Test instructions.", nil)
-	turn, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, spec)
+	fixture := seedAgentSessionWithRuntimeBindings(t, pool, 993, runtimeProfile.Binding(), runtimeProfile.Binding())
+	turn, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, fixture.turnSpec())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,8 +151,8 @@ func TestRetainedStateCollectionKeepsNeighborProtectedAndReadinessAvailable(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture := seedAgentSessionWithRuntimeBindings(t, pool, 996, workflow.RoleDeveloper, runtimeProfile.Binding(), runtimeProfile.Binding())
-	neighbor := seedAgentSessionWithRuntimeBindings(t, pool, 997, workflow.RoleDeveloper, runtimeProfile.Binding(), runtimeProfile.Binding())
+	fixture := seedAgentSessionWithRuntimeBindings(t, pool, 996, runtimeProfile.Binding(), runtimeProfile.Binding())
+	neighbor := seedAgentSessionWithRuntimeBindings(t, pool, 997, runtimeProfile.Binding(), runtimeProfile.Binding())
 	root := t.TempDir()
 	states, err := docker.NewRetainedState(root, binding.Namespace, database)
 	if err != nil {
@@ -174,14 +170,9 @@ func TestRetainedStateCollectionKeepsNeighborProtectedAndReadinessAvailable(t *t
 			t.Fatal(err)
 		}
 	}
-	prepareClosableFixture(t, pool, fixture)
-	observed := time.Now().UTC().Add(-time.Hour)
-	closeAndSettleWithoutTurn(t, database, pool, ctx, fixture, 996, "71000000-0000-4000-8000-000000009961", "state-collection", "state-collection-retention", observed, observed.Add(time.Minute))
-	lease, err := database.ClaimJobKind(ctx, store.WorkflowActionQueue, store.CollectAssignmentsJobKind, "state-collector", time.Minute)
-	if err != nil || lease == nil {
-		t.Fatalf("collection lease = %v, %v", lease, err)
-	}
-	authorization, err := database.AuthorizeAssignmentCollection(ctx, *lease)
+	scheduleRetention(t, database, ctx, fixture.owner, "state-collection-retention", time.Now())
+	collection := claimCollection(t, database, ctx, "state-collector")
+	authorized, err := collection.Authorize(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +294,7 @@ func TestRetainedStateCollectionKeepsNeighborProtectedAndReadinessAvailable(t *t
 	if err != nil || len(protected) != 1 || protected[0].ID != neighbor.assignmentID {
 		t.Fatalf("neighbor protection = %v, %v", protected, err)
 	}
-	if _, err := database.FinalizeAssignmentCollection(ctx, *lease, authorization.Targets); err != nil {
+	if err := collection.Finalize(ctx, authorized); err != nil {
 		t.Fatal(err)
 	}
 	roots, truncated, err = inventory.ImageMaintenanceRoots(ctx, binding, 10)

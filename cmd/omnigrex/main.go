@@ -16,18 +16,13 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/agentinstructions"
-	"github.com/jozala/omnigrex/internal/agentprofile"
-	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/config"
 	"github.com/jozala/omnigrex/internal/doctor"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
-	"github.com/jozala/omnigrex/internal/legacycoordinator/assignmentcollection"
-	"github.com/jozala/omnigrex/internal/legacycoordinator/githubeffects"
-	"github.com/jozala/omnigrex/internal/legacycoordinator/workflowevents"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
+	"github.com/jozala/omnigrex/internal/mcp/toolset"
 	"github.com/jozala/omnigrex/internal/providerauth"
 	"github.com/jozala/omnigrex/internal/retention"
 	"github.com/jozala/omnigrex/internal/role"
@@ -39,17 +34,11 @@ import (
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/telemetry"
 	"github.com/jozala/omnigrex/internal/turnexecution"
-	"github.com/jozala/omnigrex/internal/workflow"
-	"github.com/jozala/omnigrex/internal/workflowaction"
 	"github.com/jozala/omnigrex/internal/workspace"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 var version = "dev"
-
-// resultRoutes are the result routes with a consumer in this composition:
-// the legacy Workflow result consumer.
-var resultRoutes = []store.AgentTurnResultRoute{store.LegacyAgentTurnResultRoute}
 
 const (
 	startupMaximumPasses           = 100
@@ -187,35 +176,25 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		closeDatabase()
 	}()
 	roleCatalog := role.BuiltinCatalog()
-	definition, err := workflow.NewBuiltinDefinition(roleCatalog)
-	if err != nil {
-		return fmt.Errorf("configure Workflow Definition: %w", err)
-	}
-	rolePolicies, err := role.NewBuiltinPolicyCatalog(definition.Roles())
-	if err != nil {
-		return fmt.Errorf("configure Role Policy Catalog: %w", err)
-	}
-	operatorInstructions, err := agentinstructions.Load(settings.AgentInstructionsDir, rolePolicies)
-	if err != nil {
+	rolePolicies := role.BuiltinPolicyCatalog()
+	// A misconfigured operator guidance directory fails startup. Nothing
+	// composes the guidance yet: the configurable coordinator consumes it
+	// when it composes launch instructions.
+	if _, err := agentinstructions.Load(settings.AgentInstructionsDir, rolePolicies); err != nil {
 		return fmt.Errorf("configure operator agent instructions: %w", err)
 	}
-	reducer, err := workflow.NewReducer(definition, workflow.BuiltinInfrastructureRetryLimit)
-	if err != nil {
-		return fmt.Errorf("configure Workflow Reducer: %w", err)
-	}
 	startupCtx, startupCancel := context.WithTimeout(ctx, settings.ReadinessTimeout)
-	database, err := store.Open(startupCtx, settings.DatabaseURL, settings.DatabasePasswordSecretFile, store.Config{
-		Reducer: reducer, Policies: rolePolicies, ResultRoutes: resultRoutes,
-	})
+	database, err := store.Open(startupCtx, settings.DatabaseURL, settings.DatabasePasswordSecretFile, store.Config{})
 	startupCancel()
 	if err != nil {
 		return fmt.Errorf("initialize database: %w", err)
 	}
 	closeDatabase = database.Close
-	// Every admitted Turn and pending live result must have a registered
-	// consumer before any worker starts; pending work is never remapped.
+	// No coordinator consumes results yet, so no result route is registered:
+	// a database holding admitted Turns or pending results is refused before
+	// any worker starts; pending work is never remapped.
 	routeCtx, routeCancel := context.WithTimeout(ctx, settings.ReadinessTimeout)
-	err = database.ValidateAgentTurnResultRoutes(routeCtx, resultRoutes...)
+	err = database.ValidateAgentTurnResultRoutes(routeCtx)
 	routeCancel()
 	if err != nil {
 		return fmt.Errorf("validate Agent Turn result routes: %w", err)
@@ -230,7 +209,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		return fmt.Errorf("configure Runtime Profiles: %w", err)
 	}
 	// Check all installation history before runtime recovery, webhook serving, or
-	// Worker admission. Collected legacy Sessions still require a clean cutover.
+	// Worker admission.
 	historyCtx, cancelHistory := context.WithTimeout(ctx, settings.ReadinessTimeout)
 	err = database.CheckPendingRuntimeProfileCompatibility(historyCtx, profiles[0])
 	cancelHistory()
@@ -261,23 +240,6 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure Reviewer repository credentials: %w", err)
 	}
-	profileLoader := agentprofile.NewLoader(githubServices.api, rolePolicies, settings.AgentPathEnvironmentAllowlist...)
-	preparer := agentturn.NewPreparerWithChangeProposalVerifier(profileLoader, agentprofile.SingletonSelector{}, runtimeRegistry, database, githubServices.api)
-	preparer.SetReviewGate(&agentturn.ReviewGate{Store: database, Source: githubServices.api, Observer: githubServices.api})
-	preparer.SetDefaultMaxSteps(settings.AgentMaxSteps)
-	preparationWorker, err := agentturn.NewWorker(database, developerRepositoryCredentials, preparer, agentturn.WorkerConfig{
-		ClaimOwner:        githubServices.claimOwner + ":prepare-agent-turn",
-		LeaseDuration:     settings.AgentTurnPreparationLeaseDuration,
-		HeartbeatInterval: settings.AgentTurnPreparationHeartbeatInterval,
-		IdlePollInterval:  settings.AgentTurnPreparationPollInterval,
-		RetryDelay:        settings.AgentTurnPreparationRetryDelay,
-		OnError: func(err error) {
-			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "prepare Agent Turn", "error", err)
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("configure Agent Turn preparation Worker: %w", err)
-	}
 	backend, err := composition.NewBackend(ctx, settings, profiles[0], database, database)
 	if err != nil {
 		return fmt.Errorf("configure execution backend: %w", err)
@@ -289,17 +251,16 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		CaptureLedger: database, StorageWriter: database.WithParticipantStorageWriter,
 	})
 	if err != nil {
-		return fmt.Errorf("configure Assignment workspaces: %w", err)
-	}
-	repositoryCredentials := roleRepositoryCredentials{
-		developer: developerRepositoryCredentials,
-		reviewer:  reviewerRepositoryCredentials,
+		return fmt.Errorf("configure Participant workspaces: %w", err)
 	}
 	githubProvider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub:           githubServices.api,
-		Snapshots:        workspaces,
-		Installer:        backend.Snapshots,
-		Credentials:      repositoryCredentials,
+		GitHub:    githubServices.api,
+		Snapshots: workspaces,
+		Installer: backend.Snapshots,
+		Credentials: roleRepositoryCredentials{
+			developer: developerRepositoryCredentials,
+			reviewer:  reviewerRepositoryCredentials,
+		},
 		Publisher:        workspaces,
 		Publications:     workspaces,
 		Workflow:         mcpgithub.LedgerWorkflowMutations{},
@@ -314,7 +275,6 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	var subscription *providerauth.Manager
 	var runtimeCredentials mcp.RuntimeCredentialProvider
 	var subscriptionAccess turnexecution.SubscriptionAccess
-	var providerRedactor func(string) string
 	if settings.OpenAIAuthMode == "subscription" {
 		subscription, err = providerauth.New(settings.ProviderAuthRoot)
 		if err != nil {
@@ -322,9 +282,8 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		}
 		defer subscription.Close()
 		runtimeCredentials, subscriptionAccess = subscription, subscription
-		providerRedactor = subscription.Redact
 	}
-	toolCapabilities, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: githubProvider, Channel: githubProvider})
+	toolCapabilities, err := toolset.Capabilities(githubProvider)
 	if err != nil {
 		return fmt.Errorf("compose MCP tools: %w", err)
 	}
@@ -338,21 +297,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure MCP Tool Gateway: %w", err)
 	}
-	toolRegistrar, err := legacyworkflow.NewRegistrar(legacyworkflow.RegistrarConfig{
-		Gateway: toolGateway, Store: database, Policies: rolePolicies, RoleCatalog: roleCatalog,
-	})
-	if err != nil {
-		return fmt.Errorf("configure MCP registration: %w", err)
-	}
-	mutationRecovery, err := legacyworkflow.NewStoreRecovery(database, rolePolicies)
-	if err != nil {
-		return fmt.Errorf("configure MCP mutation recovery: %w", err)
-	}
-	mutationReconciler, err := mutationRecovery.Reconciler(toolGateway)
-	if err != nil {
-		return fmt.Errorf("configure MCP mutation reconciler: %w", err)
-	}
-	mutationRecoveryWorker, err := legacyworkflow.NewMutationRecoveryWorker(mutationRecovery, toolGateway, turnexecution.MutationRecoveryWorkerConfig{
+	mutationRecoveryWorker, err := turnexecution.NewMutationRecoveryWorker(database.MutationReconciliationJobs(noCoordinator{}), toolGateway, turnexecution.MutationRecoveryWorkerConfig{
 		ClaimOwner:        githubServices.claimOwner + ":reconcile-agent-turn-mutations",
 		LeaseDuration:     settings.AgentTurnPreparationLeaseDuration,
 		HeartbeatInterval: settings.AgentTurnPreparationHeartbeatInterval,
@@ -365,7 +310,6 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure Agent Turn mutation recovery Worker: %w", err)
 	}
-	runtimeCleaner := backend.Cleaner
 	retainedState := backend.States
 	if err := database.BindExecutionBackend(ctx, retainedState.Binding()); err != nil {
 		return fmt.Errorf("bind execution backend: %w", err)
@@ -388,7 +332,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure expired Agent Turn monitor: %w", err)
 	}
-	runtimeStopWorker, err := turnexecution.NewStopWorker(database, runtimeCleaner, workspaces, turnexecution.StopWorkerConfig{
+	runtimeStopWorker, err := turnexecution.NewStopWorker(database, backend.Cleaner, workspaces, turnexecution.StopWorkerConfig{
 		ClaimOwner:           githubServices.claimOwner + ":stop-stale-runtime",
 		LeaseDuration:        settings.AgentTurnPreparationLeaseDuration,
 		HeartbeatInterval:    settings.AgentTurnPreparationHeartbeatInterval,
@@ -401,18 +345,8 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure stale Runtime Process stop Worker: %w", err)
 	}
-	launchMaterializer, err := agentturn.NewLegacyLaunchMaterializer(agentturn.LegacyLaunchMaterializerConfig{
-		Definition: definition, Policies: rolePolicies, Operator: operatorInstructions,
-	})
-	if err != nil {
-		return fmt.Errorf("configure Agent Turn launch materializer: %w", err)
-	}
-	promptPreparer, err := agentturn.NewLegacyPromptPreparer(definition, rolePolicies)
-	if err != nil {
-		return fmt.Errorf("configure Agent Turn prompt preparer: %w", err)
-	}
 	runtimeLauncher, err := turnexecution.NewLauncher(turnexecution.LauncherConfig{
-		Registry: runtimeRegistry, Workspace: workspaces, Gateway: toolRegistrar, States: retainedState,
+		Registry: runtimeRegistry, Workspace: workspaces, Gateway: toolGateway, States: retainedState,
 		Execution:                backend.Factory,
 		MemoryBytes:              settings.AgentTurnMemoryBytes,
 		PathEnvironmentAllowlist: settings.AgentPathEnvironmentAllowlist,
@@ -430,34 +364,8 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("read provider credentials: %w", err)
 	}
-	outcomeReconciler, err := agentturn.NewOutcomeReconciler(agentturn.OutcomeReconcilerConfig{
-		ProviderRedactor: providerRedactor,
-		Store:            database, GitHub: githubServices.api, Logger: logger,
-		Workspace:            workspaces,
-		GitRemoteBaseURL:     settings.GitRemoteBaseURL,
-		DeveloperCredentials: developerRepositoryCredentials, ReviewerCredentials: reviewerRepositoryCredentials,
-		ProviderCredentialJSON: []json.RawMessage{providerCredentialJSON},
-	})
-	if err != nil {
-		zeroBytes(providerCredentialJSON)
-		return fmt.Errorf("configure Agent Turn outcome reconciler: %w", err)
-	}
-	legacyTurns, err := agentturn.NewLegacyTurns(agentturn.LegacyTurnsConfig{
-		Store: database, DeveloperCredentials: developerRepositoryCredentials,
-		ReviewerCredentials: reviewerRepositoryCredentials, DefaultBranch: githubServices.api,
-		PublicationRecovery: agentturn.NewPublicationRecoveryWithCredentials(database, workspaces, githubServices.api, developerRepositoryCredentials),
-		Registrar:           toolRegistrar,
-		Policies:            rolePolicies,
-		Materializer:        launchMaterializer,
-		Prompts:             promptPreparer,
-		GitRemoteBaseURL:    settings.GitRemoteBaseURL,
-	})
-	if err != nil {
-		zeroBytes(providerCredentialJSON)
-		return fmt.Errorf("configure legacy Agent Turn source: %w", err)
-	}
 	executionWorker, executionWorkerErr := turnexecution.NewExecutionWorker(turnexecution.ExecutionWorkerDependencies{
-		Turns:          legacyTurns,
+		Turns:          database.TurnSource(noCoordinator{}),
 		Subscription:   subscriptionAccess,
 		Launcher:       runtimeLauncher,
 		Workspace:      workspaces,
@@ -475,115 +383,14 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if executionWorkerErr != nil {
 		return fmt.Errorf("configure Agent Turn execution Worker: %w", executionWorkerErr)
 	}
-	resultConsumer, err := agentturn.NewResultConsumer(agentturn.ResultConsumerDependencies{
-		Store: database, Outcomes: outcomeReconciler,
-	}, agentturn.ResultConsumerConfig{
-		ClaimOwner: githubServices.claimOwner + ":consume-agent-turn-result", LeaseDuration: settings.WorkflowEffectLeaseDuration,
-		HeartbeatInterval: settings.WorkflowEffectHeartbeatInterval, IdlePollInterval: settings.WorkflowEffectPollInterval,
-		RetryDelay: settings.WorkflowEffectRetryDelay,
-		OnError: func(err error) {
-			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "consume Agent Turn result", "error", err)
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("configure Agent Turn result consumer: %w", err)
-	}
-	terminalCorroborationWorker, err := agentturn.NewTerminalCorroborationWorker(
-		database, outcomeReconciler, developerRepositoryCredentials, reviewerRepositoryCredentials, workspaces,
-		agentturn.TerminalCorroborationWorkerConfig{
-			ClaimOwner:    githubServices.claimOwner + ":verify-terminal-intent",
-			Window:        settings.TerminalCorroborationDuration,
-			PollInterval:  settings.WorkflowEffectPollInterval,
-			LeaseDuration: max(settings.WorkflowEffectLeaseDuration, 3*time.Second),
-			OnError: func(err error) {
-				logger.ErrorContext(telemetry.ErrorContext(ctx, err), "verify terminal intent", "failure_code", "verification_attempt_unavailable")
-			},
-		})
-	if err != nil {
-		return fmt.Errorf("configure terminal corroboration Worker: %w", err)
-	}
-	terminalCorroborationWorker = terminalCorroborationWorker.WithChangeProposalVerifier(githubServices.api)
-	reconciliationWorker, err := workflowevents.NewReconciliationWorker(database, githubServices.webhookCoordinator, workflowevents.ReconciliationWorkerConfig{
-		ClaimOwner: githubServices.claimOwner + ":reconcile-pending-events", LeaseDuration: settings.WorkflowEffectLeaseDuration,
-		HeartbeatInterval: settings.WorkflowEffectHeartbeatInterval, IdlePollInterval: settings.WorkflowEffectPollInterval,
-		RetryDelay: settings.WorkflowEffectRetryDelay,
-		OnError: func(err error) {
-			logger.Error("reconcile pending Workflow events", "error", err)
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("configure pending-event reconciliation Worker: %w", err)
-	}
-	labelWorker, err := githubeffects.NewLabelWorker(database, developerRepositoryCredentials, githubServices.api, githubeffects.VisibleEffectWorkerConfig{
-		ClaimOwner: githubServices.claimOwner + ":reconcile-github-labels", LeaseDuration: settings.WorkflowEffectLeaseDuration,
-		HeartbeatInterval: settings.WorkflowEffectHeartbeatInterval, IdlePollInterval: settings.WorkflowEffectPollInterval,
-		RetryDelay: settings.WorkflowEffectRetryDelay,
-		OnError: func(err error) {
-			logger.Error("reconcile GitHub Workflow labels", "error", err)
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("configure GitHub label Worker: %w", err)
-	}
-	collaborationStatusWorker := &workflowevents.CollaborationStatusWorker{Store: database, Adapter: &webhook.IssueCollaboration{Store: workflowevents.CollaborationStore{Store: database}, API: githubServices.api, Credentials: developerRepositoryCredentials}, Owner: githubServices.claimOwner + ":collaboration-status", OnError: func(err error) { logger.Error("publish collaboration milestone", "error", err) }}
-	humanHandoffWorker, err := githubeffects.NewHumanHandoffWorker(database, developerRepositoryCredentials, githubServices.api, githubeffects.VisibleEffectWorkerConfig{
-		ClaimOwner: githubServices.claimOwner + ":publish-human-handoff", LeaseDuration: settings.WorkflowEffectLeaseDuration,
-		HeartbeatInterval: settings.WorkflowEffectHeartbeatInterval, IdlePollInterval: settings.WorkflowEffectPollInterval,
-		RetryDelay: settings.WorkflowEffectRetryDelay,
-		OnError: func(err error) {
-			logger.Error("publish GitHub Human Handoff", "error", err)
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("configure GitHub Human Handoff Worker: %w", err)
-	}
-	provisioningWorker, err := githubeffects.NewLabelProvisioningWorker(database, developerRepositoryCredentials, githubServices.api, githubeffects.LabelProvisioningWorkerConfig{
-		ClaimOwner: githubServices.claimOwner + ":provision-managed-labels", LeaseDuration: settings.WorkflowEffectLeaseDuration,
-		HeartbeatInterval: settings.WorkflowEffectHeartbeatInterval, IdlePollInterval: settings.WorkflowEffectPollInterval,
-		RetryDelay: settings.WorkflowEffectRetryDelay,
-		OnError: func(err error) {
-			logger.Error("provision managed GitHub labels", "error", err)
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("configure managed label provisioning Worker: %w", err)
-	}
-	failureWorker, err := workflowaction.NewFailureWorker(database, workflowaction.FailureWorkerConfig{
-		ClaimOwner:    githubServices.claimOwner + ":escalate-workflow-action-failure",
-		LeaseDuration: settings.WorkflowEffectLeaseDuration, IdlePollInterval: settings.WorkflowEffectPollInterval,
-		OnError: func(err error) {
-			logger.Error("escalate Workflow action failure", "error", err)
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("configure Workflow action failure Worker: %w", err)
-	}
-	closureWorkerConfig := func(owner, operation string) workflowaction.ClosureWorkerConfig {
-		return workflowaction.ClosureWorkerConfig{
-			ClaimOwner:    githubServices.claimOwner + ":" + owner,
-			LeaseDuration: settings.WorkflowEffectLeaseDuration, HeartbeatInterval: settings.WorkflowEffectHeartbeatInterval,
-			IdlePollInterval: settings.WorkflowEffectPollInterval, RetryDelay: settings.WorkflowEffectRetryDelay,
-			OnError: func(err error) { logger.Error(operation, "error", err) },
-		}
-	}
-	closureStopWorker, err := workflowaction.NewClosureStopWorker(database, runtimeCleaner,
-		closureWorkerConfig("stop-closing-agent-turn", "stop closing Agent Turn"))
-	if err != nil {
-		return fmt.Errorf("configure closure Agent Turn stop Worker: %w", err)
-	}
-	closureSettlementWorker, err := workflowaction.NewClosureSettlementWorker(database, mutationReconciler,
-		closureWorkerConfig("settle-workflow-closure", "settle Workflow closure"))
-	if err != nil {
-		return fmt.Errorf("configure Workflow closure settlement Worker: %w", err)
-	}
-	retentionWorker, err := retention.NewWorker(assignmentcollection.Bind(database), retention.NewStorageCleaner(workspaces, retention.NewToolPathCleaner(retention.StateCleaner{Source: database, States: retainedState}, workspaces)), retention.WorkerConfig{
-		ClaimOwner:    githubServices.claimOwner + ":collect-retained-assignments",
+	retentionWorker, err := retention.NewWorker(database.ParticipantCollections(), retention.NewStorageCleaner(workspaces, retention.NewToolPathCleaner(retention.StateCleaner{Source: database, States: retainedState}, workspaces)), retention.WorkerConfig{
+		ClaimOwner:    githubServices.claimOwner + ":collect-retained-participants",
 		LeaseDuration: settings.WorkflowEffectLeaseDuration, HeartbeatInterval: settings.WorkflowEffectHeartbeatInterval,
 		IdlePollInterval: settings.WorkflowEffectPollInterval, RetryDelay: settings.WorkflowEffectRetryDelay,
-		OnError: func(err error) { logger.Error("collect retained Assignments", "error", err) },
+		OnError: func(err error) { logger.Error("collect retained Participants", "error", err) },
 	})
 	if err != nil {
-		return fmt.Errorf("configure Assignment retention Worker: %w", err)
+		return fmt.Errorf("configure Participant retention Worker: %w", err)
 	}
 	toolCacheMonitor, err := workspace.NewToolCacheMonitor(workspaces, workspace.ToolCacheMonitorConfig{
 		StateRoot:      settings.RuntimeStateRoot,
@@ -650,25 +457,36 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 			return server.RunHandler(ctx, settings.MCPAddr, settings.ShutdownTimeout, logger, "mcp", toolGateway)
 		},
 		githubServices.webhookProcessor.Run,
-		githubServices.provisioningProcessor.Run,
-		reconciliationWorker.Run,
-		preparationWorker.Run,
 		executionWorker.Run,
-		resultConsumer.Run,
-		terminalCorroborationWorker.Run,
 		runtimeStopWorker.Run,
 		mutationRecoveryWorker.Run,
 		expiredTurnMonitor.Run,
-		labelWorker.Run,
-		collaborationStatusWorker.Run,
-		humanHandoffWorker.Run,
-		provisioningWorker.Run,
-		failureWorker.Run,
-		closureStopWorker.Run,
-		closureSettlementWorker.Run,
 		retentionWorker.Run,
 		toolCacheMonitor.Run,
 	)
+}
+
+// errNoCoordinator classifies platform work of an owner that no coordinator
+// in this composition binds.
+var errNoCoordinator = errors.New("no coordinator is composed to bind this owner")
+
+// noCoordinator is the platform binding of a composition without a
+// coordinator: no result route is registered, so no Turn is admitted, and
+// any claimed execution or mutation recovery fails closed instead of being
+// bound to application hooks.
+type noCoordinator struct{}
+
+var (
+	_ store.TurnApplications   = noCoordinator{}
+	_ store.MutationRecoveries = noCoordinator{}
+)
+
+func (noCoordinator) Bind(execution store.TurnExecution) (turnexecution.TurnApplication, error) {
+	return nil, fmt.Errorf("%w: owner kind %q", errNoCoordinator, execution.Owner.Kind)
+}
+
+func (noCoordinator) Recovery(_ context.Context, recovered store.RecoveredExecution, _ mcp.MutationReservation) (mcp.MutationRecovery, error) {
+	return mcp.MutationRecovery{}, fmt.Errorf("%w: owner kind %q", errNoCoordinator, recovered.Owner.Kind)
 }
 
 type loggingAgentEventSink struct {
@@ -763,14 +581,12 @@ func (credentials roleRepositoryCredentials) ReviewerCredential(ctx context.Cont
 }
 
 type configuredGitHub struct {
-	api                   *githubapi.APIClient
-	developerSigner       *githubapi.AppJWTSigner
-	reviewerSigner        *githubapi.AppJWTSigner
-	webhookHandler        *webhook.Handler
-	webhookProcessor      *webhook.Processor
-	webhookCoordinator    *workflowevents.Coordinator
-	provisioningProcessor *webhook.Processor
-	claimOwner            string
+	api              *githubapi.APIClient
+	developerSigner  *githubapi.AppJWTSigner
+	reviewerSigner   *githubapi.AppJWTSigner
+	webhookHandler   *webhook.Handler
+	webhookProcessor *webhook.Processor
+	claimOwner       string
 }
 
 func configureGitHub(settings config.Config, database *store.Store, logger *slog.Logger) (*configuredGitHub, error) {
@@ -801,7 +617,8 @@ func configureGitHub(settings config.Config, database *store.Store, logger *slog
 	if err != nil {
 		return nil, fmt.Errorf("read GitHub webhook secret: %w", err)
 	}
-	handler, err := webhook.NewHandler(webhookSecret, workflowevents.DeliveryInbox{Store: database}, func(err error) {
+	inbox := database.WebhookInbox()
+	handler, err := webhook.NewHandler(webhookSecret, inbox, func(err error) {
 		logger.Error("handle GitHub webhook delivery", "error", err)
 	})
 	if err != nil {
@@ -811,46 +628,29 @@ func configureGitHub(settings config.Config, database *store.Store, logger *slog
 	if err != nil {
 		return nil, fmt.Errorf("identify webhook processor: %w", err)
 	}
-	installationEnumerator, err := githubapi.NewInstallationEnumerator(developerSigner, api)
-	if err != nil {
-		return nil, fmt.Errorf("configure label provisioning enumerator: %w", err)
-	}
 	collaborationCredentials, err := githubapi.NewRepositoryInstallationCredentialProvider(developerSigner, api, githubapi.DeveloperAppPermissions(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("configure collaboration credentials: %w", err)
 	}
-	coordinator, err := workflowevents.NewCoordinator(database, settings.AssignmentRetentionDuration)
-	if err != nil {
-		return nil, fmt.Errorf("configure GitHub webhook processor: %w", err)
-	}
-	processorConfig := webhook.ProcessorConfig{
-		Coordinator:      coordinator,
-		Collaboration:    &webhook.IssueCollaboration{Store: workflowevents.CollaborationStore{Store: database}, API: api, Credentials: collaborationCredentials},
+	// The inert coordinator completes every event without effects until the
+	// configurable coordinator is composed.
+	processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
+		Coordinator:      webhook.NewInertCoordinator(inbox),
+		Collaboration:    &webhook.IssueCollaboration{Store: database, API: api, Credentials: collaborationCredentials},
 		ClaimOwner:       claimOwner,
 		LeaseDuration:    settings.WebhookLeaseDuration,
 		IdlePollInterval: settings.WebhookPollInterval,
 		RetryDelay:       settings.WorkflowEffectRetryDelay,
 		OnError: func(err error) {
-			logger.ErrorContext(telemetry.ErrorContext(context.Background(), err), "process GitHub Workflow webhook delivery", "error", err)
+			logger.ErrorContext(telemetry.ErrorContext(context.Background(), err), "process GitHub webhook delivery", "error", err)
 		},
-	}
-	processor, err := webhook.NewProcessor(workflowevents.NewInbox(database), processorConfig)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("configure GitHub webhook processor: %w", err)
 	}
-	processorConfig.Coordinator = nil
-	processorConfig.ClaimOwner = claimOwner + ":provisioning-webhook"
-	processorConfig.Enumerator = installationEnumerator
-	processorConfig.OnError = func(err error) {
-		logger.ErrorContext(telemetry.ErrorContext(context.Background(), err), "process GitHub provisioning webhook delivery", "error", err)
-	}
-	provisioningProcessor, err := webhook.NewProvisioningProcessor(workflowevents.NewInbox(database), processorConfig)
-	if err != nil {
-		return nil, fmt.Errorf("configure GitHub provisioning webhook processor: %w", err)
-	}
 	return &configuredGitHub{
 		api: api, developerSigner: developerSigner, reviewerSigner: reviewerSigner,
-		webhookHandler: handler, webhookProcessor: processor, webhookCoordinator: coordinator, provisioningProcessor: provisioningProcessor, claimOwner: claimOwner,
+		webhookHandler: handler, webhookProcessor: processor, claimOwner: claimOwner,
 	}, nil
 }
 
