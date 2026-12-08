@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"time"
 
@@ -226,12 +227,19 @@ func (coordinator *Coordinator) project(ctx context.Context, issue issueOf, item
 }
 
 // settings loads the repository's GitHub settings file at commit; a
-// repository without one has the default settings.
+// commit without one has the default settings. As the Agent Profile loader
+// does for its optional files, it reads the file only when the .omnigrex
+// directory of the commit lists it.
 func (coordinator *Coordinator) settings(ctx context.Context, credential string, repository Repository, commit string) (githubsettings.Settings, error) {
-	content, err := coordinator.config.GitHub.FetchRepositoryFile(ctx, credential, repository.Owner, repository.Name, githubsettings.Path, commit)
-	if notFound(err) {
+	source := contentSource{github: coordinator.config.GitHub}
+	files, err := source.ListRepositoryDirectoryFiles(ctx, credential, repository.Owner, repository.Name, path.Dir(githubsettings.Path), commit)
+	if err != nil {
+		return githubsettings.Settings{}, fmt.Errorf("list %s at %s: %w", path.Dir(githubsettings.Path), commit, err)
+	}
+	if !slices.Contains(files, githubsettings.Path) {
 		return githubsettings.Default(), nil
 	}
+	content, err := source.FetchRepositoryFile(ctx, credential, repository.Owner, repository.Name, githubsettings.Path, commit)
 	if err != nil {
 		return githubsettings.Settings{}, fmt.Errorf("read %s at %s: %w", githubsettings.Path, commit, err)
 	}
