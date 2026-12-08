@@ -355,7 +355,7 @@ func (hooks hooks) RegisterCapabilities(expiresAt time.Time) (turnexecution.Capa
 			Issue:      mcpgithub.IssueScope{ID: turn.Issue.ID, Number: turn.Issue.Number},
 			Branch:     turn.branch(), DefaultBranch: defaultBranch, HeadSHA: revision, TurnCreatedAt: coordinator.config.Now(),
 		},
-		Ports: turnPorts{authority: application.claimed.Ledger.Authority(), coordinator: coordinator, turn: turn, requestID: application.claimed.Request.ID},
+		Ports: turnPorts{fence: application.claimed.Ledger, coordinator: coordinator, turn: turn, requestID: application.claimed.Request.ID},
 	})
 	return turnexecution.CapabilityRegistration{Registration: registration, Grant: grant}, err
 }
@@ -385,28 +385,31 @@ func (hooks hooks) Materialize(_ context.Context, materialization turnexecution.
 	return inputs, nil
 }
 
-// turnPorts are the registration-bound ports of one Turn.
+// turnPorts are the registration-bound ports of one Turn. fence is the
+// authority of the Turn's execution, which fences every record the Turn's
+// tools make.
 type turnPorts struct {
-	authority   execution.TurnAuthority
+	fence       execution.AuthorityFence
 	coordinator *Coordinator
 	turn        Turn
 	requestID   string
 }
 
-func (ports turnPorts) Authority() execution.TurnAuthority { return ports.authority }
+func (ports turnPorts) Authority() execution.TurnAuthority { return ports.fence.Authority() }
 
 func (ports turnPorts) RecordProposedPublicationTip(ctx context.Context, mutationID, tip string) error {
-	return ports.coordinator.config.Publications.RecordProposedPublicationTip(ctx, ports.authority.Key, mutationID, tip)
+	return ports.coordinator.config.Publications.RecordProposedPublicationTip(ctx, ports.fence.Authority().Key, mutationID, tip)
 }
 
 // CompleteStage resolves the outcome the Turn declares against the Stage of
-// the Attempt's snapshot and the Turn's Role, and records it on the
-// activation, which ends with it when the Turn's result is consumed.
-// Declaring the recorded outcome again returns it again.
-func (ports turnPorts) CompleteStage(ctx context.Context, outcome string, evidence definition.Evidence) (definition.Declaration, error) {
-	coordinator := ports.coordinator
+// the Attempt's snapshot and the Turn's Role, and records the declaration on
+// the activation with its verified head, summary, and operation; the
+// activation ends with it when the Turn's result is consumed. The record is
+// fenced by the execution's authority, so an execution that lost it records
+// nothing. Declaring the recorded outcome again returns it again.
+func (ports turnPorts) CompleteStage(ctx context.Context, request completestage.Request, evidence definition.Evidence) (definition.Declaration, error) {
 	for range staleRetries {
-		state, err := coordinator.activation(ctx, ports.turn.WorkItem, func(activation repository.Activation) bool { return activation.ID == ports.turn.Activation })
+		state, err := ports.activation(ctx)
 		if err != nil {
 			return definition.Declaration{}, err
 		}
@@ -414,17 +417,18 @@ func (ports turnPorts) CompleteStage(ctx context.Context, outcome string, eviden
 			return definition.Declaration{}, mcp.ErrToolPrecondition
 		}
 		if recorded := state.activation.Outcome; recorded != "" {
-			if recorded != outcome {
+			if recorded != request.Outcome {
 				return definition.Declaration{}, completestage.ErrAlreadyDeclared
 			}
-			return declared(state.stage, recorded)
+			return declared(state.stage, *state.activation)
 		}
-		declaration, err := state.stage.Declare(ctx, ports.turn.Role, outcome, evidence)
+		declaration, err := state.stage.Declare(ctx, ports.turn.Role, request.Outcome, evidence)
 		if err != nil {
 			return definition.Declaration{}, err
 		}
-		state.activation.Outcome = declaration.Outcome
-		if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, state.item); errors.Is(err, repository.ErrStale) {
+		state.activation.Outcome, state.activation.OutcomeHead = declaration.Outcome, declaration.Head
+		state.activation.OutcomeSummary, state.activation.OutcomeOperation = request.Summary, request.OperationID
+		if _, err := ports.coordinator.config.Repositories.WorkItems.SaveFenced(ctx, state.item, ports.fence); errors.Is(err, repository.ErrStale) {
 			continue
 		} else if err != nil {
 			return definition.Declaration{}, fmt.Errorf("record the declared outcome: %w", err)
@@ -434,12 +438,34 @@ func (ports turnPorts) CompleteStage(ctx context.Context, outcome string, eviden
 	return definition.Declaration{}, fmt.Errorf("record the declared outcome: %w", repository.ErrStale)
 }
 
-// declared is the declaration of a recorded outcome of stage.
-func declared(stage definition.Stage, name string) (definition.Declaration, error) {
+// Recorded reads the declaration recorded on the Turn's activation, which
+// reconciles a complete_stage operation of a lost execution.
+func (ports turnPorts) Recorded(ctx context.Context) (completestage.Recorded, bool, error) {
+	state, err := ports.activation(ctx)
+	if err != nil {
+		return completestage.Recorded{}, false, err
+	}
+	if state.activation.TurnRequestID != ports.requestID || state.activation.Outcome == "" {
+		return completestage.Recorded{}, false, nil
+	}
+	declaration, err := declared(state.stage, *state.activation)
+	if err != nil {
+		return completestage.Recorded{}, false, err
+	}
+	return completestage.Recorded{Declaration: declaration, Summary: state.activation.OutcomeSummary, OperationID: state.activation.OutcomeOperation}, true, nil
+}
+
+// activation reads the Turn's activation.
+func (ports turnPorts) activation(ctx context.Context) (activationState, error) {
+	return ports.coordinator.activation(ctx, ports.turn.WorkItem, func(activation repository.Activation) bool { return activation.ID == ports.turn.Activation })
+}
+
+// declared is the declaration recorded on an activation of stage.
+func declared(stage definition.Stage, activation repository.Activation) (definition.Declaration, error) {
 	for _, outcome := range stage.Outcomes() {
-		if outcome.Name == name {
-			return definition.Declaration{Outcome: outcome.Name, Kind: outcome.Kind, EndsAttempt: outcome.EndsAttempt}, nil
+		if outcome.Name == activation.Outcome {
+			return definition.Declaration{Outcome: outcome.Name, Kind: outcome.Kind, Head: activation.OutcomeHead, EndsAttempt: outcome.EndsAttempt}, nil
 		}
 	}
-	return definition.Declaration{}, fmt.Errorf("the Stage %s has no recorded outcome %s", stage.Name(), name)
+	return definition.Declaration{}, fmt.Errorf("the Stage %s has no recorded outcome %s", stage.Name(), activation.Outcome)
 }

@@ -6,7 +6,9 @@
 // Turn's Role, and verifies the outcome kind's evidence contract against
 // what this capability observes through the GitHub provider, never against
 // the agent's claim. The mutation is idempotent by its operation id through
-// the gateway's ledger.
+// the gateway's ledger, and the declaration records the operation that made
+// it, so a lost execution's declaration reconciles from the coordinator's
+// record.
 package completestage
 
 import (
@@ -30,14 +32,32 @@ const MaxSummaryLength = 4000
 // ErrAlreadyDeclared reports a second declaration in one activation.
 var ErrAlreadyDeclared = errors.New("the activation already declared its outcome")
 
-// Ports are the coordinator's registration-bound ports of one Turn.
+// Request is one declaration a Turn makes: the reservation ID of its
+// complete_stage operation (mcp.Invocation.OperationID), the outcome, and
+// the bounded summary.
+type Request struct{ OperationID, Outcome, Summary string }
+
+// Recorded is the declaration recorded on a Turn's activation: the resolved
+// Declaration with its verified head, the summary, and the operation that
+// recorded it.
+type Recorded struct {
+	Declaration          definition.Declaration
+	Summary, OperationID string
+}
+
+// Ports are the coordinator's registration-bound ports of one Turn, and the
+// recovery ports of a Turn whose execution ended.
 type Ports interface {
-	// CompleteStage resolves and records the outcome a Turn declares; the
-	// recorded outcome declared again is returned again. Its
-	// failures are definition.ErrUnknownOutcome,
-	// definition.ErrOutcomeNotAuthorized, definition.ErrOutcomeEvidence,
-	// ErrAlreadyDeclared, or dependency failures.
-	CompleteStage(ctx context.Context, outcome string, evidence definition.Evidence) (definition.Declaration, error)
+	// CompleteStage resolves, verifies, and records request on the Turn's
+	// activation, fenced by the Turn's execution authority; the recorded
+	// outcome declared again is returned again. Its failures are
+	// definition.ErrUnknownOutcome, definition.ErrOutcomeNotAuthorized,
+	// definition.ErrOutcomeEvidence, ErrAlreadyDeclared, the fence's
+	// execution.ErrAuthorityLost, or dependency failures.
+	CompleteStage(ctx context.Context, request Request, evidence definition.Evidence) (definition.Declaration, error)
+	// Recorded reads the declaration recorded on the Turn's activation;
+	// found is false when it recorded none.
+	Recorded(ctx context.Context) (recorded Recorded, found bool, err error)
 }
 
 // New returns the complete_stage capability, which observes Change Proposal
@@ -100,14 +120,53 @@ func (tool tool) Execute(ctx context.Context, invocation mcp.Invocation) (json.R
 	}
 	var arguments struct {
 		Outcome string `json:"outcome"`
+		Summary string `json:"summary"`
 	}
 	if json.Unmarshal(invocation.Arguments, &arguments) != nil {
 		return nil, mcp.ErrInvalidInvocation
 	}
-	declaration, err := ports.CompleteStage(ctx, arguments.Outcome, changeProposalEvidence{github: tool.github, invocation: invocation})
+	request := Request{OperationID: invocation.OperationID, Outcome: arguments.Outcome, Summary: arguments.Summary}
+	declaration, err := ports.CompleteStage(ctx, request, changeProposalEvidence{github: tool.github, invocation: invocation})
 	if err != nil {
 		return nil, classify(err)
 	}
+	return result(declaration)
+}
+
+// ReconcileMutation implements mcp.MutationReconciler. It reads the
+// declaration the coordinator recorded on the Turn's activation and never
+// declares: the operation is FOUND when it recorded the declaration, and
+// DEFINITELY_FAILED when the activation recorded another operation's
+// declaration or none, because the lost execution's write is fenced by its
+// authority and can no longer commit. A record that cannot be read proves
+// nothing and is returned as an error.
+func (tool tool) ReconcileMutation(ctx context.Context, invocation mcp.Invocation, reservation mcp.MutationReservation) (mcp.MutationReconciliation, error) {
+	if reservation.ID != invocation.OperationID || reservation.Metadata != metadata(invocation.Scope) {
+		return mcp.MutationReconciliation{}, mcp.ErrInvalidInvocation
+	}
+	ports, ok := invocation.Ports.(Ports)
+	if !ok {
+		return mcp.MutationReconciliation{}, mcp.ErrToolDependency
+	}
+	recorded, found, err := ports.Recorded(ctx)
+	if err != nil {
+		return mcp.MutationReconciliation{}, fmt.Errorf("read the recorded Stage declaration: %w", err)
+	}
+	switch {
+	case !found:
+		return mcp.MutationReconciliation{Disposition: mcp.ReconciliationDefinitelyFailed, LastError: "the activation recorded no declaration"}, nil
+	case recorded.OperationID != invocation.OperationID:
+		return mcp.MutationReconciliation{Disposition: mcp.ReconciliationDefinitelyFailed, LastError: "the activation recorded another operation's declaration"}, nil
+	}
+	encoded, err := result(recorded.Declaration)
+	if err != nil {
+		return mcp.MutationReconciliation{}, err
+	}
+	return mcp.MutationReconciliation{Disposition: mcp.ReconciliationFound, Result: encoded}, nil
+}
+
+// result is the tool result of a declaration.
+func result(declaration definition.Declaration) (json.RawMessage, error) {
 	return json.Marshal(struct {
 		Outcome     string `json:"outcome"`
 		Kind        string `json:"kind"`

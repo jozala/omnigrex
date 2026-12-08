@@ -41,6 +41,14 @@ func (coordinator *Coordinator) ConsumeResult(ctx context.Context) (bool, error)
 
 // settle ends the activation of a Turn request and projects its Work Item.
 // It is idempotent: an ended activation is only projected again.
+//
+// An activation can end without an outcome that ends the Attempt: its Turn
+// failed or declared nothing, or it declared an outcome without
+// ends_attempt. V1 keeps that state minimal and explicit: the activation is
+// ENDED, with the declared outcome if one was recorded, and the Attempt stays
+// ACTIVE with no active activation, so nothing is projected and a repeated
+// binding label starts no Turn. This is a known gap: retrying the activation
+// (V3) and handing the Attempt to a human (Human Handoff, V7) resolve it.
 func (coordinator *Coordinator) settle(ctx context.Context, requestID string) error {
 	for range staleRetries {
 		state, err := coordinator.activation(ctx, workItemOfRequest(requestID), func(activation repository.Activation) bool {
@@ -53,7 +61,7 @@ func (coordinator *Coordinator) settle(ctx context.Context, requestID string) er
 		if state.activation.State == repository.ActivationActive {
 			state.activation.State = repository.ActivationEnded
 			if state.activation.Outcome != "" {
-				declaration, err := declared(state.stage, state.activation.Outcome)
+				declaration, err := declared(state.stage, *state.activation)
 				if err != nil {
 					return err
 				}
