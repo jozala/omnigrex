@@ -155,7 +155,7 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 	if err != nil {
 		return err
 	}
-	if err := coordinator.config.Sessions.ProvisionSession(ctx, participant.ID, participant.SessionID); err != nil {
+	if err := coordinator.config.Sessions.ProvisionSession(ctx, ParticipantSession{WorkItem: item.ID, Participant: participant.ID, Session: participant.SessionID}); err != nil {
 		return fmt.Errorf("provision the Agent Session of Participant %s: %w", participant.ID, err)
 	}
 	intent, err := json.Marshal(Turn{

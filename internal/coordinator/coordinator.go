@@ -42,8 +42,10 @@ const (
 	// it with the execution platform, which admits the coordinator's Turn
 	// requests on it and delivers their results to ConsumeResult.
 	ResultRoute turnexecution.ResultRoute = "CONFIGURABLE_COORDINATOR"
-	// OwnerKind is the platform owner kind of the coordinator's
-	// Participants; the owner ID is the Participant's ID.
+	// OwnerKind is the platform owner kind of the coordinator's Work
+	// Items: the platform owner of every Participant's Agent Session is its
+	// Work Item, whose ID is the owner ID (decision D-OWN), so the
+	// platform's owner-scoped invariants hold per Work Item.
 	OwnerKind = "coordinator"
 	// CompletedLabel projects a COMPLETED Attempt on the Issue (Q28).
 	CompletedLabel = "omnigrex:completed"
@@ -75,10 +77,19 @@ type Deliveries interface {
 }
 
 // Sessions provisions the Agent Session of a Participant on the execution
-// platform. Provisioning an already provisioned Session of the same
-// Participant succeeds without change.
+// platform, owned by the Participant's Work Item. Provisioning an already
+// provisioned Session of the same Participant and Work Item succeeds without
+// change.
 type Sessions interface {
-	ProvisionSession(ctx context.Context, participantID, sessionID string) error
+	ProvisionSession(ctx context.Context, session ParticipantSession) error
+}
+
+// ParticipantSession is the Agent Session of one Participant of a Work
+// Item. The Work Item is the Session's platform owner.
+type ParticipantSession struct {
+	WorkItem    string
+	Participant string
+	Session     string
 }
 
 // PublicationTips records the proposed Git tip of a publish_changes

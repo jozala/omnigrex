@@ -453,13 +453,13 @@ type fakeSessions struct {
 	provisioned map[string]string
 }
 
-func (sessions *fakeSessions) ProvisionSession(_ context.Context, participantID, sessionID string) error {
+func (sessions *fakeSessions) ProvisionSession(_ context.Context, session coordinator.ParticipantSession) error {
 	sessions.mutex.Lock()
 	defer sessions.mutex.Unlock()
 	if sessions.provisioned == nil {
 		sessions.provisioned = map[string]string{}
 	}
-	sessions.provisioned[sessionID] = participantID
+	sessions.provisioned[session.Session] = session.Participant
 	return nil
 }
 

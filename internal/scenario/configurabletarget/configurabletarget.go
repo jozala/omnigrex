@@ -259,19 +259,19 @@ type sessions struct {
 	provisioned map[string]string
 }
 
-func (sessions *sessions) ProvisionSession(_ context.Context, participantID, sessionID string) error {
+func (sessions *sessions) ProvisionSession(_ context.Context, session coordinator.ParticipantSession) error {
 	sessions.mutex.Lock()
 	defer sessions.mutex.Unlock()
-	if participant, found := sessions.provisioned[sessionID]; found {
-		if participant != participantID {
-			return fmt.Errorf("session %s belongs to another Participant", sessionID)
+	if participant, found := sessions.provisioned[session.Session]; found {
+		if participant != session.Participant {
+			return fmt.Errorf("session %s belongs to another Participant", session.Session)
 		}
 		return nil
 	}
-	if err := sessions.ports.ProvisionSession(memory.Session{ParticipantID: participantID, SessionID: sessionID, Runtime: sessions.ports.Runtime}); err != nil {
+	if err := sessions.ports.ProvisionSession(memory.Session{ParticipantID: session.Participant, SessionID: session.Session, Runtime: sessions.ports.Runtime}); err != nil {
 		return err
 	}
-	sessions.provisioned[sessionID] = participantID
+	sessions.provisioned[session.Session] = session.Participant
 	return nil
 }
 
