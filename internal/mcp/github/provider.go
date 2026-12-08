@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -170,8 +171,24 @@ var (
 	_ WorkspacePublisher = (*workspace.Lifecycle)(nil)
 )
 
+// nilDependency reports a missing dependency, including a typed nil such as an
+// unset *workspace.Lifecycle.
+func nilDependency(value any) bool {
+	if value == nil {
+		return true
+	}
+	reflected := reflect.ValueOf(value)
+	switch reflected.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return reflected.IsNil()
+	default:
+		return false
+	}
+}
+
 func NewProvider(config ProviderConfig) (*Provider, error) {
-	if config.GitHub == nil || config.Credentials == nil || config.Publisher == nil || config.Publications == nil || config.Workflow == nil {
+	if nilDependency(config.GitHub) || nilDependency(config.Credentials) || nilDependency(config.Publisher) ||
+		nilDependency(config.Publications) || nilDependency(config.Workflow) {
 		return nil, ErrInvalidProviderConfiguration
 	}
 	if len(config.Policies.Roles()) == 0 {
