@@ -33,10 +33,20 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
+	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
 const (
+	// ResultRoute is the coordinator's result route: composition registers
+	// it with the execution platform, which admits the coordinator's Turn
+	// requests on it and delivers their results to ConsumeResult.
+	ResultRoute turnexecution.ResultRoute = "CONFIGURABLE_COORDINATOR"
+	// OwnerKind is the platform owner kind of the coordinator's Work
+	// Items: the platform owner of every Participant's Agent Session is its
+	// Work Item, whose ID is the owner ID (decision D-OWN), so the
+	// platform's owner-scoped invariants hold per Work Item.
+	OwnerKind = "coordinator"
 	// CompletedLabel projects a COMPLETED Attempt on the Issue (Q28).
 	CompletedLabel = "omnigrex:completed"
 	// resultLease is the delivery lease of one result consumption.
@@ -67,10 +77,19 @@ type Deliveries interface {
 }
 
 // Sessions provisions the Agent Session of a Participant on the execution
-// platform. Provisioning an already provisioned Session of the same
-// Participant succeeds without change.
+// platform, owned by the Participant's Work Item. Provisioning an already
+// provisioned Session of the same Participant and Work Item succeeds without
+// change.
 type Sessions interface {
-	ProvisionSession(ctx context.Context, participantID, sessionID string) error
+	ProvisionSession(ctx context.Context, session ParticipantSession) error
+}
+
+// ParticipantSession is the Agent Session of one Participant of a Work
+// Item. The Work Item is the Session's platform owner.
+type ParticipantSession struct {
+	WorkItem    string
+	Participant string
+	Session     string
 }
 
 // PublicationTips records the proposed Git tip of a publish_changes
@@ -91,11 +110,13 @@ type Config struct {
 	// Credential returns the Developer App's installation credential for a
 	// repository.
 	Credential func(ctx context.Context, owner, repository string) (string, error)
-	// Apps are the bot logins of Omnigrex's own GitHub Apps, whose events
-	// never trigger (Q16). They are required: GitHub may report an App as a
-	// collaborator with write permission, so this list alone keeps
-	// Omnigrex's own events from triggering.
-	Apps         []string
+	// Apps returns the bot logins of Omnigrex's own GitHub Apps, whose
+	// events never trigger (Q16). They are required: GitHub may report an
+	// App as a collaborator with write permission, so these logins alone
+	// keep Omnigrex's own events from triggering. They are resolved when a
+	// binding is applied, since only GitHub knows an App's login; a binding
+	// is never applied without them.
+	Apps         func(ctx context.Context) ([]string, error)
 	Deliveries   Deliveries
 	Sessions     Sessions
 	Turns        turnexecution.TurnRequests
@@ -104,8 +125,14 @@ type Config struct {
 	Gateway      *mcp.Gateway
 	Publications PublicationTips
 	Operator     agentinstructions.Operator
-	RemoteBase   gitremote.BaseURL
-	Now          func() time.Time
+	// StepBudget is the operator's step budget of a Turn whose Agent
+	// Profile omits max_steps; its zero value is unlimited.
+	StepBudget stepbudget.Limit
+	// PathEnvironmentAllowlist names the path environment variables that a
+	// repository Turn configuration may bind to its directories.
+	PathEnvironmentAllowlist []string
+	RemoteBase               gitremote.BaseURL
+	Now                      func() time.Time
 }
 
 // Coordinator is the configurable Workflow coordinator.
@@ -124,7 +151,7 @@ func New(config Config) (*Coordinator, error) {
 		return nil, errors.New("coordinator: the Role catalog and Role Policy are required")
 	case config.GitHub == nil || config.Credential == nil:
 		return nil, errors.New("coordinator: GitHub and its credential are required")
-	case len(config.Apps) == 0 || slices.ContainsFunc(config.Apps, func(app string) bool { return strings.TrimSpace(app) == "" }):
+	case config.Apps == nil:
 		return nil, errors.New("coordinator: the bot logins of the Omnigrex Apps are required")
 	case config.Deliveries == nil:
 		return nil, errors.New("coordinator: the webhook deliveries are required")
@@ -135,17 +162,29 @@ func New(config Config) (*Coordinator, error) {
 	case config.RemoteBase.String() == "" || config.Now == nil:
 		return nil, errors.New("coordinator: the Git remote base and clock are required")
 	}
-	apps := make([]string, 0, len(config.Apps))
-	for _, app := range config.Apps {
-		apps = append(apps, strings.TrimSpace(app))
-	}
-	config.Apps = apps
 	source := contentSource{github: config.GitHub}
 	return &Coordinator{
 		config:      config,
 		definitions: definition.NewLoader(source, config.Policies),
-		profiles:    agentprofile.NewLoader(source, config.Policies),
+		profiles:    agentprofile.NewLoader(source, config.Policies, config.PathEnvironmentAllowlist...),
 	}, nil
+}
+
+// apps resolves the bot logins of the Omnigrex Apps. No login, or a blank
+// one, names no App, so it fails closed.
+func (coordinator *Coordinator) apps(ctx context.Context) ([]string, error) {
+	logins, err := coordinator.config.Apps(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("resolve the bot logins of the Omnigrex Apps: %w", err)
+	}
+	if len(logins) == 0 || slices.ContainsFunc(logins, func(login string) bool { return strings.TrimSpace(login) == "" }) {
+		return nil, fmt.Errorf("the bot logins of the Omnigrex Apps %q are incomplete", logins)
+	}
+	trimmed := make([]string, 0, len(logins))
+	for _, login := range logins {
+		trimmed = append(trimmed, strings.TrimSpace(login))
+	}
+	return trimmed, nil
 }
 
 // credential returns the Developer App's credential of a repository.

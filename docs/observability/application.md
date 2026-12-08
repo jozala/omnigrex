@@ -218,7 +218,7 @@ Layers are `mcp_server` (orchestrator admitted execution including gate waits an
 They are independent populations: server execution may outlive client waiting, and neither counts nor durations should be summed/merged across layers as one population.
 Server recording reuses `mcp.tool.execute` completion without changing admission, authorization, validation, cancellation, detached mutation lifetime, or finalization; pre-admission rejections remain excluded.
 Existing aggregate operation instruments remain intact.
-`KnownMCPToolName(name)` checks the fixed 23-name MCP vocabulary, tested against the authorized catalog; native names are only `read`, `edit`, `write`, `bash`, `grep`, `find`, `ls`.
+`KnownMCPToolName(name)` checks the fixed 24-name MCP vocabulary, tested against the authorized catalog; native names are only `read`, `edit`, `write`, `bash`, `grep`, `find`, `ls`.
 Unknown external/model-supplied names, layers, or outcomes are discarded, not normalized into new series.
 The [live runtime producers](#live-runtime-producers) supply client/native events through the existing live boundary.
 
@@ -273,8 +273,8 @@ VM-root space including `/var/tmp`, host-only Workspace Captures/native log arch
 ### Revised bounded series budget
 
 The existing 596 application series remain compatible.
-This extension adds at most **1202** classic series: 53 authorized layer/tool pairs × (5 counters + 13 histogram series) = 954; two prompt boundaries × 13 = 26; six resources × four statuses = 24; six resources × two usable statuses × 11 allocation histogram series = 132; six filesystem histograms × 11 = 66 (including the live runtime used-byte extension).
-The combined application ceiling is **1798** (596 + 1202), with the existing reviewed **2050 total target** allowing 252 backend metadata series, replacing the preceding 750 target.
+This extension adds at most **1238** classic series: 55 authorized layer/tool pairs (24 MCP tools on the `mcp_server` and `mcp_client` layers, `complete_stage` included, and 7 native tools) × (5 counters + 13 histogram series) = 990; two prompt boundaries × 13 = 26; six resources × four statuses = 24; six resources × two usable statuses × 11 allocation histogram series = 132; six filesystem histograms × 11 = 66 (including the live runtime used-byte extension).
+The combined application ceiling is **1834** (596 + 1238), with the existing reviewed **2050 total target** allowing 216 backend metadata series, replacing the preceding 750 target.
 Executable tests enumerate all combinations and exercise SDK view/filter retention; arbitrary labels remain disallowed.
 Resource identity churn and backend translation can multiply retained series and must be inspected during deployment.
 
@@ -315,7 +315,7 @@ Critical and budget events still use their original serial emitter and rejection
 
 Temporary samples record fixed `tmp`/`run-pi-agent` collection statuses through `RecordStorage`, **without** directory allocation values.
 Filesystem histograms receive actual block capacity, used (`blocks - bfree`), free, available, inode capacity and free inode values, where supported.
-`omnigrex.storage.filesystem.used` is an additional byte histogram with the same storage buckets and no dimensions, adding 11 classic series: together with the current catalog's `assess_human_input` tool (36 series for two layers), the extension ceiling is now 1346 and the application ceiling **1999**, still within the **2050** target (51 metadata allowance).
+`omnigrex.storage.filesystem.used` is an additional byte histogram with the same storage buckets and no dimensions, adding 11 classic series, which the revised bounded series budget above includes.
 Like the prerequisite's capacity histograms, these distributions have no mount/Participant labels and cannot be interpreted as current per-mount gauges or added across collections.
 The two temporary mounts are separate filesystems in the owned Docker and Microsandbox contracts; the runtime never samples host backing directories or configured mount sizes as substitutes.
 Open-but-unlinked allocations remain visible in filesystem usage even though directory listings would miss them.

@@ -30,37 +30,20 @@ import (
 )
 
 // Phase-two plan sections 1, 3.10, 3.13, 6.4 (F1b), and 6.5: after F1b the
-// legacy coordinator is gone and production intake hands normalized events to
-// a coordinator stub that accepts them and produces no effects until V1
-// replaces it; a database with legacy migration history is refused at
-// startup with the fresh-install cutover error.
-//
-// Assumed API, written before it exists:
-//
-//	// WebhookInbox is the PostgreSQL binding of webhook intake: the
-//	// Handler's durable insert boundary and the Processor's inbox.
-//	func (*store.Store) WebhookInbox() store.WebhookInbox
-//	type WebhookInbox interface {
-//		webhook.DeliveryInbox
-//		webhook.Inbox
-//	}
-//	// InertCoordinator is the production webhook.Coordinator between F1b
-//	// and V1, composed by cmd/omnigrex: it durably completes every claimed
-//	// delivery through the inbox and produces no other effect. ApplyPending
-//	// never applies anything.
-//	func webhook.NewInertCoordinator(webhook.Inbox) *webhook.InertCoordinator
-//
-// and migrations.ErrLegacyMigrationHistory (see the migrations package).
+// legacy coordinator is gone, so webhook intake itself creates no Workflow
+// state, and a database with legacy migration history is refused at startup
+// with the fresh-install cutover error.
 
 // unbound-issue-labeled-no-effects: through the real webhook Handler, the
-// PostgreSQL inbox, the real Processor, and the production stub coordinator,
-// labeling an Issue that no Workflow is bound to, with any label (including
-// omnigrex:run), closing it, and reopening it produce no GitHub mutation and
-// no Turn admission. Every delivery is persisted once and completed. The
+// PostgreSQL inbox, and the real Processor, with a coordinator that accepts
+// every event and produces no effect, labeling an Issue with any label
+// (including omnigrex:run), closing it, and reopening it record nothing but
+// intake's own state. Every delivery is persisted once and completed. The
 // only durable state that intake may create is the delivery itself and its
 // normalized event; every other table stays exactly as the clean baseline
-// left it, so no Turn request, Agent Turn, Session, job, or GitHub effect
-// obligation is recorded for later workers to act on.
+// left it, so intake records no Turn request, Agent Turn, Session, job, or
+// GitHub effect obligation for later workers to act on. What the
+// configurable coordinator does with these events is the V1 scenarios'.
 func TestUnboundIssueLabeledProducesNoEffects(t *testing.T) {
 	database, pool := openCleanStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
@@ -71,7 +54,7 @@ func TestUnboundIssueLabeledProducesNoEffects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var coordinator webhook.Coordinator = webhook.NewInertCoordinator(inbox)
+	var coordinator webhook.Coordinator = inertCoordinator{inbox: inbox}
 	processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
 		Coordinator: coordinator, ClaimOwner: "unbound-issue", LeaseDuration: 30 * time.Second,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
@@ -139,12 +122,22 @@ func TestUnboundIssueLabeledProducesNoEffects(t *testing.T) {
 			continue
 		}
 		if count != before[table] {
-			t.Errorf("table %s changed from %d to %d rows: the stub coordinator produced an effect", table, before[table], count)
+			t.Errorf("table %s changed from %d to %d rows: intake produced an effect", table, before[table], count)
 		}
 	}
 	if processed, err := coordinator.ApplyPending(ctx); processed || err != nil {
 		t.Fatalf("ApplyPending() = (%t, %v), want nothing pending and nothing applied", processed, err)
 	}
+}
+
+// inertCoordinator accepts every normalized event and produces no effect:
+// it completes each claimed delivery as ignored.
+type inertCoordinator struct{ inbox webhook.Inbox }
+
+func (inertCoordinator) ApplyPending(context.Context) (bool, error) { return false, nil }
+
+func (coordinator inertCoordinator) Complete(ctx context.Context, claim webhook.Claim, _ webhook.NormalizedEvent, _ json.RawMessage) error {
+	return coordinator.inbox.CompleteIgnored(ctx, claim.DeliveryID, claim.ClaimToken)
 }
 
 // The service refuses to start against a database whose migration history

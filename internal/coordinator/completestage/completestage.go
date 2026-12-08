@@ -53,7 +53,8 @@ type Ports interface {
 	// outcome declared again is returned again. Its failures are
 	// definition.ErrUnknownOutcome, definition.ErrOutcomeNotAuthorized,
 	// definition.ErrOutcomeEvidence, ErrAlreadyDeclared, the fence's
-	// execution.ErrAuthorityLost, or dependency failures.
+	// execution.ErrAuthorityLost, or dependency failures. A record whose
+	// commit outcome is unknown is classified with mcp.OutcomeUnknown.
 	CompleteStage(ctx context.Context, request Request, evidence definition.Evidence) (definition.Declaration, error)
 	// Recorded reads the declaration recorded on the Turn's activation;
 	// found is false when it recorded none.
@@ -89,9 +90,14 @@ func (tool) Definition() mcp.ToolDefinition {
 }
 
 // metadata is the internal coordinator resource of a declaration: the Work
-// Item whose activation it completes.
+// Item whose activation it completes. A live Turn's scope names it as its
+// GitHub WorkflowID, and a recovered Turn's scope as its GitHub Recovery's.
 func metadata(scope mcp.ToolScope) mcp.MutationMetadata {
-	return mcp.MutationMetadata{ExternalService: "omnigrex", ExternalResourceID: mcpgithub.TurnScopeOf(scope).WorkflowID}
+	workItem := mcpgithub.TurnScopeOf(scope).WorkflowID
+	if recovery, recovered := mcpgithub.RecoveryOf(scope); recovered {
+		workItem = recovery.WorkflowID
+	}
+	return mcp.MutationMetadata{ExternalService: "omnigrex", ExternalResourceID: workItem}
 }
 
 func (tool tool) PlanMutation(_ context.Context, invocation mcp.Invocation) (mcp.MutationMetadata, error) {
@@ -208,7 +214,10 @@ func classify(err error) error {
 			return known
 		}
 	}
-	if errors.Is(err, mcp.ErrToolPrecondition) || errors.Is(err, mcp.ErrInvalidInvocation) || errors.Is(err, mcp.ErrToolNotAuthorized) {
+	// A record whose outcome is unknown may have been stored: it stays
+	// unresolved, so the gateway keeps the reservation UNKNOWN for
+	// reconciliation instead of failing it definitely.
+	if mcp.IsOutcomeUnknown(err) || errors.Is(err, mcp.ErrToolPrecondition) || errors.Is(err, mcp.ErrInvalidInvocation) || errors.Is(err, mcp.ErrToolNotAuthorized) {
 		return err
 	}
 	return mcp.ErrToolDependency

@@ -327,6 +327,14 @@ The scenario driver is built in F0a and used by every slice.
   Legacy business assertions are covered by the F0b goldens, and F1b records a reviewed map from each removed assertion to where it now lives.
   V1 then rewires the gates to the configurable coordinator.
   No gate is paused, skipped, or narrowed between F1b and V1.
+  V1 moves the Developer paths that its one Stage expresses: the main-loop Developer, `no-pr-target`, slow bootstrap, the step-budget gates with the limit as the Developer Profile's `max_steps`, and the Developer Turn of the protected-state gate.
+  Each of these Developer Turns that is not stopped by its budget ends with `complete_stage`.
+  The paths that need Stages or tools V1 does not compose stay on the test-only coordinator, unchanged and not narrowed.
+  V2 moves the Reviewer Turns, including the main-loop Reviewer and the `default-branch-refresh` Reviewer.
+  V6 moves the clarification gates, the second Developer Turn of `default-branch-refresh`, and the recovery mode `clarification-restart`.
+  V3 and V7 move the recovery matrix, including `post-publication-cleanup` and `lost-terminal-mutation-response`.
+  `internal/store/testdata/pi-gate-assertion-map.md` records which coordinator drives each path.
+  F2 deletes `internal/store/testcoordinator`.
 - V5 extends webhook normalization in `internal/github/webhook/normalize.go` with `issue_comment` and `push`.
 - V1's Definition loader follows `internal/agentprofile/loader.go`.
 

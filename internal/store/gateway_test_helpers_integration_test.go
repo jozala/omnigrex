@@ -20,7 +20,6 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
-	"github.com/jozala/omnigrex/internal/mcp/toolset"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/turnexecution"
@@ -98,7 +97,7 @@ func fixtureGatewayScope(turn gatewayTurn, head string) gatewayScope {
 // PostgreSQL ledger and ports.
 func openGateway(t *testing.T, backend *mcpgithub.Provider, scope gatewayScope) (*mcp.Gateway, mcp.Registration) {
 	t.Helper()
-	capabilities, err := toolset.Capabilities(backend)
+	capabilities, err := mcptest.Capabilities(backend)
 	if err != nil {
 		t.Fatal(err)
 	}

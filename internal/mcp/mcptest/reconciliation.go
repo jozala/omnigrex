@@ -78,6 +78,9 @@ type Reconciler struct {
 // NewRecoveryReconciler composes the GitHub and clarification groups behind
 // a gateway and binds recovery to their capability hooks.
 func NewRecoveryReconciler(config RecoveryReconcilerConfig) (*Reconciler, error) {
+	if len(config.Policies.Roles()) == 0 {
+		config.Policies = Policies()
+	}
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		ClarificationPublisher: config.ClarificationPublisher, GitHub: config.GitHub, Credentials: config.Credentials,
 		Publisher: &Publisher{}, Publications: config.Publications, Workflow: mcpgithub.LedgerWorkflowMutations{},
@@ -94,11 +97,7 @@ func NewRecoveryReconciler(config RecoveryReconcilerConfig) (*Reconciler, error)
 	if err != nil {
 		return nil, err
 	}
-	policies := config.Policies
-	if len(policies.Roles()) == 0 {
-		policies = role.BuiltinPolicyCatalog()
-	}
-	return &Reconciler{gateway: gateway, policies: policies, ledger: config.Clarifications}, nil
+	return &Reconciler{gateway: gateway, policies: config.Policies, ledger: config.Clarifications}, nil
 }
 
 // NewReconciler composes the GitHub and clarification capability groups

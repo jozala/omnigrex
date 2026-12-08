@@ -20,7 +20,8 @@ GitHub Apps <- trusted MCP capabilities <- scoped gateway <- Pi runtime
 | --- | --- |
 | `cmd/omnigrex/` | Process composition, lifecycle, and operational commands |
 | `internal/store/` | PostgreSQL ledger, jobs, leases, and forward-only migrations from one clean baseline; the PostgreSQL bindings of the execution platform ports, whose tables are keyed by an opaque owner (owner kind and owner id) rather than by Workflow |
-| `internal/github/` | Apps, webhook intake behind a coordinator port, reads, and external mutations; production composes the inert coordinator until the configurable coordinator lands |
+| `internal/github/` | Apps, webhook intake behind a coordinator port, reads, and external mutations |
+| `internal/coordinator/` | The configurable Workflow coordinator: Workflow Definitions (`definition`), the Work Item repositories (`repository`, bound to PostgreSQL in `internal/store`), the `complete_stage` capability (`completestage`), binding, Turn requests, and result consumption |
 | `internal/turnexecution/` | Technical Agent Turn execution: idempotent Turn requests and cancellation, launch, prompt, Session coordination, stop and cleanup, technical result publication and delivery, and startup and periodic fencing of expired or unauthorized Runtime Processes, and reconciliation of the unknown mutations of fenced executions behind neutral ports; `internal/turnexecution/memory` is the neutral memory binding used by tests |
 | `internal/runtime/` | Runtime Profiles, neutral Session coordination (`session`), checked per-launch inputs (`turnlaunch`), the Pi adapter, and backend contracts/implementations |
 | `internal/mcp/` | Generic MCP gateway: transport, authentication, explicit grant enforcement, per-Session mutation serialization, the neutral mutation ledger port, admission and drain, the per-tool hook contract, and the mutation reconciliation hook through which each capability resolves its own unknown mutations |
@@ -36,9 +37,11 @@ Repository code runs without GitHub credentials and reaches business capabilitie
 ## Execution platform and Workflow coordination
 
 The Workflow coordinator decides which Agent Turn should run, interprets its outcome, charges budgets, and chooses continuation.
-The legacy code-defined Workflow coordinator has been removed, and the configurable coordinator has not landed yet.
-Until it does, production composes the inert coordinator (`webhook.NewInertCoordinator`): webhook deliveries are persisted and completed with no effects, and no Turn is admitted.
-A test-only coordinator in `internal/store/testcoordinator` admits Turns under a non-Workflow owner and drives the Pi gates on PostgreSQL.
+The legacy code-defined Workflow coordinator has been removed; production composes the configurable coordinator in `internal/coordinator`.
+It receives normalized webhook events from the webhook Processor, binds an Issue to a repository Workflow by the label `omnigrex:workflow:<name>`, starts an Attempt on the Workflow's Definition snapshot, requests the Turn of the Stage that `workflow.started` activates, records the outcome that the Turn declares through `complete_stage`, and labels the Issue `omnigrex:completed` when the Attempt completes.
+Each Work Item is the platform owner (kind `coordinator`) of all its Participants, and its Work Items, Attempts, activations, Participants, and Definition snapshots are stored in coordinator tables of the clean baseline.
+On this branch it composes one agent Stage per Workflow; review Stages, actions, Human Handoff, CI gates, human triggers, and clarification are not available on this branch.
+A test-only coordinator in `internal/store/testcoordinator` admits Turns under a non-Workflow owner and drives the Pi gate paths that need those capabilities, until the slices that compose them land.
 The execution platform in `internal/turnexecution` runs an already-authorized Agent Turn and reports technical facts; it never selects a Stage, reduces a Workflow, or starts another Turn because a result was unsuccessful.
 The platform, `internal/runtime/session`, the Pi adapter, and the generic MCP gateway do not import a coordinator, the concrete Store, GitHub clients, Role Policy, or application Profile and instruction composition; dependency tests in `internal/runtime/execution` enforce this.
 Composition in `cmd/omnigrex` binds their neutral ports to PostgreSQL adapters in `internal/store`, and tests bind them to the memory bindings.

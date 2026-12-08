@@ -8,7 +8,7 @@ Publish one Profile for each invoked Workflow Role as a direct lowercase `*.md` 
 Development uses `DEVELOPER` and `REVIEWER`.
 [Planning](../users/planning.md) was removed with the legacy coordinator, so a `PLANNER` Profile is not used on this revision.
 The filename is arbitrary; front matter defines Profile identity and Role.
-Selection requires exactly one discovered Profile for a Role and rejects ambiguous selection for that Role; the configurable coordinator that selects Profiles for Turns is not available on this branch.
+A Workflow Stage names the Profile of its Turns, and the coordinator reads that Profile at the commit of the Attempt's Definition snapshot.
 Doctor validates the configured Profiles and requires Developer/Reviewer Profiles, but permits an absent optional Planner Profile.
 
 A Developer Profile can start with:
@@ -74,5 +74,5 @@ Next: [Repository skills](repository-skills.md).
 ## Set a per-Turn safety ceiling
 
 Use optional `max_steps: 100` in Profile front matter, or `max_steps: unlimited` to override a finite operator fallback.
-Omission inherits the operator setting when the coordinator admits an Agent Turn; that coordinator is not available on this branch.
+Omission inherits the operator setting when the coordinator requests an Agent Turn, which fixes the budget in the Turn request.
 See [Agent Turn step budgets](../reference/agent-step-budgets.md) for the reserved tool-free summary, validation bounds, lifecycle, and diagnostics.

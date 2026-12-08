@@ -88,15 +88,25 @@
 //		// a change that breaks an invariant of the aggregate is ErrInvalid.
 //		Save(ctx context.Context, item WorkItem) (WorkItem, error)
 //		// SaveFenced is Save while fence, a live Turn execution's
-//		// authority, still validates (review fix C2). The fence is
-//		// validated atomically with the write: a fence that does not
-//		// validate stores nothing and its error is returned.
+//		// authority, still holds (review fix C2). The authority is
+//		// re-checked atomically with the write: an authority that no
+//		// longer holds stores nothing, and its error wraps
+//		// execution.ErrAuthorityLost.
 //		SaveFenced(ctx context.Context, item WorkItem, fence execution.AuthorityFence) (WorkItem, error)
 //	}
 //
 // Implementations may add fields and methods; the suite only relies on these.
 // The invariants are enforced by the repository itself, not only by its
 // caller, so that the memory and PostgreSQL bindings agree on them.
+//
+// A binding under test is a Binding (V1 PostgreSQL part): Open returns its
+// empty repositories, and Execution returns the authority of a live Turn
+// execution of the execution platform that the binding's SaveFenced
+// re-checks, with lose, which makes that execution lose its authority as the
+// platform records it. A binding that validates the fence under the same
+// lock as its write, as the memory binding does, uses ControlledExecution; a
+// durable binding returns the real fence of a claimed Turn of its platform,
+// and lose expires that Turn's lease.
 package repositorytest
 
 import (
@@ -119,11 +129,35 @@ import (
 // when the test ends.
 type Open func(t *testing.T) repository.Repositories
 
+// Execution returns the authority of a live Turn execution that the
+// SaveFenced of repositories, which Open returned for the same test,
+// re-checks, and lose, which makes that execution lose its authority the way
+// the execution platform records it.
+type Execution func(t *testing.T, repositories repository.Repositories) (fence execution.AuthorityFence, lose func())
+
+// Binding is the implementation under test.
+type Binding struct {
+	Open      Open
+	Execution Execution
+}
+
 // Run runs every conformance test of the coordinator repositories against
-// the implementation that open returns.
-func Run(t *testing.T, open Open) {
-	t.Run("DefinitionSnapshots", func(t *testing.T) { RunDefinitionSnapshots(t, open) })
-	t.Run("WorkItems", func(t *testing.T) { RunWorkItems(t, open) })
+// binding.
+func Run(t *testing.T, binding Binding) {
+	t.Run("DefinitionSnapshots", func(t *testing.T) { RunDefinitionSnapshots(t, binding.Open) })
+	t.Run("WorkItems", func(t *testing.T) { RunWorkItems(t, binding) })
+}
+
+// ControlledExecution is the Execution of a binding that validates the fence
+// under the same lock as its write: a fence whose Validate the test controls,
+// which lose makes fail with execution.ErrAuthorityLost.
+func ControlledExecution(*testing.T, repository.Repositories) (execution.AuthorityFence, func()) {
+	controlled := &fence{}
+	return controlled, func() {
+		controlled.mutex.Lock()
+		defer controlled.mutex.Unlock()
+		controlled.err = fmt.Errorf("lease expired: %w", execution.ErrAuthorityLost)
+	}
 }
 
 // RunDefinitionSnapshots runs the conformance tests of DefinitionSnapshots.
@@ -211,7 +245,8 @@ func RunDefinitionSnapshots(t *testing.T, open Open) {
 }
 
 // RunWorkItems runs the conformance tests of WorkItems.
-func RunWorkItems(t *testing.T, open Open) {
+func RunWorkItems(t *testing.T, binding Binding) {
+	open := binding.Open
 	t.Run("CreateAndGet", func(t *testing.T) {
 		repositories := open(t)
 		created, err := repositories.WorkItems.Create(t.Context(), newWorkItem("work-item-1", "x"))
@@ -418,12 +453,13 @@ func RunWorkItems(t *testing.T, open Open) {
 		}
 		wantWorkItem(t, "Get() after callers changed their copies", again, want)
 	})
-	runWorkItemInvariants(t, open)
+	runWorkItemInvariants(t, binding)
 }
 
 // runWorkItemInvariants checks that Save rejects every change that breaks an
 // invariant of the aggregate with ErrInvalid and stores nothing.
-func runWorkItemInvariants(t *testing.T, open Open) {
+func runWorkItemInvariants(t *testing.T, binding Binding) {
+	open := binding.Open
 	for _, tc := range []struct {
 		name string
 		// start is the stored aggregate the change applies to.
@@ -553,7 +589,7 @@ func runWorkItemInvariants(t *testing.T, open Open) {
 			wantWorkItem(t, "Get() after a rejected Save()", got, before)
 		})
 	}
-	runFencedSaves(t, open)
+	runFencedSaves(t, binding)
 	// The positive counterparts: a new Attempt may start after a completed
 	// one, keeping the Participants and their Sessions across Attempts (Q22).
 	t.Run("SaveAcceptsANewAttemptAfterACompletedOne", func(t *testing.T) {
@@ -757,12 +793,11 @@ func equalOrEmpty[T any](got, want []T) bool {
 	return true
 }
 
-// fence is a Turn execution's authority whose validation the test controls
-// and counts.
+// fence is a Turn execution's authority whose validation the test controls:
+// the fence of ControlledExecution.
 type fence struct {
-	mutex       sync.Mutex
-	err         error
-	validations int
+	mutex sync.Mutex
+	err   error
 }
 
 func (fence *fence) Authority() execution.TurnAuthority {
@@ -772,25 +807,21 @@ func (fence *fence) Authority() execution.TurnAuthority {
 func (fence *fence) Validate(context.Context) error {
 	fence.mutex.Lock()
 	defer fence.mutex.Unlock()
-	fence.validations++
 	return fence.err
-}
-
-func (fence *fence) validated() int {
-	fence.mutex.Lock()
-	defer fence.mutex.Unlock()
-	return fence.validations
 }
 
 // runFencedSaves checks SaveFenced: a write fenced by a live execution's
 // authority, which an execution that lost its lease can no longer make
-// (review fix C2).
-func runFencedSaves(t *testing.T, open Open) {
+// (review fix C2). The authority is the binding's own (V1 PostgreSQL part):
+// a durable binding re-checks its platform's durable authority state, so a
+// fence that only reports itself valid would prove nothing.
+func runFencedSaves(t *testing.T, binding Binding) {
+	open := binding.Open
 	t.Run("SaveFencedStoresWhileTheFenceHolds", func(t *testing.T) {
 		repositories := open(t)
 		item := activeAttempt(repositories, t, create(t, repositories, "work-item-1"))
 		declare(&item.Attempts[0].Activations[0])
-		live := &fence{}
+		live, _ := binding.Execution(t, repositories)
 		stored, err := repositories.WorkItems.SaveFenced(t.Context(), item, live)
 		if err != nil {
 			t.Fatalf("SaveFenced() error = %v", err)
@@ -798,9 +829,6 @@ func runFencedSaves(t *testing.T, open Open) {
 		want := item
 		want.Revision = item.Revision + 1
 		wantWorkItem(t, "SaveFenced()", stored, want)
-		if live.validated() == 0 {
-			t.Error("SaveFenced() stored without validating the fence")
-		}
 		got, err := repositories.WorkItems.Get(t.Context(), item.ID)
 		if err != nil {
 			t.Fatal(err)
@@ -812,7 +840,8 @@ func runFencedSaves(t *testing.T, open Open) {
 		item := activeAttempt(repositories, t, create(t, repositories, "work-item-1"))
 		before := cloneWorkItem(item)
 		declare(&item.Attempts[0].Activations[0])
-		lost := &fence{err: fmt.Errorf("lease expired: %w", execution.ErrAuthorityLost)}
+		lost, lose := binding.Execution(t, repositories)
+		lose()
 		if _, err := repositories.WorkItems.SaveFenced(t.Context(), item, lost); !errors.Is(err, execution.ErrAuthorityLost) {
 			t.Fatalf("SaveFenced() error = %v, want the fence's ErrAuthorityLost", err)
 		}
@@ -825,15 +854,16 @@ func runFencedSaves(t *testing.T, open Open) {
 	t.Run("SaveFencedKeepsTheRulesOfSave", func(t *testing.T) {
 		repositories := open(t)
 		item := activeAttempt(repositories, t, create(t, repositories, "work-item-1"))
+		live, _ := binding.Execution(t, repositories)
 		stale := cloneWorkItem(item)
 		stale.Revision--
 		declare(&stale.Attempts[0].Activations[0])
-		if _, err := repositories.WorkItems.SaveFenced(t.Context(), stale, &fence{}); !errors.Is(err, repository.ErrStale) {
+		if _, err := repositories.WorkItems.SaveFenced(t.Context(), stale, live); !errors.Is(err, repository.ErrStale) {
 			t.Errorf("SaveFenced() of a stale revision error = %v, want ErrStale", err)
 		}
 		invalid := cloneWorkItem(item)
 		invalid.Attempts[0].Activations[0].Outcome = "published"
-		if _, err := repositories.WorkItems.SaveFenced(t.Context(), invalid, &fence{}); !errors.Is(err, repository.ErrInvalid) {
+		if _, err := repositories.WorkItems.SaveFenced(t.Context(), invalid, live); !errors.Is(err, repository.ErrInvalid) {
 			t.Errorf("SaveFenced() of a declaration without its operation error = %v, want ErrInvalid", err)
 		}
 		got, err := repositories.WorkItems.Get(t.Context(), item.ID)

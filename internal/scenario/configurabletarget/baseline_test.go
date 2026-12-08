@@ -51,7 +51,6 @@ import (
 	"slices"
 	"testing"
 
-	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
@@ -112,18 +111,21 @@ func baselineScenario(t *testing.T, name string) scenario.Scenario {
 	return scenario.Scenario{}
 }
 
-// TestV1Baseline plays V1's baseline scenarios on the memory target. Each
-// first passes V1's own checks and is then compared with its legacy golden
-// under the reviewed scope rules of parity_test.go.
+// TestV1Baseline plays V1's baseline scenarios on every target (memory,
+// and postgres in the integration tier). Each first passes V1's own checks
+// and is then compared with its legacy golden under the reviewed scope rules
+// of parity_test.go.
 func TestV1Baseline(t *testing.T) {
 	for name, check := range map[string]func(*testing.T, *scenario.Run){
 		"activation-to-pr":           checkActivationToPR,
 		"duplicate-binding-delivery": checkDuplicateBindingDelivery,
 	} {
 		t.Run(name, func(t *testing.T) {
-			run := scenario.Play(t, baselineScenario(t, name), observed(t, repositorymemory.New()))
-			check(t, run)
-			compareWithLegacyGolden(t, name, run.Transcript())
+			onTargets(t, func(t *testing.T, target newTarget) {
+				run := scenario.Play(t, baselineScenario(t, name), observedOn(t, target))
+				check(t, run)
+				compareWithLegacyGolden(t, name, run.Transcript())
+			})
 		})
 	}
 }

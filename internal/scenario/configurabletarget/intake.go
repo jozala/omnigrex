@@ -47,11 +47,10 @@ func (observed *Intake) failed(failure PermanentFailure) {
 // a permanent one ends it, recorded in observed as the durable inbox records
 // it failed.
 type intake struct {
-	mutex    sync.Mutex
-	queued   []webhook.Claim
-	claims   map[string]webhook.Claim // the held claims by delivery ID
-	claimed  int
-	observed *Intake
+	mutex   sync.Mutex
+	queued  []webhook.Claim
+	claims  map[string]webhook.Claim // the held claims by delivery ID
+	claimed int
 }
 
 var _ webhook.Inbox = (*intake)(nil)
@@ -94,9 +93,39 @@ func (intake *intake) AcknowledgeFailure(_ context.Context, deliveryID, claimTok
 	delete(intake.claims, deliveryID)
 	if retryable {
 		intake.queued = append(intake.queued, webhook.Claim{Delivery: claim.Delivery, AttemptCount: attemptCount + 1})
-		return nil
 	}
-	intake.observed.failed(PermanentFailure{DeliveryID: deliveryID, Event: claim.EventName, Action: claim.Action, Cause: failureText(cause)})
+	return nil
+}
+
+// observingInbox is a target's webhook inbox that records in observed every
+// delivery it fails permanently, as the durable inbox records it failed.
+type observingInbox struct {
+	Inbox
+	observed *Intake
+
+	mutex  sync.Mutex
+	claims map[string]webhook.Claim // the claimed deliveries by delivery ID
+}
+
+func (inbox *observingInbox) ClaimDelivery(ctx context.Context, owner string, lease time.Duration) (*webhook.Claim, error) {
+	claim, err := inbox.Inbox.ClaimDelivery(ctx, owner, lease)
+	if err != nil || claim == nil {
+		return claim, err
+	}
+	inbox.mutex.Lock()
+	inbox.claims[claim.DeliveryID] = *claim
+	inbox.mutex.Unlock()
+	return claim, nil
+}
+
+func (inbox *observingInbox) AcknowledgeFailure(ctx context.Context, deliveryID, claimToken string, attemptCount int, cause error, retryable bool, delay time.Duration) error {
+	if err := inbox.Inbox.AcknowledgeFailure(ctx, deliveryID, claimToken, attemptCount, cause, retryable, delay); err != nil || retryable {
+		return err
+	}
+	inbox.mutex.Lock()
+	claim := inbox.claims[deliveryID]
+	inbox.mutex.Unlock()
+	inbox.observed.failed(PermanentFailure{DeliveryID: deliveryID, Event: claim.EventName, Action: claim.Action, Cause: failureText(cause)})
 	return nil
 }
 

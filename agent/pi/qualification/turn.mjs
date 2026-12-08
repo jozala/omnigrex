@@ -19,14 +19,35 @@ try {
     const data = JSON.parse(body);
     if (request.headers.authorization !== 'Bearer workflow-only-provider-key') throw new Error('fixture auth mismatch');
     const userIndex = data.messages.findLastIndex(m => m.role === 'user');
-    const envelope = JSON.parse(text(data.messages[userIndex].content));
-    if (!envelope.agent_turn_id || !envelope.agent_session_id) throw new Error('missing production envelope');
+    const prompt = text(data.messages[userIndex].content);
+    // The gate names the Turn only in a fault mode, whose environment it
+    // rebinds; without a fault mode the Turn runs with exactly the
+    // environment production binds.
+    const named = process.env.OMNIGREX_PI_WORKFLOW_TURN;
+    // The configurable coordinator renders the plain-text prompt of a Stage,
+    // which names its outcomes; the test coordinator renders the JSON envelope.
+    const stage = prompt.startsWith('Work on Stage ');
+    const envelope = stage ? {} : JSON.parse(prompt);
+    if (stage && !prompt.includes('\n- published (change_proposal_published)\n')) throw new Error('missing Stage outcomes');
+    if (!stage && (!envelope.agent_turn_id || !envelope.agent_session_id)) throw new Error('missing production envelope');
+    if (!stage && named !== undefined && envelope.agent_turn_id !== named) throw new Error('Turn identity mismatch');
     const tools = '/home/omnigrex/.local/share/omnigrex-tool-data';
-    const expectedPaths = { TMPDIR: `${tools}/turn/${envelope.agent_turn_id}/build-tmp`, GOTMPDIR: `${tools}/turn/${envelope.agent_turn_id}/build-tmp`, GOCACHE: `${tools}/assignment/go-build-cache`, GOPATH: `${tools}/assignment/go-modules` };
+    // A Stage prompt names no Turn: unless the gate named it, the Turn-scoped
+    // paths must name one Turn directory, whose binding to the Turn's identity
+    // the launcher and workspace tests prove.
+    const scoped = new RegExp(`^${tools.replaceAll(".", "\\.")}/turn/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/build-tmp$`).exec(process.env.TMPDIR ?? '')?.[1];
+    const turnID = stage ? (named ?? scoped) : envelope.agent_turn_id;
+    if (!turnID) throw new Error('Turn identity mismatch');
+    const expectedPaths = { TMPDIR: `${tools}/turn/${turnID}/build-tmp`, GOTMPDIR: `${tools}/turn/${turnID}/build-tmp`, GOCACHE: `${tools}/assignment/go-build-cache`, GOPATH: `${tools}/assignment/go-modules` };
     for (const [name, path] of Object.entries(expectedPaths)) {
       if (process.env[name] !== path || !(await stat(path)).isDirectory()) throw new Error('admitted disk-backed path was not preserved');
     }
-    const role = envelope.triggering_event.role;
+    // The V1 coordinator drives only the Developer's Stage.
+    const role = stage ? 'DEVELOPER' : envelope.triggering_event.role;
+    // A Stage ends by declaring its outcome; a test coordinator Turn hands off for review.
+    const complete = (operation_id, summary) => stage
+      ? ['omnigrex_complete_stage', { operation_id, outcome: 'published', summary }]
+      : ['omnigrex_request_review', { operation_id, summary }];
     if (['restart-during-prompt', 'lost-transport', 'lease-expiry', 'cleanup-failure'].includes(fault)) return;
     if (fault === 'runtime-exit-137') { process.exit(137); }
     if (fault === 'resource-exhaustion') {
@@ -157,7 +178,7 @@ try {
         if (step - fetched < calls.length) ({ name, args } = calls[step - fetched]());
       }
     } else if (fault === 'no-pr-target') {
-      if (envelope.schema_version !== 2 || envelope.triggering_event.turn_purpose !== 'INITIAL_DEVELOPMENT' || role !== 'DEVELOPER' || envelope.pull_request_context?.status !== 'none' || envelope.pull_request_number !== undefined) throw new Error('missing explicit initial absence');
+      if (!stage && (envelope.schema_version !== 2 || envelope.triggering_event.turn_purpose !== 'INITIAL_DEVELOPMENT' || role !== 'DEVELOPER' || envelope.pull_request_context?.status !== 'none' || envelope.pull_request_number !== undefined)) throw new Error('missing explicit initial absence');
       const reads = ['get_pull_request','list_pull_request_reviews','list_review_threads','get_handoff'];
       for (let i=0; i<Math.min(step,4); i++) {
         if (result(i)?.status !== 'no_pr_target') throw new Error('absence was not a successful scoped response');
@@ -172,7 +193,7 @@ try {
       }
       if (step === 11) {
         if (result(7).number !== result(6).number || result(8).head_sha !== result(5).head || result(9).head_sha !== result(5).head || result(10) !== null) throw new Error('post-open observations disagree');
-        name='omnigrex_request_review'; args={operation_id:'controlled-handoff',summary:'Validated explicit absence and post-open scoped reads.'};
+        [name, args] = complete('controlled-handoff', 'Validated explicit absence and post-open scoped reads.');
       }
     } else if (fault === 'long-idle') {
       // A long retained transcript without any tool: the source Session of the refresh gate.
@@ -201,7 +222,10 @@ try {
       if (step === 0) { name = 'bash'; args = { command: "printf 'one\\n' > feature.txt; git add feature.txt; git commit -m 'Add first change'; printf 'two\\n' >> feature.txt; git add feature.txt; git commit -m 'Complete change'" }; }
       if (step === 1) { name = 'omnigrex_publish_changes'; args = { operation_id: 'controlled-publish' }; }
       if (step === 2) { name = 'omnigrex_open_pr'; args = { operation_id: 'controlled-open', title: 'Controlled Pi Change Proposal', body: 'Ready for review.' }; }
-      if (step === 3) { name = 'omnigrex_request_review'; args = { operation_id: 'controlled-handoff', head_sha: result(1).head_sha, summary: 'Two committed changes are ready for review.' }; }
+      if (step === 3) {
+        [name, args] = complete('controlled-handoff', 'Two committed changes are ready for review.');
+        if (!stage) args.head_sha = result(1).head_sha;
+      }
     } else if (role === 'REVIEWER') {
       if (step === 0) { name = 'omnigrex_get_check_runs'; args = {}; }
       if (step === 1) {

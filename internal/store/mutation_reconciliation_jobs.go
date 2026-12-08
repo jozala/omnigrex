@@ -98,7 +98,9 @@ func (job *mutationReconciliationJob) Recovery(ctx context.Context, reservation 
 		return mcp.MutationRecovery{}, errors.New("mutation reconciliation order is invalid")
 	}
 	job.previous = mutation.InvocationNumber
-	return job.recoveries.Recovery(ctx, job.recovered, publicationRecord(mutation).MutationReservation)
+	recovered := job.recovered
+	recovered.Publication = publicationRecord(mutation)
+	return job.recoveries.Recovery(ctx, recovered, recovered.Publication.MutationReservation)
 }
 
 func (job *mutationReconciliationJob) RecordOutcome(ctx context.Context, id string, reconciled mcp.MutationReconciliation) error {

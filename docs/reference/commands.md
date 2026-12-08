@@ -55,6 +55,16 @@ Never run them against active retained state.
 Use the complete [export procedure](../operators/backup.md#supplemental-session-exports) and [restore procedure](../operators/restore.md#restore-a-supplemental-session-export), including staging and matching ledger requirements.
 Participant-only archives are supplemental and omit PostgreSQL/protected captures.
 
+## workflow-schema
+
+```sh
+docker compose exec orchestrator /usr/local/bin/omnigrex workflow-schema > workflow-definition.schema.json
+```
+
+Writes the published JSON Schema (draft 2020-12) of Workflow Definition format version 1 to standard output.
+The coordinator validates every `.omnigrex/workflows/<name>.yaml` against this same schema, generated from the same registries, so the two cannot drift.
+It reads no configuration and takes no arguments; it returns 0 on success and 2 for any argument.
+
 ## pi-diagnostic
 
 The [source-checkout procedure](../contributors/runtime-qualification.md#pi-protocol-diagnostic) builds and provisions the disposable image before running this command.

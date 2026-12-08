@@ -20,9 +20,10 @@ import (
 	mobyclient "github.com/moby/moby/client"
 )
 
-// Phase-two plan section 6.6: the protected-state gate runs on the test
-// coordinator's owner (see pi_workflow_integration_test.go). The source
-// Turn's business outcome is not asserted here; only retained state is.
+// Phase-two plan section 6.6: the protected-state gate runs on the
+// Developer Participant of the configurable coordinator (see
+// pi_gate_coordinator_integration_test.go). The source Turn's business
+// outcome is not asserted here; only retained state is.
 func TestPiProtectedStateRecovery(t *testing.T) {
 	f := newPiWorkflowFixture(t, "")
 	turn := f.submit(t, "developer", "INITIAL_DEVELOPMENT")

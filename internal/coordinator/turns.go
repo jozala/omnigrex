@@ -23,13 +23,16 @@ import (
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/runtime/session"
 	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
+	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
 // Turn is the logical intent of one agent Stage Turn request: references to
 // the Work Item, its Attempt and activation, the Stage with its Agent
-// Profile and Role, and the Stage's input sources. Every content the Turn
-// launches with is read from these references at launch.
+// Profile and Role, the Stage's input sources, and the step budget resolved
+// when the Turn was requested. Every content the Turn launches with is read
+// from these references at launch; the budget is fixed in the request, so a
+// changed operator fallback never changes an admitted Turn.
 type Turn struct {
 	WorkItem   string     `json:"work_item"`
 	Workflow   string     `json:"workflow"`
@@ -41,6 +44,9 @@ type Turn struct {
 	Repository Repository `json:"repository"`
 	Issue      Issue      `json:"issue"`
 	Inputs     []string   `json:"inputs"`
+	// StepBudget is the Agent Profile's max_steps, or the operator's
+	// fallback when the Profile omits it.
+	StepBudget stepbudget.Limit `json:"step_budget"`
 }
 
 // DecodeTurn decodes the intent of a Turn request the coordinator submitted.
@@ -149,13 +155,14 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 	if err != nil {
 		return err
 	}
-	if err := coordinator.config.Sessions.ProvisionSession(ctx, participant.ID, participant.SessionID); err != nil {
+	if err := coordinator.config.Sessions.ProvisionSession(ctx, ParticipantSession{WorkItem: item.ID, Participant: participant.ID, Session: participant.SessionID}); err != nil {
 		return fmt.Errorf("provision the Agent Session of Participant %s: %w", participant.ID, err)
 	}
 	intent, err := json.Marshal(Turn{
 		WorkItem: item.ID, Workflow: item.Workflow, Attempt: attempt.Number, Activation: state.activation.ID,
 		Stage: state.stage.Name(), Profile: string(profile.Name()), Role: profile.Role(),
 		Repository: reference.Repository, Issue: reference.Issue, Inputs: state.stage.Inputs(),
+		StepBudget: stepbudget.Resolve(profile.MaxSteps(), coordinator.config.StepBudget),
 	})
 	if err != nil {
 		return err
@@ -178,6 +185,10 @@ type ClaimedTurn struct {
 	Runtime runtimeprofile.Binding
 	// Ledger is the registration-bound mutation ledger of the execution.
 	Ledger mcp.Ledger
+	// Ports is the platform's capability view of Ledger, which backs the
+	// GitHub group's publication-bound reads, snapshot installation, review
+	// history, and replay sources; nil on a platform that serves none.
+	Ports mcp.TurnPorts
 	// Session is a fenced read of the current durable Session.
 	Session func(context.Context) (session.Record, error)
 }
@@ -242,8 +253,9 @@ func (application *application) Prerequisites(ctx context.Context, redact func(s
 
 // Launch revalidates the Turn against the Work Item: its activation must
 // still be active with this request, and its Participant's Session must be
-// the claimed one. It resolves the Stage from the Attempt's snapshot and the
-// Agent Profile from the snapshot's commit.
+// the claimed one. It resolves the Stage from the Attempt's snapshot, and the
+// Agent Profile and the repository Turn configuration from the snapshot's
+// commit.
 func (application *application) Launch(ctx context.Context) (turnexecution.LaunchIntent, error) {
 	coordinator, turn := application.coordinator, application.turn
 	state, err := coordinator.activation(ctx, turn.WorkItem, func(activation repository.Activation) bool { return activation.ID == turn.Activation })
@@ -270,12 +282,22 @@ func (application *application) Launch(ctx context.Context) (turnexecution.Launc
 	if profile.Role() != turn.Role {
 		return turnexecution.LaunchIntent{}, fmt.Errorf("%w: the Agent Profile %s no longer serves Role %s", turnexecution.ErrRuntimeBinding, turn.Profile, turn.Role)
 	}
+	configuration, err := coordinator.profiles.TurnConfiguration(ctx, credential, turn.Repository.Owner, turn.Repository.Name, state.attempt.SourceCommit)
+	if err != nil {
+		return turnexecution.LaunchIntent{}, fmt.Errorf("load the Turn configuration at %s: %w", state.attempt.SourceCommit, err)
+	}
+	budget := turn.StepBudget
+	configuration.StepBudget = &budget
+	encoded, err := json.Marshal(configuration)
+	if err != nil {
+		return turnexecution.LaunchIntent{}, err
+	}
 	application.mutex.Lock()
 	application.launch = &launchState{profile: profile, policy: policy, stage: state.stage}
 	application.mutex.Unlock()
 	return turnexecution.LaunchIntent{
 		Key: application.claimed.Key, Runtime: application.claimed.Runtime, SessionRuntime: application.claimed.Runtime,
-		Session: record, DiscardWorkspace: policy.DiscardWorkspace, Hooks: hooks{application: application},
+		Session: record, TurnConfiguration: encoded, DiscardWorkspace: policy.DiscardWorkspace, Hooks: hooks{application: application},
 	}, nil
 }
 
@@ -355,7 +377,9 @@ func (hooks hooks) RegisterCapabilities(expiresAt time.Time) (turnexecution.Capa
 			Issue:      mcpgithub.IssueScope{ID: turn.Issue.ID, Number: turn.Issue.Number},
 			Branch:     turn.branch(), DefaultBranch: defaultBranch, HeadSHA: revision, TurnCreatedAt: coordinator.config.Now(),
 		},
-		Ports: turnPorts{fence: application.claimed.Ledger, coordinator: coordinator, turn: turn, requestID: application.claimed.Request.ID},
+		Ports: turnPorts{
+			fence: application.claimed.Ledger, platform: application.claimed.Ports, coordinator: coordinator, turn: turn, requestID: application.claimed.Request.ID,
+		},
 	})
 	return turnexecution.CapabilityRegistration{Registration: registration, Grant: grant}, err
 }
@@ -387,15 +411,65 @@ func (hooks hooks) Materialize(_ context.Context, materialization turnexecution.
 
 // turnPorts are the registration-bound ports of one Turn. fence is the
 // authority of the Turn's execution, which fences every record the Turn's
-// tools make.
+// tools make; platform is the execution platform's capability view of the
+// Turn's ledger, through which the GitHub group reads what the execution
+// published.
 type turnPorts struct {
 	fence       execution.AuthorityFence
+	platform    mcp.TurnPorts
 	coordinator *Coordinator
 	turn        Turn
 	requestID   string
 }
 
+var (
+	_ mcpgithub.PublicationReadPorts      = turnPorts{}
+	_ mcpgithub.SnapshotInstallationPorts = turnPorts{}
+	_ mcpgithub.ReviewHistoryPorts        = turnPorts{}
+	_ mcpgithub.ReplaySourcePorts         = turnPorts{}
+)
+
 func (ports turnPorts) Authority() execution.TurnAuthority { return ports.fence.Authority() }
+
+// ListPublicationReads returns the execution's publication evidence from the
+// platform; a platform that keeps none serves no publication-bound read.
+func (ports turnPorts) ListPublicationReads(ctx context.Context, includeReplays bool) ([]mcpgithub.PublicationRecord, error) {
+	reads, ok := ports.platform.(mcpgithub.PublicationReadPorts)
+	if !ok {
+		return nil, mcp.ErrToolDependency
+	}
+	return reads.ListPublicationReads(ctx, includeReplays)
+}
+
+// WithSnapshotInstallationFence holds the execution's live authority on the
+// platform while a default-branch snapshot is installed.
+func (ports turnPorts) WithSnapshotInstallationFence(ctx context.Context, key execution.Key, apply func(context.Context) error) error {
+	fence, ok := ports.platform.(mcpgithub.SnapshotInstallationPorts)
+	if !ok {
+		return mcp.ErrToolDependency
+	}
+	return fence.WithSnapshotInstallationFence(ctx, key, apply)
+}
+
+// HasPriorSuccessfulReview reports from the platform whether the Turn
+// already submitted a review.
+func (ports turnPorts) HasPriorSuccessfulReview(ctx context.Context) (bool, error) {
+	history, ok := ports.platform.(mcpgithub.ReviewHistoryPorts)
+	if !ok {
+		return false, mcp.ErrToolDependency
+	}
+	return history.HasPriorSuccessfulReview(ctx)
+}
+
+// ReplaySource returns the publication record of a reservation that the
+// platform's ledger returned to this registration.
+func (ports turnPorts) ReplaySource(id string) (mcpgithub.PublicationRecord, bool) {
+	sources, ok := ports.platform.(mcpgithub.ReplaySourcePorts)
+	if !ok {
+		return mcpgithub.PublicationRecord{}, false
+	}
+	return sources.ReplaySource(id)
+}
 
 func (ports turnPorts) RecordProposedPublicationTip(ctx context.Context, mutationID, tip string) error {
 	return ports.coordinator.config.Publications.RecordProposedPublicationTip(ctx, ports.fence.Authority().Key, mutationID, tip)
@@ -430,6 +504,10 @@ func (ports turnPorts) CompleteStage(ctx context.Context, request completestage.
 		state.activation.OutcomeSummary, state.activation.OutcomeOperation = request.Summary, request.OperationID
 		if _, err := ports.coordinator.config.Repositories.WorkItems.SaveFenced(ctx, state.item, ports.fence); errors.Is(err, repository.ErrStale) {
 			continue
+		} else if errors.Is(err, repository.ErrOutcomeUnknown) {
+			// The declaration may have been recorded: it stays unresolved
+			// for reconciliation, which reads the record.
+			return definition.Declaration{}, mcp.OutcomeUnknown(fmt.Errorf("record the declared outcome: %w", err))
 		} else if err != nil {
 			return definition.Declaration{}, fmt.Errorf("record the declared outcome: %w", err)
 		}
@@ -441,11 +519,27 @@ func (ports turnPorts) CompleteStage(ctx context.Context, request completestage.
 // Recorded reads the declaration recorded on the Turn's activation, which
 // reconciles a complete_stage operation of a lost execution.
 func (ports turnPorts) Recorded(ctx context.Context) (completestage.Recorded, bool, error) {
-	state, err := ports.activation(ctx)
+	return ports.coordinator.recorded(ctx, ports.turn, ports.requestID)
+}
+
+// activation reads the Turn's activation.
+func (ports turnPorts) activation(ctx context.Context) (activationState, error) {
+	return ports.coordinator.turnActivation(ctx, ports.turn)
+}
+
+// turnActivation reads the activation of turn.
+func (coordinator *Coordinator) turnActivation(ctx context.Context, turn Turn) (activationState, error) {
+	return coordinator.activation(ctx, turn.WorkItem, func(activation repository.Activation) bool { return activation.ID == turn.Activation })
+}
+
+// recorded reads the declaration that the Turn request requestID recorded
+// on the activation of turn.
+func (coordinator *Coordinator) recorded(ctx context.Context, turn Turn, requestID string) (completestage.Recorded, bool, error) {
+	state, err := coordinator.turnActivation(ctx, turn)
 	if err != nil {
 		return completestage.Recorded{}, false, err
 	}
-	if state.activation.TurnRequestID != ports.requestID || state.activation.Outcome == "" {
+	if state.activation.TurnRequestID != requestID || state.activation.Outcome == "" {
 		return completestage.Recorded{}, false, nil
 	}
 	declaration, err := declared(state.stage, *state.activation)
@@ -453,11 +547,6 @@ func (ports turnPorts) Recorded(ctx context.Context) (completestage.Recorded, bo
 		return completestage.Recorded{}, false, err
 	}
 	return completestage.Recorded{Declaration: declaration, Summary: state.activation.OutcomeSummary, OperationID: state.activation.OutcomeOperation}, true, nil
-}
-
-// activation reads the Turn's activation.
-func (ports turnPorts) activation(ctx context.Context) (activationState, error) {
-	return ports.coordinator.activation(ctx, ports.turn.WorkItem, func(activation repository.Activation) bool { return activation.ID == ports.turn.Activation })
 }
 
 // declared is the declaration recorded on an activation of stage.

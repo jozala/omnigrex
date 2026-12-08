@@ -17,6 +17,11 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/repository/repositorytest"
 )
 
+// The memory binding validates the fence under its own lock, the same lock
+// as the write, so the suite controls its fences.
 func TestMemoryRepositoriesConform(t *testing.T) {
-	repositorytest.Run(t, func(*testing.T) repository.Repositories { return memory.New() })
+	repositorytest.Run(t, repositorytest.Binding{
+		Open:      func(*testing.T) repository.Repositories { return memory.New() },
+		Execution: repositorytest.ControlledExecution,
+	})
 }

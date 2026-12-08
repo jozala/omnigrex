@@ -18,7 +18,7 @@ func TestPlannerPolicyAllowsInvestigationButNotImplementation(t *testing.T) {
 	if !ok || !policy.DiscardWorkspace || !policy.AllowFileEdits || !policy.AllowHumanSessionControl || policy.RequiresChangeProposal {
 		t.Fatalf("incorrect investigation policy: %#v", policy)
 	}
-	for _, tool := range []string{"get_issue", "list_issue_comments", "refresh_default_branch", "request_clarification", "resolve_clarification", "get_collaboration_record"} {
+	for _, tool := range []string{"get_issue", "list_issue_comments", "refresh_default_branch", "complete_stage"} {
 		authority, granted := policy.CredentialAuthorityForTool(tool)
 		if !granted || authority != role.OrchestratorAuthority {
 			t.Errorf("missing investigation capability %s", tool)

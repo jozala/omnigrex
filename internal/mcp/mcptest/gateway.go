@@ -91,10 +91,37 @@ func GrantScope(now time.Time, roleID role.ID) Scope {
 	return scope
 }
 
-// BuiltinRoleGrant is the explicit grant of every tool in the built-in Role
-// Policy of roleID.
+// Policies is the Role Policy of the gateway fixtures, which serve the tool
+// set of Capabilities: the built-in Role Policy with the clarification group
+// for every Role and without complete_stage, which only the configurable
+// coordinator's Turn ports serve and its own tests cover. The built-in Role
+// Policy grants no clarification tool until V6 composes the group in
+// production.
+func Policies() role.PolicyCatalog {
+	builtin := role.BuiltinPolicyCatalog()
+	policies := make([]role.Policy, 0, len(builtin.Roles()))
+	for _, id := range builtin.Roles() {
+		policy, _ := builtin.Lookup(id)
+		tools := slices.DeleteFunc(slices.Clone(policy.MCPTools), func(tool string) bool { return tool == "complete_stage" })
+		policy.MCPTools = append(clarificationTools(), tools...)
+		policies = append(policies, policy)
+	}
+	catalog, err := role.NewPolicyCatalog(builtin.Roles(), policies)
+	if err != nil {
+		panic(fmt.Sprintf("gateway fixture Role Policy: %v", err))
+	}
+	return catalog
+}
+
+// clarificationTools are the tools of the clarification group.
+func clarificationTools() []string {
+	return []string{mcp.ToolGetCollaborationRecord, mcp.ToolRequestClarification, mcp.ToolAssessHumanInput, mcp.ToolResolveClarification}
+}
+
+// BuiltinRoleGrant is the explicit grant of every tool that the gateway
+// fixtures' Role Policy (Policies) grants roleID.
 func BuiltinRoleGrant(roleID role.ID) []string {
-	policy, ok := role.BuiltinPolicyCatalog().Lookup(roleID)
+	policy, ok := Policies().Lookup(roleID)
 	if !ok {
 		panic(fmt.Sprintf("built-in Role Policy %s missing", roleID))
 	}

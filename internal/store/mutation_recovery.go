@@ -9,17 +9,21 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
 // RecoveredExecution is the durable identity of one fenced Turn execution
 // whose mutations recovery reconciles: its owner, its execution key, and the
-// neutral request it executed.
+// neutral request it executed. Publication is the persisted publication
+// record of the reservation being reconciled, which
+// MutationReconciliationJobs adds for each mutation it recovers.
 type RecoveredExecution struct {
-	Owner   Owner
-	Key     execution.Key
-	Request turnexecution.TurnRequest
+	Owner       Owner
+	Key         execution.Key
+	Request     turnexecution.TurnRequest
+	Publication mcpgithub.PublicationRecord
 }
 
 // AgentTurnRuntimeCleanupContext identifies the recovered Participant whose Runtime Process is being stopped.

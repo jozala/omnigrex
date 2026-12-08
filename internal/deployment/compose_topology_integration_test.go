@@ -120,9 +120,6 @@ func TestComposeTopology(t *testing.T) {
 	if got := orchestrator.Environment["OMNIGREX_AGENT_TURN_MEMORY_MIB"]; got != "1024" {
 		t.Errorf("Agent Turn memory MiB = %q, want 1024", got)
 	}
-	if got := orchestrator.Environment["OMNIGREX_ASSIGNMENT_RETENTION_DURATION"]; got != "720h" {
-		t.Errorf("Assignment retention duration = %q, want 720h", got)
-	}
 
 	assertExactKeys(t, "postgres networks", postgres.Networks, "backend")
 	if len(postgres.Ports) != 0 {

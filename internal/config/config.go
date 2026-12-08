@@ -51,7 +51,6 @@ const (
 	defaultWorkflowEffectHeartbeat     = 10 * time.Second
 	defaultWorkflowEffectPollInterval  = 250 * time.Millisecond
 	defaultWorkflowEffectRetryDelay    = 5 * time.Second
-	defaultAssignmentRetention         = 30 * 24 * time.Hour
 	defaultAgentTurnConcurrencyLimit   = 2
 	defaultAgentTurnMemoryMiB          = 512
 	defaultToolCacheWarningMiB         = 1024
@@ -61,12 +60,6 @@ const (
 )
 
 // Config is the validated orchestrator configuration.
-//
-// AgentMaxSteps (OMNIGREX_AGENT_MAX_STEPS) and AssignmentRetentionDuration
-// (OMNIGREX_ASSIGNMENT_RETENTION_DURATION) are parsed and validated at
-// startup, but nothing consumes them yet: the configurable coordinator
-// consumes them, as the step-budget fallback of Profiles that omit max_steps
-// and as the Participant retention period, once it is wired.
 type Config struct {
 	ExecutionBackend                       string
 	MicrosandboxExecutable                 string
@@ -117,17 +110,18 @@ type Config struct {
 	WorkflowEffectHeartbeatInterval        time.Duration
 	WorkflowEffectPollInterval             time.Duration
 	WorkflowEffectRetryDelay               time.Duration
-	AssignmentRetentionDuration            time.Duration
 	AgentTurnConcurrencyLimit              int
 	AgentTurnMemoryBytes                   int64
 	AssignmentToolCacheWarningBytes        int64
 	AssignmentToolCachePollInterval        time.Duration
 	AgentPathEnvironmentAllowlist          []string
 	AgentInstructionsDir                   string
-	AgentMaxSteps                          stepbudget.Limit
-	HTTPAddr                               string
-	ReadinessTimeout                       time.Duration
-	ShutdownTimeout                        time.Duration
+	// AgentMaxSteps is the step budget of a Turn whose Agent Profile omits
+	// max_steps; its zero value is unlimited.
+	AgentMaxSteps    stepbudget.Limit
+	HTTPAddr         string
+	ReadinessTimeout time.Duration
+	ShutdownTimeout  time.Duration
 }
 
 // ValidationError contains every independently detectable configuration problem in validation order.
@@ -202,7 +196,6 @@ func Load(getenv func(string) string, lookup ...func(string) (string, bool)) (Co
 		WorkflowEffectHeartbeatInterval:        defaultWorkflowEffectHeartbeat,
 		WorkflowEffectPollInterval:             defaultWorkflowEffectPollInterval,
 		WorkflowEffectRetryDelay:               defaultWorkflowEffectRetryDelay,
-		AssignmentRetentionDuration:            defaultAssignmentRetention,
 		AgentTurnConcurrencyLimit:              defaultAgentTurnConcurrencyLimit,
 		AgentTurnMemoryBytes:                   defaultAgentTurnMemoryMiB << 20,
 		AssignmentToolCacheWarningBytes:        defaultToolCacheWarningMiB << 20,
@@ -436,7 +429,6 @@ func Load(getenv func(string) string, lookup ...func(string) (string, bool)) (Co
 		{name: "OMNIGREX_WORKFLOW_EFFECT_HEARTBEAT_INTERVAL", destination: &config.WorkflowEffectHeartbeatInterval},
 		{name: "OMNIGREX_WORKFLOW_EFFECT_POLL_INTERVAL", destination: &config.WorkflowEffectPollInterval},
 		{name: "OMNIGREX_WORKFLOW_EFFECT_RETRY_DELAY", destination: &config.WorkflowEffectRetryDelay},
-		{name: "OMNIGREX_ASSIGNMENT_RETENTION_DURATION", destination: &config.AssignmentRetentionDuration},
 	}
 	validDuration := make(map[string]bool, len(durationSettings))
 	for _, setting := range durationSettings {

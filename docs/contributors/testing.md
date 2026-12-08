@@ -44,7 +44,8 @@ The Docker-backed gate exercises the orchestrator image check described in [sour
 The [execution platform and generic MCP gateway](architecture.md#execution-platform-and-workflow-coordination) are specified by suites that run in the existing gates; no extra command is needed.
 `mise run check` runs the import-graph dependency rules in `internal/runtime/execution/*dependencies_test.go`, the memory test coordinator in `internal/turnexecution`, which drives the real platform and gateway over the memory bindings, and the memory runs of the shared conformance suites in `internal/store/turn_platform_conformance_test.go` and `internal/store/mcp_ledger_conformance_test.go`.
 `mise run test-integration` runs the same conformance suites against the PostgreSQL bindings (`*_conformance_integration_test.go`) and the result protocol boundary scenarios in `internal/store/live_result_*`, `recovery_result_*`, `closure_*`, and `turn_requests_integration_test.go`.
-The Pi gates drive the real platform and Pi runtime on PostgreSQL through the test-only coordinator in `internal/store/testcoordinator`, which admits Turns under a non-Workflow owner.
+The Pi gates drive the real platform and Pi runtime on PostgreSQL: the configurable coordinator drives the Developer paths its one Stage expresses, and the test-only coordinator in `internal/store/testcoordinator`, which admits Turns under a non-Workflow owner, drives the rest.
+`internal/store/testdata/pi-gate-assertion-map.md` records which coordinator drives each path.
 `internal/store/migrations` pins the clean schema baseline and verifies that startup refuses a database with legacy migration history.
 Conformance proves matching port behavior, not PostgreSQL isolation, which stays covered by the store integration suites.
 When a dependency rule fails, move the dependency behind a port bound by composition rather than widening the rule.

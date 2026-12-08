@@ -1,0 +1,301 @@
+//go:build integration
+
+package store_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jozala/omnigrex/internal/coordinator"
+	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/github/webhook"
+	"github.com/jozala/omnigrex/internal/gitremote"
+	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/role"
+	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/store/testcoordinator"
+	"github.com/jozala/omnigrex/internal/turnexecution"
+)
+
+// Phase-two plan section 6.6 (V1): the configurable coordinator drives the
+// Developer paths of the Pi workflow gate that V1 can express. It binds the
+// gate's Issue to the walking-skeleton Workflow through the real webhook
+// Handler, the durable webhook inbox, and the webhook Processor, submits the
+// Developer Turn on its own result route, and consumes its result. Its
+// Turns register on the test coordinator's gateway, so one MCP endpoint
+// serves both coordinators, and the production execution worker claims the
+// Turns of both through one TurnSource that routes by owner kind.
+// testdata/pi-gate-assertion-map.md records which coordinator drives each
+// path.
+
+const (
+	piGateWorkflow      = "x"
+	piGateMaintainer    = "Maintainer"
+	piGateMaintainerID  = 42
+	piGateWebhookSecret = "pi-gate-webhook-secret"
+	piGateWorkflowPath  = ".omnigrex/workflows/" + piGateWorkflow + ".yaml"
+)
+
+// coordinatedModes are the fixture modes whose Developer path the
+// configurable coordinator drives: the main loop and the step-budget gates
+// (and the protected-state gate on its Developer Turn), no-pr-target, slow
+// bootstrap, and the recovery mode interrupted-publication-capture, whose
+// one Developer Turn is recovered and reconciled through the production
+// recovery binding and never succeeded. The other modes need Stages or
+// tools that V1 does not compose (review, clarification, the second refresh
+// Turn) or a successor Turn in the recovered Session or a restarted owner
+// (the rest of the recovery matrix), so they stay on the test coordinator.
+var coordinatedModes = []string{"", "no-pr-target", "slow-bootstrap", "interrupted-publication-capture"}
+
+// piGateDefinition is the walking-skeleton Workflow of the gate repository.
+const piGateDefinition = `version: 1
+stages:
+  development:
+    profile: developer
+    instructions: Implement the controlled Issue and open one Change Proposal.
+    inputs: [issue]
+    triggers:
+      - omnigrex_event: workflow.started
+    outcomes:
+      published:
+        kind: change_proposal_published
+        ends_attempt: true
+`
+
+// composeConfigurable composes the configurable coordinator over the
+// fixture's Store, the test coordinator's gateway, and the gate's GitHub,
+// with the real webhook Handler and Processor over the durable inbox.
+func (f *piWorkflowFixture) composeConfigurable(t *testing.T, allowedPaths []string) {
+	t.Helper()
+	remote, err := gitremote.ParseBaseURL("https://github.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.results = &observedResults{ResultDeliveries: f.database.ResultDeliveries()}
+	inbox := f.database.WebhookInbox()
+	f.configurable, err = coordinator.New(coordinator.Config{
+		Repositories: f.database.CoordinatorRepositories(), Policies: role.BuiltinPolicyCatalog(), Roles: role.BuiltinCatalog(),
+		GitHub: f.github,
+		Credential: func(context.Context, string, string) (string, error) {
+			return "developer-token", nil
+		},
+		Apps: func(context.Context) ([]string, error) {
+			return []string{"omnigrex-developer[bot]", "omnigrex-reviewer[bot]"}, nil
+		},
+		Deliveries: inbox, Sessions: f.database.CoordinatorSessions(f.runtime),
+		Turns: f.database.TurnRequests(), Results: f.results, Route: coordinator.ResultRoute,
+		Gateway: f.coordinator.Gateway(), Publications: f.database.PublicationTips(),
+		PathEnvironmentAllowlist: allowedPaths, RemoteBase: remote, Now: f.fault.now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.webhooks, err = webhook.NewHandler([]byte(piGateWebhookSecret), inbox, func(err error) { t.Errorf("webhook Handler error: %v", err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.processor, err = webhook.NewProcessor(inbox, webhook.ProcessorConfig{
+		Coordinator: f.configurable, ClaimOwner: "pi-gate-webhooks", LeaseDuration: time.Minute,
+		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// bind labels the gate's Issue with the Workflow's binding label as its
+// maintainer, which the configurable coordinator applies from the durable
+// inbox: it binds the Work Item, provisions the Developer's Participant and
+// Session, and submits the Developer Turn of the Workflow's first Stage.
+func (f *piWorkflowFixture) bind(t *testing.T) piGateTurn {
+	t.Helper()
+	if f.developer != nil {
+		t.Fatal("the configurable coordinator already bound the gate's Issue")
+	}
+	delivery := uuid.NewString()
+	payload := map[string]any{
+		"action":       "labeled",
+		"installation": map[string]any{"id": 77},
+		"sender":       map[string]any{"id": piGateMaintainerID, "login": piGateMaintainer},
+		"repository":   map[string]any{"id": piGateRepository, "name": "repo", "owner": map[string]any{"login": "owner"}},
+		"issue":        map[string]any{"id": f.repository.IssueID, "number": f.repository.IssueNumber, "state": "open", "title": "Scoped controlled Work Item"},
+		"label":        map[string]any{"name": webhook.WorkflowBindingLabelPrefix + piGateWorkflow},
+	}
+	if status := postSignedWebhook(t, f.webhooks, []byte(piGateWebhookSecret), delivery, "issues", payload); status != http.StatusAccepted {
+		t.Fatalf("binding delivery status = %d, want 202", status)
+	}
+	if processed, err := f.processor.ProcessNext(f.ctx); err != nil || !processed {
+		t.Fatalf("webhook Processor: %t %v", processed, err)
+	}
+	var status string
+	if err := f.pool(t).QueryRow(f.ctx, `SELECT status FROM webhook_deliveries WHERE delivery_id=$1`, delivery).Scan(&status); err != nil || status != "PROCESSED" {
+		t.Fatalf("binding delivery = %s, %v; want PROCESSED by the configurable coordinator", status, err)
+	}
+	var turnID string
+	var intent json.RawMessage
+	if err := f.pool(t).QueryRow(f.ctx, `SELECT agent_turn_id, intent FROM agent_turn_requests WHERE route=$1`, string(coordinator.ResultRoute)).Scan(&turnID, &intent); err != nil {
+		t.Fatalf("read the coordinator's Developer Turn request: %v", err)
+	}
+	requested, err := coordinator.DecodeTurn(intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := f.database.CoordinatorRepositories().WorkItems.Get(f.ctx, requested.WorkItem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	participant, found := item.Participant(requested.Profile)
+	if !found || requested.Role != role.Developer {
+		t.Fatalf("Work Item %s has no Developer Participant %s: %+v", item.ID, requested.Profile, item.Participants)
+	}
+	turn := piGateTurn{
+		participant: testcoordinator.Participant{ID: participant.ID, SessionID: participant.SessionID, Profile: participant.Profile, Role: requested.Role},
+		turnID:      turnID, route: coordinator.ResultRoute, workItem: item.ID,
+	}
+	f.developer = &turn
+	return turn
+}
+
+// consume has the configurable coordinator consume the next result on its
+// route and returns the result it consumed.
+func (f *piWorkflowFixture) consume(t *testing.T, turn piGateTurn) turnexecution.PublishedResult {
+	t.Helper()
+	consumed, err := f.configurable.ConsumeResult(f.ctx)
+	result := f.results.last()
+	if err != nil || !consumed || result.AgentTurnID != turn.turnID || result.Route != coordinator.ResultRoute {
+		t.Fatalf("ConsumeResult() = (%t, %v) of %#v, want the result of Turn %s", consumed, err, result, turn.turnID)
+	}
+	return result
+}
+
+// observedResults records the result each claim hands to the configurable
+// coordinator, so the gate inspects the result that the coordinator
+// consumed.
+type observedResults struct {
+	turnexecution.ResultDeliveries
+	mutex    sync.Mutex
+	observed turnexecution.PublishedResult
+}
+
+func (results *observedResults) ClaimResult(ctx context.Context, route turnexecution.ResultRoute, owner string, lease time.Duration) (turnexecution.ResultDelivery, bool, error) {
+	delivery, claimed, err := results.ResultDeliveries.ClaimResult(ctx, route, owner, lease)
+	if err == nil && claimed {
+		results.mutex.Lock()
+		results.observed = delivery.Result()
+		results.mutex.Unlock()
+	}
+	return delivery, claimed, err
+}
+
+func (results *observedResults) last() turnexecution.PublishedResult {
+	results.mutex.Lock()
+	defer results.mutex.Unlock()
+	return results.observed
+}
+
+// piGateApplications routes each claimed execution, and each mutation
+// recovery, to the coordinator of its owner's kind.
+type piGateApplications struct {
+	test         *testcoordinator.Coordinator
+	configurable store.CoordinatorExecutions
+}
+
+func (applications piGateApplications) Bind(claimed store.TurnExecution) (turnexecution.TurnApplication, error) {
+	if claimed.Owner.Kind == coordinator.OwnerKind {
+		return applications.configurable.Bind(claimed)
+	}
+	return applications.test.Bind(claimed)
+}
+
+func (applications piGateApplications) Recovery(ctx context.Context, recovered store.RecoveredExecution, reservation mcp.MutationReservation) (mcp.MutationRecovery, error) {
+	if recovered.Owner.Kind == coordinator.OwnerKind {
+		return applications.configurable.Recovery(ctx, recovered, reservation)
+	}
+	return applications.test.Recovery(ctx, recovered, reservation)
+}
+
+// observedBearers records the MCP bearer token of every gateway request, so
+// the gate requires that no token of either coordinator entered a Session.
+type observedBearers struct {
+	mutex  sync.Mutex
+	tokens []string
+}
+
+func (bearers *observedBearers) record(request *http.Request) {
+	token, ok := strings.CutPrefix(request.Header.Get("Authorization"), "Bearer ")
+	if !ok || token == "" {
+		return
+	}
+	bearers.mutex.Lock()
+	defer bearers.mutex.Unlock()
+	if !slices.Contains(bearers.tokens, token) {
+		bearers.tokens = append(bearers.tokens, token)
+	}
+}
+
+func (bearers *observedBearers) list() []string {
+	bearers.mutex.Lock()
+	defer bearers.mutex.Unlock()
+	return slices.Clone(bearers.tokens)
+}
+
+// The configurable coordinator's GitHub reads of the gate repository: the
+// maintainer decides the Work Item, and the Issue's labels are kept so the
+// COMPLETED projection is level-based.
+
+func (g *workflowQualificationGitHub) CanDecideWorkItem(_ context.Context, credential, _, _, login string, actorID int64) (bool, error) {
+	if credential != "developer-token" {
+		return false, errors.New("wrong permission authority")
+	}
+	return login == piGateMaintainer && actorID == piGateMaintainerID, nil
+}
+
+func (g *workflowQualificationGitHub) ListIssueLabels(_ context.Context, credential, _, _ string, issue int) ([]githubapi.Label, error) {
+	if credential != "developer-token" || int64(issue) != g.issueNumber {
+		return nil, errors.New("wrong label authority or Issue")
+	}
+	g.mutex.Lock()
+	defer g.mutex.Unlock()
+	labels := make([]githubapi.Label, 0, len(g.labels))
+	for _, name := range g.labels {
+		labels = append(labels, githubapi.Label{Name: name})
+	}
+	return labels, nil
+}
+
+func (g *workflowQualificationGitHub) AddIssueLabels(ctx context.Context, credential, owner, repository string, issue int, labels []string) ([]githubapi.Label, error) {
+	if credential != "developer-token" || int64(issue) != g.issueNumber {
+		return nil, errors.New("wrong label authority or Issue")
+	}
+	g.mutex.Lock()
+	for _, label := range labels {
+		if !slices.Contains(g.labels, label) {
+			g.labels = append(g.labels, label)
+		}
+	}
+	g.mutex.Unlock()
+	return g.ListIssueLabels(ctx, credential, owner, repository, issue)
+}
+
+func (g *workflowQualificationGitHub) RemoveIssueLabel(_ context.Context, credential, _, _ string, issue int, label string) error {
+	if credential != "developer-token" || int64(issue) != g.issueNumber {
+		return errors.New("wrong label authority or Issue")
+	}
+	g.mutex.Lock()
+	defer g.mutex.Unlock()
+	index := slices.Index(g.labels, label)
+	if index < 0 {
+		return &githubapi.APIError{StatusCode: http.StatusNotFound, Message: fmt.Sprintf("label %s not found", label)}
+	}
+	g.labels = slices.Delete(g.labels, index, index+1)
+	return nil
+}

@@ -34,6 +34,8 @@ const storeBoundaryModule = "github.com/jozala/omnigrex/"
 var storeBoundaryBindings = map[string]string{
 	"internal/store": "the PostgreSQL bindings themselves, their migrations, PostgreSQL test support, and the test-only coordinator of the Pi gates",
 	"cmd/omnigrex":   "the composition root wires the PostgreSQL bindings to the surviving ports",
+	"internal/scenario/postgrestarget": "scenario test support: the configurable coordinator composed on the PostgreSQL bindings as cmd/omnigrex composes it, " +
+		"so V1's scenarios run on PostgreSQL",
 }
 
 // storeBoundarySurvivors are the surviving components that must reach
@@ -44,9 +46,9 @@ var storeBoundarySurvivors = []string{
 	// GitHub webhook intake behind its coordinator and inbox ports.
 	"internal/github", "internal/github/webhook",
 	// The reusable collaboration domain and the MCP gateway with its
-	// capability groups, memory ledger, and tool set composition.
+	// capability groups and memory ledger.
 	"internal/collaboration",
-	"internal/mcp", "internal/mcp/github", "internal/mcp/clarification", "internal/mcp/memoryledger", "internal/mcp/toolset",
+	"internal/mcp", "internal/mcp/github", "internal/mcp/clarification", "internal/mcp/memoryledger",
 	// Retained-state collection, doctor, and workspaces.
 	"internal/retention", "internal/doctor", "internal/workspace",
 	// The neutral execution platform and its memory binding; its PostgreSQL
@@ -133,6 +135,9 @@ func TestStoreBoundaryClassifiesBindingsAndSurvivors(t *testing.T) {
 		{"internal/store/migrations", true},
 		{"internal/store/testcoordinator", true},
 		{"cmd/omnigrex", true},
+		{"internal/scenario/postgrestarget", true},
+		{"internal/scenario/configurabletarget", false},
+		{"internal/scenario/memorytarget", false},
 		{"cmd/omnigrex-environment", false},
 		{"internal/storeish", false},
 		{"internal/github/webhook", false},

@@ -39,6 +39,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -62,13 +63,15 @@ const (
 
 var published = definition.Declaration{Outcome: "published", Kind: "change_proposal_published", Head: verifiedHead, EndsAttempt: true}
 
-// fakePorts records CompleteStage requests and answers Recorded.
+// fakePorts records CompleteStage requests and answers Recorded. A
+// CompleteStage fails with recordError when it is set.
 type fakePorts struct {
-	requests  []completestage.Request
-	recorded  completestage.Recorded
-	found     bool
-	readError error
-	reads     int
+	requests    []completestage.Request
+	recordError error
+	recorded    completestage.Recorded
+	found       bool
+	readError   error
+	reads       int
 }
 
 func (ports *fakePorts) Authority() execution.TurnAuthority {
@@ -77,6 +80,9 @@ func (ports *fakePorts) Authority() execution.TurnAuthority {
 
 func (ports *fakePorts) CompleteStage(_ context.Context, request completestage.Request, _ definition.Evidence) (definition.Declaration, error) {
 	ports.requests = append(ports.requests, request)
+	if ports.recordError != nil {
+		return definition.Declaration{}, ports.recordError
+	}
 	return published, nil
 }
 
@@ -103,11 +109,14 @@ func capability(t *testing.T) mcp.Capability {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Every Role may call complete_stage, whether or not the built-in Role
+	// Policy grants it yet (V1 PostgreSQL part grants it).
 	builtin := role.BuiltinPolicyCatalog()
 	var policies []role.Policy
 	for _, id := range builtin.Roles() {
 		policy, _ := builtin.Lookup(id)
-		policy.MCPTools = append(slices.Clone(policy.MCPTools), completestage.ToolName)
+		policy.MCPTools = slices.DeleteFunc(slices.Clone(policy.MCPTools), func(tool string) bool { return tool == completestage.ToolName })
+		policy.MCPTools = append(policy.MCPTools, completestage.ToolName)
 		policies = append(policies, policy)
 	}
 	catalog, err := role.NewPolicyCatalog(builtin.Roles(), policies)
@@ -260,4 +269,23 @@ func jsonEqual(got, want any) bool {
 	left, _ := json.Marshal(got)
 	right, _ := json.Marshal(want)
 	return string(left) == string(right)
+}
+
+// V1 PostgreSQL part (carried from the V1 memory review): a declaration
+// whose record's commit has an unknown outcome may have been recorded. The
+// coordinator's Ports.CompleteStage then returns an error that
+// mcp.IsOutcomeUnknown reports, and complete_stage keeps it unresolved, which
+// the gateway leaves UNKNOWN for reconciliation; it never turns it into the
+// definite dependency failure that the gateway records FAILED. A definite
+// record failure stays a definite dependency failure.
+func TestExecuteKeepsAnUnknownRecordOutcomeUnresolved(t *testing.T) {
+	tool := capability(t)
+	ports := &fakePorts{recordError: fmt.Errorf("record the declared outcome: %w", mcp.OutcomeUnknown(errors.New("commit: connection lost")))}
+	if _, err := tool.Execute(t.Context(), invocation(ports)); !mcp.IsOutcomeUnknown(err) || errors.Is(err, mcp.ErrToolDependency) {
+		t.Errorf("Execute() error = %v, want an outcome-unknown error and no definite dependency failure", err)
+	}
+	ports = &fakePorts{recordError: errors.New("the repository is unavailable")}
+	if _, err := tool.Execute(t.Context(), invocation(ports)); !errors.Is(err, mcp.ErrToolDependency) || mcp.IsOutcomeUnknown(err) {
+		t.Errorf("Execute() with a definite record failure error = %v, want the definite dependency failure", err)
+	}
 }

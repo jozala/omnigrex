@@ -1,5 +1,6 @@
--- Clean phase-two baseline: platform tables keyed by an opaque owner (owner kind and owner id).
--- Coordinator tables are created by their own migration ranges.
+-- Clean phase-two baseline: platform tables keyed by an opaque owner (owner kind and owner id),
+-- and the provider-neutral tables of the configurable coordinator (V1) at the end.
+-- Later phase-two slices add their tables in their own migration ranges until F2 squashes them.
 
 CREATE FUNCTION public.initialize_participant_state_binding() RETURNS trigger
     LANGUAGE plpgsql
@@ -848,3 +849,98 @@ ALTER TABLE ONLY public.retained_runtime_states
 
 ALTER TABLE ONLY public.workspace_captures
     ADD CONSTRAINT workspace_captures_agent_turn_id_execution_epoch_fkey FOREIGN KEY (agent_turn_id, execution_epoch) REFERENCES public.agent_turns(id, execution_epoch);
+
+-- Configurable coordinator (phase-two V1, plan sections 3.2 and 3.13): provider-neutral
+-- Definition snapshots and Work Item aggregates. They hold no foreign key into platform
+-- tables: the coordinator is the platform owner, and the platform knows it only as one.
+
+CREATE FUNCTION public.reject_coordinator_record_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    RAISE EXCEPTION '% records are immutable', TG_TABLE_NAME;
+END;
+$$;
+
+CREATE TABLE public.coordinator_definition_snapshots (
+    hash text NOT NULL,
+    canonical bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT coordinator_definition_snapshots_pkey PRIMARY KEY (hash),
+    CONSTRAINT coordinator_definition_snapshots_hash_check CHECK ((hash ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT coordinator_definition_snapshots_content_check CHECK ((encode(sha256(canonical), 'hex'::text) = hash))
+);
+
+CREATE TABLE public.coordinator_work_items (
+    id text NOT NULL,
+    subject jsonb NOT NULL,
+    workflow text NOT NULL,
+    revision bigint NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT coordinator_work_items_pkey PRIMARY KEY (id),
+    CONSTRAINT coordinator_work_items_id_check CHECK (((id <> ''::text) AND (octet_length(id) <= 256))),
+    CONSTRAINT coordinator_work_items_subject_check CHECK ((jsonb_typeof(subject) = 'object'::text)),
+    CONSTRAINT coordinator_work_items_workflow_check CHECK ((workflow <> ''::text)),
+    CONSTRAINT coordinator_work_items_revision_check CHECK ((revision > 0))
+);
+
+CREATE TABLE public.coordinator_participants (
+    work_item_id text NOT NULL,
+    "position" integer NOT NULL,
+    id text NOT NULL,
+    profile text NOT NULL,
+    session_id text NOT NULL,
+    CONSTRAINT coordinator_participants_pkey PRIMARY KEY (work_item_id, "position"),
+    CONSTRAINT coordinator_participants_id_key UNIQUE (work_item_id, id),
+    CONSTRAINT coordinator_participants_profile_key UNIQUE (work_item_id, profile),
+    CONSTRAINT coordinator_participants_work_item_fkey FOREIGN KEY (work_item_id) REFERENCES public.coordinator_work_items(id),
+    CONSTRAINT coordinator_participants_position_check CHECK (("position" >= 0)),
+    CONSTRAINT coordinator_participants_identity_check CHECK (((id <> ''::text) AND (profile <> ''::text) AND (session_id <> ''::text)))
+);
+
+CREATE TABLE public.coordinator_attempts (
+    work_item_id text NOT NULL,
+    number integer NOT NULL,
+    definition_hash text NOT NULL,
+    source_commit text NOT NULL,
+    state text NOT NULL,
+    CONSTRAINT coordinator_attempts_pkey PRIMARY KEY (work_item_id, number),
+    CONSTRAINT coordinator_attempts_work_item_fkey FOREIGN KEY (work_item_id) REFERENCES public.coordinator_work_items(id),
+    CONSTRAINT coordinator_attempts_definition_fkey FOREIGN KEY (definition_hash) REFERENCES public.coordinator_definition_snapshots(hash),
+    CONSTRAINT coordinator_attempts_number_check CHECK ((number > 0)),
+    CONSTRAINT coordinator_attempts_source_commit_check CHECK ((source_commit <> ''::text)),
+    CONSTRAINT coordinator_attempts_state_check CHECK ((state = ANY (ARRAY['ACTIVE'::text, 'COMPLETED'::text])))
+);
+
+CREATE TABLE public.coordinator_activations (
+    work_item_id text NOT NULL,
+    attempt_number integer NOT NULL,
+    "position" integer NOT NULL,
+    id text NOT NULL,
+    stage text NOT NULL,
+    trigger text NOT NULL,
+    state text NOT NULL,
+    participant_id text,
+    turn_request_id text,
+    outcome text,
+    outcome_head text,
+    outcome_summary text,
+    outcome_operation text,
+    CONSTRAINT coordinator_activations_pkey PRIMARY KEY (work_item_id, attempt_number, "position"),
+    CONSTRAINT coordinator_activations_id_key UNIQUE (work_item_id, id),
+    CONSTRAINT coordinator_activations_turn_request_key UNIQUE (work_item_id, turn_request_id),
+    CONSTRAINT coordinator_activations_attempt_fkey FOREIGN KEY (work_item_id, attempt_number) REFERENCES public.coordinator_attempts(work_item_id, number),
+    CONSTRAINT coordinator_activations_participant_fkey FOREIGN KEY (work_item_id, participant_id) REFERENCES public.coordinator_participants(work_item_id, id),
+    CONSTRAINT coordinator_activations_position_check CHECK (("position" >= 0)),
+    CONSTRAINT coordinator_activations_identity_check CHECK (((id <> ''::text) AND (stage <> ''::text) AND (trigger <> ''::text))),
+    CONSTRAINT coordinator_activations_state_check CHECK ((state = ANY (ARRAY['ACTIVE'::text, 'ENDED'::text]))),
+    CONSTRAINT coordinator_activations_declaration_check CHECK ((((outcome IS NULL) AND (outcome_head IS NULL) AND (outcome_summary IS NULL) AND (outcome_operation IS NULL)) OR ((outcome <> ''::text) AND (outcome_summary <> ''::text) AND (outcome_operation <> ''::text))))
+);
+
+-- One active activation per Work Item (Q15).
+CREATE UNIQUE INDEX coordinator_activations_one_active_idx ON public.coordinator_activations USING btree (work_item_id) WHERE (state = 'ACTIVE'::text);
+
+CREATE TRIGGER coordinator_definition_snapshots_immutable BEFORE DELETE OR UPDATE ON public.coordinator_definition_snapshots FOR EACH ROW EXECUTE FUNCTION public.reject_coordinator_record_change();
+
+CREATE TRIGGER coordinator_participants_immutable BEFORE DELETE OR UPDATE ON public.coordinator_participants FOR EACH ROW EXECUTE FUNCTION public.reject_coordinator_record_change();

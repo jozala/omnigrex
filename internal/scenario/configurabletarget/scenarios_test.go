@@ -17,7 +17,6 @@ import (
 	"strings"
 	"testing"
 
-	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
@@ -54,9 +53,9 @@ func repositoryFiles(definitions map[string]string) map[string]string {
 	return files
 }
 
-func newRun(t *testing.T, definitions map[string]string) (*scenario.Run, fakegithub.User, int) {
+func newRun(t *testing.T, target newTarget, definitions map[string]string) (*scenario.Run, fakegithub.User, int) {
 	t.Helper()
-	run := scenario.New(t, scenario.Config{Target: observed(t, repositorymemory.New()), Files: repositoryFiles(definitions)})
+	run := scenario.New(t, scenario.Config{Target: observedOn(t, target), Files: repositoryFiles(definitions)})
 	maintainer := run.User(baseline.Maintainer, fakegithub.Write)
 	return run, maintainer, run.OpenIssue(maintainer, "Add a greeting", "Add a file with a friendly greeting for new contributors.")
 }
@@ -72,43 +71,47 @@ func scriptProposal(run *scenario.Run, hooks ...scriptedagent.Intent) {
 // effect at all. It binds nothing, so the maintainer can bind the Issue
 // afterwards.
 func TestBindingByReadOnlyActorIgnored(t *testing.T) {
-	run, maintainer, issue := newRun(t, map[string]string{"x": walkingSkeleton})
-	reader := run.User("rob", fakegithub.Read)
-	run.AddLabel(reader, issue, bindingLabelX)
-	run.Step()
-	wantNoOmnigrexEffect(t, run)
-	wantIssue(t, run, []string{bindingLabelX}, 0)
+	onTargets(t, func(t *testing.T, target newTarget) {
+		run, maintainer, issue := newRun(t, target, map[string]string{"x": walkingSkeleton})
+		reader := run.User("rob", fakegithub.Read)
+		run.AddLabel(reader, issue, bindingLabelX)
+		run.Step()
+		wantNoOmnigrexEffect(t, run)
+		wantIssue(t, run, []string{bindingLabelX}, 0)
 
-	run.RemoveLabel(maintainer, issue, bindingLabelX)
-	scriptProposal(run)
-	run.AddLabel(maintainer, issue, bindingLabelX)
-	run.Step()
-	wantCompletedWalkingSkeleton(t, run)
-	wantOmnigrexMutations(t, run, append(slices.Clone(publication), completion)...)
+		run.RemoveLabel(maintainer, issue, bindingLabelX)
+		scriptProposal(run)
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+		wantCompletedWalkingSkeleton(t, run)
+		wantOmnigrexMutations(t, run, append(slices.Clone(publication), completion)...)
+	})
 }
 
 // Events authored by Omnigrex's own GitHub Apps are ignored as triggers
 // (Q16): a binding label that the Developer App adds, the App that writes
 // Issue labels, starts nothing and causes no further effect.
 func TestBindingLabelByAnOmnigrexAppIgnored(t *testing.T) {
-	run, maintainer, issue := newRun(t, map[string]string{"x": walkingSkeleton})
-	addLabelAsApp(t, run, scenario.DeveloperApp, issue, bindingLabelX)
-	run.Step()
-	if calls := run.AgentCalls(); len(calls) != 0 {
-		t.Errorf("agent calls = %+v, want none", calls)
-	}
-	if admissions := run.Effects().Admissions; len(admissions) != 0 {
-		t.Errorf("admissions = %+v, want none", admissions)
-	}
-	wantOmnigrexMutations(t, run, "POST /repos/acme/widgets/issues/1/labels labels=\"omnigrex:workflow:x\"")
-	wantIssue(t, run, []string{bindingLabelX}, 0)
+	onTargets(t, func(t *testing.T, target newTarget) {
+		run, maintainer, issue := newRun(t, target, map[string]string{"x": walkingSkeleton})
+		addLabelAsApp(t, run, scenario.DeveloperApp, issue, bindingLabelX)
+		run.Step()
+		if calls := run.AgentCalls(); len(calls) != 0 {
+			t.Errorf("agent calls = %+v, want none", calls)
+		}
+		if admissions := run.Effects().Admissions; len(admissions) != 0 {
+			t.Errorf("admissions = %+v, want none", admissions)
+		}
+		wantOmnigrexMutations(t, run, "POST /repos/acme/widgets/issues/1/labels labels=\"omnigrex:workflow:x\"")
+		wantIssue(t, run, []string{bindingLabelX}, 0)
 
-	run.RemoveLabel(maintainer, issue, bindingLabelX)
-	scriptProposal(run)
-	run.AddLabel(maintainer, issue, bindingLabelX)
-	run.Step()
-	wantCompletedWalkingSkeleton(t, run)
-	wantOmnigrexMutations(t, run, append([]string{"POST /repos/acme/widgets/issues/1/labels labels=\"omnigrex:workflow:x\""}, append(slices.Clone(publication), completion)...)...)
+		run.RemoveLabel(maintainer, issue, bindingLabelX)
+		scriptProposal(run)
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+		wantCompletedWalkingSkeleton(t, run)
+		wantOmnigrexMutations(t, run, append([]string{"POST /repos/acme/widgets/issues/1/labels labels=\"omnigrex:workflow:x\""}, append(slices.Clone(publication), completion)...)...)
+	})
 }
 
 // invalid-definition-no-activation: when the Definitions of the default
@@ -146,29 +149,31 @@ func TestInvalidDefinitionNoActivation(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			run, maintainer, issue := newRun(t, tc.definitions)
-			run.AddLabel(maintainer, issue, bindingLabelX)
-			run.Step()
-			if admissions := run.Effects().Admissions; len(admissions) != 0 {
-				t.Errorf("admissions = %+v, want none", admissions)
-			}
-			if pulls := run.Effects().GitHub.PullRequests; len(pulls) != 0 {
-				t.Errorf("Pull Requests = %+v, want none", pulls)
-			}
-			wantOmnigrexMutations(t, run, removal(bindingLabelX), report)
-			wantIssue(t, run, nil, 1)
+			onTargets(t, func(t *testing.T, target newTarget) {
+				run, maintainer, issue := newRun(t, target, tc.definitions)
+				run.AddLabel(maintainer, issue, bindingLabelX)
+				run.Step()
+				if admissions := run.Effects().Admissions; len(admissions) != 0 {
+					t.Errorf("admissions = %+v, want none", admissions)
+				}
+				if pulls := run.Effects().GitHub.PullRequests; len(pulls) != 0 {
+					t.Errorf("Pull Requests = %+v, want none", pulls)
+				}
+				wantOmnigrexMutations(t, run, removal(bindingLabelX), report)
+				wantIssue(t, run, nil, 1)
 
-			files := map[string]string{}
-			for workflow, content := range tc.fix {
-				files[".omnigrex/workflows/"+workflow+".yaml"] = content
-			}
-			run.CommitDefaultBranch(maintainer, files)
-			scriptProposal(run)
-			run.AddLabel(maintainer, issue, bindingLabelX)
-			run.Step()
-			wantCompletedWalkingSkeleton(t, run)
-			wantIssue(t, run, []string{completedLabel, bindingLabelX}, 1)
-			wantOmnigrexMutations(t, run, append([]string{removal(bindingLabelX), report}, append(slices.Clone(publication), completion)...)...)
+				files := map[string]string{}
+				for workflow, content := range tc.fix {
+					files[".omnigrex/workflows/"+workflow+".yaml"] = content
+				}
+				run.CommitDefaultBranch(maintainer, files)
+				scriptProposal(run)
+				run.AddLabel(maintainer, issue, bindingLabelX)
+				run.Step()
+				wantCompletedWalkingSkeleton(t, run)
+				wantIssue(t, run, []string{completedLabel, bindingLabelX}, 1)
+				wantOmnigrexMutations(t, run, append([]string{removal(bindingLabelX), report}, append(slices.Clone(publication), completion)...)...)
+			})
 		})
 	}
 }
@@ -179,24 +184,26 @@ func TestInvalidDefinitionNoActivation(t *testing.T) {
 // is rejected and reported, never used to switch Workflows silently, and no
 // Turn of Workflow y starts.
 func TestConflictingBindingLabelsRejected(t *testing.T) {
-	run, maintainer, issue := newRun(t, map[string]string{"x": walkingSkeleton, "y": walkingSkeleton})
-	scriptProposal(run, scriptedagent.Hook(func(ctx context.Context) error {
-		if err := run.GitHub().AddLabel(maintainer, issue, bindingLabelY); err != nil {
-			return err
-		}
-		return run.StepOthers(ctx)
-	}))
-	run.AddLabel(maintainer, issue, bindingLabelX)
-	run.Step()
-	wantCompletedWalkingSkeleton(t, run)
-	wantIssue(t, run, []string{completedLabel, bindingLabelX}, 1)
-	wantOmnigrexMutations(t, run, append(slices.Clone(publication), removal(bindingLabelY), report, completion)...)
+	onTargets(t, func(t *testing.T, target newTarget) {
+		run, maintainer, issue := newRun(t, target, map[string]string{"x": walkingSkeleton, "y": walkingSkeleton})
+		scriptProposal(run, scriptedagent.Hook(func(ctx context.Context) error {
+			if err := run.GitHub().AddLabel(maintainer, issue, bindingLabelY); err != nil {
+				return err
+			}
+			return run.StepOthers(ctx)
+		}))
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+		wantCompletedWalkingSkeleton(t, run)
+		wantIssue(t, run, []string{completedLabel, bindingLabelX}, 1)
+		wantOmnigrexMutations(t, run, append(slices.Clone(publication), removal(bindingLabelY), report, completion)...)
 
-	run.AddLabel(maintainer, issue, bindingLabelY)
-	run.Step()
-	wantCompletedWalkingSkeleton(t, run)
-	wantIssue(t, run, []string{completedLabel, bindingLabelX}, 2)
-	wantOmnigrexMutations(t, run, append(slices.Clone(publication), removal(bindingLabelY), report, completion, removal(bindingLabelY), report)...)
+		run.AddLabel(maintainer, issue, bindingLabelY)
+		run.Step()
+		wantCompletedWalkingSkeleton(t, run)
+		wantIssue(t, run, []string{completedLabel, bindingLabelX}, 2)
+		wantOmnigrexMutations(t, run, append(slices.Clone(publication), removal(bindingLabelY), report, completion, removal(bindingLabelY), report)...)
+	})
 }
 
 // definition-change-mid-attempt-uses-snapshot: the maintainer changes
@@ -205,22 +212,24 @@ func TestConflictingBindingLabelsRejected(t *testing.T) {
 // (Q8), so the Turn still completes the Stage with published and the Attempt
 // reaches COMPLETED.
 func TestDefinitionChangeMidAttemptUsesSnapshot(t *testing.T) {
-	run, maintainer, issue := newRun(t, map[string]string{"x": walkingSkeleton})
-	initial := run.GitHub().DefaultBranchHead()
-	renamed := strings.Replace(walkingSkeleton, "      published:\n", "      opened:\n", 1)
-	scriptProposal(run, scriptedagent.Hook(func(ctx context.Context) error {
-		if _, err := run.GitHub().CommitDefaultBranch(maintainer, map[string]string{".omnigrex/workflows/x.yaml": renamed}); err != nil {
-			return err
+	onTargets(t, func(t *testing.T, target newTarget) {
+		run, maintainer, issue := newRun(t, target, map[string]string{"x": walkingSkeleton})
+		initial := run.GitHub().DefaultBranchHead()
+		renamed := strings.Replace(walkingSkeleton, "      published:\n", "      opened:\n", 1)
+		scriptProposal(run, scriptedagent.Hook(func(ctx context.Context) error {
+			if _, err := run.GitHub().CommitDefaultBranch(maintainer, map[string]string{".omnigrex/workflows/x.yaml": renamed}); err != nil {
+				return err
+			}
+			return run.StepOthers(ctx)
+		}))
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+		if run.GitHub().DefaultBranchHead() == initial {
+			t.Fatal("the default branch did not change during the Turn")
 		}
-		return run.StepOthers(ctx)
-	}))
-	run.AddLabel(maintainer, issue, bindingLabelX)
-	run.Step()
-	if run.GitHub().DefaultBranchHead() == initial {
-		t.Fatal("the default branch did not change during the Turn")
-	}
-	wantCompletedWalkingSkeleton(t, run)
-	wantOmnigrexMutations(t, run, append(slices.Clone(publication), completion)...)
+		wantCompletedWalkingSkeleton(t, run)
+		wantOmnigrexMutations(t, run, append(slices.Clone(publication), completion)...)
+	})
 }
 
 // wantCompletedWalkingSkeleton checks one development Turn of the developer

@@ -5,8 +5,8 @@
 // Workflow: it provisions one Participant and Agent Session per Agent
 // Profile, submits explicitly requested Turns, binds their launch and prompt
 // hooks, composes the real MCP gateway with the GitHub and clarification
-// capability groups, rebuilds mutation recovery scopes, and consumes
-// published results. Every fact it needs after a restart is read from the
+// capability groups and complete_stage, rebuilds mutation recovery scopes,
+// and consumes published results. Every fact it needs after a restart is read from the
 // Store or from the Turn request it submitted, so a coordinator reattached to
 // the same owner continues without coordinator tables.
 //
@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,10 +27,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/agentprofile"
 	"github.com/jozala/omnigrex/internal/collaboration"
+	"github.com/jozala/omnigrex/internal/coordinator/completestage"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/toolset"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/publication"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
@@ -114,6 +116,11 @@ type Turn struct {
 	// StepBudget is nil for an unbounded Turn.
 	StepBudget       *stepbudget.Limit
 	DiscardWorkspace bool
+	// ChangeProposalOwner is the owner whose Change Proposal the Turn is
+	// pinned to; zero for this owner's. The main-loop Reviewer reviews the
+	// Change Proposal that the configurable coordinator's Developer opened,
+	// until V2 composes review Stages.
+	ChangeProposalOwner store.Owner
 }
 
 // platform is the composition shared by every owner of one coordinator:
@@ -136,6 +143,41 @@ type Coordinator struct {
 	repository Repository
 }
 
+// clarificationTools are the clarification group, which the test
+// coordinator composes for the Pi paths it still drives, until V6 moves
+// clarification to the configurable coordinator.
+var clarificationTools = []string{
+	mcp.ToolRequestClarification, mcp.ToolResolveClarification, mcp.ToolAssessHumanInput, mcp.ToolGetCollaborationRecord,
+}
+
+// servingPolicies is the Role Policy the gateway serves: the built-in one,
+// which the configurable coordinator of the same gate grants, with the
+// clarification group for every Role.
+func servingPolicies() (role.PolicyCatalog, error) {
+	return policiesOf(func(tools []string) []string { return append(tools, clarificationTools...) })
+}
+
+// testPolicies is the Role Policy of the test coordinator's own Turns: the
+// serving one without complete_stage, whose ports only the configurable
+// coordinator implements.
+func testPolicies() (role.PolicyCatalog, error) {
+	return policiesOf(func(tools []string) []string {
+		return append(slices.DeleteFunc(tools, func(tool string) bool { return tool == completestage.ToolName }), clarificationTools...)
+	})
+}
+
+// policiesOf is the built-in Role Policy with each Role's tools changed.
+func policiesOf(change func([]string) []string) (role.PolicyCatalog, error) {
+	builtin := role.BuiltinPolicyCatalog()
+	policies := make([]role.Policy, 0, len(builtin.Roles()))
+	for _, id := range builtin.Roles() {
+		policy, _ := builtin.Lookup(id)
+		policy.MCPTools = change(slices.Clone(policy.MCPTools))
+		policies = append(policies, policy)
+	}
+	return role.NewPolicyCatalog(builtin.Roles(), policies)
+}
+
 // New composes the gateway and attaches the configured owner, provisioning a
 // new one when Config.Owner is zero.
 func New(config Config) (*Coordinator, error) {
@@ -154,19 +196,31 @@ func New(config Config) (*Coordinator, error) {
 	if config.Now == nil {
 		config.Now = time.Now
 	}
-	policies := role.BuiltinPolicyCatalog()
+	policies, err := testPolicies()
+	if err != nil {
+		return nil, err
+	}
+	serving, err := servingPolicies()
+	if err != nil {
+		return nil, err
+	}
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: config.GitHub, Credentials: credentials(config.Credentials),
 		Publisher: config.Workspaces, Snapshots: config.Workspaces, Publications: config.Workspaces, Installer: config.Installer,
-		Workflow: mcpgithub.LedgerWorkflowMutations{}, Handoffs: config.Store, Policies: policies,
+		Workflow: mcpgithub.LedgerWorkflowMutations{}, Handoffs: config.Store, Policies: serving,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("compose GitHub capability group: %w", err)
 	}
-	capabilities, err := toolset.Capabilities(provider)
+	capabilities, err := mcptest.Capabilities(provider)
 	if err != nil {
 		return nil, fmt.Errorf("compose capability groups: %w", err)
 	}
+	completion, err := completestage.New(provider)
+	if err != nil {
+		return nil, fmt.Errorf("compose complete_stage: %w", err)
+	}
+	capabilities = append(capabilities, completion)
 	gateway, err := mcp.New(mcp.Config{
 		EndpointURL: config.EndpointURL, Capabilities: capabilities, TurnReleasers: []mcp.TurnReleaser{provider},
 		LifecycleContext: config.LifecycleContext, MutationFinalizationTimeout: 30 * time.Second, Now: config.Now,
@@ -220,7 +274,9 @@ func (coordinator *Coordinator) AddOwner(ctx context.Context, repository Reposit
 	return coordinator.platform.attach(ctx, store.Owner{Kind: OwnerKind, ID: uuid.NewString()}, repository)
 }
 
-// Gateway is the real MCP gateway of the GitHub and clarification groups.
+// Gateway is the real MCP gateway of the GitHub and clarification groups
+// and complete_stage. The configurable coordinator of the same gate
+// registers its Turns on it, so one MCP endpoint serves both coordinators.
 func (coordinator *Coordinator) Gateway() *mcp.Gateway { return coordinator.platform.gateway }
 
 // Participant returns the one Participant of (owner, Agent Profile),
@@ -286,7 +342,11 @@ func (coordinator *Coordinator) Submit(ctx context.Context, turn Turn) (turnexec
 	if !ok {
 		return turnexecution.TurnAcceptance{}, fmt.Errorf("%w: Role has no policy", turnexecution.ErrTurnRequestInvalid)
 	}
-	proposal, err := coordinator.changeProposal(ctx)
+	proposalOwner := coordinator.owner
+	if turn.ChangeProposalOwner != (store.Owner{}) {
+		proposalOwner = turn.ChangeProposalOwner
+	}
+	proposal, err := coordinator.changeProposal(ctx, proposalOwner)
 	if err != nil {
 		return turnexecution.TurnAcceptance{}, err
 	}
@@ -305,11 +365,11 @@ func (coordinator *Coordinator) Submit(ctx context.Context, turn Turn) (turnexec
 	})
 }
 
-// changeProposal is the owner's current Change Proposal: the Pull Request
-// of its latest succeeded open_pr at the head of the latest succeeded
+// changeProposal is owner's current Change Proposal: the Pull Request of
+// its latest succeeded open_pr at the head of the latest succeeded
 // publication of its branch, or nil before one was opened.
-func (coordinator *Coordinator) changeProposal(ctx context.Context) (*changeProposal, error) {
-	mutations, err := coordinator.platform.config.Store.OwnerSucceededMutations(ctx, coordinator.owner, mcp.ToolOpenPR, mcp.ToolPublishChanges)
+func (coordinator *Coordinator) changeProposal(ctx context.Context, owner store.Owner) (*changeProposal, error) {
+	mutations, err := coordinator.platform.config.Store.OwnerSucceededMutations(ctx, owner, mcp.ToolOpenPR, mcp.ToolPublishChanges)
 	if err != nil {
 		return nil, err
 	}

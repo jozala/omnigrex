@@ -4,11 +4,9 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
-	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
 // The reads and the rewrite below exist only for the test coordinator of the
@@ -57,18 +55,4 @@ ORDER BY (SELECT created_at FROM agent_turns WHERE agent_turns.id = tool_invocat
 		return nil, fmt.Errorf("list owner mutations: %w", err)
 	}
 	return mutations, nil
-}
-
-// ExecutionMutation returns one mutation of the exact Turn execution with its
-// complete publication evidence.
-func (s *Store) ExecutionMutation(ctx context.Context, key execution.Key, id string) (MutationReservation, error) {
-	if !validUUID(id) || !validUUID(key.AgentTurnID) || key.ExecutionEpoch <= 0 {
-		return MutationReservation{}, errors.New("read execution mutation: invalid identity")
-	}
-	mutation, err := scanMutation(s.pool.QueryRow(ctx, mutationSelect+`
-WHERE id = $1 AND agent_turn_id = $2 AND execution_epoch = $3 AND kind = 'MUTATION'`, id, key.AgentTurnID, key.ExecutionEpoch))
-	if err != nil {
-		return MutationReservation{}, fmt.Errorf("read execution mutation: %w", err)
-	}
-	return mutation, nil
 }
