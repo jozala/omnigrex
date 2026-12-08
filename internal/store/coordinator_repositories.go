@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -135,6 +136,7 @@ func (items coordinatorWorkItems) Create(ctx context.Context, item repository.Wo
 			return stored, fmt.Errorf("Work Item %s: %w", item.ID, repository.ErrExists)
 		}
 	}
+	item = storedPrecision(item)
 	stored, err := snapshotsStoredTx(ctx, tx, item)
 	if err != nil {
 		return repository.WorkItem{}, err
@@ -142,11 +144,11 @@ func (items coordinatorWorkItems) Create(ctx context.Context, item repository.Wo
 	if err := repository.Validate(nil, item, stored); err != nil {
 		return repository.WorkItem{}, err
 	}
-	created := item.Clone()
+	created := storedPrecision(item)
 	created.Revision = 1
 	if _, err := tx.Exec(ctx, `
-INSERT INTO coordinator_work_items (id, subject, workflow, revision) VALUES ($1, $2, $3, $4)`,
-		created.ID, []byte(created.Subject), created.Workflow, created.Revision); err != nil {
+INSERT INTO coordinator_work_items (id, subject, workflow, revision, change_proposal) VALUES ($1, $2, $3, $4, $5)`,
+		created.ID, []byte(created.Subject), created.Workflow, created.Revision, optionalJSON(created.ChangeProposal)); err != nil {
 		return repository.WorkItem{}, fmt.Errorf("create Work Item %s: %w", created.ID, err)
 	}
 	if err := writeWorkItemTx(ctx, tx, nil, created); err != nil {
@@ -213,6 +215,7 @@ func (items coordinatorWorkItems) save(ctx context.Context, item repository.Work
 	if item.Revision != stored.Revision {
 		return repository.WorkItem{}, fmt.Errorf("Work Item %s at revision %d: %w", item.ID, item.Revision, repository.ErrStale)
 	}
+	item = storedPrecision(item)
 	snapshotStored, err := snapshotsStoredTx(ctx, tx, item)
 	if err != nil {
 		return repository.WorkItem{}, err
@@ -222,7 +225,8 @@ func (items coordinatorWorkItems) save(ctx context.Context, item repository.Work
 	}
 	saved := item.Clone()
 	saved.Revision = stored.Revision + 1
-	if _, err := tx.Exec(ctx, `UPDATE coordinator_work_items SET revision = $2, updated_at = clock_timestamp() WHERE id = $1`, saved.ID, saved.Revision); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE coordinator_work_items SET revision = $2, change_proposal = $3, updated_at = clock_timestamp() WHERE id = $1`,
+		saved.ID, saved.Revision, optionalJSON(saved.ChangeProposal)); err != nil {
 		return repository.WorkItem{}, fmt.Errorf("save Work Item %s: %w", saved.ID, err)
 	}
 	if err := writeWorkItemTx(ctx, tx, &stored, saved); err != nil {
@@ -256,10 +260,40 @@ func snapshotsStoredTx(ctx context.Context, tx pgx.Tx, item repository.WorkItem)
 	return func(hash string) bool { return found[hash] }, nil
 }
 
+// storedPrecision returns a copy of item with its effect times at the
+// microsecond precision PostgreSQL stores, so an aggregate the binding
+// returns compares equal with the one it reads back.
+func storedPrecision(item repository.WorkItem) repository.WorkItem {
+	item = item.Clone()
+	for index := range item.Effects {
+		effect := &item.Effects[index]
+		effect.NotBefore = effect.NotBefore.Truncate(time.Microsecond)
+		effect.ClaimedUntil = effect.ClaimedUntil.Truncate(time.Microsecond)
+		effect.FinishedAt = effect.FinishedAt.Truncate(time.Microsecond)
+	}
+	return item
+}
+
+// optionalJSON is a JSON column value: NULL when absent.
+func optionalJSON(value json.RawMessage) any {
+	if len(value) == 0 {
+		return nil
+	}
+	return []byte(value)
+}
+
+// optionalTime is a time column value: NULL for the zero time.
+func optionalTime(value time.Time) any {
+	if value.IsZero() {
+		return nil
+	}
+	return value
+}
+
 // writeWorkItemTx writes the rows of next that differ from stored, which
 // repository.Validate accepted as a change of stored (nil when next is
-// new): new Participants, and every Attempt and activation with its
-// current state and declaration.
+// new): new Participants, every Attempt and activation with its current
+// state and declaration, new events, and new or changed effects.
 func writeWorkItemTx(ctx context.Context, tx pgx.Tx, stored *repository.WorkItem, next repository.WorkItem) error {
 	known := 0
 	if stored != nil {
@@ -302,16 +336,54 @@ WHERE (coordinator_activations.state, coordinator_activations.outcome, coordinat
 			}
 		}
 	}
+	knownEvents, knownEffects := 0, 0
+	if stored != nil {
+		knownEvents, knownEffects = len(stored.Events), len(stored.Effects)
+	}
+	for position, event := range next.Events[knownEvents:] {
+		if _, err := tx.Exec(ctx, `
+INSERT INTO coordinator_events (
+    work_item_id, "position", id, attempt_number, name, source_activation_id, source_stage, revision, payload, activation_id, refusal
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), $9, NULLIF($10, ''), NULLIF($11, ''))`,
+			next.ID, knownEvents+position, event.ID, event.Attempt, event.Name, event.SourceActivation, event.SourceStage,
+			event.Revision, optionalJSON(event.Payload), event.Activation, string(event.Refusal)); err != nil {
+			return fmt.Errorf("store event %s of Work Item %s: %w", event.ID, next.ID, err)
+		}
+	}
+	for position, effect := range next.Effects {
+		if position < knownEffects && sameStoredEffect(stored.Effects[position], effect) {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `
+INSERT INTO coordinator_effects (
+    work_item_id, "position", id, attempt_number, activation_id, kind, value, state, tries, not_before, claimed_until, last_error, finished_at
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13)
+ON CONFLICT (work_item_id, "position") DO UPDATE SET
+    state = EXCLUDED.state, tries = EXCLUDED.tries, not_before = EXCLUDED.not_before, claimed_until = EXCLUDED.claimed_until,
+    last_error = EXCLUDED.last_error, finished_at = EXCLUDED.finished_at`,
+			next.ID, position, effect.ID, effect.Attempt, effect.Activation, effect.Kind, effect.Value, string(effect.State), effect.Tries,
+			optionalTime(effect.NotBefore), optionalTime(effect.ClaimedUntil), effect.LastError, optionalTime(effect.FinishedAt)); err != nil {
+			return fmt.Errorf("store effect %s of Work Item %s: %w", effect.ID, next.ID, err)
+		}
+	}
 	return nil
+}
+
+// sameStoredEffect reports whether an effect's stored row needs no write.
+func sameStoredEffect(stored, next repository.Effect) bool {
+	return stored.State == next.State && stored.Tries == next.Tries && stored.NotBefore.Equal(next.NotBefore) &&
+		stored.ClaimedUntil.Equal(next.ClaimedUntil) && stored.LastError == next.LastError && stored.FinishedAt.Equal(next.FinishedAt)
 }
 
 // loadWorkItemTx reads one Work Item aggregate; lock is empty or a row lock
 // clause for the Work Item row.
 func loadWorkItemTx(ctx context.Context, tx pgx.Tx, id, lock string) (repository.WorkItem, bool, error) {
 	var item repository.WorkItem
-	var subject []byte
-	err := tx.QueryRow(ctx, `SELECT id, subject, workflow, revision FROM coordinator_work_items WHERE id = $1`+lock, id).
-		Scan(&item.ID, &subject, &item.Workflow, &item.Revision)
+	var subject, changeProposal []byte
+	err := tx.QueryRow(ctx, `SELECT id, subject, workflow, revision, change_proposal FROM coordinator_work_items WHERE id = $1`+lock, id).
+		Scan(&item.ID, &subject, &item.Workflow, &item.Revision, &changeProposal)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return repository.WorkItem{}, false, nil
 	}
@@ -319,6 +391,9 @@ func loadWorkItemTx(ctx context.Context, tx pgx.Tx, id, lock string) (repository
 		return repository.WorkItem{}, false, fmt.Errorf("read Work Item %s: %w", id, err)
 	}
 	item.Subject = json.RawMessage(bytes.Clone(subject))
+	if changeProposal != nil {
+		item.ChangeProposal = json.RawMessage(bytes.Clone(changeProposal))
+	}
 	rows, err := tx.Query(ctx, `SELECT id, profile, session_id FROM coordinator_participants WHERE work_item_id = $1 ORDER BY "position"`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the Participants of Work Item %s: %w", id, err)
@@ -366,5 +441,94 @@ FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "p
 	if err := rows.Err(); err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
 	}
+	rows.Close()
+	if item.Events, err = loadEventsTx(ctx, tx, id); err != nil {
+		return repository.WorkItem{}, false, err
+	}
+	if item.Effects, err = loadEffectsTx(ctx, tx, id); err != nil {
+		return repository.WorkItem{}, false, err
+	}
 	return item, true, nil
+}
+
+func loadEventsTx(ctx context.Context, tx pgx.Tx, id string) ([]repository.Event, error) {
+	rows, err := tx.Query(ctx, `
+SELECT id, attempt_number, name, source_activation_id, source_stage, COALESCE(revision, ''), payload, COALESCE(activation_id, ''), COALESCE(refusal, '')
+FROM coordinator_events WHERE work_item_id = $1 ORDER BY "position"`, id)
+	if err != nil {
+		return nil, fmt.Errorf("read the events of Work Item %s: %w", id, err)
+	}
+	events, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (repository.Event, error) {
+		var event repository.Event
+		var payload []byte
+		err := row.Scan(&event.ID, &event.Attempt, &event.Name, &event.SourceActivation, &event.SourceStage, &event.Revision, &payload, &event.Activation, &event.Refusal)
+		if payload != nil {
+			event.Payload = json.RawMessage(bytes.Clone(payload))
+		}
+		return event, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read the events of Work Item %s: %w", id, err)
+	}
+	if len(events) == 0 {
+		return nil, nil
+	}
+	return events, nil
+}
+
+func loadEffectsTx(ctx context.Context, tx pgx.Tx, id string) ([]repository.Effect, error) {
+	rows, err := tx.Query(ctx, `
+SELECT id, attempt_number, activation_id, kind, value, state, tries, not_before, claimed_until, COALESCE(last_error, ''), finished_at
+FROM coordinator_effects WHERE work_item_id = $1 ORDER BY "position"`, id)
+	if err != nil {
+		return nil, fmt.Errorf("read the effects of Work Item %s: %w", id, err)
+	}
+	effects, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (repository.Effect, error) {
+		var effect repository.Effect
+		var notBefore, claimedUntil, finishedAt *time.Time
+		err := row.Scan(&effect.ID, &effect.Attempt, &effect.Activation, &effect.Kind, &effect.Value, &effect.State, &effect.Tries,
+			&notBefore, &claimedUntil, &effect.LastError, &finishedAt)
+		effect.NotBefore, effect.ClaimedUntil, effect.FinishedAt = timeOrZero(notBefore), timeOrZero(claimedUntil), timeOrZero(finishedAt)
+		return effect, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read the effects of Work Item %s: %w", id, err)
+	}
+	if len(effects) == 0 {
+		return nil, nil
+	}
+	return effects, nil
+}
+
+func timeOrZero(value *time.Time) time.Time {
+	if value == nil {
+		return time.Time{}
+	}
+	return *value
+}
+
+func (items coordinatorWorkItems) DueEffects(ctx context.Context, now time.Time, limit int) ([]string, error) {
+	if limit <= 0 {
+		return nil, fmt.Errorf("%w: the limit of due effects must be positive", repository.ErrInvalid)
+	}
+	rows, err := items.store.pool.Query(ctx, `
+SELECT effect.work_item_id
+FROM coordinator_effects AS effect
+WHERE effect.state = 'PENDING'
+  AND (effect.not_before IS NULL OR effect.not_before <= $1)
+  AND (effect.claimed_until IS NULL OR effect.claimed_until <= $1)
+  AND NOT EXISTS (
+      SELECT 1 FROM coordinator_effects AS earlier
+      WHERE earlier.work_item_id = effect.work_item_id AND earlier."position" < effect."position" AND earlier.state <> 'DONE'
+  )
+ORDER BY effect.not_before NULLS FIRST, effect.work_item_id
+LIMIT $2`, now, limit)
+	if err != nil {
+		return nil, fmt.Errorf("read the Work Items with due effects: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("read the Work Items with due effects: %w", err)
+	}
+	return ids, nil
 }

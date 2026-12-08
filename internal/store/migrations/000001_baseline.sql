@@ -882,7 +882,9 @@ CREATE TABLE public.coordinator_work_items (
     CONSTRAINT coordinator_work_items_id_check CHECK (((id <> ''::text) AND (octet_length(id) <= 256))),
     CONSTRAINT coordinator_work_items_subject_check CHECK ((jsonb_typeof(subject) = 'object'::text)),
     CONSTRAINT coordinator_work_items_workflow_check CHECK ((workflow <> ''::text)),
-    CONSTRAINT coordinator_work_items_revision_check CHECK ((revision > 0))
+    change_proposal jsonb,
+    CONSTRAINT coordinator_work_items_revision_check CHECK ((revision > 0)),
+    CONSTRAINT coordinator_work_items_change_proposal_check CHECK (((change_proposal IS NULL) OR (jsonb_typeof(change_proposal) = 'object'::text)))
 );
 
 CREATE TABLE public.coordinator_participants (
@@ -934,12 +936,70 @@ CREATE TABLE public.coordinator_activations (
     CONSTRAINT coordinator_activations_participant_fkey FOREIGN KEY (work_item_id, participant_id) REFERENCES public.coordinator_participants(work_item_id, id),
     CONSTRAINT coordinator_activations_position_check CHECK (("position" >= 0)),
     CONSTRAINT coordinator_activations_identity_check CHECK (((id <> ''::text) AND (stage <> ''::text) AND (trigger <> ''::text))),
-    CONSTRAINT coordinator_activations_state_check CHECK ((state = ANY (ARRAY['ACTIVE'::text, 'ENDED'::text]))),
+    CONSTRAINT coordinator_activations_state_check CHECK ((state = ANY (ARRAY['PENDING'::text, 'ACTIVE'::text, 'ENDED'::text]))),
     CONSTRAINT coordinator_activations_declaration_check CHECK ((((outcome IS NULL) AND (outcome_head IS NULL) AND (outcome_summary IS NULL) AND (outcome_operation IS NULL)) OR ((outcome <> ''::text) AND (outcome_summary <> ''::text) AND (outcome_operation <> ''::text))))
 );
 
 -- One active activation per Work Item (Q15).
 CREATE UNIQUE INDEX coordinator_activations_one_active_idx ON public.coordinator_activations USING btree (work_item_id) WHERE (state = 'ACTIVE'::text);
+
+-- Events emitted by omnigrex_event actions (phase-two V2, plan section 3.4), committed with
+-- the change that emitted them; an event's activation, or why it activated none, is part of it.
+CREATE TABLE public.coordinator_events (
+    work_item_id text NOT NULL,
+    "position" integer NOT NULL,
+    id text NOT NULL,
+    attempt_number integer NOT NULL,
+    name text NOT NULL,
+    source_activation_id text NOT NULL,
+    source_stage text NOT NULL,
+    revision text,
+    payload jsonb,
+    activation_id text,
+    refusal text,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT coordinator_events_pkey PRIMARY KEY (work_item_id, "position"),
+    CONSTRAINT coordinator_events_id_key UNIQUE (work_item_id, id),
+    CONSTRAINT coordinator_events_attempt_fkey FOREIGN KEY (work_item_id, attempt_number) REFERENCES public.coordinator_attempts(work_item_id, number),
+    CONSTRAINT coordinator_events_source_fkey FOREIGN KEY (work_item_id, source_activation_id) REFERENCES public.coordinator_activations(work_item_id, id),
+    CONSTRAINT coordinator_events_activation_fkey FOREIGN KEY (work_item_id, activation_id) REFERENCES public.coordinator_activations(work_item_id, id),
+    CONSTRAINT coordinator_events_position_check CHECK (("position" >= 0)),
+    CONSTRAINT coordinator_events_identity_check CHECK (((id <> ''::text) AND (name <> ''::text) AND (source_stage <> ''::text))),
+    CONSTRAINT coordinator_events_payload_check CHECK (((payload IS NULL) OR (jsonb_typeof(payload) = 'object'::text))),
+    CONSTRAINT coordinator_events_refusal_check CHECK (((refusal IS NULL) OR ((refusal = ANY (ARRAY['STAGE_ALREADY_ACTIVATED'::text, 'ATTEMPT_COMPLETED'::text])) AND (activation_id IS NULL))))
+);
+
+CREATE TRIGGER coordinator_events_immutable BEFORE DELETE OR UPDATE ON public.coordinator_events FOR EACH ROW EXECUTE FUNCTION public.reject_coordinator_record_change();
+
+-- The ordered effect queue of each Work Item (phase-two V2, Q14): durable effect jobs with
+-- deterministic idempotency keys and bounded retries, written atomically with the Work Item
+-- change that queued them. A FAILED effect is the durable record of exhausted retries.
+CREATE TABLE public.coordinator_effects (
+    work_item_id text NOT NULL,
+    "position" integer NOT NULL,
+    id text NOT NULL,
+    attempt_number integer NOT NULL,
+    activation_id text NOT NULL,
+    kind text NOT NULL,
+    value text NOT NULL,
+    state text NOT NULL,
+    tries integer NOT NULL,
+    not_before timestamp with time zone,
+    claimed_until timestamp with time zone,
+    last_error text,
+    finished_at timestamp with time zone,
+    CONSTRAINT coordinator_effects_pkey PRIMARY KEY (work_item_id, "position"),
+    CONSTRAINT coordinator_effects_id_key UNIQUE (work_item_id, id),
+    CONSTRAINT coordinator_effects_attempt_fkey FOREIGN KEY (work_item_id, attempt_number) REFERENCES public.coordinator_attempts(work_item_id, number),
+    CONSTRAINT coordinator_effects_activation_fkey FOREIGN KEY (work_item_id, activation_id) REFERENCES public.coordinator_activations(work_item_id, id),
+    CONSTRAINT coordinator_effects_position_check CHECK (("position" >= 0)),
+    CONSTRAINT coordinator_effects_identity_check CHECK (((id <> ''::text) AND (kind <> ''::text))),
+    CONSTRAINT coordinator_effects_state_check CHECK ((state = ANY (ARRAY['PENDING'::text, 'DONE'::text, 'FAILED'::text]))),
+    CONSTRAINT coordinator_effects_tries_check CHECK ((tries >= 0)),
+    CONSTRAINT coordinator_effects_finished_check CHECK (((state = 'PENDING'::text) = (finished_at IS NULL)))
+);
+
+CREATE INDEX coordinator_effects_pending_idx ON public.coordinator_effects USING btree (not_before) WHERE (state = 'PENDING'::text);
 
 CREATE TRIGGER coordinator_definition_snapshots_immutable BEFORE DELETE OR UPDATE ON public.coordinator_definition_snapshots FOR EACH ROW EXECUTE FUNCTION public.reject_coordinator_record_change();
 

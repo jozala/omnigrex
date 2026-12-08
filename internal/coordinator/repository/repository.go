@@ -1,7 +1,8 @@
 // Package repository holds the persistence ports of the configurable
 // coordinator (phase-two plan sections 3.2 and 8, Q23): content-addressed
 // Definition snapshots and the Work Item aggregate with its binding,
-// Attempts, activations, and Participants. Every binding enforces the
+// Attempts, activations, Participants, Change Proposal association, emitted
+// events, and ordered effect queue. Every binding enforces the
 // aggregate's invariants itself through Validate, so the memory and
 // PostgreSQL bindings agree on them; the conformance suite in repositorytest
 // pins both.
@@ -16,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
@@ -80,13 +82,22 @@ func ValidateSnapshot(snapshot DefinitionSnapshot) error {
 // provider-neutral identity the coordinator derives; Subject is the
 // integration's reference to the Work Item, a JSON object the repository
 // stores without interpreting (Q21). Revision is assigned by the repository.
+//
+// ChangeProposal is the integration's reference to the Work Item's one
+// active Change Proposal (Q20), a JSON object the repository stores without
+// interpreting, like Subject; nil before the Work Item has one. Events are
+// the events its Stages emitted, in emission order (plan section 3.4), and
+// Effects its ordered effect queue (Q14).
 type WorkItem struct {
-	ID           string
-	Subject      json.RawMessage
-	Workflow     string
-	Revision     int64
-	Attempts     []Attempt
-	Participants []Participant
+	ID             string
+	Subject        json.RawMessage
+	Workflow       string
+	Revision       int64
+	Attempts       []Attempt
+	Participants   []Participant
+	ChangeProposal json.RawMessage
+	Events         []Event
+	Effects        []Effect
 }
 
 // AttemptState is the lifecycle state of an Attempt.
@@ -111,12 +122,17 @@ type Attempt struct {
 type ActivationState string
 
 const (
-	ActivationActive ActivationState = "ACTIVE"
-	ActivationEnded  ActivationState = "ENDED"
+	// ActivationPending is an activation that waits for the Work Item's
+	// active activation to end before it starts.
+	ActivationPending ActivationState = "PENDING"
+	ActivationActive  ActivationState = "ACTIVE"
+	ActivationEnded   ActivationState = "ENDED"
 )
 
 // Activation is one activation of a Stage by a trigger. An agent Stage's
-// activation runs one Turn of its Participant through TurnRequestID.
+// activation runs one Turn of its Participant through TurnRequestID. An
+// activation is PENDING, ACTIVE, and ENDED in that order; it may end
+// without having been active when its Attempt completes first.
 //
 // Outcome is the outcome the Turn declared, recorded with its declaration:
 // OutcomeHead, the Change Proposal head the outcome's evidence verified, if
@@ -140,6 +156,74 @@ type Activation struct {
 // Agent Profile, with its Agent Session (Q22).
 type Participant struct{ ID, Profile, SessionID string }
 
+// Refusal is why an emitted event activated no Stage although a Stage
+// subscribes to it.
+type Refusal string
+
+const (
+	// RefusalStageActivated refuses a second activation of a Stage in one
+	// Attempt: until the Stage activation budgets of V3, a Stage activates
+	// at most once per Attempt, so an event loop cannot run unbounded.
+	RefusalStageActivated Refusal = "STAGE_ALREADY_ACTIVATED"
+	// RefusalAttemptCompleted refuses the activation by an event that the
+	// outcome which completed its Attempt emitted.
+	RefusalAttemptCompleted Refusal = "ATTEMPT_COMPLETED"
+)
+
+// Event is one event emitted by an omnigrex_event action (plan section
+// 3.4), committed with the change that emitted it. ID is its deduplication
+// identity, derived from the action that emitted it; SourceActivation and
+// SourceStage are its provenance; Revision is the Change Proposal head that
+// the emitting outcome verified, if any; and Payload, a JSON object, is its
+// payload. Activation is the activation it created, or "" when no Stage
+// subscribes to it or its activation was refused, for the recorded Refusal.
+type Event struct {
+	ID               string
+	Attempt          int
+	Name             string
+	SourceActivation string
+	SourceStage      string
+	Revision         string
+	Payload          json.RawMessage
+	Activation       string
+	Refusal          Refusal
+}
+
+// EffectState is the state of one effect.
+type EffectState string
+
+const (
+	// EffectPending is an effect that has not taken effect yet.
+	EffectPending EffectState = "PENDING"
+	// EffectDone is an effect that took effect.
+	EffectDone EffectState = "DONE"
+	// EffectFailed is an effect whose bounded retries were exhausted: the
+	// Work Item fails closed, so no later effect ever runs.
+	EffectFailed EffectState = "FAILED"
+)
+
+// Effect is one durable effect job of the Work Item's ordered queue (Q14):
+// an action of an outcome or hook, or a step of the coordinator such as a
+// Turn submission. ID is its deterministic idempotency key. Kind and Value
+// say what it does; Attempt and Activation, which part of the Workflow it
+// belongs to. Effects run strictly in queue order, so an effect never takes
+// effect before every earlier one did. Tries counts the claims of the
+// effect; a claim holds until ClaimedUntil, and a retry is due at NotBefore.
+// LastError is the cause of the latest failed try, and FinishedAt the time
+// the effect ended DONE or FAILED.
+type Effect struct {
+	ID           string
+	Attempt      int
+	Activation   string
+	Kind         string
+	Value        string
+	State        EffectState
+	Tries        int
+	NotBefore    time.Time
+	ClaimedUntil time.Time
+	LastError    string
+	FinishedAt   time.Time
+}
 // WorkItems stores Work Item aggregates under optimistic revisions.
 type WorkItems interface {
 	// Create stores a new Work Item at revision 1 and returns it. A Work
@@ -162,6 +246,28 @@ type WorkItems interface {
 	// execution.ErrAuthorityLost, is returned. A commit whose outcome is
 	// unknown is ErrOutcomeUnknown, as for every write.
 	SaveFenced(ctx context.Context, item WorkItem, fence execution.AuthorityFence) (WorkItem, error)
+	// DueEffects returns, oldest first and at most limit, the IDs of the
+	// Work Items whose next effect is due at now (EffectDue). A Work Item
+	// whose next effect FAILED is never due.
+	DueEffects(ctx context.Context, now time.Time, limit int) ([]string, error)
+}
+
+// NextEffect returns the index of the first effect of the queue that is not
+// DONE, if any.
+func (item WorkItem) NextEffect() (int, bool) {
+	index := slices.IndexFunc(item.Effects, func(effect Effect) bool { return effect.State != EffectDone })
+	return index, index >= 0
+}
+
+// EffectDue reports whether the Work Item's next effect is due at now: it
+// is PENDING, its retry is due, and no claim holds it.
+func (item WorkItem) EffectDue(now time.Time) bool {
+	index, found := item.NextEffect()
+	if !found {
+		return false
+	}
+	effect := item.Effects[index]
+	return effect.State == EffectPending && !effect.NotBefore.After(now) && !effect.ClaimedUntil.After(now)
 }
 
 // ActiveAttempt returns the Work Item's active Attempt, the latest, if any.
@@ -184,6 +290,12 @@ func (item WorkItem) Participant(profile string) (Participant, bool) {
 // Clone returns a deep copy of item.
 func (item WorkItem) Clone() WorkItem {
 	item.Subject = bytes.Clone(item.Subject)
+	item.ChangeProposal = bytes.Clone(item.ChangeProposal)
+	item.Events = slices.Clone(item.Events)
+	for index := range item.Events {
+		item.Events[index].Payload = bytes.Clone(item.Events[index].Payload)
+	}
+	item.Effects = slices.Clone(item.Effects)
 	item.Attempts = slices.Clone(item.Attempts)
 	for index := range item.Attempts {
 		item.Attempts[index].Activations = slices.Clone(item.Attempts[index].Activations)
@@ -206,10 +318,19 @@ func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) 
 	if stored != nil && (next.Workflow != stored.Workflow || !sameJSON(next.Subject, stored.Subject)) {
 		return invalid("the Workflow binding and the Subject of a Work Item never change")
 	}
+	if len(next.ChangeProposal) != 0 && !jsonObject(next.ChangeProposal) {
+		return invalid("the Change Proposal association is not a JSON object")
+	}
 	if err := validateParticipants(stored, next); err != nil {
 		return err
 	}
-	return validateAttempts(stored, next, snapshotStored)
+	if err := validateAttempts(stored, next, snapshotStored); err != nil {
+		return err
+	}
+	if err := validateEvents(stored, next); err != nil {
+		return err
+	}
+	return validateEffects(stored, next)
 }
 
 func validateParticipants(stored *WorkItem, next WorkItem) error {
@@ -273,10 +394,14 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 				return err
 			}
 			switch activation.State {
-			case ActivationActive:
-				activeActivations++
+			case ActivationActive, ActivationPending:
+				if activation.State == ActivationActive {
+					activeActivations++
+				} else if activation.Outcome != "" {
+					return invalid("a pending activation has no declaration")
+				}
 				if attempt.State != AttemptActive {
-					return invalid("a completed Attempt has no active activation")
+					return invalid("a completed Attempt has no active or pending activation")
 				}
 			case ActivationEnded:
 			default:
@@ -323,11 +448,114 @@ func validateAttemptChange(before, after Attempt) error {
 		if previous.State == ActivationEnded && current != previous {
 			return invalid("an ended activation never changes")
 		}
+		if previous.State == ActivationActive && current.State == ActivationPending {
+			return invalid("an active activation never becomes pending again")
+		}
 		if previous.Outcome != "" && declaration(current) != declaration(previous) {
 			return invalid("a recorded declaration never changes")
 		}
 	}
 	return nil
+}
+
+// validateEvents checks that every event names an Attempt, has a unique ID,
+// a name, and its provenance, and activated an activation of its Attempt or
+// recorded why not, and that events are append-only.
+func validateEvents(stored *WorkItem, next WorkItem) error {
+	ids := map[string]bool{}
+	for _, event := range next.Events {
+		if event.ID == "" || event.Name == "" || event.SourceActivation == "" || event.SourceStage == "" || ids[event.ID] {
+			return invalid("an event needs a unique ID, a name, and its source activation and Stage")
+		}
+		ids[event.ID] = true
+		if event.Attempt < 1 || event.Attempt > len(next.Attempts) {
+			return invalid("an event names an Attempt of the Work Item")
+		}
+		if len(event.Payload) != 0 && !jsonObject(event.Payload) {
+			return invalid("an event payload is a JSON object")
+		}
+		switch event.Refusal {
+		case "":
+		case RefusalStageActivated, RefusalAttemptCompleted:
+			if event.Activation != "" {
+				return invalid("a refused event activated nothing")
+			}
+		default:
+			return invalid("unknown event refusal")
+		}
+		if event.Activation != "" && !slices.ContainsFunc(next.Attempts[event.Attempt-1].Activations, func(activation Activation) bool { return activation.ID == event.Activation }) {
+			return invalid("an event activates an activation of its Attempt")
+		}
+	}
+	if stored == nil {
+		return nil
+	}
+	if len(next.Events) < len(stored.Events) {
+		return invalid("events are never removed")
+	}
+	for index, before := range stored.Events {
+		after := next.Events[index]
+		if after.ID != before.ID || after.Attempt != before.Attempt || after.Name != before.Name || after.SourceActivation != before.SourceActivation ||
+			after.SourceStage != before.SourceStage || after.Revision != before.Revision || !sameOptionalJSON(after.Payload, before.Payload) ||
+			after.Activation != before.Activation || after.Refusal != before.Refusal {
+			return invalid("an emitted event never changes")
+		}
+	}
+	return nil
+}
+
+// validateEffects checks the effect queue: unique IDs, known states, strict
+// order, so no effect ends after one that has not taken effect, and
+// append-only effects of which an ended one never changes.
+func validateEffects(stored *WorkItem, next WorkItem) error {
+	ids := map[string]bool{}
+	open := false
+	for _, effect := range next.Effects {
+		if effect.ID == "" || effect.Kind == "" || ids[effect.ID] {
+			return invalid("an effect needs a unique ID and a kind")
+		}
+		ids[effect.ID] = true
+		if effect.Attempt < 1 || effect.Attempt > len(next.Attempts) || effect.Tries < 0 ||
+			!slices.ContainsFunc(next.Attempts[effect.Attempt-1].Activations, func(activation Activation) bool { return activation.ID == effect.Activation }) {
+			return invalid("an effect names an activation of an Attempt of the Work Item")
+		}
+		switch effect.State {
+		case EffectDone, EffectFailed:
+			if open {
+				return invalid("an effect never ends before an earlier effect took effect")
+			}
+			open = effect.State == EffectFailed
+		case EffectPending:
+			open = true
+		default:
+			return invalid("unknown effect state")
+		}
+	}
+	if stored == nil {
+		return nil
+	}
+	if len(next.Effects) < len(stored.Effects) {
+		return invalid("effects are never removed")
+	}
+	for index, before := range stored.Effects {
+		after := next.Effects[index]
+		if after.ID != before.ID || after.Attempt != before.Attempt || after.Activation != before.Activation || after.Kind != before.Kind || after.Value != before.Value {
+			return invalid("an effect's identity and order never change")
+		}
+		if before.State != EffectPending && !sameEffect(after, before) {
+			return invalid("an ended effect never changes")
+		}
+		if after.Tries < before.Tries {
+			return invalid("an effect's tries never decrease")
+		}
+	}
+	return nil
+}
+
+func sameEffect(left, right Effect) bool {
+	return left.ID == right.ID && left.Attempt == right.Attempt && left.Activation == right.Activation && left.Kind == right.Kind &&
+		left.Value == right.Value && left.State == right.State && left.Tries == right.Tries && left.NotBefore.Equal(right.NotBefore) &&
+		left.ClaimedUntil.Equal(right.ClaimedUntil) && left.LastError == right.LastError && left.FinishedAt.Equal(right.FinishedAt)
 }
 
 // validateDeclaration checks that an activation records a declaration
@@ -353,6 +581,14 @@ func declaration(activation Activation) [4]string {
 func jsonObject(content []byte) bool {
 	var object map[string]json.RawMessage
 	return json.Unmarshal(content, &object) == nil && object != nil
+}
+
+// sameOptionalJSON is sameJSON, with two absent values equal.
+func sameOptionalJSON(left, right []byte) bool {
+	if len(left) == 0 || len(right) == 0 {
+		return len(left) == len(right)
+	}
+	return sameJSON(left, right)
 }
 
 func sameJSON(left, right []byte) bool {
