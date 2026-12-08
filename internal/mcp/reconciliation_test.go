@@ -146,7 +146,8 @@ func fencedRecovery(authority execution.TurnAuthority) mcp.MutationRecovery {
 			Correlation: mcp.Correlation{Owner: mcp.Label{Key: "owner_id", Value: "owner-1"}},
 			Context:     recoveryContext{Queue: "queue-7"},
 		},
-		Ports: &recoveryPorts{authority: authority},
+		Ports:        &recoveryPorts{authority: authority},
+		AllowedTools: []string{ticketFile, beaconSend},
 	}
 }
 
