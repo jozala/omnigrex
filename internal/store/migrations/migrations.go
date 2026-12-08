@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -47,7 +48,10 @@ var ErrLegacyMigrationHistory = errors.New("database holds the legacy coordinato
 // legacyHistory names every migration the legacy coordinator shipped, by
 // version. A recorded migration with one of these versions and names is
 // legacy history whatever its checksum, including a build that never shipped,
-// unless it is exactly the embedded migration of that version.
+// unless it is exactly the embedded migration of that version. Version 1 shares
+// its name with the clean baseline, so a version-1 baseline that is not the
+// embedded one is legacy only with the shipped legacy checksum or beside the
+// legacy schema; otherwise it is a changed clean baseline.
 var legacyHistory = map[int64]string{
 	1:  "baseline",
 	2:  "subscription_prompt_evidence",
@@ -64,6 +68,13 @@ var legacyHistory = map[int64]string{
 	13: "turn_requests_and_result_receipts",
 }
 
+// legacyBaselineChecksum is the SHA-256 of the shipped legacy baseline.
+const legacyBaselineChecksum = "d60372f5dd419cb3516d1d4177e75dfffc9adad0b3a4ad898fdbfb2f892d3ba5"
+
+// legacySchemaSQL detects the legacy coordinator's Workflow table, which the
+// clean baseline never creates.
+const legacySchemaSQL = `SELECT to_regclass('public.workflows') IS NOT NULL`
+
 // recordedMigration is one row of the recorded migration history.
 type recordedMigration struct {
 	version  int64
@@ -71,14 +82,17 @@ type recordedMigration struct {
 	checksum []byte
 }
 
-func legacyMigration(entry recordedMigration, expected []migration) bool {
+func legacyMigration(entry recordedMigration, expected []migration, legacySchema bool) bool {
 	if name, ok := legacyHistory[entry.version]; !ok || name != entry.name {
 		return false
 	}
 	for _, migration := range expected {
-		if migration.version == entry.version {
-			return migration.name != entry.name || !bytes.Equal(entry.checksum, migration.checksum[:])
+		if migration.version == entry.version && migration.name == entry.name && bytes.Equal(entry.checksum, migration.checksum[:]) {
+			return false
 		}
+	}
+	if entry.version == 1 {
+		return legacySchema || hex.EncodeToString(entry.checksum) == legacyBaselineChecksum
 	}
 	return true
 }
@@ -215,13 +229,30 @@ func checkHistory(ctx context.Context, source historySource, expected []migratio
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("read migration history: %w", err)
 	}
-	return compareHistory(history, expected, allowPending)
+	legacySchema := false
+	if len(history) > 0 {
+		schemaRows, err := source.Query(ctx, legacySchemaSQL)
+		if err != nil {
+			return fmt.Errorf("inspect legacy schema: %w", err)
+		}
+		for schemaRows.Next() {
+			if err := schemaRows.Scan(&legacySchema); err != nil {
+				schemaRows.Close()
+				return fmt.Errorf("inspect legacy schema: %w", err)
+			}
+		}
+		schemaRows.Close()
+		if err := schemaRows.Err(); err != nil {
+			return fmt.Errorf("inspect legacy schema: %w", err)
+		}
+	}
+	return compareHistory(history, expected, legacySchema, allowPending)
 }
 
 // compareHistory classifies recorded history against the expected migrations.
-func compareHistory(history []recordedMigration, expected []migration, allowPending bool) error {
+func compareHistory(history []recordedMigration, expected []migration, legacySchema, allowPending bool) error {
 	for _, entry := range history {
-		if legacyMigration(entry, expected) {
+		if legacyMigration(entry, expected, legacySchema) {
 			return fmt.Errorf("%w (recorded %06d_%s.sql)", ErrLegacyMigrationHistory, entry.version, entry.name)
 		}
 	}
