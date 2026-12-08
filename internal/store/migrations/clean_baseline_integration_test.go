@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -44,6 +46,26 @@ func TestRunRejectsPartialLegacyMigrationHistory(t *testing.T) {
 	}
 	if err := run(ctx, pool, fstest.MapFS{"000001_baseline.sql": {Data: baseline}}); err != nil {
 		t.Fatalf("produce the legacy baseline database: %v", err)
+	}
+	requireLegacyHistoryRejected(t, ctx, pool, 1)
+}
+
+// A database migrated before the legacy chain was squashed into its own
+// baseline holds a history such as 000001_bootstrap.sql beside the legacy
+// Workflow schema. It is legacy history too, whatever its versions and names,
+// and gets the fresh-install error rather than an unknown-migration or
+// changed-baseline report. testdata/pre-baseline holds that first legacy
+// migration byte-exact from before the squash in 57adfa2.
+func TestRunRejectsPreBaselineLegacyMigrationHistory(t *testing.T) {
+	pool, _ := migrationPostgres(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	bootstrap, err := os.ReadFile(filepath.Join("testdata", "pre-baseline", "000001_bootstrap.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run(ctx, pool, fstest.MapFS{"000001_bootstrap.sql": {Data: bootstrap}}); err != nil {
+		t.Fatalf("produce the pre-baseline legacy database: %v", err)
 	}
 	requireLegacyHistoryRejected(t, ctx, pool, 1)
 }

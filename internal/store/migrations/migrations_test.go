@@ -96,3 +96,36 @@ func TestLegacyHistoryIsRecognizedWhateverItsChecksum(t *testing.T) {
 		}
 	}
 }
+
+// A legacy schema makes any recorded history legacy, not only the
+// post-squash chain: a database migrated before the legacy chain was squashed
+// records 000001_bootstrap.sql and later versions with other names beside
+// the Workflow schema, and gets the fresh-install error rather than an
+// unknown-migration or changed-baseline report.
+func TestLegacySchemaMakesAnyRecordedHistoryLegacy(t *testing.T) {
+	expected, err := discover(Files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checksum := func(name string) []byte {
+		sum := sha256.Sum256([]byte(name))
+		return sum[:]
+	}
+	preSquash := []recordedMigration{
+		{version: 1, name: "bootstrap", checksum: checksum("bootstrap")},
+		{version: 2, name: "normalized_events", checksum: checksum("normalized_events")},
+		{version: 23, name: "runtime_oom_evidence", checksum: checksum("runtime_oom_evidence")},
+	}
+	for name, history := range map[string][]recordedMigration{
+		"pre-squash bootstrap only":  preSquash[:1],
+		"pre-squash partial history": preSquash,
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, allowPending := range []bool{true, false} {
+				if err := compareHistory(history, expected, true, allowPending); !errors.Is(err, ErrLegacyMigrationHistory) {
+					t.Fatalf("compareHistory(allowPending=%v) beside the legacy schema error = %v, want ErrLegacyMigrationHistory", allowPending, err)
+				}
+			}
+		})
+	}
+}
