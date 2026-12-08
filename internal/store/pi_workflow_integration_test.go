@@ -297,7 +297,15 @@ func TestPiControlledWorkflow(t *testing.T) {
 		t.Log("PASS: Developer acquisition before PR and after publication, Developer merge and Reviewer read-only verification of acquired ancestry in retained Sessions")
 	})
 
+	// Phase-two V2 (plan 6.6): the main Reviewer path runs on the
+	// configurable coordinator. The Issue is bound to the development and
+	// review chain: the Developer's published outcome emits
+	// proposal.published, which activates the review Stage in the
+	// Reviewer's own Participant and Session, and the Reviewer's native
+	// approval of the published head, declared as approved through
+	// complete_stage, completes the Attempt.
 	f := newPiWorkflowFixture(t, "")
+	f.github.workflow = piGateReviewWorkflow
 	reviewerCIReads := 0
 	for _, agentProfile := range []string{"developer", "reviewer"} {
 		turn := f.submit(t, agentProfile, "INITIAL_DEVELOPMENT")
@@ -305,7 +313,12 @@ func TestPiControlledWorkflow(t *testing.T) {
 		f.runTurn(t)
 		f.requireCompleted(t, turn)
 		if agentProfile == "developer" {
-			f.requireStageCompleted(t, turn)
+			f.requireStageOutcome(t, turn, "published", false)
+		}
+		if agentProfile == "reviewer" {
+			if head := f.requireStageOutcome(t, turn, "approved", true); head == "" || head != f.github.review.CommitID {
+				t.Fatalf("the approved declaration verified head %q, want the native review's commit %q", head, f.github.review.CommitID)
+			}
 		}
 		if agentProfile == "reviewer" {
 			reviewerCIReads = f.github.ciReads - ciReads
@@ -428,7 +441,11 @@ type piWorkflowFixture struct {
 	processor    *webhook.Processor
 	results      *observedResults
 	developer    *piGateTurn
-	bearers      observedBearers
+	// reviewer is the Reviewer Turn that the configurable coordinator
+	// requested when the development Stage's published outcome activated
+	// the review Stage (V2), in the main loop.
+	reviewer *piGateTurn
+	bearers  observedBearers
 }
 
 // requireClarificationRejectionRound checks the rejection round that the
@@ -552,6 +569,9 @@ func (f *piWorkflowFixture) participant(t *testing.T, agentProfile string) testc
 	if f.developer != nil && agentProfile == f.developer.participant.Profile {
 		return f.developer.participant
 	}
+	if f.reviewer != nil && agentProfile == f.reviewer.participant.Profile {
+		return f.reviewer.participant
+	}
 	participant, err := f.coordinator.Participant(f.ctx, agentProfile)
 	if err != nil {
 		t.Fatal(err)
@@ -577,6 +597,9 @@ func (f *piWorkflowFixture) submitTurn(t *testing.T, agentProfile, purpose strin
 			f.github.maxSteps = budget.String()
 		}
 		return f.bind(t)
+	}
+	if f.coordinated && agentProfile == "reviewer" && f.github.workflow == piGateReviewWorkflow {
+		return f.chained(t)
 	}
 	participant := f.participant(t, agentProfile)
 	turn := testcoordinator.Turn{
@@ -625,13 +648,22 @@ func (f *piWorkflowFixture) deliver(t *testing.T, turn piGateTurn) turnexecution
 }
 
 // requireStageCompleted requires the V1 completion of a Developer Turn of
-// the configurable coordinator (V1 PostgreSQL part, plan 6.6): the Turn was
-// admitted on the coordinator's result route, real Pi declared the Stage
-// outcome through complete_stage, which succeeded exactly once with the
-// published outcome that ends the Attempt (Q5, Q28), and the coordinator
-// recorded the declaration on its activation and completed the Attempt in
-// its PostgreSQL repositories once it consumed the Turn's result.
+// the configurable coordinator (V1 PostgreSQL part, plan 6.6): its published
+// outcome ends the Attempt (Q5, Q28).
 func (f *piWorkflowFixture) requireStageCompleted(t *testing.T, turn piGateTurn) {
+	t.Helper()
+	f.requireStageOutcome(t, turn, "published", true)
+}
+
+// requireStageOutcome requires that a Turn of the configurable coordinator
+// ended its Stage with outcome: the Turn was admitted on the coordinator's
+// result route, real Pi declared the outcome through complete_stage, which
+// succeeded exactly once with it, and the coordinator recorded the
+// declaration on the Turn's activation in its PostgreSQL repositories once it
+// consumed the Turn's result. completes is whether the outcome ended the
+// Attempt, so it is COMPLETED, or left it ACTIVE for the next Stage. It
+// returns the Change Proposal head that the declaration verified.
+func (f *piWorkflowFixture) requireStageOutcome(t *testing.T, turn piGateTurn, outcome string, completes bool) string {
 	t.Helper()
 	var route string
 	var intent json.RawMessage
@@ -642,34 +674,39 @@ func (f *piWorkflowFixture) requireStageCompleted(t *testing.T, turn piGateTurn)
 		t.Fatalf("Turn %s was admitted on route %s, want the configurable coordinator's %s", turn.turnID, route, coordinator.ResultRoute)
 	}
 	var declarations int
-	var outcome string
+	var declared string
 	if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*), COALESCE(max(result->>'outcome'), '') FROM tool_invocations
-WHERE agent_turn_id=$1 AND tool_name='complete_stage' AND kind='MUTATION' AND state='SUCCEEDED'`, turn.turnID).Scan(&declarations, &outcome); err != nil || declarations != 1 || outcome != "published" {
-		t.Fatalf("complete_stage of Turn %s: succeeded %d times with outcome %q, err %v; want exactly one published declaration", turn.turnID, declarations, outcome, err)
+WHERE agent_turn_id=$1 AND tool_name='complete_stage' AND kind='MUTATION' AND state='SUCCEEDED'`, turn.turnID).Scan(&declarations, &declared); err != nil || declarations != 1 || declared != outcome {
+		t.Fatalf("complete_stage of Turn %s: succeeded %d times with outcome %q, err %v; want exactly one %s declaration", turn.turnID, declarations, declared, err, outcome)
 	}
-	declared, err := coordinator.DecodeTurn(intent)
+	requested, err := coordinator.DecodeTurn(intent)
 	if err != nil {
 		t.Fatal(err)
 	}
-	item, err := f.database.CoordinatorRepositories().WorkItems.Get(f.ctx, declared.WorkItem)
+	item, err := f.database.CoordinatorRepositories().WorkItems.Get(f.ctx, requested.WorkItem)
 	if err != nil {
-		t.Fatalf("read Work Item %s: %v", declared.WorkItem, err)
+		t.Fatalf("read Work Item %s: %v", requested.WorkItem, err)
+	}
+	want := repository.AttemptActive
+	if completes {
+		want = repository.AttemptCompleted
 	}
 	for _, attempt := range item.Attempts {
-		if attempt.Number != declared.Attempt {
+		if attempt.Number != requested.Attempt {
 			continue
 		}
-		if attempt.State != repository.AttemptCompleted {
-			t.Fatalf("Attempt %d of Work Item %s = %s, want COMPLETED", attempt.Number, item.ID, attempt.State)
+		if attempt.State != want {
+			t.Fatalf("Attempt %d of Work Item %s = %s after the %s outcome, want %s", attempt.Number, item.ID, attempt.State, outcome, want)
 		}
 		for _, activation := range attempt.Activations {
-			if activation.ID == declared.Activation && activation.Outcome == "published" && activation.OutcomeOperation != "" {
-				return
+			if activation.ID == requested.Activation && activation.Outcome == outcome && activation.OutcomeOperation != "" {
+				return activation.OutcomeHead
 			}
 		}
-		t.Fatalf("Attempt %d of Work Item %s records no published declaration on activation %s: %+v", attempt.Number, item.ID, declared.Activation, attempt.Activations)
+		t.Fatalf("Attempt %d of Work Item %s records no %s declaration on activation %s: %+v", attempt.Number, item.ID, outcome, requested.Activation, attempt.Activations)
 	}
-	t.Fatalf("Work Item %s has no Attempt %d", item.ID, declared.Attempt)
+	t.Fatalf("Work Item %s has no Attempt %d", item.ID, requested.Attempt)
+	return ""
 }
 
 func (f *piWorkflowFixture) session(t *testing.T, participant testcoordinator.Participant) store.AgentSession {
@@ -1003,7 +1040,19 @@ func (e workflowFixtureEngine) Create(ctx context.Context, _ execution.Request, 
 // workflowQualificationProfiles is the gate repository's content at the
 // seed commit. maxSteps is the Developer Profile's max_steps, empty to omit
 // it.
-type workflowQualificationProfiles struct{ head, maxSteps string }
+//
+// workflow is the one Workflow Definition the repository holds: empty for
+// the walking skeleton piGateWorkflow, or piGateReviewWorkflow for the V2
+// development and review chain that the main loop runs on the configurable
+// coordinator.
+type workflowQualificationProfiles struct{ head, maxSteps, workflow string }
+
+func (p workflowQualificationProfiles) workflowFile() (path, content string) {
+	if p.workflow == piGateReviewWorkflow {
+		return piGateReviewWorkflowPath, piGateReviewDefinition
+	}
+	return piGateWorkflowPath, piGateDefinition
+}
 
 func (p workflowQualificationProfiles) ResolveDefaultBranchCommit(context.Context, string, string, string) (string, error) {
 	return p.head, nil
@@ -1016,7 +1065,8 @@ func (p workflowQualificationProfiles) ListRepositoryDirectoryFiles(_ context.Co
 		return []string{turnconfig.Path}, nil
 	}
 	if directory == ".omnigrex/workflows" {
-		return []string{piGateWorkflowPath}, nil
+		path, _ := p.workflowFile()
+		return []string{path}, nil
 	}
 	return nil, nil
 }
@@ -1024,8 +1074,8 @@ func (p workflowQualificationProfiles) FetchRepositoryFile(_ context.Context, _,
 	if path == turnconfig.Path {
 		return []byte(workflowQualificationTurnConfiguration), nil
 	}
-	if path == piGateWorkflowPath {
-		return []byte(piGateDefinition), nil
+	if workflow, content := p.workflowFile(); path == workflow {
+		return []byte(content), nil
 	}
 	agentRole := "DEVELOPER"
 	if strings.Contains(path, "reviewer") {
@@ -1172,7 +1222,7 @@ func (g *workflowQualificationGitHub) SubmitReview(_ context.Context, credential
 	g.mutex.Lock()
 	defer g.mutex.Unlock()
 	g.reviewCalls++
-	g.review = githubapi.Review{ID: 801, NodeID: "PRR_controlled", State: "APPROVED", CommitID: request.CommitID, Body: request.Body, User: githubapi.User{ID: 9702}, HTMLURL: "https://github.com/owner/repo/pull/23#review-801"}
+	g.review = githubapi.Review{ID: 801, NodeID: "PRR_controlled", State: "APPROVED", CommitID: request.CommitID, Body: request.Body, User: githubapi.User{ID: 9702, Login: "omnigrex-reviewer[bot]"}, HTMLURL: "https://github.com/owner/repo/pull/23#review-801"}
 	if g.loseReviewResponse {
 		return githubapi.Review{}, &url.Error{Op: "Post", URL: "https://api.github.invalid/reviews", Err: io.ErrUnexpectedEOF}
 	}
