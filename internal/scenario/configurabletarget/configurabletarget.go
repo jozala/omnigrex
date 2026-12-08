@@ -1,9 +1,8 @@
 // Package configurabletarget plugs the configurable Workflow coordinator
 // (internal/coordinator) into the phase-two scenario driver. It is test
-// support like internal/scenario/legacytarget and never imported by
-// production code.
+// support and never imported by production code.
 //
-// Memory composes the coordinator with the memory repositories
+// MemoryObserved composes the coordinator with the memory repositories
 // (internal/coordinator/repository/memory) behind internal/scenario/memorytarget:
 // the real webhook Handler, the real generic MCP gateway with the GitHub
 // group and the generic complete_stage tool, and the turnexecution memory
