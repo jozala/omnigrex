@@ -14,6 +14,7 @@ package store_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -167,6 +168,92 @@ func TestMutationReconciliationExhaustionPublishesFailureFact(t *testing.T) {
 	}
 	consumeRecoveredResult(t, databases[1], pool, ctx, lease.ID, lease.ExecutionEpoch)
 	assertRecoverySettled(t, pool, ctx, lease)
+}
+
+// TestRecoveryPublicationReplayRequiresTheSameDigest covers the final
+// recovery acknowledgment finding a recovered checkpoint already recorded for
+// its Turn/epoch. Only the identical recovered result is accepted as a
+// replay; a checkpoint with another digest is a conflict that rolls the
+// acknowledgment back and is never replaced.
+func TestRecoveryPublicationReplayRequiresTheSameDigest(t *testing.T) {
+	for index, test := range []struct {
+		name     string
+		digest   func(turnID string, epoch int64) []byte
+		conflict bool
+	}{
+		{name: "identical recovered result", digest: recoveredResultDigest},
+		{name: "different digest", digest: func(string, int64) []byte {
+			other := sha256.Sum256([]byte("another recovered result"))
+			return other[:]
+		}, conflict: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			databases, pool := openPhaseFiveStores(t, 1)
+			database := databases[0]
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			lease, _ := fenceExpiredTurn(t, database, pool, ctx, 1861+index, false)
+			stop := claimRecoveryJob(t, database, ctx, store.StopStaleRuntimeJobKind, "replayed-publication-stop")
+			ownerHash := sha256.Sum256([]byte(lease.OwnerToken))
+			// The checkpoint a lost commit acknowledgment of this final
+			// acknowledgment would have left, bound to an existing Job.
+			if _, err := pool.Exec(ctx, `
+INSERT INTO agent_turn_results (
+    agent_turn_id, execution_epoch, route, result_job_id,
+    execution_job_id, execution_job_attempt_number, execution_job_lease_owner,
+    execution_job_lease_token, execution_owner_id, execution_owner_token_sha256,
+    technical, digest, recovery_job_id, recovery_job_kind, recovery_job_attempt_number,
+    recovery_job_lease_owner, recovery_job_lease_token)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, '{"recovery":{}}', $11, $4, $12, $13, $14, $15)`,
+				lease.ID, lease.ExecutionEpoch, string(conformanceRoute), stop.ID,
+				lease.JobLease.ID, lease.JobLease.Attempt, lease.JobLease.LeaseOwner, lease.JobLease.LeaseToken,
+				lease.OwnerID, ownerHash[:], test.digest(lease.ID, lease.ExecutionEpoch),
+				stop.Kind, stop.Attempt, stop.LeaseOwner, stop.LeaseToken); err != nil {
+				t.Fatal(err)
+			}
+			_, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, stop)
+			var stopStatus string
+			var stopped bool
+			var resultJobs int
+			if scanErr := pool.QueryRow(ctx, `
+SELECT stop.status, turn.runtime_stopped_at IS NOT NULL,
+       (SELECT count(*) FROM jobs WHERE agent_turn_id = turn.id AND kind = $3)
+FROM agent_turns AS turn JOIN jobs AS stop ON stop.id = $4
+WHERE turn.id = $1 AND turn.execution_epoch = $2`, lease.ID, lease.ExecutionEpoch,
+				store.ConsumeAgentTurnResultJobKind, stop.ID).Scan(&stopStatus, &stopped, &resultJobs); scanErr != nil {
+				t.Fatal(scanErr)
+			}
+			if resultJobs != 0 {
+				t.Errorf("replayed recovery publication enqueued %d more result-ready Jobs, want none", resultJobs)
+			}
+			if test.conflict {
+				if !errors.Is(err, store.ErrAgentTurnResultConflict) || stopStatus != string(store.JobLeased) || stopped {
+					t.Fatalf("acknowledgment over a different recovered checkpoint = %v, stop Job %s, stopped %t; want a rolled-back conflict",
+						err, stopStatus, stopped)
+				}
+				return
+			}
+			if err != nil || stopStatus != string(store.JobSucceeded) || !stopped {
+				t.Fatalf("acknowledgment over the identical recovered checkpoint = %v, stop Job %s, stopped %t; want an idempotent success",
+					err, stopStatus, stopped)
+			}
+		})
+	}
+}
+
+// recoveredResultDigest is the checkpoint digest of a recovered result
+// without runtime OOM or reconciliation exhaustion for the Turn/epoch.
+func recoveredResultDigest(turnID string, epoch int64) []byte {
+	encoded, err := json.Marshal(struct {
+		AgentTurnID    string          `json:"agent_turn_id"`
+		ExecutionEpoch int64           `json:"execution_epoch"`
+		Technical      json.RawMessage `json:"technical"`
+	}{turnID, epoch, json.RawMessage(`{"recovery":{}}`)})
+	if err != nil {
+		panic(err)
+	}
+	digest := sha256.Sum256(encoded)
+	return digest[:]
 }
 
 // fenceExpiredTurn expires a live Turn, optionally with an ambiguous
