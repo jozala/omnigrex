@@ -269,6 +269,9 @@ func (claimed *claimedTurn) RecordUnpromptedCleanup(context.Context) error {
 // ledger is bound at the first opening, so nothing is admitted before it.
 func (claimed *claimedTurn) OpenMutationAdmission(context.Context) error {
 	return claimed.locked(func(turn *turnState) error {
+		if err := requireBoundRuntime(turn); err != nil {
+			return err
+		}
 		if turn.admissionClosed {
 			return mcp.ErrMutationAdmissionClosed
 		}
@@ -284,6 +287,9 @@ func (claimed *claimedTurn) OpenMutationAdmission(context.Context) error {
 	})
 }
 
+// CloseMutationAdmission closes admission under the live lease fence, also
+// for a Session still CREATING: a pre-launch failure or cancellation closes
+// admission and publishes its result without a bound runtime.
 func (claimed *claimedTurn) CloseMutationAdmission(context.Context) error {
 	return claimed.locked(claimed.platform.closeAdmissionLocked)
 }
@@ -292,7 +298,26 @@ func (claimed *claimedTurn) CloseMutationAdmissionWithPromptEvidence(_ context.C
 	if (stopReason == "") == (class == "") {
 		return errors.New("close memory mutation admission: exactly one prompt ending is required")
 	}
-	return claimed.locked(claimed.platform.closeAdmissionLocked)
+	return claimed.locked(claimed.platform.closeBoundAdmissionLocked)
+}
+
+// requireBoundRuntime refuses opening admission and closing it with prompt
+// evidence for an execution whose Session has no bound runtime yet, as the
+// PostgreSQL binding does: a CREATING Session becomes ACTIVE only when the
+// ready runtime binds it, and no prompt exists before that. The execution
+// keeps its authority.
+func requireBoundRuntime(turn *turnState) error {
+	if turn.session.record.Status != session.StatusActive {
+		return fmt.Errorf("%w: the Agent Session has no bound runtime", execution.ErrAuthorityLost)
+	}
+	return nil
+}
+
+func (platform *Platform) closeBoundAdmissionLocked(turn *turnState) error {
+	if err := requireBoundRuntime(turn); err != nil {
+		return err
+	}
+	return platform.closeAdmissionLocked(turn)
 }
 
 func (platform *Platform) closeAdmissionLocked(turn *turnState) error {

@@ -932,9 +932,12 @@ func (store *Store) OpenMutationAdmission(ctx context.Context, lease AgentTurnLe
 	})
 }
 
-// CloseMutationAdmission serializes with reservation and starts the settlement barrier.
+// CloseMutationAdmission serializes with reservation and starts the settlement
+// barrier. It also accepts a Session still CREATING under the same lease fence:
+// a pre-launch failure or cancellation closes admission before any runtime is
+// bound. Opening admission and closing it with prompt evidence need ACTIVE.
 func (store *Store) CloseMutationAdmission(ctx context.Context, lease AgentTurnLease) error {
-	return store.withLockedAgentTurnLease(ctx, lease, "close mutation admission", func(tx pgx.Tx, turn lockedTurn) error {
+	return store.withLockedAgentTurnLeaseStatus(ctx, lease, "close mutation admission", true, func(tx pgx.Tx, turn lockedTurn) error {
 		return closeLiveMutationAdmissionTx(ctx, tx, turn, false, "", "")
 	})
 }

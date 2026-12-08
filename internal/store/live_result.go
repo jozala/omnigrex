@@ -657,12 +657,10 @@ FROM job_attempts WHERE job_id = $1 AND attempt_number = $2 FOR UPDATE`,
 // current automation authority.
 func (delivery lockedAgentTurnResultDelivery) requirePending() error {
 	turn := delivery.turn
-	// A request cancelled before its claim never launched, so its Session
-	// may still be CREATING.
-	hierarchyAllows := delivery.hierarchy.allowsActiveTurn()
-	if delivery.result.unclaimed() {
-		hierarchyAllows = delivery.hierarchy.allowsAcquisition()
-	}
+	// A request cancelled before its claim, or a Turn whose launch failed or
+	// was cancelled before a runtime bound its Session, never activated the
+	// Session, so it may still be CREATING.
+	hierarchyAllows := delivery.hierarchy.allowsAcquisition()
 	if !turn.active || turn.Status != AgentTurnSettling || turn.MutationAdmissionOpen ||
 		turn.ownerID != "" || turn.ownerToken != "" || turn.leasePresent ||
 		!hierarchyAllows || delivery.hierarchy.controlRevision != turn.ControlRevision {
@@ -861,7 +859,9 @@ func lockLiveAgentTurnPublication(ctx context.Context, tx pgx.Tx, lease AgentTur
 		return Job{}, lockedTurn{}, err
 	}
 	turn.AgentParticipantID = job.AgentParticipantID
-	if !hierarchy.allowsActiveTurn() || hierarchy.controlRevision != lease.ControlRevision || !turn.active ||
+	// A pre-launch failure or cancellation publishes while the Session is
+	// still CREATING; the lease fence below is the same as for ACTIVE.
+	if !hierarchy.allowsAcquisition() || hierarchy.controlRevision != lease.ControlRevision || !turn.active ||
 		turn.AgentParticipantID != lease.AgentParticipantID || turn.AgentSessionID != lease.AgentSessionID ||
 		turn.ExecutionEpoch != lease.ExecutionEpoch || turn.ControlRevision != lease.ControlRevision ||
 		turn.ownerID != lease.OwnerID || turn.ownerToken != lease.OwnerToken || !turn.leaseLive {
