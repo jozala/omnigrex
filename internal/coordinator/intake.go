@@ -57,7 +57,7 @@ func workItemID(repository Repository, issue Issue) string {
 	return uuid.NewSHA1(identities, fmt.Appendf(nil, "github:%d:issue:%d", repository.ID, issue.ID)).String()
 }
 
-// bindingEvent is an issues.labeled delivery of a binding label.
+// bindingEvent is the normalized event of a binding label added to an Issue.
 type bindingEvent struct {
 	deliveryID  string
 	label       string
@@ -68,24 +68,62 @@ type bindingEvent struct {
 	issue       Issue
 }
 
-// HandleDelivery handles one authenticated GitHub webhook delivery. Only a
-// binding label added to an Issue is a trigger of V1; every other delivery
-// is ignored.
-func (coordinator *Coordinator) HandleDelivery(ctx context.Context, delivery webhook.Delivery) error {
-	event, binding, err := decodeBinding(delivery)
-	if err != nil || !binding {
-		return err
+var _ webhook.Coordinator = (*Coordinator)(nil)
+
+// ApplyPending implements webhook.Coordinator. Complete applies every event
+// before it completes the event's delivery, so the coordinator never leaves
+// an event pending.
+func (coordinator *Coordinator) ApplyPending(context.Context) (bool, error) { return false, nil }
+
+// Complete implements webhook.Coordinator: it applies one normalized event
+// and then completes its claimed delivery. Only a binding label added to an
+// Issue is a trigger of V1; every other event completes its delivery with no
+// other effect. Every effect of a binding is idempotent, so a delivery that
+// is delivered again after an effect, because a failure was returned before
+// its completion, applies once. A binding event that lacks its sender,
+// repository, or Issue identity can never be applied and fails permanently.
+func (coordinator *Coordinator) Complete(ctx context.Context, claim webhook.Claim, event webhook.NormalizedEvent, _ json.RawMessage) error {
+	if event.WorkflowBinding != nil {
+		binding, err := decodeBinding(event)
+		if err != nil {
+			return webhook.Permanent(err)
+		}
+		if err := coordinator.applyBinding(ctx, binding); err != nil {
+			return err
+		}
 	}
-	// Events of Omnigrex's own Apps never trigger (Q16).
-	if slices.Contains(coordinator.config.Apps, event.senderLogin) {
+	if err := coordinator.config.Deliveries.CompleteDelivery(ctx, claim.DeliveryID, claim.ClaimToken); err != nil {
+		return fmt.Errorf("complete webhook delivery %s: %w", claim.DeliveryID, err)
+	}
+	return nil
+}
+
+func decodeBinding(event webhook.NormalizedEvent) (bindingEvent, error) {
+	if event.EventName != "issues" || event.Action != "labeled" || event.Sender == nil || event.Sender.ID <= 0 || event.Sender.Login == "" ||
+		event.Repository.ID <= 0 || event.Repository.Owner == "" || event.Repository.Name == "" ||
+		event.Issue == nil || event.Issue.ID <= 0 || event.Issue.Number <= 0 {
+		return bindingEvent{}, fmt.Errorf("the binding event of delivery %s lacks its sender, repository, or Issue identity", event.DeliveryID)
+	}
+	return bindingEvent{
+		deliveryID: event.DeliveryID, label: event.Label, workflow: event.WorkflowBinding.Workflow,
+		senderID: event.Sender.ID, senderLogin: event.Sender.Login,
+		repository: Repository{ID: event.Repository.ID, Owner: event.Repository.Owner, Name: event.Repository.Name},
+		issue:      Issue{ID: event.Issue.ID, Number: event.Issue.Number},
+	}, nil
+}
+
+// applyBinding applies the binding label of a human with write permission or
+// above (Q9, Q16); any other actor's label has no effect at all.
+func (coordinator *Coordinator) applyBinding(ctx context.Context, event bindingEvent) error {
+	// Events of Omnigrex's own Apps never trigger (Q16), whatever
+	// permission GitHub reports for the App.
+	if slices.ContainsFunc(coordinator.config.Apps, func(app string) bool { return strings.EqualFold(app, event.senderLogin) }) {
 		return nil
 	}
 	credential, err := coordinator.credential(ctx, event.repository)
 	if err != nil {
 		return err
 	}
-	// The binding trigger's actor policy is write permission or above
-	// (Q9, Q16); an actor below it has no effect at all.
 	allowed, err := coordinator.config.GitHub.CanDecideWorkItem(ctx, credential, event.repository.Owner, event.repository.Name, event.senderLogin, event.senderID)
 	if err != nil {
 		return fmt.Errorf("check the binding actor's permission: %w", err)
@@ -94,52 +132,6 @@ func (coordinator *Coordinator) HandleDelivery(ctx context.Context, delivery web
 		return nil
 	}
 	return coordinator.bind(ctx, credential, event)
-}
-
-func decodeBinding(delivery webhook.Delivery) (bindingEvent, bool, error) {
-	if delivery.EventName != "issues" || delivery.Action != "labeled" {
-		return bindingEvent{}, false, nil
-	}
-	var payload struct {
-		Label struct {
-			Name string `json:"name"`
-		} `json:"label"`
-		Sender *struct {
-			ID    int64  `json:"id"`
-			Login string `json:"login"`
-		} `json:"sender"`
-		Repository struct {
-			ID    int64  `json:"id"`
-			Name  string `json:"name"`
-			Owner struct {
-				Login string `json:"login"`
-			} `json:"owner"`
-		} `json:"repository"`
-		Issue struct {
-			ID          int64           `json:"id"`
-			Number      int64           `json:"number"`
-			PullRequest json.RawMessage `json:"pull_request"`
-		} `json:"issue"`
-	}
-	if err := json.Unmarshal(delivery.Payload, &payload); err != nil {
-		return bindingEvent{}, false, fmt.Errorf("decode issues.labeled delivery %s: %w", delivery.DeliveryID, err)
-	}
-	workflow, binding := strings.CutPrefix(payload.Label.Name, BindingLabelPrefix)
-	if !binding || len(payload.Issue.PullRequest) != 0 {
-		return bindingEvent{}, false, nil
-	}
-	if payload.Sender == nil || payload.Sender.ID <= 0 || payload.Sender.Login == "" ||
-		payload.Repository.ID <= 0 || payload.Repository.Name == "" || payload.Repository.Owner.Login == "" ||
-		payload.Issue.ID <= 0 || payload.Issue.Number <= 0 {
-		return bindingEvent{}, false, fmt.Errorf("issues.labeled delivery %s lacks its sender, repository, or Issue identity", delivery.DeliveryID)
-	}
-	event := bindingEvent{
-		deliveryID: delivery.DeliveryID, label: payload.Label.Name, workflow: workflow,
-		senderID: payload.Sender.ID, senderLogin: payload.Sender.Login,
-		repository: Repository{ID: payload.Repository.ID, Owner: payload.Repository.Owner.Login, Name: payload.Repository.Name},
-		issue:      Issue{ID: payload.Issue.ID, Number: payload.Issue.Number},
-	}
-	return event, true, nil
 }
 
 // bind binds the Issue's Work Item to the label's Workflow and starts its

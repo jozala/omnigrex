@@ -7,10 +7,12 @@
 // the outcome the Turn declares through complete_stage (Q5), and projects
 // COMPLETED on the Issue level-based (Q28).
 //
-// The coordinator acts only through its ports: the Work Item and snapshot
-// repositories, GitHub with the Developer App's credential, the execution
-// platform's Turn requests and result deliveries, the MCP gateway, and the
-// Agent Session provisioning of the platform binding.
+// The coordinator acts only through its ports: it receives normalized webhook
+// events as the platform's webhook.Coordinator and completes their
+// deliveries, and it uses the Work Item and snapshot repositories, GitHub
+// with the Developer App's credential, the execution platform's Turn requests
+// and result deliveries, the MCP gateway, and the Agent Session provisioning
+// of the platform binding.
 package coordinator
 
 import (
@@ -18,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/agentinstructions"
@@ -33,8 +36,6 @@ import (
 )
 
 const (
-	// BindingLabelPrefix starts the binding label omnigrex:workflow:<name>.
-	BindingLabelPrefix = "omnigrex:workflow:"
 	// CompletedLabel projects a COMPLETED Attempt on the Issue (Q28).
 	CompletedLabel = "omnigrex:completed"
 	// resultLease is the delivery lease of one result consumption.
@@ -55,6 +56,13 @@ type GitHub interface {
 	RemoveIssueLabel(ctx context.Context, credential, owner, repository string, issue int, label string) error
 	ListIssueComments(ctx context.Context, credential, owner, repository string, issue int) ([]githubapi.IssueComment, error)
 	CreateIssueComment(ctx context.Context, credential, owner, repository string, issue int, comment githubapi.CommentRequest) (githubapi.IssueComment, error)
+}
+
+// Deliveries is the webhook inbox as the coordinator completes it.
+type Deliveries interface {
+	// CompleteDelivery durably completes a claimed delivery, fenced by its
+	// claim token, once the coordinator has applied its event.
+	CompleteDelivery(ctx context.Context, deliveryID, claimToken string) error
 }
 
 // Sessions provisions the Agent Session of a Participant on the execution
@@ -83,8 +91,11 @@ type Config struct {
 	// repository.
 	Credential func(ctx context.Context, owner, repository string) (string, error)
 	// Apps are the bot logins of Omnigrex's own GitHub Apps, whose events
-	// never trigger (Q16).
+	// never trigger (Q16). They are required: GitHub may report an App as a
+	// collaborator with write permission, so this list alone keeps
+	// Omnigrex's own events from triggering.
 	Apps         []string
+	Deliveries   Deliveries
 	Sessions     Sessions
 	Turns        turnexecution.TurnRequests
 	Results      turnexecution.ResultDeliveries
@@ -113,6 +124,10 @@ func New(config Config) (*Coordinator, error) {
 		return nil, errors.New("coordinator: the Role catalog and Role Policy are required")
 	case config.GitHub == nil || config.Credential == nil:
 		return nil, errors.New("coordinator: GitHub and its credential are required")
+	case len(config.Apps) == 0 || slices.Contains(config.Apps, ""):
+		return nil, errors.New("coordinator: the bot logins of the Omnigrex Apps are required")
+	case config.Deliveries == nil:
+		return nil, errors.New("coordinator: the webhook deliveries are required")
 	case config.Sessions == nil || config.Turns == nil || config.Results == nil || config.Route == "":
 		return nil, errors.New("coordinator: the execution platform ports and result route are required")
 	case config.Gateway == nil || config.Publications == nil:

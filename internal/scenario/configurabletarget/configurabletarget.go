@@ -7,8 +7,10 @@
 // (internal/coordinator/repository/memory) behind internal/scenario/memorytarget:
 // the real webhook Handler, the real generic MCP gateway with the GitHub
 // group and the generic complete_stage tool, and the turnexecution memory
-// bindings. Its Omnigrex Apps are scenario.DeveloperApp and
-// scenario.ReviewerApp.
+// bindings. The coordinator receives normalized events as the
+// webhook.Coordinator of the real webhook Processor, which claims the memory
+// target's deliveries from an in-memory inbox (intake.go). Its Omnigrex Apps
+// are scenario.DeveloperApp and scenario.ReviewerApp.
 package configurabletarget
 
 import (
@@ -16,10 +18,12 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/completestage"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/gitremote"
@@ -63,8 +67,17 @@ func policies() (role.PolicyCatalog, error) {
 	return role.NewPolicyCatalog(builtin.Roles(), current)
 }
 
-// Memory returns the memory target of the configurable coordinator.
+// Memory returns the memory target of the configurable coordinator; each
+// target it builds has new memory repositories of its own.
 func Memory() scenario.TargetFactory {
+	return func(environment scenario.Environment) (scenario.Target, error) {
+		return MemoryWith(repositorymemory.New())(environment)
+	}
+}
+
+// MemoryWith returns the memory target of the configurable coordinator over
+// repositories, which one Run uses alone.
+func MemoryWith(repositories repository.Repositories) scenario.TargetFactory {
 	catalog, err := policies()
 	if err != nil {
 		return func(scenario.Environment) (scenario.Target, error) { return nil, err }
@@ -77,7 +90,7 @@ func Memory() scenario.TargetFactory {
 			return []mcp.Capability{capability}, err
 		},
 		Coordinator: func(ports memorytarget.Ports) (memorytarget.Coordinator, error) {
-			return newTarget(ports, catalog)
+			return newTarget(ports, repositories, catalog)
 		},
 	})
 }
@@ -85,34 +98,48 @@ func Memory() scenario.TargetFactory {
 // target adapts the coordinator to the memory target's coordinator seam.
 type target struct {
 	coordinator *coordinator.Coordinator
+	intake      *intake
+	processor   *webhook.Processor
 
 	mutex      sync.Mutex
 	operations int
 }
 
-func newTarget(ports memorytarget.Ports, catalog role.PolicyCatalog) (*target, error) {
+func newTarget(ports memorytarget.Ports, repositories repository.Repositories, catalog role.PolicyCatalog) (*target, error) {
 	remote, err := gitremote.ParseBaseURL("https://github.test")
 	if err != nil {
 		return nil, err
 	}
+	deliveries := &intake{claims: map[string]webhook.Claim{}}
 	built, err := coordinator.New(coordinator.Config{
-		Repositories: repositorymemory.New(), Policies: catalog, Roles: role.BuiltinCatalog(), GitHub: ports.GitHub,
+		Repositories: repositories, Policies: catalog, Roles: role.BuiltinCatalog(), GitHub: ports.GitHub,
 		Credential: func(ctx context.Context, _, _ string) (string, error) {
 			return ports.Credential(ctx, scenario.DeveloperApp)
 		},
-		Apps:     []string{scenario.DeveloperApp + "[bot]", scenario.ReviewerApp + "[bot]"},
-		Sessions: &sessions{ports: ports, provisioned: map[string]string{}},
-		Turns:    ports.Turns, Results: ports.Results, Route: route, Gateway: ports.Gateway,
+		Apps:       []string{scenario.DeveloperApp + "[bot]", scenario.ReviewerApp + "[bot]"},
+		Deliveries: deliveries,
+		Sessions:   &sessions{ports: ports, provisioned: map[string]string{}},
+		Turns:      ports.Turns, Results: ports.Results, Route: route, Gateway: ports.Gateway,
 		Publications: publicationTips{}, RemoteBase: remote, Now: ports.Now,
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &target{coordinator: built}, nil
+	processor, err := webhook.NewProcessor(deliveries, webhook.ProcessorConfig{
+		Coordinator: built, ClaimOwner: "scenario-webhook-processor",
+		LeaseDuration: 10 * time.Minute, IdlePollInterval: time.Second, RetryDelay: time.Second,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &target{coordinator: built, intake: deliveries, processor: processor}, nil
 }
 
-func (target *target) HandleDelivery(ctx context.Context, delivery webhook.Delivery) error {
-	return target.coordinator.HandleDelivery(ctx, delivery)
+// HandleDelivery queues a delivery of the memory target for the webhook
+// Processor.
+func (target *target) HandleDelivery(_ context.Context, delivery webhook.Delivery) error {
+	target.intake.add(delivery)
+	return nil
 }
 
 func (target *target) Bind(claimed memory.Execution) (turnexecution.TurnApplication, error) {
@@ -122,7 +149,7 @@ func (target *target) Bind(claimed memory.Execution) (turnexecution.TurnApplicat
 }
 
 func (target *target) Workers() []scenario.Worker {
-	return []scenario.Worker{scenario.WorkerFunc(target.coordinator.ConsumeResult)}
+	return []scenario.Worker{target.processor, scenario.WorkerFunc(target.coordinator.ConsumeResult)}
 }
 
 // Admission describes an accepted Turn request: the Stage's Agent Profile
