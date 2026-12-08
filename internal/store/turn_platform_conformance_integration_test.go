@@ -193,3 +193,7 @@ func openCleanStore(t *testing.T, routes ...turnexecution.ResultRoute) (*store.S
 	t.Cleanup(pool.Close)
 	return database, pool
 }
+
+func TestPostgresPreLaunchFinalizationConformance(t *testing.T) {
+	runPreLaunchFinalizationConformance(t, newPostgresPlatformHarness)
+}
