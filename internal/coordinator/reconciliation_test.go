@@ -98,12 +98,37 @@ func (reads *observedPullRequests) set(observe func(*githubapi.PullRequest)) {
 }
 
 // readableWorkItems are the memory Work Items, whose reads fail while
-// unreadable is set.
+// unreadable is set. While ambiguous is set, a fenced write reports an
+// unknown commit outcome (repository.ErrOutcomeUnknown) after it stored the
+// change, when committed, or without storing it.
 type readableWorkItems struct {
 	repository.WorkItems
 
 	mutex      sync.Mutex
 	unreadable bool
+	ambiguous  bool
+	committed  bool
+}
+
+func (items *readableWorkItems) SaveFenced(ctx context.Context, item repository.WorkItem, fence execution.AuthorityFence) (repository.WorkItem, error) {
+	items.mutex.Lock()
+	ambiguous, committed := items.ambiguous, items.committed
+	items.mutex.Unlock()
+	if !ambiguous {
+		return items.WorkItems.SaveFenced(ctx, item, fence)
+	}
+	if committed {
+		if _, err := items.WorkItems.SaveFenced(ctx, item, fence); err != nil {
+			return repository.WorkItem{}, err
+		}
+	}
+	return repository.WorkItem{}, fmt.Errorf("commit Work Item %s: connection lost: %w", item.ID, repository.ErrOutcomeUnknown)
+}
+
+func (items *readableWorkItems) setAmbiguous(ambiguous, committed bool) {
+	items.mutex.Lock()
+	items.ambiguous, items.committed = ambiguous, committed
+	items.mutex.Unlock()
 }
 
 func (items *readableWorkItems) Get(ctx context.Context, id string) (repository.WorkItem, error) {
@@ -235,6 +260,8 @@ type liveTurn struct {
 	grant        []string
 	workItem     string
 	calls        int
+	// claimed is the Turn's claimed execution, as recovery rebuilds it.
+	claimed coordinator.ClaimedTurn
 }
 
 func newLiveTurn(t *testing.T) *liveTurn {
@@ -252,7 +279,7 @@ func newLiveTurn(t *testing.T) *liveTurn {
 		t.Fatalf("RegisterCapabilities() error = %v", err)
 	}
 	t.Cleanup(func() { h.gateway.Revoke(registered.Registration) })
-	turn := &liveTurn{h: h, ledger: ledger, registration: registered.Registration, grant: registered.Grant}
+	turn := &liveTurn{h: h, ledger: ledger, registration: registered.Registration, grant: registered.Grant, claimed: claimed}
 	turn.post(t, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"`+mcp.ProtocolVersion+`","capabilities":{},"clientInfo":{"name":"coordinator-test","version":"1.0.0"}}}`, http.StatusOK)
 	turn.post(t, mcp.ProtocolVersion, `{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}`, http.StatusAccepted)
 	decoded, err := coordinator.DecodeTurn(claimed.Request.Intent)
