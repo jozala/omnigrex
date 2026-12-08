@@ -120,6 +120,12 @@ func (adapter *IssueCollaboration) HandleCollaboration(ctx context.Context, clai
 	if err != nil {
 		return true, err
 	}
+	// A command by an actor below write permission is no human input: it is
+	// ignored without a receipt, as every unauthorized actor causes no
+	// Omnigrex effect (Q16).
+	if !authorized {
+		return true, nil
+	}
 	receipt, err := adapter.Store.AdmitHumanInput(ctx, HumanInput{SourceSequence: uint64(payload.Comment.ID), WorkItemID: workItemID, Command: command, Actor: collaboration.Actor{ID: fmt.Sprint(payload.Comment.User.ID), Name: payload.Comment.User.Login}, Source: collaboration.Source{Channel: "github", ID: fmt.Sprint(payload.Comment.ID), URL: payload.Comment.HTMLURL}, Authorized: authorized, At: claim.ReceivedAt})
 	if err != nil {
 		return true, err
