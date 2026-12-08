@@ -237,6 +237,11 @@ func (coordinator *Coordinator) Participant(ctx context.Context, agentProfile st
 		return Participant{}, fmt.Errorf("Agent Profile %q is not in the repository", agentProfile)
 	}
 	participant := coordinator.participant(agentProfile, loaded.Role())
+	// The binding's canonical contract is recorded before any Participant
+	// holds it, so its protected state resolves after a Catalog change.
+	if err := coordinator.platform.config.Store.RecordRuntimeProfileContract(ctx, coordinator.platform.config.Runtime); err != nil {
+		return Participant{}, fmt.Errorf("record Runtime Profile contract of Agent Profile %q: %w", agentProfile, err)
+	}
 	if err := coordinator.platform.config.Store.ProvisionAgentSession(ctx, store.AgentSessionProvision{
 		Owner: coordinator.owner, ParticipantID: participant.ID, SessionID: participant.SessionID,
 		Runtime: coordinator.platform.config.Runtime.Binding(),
