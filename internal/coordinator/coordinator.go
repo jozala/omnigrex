@@ -37,6 +37,13 @@ import (
 )
 
 const (
+	// ResultRoute is the coordinator's result route: composition registers
+	// it with the execution platform, which admits the coordinator's Turn
+	// requests on it and delivers their results to ConsumeResult.
+	ResultRoute turnexecution.ResultRoute = "CONFIGURABLE_COORDINATOR"
+	// OwnerKind is the platform owner kind of the coordinator's
+	// Participants; the owner ID is the Participant's ID.
+	OwnerKind = "coordinator"
 	// CompletedLabel projects a COMPLETED Attempt on the Issue (Q28).
 	CompletedLabel = "omnigrex:completed"
 	// resultLease is the delivery lease of one result consumption.

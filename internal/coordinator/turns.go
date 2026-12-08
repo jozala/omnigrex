@@ -430,6 +430,10 @@ func (ports turnPorts) CompleteStage(ctx context.Context, request completestage.
 		state.activation.OutcomeSummary, state.activation.OutcomeOperation = request.Summary, request.OperationID
 		if _, err := ports.coordinator.config.Repositories.WorkItems.SaveFenced(ctx, state.item, ports.fence); errors.Is(err, repository.ErrStale) {
 			continue
+		} else if errors.Is(err, repository.ErrOutcomeUnknown) {
+			// The declaration may have been recorded: it stays unresolved
+			// for reconciliation, which reads the record.
+			return definition.Declaration{}, mcp.OutcomeUnknown(fmt.Errorf("record the declared outcome: %w", err))
 		} else if err != nil {
 			return definition.Declaration{}, fmt.Errorf("record the declared outcome: %w", err)
 		}
@@ -441,11 +445,27 @@ func (ports turnPorts) CompleteStage(ctx context.Context, request completestage.
 // Recorded reads the declaration recorded on the Turn's activation, which
 // reconciles a complete_stage operation of a lost execution.
 func (ports turnPorts) Recorded(ctx context.Context) (completestage.Recorded, bool, error) {
-	state, err := ports.activation(ctx)
+	return ports.coordinator.recorded(ctx, ports.turn, ports.requestID)
+}
+
+// activation reads the Turn's activation.
+func (ports turnPorts) activation(ctx context.Context) (activationState, error) {
+	return ports.coordinator.turnActivation(ctx, ports.turn)
+}
+
+// turnActivation reads the activation of turn.
+func (coordinator *Coordinator) turnActivation(ctx context.Context, turn Turn) (activationState, error) {
+	return coordinator.activation(ctx, turn.WorkItem, func(activation repository.Activation) bool { return activation.ID == turn.Activation })
+}
+
+// recorded reads the declaration that the Turn request requestID recorded
+// on the activation of turn.
+func (coordinator *Coordinator) recorded(ctx context.Context, turn Turn, requestID string) (completestage.Recorded, bool, error) {
+	state, err := coordinator.turnActivation(ctx, turn)
 	if err != nil {
 		return completestage.Recorded{}, false, err
 	}
-	if state.activation.TurnRequestID != ports.requestID || state.activation.Outcome == "" {
+	if state.activation.TurnRequestID != requestID || state.activation.Outcome == "" {
 		return completestage.Recorded{}, false, nil
 	}
 	declaration, err := declared(state.stage, *state.activation)
@@ -453,11 +473,6 @@ func (ports turnPorts) Recorded(ctx context.Context) (completestage.Recorded, bo
 		return completestage.Recorded{}, false, err
 	}
 	return completestage.Recorded{Declaration: declaration, Summary: state.activation.OutcomeSummary, OperationID: state.activation.OutcomeOperation}, true, nil
-}
-
-// activation reads the Turn's activation.
-func (ports turnPorts) activation(ctx context.Context) (activationState, error) {
-	return ports.coordinator.activation(ctx, ports.turn.WorkItem, func(activation repository.Activation) bool { return activation.ID == ports.turn.Activation })
 }
 
 // declared is the declaration recorded on an activation of stage.
