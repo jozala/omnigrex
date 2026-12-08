@@ -242,8 +242,8 @@ WHERE turn.id = $1`, turn.ID).Scan(&admissionOpen, &admissionClosed, &ownerClear
 		t.Errorf("duplicate fence = admission %t/%t owner-cleared %t next-epoch %d slots %d mutations %s/%s",
 			admissionOpen, admissionClosed, ownerCleared, nextExecutionEpoch, slots, inFlightState, reservedState)
 	}
-	if _, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec()); !errors.Is(err, store.ErrAgentTurnRecoveryUnsettled) {
-		t.Errorf("PrepareAgentTurn() during duplicate recovery error = %v, want ErrAgentTurnRecoveryUnsettled", err)
+	if _, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec()); !errors.Is(err, turnexecution.ErrSessionBusy) {
+		t.Errorf("Submit() during duplicate recovery error = %v, want ErrSessionBusy", err)
 	}
 }
 

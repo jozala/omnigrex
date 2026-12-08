@@ -115,8 +115,10 @@ func TestParticipantRetentionRefusesOwnerWithUnfinishedTurn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	active := openLiveTurn(t, database, pool, ctx, 2111)
+	// The recovering Turn is fenced first: its expired execution frees the
+	// single fixture Turn slot that the active Turn then acquires.
 	recovering, _ := fenceExpiredTurn(t, database, pool, ctx, 2112, false)
+	active := openLiveTurn(t, database, pool, ctx, 2111)
 	for _, lease := range []store.AgentTurnLease{active, recovering} {
 		owner := turnOwner(t, pool, ctx, lease)
 		if err := database.ScheduleParticipantRetention(ctx, owner, "busy", time.Now()); !errors.Is(err, store.ErrParticipantRetentionBusy) {

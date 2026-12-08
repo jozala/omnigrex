@@ -330,7 +330,6 @@ func workspaceLedgerCoordinationState(t *testing.T, pool *pgxpool.Pool) string {
 	t.Helper()
 	var state string
 	if err := pool.QueryRow(context.Background(), `SELECT jsonb_build_object(
-    'workflows', (SELECT jsonb_agg(to_jsonb(w) ORDER BY id) FROM workflows w),
     'turns', (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM agent_turns t),
     'sessions', (SELECT jsonb_agg(to_jsonb(s) ORDER BY id) FROM agent_sessions s),
     'jobs', (SELECT jsonb_agg(to_jsonb(j) ORDER BY id) FROM jobs j))::text`).Scan(&state); err != nil {

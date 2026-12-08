@@ -1250,8 +1250,8 @@ func TestAgentTurnExpiredOwnershipRequiresRecoveryAndNewEpoch(t *testing.T) {
 	if err := databases[0].ValidateTurnFence(ctx, lease); !errors.Is(err, store.ErrAgentTurnFenceLost) {
 		t.Errorf("old ValidateTurnFence() error = %v, want ErrAgentTurnFenceLost", err)
 	}
-	if _, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, fixture.turnSpec()); !errors.Is(err, store.ErrAgentTurnRecoveryUnsettled) {
-		t.Errorf("PrepareAgentTurn() before recovery completion error = %v, want ErrAgentTurnRecoveryUnsettled", err)
+	if _, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, fixture.turnSpec()); !errors.Is(err, turnexecution.ErrSessionBusy) {
+		t.Errorf("Submit() before recovery completion error = %v, want ErrSessionBusy", err)
 	}
 	stopJob, err := databases[0].ClaimJobKind(ctx, store.AgentTurnRecoveryQueue, store.StopStaleRuntimeJobKind, "stop-worker", time.Second)
 	if err != nil || stopJob == nil || stopJob.Kind != store.StopStaleRuntimeJobKind {

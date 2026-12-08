@@ -97,7 +97,7 @@ func TestDurableObservationsIncludeReservedCreatingSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Reservation survives an interrupted earlier preparation before activation.
+	// A runtime reservation made before an interrupted activation keeps the Session eligible.
 	if _, err := pool.Exec(ctx, `UPDATE agent_sessions SET runtime_session_id = id::text WHERE id = $1`, fixture.sessionID); err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestDurableObservationQueryPlanWithRetainedHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO jobs (id, queue, kind, status, max_attempts, completed_at)
-SELECT gen_random_uuid(), 'label_provisioning', 'PROVISION_MANAGED_LABELS', 'SUCCEEDED', 3, clock_timestamp() FROM generate_series(1, 20000)`); err != nil {
+SELECT gen_random_uuid(), 'participant-retention', 'COLLECT_PARTICIPANTS', 'SUCCEEDED', 3, clock_timestamp() FROM generate_series(1, 20000)`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO tool_invocations (id, agent_turn_id, execution_epoch, invocation_number, tool_name, kind, state, finished_at)
@@ -180,40 +180,29 @@ SELECT gen_random_uuid(), turn.id, turn.execution_epoch, item, 'comment_on_issue
 FROM generate_series(1, 20000) item CROSS JOIN agent_turns turn WHERE turn.id = $1`, turn.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `WITH deliveries AS (
+	// Retained processed webhook history surrounds a pending delivery, a
+	// delivery due for retry, and one whose retry is still in the future.
+	if _, err := pool.Exec(ctx, `
 INSERT INTO webhook_deliveries (delivery_id, event_name, action, repository_id, issue_id, issue_number, payload, status, processed_at)
-SELECT gen_random_uuid(), 'issues', 'reopened', 1, item, item, '{}'::bytea, 'PROCESSED', clock_timestamp() FROM generate_series(1, 20000) item RETURNING delivery_id)
-INSERT INTO normalized_events (delivery_id, payload, status, disposition, reason, applied_revision, processed_at)
-SELECT delivery_id, '{}'::jsonb, 'COMPLETED', 'UNRELATED', 'observation history', 1, clock_timestamp() FROM deliveries`); err != nil {
+SELECT gen_random_uuid(), 'issues', 'reopened', 1, item, item, '{}'::bytea, 'PROCESSED', clock_timestamp() FROM generate_series(1, 20000) item`); err != nil {
 		t.Fatal(err)
 	}
-	// Exercise both blocking anti-joins against retained history, not just empty
-	// pending branches: one reopen blocks its later webhook, and one historical
-	// event blocks its later same-Work-Item event.
-	if _, err := pool.Exec(ctx, `WITH deliveries AS (
-INSERT INTO webhook_deliveries (delivery_id, event_name, action, repository_id, issue_id, issue_number, payload, status, received_at, processed_at)
-SELECT gen_random_uuid(), event_name, action, 1, issue, issue, '{}'::bytea, status,
-       clock_timestamp() - age, CASE WHEN status = 'PROCESSED' THEN clock_timestamp() END
-FROM (VALUES ('issues', 'reopened', 30001, 'PENDING', interval '1 minute'),
-             ('push', '', 30001, 'PENDING', interval '0 seconds'),
-             ('push', '', 30002, 'PENDING', interval '0 seconds'),
-             ('issues', 'labeled', 30003, 'PROCESSED', interval '1 minute'),
-             ('issues', 'labeled', 30003, 'PROCESSED', interval '0 seconds'))
-     AS fixture(event_name, action, issue, status, age)
-RETURNING delivery_id, status, received_at)
-INSERT INTO normalized_events (delivery_id, payload, status, created_at)
-SELECT delivery_id, '{}'::jsonb, 'PENDING', received_at FROM deliveries WHERE status = 'PROCESSED'`); err != nil {
+	if _, err := pool.Exec(ctx, `
+INSERT INTO webhook_deliveries (delivery_id, event_name, action, repository_id, issue_id, issue_number, payload, status, attempt_count, retry_at)
+VALUES (gen_random_uuid(), 'issues', 'reopened', 1, 30001, 30001, '{}'::bytea, 'PENDING', 0, NULL),
+       (gen_random_uuid(), 'push', '', 1, 30002, 30002, '{}'::bytea, 'PENDING', 1, clock_timestamp() - interval '1 second'),
+       (gen_random_uuid(), 'push', '', 1, 30003, 30003, '{}'::bytea, 'PENDING', 1, clock_timestamp() + interval '1 hour')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `ANALYZE workflows; ANALYZE jobs; ANALYZE tool_invocations; ANALYZE webhook_deliveries; ANALYZE normalized_events`); err != nil {
+	if _, err := pool.Exec(ctx, `ANALYZE jobs; ANALYZE tool_invocations; ANALYZE webhook_deliveries`); err != nil {
 		t.Fatal(err)
 	}
 	state, err := databases[0].ObserveDurableState(ctx)
-	if err != nil || state.Workflows["CLOSED"] != 20000 {
+	if err != nil || state.Pending["execution"].Count != 1 || state.UnresolvedMutations != 0 {
 		t.Fatalf("retained history: %+v, %v", state, err)
 	}
-	if state.Pending["webhooks"].Count != 2 || state.Pending["historical_events"].Count != 1 {
-		t.Fatalf("blocked/eligible event counts: %+v", state.Pending)
+	if state.Pending["webhooks"].Count != 2 {
+		t.Fatalf("due webhook count: %+v", state.Pending)
 	}
 	query, err := os.ReadFile("observations.sql")
 	if err != nil {
@@ -222,7 +211,7 @@ SELECT delivery_id, '{}'::jsonb, 'PENDING', received_at FROM deliveries WHERE st
 	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var plan json.RawMessage
-	if err := pool.QueryRow(bounded, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+string(query), json.RawMessage(`[]`)).Scan(&plan); err != nil {
+	if err := pool.QueryRow(bounded, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+string(query)).Scan(&plan); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("aggregate plan with 20,000 retained rows in each history table: %s", plan)

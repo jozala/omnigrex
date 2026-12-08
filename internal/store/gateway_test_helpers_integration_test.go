@@ -118,12 +118,16 @@ func openGateway(t *testing.T, backend *mcpgithub.Provider, scope gatewayScope) 
 		pullRequest = &clone
 	}
 	ownerID := scope.Turn.Execution.Owner.ID
+	displayName := ""
+	if metadata, ok := role.BuiltinCatalog().Lookup(scope.Role); ok {
+		displayName = metadata.DisplayName
+	}
 	registration, err := gateway.Register(mcp.TokenScope{
 		Ledger: scope.Turn.Execution.Ledger, Ports: scope.Turn.Execution.Ports,
 		AllowedTools: mcptest.BuiltinRoleGrant(scope.Role), ExpiresAt: scope.ExpiresAt,
 		Correlation: mcptest.Correlation(ownerID, scope.Role),
 		Context: mcptest.Context{GitHub: mcpgithub.Scope{
-			WorkflowID: ownerID, Role: scope.Role, Repository: scope.Repository, Issue: scope.Issue, PullRequest: pullRequest,
+			WorkflowID: ownerID, Role: scope.Role, AgentProfileName: string(scope.Role), RoleDisplayName: displayName, Repository: scope.Repository, Issue: scope.Issue, PullRequest: pullRequest,
 			Branch: scope.Branch, DefaultBranch: scope.DefaultBranch, HeadSHA: scope.HeadSHA, TurnCreatedAt: createdAt,
 		}},
 	})

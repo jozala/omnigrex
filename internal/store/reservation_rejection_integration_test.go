@@ -94,10 +94,9 @@ func TestRecoveryDiagnosticsCountSelectedSuccessfulEffectsSeparately(t *testing.
 			if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, stop); err != nil {
 				t.Fatal(err)
 			}
-			want := 5
-			if recorded {
-				want = 2
-			}
+			// Every successful effect needs fresh verification, whether or not
+			// the prompt outcome was recorded.
+			const want = 5
 			for attempt := 1; attempt <= 3; attempt++ {
 				job := claimRecoveryJob(t, database, ctx, store.ReconcileAgentTurnMutationsJobKind, "diagnostic-reconcile")
 				candidates, err := database.ListAgentTurnMutationsForReconciliation(ctx, job)
