@@ -100,6 +100,9 @@ type harness struct {
 	sessions    *fakeSessions
 	deliveries  *fakeDeliveries
 	gateway     *mcp.Gateway
+	stage       *stageSpy
+	reads       *observedPullRequests
+	workItems   *readableWorkItems
 	policies    role.PolicyCatalog
 	config      coordinator.Config
 	coordinator *coordinator.Coordinator
@@ -136,13 +139,14 @@ func newHarness(t *testing.T) *harness {
 		permissions: &permissionGitHub{APIClient: client},
 		turns:       &fakeTurns{}, sessions: &fakeSessions{}, deliveries: &fakeDeliveries{},
 	}
+	h.reads = &observedPullRequests{GitHubAPI: client}
 	credentials := appCredentials{harness: h}
 	publisher, err := fakegithub.NewPublisher(server)
 	if err != nil {
 		t.Fatal(err)
 	}
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: client, Credentials: credentials, Publisher: publisher, Publications: publisher,
+		GitHub: h.reads, Credentials: credentials, Publisher: publisher, Publications: publisher,
 		Workflow: mcpgithub.LedgerWorkflowMutations{}, Policies: role.BuiltinPolicyCatalog(),
 	})
 	if err != nil {
@@ -155,7 +159,7 @@ func newHarness(t *testing.T) *harness {
 	capabilities := append(provider.Capabilities(), stage)
 	h.policies = currentPolicies(t, capabilities)
 	provider, err = mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: client, Credentials: credentials, Publisher: publisher, Publications: publisher,
+		GitHub: h.reads, Credentials: credentials, Publisher: publisher, Publications: publisher,
 		Workflow: mcpgithub.LedgerWorkflowMutations{}, Policies: h.policies,
 	})
 	if err != nil {
@@ -164,8 +168,13 @@ func newHarness(t *testing.T) *harness {
 	if stage, err = completestage.New(provider); err != nil {
 		t.Fatal(err)
 	}
+	tool, ok := stage.(stageTool)
+	if !ok {
+		t.Fatalf("complete_stage %T is not the mutation tool the spy wraps", stage)
+	}
+	h.stage = &stageSpy{stageTool: tool}
 	h.gateway, err = mcp.New(mcp.Config{
-		Capabilities: append(provider.Capabilities(), stage), TurnReleasers: []mcp.TurnReleaser{provider},
+		Capabilities: append(provider.Capabilities(), h.stage), TurnReleasers: []mcp.TurnReleaser{provider},
 		EndpointURL: "https://gateway.test/mcp",
 	})
 	if err != nil {
@@ -175,8 +184,11 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	repositories := repositorymemory.New()
+	h.workItems = &readableWorkItems{WorkItems: repositories.WorkItems}
+	repositories.WorkItems = h.workItems
 	h.config = coordinator.Config{
-		Repositories: repositorymemory.New(), Policies: h.policies, Roles: role.BuiltinCatalog(), GitHub: h.permissions,
+		Repositories: repositories, Policies: h.policies, Roles: role.BuiltinCatalog(), GitHub: h.permissions,
 		Credential: func(ctx context.Context, _, _ string) (string, error) {
 			return credentials.token(ctx, scenario.DeveloperApp)
 		},
@@ -542,10 +554,14 @@ func (h *harness) launch(claimed coordinator.ClaimedTurn) (turnexecution.LaunchH
 }
 
 // C9: the Apps are the coordinator's only defense against its own events
-// triggering when GitHub reports an App as a collaborator.
+// triggering when GitHub reports an App as a collaborator. R4: a login of
+// only whitespace names no App.
 func TestNewRequiresTheOmnigrexApps(t *testing.T) {
 	h := newHarness(t)
-	for name, apps := range map[string][]string{"no Apps": nil, "empty Apps": {}, "blank App": {""}} {
+	for name, apps := range map[string][]string{
+		"no Apps": nil, "empty Apps": {}, "blank App": {""},
+		"whitespace App": {" \t"}, "whitespace App beside the Apps": {developerBot, " ", reviewerBot},
+	} {
 		config := h.config
 		config.Apps = apps
 		if _, err := coordinator.New(config); err == nil {
@@ -595,6 +611,45 @@ func TestBindingByAnOmnigrexAppIsIgnoredWhateverItsPermission(t *testing.T) {
 			request := h.bind(issue)
 			if turn, err := coordinator.DecodeTurn(request.Intent); err != nil || turn.Profile != "developer" || turn.Stage != "development" || turn.Workflow != "x" {
 				t.Errorf("submitted Turn = %+v, %v, want the development Stage of Workflow x", turn, err)
+			}
+		})
+	}
+}
+
+// R3, Q16: GitHub logins are case-insensitive, so a binding label whose
+// sender is an Omnigrex App is ignored whatever the casing of the login the
+// event reports, even when GitHub would report the App with write
+// permission.
+func TestBindingByAnOmnigrexAppIsIgnoredWhateverTheCasingOfItsLogin(t *testing.T) {
+	for name, casing := range map[string]func(string) string{
+		"upper case": strings.ToUpper,
+		"title case": func(login string) string { return strings.ToUpper(login[:1]) + login[1:] },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.permissions.grantEveryone = true
+			issue := h.openIssue()
+			delivery := h.labelAsApp(scenario.DeveloperApp, issue, "omnigrex:workflow:x")
+			event := h.normalized(delivery)
+			if event.Sender == nil || event.Sender.Login != developerBot {
+				t.Fatalf("sender = %+v, want %s", event.Sender, developerBot)
+			}
+			event.Sender.Login = casing(developerBot)
+			if event.Sender.Login == developerBot {
+				t.Fatalf("login %s keeps its casing", event.Sender.Login)
+			}
+			claim := h.claim(delivery)
+			if err := h.complete(claim, event, 1); err != nil {
+				t.Fatalf("Complete() error = %v", err)
+			}
+			if requests := h.turns.submitted(); len(requests) != 0 {
+				t.Errorf("submitted Turn requests = %+v, want none", requests)
+			}
+			if h.sessions.count() != 0 {
+				t.Error("an Agent Session was provisioned for an App's binding label")
+			}
+			if got, want := h.deliveries.list(), []string{claim.DeliveryID + " " + claim.ClaimToken}; !slices.Equal(got, want) {
+				t.Errorf("completed deliveries = %q, want %q", got, want)
 			}
 		})
 	}
