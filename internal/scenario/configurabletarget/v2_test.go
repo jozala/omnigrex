@@ -754,3 +754,60 @@ func wantNoReviewNorCompletion(t *testing.T, run *scenario.Run) {
 		t.Error("the Work Item is COMPLETED")
 	}
 }
+
+// Until V3's budgets (max_activations_per_attempt), a Stage activates at
+// most once per Attempt (orchestrator decision for V2): an omnigrex_event
+// that would activate a Stage a second time in the same Attempt is not
+// admitted, does nothing further, and is recorded. A Definition whose Stage
+// re-triggers itself, or whose two Stages trigger each other, cannot loop:
+// the run reaches quiescence with each Stage activated once.
+func TestStageActivatesAtMostOncePerAttemptUntilV3(t *testing.T) {
+	selfLoop := strings.Replace(strings.Replace(walkingSkeleton,
+		"      - omnigrex_event: workflow.started\n", "      - omnigrex_event: workflow.started\n      - omnigrex_event: work.again\n", 1),
+		"        ends_attempt: true\n", "        actions:\n          - omnigrex_event: work.again\n", 1)
+	cycle := strings.Replace(strings.Replace(reviewWorkflow,
+		"      - omnigrex_event: workflow.started\n", "      - omnigrex_event: workflow.started\n      - omnigrex_event: review.done\n", 1),
+		"        kind: review_approved\n        ends_attempt: true\n", "        kind: review_approved\n        actions:\n          - omnigrex_event: review.done\n", 1)
+	for name, tc := range map[string]struct {
+		definition string
+		stages     []string
+		review     bool
+	}{
+		"a Stage that re-triggers itself":    {definition: selfLoop, stages: []string{"development"}},
+		"two Stages that trigger each other": {definition: cycle, stages: []string{"development", "review"}, review: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if strings.Count(tc.definition, "work.again")+strings.Count(tc.definition, "review.done") != 2 {
+				t.Fatalf("the fixture Definition does not both emit and subscribe to its loop event:\n%s", tc.definition)
+			}
+			onTargets(t, func(t *testing.T, target newTarget) {
+				run, maintainer, issue := v2Run(t, target, workflowFile(tc.definition))
+				// One script per Stage: a second activation would prompt a
+				// Turn without a script and fail the Run.
+				scriptProposal(run)
+				if tc.review {
+					run.Script(baseline.Reviewer, scriptedagent.Finish(baseline.OutcomeApproved, "The greeting matches the Issue."))
+				}
+				run.AddLabel(maintainer, issue, bindingLabelX)
+				run.Step()
+				settle(run)
+				before := len(run.Effects().Mutations)
+				settle(run)
+
+				var stages []string
+				for _, admission := range run.Effects().Admissions {
+					stages = append(stages, admission.Stage)
+				}
+				if !slices.Equal(stages, tc.stages) {
+					t.Errorf("admitted Stages = %q, want %q: each Stage at most once per Attempt", stages, tc.stages)
+				}
+				if after := len(run.Effects().Mutations); after != before {
+					t.Errorf("GitHub mutations grew from %d to %d after quiescence", before, after)
+				}
+				if slices.Contains(issueLabelsOf(run), completedLabel) {
+					t.Error("the Work Item is COMPLETED, but no outcome ended the Attempt")
+				}
+			})
+		})
+	}
+}
