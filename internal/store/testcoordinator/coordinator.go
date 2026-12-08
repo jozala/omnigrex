@@ -168,14 +168,14 @@ func testPolicies() (role.PolicyCatalog, error) {
 }
 
 // policiesOf is the built-in Role Policy with each Role's handoff tools,
-// which the test coordinator consumes (mcpgithub.HandoffTools), and then its
+// which the test coordinator consumes (mcptest.HandoffTools), and then its
 // tools changed.
 func policiesOf(change func([]string) []string) (role.PolicyCatalog, error) {
 	builtin := role.BuiltinPolicyCatalog()
 	policies := make([]role.Policy, 0, len(builtin.Roles()))
 	for _, id := range builtin.Roles() {
 		policy, _ := builtin.Lookup(id)
-		policy.MCPTools = change(append(slices.Clone(policy.MCPTools), mcpgithub.HandoffTools(id)...))
+		policy.MCPTools = change(append(slices.Clone(policy.MCPTools), mcptest.HandoffTools(id)...))
 		policies = append(policies, policy)
 	}
 	return role.NewPolicyCatalog(builtin.Roles(), policies)

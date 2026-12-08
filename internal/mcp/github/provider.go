@@ -186,21 +186,6 @@ func nilDependency(value any) bool {
 	}
 }
 
-// HandoffTools are the handoff tools the provider serves a Role:
-// get_handoff, and the Developer's request_review. The configurable
-// coordinator consumes no handoff, so the built-in Role Policy grants
-// neither (Q4, Q5); a composition that consumes the handoffs they record
-// grants them explicitly.
-func HandoffTools(roleID role.ID) []string {
-	switch roleID {
-	case role.Developer:
-		return []string{mcp.ToolGetHandoff, mcp.ToolRequestReview}
-	case role.Reviewer:
-		return []string{mcp.ToolGetHandoff}
-	}
-	return nil
-}
-
 // NewProvider composes the provider. Policies, the Role Policy under which
 // the provider authorizes every tool it serves, is required: a composition
 // names its own.
