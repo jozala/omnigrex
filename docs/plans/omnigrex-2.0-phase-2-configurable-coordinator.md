@@ -263,6 +263,7 @@ These facts come from exploring the repository at the phase-one baseline.
 - One PR from `omnigrex-2.0` to main delivers milestone M5 (the cutover) after F2 passes the full gate list.
 - The horizontal milestones M1-M4 are replaced by the vertical slices below (Q24); M6 Planner remains a later milestone.
 - Legacy code and schema are removed on the integration branch in F1, right after the F0b baseline is captured.
+- F1 is split into F1a and F1b: F1a decouples the surviving components while the legacy coordinator still runs and every gate stays unchanged, then F1b deletes the legacy code and schema.
 
 ### 6.2 Slice shape
 
@@ -297,8 +298,9 @@ The scenario driver is built in F0a and used by every slice.
 | --- | --- | --- | --- | --- | --- |
 | F0a Scenario driver | DSL, fake GitHub, scripted runtime, `memory` target with fake platform, worker stepping hooks | Q23 | phase one passing all gates on main | driver self-tests: a replayed delivery leaves the effect log unchanged | M |
 | F0b Legacy baseline | `legacy` target; goldens for every Q23 scenario; divergence map | Q23, Q27 | F0a | all Q23 scenarios recorded on `legacy` | M |
-| F1 Legacy removal and clean schema | New `000001_baseline.sql` replacing current migrations; platform tables keyed by opaque owner; legacy coordinator, reducer, Store policy, planning tools, legacy result consumer, `internal/workflow`, `internal/workflowaction`, and `internal/mcp/legacyworkflow` deleted; coordinator stub wired; `internal/collaboration` and clarification tools kept | Q21, Q22, Q25, Q26 | F0b | new: `unbound-issue-labeled-no-effects`; platform conformance on PostgreSQL with a non-Workflow owner | L |
-| V1 Walking skeleton | Commit `.omnigrex/workflows/x.yaml` with one `development` Stage, add `omnigrex:workflow:x`, get a Developer Turn that opens a PR and completes the Attempt | Q3, Q5 (`complete_stage`, `change_proposal_published`), Q6, Q7, Q8, Q9, Q11 (`workflow.started`), Q15 (single activation), Q16 (self-authored ignored), Q17, Q19 (Profile binding, COMPLETED projection), Q20, Q22, Q28 | F0a (memory part), F1 (postgres part) | baseline: `activation-to-pr`, `duplicate-binding-delivery`; new: `binding-by-read-only-actor-ignored`, `invalid-definition-no-activation`, `conflicting-binding-labels-rejected`, `definition-change-mid-attempt-uses-snapshot`; Pi gate accepts `complete_stage` | L |
+| F1a Decouple surviving components | While the legacy coordinator still runs, rebind the components that survive F1b: the GitHub and clarification MCP groups, doctor and preflight, the Pi diagnostic fixture, and webhook intake behind a coordinator port | Q21, Q26 | F0b | every existing gate stays unchanged and green; dependency tests that the surviving components no longer import legacy packages | L |
+| F1b Legacy removal and clean schema | New `000001_baseline.sql` replacing current migrations; platform tables keyed by opaque owner; legacy coordinator, reducer, Store policy, planning tools, legacy result consumer, `internal/workflow`, `internal/workflowaction`, and `internal/mcp/legacyworkflow` deleted; coordinator stub wired; `internal/collaboration` and clarification tools kept; Pi workflow and recovery gates re-pointed to a test coordinator | Q21, Q22, Q25, Q26 | F1a | new: `unbound-issue-labeled-no-effects`; platform conformance on PostgreSQL with a non-Workflow owner; a database with legacy migration history is rejected; Pi gate assertion map reviewed | L |
+| V1 Walking skeleton | Commit `.omnigrex/workflows/x.yaml` with one `development` Stage, add `omnigrex:workflow:x`, get a Developer Turn that opens a PR and completes the Attempt | Q3, Q5 (`complete_stage`, `change_proposal_published`), Q6, Q7, Q8, Q9, Q11 (`workflow.started`), Q15 (single activation), Q16 (self-authored ignored), Q17, Q19 (Profile binding, COMPLETED projection), Q20, Q22, Q28 | F0a (memory part), F1b (postgres part) | baseline: `activation-to-pr`, `duplicate-binding-delivery`; new: `binding-by-read-only-actor-ignored`, `invalid-definition-no-activation`, `conflicting-binding-labels-rejected`, `definition-change-mid-attempt-uses-snapshot`; Pi gate accepts `complete_stage` | L |
 | V2 Chaining, actions, review approval | `development` to `review` via `omnigrex_event`; Reviewer approves; configured labels and comments applied | Q4, Q5 (`review_approved`, Role authority), Q14 (label and comment actions as effect jobs), Q17 (event payload input), Q18 (provenance), Q19 (`on_start`, outcome hooks, Stage status label, GitHub settings file) | V1 | baseline: `review-approve`; new: `custom-two-stage-chain-via-event`, `outcome-label-actions-ordered-idempotent`, `role-cannot-declare-review-outcome` | M-L |
 | V3 Change loop, limits, Human Handoff | `review_fix` loop reusing the Developer Session; limit exhaustion to Human Handoff | Q5 (`review_changes_requested`), Q11 (budgets), Q12, Q14 (effect exhaustion), Q19 (`on_handoff`, `on_limit_exhausted`), Q22 | V2 | baseline: `changes-requested-loop`, `review-limit-exhausted-handoff`; new: `effect-failure-exhausted-handoff` | M |
 | V4 CI gate | `github_checks` Stage gating review with a `ci_fix` repair loop | Q10, Q11 | V2 | baseline: `ci-pass-then-review`, `ci-fail-repair-limit`, `ci-timeout` | M |
@@ -309,7 +311,7 @@ The scenario driver is built in F0a and used by every slice.
 
 ### 6.5 Ordering and conflict control
 
-- Ordering: F0a, then F0b, then F1; the memory part of V1 runs in parallel with F1.
+- Ordering: F0a, then F0b, then F1a, then F1b; the memory part of V1 runs in parallel with F1a and F1b.
 - Then V1, then V2, then V3, V4, V6, and V7 in parallel; V5 follows V3; F2 follows all slices.
 - Stage kinds, triggers, actions, and outcome kinds live in registries with one file per kind, so parallel slices add files instead of editing shared switches.
 - The JSON Schema is generated from the registries.
@@ -318,7 +320,13 @@ The scenario driver is built in F0a and used by every slice.
 
 ### 6.6 Implementation notes
 
-- V4 extracts CI evaluation from `internal/agentturn/review_admission.go` and polling from `internal/store/review_admission.go`, together with their unit tests.
+- V4 restores CI evaluation from `internal/agentturn/review_admission.go` and polling from `internal/store/review_admission.go`, together with their unit tests, from the tag `phase2-legacy-baseline`; F1b deletes them because nothing reachable calls them once the legacy coordinator is gone, and the deadcode gate stays strict.
+- Pi gates between F1b and V1: the Pi workflow and recovery gates (Docker and Microsandbox) are built from tests that drive the legacy coordinator.
+  F1b rewrites them to drive the real platform and Pi runtime on PostgreSQL through a test-only coordinator with a non-Workflow owner, the same kind of coordinator the PostgreSQL platform conformance suite needs.
+  Every platform assertion stays: Session continuity, the recovery matrix, retained state, mutation reconciliation, and slow bootstrap.
+  Legacy business assertions are covered by the F0b goldens, and F1b records a reviewed map from each removed assertion to where it now lives.
+  V1 then rewires the gates to the configurable coordinator.
+  No gate is paused, skipped, or narrowed between F1b and V1.
 - V5 extends webhook normalization in `internal/github/webhook/normalize.go` with `issue_comment` and `push`.
 - V1's Definition loader follows `internal/agentprofile/loader.go`.
 
