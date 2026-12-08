@@ -4,8 +4,9 @@
 // coordinator, through the registration-bound Ports of the Turn, resolves the
 // outcome against the Stage of the Attempt's Definition snapshot and the
 // Turn's Role, and verifies the outcome kind's evidence contract against
-// what this capability observes through the GitHub provider, never against
-// the agent's claim. The mutation is idempotent by its operation id through
+// what is observed on GitHub, never against the agent's claim: the Change
+// Proposal through this capability's GitHub provider, and a review through
+// the Ports' ReviewPorts. The mutation is idempotent by its operation id through
 // the gateway's ledger, and the declaration records the operation that made
 // it, so a lost execution's declaration reconciles from the coordinator's
 // record.
@@ -59,6 +60,45 @@ type Ports interface {
 	// Recorded reads the declaration recorded on the Turn's activation;
 	// found is false when it recorded none.
 	Recorded(ctx context.Context) (recorded Recorded, found bool, err error)
+}
+
+// ReviewPorts are the optional Ports that observe the review evidence of a
+// declaration (Q5): the native reviews of the Work Item's Change Proposal by
+// Reviewer authority. Ports without them serve no review outcome, so its
+// declaration fails closed.
+type ReviewPorts interface {
+	ObserveReview(ctx context.Context) (definition.ReviewEvidence, error)
+}
+
+// integration names the GitHub integration in a Change Proposal reference.
+const integration = "github"
+
+// PullRequest is the GitHub reference of a Work Item's Change Proposal,
+// which a change_proposal_published declaration associates with the Work
+// Item (Q20).
+type PullRequest struct {
+	ID     int64 `json:"pull_request_id"`
+	Number int64 `json:"number"`
+}
+
+type pullRequestReference struct {
+	Integration string `json:"integration"`
+	PullRequest
+}
+
+// EncodePullRequest returns the Change Proposal reference of a Pull Request.
+func EncodePullRequest(pullRequest PullRequest) ([]byte, error) {
+	return json.Marshal(pullRequestReference{Integration: integration, PullRequest: pullRequest})
+}
+
+// DecodePullRequest reads a Change Proposal reference of the GitHub
+// integration.
+func DecodePullRequest(reference []byte) (PullRequest, error) {
+	var decoded pullRequestReference
+	if err := json.Unmarshal(reference, &decoded); err != nil || decoded.Integration != integration || decoded.ID <= 0 || decoded.Number <= 0 {
+		return PullRequest{}, fmt.Errorf("the Change Proposal reference %s is not a GitHub Pull Request", reference)
+	}
+	return decoded.PullRequest, nil
 }
 
 // New returns the complete_stage capability, which observes Change Proposal
@@ -132,7 +172,7 @@ func (tool tool) Execute(ctx context.Context, invocation mcp.Invocation) (json.R
 		return nil, mcp.ErrInvalidInvocation
 	}
 	request := Request{OperationID: invocation.OperationID, Outcome: arguments.Outcome, Summary: arguments.Summary}
-	declaration, err := ports.CompleteStage(ctx, request, changeProposalEvidence{github: tool.github, invocation: invocation})
+	declaration, err := ports.CompleteStage(ctx, request, evidence{github: tool.github, invocation: invocation, ports: ports})
 	if err != nil {
 		return nil, classify(err)
 	}
@@ -223,16 +263,18 @@ func classify(err error) error {
 	return mcp.ErrToolDependency
 }
 
-// changeProposalEvidence observes the Change Proposal this Turn's own
-// publications opened or restored (Q20): its current state through the
-// Role Policy's credential for complete_stage, and the head Omnigrex
-// published for the Turn.
-type changeProposalEvidence struct {
+// evidence observes the evidence of one declaration.
+type evidence struct {
 	github     *mcpgithub.Provider
 	invocation mcp.Invocation
+	ports      Ports
 }
 
-func (evidence changeProposalEvidence) ChangeProposal(ctx context.Context) (definition.ChangeProposalEvidence, error) {
+// ChangeProposal observes the Change Proposal this Turn's own publications
+// opened or restored (Q20): its current state through the Role Policy's
+// credential for complete_stage, and the head Omnigrex published for the
+// Turn.
+func (evidence evidence) ChangeProposal(ctx context.Context) (definition.ChangeProposalEvidence, error) {
 	published := evidence.github.PublishedPullRequest(evidence.invocation.Scope)
 	if published == nil {
 		return definition.ChangeProposalEvidence{}, nil
@@ -248,8 +290,21 @@ func (evidence changeProposalEvidence) ChangeProposal(ctx context.Context) (defi
 	if pullRequest.ID != published.ID {
 		return definition.ChangeProposalEvidence{}, nil
 	}
+	reference, err := EncodePullRequest(PullRequest{ID: published.ID, Number: published.Number})
+	if err != nil {
+		return definition.ChangeProposalEvidence{}, err
+	}
 	return definition.ChangeProposalEvidence{
 		Associated: true, Open: pullRequest.State == "open" && !pullRequest.Merged,
-		Head: pullRequest.Head.SHA, PublishedHead: evidence.github.PublishedHead(evidence.invocation.Scope),
+		Head: pullRequest.Head.SHA, PublishedHead: evidence.github.PublishedHead(evidence.invocation.Scope), Reference: reference,
 	}, nil
+}
+
+// Review observes the review evidence through the Ports' ReviewPorts.
+func (evidence evidence) Review(ctx context.Context) (definition.ReviewEvidence, error) {
+	reviews, ok := evidence.ports.(ReviewPorts)
+	if !ok {
+		return definition.ReviewEvidence{}, mcp.ErrToolDependency
+	}
+	return reviews.ObserveReview(ctx)
 }
