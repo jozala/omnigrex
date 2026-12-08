@@ -133,7 +133,9 @@ func (f *piWorkflowFixture) composeConfigurable(t *testing.T, allowedPaths []str
 		Apps: func(context.Context) ([]string, error) {
 			return []string{"omnigrex-developer[bot]", "omnigrex-reviewer[bot]"}, nil
 		},
-		Deliveries: inbox, Sessions: f.database.CoordinatorSessions(f.runtime),
+		DeveloperLogin: func(context.Context) (string, error) { return "omnigrex-developer[bot]", nil },
+		ReviewerLogin:  func(context.Context) (string, error) { return "omnigrex-reviewer[bot]", nil },
+		Deliveries:     inbox, Sessions: f.database.CoordinatorSessions(f.runtime),
 		Turns: f.database.TurnRequests(), Results: f.results, Route: coordinator.ResultRoute,
 		Gateway: f.coordinator.Gateway(), Publications: f.database.PublicationTips(),
 		PathEnvironmentAllowlist: allowedPaths, RemoteBase: remote, Now: f.fault.now,

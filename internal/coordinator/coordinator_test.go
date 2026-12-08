@@ -195,7 +195,8 @@ func newHarness(t *testing.T) *harness {
 		Credential: func(ctx context.Context, _, _ string) (string, error) {
 			return credentials.token(ctx, scenario.DeveloperApp)
 		},
-		Apps:       apps(developerBot, reviewerBot),
+		Apps:           apps(developerBot, reviewerBot),
+		DeveloperLogin: login(developerBot), ReviewerLogin: login(reviewerBot),
 		Deliveries: h.deliveries,
 		Sessions:   h.sessions, Turns: h.turns, Results: noResults{}, Route: route, Gateway: h.gateway,
 		Publications: noPublications{}, RemoteBase: remote, Now: time.Now,
@@ -605,6 +606,11 @@ func TestTheOmnigrexAppsAreRequired(t *testing.T) {
 // apps resolves to logins.
 func apps(logins ...string) func(context.Context) ([]string, error) {
 	return func(context.Context) ([]string, error) { return slices.Clone(logins), nil }
+}
+
+// login resolves one Omnigrex App's bot login.
+func login(name string) func(context.Context) (string, error) {
+	return func(context.Context) (string, error) { return name, nil }
 }
 
 // T1, Q16: a binding label added by an Omnigrex App is ignored by the

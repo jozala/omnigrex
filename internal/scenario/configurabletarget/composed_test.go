@@ -117,8 +117,10 @@ func (composed *composition) compose(ports memorytarget.Ports, catalog role.Poli
 		ReviewerCredential: func(ctx context.Context, _, _ string) (string, error) {
 			return ports.Credential(ctx, scenario.ReviewerApp)
 		},
-		Apps:       func(context.Context) ([]string, error) { return []string{developerBot, reviewerBot}, nil },
-		Deliveries: inbox, Sessions: sessions, Turns: turns, Results: ports.Results, Route: coordinator.ResultRoute,
+		Apps:           func(context.Context) ([]string, error) { return []string{developerBot, reviewerBot}, nil },
+		DeveloperLogin: func(context.Context) (string, error) { return developerBot, nil },
+		ReviewerLogin:  func(context.Context) (string, error) { return reviewerBot, nil },
+		Deliveries:     inbox, Sessions: sessions, Turns: turns, Results: ports.Results, Route: coordinator.ResultRoute,
 		Gateway: ports.Gateway, Publications: publicationTips{}, RemoteBase: remote, Now: ports.Now,
 	}
 	if err := composed.restart(composed.configure); err != nil {

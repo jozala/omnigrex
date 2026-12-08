@@ -142,9 +142,11 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 		Apps: func(context.Context) ([]string, error) {
 			return []string{scenario.DeveloperApp + "[bot]", scenario.ReviewerApp + "[bot]"}, nil
 		},
-		Deliveries: inbox,
-		Sessions:   platform.Sessions,
-		Turns:      platform.Turns, Results: platform.Results, Route: platform.Route, Gateway: platform.Gateway,
+		DeveloperLogin: func(context.Context) (string, error) { return scenario.DeveloperApp + "[bot]", nil },
+		ReviewerLogin:  func(context.Context) (string, error) { return scenario.ReviewerApp + "[bot]", nil },
+		Deliveries:     inbox,
+		Sessions:       platform.Sessions,
+		Turns:          platform.Turns, Results: platform.Results, Route: platform.Route, Gateway: platform.Gateway,
 		Publications: platform.Publications, RemoteBase: remote, Now: platform.Now,
 	})
 	if err != nil {
