@@ -141,7 +141,7 @@ func TestRestoreRejectsContentItCannotDecode(t *testing.T) {
 		"not an object":  []byte(`[1]`),
 		"truncated":      snapshot.Canonical[:len(snapshot.Canonical)-1],
 		"unknown member": append(append([]byte(`{"unexpected":true,`), snapshot.Canonical[1:len(snapshot.Canonical)-1]...), '}'),
-		"unregistered":   bytes.Replace(snapshot.Canonical, []byte("change_proposal_published"), []byte("review_changes_requested"), 1),
+		"unregistered":   bytes.Replace(snapshot.Canonical, []byte("change_proposal_published"), []byte("merged"), 1),
 		"no Workflow":    bytes.Replace(snapshot.Canonical, []byte(`"name":"x"`), []byte(`"name":""`), 1),
 	} {
 		if _, err := definition.Restore(contentHash(content), content); !errors.Is(err, definition.ErrInvalidDefinition) {

@@ -125,10 +125,10 @@ func newRecordedRun(t *testing.T, definitions map[string]string) (*scenario.Run,
 	return run, maintainer, run.OpenIssue(maintainer, "Add a greeting", "Add a file with a friendly greeting for new contributors."), items
 }
 
-// wantUncompletedAttempt checks V1's state after an activation that ended
-// without ending the Attempt (C5): its one activation ENDED with outcome,
-// the Attempt still ACTIVE, nothing projected COMPLETED, and a repeated
-// binding label starting no Turn.
+// wantUncompletedAttempt checks the state after an activation that ended
+// with an outcome that does not end the Attempt (C5): its one activation
+// ENDED with outcome, the Attempt still ACTIVE, nothing projected
+// COMPLETED, and a repeated binding label starting no Turn.
 func wantUncompletedAttempt(t *testing.T, run *scenario.Run, maintainer fakegithub.User, issue int, items *recordedWorkItems, outcome string) {
 	t.Helper()
 	item := items.workItem(t)
@@ -141,6 +141,28 @@ func wantUncompletedAttempt(t *testing.T, run *scenario.Run, maintainer fakegith
 	}
 	if slices.Contains(projectedIssue(t, run.Effects()).Labels, completedLabel) {
 		t.Errorf("Issue labels = %q, want no %s", projectedIssue(t, run.Effects()).Labels, completedLabel)
+	}
+	admissions := len(run.Effects().Admissions)
+	run.RemoveLabel(maintainer, issue, bindingLabelX)
+	run.AddLabel(maintainer, issue, bindingLabelX)
+	run.Step()
+	if got := len(run.Effects().Admissions); got != admissions {
+		t.Errorf("admissions after a repeated binding label = %d, want %d", got, admissions)
+	}
+}
+
+// wantNoOutcomeHandoff checks V3's state after an activation that ended
+// without an agent-declared outcome (V1 C5, V3 carry-over 1): the Attempt in
+// Human Handoff with cause NO_OUTCOME, nothing projected COMPLETED, and a
+// repeated binding label starting no Turn.
+func wantNoOutcomeHandoff(t *testing.T, run *scenario.Run, maintainer fakegithub.User, issue int, items *recordedWorkItems) {
+	t.Helper()
+	attempt := wantHandoff(t, items.workItem(t), repository.HandoffNoOutcome)
+	if len(attempt.Activations) != 1 || attempt.Activations[0].Outcome != "" {
+		t.Errorf("activations = %+v, want one ENDED without an outcome", attempt.Activations)
+	}
+	if labels := projectedIssue(t, run.Effects()).Labels; slices.Contains(labels, completedLabel) || !slices.Contains(labels, humanHandoffLabel) {
+		t.Errorf("Issue labels = %q, want %s and no %s", labels, humanHandoffLabel, completedLabel)
 	}
 	admissions := len(run.Effects().Admissions)
 	run.RemoveLabel(maintainer, issue, bindingLabelX)
@@ -171,7 +193,7 @@ func TestPublishedOutcomeWithoutAChangeProposalIsRefused(t *testing.T) {
 	if pulls := run.Effects().GitHub.PullRequests; len(pulls) != 0 {
 		t.Errorf("Pull Requests = %+v, want none", pulls)
 	}
-	wantUncompletedAttempt(t, run, maintainer, issue, items, "")
+	wantNoOutcomeHandoff(t, run, maintainer, issue, items)
 }
 
 // T2: when the Change Proposal head moved after the Turn published it, the
@@ -194,7 +216,7 @@ func TestPublishedOutcomeAfterTheHeadMovedIsRefused(t *testing.T) {
 	if heads := developerPushes(run.Effects()); len(heads) != 1 || pull.HeadSHA == heads[0] || pull.State != "open" {
 		t.Errorf("Change Proposal = %+v, Developer pushes %q; want it open at the human's head", pull, heads)
 	}
-	wantUncompletedAttempt(t, run, maintainer, issue, items, "")
+	wantNoOutcomeHandoff(t, run, maintainer, issue, items)
 }
 
 // T4: an outcome without ends_attempt ends its activation with the outcome

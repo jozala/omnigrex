@@ -234,8 +234,9 @@ func effectOf(t *testing.T, item repository.WorkItem, kind, value string) (int, 
 // I1 (guard, green by design): an always-failing action is tried exactly
 // eight times, a minute after the first failure and twice as long after
 // each further one, then it is FAILED with its tries, last error, and finish
-// time recorded (Q14). Nothing after it ever runs and Omnigrex makes no
-// further call for it. Human Handoff of the failure is V3's.
+// time recorded (Q14). Nothing after it ever runs: V3 ends the effects
+// queued after it SKIPPED when the Work Item moves to Human Handoff
+// (v3_test.go), and Omnigrex makes no further call for it.
 func TestAnAlwaysFailingEffectFailsAfterItsBoundedTries(t *testing.T) {
 	const maxTries = 8
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -266,10 +267,12 @@ func TestAnAlwaysFailingEffectFailsAfterItsBoundedTries(t *testing.T) {
 			t.Errorf("the failing action was called %d times, want %d", hits(), maxTries)
 		}
 		for _, later := range item.Effects[index+1:] {
-			if later.State != repository.EffectPending || later.Tries != 0 {
-				t.Errorf("effect %+v after the FAILED one, want it PENDING and never tried", later)
+			if later.State != repository.EffectSkipped || later.Tries != 0 {
+				t.Errorf("effect %+v after the FAILED one, want it SKIPPED and never tried", later)
 			}
 		}
+		settle(run)
+		item = mustRead(t, read)
 		mutations := len(run.Effects().Mutations)
 		for range 48 {
 			run.AdvanceClock(time.Hour)
@@ -280,17 +283,18 @@ func TestAnAlwaysFailingEffectFailsAfterItsBoundedTries(t *testing.T) {
 				hits(), len(run.Effects().Mutations), maxTries, mutations)
 		}
 		if again := mustRead(t, read); again.Revision != item.Revision {
-			t.Errorf("the Work Item changed from revision %d to %d after its effect FAILED", item.Revision, again.Revision)
+			t.Errorf("the Work Item changed from revision %d to %d after its Human Handoff settled", item.Revision, again.Revision)
 		}
 	})
 }
 
 // I2 (guard, green by design): an emitted event whose activation is refused
 // is recorded with its refusal (plan section 3.4). An event that would
-// activate a Stage a second time in the Attempt records
-// STAGE_ALREADY_ACTIVATED; an event that the outcome completing the Attempt
-// emits records ATTEMPT_COMPLETED, and the Attempt completes, so its result
-// is consumed once and not retried.
+// activate a Stage beyond its budget of 1 in the Attempt records
+// BUDGET_EXHAUSTED, V3's replacement of STAGE_ALREADY_ACTIVATED, and the
+// Attempt moves to Human Handoff (Q11); an event that the outcome
+// completing the Attempt emits records ATTEMPT_COMPLETED, and the Attempt
+// completes, so its result is consumed once and not retried.
 func TestRefusedActivationsAreRecordedOnTheirEvents(t *testing.T) {
 	selfLoop := strings.Replace(strings.Replace(walkingSkeleton,
 		"      - omnigrex_event: workflow.started\n", "      - omnigrex_event: workflow.started\n      - omnigrex_event: work.again\n", 1),
@@ -303,7 +307,7 @@ func TestRefusedActivationsAreRecordedOnTheirEvents(t *testing.T) {
 		refusal    repository.Refusal
 		attempt    repository.AttemptState
 	}{
-		"a second activation of a Stage":     {selfLoop, "work.again", repository.RefusalStageActivated, repository.AttemptActive},
+		"a second activation of a Stage":     {selfLoop, "work.again", repository.RefusalBudgetExhausted, repository.AttemptHumanHandoff},
 		"an event of the completing outcome": {completing, "proposal.published", repository.RefusalAttemptCompleted, repository.AttemptCompleted},
 	} {
 		t.Run(name, func(t *testing.T) {

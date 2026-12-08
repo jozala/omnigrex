@@ -181,8 +181,8 @@ func TestPostgresReconcilesAnUnknownDeclarationThroughTheProductionBinding(t *te
 				if declaration.state != "FAILED" || declaration.lastError == "" {
 					t.Errorf("complete_stage = %+v, want FAILED with its reason: reconciliation found no declaration (DEFINITELY_FAILED)", declaration)
 				}
-				if attempt.State != repository.AttemptActive || activation.Outcome != "" {
-					t.Errorf("Attempt = %+v, want it ACTIVE with no recorded outcome", attempt)
+				if attempt.State != repository.AttemptHumanHandoff || attempt.Handoff == nil || attempt.Handoff.Cause != repository.HandoffNoOutcome || activation.Outcome != "" {
+					t.Errorf("Attempt = %+v, want it in Human Handoff for NO_OUTCOME with no recorded outcome (V3)", attempt)
 				}
 				if slices.Contains(labels, completedLabel) {
 					t.Errorf("Issue labels = %q, want no %s", labels, completedLabel)

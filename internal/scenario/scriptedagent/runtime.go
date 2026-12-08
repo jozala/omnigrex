@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
+	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/turnconfig"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
@@ -387,6 +389,13 @@ func (connection *connection) Prompt(ctx context.Context, prompt string, _ agent
 		if ending, found := endings[intent.Kind]; found {
 			return agent.Outcome{Admitted: true, Status: agent.Unknown}, ending
 		}
+		if intent.Kind == KindExhaustStepBudget {
+			observation, err := exhaustedStepBudget(intent.Steps)
+			if err != nil {
+				return agent.Outcome{Admitted: true, Status: agent.Unknown}, scripted.fail(err)
+			}
+			return agent.Outcome{Admitted: true, Status: agent.Completed, StepBudget: &observation}, nil
+		}
 		if intent.Kind == KindHook {
 			if err := intent.Action(hookContext); err != nil {
 				return agent.Outcome{Admitted: true, Status: agent.Unknown}, scripted.fail(fmt.Errorf("scriptedagent: hook: %w", err))
@@ -469,4 +478,18 @@ func (connection *connection) rpc(ctx context.Context, protocol string, body []b
 	response := httptest.NewRecorder()
 	connection.runtime.config.Gateway.ServeHTTP(response, request)
 	return response.Code, response.Body.Bytes()
+}
+
+// exhaustedStepBudget is the step budget observation of a Turn that used up
+// its budget of steps model iterations, the last one the forced summary.
+func exhaustedStepBudget(steps uint32) (agentevent.StepBudgetObservation, error) {
+	limit, err := stepbudget.Parse(strconv.FormatUint(uint64(steps), 10))
+	if err != nil {
+		return agentevent.StepBudgetObservation{}, fmt.Errorf("scriptedagent: step budget %d: %w", steps, err)
+	}
+	observation := agentevent.StepBudgetObservation{Limit: limit, Used: uint64(steps), Responses: uint64(steps), Summary: true, Stopped: true, Complete: true}
+	if !observation.Valid() {
+		return agentevent.StepBudgetObservation{}, fmt.Errorf("scriptedagent: invalid exhausted step budget observation %+v", observation)
+	}
+	return observation, nil
 }
