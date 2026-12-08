@@ -117,8 +117,11 @@ type Config struct {
 	// StepBudget is the operator's step budget of a Turn whose Agent
 	// Profile omits max_steps; its zero value is unlimited.
 	StepBudget stepbudget.Limit
-	RemoteBase gitremote.BaseURL
-	Now        func() time.Time
+	// PathEnvironmentAllowlist names the path environment variables that a
+	// repository Turn configuration may bind to its directories.
+	PathEnvironmentAllowlist []string
+	RemoteBase               gitremote.BaseURL
+	Now                      func() time.Time
 }
 
 // Coordinator is the configurable Workflow coordinator.
@@ -152,7 +155,7 @@ func New(config Config) (*Coordinator, error) {
 	return &Coordinator{
 		config:      config,
 		definitions: definition.NewLoader(source, config.Policies),
-		profiles:    agentprofile.NewLoader(source, config.Policies),
+		profiles:    agentprofile.NewLoader(source, config.Policies, config.PathEnvironmentAllowlist...),
 	}, nil
 }
 

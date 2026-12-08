@@ -55,7 +55,6 @@ func (loader *Loader) Load(ctx context.Context, credential, owner, repository st
 	if !validObjectID(commitSHA) {
 		return Snapshot{}, ErrInvalidCommitSHA
 	}
-	var turnConfiguration turnconfig.Configuration
 	var environment *repoenvironment.Definition
 	rootFiles, err := loader.source.ListRepositoryDirectoryFiles(ctx, credential, owner, repository, ".omnigrex", commitSHA)
 	if err != nil {
@@ -73,16 +72,10 @@ func (loader *Loader) Load(ctx context.Context, credential, owner, repository st
 			}
 			environment = &definition
 		}
-		if file == turnconfig.Path {
-			content, err := loader.source.FetchRepositoryFile(ctx, credential, owner, repository, turnconfig.Path, commitSHA)
-			if err != nil {
-				return Snapshot{}, fmt.Errorf("fetch turn configuration: %w", err)
-			}
-			turnConfiguration, err = turnconfig.Parse(content, loader.allowed)
-			if err != nil {
-				return Snapshot{}, err
-			}
-		}
+	}
+	turnConfiguration, err := loader.turnConfiguration(ctx, credential, owner, repository, commitSHA, rootFiles)
+	if err != nil {
+		return Snapshot{}, err
 	}
 
 	profiles, err := loader.Profiles(ctx, credential, owner, repository, commitSHA)
@@ -100,6 +93,36 @@ func (loader *Loader) Load(ctx context.Context, credential, owner, repository st
 		return Snapshot{}, err
 	}
 	return Snapshot{commitSHA: commitSHA, catalog: catalog, policies: loader.policies, profiles: profiles, turnConfiguration: turnConfiguration, environment: environment}, nil
+}
+
+// TurnConfiguration strictly loads the repository Turn configuration at the
+// exact commitSHA, which the caller resolved; a commit without one has the
+// empty configuration.
+func (loader *Loader) TurnConfiguration(ctx context.Context, credential, owner, repository, commitSHA string) (turnconfig.Configuration, error) {
+	if loader == nil || loader.source == nil {
+		return turnconfig.Configuration{}, ErrMissingSource
+	}
+	if !validObjectID(commitSHA) {
+		return turnconfig.Configuration{}, ErrInvalidCommitSHA
+	}
+	rootFiles, err := loader.source.ListRepositoryDirectoryFiles(ctx, credential, owner, repository, ".omnigrex", commitSHA)
+	if err != nil {
+		return turnconfig.Configuration{}, fmt.Errorf("list turn configuration directory: %w", err)
+	}
+	return loader.turnConfiguration(ctx, credential, owner, repository, commitSHA, rootFiles)
+}
+
+// turnConfiguration parses the Turn configuration among rootFiles, the
+// files of .omnigrex at commitSHA.
+func (loader *Loader) turnConfiguration(ctx context.Context, credential, owner, repository, commitSHA string, rootFiles []string) (turnconfig.Configuration, error) {
+	if !slices.Contains(rootFiles, turnconfig.Path) {
+		return turnconfig.Configuration{}, nil
+	}
+	content, err := loader.source.FetchRepositoryFile(ctx, credential, owner, repository, turnconfig.Path, commitSHA)
+	if err != nil {
+		return turnconfig.Configuration{}, fmt.Errorf("fetch turn configuration: %w", err)
+	}
+	return turnconfig.Parse(content, loader.allowed)
 }
 
 // Profiles strictly loads every Agent Profile of .omnigrex/team at the exact

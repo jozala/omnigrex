@@ -40,6 +40,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -951,5 +952,67 @@ func TestTheStepBudgetIsTheProfilesOrTheOperatorFallback(t *testing.T) {
 				t.Errorf("launched Turn configuration = %s, %v, want the step budget %s", intent.TurnConfiguration, err, tc.want)
 			}
 		})
+	}
+}
+
+// A Turn launches with the repository Turn configuration of its Attempt's
+// commit, as its Agent Profile does, under the operator's path environment
+// allowlist; a later default-branch change does not reach the Attempt.
+func TestTheTurnLaunchesWithTheTurnConfigurationOfItsAttempt(t *testing.T) {
+	const attempted = `version: 1
+environment-paths:
+  directories:
+    build-tmp:
+      lifecycle: turn
+    go-build-cache:
+      lifecycle: assignment
+  environment:
+    - name: TMPDIR
+      directory: build-tmp
+    - name: GOCACHE
+      directory: go-build-cache
+`
+	const later = `version: 1
+environment-paths:
+  directories:
+    build-tmp:
+      lifecycle: turn
+  environment:
+    - name: TMPDIR
+      directory: build-tmp
+`
+	h := newHarness(t)
+	if _, err := h.github.CommitDefaultBranch(h.maintainer, map[string]string{turnconfig.Path: attempted}); err != nil {
+		t.Fatal(err)
+	}
+	config := h.config
+	config.PathEnvironmentAllowlist = []string{"TMPDIR", "GOCACHE"}
+	var err error
+	if h.coordinator, err = coordinator.New(config); err != nil {
+		t.Fatal(err)
+	}
+	request := h.bind(h.openIssue())
+	if _, err := h.github.CommitDefaultBranch(h.maintainer, map[string]string{turnconfig.Path: later}); err != nil {
+		t.Fatal(err)
+	}
+	application, err := h.coordinator.BindTurn(h.claimed(request))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := application.Prerequisites(context.Background(), func(string) {}); err != nil {
+		t.Fatal(err)
+	}
+	intent, err := application.Launch(context.Background())
+	if err != nil {
+		t.Fatalf("Launch() error = %v", err)
+	}
+	var configuration turnconfig.Configuration
+	if err := json.Unmarshal(intent.TurnConfiguration, &configuration); err != nil {
+		t.Fatal(err)
+	}
+	wantDirectories := map[string]turnconfig.Lifecycle{"build-tmp": turnconfig.Turn, "go-build-cache": turnconfig.Assignment}
+	wantEnvironment := map[string]string{"TMPDIR": "build-tmp", "GOCACHE": "go-build-cache"}
+	if !maps.Equal(configuration.Directories, wantDirectories) || !maps.Equal(configuration.Environment, wantEnvironment) || configuration.StepBudget == nil {
+		t.Fatalf("launched Turn configuration = %s, want the Attempt commit's directories %v and environment %v with the step budget", intent.TurnConfiguration, wantDirectories, wantEnvironment)
 	}
 }

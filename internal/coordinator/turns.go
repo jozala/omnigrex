@@ -24,7 +24,6 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/session"
 	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
 	"github.com/jozala/omnigrex/internal/stepbudget"
-	"github.com/jozala/omnigrex/internal/turnconfig"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
@@ -250,8 +249,9 @@ func (application *application) Prerequisites(ctx context.Context, redact func(s
 
 // Launch revalidates the Turn against the Work Item: its activation must
 // still be active with this request, and its Participant's Session must be
-// the claimed one. It resolves the Stage from the Attempt's snapshot and the
-// Agent Profile from the snapshot's commit.
+// the claimed one. It resolves the Stage from the Attempt's snapshot, and the
+// Agent Profile and the repository Turn configuration from the snapshot's
+// commit.
 func (application *application) Launch(ctx context.Context) (turnexecution.LaunchIntent, error) {
 	coordinator, turn := application.coordinator, application.turn
 	state, err := coordinator.activation(ctx, turn.WorkItem, func(activation repository.Activation) bool { return activation.ID == turn.Activation })
@@ -278,8 +278,13 @@ func (application *application) Launch(ctx context.Context) (turnexecution.Launc
 	if profile.Role() != turn.Role {
 		return turnexecution.LaunchIntent{}, fmt.Errorf("%w: the Agent Profile %s no longer serves Role %s", turnexecution.ErrRuntimeBinding, turn.Profile, turn.Role)
 	}
+	configuration, err := coordinator.profiles.TurnConfiguration(ctx, credential, turn.Repository.Owner, turn.Repository.Name, state.attempt.SourceCommit)
+	if err != nil {
+		return turnexecution.LaunchIntent{}, fmt.Errorf("load the Turn configuration at %s: %w", state.attempt.SourceCommit, err)
+	}
 	budget := turn.StepBudget
-	configuration, err := json.Marshal(turnconfig.Configuration{StepBudget: &budget})
+	configuration.StepBudget = &budget
+	encoded, err := json.Marshal(configuration)
 	if err != nil {
 		return turnexecution.LaunchIntent{}, err
 	}
@@ -288,7 +293,7 @@ func (application *application) Launch(ctx context.Context) (turnexecution.Launc
 	application.mutex.Unlock()
 	return turnexecution.LaunchIntent{
 		Key: application.claimed.Key, Runtime: application.claimed.Runtime, SessionRuntime: application.claimed.Runtime,
-		Session: record, TurnConfiguration: configuration, DiscardWorkspace: policy.DiscardWorkspace, Hooks: hooks{application: application},
+		Session: record, TurnConfiguration: encoded, DiscardWorkspace: policy.DiscardWorkspace, Hooks: hooks{application: application},
 	}, nil
 }
 

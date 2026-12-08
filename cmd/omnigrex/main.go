@@ -315,7 +315,8 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		Sessions:   database.CoordinatorSessions(profiles[0]),
 		Turns:      database.TurnRequests(), Results: database.ResultDeliveries(), Route: coordinator.ResultRoute,
 		Gateway: toolGateway, Publications: database.PublicationTips(), Operator: operatorInstructions,
-		StepBudget: settings.AgentMaxSteps, RemoteBase: remoteBase, Now: time.Now,
+		StepBudget: settings.AgentMaxSteps, PathEnvironmentAllowlist: settings.AgentPathEnvironmentAllowlist,
+		RemoteBase: remoteBase, Now: time.Now,
 	})
 	if err != nil {
 		return fmt.Errorf("configure the configurable coordinator: %w", err)
