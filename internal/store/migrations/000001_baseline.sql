@@ -11,6 +11,34 @@ BEGIN
 END;
 $$;
 
+CREATE FUNCTION public.enforce_one_human_controlled_session_per_owner() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    session_owner_kind text;
+    session_owner_id text;
+BEGIN
+    IF NEW.control_owner <> 'HUMAN' OR NEW.status NOT IN ('ACTIVE', 'RETAINED') THEN
+        RETURN NEW;
+    END IF;
+    SELECT owner_kind, owner_id INTO session_owner_kind, session_owner_id
+    FROM public.agent_participants WHERE id = NEW.agent_participant_id;
+    -- The owner lock of the store serializes every writer of the owner's
+    -- Sessions, so the check below sees each committed human control.
+    PERFORM pg_advisory_xact_lock(hashtextextended('platform-owner:' || session_owner_id, 0));
+    IF EXISTS (
+        SELECT 1 FROM public.agent_sessions AS session
+        JOIN public.agent_participants AS participant ON participant.id = session.agent_participant_id
+        WHERE participant.owner_kind = session_owner_kind AND participant.owner_id = session_owner_id
+          AND session.id <> NEW.id AND session.control_owner = 'HUMAN' AND session.status IN ('ACTIVE', 'RETAINED')
+    ) THEN
+        RAISE EXCEPTION 'only one Agent Session of an owner may be human-controlled'
+            USING ERRCODE = 'unique_violation';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
 CREATE FUNCTION public.protect_agent_participant_binding() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -721,6 +749,8 @@ CREATE INDEX webhook_deliveries_repository_issue_idx ON public.webhook_deliverie
 CREATE INDEX work_item_collaboration_issue_idx ON public.work_item_collaboration USING btree (repository_id, issue_id);
 
 CREATE TRIGGER agent_participants_binding_immutable BEFORE UPDATE ON public.agent_participants FOR EACH ROW EXECUTE FUNCTION public.protect_agent_participant_binding();
+
+CREATE TRIGGER agent_sessions_one_human_controlled_per_owner BEFORE INSERT OR UPDATE OF control_owner, status ON public.agent_sessions FOR EACH ROW EXECUTE FUNCTION public.enforce_one_human_controlled_session_per_owner();
 
 CREATE TRIGGER execution_backend_binding_immutable BEFORE DELETE OR UPDATE ON public.execution_backend_binding FOR EACH ROW EXECUTE FUNCTION public.protect_execution_backend_binding();
 

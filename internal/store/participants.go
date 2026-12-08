@@ -292,8 +292,21 @@ func (store *Store) TransferAgentSessionControl(ctx context.Context, sessionID s
 		return AgentSession{}, fmt.Errorf("begin Agent Session control transfer: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// Human control is unique per owner, so the owner lock is taken before
+	// the Session hierarchy, as every writer of the owner's records takes it.
+	var sessionOwner Owner
+	if err := tx.QueryRow(ctx, `
+SELECT participant.owner_kind, participant.owner_id
+FROM agent_sessions AS session
+JOIN agent_participants AS participant ON participant.id = session.agent_participant_id
+WHERE session.id = $1`, sessionID).Scan(&sessionOwner.Kind, &sessionOwner.ID); err != nil {
+		return AgentSession{}, ErrAgentSessionControlFenceLost
+	}
+	if err := lockOwnerTx(ctx, tx, sessionOwner); err != nil {
+		return AgentSession{}, err
+	}
 	participant, session, err := lockSessionHierarchyTx(ctx, tx, sessionID)
-	if err != nil || participant.StateDeletedAt != nil || session.ControlRevision != expectedRevision ||
+	if err != nil || participant.Owner != sessionOwner || participant.StateDeletedAt != nil || session.ControlRevision != expectedRevision ||
 		session.Status != AgentSessionActive && session.Status != AgentSessionRetained {
 		return AgentSession{}, ErrAgentSessionControlFenceLost
 	}
