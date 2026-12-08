@@ -55,6 +55,10 @@ var (
 	// ErrOutcomeEvidence reports an outcome whose kind's evidence contract
 	// does not hold (Q5).
 	ErrOutcomeEvidence = errors.New("the outcome's evidence contract does not hold")
+	// ErrHumanInputUnassessed refuses a declaration of any outcome while a
+	// human input delivered to the declaring Participant is unassessed
+	// (decision 0062).
+	ErrHumanInputUnassessed = errors.New("a delivered human input is unassessed")
 )
 
 var (
@@ -226,6 +230,9 @@ func (definition Definition) validate() error {
 		if err := definition.validateInputs(stage, emitters); err != nil {
 			return fmt.Errorf("Stage %s: %w", stageName, err)
 		}
+		if err := stage.validateWaitingOutcomes(); err != nil {
+			return fmt.Errorf("Stage %s: %w", stageName, err)
+		}
 		if err := stageKinds[stage.kind].validate(stage); err != nil {
 			return err
 		}
@@ -267,6 +274,26 @@ func (definition Definition) validateLabels() error {
 					return fmt.Errorf("Stage %s: an action emits the built-in event %s, which only Omnigrex emits", stageName, event)
 				}
 			}
+		}
+	}
+	return nil
+}
+
+// validateWaitingOutcomes checks that no outcome whose kind keeps its
+// activation waiting in the Stage (decision 0055) ends the Attempt or runs an
+// action: waiting is a Turn settlement inside the activation, not an end of
+// the Stage, and no slice defines when such actions would run.
+func (stage Stage) validateWaitingOutcomes() error {
+	for _, name := range slices.Sorted(maps.Keys(stage.outcomes)) {
+		outcome := stage.outcomes[name]
+		if !KindWaits(outcome.Kind) {
+			continue
+		}
+		if outcome.EndsAttempt {
+			return fmt.Errorf("the %s outcome %s keeps the activation waiting and cannot end the Attempt", outcome.Kind, name)
+		}
+		if len(stage.actions[name]) > 0 {
+			return fmt.Errorf("the %s outcome %s keeps the activation waiting and runs no action", outcome.Kind, name)
 		}
 	}
 	return nil
@@ -460,11 +487,45 @@ type Declaration struct {
 	EndsAttempt         bool
 }
 
+// Waits reports whether the declaration ends the Turn but keeps its
+// activation, which then waits in its Stage for a human answer (decision
+// 0055).
+func (declaration Declaration) Waits() bool { return KindWaits(declaration.Kind) }
+
+// KindWaits reports whether a declaration of the outcome kind keeps its
+// activation waiting in its Stage (decision 0055).
+func KindWaits(kind string) bool { return outcomeKinds[kind].waits }
+
 // Evidence is what the coordinator observes, never what the agent claims,
 // for the evidence contract of one declaration.
 type Evidence interface {
 	ChangeProposal(context.Context) (ChangeProposalEvidence, error)
 	Review(context.Context) (ReviewEvidence, error)
+	// Clarification is read once for every declaration: it holds the
+	// unassessed human inputs that refuse any declaration (decision 0062)
+	// and the requests of a needs_human_input declaration (Q18).
+	Clarification(context.Context) (ClarificationEvidence, error)
+}
+
+// ClarificationEvidence is what the coordinator observed in the durable
+// clarification state for one declaration, never what the agent claims.
+// Requests are the clarification requests that the declaring activation made
+// through the clarification group (Q18), in request order. Unassessed are
+// the references (decision 0062, such as A1) of the accepted human inputs
+// delivered to the declaring Participant that it has not assessed, in
+// delivery order.
+type ClarificationEvidence struct {
+	Requests   []ClarificationRequest
+	Unassessed []string
+}
+
+// ClarificationRequest is one durable clarification request: its short
+// reference (decision 0062, such as R1), whether its publication on the Issue
+// was verified (decision 0055: only a verified publication supports waiting),
+// and whether an accepted answer already ended its wait.
+type ClarificationRequest struct {
+	Reference           string
+	Published, Answered bool
 }
 
 // ChangeProposalEvidence is what the coordinator observed for one
@@ -500,7 +561,9 @@ type NativeReview struct{ State, Commit string }
 // Declare resolves the outcome that a Turn of Role actor declares through
 // complete_stage (Q5, Q18): the named outcome must exist, the actor's Role
 // must be allowed to declare the outcome's kind, which is checked before any
-// evidence is read, and the kind's evidence contract must hold.
+// evidence is read, every human input delivered to the declaring Participant
+// must be assessed (decision 0062), and the kind's evidence contract must
+// hold. The clarification evidence is read exactly once.
 func (stage Stage) Declare(ctx context.Context, actor role.ID, outcome string, evidence Evidence) (Declaration, error) {
 	declared, found := stage.outcomes[outcome]
 	if !found {
@@ -510,7 +573,14 @@ func (stage Stage) Declare(ctx context.Context, actor role.ID, outcome string, e
 	if !kind.declarableBy(actor) {
 		return Declaration{}, fmt.Errorf("%w: Role %q may not declare %s", ErrOutcomeNotAuthorized, actor, declared.Kind)
 	}
-	head, err := kind.verify(ctx, evidence)
+	clarification, err := evidence.Clarification(ctx)
+	if err != nil {
+		return Declaration{}, fmt.Errorf("observe the clarification state: %w", err)
+	}
+	if len(clarification.Unassessed) > 0 {
+		return Declaration{}, fmt.Errorf("%w: assess %s before declaring %s", ErrHumanInputUnassessed, strings.Join(clarification.Unassessed, ", "), declared.Name)
+	}
+	head, err := kind.verify(ctx, evidence, clarification)
 	if err != nil {
 		return Declaration{}, err
 	}

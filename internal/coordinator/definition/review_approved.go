@@ -17,7 +17,7 @@ func init() {
 		name:         "review_approved",
 		declarers:    []role.ID{role.Reviewer},
 		verifiesHead: true,
-		verify: func(ctx context.Context, evidence Evidence) (string, error) {
+		verify: func(ctx context.Context, evidence Evidence, _ ClarificationEvidence) (string, error) {
 			review, err := evidence.Review(ctx)
 			if err != nil {
 				return "", fmt.Errorf("observe the review: %w", err)

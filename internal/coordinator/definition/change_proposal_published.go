@@ -17,7 +17,7 @@ func init() {
 		name:         "change_proposal_published",
 		declarers:    []role.ID{role.Developer},
 		verifiesHead: true,
-		verify: func(ctx context.Context, evidence Evidence) (string, error) {
+		verify: func(ctx context.Context, evidence Evidence, _ ClarificationEvidence) (string, error) {
 			proposal, err := evidence.ChangeProposal(ctx)
 			if err != nil {
 				return "", fmt.Errorf("observe the Change Proposal: %w", err)

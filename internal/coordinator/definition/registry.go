@@ -82,14 +82,19 @@ type outcomeKind struct {
 	// declarers are the Roles whose Turns may declare the kind.
 	declarers []role.ID
 	// verify checks the kind's evidence contract and returns the Change
-	// Proposal head it verified, if the contract names one. A failed
-	// contract wraps ErrOutcomeEvidence; an evidence read failure is
-	// returned as it is.
-	verify func(context.Context, Evidence) (head string, err error)
+	// Proposal head it verified, if the contract names one. clarification
+	// is the clarification evidence that Declare already read once for the
+	// declaration. A failed contract wraps ErrOutcomeEvidence; an evidence
+	// read failure is returned as it is.
+	verify func(ctx context.Context, evidence Evidence, clarification ClarificationEvidence) (head string, err error)
 	// verifiesHead marks a kind whose contract always verifies a Change
 	// Proposal head, so the events its outcome actions emit provide the
 	// change_proposal input (Q17).
 	verifiesHead bool
+	// waits marks a kind whose declaration ends the Turn but keeps the
+	// activation, which waits in its Stage (decision 0055). Its outcome
+	// never ends the Attempt and runs no action.
+	waits bool
 }
 
 // actionKind is one registered action kind: a one-member object whose
