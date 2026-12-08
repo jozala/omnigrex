@@ -26,9 +26,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/agentprofile"
-	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/completestage"
-	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
@@ -143,19 +141,11 @@ type Coordinator struct {
 	repository Repository
 }
 
-// clarificationTools are the clarification group, which the test
-// coordinator composes for the Pi paths it still drives, until V6 moves
-// clarification to the configurable coordinator.
-var clarificationTools = []string{
-	mcp.ToolRequestClarification, mcp.ToolResolveClarification, mcp.ToolAssessHumanInput, mcp.ToolGetCollaborationRecord,
-}
-
 // servingPolicies is the Role Policy the gateway serves: the built-in one,
 // which the configurable coordinator of the same gate grants, with the
-// handoff tools of the test coordinator's Turns and the clarification group
-// for every Role.
+// handoff tools of the test coordinator's Turns.
 func servingPolicies() (role.PolicyCatalog, error) {
-	return policiesOf(func(tools []string) []string { return append(tools, clarificationTools...) })
+	return policiesOf(func(tools []string) []string { return tools })
 }
 
 // testPolicies is the Role Policy of the test coordinator's own Turns: the
@@ -163,7 +153,7 @@ func servingPolicies() (role.PolicyCatalog, error) {
 // coordinator implements.
 func testPolicies() (role.PolicyCatalog, error) {
 	return policiesOf(func(tools []string) []string {
-		return append(slices.DeleteFunc(tools, func(tool string) bool { return tool == completestage.ToolName }), clarificationTools...)
+		return slices.DeleteFunc(tools, func(tool string) bool { return tool == completestage.ToolName })
 	})
 }
 
@@ -416,37 +406,6 @@ func (coordinator *Coordinator) Deliver(ctx context.Context) (turnexecution.Publ
 		return turnexecution.PublishedResult{}, false, fmt.Errorf("acknowledge Turn result: %w", err)
 	}
 	return result, true, nil
-}
-
-// Collaboration reads the owner's collaboration state.
-func (coordinator *Coordinator) Collaboration(ctx context.Context) (collaboration.State, error) {
-	return coordinator.platform.config.Store.GetCollaboration(ctx, coordinator.owner.ID)
-}
-
-// UpdateCollaboration rewrites the owner's collaboration state. It only
-// seeds already-delivered fixture history.
-func (coordinator *Coordinator) UpdateCollaboration(ctx context.Context, change func(*collaboration.State)) error {
-	return coordinator.platform.config.Store.UpdateCollaboration(ctx, coordinator.owner, func(state *collaboration.State) error {
-		change(state)
-		return nil
-	})
-}
-
-// Answer admits one authorized human answer to the clarification round
-// target into the owner's collaboration and returns its response identity.
-func (coordinator *Coordinator) Answer(ctx context.Context, target, body string) (string, error) {
-	receipt, err := coordinator.platform.config.Store.AdmitHumanInput(ctx, webhook.HumanInput{
-		WorkItemID: coordinator.owner.ID, Command: collaboration.Command{Kind: "answer", Target: target, Body: body},
-		Actor:  collaboration.Actor{ID: "test-maintainer", Name: "Test maintainer"},
-		Source: collaboration.Source{Channel: "test-coordinator", ID: uuid.NewString()}, Authorized: true, At: time.Now().UTC(),
-	})
-	if err != nil {
-		return "", err
-	}
-	if receipt.ResponseID == "" {
-		return "", fmt.Errorf("answer rejected: %s", receipt.Feedback)
-	}
-	return receipt.ResponseID, nil
 }
 
 // Tokens are the bearer tokens of every MCP registration issued, in issue
