@@ -23,17 +23,16 @@ import (
 	"github.com/google/uuid"
 	"github.com/jozala/omnigrex/internal/agentinstructions"
 	"github.com/jozala/omnigrex/internal/agentprofile"
-	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/providerauth"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
+	"github.com/jozala/omnigrex/internal/runtime/composition"
 	"github.com/jozala/omnigrex/internal/runtime/conformance"
 	"github.com/jozala/omnigrex/internal/runtime/dirstate"
 	"github.com/jozala/omnigrex/internal/runtime/docker"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/runtime/pi"
 	"github.com/jozala/omnigrex/internal/runtime/profile"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 type liveEnvironment struct {
@@ -258,7 +257,7 @@ func providerSmokeConfiguration(model string, credentials []byte, endpoint agent
 		return pi.Configuration{}, pi.ErrConfiguration
 	}
 	policy, _ := role.BuiltinPolicyCatalog().Lookup(role.Reviewer)
-	inputs, err := agentturn.LegacyProfileInputs(p, policy, agentinstructions.Operator{}, workflow.StageDefinition{Role: role.Reviewer, Instructions: instructions}, workflow.TurnPurpose("provider_smoke"))
+	inputs, err := composition.ProfileInputs(p, policy, agentinstructions.Operator{}, agentinstructions.Stage{Role: role.Reviewer, Instructions: instructions, Purpose: "provider_smoke"})
 	if err != nil {
 		return pi.Configuration{}, pi.ErrConfiguration
 	}

@@ -14,7 +14,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/jozala/omnigrex/internal/role"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 const (
@@ -116,9 +115,21 @@ func readFile(path string) (string, error) {
 	return strings.TrimSpace(string(content)), nil
 }
 
+// Stage is the coordinator guidance of the Stage one Turn serves: the Stage
+// identity, Role, and instructions, and the Turn's purpose within the Stage
+// with that purpose's instructions. The coordinator that owns the Stage
+// supplies it; the zero Stage adds no Stage guidance.
+type Stage struct {
+	ID                  string
+	Role                role.ID
+	Instructions        string
+	Purpose             string
+	PurposeInstructions string
+}
+
 // Compose uses the running binary's platform/Stage guidance and startup-loaded operator files.
 // Repository Profile provenance is separate; never reload a composed historical prompt here.
-func (operator Operator) Compose(policy role.Policy, stage workflow.StageDefinition, purpose workflow.TurnPurpose, repositoryInstructions string) string {
+func (operator Operator) Compose(policy role.Policy, stage Stage, repositoryInstructions string) string {
 	sections := []string{strings.TrimSpace(platform)}
 	appendSection := func(title, content string) {
 		if strings.TrimSpace(content) != "" {
@@ -134,8 +145,8 @@ func (operator Operator) Compose(policy role.Policy, stage workflow.StageDefinit
 	if policy.Role == role.Planner {
 		appendSection("Built-in Planner discovery", plannerDiscovery)
 	}
-	appendSection("Current Stage: "+string(stage.ID), stage.Instructions)
-	appendSection("Current Turn purpose: "+string(purpose), stage.PurposeInstructions[purpose])
+	appendSection("Current Stage: "+stage.ID, stage.Instructions)
+	appendSection("Current Turn purpose: "+stage.Purpose, stage.PurposeInstructions)
 	appendSection("Operator common guidance", operator.common)
 	appendSection("Operator Role guidance: "+string(policy.Role), operator.roles[policy.Role])
 	switch policy.Role {

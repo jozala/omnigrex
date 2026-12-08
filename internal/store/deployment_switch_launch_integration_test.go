@@ -169,7 +169,7 @@ func TestDeploymentSwitchLaunchesPreparedTurnWithCurrentGuidanceAndFrozenInputs(
 		t.Fatal(err)
 	}
 	stage, _ := definition.Stage(durable.Turn.Stage)
-	if want := operatorB.Compose(policy, stage, durable.Turn.Purpose, switchedDeploymentProfileInstructions); bootstrap.Instructions != want {
+	if want := operatorB.Compose(policy, agentturn.LegacyStage(stage, durable.Turn.Purpose), switchedDeploymentProfileInstructions); bootstrap.Instructions != want {
 		t.Fatalf("launched instructions were not composed from deployment B:\n%s", bootstrap.Instructions)
 	}
 	for _, text := range []string{"DEPLOYMENT_B_COMMON_GUIDANCE", "DEPLOYMENT_B_DEVELOPER_GUIDANCE", switchedDeploymentProfileInstructions, "Read the repository root `AGENTS.md` explicitly"} {

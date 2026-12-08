@@ -62,7 +62,7 @@ func main() {
 		case "doctor":
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
-			os.Exit(runDoctorCommand(ctx, os.Args[2:], os.Getenv, os.Stdout, os.Stderr, doctor.RunProduction, os.LookupEnv))
+			os.Exit(runDoctorCommand(ctx, os.Args[2:], os.Getenv, os.Stdout, os.Stderr, doctor.Production{OpenDatabase: openDoctorDatabase}.Run, os.LookupEnv))
 		case "image-maintenance":
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
@@ -156,6 +156,15 @@ func runDoctorCommand(ctx context.Context, args []string, getenv func(string) st
 		return 1
 	}
 	return 0
+}
+
+// openDoctorDatabase binds doctor's read-only database port to PostgreSQL.
+func openDoctorDatabase(ctx context.Context, databaseURL, passwordFile string) (doctor.Database, error) {
+	database, err := store.OpenReadOnly(ctx, databaseURL, passwordFile)
+	if err != nil {
+		return nil, err
+	}
+	return database, nil
 }
 
 func run(ctx context.Context, settings config.Config, logger *slog.Logger) error {

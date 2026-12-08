@@ -406,7 +406,7 @@ func TestLauncherUsesWorkingRevisionForBothRolesAndInEnvironmentTooling(t *testi
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want := operator.Compose(policy, stage, execution.Turn.Purpose, captured.Instructions()); adapter.request.Inputs.Instructions != want ||
+			if want := operator.Compose(policy, agentturn.LegacyStage(stage, execution.Turn.Purpose), captured.Instructions()); adapter.request.Inputs.Instructions != want ||
 				!strings.Contains(adapter.request.Inputs.Instructions, "CURRENT_OPERATOR_GUIDANCE") || adapter.request.Inputs.Selection.Model != captured.Model() {
 				t.Fatal("launch omitted current deployment, Role, Profile, or Stage instructions")
 			}

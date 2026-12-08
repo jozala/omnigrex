@@ -8,8 +8,7 @@ import (
 	"github.com/jozala/omnigrex/internal/agentinstructions"
 	"github.com/jozala/omnigrex/internal/agentprofile"
 	"github.com/jozala/omnigrex/internal/role"
-	"github.com/jozala/omnigrex/internal/runtime/agent"
-	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
+	"github.com/jozala/omnigrex/internal/runtime/composition"
 	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
 	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/store"
@@ -87,7 +86,7 @@ func (materializer *LegacyLaunchMaterializer) Materialize(ctx context.Context, r
 		captured.Runtime() != binding.RuntimeProfileName+"/"+binding.RuntimeProfileVersion {
 		return turnlaunch.Inputs{}, fmt.Errorf("%w: captured Agent Profile binding", turnexecution.ErrRuntimeBinding)
 	}
-	inputs, err := LegacyProfileInputs(captured, policy, materializer.operator, stage, execution.Turn.Purpose)
+	inputs, err := composition.ProfileInputs(captured, policy, materializer.operator, LegacyStage(stage, execution.Turn.Purpose))
 	if err != nil {
 		return turnlaunch.Inputs{}, err
 	}
@@ -97,42 +96,13 @@ func (materializer *LegacyLaunchMaterializer) Materialize(ctx context.Context, r
 	return inputs, nil
 }
 
-// LegacyProfileInputs checks an Agent Profile against a Role Policy and the
-// Stage it serves and composes the Profile's runtime inputs with the running
-// deployment's guidance. The caller supplies the step budget and the
-// registered capability grant.
-func LegacyProfileInputs(profile agentprofile.Profile, policy role.Policy, operator agentinstructions.Operator, stage workflow.StageDefinition, purpose workflow.TurnPurpose) (turnlaunch.Inputs, error) {
-	if profile.Runtime() != runtimeprofile.PiRuntimeName+"/"+runtimeprofile.PiRuntimeVersion || profile.Role() != policy.Role || stage.Role != policy.Role {
-		return turnlaunch.Inputs{}, profileBindingError("Agent Profile does not serve the Stage Role on the Pi runtime")
+// LegacyStage is the guidance of a legacy Stage for one Turn purpose.
+func LegacyStage(stage workflow.StageDefinition, purpose workflow.TurnPurpose) agentinstructions.Stage {
+	return agentinstructions.Stage{
+		ID: string(stage.ID), Role: stage.Role, Instructions: stage.Instructions,
+		Purpose: string(purpose), PurposeInstructions: stage.PurposeInstructions[purpose],
 	}
-	if err := agentprofile.ValidatePiPermissions(policy, profile.Permissions()); err != nil {
-		return turnlaunch.Inputs{}, profileBindingError("Agent Profile permissions exceed the Role policy")
-	}
-	inputs := turnlaunch.Inputs{
-		Selection:        agent.ModelSelection{Model: profile.Model(), Thinking: profile.Thinking()},
-		Tools:            []string{},
-		RepositorySkills: profile.Permission("skill") == agentprofile.Allow,
-		Instructions:     operator.Compose(policy, stage, purpose, profile.Instructions()),
-	}
-	for _, name := range []string{"read", "edit", "write", "bash", "grep", "find", "ls"} {
-		if profile.Permission(name) == agentprofile.Allow {
-			inputs.Tools = append(inputs.Tools, name)
-		}
-	}
-	if inputs.RepositorySkills && profile.Permission("read") != agentprofile.Allow {
-		return turnlaunch.Inputs{}, profileBindingError("Agent Profile repository skills require the read tool")
-	}
-	return inputs, nil
 }
-
-// profileBindingError is an Agent Profile that cannot be launched under the
-// current Role Policy and Stage. It is classified as turnexecution.ErrRuntimeBinding at
-// launch, while its text describes only the Profile so that checks run
-// without a Runtime Process, such as doctor preflight, stay accurate.
-type profileBindingError string
-
-func (err profileBindingError) Error() string    { return string(err) }
-func (profileBindingError) Is(target error) bool { return target == turnexecution.ErrRuntimeBinding }
 
 // LegacyToolGrant compiles the explicit MCP tool grant for a legacy Workflow
 // Agent Turn: the full tool set of the Role's current Role Policy. The gateway
