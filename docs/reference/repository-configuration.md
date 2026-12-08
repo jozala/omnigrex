@@ -56,12 +56,14 @@ See [configuration examples](../repository-owners/configure-agents.md).
 | --- | --- |
 | `version` | `1` |
 | `labels.completed` | Optional label name of 1 to 50 characters that marks a completed Attempt on the Issue; the default is `omnigrex:completed` |
+| `labels.human_handoff` | Optional label name of 1 to 50 characters that marks an Attempt in Human Handoff on the Issue; the default is `omnigrex:human-handoff` |
 
 An invalid file rejects the binding like an invalid Workflow Definition, and unknown fields are rejected.
 
-`labels.completed` never names another label that Omnigrex owns: a binding label `omnigrex:workflow:<name>`, `omnigrex:run`, or `omnigrex:plan`.
-No Workflow Definition names a label that Omnigrex owns as a Stage `status_label` or in a `github_label_add` or `github_label_remove` action: a binding label, `omnigrex:completed`, `omnigrex:run`, `omnigrex:plan`, or the COMPLETED label that this file names.
-Two Stages never share a status label, and no `omnigrex_event` action emits the built-in `workflow.started`.
+`labels.completed` and `labels.human_handoff` never name another label that Omnigrex owns: a binding label `omnigrex:workflow:<name>`, `omnigrex:run`, `omnigrex:plan`, or the other projected label, renamed or by default.
+No Workflow Definition names a label that Omnigrex owns as a Stage `status_label` or in a `github_label_add` or `github_label_remove` action, hooks included: a binding label, `omnigrex:completed`, `omnigrex:human-handoff`, `omnigrex:run`, `omnigrex:plan`, or the COMPLETED or Human Handoff label that this file names.
+Two Stages never share a status label, no label action names a Stage status label, which the coordinator projects, and no `omnigrex_event` action emits the built-in `workflow.started`.
+The hooks of a Human Handoff, a Stage's `on_limit_exhausted` and the Workflow's `on_handoff`, emit no `omnigrex_event`, since an Attempt in Human Handoff activates no Stage.
 Label names are compared without regard to case, as GitHub compares them, and a Definition that breaks one of these rules rejects the binding like any invalid Definition.
 
 ## Environment
