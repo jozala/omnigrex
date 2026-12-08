@@ -93,22 +93,57 @@ func GrantScope(now time.Time, roleID role.ID) Scope {
 
 // Policies is the Role Policy of the gateway fixtures, which serve the tool
 // set of Capabilities: the built-in Role Policy with the clarification group
-// for every Role and without complete_stage, which only the configurable
-// coordinator's Turn ports serve and its own tests cover. The built-in Role
-// Policy grants no clarification tool until V6 composes the group in
-// production.
+// for every Role, with the handoff tools (HandoffTools), and without
+// complete_stage, which only the configurable coordinator's Turn ports serve
+// and its own tests cover. The built-in Role Policy grants no clarification
+// tool until V6 composes the group in production, and no handoff tool,
+// which only the test coordinator consumes.
 func Policies() role.PolicyCatalog {
 	builtin := role.BuiltinPolicyCatalog()
 	policies := make([]role.Policy, 0, len(builtin.Roles()))
 	for _, id := range builtin.Roles() {
 		policy, _ := builtin.Lookup(id)
 		tools := slices.DeleteFunc(slices.Clone(policy.MCPTools), func(tool string) bool { return tool == "complete_stage" })
-		policy.MCPTools = append(clarificationTools(), tools...)
+		policy.MCPTools = append(append(clarificationTools(), tools...), HandoffTools(id)...)
 		policies = append(policies, policy)
 	}
 	catalog, err := role.NewPolicyCatalog(builtin.Roles(), policies)
 	if err != nil {
 		panic(fmt.Sprintf("gateway fixture Role Policy: %v", err))
+	}
+	return catalog
+}
+
+// HandoffTools are the handoff tools the GitHub provider serves a Role:
+// get_handoff, and the Developer's request_review. The configurable
+// coordinator consumes no handoff, so the built-in Role Policy grants
+// neither (Q4, Q5); a test composition that consumes the handoffs they
+// record grants them explicitly.
+func HandoffTools(roleID role.ID) []string {
+	switch roleID {
+	case role.Developer:
+		return []string{mcp.ToolGetHandoff, mcp.ToolRequestReview}
+	case role.Reviewer:
+		return []string{mcp.ToolGetHandoff}
+	}
+	return nil
+}
+
+// HandoffPolicies is the built-in Role Policy with every Role's handoff
+// tools (HandoffTools): the Role Policy of a GitHub provider
+// fixture that serves the built-in Roles every GitHub tool the provider
+// implements.
+func HandoffPolicies() role.PolicyCatalog {
+	builtin := role.BuiltinPolicyCatalog()
+	policies := make([]role.Policy, 0, len(builtin.Roles()))
+	for _, id := range builtin.Roles() {
+		policy, _ := builtin.Lookup(id)
+		policy.MCPTools = append(slices.Clone(policy.MCPTools), HandoffTools(id)...)
+		policies = append(policies, policy)
+	}
+	catalog, err := role.NewPolicyCatalog(builtin.Roles(), policies)
+	if err != nil {
+		panic(fmt.Sprintf("handoff Role Policy: %v", err))
 	}
 	return catalog
 }

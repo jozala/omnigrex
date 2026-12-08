@@ -309,17 +309,17 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure MCP Tool Gateway: %w", err)
 	}
-	configurable, err := coordinator.New(coordinator.Config{
+	configurable, err := coordinator.New(githubServices.withAppLogins(coordinator.Config{
 		Repositories: database.CoordinatorRepositories(), Policies: rolePolicies, Roles: roleCatalog,
 		GitHub: githubServices.api, Credential: developerRepositoryCredentials.RepositoryCredential,
-		Apps:       githubServices.apps.resolve,
-		Deliveries: githubServices.inbox,
-		Sessions:   database.CoordinatorSessions(profiles[0]),
-		Turns:      database.TurnRequests(), Results: database.ResultDeliveries(), Route: coordinator.ResultRoute,
+		ReviewerCredential: reviewerRepositoryCredentials.RepositoryCredential,
+		Deliveries:         githubServices.inbox,
+		Sessions:           database.CoordinatorSessions(profiles[0]),
+		Turns:              database.TurnRequests(), Results: database.ResultDeliveries(), Route: coordinator.ResultRoute,
 		Gateway: toolGateway, Publications: database.PublicationTips(), Operator: operatorInstructions,
 		StepBudget: settings.AgentMaxSteps, PathEnvironmentAllowlist: settings.AgentPathEnvironmentAllowlist,
-		RemoteBase: remoteBase, Now: time.Now,
-	})
+		RemoteBase: remoteBase, Now: time.Now, Logger: logger,
+	}))
 	if err != nil {
 		return fmt.Errorf("configure the configurable coordinator: %w", err)
 	}
@@ -491,6 +491,9 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		consumeResults(configurable.ConsumeResult, settings.WorkflowEffectPollInterval, settings.WorkflowEffectRetryDelay, func(err error) {
 			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "consume Agent Turn result", "error", err)
 		}),
+		consumeResults(configurable.ProcessEffects, settings.WorkflowEffectPollInterval, settings.WorkflowEffectRetryDelay, func(err error) {
+			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "run Work Item effect", "error", err)
+		}),
 		executionWorker.Run,
 		runtimeStopWorker.Run,
 		mutationRecoveryWorker.Run,
@@ -595,9 +598,12 @@ type configuredGitHub struct {
 	api             *githubapi.APIClient
 	developerSigner *githubapi.AppJWTSigner
 	reviewerSigner  *githubapi.AppJWTSigner
-	apps            *appLogins
-	inbox           store.WebhookInbox
-	webhookHandler  *webhook.Handler
+	// developer and reviewer resolve the bot logins of the Developer and
+	// Reviewer Apps, each from its own App identity.
+	developer      *appLogin
+	reviewer       *appLogin
+	inbox          store.WebhookInbox
+	webhookHandler *webhook.Handler
 	// processor composes the webhook Processor over the inbox once the
 	// coordinator that consumes its events exists.
 	processor  func(webhook.Coordinator) (*webhook.Processor, error)
@@ -666,9 +672,21 @@ func configureGitHub(settings config.Config, database *store.Store, logger *slog
 	}
 	return &configuredGitHub{
 		api: api, developerSigner: developerSigner, reviewerSigner: reviewerSigner,
-		apps:  &appLogins{api: api, signers: []githubapi.AppJWTProvider{developerSigner, reviewerSigner}},
+		developer: &appLogin{api: api, signer: developerSigner}, reviewer: &appLogin{api: api, signer: reviewerSigner},
 		inbox: inbox, webhookHandler: handler, processor: processor, claimOwner: claimOwner,
 	}, nil
+}
+
+// withAppLogins returns config with the bot logins of the Omnigrex Apps
+// that the configurable coordinator takes: Apps, the logins of both Apps,
+// whose events never trigger; DeveloperLogin, the Developer App's; and
+// ReviewerLogin, the Reviewer App's; each resolved from that App's own
+// identity.
+func (github *configuredGitHub) withAppLogins(config coordinator.Config) coordinator.Config {
+	config.Apps = appLogins{github.developer, github.reviewer}.resolve
+	config.DeveloperLogin = github.developer.resolve
+	config.ReviewerLogin = github.reviewer.resolve
+	return config
 }
 
 func readSecret(path string) ([]byte, error) {

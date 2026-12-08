@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,48 +25,64 @@ func productionCapabilities(github *mcpgithub.Provider) ([]mcp.Capability, error
 	return append(github.Capabilities(), stage), nil
 }
 
-// appLogins resolves the bot logins of the Omnigrex Apps from GitHub, the
-// only source of an operator-named App's slug. It resolves when a binding
-// first needs them rather than at startup, so startup does not depend on
-// GitHub, and keeps the logins once every App resolved.
-type appLogins struct {
-	api interface {
-		GetAuthenticatedApp(ctx context.Context, appJWT string) (githubapi.AuthenticatedApp, error)
-	}
-	signers []githubapi.AppJWTProvider
-
-	mutex  sync.Mutex
-	logins []string
+// appIdentities reads the GitHub App that an App JWT authenticates.
+type appIdentities interface {
+	GetAuthenticatedApp(ctx context.Context, appJWT string) (githubapi.AuthenticatedApp, error)
 }
 
-func (apps *appLogins) resolve(ctx context.Context) ([]string, error) {
-	apps.mutex.Lock()
-	defer apps.mutex.Unlock()
-	if apps.logins != nil {
-		return slices.Clone(apps.logins), nil
+// appLogin resolves the bot login of one Omnigrex App from that App's own
+// identity on GitHub, the only source of an operator-named App's slug. It
+// resolves when the coordinator first needs it rather than at startup, so
+// startup does not depend on GitHub, and keeps the login once resolved.
+type appLogin struct {
+	api    appIdentities
+	signer githubapi.AppJWTProvider
+
+	mutex sync.Mutex
+	login string
+}
+
+func (app *appLogin) resolve(ctx context.Context) (string, error) {
+	app.mutex.Lock()
+	defer app.mutex.Unlock()
+	if app.login != "" {
+		return app.login, nil
 	}
-	logins := make([]string, 0, len(apps.signers))
-	for _, signer := range apps.signers {
-		jwt, err := signer.AppJWT(ctx)
+	jwt, err := app.signer.AppJWT(ctx)
+	if err != nil {
+		return "", err
+	}
+	authenticated, err := app.api.GetAuthenticatedApp(ctx, jwt)
+	if err != nil {
+		return "", fmt.Errorf("read the authenticated GitHub App: %w", err)
+	}
+	if strings.TrimSpace(authenticated.Slug) == "" {
+		return "", fmt.Errorf("GitHub App %d has no slug", authenticated.ID)
+	}
+	app.login = authenticated.Slug + "[bot]"
+	return app.login, nil
+}
+
+// appLogins are the bot logins of every Omnigrex App, whose events never
+// trigger.
+type appLogins []*appLogin
+
+func (apps appLogins) resolve(ctx context.Context) ([]string, error) {
+	logins := make([]string, 0, len(apps))
+	for _, app := range apps {
+		login, err := app.resolve(ctx)
 		if err != nil {
 			return nil, err
 		}
-		app, err := apps.api.GetAuthenticatedApp(ctx, jwt)
-		if err != nil {
-			return nil, fmt.Errorf("read the authenticated GitHub App: %w", err)
-		}
-		if strings.TrimSpace(app.Slug) == "" {
-			return nil, fmt.Errorf("GitHub App %d has no slug", app.ID)
-		}
-		logins = append(logins, app.Slug+"[bot]")
+		logins = append(logins, login)
 	}
-	apps.logins = logins
-	return slices.Clone(logins), nil
+	return logins, nil
 }
 
-// consumeResults runs a result consumer until ctx ends: it consumes the
-// next published result at once, waits idle when none is pending, and
-// reports a failed consumption to onError and retries after retryDelay.
+// consumeResults runs a result consumer or the effect worker until ctx
+// ends: it consumes the next published result or due effect at once, waits
+// idle when none is pending, and reports a failed consumption to onError
+// and retries after retryDelay.
 func consumeResults(consume func(context.Context) (bool, error), idle, retryDelay time.Duration, onError func(error)) func(context.Context) error {
 	return func(ctx context.Context) error {
 		for {

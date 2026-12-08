@@ -9,10 +9,8 @@ import (
 	"github.com/jozala/omnigrex/internal/role"
 )
 
-// The registries hold every Stage kind, trigger kind, and outcome kind that
-// the merged slices implement (plan section 6.5). V1 implements no action, so
-// it keeps no action registry: the slice that implements the first action
-// adds that registry beside these. Each kind
+// The registries hold every Stage kind, trigger kind, outcome kind, and
+// action kind that the merged slices implement (plan section 6.5). Each kind
 // registers itself from a file of its own, named after the kind, so parallel
 // slices add files instead of editing shared switches. The JSON Schema and
 // the validator are both derived from these registries; a construct no
@@ -21,11 +19,12 @@ var (
 	stageKinds   = map[string]stageKind{}
 	triggerKinds = map[string]triggerKind{}
 	outcomeKinds = map[string]outcomeKind{}
+	actionKinds  = map[string]actionKind{}
 )
 
 // Registries lists the sorted kind names of each registry.
 type Registries struct {
-	StageKinds, Triggers, OutcomeKinds []string
+	StageKinds, Triggers, OutcomeKinds, Actions []string
 }
 
 // Registered returns the kinds of every registry, each sorted by name.
@@ -34,6 +33,7 @@ func Registered() Registries {
 		StageKinds:   sortedNames(stageKinds),
 		Triggers:     sortedNames(triggerKinds),
 		OutcomeKinds: sortedNames(outcomeKinds),
+		Actions:      sortedNames(actionKinds),
 	}
 }
 
@@ -73,8 +73,6 @@ type triggerKind struct {
 	// canonical value of a decoded trigger.
 	decode func(value any) stageTrigger
 	encode func(trigger stageTrigger) any
-	// validate applies the kind's semantic rules to a decoded trigger.
-	validate func(trigger stageTrigger) error
 }
 
 // outcomeKind is one registered outcome kind: the Roles whose Turns may
@@ -88,6 +86,19 @@ type outcomeKind struct {
 	// contract wraps ErrOutcomeEvidence; an evidence read failure is
 	// returned as it is.
 	verify func(context.Context, Evidence) (head string, err error)
+	// verifiesHead marks a kind whose contract always verifies a Change
+	// Proposal head, so the events its outcome actions emit provide the
+	// change_proposal input (Q17).
+	verifiesHead bool
+}
+
+// actionKind is one registered action kind: a one-member object whose
+// member name is the kind, run as an ordered effect of an outcome or a hook
+// (Q14).
+type actionKind struct {
+	name string
+	// value is the JSON Schema of the member's value, a string.
+	value func() map[string]any
 }
 
 func (kind outcomeKind) declarableBy(actor role.ID) bool {
@@ -108,6 +119,8 @@ func registerStageKind(kind stageKind) {
 func registerTriggerKind(kind triggerKind) { register(triggerKinds, kind.name, kind) }
 
 func registerOutcomeKind(kind outcomeKind) { register(outcomeKinds, kind.name, kind) }
+
+func registerActionKind(kind actionKind) { register(actionKinds, kind.name, kind) }
 
 func register[T any](registry map[string]T, name string, kind T) {
 	if !kindName.MatchString(name) {

@@ -59,15 +59,17 @@ func symbolNumber(symbol string) int {
 }
 
 // inputKindOrder is the order of kinds in a canonical input list.
-var inputKindOrder = map[InputKind]int{InputIssue: 1, InputPullRequest: 2, InputReview: 3, InputAnswer: 4}
+var inputKindOrder = map[InputKind]int{InputIssue: 1, InputPullRequest: 2, InputReview: 3, InputAnswer: 4, InputEvent: 5}
 
 // renderInputs renders the canonical symbolized list of inputs, such as
 // [issue #1, pull_request #2 at commit-1, answer-1]. Each reference is
 // symbolized: commits by the transcript's commit symbols and review and
 // answer ids by identity symbols, which new references receive in the order
-// of their raw values. The list is canonical: Issues by number, then Pull
-// Requests by number and commit symbol, then reviews, then answers, each by
-// symbol number, so the order a coordinator lists its inputs in never
+// of their raw values. An event renders as "event <name> from <Stage>", with
+// " at commit-K" for its revision. The list is canonical: Issues by number,
+// then Pull Requests by number and commit symbol, then reviews, then
+// answers, each by symbol number, then events by name, source Stage, and
+// revision, so the order a coordinator lists its inputs in never
 // matters and the rendering never depends on raw SHAs or allocated ids,
 // only on which references are equal.
 func renderInputs(inputs []Input, commits commitSymbols, identities identitySymbols) string {
@@ -78,7 +80,7 @@ func renderInputs(inputs []Input, commits commitSymbols, identities identitySymb
 	}
 	ordered := slices.SortedFunc(slices.Values(inputs), func(left, right Input) int {
 		return cmp.Or(cmp.Compare(inputKindOrder[left.Kind], inputKindOrder[right.Kind]), cmp.Compare(left.Number, right.Number),
-			cmp.Compare(left.ID, right.ID), cmp.Compare(left.Commit, right.Commit))
+			cmp.Compare(left.ID, right.ID), cmp.Compare(left.Event, right.Event), cmp.Compare(left.Source, right.Source), cmp.Compare(left.Commit, right.Commit))
 	})
 	references := make([]reference, 0, len(ordered))
 	for _, input := range ordered {
@@ -92,6 +94,11 @@ func renderInputs(inputs []Input, commits commitSymbols, identities identitySymb
 		case InputReview, InputAnswer:
 			symbol := identities.of(input.Kind, input.ID)
 			current.symbol, current.text = symbolNumber(symbol), symbol
+		case InputEvent:
+			current.text = fmt.Sprintf("event %s from %s", input.Event, input.Source)
+			if input.Commit != "" {
+				current.text += " at " + commits.of(input.Commit)
+			}
 		default:
 			current.text = fmt.Sprintf("unknown %q", input.Kind)
 		}

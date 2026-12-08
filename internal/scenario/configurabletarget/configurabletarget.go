@@ -35,6 +35,7 @@ import (
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/scenario"
+	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/memorytarget"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 	"github.com/jozala/omnigrex/internal/turnexecution"
@@ -135,12 +136,17 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 		Credential: func(ctx context.Context, _, _ string) (string, error) {
 			return platform.Credential(ctx, scenario.DeveloperApp)
 		},
+		ReviewerCredential: func(ctx context.Context, _, _ string) (string, error) {
+			return platform.Credential(ctx, scenario.ReviewerApp)
+		},
 		Apps: func(context.Context) ([]string, error) {
 			return []string{scenario.DeveloperApp + "[bot]", scenario.ReviewerApp + "[bot]"}, nil
 		},
-		Deliveries: inbox,
-		Sessions:   platform.Sessions,
-		Turns:      platform.Turns, Results: platform.Results, Route: platform.Route, Gateway: platform.Gateway,
+		DeveloperLogin: func(context.Context) (string, error) { return scenario.DeveloperApp + "[bot]", nil },
+		ReviewerLogin:  func(context.Context) (string, error) { return scenario.ReviewerApp + "[bot]", nil },
+		Deliveries:     inbox,
+		Sessions:       platform.Sessions,
+		Turns:          platform.Turns, Results: platform.Results, Route: platform.Route, Gateway: platform.Gateway,
 		Publications: platform.Publications, RemoteBase: remote, Now: platform.Now,
 	})
 	if err != nil {
@@ -164,9 +170,12 @@ func (adapter *Adapter) BindTurn(claimed coordinator.ClaimedTurn) (turnexecution
 	return adapter.coordinator.BindTurn(claimed)
 }
 
-// Workers are the webhook Processor and the coordinator's result consumer.
+// Workers are the webhook Processor, the coordinator's result consumer, and
+// its effect worker.
 func (adapter *Adapter) Workers() []scenario.Worker {
-	return []scenario.Worker{adapter.processor, scenario.WorkerFunc(adapter.coordinator.ConsumeResult)}
+	return []scenario.Worker{
+		adapter.processor, scenario.WorkerFunc(adapter.coordinator.ConsumeResult), scenario.WorkerFunc(adapter.coordinator.ProcessEffects),
+	}
 }
 
 // target adapts the coordinator to the memory target's coordinator seam.
@@ -198,12 +207,14 @@ func (target *target) HandleDelivery(_ context.Context, delivery webhook.Deliver
 
 func (target *target) Bind(claimed memory.Execution) (turnexecution.TurnApplication, error) {
 	return target.BindTurn(coordinator.ClaimedTurn{
-		Request: claimed.Request, Key: claimed.Key, Runtime: claimed.Runtime, Ledger: claimed.Ledger, Session: claimed.Session,
+		Request: claimed.Request, Key: claimed.Key, Runtime: claimed.Runtime, Ledger: claimed.Ledger, Ports: claimed.Ports, Session: claimed.Session,
 	})
 }
 
 // Admission describes an accepted Turn request: the Stage's Agent Profile
-// and its Role, the Stage, and the Stage's inputs.
+// and its Role, the Stage, and the Stage's inputs in their Definition order:
+// the Issue, the Change Proposal at the head the Turn works on, and the
+// triggering event with its source Stage and revision.
 func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.Admission, error) {
 	turn, err := coordinator.DecodeTurn(request.Intent)
 	if err != nil {
@@ -211,13 +222,23 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 	}
 	admission := scenario.Admission{Profile: turn.Profile, Role: string(turn.Role), Stage: turn.Stage}
 	for _, input := range turn.Inputs {
-		if input != definition.InputIssue {
-			return scenario.Admission{}, fmt.Errorf("input source %s has no scenario input", input)
+		switch {
+		case input == definition.InputIssue:
+			admission.Inputs = append(admission.Inputs, scenario.IssueInput(int(turn.Issue.Number)))
+		case input == definition.InputChangeProposal && turn.ChangeProposal != nil:
+			admission.Inputs = append(admission.Inputs, scenario.PullRequestInput(int(turn.ChangeProposal.Number), turn.ChangeProposal.Head))
+		case input == definition.InputEvent && turn.Event != nil:
+			admission.Inputs = append(admission.Inputs, scenario.EventInput(turn.Event.Name, turn.Event.SourceStage, turn.Event.Revision))
+		default:
+			return scenario.Admission{}, fmt.Errorf("the Turn request has no input %s", input)
 		}
-		admission.Inputs = append(admission.Inputs, scenario.IssueInput(int(turn.Issue.Number)))
 	}
 	return admission, nil
 }
+
+// reviewEvents are the native review events of the portable review
+// verdicts, which a Finish submits before it declares the verdict.
+var reviewEvents = map[string]string{baseline.OutcomeApproved: "APPROVE", baseline.OutcomeChangesRequested: "REQUEST_CHANGES"}
 
 // Intents binds the portable intents to the coordinator's tools, each call
 // with a fresh operation id.
@@ -234,9 +255,13 @@ func (adapter *Adapter) Intents() scriptedagent.Binding {
 		case scriptedagent.KindPublishChanges:
 			return []scriptedagent.ToolCall{adapter.call(mcp.ToolPublishChanges, map[string]any{"message": intent.Body})}, nil
 		case scriptedagent.KindFinish:
-			return []scriptedagent.ToolCall{adapter.call(completestage.ToolName, map[string]any{"outcome": intent.Outcome, "summary": intent.Summary})}, nil
+			declare := adapter.call(completestage.ToolName, map[string]any{"outcome": intent.Outcome, "summary": intent.Summary})
+			if event, verdict := reviewEvents[intent.Outcome]; verdict {
+				return []scriptedagent.ToolCall{adapter.call(mcp.ToolSubmitReview, map[string]any{"event": event, "body": intent.Summary}), declare}, nil
+			}
+			return []scriptedagent.ToolCall{declare}, nil
 		default:
-			return nil, fmt.Errorf("the configurable coordinator binds no %s intent in V1", intent.Kind)
+			return nil, fmt.Errorf("the configurable coordinator binds no %s intent", intent.Kind)
 		}
 	}
 }

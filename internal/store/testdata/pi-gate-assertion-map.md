@@ -14,7 +14,7 @@ Files: `pi_workflow_integration_test.go` (W), `pi_recovery_integration_test.go` 
 | Assertion | Legacy | Rewritten |
 | --- | --- | --- |
 | Turn completes through the production execution worker, Pi adapter, backend, and gateway | W main loop | W main loop, `requireCompleted` on the delivered result |
-| `no-pr-target`: exactly one PR opened, 4 explicit `no_pr_target` absences before `open_pr` and 4 successful reads after | W `no-pr-target` | W `no-pr-target` |
+| `no-pr-target`: exactly one PR opened, 3 explicit `no_pr_target` absences before `open_pr` and 3 successful reads after (`get_pull_request`, `list_pull_request_reviews`, `list_review_threads`; since V2 without `get_handoff`, see below) | W `no-pr-target` | W `no-pr-target` |
 | No provider key, repository credential, or MCP token in `session.jsonl` | W `no-pr-target`, main, refresh | W `requireSecretFreeHistory` in all three |
 | Clarification keeps one Participant and Session across three rounds, for Developer and Reviewer | W `clarification` | W `clarification` |
 | Bounded `get_collaboration_record` retrieval with more than 1 MiB of history | W `clarification-large-history` | W `clarification-large-history` |
@@ -136,12 +136,12 @@ The configurable coordinator and the test-only coordinator share one PostgreSQL 
 | --- | --- |
 | W `no-pr-target` | Configurable |
 | W main loop, Developer | Configurable |
-| W main loop, Reviewer | Test-only, reviewing the Change Proposal of the configurable coordinator's Developer (`Turn.ChangeProposalOwner`) |
+| W main loop, Reviewer | Configurable since V2 (see "V2: the main Reviewer path on the configurable coordinator") |
 | W `TestPiSlowRepositoryBootstrap` | Configurable |
 | S `TestPiProtectedStateRecovery` | Configurable (its Developer Turn) |
 | W `step-budget-*` | Configurable, with the limit as the Developer Profile's `max_steps`, from which the coordinator resolves the Turn's budget |
 | W `clarification`, `clarification-large-history` | Test-only, until V6 |
-| W `default-branch-refresh` (both Developer Turns and the Reviewer) | Test-only, until V2 and V6 |
+| W `default-branch-refresh` (both Developer Turns and the Reviewer) | Test-only, until V3 and V6 |
 | R `interrupted-publication-capture` | Configurable (its one Developer Turn), recovered and reconciled through the production recovery binding `store.CoordinatorExecutions` |
 | R, every other mode | Test-only, until V2, V3, V6, and V7 (see below) |
 
@@ -159,8 +159,8 @@ None is dropped silently: each lives where the table says, or stays with the Tur
 | Cross-check | Stage Turns | Test-only coordinator Turns |
 | --- | --- | --- |
 | Turn identity: the envelope's `agent_turn_id` is the Turn the gate launched, and the Turn-scoped paths (`TMPDIR`, `GOTMPDIR`) name that Turn | A Stage prompt names no Turn. In a fault mode the gate names the Turn in `OMNIGREX_PI_WORKFLOW_TURN` and the path check stays exact; without one, `turn.mjs` requires both paths to name one Turn directory, and their binding to the Turn's identity is proven by `TestLauncherInjectsApprovedDiskBackedPathsIntoTurn` (`internal/turnexecution/launcher_test.go`) and `internal/workspace/turn_paths_test.go` | Unchanged: the envelope's `agent_turn_id`, cross-checked against `OMNIGREX_PI_WORKFLOW_TURN` in a fault mode |
-| `no-pr-target` envelope: `schema_version` 2, `turn_purpose` `INITIAL_DEVELOPMENT`, Role `DEVELOPER`, `pull_request_context.status` `none`, no `pull_request_number` | The explicit initial absence stays asserted through the 4 successful `no_pr_target` reads before `open_pr` and the 4 successful reads after it (W `no-pr-target`); the Role is asserted when the gate binds the Issue (`bind` requires a Developer Turn request); `schema_version`, `turn_purpose`, and `pull_request_context` are envelope fields that a Stage prompt does not have | Unchanged in every test-only mode that renders the envelope |
-| Role from `triggering_event.role` | V1 drives only the Developer's Stage; `bind` requires the Turn request's Role to be Developer | Unchanged |
+| `no-pr-target` envelope: `schema_version` 2, `turn_purpose` `INITIAL_DEVELOPMENT`, Role `DEVELOPER`, `pull_request_context.status` `none`, no `pull_request_number` | The explicit initial absence stays asserted through the 3 successful `no_pr_target` reads before `open_pr` and the 3 successful reads after it (W `no-pr-target`); the Role is asserted when the gate binds the Issue (`bind` requires a Developer Turn request); `schema_version`, `turn_purpose`, and `pull_request_context` are envelope fields that a Stage prompt does not have | Unchanged in every test-only mode that renders the envelope |
+| Role from `triggering_event.role` | `bind` requires the Developer Stage's Turn request to have Role Developer, and since V2 `chained` requires the review Stage's to have Role Reviewer | Unchanged |
 | `request_review` handoff with the published `head_sha` | The Stage ends with `complete_stage` instead, which `requireStageCompleted` requires to succeed exactly once with the `published` outcome, whose evidence the coordinator checks against the head the Turn published | Unchanged |
 
 ### Gates the V1 coordinator cannot drive
@@ -174,3 +174,42 @@ The configurable coordinator expresses a successor Turn only through the retry s
 No R mode loses a `complete_stage` or `open_pr` response; that the production recovery binding reconciles those reservations (FOUND for a recorded declaration or a published Pull Request, DEFINITELY_FAILED for a declaration that was not recorded) is proven on the PostgreSQL scenario target (`postgres_bindings_integration_test.go` in `internal/scenario/configurabletarget`).
 These gates keep their platform assertions on the test-only coordinator (`internal/store/testcoordinator`) until the slice that composes their Stages and tools: V2 for review Stages, V6 for clarification, and V3 and V7 for recovery.
 F2 deletes `internal/store/testcoordinator`.
+
+## V2: the main Reviewer path on the configurable coordinator
+
+Phase-two plan section 6.6: V2 moves the Reviewer Turn of the W main loop from the test-only coordinator to the configurable coordinator.
+Every platform assertion of the main loop stays where it is listed above; V2 removes none.
+The main loop's Issue is bound to `piGateReviewWorkflow` (`piGateReviewDefinition` in `pi_gate_coordinator_integration_test.go`), whose development Stage's `published` outcome emits `proposal.published`, which activates the review Stage with the Issue and the Change Proposal.
+Every other coordinated mode keeps the walking skeleton `piGateWorkflow`, so the repository holds exactly one of the two Definitions in each gate.
+
+| Assertion | Where it is asserted |
+| --- | --- |
+| The Developer's `published` declaration succeeds exactly once and leaves the Attempt `ACTIVE` for the review Stage | W main loop, `requireStageOutcome(..., "published", false)` |
+| The Reviewer Turn is the configurable coordinator's: requested on `coordinator.ResultRoute` when it consumed the Developer's result, for the same Work Item, with Role Reviewer | W main loop, `chained` |
+| The Reviewer runs in its own Participant with its own Agent Session, distinct from the Developer's (Q22) | W main loop, `chained` |
+| The Reviewer's `approved` declaration succeeds exactly once, completes the Attempt, and records as its verified head the commit of the Reviewer App's native review (Q5) | W main loop, `requireStageOutcome(..., "approved", true)` and the head check |
+| The native review is submitted once with the Reviewer credential authority (`reviewer-token`) and is `APPROVED` | W main loop, `reviewCalls`, `review.State`, and the fake's credential check |
+| The Reviewer reads CI exactly once, its workspace is discarded, and its long Session history is retained and secret-free | W main loop, unchanged platform assertions, now on the configurable coordinator's Participant |
+
+The gate's native review is attributed to `omnigrex-reviewer[bot]`, the Reviewer App, since the `review_approved` evidence admits only a review with Reviewer authority.
+The configurable coordinator gets the Reviewer App's installation credential through `coordinator.Config.ReviewerCredential`, a V2 API.
+
+### Fixture work for the implementer
+
+`agent/pi/qualification/turn.mjs` recognises a Stage prompt and treats every Stage Turn as the Developer's.
+For the main loop it must also drive the Reviewer's Stage Turn: read CI once, submit the native approval with `submit_review` on the Change Proposal head, and end the Stage with `complete_stage` and the `approved` outcome.
+The Developer's Stage Turn ends with `complete_stage` and `published`, as in V1; neither Turn calls `request_review` or `get_handoff`, which the built-in Role Policy no longer grants.
+
+### Gates that stay on the test-only coordinator after V2
+
+`default-branch-refresh` keeps its Reviewer and second Developer Turn on the test-only coordinator, since its second Developer Turn is a successor Turn after review, which needs the changes-requested loop of V3.
+`clarification` and `clarification-large-history` stay until V6.
+The R modes `post-publication-cleanup` and `lost-terminal-mutation-response` launch a Reviewer outside a chained Workflow and stay with the rest of the recovery matrix until V3 and V7.
+
+### The `get_handoff` read of `no-pr-target`, removed in V2
+
+Before V2, `no-pr-target` also read `get_handoff`: an explicit `no_pr_target` absence before `open_pr`, and a `null` handoff after it.
+V2 drops `get_handoff` and `request_review` from the built-in Role Policy, because nothing under the configurable coordinator records or consumes a handoff, and the gate composes that coordinator with `role.BuiltinPolicyCatalog()`.
+So the read no longer applies, and `no-pr-target` asserts 3 absences and 3 reads.
+That the built-in Role Policy grants neither tool is asserted by `TestBuiltinRolePolicyGrantsNoHandoffToolsWithoutAConsumer` (`internal/role/handoff_tools_test.go`).
+The next Stage's context comes from its inputs instead: the review Stage's `change_proposal` input, which the main loop's Reviewer Turn uses.

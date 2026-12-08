@@ -80,8 +80,8 @@ type Coordinator interface {
 type Config struct {
 	Routes      []turnexecution.ResultRoute
 	Coordinator func(Ports) (Coordinator, error)
-	// Policies is the Role Policy of the GitHub capability group; the zero
-	// catalog is the built-in one.
+	// Policies is the Role Policy of the GitHub capability group. It is
+	// required.
 	Policies role.PolicyCatalog
 	// Capabilities optionally composes coordinator-owned tools that observe
 	// GitHub through the target's GitHub capability provider.

@@ -152,7 +152,8 @@ var clarificationTools = []string{
 
 // servingPolicies is the Role Policy the gateway serves: the built-in one,
 // which the configurable coordinator of the same gate grants, with the
-// clarification group for every Role.
+// handoff tools of the test coordinator's Turns and the clarification group
+// for every Role.
 func servingPolicies() (role.PolicyCatalog, error) {
 	return policiesOf(func(tools []string) []string { return append(tools, clarificationTools...) })
 }
@@ -166,13 +167,15 @@ func testPolicies() (role.PolicyCatalog, error) {
 	})
 }
 
-// policiesOf is the built-in Role Policy with each Role's tools changed.
+// policiesOf is the built-in Role Policy with each Role's handoff tools,
+// which the test coordinator consumes (mcptest.HandoffTools), and then its
+// tools changed.
 func policiesOf(change func([]string) []string) (role.PolicyCatalog, error) {
 	builtin := role.BuiltinPolicyCatalog()
 	policies := make([]role.Policy, 0, len(builtin.Roles()))
 	for _, id := range builtin.Roles() {
 		policy, _ := builtin.Lookup(id)
-		policy.MCPTools = change(slices.Clone(policy.MCPTools))
+		policy.MCPTools = change(append(slices.Clone(policy.MCPTools), mcptest.HandoffTools(id)...))
 		policies = append(policies, policy)
 	}
 	return role.NewPolicyCatalog(builtin.Roles(), policies)

@@ -43,6 +43,10 @@ const (
 	piGateMaintainerID  = 42
 	piGateWebhookSecret = "pi-gate-webhook-secret"
 	piGateWorkflowPath  = ".omnigrex/workflows/" + piGateWorkflow + ".yaml"
+
+	// piGateReviewWorkflow is the V2 Workflow of the main loop.
+	piGateReviewWorkflow     = "review"
+	piGateReviewWorkflowPath = ".omnigrex/workflows/" + piGateReviewWorkflow + ".yaml"
 )
 
 // coordinatedModes are the fixture modes whose Developer path the
@@ -51,9 +55,12 @@ const (
 // bootstrap, and the recovery mode interrupted-publication-capture, whose
 // one Developer Turn is recovered and reconciled through the production
 // recovery binding and never succeeded. The other modes need Stages or
-// tools that V1 does not compose (review, clarification, the second refresh
-// Turn) or a successor Turn in the recovered Session or a restarted owner
-// (the rest of the recovery matrix), so they stay on the test coordinator.
+// tools that the coordinator does not compose yet (clarification, the
+// second refresh Turn, a review in the step-budget or recovery modes) or a
+// successor Turn in the recovered Session or a restarted owner (the rest of
+// the recovery matrix), so they stay on the test coordinator. Since V2 the
+// main loop's Reviewer Turn is the configurable coordinator's too: its
+// Issue is bound to piGateReviewWorkflow.
 var coordinatedModes = []string{"", "no-pr-target", "slow-bootstrap", "interrupted-publication-capture"}
 
 // piGateDefinition is the walking-skeleton Workflow of the gate repository.
@@ -68,6 +75,36 @@ stages:
     outcomes:
       published:
         kind: change_proposal_published
+        ends_attempt: true
+`
+
+// piGateReviewDefinition is the V2 development and review chain of the
+// gate repository (plan section 4): the published outcome emits
+// proposal.published, which activates the review Stage with the Issue and
+// the Change Proposal, and the approved outcome, which needs the Reviewer's
+// native approval of the current head, ends the Attempt (Q4, Q5).
+const piGateReviewDefinition = `version: 1
+stages:
+  development:
+    profile: developer
+    instructions: Implement the controlled Issue and open one Change Proposal.
+    inputs: [issue]
+    triggers:
+      - omnigrex_event: workflow.started
+    outcomes:
+      published:
+        kind: change_proposal_published
+        actions:
+          - omnigrex_event: proposal.published
+  review:
+    profile: reviewer
+    instructions: Review the controlled Change Proposal and approve it when it is right.
+    inputs: [issue, change_proposal]
+    triggers:
+      - omnigrex_event: proposal.published
+    outcomes:
+      approved:
+        kind: review_approved
         ends_attempt: true
 `
 
@@ -88,10 +125,17 @@ func (f *piWorkflowFixture) composeConfigurable(t *testing.T, allowedPaths []str
 		Credential: func(context.Context, string, string) (string, error) {
 			return "developer-token", nil
 		},
+		// V2: the Reviewer App's installation credential, the Reviewer
+		// credential authority of submit_review.
+		ReviewerCredential: func(context.Context, string, string) (string, error) {
+			return "reviewer-token", nil
+		},
 		Apps: func(context.Context) ([]string, error) {
 			return []string{"omnigrex-developer[bot]", "omnigrex-reviewer[bot]"}, nil
 		},
-		Deliveries: inbox, Sessions: f.database.CoordinatorSessions(f.runtime),
+		DeveloperLogin: func(context.Context) (string, error) { return "omnigrex-developer[bot]", nil },
+		ReviewerLogin:  func(context.Context) (string, error) { return "omnigrex-reviewer[bot]", nil },
+		Deliveries:     inbox, Sessions: f.database.CoordinatorSessions(f.runtime),
 		Turns: f.database.TurnRequests(), Results: f.results, Route: coordinator.ResultRoute,
 		Gateway: f.coordinator.Gateway(), Publications: f.database.PublicationTips(),
 		PathEnvironmentAllowlist: allowedPaths, RemoteBase: remote, Now: f.fault.now,
@@ -128,7 +172,7 @@ func (f *piWorkflowFixture) bind(t *testing.T) piGateTurn {
 		"sender":       map[string]any{"id": piGateMaintainerID, "login": piGateMaintainer},
 		"repository":   map[string]any{"id": piGateRepository, "name": "repo", "owner": map[string]any{"login": "owner"}},
 		"issue":        map[string]any{"id": f.repository.IssueID, "number": f.repository.IssueNumber, "state": "open", "title": "Scoped controlled Work Item"},
-		"label":        map[string]any{"name": webhook.WorkflowBindingLabelPrefix + piGateWorkflow},
+		"label":        map[string]any{"name": webhook.WorkflowBindingLabelPrefix + f.boundWorkflow()},
 	}
 	if status := postSignedWebhook(t, f.webhooks, []byte(piGateWebhookSecret), delivery, "issues", payload); status != http.StatusAccepted {
 		t.Fatalf("binding delivery status = %d, want 202", status)
@@ -162,6 +206,56 @@ func (f *piWorkflowFixture) bind(t *testing.T) piGateTurn {
 		turnID:      turnID, route: coordinator.ResultRoute, workItem: item.ID,
 	}
 	f.developer = &turn
+	return turn
+}
+
+// boundWorkflow is the Workflow the repository holds, which bind binds.
+func (f *piWorkflowFixture) boundWorkflow() string {
+	if f.github.workflow != "" {
+		return f.github.workflow
+	}
+	return piGateWorkflow
+}
+
+// chained returns the Reviewer Turn that the configurable coordinator
+// requested when it consumed the Developer's published result (V2): the
+// review Stage's activation, on the coordinator's result route, in the
+// reviewer Participant of the same Work Item with its own Session (Q22),
+// distinct from the Developer's.
+func (f *piWorkflowFixture) chained(t *testing.T) piGateTurn {
+	t.Helper()
+	if f.developer == nil {
+		t.Fatal("no Developer Turn of the configurable coordinator precedes the review Stage")
+	}
+	if f.reviewer != nil {
+		t.Fatal("the configurable coordinator already requested the Reviewer Turn")
+	}
+	var turnID string
+	var intent json.RawMessage
+	if err := f.pool(t).QueryRow(f.ctx, `SELECT agent_turn_id, intent FROM agent_turn_requests WHERE route=$1 AND agent_turn_id<>$2`,
+		string(coordinator.ResultRoute), f.developer.turnID).Scan(&turnID, &intent); err != nil {
+		t.Fatalf("read the coordinator's Reviewer Turn request: %v", err)
+	}
+	requested, err := coordinator.DecodeTurn(intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requested.WorkItem != f.developer.workItem || requested.Role != role.Reviewer {
+		t.Fatalf("the second Turn request = %+v, want the Reviewer's of Work Item %s", requested, f.developer.workItem)
+	}
+	item, err := f.database.CoordinatorRepositories().WorkItems.Get(f.ctx, requested.WorkItem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	participant, found := item.Participant(requested.Profile)
+	if !found || participant.ID == f.developer.participant.ID || participant.SessionID == f.developer.participant.SessionID {
+		t.Fatalf("Work Item %s Participants = %+v, want a reviewer Participant with its own Session", item.ID, item.Participants)
+	}
+	turn := piGateTurn{
+		participant: testcoordinator.Participant{ID: participant.ID, SessionID: participant.SessionID, Profile: participant.Profile, Role: requested.Role},
+		turnID:      turnID, route: coordinator.ResultRoute, workItem: item.ID,
+	}
+	f.reviewer = &turn
 	return turn
 }
 

@@ -508,7 +508,7 @@
   },
   {
     "name": "request_review",
-    "description": "Publish a concise handoff summary as a Pull Request comment, then record a durable handoff to the next Stage. Include changes, observed verification, and material limitations, also after requested changes. Do not duplicate the summary in a separate comment.",
+    "description": "Publish a concise handoff summary as a Pull Request comment, then record it as a review request handoff for a coordinator that consumes one. Include changes, observed verification, and material limitations, also after requested changes. Do not duplicate the summary in a separate comment.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
 
@@ -22,7 +23,7 @@ func TestNewProviderRequiresThePublicationReconciler(t *testing.T) {
 	}
 	complete := mcpgithub.ProviderConfig{
 		GitHub: providerGitHub{}, Credentials: providerCredentials{}, Publisher: providerPublisher{},
-		Publications: providerPublications{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
+		Publications: providerPublications{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Policies: mcptest.HandoffPolicies(),
 	}
 	if provider, err := mcpgithub.NewProvider(complete); err != nil || provider == nil {
 		t.Fatalf("NewProvider() with a complete composition = (%v, %v)", provider, err)
@@ -41,5 +42,25 @@ func TestNewProviderRequiresThePublicationReconciler(t *testing.T) {
 	provider, err = mcpgithub.NewProvider(withTypedNilPublications)
 	if provider != nil || !errors.Is(err, mcpgithub.ErrInvalidProviderConfiguration) {
 		t.Fatalf("NewProvider() with typed nil Publications = (%v, %v), want ErrInvalidProviderConfiguration", provider, err)
+	}
+}
+
+// A composition names the Role Policy under which the provider authorizes
+// its tools; there is no default one.
+func TestNewProviderRequiresTheRolePolicy(t *testing.T) {
+	type providerGitHub struct{ mcpgithub.GitHubAPI }
+	type providerCredentials struct {
+		mcpgithub.RepositoryCredentials
+	}
+	type providerPublisher struct{ mcpgithub.WorkspacePublisher }
+	type providerPublications struct {
+		mcpgithub.PublicationReconciler
+	}
+	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
+		GitHub: providerGitHub{}, Credentials: providerCredentials{}, Publisher: providerPublisher{},
+		Publications: providerPublications{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
+	})
+	if provider != nil || !errors.Is(err, mcpgithub.ErrInvalidProviderConfiguration) {
+		t.Fatalf("NewProvider() without Policies = (%v, %v), want ErrInvalidProviderConfiguration", provider, err)
 	}
 }

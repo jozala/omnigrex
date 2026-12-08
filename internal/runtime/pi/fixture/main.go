@@ -135,14 +135,14 @@ func (tool recordingTool) Execute(_ context.Context, invocation mcp.Invocation) 
 
 func main() {
 	f := &fixture{invocations: []string{}}
+	catalog := role.BuiltinPolicyCatalog()
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: unusedGitHub{}, Credentials: unusedCredentials{}, Publisher: unusedPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
-		Publications: unusedPublications{},
+		Publications: unusedPublications{}, Policies: catalog,
 	})
 	if err != nil {
 		panic(err)
 	}
-	catalog := role.BuiltinPolicyCatalog()
 	roles := []role.ID{role.Developer, role.Reviewer}
 	policies := make([]role.Policy, 0, len(roles))
 	for _, id := range roles {

@@ -330,7 +330,8 @@ The scenario driver is built in F0a and used by every slice.
   V1 moves the Developer paths that its one Stage expresses: the main-loop Developer, `no-pr-target`, slow bootstrap, the step-budget gates with the limit as the Developer Profile's `max_steps`, and the Developer Turn of the protected-state gate.
   Each of these Developer Turns that is not stopped by its budget ends with `complete_stage`.
   The paths that need Stages or tools V1 does not compose stay on the test-only coordinator, unchanged and not narrowed.
-  V2 moves the Reviewer Turns, including the main-loop Reviewer and the `default-branch-refresh` Reviewer.
+  V2 moves the main-loop Reviewer.
+  The `default-branch-refresh` Reviewer stays on the test-only coordinator with the gate's second Developer Turn: that Turn is a successor Turn after review, which only the changes-requested loop of V3 expresses, so the gate stays there until V3 and V6, as the assertion map records.
   V6 moves the clarification gates, the second Developer Turn of `default-branch-refresh`, and the recovery mode `clarification-restart`.
   V3 and V7 move the recovery matrix, including `post-publication-cleanup` and `lost-terminal-mutation-response`.
   `internal/store/testdata/pi-gate-assertion-map.md` records which coordinator drives each path.

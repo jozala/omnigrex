@@ -28,7 +28,10 @@ try {
     // which names its outcomes; the test coordinator renders the JSON envelope.
     const stage = prompt.startsWith('Work on Stage ');
     const envelope = stage ? {} : JSON.parse(prompt);
-    if (stage && !prompt.includes('\n- published (change_proposal_published)\n')) throw new Error('missing Stage outcomes');
+    // A development Stage offers the published outcome and a review Stage
+    // (V2) the approved outcome; which one names the Stage's Role.
+    const reviewStage = stage && prompt.includes('\n- approved (review_approved)\n');
+    if (stage && !reviewStage && !prompt.includes('\n- published (change_proposal_published)\n')) throw new Error('missing Stage outcomes');
     if (!stage && (!envelope.agent_turn_id || !envelope.agent_session_id)) throw new Error('missing production envelope');
     if (!stage && named !== undefined && envelope.agent_turn_id !== named) throw new Error('Turn identity mismatch');
     const tools = '/home/omnigrex/.local/share/omnigrex-tool-data';
@@ -42,11 +45,12 @@ try {
     for (const [name, path] of Object.entries(expectedPaths)) {
       if (process.env[name] !== path || !(await stat(path)).isDirectory()) throw new Error('admitted disk-backed path was not preserved');
     }
-    // The V1 coordinator drives only the Developer's Stage.
-    const role = stage ? 'DEVELOPER' : envelope.triggering_event.role;
+    // The configurable coordinator drives the Developer's development Stage
+    // and, since V2, the Reviewer's review Stage.
+    const role = stage ? (reviewStage ? 'REVIEWER' : 'DEVELOPER') : envelope.triggering_event.role;
     // A Stage ends by declaring its outcome; a test coordinator Turn hands off for review.
     const complete = (operation_id, summary) => stage
-      ? ['omnigrex_complete_stage', { operation_id, outcome: 'published', summary }]
+      ? ['omnigrex_complete_stage', { operation_id, outcome: reviewStage ? 'approved' : 'published', summary }]
       : ['omnigrex_request_review', { operation_id, summary }];
     if (['restart-during-prompt', 'lost-transport', 'lease-expiry', 'cleanup-failure'].includes(fault)) return;
     if (fault === 'runtime-exit-137') { process.exit(137); }
@@ -179,20 +183,22 @@ try {
       }
     } else if (fault === 'no-pr-target') {
       if (!stage && (envelope.schema_version !== 2 || envelope.triggering_event.turn_purpose !== 'INITIAL_DEVELOPMENT' || role !== 'DEVELOPER' || envelope.pull_request_context?.status !== 'none' || envelope.pull_request_number !== undefined)) throw new Error('missing explicit initial absence');
-      const reads = ['get_pull_request','list_pull_request_reviews','list_review_threads','get_handoff'];
-      for (let i=0; i<Math.min(step,4); i++) {
+      // V2: the built-in Role Policy grants no get_handoff, which nothing
+      // consumes under the configurable coordinator.
+      const reads = ['get_pull_request','list_pull_request_reviews','list_review_threads'];
+      for (let i=0; i<Math.min(step,3); i++) {
         if (result(i)?.status !== 'no_pr_target') throw new Error('absence was not a successful scoped response');
       }
-      if (step < 4) { name = `omnigrex_${reads[step]}`; args = {}; }
-      if (step === 4) { name = 'bash'; args = {command: "printf 'implemented\\n' > feature.txt; git add feature.txt; git commit -m 'Implement after explicit absence'"}; }
-      if (step === 5) { name = 'omnigrex_publish_changes'; args = {operation_id:'controlled-publish'}; }
-      if (step === 6) { if (!result(5).head) throw new Error('publication failed'); name='omnigrex_open_pr'; args={operation_id:'controlled-open',title:'Explicit absence continuation',body:'Scoped absence is normal.'}; }
-      if (step >= 7 && step < 11) {
-        if (step > 7 && result(step-1)?.status === 'no_pr_target') throw new Error('PR target did not advance');
-        name=`omnigrex_${reads[step-7]}`; args={};
+      if (step < 3) { name = `omnigrex_${reads[step]}`; args = {}; }
+      if (step === 3) { name = 'bash'; args = {command: "printf 'implemented\\n' > feature.txt; git add feature.txt; git commit -m 'Implement after explicit absence'"}; }
+      if (step === 4) { name = 'omnigrex_publish_changes'; args = {operation_id:'controlled-publish'}; }
+      if (step === 5) { if (!result(4).head) throw new Error('publication failed'); name='omnigrex_open_pr'; args={operation_id:'controlled-open',title:'Explicit absence continuation',body:'Scoped absence is normal.'}; }
+      if (step >= 6 && step < 9) {
+        if (step > 6 && result(step-1)?.status === 'no_pr_target') throw new Error('PR target did not advance');
+        name=`omnigrex_${reads[step-6]}`; args={};
       }
-      if (step === 11) {
-        if (result(7).number !== result(6).number || result(8).head_sha !== result(5).head || result(9).head_sha !== result(5).head || result(10) !== null) throw new Error('post-open observations disagree');
+      if (step === 9) {
+        if (result(6).number !== result(5).number || result(7).head_sha !== result(4).head || result(8).head_sha !== result(4).head) throw new Error('post-open observations disagree');
         [name, args] = complete('controlled-handoff', 'Validated explicit absence and post-open scoped reads.');
       }
     } else if (fault === 'long-idle') {
@@ -228,12 +234,26 @@ try {
       }
     } else if (role === 'REVIEWER') {
       if (step === 0) { name = 'omnigrex_get_check_runs'; args = {}; }
-      if (step === 1) {
+      const ci = head => {
         const evidence = result(0);
-        if (evidence.required_policy?.availability !== 'available' || evidence.targets?.[0]?.observation?.statuses?.[0]?.state !== 'success' || evidence.head_sha !== envelope.current_head_sha) throw new Error('missing scoped required-CI evidence');
+        if (evidence.required_policy?.availability !== 'available' || evidence.targets?.[0]?.observation?.statuses?.[0]?.state !== 'success' || !head || evidence.head_sha !== head) throw new Error('missing scoped required-CI evidence');
+      };
+      // A Stage prompt has no envelope head: the review Stage checks CI
+      // against the Change Proposal head that get_pull_request reads.
+      if (step === 1) {
+        if (!stage) ci(envelope.current_head_sha);
         name = 'omnigrex_get_pull_request'; args = {};
       }
-      if (step === 2) { name = 'omnigrex_submit_review'; args = { operation_id: 'controlled-review', event: 'APPROVE', body: 'The controlled changes are correct.', comments: [] }; }
+      if (step === 2) {
+        if (stage) ci(result(1).head?.sha);
+        name = 'omnigrex_submit_review'; args = { operation_id: 'controlled-review', event: 'APPROVE', body: 'The controlled changes are correct.', comments: [] };
+      }
+      // The review Stage ends by declaring approved, whose evidence is the
+      // native approval just submitted on the current head (Q5).
+      if (step === 3 && stage) {
+        if (result(2).state !== 'APPROVED') throw new Error('native approval failed');
+        [name, args] = complete('controlled-approval', 'The controlled changes are correct and CI passed.');
+      }
     } else throw new Error('unexpected Workflow Role');
     if (results.some(m => text(m.content).includes('"isError":true') || text(m.content).includes('Omnigrex MCP operation failed or was rejected'))) {
       if (!fault) throw new Error('controlled capability failed');

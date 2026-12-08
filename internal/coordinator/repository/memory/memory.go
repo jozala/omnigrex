@@ -7,7 +7,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
@@ -122,4 +125,34 @@ func (items workItems) save(ctx context.Context, item repository.WorkItem, fence
 	saved.Revision = stored.Revision + 1
 	items.store.workItems[saved.ID] = saved
 	return saved.Clone(), nil
+}
+
+func (items workItems) DueEffects(_ context.Context, now time.Time, limit int) ([]string, error) {
+	if limit <= 0 {
+		return nil, fmt.Errorf("%w: the limit of due effects must be positive", repository.ErrInvalid)
+	}
+	items.store.mutex.Lock()
+	defer items.store.mutex.Unlock()
+	type due struct {
+		id string
+		at time.Time
+	}
+	var found []due
+	for id, item := range items.store.workItems {
+		if item.EffectDue(now) {
+			index, _ := item.NextEffect()
+			found = append(found, due{id: id, at: item.Effects[index].NotBefore})
+		}
+	}
+	slices.SortFunc(found, func(left, right due) int {
+		if order := left.at.Compare(right.at); order != 0 {
+			return order
+		}
+		return strings.Compare(left.id, right.id)
+	})
+	ids := make([]string, 0, min(limit, len(found)))
+	for _, item := range found[:min(limit, len(found))] {
+		ids = append(ids, item.id)
+	}
+	return ids, nil
 }

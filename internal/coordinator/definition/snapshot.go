@@ -47,9 +47,19 @@ func (definition Definition) canonical() ([]byte, error) {
 		members["triggers"] = triggers
 		outcomes := map[string]any{}
 		for _, outcome := range stage.outcomes {
-			outcomes[outcome.Name] = map[string]any{"kind": outcome.Kind, "ends_attempt": outcome.EndsAttempt}
+			encoded := map[string]any{"kind": outcome.Kind, "ends_attempt": outcome.EndsAttempt}
+			if actions := stage.actions[outcome.Name]; len(actions) != 0 {
+				encoded["actions"] = encodeActions(actions)
+			}
+			outcomes[outcome.Name] = encoded
 		}
 		members["outcomes"] = outcomes
+		if len(stage.onStart) != 0 {
+			members["on_start"] = encodeActions(stage.onStart)
+		}
+		if stage.statusLabel != "" {
+			members["status_label"] = stage.statusLabel
+		}
 		stages[name] = members
 	}
 	encoded, err := json.Marshal(map[string]any{"name": definition.name, "version": Version, "stages": stages})

@@ -100,7 +100,13 @@ func (server *Server) serveAPI(response http.ResponseWriter, raw *http.Request) 
 			answer = failure(http.StatusUnauthorized, "Bad credentials")
 		} else {
 			call.actor = call.app.bot
-			status, result, answer = server.serveRepository(&call, raw.URL.Path)
+			fault := server.matchFault(raw.Method, raw.URL.Path, call.actor.login, body)
+			if fault == nil || fault.AfterApply {
+				status, result, answer = server.serveRepository(&call, raw.URL.Path)
+			}
+			if fault != nil {
+				answer = failure(fault.Status, "fakegithub: injected fault")
+			}
 		}
 	}
 	if answer != nil {
@@ -483,7 +489,7 @@ func (server *Server) createRepositoryLabel(call *request) (int, any, *apiError)
 	if err := json.Unmarshal(call.body, &input); err != nil || !validLabel(input.Name) {
 		return 0, nil, failure(http.StatusUnprocessableEntity, "Invalid label")
 	}
-	if slices.Contains(server.labels, input.Name) {
+	if server.hasRepositoryLabel(input.Name) {
 		return 0, nil, failure(http.StatusUnprocessableEntity, "Validation Failed: label already_exists")
 	}
 	server.labels = append(server.labels, input.Name)

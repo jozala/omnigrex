@@ -186,13 +186,13 @@ func nilDependency(value any) bool {
 	}
 }
 
+// NewProvider composes the provider. Policies, the Role Policy under which
+// the provider authorizes every tool it serves, is required: a composition
+// names its own.
 func NewProvider(config ProviderConfig) (*Provider, error) {
 	if nilDependency(config.GitHub) || nilDependency(config.Credentials) || nilDependency(config.Publisher) ||
-		nilDependency(config.Publications) || nilDependency(config.Workflow) {
+		nilDependency(config.Publications) || nilDependency(config.Workflow) || len(config.Policies.Roles()) == 0 {
 		return nil, ErrInvalidProviderConfiguration
-	}
-	if len(config.Policies.Roles()) == 0 {
-		config.Policies = role.BuiltinPolicyCatalog()
 	}
 	if len(config.RoleCatalog.IDs()) == 0 {
 		config.RoleCatalog = role.BuiltinCatalog()

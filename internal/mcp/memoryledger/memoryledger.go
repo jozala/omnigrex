@@ -138,6 +138,19 @@ func (ledgers *Ledgers) Unsettled(key execution.Key) []mcp.MutationReservation {
 	return unsettled
 }
 
+// Succeeded reports whether the Turn of key has a SUCCEEDED reservation of
+// tool, in any of its execution epochs.
+func (ledgers *Ledgers) Succeeded(key execution.Key, tool string) bool {
+	ledgers.mutex.Lock()
+	defer ledgers.mutex.Unlock()
+	for _, reservation := range ledgers.mutations {
+		if reservation.Provenance.AgentTurnID == key.AgentTurnID && reservation.ToolName == tool && reservation.State == mcp.MutationSucceeded {
+			return true
+		}
+	}
+	return false
+}
+
 func (ledgers *Ledgers) exact(key execution.Key) (*turnState, error) {
 	turn := ledgers.turns[key.AgentTurnID]
 	if turn == nil || turn.authority.Key != key {
