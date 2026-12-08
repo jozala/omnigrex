@@ -1,13 +1,13 @@
 package definition
 
-import (
-	"fmt"
-	"regexp"
-)
+import "regexp"
 
 // EventWorkflowStarted is the built-in event that begins every Attempt
 // (Q11).
 const EventWorkflowStarted = "workflow.started"
+
+// ActionEvent emits an event that activates the Stage subscribed to it (Q4).
+const ActionEvent = "omnigrex_event"
 
 // builtinEvents are the events the coordinator itself emits.
 var builtinEvents = map[string]bool{
@@ -16,29 +16,30 @@ var builtinEvents = map[string]bool{
 
 var eventName = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
 
-// The omnigrex_event trigger activates its Stage when the named event is
-// emitted (Q4). Stages emit events only through omnigrex_event actions, which
-// no merged slice implements yet, so the only event a V1 trigger can name is
-// the built-in workflow.started: a trigger of an event that nothing emits is
-// invalid.
+func eventSchema(description string) map[string]any {
+	return map[string]any{"description": description, "type": "string", "pattern": eventName.String(), "maxLength": 128}
+}
+
+// omnigrex_event is both a trigger and an action (Q4): the trigger activates
+// its Stage when the named event is emitted, and the action emits it.
+// Stages are connected only through these; the engine has no successor
+// graph. The Definition's validation flags a subscribed event that no
+// action and no built-in emits.
 func init() {
 	registerTriggerKind(triggerKind{
-		name: "omnigrex_event",
+		name: ActionEvent,
 		value: func() map[string]any {
-			return map[string]any{
-				"description": "The event that activates the Stage, such as the built-in workflow.started.",
-				"type":        "string", "pattern": eventName.String(), "maxLength": 128,
-			}
+			return eventSchema("The event that activates the Stage, such as the built-in workflow.started.")
 		},
 		decode: func(value any) stageTrigger {
-			return stageTrigger{kind: "omnigrex_event", event: value.(string)}
+			return stageTrigger{kind: ActionEvent, event: value.(string)}
 		},
 		encode: func(trigger stageTrigger) any { return trigger.event },
-		validate: func(trigger stageTrigger) error {
-			if !builtinEvents[trigger.event] {
-				return fmt.Errorf("no Stage or built-in emits the event %s", trigger.event)
-			}
-			return nil
+	})
+	registerActionKind(actionKind{
+		name: ActionEvent,
+		value: func() map[string]any {
+			return eventSchema("The event to emit, which activates the Stage subscribed to it.")
 		},
 	})
 }

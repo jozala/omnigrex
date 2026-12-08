@@ -44,7 +44,9 @@ func buildSchema() map[string]any {
 				"type":        "string", "enum": stringsAsAny(Registered().OutcomeKinds),
 			},
 			"ends_attempt": map[string]any{"description": "Whether the outcome moves the Attempt to COMPLETED (Q28).", "type": "boolean"},
+			"actions":      actionsSchema("The actions run in order after a declaration of the outcome is consumed (Q14)."),
 		}, "kind"),
+		"action": actionSchema(),
 	}
 	var alternatives []any
 	for _, name := range Registered().StageKinds {
@@ -53,6 +55,8 @@ func buildSchema() map[string]any {
 		properties["kind"] = map[string]any{"type": "string", "enum": []any{name}}
 		properties["triggers"] = map[string]any{"$ref": "#/$defs/triggers"}
 		properties["outcomes"] = map[string]any{"$ref": "#/$defs/outcomes"}
+		properties["on_start"] = actionsSchema("The actions run in order when the Stage's activation starts (Q19).")
+		properties["status_label"] = labelSchema("The label that shows the Stage on the Issue while its activation is active (Q19).")
 		required := append(slices.Clone(kind.required), "triggers", "outcomes")
 		if !kind.implicit {
 			required = append(required, "kind")

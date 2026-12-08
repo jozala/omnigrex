@@ -84,6 +84,12 @@ type Stage struct {
 	kind     string
 	triggers []stageTrigger
 	outcomes map[string]Outcome
+	// actions are the outcome actions by outcome name (Q14).
+	actions map[string][]Action
+	// onStart is the hook run when the Stage's activation starts, and
+	// statusLabel the label that shows the Stage while it is active (Q19).
+	onStart     []Action
+	statusLabel string
 	// The members of the agent Stage kind.
 	profile      string
 	instructions string
@@ -161,7 +167,7 @@ func decode(name string, document any) (Definition, error) {
 }
 
 func decodeStage(name string, members map[string]any) Stage {
-	stage := Stage{name: name, outcomes: map[string]Outcome{}}
+	stage := Stage{name: name, outcomes: map[string]Outcome{}, actions: map[string][]Action{}}
 	stage.kind = implicitStageKind()
 	if kind, present := members["kind"]; present {
 		stage.kind = kind.(string)
@@ -175,6 +181,15 @@ func decodeStage(name string, members map[string]any) Stage {
 		outcome := value.(map[string]any)
 		ends, _ := outcome["ends_attempt"].(bool)
 		stage.outcomes[outcomeName] = Outcome{Name: outcomeName, Kind: outcome["kind"].(string), EndsAttempt: ends}
+		if actions, present := outcome["actions"]; present {
+			stage.actions[outcomeName] = decodeActions(actions)
+		}
+	}
+	if actions, present := members["on_start"]; present {
+		stage.onStart = decodeActions(actions)
+	}
+	if label, present := members["status_label"]; present {
+		stage.statusLabel = label.(string)
 	}
 	stageKinds[stage.kind].configure(&stage, members)
 	return stage
@@ -191,16 +206,21 @@ func implicitStageKind() string {
 
 // validate applies the semantic rules that the schema does not express.
 func (definition Definition) validate() error {
+	emitters := definition.emitters()
 	subscribers := map[string][]string{}
 	for _, stageName := range definition.stageNames() {
 		stage := definition.stages[stageName]
 		for _, trigger := range stage.triggers {
-			if err := triggerKinds[trigger.kind].validate(trigger); err != nil {
-				return fmt.Errorf("Stage %s: %w", stageName, err)
+			if trigger.kind != ActionEvent {
+				continue
 			}
-			if trigger.kind == "omnigrex_event" {
-				subscribers[trigger.event] = append(subscribers[trigger.event], stageName)
+			subscribers[trigger.event] = append(subscribers[trigger.event], stageName)
+			if !builtinEvents[trigger.event] && len(emitters[trigger.event]) == 0 {
+				return fmt.Errorf("Stage %s: no Stage or built-in emits the event %s", stageName, trigger.event)
 			}
+		}
+		if err := definition.validateInputs(stage, emitters); err != nil {
+			return fmt.Errorf("Stage %s: %w", stageName, err)
 		}
 		if err := stageKinds[stage.kind].validate(stage); err != nil {
 			return err
@@ -211,6 +231,54 @@ func (definition Definition) validate() error {
 	for event, stages := range subscribers {
 		if len(stages) > 1 {
 			return fmt.Errorf("the Stages %s all subscribe to the event %s; at most one Stage may", strings.Join(stages, ", "), event)
+		}
+	}
+	return nil
+}
+
+// emitter is one action list that emits an event: an outcome's actions, or
+// the on_start hook when outcome is empty.
+type emitter struct {
+	stage, outcome string
+	// verifiesHead marks an outcome whose kind verifies a Change Proposal
+	// head, which the event then carries.
+	verifiesHead bool
+}
+
+// emitters returns the action lists that emit each event.
+func (definition Definition) emitters() map[string][]emitter {
+	emitters := map[string][]emitter{}
+	for _, stageName := range definition.stageNames() {
+		stage := definition.stages[stageName]
+		for _, event := range emittedEvents(stage.onStart) {
+			emitters[event] = append(emitters[event], emitter{stage: stageName})
+		}
+		for _, outcome := range stage.Outcomes() {
+			for _, event := range emittedEvents(stage.actions[outcome.Name]) {
+				emitters[event] = append(emitters[event], emitter{stage: stageName, outcome: outcome.Name, verifiesHead: outcomeKinds[outcome.Kind].verifiesHead})
+			}
+		}
+	}
+	return emitters
+}
+
+// validateInputs checks that every trigger of stage provides each of its
+// input sources (Q17): the Issue every activation has; the Change Proposal
+// only an event whose every emitter is an outcome that verified its head;
+// and the triggering event only an event that a Stage emits.
+func (definition Definition) validateInputs(stage Stage, emitters map[string][]emitter) error {
+	for _, input := range stage.inputs {
+		for _, trigger := range stage.triggers {
+			switch input {
+			case InputChangeProposal:
+				if builtinEvents[trigger.event] || slices.ContainsFunc(emitters[trigger.event], func(source emitter) bool { return !source.verifiesHead }) {
+					return fmt.Errorf("the trigger %s cannot provide the %s input: only an event that outcomes verifying a Change Proposal head emit provides it", trigger.event, input)
+				}
+			case InputEvent:
+				if builtinEvents[trigger.event] {
+					return fmt.Errorf("the built-in trigger %s cannot provide the %s input", trigger.event, input)
+				}
+			}
 		}
 	}
 	return nil
@@ -246,8 +314,26 @@ func (definition Definition) Activated(event string) (Stage, bool) {
 func (stage Stage) clone() Stage {
 	stage.triggers = slices.Clone(stage.triggers)
 	stage.outcomes = maps.Clone(stage.outcomes)
+	stage.actions = maps.Clone(stage.actions)
+	for name, actions := range stage.actions {
+		stage.actions[name] = slices.Clone(actions)
+	}
+	stage.onStart = slices.Clone(stage.onStart)
 	stage.inputs = slices.Clone(stage.inputs)
 	return stage
+}
+
+// StatusLabels returns the status labels of the Definition's Stages, sorted
+// and without duplicates (Q19).
+func (definition Definition) StatusLabels() []string {
+	var labels []string
+	for _, stage := range definition.stages {
+		if stage.statusLabel != "" && !slices.Contains(labels, stage.statusLabel) {
+			labels = append(labels, stage.statusLabel)
+		}
+	}
+	slices.Sort(labels)
+	return labels
 }
 
 // Name is the Stage name.
@@ -263,6 +349,20 @@ func (stage Stage) Instructions() string { return stage.instructions }
 // Inputs are the input sources rendered into the Turn's prompt, in their
 // Definition order.
 func (stage Stage) Inputs() []string { return slices.Clone(stage.inputs) }
+
+// OnStart returns the actions run, in order, when the Stage's activation
+// starts (Q19).
+func (stage Stage) OnStart() []Action { return slices.Clone(stage.onStart) }
+
+// StatusLabel is the label that shows the Stage on the Issue while its
+// activation is active, or "" (Q19).
+func (stage Stage) StatusLabel() string { return stage.statusLabel }
+
+// OutcomeActions returns the actions run, in order, after a declaration of
+// the named outcome is consumed (Q14).
+func (stage Stage) OutcomeActions(outcome string) []Action {
+	return slices.Clone(stage.actions[outcome])
+}
 
 // Outcomes returns the Stage's outcomes sorted by name.
 func (stage Stage) Outcomes() []Outcome {
@@ -285,16 +385,38 @@ type Declaration struct {
 // for the evidence contract of one declaration.
 type Evidence interface {
 	ChangeProposal(context.Context) (ChangeProposalEvidence, error)
+	Review(context.Context) (ReviewEvidence, error)
 }
 
 // ChangeProposalEvidence is what the coordinator observed for one
 // declaration: whether the Work Item has an associated Change Proposal (Q20),
 // whether it is open, its current head, and the head Omnigrex published to
-// it for the declaring Turn ("" when it published none).
+// it for the declaring Turn ("" when it published none). Reference is the
+// integration's reference to the associated Change Proposal, a JSON object
+// that the Work Item records as its association once the declaration holds.
 type ChangeProposalEvidence struct {
 	Associated, Open    bool
 	Head, PublishedHead string
+	Reference           []byte
 }
+
+// ReviewApproved is the state of a native review that approves.
+const ReviewApproved = "APPROVED"
+
+// ReviewEvidence is what the coordinator observed for a review declaration:
+// whether the Work Item has an associated Change Proposal (Q20), whether it
+// is open, its current head, and the native reviews submitted on it with
+// Reviewer authority, by the Reviewer App, in submission order. A human's
+// review is never among them.
+type ReviewEvidence struct {
+	Associated, Open bool
+	Head             string
+	Reviews          []NativeReview
+}
+
+// NativeReview is one native review: its state, such as APPROVED or
+// CHANGES_REQUESTED, and the commit it reviewed.
+type NativeReview struct{ State, Commit string }
 
 // Declare resolves the outcome that a Turn of Role actor declares through
 // complete_stage (Q5, Q18): the named outcome must exist, the actor's Role

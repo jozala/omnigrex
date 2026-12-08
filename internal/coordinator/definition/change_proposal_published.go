@@ -14,8 +14,9 @@ import (
 // head is the verified revision the declaration records.
 func init() {
 	registerOutcomeKind(outcomeKind{
-		name:      "change_proposal_published",
-		declarers: []role.ID{role.Developer},
+		name:         "change_proposal_published",
+		declarers:    []role.ID{role.Developer},
+		verifiesHead: true,
 		verify: func(ctx context.Context, evidence Evidence) (string, error) {
 			proposal, err := evidence.ChangeProposal(ctx)
 			if err != nil {
