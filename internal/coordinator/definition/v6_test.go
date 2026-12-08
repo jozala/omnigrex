@@ -218,3 +218,42 @@ func TestDeclareNeedsHumanInputReadsOnlyClarificationEvidence(t *testing.T) {
 		t.Fatalf("Declare(needs_input) read clarification %d of %d evidence reads, want exactly one clarification read", source.clarificationReads, source.reads)
 	}
 }
+
+// withNeedsInputActions is clarifyingChain with action on the needs_input
+// outcome of the nth (from 0) Stage that defines one.
+func withNeedsInputActions(nth int, action string) string {
+	const kind = "        kind: needs_human_input\n"
+	parts := strings.SplitAfter(clarifyingChain, kind)
+	parts[nth] += "        actions:\n          - " + action + "\n"
+	return strings.Join(parts, "")
+}
+
+// No action runs on a needs_human_input outcome until a slice defines when
+// such actions run (V6 decision 3): waiting is a Turn settlement inside the
+// activation, not an end of the Stage. Every registered action kind on a
+// needs_human_input outcome is invalid, in any Stage, and the error names the
+// outcome. The same Definition without the action parses, so the refusal is
+// the action's, not the outcome kind's.
+func TestParseRejectsEveryActionOnANeedsHumanInputOutcome(t *testing.T) {
+	mustParse(t, definitionX, clarifyingChain)
+	samples := map[string]string{
+		"github_label_add":    "github_label_add: omnigrex:asked",
+		"github_label_remove": "github_label_remove: omnigrex:developing",
+		"github_comment":      "github_comment: Waiting for an answer.",
+		"omnigrex_event":      "omnigrex_event: input.requested",
+	}
+	for _, kind := range definition.Registered().Actions {
+		action, found := samples[kind]
+		if !found {
+			t.Errorf("registered action kind %s has no sample: decide whether it may run on a needs_human_input outcome", kind)
+			continue
+		}
+		for nth, stage := range []string{"development", "review"} {
+			_, err := definition.Parse(definitionX, []byte(withNeedsInputActions(nth, action)))
+			wantInvalid(t, kind+" on the "+stage+" needs_input outcome", err)
+			if err != nil && !strings.Contains(err.Error(), "needs_input") {
+				t.Errorf("%s on the %s needs_input outcome: error = %v, want it to name the outcome needs_input", kind, stage, err)
+			}
+		}
+	}
+}

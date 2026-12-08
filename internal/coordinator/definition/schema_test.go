@@ -134,6 +134,11 @@ func schemaCorpus() map[string]schemaCase {
 		"on_handoff hook":              {content: replace("    profile: developer\n", "    profile: developer\n    on_handoff: [{ github_comment: Handed off. }]\n")},
 		"event input of an event":      {content: strings.Replace(reviewChain, "inputs: [issue, change_proposal, event]", "inputs: [event]", 1), valid: true},
 		"review subscribed to nothing": {content: strings.Replace(reviewChain, "omnigrex_event: proposal.published\n    outcomes", "omnigrex_event: proposal.ready\n    outcomes", 1), semantic: true},
+		// V6 (v6_test.go): the needs_human_input outcome kind, which neither
+		// ends the Attempt nor runs actions.
+		"needs_human_input outcome":             {content: clarifyingSkeleton, valid: true},
+		"needs_human_input ending the Attempt":  {content: clarifyingSkeleton + "        ends_attempt: true\n", semantic: true},
+		"action on a needs_human_input outcome": {content: clarifyingSkeleton + "        actions: [{ github_comment: Waiting for an answer. }]\n", semantic: true},
 	}
 }
 
