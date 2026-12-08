@@ -8,7 +8,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
 )
 
 const maximumWorkerDuration = 365 * 24 * time.Hour
