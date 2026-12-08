@@ -226,19 +226,13 @@ func New(config Config) (*Coordinator, error) {
 	if owner == (store.Owner{}) {
 		owner = store.Owner{Kind: OwnerKind, ID: uuid.NewString()}
 	}
-	return shared.attach(config.LifecycleContext, owner, config.Repository)
+	return shared.attach(owner, config.Repository)
 }
 
-// attach opens the owner's Work Item collaboration and serves the owner
-// through the shared bindings.
-func (shared *platform) attach(ctx context.Context, owner store.Owner, repository Repository) (*Coordinator, error) {
+// attach serves the owner through the shared bindings.
+func (shared *platform) attach(owner store.Owner, repository Repository) (*Coordinator, error) {
 	if owner.Kind != OwnerKind || !owner.Valid() || !repository.valid() {
 		return nil, store.ErrInvalidOwner
-	}
-	if err := shared.config.Store.OpenWorkItemCollaboration(ctx, owner, store.WorkItemIssue{
-		RepositoryID: repository.ID, IssueID: repository.IssueID, IssueNumber: repository.IssueNumber,
-	}); err != nil {
-		return nil, fmt.Errorf("open owner collaboration: %w", err)
 	}
 	shared.mutex.Lock()
 	shared.owners[owner.ID] = repository
@@ -263,8 +257,8 @@ func (coordinator *Coordinator) Owner() store.Owner { return coordinator.owner }
 // AddOwner provisions another owner for repository, served by the same
 // gateway, Bind, Recovery, and Route. Tokens of either lists every
 // registration in issue order.
-func (coordinator *Coordinator) AddOwner(ctx context.Context, repository Repository) (*Coordinator, error) {
-	return coordinator.platform.attach(ctx, store.Owner{Kind: OwnerKind, ID: uuid.NewString()}, repository)
+func (coordinator *Coordinator) AddOwner(_ context.Context, repository Repository) (*Coordinator, error) {
+	return coordinator.platform.attach(store.Owner{Kind: OwnerKind, ID: uuid.NewString()}, repository)
 }
 
 // Gateway is the real MCP gateway of the GitHub and clarification groups
@@ -345,6 +339,15 @@ func (coordinator *Coordinator) Submit(ctx context.Context, turn Turn) (turnexec
 	}
 	if policy.RequiresChangeProposal && proposal == nil {
 		return turnexecution.TurnAcceptance{}, fmt.Errorf("%w: Role requires a Change Proposal", turnexecution.ErrTurnRequestInvalid)
+	}
+	// The owner's Work Item collaboration opens with its first Turn, as the
+	// configurable coordinator opens a Work Item's, so a gate whose Issue
+	// the configurable coordinator binds leaves that Issue's collaboration
+	// to it.
+	if err := coordinator.platform.config.Store.OpenWorkItemCollaboration(ctx, coordinator.owner, store.WorkItemIssue{
+		RepositoryID: coordinator.repository.ID, IssueID: coordinator.repository.IssueID, IssueNumber: coordinator.repository.IssueNumber,
+	}); err != nil {
+		return turnexecution.TurnAcceptance{}, fmt.Errorf("open owner collaboration: %w", err)
 	}
 	encoded, err := json.Marshal(intent{
 		Profile: participant.Profile, Role: participant.Role, Purpose: turn.Purpose, StepBudget: turn.StepBudget,
