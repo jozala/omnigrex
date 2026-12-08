@@ -14,7 +14,6 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/runtime/session"
 	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 func TestDurableRuntimeSessionReservationAndActivationAreFenced(t *testing.T) {
@@ -22,19 +21,13 @@ func TestDurableRuntimeSessionReservationAndActivationAreFenced(t *testing.T) {
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	_ = triggerPreparationWorkflow(t, database, ctx, "61000000-0000-4000-8000-000000001011", "62000000-0000-4000-8000-000000001011")
-	spec := preparationSpec("pi-profile", "diagnostic/controlled")
-	updateStagePreparation(&spec, workflow.StageImplementation, func(preparation *store.ParticipantPreparation) {
-		preparation.Binding.RuntimeProfileName = "pi-rpc"
-		preparation.Binding.RuntimeProfileVersion = "v2"
-		preparation.Profile.Config = json.RawMessage(`{"name":"developer","path":".omnigrex/team/developer.md","role":"DEVELOPER","runtime":"pi-rpc/v2","model":"diagnostic/controlled","thinking":"off","permissions":{"read":"allow"},"instructions":"Perform development."}`)
-	})
-	prepared, err := database.PrepareAgentTurn(ctx, claimPreparationJob(t, database, ctx), spec)
+	fixture := seedCreatingAgentSession(t, pool, 1011)
+	prepared, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec())
 	if err != nil {
 		t.Fatal(err)
 	}
-	job := agentTurnExecutionJob(t, pool, ctx, prepared.Turn)
-	lease, err := acquireFixtureAgentTurn(t, database, pool, ctx, job, prepared.Turn.ControlRevision, "pi-runtime", 10*time.Second, 1)
+	job := agentTurnExecutionJob(t, pool, ctx, prepared)
+	lease, err := acquireFixtureAgentTurn(t, database, pool, ctx, job, prepared.ControlRevision, "pi-runtime", 10*time.Second, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,3 +150,20 @@ func (c *runtimeSessionClient) Replay(_ context.Context, cursor agent.HistoryCur
 func (*runtimeSessionClient) SetAgentEventContext(agentevent.Context) {}
 func (*runtimeSessionClient) Cancel(context.Context) error            { return nil }
 func (c *runtimeSessionClient) Close() error                          { c.closed = true; return nil }
+
+// agentTurnCoordinator binds the Runtime Process session coordinator of the
+// lease's execution as the execution worker does.
+func agentTurnCoordinator(t *testing.T, database *store.Store, lease store.AgentTurnLease, s store.AgentSession) *session.RuntimeCoordinator {
+	t.Helper()
+	claimed, bound, err := database.BindTurnExecution(context.Background(), lease)
+	if err != nil {
+		t.Fatalf("BindTurnExecution() error = %v", err)
+	}
+	key := lease.ExecutionKey()
+	key.RuntimeProfileName, key.RuntimeProfileVersion = s.RuntimeProfileName, s.RuntimeProfileVersion
+	turn, err := claimed.Session(key)
+	if err != nil {
+		t.Fatalf("Session() error = %v", err)
+	}
+	return session.NewRuntimeCoordinator(turn, session.Correlation{WorkflowID: bound.Owner.ID})
+}

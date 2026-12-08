@@ -15,8 +15,8 @@ func (store *Store) WithParticipantStorageWriter(ctx context.Context, id string,
 	}
 	var allowed bool
 	if err := store.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_participants a WHERE a.id=$1 AND a.state_deleted_at IS NULL
- AND NOT EXISTS (SELECT 1 FROM assignment_retention_targets t JOIN assignment_retention_generations g ON g.id=t.retention_generation_id
- WHERE t.assignment_id=a.id AND t.session_id IS NULL AND g.status IN ('COLLECTING','COLLECTED')))`, id).Scan(&allowed); err != nil {
+ AND NOT EXISTS (SELECT 1 FROM participant_retention_targets t JOIN participant_retention_generations g ON g.id=t.retention_generation_id
+ WHERE t.agent_participant_id=a.id AND t.session_id IS NULL AND g.status IN ('COLLECTING','COLLECTED')))`, id).Scan(&allowed); err != nil {
 		return err
 	}
 	if !allowed {

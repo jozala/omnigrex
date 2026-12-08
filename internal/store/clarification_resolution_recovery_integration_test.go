@@ -12,9 +12,9 @@ import (
 
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/turnexecution"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 func startClarificationResolutionMutation(t *testing.T, database *store.Store, ctx context.Context, lease store.AgentTurnLease, label, round string, resolutions []collaboration.Resolution) store.MutationReservation {
@@ -23,7 +23,7 @@ func startClarificationResolutionMutation(t *testing.T, database *store.Store, c
 	if err != nil {
 		t.Fatal(err)
 	}
-	mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{ToolName: "resolve_clarification", OperationID: label, Request: request, ExternalService: "omnigrex", ExternalResourceID: lease.JobLease.WorkflowID})
+	mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{ToolName: "resolve_clarification", OperationID: label, Request: request, ExternalService: "omnigrex", ExternalResourceID: lease.Owner.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,14 +39,14 @@ func TestClarificationResolutionRecoveryRequiresThisOperationsEffect(t *testing.
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	for n, role := range []workflow.Role{workflow.RoleDeveloper, workflow.RoleReviewer} {
+	for n, role := range []role.ID{role.Developer, role.Reviewer} {
 		for i, applied := range []bool{false, true} {
 			name := "cancelled before effect"
 			if applied {
 				name = "lost response after effect"
 			}
 			t.Run(string(role)+"/"+name, func(t *testing.T) {
-				fixture, lease, _ := prepareOpenSettlementTurn(t, database, pool, ctx, 9940+n*2+i, role, strings.Repeat("a", 40))
+				fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, 9940+n*2+i, role, strings.Repeat("a", 40))
 				var state collaboration.State
 				if _, err := state.Request("R1", lease.AgentParticipantID, lease.ID, "head", []collaboration.Question{{ID: "Q1", Body: "Compatibility policy?"}}); err != nil {
 					t.Fatal(err)
@@ -64,7 +64,7 @@ func TestClarificationResolutionRecoveryRequiresThisOperationsEffect(t *testing.
 				}
 				state.Prepare(lease.AgentParticipantID, lease.ID)
 				raw, _ := json.Marshal(state)
-				if _, err := pool.Exec(ctx, `INSERT INTO work_item_collaboration(workflow_id,state) VALUES($1,$2)`, fixture.workflowID, raw); err != nil {
+				if _, err := pool.Exec(ctx, `UPDATE work_item_collaboration SET state=$2 WHERE owner_id=$1`, fixture.owner.ID, raw); err != nil {
 					t.Fatal(err)
 				}
 				resolutions := []collaboration.Resolution{{QuestionID: "Q1", ResponseIDs: []string{"A2"}, Explanation: "The explicit correction governs"}}
@@ -103,7 +103,7 @@ func TestClarificationResolutionRecoveryRequiresThisOperationsEffect(t *testing.
 				if err := database.MarkMutationUnknown(ctx, lease, newer.ID, context.Canceled); err != nil {
 					t.Fatal(err)
 				}
-				round, err := database.GetClarificationRound(ctx, fixture.workflowID, "R1")
+				round, err := database.GetClarificationRound(ctx, fixture.owner.ID, "R1")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -131,14 +131,11 @@ func TestClarificationResolutionRecoveryRequiresThisOperationsEffect(t *testing.
 				if _, err = database.AcknowledgeRecoveredRuntimeStopped(ctx, *stopLease); err != nil {
 					t.Fatal(err)
 				}
-				reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: &replayGatewayGitHub{}, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{}, Clarifications: database})
+				reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: &gatewayGitHub{}, Credentials: gatewayCredentials{}, Publications: unusedPublications{}, Clarifications: database})
 				if err != nil {
 					t.Fatal(err)
 				}
-				worker, err := mcptest.NewRecoveryWorker(database, reconciler, turnexecution.MutationRecoveryWorkerConfig{ClaimOwner: "resolution-recovery", LeaseDuration: time.Minute, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
-				if err != nil {
-					t.Fatal(err)
-				}
+				worker := newGatewayRecoveryWorker(t, database, reconciler, "resolution-recovery")
 				processed, err := worker.ProcessNext(ctx)
 				if !processed || (applied && err != nil) || (!applied && !errors.Is(err, turnexecution.ErrMutationReconciliationUnresolved)) {
 					t.Fatalf("recovery processed=%t applied=%t error=%v", processed, applied, err)

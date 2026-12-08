@@ -11,26 +11,20 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jozala/omnigrex/internal/legacycoordinator/assignmentcollection"
 	"github.com/jozala/omnigrex/internal/retention"
 	"github.com/jozala/omnigrex/internal/store"
 )
 
-func TestAssignmentRetentionWorkerWaitsForDeadlineAndLeavesNeighboringAssignmentUntouched(t *testing.T) {
+func TestParticipantRetentionWorkerWaitsForDeadlineAndLeavesNeighboringAssignmentUntouched(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 61)
 	neighbor := seedAgentSession(t, pool, 62)
-	makeFixtureRuntimePathCanonical(t, pool, fixture)
-	makeFixtureRuntimePathCanonical(t, pool, neighbor)
-	prepareClosableFixture(t, pool, fixture)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
 	observedAt := time.Now().UTC()
 	retainUntil := observedAt.Add(500 * time.Millisecond)
-	closeAndSettleWithoutTurn(t, databases[0], pool, ctx, fixture, 61,
-		"71000000-0000-4000-8000-000000000611", "worker-deadline", "worker-deadline-retention",
-		observedAt, retainUntil)
+	scheduleRetention(t, databases[0], ctx, fixture.owner, "worker-deadline-retention", retainUntil)
 	cleaner := &integrationRetentionCleaner{}
 	worker := newIntegrationRetentionWorker(t, databases[0], cleaner, "deadline-worker")
 
@@ -51,12 +45,10 @@ func TestAssignmentRetentionWorkerWaitsForDeadlineAndLeavesNeighboringAssignment
 		t.Fatalf("cleanup calls = %#v, want %#v", calls, want)
 	}
 
-	var collectedRuntime, assignmentStatus, sessionStatus string
+	var collectedGeneration, sessionStatus string
 	var assignmentDeletedAt, sessionDeletedAt, neighborDeletedAt *time.Time
-	if err := pool.QueryRow(ctx, `SELECT desired_runtime_state FROM workflows WHERE id = $1`, fixture.workflowID).Scan(&collectedRuntime); err != nil {
-		t.Fatal(err)
-	}
-	if err := pool.QueryRow(ctx, `SELECT status, state_deleted_at FROM agent_participants WHERE id = $1`, fixture.assignmentID).Scan(&assignmentStatus, &assignmentDeletedAt); err != nil {
+	collectedGeneration, _ = retentionGenerationState(t, pool, ctx, fixture.owner)
+	if err := pool.QueryRow(ctx, `SELECT state_deleted_at FROM agent_participants WHERE id = $1`, fixture.assignmentID).Scan(&assignmentDeletedAt); err != nil {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT status, state_deleted_at FROM agent_sessions WHERE id = $1`, fixture.sessionID).Scan(&sessionStatus, &sessionDeletedAt); err != nil {
@@ -65,24 +57,21 @@ func TestAssignmentRetentionWorkerWaitsForDeadlineAndLeavesNeighboringAssignment
 	if err := pool.QueryRow(ctx, `SELECT state_deleted_at FROM agent_participants WHERE id = $1`, neighbor.assignmentID).Scan(&neighborDeletedAt); err != nil {
 		t.Fatal(err)
 	}
-	if collectedRuntime != "COLLECTED" || assignmentStatus != "COMPLETED" || assignmentDeletedAt == nil ||
+	if collectedGeneration != "COLLECTED" || assignmentDeletedAt == nil ||
 		sessionStatus != "DELETED" || sessionDeletedAt == nil || neighborDeletedAt != nil {
-		t.Errorf("collection = runtime %s, Assignment %s/%v, Session %s/%v, neighbor deleted %v",
-			collectedRuntime, assignmentStatus, assignmentDeletedAt, sessionStatus, sessionDeletedAt, neighborDeletedAt)
+		t.Errorf("collection = generation %s, Participant %v, Session %s/%v, neighbor deleted %v",
+			collectedGeneration, assignmentDeletedAt, sessionStatus, sessionDeletedAt, neighborDeletedAt)
 	}
 }
 
-func TestAssignmentRetentionWorkerTerminallyHandsOffLegacyInvalidTargets(t *testing.T) {
+func TestParticipantRetentionWorkerTerminallyFailsNonCanonicalTargets(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSessionWithRuntimeStatePaths(t, pool, 66, "legacy/assignment-state", "legacy/session-state")
-	prepareClosableFixture(t, pool, fixture)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
 	observedAt := time.Now().UTC().Add(-time.Hour)
-	closeAndSettleWithoutTurn(t, databases[0], pool, ctx, fixture, 66,
-		"71000000-0000-4000-8000-000000000661", "worker-invalid", "worker-invalid-retention",
-		observedAt, observedAt.Add(time.Minute))
+	scheduleRetention(t, databases[0], ctx, fixture.owner, "worker-invalid-retention", observedAt.Add(time.Minute))
 	cleaner := &integrationRetentionCleaner{}
 	worker := newIntegrationRetentionWorker(t, databases[0], cleaner, "invalid-target-worker")
 
@@ -100,51 +89,46 @@ func TestAssignmentRetentionWorkerTerminallyHandsOffLegacyInvalidTargets(t *test
 
 	var generationStatus, jobStatus, attemptStatus string
 	var attemptRetryable, authorizationAbsent bool
-	var handoffs int
 	if err := pool.QueryRow(ctx, `
 SELECT generation.status, job.status, attempt.status, attempt.retryable,
        generation.authorized_attempt_number IS NULL
            AND generation.authorized_lease_owner IS NULL
            AND generation.authorized_lease_token IS NULL
-           AND generation.authorized_at IS NULL,
-       (SELECT count(*) FROM jobs AS handoff
-        WHERE handoff.workflow_id = generation.workflow_id
-          AND handoff.kind = 'PUBLISH_HUMAN_HANDOFF'
-          AND handoff.payload->>'reason' = 'assignment_collection_invalid_targets')
-FROM assignment_retention_generations AS generation
+           AND generation.authorized_at IS NULL
+FROM participant_retention_generations AS generation
 JOIN jobs AS job ON job.id = generation.collection_job_id
 JOIN job_attempts AS attempt ON attempt.job_id = job.id
-	WHERE generation.workflow_id = $1`, fixture.workflowID).Scan(
-		&generationStatus, &jobStatus, &attemptStatus, &attemptRetryable, &authorizationAbsent, &handoffs); err != nil {
+	WHERE generation.owner_id = $1`, fixture.owner.ID).Scan(
+		&generationStatus, &jobStatus, &attemptStatus, &attemptRetryable, &authorizationAbsent); err != nil {
 		t.Fatal(err)
 	}
 	if generationStatus != "SCHEDULED" || jobStatus != string(store.JobFailed) ||
-		attemptStatus != "FAILED" || attemptRetryable || !authorizationAbsent || handoffs != 1 {
-		t.Fatalf("invalid target outcome = generation %s authorized %t, Job %s, attempt %s retryable %t, handoffs %d",
-			generationStatus, !authorizationAbsent, jobStatus, attemptStatus, attemptRetryable, handoffs)
+		attemptStatus != "FAILED" || attemptRetryable || !authorizationAbsent {
+		t.Fatalf("invalid target outcome = generation %s authorized %t, Job %s, attempt %s retryable %t",
+			generationStatus, !authorizationAbsent, jobStatus, attemptStatus, attemptRetryable)
 	}
 }
 
-func TestAssignmentRetentionWorkerTerminallyHandsOffDurablyInvalidTargets(t *testing.T) {
+func TestParticipantRetentionWorkerTerminallyFailsDurablyInvalidTargets(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		mutate func(*testing.T, context.Context, *pgxpool.Pool, agentFixture, string, string)
 	}{
 		{name: "cross-Assignment Session target", mutate: func(t *testing.T, ctx context.Context, pool *pgxpool.Pool, fixture agentFixture, _ string, secondSessionID string) {
 			if _, err := pool.Exec(ctx, `
-UPDATE assignment_retention_targets
-SET assignment_id = $2, runtime_state_path = $3
+UPDATE participant_retention_targets
+SET agent_participant_id = $2, runtime_state_path = $3
 WHERE session_id = $1`, secondSessionID, fixture.assignmentID, canonicalRuntimePath(fixture.assignmentID)); err != nil {
 				t.Fatalf("cross-wire Session target: %v", err)
 			}
 		}},
 		{name: "omitted Session target", mutate: func(t *testing.T, ctx context.Context, pool *pgxpool.Pool, fixture agentFixture, _, _ string) {
-			if _, err := pool.Exec(ctx, `DELETE FROM assignment_retention_targets WHERE session_id = $1`, fixture.sessionID); err != nil {
+			if _, err := pool.Exec(ctx, `DELETE FROM participant_retention_targets WHERE session_id = $1`, fixture.sessionID); err != nil {
 				t.Fatalf("omit Session target: %v", err)
 			}
 		}},
 		{name: "omitted Assignment targets", mutate: func(t *testing.T, ctx context.Context, pool *pgxpool.Pool, _ agentFixture, secondAssignmentID, _ string) {
-			if _, err := pool.Exec(ctx, `DELETE FROM assignment_retention_targets WHERE assignment_id = $1`, secondAssignmentID); err != nil {
+			if _, err := pool.Exec(ctx, `DELETE FROM participant_retention_targets WHERE agent_participant_id = $1`, secondAssignmentID); err != nil {
 				t.Fatalf("omit Assignment targets: %v", err)
 			}
 		}},
@@ -157,16 +141,12 @@ WHERE session_id = $1`, secondSessionID, fixture.assignmentID, canonicalRuntimeP
 		t.Run(test.name, func(t *testing.T) {
 			databases, pool := openPhaseFiveStores(t, 1)
 			fixture := seedAgentSession(t, pool, 67)
-			makeFixtureRuntimePathCanonical(t, pool, fixture)
-			secondAssignmentID, secondSessionID := addRetainedFixtureAssignment(t, pool, fixture, 67)
-			prepareClosableFixture(t, pool, fixture)
+			secondAssignmentID, secondSessionID := addOwnerParticipant(t, pool, fixture, 67)
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 
 			observedAt := time.Now().UTC().Add(-time.Hour)
-			closeAndSettleWithoutTurn(t, databases[0], pool, ctx, fixture, 67,
-				"71000000-0000-4000-8000-000000000671", "worker-durable-invalid", "worker-durable-invalid-retention",
-				observedAt, observedAt.Add(time.Minute))
+			scheduleRetention(t, databases[0], ctx, fixture.owner, "worker-durable-invalid-retention", observedAt.Add(time.Minute))
 			test.mutate(t, ctx, pool, fixture, secondAssignmentID, secondSessionID)
 			cleaner := &integrationRetentionCleaner{}
 			worker := newIntegrationRetentionWorker(t, databases[0], cleaner, "durable-invalid-target-worker")
@@ -184,44 +164,35 @@ WHERE session_id = $1`, secondSessionID, fixture.assignmentID, canonicalRuntimeP
 
 			var generationStatus, jobStatus string
 			var authorizationAbsent bool
-			var handoffs int
 			if err := pool.QueryRow(ctx, `
 SELECT generation.status, job.status,
        generation.authorized_attempt_number IS NULL
            AND generation.authorized_lease_owner IS NULL
            AND generation.authorized_lease_token IS NULL
-           AND generation.authorized_at IS NULL,
-       (SELECT count(*) FROM jobs AS handoff
-        WHERE handoff.workflow_id = generation.workflow_id
-          AND handoff.kind = 'PUBLISH_HUMAN_HANDOFF'
-          AND handoff.payload->>'reason' = 'assignment_collection_invalid_targets')
-FROM assignment_retention_generations AS generation
+           AND generation.authorized_at IS NULL
+FROM participant_retention_generations AS generation
 JOIN jobs AS job ON job.id = generation.collection_job_id
-WHERE generation.workflow_id = $1`, fixture.workflowID).Scan(
-				&generationStatus, &jobStatus, &authorizationAbsent, &handoffs); err != nil {
+WHERE generation.owner_id = $1`, fixture.owner.ID).Scan(
+				&generationStatus, &jobStatus, &authorizationAbsent); err != nil {
 				t.Fatal(err)
 			}
-			if generationStatus != "SCHEDULED" || jobStatus != string(store.JobFailed) || !authorizationAbsent || handoffs != 1 {
-				t.Fatalf("invalid durable target outcome = generation %s authorized %t, Job %s, handoffs %d",
-					generationStatus, !authorizationAbsent, jobStatus, handoffs)
+			if generationStatus != "SCHEDULED" || jobStatus != string(store.JobFailed) || !authorizationAbsent {
+				t.Fatalf("invalid durable target outcome = generation %s authorized %t, Job %s",
+					generationStatus, !authorizationAbsent, jobStatus)
 			}
 		})
 	}
 }
 
-func TestAssignmentRetentionWorkerRetriesPartialCleanupIdempotentlyAcrossLeaseAttempts(t *testing.T) {
+func TestParticipantRetentionWorkerRetriesPartialCleanupIdempotentlyAcrossLeaseAttempts(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 2)
 	fixture := seedAgentSession(t, pool, 63)
-	makeFixtureRuntimePathCanonical(t, pool, fixture)
-	secondAssignmentID, secondSessionID := addRetainedFixtureAssignment(t, pool, fixture, 63)
-	prepareClosableFixture(t, pool, fixture)
+	secondAssignmentID, secondSessionID := addOwnerParticipant(t, pool, fixture, 63)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
 	observedAt := time.Now().UTC().Add(-time.Hour)
-	closeAndSettleWithoutTurn(t, databases[0], pool, ctx, fixture, 63,
-		"71000000-0000-4000-8000-000000000631", "worker-partial", "worker-partial-retention",
-		observedAt, observedAt.Add(time.Minute))
+	scheduleRetention(t, databases[0], ctx, fixture.owner, "worker-partial-retention", observedAt.Add(time.Minute))
 	cleanupFailure := errors.New("runtime-state volume temporarily unavailable")
 	cleaner := &integrationRetentionCleaner{results: []error{nil, cleanupFailure}}
 	firstWorker := newIntegrationRetentionWorker(t, databases[0], cleaner, "partial-worker-one")
@@ -232,10 +203,10 @@ func TestAssignmentRetentionWorkerRetriesPartialCleanupIdempotentlyAcrossLeaseAt
 	}
 	var jobStatus, generationStatus string
 	var firstDeletedAt, secondDeletedAt *time.Time
-	if err := pool.QueryRow(ctx, `SELECT status FROM jobs WHERE workflow_id = $1 AND kind = 'COLLECT_ASSIGNMENTS'`, fixture.workflowID).Scan(&jobStatus); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT job.status FROM participant_retention_generations AS generation JOIN jobs AS job ON job.id = generation.collection_job_id WHERE generation.owner_id = $1`, fixture.owner.ID).Scan(&jobStatus); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRow(ctx, `SELECT status FROM assignment_retention_generations WHERE workflow_id = $1`, fixture.workflowID).Scan(&generationStatus); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT status FROM participant_retention_generations WHERE owner_id = $1`, fixture.owner.ID).Scan(&generationStatus); err != nil {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT state_deleted_at FROM agent_participants WHERE id = $1`, fixture.assignmentID).Scan(&firstDeletedAt); err != nil {
@@ -266,10 +237,10 @@ func TestAssignmentRetentionWorkerRetriesPartialCleanupIdempotentlyAcrossLeaseAt
 	var attempts, assignments, sessions int
 	if err := pool.QueryRow(ctx, `
 SELECT (SELECT count(*) FROM job_attempts AS attempt JOIN jobs AS job ON job.id = attempt.job_id
-        WHERE job.workflow_id = $1 AND job.kind = 'COLLECT_ASSIGNMENTS'),
-       (SELECT count(*) FROM agent_participants WHERE workflow_id = $1),
+        WHERE job.retention_generation_id IN (SELECT id FROM participant_retention_generations WHERE owner_id = $1)),
+       (SELECT count(*) FROM agent_participants WHERE owner_id = $1),
        (SELECT count(*) FROM agent_sessions WHERE agent_participant_id IN ($2, $3))`,
-		fixture.workflowID, fixture.assignmentID, secondAssignmentID).Scan(&attempts, &assignments, &sessions); err != nil {
+		fixture.owner.ID, fixture.assignmentID, secondAssignmentID).Scan(&attempts, &assignments, &sessions); err != nil {
 		t.Fatal(err)
 	}
 	var firstSessionDeletedAt, secondSessionDeletedAt *time.Time
@@ -285,18 +256,14 @@ SELECT (SELECT count(*) FROM job_attempts AS attempt JOIN jobs AS job ON job.id 
 	}
 }
 
-func TestAssignmentRetentionWorkerExhaustionPublishesOnceAndContinuesUntilCollected(t *testing.T) {
+func TestParticipantRetentionWorkerContinuesAuthorizedCollectionAfterExhaustion(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 64)
-	makeFixtureRuntimePathCanonical(t, pool, fixture)
-	prepareClosableFixture(t, pool, fixture)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
 	observedAt := time.Now().UTC().Add(-time.Hour)
-	closeAndSettleWithoutTurn(t, databases[0], pool, ctx, fixture, 64,
-		"71000000-0000-4000-8000-000000000641", "worker-exhaustion", "worker-exhaustion-retention",
-		observedAt, observedAt.Add(time.Minute))
+	scheduleRetention(t, databases[0], ctx, fixture.owner, "worker-exhaustion-retention", observedAt.Add(time.Minute))
 	cleanupFailure := errors.New("runtime-state cleanup unavailable")
 	cleaner := &integrationRetentionCleaner{results: []error{cleanupFailure, cleanupFailure, cleanupFailure}}
 	worker := newIntegrationRetentionWorker(t, databases[0], cleaner, "exhaustion-worker")
@@ -312,46 +279,39 @@ func TestAssignmentRetentionWorkerExhaustionPublishesOnceAndContinuesUntilCollec
 		t.Fatalf("ProcessNext() after exhaustion = (%t, %v), want successful continuation", processed, err)
 	}
 
-	var jobStatus, generationStatus, assignmentStatus, sessionStatus string
+	var jobStatus, generationStatus, sessionStatus string
 	var assignmentDeletedAt, sessionDeletedAt *time.Time
-	var attempts, handoffs int
-	if err := pool.QueryRow(ctx, `SELECT status FROM jobs WHERE workflow_id = $1 AND kind = 'COLLECT_ASSIGNMENTS'`, fixture.workflowID).Scan(&jobStatus); err != nil {
+	var attempts int
+	if err := pool.QueryRow(ctx, `SELECT job.status FROM participant_retention_generations AS generation JOIN jobs AS job ON job.id = generation.collection_job_id WHERE generation.owner_id = $1`, fixture.owner.ID).Scan(&jobStatus); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRow(ctx, `SELECT status FROM assignment_retention_generations WHERE workflow_id = $1`, fixture.workflowID).Scan(&generationStatus); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT status FROM participant_retention_generations WHERE owner_id = $1`, fixture.owner.ID).Scan(&generationStatus); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRow(ctx, `SELECT status, state_deleted_at FROM agent_participants WHERE id = $1`, fixture.assignmentID).Scan(&assignmentStatus, &assignmentDeletedAt); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT state_deleted_at FROM agent_participants WHERE id = $1`, fixture.assignmentID).Scan(&assignmentDeletedAt); err != nil {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT status, state_deleted_at FROM agent_sessions WHERE id = $1`, fixture.sessionID).Scan(&sessionStatus, &sessionDeletedAt); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM job_attempts AS attempt JOIN jobs AS job ON job.id = attempt.job_id WHERE job.workflow_id = $1 AND job.kind = 'COLLECT_ASSIGNMENTS'`, fixture.workflowID).Scan(&attempts); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM job_attempts AS attempt JOIN jobs AS job ON job.id = attempt.job_id WHERE job.retention_generation_id IN (SELECT id FROM participant_retention_generations WHERE owner_id = $1)`, fixture.owner.ID).Scan(&attempts); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE workflow_id = $1 AND kind = 'PUBLISH_HUMAN_HANDOFF' AND payload->>'reason' = 'assignment_collection_exhausted'`, fixture.workflowID).Scan(&handoffs); err != nil {
-		t.Fatal(err)
-	}
-	if jobStatus != "SUCCEEDED" || generationStatus != "COLLECTED" || attempts != 4 || handoffs != 1 ||
-		assignmentStatus != "COMPLETED" || sessionStatus != "DELETED" || assignmentDeletedAt == nil || sessionDeletedAt == nil {
-		t.Errorf("continued collection = Job %s, generation %s, attempts %d, handoffs %d, Assignment %s/%v, Session %s/%v",
-			jobStatus, generationStatus, attempts, handoffs, assignmentStatus, assignmentDeletedAt, sessionStatus, sessionDeletedAt)
+	if jobStatus != "SUCCEEDED" || generationStatus != "COLLECTED" || attempts != 4 ||
+		sessionStatus != "DELETED" || assignmentDeletedAt == nil || sessionDeletedAt == nil {
+		t.Errorf("continued collection = Job %s, generation %s, attempts %d, Participant %v, Session %s/%v",
+			jobStatus, generationStatus, attempts, assignmentDeletedAt, sessionStatus, sessionDeletedAt)
 	}
 }
 
-func TestAssignmentRetentionFinalAttemptCrashAfterDeletionContinuesToFinalize(t *testing.T) {
+func TestParticipantRetentionFinalAttemptCrashAfterDeletionContinuesToFinalize(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 65)
-	makeFixtureRuntimePathCanonical(t, pool, fixture)
-	prepareClosableFixture(t, pool, fixture)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
 	observedAt := time.Now().UTC().Add(-time.Hour)
-	closeAndSettleWithoutTurn(t, databases[0], pool, ctx, fixture, 65,
-		"71000000-0000-4000-8000-000000000651", "worker-final-crash", "worker-final-crash-retention",
-		observedAt, observedAt.Add(time.Minute))
+	scheduleRetention(t, databases[0], ctx, fixture.owner, "worker-final-crash-retention", observedAt.Add(time.Minute))
 	cleanupFailure := errors.New("runtime-state cleanup temporarily unavailable")
 	cleaner := &integrationRetentionCleaner{results: []error{cleanupFailure, cleanupFailure}}
 	worker := newIntegrationRetentionWorker(t, databases[0], cleaner, "final-crash-worker")
@@ -362,18 +322,18 @@ func TestAssignmentRetentionFinalAttemptCrashAfterDeletionContinuesToFinalize(t 
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	crashedLease, err := databases[0].ClaimJobKind(ctx, store.WorkflowActionQueue, store.CollectAssignmentsJobKind, "crashed-final-attempt", 50*time.Millisecond)
-	if err != nil || crashedLease == nil || crashedLease.Attempt != 3 {
-		t.Fatalf("claim final attempt = (%#v, %v)", crashedLease, err)
+	crashed, claimed, err := databases[0].ParticipantCollections().ClaimCollection(ctx, "crashed-final-attempt", 50*time.Millisecond)
+	if err != nil || !claimed {
+		t.Fatalf("claim final attempt = (%v, %t, %v)", crashed, claimed, err)
 	}
-	authorization, err := databases[0].AuthorizeAssignmentCollection(ctx, *crashedLease)
+	authorized, err := crashed.Authorize(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := cleaner.CollectParticipant(ctx, fixture.assignmentID); err != nil {
 		t.Fatalf("simulate final-attempt physical deletion: %v", err)
 	}
-	if len(authorization.Targets) == 0 {
+	if len(authorized) == 0 {
 		t.Fatal("final attempt had no authorized cleanup targets")
 	}
 	time.Sleep(75 * time.Millisecond)
@@ -387,29 +347,26 @@ func TestAssignmentRetentionFinalAttemptCrashAfterDeletionContinuesToFinalize(t 
 	}
 
 	var generationStatus, jobStatus string
-	var attempts, handoffs int
+	var attempts int
 	if err := pool.QueryRow(ctx, `
 SELECT generation.status, job.status
-FROM assignment_retention_generations AS generation
+FROM participant_retention_generations AS generation
 JOIN jobs AS job ON job.id = generation.collection_job_id
-WHERE generation.workflow_id = $1`, fixture.workflowID).Scan(&generationStatus, &jobStatus); err != nil {
+WHERE generation.owner_id = $1`, fixture.owner.ID).Scan(&generationStatus, &jobStatus); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM job_attempts AS attempt JOIN jobs AS job ON job.id = attempt.job_id WHERE job.workflow_id = $1 AND job.kind = 'COLLECT_ASSIGNMENTS'`, fixture.workflowID).Scan(&attempts); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM job_attempts AS attempt JOIN jobs AS job ON job.id = attempt.job_id WHERE job.retention_generation_id IN (SELECT id FROM participant_retention_generations WHERE owner_id = $1)`, fixture.owner.ID).Scan(&attempts); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE workflow_id = $1 AND kind = 'PUBLISH_HUMAN_HANDOFF' AND payload->>'reason' = 'assignment_collection_exhausted'`, fixture.workflowID).Scan(&handoffs); err != nil {
-		t.Fatal(err)
-	}
-	if generationStatus != "COLLECTED" || jobStatus != string(store.JobSucceeded) || attempts != 4 || handoffs != 1 || len(cleaner.callsSnapshot()) != 4 {
-		t.Fatalf("post-crash collection = generation %s, Job %s, attempts %d, handoffs %d, cleanup calls %d",
-			generationStatus, jobStatus, attempts, handoffs, len(cleaner.callsSnapshot()))
+	if generationStatus != "COLLECTED" || jobStatus != string(store.JobSucceeded) || attempts != 4 || len(cleaner.callsSnapshot()) != 4 {
+		t.Fatalf("post-crash collection = generation %s, Job %s, attempts %d, cleanup calls %d",
+			generationStatus, jobStatus, attempts, len(cleaner.callsSnapshot()))
 	}
 }
 
 func newIntegrationRetentionWorker(t *testing.T, database *store.Store, cleaner *integrationRetentionCleaner, owner string) *retention.Worker {
 	t.Helper()
-	worker, err := retention.NewWorker(assignmentcollection.Bind(database), cleaner, retention.WorkerConfig{
+	worker, err := retention.NewWorker(database.ParticipantCollections(), cleaner, retention.WorkerConfig{
 		ClaimOwner: owner, LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Microsecond,
 	})
@@ -417,47 +374,6 @@ func newIntegrationRetentionWorker(t *testing.T, database *store.Store, cleaner 
 		t.Fatalf("NewWorker() error = %v", err)
 	}
 	return worker
-}
-
-func makeFixtureRuntimePathCanonical(t *testing.T, pool *pgxpool.Pool, fixture agentFixture) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	path := canonicalRuntimePath(fixture.assignmentID)
-	if _, err := pool.Exec(ctx, `UPDATE agent_sessions SET runtime_state_path = $2 WHERE id = $1`, fixture.sessionID, path); err != nil {
-		t.Fatalf("make fixture runtime path canonical: %v", err)
-	}
-}
-
-func addRetainedFixtureAssignment(t *testing.T, pool *pgxpool.Pool, fixture agentFixture, number int) (string, string) {
-	t.Helper()
-	assignmentID := fmt.Sprintf("49000000-0000-4000-8000-%012d", number*10+5)
-	sessionID := fmt.Sprintf("49000000-0000-4000-8000-%012d", number*10+6)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if _, err := pool.Exec(ctx, `
-INSERT INTO agent_participants (
-    id, workflow_id, role, status, agent_profile_name, runtime_profile_name,
-    runtime_profile_version, runtime_profile_content_sha256, runtime_image_digest, runtime_state_path
-)
-VALUES ($1, $2, 'REVIEWER', 'ACTIVE', 'reviewer', 'pi-rpc', 'v2', repeat('a', 64), 'sha256:test', $3)`,
-		assignmentID, fixture.workflowID, canonicalRuntimePath(assignmentID)); err != nil {
-		t.Fatalf("add retained fixture Assignment: %v", err)
-	}
-	if _, err := pool.Exec(ctx, `
-INSERT INTO agent_sessions (
-    id, agent_participant_id, session_number, runtime_session_id, runtime_profile_name,
-    runtime_profile_version, runtime_profile_content_sha256, runtime_image_digest, runtime_state_path, status, runtime_capabilities
-)
-VALUES ($1, $2, 1, $3, 'pi-rpc', 'v2', repeat('a', 64), 'sha256:test', $4, 'ACTIVE', '{"history_replay":true,"session_continuation":true,"state_format":"pi-session/v3"}')`,
-		sessionID, assignmentID, sessionID, canonicalRuntimePath(assignmentID)); err != nil {
-		t.Fatalf("add retained fixture Agent Session: %v", err)
-	}
-	return assignmentID, sessionID
-}
-
-func canonicalRuntimePath(assignmentID string) string {
-	return "assignment-" + assignmentID + "/runtime-state"
 }
 
 type integrationCleanupCall struct {

@@ -11,55 +11,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
-
-func TestDurableObservationsExcludeScheduledAndClaimedWork(t *testing.T) {
-	databases, pool := openPhaseFiveStores(t, 2)
-	ctx := context.Background()
-	state, err := databases[0].ObserveDurableState(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if state.ActiveTurns != 0 || state.UnresolvedMutations != 0 || len(state.Workflows) != 0 {
-		t.Fatalf("nonempty state: %+v", state)
-	}
-	for _, key := range []string{"due", "scheduled", "cancelled"} {
-		insertJob(t, pool, ctx, jobSeed{Queue: store.LabelProvisioningQueue, Kind: store.ProvisionManagedLabelsJobKind, MaxAttempts: 3, Payload: json.RawMessage(`{}`), IdempotencyKey: key})
-	}
-	if _, err := pool.Exec(ctx, `UPDATE jobs SET available_at = clock_timestamp() + CASE WHEN idempotency_key = 'scheduled' THEN interval '1 hour' ELSE interval '-10 minutes' END`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE jobs SET status = 'CANCELLED' WHERE idempotency_key = 'cancelled'`); err != nil {
-		t.Fatal(err)
-	}
-	for _, database := range databases { // Fresh process/store reads the same durable state.
-		state, err = database.ObserveDurableState(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		pending := state.Pending["label_provisioning"]
-		if pending.Count != 1 || pending.OldestSeconds < 599 || pending.OldestSeconds > 610 {
-			t.Fatalf("pending: %+v", pending)
-		}
-	}
-	claim, err := databases[0].ClaimJobKind(ctx, store.LabelProvisioningQueue, store.ProvisionManagedLabelsJobKind, "observer-test", time.Minute)
-	if err != nil || claim == nil {
-		t.Fatalf("claim: %v", err)
-	}
-	state, err = databases[0].ObserveDurableState(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if state.Pending["label_provisioning"].Count != 0 || state.Pending["label_provisioning"].OldestSeconds != 0 {
-		t.Fatal("claimed/future work counted")
-	}
-	cancelled, cancel := context.WithCancel(ctx)
-	cancel()
-	if _, err := databases[0].ObserveDurableState(cancelled); err == nil {
-		t.Fatal("failed observation reported as healthy")
-	}
-}
 
 func TestDurableObservationsTrackExecutionAndUnknownMutations(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
@@ -221,54 +173,12 @@ func TestDurableObservationsWaitForCleanupBeforeMutationRecovery(t *testing.T) {
 	}
 }
 
-func TestDurableObservationsExposeScheduledCorroborationAsActiveNotPending(t *testing.T) {
-	databases, pool := openPhaseFiveStores(t, 1)
-	database := databases[0]
-	ctx := context.Background()
-	_, lease, proposal := prepareOpenSettlementTurn(t, database, pool, ctx, 902, workflow.RoleDeveloper, "review-head")
-	mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{
-		OperationID: "observation-checkpoint", ToolName: "request_review", Request: json.RawMessage(`{"operation_id":"observation-checkpoint","summary":"ready"}`),
-		ExternalService: "omnigrex", ExpectedSHA: proposal.HeadSHA,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := database.StartMutation(ctx, lease, mutation.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := database.CompleteMutation(ctx, lease, mutation.ID, json.RawMessage(`{"outcome":"REVIEW_REQUESTED"}`)); err != nil {
-		t.Fatal(err)
-	}
-	if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, lease, "completed", ""); err != nil {
-		t.Fatal(err)
-	}
-	checkpoint, err := handLiveTurnToCorroboration(t, database, ctx, lease, mutation.ID, json.RawMessage(`{"admitted":true,"status":"completed"}`), "", "transient_transport")
-	if err != nil {
-		t.Fatal(err)
-	}
-	state, err := database.ObserveDurableState(ctx)
-	if err != nil || state.ActiveTurns != 1 || state.Pending["corroboration"].Count != 1 || state.UnresolvedMutations != 0 {
-		t.Fatalf("corroboration: %+v, %v", state, err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE jobs SET available_at = clock_timestamp() + interval '1 hour' WHERE id = $1`, checkpoint.VerificationJobID); err != nil {
-		t.Fatal(err)
-	}
-	state, err = database.ObserveDurableState(ctx)
-	if err != nil || state.ActiveTurns != 1 || state.Pending["corroboration"].Count != 0 {
-		t.Fatalf("scheduled corroboration: %+v, %v", state, err)
-	}
-}
-
 func TestDurableObservationQueryPlanWithRetainedHistory(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
 	ctx := context.Background()
 	fixture := seedAgentSession(t, pool, 904)
 	turn, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, fixture.turnSpec())
 	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `INSERT INTO workflows (id, repository_id, repository_owner, repository_name, issue_id, issue_number, status)
-SELECT gen_random_uuid(), 1, 'owner', 'repo', item, item, 'CLOSED' FROM generate_series(1, 20000) item`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO jobs (id, queue, kind, status, max_attempts, completed_at)
@@ -326,31 +236,4 @@ SELECT delivery_id, '{}'::jsonb, 'PENDING', received_at FROM deliveries WHERE st
 		t.Fatal(err)
 	}
 	t.Logf("aggregate plan with 20,000 retained rows in each history table: %s", plan)
-}
-
-func TestDurableObservationsPreparationRevisionAndWebhookDelay(t *testing.T) {
-	databases, pool := openPhaseFiveStores(t, 1)
-	database := databases[0]
-	ctx := context.Background()
-	application := triggerPreparationWorkflow(t, database, ctx, "99000000-0000-4000-8000-000000000001", "99000000-0000-4000-8000-000000000002")
-	state, err := database.ObserveDurableState(ctx)
-	if err != nil || state.Pending["preparation"].Count != 1 {
-		t.Fatalf("eligible preparation: %+v, %v", state, err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE workflows SET state_revision = state_revision + 1 WHERE id = $1`, application.WorkflowID); err != nil {
-		t.Fatal(err)
-	}
-	state, err = database.ObserveDurableState(ctx)
-	if err != nil || state.Pending["preparation"].Count != 0 {
-		t.Fatalf("obsolete revision: %+v, %v", state, err)
-	}
-	if _, err := pool.Exec(ctx, `INSERT INTO webhook_deliveries (delivery_id, event_name, payload, status, received_at, retry_at)
-VALUES (gen_random_uuid(), 'push', '{}'::bytea, 'PENDING', clock_timestamp() - interval '1 hour', clock_timestamp() + interval '1 hour'),
-       (gen_random_uuid(), 'push', '{}'::bytea, 'PENDING', clock_timestamp() - interval '1 hour', clock_timestamp() - interval '10 seconds')`); err != nil {
-		t.Fatal(err)
-	}
-	state, err = database.ObserveDurableState(ctx)
-	if err != nil || state.Pending["webhooks"].Count != 1 || state.Pending["webhooks"].OldestSeconds < 9 || state.Pending["webhooks"].OldestSeconds > 20 {
-		t.Fatalf("webhook retry age: %+v, %v", state, err)
-	}
 }

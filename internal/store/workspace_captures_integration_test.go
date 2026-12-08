@@ -314,13 +314,12 @@ func workspaceLedgerFixture(t *testing.T, database *store.Store, pool *pgxpool.P
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, err := database.GetAgentTurnExecutionContext(ctx, lease)
+	_, bound, err := database.BindTurnExecution(ctx, lease)
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := execution.Key{AssignmentID: current.Participant.ID, AgentSessionID: current.Session.ID, AgentTurnID: current.Turn.ID,
-		ExecutionEpoch: current.Turn.ExecutionEpoch, RuntimeProfileName: current.Participant.RuntimeProfileName,
-		RuntimeProfileVersion: current.Participant.RuntimeProfileVersion}
+	key := lease.ExecutionKey()
+	key.RuntimeProfileName, key.RuntimeProfileVersion = bound.Runtime.Name, bound.Runtime.Version
 	return execution.CaptureRef{Request: execution.CaptureRequest{
 		Workspace:   execution.WorkspaceRef{Key: key, Seed: "seed revision"},
 		OperationID: "github:publish:operation with spaces/and:punctuation", Purpose: execution.PublicationCapture,

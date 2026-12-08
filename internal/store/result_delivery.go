@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,11 +17,6 @@ var (
 	_ turnexecution.ResultDeliveries = (*Store)(nil)
 	_ turnexecution.ResultDelivery   = (*agentTurnResultDelivery)(nil)
 )
-
-// ErrLegacyResultConsumption reports a neutral acknowledgment of a legacy
-// result: the legacy consumer commits its settlement, terminal corroboration
-// hand-off, or recovery policy together with the consumption receipt.
-var ErrLegacyResultConsumption = errors.New("a legacy result is consumed by its settlement transaction")
 
 // ResultDeliveries returns the Store as the result-ready delivery of every
 // registered route.
@@ -119,41 +113,12 @@ func publishedResult(requestID string, result AgentTurnResult) turnexecution.Pub
 	return published
 }
 
-// AgentTurnResultDeliveryLease returns the result-ready job lease of a
-// delivery claimed from this Store. The legacy consumer fences its reads and
-// its consumption transaction with it; its settlement, terminal corroboration
-// hand-off, or recovery policy records the consumption receipt atomically.
-func (store *Store) AgentTurnResultDeliveryLease(delivery turnexecution.ResultDelivery) (JobLease, error) {
-	claimed, ok := delivery.(*agentTurnResultDelivery)
-	if !ok || claimed.store != store {
-		return JobLease{}, fmt.Errorf("%w: the delivery was not claimed from this Store", ErrJobLeaseLost)
-	}
-	return claimed.lease, nil
-}
-
-// AgentTurnResultDeliveryRelease reports how Release ended a delivery
-// claimed from this Store; it is zero until Release succeeded. The legacy
-// consumer treats a release while Issue closure owns the Turn as a durable
-// wait, not a delivery failure.
-func (store *Store) AgentTurnResultDeliveryRelease(delivery turnexecution.ResultDelivery) (AgentTurnResultDeliveryAcknowledgement, error) {
-	claimed, ok := delivery.(*agentTurnResultDelivery)
-	if !ok || claimed.store != store {
-		return AgentTurnResultDeliveryAcknowledgement{}, fmt.Errorf("%w: the delivery was not claimed from this Store", ErrJobLeaseLost)
-	}
-	claimed.mutex.Lock()
-	defer claimed.mutex.Unlock()
-	return claimed.released, nil
-}
-
 // agentTurnResultDelivery is one claimed delivery attempt bound to its
 // result-ready job lease.
 type agentTurnResultDelivery struct {
 	store  *Store
 	lease  JobLease
 	result turnexecution.PublishedResult
-
-	mutex    sync.Mutex
-	released AgentTurnResultDeliveryAcknowledgement
 }
 
 func (delivery *agentTurnResultDelivery) Result() turnexecution.PublishedResult {
@@ -170,23 +135,13 @@ func (delivery *agentTurnResultDelivery) Release(ctx context.Context, cause erro
 	if cause == nil {
 		cause = errors.New("result delivery released")
 	}
-	acknowledgement, err := delivery.store.AcknowledgeAgentTurnResultDeliveryFailure(ctx, delivery.lease, cause, retryDelay)
-	if err != nil {
-		return deliveryAuthorityError(err)
-	}
-	delivery.mutex.Lock()
-	delivery.released = acknowledgement
-	delivery.mutex.Unlock()
-	return nil
+	return deliveryAuthorityError(delivery.store.acknowledgeAgentTurnResultDeliveryFailure(ctx, delivery.lease, cause, retryDelay))
 }
 
-// Acknowledge implements turnexecution.ResultDelivery for every non-legacy
-// route. Under the exact delivery lease it records the receipt, ends
-// delivery, and finishes the Turn, so its Session admits the next request.
+// Acknowledge implements turnexecution.ResultDelivery. Under the exact
+// delivery lease it records the receipt, ends delivery, and finishes the
+// Turn, so its Session admits the next request.
 func (delivery *agentTurnResultDelivery) Acknowledge(ctx context.Context, receipt turnexecution.ConsumptionReceipt) error {
-	if delivery.result.Route == turnexecution.ResultRoute(LegacyAgentTurnResultRoute) {
-		return ErrLegacyResultConsumption
-	}
 	return deliveryAuthorityError(delivery.store.acknowledgeAgentTurnResult(ctx, delivery.lease, receipt.ID))
 }
 
@@ -209,9 +164,6 @@ func (store *Store) acknowledgeAgentTurnResult(ctx context.Context, lease JobLea
 	delivery, err := lockAgentTurnResultDeliveryTx(ctx, tx, lease)
 	if err != nil {
 		return err
-	}
-	if delivery.result.Route == LegacyAgentTurnResultRoute {
-		return ErrLegacyResultConsumption
 	}
 	if delivery.result.recovered() {
 		err = settleConsumedRecoveredAgentTurnTx(ctx, tx, delivery)
@@ -294,7 +246,7 @@ WHERE id = $1 AND execution_epoch = $2 AND control_revision = $3
 }
 
 // settleConsumedRecoveredAgentTurnTx settles the recovery of a Turn whose
-// recovered result was consumed, without any Workflow policy.
+// recovered result was consumed.
 func settleConsumedRecoveredAgentTurnTx(ctx context.Context, tx pgx.Tx, delivery lockedAgentTurnResultDelivery) error {
 	turn := delivery.turn
 	if turn.active {
@@ -304,10 +256,22 @@ func settleConsumedRecoveredAgentTurnTx(ctx context.Context, tx pgx.Tx, delivery
 	if err != nil {
 		return err
 	}
-	if state.settled || !state.barriersClosed() || state.continuation != recoveryContinuationPendingInfrastructure {
+	if state.settled || !state.barriersClosed() || state.continuation != recoveryContinuationPendingResult {
 		return ErrAgentTurnFenceLost
 	}
-	return settleRecoveredHandoffTx(ctx, tx, turn.ID, turn.ExecutionEpoch, state.continuation, recoveryContinuationResultConsumed)
+	result, err := tx.Exec(ctx, `
+UPDATE agent_turns
+SET status = 'INTERRUPTED', recovery_settled_at = clock_timestamp(), recovery_continuation = $4
+WHERE id = $1 AND execution_epoch = $2 AND recovery_settled_at IS NULL
+  AND recovery_continuation = $3 AND runtime_stopped_at IS NOT NULL`, turn.ID, turn.ExecutionEpoch,
+		recoveryContinuationPendingResult, recoveryContinuationResultConsumed)
+	if err != nil {
+		return fmt.Errorf("settle consumed Agent Turn recovery: %w", err)
+	}
+	if result.RowsAffected() != 1 {
+		return ErrAgentTurnRecoveryFenceLost
+	}
+	return nil
 }
 
 // deliveryAuthorityError classifies lost delivery or Turn authority as

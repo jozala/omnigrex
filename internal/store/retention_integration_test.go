@@ -4,792 +4,380 @@ package store_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
+	"github.com/jozala/omnigrex/internal/retention"
 	"github.com/jozala/omnigrex/internal/store"
-
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
-func TestClosureSettlementWithoutActiveTurnCompletesAndRetainsConcreteHierarchy(t *testing.T) {
+// TestParticipantRetentionRetainsOwnerHierarchyAndCollects covers one
+// owner's retention generation end to end: scheduling retains every live
+// Session of the owner and captures the immutable target set, the same token
+// replays idempotently, another live generation conflicts, collection waits
+// for the deadline, finalization requires every target confirmed absent, and
+// another owner's Participants stay untouched.
+func TestParticipantRetentionRetainsOwnerHierarchyAndCollects(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
-	fixture := seedAgentSession(t, pool, 31)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	database := databases[0]
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	prepareClosableFixture(t, pool, fixture)
+	fixture := seedAgentSession(t, pool, 2101)
+	secondParticipantID, secondSessionID := addOwnerParticipant(t, pool, fixture, 2101)
+	neighbor := seedAgentSession(t, pool, 2102)
 
-	observedAt := time.Now().UTC().Truncate(time.Microsecond)
-	retainUntil := observedAt.Add(30 * 24 * time.Hour)
-	settlement := closeAndSettleWithoutTurn(t, databases[0], pool, ctx, fixture, 31,
-		"51000000-0000-4000-8000-000000000311", "closure-no-turn", "retention-no-turn", observedAt, retainUntil)
-	if settlement.SourceTurnID != "" || settlement.SettledAt == nil || settlement.CurrentWorkflowRevision != 3 {
-		t.Fatalf("closure settlement = %#v", settlement)
+	deadline := time.Now().UTC().Add(400 * time.Millisecond)
+	scheduleRetention(t, database, ctx, fixture.owner, "retention-2101", deadline)
+	if err := database.ScheduleParticipantRetention(ctx, fixture.owner, "retention-2101", deadline); err != nil {
+		t.Fatalf("replayed ScheduleParticipantRetention() error = %v", err)
+	}
+	if err := database.ScheduleParticipantRetention(ctx, fixture.owner, "retention-2101", deadline.Add(time.Minute)); !errors.Is(err, store.ErrParticipantRetentionConflict) {
+		t.Fatalf("ScheduleParticipantRetention() with another deadline error = %v, want ErrParticipantRetentionConflict", err)
+	}
+	if err := database.ScheduleParticipantRetention(ctx, fixture.owner, "another-generation", deadline); !errors.Is(err, store.ErrParticipantRetentionConflict) {
+		t.Fatalf("second live generation error = %v, want ErrParticipantRetentionConflict", err)
+	}
+	for _, sessionID := range []string{fixture.sessionID, secondSessionID} {
+		if status := sessionStatus(t, pool, ctx, sessionID); status != string(store.AgentSessionRetained) {
+			t.Fatalf("Session %s after scheduling = %s, want RETAINED", sessionID, status)
+		}
+	}
+	if status := sessionStatus(t, pool, ctx, neighbor.sessionID); status != string(store.AgentSessionActive) {
+		t.Fatalf("neighbor Session after scheduling = %s, want ACTIVE", status)
+	}
+	if _, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec()); err == nil {
+		t.Fatal("a retained Session admitted a Turn")
 	}
 
-	var workflowState, desiredStatus, desiredRuntime, assignmentStatus, sessionStatus string
-	var assignmentCompletedAt, assignmentRetention, sessionRetainedAt *time.Time
-	var collectJobs, redundantJobs, internalEvents int
-	if err := pool.QueryRow(ctx, `
-SELECT status, desired_assignment_status, desired_runtime_state
-FROM workflows WHERE id = $1`, fixture.workflowID).Scan(&workflowState, &desiredStatus, &desiredRuntime); err != nil {
-		t.Fatal(err)
+	if job, claimed, err := database.ParticipantCollections().ClaimCollection(ctx, "early-collector", time.Minute); err != nil || claimed {
+		t.Fatalf("ClaimCollection() before the deadline = (%v, %t, %v), want nothing due", job, claimed, err)
 	}
-	if err := pool.QueryRow(ctx, `
-SELECT status, completed_at, retention_until FROM agent_participants WHERE id = $1`, fixture.assignmentID).Scan(&assignmentStatus, &assignmentCompletedAt, &assignmentRetention); err != nil {
-		t.Fatal(err)
+	time.Sleep(time.Until(deadline) + 50*time.Millisecond)
+	job := claimCollection(t, database, ctx, "collector")
+	targets, err := job.Authorize(ctx)
+	if err != nil {
+		t.Fatalf("Authorize() error = %v", err)
 	}
-	if err := pool.QueryRow(ctx, `SELECT status, retained_at FROM agent_sessions WHERE id = $1`, fixture.sessionID).Scan(&sessionStatus, &sessionRetainedAt); err != nil {
-		t.Fatal(err)
+	want := map[string]bool{
+		fixture.assignmentID + "/":                     true,
+		fixture.assignmentID + "/" + fixture.sessionID: true,
+		secondParticipantID + "/":                      true,
+		secondParticipantID + "/" + secondSessionID:    true,
 	}
-	if err := pool.QueryRow(ctx, `
-SELECT count(*) FILTER (WHERE kind = 'COLLECT_ASSIGNMENTS'),
-       count(*) FILTER (WHERE kind IN ('COMPLETE_ASSIGNMENTS', 'CANCEL_ASSIGNMENT_RETENTION'))
-FROM jobs WHERE workflow_id = $1`, fixture.workflowID).Scan(&collectJobs, &redundantJobs); err != nil {
-		t.Fatal(err)
+	if len(targets) != len(want) {
+		t.Fatalf("authorized targets = %#v, want %d", targets, len(want))
 	}
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM workflow_internal_events WHERE workflow_id = $1 AND kind = 'CLOSURE_SETTLED' AND applied_at IS NOT NULL`, fixture.workflowID).Scan(&internalEvents); err != nil {
-		t.Fatal(err)
+	for _, target := range targets {
+		if !want[target.AssignmentID+"/"+target.SessionID] || target.RuntimeStatePath != canonicalRuntimePath(target.AssignmentID) {
+			t.Fatalf("authorized target = %#v", target)
+		}
 	}
-	if workflowState != "CLOSED" || desiredStatus != "COMPLETED" || desiredRuntime != "RETAINED" ||
-		assignmentStatus != "COMPLETED" || assignmentCompletedAt == nil || assignmentRetention == nil || !assignmentRetention.Equal(retainUntil) ||
-		sessionStatus != "RETAINED" || sessionRetainedAt == nil || collectJobs != 1 || redundantJobs != 0 || internalEvents != 1 {
-		t.Errorf("closure hierarchy = Workflow %s/%s/%s, Assignment %s/%v/%v, Session %s/%v, Jobs %d/%d, events %d",
-			workflowState, desiredStatus, desiredRuntime, assignmentStatus, assignmentCompletedAt,
-			assignmentRetention, sessionStatus, sessionRetainedAt, collectJobs, redundantJobs, internalEvents)
+	if err := job.Finalize(ctx, targets[:1]); !errors.Is(err, store.ErrParticipantCollectionIncomplete) {
+		t.Fatalf("partial Finalize() error = %v, want ErrParticipantCollectionIncomplete", err)
 	}
-	var payload struct {
-		RetainUntil time.Time `json:"retain_until"`
+	if err := job.Finalize(ctx, targets); err != nil {
+		t.Fatalf("Finalize() error = %v", err)
 	}
-	var rawPayload []byte
-	if err := pool.QueryRow(ctx, `SELECT payload FROM jobs WHERE workflow_id = $1 AND kind = 'COLLECT_ASSIGNMENTS'`, fixture.workflowID).Scan(&rawPayload); err != nil {
-		t.Fatal(err)
+	if err := job.Finalize(ctx, targets); err != nil {
+		t.Fatalf("replayed Finalize() error = %v", err)
 	}
-	if err := json.Unmarshal(rawPayload, &payload); err != nil || !payload.RetainUntil.Equal(retainUntil) {
-		t.Errorf("authoritative retention payload = %s (%v), want %s", rawPayload, err, retainUntil)
+	if status, jobStatus := retentionGenerationState(t, pool, ctx, fixture.owner); status != "COLLECTED" || jobStatus != string(store.JobSucceeded) {
+		t.Fatalf("collected generation = %s, Job %s", status, jobStatus)
+	}
+	for _, participantID := range []string{fixture.assignmentID, secondParticipantID} {
+		if !participantDeleted(t, pool, ctx, participantID) {
+			t.Fatalf("Participant %s survived collection", participantID)
+		}
+	}
+	for _, sessionID := range []string{fixture.sessionID, secondSessionID} {
+		if status := sessionStatus(t, pool, ctx, sessionID); status != string(store.AgentSessionDeleted) {
+			t.Fatalf("Session %s after collection = %s, want DELETED", sessionID, status)
+		}
+	}
+	if participantDeleted(t, pool, ctx, neighbor.assignmentID) || sessionStatus(t, pool, ctx, neighbor.sessionID) != string(store.AgentSessionActive) {
+		t.Fatal("collection touched another owner's Participant")
+	}
+	if err := database.CancelParticipantRetention(ctx, fixture.owner, "retention-2101"); err != nil {
+		t.Fatalf("CancelParticipantRetention() after collection error = %v, want a no-op", err)
 	}
 }
 
-func TestClosureSettlementCancelsInitialPreparationWithoutCreatingEmptyRetention(t *testing.T) {
+// TestParticipantRetentionRefusesOwnerWithUnfinishedTurn covers scheduling
+// while a Turn of the owner is active, published but unconsumed, or under
+// unsettled recovery.
+func TestParticipantRetentionRefusesOwnerWithUnfinishedTurn(t *testing.T) {
+	databases, pool := openPhaseFiveStores(t, 1)
+	database := databases[0]
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	active := openLiveTurn(t, database, pool, ctx, 2111)
+	recovering, _ := fenceExpiredTurn(t, database, pool, ctx, 2112, false)
+	for _, lease := range []store.AgentTurnLease{active, recovering} {
+		owner := turnOwner(t, pool, ctx, lease)
+		if err := database.ScheduleParticipantRetention(ctx, owner, "busy", time.Now()); !errors.Is(err, store.ErrParticipantRetentionBusy) {
+			t.Fatalf("ScheduleParticipantRetention() for %s error = %v, want ErrParticipantRetentionBusy", owner.ID, err)
+		}
+	}
+	stop := claimRecoveryJob(t, database, ctx, store.StopStaleRuntimeJobKind, "busy-stop")
+	if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, stop); err != nil {
+		t.Fatal(err)
+	}
+	owner := turnOwner(t, pool, ctx, recovering)
+	if err := database.ScheduleParticipantRetention(ctx, owner, "busy", time.Now()); !errors.Is(err, store.ErrParticipantRetentionBusy) {
+		t.Fatalf("ScheduleParticipantRetention() with an unconsumed recovered result error = %v, want ErrParticipantRetentionBusy", err)
+	}
+	consumeRecoveredResult(t, database, pool, ctx, recovering.ID, recovering.ExecutionEpoch)
+	scheduleRetention(t, database, ctx, owner, "after-consumption", time.Now())
+}
+
+// TestCancelledRetentionReturnsCreatingSessionWithoutRuntimeIdentity covers
+// a Session that never bound a runtime: retention captures it, cancellation
+// returns it to CREATING rather than fabricating a runtime identity, and a
+// later generation collects it.
+func TestCancelledRetentionReturnsCreatingSessionWithoutRuntimeIdentity(t *testing.T) {
+	databases, pool := openPhaseFiveStores(t, 1)
+	database := databases[0]
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	fixture := seedCreatingAgentSession(t, pool, 2121)
+
+	scheduleRetention(t, database, ctx, fixture.owner, "first", time.Now().Add(time.Hour))
+	if status := sessionStatus(t, pool, ctx, fixture.sessionID); status != string(store.AgentSessionRetained) {
+		t.Fatalf("CREATING Session after scheduling = %s, want RETAINED", status)
+	}
+	if err := database.CancelParticipantRetention(ctx, fixture.owner, "first"); err != nil {
+		t.Fatalf("CancelParticipantRetention() error = %v", err)
+	}
+	var status string
+	var runtimeAbsent bool
+	if err := pool.QueryRow(ctx, `SELECT status, runtime_session_id IS NULL AND runtime_capabilities IS NULL FROM agent_sessions WHERE id = $1`,
+		fixture.sessionID).Scan(&status, &runtimeAbsent); err != nil {
+		t.Fatal(err)
+	}
+	if status != string(store.AgentSessionCreating) || !runtimeAbsent {
+		t.Fatalf("cancelled CREATING Session = %s (runtime absent %t), want CREATING without runtime identity", status, runtimeAbsent)
+	}
+	if generation, jobStatus := retentionGenerationState(t, pool, ctx, fixture.owner); generation != "CANCELLED" || jobStatus != string(store.JobCancelled) {
+		t.Fatalf("cancelled generation = %s, Job %s", generation, jobStatus)
+	}
+
+	scheduleRetention(t, database, ctx, fixture.owner, "second", time.Now())
+	collectOwnerParticipants(t, database, ctx, "creating-collector")
+	if !participantDeleted(t, pool, ctx, fixture.assignmentID) || sessionStatus(t, pool, ctx, fixture.sessionID) != string(store.AgentSessionDeleted) {
+		t.Fatal("second generation did not collect the CREATING Session")
+	}
+}
+
+// TestCancelBeforeAuthorizationCancelsLeasedGeneration covers cancellation
+// racing a collector that claimed but had not authorized: the leased job is
+// cancelled, the Sessions return to service, and the stale collector cannot
+// authorize.
+func TestCancelBeforeAuthorizationCancelsLeasedGeneration(t *testing.T) {
+	databases, pool := openPhaseFiveStores(t, 1)
+	database := databases[0]
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	fixture := seedAgentSession(t, pool, 2131)
+	scheduleRetention(t, database, ctx, fixture.owner, "leased", time.Now())
+	job := claimCollection(t, database, ctx, "leased-collector")
+
+	if err := database.CancelParticipantRetention(ctx, fixture.owner, "leased"); err != nil {
+		t.Fatalf("CancelParticipantRetention() error = %v", err)
+	}
+	if _, err := job.Authorize(ctx); !errors.Is(err, retention.ErrCollectionFenceLost) {
+		t.Fatalf("Authorize() after cancellation error = %v, want a lost fence", err)
+	}
+	if status := sessionStatus(t, pool, ctx, fixture.sessionID); status != string(store.AgentSessionActive) {
+		t.Fatalf("Session after cancellation = %s, want ACTIVE", status)
+	}
+	if generation, jobStatus := retentionGenerationState(t, pool, ctx, fixture.owner); generation != "CANCELLED" || jobStatus != string(store.JobCancelled) {
+		t.Fatalf("cancelled generation = %s, Job %s", generation, jobStatus)
+	}
+	if participantDeleted(t, pool, ctx, fixture.assignmentID) {
+		t.Fatal("cancelled generation deleted its Participant")
+	}
+	if _, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec()); err != nil {
+		t.Fatalf("Session returned to service refused a Turn: %v", err)
+	}
+}
+
+// TestParticipantCollectionAuthorizationIsIrrevocableAndRecoversAfterCollectorCrash
+// covers a collector that crashes after authorization: cancellation is
+// refused, a replacement reclaims the same immutable targets and finalizes,
+// and the crashed collector's lease is fenced.
+func TestParticipantCollectionAuthorizationIsIrrevocableAndRecoversAfterCollectorCrash(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 2)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	application := triggerPreparationWorkflow(t, databases[0], ctx,
-		"61000000-0000-4000-8000-000000000036", "62000000-0000-4000-8000-000000000036")
-	preparation := claimPreparationJob(t, databases[0], ctx)
+	fixture := seedAgentSession(t, pool, 2141)
+	scheduleRetention(t, databases[0], ctx, fixture.owner, "irrevocable", time.Now())
+	crashed := claimCollection(t, databases[0], ctx, "crashed-collector")
+	authorized, err := crashed.Authorize(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := databases[1].CancelParticipantRetention(ctx, fixture.owner, "irrevocable"); !errors.Is(err, store.ErrParticipantCollectionIrrevocable) {
+		t.Fatalf("CancelParticipantRetention() after authorization error = %v, want ErrParticipantCollectionIrrevocable", err)
+	}
+	expireCollectionLease(t, pool, ctx, fixture.owner)
+	replacement := claimCollection(t, databases[1], ctx, "replacement-collector")
+	reauthorized, err := replacement.Authorize(ctx)
+	if err != nil {
+		t.Fatalf("replacement Authorize() error = %v", err)
+	}
+	if fmt.Sprint(reauthorized) != fmt.Sprint(authorized) {
+		t.Fatalf("replacement targets = %#v, want the immutable %#v", reauthorized, authorized)
+	}
+	if err := crashed.Finalize(ctx, authorized); !errors.Is(err, retention.ErrCollectionFenceLost) {
+		t.Fatalf("crashed Finalize() error = %v, want a lost fence", err)
+	}
+	if err := replacement.Finalize(ctx, reauthorized); err != nil {
+		t.Fatalf("replacement Finalize() error = %v", err)
+	}
+	if generation, jobStatus := retentionGenerationState(t, pool, ctx, fixture.owner); generation != "COLLECTED" || jobStatus != string(store.JobSucceeded) {
+		t.Fatalf("recovered collection = %s, Job %s", generation, jobStatus)
+	}
+}
 
-	delivery := workflowDelivery("51000000-0000-4000-8000-000000000361")
-	claim := claimWorkflowDelivery(t, databases[0], ctx, delivery)
-	closed, err := databases[0].CompleteWebhookTransition(ctx, claim.DeliveryID, claim.ClaimToken,
-		normalizedPayload(claim.DeliveryID, "closed"), workflowLocator(), func(context store.WorkflowEventContext) (workflow.Event, error) {
-			return workflow.IssueClosedEvent{EventMetadata: context.Metadata,
-				ClosureID: "closure-empty-preparation", RetainUntil: context.Metadata.ObservedAt.Add(24 * time.Hour), RetentionToken: "retention-empty-preparation"}, nil
-		})
-	if err != nil || closed.State != workflow.StateClosing {
-		t.Fatalf("close unprepared Workflow = (%#v, %v)", closed, err)
+// TestParticipantCollectionFailureDoesNotTrustCallerClaimOfInvalidTargets
+// covers a collector that reports invalid targets the durable state does not
+// confirm: the acknowledgment is refused and the job stays leased.
+func TestParticipantCollectionFailureDoesNotTrustCallerClaimOfInvalidTargets(t *testing.T) {
+	databases, pool := openPhaseFiveStores(t, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	fixture := seedAgentSession(t, pool, 2151)
+	scheduleRetention(t, databases[0], ctx, fixture.owner, "trusted", time.Now())
+	job := claimCollection(t, databases[0], ctx, "untrusted-collector")
+	if _, err := job.AcknowledgeFailure(ctx, fmt.Errorf("claimed: %w", retention.ErrInvalidCleanupTargets), false, 0); !errors.Is(err, retention.ErrCollectionFenceLost) {
+		t.Fatalf("AcknowledgeFailure() with valid targets error = %v, want a refused claim", err)
 	}
-	settlement, err := databases[1].ClaimJobKind(ctx, store.WorkflowActionQueue, store.SettleClosureJobKind, "empty-closure-settler", time.Minute)
-	if err != nil || settlement == nil {
-		t.Fatalf("claim empty closure settlement = (%#v, %v)", settlement, err)
+	if generation, jobStatus := retentionGenerationState(t, pool, ctx, fixture.owner); generation != "SCHEDULED" || jobStatus != string(store.JobLeased) {
+		t.Fatalf("generation after an untrusted claim = %s, Job %s", generation, jobStatus)
 	}
+	if _, err := job.Authorize(ctx); err != nil {
+		t.Fatalf("Authorize() after an untrusted claim error = %v", err)
+	}
+}
+
+// TestParticipantCollectionFinalizationSurvivesWallClockRollbackAfterAuthorization
+// covers a database clock that moves backwards between authorization and
+// finalization: the recorded deletion time never precedes the authorization
+// or the deadline.
+func TestParticipantCollectionFinalizationSurvivesWallClockRollbackAfterAuthorization(t *testing.T) {
+	databases, pool := openPhaseFiveStores(t, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	fixture := seedAgentSession(t, pool, 2161)
+	scheduleRetention(t, databases[0], ctx, fixture.owner, "rollback", time.Now())
+	job := claimCollection(t, databases[0], ctx, "rollback-collector")
+	targets, err := job.Authorize(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)
+	if _, err := pool.Exec(ctx, `
+UPDATE participant_retention_generations SET authorized_at = $3
+WHERE owner_kind = $1 AND owner_id = $2`, fixture.owner.Kind, fixture.owner.ID, future); err != nil {
+		t.Fatal(err)
+	}
+	if err := job.Finalize(ctx, targets); err != nil {
+		t.Fatalf("Finalize() after clock rollback error = %v", err)
+	}
+	var collectedAt, participantDeletedAt, sessionDeletedAt time.Time
+	if err := pool.QueryRow(ctx, `
+SELECT generation.collected_at, participant.state_deleted_at, session.state_deleted_at
+FROM participant_retention_generations AS generation
+JOIN agent_participants AS participant ON participant.owner_kind = generation.owner_kind AND participant.owner_id = generation.owner_id
+JOIN agent_sessions AS session ON session.agent_participant_id = participant.id
+WHERE generation.owner_kind = $1 AND generation.owner_id = $2`, fixture.owner.Kind, fixture.owner.ID).Scan(
+		&collectedAt, &participantDeletedAt, &sessionDeletedAt); err != nil {
+		t.Fatal(err)
+	}
+	if collectedAt.Before(future) || !participantDeletedAt.Equal(collectedAt) || !sessionDeletedAt.Equal(collectedAt) {
+		t.Fatalf("collection times = generation %s, Participant %s, Session %s; want not before authorization %s",
+			collectedAt, participantDeletedAt, sessionDeletedAt, future)
+	}
+}
+
+// TestConcurrentParticipantCollectionAuthorizationAndCancelHasOneWinner
+// races authorization against cancellation: exactly one of them wins.
+func TestConcurrentParticipantCollectionAuthorizationAndCancelHasOneWinner(t *testing.T) {
+	databases, pool := openPhaseFiveStores(t, 2)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	fixture := seedAgentSession(t, pool, 2171)
+	scheduleRetention(t, databases[0], ctx, fixture.owner, "race", time.Now())
+	job := claimCollection(t, databases[0], ctx, "racing-collector")
 
 	start := make(chan struct{})
-	var preparationErr, settlementErr error
 	var wait sync.WaitGroup
+	var authorizeErr, cancelErr error
 	wait.Add(2)
 	go func() {
 		defer wait.Done()
 		<-start
-		_, preparationErr = databases[0].PrepareAgentTurn(ctx, preparation, preparationSpec("closure-race", "openai/closure-race"))
+		_, authorizeErr = job.Authorize(ctx)
 	}()
 	go func() {
 		defer wait.Done()
 		<-start
-		_, settlementErr = databases[1].CompleteClosureSettlement(ctx, *settlement)
+		cancelErr = databases[1].CancelParticipantRetention(ctx, fixture.owner, "race")
 	}()
 	close(start)
 	wait.Wait()
-	if !errors.Is(preparationErr, store.ErrAgentTurnPreparationFenceLost) || settlementErr != nil {
-		t.Fatalf("preparation/closure race = preparation %v, settlement %v", preparationErr, settlementErr)
-	}
-
-	var workflowState, runtimeState, preparationState, attemptState string
-	var assignments, generations, collectionJobs int
-	if err := pool.QueryRow(ctx, `
-SELECT workflow.status, workflow.desired_runtime_state, preparation.status,
-       attempt.status,
-       (SELECT count(*) FROM agent_participants WHERE workflow_id = workflow.id),
-       (SELECT count(*) FROM assignment_retention_generations WHERE workflow_id = workflow.id),
-       (SELECT count(*) FROM jobs WHERE workflow_id = workflow.id AND kind = 'COLLECT_ASSIGNMENTS')
-FROM workflows AS workflow
-JOIN jobs AS preparation ON preparation.id = $2
-JOIN job_attempts AS attempt ON attempt.job_id = preparation.id AND attempt.attempt_number = $3
-WHERE workflow.id = $1`, application.WorkflowID, preparation.ID, preparation.Attempt).Scan(
-		&workflowState, &runtimeState, &preparationState, &attemptState,
-		&assignments, &generations, &collectionJobs); err != nil {
-		t.Fatal(err)
-	}
-	if workflowState != string(workflow.StateClosed) || runtimeState != string(workflow.RuntimeStateCollected) ||
-		preparationState != string(store.JobCancelled) || attemptState != "FAILED" ||
-		assignments != 0 || generations != 0 || collectionJobs != 0 {
-		t.Fatalf("empty closure = Workflow %s/%s, preparation %s/%s, Assignments %d, generations %d, collection Jobs %d",
-			workflowState, runtimeState, preparationState, attemptState, assignments, generations, collectionJobs)
+	generation, _ := retentionGenerationState(t, pool, ctx, fixture.owner)
+	switch {
+	case authorizeErr == nil && errors.Is(cancelErr, store.ErrParticipantCollectionIrrevocable) && generation == "COLLECTING":
+	case cancelErr == nil && errors.Is(authorizeErr, retention.ErrCollectionFenceLost) && generation == "CANCELLED":
+	default:
+		t.Fatalf("race = authorize %v, cancel %v, generation %s; want exactly one winner", authorizeErr, cancelErr, generation)
 	}
 }
 
-func TestClosureRetainsAndCollectsPreparedCreatingSessionWithoutFabricatingRuntimeIdentity(t *testing.T) {
-	databases, pool := openPhaseFiveStores(t, 1)
-	database := databases[0]
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	contentSHA := strings.Repeat("a", 64)
-	image := "registry.example/runtime@sha256:" + strings.Repeat("b", 64)
-	binding := runtimeprofile.Binding{Name: "pi-rpc", Version: "v2", ContentSHA256: contentSHA, Image: image}
-	fixture := seedAgentSessionWithRuntimeBindingsAndStatus(t, pool, 35, workflow.RoleDeveloper, binding, binding, store.AgentSessionCreating)
-	prepareClosableFixture(t, pool, fixture)
-
-	observedAt := time.Now().UTC().Add(-2 * time.Hour)
-	closeAndSettleWithoutTurn(t, database, pool, ctx, fixture, 35,
-		"51000000-0000-4000-8000-000000000351", "closure-creating", "retention-creating",
-		observedAt, observedAt.Add(time.Hour))
-	bindings, err := database.ListProtectedRuntimeBindings(ctx)
-	if err != nil || len(bindings) != 1 || bindings[0].ContentSHA256 != contentSHA || bindings[0].Image != image {
-		t.Fatalf("ListProtectedRuntimeBindings() before collection = (%#v, %v)", bindings, err)
-	}
-	var sessionStatus string
-	var runtimeSessionID *string
-	var retainedAt *time.Time
-	if err := pool.QueryRow(ctx, `SELECT status, runtime_session_id, retained_at FROM agent_sessions WHERE id = $1`, fixture.sessionID).Scan(
-		&sessionStatus, &runtimeSessionID, &retainedAt); err != nil {
-		t.Fatal(err)
-	}
-	if sessionStatus != "RETAINED" || runtimeSessionID != nil || retainedAt == nil {
-		t.Fatalf("retained prepared Session = status %s, runtime identity %v, retained %v", sessionStatus, runtimeSessionID, retainedAt)
-	}
-
-	lease, err := database.ClaimJobKind(ctx, store.WorkflowActionQueue, store.CollectAssignmentsJobKind, "creating-session-collector", time.Minute)
-	if err != nil || lease == nil {
-		t.Fatalf("claim creating-session collection = (%#v, %v)", lease, err)
-	}
-	authorization, err := database.AuthorizeAssignmentCollection(ctx, *lease)
-	if err != nil || len(authorization.Targets) != 2 || authorization.Targets[1].SessionID != fixture.sessionID {
-		t.Fatalf("AuthorizeAssignmentCollection() = (%#v, %v), want Assignment and CREATING Session targets", authorization, err)
-	}
-	if _, err := database.FinalizeAssignmentCollection(ctx, *lease, authorization.Targets); err != nil {
-		t.Fatalf("FinalizeAssignmentCollection() error = %v", err)
-	}
-	bindings, err = database.ListProtectedRuntimeBindings(ctx)
-	if err != nil || len(bindings) != 0 {
-		t.Fatalf("ListProtectedRuntimeBindings() after collection = (%#v, %v), want none", bindings, err)
-	}
-	var sessionDeletedAt *time.Time
-	var sessions, attempts int
-	if err := pool.QueryRow(ctx, `
-SELECT session.status, session.runtime_session_id, session.state_deleted_at,
-       (SELECT count(*) FROM agent_sessions WHERE agent_participant_id = $2),
-       (SELECT count(*) FROM workflow_attempts WHERE workflow_id = $3)
-FROM agent_sessions AS session WHERE session.id = $1`, fixture.sessionID, fixture.assignmentID, fixture.workflowID).Scan(
-		&sessionStatus, &runtimeSessionID, &sessionDeletedAt, &sessions, &attempts); err != nil {
-		t.Fatal(err)
-	}
-	if sessionStatus != "DELETED" || runtimeSessionID != nil || sessionDeletedAt == nil || sessions != 1 || attempts != 1 {
-		t.Fatalf("collected prepared Session history = status %s, runtime identity %v, deleted %v, rows %d/%d",
-			sessionStatus, runtimeSessionID, sessionDeletedAt, sessions, attempts)
-	}
-}
-
-func TestReopenBeforeCollectionReusesPreparedCreatingSessionAndBindsRuntimeOnLaunch(t *testing.T) {
-	databases, pool := openPhaseFiveStores(t, 1)
-	database := databases[0]
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	bindings := preparationBindings()
-	developerBinding := bindings[workflow.RoleDeveloper]
-	pinnedDeveloperBinding := runtimeprofile.Binding{
-		Name: developerBinding.RuntimeProfileName, Version: developerBinding.RuntimeProfileVersion,
-		ContentSHA256: developerBinding.RuntimeProfileContentSHA256, Image: developerBinding.RuntimeImageDigest,
-	}
-	fixture := seedAgentSessionWithRuntimeBindingsAndStatus(t, pool, 73, workflow.RoleDeveloper, pinnedDeveloperBinding, pinnedDeveloperBinding, store.AgentSessionCreating)
-	reviewerBinding := bindings[workflow.RoleReviewer]
-	if _, err := pool.Exec(ctx, `
-INSERT INTO agent_participants (
-    id, workflow_id, role, status, agent_profile_name, runtime_profile_name,
-    runtime_profile_version, runtime_profile_content_sha256, runtime_image_digest, runtime_state_path
-)
-VALUES ('40000000-0000-4000-8000-000000000735', $1, 'REVIEWER', 'ACTIVE',
-        $2, $3, $4, $5, $6, 'prepared-never-started/reviewer')`, fixture.workflowID,
-		reviewerBinding.AgentProfileName, reviewerBinding.RuntimeProfileName,
-		reviewerBinding.RuntimeProfileVersion, reviewerBinding.RuntimeProfileContentSHA256,
-		reviewerBinding.RuntimeImageDigest); err != nil {
-		t.Fatalf("seed Reviewer Assignment: %v", err)
-	}
-	prepareClosableFixture(t, pool, fixture)
-
-	observedAt := time.Now().UTC()
-	closeAndSettleWithoutTurn(t, database, pool, ctx, fixture, 73,
-		"51000000-0000-4000-8000-000000000731", "closure-prepared", "retention-prepared",
-		observedAt, observedAt.Add(time.Hour))
-	applyReopen(t, database, ctx, 73, "51000000-0000-4000-8000-000000000732")
-	applyTrigger(t, database, ctx, fixture, 73,
-		"51000000-0000-4000-8000-000000000733", "52000000-0000-4000-8000-000000000733")
-
-	prepared := prepareTurn(t, database, ctx, claimPreparationJob(t, database, ctx),
-		"prepared-reactivation", "openai/reactivated")
-	if prepared.Participant.ID != fixture.assignmentID || prepared.Session.ID != fixture.sessionID ||
-		prepared.Participant.ParticipantRuntimeBinding != developerBinding ||
-		prepared.Session.Status != store.AgentSessionCreating || prepared.Session.RuntimeSessionID != "" ||
-		prepared.Session.RetainedAt != nil {
-		t.Fatalf("reactivated prepared Session = %#v / %#v", prepared.Participant, prepared.Session)
-	}
-	var sessions int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM agent_sessions WHERE agent_participant_id = $1`, fixture.assignmentID).Scan(&sessions); err != nil {
-		t.Fatal(err)
-	}
-	if sessions != 1 {
-		t.Fatalf("Agent Sessions after retained preparation = %d, want exact retained identity", sessions)
-	}
-
-	lease := acquireAndBindTurn(t, database, pool, ctx, prepared, "created-after-reactivation")
-	bound, err := database.GetAgentSession(ctx, prepared.Session.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bound.Status != store.AgentSessionActive || bound.RuntimeSessionID != prepared.Session.ID {
-		t.Fatalf("Agent Session after launch binding = %#v", bound)
-	}
-	settleAcquiredTurn(t, database, ctx, lease, store.AgentTurnSucceeded)
-}
-
-func TestReopenBeforeCollectionAuthorizationCancelsLeasedGenerationAndRetainedTrigger(t *testing.T) {
-	databases, pool := openPhaseFiveStores(t, 1)
-	database := databases[0]
-	fixture := seedAgentSession(t, pool, 32)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	prepareClosableFixture(t, pool, fixture)
-
-	observedAt := time.Now().UTC()
-	closeAndSettleWithoutTurn(t, database, pool, ctx, fixture, 32,
-		"51000000-0000-4000-8000-000000000321", "closure-cancel", "retention-cancel", observedAt, observedAt.Add(time.Hour))
-	if _, err := pool.Exec(ctx, `UPDATE jobs SET available_at = clock_timestamp() WHERE workflow_id = $1 AND kind = 'COLLECT_ASSIGNMENTS'`, fixture.workflowID); err != nil {
-		t.Fatal(err)
-	}
-	lease, err := database.ClaimJobKind(ctx, store.WorkflowActionQueue, store.CollectAssignmentsJobKind, "collector-before-reopen", time.Minute)
-	if err != nil || lease == nil {
-		t.Fatalf("claim collection Job = (%#v, %v)", lease, err)
-	}
-	applyReopen(t, database, ctx, 32, "51000000-0000-4000-8000-000000000322")
-	if _, err := database.AuthorizeAssignmentCollection(ctx, *lease); !errors.Is(err, store.ErrAssignmentCollectionFenceLost) {
-		t.Errorf("authorize cancelled lease error = %v, want fence lost", err)
-	}
-	var state, generationStatus, jobStatus, assignmentStatus, sessionStatus string
-	var retentionUntil *time.Time
-	if err := pool.QueryRow(ctx, `SELECT status FROM workflows WHERE id = $1`, fixture.workflowID).Scan(&state); err != nil {
-		t.Fatal(err)
-	}
-	if err := pool.QueryRow(ctx, `SELECT status FROM assignment_retention_generations WHERE workflow_id = $1`, fixture.workflowID).Scan(&generationStatus); err != nil {
-		t.Fatal(err)
-	}
-	if err := pool.QueryRow(ctx, `SELECT status FROM jobs WHERE id = $1`, lease.ID).Scan(&jobStatus); err != nil {
-		t.Fatal(err)
-	}
-	if err := pool.QueryRow(ctx, `SELECT status, retention_until FROM agent_participants WHERE id = $1`, fixture.assignmentID).Scan(&assignmentStatus, &retentionUntil); err != nil {
-		t.Fatal(err)
-	}
-	if err := pool.QueryRow(ctx, `SELECT status FROM agent_sessions WHERE id = $1`, fixture.sessionID).Scan(&sessionStatus); err != nil {
-		t.Fatal(err)
-	}
-	if state != "DORMANT" || generationStatus != "CANCELLED" || jobStatus != "CANCELLED" ||
-		assignmentStatus != "COMPLETED" || retentionUntil != nil || sessionStatus != "RETAINED" {
-		t.Errorf("cancelled retention = Workflow %s, generation %s, Job %s, Assignment %s/%v, Session %s",
-			state, generationStatus, jobStatus, assignmentStatus, retentionUntil, sessionStatus)
-	}
-
-	applyTrigger(t, database, ctx, fixture, 32, "51000000-0000-4000-8000-000000000323", "52000000-0000-4000-8000-000000000323")
-	var mode string
-	if err := pool.QueryRow(ctx, `SELECT payload->>'mode' FROM jobs WHERE workflow_id = $1 AND kind = 'PREPARE_AGENT_TURN' ORDER BY created_at DESC LIMIT 1`, fixture.workflowID).Scan(&mode); err != nil {
-		t.Fatal(err)
-	}
-	if mode != string(workflow.AssignmentGenerationRetained) {
-		t.Errorf("reopened preparation mode = %q, want RETAINED", mode)
-	}
-}
-
-func TestAssignmentCollectionAuthorizationIsIrrevocableAndRecoversAfterCollectorCrash(t *testing.T) {
-	databases, pool := openPhaseFiveStores(t, 2)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	preparationBinding := preparationBindings()[workflow.RoleDeveloper]
-	pinnedBinding := runtimeprofile.Binding{
-		Name: preparationBinding.RuntimeProfileName, Version: preparationBinding.RuntimeProfileVersion,
-		ContentSHA256: preparationBinding.RuntimeProfileContentSHA256, Image: preparationBinding.RuntimeImageDigest,
-	}
-	fixture := seedAgentSessionWithRuntimeBindings(t, pool, 33, workflow.RoleDeveloper, pinnedBinding, pinnedBinding)
-	prepareClosableFixture(t, pool, fixture)
-	observedAt := time.Now().UTC().Add(-31 * 24 * time.Hour)
-	closeAndSettleWithoutTurn(t, databases[0], pool, ctx, fixture, 33,
-		"51000000-0000-4000-8000-000000000331", "closure-crash", "retention-crash", observedAt, observedAt.Add(30*24*time.Hour))
-	first, err := databases[0].ClaimJobKind(ctx, store.WorkflowActionQueue, store.CollectAssignmentsJobKind, "collector-crash", time.Minute)
-	if err != nil || first == nil {
-		t.Fatalf("claim collection Job = (%#v, %v)", first, err)
-	}
-	authorized, err := databases[0].AuthorizeAssignmentCollection(ctx, *first)
-	if err != nil || len(authorized.Targets) != 2 {
-		t.Fatalf("AuthorizeAssignmentCollection() = (%#v, %v)", authorized, err)
-	}
-	var firstAuthorizedAt time.Time
-	if err := pool.QueryRow(ctx, `SELECT authorized_at FROM assignment_retention_generations WHERE id = $1`, authorized.GenerationID).Scan(&firstAuthorizedAt); err != nil {
-		t.Fatal(err)
-	}
-	if err := databases[0].CompleteJob(ctx, *first, json.RawMessage(`{}`)); !errors.Is(err, store.ErrWorkflowJobRequiresAcknowledgement) {
-		t.Errorf("generic collection completion error = %v", err)
-	}
-
-	reopenDeliveryID := "51000000-0000-4000-8000-000000000332"
-	reopenApplication, reopenErr := applyReopenApplication(databases[1], ctx, 33, reopenDeliveryID)
-	if reopenErr != nil || reopenApplication.Status != store.NormalizedEventPending ||
-		reopenApplication.State != workflow.StateClosed {
-		t.Fatalf("reopen after authorization = (%#v, %v), want durable pending event on closed Workflow", reopenApplication, reopenErr)
-	}
-	var webhookStatus, normalizedStatus string
-	var normalizedAttempts int
-	if err := pool.QueryRow(ctx, `
-SELECT delivery.status, event.status, event.attempt_count
-FROM webhook_deliveries AS delivery
-JOIN normalized_events AS event USING (delivery_id)
-WHERE delivery.delivery_id = $1`, reopenDeliveryID).Scan(&webhookStatus, &normalizedStatus, &normalizedAttempts); err != nil {
-		t.Fatal(err)
-	}
-	if webhookStatus != "PROCESSED" || normalizedStatus != "PENDING" || normalizedAttempts != 0 {
-		t.Fatalf("deferred reopen durability = webhook %s, normalized event %s/%d", webhookStatus, normalizedStatus, normalizedAttempts)
-	}
-	reopenFactory := func(record store.NormalizedEventRecord) (store.WorkflowLocator, store.WorkflowEventFactory, error) {
-		return store.WorkflowLocator{RepositoryID: 33, IssueID: 33, IssueNumber: 33}, func(context store.WorkflowEventContext) (workflow.Event, error) {
-			return workflow.IssueReopenedEvent{EventMetadata: context.Metadata}, nil
-		}, nil
-	}
-	if application, applied, err := databases[0].ApplyNextPendingNormalizedEvent(ctx, reopenFactory); err != nil || applied {
-		t.Fatalf("drain reopen during collection = (%#v, %t, %v), want no eligible event", application, applied, err)
-	}
-	if err := pool.QueryRow(ctx, `SELECT attempt_count FROM normalized_events WHERE delivery_id = $1`, reopenDeliveryID).Scan(&normalizedAttempts); err != nil {
-		t.Fatal(err)
-	}
-	if normalizedAttempts != 0 {
-		t.Fatalf("deferred reopen attempts = %d, want zero", normalizedAttempts)
-	}
-	triggerDeliveryID := "51000000-0000-4000-8000-000000000334"
-	triggerAttemptID := "52000000-0000-4000-8000-000000000334"
-	triggerDelivery := workflowDelivery(triggerDeliveryID)
-	triggerDelivery.RepositoryID, triggerDelivery.IssueID, triggerDelivery.IssueNumber = 33, 33, 33
-	triggerDelivery.RepositoryOwner, triggerDelivery.RepositoryName = "owner", "repo"
-	if inserted, err := databases[0].InsertWebhookDelivery(ctx, triggerDelivery); err != nil || !inserted {
-		t.Fatalf("insert trigger behind deferred reopen = (%t, %v)", inserted, err)
-	}
-	if claim, err := databases[0].ClaimWebhookDelivery(ctx, "blocked-trigger-test", time.Minute); err != nil || claim != nil {
-		t.Fatalf("claim trigger while reopen is unresolved = (%#v, %v), want no claim", claim, err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE jobs SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE id = $1`, first.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE job_attempts SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE job_id = $1 AND attempt_number = $2`, first.ID, first.Attempt); err != nil {
-		t.Fatal(err)
-	}
-	second, err := databases[1].ClaimJobKind(ctx, store.WorkflowActionQueue, store.CollectAssignmentsJobKind, "collector-retry", time.Minute)
-	if err != nil || second == nil {
-		t.Fatalf("claim replacement collection Job = (%#v, %v)", second, err)
-	}
-	reauthorized, err := databases[1].AuthorizeAssignmentCollection(ctx, *second)
-	if err != nil || fmt.Sprint(reauthorized.Targets) != fmt.Sprint(authorized.Targets) {
-		t.Fatalf("replacement authorization = (%#v, %v), want immutable targets %#v", reauthorized, err, authorized.Targets)
-	}
-	var reauthorizedAt time.Time
-	if err := pool.QueryRow(ctx, `SELECT authorized_at FROM assignment_retention_generations WHERE id = $1`, authorized.GenerationID).Scan(&reauthorizedAt); err != nil {
-		t.Fatal(err)
-	}
-	if !reauthorizedAt.Equal(firstAuthorizedAt) {
-		t.Fatalf("replacement authorization time = %v, want original due proof %v", reauthorizedAt, firstAuthorizedAt)
-	}
-	stale := *second
-	stale.LeaseToken = "53000000-0000-4000-8000-000000000001"
-	if _, err := databases[1].AuthorizeAssignmentCollection(ctx, stale); !errors.Is(err, store.ErrAssignmentCollectionFenceLost) {
-		t.Errorf("stale lease authorization error = %v", err)
-	}
-	if _, err := databases[1].FinalizeAssignmentCollection(ctx, *second, reauthorized.Targets[:1]); !errors.Is(err, store.ErrAssignmentCollectionIncomplete) {
-		t.Errorf("partial cleanup finalization error = %v", err)
-	}
-	collected, err := databases[1].FinalizeAssignmentCollection(ctx, *second, reauthorized.Targets)
-	if err != nil {
-		t.Fatalf("FinalizeAssignmentCollection() error = %v", err)
-	}
-	resolved, err := databases[1].FinalizeAssignmentCollection(ctx, *second, nil)
-	if err != nil || resolved.GenerationID != collected.GenerationID || !resolved.CollectedAt.Equal(collected.CollectedAt) {
-		t.Errorf("resolved collection = (%#v, %v), want %#v", resolved, err, collected)
-	}
-	var workflowRuntime, assignmentStatus, sessionStatus, generationStatus string
-	var assignmentDeletedAt, sessionDeletedAt *time.Time
-	var assignments, sessions, turns, attempts, events int
-	if err := pool.QueryRow(ctx, `SELECT desired_runtime_state FROM workflows WHERE id = $1`, fixture.workflowID).Scan(&workflowRuntime); err != nil {
-		t.Fatal(err)
-	}
-	if err := pool.QueryRow(ctx, `SELECT status, state_deleted_at FROM agent_participants WHERE id = $1`, fixture.assignmentID).Scan(&assignmentStatus, &assignmentDeletedAt); err != nil {
-		t.Fatal(err)
-	}
-	if err := pool.QueryRow(ctx, `SELECT status, state_deleted_at FROM agent_sessions WHERE id = $1`, fixture.sessionID).Scan(&sessionStatus, &sessionDeletedAt); err != nil {
-		t.Fatal(err)
-	}
-	if err := pool.QueryRow(ctx, `SELECT status FROM assignment_retention_generations WHERE id = $1`, collected.GenerationID).Scan(&generationStatus); err != nil {
-		t.Fatal(err)
-	}
-	if err := pool.QueryRow(ctx, `
-SELECT (SELECT count(*) FROM agent_participants WHERE workflow_id = $1),
-       (SELECT count(*) FROM agent_sessions WHERE agent_participant_id = $2),
-       (SELECT count(*) FROM agent_turns WHERE workflow_id = $1),
-       (SELECT count(*) FROM workflow_attempts WHERE workflow_id = $1),
-       (SELECT count(*) FROM workflow_internal_events WHERE workflow_id = $1 AND applied_at IS NOT NULL)`, fixture.workflowID, fixture.assignmentID).Scan(&assignments, &sessions, &turns, &attempts, &events); err != nil {
-		t.Fatal(err)
-	}
-	if workflowRuntime != "COLLECTED" || assignmentStatus != "COMPLETED" || assignmentDeletedAt == nil ||
-		sessionStatus != "DELETED" || sessionDeletedAt == nil || generationStatus != "COLLECTED" ||
-		assignments != 1 || sessions != 1 || turns != 0 || attempts != 1 || events != 2 {
-		t.Errorf("collected history = runtime %s, Assignment %s/%v (%d), Session %s/%v (%d), generation %s, turns %d, attempts %d, events %d",
-			workflowRuntime, assignmentStatus, assignmentDeletedAt, assignments, sessionStatus,
-			sessionDeletedAt, sessions, generationStatus, turns, attempts, events)
-	}
-
-	reopened, applied, err := databases[0].ApplyNextPendingNormalizedEvent(ctx, reopenFactory)
-	if err != nil || !applied || reopened.Status != store.NormalizedEventCompleted || reopened.State != workflow.StateDormant {
-		t.Fatalf("apply deferred reopen = (%#v, %t, %v), want completed dormant Workflow", reopened, applied, err)
-	}
-	triggerClaim, err := databases[0].ClaimWebhookDelivery(ctx, "post-collection-trigger-test", time.Minute)
-	if err != nil || triggerClaim == nil || triggerClaim.DeliveryID != triggerDeliveryID {
-		t.Fatalf("claim trigger after deferred reopen = (%#v, %v)", triggerClaim, err)
-	}
-	triggerApplication, err := databases[0].CompleteWebhookTransition(ctx, triggerClaim.DeliveryID, triggerClaim.ClaimToken,
-		normalizedPayload(triggerClaim.DeliveryID, "trigger"),
-		store.WorkflowLocator{RepositoryID: 33, IssueID: 33, IssueNumber: 33},
-		func(context store.WorkflowEventContext) (workflow.Event, error) {
-			return workflow.TriggerEvent{EventMetadata: context.Metadata,
-				AttemptID: triggerAttemptID, AttemptNumber: context.Snapshot.LastAttemptNumber + 1}, nil
-		})
-	if err != nil || triggerApplication.State != workflow.StateDeveloping {
-		t.Fatalf("apply trigger after deferred reopen = (%#v, %v)", triggerApplication, err)
-	}
-	preparationLease := claimPreparationJob(t, databases[0], ctx)
-	var preparationPayload struct {
-		Mode workflow.AssignmentGeneration `json:"mode"`
-	}
-	if err := json.Unmarshal(preparationLease.Payload, &preparationPayload); err != nil || preparationPayload.Mode != workflow.AssignmentGenerationNew {
-		t.Fatalf("post-collection preparation payload = %s (%v), want NEW", preparationLease.Payload, err)
-	}
-	prepared := prepareTurn(t, databases[0], ctx, preparationLease, "post-collection", "openai/new")
-	if prepared.Participant.ID == fixture.assignmentID || prepared.Participant.Generation != 2 {
-		t.Fatalf("post-collection Participant = %#v, want new generation", prepared.Participant)
-	}
-	turnLease := acquireAndBindTurn(t, databases[0], pool, ctx, prepared, "post-collection-runtime")
-	settleAcquiredTurn(t, databases[0], ctx, turnLease, store.AgentTurnSucceeded)
-	secondObservedAt := time.Now().UTC()
-	closeAndSettleWithoutTurn(t, databases[0], pool, ctx, fixture, 33,
-		"51000000-0000-4000-8000-000000000335", "closure-second-generation", "retention-second-generation",
-		secondObservedAt, secondObservedAt.Add(30*24*time.Hour))
-	var generations, scheduled, collectedGenerations, oldTargets int
-	if err := pool.QueryRow(ctx, `
-SELECT count(*), count(*) FILTER (WHERE status = 'SCHEDULED'),
-       count(*) FILTER (WHERE status = 'COLLECTED')
-FROM assignment_retention_generations WHERE workflow_id = $1`, fixture.workflowID).Scan(&generations, &scheduled, &collectedGenerations); err != nil {
-		t.Fatal(err)
-	}
-	if err := pool.QueryRow(ctx, `
-SELECT count(*) FROM assignment_retention_targets AS target
-JOIN assignment_retention_generations AS generation ON generation.id = target.retention_generation_id
-WHERE generation.workflow_id = $1 AND generation.retention_token = 'retention-second-generation'
-  AND target.assignment_id = $2`, fixture.workflowID, fixture.assignmentID).Scan(&oldTargets); err != nil {
-		t.Fatal(err)
-	}
-	if generations != 2 || scheduled != 1 || collectedGenerations != 1 || oldTargets != 0 {
-		t.Errorf("retention generations = total %d, scheduled %d, collected %d, old targets in new %d",
-			generations, scheduled, collectedGenerations, oldTargets)
-	}
-}
-
-func TestAssignmentCollectionFailureDoesNotTrustCallerClaimOfInvalidTargets(t *testing.T) {
-	databases, pool := openPhaseFiveStores(t, 1)
-	fixture := seedAgentSession(t, pool, 37)
-	makeFixtureRuntimePathCanonical(t, pool, fixture)
-	prepareClosableFixture(t, pool, fixture)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	observedAt := time.Now().UTC().Add(-time.Hour)
-	closeAndSettleWithoutTurn(t, databases[0], pool, ctx, fixture, 37,
-		"51000000-0000-4000-8000-000000000371", "closure-false-invalid", "retention-false-invalid",
-		observedAt, observedAt.Add(time.Minute))
-	lease, err := databases[0].ClaimJobKind(ctx, store.WorkflowActionQueue, store.CollectAssignmentsJobKind, "false-invalid-collector", time.Minute)
-	if err != nil || lease == nil {
-		t.Fatalf("claim collection Job = (%#v, %v)", lease, err)
-	}
-	claimedInvalid := fmt.Errorf("caller classified target: %w", store.ErrInvalidAssignmentCleanupTargets)
-	if _, err := databases[0].AcknowledgeAssignmentCollectionFailure(ctx, *lease, claimedInvalid, false, time.Second); !errors.Is(err, store.ErrAssignmentCollectionFenceLost) {
-		t.Fatalf("AcknowledgeAssignmentCollectionFailure() error = %v, want durable revalidation failure", err)
-	}
-
-	var generationStatus, jobStatus string
-	var handoffs int
-	if err := pool.QueryRow(ctx, `
-SELECT generation.status, job.status,
-       (SELECT count(*) FROM jobs AS handoff
-        WHERE handoff.workflow_id = generation.workflow_id
-          AND handoff.kind = 'PUBLISH_HUMAN_HANDOFF'
-          AND handoff.payload->>'reason' = 'assignment_collection_invalid_targets')
-FROM assignment_retention_generations AS generation
-JOIN jobs AS job ON job.id = generation.collection_job_id
-WHERE generation.workflow_id = $1`, fixture.workflowID).Scan(&generationStatus, &jobStatus, &handoffs); err != nil {
-		t.Fatal(err)
-	}
-	if generationStatus != "SCHEDULED" || jobStatus != string(store.JobLeased) || handoffs != 0 {
-		t.Fatalf("caller-claimed invalid target outcome = generation %s, Job %s, handoffs %d",
-			generationStatus, jobStatus, handoffs)
-	}
-}
-
-func TestAssignmentCollectionFinalizationSurvivesWallClockRollbackAfterAuthorization(t *testing.T) {
-	databases, pool := openPhaseFiveStores(t, 1)
-	fixture := seedAgentSession(t, pool, 36)
-	makeFixtureRuntimePathCanonical(t, pool, fixture)
-	prepareClosableFixture(t, pool, fixture)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	observedAt := time.Now().UTC().Truncate(time.Microsecond)
-	retainUntil := observedAt.Add(time.Hour)
-	closeAndSettleWithoutTurn(t, databases[0], pool, ctx, fixture, 36,
-		"51000000-0000-4000-8000-000000000361", "closure-clock-rollback", "retention-clock-rollback",
-		observedAt, retainUntil)
-	if _, err := pool.Exec(ctx, `
-UPDATE jobs
-SET available_at = clock_timestamp()
-WHERE workflow_id = $1 AND kind = 'COLLECT_ASSIGNMENTS'`, fixture.workflowID); err != nil {
-		t.Fatal(err)
-	}
-	lease, err := databases[0].ClaimJobKind(ctx, store.WorkflowActionQueue, store.CollectAssignmentsJobKind, "clock-rollback-collector", time.Minute)
-	if err != nil || lease == nil {
-		t.Fatalf("claim collection Job = (%#v, %v)", lease, err)
-	}
-	provedDueAt := retainUntil.Add(time.Minute)
-	if _, err := pool.Exec(ctx, `
-UPDATE assignment_retention_generations
-SET status = 'COLLECTING', authorized_attempt_number = $2,
-    authorized_lease_owner = $3, authorized_lease_token = $4,
-    authorized_at = $5
-WHERE collection_job_id = $1`, lease.ID, lease.Attempt, lease.LeaseOwner, lease.LeaseToken, provedDueAt); err != nil {
-		t.Fatalf("represent pre-rollback authorization: %v", err)
-	}
-	targets := []store.AssignmentCleanupTarget{
-		{AssignmentID: fixture.assignmentID, RuntimeStatePath: canonicalRuntimePath(fixture.assignmentID), RuntimeImageDigest: "sha256:test"},
-		{AssignmentID: fixture.assignmentID, SessionID: fixture.sessionID, RuntimeStatePath: canonicalRuntimePath(fixture.assignmentID), RuntimeImageDigest: "sha256:test"},
-	}
-
-	collected, err := databases[0].FinalizeAssignmentCollection(ctx, *lease, targets)
-	if err != nil {
-		t.Fatalf("FinalizeAssignmentCollection() after clock rollback error = %v", err)
-	}
-	if collected.CollectedAt.Before(retainUntil) || collected.CollectedAt.Before(provedDueAt) {
-		t.Fatalf("CollectedAt = %v, want no earlier than deadline %v and proven due time %v",
-			collected.CollectedAt, retainUntil, provedDueAt)
-	}
-}
-
-func TestConcurrentAssignmentCollectionAuthorizationAndReopenHasOneWinner(t *testing.T) {
-	databases, pool := openPhaseFiveStores(t, 2)
-	fixture := seedAgentSession(t, pool, 34)
-	makeFixtureRuntimePathCanonical(t, pool, fixture)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	prepareClosableFixture(t, pool, fixture)
-	observedAt := time.Now().UTC().Add(-31 * 24 * time.Hour)
-	closeAndSettleWithoutTurn(t, databases[0], pool, ctx, fixture, 34,
-		"51000000-0000-4000-8000-000000000341", "closure-race", "retention-race", observedAt, observedAt.Add(30*24*time.Hour))
-	lease, err := databases[0].ClaimJobKind(ctx, store.WorkflowActionQueue, store.CollectAssignmentsJobKind, "collector-race", time.Minute)
-	if err != nil || lease == nil {
-		t.Fatalf("claim collection Job = (%#v, %v)", lease, err)
-	}
-
-	start := make(chan struct{})
-	var reopenApplication store.WorkflowApplication
-	var authorizationErr, reopenErr error
-	var wait sync.WaitGroup
-	wait.Add(2)
-	go func() {
-		defer wait.Done()
-		<-start
-		_, authorizationErr = databases[0].AuthorizeAssignmentCollection(ctx, *lease)
-	}()
-	go func() {
-		defer wait.Done()
-		<-start
-		reopenApplication, reopenErr = applyReopenApplication(databases[1], ctx, 34, "51000000-0000-4000-8000-000000000342")
-	}()
-	close(start)
-	wait.Wait()
-	if reopenErr != nil {
-		t.Fatalf("concurrent reopen error = %v", reopenErr)
-	}
-	if authorizationErr == nil && (reopenApplication.Status != store.NormalizedEventPending || reopenApplication.State != workflow.StateClosed) {
-		t.Fatalf("authorization won but reopen application = %#v", reopenApplication)
-	}
-	if errors.Is(authorizationErr, store.ErrAssignmentCollectionFenceLost) &&
-		(reopenApplication.Status != store.NormalizedEventCompleted || reopenApplication.State != workflow.StateDormant) {
-		t.Fatalf("reopen won but application = %#v", reopenApplication)
-	}
-	if authorizationErr != nil && !errors.Is(authorizationErr, store.ErrAssignmentCollectionFenceLost) {
-		t.Fatalf("collection authorization error = %v", authorizationErr)
-	}
-}
-
-func prepareClosableFixture(t *testing.T, pool *pgxpool.Pool, fixture agentFixture) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if _, err := pool.Exec(ctx, `
-UPDATE workflows SET status = 'DEVELOPING', desired_assignment_status = 'ACTIVE',
-    desired_runtime_state = 'ACTIVE' WHERE id = $1`, fixture.workflowID); err != nil {
-		t.Fatalf("prepare closable fixture: %v", err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE workflow_attempts SET infrastructure_failure_limit = 1 WHERE id = $1`, fixture.attemptID); err != nil {
-		t.Fatalf("prepare closable Workflow Attempt: %v", err)
-	}
-}
-
-func closeAndSettleWithoutTurn(t *testing.T, database *store.Store, pool *pgxpool.Pool, ctx context.Context, fixture agentFixture, number int, deliveryID, closureID, retentionToken string, observedAt, retainUntil time.Time) store.ClosureSettlement {
-	t.Helper()
-	delivery := workflowDelivery(deliveryID)
-	delivery.RepositoryID, delivery.IssueID, delivery.IssueNumber = int64(number), int64(number), int64(number)
-	delivery.RepositoryOwner, delivery.RepositoryName = "owner", "repo"
-	claim := claimWorkflowDelivery(t, database, ctx, delivery)
-	if _, err := pool.Exec(ctx, `UPDATE webhook_deliveries SET received_at = $2 WHERE delivery_id = $1`, claim.DeliveryID, observedAt); err != nil {
-		t.Fatal(err)
-	}
-	application, err := database.CompleteWebhookTransition(ctx, claim.DeliveryID, claim.ClaimToken,
-		normalizedPayload(claim.DeliveryID, "closed"),
-		store.WorkflowLocator{RepositoryID: int64(number), IssueID: int64(number), IssueNumber: int64(number)},
-		func(context store.WorkflowEventContext) (workflow.Event, error) {
-			return workflow.IssueClosedEvent{EventMetadata: context.Metadata,
-				ClosureID: closureID, RetainUntil: retainUntil, RetentionToken: retentionToken}, nil
-		})
-	if err != nil || application.State != workflow.StateClosing {
-		t.Fatalf("close Workflow = (%#v, %v)", application, err)
-	}
-	lease, err := database.ClaimJobKind(ctx, store.WorkflowActionQueue, store.SettleClosureJobKind, "closure-settler", time.Minute)
-	if err != nil || lease == nil {
-		t.Fatalf("claim closure settlement = (%#v, %v)", lease, err)
-	}
-	settlement, err := database.CompleteClosureSettlement(ctx, *lease)
-	if err != nil {
-		t.Fatalf("CompleteClosureSettlement() error = %v", err)
-	}
-	return settlement
-}
-
-func applyReopen(t *testing.T, database *store.Store, ctx context.Context, number int, deliveryID string) {
-	t.Helper()
-	if err := applyReopenError(database, ctx, number, deliveryID); err != nil {
-		t.Fatalf("reopen Workflow: %v", err)
-	}
-}
-
-func applyReopenError(database *store.Store, ctx context.Context, number int, deliveryID string) error {
-	_, err := applyReopenApplication(database, ctx, number, deliveryID)
-	return err
-}
-
-func applyReopenApplication(database *store.Store, ctx context.Context, number int, deliveryID string) (store.WorkflowApplication, error) {
-	delivery := workflowDelivery(deliveryID)
-	delivery.EventName, delivery.Action = "issues", "reopened"
-	delivery.RepositoryID, delivery.IssueID, delivery.IssueNumber = int64(number), int64(number), int64(number)
-	delivery.RepositoryOwner, delivery.RepositoryName = "owner", "repo"
-	if _, err := database.InsertWebhookDelivery(ctx, delivery); err != nil {
-		return store.WorkflowApplication{}, err
-	}
-	claim, err := database.ClaimWebhookDelivery(ctx, "reopen-test", time.Minute)
-	if err != nil || claim == nil {
-		return store.WorkflowApplication{}, fmt.Errorf("claim reopen delivery: %w", err)
-	}
-	return database.CompleteWebhookTransition(ctx, claim.DeliveryID, claim.ClaimToken,
-		normalizedPayload(claim.DeliveryID, "reopened"),
-		store.WorkflowLocator{RepositoryID: int64(number), IssueID: int64(number), IssueNumber: int64(number)},
-		func(context store.WorkflowEventContext) (workflow.Event, error) {
-			return workflow.IssueReopenedEvent{EventMetadata: context.Metadata}, nil
-		})
-}
-
-func applyTrigger(t *testing.T, database *store.Store, ctx context.Context, fixture agentFixture, number int, deliveryID, attemptID string) {
-	t.Helper()
-	delivery := workflowDelivery(deliveryID)
-	delivery.RepositoryID, delivery.IssueID, delivery.IssueNumber = int64(number), int64(number), int64(number)
-	delivery.RepositoryOwner, delivery.RepositoryName = "owner", "repo"
-	claim := claimWorkflowDelivery(t, database, ctx, delivery)
-	application, err := database.CompleteWebhookTransition(ctx, claim.DeliveryID, claim.ClaimToken,
-		normalizedPayload(claim.DeliveryID, "trigger"),
-		store.WorkflowLocator{RepositoryID: int64(number), IssueID: int64(number), IssueNumber: int64(number)},
-		func(context store.WorkflowEventContext) (workflow.Event, error) {
-			return workflow.TriggerEvent{EventMetadata: context.Metadata,
-				AttemptID: attemptID, AttemptNumber: context.Snapshot.LastAttemptNumber + 1}, nil
-		})
-	if err != nil || application.State != workflow.StateDeveloping {
-		t.Fatalf("trigger reopened Workflow = (%#v, %v)", application, err)
-	}
-}
-
-// TestAssignmentCollectionRecoveryWaitPreservesFailureBudget covers the
-// collector acknowledging an authorization refused by pending expired-execution
-// recovery. The wait must not consume the collection Job's failure budget
-// however long the recovery takes, and once the recovery is retired a claimed
-// recovery wait is an ordinary retryable failure.
-func TestAssignmentCollectionRecoveryWaitPreservesFailureBudget(t *testing.T) {
-	const number = 1381
+// TestParticipantCollectionRecoveryWaitPreservesFailureBudget covers an
+// owner whose Turn recovery is unsettled when collection runs: authorization
+// waits, and each confirmed wait leaves the attempt budget intact; a claimed
+// wait that durable state does not confirm consumes an attempt.
+func TestParticipantCollectionRecoveryWaitPreservesFailureBudget(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	fixture, lease, _ := fenceExpiredDeveloperTurn(t, database, pool, ctx, number, false, false)
-	observedAt := time.Now().UTC().Add(-2 * time.Hour)
-	closeWorkflowDuringRecovery(t, database, pool, ctx, number, observedAt, observedAt.Add(time.Hour))
-	settleClosureInOldOrder(t, database, pool, ctx, lease)
+	fixture := seedAgentSession(t, pool, 2181)
+	scheduleRetention(t, database, ctx, fixture.owner, "recovery-wait", time.Now())
+	// Scheduling refuses an owner with unsettled recovery and a retained
+	// Session admits no Turn, so the wait is staged by corrupting the
+	// immutable owner of a Participant with one.
+	recovering, _ := fenceExpiredTurn(t, database, pool, ctx, 2182, false)
+	recoveringOwner := turnOwner(t, pool, ctx, recovering)
+	movedParticipant := reassignParticipantOwner(t, pool, ctx, recoveringOwner, fixture.owner)
 
 	remainingAttempts := func() int {
 		t.Helper()
 		var remaining int
-		if err := pool.QueryRow(ctx, `SELECT max_attempts - attempt_count FROM jobs WHERE workflow_id = $1 AND kind = $2`,
-			fixture.workflowID, store.CollectAssignmentsJobKind).Scan(&remaining); err != nil {
+		if err := pool.QueryRow(ctx, `
+SELECT job.max_attempts - job.attempt_count
+FROM participant_retention_generations AS generation JOIN jobs AS job ON job.id = generation.collection_job_id
+WHERE generation.owner_kind = $1 AND generation.owner_id = $2`, fixture.owner.Kind, fixture.owner.ID).Scan(&remaining); err != nil {
 			t.Fatal(err)
 		}
 		return remaining
 	}
-	claimCollection := func(owner string) store.JobLease {
-		t.Helper()
-		collection, err := database.ClaimJobKind(ctx, store.WorkflowActionQueue, store.CollectAssignmentsJobKind, owner, time.Minute)
-		if err != nil || collection == nil {
-			t.Fatalf("claim Assignment collection %s = (%#v, %v)", owner, collection, err)
-		}
-		return *collection
-	}
 	budget := remainingAttempts()
 	for attempt := 1; attempt <= budget+2; attempt++ {
-		collection := claimCollection(fmt.Sprintf("recovery-wait-collector-%d", attempt))
-		_, authorizeErr := database.AuthorizeAssignmentCollection(ctx, collection)
-		if !errors.Is(authorizeErr, store.ErrAgentTurnRecoveryUnsettled) {
-			t.Fatalf("AuthorizeAssignmentCollection() attempt %d during pending recovery error = %v", attempt, authorizeErr)
+		job := claimCollection(t, database, ctx, fmt.Sprintf("recovery-wait-collector-%d", attempt))
+		_, authorizeErr := job.Authorize(ctx)
+		if !errors.Is(authorizeErr, store.ErrAgentTurnRecoveryUnsettled) || !errors.Is(authorizeErr, retention.ErrCollectionDeferred) {
+			t.Fatalf("Authorize() attempt %d during pending recovery error = %v", attempt, authorizeErr)
 		}
-		acknowledgement, err := database.AcknowledgeAssignmentCollectionFailure(ctx, collection,
-			fmt.Errorf("authorize Assignment collection: %w", authorizeErr), true, 0)
-		if err != nil || !acknowledgement.RetryScheduled || acknowledgement.EscalationScheduled {
-			t.Fatalf("AcknowledgeAssignmentCollectionFailure() attempt %d recovery wait = (%#v, %v)", attempt, acknowledgement, err)
+		if retry, err := job.AcknowledgeFailure(ctx, authorizeErr, true, 0); err != nil || !retry {
+			t.Fatalf("AcknowledgeFailure() attempt %d recovery wait = (%t, %v)", attempt, retry, err)
 		}
 		if remaining := remainingAttempts(); remaining != budget {
 			t.Fatalf("recovery wait attempt %d left %d collection attempts, want %d", attempt, remaining, budget)
@@ -798,19 +386,183 @@ func TestAssignmentCollectionRecoveryWaitPreservesFailureBudget(t *testing.T) {
 
 	stop := claimRecoveryJob(t, database, ctx, store.StopStaleRuntimeJobKind, "collection-wait-stop")
 	if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, stop); err != nil {
-		t.Fatalf("AcknowledgeRecoveredRuntimeStopped() after old-order closure error = %v", err)
+		t.Fatal(err)
 	}
-	claimed := claimCollection("recovery-wait-claim-after-retirement")
-	acknowledgement, err := database.AcknowledgeAssignmentCollectionFailure(ctx, claimed,
-		fmt.Errorf("authorize Assignment collection: %w", store.ErrAgentTurnRecoveryUnsettled), true, 0)
-	if err != nil || !acknowledgement.RetryScheduled {
-		t.Fatalf("AcknowledgeAssignmentCollectionFailure() after retired recovery = (%#v, %v)", acknowledgement, err)
+	consumeRecoveredResult(t, database, pool, ctx, recovering.ID, recovering.ExecutionEpoch)
+	if moved := reassignParticipantOwner(t, pool, ctx, fixture.owner, recoveringOwner, movedParticipant); moved != movedParticipant {
+		t.Fatalf("restored Participant %s, want %s", moved, movedParticipant)
+	}
+	claimed := claimCollection(t, database, ctx, "recovery-wait-after-settlement")
+	if retry, err := claimed.AcknowledgeFailure(ctx, fmt.Errorf("authorize: %w", store.ErrAgentTurnRecoveryUnsettled), true, 0); err != nil || !retry {
+		t.Fatalf("AcknowledgeFailure() after settlement = (%t, %v)", retry, err)
 	}
 	if remaining := remainingAttempts(); remaining != budget-1 {
-		t.Fatalf("claimed recovery wait after retirement left %d collection attempts, want %d", remaining, budget-1)
+		t.Fatalf("unconfirmed recovery wait left %d collection attempts, want %d", remaining, budget-1)
 	}
-	authorization, err := database.AuthorizeAssignmentCollection(ctx, claimCollection("collector-after-retirement"))
-	if err != nil || len(authorization.Targets) == 0 {
-		t.Fatalf("AuthorizeAssignmentCollection() after retired recovery = (%#v, %v)", authorization, err)
+	if targets, err := claimCollection(t, database, ctx, "collector-after-settlement").Authorize(ctx); err != nil || len(targets) == 0 {
+		t.Fatalf("Authorize() after settled recovery = (%#v, %v)", targets, err)
 	}
+}
+
+// reassignParticipantOwner moves the from-owner's Participant (only the one
+// named, when given) to the to-owner past the immutability trigger and
+// returns its identity. Only a test staging an unreachable state uses it.
+func reassignParticipantOwner(t *testing.T, pool *pgxpool.Pool, ctx context.Context, from, to store.Owner, only ...string) string {
+	t.Helper()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	filter := ""
+	if len(only) == 1 {
+		filter = only[0]
+	}
+	var moved string
+	if _, err := tx.Exec(ctx, `ALTER TABLE agent_participants DISABLE TRIGGER agent_participants_binding_immutable`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRow(ctx, `
+UPDATE agent_participants SET owner_kind = $3, owner_id = $4
+WHERE owner_kind = $1 AND owner_id = $2 AND ($5 = '' OR id::text = $5) RETURNING id::text`,
+		from.Kind, from.ID, to.Kind, to.ID, filter).Scan(&moved); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `ALTER TABLE agent_participants ENABLE TRIGGER agent_participants_binding_immutable`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return moved
+}
+
+// scheduleRetention schedules the owner's retention generation.
+func scheduleRetention(t *testing.T, database *store.Store, ctx context.Context, owner store.Owner, token string, deadline time.Time) {
+	t.Helper()
+	if err := database.ScheduleParticipantRetention(ctx, owner, token, deadline); err != nil {
+		t.Fatalf("ScheduleParticipantRetention(%s) error = %v", token, err)
+	}
+}
+
+// claimCollection claims the next due collection job.
+func claimCollection(t *testing.T, database *store.Store, ctx context.Context, claimOwner string) retention.CollectionJob {
+	t.Helper()
+	job, claimed, err := database.ParticipantCollections().ClaimCollection(ctx, claimOwner, time.Minute)
+	if err != nil || !claimed {
+		t.Fatalf("ClaimCollection(%s) = (%v, %t, %v), want a due collection", claimOwner, job, claimed, err)
+	}
+	return job
+}
+
+// collectOwnerParticipants authorizes and finalizes the next due collection
+// and returns its targets.
+func collectOwnerParticipants(t *testing.T, database *store.Store, ctx context.Context, claimOwner string) []retention.CleanupTarget {
+	t.Helper()
+	job := claimCollection(t, database, ctx, claimOwner)
+	targets, err := job.Authorize(ctx)
+	if err != nil {
+		t.Fatalf("Authorize() error = %v", err)
+	}
+	if err := job.Finalize(ctx, targets); err != nil {
+		t.Fatalf("Finalize() error = %v", err)
+	}
+	return targets
+}
+
+// expireCollectionLease expires the owner's leased collection job.
+func expireCollectionLease(t *testing.T, pool *pgxpool.Pool, ctx context.Context, owner store.Owner) {
+	t.Helper()
+	for _, query := range []string{
+		`UPDATE jobs SET lease_expires_at = clock_timestamp() - interval '1 second'
+WHERE id IN (SELECT collection_job_id FROM participant_retention_generations WHERE owner_kind = $1 AND owner_id = $2)`,
+		`UPDATE job_attempts SET lease_expires_at = clock_timestamp() - interval '1 second'
+WHERE status = 'LEASED' AND job_id IN (SELECT collection_job_id FROM participant_retention_generations WHERE owner_kind = $1 AND owner_id = $2)`,
+	} {
+		if _, err := pool.Exec(ctx, query, owner.Kind, owner.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// retentionGenerationState reads the owner's latest retention generation
+// status and its collection job status.
+func retentionGenerationState(t *testing.T, pool *pgxpool.Pool, ctx context.Context, owner store.Owner) (string, string) {
+	t.Helper()
+	var generation, job string
+	if err := pool.QueryRow(ctx, `
+SELECT generation.status, job.status
+FROM participant_retention_generations AS generation JOIN jobs AS job ON job.id = generation.collection_job_id
+WHERE generation.owner_kind = $1 AND generation.owner_id = $2
+ORDER BY generation.created_at DESC LIMIT 1`, owner.Kind, owner.ID).Scan(&generation, &job); err != nil {
+		t.Fatalf("read retention generation: %v", err)
+	}
+	return generation, job
+}
+
+func sessionStatus(t *testing.T, pool *pgxpool.Pool, ctx context.Context, sessionID string) string {
+	t.Helper()
+	var status string
+	if err := pool.QueryRow(ctx, `SELECT status FROM agent_sessions WHERE id = $1`, sessionID).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	return status
+}
+
+func participantDeleted(t *testing.T, pool *pgxpool.Pool, ctx context.Context, participantID string) bool {
+	t.Helper()
+	var deleted bool
+	if err := pool.QueryRow(ctx, `SELECT state_deleted_at IS NOT NULL FROM agent_participants WHERE id = $1`, participantID).Scan(&deleted); err != nil {
+		t.Fatal(err)
+	}
+	return deleted
+}
+
+// turnOwner reads the owner of the Turn's Participant.
+func turnOwner(t *testing.T, pool *pgxpool.Pool, ctx context.Context, lease store.AgentTurnLease) store.Owner {
+	t.Helper()
+	var owner store.Owner
+	if err := pool.QueryRow(ctx, `
+SELECT participant.owner_kind, participant.owner_id
+FROM agent_turns AS turn
+JOIN agent_sessions AS session ON session.id = turn.agent_session_id
+JOIN agent_participants AS participant ON participant.id = session.agent_participant_id
+WHERE turn.id = $1`, lease.ID).Scan(&owner.Kind, &owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	return owner
+}
+
+// addOwnerParticipant adds a second live Participant with one ACTIVE Session
+// to the fixture's owner.
+func addOwnerParticipant(t *testing.T, pool *pgxpool.Pool, fixture agentFixture, number int) (string, string) {
+	t.Helper()
+	participantID := fmt.Sprintf("49000000-0000-4000-8000-%012d", number*10+5)
+	sessionID := fmt.Sprintf("49000000-0000-4000-8000-%012d", number*10+6)
+	binding := fixtureRuntimeBinding()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := pool.Exec(ctx, `
+INSERT INTO agent_participants (
+    id, owner_kind, owner_id, runtime_profile_name, runtime_profile_version,
+    runtime_profile_content_sha256, runtime_image_digest, runtime_state_path
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, participantID, fixture.owner.Kind, fixture.owner.ID,
+		binding.Name, binding.Version, binding.ContentSHA256, binding.Image, canonicalRuntimePath(participantID)); err != nil {
+		t.Fatalf("add owner Participant: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+INSERT INTO agent_sessions (
+    id, agent_participant_id, session_number, runtime_session_id, runtime_profile_name,
+    runtime_profile_version, runtime_profile_content_sha256, runtime_image_digest, runtime_state_path, status, runtime_capabilities
+)
+VALUES ($1, $2, 1, $8, $3, $4, $5, $6, $7, 'ACTIVE', '{"history_replay":true,"session_continuation":true,"state_format":"pi-session/v3"}')`,
+		sessionID, participantID, binding.Name, binding.Version, binding.ContentSHA256, binding.Image, canonicalRuntimePath(participantID), sessionID); err != nil {
+		t.Fatalf("add owner Agent Session: %v", err)
+	}
+	return participantID, sessionID
+}
+
+func canonicalRuntimePath(participantID string) string {
+	return "assignment-" + participantID + "/runtime-state"
 }

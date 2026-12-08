@@ -16,10 +16,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
-	"github.com/jozala/omnigrex/internal/runtime/session"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/turnexecution"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 // A request cancelled before its claim never launched, so its Session is
@@ -29,16 +27,7 @@ func TestCancelledRequestOfANeverLaunchedSessionIsConsumable(t *testing.T) {
 	harness := newPostgresPlatformHarness(t).(*postgresPlatformHarness)
 	ctx := context.Background()
 	fixture := seedCreatingAgentSession(t, harness.pool, 1)
-	if _, err := harness.pool.Exec(ctx, `
-UPDATE workflows SET status = $2, state_revision = GREATEST(state_revision, 1),
-    desired_assignment_status = 'ACTIVE', desired_runtime_state = 'ACTIVE'
-WHERE id = $1`, fixture.workflowID, string(workflow.StateDeveloping)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := harness.pool.Exec(ctx, `UPDATE workflow_attempts SET current_stage = $2 WHERE id = $1`, fixture.attemptID, workflow.StageImplementation); err != nil {
-		t.Fatal(err)
-	}
-	session := platformSession{ID: fixture.sessionID, Requests: harness.database.TurnRequests(fixture.turnSpec())}
+	session := platformSession{ID: fixture.sessionID, Requests: harness.database.TurnRequests()}
 	request := platformRequest(session, "request-"+uuid.NewString(), "count")
 	acceptance := submitPlatform(t, session, request)
 	if _, err := session.Requests.Cancel(ctx, request.ID); err != nil {
@@ -77,8 +66,8 @@ func requireCheckViolation(t *testing.T, pool *pgxpool.Pool, constraint, stateme
 }
 
 // A result without execution provenance is a neutral request cancelled
-// before its claim; the legacy route never publishes one.
-func TestPostgresLegacyRouteResultsKeepExecutionProvenance(t *testing.T) {
+// before its claim; no other result lacks it.
+func TestPostgresResultsWithoutExecutionProvenanceAreCancellations(t *testing.T) {
 	harness := newPostgresPlatformHarness(t).(*postgresPlatformHarness)
 	ctx := context.Background()
 	session := harness.NewSession(t)
@@ -91,14 +80,11 @@ func TestPostgresLegacyRouteResultsKeepExecutionProvenance(t *testing.T) {
 	if err := harness.pool.QueryRow(ctx, `
 SELECT execution_job_id IS NULL AND execution_owner_id IS NULL FROM agent_turn_results
 WHERE agent_turn_id = $1 AND route = $2`, acceptance.AgentTurnID, string(conformanceRoute)).Scan(&withoutProvenance); err != nil {
-		t.Fatalf("read the cancelled non-legacy checkpoint: %v", err)
+		t.Fatalf("read the cancelled checkpoint: %v", err)
 	}
 	if !withoutProvenance {
 		t.Fatal("cancelled-before-claim checkpoint has execution provenance, want none")
 	}
-	requireCheckViolation(t, harness.pool, "agent_turn_results_execution_shape_check",
-		`UPDATE agent_turn_results SET route = $2 WHERE agent_turn_id = $1`,
-		acceptance.AgentTurnID, string(store.LegacyAgentTurnResultRoute))
 	requireCheckViolation(t, harness.pool, "agent_turn_results_execution_shape_check",
 		`UPDATE agent_turn_results SET technical = technical || '{"prompt_error":"FAILURE"}' WHERE agent_turn_id = $1`,
 		acceptance.AgentTurnID)
@@ -123,7 +109,7 @@ func newPostgresNeutralRecoveredResult(t *testing.T, harness *postgresPlatformHa
 	if _, recovered, err := harness.database.ClaimAndRecoverExpiredAgentTurn(ctx); err != nil || !recovered {
 		t.Fatalf("ClaimAndRecoverExpiredAgentTurn() = (%t, %v), want the expired Turn recovered", recovered, err)
 	}
-	stopWorker, err := turnexecution.NewStopWorker(harness.database, &phaseNineExactCleaner{}, phaseNineWorkspaceDiscarder{}, turnexecution.StopWorkerConfig{
+	stopWorker, err := turnexecution.NewStopWorker(harness.database, &fakeExactCleaner{}, fakeWorkspaceDiscarder{}, turnexecution.StopWorkerConfig{
 		ClaimOwner: "neutral-stop", LeaseDuration: 5 * time.Second, HeartbeatInterval: 500 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Millisecond,
 	})
@@ -136,10 +122,9 @@ func newPostgresNeutralRecoveredResult(t *testing.T, harness *postgresPlatformHa
 	return acceptance
 }
 
-// A recovered result consumed on a non-legacy route settles its recovery
-// without Workflow policy and frees the Session; the legacy route can never
-// settle that way.
-func TestPostgresNonLegacyRecoveredResultIsConsumedThroughAcknowledge(t *testing.T) {
+// A recovered result consumed through Acknowledge settles its recovery and
+// frees the Session.
+func TestPostgresRecoveredResultIsConsumedThroughAcknowledge(t *testing.T) {
 	harness := newPostgresPlatformHarness(t).(*postgresPlatformHarness)
 	ctx := context.Background()
 	session := harness.NewSession(t)
@@ -174,71 +159,17 @@ FROM agent_turns WHERE id = $1`, acceptance.AgentTurnID).Scan(&continuation, &se
 	if nextEpoch := nextTurn.Authority().Key.ExecutionEpoch; nextEpoch <= epoch {
 		t.Fatalf("next Turn epoch = %d, want newer than %d", nextEpoch, epoch)
 	}
-	requireCheckViolation(t, harness.pool, "agent_turns_result_consumed_route_check",
-		`UPDATE agent_turns SET result_route = $2 WHERE id = $1`, acceptance.AgentTurnID, string(store.LegacyAgentTurnResultRoute))
 }
-
-// neutralTurnSource claims PostgreSQL Turn executions for the real execution
-// worker with a minimal neutral application, outside any legacy Turn source.
-type neutralTurnSource struct{ database *store.Store }
-
-func (source neutralTurnSource) Claim(ctx context.Context, owner string, leaseDuration time.Duration, limit int) (turnexecution.Claim, bool, error) {
-	lease, acquired, err := source.database.ClaimAndAcquireAgentTurn(ctx, owner, leaseDuration, limit)
-	if err != nil || !acquired {
-		return turnexecution.Claim{}, false, err
-	}
-	turn, err := source.database.AgentTurnExecution(lease)
-	if err != nil {
-		return turnexecution.Claim{}, false, err
-	}
-	return turnexecution.Claim{
-		Turn:        phaseNineTurn{Turn: turn, lease: lease},
-		Application: &neutralTurnApplication{database: source.database, lease: lease},
-	}, true, nil
-}
-
-type neutralTurnApplication struct {
-	database *store.Store
-	lease    store.AgentTurnLease
-}
-
-func (*neutralTurnApplication) Describe(context.Context) (turnexecution.Description, error) {
-	return turnexecution.Description{Role: "neutral-participant"}, nil
-}
-
-func (*neutralTurnApplication) Prerequisites(context.Context, func(string)) (turnexecution.Repository, error) {
-	return turnexecution.Repository{}, nil
-}
-
-func (*neutralTurnApplication) Launch(context.Context) (turnexecution.LaunchIntent, error) {
-	return turnexecution.LaunchIntent{}, errors.New("the neutral test launcher does not use launch intents")
-}
-
-func (application *neutralTurnApplication) CurrentSession(ctx context.Context) (session.Record, error) {
-	current, err := application.database.GetAgentTurnExecutionContext(ctx, application.lease)
-	if err != nil {
-		return session.Record{}, store.TurnExecutionError(err)
-	}
-	return current.Session.SessionRecord(), nil
-}
-
-func (*neutralTurnApplication) Refresh(context.Context, turnexecution.PromptRefresh) (turnexecution.PromptRenderer, error) {
-	return neutralPrompt{}, nil
-}
-
-type neutralPrompt struct{}
-
-func (neutralPrompt) Render() (string, error) { return "count", nil }
 
 // drainRecordingLauncher records how the worker closed MCP authority.
 type drainRecordingLauncher struct {
-	*phaseNineExecutionLauncher
+	*fakeExecutionLauncher
 	mutex          sync.Mutex
 	drains, closes int
 }
 
 func (launcher *drainRecordingLauncher) LaunchExecution(ctx context.Context, request turnexecution.LaunchRequest) (turnexecution.ExecutionRuntime, error) {
-	runtime, err := launcher.phaseNineExecutionLauncher.LaunchExecution(ctx, request)
+	runtime, err := launcher.fakeExecutionLauncher.LaunchExecution(ctx, request)
 	if err != nil {
 		return nil, err
 	}
@@ -310,8 +241,8 @@ func TestPostgresExecutionWorkerDrainsAndPublishesACancelledTurn(t *testing.T) {
 
 	var prompts atomic.Int32
 	started := make(chan struct{})
-	launcher := &drainRecordingLauncher{phaseNineExecutionLauncher: &phaseNineExecutionLauncher{store: harness.database}}
-	launcher.client = &phaseNineExecutionPrompter{prompt: func(promptCtx context.Context) (agent.Outcome, error) {
+	launcher := &drainRecordingLauncher{fakeExecutionLauncher: &fakeExecutionLauncher{}}
+	launcher.client = &fakeExecutionPrompter{prompt: func(promptCtx context.Context) (agent.Outcome, error) {
 		if prompts.Add(1) == 1 {
 			close(started)
 		}
@@ -319,7 +250,7 @@ func TestPostgresExecutionWorkerDrainsAndPublishesACancelledTurn(t *testing.T) {
 		return agent.Outcome{}, promptCtx.Err()
 	}}
 	worker, err := turnexecution.NewExecutionWorker(turnexecution.ExecutionWorkerDependencies{
-		Turns: neutralTurnSource{database: harness.database}, Launcher: launcher, Workspace: phaseNineWorkspace{},
+		Turns: harness.database.TurnSource(neutralApplications{}), Launcher: launcher, Workspace: fakeExecutionWorkspace{},
 	}, turnexecution.ExecutionWorkerConfig{
 		ClaimOwner: "neutral-execution", LeaseDuration: 5 * time.Second, HeartbeatInterval: 100 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, TurnTimeout: 30 * time.Second, CleanupTimeout: time.Second,

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -10,30 +11,83 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
-// ExecutionLedger admits creation and phase transitions in short transactions.
-// Each transaction uses the connection already acquired for its Turn fence and
-// commits before the adapter dispatches external work. Facts returned by the
-// backend can still be recorded after fence loss without adopting execution.
-func (store *Store) ExecutionLedger(lease AgentTurnLease) execution.Ledger {
-	return admittedExecutionLedger{Store: store, lease: lease}
+// ExecutionLedger is the fenced ledger of one exact execution. It admits
+// creation and phase transitions only while key is the live, running
+// execution of its Turn; a superseded or recovered execution is
+// execution.ErrAuthorityLost. Facts returned by the backend can still be
+// recorded after fence loss without adopting execution.
+func (store *Store) ExecutionLedger(key execution.Key) execution.Ledger {
+	return authorityLedger{ledger: admittedExecutionLedger{Store: store, admit: func(ctx context.Context, requested execution.Key, operation func(pgx.Tx) error) error {
+		if !sameExecutionIdentity(requested, key) {
+			return ErrAgentTurnFenceLost
+		}
+		return store.withLiveExecution(ctx, key, operation)
+	}}}
+}
+
+// executionLedger admits creation and phase transitions in short
+// transactions under one claimed lease. Each transaction commits before the
+// adapter dispatches external work.
+func (store *Store) executionLedger(lease AgentTurnLease) execution.Ledger {
+	return admittedExecutionLedger{Store: store, admit: func(ctx context.Context, key execution.Key, operation func(pgx.Tx) error) error {
+		if key.AgentTurnID != lease.ID || key.AssignmentID != lease.AgentParticipantID || key.AgentSessionID != lease.AgentSessionID || key.ExecutionEpoch != lease.ExecutionEpoch {
+			return ErrAgentTurnFenceLost
+		}
+		return store.withLockedAgentTurnLeaseOptions(ctx, lease, "admit execution operation", true, true, func(tx pgx.Tx, turn lockedTurn) error {
+			if turn.Status != AgentTurnRunning {
+				return ErrAgentTurnFenceLost
+			}
+			return operation(tx)
+		})
+	}}
 }
 
 type admittedExecutionLedger struct {
 	*Store
-	lease AgentTurnLease
+	admit func(context.Context, execution.Key, func(pgx.Tx) error) error
 }
 
-func (ledger admittedExecutionLedger) admit(ctx context.Context, key execution.Key, operation func(pgx.Tx) error) error {
-	if key.AgentTurnID != ledger.lease.ID || key.AssignmentID != ledger.lease.AgentParticipantID || key.AgentSessionID != ledger.lease.AgentSessionID || key.ExecutionEpoch != ledger.lease.ExecutionEpoch {
+func sameExecutionIdentity(left, right execution.Key) bool {
+	return left.AssignmentID == right.AssignmentID && left.AgentSessionID == right.AgentSessionID &&
+		left.AgentTurnID == right.AgentTurnID && left.ExecutionEpoch == right.ExecutionEpoch
+}
+
+// withLiveExecution runs operation while key is the live, running execution
+// of its Turn under the locked Participant, Session, and Turn.
+func (store *Store) withLiveExecution(ctx context.Context, key execution.Key, operation func(pgx.Tx) error) error {
+	if !validUUID(key.AssignmentID) || !validUUID(key.AgentSessionID) || !validUUID(key.AgentTurnID) || key.ExecutionEpoch <= 0 {
 		return ErrAgentTurnFenceLost
 	}
-	return ledger.withLockedAgentTurnLeaseOptions(ctx, ledger.lease, "admit execution operation", true, true, func(tx pgx.Tx, turn lockedTurn) error {
-		if turn.Status != AgentTurnRunning {
-			return ErrAgentTurnFenceLost
-		}
-		return operation(tx)
-	})
+	tx, err := store.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return fmt.Errorf("begin exact execution admission: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	hierarchy, err := lockHierarchy(ctx, tx, hierarchyIdentity{participantID: key.AssignmentID, sessionID: key.AgentSessionID})
+	if errors.Is(err, ErrAgentTurnHierarchyInactive) {
+		return ErrAgentTurnFenceLost
+	}
+	if err != nil {
+		return err
+	}
+	turn, err := lockAgentTurn(ctx, tx, key.AgentTurnID)
+	if err != nil {
+		return err
+	}
+	if !hierarchy.allowsAcquisition() || !turn.active || turn.Status != AgentTurnRunning || !turn.leaseLive ||
+		turn.AgentSessionID != key.AgentSessionID || turn.ExecutionEpoch != key.ExecutionEpoch ||
+		turn.ControlRevision != hierarchy.controlRevision {
+		return ErrAgentTurnFenceLost
+	}
+	if err := operation(tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit exact execution admission: %w", err)
+	}
+	return nil
 }
+
 func (ledger admittedExecutionLedger) ReserveExecution(ctx context.Context, key execution.Key, digest string) (reservation execution.Reservation, fresh bool, err error) {
 	err = ledger.admit(ctx, key, func(tx pgx.Tx) error {
 		var err error

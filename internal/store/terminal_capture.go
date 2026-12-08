@@ -37,8 +37,6 @@ SELECT session.human_prompt_token IS NULL
     AND turn.prompt_recorded_at IS NULL AND turn.next_invocation_number = 1
     AND NOT EXISTS (SELECT 1 FROM tool_invocations
                     WHERE agent_turn_id = turn.id AND execution_epoch = turn.execution_epoch)
-    AND NOT EXISTS (SELECT 1 FROM tool_invocation_replays
-                    WHERE agent_turn_id = turn.id AND execution_epoch = turn.execution_epoch)
 FROM agent_turns AS turn
 JOIN agent_sessions AS session ON session.id = turn.agent_session_id
 WHERE turn.id = $1 AND turn.execution_epoch = $2 AND session.id = $3`,
@@ -88,8 +86,6 @@ SELECT session.status = 'CREATING' AND session.runtime_capabilities IS NULL
     AND session.activated_at IS NULL AND session.human_prompt_token IS NULL
     AND turn.prompt_recorded_at IS NULL AND turn.next_invocation_number = 1
     AND NOT EXISTS (SELECT 1 FROM tool_invocations
-                    WHERE agent_turn_id = turn.id AND execution_epoch = turn.execution_epoch)
-    AND NOT EXISTS (SELECT 1 FROM tool_invocation_replays
                     WHERE agent_turn_id = turn.id AND execution_epoch = turn.execution_epoch)
 FROM agent_turns AS turn
 JOIN agent_sessions AS session ON session.id = turn.agent_session_id
@@ -177,8 +173,6 @@ SELECT session.human_prompt_token IS NOT NULL
     OR turn.prompt_recorded_at IS NOT NULL
     OR turn.next_invocation_number <> 1
     OR EXISTS (SELECT 1 FROM tool_invocations
-               WHERE agent_turn_id = turn.id AND execution_epoch = turn.execution_epoch)
-    OR EXISTS (SELECT 1 FROM tool_invocation_replays
                WHERE agent_turn_id = turn.id AND execution_epoch = turn.execution_epoch)
 FROM agent_turns AS turn
 JOIN agent_sessions AS session ON session.id = turn.agent_session_id

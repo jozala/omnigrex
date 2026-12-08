@@ -4,7 +4,6 @@ package store_test
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,14 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jozala/omnigrex/internal/mcp"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
-	"github.com/jozala/omnigrex/internal/mcp/mcptest"
-	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/turnexecution"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 func TestAgentTurnPreparationSerializesDuplicateDeliveryAndOneActiveTurn(t *testing.T) {
@@ -28,47 +23,54 @@ func TestAgentTurnPreparationSerializesDuplicateDeliveryAndOneActiveTurn(t *test
 	fixture := seedAgentSession(t, pool, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	preparationLease, preparation, err := claimFixtureAgentTurnPreparation(t, databases[0], pool, ctx, fixture.turnSpec())
-	if err != nil {
-		t.Fatal(err)
+	request := turnexecution.TurnRequest{
+		ID: uuid.NewString(), SessionID: fixture.sessionID, Intent: json.RawMessage(`{"fixture":true}`), Route: conformanceRoute,
 	}
-	type preparationResult struct {
-		turn store.AgentTurn
-		err  error
+	competing := request
+	competing.ID = uuid.NewString()
+	type submission struct {
+		acceptance turnexecution.TurnAcceptance
+		err        error
 	}
 	start := make(chan struct{})
-	results := make(chan preparationResult, len(databases))
+	results := make(chan submission, 2*len(databases))
 	var wait sync.WaitGroup
 	for index := range databases {
-		wait.Add(1)
-		go func(index int) {
-			defer wait.Done()
-			<-start
-			prepared, err := databases[index].PrepareAgentTurn(ctx, preparationLease, preparation)
-			results <- preparationResult{turn: prepared.Turn, err: err}
-		}(index)
+		for _, submitted := range []turnexecution.TurnRequest{request, competing} {
+			wait.Add(1)
+			go func(database *store.Store, submitted turnexecution.TurnRequest) {
+				defer wait.Done()
+				<-start
+				acceptance, err := database.TurnRequests().Submit(ctx, submitted)
+				results <- submission{acceptance: acceptance, err: err}
+			}(databases[index], submitted)
+		}
 	}
 	close(start)
 	wait.Wait()
 	close(results)
-	var allocated store.AgentTurn
-	succeeded, fenced := 0, 0
+	turns := map[string]bool{}
+	accepted, busy := 0, 0
 	for result := range results {
 		switch {
 		case result.err == nil:
-			succeeded++
-			allocated = result.turn
-		case errors.Is(result.err, store.ErrAgentTurnPreparationFenceLost):
-			fenced++
+			accepted++
+			turns[result.acceptance.AgentTurnID] = true
+		case errors.Is(result.err, turnexecution.ErrSessionBusy):
+			busy++
 		default:
-			t.Fatalf("concurrent PrepareAgentTurn() error = %v", result.err)
+			t.Fatalf("concurrent Submit() error = %v", result.err)
 		}
 	}
-	if succeeded != 1 || fenced != 1 {
-		t.Fatalf("concurrent preparations = %d succeeded and %d fenced, want 1 and 1", succeeded, fenced)
+	if len(turns) != 1 || accepted != 2 || busy != 2 {
+		t.Fatalf("concurrent submissions = %d accepted into %d Turns, %d busy; want one request accepted twice", accepted, len(turns), busy)
 	}
-	if _, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, fixture.turnSpec()); !errors.Is(err, store.ErrAgentTurnPreparationFenceLost) {
-		t.Fatalf("preparation beside active Agent Turn error = %v, want ErrAgentTurnPreparationFenceLost", err)
+	var allocated store.AgentTurn
+	for turnID := range turns {
+		allocated = readFixtureAgentTurn(t, pool, ctx, turnID)
+	}
+	if _, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, fixture.turnSpec()); !errors.Is(err, turnexecution.ErrSessionBusy) {
+		t.Fatalf("submission beside an active Agent Turn error = %v, want ErrSessionBusy", err)
 	}
 	if allocated.TurnNumber != 1 || allocated.ExecutionEpoch != 1 {
 		t.Errorf("first turn identity = (%d, %d), want (1, 1)", allocated.TurnNumber, allocated.ExecutionEpoch)
@@ -151,7 +153,7 @@ func TestAgentTurnFenceRejectsStaleEpochOwnerAndControlRevision(t *testing.T) {
 	}
 }
 
-func TestAgentTurnExecutionContextIsReadOnlyUnderTheLiveEpochFence(t *testing.T) {
+func TestBoundTurnExecutionReadsUnderTheLiveEpochFence(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 7)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -166,24 +168,29 @@ func TestAgentTurnExecutionContextIsReadOnlyUnderTheLiveEpochFence(t *testing.T)
 		t.Fatalf("ClaimAndAcquireAgentTurn() error = %v", err)
 	}
 
-	execution, err := databases[0].GetAgentTurnExecutionContext(ctx, lease)
+	_, bound, err := databases[0].BindTurnExecution(ctx, lease)
 	if err != nil {
-		t.Fatalf("GetAgentTurnExecutionContext() error = %v", err)
+		t.Fatalf("BindTurnExecution() error = %v", err)
 	}
-	if execution.WorkflowID != fixture.workflowID || execution.Repository.ID != 7 || execution.Repository.Owner != "owner" || execution.Repository.Name != "repo" {
-		t.Errorf("execution repository context = %#v", execution)
+	if bound.Owner != fixture.owner || bound.Key != lease.ExecutionKey() || bound.Request.SessionID != fixture.sessionID ||
+		bound.Request.Route != conformanceRoute || bound.Runtime != fixtureRuntimeBinding() {
+		t.Errorf("bound execution = %#v", bound)
 	}
-	if execution.Issue.ID != 7 || execution.Issue.Number != 7 || execution.ChangeProposal != nil {
-		t.Errorf("execution Work Item context = %#v", execution)
+	if bound.Key.AssignmentID != fixture.assignmentID || bound.Key.AgentSessionID != fixture.sessionID || bound.Key.AgentTurnID != turn.ID {
+		t.Errorf("execution hierarchy = %#v", bound.Key)
 	}
-	if execution.Participant.ID != fixture.assignmentID || execution.Session.ID != fixture.sessionID || execution.Turn.ID != turn.ID {
-		t.Errorf("execution hierarchy = %#v", execution)
+	record, err := bound.Session(ctx)
+	if err != nil || record.ID != fixture.sessionID {
+		t.Errorf("Session() = (%#v, %v), want the fixture Session", record, err)
 	}
 
 	stale := lease
 	stale.ExecutionEpoch++
-	if _, err := databases[0].GetAgentTurnExecutionContext(ctx, stale); !errors.Is(err, store.ErrAgentTurnFenceLost) {
-		t.Errorf("GetAgentTurnExecutionContext() stale epoch error = %v, want ErrAgentTurnFenceLost", err)
+	_, staleBound, err := databases[0].BindTurnExecution(ctx, stale)
+	if err == nil {
+		if _, err = staleBound.Session(ctx); !errors.Is(err, store.ErrAgentTurnFenceLost) {
+			t.Errorf("Session() under a stale epoch error = %v, want ErrAgentTurnFenceLost", err)
+		}
 	}
 }
 
@@ -203,7 +210,7 @@ func TestAgentTurnFenceOperationRejectsStaleAuthorityWithoutCallingOperation(t *
 	}
 
 	stale := lease
-	stale.JobLease.WorkflowAttemptID = "40000000-0000-4000-8000-000000000099"
+	stale.JobLease.LeaseToken = "40000000-0000-4000-8000-000000000099"
 	called := false
 	err = databases[0].WithAgentTurnFence(ctx, stale, func(context.Context) error {
 		called = true
@@ -518,7 +525,7 @@ func TestAgentTurnMutationOperationIDIsScopedToLineage(t *testing.T) {
 		}
 	}
 	var firstReservations int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM tool_invocations WHERE operation_lineage_id = $1 AND operation_id = $2`, firstLease.ID, spec.OperationID).Scan(&firstReservations); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id = $1 AND operation_id = $2`, firstLease.ID, spec.OperationID).Scan(&firstReservations); err != nil {
 		t.Fatal(err)
 	}
 	if firstReservations != 1 {
@@ -612,315 +619,11 @@ func TestProposedPublicationTipIsFencedAndDurableBeforePush(t *testing.T) {
 	}
 }
 
-func TestAgentTurnMutationReservationSurvivesProcessDeathRetryLineage(t *testing.T) {
-	databases, pool := openPhaseFiveStores(t, 1)
-	database := databases[0]
-	fixture := seedAgentSession(t, pool, 33)
-	unrelatedFixture := seedAgentSession(t, pool, 34)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	if _, err := pool.Exec(ctx, `UPDATE workflows SET status = 'DEVELOPING', state_revision = 1 WHERE id = $1`, fixture.workflowID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE workflow_attempts SET infrastructure_failure_limit = 1 WHERE id = $1`, fixture.attemptID); err != nil {
-		t.Fatal(err)
-	}
-
-	root, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec())
-	if err != nil {
-		t.Fatalf("PrepareAgentTurn() root error = %v", err)
-	}
-	rootJob := agentTurnExecutionJob(t, pool, ctx, root)
-	// Leave enough live-lease headroom for race-instrumented Docker-backed SQL
-	// calls before deliberately observing expiry below.
-	rootLease, err := acquireFixtureAgentTurn(t, database, pool, ctx, rootJob, root.ControlRevision, "runtime-root", 2*time.Second, 1)
-	if err != nil {
-		t.Fatalf("ClaimAndAcquireAgentTurn() root error = %v", err)
-	}
-	if err := database.OpenMutationAdmission(ctx, rootLease); err != nil {
-		t.Fatal(err)
-	}
-	spec := store.MutationSpec{
-		OperationID: "caller-operation-after-process-death", ToolName: "comment_on_issue",
-		Request: json.RawMessage(`{"body":"durable"}`), ExternalService: "github",
-		ExternalResourceID: "issue-33", ExpectedSHA: "head-33",
-	}
-	original, err := database.ReserveMutation(ctx, rootLease, spec)
-	if err != nil {
-		t.Fatalf("ReserveMutation() root error = %v", err)
-	}
-	if _, err := database.StartMutation(ctx, rootLease, original.ID); err != nil {
-		t.Fatal(err)
-	}
-	wantResult := json.RawMessage(`{"comment_id":330}`)
-	if err := database.CompleteMutation(ctx, rootLease, original.ID, wantResult); err != nil {
-		t.Fatal(err)
-	}
-	var originalResult string
-	var originalUpdatedAt, originalFinishedAt time.Time
-	if err := pool.QueryRow(ctx, `
-SELECT result::text, updated_at, finished_at FROM tool_invocations WHERE id = $1`, original.ID).Scan(
-		&originalResult, &originalUpdatedAt, &originalFinishedAt,
-	); err != nil {
-		t.Fatal(err)
-	}
-
-	time.Sleep(2100 * time.Millisecond)
-	recovery, err := database.RecoverExpiredAgentTurn(ctx, root.ID, root.ExecutionEpoch)
-	if err != nil {
-		t.Fatalf("RecoverExpiredAgentTurn() error = %v", err)
-	}
-	stopJob, err := database.ClaimJobKind(ctx, store.AgentTurnRecoveryQueue, store.StopStaleRuntimeJobKind, "stop-worker", time.Second)
-	if err != nil || stopJob == nil {
-		t.Fatalf("ClaimJobKind() stop = (%#v, %v)", stopJob, err)
-	}
-	acknowledged, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, *stopJob)
-	if err != nil || acknowledged.SuccessorAllowed {
-		t.Fatalf("AcknowledgeRecoveredRuntimeStopped() = (%#v, %v)", acknowledged, err)
-	}
-	if recovery.ReconcileMutationsJobID == "" || recovery.Status != store.AgentTurnReconciling {
-		t.Fatalf("successful mutation recovery = %#v, want fresh verification barrier", recovery)
-	}
-	var prematureRetries int
-	if err := pool.QueryRow(ctx, `
-SELECT count(*) FROM jobs
-WHERE kind = 'PREPARE_AGENT_TURN' AND payload->>'retry_of_turn_id' = $1`, root.ID).Scan(&prematureRetries); err != nil {
-		t.Fatal(err)
-	}
-	if prematureRetries != 0 {
-		t.Fatalf("retry jobs before fresh verification = %d, want zero", prematureRetries)
-	}
-
-	verification := &successfulMutationVerificationReconciler{}
-	recoveryWorker, err := mcptest.NewRecoveryWorker(database, verification, turnexecution.MutationRecoveryWorkerConfig{
-		ClaimOwner: "successful-mutation-verifier", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
-		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if processed, err := recoveryWorker.ProcessNext(ctx); err != nil || !processed {
-		t.Fatalf("ProcessNext() successful verification = (%t, %v)", processed, err)
-	}
-	if verification.callCount() != 1 {
-		t.Fatalf("fresh successful mutation verifications = %d, want one", verification.callCount())
-	}
-	acknowledged, err = completeConsumedRecovery(t, database, pool, ctx, root.ID, root.ExecutionEpoch)
-	if err != nil || !acknowledged.SuccessorAllowed {
-		t.Fatalf("CompleteAgentTurnRecovery() after verification = (%#v, %v)", acknowledged, err)
-	}
-	var verifiedResult string
-	var verifiedUpdatedAt, verifiedFinishedAt time.Time
-	if err := pool.QueryRow(ctx, `
-SELECT result::text, updated_at, finished_at FROM tool_invocations WHERE id = $1`, original.ID).Scan(
-		&verifiedResult, &verifiedUpdatedAt, &verifiedFinishedAt,
-	); err != nil {
-		t.Fatal(err)
-	}
-	if verifiedResult != originalResult || !verifiedUpdatedAt.Equal(originalUpdatedAt) || !verifiedFinishedAt.Equal(originalFinishedAt) {
-		t.Fatalf("successful ledger evidence changed during verification: result %s -> %s, updated %s -> %s, finished %s -> %s",
-			originalResult, verifiedResult, originalUpdatedAt, verifiedUpdatedAt, originalFinishedAt, verifiedFinishedAt)
-	}
-	if _, err := pool.Exec(ctx, `
-UPDATE jobs SET status = 'CANCELLED', completed_at = clock_timestamp(), updated_at = clock_timestamp()
-WHERE agent_turn_settlement_id = $1 AND kind = 'PREPARE_AGENT_TURN' AND status = 'AVAILABLE'`, acknowledged.SettlementID); err != nil {
-		t.Fatal(err)
-	}
-
-	acquireRetry := func(target store.AgentTurn, owner string) (store.AgentTurn, store.AgentTurnLease) {
-		t.Helper()
-		retrySpec := fixture.turnSpec()
-		retrySpec.Purpose = workflow.TurnPurposeRetry
-		retrySpec.RetryOfTurnID = target.ID
-		retry, err := prepareFixtureAgentTurn(t, database, pool, ctx, retrySpec)
-		if err != nil {
-			t.Fatalf("PrepareAgentTurn() retry of %s error = %v", target.ID, err)
-		}
-		job := agentTurnExecutionJob(t, pool, ctx, retry)
-		lease, err := acquireFixtureAgentTurn(t, database, pool, ctx, job, retry.ControlRevision, owner, time.Second, 2)
-		if err != nil {
-			t.Fatalf("ClaimAndAcquireAgentTurn() retry error = %v", err)
-		}
-		if err := database.OpenMutationAdmission(ctx, lease); err != nil {
-			t.Fatal(err)
-		}
-		return retry, lease
-	}
-
-	firstRetry, firstRetryLease := acquireRetry(root, "runtime-retry-1")
-	replaySpec := spec
-	replaySpec.ExternalService = "planner-started-empty"
-	replaySpec.ExternalResourceID = "planner-derived-resource"
-	replaySpec.ExpectedSHA = "planner-derived-head"
-	cached, err := database.ReserveMutation(ctx, firstRetryLease, replaySpec)
-	if err != nil {
-		t.Fatalf("ReserveMutation() process-death retry error = %v", err)
-	}
-	var cachedResult struct {
-		CommentID int64 `json:"comment_id"`
-	}
-	if err := json.Unmarshal(cached.Result, &cachedResult); err != nil {
-		t.Fatalf("decode cached mutation result: %v", err)
-	}
-	if cached.ID != original.ID || cached.AgentTurnID != root.ID || cached.ExecutionEpoch != root.ExecutionEpoch ||
-		cached.State != store.MutationSucceeded || cachedResult.CommentID != 330 || cached.ExternalService != spec.ExternalService ||
-		cached.ExternalResourceID != spec.ExternalResourceID || cached.ExpectedSHA != spec.ExpectedSHA {
-		t.Fatalf("process-death retry reservation = %#v, want original SUCCEEDED reservation %#v", cached, original)
-	}
-	conflict := spec
-	conflict.Request = json.RawMessage(`{"body":"different"}`)
-	if _, err := database.ReserveMutation(ctx, firstRetryLease, conflict); !errors.Is(err, store.ErrMutationOperationConflict) {
-		t.Fatalf("ReserveMutation() conflicting retry definition error = %v, want ErrMutationOperationConflict", err)
-	}
-	if err := database.CloseMutationAdmission(ctx, firstRetryLease); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.FinishLiveAgentTurnForTest(ctx, database, firstRetryLease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "retry process died"}); err != nil {
-		t.Fatal(err)
-	}
-
-	secondRetry, secondRetryLease := acquireRetry(firstRetry, "runtime-retry-2")
-	secondCached, err := database.ReserveMutation(ctx, secondRetryLease, spec)
-	if err != nil || secondCached.ID != original.ID {
-		t.Fatalf("ReserveMutation() second-level retry = (%#v, %v), want reservation %s", secondCached, err, original.ID)
-	}
-
-	unrelated, err := prepareFixtureAgentTurn(t, database, pool, ctx, unrelatedFixture.turnSpec())
-	if err != nil {
-		t.Fatal(err)
-	}
-	unrelatedJob := agentTurnExecutionJob(t, pool, ctx, unrelated)
-	unrelatedLease, err := acquireFixtureAgentTurn(t, database, pool, ctx, unrelatedJob, unrelated.ControlRevision, "runtime-unrelated", time.Second, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := database.OpenMutationAdmission(ctx, unrelatedLease); err != nil {
-		t.Fatal(err)
-	}
-	unrelatedReservation, err := database.ReserveMutation(ctx, unrelatedLease, spec)
-	if err != nil {
-		t.Fatalf("ReserveMutation() unrelated lineage error = %v", err)
-	}
-	if unrelatedReservation.ID == original.ID {
-		t.Fatalf("unrelated lineage reused reservation %s", original.ID)
-	}
-
-	var rootLineage, firstRetryLineage, secondRetryLineage, unrelatedLineage string
-	if err := pool.QueryRow(ctx, `
-SELECT root.operation_lineage_id::text, first_retry.operation_lineage_id::text,
-       second_retry.operation_lineage_id::text, unrelated.operation_lineage_id::text
-FROM agent_turns AS root
-JOIN agent_turns AS first_retry ON first_retry.id = $2
-JOIN agent_turns AS second_retry ON second_retry.id = $3
-JOIN agent_turns AS unrelated ON unrelated.id = $4
-WHERE root.id = $1`, root.ID, firstRetry.ID, secondRetry.ID, unrelated.ID).Scan(
-		&rootLineage, &firstRetryLineage, &secondRetryLineage, &unrelatedLineage,
-	); err != nil {
-		t.Fatal(err)
-	}
-	if rootLineage != root.ID || firstRetryLineage != root.ID || secondRetryLineage != root.ID || unrelatedLineage != unrelated.ID {
-		t.Errorf("operation lineages = root %s, retry %s, second retry %s, unrelated %s", rootLineage, firstRetryLineage, secondRetryLineage, unrelatedLineage)
-	}
-	var lineageReservations int
-	if err := pool.QueryRow(ctx, `
-SELECT count(*) FROM tool_invocations
-WHERE operation_lineage_id = $1 AND operation_id = $2`, root.ID, spec.OperationID).Scan(&lineageReservations); err != nil {
-		t.Fatal(err)
-	}
-	if lineageReservations != 1 {
-		t.Errorf("retry lineage reservations = %d, want 1", lineageReservations)
-	}
-}
-
-func TestAgentTurnRetryReturnsOriginalUnsettledMutationReservation(t *testing.T) {
-	for _, state := range []store.MutationState{store.MutationUnknown, store.MutationReconciling} {
-		t.Run(string(state), func(t *testing.T) {
-			databases, pool := openPhaseFiveStores(t, 1)
-			database := databases[0]
-			fixture := seedAgentSession(t, pool, 36)
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-
-			root, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec())
-			if err != nil {
-				t.Fatal(err)
-			}
-			rootLease, err := acquireFixtureAgentTurn(t, database, pool, ctx, agentTurnExecutionJob(t, pool, ctx, root), root.ControlRevision, "runtime-root", time.Second, 1)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := database.OpenMutationAdmission(ctx, rootLease); err != nil {
-				t.Fatal(err)
-			}
-			if err := database.CloseMutationAdmission(ctx, rootLease); err != nil {
-				t.Fatal(err)
-			}
-			if err := store.FinishLiveAgentTurnForTest(ctx, database, rootLease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "infrastructure failure"}); err != nil {
-				t.Fatal(err)
-			}
-
-			retrySpec := fixture.turnSpec()
-			retrySpec.Purpose = workflow.TurnPurposeRetry
-			retrySpec.RetryOfTurnID = root.ID
-			retry, err := prepareFixtureAgentTurn(t, database, pool, ctx, retrySpec)
-			if err != nil {
-				t.Fatal(err)
-			}
-			retryLease, err := acquireFixtureAgentTurn(t, database, pool, ctx, agentTurnExecutionJob(t, pool, ctx, retry), retry.ControlRevision, "runtime-retry", time.Second, 1)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := database.OpenMutationAdmission(ctx, retryLease); err != nil {
-				t.Fatal(err)
-			}
-
-			mutationID := "46000000-0000-4000-8000-000000000036"
-			spec := store.MutationSpec{OperationID: "unsettled-lineage-operation", ToolName: "comment_on_issue", Request: json.RawMessage(`{"body":"uncertain"}`)}
-			if _, err := pool.Exec(ctx, `
-INSERT INTO tool_invocations (
-    id, agent_turn_id, execution_epoch, operation_lineage_id, invocation_number,
-    tool_name, kind, state, idempotency_key, operation_id, request, started_at, last_error
-)
-VALUES ($1, $2, $3, $2, 1, $4, 'MUTATION', $5, $6, $6, $7, clock_timestamp(), 'uncertain outcome')`,
-				mutationID, root.ID, root.ExecutionEpoch, spec.ToolName, state, spec.OperationID, spec.Request); err != nil {
-				t.Fatal(err)
-			}
-			reservation, err := database.ReserveMutation(ctx, retryLease, spec)
-			if err != nil {
-				t.Fatalf("ReserveMutation() retry for %s error = %v", state, err)
-			}
-			if reservation.ID != mutationID || reservation.AgentTurnID != root.ID || reservation.State != state {
-				t.Fatalf("ReserveMutation() retry for %s = %#v, want original reservation", state, reservation)
-			}
-			var count int
-			if err := pool.QueryRow(ctx, `SELECT count(*) FROM tool_invocations WHERE operation_lineage_id = $1 AND operation_id = $2`, root.ID, spec.OperationID).Scan(&count); err != nil {
-				t.Fatal(err)
-			}
-			if count != 1 {
-				t.Errorf("%s retry reservations = %d, want 1", state, count)
-			}
-			var replays int
-			if err := pool.QueryRow(ctx, `SELECT count(*) FROM tool_invocation_replays WHERE agent_turn_id = $1`, retry.ID).Scan(&replays); err != nil {
-				t.Fatal(err)
-			}
-			if replays != 0 {
-				t.Errorf("%s retry replay rows = %d, want 0 for unresolved source", state, replays)
-			}
-		})
-	}
-}
-
 func TestAgentTurnRecoveryBlocksSuccessorWhileMutationIsUnsettled(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := pool.Exec(ctx, `UPDATE workflows SET status = 'DEVELOPING', state_revision = 1 WHERE id = $1`, fixture.workflowID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE workflow_attempts SET infrastructure_failure_limit = 1 WHERE id = $1`, fixture.attemptID); err != nil {
-		t.Fatal(err)
-	}
 	turn, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, fixture.turnSpec())
 	if err != nil {
 		t.Fatalf("PrepareAgentTurn() error = %v", err)
@@ -972,8 +675,8 @@ func TestAgentTurnRecoveryBlocksSuccessorWhileMutationIsUnsettled(t *testing.T) 
 	if replacement, acquired, err := databases[0].ClaimAndAcquireAgentTurn(ctx, "replacement", time.Second, 1); err != nil || acquired || replacement.ID != "" {
 		t.Errorf("ClaimAndAcquireAgentTurn() after recovery = (%#v, %t, %v), want no work", replacement, acquired, err)
 	}
-	if _, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, fixture.turnSpec()); !errors.Is(err, store.ErrAgentTurnRecoveryUnsettled) {
-		t.Errorf("PrepareAgentTurn() with recovery barrier error = %v, want ErrAgentTurnRecoveryUnsettled", err)
+	if _, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, fixture.turnSpec()); !errors.Is(err, turnexecution.ErrSessionBusy) {
+		t.Errorf("Turn request with recovery barrier error = %v, want ErrSessionBusy", err)
 	}
 	stopJob, err := databases[0].ClaimJobKind(ctx, store.AgentTurnRecoveryQueue, store.StopStaleRuntimeJobKind, "stop-worker", time.Second)
 	if err != nil || stopJob == nil || stopJob.Kind != store.StopStaleRuntimeJobKind {
@@ -986,8 +689,8 @@ func TestAgentTurnRecoveryBlocksSuccessorWhileMutationIsUnsettled(t *testing.T) 
 	if err != nil || reconcileJob == nil || reconcileJob.Kind != store.ReconcileAgentTurnMutationsJobKind {
 		t.Fatalf("ClaimJobKind() for mutation reconciliation = (%#v, %v), want RECONCILE_AGENT_TURN_MUTATIONS", reconcileJob, err)
 	}
-	if _, err := databases[0].GetAgentTurnMutationReconciliationContext(ctx, *reconcileJob); !errors.Is(err, store.ErrAgentTurnRecoveryUnsettled) {
-		t.Errorf("GetAgentTurnMutationReconciliationContext() before runtime stop error = %v, want ErrAgentTurnRecoveryUnsettled", err)
+	if _, err := databases[0].GetRecoveredExecution(ctx, *reconcileJob); !errors.Is(err, store.ErrAgentTurnRecoveryUnsettled) {
+		t.Errorf("GetRecoveredExecution() before runtime stop error = %v, want ErrAgentTurnRecoveryUnsettled", err)
 	}
 	staleStop := *stopJob
 	staleStop.LeaseToken = "30000000-0000-4000-8000-000000000097"
@@ -1028,15 +731,6 @@ func TestAgentTurnRecoveryBlocksSuccessorWhileMutationIsUnsettled(t *testing.T) 
 	}
 	if !settled.SuccessorAllowed || settled.RecoverySettledAt == nil {
 		t.Errorf("recovery after final mutation = %#v, want successor allowed", settled)
-	}
-	var retryOf string
-	if err := pool.QueryRow(ctx, `
-SELECT payload->>'retry_of_turn_id' FROM jobs
-WHERE agent_turn_settlement_id = $1 AND kind = 'PREPARE_AGENT_TURN'`, settled.SettlementID).Scan(&retryOf); err != nil {
-		t.Fatalf("read recovery successor preparation: %v", err)
-	}
-	if retryOf != turn.ID {
-		t.Errorf("recovery successor retries %s, want %s", retryOf, turn.ID)
 	}
 	settled, err = databases[0].CompleteAgentTurnRecovery(ctx, turn.ID, turn.ExecutionEpoch)
 	if err != nil || !settled.SuccessorAllowed {
@@ -1281,18 +975,12 @@ func TestBeginAgentTurnRecoveryRejectsInvalidStateWithoutPartialJobs(t *testing.
 	}
 }
 
-func TestAgentTurnRecoveryBlocksSuccessorAndSchedulesExactRole(t *testing.T) {
+func TestAgentTurnRecoveryBlocksSuccessorUntilRecoveredResultIsConsumed(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	fixture := seedAgentSession(t, pool, 44)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := pool.Exec(ctx, `UPDATE workflows SET status = 'DEVELOPING', state_revision = 1 WHERE id = $1`, fixture.workflowID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE workflow_attempts SET infrastructure_failure_limit = 1 WHERE id = $1`, fixture.attemptID); err != nil {
-		t.Fatal(err)
-	}
 
 	turn, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec())
 	if err != nil {
@@ -1324,15 +1012,15 @@ func TestAgentTurnRecoveryBlocksSuccessorAndSchedulesExactRole(t *testing.T) {
 	}
 
 	developerSpec := fixture.turnSpec()
-	if _, err := prepareFixtureAgentTurn(t, database, pool, ctx, developerSpec); !errors.Is(err, store.ErrAgentTurnRecoveryUnsettled) {
-		t.Errorf("PrepareAgentTurn() during recovery error = %v, want ErrAgentTurnRecoveryUnsettled", err)
+	if _, err := prepareFixtureAgentTurn(t, database, pool, ctx, developerSpec); !errors.Is(err, turnexecution.ErrSessionBusy) {
+		t.Errorf("Turn request during recovery error = %v, want ErrSessionBusy", err)
 	}
 	reconcileJob, err := database.ClaimJobKind(ctx, store.AgentTurnRecoveryQueue, store.ReconcileAgentTurnMutationsJobKind, "reconcile-worker", time.Second)
 	if err != nil || reconcileJob == nil {
 		t.Fatalf("ClaimJobKind() reconciliation = (%#v, %v)", reconcileJob, err)
 	}
-	if _, err := database.GetAgentTurnMutationReconciliationContext(ctx, *reconcileJob); !errors.Is(err, store.ErrAgentTurnRecoveryUnsettled) {
-		t.Errorf("GetAgentTurnMutationReconciliationContext() before stop error = %v, want ErrAgentTurnRecoveryUnsettled", err)
+	if _, err := database.GetRecoveredExecution(ctx, *reconcileJob); !errors.Is(err, store.ErrAgentTurnRecoveryUnsettled) {
+		t.Errorf("GetRecoveredExecution() before stop error = %v, want ErrAgentTurnRecoveryUnsettled", err)
 	}
 	stopJob, err := database.ClaimJobKind(ctx, store.AgentTurnRecoveryQueue, store.StopStaleRuntimeJobKind, "stop-worker", time.Second)
 	if err != nil || stopJob == nil {
@@ -1352,14 +1040,9 @@ func TestAgentTurnRecoveryBlocksSuccessorAndSchedulesExactRole(t *testing.T) {
 	if _, err := completeConsumedRecovery(t, database, pool, ctx, turn.ID, turn.ExecutionEpoch); err != nil {
 		t.Fatal(err)
 	}
-	var role, retryOf string
-	if err := pool.QueryRow(ctx, `
-SELECT payload->>'role', payload->>'retry_of_turn_id'
-FROM jobs WHERE workflow_id = $1 AND kind = 'PREPARE_AGENT_TURN' AND status = 'AVAILABLE'`, fixture.workflowID).Scan(&role, &retryOf); err != nil {
-		t.Fatal(err)
-	}
-	if role != string(workflow.RoleDeveloper) || retryOf != turn.ID {
-		t.Errorf("recovery preparation = %s retry of %s", role, retryOf)
+	successor, err := prepareFixtureAgentTurn(t, database, pool, ctx, developerSpec)
+	if err != nil || successor.AgentSessionID != fixture.sessionID || successor.ExecutionEpoch <= turn.ExecutionEpoch {
+		t.Fatalf("successor after consumed recovery = (%#v, %v), want a new epoch in the same Session", successor, err)
 	}
 }
 
@@ -1544,12 +1227,6 @@ func TestAgentTurnExpiredOwnershipRequiresRecoveryAndNewEpoch(t *testing.T) {
 	fixture := seedAgentSession(t, pool, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := pool.Exec(ctx, `UPDATE workflows SET status = 'DEVELOPING', state_revision = 1 WHERE id = $1`, fixture.workflowID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE workflow_attempts SET infrastructure_failure_limit = 1 WHERE id = $1`, fixture.attemptID); err != nil {
-		t.Fatal(err)
-	}
 	turn, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, fixture.turnSpec())
 	if err != nil {
 		t.Fatalf("PrepareAgentTurn() error = %v", err)
@@ -1593,15 +1270,6 @@ func TestAgentTurnExpiredOwnershipRequiresRecoveryAndNewEpoch(t *testing.T) {
 	}
 	if acknowledged.RuntimeStoppedAt == nil || !acknowledged.SuccessorAllowed || acknowledged.RecoverySettledAt == nil {
 		t.Errorf("acknowledged recovery = %#v, want stopped and settled barrier", acknowledged)
-	}
-	var purpose, retryOf string
-	if err := pool.QueryRow(ctx, `
-SELECT payload->>'purpose', payload->>'retry_of_turn_id'
-FROM jobs WHERE agent_turn_settlement_id = $1 AND kind = 'PREPARE_AGENT_TURN'`, acknowledged.SettlementID).Scan(&purpose, &retryOf); err != nil {
-		t.Fatalf("read recovery preparation job: %v", err)
-	}
-	if purpose != string(workflow.TurnPurposeRetry) || retryOf != turn.ID {
-		t.Errorf("recovery preparation = %s retry of %s", purpose, retryOf)
 	}
 	for range 2 {
 		settled, err := databases[0].CompleteAgentTurnRecovery(ctx, turn.ID, turn.ExecutionEpoch)
@@ -1750,19 +1418,10 @@ func TestAgentTurnMutationLifecycleAllowsFinalizationAfterTerminalStates(t *test
 
 func TestSuccessfulSubmitReviewBindsReviewerActorWithCompareOrSet(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
-	fixture := seedAgentSessionForRole(t, pool, 33, workflow.RoleReviewer)
+	fixture := seedAgentSession(t, pool, 33)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := pool.Exec(ctx, `UPDATE workflow_attempts SET current_stage = 'review' WHERE id = $1`, fixture.attemptID); err != nil {
-		t.Fatalf("prepare review Stage: %v", err)
-	}
-	turnSpec := fixture.turnSpec()
-	turnSpec.Stage = workflow.StageReview
-	turnSpec.Purpose = workflow.TurnPurposeReview
-	turnSpec.ChangeProposalID = seedFixtureChangeProposal(t, pool, ctx, fixture.workflowID, "review-head")
-	turnSpec.ExpectedHeadSHA = "review-head"
-	turnSpec.AgentProfileConfig = agentProfileConfig("reviewer", workflow.RoleReviewer, "pi-rpc/v2", "provider/test", "", 0, "Review test instructions.", nil)
-	turn, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, turnSpec)
+	turn, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, fixture.turnSpec())
 	if err != nil {
 		t.Fatalf("PrepareAgentTurn() error = %v", err)
 	}
@@ -1853,57 +1512,36 @@ func TestAgentTurnUnknownMutationCanBeginReconciliation(t *testing.T) {
 
 func TestAgentTurnPreparationAndAcquisitionRejectInactiveHierarchy(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
+	database := databases[0]
 	fixture := seedAgentSession(t, pool, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	for _, status := range []string{"CLOSING", "CLOSED", "NEEDS_HUMAN"} {
-		if _, err := pool.Exec(ctx, `UPDATE workflows SET status = $2 WHERE id = $1`, fixture.workflowID, status); err != nil {
-			t.Fatalf("set workflow status %s: %v", status, err)
-		}
-		if _, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, fixture.turnSpec()); !errors.Is(err, store.ErrAgentTurnPreparationFenceLost) {
-			t.Errorf("PrepareAgentTurn() for workflow %s error = %v, want ErrAgentTurnPreparationFenceLost", status, err)
-		}
+	scheduleRetention(t, database, ctx, fixture.owner, "inactive-hierarchy", time.Now().Add(time.Hour))
+	if _, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec()); !errors.Is(err, turnexecution.ErrTurnRequestInvalid) {
+		t.Errorf("Turn request for a retained Session error = %v, want ErrTurnRequestInvalid", err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE workflows SET status = 'DEVELOPING' WHERE id = $1`, fixture.workflowID); err != nil {
-		t.Fatalf("reopen workflow: %v", err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE workflow_attempts SET status = 'ISSUE_CLOSED', active = FALSE, completed_at = clock_timestamp() WHERE id = $1`, fixture.attemptID); err != nil {
-		t.Fatalf("deactivate Workflow Attempt: %v", err)
-	}
-	if _, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, fixture.turnSpec()); !errors.Is(err, store.ErrAgentTurnPreparationFenceLost) {
-		t.Errorf("PrepareAgentTurn() for inactive Workflow Attempt error = %v, want ErrAgentTurnPreparationFenceLost", err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE workflow_attempts SET status = 'ACTIVE', active = TRUE, completed_at = NULL WHERE id = $1`, fixture.attemptID); err != nil {
-		t.Fatalf("reactivate Workflow Attempt: %v", err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE agent_participants SET status = 'WAITING_FOR_HUMAN' WHERE id = $1`, fixture.assignmentID); err != nil {
-		t.Fatalf("pause assignment: %v", err)
-	}
-	if _, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, fixture.turnSpec()); !errors.Is(err, store.ErrAgentTurnPreparationFenceLost) {
-		t.Errorf("PrepareAgentTurn() for inactive Assignment error = %v, want ErrAgentTurnPreparationFenceLost", err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE agent_participants SET status = 'ACTIVE' WHERE id = $1`, fixture.assignmentID); err != nil {
-		t.Fatalf("reactivate assignment: %v", err)
+	if err := database.CancelParticipantRetention(ctx, fixture.owner, "inactive-hierarchy"); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE agent_sessions SET control_owner = 'HUMAN' WHERE id = $1`, fixture.sessionID); err != nil {
 		t.Fatalf("transfer session control: %v", err)
 	}
-	if _, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, fixture.turnSpec()); !errors.Is(err, store.ErrAgentTurnPreparationFenceLost) {
-		t.Errorf("PrepareAgentTurn() under human control error = %v, want ErrAgentTurnPreparationFenceLost", err)
+	if _, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec()); !errors.Is(err, turnexecution.ErrTurnRequestInvalid) {
+		t.Errorf("Turn request under human control error = %v, want ErrTurnRequestInvalid", err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE agent_sessions SET control_owner = 'AUTOMATION' WHERE id = $1`, fixture.sessionID); err != nil {
 		t.Fatalf("restore session control: %v", err)
 	}
-	turn, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, fixture.turnSpec())
+	turn, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec())
 	if err != nil {
-		t.Fatalf("PrepareAgentTurn() error = %v", err)
+		t.Fatalf("Turn request error = %v", err)
 	}
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	if _, err := pool.Exec(ctx, `UPDATE agent_participants SET status = 'COMPLETED' WHERE id = $1`, fixture.assignmentID); err != nil {
-		t.Fatalf("complete assignment: %v", err)
+	if _, err := pool.Exec(ctx, `UPDATE agent_sessions SET status = 'RETAINED', retained_at = clock_timestamp() WHERE id = $1`, fixture.sessionID); err != nil {
+		t.Fatalf("retain Session: %v", err)
 	}
-	if _, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", time.Second, 1); !errors.Is(err, store.ErrAgentTurnHierarchyInactive) {
-		t.Errorf("ClaimAndAcquireAgentTurn() for completed Assignment error = %v, want ErrAgentTurnHierarchyInactive", err)
+	if _, err := acquireFixtureAgentTurn(t, database, pool, ctx, job, turn.ControlRevision, "runtime", time.Second, 1); !errors.Is(err, store.ErrAgentTurnHierarchyInactive) {
+		t.Errorf("ClaimAndAcquireAgentTurn() for a retained Session error = %v, want ErrAgentTurnHierarchyInactive", err)
 	}
 }
 
@@ -1912,7 +1550,7 @@ func TestAgentTurnCleanupFenceAllowsSettlingTurnButRejectsLostOwner(t *testing.T
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	_, lease, _ := prepareSettlementTurn(t, database, pool, ctx, 812, workflow.RoleDeveloper, "")
+	lease := openLiveTurn(t, database, pool, ctx, 812)
 	if err := database.CloseMutationAdmission(ctx, lease); err != nil {
 		t.Fatal(err)
 	}
@@ -1984,163 +1622,18 @@ func TestAgentTurnHeartbeatAndCompetingAcquireSerializeGlobalSlot(t *testing.T) 
 	}
 }
 
-type agentFixture struct {
-	workflowID, attemptID, assignmentID, sessionID string
-}
-
-func (fixture agentFixture) turnSpec() store.AgentTurnSpec {
-	digest := sha256.Sum256([]byte("agent profile"))
-	return store.AgentTurnSpec{
-		AgentSessionID: fixture.sessionID, WorkflowAttemptID: fixture.attemptID,
-		Stage:           workflow.StageImplementation,
-		Purpose:         workflow.TurnPurposeInitialDevelopment,
-		ControlRevision: 1, AgentProfileCommitSHA: "0123456789abcdef",
-		AgentProfileContentSHA256: digest[:],
-		AgentProfileConfig:        agentProfileConfig("developer", workflow.RoleDeveloper, "pi-rpc/v2", "provider/test", "", 0, "Test instructions.", nil),
-	}
-}
-
-func agentTurnExecutionJob(t *testing.T, pool *pgxpool.Pool, ctx context.Context, turn store.AgentTurn) store.JobLease {
-	t.Helper()
-	var job store.Job
-	if err := pool.QueryRow(ctx, `
-SELECT id::text, queue, kind, payload, status, priority, max_attempts,
-       idempotency_key, workflow_id::text, workflow_attempt_id::text,
-       agent_participant_id::text, agent_session_id::text, agent_turn_id::text,
-       execution_epoch
-FROM jobs
-WHERE agent_turn_id = $1 AND kind = $2`, turn.ID, store.RunAgentTurnJobKind).Scan(
-		&job.ID, &job.Queue, &job.Kind, &job.Payload, &job.Status, &job.Priority, &job.MaxAttempts,
-		&job.IdempotencyKey, &job.WorkflowID, &job.WorkflowAttemptID, &job.AgentParticipantID,
-		&job.AgentSessionID, &job.AgentTurnID, &job.ExecutionEpoch,
-	); err != nil {
-		t.Fatalf("read Agent Turn execution Job: %v", err)
-	}
-	if job.AgentTurnID != turn.ID || job.ExecutionEpoch != turn.ExecutionEpoch {
-		t.Fatalf("Agent Turn job identity = (%s, %d), want (%s, %d)", job.AgentTurnID, job.ExecutionEpoch, turn.ID, turn.ExecutionEpoch)
-	}
-	return store.JobLease{Job: job}
-}
-
-func seedAgentSession(t *testing.T, pool *pgxpool.Pool, number int) agentFixture {
-	return seedAgentSessionForRole(t, pool, number, workflow.RoleDeveloper)
-}
-
-func seedCreatingAgentSession(t *testing.T, pool *pgxpool.Pool, number int) agentFixture {
-	t.Helper()
-	binding := runtimeprofile.Binding{Name: "pi-rpc", Version: "v2", ContentSHA256: strings.Repeat("a", 64), Image: "sha256:test"}
-	return seedAgentSessionWithRuntimeBindingsAndStatus(t, pool, number, workflow.RoleDeveloper, binding, binding, store.AgentSessionCreating)
-}
-
-func seedAgentSessionForRole(t *testing.T, pool *pgxpool.Pool, number int, participantRole workflow.Role) agentFixture {
-	binding := runtimeprofile.Binding{Name: "pi-rpc", Version: "v2", ContentSHA256: strings.Repeat("a", 64), Image: "sha256:test"}
-	return seedAgentSessionWithRuntimeBindings(t, pool, number, participantRole, binding, binding)
-}
-
-func seedAgentSessionWithRuntimeStatePaths(t *testing.T, pool *pgxpool.Pool, number int, participantPath, sessionPath string) agentFixture {
-	binding := runtimeprofile.Binding{Name: "pi-rpc", Version: "v2", ContentSHA256: strings.Repeat("a", 64), Image: "sha256:test"}
-	return seedAgentSessionWithRuntimeBindings(t, pool, number, workflow.RoleDeveloper, binding, binding, participantPath, sessionPath)
-}
-
-func seedAgentSessionWithRuntimeBindings(t *testing.T, pool *pgxpool.Pool, number int, participantRole workflow.Role, participantBinding, sessionBinding runtimeprofile.Binding, runtimeStatePaths ...string) agentFixture {
-	return seedAgentSessionWithRuntimeBindingsAndStatus(t, pool, number, participantRole, participantBinding, sessionBinding, store.AgentSessionActive, runtimeStatePaths...)
-}
-
-func seedAgentSessionWithRuntimeBindingsAndStatus(t *testing.T, pool *pgxpool.Pool, number int, participantRole workflow.Role, participantBinding, sessionBinding runtimeprofile.Binding, status store.AgentSessionStatus, runtimeStatePaths ...string) agentFixture {
-	t.Helper()
-	fixture := agentFixture{
-		workflowID:   fmt.Sprintf("40000000-0000-4000-8000-%012d", number*10+1),
-		attemptID:    fmt.Sprintf("40000000-0000-4000-8000-%012d", number*10+2),
-		assignmentID: fmt.Sprintf("40000000-0000-4000-8000-%012d", number*10+3),
-		sessionID:    fmt.Sprintf("40000000-0000-4000-8000-%012d", number*10+4),
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_, err := pool.Exec(ctx, `
-INSERT INTO workflows (id, repository_id, repository_owner, repository_name, issue_id, issue_number, status)
-VALUES ($1, $2, 'owner', 'repo', $2, $2, 'ACTIVE')`, fixture.workflowID, number)
-	if err != nil {
-		t.Fatalf("seed workflow: %v", err)
-	}
-	_, err = pool.Exec(ctx, `
-INSERT INTO workflow_attempts (id, workflow_id, attempt_number, status)
-VALUES ($1, $2, 1, 'ACTIVE')`, fixture.attemptID, fixture.workflowID)
-	if err != nil {
-		t.Fatalf("seed workflow attempt: %v", err)
-	}
-	profileName := "developer"
-	if participantRole == workflow.RolePlanner {
-		profileName = "planner"
-	}
-	if participantRole == workflow.RoleReviewer {
-		profileName = "reviewer"
-	}
-	participantPath := "assignment-" + fixture.assignmentID + "/runtime-state"
-	sessionPath := participantPath
-	if len(runtimeStatePaths) == 2 {
-		participantPath, sessionPath = runtimeStatePaths[0], runtimeStatePaths[1]
-	}
-	_, err = pool.Exec(ctx, `
-INSERT INTO agent_participants (
-    id, workflow_id, role, status, agent_profile_name, runtime_profile_name,
-    runtime_profile_version, runtime_profile_content_sha256, runtime_image_digest, runtime_state_path
-)
-VALUES ($1, $2, $3, 'ACTIVE', $4, $5, $6, $7, $8, $9)`, fixture.assignmentID, fixture.workflowID,
-		participantRole, profileName, participantBinding.Name, participantBinding.Version,
-		participantBinding.ContentSHA256, participantBinding.Image, participantPath)
-	if err != nil {
-		t.Fatalf("seed agent assignment: %v", err)
-	}
-	var runtimeID *string
-	var capabilities json.RawMessage
-	if status == store.AgentSessionActive {
-		runtimeID = &fixture.sessionID
-		capabilities = json.RawMessage(`{"history_replay":true,"session_continuation":true,"state_format":"pi-session/v3"}`)
-	}
-	_, err = pool.Exec(ctx, `
-INSERT INTO agent_sessions (
-    id, agent_participant_id, session_number, runtime_session_id, runtime_profile_name,
-    runtime_profile_version, runtime_profile_content_sha256, runtime_image_digest, runtime_state_path, status, runtime_capabilities
-)
-VALUES ($1, $2, 1, $3, $4, $5, $6, $7, $8, $9, $10)`, fixture.sessionID, fixture.assignmentID,
-		runtimeID, sessionBinding.Name, sessionBinding.Version, sessionBinding.ContentSHA256,
-		sessionBinding.Image, sessionPath, status, capabilities)
-	if err != nil {
-		t.Fatalf("seed agent session: %v", err)
-	}
-	return fixture
-}
-
-func TestAgentParticipantBindingIsImmutableWithoutStageAssignment(t *testing.T) {
+func TestAgentParticipantOwnerAndRuntimeBindingAreImmutable(t *testing.T) {
 	_, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 98)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	if _, err := pool.Exec(ctx, `UPDATE agent_participants SET role = 'REVIEWER' WHERE id = $1`, fixture.assignmentID); err == nil {
-		t.Fatal("Agent Participant Role mutation succeeded without a Stage Assignment")
+	for _, update := range []string{
+		`UPDATE agent_participants SET owner_id = 'another-owner' WHERE id = $1`,
+		`UPDATE agent_participants SET runtime_image_digest = 'sha256:changed' WHERE id = $1`,
+	} {
+		if _, err := pool.Exec(ctx, update, fixture.assignmentID); err == nil {
+			t.Fatalf("%s succeeded on an immutable Participant binding", update)
+		}
 	}
-}
-
-type successfulMutationVerificationReconciler struct {
-	mutex sync.Mutex
-	calls int
-}
-
-func (reconciler *successfulMutationVerificationReconciler) Reconcile(_ context.Context, _ store.AgentTurnMutationReconciliationContext, mutation store.MutationReservation) (legacyworkflow.Reconciliation, error) {
-	reconciler.mutex.Lock()
-	reconciler.calls++
-	reconciler.mutex.Unlock()
-	return legacyworkflow.Reconciliation{
-		Disposition: mcp.ReconciliationFound,
-		Outcome: store.RecoveredMutationOutcome{
-			State: store.MutationSucceeded, Result: append(json.RawMessage(nil), mutation.Result...),
-		},
-	}, nil
-}
-
-func (reconciler *successfulMutationVerificationReconciler) callCount() int {
-	reconciler.mutex.Lock()
-	defer reconciler.mutex.Unlock()
-	return reconciler.calls
 }

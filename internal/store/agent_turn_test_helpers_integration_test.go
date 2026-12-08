@@ -6,118 +6,159 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jozala/omnigrex/internal/role"
+	"github.com/jozala/omnigrex/internal/runtime/agent"
+	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/workflow"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
-func prepareFixtureAgentTurn(t *testing.T, database *store.Store, pool *pgxpool.Pool, ctx context.Context, spec store.AgentTurnSpec) (store.AgentTurn, error) {
-	t.Helper()
-	preparationLease, preparation, err := claimFixtureAgentTurnPreparation(t, database, pool, ctx, spec)
-	if err != nil {
-		return store.AgentTurn{}, err
-	}
-	prepared, err := prepareWithFixtureAdmission(t, database, ctx, preparationLease, preparation)
-	if err != nil {
-		if _, cleanupErr := pool.Exec(ctx, `DELETE FROM job_attempts WHERE job_id = $1`, preparationLease.ID); cleanupErr != nil {
-			return store.AgentTurn{}, errors.Join(err, cleanupErr)
-		}
-		if _, cleanupErr := pool.Exec(ctx, `DELETE FROM jobs WHERE id = $1`, preparationLease.ID); cleanupErr != nil {
-			return store.AgentTurn{}, errors.Join(err, cleanupErr)
-		}
-		return store.AgentTurn{}, err
-	}
-	return prepared.Turn, nil
+// fixtureOwnerKind is the owner kind of every store fixture Participant.
+const fixtureOwnerKind = "fixture"
+
+// agentFixture is one provisioned Participant and its Agent Session.
+type agentFixture struct {
+	owner                   store.Owner
+	assignmentID, sessionID string
 }
 
-func claimFixtureAgentTurnPreparation(t *testing.T, database *store.Store, pool *pgxpool.Pool, ctx context.Context, spec store.AgentTurnSpec) (store.JobLease, store.AgentTurnPreparationSpec, error) {
+// fixtureTurnSpec is the neutral request of one fixture Turn.
+type fixtureTurnSpec struct {
+	SessionID string
+	Route     turnexecution.ResultRoute
+}
+
+func (fixture agentFixture) turnSpec() fixtureTurnSpec {
+	return fixtureTurnSpec{SessionID: fixture.sessionID, Route: conformanceRoute}
+}
+
+func fixtureRuntimeBinding() runtimeprofile.Binding {
+	return runtimeprofile.Binding{Name: "pi-rpc", Version: "v2", ContentSHA256: strings.Repeat("a", 64), Image: "sha256:test"}
+}
+
+func seedAgentSession(t *testing.T, pool *pgxpool.Pool, number int) agentFixture {
+	binding := fixtureRuntimeBinding()
+	return seedAgentSessionWithRuntimeBindings(t, pool, number, binding, binding)
+}
+
+func seedCreatingAgentSession(t *testing.T, pool *pgxpool.Pool, number int) agentFixture {
 	t.Helper()
-	var workflowID, role, profileName, runtimeName, runtimeVersion, runtimeHash, imageDigest string
-	if err := pool.QueryRow(ctx, `
-SELECT assignment.workflow_id::text, assignment.role,
-       assignment.agent_profile_name, assignment.runtime_profile_name,
-       assignment.runtime_profile_version, assignment.runtime_profile_content_sha256,
-       assignment.runtime_image_digest
-FROM agent_sessions AS session
-JOIN agent_participants AS assignment ON assignment.id = session.agent_participant_id
-WHERE session.id = $1`, spec.AgentSessionID).Scan(
-		&workflowID, &role, &profileName, &runtimeName, &runtimeVersion, &runtimeHash, &imageDigest,
-	); err != nil {
-		return store.JobLease{}, store.AgentTurnPreparationSpec{}, err
+	binding := fixtureRuntimeBinding()
+	return seedAgentSessionWithRuntimeBindingsAndStatus(t, pool, number, binding, binding, store.AgentSessionCreating)
+}
+
+func seedAgentSessionWithRuntimeStatePaths(t *testing.T, pool *pgxpool.Pool, number int, participantPath, sessionPath string) agentFixture {
+	binding := fixtureRuntimeBinding()
+	return seedAgentSessionWithRuntimeBindings(t, pool, number, binding, binding, participantPath, sessionPath)
+}
+
+func seedAgentSessionWithRuntimeBindings(t *testing.T, pool *pgxpool.Pool, number int, participantBinding, sessionBinding runtimeprofile.Binding, runtimeStatePaths ...string) agentFixture {
+	return seedAgentSessionWithRuntimeBindingsAndStatus(t, pool, number, participantBinding, sessionBinding, store.AgentSessionActive, runtimeStatePaths...)
+}
+
+// seedAgentSessionWithRuntimeBindingsAndStatus seeds the durable state that
+// ProvisionAgentSession and a bound runtime leave, with exact identities
+// derived from number, so that tests can also seed bindings and states that
+// provisioning refuses.
+func seedAgentSessionWithRuntimeBindingsAndStatus(t *testing.T, pool *pgxpool.Pool, number int, participantBinding, sessionBinding runtimeprofile.Binding, status store.AgentSessionStatus, runtimeStatePaths ...string) agentFixture {
+	t.Helper()
+	fixture := agentFixture{
+		owner:        store.Owner{Kind: fixtureOwnerKind, ID: fmt.Sprintf("fixture-owner-%d", number)},
+		assignmentID: fmt.Sprintf("40000000-0000-4000-8000-%012d", number*10+3),
+		sessionID:    fmt.Sprintf("40000000-0000-4000-8000-%012d", number*10+4),
 	}
-	status := ""
-	switch spec.Stage {
-	case workflow.StageImplementation:
-		status = string(workflow.StateDeveloping)
-	case workflow.StageReview:
-		status = string(workflow.StateReviewing)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	participantPath := "assignment-" + fixture.assignmentID + "/runtime-state"
+	sessionPath := participantPath
+	if len(runtimeStatePaths) == 2 {
+		participantPath, sessionPath = runtimeStatePaths[0], runtimeStatePaths[1]
 	}
-	if status != "" {
-		if _, err := pool.Exec(ctx, `
-UPDATE workflows
-SET status = $2, state_revision = GREATEST(state_revision, 1),
-    desired_assignment_status = 'ACTIVE', desired_runtime_state = 'ACTIVE'
-WHERE id = $1 AND status = 'ACTIVE'`, workflowID, status); err != nil {
-			return store.JobLease{}, store.AgentTurnPreparationSpec{}, err
-		}
+	if _, err := pool.Exec(ctx, `
+INSERT INTO agent_participants (
+    id, owner_kind, owner_id, runtime_profile_name, runtime_profile_version,
+    runtime_profile_content_sha256, runtime_image_digest, runtime_state_path
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, fixture.assignmentID, fixture.owner.Kind, fixture.owner.ID,
+		participantBinding.Name, participantBinding.Version, participantBinding.ContentSHA256,
+		participantBinding.Image, participantPath); err != nil {
+		t.Fatalf("seed Agent Participant: %v", err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE workflow_attempts SET current_stage = $2 WHERE id = $1`, spec.WorkflowAttemptID, spec.Stage); err != nil {
-		return store.JobLease{}, store.AgentTurnPreparationSpec{}, err
+	var runtimeID *string
+	var capabilities json.RawMessage
+	if status == store.AgentSessionActive {
+		runtimeID = &fixture.sessionID
+		capabilities = json.RawMessage(`{"history_replay":true,"session_continuation":true,"state_format":"pi-session/v3"}`)
 	}
-	var revision int64
-	if err := pool.QueryRow(ctx, `SELECT state_revision FROM workflows WHERE id = $1`, workflowID).Scan(&revision); err != nil {
-		return store.JobLease{}, store.AgentTurnPreparationSpec{}, err
+	if _, err := pool.Exec(ctx, `
+INSERT INTO agent_sessions (
+    id, agent_participant_id, session_number, runtime_session_id, runtime_profile_name,
+    runtime_profile_version, runtime_profile_content_sha256, runtime_image_digest, runtime_state_path, status, runtime_capabilities
+)
+VALUES ($1, $2, 1, $3, $4, $5, $6, $7, $8, $9, $10)`, fixture.sessionID, fixture.assignmentID,
+		runtimeID, sessionBinding.Name, sessionBinding.Version, sessionBinding.ContentSHA256,
+		sessionBinding.Image, sessionPath, status, capabilities); err != nil {
+		t.Fatalf("seed Agent Session: %v", err)
 	}
-	payload, err := json.Marshal(map[string]any{
-		"mode": workflow.AssignmentGenerationCurrent, "stage": spec.Stage, "role": role,
-		"purpose": spec.Purpose, "expected_head_sha": spec.ExpectedHeadSHA,
-		"retry_of_turn_id": spec.RetryOfTurnID, "revision": revision,
+	return fixture
+}
+
+// prepareFixtureAgentTurn admits one neutral Turn request into the spec's
+// Session and returns the admitted Agent Turn.
+func prepareFixtureAgentTurn(t *testing.T, database *store.Store, pool *pgxpool.Pool, ctx context.Context, spec fixtureTurnSpec) (store.AgentTurn, error) {
+	t.Helper()
+	route := spec.Route
+	if route == "" {
+		route = conformanceRoute
+	}
+	acceptance, err := database.TurnRequests().Submit(ctx, turnexecution.TurnRequest{
+		ID: uuid.NewString(), SessionID: spec.SessionID, Intent: json.RawMessage(`{"fixture":true}`), Route: route,
 	})
 	if err != nil {
-		return store.JobLease{}, store.AgentTurnPreparationSpec{}, err
+		return store.AgentTurn{}, err
 	}
-	var preparationJobID string
+	return readFixtureAgentTurn(t, pool, ctx, acceptance.AgentTurnID), nil
+}
+
+func readFixtureAgentTurn(t *testing.T, pool *pgxpool.Pool, ctx context.Context, turnID string) store.AgentTurn {
+	t.Helper()
+	var turn store.AgentTurn
 	if err := pool.QueryRow(ctx, `
-INSERT INTO jobs (
-    id, queue, kind, payload, status, priority, available_at, max_attempts,
-    idempotency_key, workflow_id, workflow_attempt_id
-)
-VALUES (gen_random_uuid(), $1, $2, $3, 'AVAILABLE', 1000, clock_timestamp(), 3,
-        'test-preparation:' || gen_random_uuid()::text, $4, $5)
-RETURNING id::text`, store.WorkflowActionQueue, store.PrepareAgentTurnJobKind, payload,
-		workflowID, spec.WorkflowAttemptID).Scan(&preparationJobID); err != nil {
-		return store.JobLease{}, store.AgentTurnPreparationSpec{}, err
+SELECT turn.id::text, session.agent_participant_id::text, turn.agent_session_id::text, turn.turn_number,
+       turn.execution_epoch, turn.control_revision, turn.status, turn.mutation_admission_open, turn.created_at
+FROM agent_turns AS turn JOIN agent_sessions AS session ON session.id = turn.agent_session_id
+WHERE turn.id = $1`, turnID).Scan(&turn.ID, &turn.AgentParticipantID, &turn.AgentSessionID, &turn.TurnNumber,
+		&turn.ExecutionEpoch, &turn.ControlRevision, &turn.Status, &turn.MutationAdmissionOpen, &turn.CreatedAt); err != nil {
+		t.Fatalf("read fixture Agent Turn: %v", err)
 	}
-	if err := prioritizeFixtureJob(pool, ctx, preparationJobID, store.WorkflowActionQueue, store.PrepareAgentTurnJobKind); err != nil {
-		return store.JobLease{}, store.AgentTurnPreparationSpec{}, err
+	return turn
+}
+
+func agentTurnExecutionJob(t *testing.T, pool *pgxpool.Pool, ctx context.Context, turn store.AgentTurn) store.JobLease {
+	t.Helper()
+	var job store.Job
+	if err := pool.QueryRow(ctx, `
+SELECT id::text, queue, kind, payload, status, priority, max_attempts,
+       idempotency_key, agent_participant_id::text, agent_session_id::text, agent_turn_id::text,
+       execution_epoch
+FROM jobs
+WHERE agent_turn_id = $1 AND kind = $2`, turn.ID, store.RunAgentTurnJobKind).Scan(
+		&job.ID, &job.Queue, &job.Kind, &job.Payload, &job.Status, &job.Priority, &job.MaxAttempts,
+		&job.IdempotencyKey, &job.AgentParticipantID, &job.AgentSessionID, &job.AgentTurnID, &job.ExecutionEpoch,
+	); err != nil {
+		t.Fatalf("read Agent Turn execution Job: %v", err)
 	}
-	preparationLease, err := database.ClaimJobKind(ctx, store.WorkflowActionQueue, store.PrepareAgentTurnJobKind, "preparation-worker", time.Minute)
-	if err != nil {
-		return store.JobLease{}, store.AgentTurnPreparationSpec{}, err
+	if job.AgentTurnID != turn.ID || job.ExecutionEpoch != turn.ExecutionEpoch {
+		t.Fatalf("Agent Turn job identity = (%s, %d), want (%s, %d)", job.AgentTurnID, job.ExecutionEpoch, turn.ID, turn.ExecutionEpoch)
 	}
-	if preparationLease == nil || preparationLease.ID != preparationJobID {
-		return store.JobLease{}, store.AgentTurnPreparationSpec{}, errors.New("claim expected Agent Turn preparation job")
-	}
-	preparation := store.ParticipantPreparation{
-		Binding: store.ParticipantRuntimeBinding{
-			AgentProfileName: profileName, RuntimeProfileName: runtimeName,
-			RuntimeProfileVersion: runtimeVersion, RuntimeProfileContentSHA256: runtimeHash,
-			RuntimeImageDigest: imageDigest,
-		},
-		Profile: store.AgentProfileSnapshot{
-			CommitSHA: spec.AgentProfileCommitSHA, ContentSHA256: spec.AgentProfileContentSHA256,
-			Config: spec.AgentProfileConfig,
-		},
-		ProfilePath:       ".omnigrex/team/" + profileName + ".md",
-		TurnConfiguration: spec.TurnConfiguration,
-	}
-	preparationSpec := store.AgentTurnPreparationSpec{
-		Stages: map[workflow.StageID]store.ParticipantPreparation{spec.Stage: preparation},
-	}
-	return *preparationLease, preparationSpec, nil
+	return store.JobLease{Job: job}
 }
 
 func claimAndAcquireFixtureAgentTurn(t *testing.T, database *store.Store, pool *pgxpool.Pool, ctx context.Context, turn store.AgentTurn, owner string, leaseDuration time.Duration, concurrencyLimit int) (store.AgentTurnLease, error) {
@@ -174,48 +215,93 @@ LIMIT 1`, queue, kind).Scan(&nextJobID); err != nil {
 	return nil
 }
 
-func seedFixtureChangeProposal(t *testing.T, pool *pgxpool.Pool, ctx context.Context, workflowID, headSHA string) string {
-	t.Helper()
-	var proposalID string
-	if err := pool.QueryRow(ctx, `
-INSERT INTO change_proposals (
-    id, workflow_id, repository_id, repository_owner, repository_name,
-    pull_request_id, pull_request_number, status, active,
-    base_ref, base_sha, head_ref, head_sha
-)
-SELECT gen_random_uuid(), workflow.id, workflow.repository_id,
-       workflow.repository_owner, workflow.repository_name,
-       workflow.repository_id * 1000 + 1, workflow.issue_number,
-       'OPEN', TRUE, 'main', 'base-sha', 'feature', $2
-FROM workflows AS workflow
-WHERE workflow.id = $1
-RETURNING id::text`, workflowID, headSHA).Scan(&proposalID); err != nil {
-		t.Fatal(err)
-	}
-	return proposalID
+// fixturePullRequest is the Pull Request a collaboration fixture Turn works on.
+type fixturePullRequest struct {
+	RepositoryID, PullRequestID, PullRequestNumber int64
+	PullRequestNodeID                              string
+	BaseRef, BaseSHA, HeadRef, HeadSHA             string
 }
 
-// Non-scheduling fixtures opt into immediate scheduling explicitly. Gate-specific
-// regressions call the production store boundary directly instead.
-func prepareWithFixtureAdmission(t *testing.T, database *store.Store, ctx context.Context, lease store.JobLease, spec store.AgentTurnPreparationSpec) (store.AgentTurnPreparationCommit, error) {
+// fixtureWorkItemIssue is the Issue that a fixture owner's collaboration is
+// bound to; identities derive from number so that owners stay distinct.
+func fixtureWorkItemIssue(number int) store.WorkItemIssue {
+	return store.WorkItemIssue{RepositoryID: int64(number), IssueID: int64(number*10 + 1), IssueNumber: int64(number)}
+}
+
+// openCollaborationTurn provisions an owner with an open Work Item
+// collaboration, acquires one Turn in its Session, and opens the Turn's
+// mutation admission. A Reviewer Participant has its GitHub App actor bound.
+func openCollaborationTurn(t *testing.T, database *store.Store, pool *pgxpool.Pool, ctx context.Context, number int, roleID role.ID, head string) (agentFixture, store.AgentTurnLease, *fixturePullRequest) {
 	t.Helper()
-	var payload struct {
-		Role workflow.Role `json:"role"`
-		Head string        `json:"expected_head_sha"`
-	}
-	_ = json.Unmarshal(lease.Payload, &payload)
-	if payload.Role == workflow.RoleReviewer {
-		request, err := database.BeginReviewAdmission(ctx, lease)
-		if err != nil {
-			t.Logf("fixture admission not applicable: %v", err)
-		}
-		if err == nil {
-			request, err = database.RecordReviewAdmission(ctx, lease, request.ID, store.ReviewAdmissionObservation{Generation: request.Generation, HeadSHA: payload.Head, Policy: json.RawMessage(`{"start":"immediate","selection":"github_required","timeout":1800000000000,"registration_grace":60000000000}`), Inventory: json.RawMessage(`{"availability":"available"}`), Evidence: json.RawMessage(`{"release_reason":"immediate","semantic_version":2,"disposition":"admit","fixture":true}`), Release: true})
-			if err != nil {
-				return store.AgentTurnPreparationCommit{}, err
-			}
-			spec.ReviewAdmission = &request
+	fixture := seedAgentSession(t, pool, number)
+	if roleID == role.Reviewer {
+		if _, err := pool.Exec(ctx, `UPDATE agent_participants SET github_app_actor_id = $2 WHERE id = $1`, fixture.assignmentID, int64(number*100+2)); err != nil {
+			t.Fatal(err)
 		}
 	}
-	return database.PrepareAgentTurn(ctx, lease, spec)
+	if err := database.OpenWorkItemCollaboration(ctx, fixture.owner, fixtureWorkItemIssue(number)); err != nil {
+		t.Fatal(err)
+	}
+	turn, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := acquireFixtureAgentTurn(t, database, pool, ctx, agentTurnExecutionJob(t, pool, ctx, turn), turn.ControlRevision, "collaboration-runtime", 20*time.Second, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.OpenMutationAdmission(ctx, lease); err != nil {
+		t.Fatal(err)
+	}
+	if head == "" {
+		head = "developer-head"
+	}
+	return fixture, lease, &fixturePullRequest{
+		RepositoryID: int64(number), PullRequestID: int64(number * 100), PullRequestNumber: int64(number),
+		PullRequestNodeID: fmt.Sprintf("PR_%d", number), BaseRef: "main", BaseSHA: "base-sha", HeadRef: "feature", HeadSHA: head,
+	}
+}
+
+// acquireAndBindFixtureTurn admits and acquires the next Turn of the
+// fixture Session and binds its runtime Session, as a launch does.
+func acquireAndBindFixtureTurn(t *testing.T, database *store.Store, pool *pgxpool.Pool, ctx context.Context, fixture agentFixture, owner string) store.AgentTurnLease {
+	t.Helper()
+	turn, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := acquireFixtureAgentTurn(t, database, pool, ctx, agentTurnExecutionJob(t, pool, ctx, turn), turn.ControlRevision, owner, time.Minute, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reserved, err := database.ReserveAgentSessionRuntime(ctx, lease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.BindAgentSessionRuntime(ctx, lease, agent.Ready{RuntimeSessionID: reserved.ID, Capabilities: json.RawMessage(`{"history_replay":true,"session_continuation":true,"state_format":"pi-session/v3"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	return lease
+}
+
+// consumeLiveTurn publishes the live Turn's technical result and consumes it
+// through the production result delivery, which ends the Turn and frees its
+// Session for the next request.
+func consumeLiveTurn(t *testing.T, database *store.Store, ctx context.Context, lease store.AgentTurnLease, technical store.AgentTurnTechnicalResult) {
+	t.Helper()
+	if _, err := database.PublishAgentTurnResult(ctx, lease, technical); err != nil {
+		t.Fatalf("publish live result of %s/%d: %v", lease.ID, lease.ExecutionEpoch, err)
+	}
+	delivery, claimed, err := database.ResultDeliveries().ClaimResult(ctx, conformanceRoute, "fixture-consumer", time.Minute)
+	if err != nil || !claimed || delivery.Result().AgentTurnID != lease.ID {
+		t.Fatalf("claim live result of %s = (%v, %t, %v)", lease.ID, delivery, claimed, err)
+	}
+	if err := delivery.Acknowledge(ctx, turnexecution.ConsumptionReceipt{ID: "receipt-" + uuid.NewString()}); err != nil {
+		t.Fatalf("acknowledge live result of %s: %v", lease.ID, err)
+	}
+}
+
+// failedTechnicalResult is the technical ending of a prompt that failed.
+func failedTechnicalResult(diagnostic string) store.AgentTurnTechnicalResult {
+	return store.AgentTurnTechnicalResult{PromptError: "FAILURE", PromptDiagnostic: diagnostic}
 }

@@ -7,15 +7,11 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
-	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
 
@@ -25,58 +21,59 @@ func TestGatewayReadsDurablePublishedHeadWithoutRebindingAuthority(t *testing.T)
 			databases, pool := openPhaseFiveStores(t, 1)
 			database := databases[0]
 			fixture := seedAgentSession(t, pool, 115)
-			_, lease, execution := acquireReplayGatewayTurn(t, database, pool, fixture, store.AgentTurn{}, "publication-reads")
+			turn := acquireGatewayTurn(t, database, pool, fixture, "publication-reads")
+			lease := turn.Lease
 			const base = "0123456789abcdef0123456789abcdef01234567"
 			const first = "1123456789abcdef0123456789abcdef01234567"
 			const final = "2123456789abcdef0123456789abcdef01234567"
-			publisher := &replayGatewayPublisher{results: []workspace.PublicationResult{{Head: first, Changed: true}, {Head: final, Changed: true}}}
-			api := &publicationReadGitHub{replayGatewayGitHub: &replayGatewayGitHub{head: base, branch: "omnigrex/issue-115", base: "main"}}
+			publisher := &gatewayPublisher{results: []workspace.PublicationResult{{Head: first, Changed: true}, {Head: final, Changed: true}}}
+			api := &publicationReadGitHub{gatewayGitHub: &gatewayGitHub{head: base, branch: "omnigrex/issue-12", base: "main"}}
 			handoffs := &publicationHandoffReader{}
 			newBackend := func() *mcpgithub.Provider {
-				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: &replayGatewayWorkflow{}, Handoffs: handoffs, Publications: &mcptest.ReconciliationPublications{}})
+				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: gatewayCredentials{}, Publisher: publisher, Workflow: &gatewayWorkflow{}, Handoffs: handoffs, Publications: &mcptest.ReconciliationPublications{}})
 				if err != nil {
 					t.Fatal(err)
 				}
 				return backend
 			}
 			backend := newBackend()
-			scope := replayGatewayScope(lease, execution, base)
+			scope := fixtureGatewayScope(turn, base)
 			if existingPR {
 				scope.PullRequest = &mcpgithub.PullRequestScope{ID: 654, Number: 23}
 			}
-			gateway, registration := openReplayGateway(t, database, backend, scope)
+			gateway, registration := openGateway(t, backend, scope)
 			for _, name := range []string{mcp.ToolGetPullRequest, mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads, mcp.ToolGetHandoff} {
-				response := callReplayGatewayTool(t, gateway, registration, name, map[string]any{}, false)
+				response := callGatewayTool(t, gateway, registration, name, map[string]any{}, false)
 				if !existingPR && !strings.Contains(response, "no_pr_target") {
 					t.Fatal(response)
 				}
 			}
-			callReplayGatewayTool(t, gateway, registration, mcp.ToolPublishChanges, map[string]any{"operation_id": "publish-1"}, false)
+			callGatewayTool(t, gateway, registration, mcp.ToolPublishChanges, map[string]any{"operation_id": "publish-1"}, false)
 			api.head = first
 			assertHead := func(name, head string, args map[string]any) {
 				t.Helper()
-				response := callReplayGatewayTool(t, gateway, registration, name, args, false)
+				response := callGatewayTool(t, gateway, registration, name, args, false)
 				if !strings.Contains(response, head) {
 					t.Fatalf("%s did not identify queried head %s: %s", name, head, response)
 				}
 			}
 			assertHead(mcp.ToolGetCheckRuns, first, map[string]any{})
 			if !existingPR {
-				callReplayGatewayTool(t, gateway, registration, mcp.ToolOpenPR, map[string]any{"operation_id": "open", "title": "Changes", "body": "Ready"}, false)
+				callGatewayTool(t, gateway, registration, mcp.ToolOpenPR, map[string]any{"operation_id": "open", "title": "Changes", "body": "Ready"}, false)
 			}
 			assertHead(mcp.ToolGetPullRequest, first, map[string]any{})
-			callReplayGatewayTool(t, gateway, registration, mcp.ToolGetHandoff, map[string]any{}, false)
-			if handoffs.head != first || handoffs.pr != 654 || handoffs.repo != scope.Repository.ID || handoffs.workflow != scope.WorkflowID {
+			callGatewayTool(t, gateway, registration, mcp.ToolGetHandoff, map[string]any{}, false)
+			if handoffs.head != first || handoffs.pr != 654 || handoffs.repo != scope.Repository.ID || handoffs.owner != fixture.owner.ID {
 				t.Fatalf("handoff target: %+v", handoffs)
 			}
 			// Duplicate mutation delivery must not duplicate read evidence or move its target.
-			callReplayGatewayTool(t, gateway, registration, mcp.ToolPublishChanges, map[string]any{"operation_id": "publish-1"}, false)
-			callReplayGatewayTool(t, gateway, registration, mcp.ToolPublishChanges, map[string]any{"operation_id": "publish-2"}, false)
+			callGatewayTool(t, gateway, registration, mcp.ToolPublishChanges, map[string]any{"operation_id": "publish-1"}, false)
+			callGatewayTool(t, gateway, registration, mcp.ToolPublishChanges, map[string]any{"operation_id": "publish-2"}, false)
 			api.head = final
 			assertHead(mcp.ToolGetCheckRuns, final, map[string]any{})
 			assertHead(mcp.ToolGetPullRequest, final, map[string]any{})
-			callReplayGatewayTool(t, gateway, registration, mcp.ToolGetHandoff, map[string]any{}, false)
-			if handoffs.head != final || handoffs.pr != 654 || handoffs.repo != scope.Repository.ID || handoffs.workflow != scope.WorkflowID {
+			callGatewayTool(t, gateway, registration, mcp.ToolGetHandoff, map[string]any{}, false)
+			if handoffs.head != final || handoffs.pr != 654 || handoffs.repo != scope.Repository.ID || handoffs.owner != fixture.owner.ID {
 				t.Fatalf("handoff target: %+v", handoffs)
 			}
 			// A new backend and registration must reconstruct reads from PostgreSQL,
@@ -84,10 +81,10 @@ func TestGatewayReadsDurablePublishedHeadWithoutRebindingAuthority(t *testing.T)
 			if err := gateway.CloseAndDrain(context.Background(), registration); err != nil {
 				t.Fatal(err)
 			}
-			gateway, registration = openReplayGateway(t, database, newBackend(), scope)
+			gateway, registration = openGateway(t, newBackend(), scope)
 			assertHead(mcp.ToolGetPullRequest, final, map[string]any{})
-			callReplayGatewayTool(t, gateway, registration, mcp.ToolGetHandoff, map[string]any{}, false)
-			if handoffs.head != final || handoffs.pr != 654 || handoffs.repo != scope.Repository.ID || handoffs.workflow != scope.WorkflowID {
+			callGatewayTool(t, gateway, registration, mcp.ToolGetHandoff, map[string]any{}, false)
+			if handoffs.head != final || handoffs.pr != 654 || handoffs.repo != scope.Repository.ID || handoffs.owner != fixture.owner.ID {
 				t.Fatalf("handoff target: %+v", handoffs)
 			}
 			assertHead(mcp.ToolGetCheckRuns, final, map[string]any{})
@@ -96,8 +93,8 @@ func TestGatewayReadsDurablePublishedHeadWithoutRebindingAuthority(t *testing.T)
 			assertHead(mcp.ToolGetCIRun, final, map[string]any{"run_id": 601})
 			assertHead(mcp.ToolGetCIJobLogs, final, map[string]any{"job_id": 701})
 			assertHead(mcp.ToolSearchCIJobLogs, final, map[string]any{"job_id": 701, "query": "FAIL"})
-			callReplayGatewayTool(t, gateway, registration, mcp.ToolGetCIJobLogs, map[string]any{"job_id": 901}, true)
-			callReplayGatewayTool(t, gateway, registration, mcp.ToolSearchCIJobLogs, map[string]any{"job_id": 901, "query": "FAIL"}, true)
+			callGatewayTool(t, gateway, registration, mcp.ToolGetCIJobLogs, map[string]any{"job_id": 901}, true)
+			callGatewayTool(t, gateway, registration, mcp.ToolSearchCIJobLogs, map[string]any{"job_id": 901, "query": "FAIL"}, true)
 			assertHead(mcp.ToolListPullRequestReviews, final, map[string]any{})
 			assertHead(mcp.ToolListReviewThreads, final, map[string]any{})
 			// The authority and expected-head fence remain the starting snapshot.
@@ -108,19 +105,19 @@ func TestGatewayReadsDurablePublishedHeadWithoutRebindingAuthority(t *testing.T)
 			if existingPR {
 				wantEvidence = 2
 			}
-			evidence, err := database.ListAgentTurnPublicationReads(context.Background(), lease, true)
+			evidence, err := database.ListAgentTurnPublicationReads(context.Background(), lease)
 			if err != nil || len(evidence) != wantEvidence {
 				t.Fatalf("evidence = %#v, %v", evidence, err)
 			}
 			badLease := lease
 			badLease.ExecutionEpoch++
-			if _, err := database.ListAgentTurnPublicationReads(context.Background(), badLease, true); err == nil {
+			if _, err := database.ListAgentTurnPublicationReads(context.Background(), badLease); err == nil {
 				t.Fatal("accepted another epoch")
 			}
 			// An unrelated external tip cannot replace the published read target.
 			api.head = "3123456789abcdef0123456789abcdef01234567"
-			callReplayGatewayTool(t, gateway, registration, mcp.ToolGetPullRequest, map[string]any{}, true)
-			callReplayGatewayTool(t, gateway, registration, mcp.ToolListReviewThreads, map[string]any{}, true)
+			callGatewayTool(t, gateway, registration, mcp.ToolGetPullRequest, map[string]any{}, true)
+			callGatewayTool(t, gateway, registration, mcp.ToolListReviewThreads, map[string]any{}, true)
 			if publisher.callCount() != 2 {
 				t.Fatalf("publish calls = %d", publisher.callCount())
 			}
@@ -128,148 +125,7 @@ func TestGatewayReadsDurablePublishedHeadWithoutRebindingAuthority(t *testing.T)
 	}
 }
 
-func TestGatewayReadsAfterExistingPRRetryRepairsHeadAndReplaysPublication(t *testing.T) {
-	for _, multiple := range []bool{false, true} {
-		t.Run(fmt.Sprintf("multiple_publications_%t", multiple), func(t *testing.T) {
-			databases, pool := openPhaseFiveStores(t, 1)
-			database := databases[0]
-			fixture := seedAgentSession(t, pool, 116)
-			ctx := context.Background()
-			const base = "0123456789abcdef0123456789abcdef01234567"
-			const first = "1123456789abcdef0123456789abcdef01234567"
-			const second = "2123456789abcdef0123456789abcdef01234567"
-			const final = "3123456789abcdef0123456789abcdef01234567"
-			repaired := first
-			results := []workspace.PublicationResult{{Head: first, Changed: true}}
-			if multiple {
-				repaired = second
-				results = append(results, workspace.PublicationResult{Head: second, Changed: true})
-			}
-			results = append(results, workspace.PublicationResult{Head: final, Changed: true})
-			proposalID := seedFixtureChangeProposal(t, pool, ctx, fixture.workflowID, base)
-			if _, err := pool.Exec(ctx, `UPDATE change_proposals SET pull_request_id=654,pull_request_number=23,head_ref='omnigrex/issue-116' WHERE id=$1`, proposalID); err != nil {
-				t.Fatal(err)
-			}
-			api := &publicationReadGitHub{&replayGatewayGitHub{head: base, branch: "omnigrex/issue-116", base: "main"}}
-			publisher := &replayGatewayPublisher{results: results}
-			newBackend := func() *mcpgithub.Provider {
-				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: replayGatewayCredentials{}, Publisher: publisher, Workflow: &replayGatewayWorkflow{}, Handoffs: database, Publications: &mcptest.ReconciliationPublications{}})
-				if err != nil {
-					t.Fatal(err)
-				}
-				return backend
-			}
-			// Use production verified preparation, including its Change Proposal head
-			// repair, rather than just supplying an advanced head to a token fixture.
-			start := func(retryOf store.AgentTurn, verified string) (store.AgentTurn, store.AgentTurnLease, store.AgentTurnExecutionContext) {
-				spec := fixture.turnSpec()
-				spec.ExpectedHeadSHA = base
-				spec.Purpose = workflow.TurnPurposeRequestedChanges
-				if retryOf.ID != "" {
-					spec.Purpose = workflow.TurnPurposeRetry
-					spec.RetryOfTurnID = retryOf.ID
-				}
-				preparationLease, preparation, err := claimFixtureAgentTurnPreparation(t, database, pool, ctx, spec)
-				if err != nil {
-					t.Fatal(err)
-				}
-				preparation.VerifiedHeadSHA, preparation.VerifiedPRID, preparation.VerifiedPRNumber = verified, 654, 23
-				prepared, err := database.PrepareAgentTurn(ctx, preparationLease, preparation)
-				if err != nil {
-					t.Fatal(err)
-				}
-				lease, err := acquireFixtureAgentTurn(t, database, pool, ctx, agentTurnExecutionJob(t, pool, ctx, prepared.Turn), prepared.Turn.ControlRevision, "existing-pr-retry", time.Minute, 1)
-				if err != nil {
-					t.Fatal(err)
-				}
-				execution, err := database.GetAgentTurnExecutionContext(ctx, lease)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := database.OpenMutationAdmission(ctx, lease); err != nil {
-					t.Fatal(err)
-				}
-				return prepared.Turn, lease, execution
-			}
-			scopeFor := func(lease store.AgentTurnLease, execution store.AgentTurnExecutionContext, head string) legacyworkflow.Scope {
-				scope := replayGatewayScope(lease, execution, head)
-				scope.PullRequest = &mcpgithub.PullRequestScope{ID: 654, Number: 23}
-				return scope
-			}
-			root, lease, execution := start(store.AgentTurn{}, base)
-			gateway, registration := openReplayGateway(t, database, newBackend(), scopeFor(lease, execution, base))
-			callReplayGatewayTool(t, gateway, registration, mcp.ToolPublishChanges, map[string]any{"operation_id": "publish-1"}, false)
-			api.head = first
-			if multiple {
-				callReplayGatewayTool(t, gateway, registration, mcp.ToolPublishChanges, map[string]any{"operation_id": "publish-2"}, false)
-				api.head = second
-			}
-			if err := gateway.CloseAndDrain(ctx, registration); err != nil {
-				t.Fatal(err)
-			}
-			if err := database.CloseMutationAdmission(ctx, lease); err != nil {
-				t.Fatal(err)
-			}
-			if err := store.FinishLiveAgentTurnForTest(ctx, database, lease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "prompt interrupted after publication"}); err != nil {
-				t.Fatal(err)
-			}
-			retry, lease, execution := start(root, repaired)
-			if retry.ExpectedHeadSHA != repaired || execution.ChangeProposal == nil || execution.ChangeProposal.HeadSHA != repaired {
-				t.Fatalf("head repair did not occur: %#v, %#v", retry, execution.ChangeProposal)
-			}
-			scope := scopeFor(lease, execution, repaired)
-			gateway, registration = openReplayGateway(t, database, newBackend(), scope)
-			callReplayGatewayTool(t, gateway, registration, mcp.ToolPublishChanges, map[string]any{"operation_id": "publish-1"}, false)
-			evidence, err := database.ListAgentTurnPublicationReads(ctx, lease, true)
-			if err != nil || len(evidence) != 1 || evidence[0].ExpectedSHA != base {
-				t.Fatalf("acknowledged historical evidence = %#v, %v", evidence, err)
-			}
-			assertReads := func(head string) {
-				t.Helper()
-				for name, args := range map[string]map[string]any{
-					mcp.ToolGetPullRequest: {}, mcp.ToolListPullRequestReviews: {}, mcp.ToolListReviewThreads: {}, mcp.ToolGetCheckRuns: {}, mcp.ToolListCIRuns: {},
-					mcp.ToolGetCheckRunDiagnostics: {"check_run_id": 501}, mcp.ToolGetCIRun: {"run_id": 601}, mcp.ToolGetCIJobLogs: {"job_id": 701}, mcp.ToolSearchCIJobLogs: {"job_id": 701, "query": "FAIL"},
-				} {
-					response := callReplayGatewayTool(t, gateway, registration, name, args, false)
-					if !strings.Contains(response, head) {
-						t.Fatalf("%s did not query %s: %s", name, head, response)
-					}
-				}
-			}
-			assertReads(repaired)
-			if multiple {
-				// Reads after only the older replay already retained H2. Acknowledging
-				// the remainder of the chain must not change that observation target.
-				callReplayGatewayTool(t, gateway, registration, mcp.ToolPublishChanges, map[string]any{"operation_id": "publish-2"}, false)
-				assertReads(repaired)
-			}
-			callReplayGatewayTool(t, gateway, registration, mcp.ToolPublishChanges, map[string]any{"operation_id": "publish-next"}, false)
-			api.head = final
-			assertReads(final)
-			wantPublications := 2
-			if multiple {
-				wantPublications = 3
-			}
-			if publisher.callCount() != wantPublications || publisher.calls[wantPublications-1].ExpectedOldHead != repaired {
-				t.Fatalf("publication fence changed: %#v", publisher.calls)
-			}
-			if err := gateway.CloseAndDrain(ctx, registration); err != nil {
-				t.Fatal(err)
-			}
-			gateway, registration = openReplayGateway(t, database, newBackend(), scope)
-			assertReads(final)
-			if scope.HeadSHA != repaired {
-				t.Fatal("starting authority changed")
-			}
-			if err := gateway.CloseAndDrain(ctx, registration); err != nil {
-				t.Fatal(err)
-			}
-
-		})
-	}
-}
-
-type publicationReadGitHub struct{ *replayGatewayGitHub }
+type publicationReadGitHub struct{ *gatewayGitHub }
 
 func (api *publicationReadGitHub) GetCheckRuns(_ context.Context, _, _, _, head string) ([]githubapi.CheckRun, error) {
 	return []githubapi.CheckRun{{ID: 501, HeadSHA: head}}, nil
@@ -309,11 +165,11 @@ func (api *publicationReadGitHub) SearchCIJobLogs(_ context.Context, _, _, _ str
 
 // Observe the exact handoff lookup key across publication and reconstruction.
 type publicationHandoffReader struct {
-	workflow, head string
-	repo, pr       int64
+	owner, head string
+	repo, pr    int64
 }
 
-func (r *publicationHandoffReader) GetReviewHandoff(_ context.Context, w string, repo, pr int64, head string) (*mcpgithub.ReviewHandoff, error) {
-	r.workflow, r.repo, r.pr, r.head = w, repo, pr, head
+func (r *publicationHandoffReader) GetReviewHandoff(_ context.Context, owner string, repo, pr int64, head string) (*mcpgithub.ReviewHandoff, error) {
+	r.owner, r.repo, r.pr, r.head = owner, repo, pr, head
 	return nil, nil
 }

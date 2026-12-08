@@ -6,14 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/turnexecution"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 func TestAgentTurnTerminalCaptureRequiredUsesDurableSessionAndTurnEvidence(t *testing.T) {
@@ -75,7 +73,7 @@ func TestAgentTurnTerminalCaptureRequiredUsesDurableSessionAndTurnEvidence(t *te
 				t.Fatal(err)
 			}
 			if test.phase != "" {
-				ledger := database.ExecutionLedger(lease)
+				ledger := database.ExecutionLedger(lease.ExecutionKey())
 				if _, _, err := ledger.ReserveExecution(ctx, key, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); err != nil {
 					t.Fatal(err)
 				}
@@ -165,11 +163,9 @@ func TestExistingSessionRecoveryCapturesOnlyCurrentMainDispatch(t *testing.T) {
 			database := databases[0]
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			triggerPreparationWorkflow(t, database, ctx,
-				fmt.Sprintf("7c000000-0000-4000-8000-%012d", index+1), fmt.Sprintf("7c100000-0000-4000-8000-%012d", index+1))
-			root := prepareTurn(t, database, ctx, claimPreparationJob(t, database, ctx), "capture-profile", "openai/capture")
-			rootLease := acquireAndBindTurn(t, database, pool, ctx, root, "existing-capture-session")
-			if err := phaseNineMainExecution(ctx, database, rootLease); err != nil {
+			fixture := seedCreatingAgentSession(t, pool, 1750+index)
+			rootLease := acquireAndBindFixtureTurn(t, database, pool, ctx, fixture, "existing-capture-session")
+			if err := bindFakeMainExecution(ctx, database.ExecutionLedger(rootLease.ExecutionKey()), rootLease.ExecutionKey()); err != nil {
 				t.Fatal(err)
 			}
 			if err := database.OpenMutationAdmission(ctx, rootLease); err != nil {
@@ -178,22 +174,22 @@ func TestExistingSessionRecoveryCapturesOnlyCurrentMainDispatch(t *testing.T) {
 			if err := database.CloseMutationAdmission(ctx, rootLease); err != nil {
 				t.Fatal(err)
 			}
-			if settled, err := settleLiveTurn(t, database, ctx, rootLease, failedSettlementObservation("prior runtime failed")); err != nil || settled.Reason != workflow.ReasonInfrastructureRetry {
-				t.Fatalf("prior Turn settlement = (%#v, %v), want infrastructure retry", settled, err)
-			}
-			current := prepareTurn(t, database, ctx, claimPreparationJob(t, database, ctx), "capture-profile", "openai/capture")
-			if current.Session.ID != root.Session.ID || current.Session.RuntimeSessionID != root.Session.ID || current.Turn.RetryOfTurnID != root.Turn.ID {
-				t.Fatal("regression fixture did not reuse the previous Turn's bound Session")
-			}
-			lease, err := acquireFixtureAgentTurn(t, database, pool, ctx, agentTurnExecutionJob(t, pool, ctx, current.Turn), current.Turn.ControlRevision, "capture-runtime", time.Minute, 1)
+			consumeLiveTurn(t, database, ctx, rootLease, failedTechnicalResult("prior runtime failed"))
+			current, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec())
 			if err != nil {
 				t.Fatal(err)
 			}
-			key := execution.Key{AssignmentID: lease.AgentParticipantID, AgentSessionID: lease.AgentSessionID,
-				AgentTurnID: lease.ID, ExecutionEpoch: lease.ExecutionEpoch,
-				RuntimeProfileName: current.Participant.RuntimeProfileName, RuntimeProfileVersion: current.Participant.RuntimeProfileVersion}
+			session, err := database.GetAgentSession(ctx, fixture.sessionID)
+			if err != nil || current.AgentSessionID != rootLease.AgentSessionID || session.RuntimeSessionID != fixture.sessionID {
+				t.Fatalf("regression fixture did not reuse the previous Turn's bound Session: %#v, %v", session, err)
+			}
+			lease, err := acquireFixtureAgentTurn(t, database, pool, ctx, agentTurnExecutionJob(t, pool, ctx, current), current.ControlRevision, "capture-runtime", time.Minute, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := lease.ExecutionKey()
 			if test.mainDispatched {
-				ledger := database.ExecutionLedger(lease)
+				ledger := database.ExecutionLedger(lease.ExecutionKey())
 				if _, _, err := ledger.ReserveExecution(ctx, key, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); err != nil {
 					t.Fatal(err)
 				}
@@ -213,10 +209,10 @@ func TestExistingSessionRecoveryCapturesOnlyCurrentMainDispatch(t *testing.T) {
 			if _, err := database.RecoverExpiredAgentTurn(ctx, lease.ID, lease.ExecutionEpoch); err != nil {
 				t.Fatal(err)
 			}
-			cleaner := &phaseNineExactCleaner{}
+			cleaner := &fakeExactCleaner{}
 			captures := 0
 			unavailable := errors.New("no current environment available to capture")
-			worker, err := turnexecution.NewStopWorker(database, cleaner, phaseNineWorkspaceDiscarder{captureErr: unavailable, captures: &captures}, turnexecution.StopWorkerConfig{
+			worker, err := turnexecution.NewStopWorker(database, cleaner, fakeWorkspaceDiscarder{captureErr: unavailable, captures: &captures}, turnexecution.StopWorkerConfig{
 				ClaimOwner: "capture-stop", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 				IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Millisecond,
 			})
@@ -234,7 +230,7 @@ func TestExistingSessionRecoveryCapturesOnlyCurrentMainDispatch(t *testing.T) {
 			} else if err != nil || captures != 0 || cleaner.calls != 1 {
 				t.Fatalf("unlaunched Turn failed recovery: error %v, captures %d, removals %d", err, captures, cleaner.calls)
 			}
-			if err := database.ExecutionLedger(lease).BeginExecutionPhase(ctx, key, execution.Main); !errors.Is(err, store.ErrAgentTurnFenceLost) {
+			if err := database.ExecutionLedger(lease.ExecutionKey()).BeginExecutionPhase(ctx, key, execution.Main); !errors.Is(err, store.ErrAgentTurnFenceLost) {
 				t.Fatalf("late owner dispatch = %v, want revoked Turn fence", err)
 			}
 			if err := database.BeginExecutionPhase(ctx, key, execution.Main); !errors.Is(err, execution.ErrConflict) {
@@ -270,7 +266,7 @@ func TestUnpromptedCleanupProofRejectsSessionAndTurnActivity(t *testing.T) {
 			if evidence == "wrong runtime identity" {
 				key.RuntimeProfileVersion = "other"
 			}
-			ledger := database.ExecutionLedger(lease)
+			ledger := database.ExecutionLedger(lease.ExecutionKey())
 			if _, _, err := ledger.ReserveExecution(ctx, key, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); err != nil {
 				t.Fatal(err)
 			}

@@ -12,7 +12,7 @@ import (
 
 func sessionAuthorityLease() (AgentTurnLease, execution.Key) {
 	lease := AgentTurnLease{
-		AgentTurn: AgentTurn{AgentTurnSpec: AgentTurnSpec{AgentSessionID: "session", ControlRevision: 5}, ID: "turn", AgentParticipantID: "participant", ExecutionEpoch: 3},
+		AgentTurn: AgentTurn{AgentSessionID: "session", ControlRevision: 5, ID: "turn", AgentParticipantID: "participant", ExecutionEpoch: 3},
 		JobLease:  JobLease{Job: Job{LeaseToken: "job-lease-secret", JobSpec: JobSpec{AgentParticipantID: "participant", AgentSessionID: "session", AgentTurnID: "turn", ExecutionEpoch: 3}}},
 		OwnerID:   "owner", OwnerToken: "owner-token-secret",
 		RuntimeProfileName: "pi-rpc", RuntimeProfileVersion: "v2",

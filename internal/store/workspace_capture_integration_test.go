@@ -17,22 +17,22 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/gitremote"
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
 
 func TestTerminalCaptureFixtureRetainsOriginalWorkspaceEvidence(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
 	ctx := context.Background()
-	_, lease, _ := prepareOpenSettlementTurn(t, databases[0], pool, ctx, 1081, workflow.RoleDeveloper, "")
-	current, err := databases[0].GetAgentTurnExecutionContext(ctx, lease)
+	_, lease, _ := openCollaborationTurn(t, databases[0], pool, ctx, 1081, role.Developer, "")
+	_, bound, err := databases[0].BindTurnExecution(ctx, lease)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantKey := execution.Key{AssignmentID: current.Participant.ID, AgentSessionID: current.Session.ID, AgentTurnID: current.Turn.ID,
-		ExecutionEpoch: current.Turn.ExecutionEpoch, RuntimeProfileName: current.Participant.RuntimeProfileName, RuntimeProfileVersion: current.Participant.RuntimeProfileVersion}
+	wantKey := lease.ExecutionKey()
+	wantKey.RuntimeProfileName, wantKey.RuntimeProfileVersion = bound.Runtime.Name, bound.Runtime.Version
 	for _, name := range []string{"clean", "dirty tracked", "untracked", "unpublished commit"} {
 		t.Run(name, func(t *testing.T) {
 			paths := committedPublicationPaths(t)
@@ -171,9 +171,7 @@ func integrationTerminalWorkspace(t *testing.T, pool *pgxpool.Pool, lease store.
 		t.Fatal(err)
 	}
 	var owner, repository string
-	if err := pool.QueryRow(context.Background(), `SELECT repository_owner, repository_name FROM workflows WHERE id = $1`, lease.JobLease.WorkflowID).Scan(&owner, &repository); err != nil {
-		t.Fatal(err)
-	}
+	owner, repository = "owner", "repo"
 	base, err := gitremote.ParseBaseURL("")
 	if err != nil {
 		t.Fatal(err)
