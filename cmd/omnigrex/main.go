@@ -6,8 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/jozala/omnigrex/internal/legacycoordinator/githubeffects"
-	"github.com/jozala/omnigrex/internal/legacycoordinator/workflowevents"
 	"io"
 	"log/slog"
 	"net/http"
@@ -25,6 +23,8 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/legacycoordinator/assignmentcollection"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/githubeffects"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/workflowevents"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
@@ -349,7 +349,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure MCP mutation reconciler: %w", err)
 	}
-	mutationRecoveryWorker, err := turnexecution.NewMutationRecoveryWorker(legacyworkflow.RecoveryJobs(database, mutationRecovery), toolGateway, turnexecution.MutationRecoveryWorkerConfig{
+	mutationRecoveryWorker, err := legacyworkflow.NewMutationRecoveryWorker(database, toolGateway, rolePolicies, turnexecution.MutationRecoveryWorkerConfig{
 		ClaimOwner:        githubServices.claimOwner + ":reconcile-agent-turn-mutations",
 		LeaseDuration:     settings.AgentTurnPreparationLeaseDuration,
 		HeartbeatInterval: settings.AgentTurnPreparationHeartbeatInterval,

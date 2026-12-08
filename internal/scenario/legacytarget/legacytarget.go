@@ -37,8 +37,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/jozala/omnigrex/internal/legacycoordinator/githubeffects"
-	"github.com/jozala/omnigrex/internal/legacycoordinator/workflowevents"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -54,6 +52,8 @@ import (
 	"github.com/jozala/omnigrex/internal/agentturn"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/githubeffects"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/workflowevents"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
@@ -261,7 +261,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: Agent Turn preparation worker: %w", err)
 	}
-	mutationRecovery, err := turnexecution.NewMutationRecoveryWorker(legacyworkflow.RecoveryJobs(database, recovery), gateway, turnexecution.MutationRecoveryWorkerConfig{
+	mutationRecovery, err := legacyworkflow.NewMutationRecoveryWorker(database, gateway, rolePolicies, turnexecution.MutationRecoveryWorkerConfig{
 		ClaimOwner: claimOwner + ":reconcile-agent-turn-mutations", LeaseDuration: leaseDuration, HeartbeatInterval: heartbeatInterval,
 		IdlePollInterval: pollInterval, RetryDelay: retryDelay,
 	})

@@ -108,7 +108,8 @@ func (config RecoveryConfig) recovery(reconciliation store.AgentTurnMutationReco
 			Correlation: Correlation(reconciliation.WorkflowID, role.ID(reconciliation.Role), string(turn.Stage)),
 			Context:     RecoveryContext{GitHub: recovered},
 		},
-		Ports: recoveryPorts{authority: execution.TurnAuthority{Key: key}, ledger: config.Ledger, record: record},
+		Ports:        recoveryPorts{authority: execution.TurnAuthority{Key: key}, ledger: config.Ledger, record: record},
+		AllowedTools: mcpgithub.RecoveryGrant(policies, role.ID(reconciliation.Role)),
 	}
 	if !mcpgithub.ValidRecovery(policies, recovery.Scope, recovery.Ports, record.MutationReservation) {
 		return mcp.MutationRecovery{}, mcp.MutationReservation{}, mcp.ErrInvalidMutationReconciliation
@@ -174,6 +175,25 @@ type RecoveryStore interface {
 }
 
 var _ RecoveryStore = (*store.Store)(nil)
+
+// MutationRecoveryStore is the durable boundary of legacy mutation recovery:
+// its recovery jobs, and the collaboration ledger that clarification and
+// planning recovery read.
+type MutationRecoveryStore interface {
+	RecoveryStore
+	clarification.RecoveryLedger
+}
+
+// NewMutationRecoveryWorker composes the mutation recovery Worker over the
+// RECONCILE_AGENT_TURN_MUTATIONS jobs of durable. Each recovered Turn's tool
+// grant comes from policies, and each mutation reconciles through the
+// gateway's capability hooks against durable as the collaboration ledger.
+func NewMutationRecoveryWorker(durable MutationRecoveryStore, gateway turnexecution.MutationReconciler, policies role.PolicyCatalog, config turnexecution.MutationRecoveryWorkerConfig) (*turnexecution.MutationRecoveryWorker, error) {
+	if interfaceNil(durable) {
+		return nil, turnexecution.ErrInvalidMutationRecoveryWorker
+	}
+	return turnexecution.NewMutationRecoveryWorker(RecoveryJobs(durable, RecoveryConfig{Policies: policies, Ledger: durable}), gateway, config)
+}
 
 // RecoveryJobs binds the mutation recovery Worker to RECONCILE_AGENT_TURN_MUTATIONS jobs.
 func RecoveryJobs(durable RecoveryStore, config RecoveryConfig) turnexecution.MutationReconciliationJobs {
