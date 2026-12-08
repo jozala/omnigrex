@@ -20,13 +20,14 @@ type handoffEnding struct {
 
 // classifyEnding classifies why a Turn whose technical result is technical
 // ended without a declaration. A recovery that could not reconcile the
-// Turn's mutations is MUTATIONS_UNRECONCILED; another recovery, a launch
-// prerequisite conflict, a prompt error, or a missing prompt response is
-// TURN_FAILED, the cause a deployment-owned infrastructure retry limit may
-// precede (V7); a Turn its step budget stopped is STEP_BUDGET_EXHAUSTED and
-// never retried; a prompt that ended in failure or at an output limit is
-// PROMPT_FAILED; and a Turn that completed without an accepted declaration
-// is NO_OUTCOME.
+// Turn's mutations is MUTATIONS_UNRECONCILED; a recovery after an
+// out-of-memory kill, a launch prerequisite conflict, a prompt error, or a
+// missing prompt response is TURN_FAILED, the cause a deployment-owned
+// infrastructure retry limit may precede (V7); a Turn its step budget
+// stopped is STEP_BUDGET_EXHAUSTED and never retried; a prompt that ended in
+// failure or at an output limit is PROMPT_FAILED; and a Turn that completed,
+// or whose recovery reconciled every mutation, without an accepted
+// declaration is NO_OUTCOME.
 func classifyEnding(technical turnexecution.TechnicalResult) handoffEnding {
 	recovery, response := technical.Recovery, technical.PromptResponse
 	switch {
@@ -36,7 +37,9 @@ func classifyEnding(technical turnexecution.TechnicalResult) handoffEnding {
 	case recovery != nil && recovery.RuntimeOOM:
 		return handoffEnding{repository.HandoffTurnFailed, "Recovery stopped the Turn after an out-of-memory kill."}
 	case recovery != nil:
-		return handoffEnding{repository.HandoffTurnFailed, "Recovery stopped the Turn."}
+		// Recovery established the outcome of every mutation of the
+		// stopped Turn, and none of them recorded a declaration.
+		return handoffEnding{repository.HandoffNoOutcome, "Recovery stopped the Turn and reconciled its mutations; none declared an outcome."}
 	case technical.PrerequisiteConflict:
 		return handoffEnding{repository.HandoffTurnFailed, "A launch prerequisite of the Turn conflicted with existing external state."}
 	case technical.PromptError != "":
