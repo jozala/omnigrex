@@ -472,7 +472,9 @@ FROM job_attempts WHERE job_id = $1 AND attempt_number = $2 FOR UPDATE`,
 	if err != nil {
 		return AgentTurnRecovery{}, err
 	}
-	if !hierarchy.allowsActiveTurn() || hierarchy.controlRevision != lease.ControlRevision {
+	// A pre-launch ending whose runtime stop stayed unconfirmed hands its Turn
+	// to recovery while the Session is still CREATING, under the same fence.
+	if !hierarchy.allowsAcquisition() || hierarchy.controlRevision != lease.ControlRevision {
 		return AgentTurnRecovery{}, ErrAgentTurnFenceLost
 	}
 	turn, err := lockAgentTurn(ctx, tx, lease.ID)
