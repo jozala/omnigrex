@@ -59,6 +59,11 @@ See [configuration examples](../repository-owners/configure-agents.md).
 
 An invalid file rejects the binding like an invalid Workflow Definition, and unknown fields are rejected.
 
+`labels.completed` never names another label that Omnigrex owns: a binding label `omnigrex:workflow:<name>`, `omnigrex:run`, or `omnigrex:plan`.
+No Workflow Definition names a label that Omnigrex owns as a Stage `status_label` or in a `github_label_add` or `github_label_remove` action: a binding label, `omnigrex:completed`, `omnigrex:run`, `omnigrex:plan`, or the COMPLETED label that this file names.
+Two Stages never share a status label, and no `omnigrex_event` action emits the built-in `workflow.started`.
+Label names are compared without regard to case, as GitHub compares them, and a Definition that breaks one of these rules rejects the binding like any invalid Definition.
+
 ## Environment
 
 | Field | Contract |
