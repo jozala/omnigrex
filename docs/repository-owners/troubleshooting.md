@@ -2,8 +2,8 @@
 
 [Repository-owner guide](README.md) · [Documentation hub](../README.md)
 
-Start with the Human Handoff explanation or the operator's repository preflight output.
-Publish fixes to the authoritative revision, then coordinate preflight before [reactivating work](../users/human-handoffs.md).
+Start with the operator's repository preflight output.
+Publish fixes to the authoritative revision, then coordinate preflight; Human Handoffs and reactivating work are not available on this branch.
 
 | Symptom | What to check |
 | --- | --- |
@@ -14,7 +14,6 @@ Publish fixes to the authoritative revision, then coordinate preflight before [r
 | A build fails although doctor passed | Working-revision mise configuration, network access, actual project tests, memory, and scratch capacity; doctor does not run the full build |
 | Tool path configuration fails | Operator allowlist, supported variable names, directory references, and lifecycle values |
 | Configuration change conflicts with a retained Session | Existing immutable Runtime Profile binding; ask the operator rather than editing state |
-| Push or comment did not resume work | Explicitly re-add `omnigrex:run` after resolving the Human Handoff; pushes alone do not resume it |
 
 ## Request operator help
 
@@ -27,4 +26,4 @@ Do not add installation credentials to a repository configuration file to bypass
 The operator should obtain all-pass preflight and verify delivery when ingress or App settings changed.
 For an environment change, qualify the project's actual build/tests in an isolated Work Item before promotion.
 Keep existing image digests available for retained Participants.
-Then reactivate an open Work Item explicitly and inspect its new attempt's outcome.
+Reactivating an open Work Item to inspect a new attempt's outcome is not available on this branch.

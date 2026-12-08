@@ -110,6 +110,9 @@ Record the deployed revision, digests, configured contract, qualification artifa
 
 ## Conversation contract cutover
 
+> **Legacy Workflow.** This cutover applied to the legacy code-defined Workflow, which this revision does not provide.
+> See the [current status](../README.md#current-status).
+
 The short-reference and explicit-assessment contract in [decision 0062](../decisions/0062-use-short-conversation-references-and-explicit-assessments.md) is a clean compatibility boundary.
 Before upgrading to this contract, finish or explicitly stop all active Workflows using existing lifecycle controls.
 Do not upgrade while an old-format question, checkpoint or acknowledgment publication is interrupted or uncertain: reconcile it under the old deployment first or explicitly stop the affected Workflow.

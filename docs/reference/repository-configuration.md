@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | `.omnigrex/team/*.md` | One pinned latest default-branch commit before each Turn | Required Agent Profiles |
 | `.omnigrex/environment.yaml` | Same commit as Profiles | Optional image/platform/capability request for new Participants |
-| `.omnigrex/review-policy.yaml` | One trusted default-branch revision per logical admission request | Optional Reviewer scheduling policy |
+| `.omnigrex/review-policy.yaml` | One trusted default-branch revision per logical admission request | Optional Reviewer scheduling policy; only doctor validates it, because review admission is not available on this branch |
 | `.omnigrex/turn-configuration.yaml` | Same commit as Profiles | Optional disk-backed tool-path requests for configured Roles |
 | `.agents/skills/<name>/SKILL.md` | Prepared working checkout | Explicitly authorized engineering procedures |
 | `mise.toml` and its scripts/hooks | Actual working checkout | Repository tool installation and activation |
@@ -21,7 +21,7 @@ Unknown configuration is rejected rather than silently ignored.
 | Field | Contract |
 | --- | --- |
 | `name` | Stable repository-local identity, lowercase letters/digits/hyphens/underscores |
-| `role` | Role ID used by the Workflow Definition, `DEVELOPER`, `REVIEWER`, or `PLANNER` |
+| `role` | Role ID, `DEVELOPER`, `REVIEWER`, or `PLANNER` |
 | `runtime` | `pi-rpc/v2` |
 | `model` | Exact `provider/model` supported by the image and supplied credentials |
 | `thinking` | Optional `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`; vocabulary validity is distinct from model-specific support, verified against the actual Pi runtime |
@@ -33,7 +33,7 @@ Omitted permissions default to deny; Reviewer `edit`/`write` cannot be allowed.
 MCP capabilities are authorized independently.
 Delegation, unknown Profile fields, and unknown permissions are unsupported.
 Every direct lowercase Markdown child of `.omnigrex/team/` is treated as configuration.
-Stage preparation requires exactly one Profile for the current Role.
+Selection requires exactly one Profile for a Role; the configurable coordinator that selects Profiles for Turns is not available on this branch.
 Development requires Developer/Reviewer Profiles; [planning](../users/planning.md) was removed with the legacy coordinator, so a Planner Profile is not used on this revision.
 Doctor validates configured Profiles but does not require the optional Planner Profile.
 
@@ -81,8 +81,8 @@ New Participant comments, reviews, and inline findings receive the visible Profi
 
 `request_review` publishes a signed PR summary identifying the exact head before its terminal handoff succeeds.
 This applies to initial and requested-changes Turns; agents should not duplicate the summary or reopen an existing PR.
-The successor Stage waits for confirmed publication, and uncertain responses reconcile exact marker/summary/signature rather than blindly post again.
-`get_handoff` returns the latest successful scoped handoff for the Workflow/PR/head or `null`, including ID, head, summary, time, and `publication_confirmed`.
+Uncertain responses reconcile exact marker/summary/signature rather than blindly post again; holding a successor Stage until publication is confirmed is coordinator behavior that is not available on this branch.
+`get_handoff` returns the latest successful scoped handoff for the PR/head or `null`, including ID, head, summary, time, and `publication_confirmed`.
 Historical internal-only handoffs remain readable with `publication_confirmed=false` and are not retroactively described as published.
 Reviewer summaries are claims to verify; inline findings use `submit_review.comments` and bodies hold findings without valid diff locations.
 

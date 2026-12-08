@@ -99,12 +99,12 @@ A repeated limit blocks access again.
 Login clears an authentication block but does not clear an independent quota block.
 Both blocks survive orchestrator recreation.
 
-Confirmed quota and authentication failures prevent new subscription-backed execution and put affected Workflows into Human Handoff without consuming infrastructure retries.
+Confirmed quota and authentication failures prevent new subscription-backed execution; putting affected work into Human Handoff without consuming infrastructure retries is coordinator behavior that is not available on this branch.
 Other providers remain usable.
 Temporary provider/network failures use the ordinary bounded retry policy.
 Unsupported models or request capabilities require correcting configuration rather than changing billing automatically.
-After correcting the prerequisite, run repository doctor and [explicitly resume affected Work Items](troubleshooting.md#recover-a-blocked-workflow).
-Authentication commands never resume Workflows automatically.
+After correcting the prerequisite, run repository doctor; resuming affected Work Items is not available on this branch.
+Authentication commands never resume work automatically.
 
 ## Sign out
 

@@ -42,8 +42,8 @@ Only exact managed identities authorize adoption or cleanup; do not add labels t
 | Readiness fails | PostgreSQL, backend access, protected images/state, compatibility results, healthcheck time budget |
 | Missing Runtime Profile image | Provision the exact digest in the selected backend; do not substitute a mutable tag |
 | Pi startup timeout | Turn/Session startup observations, working-revision tool installation, startup budget, and overall Turn timeout |
-| Configuration Human Handoff | Repository owner's [configuration checks](../repository-owners/troubleshooting.md) and operator instruction validation |
-| `subscription_auth` or `subscription_quota` | [Inspect and restore subscription access](provider-authentication.md#recover-access), then explicitly resume Work Items |
+| Repository configuration rejected | Repository owner's [configuration checks](../repository-owners/troubleshooting.md) and operator instruction validation |
+| `subscription_auth` or `subscription_quota` | [Inspect and restore subscription access](provider-authentication.md#recover-access); resuming Work Items is not available on this branch |
 | `subscription_configuration` | Selected model/account entitlement, supported direct Responses capabilities, and matching qualified orchestrator/Pi images |
 
 INFO-level `Pi startup readiness started` and `Pi startup readiness completed` include Turn/Session identity, budget, duration, and safe outcome after RPC and durable Session preparation.
@@ -101,16 +101,15 @@ A committed operation-specific rejection receipt also permits recovery after a l
 Unknown outcomes still require exact-operation reconciliation, not a new-ID retry.
 
 A definite pre-reservation handoff rejection, including pending human input, has no mutation row or backend effect and does not itself require recovery.
-The agent can yield with empty questions so the Orchestrator delivers that input at the next safe Turn boundary without resetting the Workflow Attempt.
+The agent can yield with empty questions so that the coordinator delivers that input at the next safe Turn boundary; the configurable coordinator that does this is not available on this branch.
 Unclassified reservation/database failures still require controlled recovery; a later successful tool does not clear earlier ambiguity.
 
 Mutation-recovery diagnostics distinguish `unresolved_mutation_count` (actual UNKNOWN/RECONCILING rows), `successful_verification_count` (selected SUCCEEDED effects requiring verification), and `verification_candidate_count` (their sum).
-These counts appear in recovery operation attributes and the exhausted reconciliation job result; Human Handoff diagnostics describe the same categories.
-Terminal corroboration may delegate publication and terminal-effect verification to its later verifier, so selected candidates can be fewer than all successful ledger rows.
-An all-success ledger can still require Human Handoff when fresh external-effect verification is unavailable, but does not imply unknown writes.
+These counts appear in recovery operation attributes and the exhausted reconciliation job result.
+An all-success ledger can still exhaust reconciliation when fresh external-effect verification is unavailable, but does not imply unknown writes.
 A successful, correctly scoped local default-branch refresh can complete its historical barrier from its recorded receipt, without refetching or claiming new freshness.
 An interrupted refresh remains conservative even if partial refs or packs exist; do not mark it successful or repair its files manually.
-This behavior does not automatically reactivate a previously blocked Workflow or authorize production ledger repair.
+This behavior does not continue any business work or authorize production ledger repair.
 
 For `resolve_clarification`, recovery matches the reservation's mutation ID to each interpretation's orchestrator-owned `origin_operation_id`, not just its text or response IDs.
 Cancellation before the interpretation commits must leave that operation unresolved even if an identical older interpretation exists.
@@ -168,16 +167,16 @@ See [user handoff behavior](../users/human-handoffs.md#when-publication-succeede
 
 ## Pending Agent Turn results
 
-A finished or recovered Agent Turn publishes a technical result that the result consumer interprets before the Workflow continues; until then the Turn keeps its Agent Session and Workflow excluded from other work.
-If delivery of that result fails three times, one safety Human Handoff (`agent_turn_result_delivery_exhausted`) reports it, the result stays pending, and delivery keeps retrying without charging Workflow budgets.
+A finished or recovered Agent Turn publishes a technical result on its registered result route, and the coordinator of that route consumes it; until then the Turn keeps its Agent Session excluded from other work.
+If delivery of that result keeps failing, the result stays pending and delivery keeps retrying; reporting the exhaustion in a Human Handoff is coordinator behavior that is not available on this branch.
 Correct the cause shown in the orchestrator logs, such as PostgreSQL, GitHub, or credential availability; a later delivery attempt consumes the result without another prompt.
-Closing the Issue retires a pending result without continuing the Workflow.
+No result route is registered on this branch, so startup refuses a database holding admitted Turns or pending results.
 Do not edit Jobs, Turns, or result records to force progress.
 
 ## Out-of-memory evidence
 
 `runtime_oom_killed` means Docker confirmed OOM before container removal.
-The normal single infrastructure retry still applies; a repeated confirmed OOM appears in Human Handoff diagnostics.
+The Turn's technical result carries the OOM evidence; retrying the Turn is coordinator policy that is not available on this branch.
 Inspect the original Turn and retry separately, including bindings, tool calls, and available logs.
 EOF or exit 137 alone does not establish OOM, and removal before inspection can leave the cause unknown.
 Do not mutate an immutable Runtime Profile to change memory allocation; use the supported [memory setting](retention.md#agent-turn-memory).

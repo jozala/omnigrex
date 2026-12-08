@@ -87,7 +87,7 @@ The orchestrator redacts full accepted text before control-character normalizati
 No metric export or provider/tool payload is required for enforcement or settlement.
 For an admitted terminal response the existing Turn outcome retains the minimal budget observation alongside admission/status evidence.
 Failed or uncertain transport outcomes report the last observation through correlated usage diagnostics, without inventing complete durable prompt evidence.
-Only an incomplete-work budget handoff records `step_budget_exhausted: true`; successful terminal corroboration preserves success without that flag.
+Nothing on this branch records `step_budget_exhausted: true`: that flag belongs to the incomplete-work Human Handoff of the coordinator that consumes the result, which is not available on this branch.
 No new usage-history database, in-Pi exporter, or backend credentials are introduced.
 
 ## Per-Turn diagnostics
@@ -96,7 +96,6 @@ Correlate the `Agent Turn step budget` observations with `agent_turn_id`, `agent
 They report finite/unlimited configuration, requests, responses, summary pressure, budget stop, and observation completeness.
 A crash or transport failure can leave only a partial lower bound; `complete=false` must not be interpreted as an exact total, even when the observed lower bound is zero.
 No observation means usage is unknown, not zero.
-Use the correlated settlement domain outcome to distinguish successful completion from `step_budget_exhausted` Human Handoff.
 Do not classify every summary entry as a failed Turn or an exhausted-work handoff.
 See the [aggregate telemetry contract](../observability/application.md#agent-turn-step-budget-metrics) for orchestrator-side instruments, bounded labels, and partial/unknown usage.
 

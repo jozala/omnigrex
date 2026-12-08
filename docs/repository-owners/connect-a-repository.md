@@ -29,7 +29,7 @@ No personal access token belongs in the repository.
 
 Agent Profiles and environment/path configuration are selected from one exact default-branch snapshot before each Agent Turn.
 Skills and repository tool installation come from the actual working checkout, which may be the Change Proposal.
-Keep required skills available on both paths before reactivating existing work.
+Keep required skills available on both paths.
 
 ## Confirm readiness
 

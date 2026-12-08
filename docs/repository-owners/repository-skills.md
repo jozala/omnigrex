@@ -36,8 +36,8 @@ The Developer may initially use default-branch skills and later use Change Propo
 New Runtime Processes rediscover skills during Session Continuation; in-process edits are not guaranteed to hot-reload.
 
 Publish required Profiles and skills together.
-For an existing Change Proposal, ensure its checkout contains newly required skills before starting or reactivating work.
-A required skill that cannot be loaded can cause a blocker and Human Handoff.
+For an existing Change Proposal, ensure its checkout contains newly required skills before work continues on it.
+An agent that cannot load a required skill reports the specific reason rather than guessing.
 
 A Change Proposal can modify skills used in its own review.
 The [human approval gate for skill changes](https://github.com/jozala/omnigrex/issues/43) is planned, not enforced.

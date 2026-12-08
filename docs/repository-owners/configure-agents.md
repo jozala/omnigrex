@@ -8,7 +8,7 @@ Publish one Profile for each invoked Workflow Role as a direct lowercase `*.md` 
 Development uses `DEVELOPER` and `REVIEWER`.
 [Planning](../users/planning.md) was removed with the legacy coordinator, so a `PLANNER` Profile is not used on this revision.
 The filename is arbitrary; front matter defines Profile identity and Role.
-Stage preparation requires exactly one discovered Profile for the current Role and rejects ambiguous selection for that Role.
+Selection requires exactly one discovered Profile for a Role and rejects ambiguous selection for that Role; the configurable coordinator that selects Profiles for Turns is not available on this branch.
 Doctor validates the configured Profiles and requires Developer/Reviewer Profiles, but permits an absent optional Planner Profile.
 
 A Developer Profile can start with:
@@ -65,7 +65,7 @@ A file can move without changing identity if its front matter `name` remains unc
 Every direct Markdown file is configuration, so do not put a README in `.omnigrex/team/`.
 
 An existing Agent Participant keeps its durable Profile identity and immutable Runtime Profile binding.
-A configuration change that conflicts with that binding creates a Human Handoff rather than migrating its Session.
+A configuration change that conflicts with that binding never migrates its Session.
 Never put credentials or private endpoint secrets in a Profile.
 
 Ask the operator to run repository preflight after publishing configuration.
@@ -74,5 +74,5 @@ Next: [Repository skills](repository-skills.md).
 ## Set a per-Turn safety ceiling
 
 Use optional `max_steps: 100` in Profile front matter, or `max_steps: unlimited` to override a finite operator fallback.
-Omission inherits the operator setting captured when each Agent Turn is prepared.
-See [Agent Turn step budgets](../reference/agent-step-budgets.md) for the reserved tool-free summary, validation bounds, lifecycle, diagnostics, and Human Handoff behavior.
+Omission inherits the operator setting when the coordinator admits an Agent Turn; that coordinator is not available on this branch.
+See [Agent Turn step budgets](../reference/agent-step-budgets.md) for the reserved tool-free summary, validation bounds, lifecycle, and diagnostics.

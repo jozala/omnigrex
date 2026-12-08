@@ -48,7 +48,7 @@ See [installation fencing](../decisions/0051-exclude-execution-cleanup-without-l
 The mutation ledger pins replay to its original execution identity and prevents an uncertain operation from fetching a newer base.
 Lost HTTP responses can replay a completed result without reinstallation.
 Interrupted acquisition/installation or failed resumption is not successful verification, even if some additive bytes are visible.
-An ambiguous installation remains unresolved through existing mutation recovery and may require Human Handoff; partial files are never treated as a successful receipt or silently overwritten.
+An ambiguous installation remains unresolved through existing mutation recovery until reconciled; partial files are never treated as a successful receipt or silently overwritten.
 Restart does not reinterpret a local ref as durable capture evidence or rebind publication, CI read targets, or Reviewer authority.
 See [operator troubleshooting](../operators/troubleshooting.md) for existing execution/storage recovery procedures.
 

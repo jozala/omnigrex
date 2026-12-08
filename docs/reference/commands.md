@@ -96,15 +96,14 @@ See [clarification and steering](../users/clarification.md) for partial answers,
 
 Planner, Developer and Reviewer can call the scoped read capability `get_collaboration_record`.
 Its `collection` is `human_input`, `human_input_history`, `clarification_history`, `assessment_history`, `planning_request`, `planning_history`, or `accepted_plan`; `index` is zero-based and `offset` defaults to zero.
-Preparation supplies frozen collection counts in `collaboration_projection`.
+The Turn envelope supplies frozen collection counts in `collaboration_projection`.
 When `retrieval_required` is true, every pending `human_input` record must be retrieved before interpretation or handoff; older history is available as needed.
 Each result contains JSON-text `content`, `record_sha256`, `index`, and `total`, with `next_offset` for another chunk of the same record or `next_index` for the next record.
 Concatenate content chunks verbatim before parsing the record; offsets count Unicode characters in that encoded JSON text, not bytes in the original answer.
 Follow `next_offset` from offset zero and keep one `record_sha256` across the chunks of a record; a changed fingerprint requires restarting that record.
 For retrieval-only pending input, frozen assignment is not delivery: every canonical chunk of every batch record must be successfully recorded by the scoped read ledger before handoff is admitted.
 Failed reads, duplicate chunks, and retrieval of only the final chunk do not clear that fence.
-For planning-derived implementation/review, `accepted_plan` contains the exact complete accepted revision, original request and selected original decisions.
-If omitted from the inline projection, every canonical chunk must be successfully read before terminal handoff; `implementation_handoff` is orientation, not a substitute for the documents.
+The `planning_request`, `planning_history`, and `accepted_plan` collections hold planning records; planning was removed with the legacy coordinator, so nothing produces them on this branch.
 Unread input is carried to the retained Session's next Turn if execution ends early; successful reads do not reset budgets or interpret the contents.
 Neither retrieval nor command acceptance resolves questions or grants implementation authorization.
 
@@ -119,7 +118,7 @@ Earlier unattributed interpretations remain history but cannot establish operati
 
 
 `assess_human_input` records each delivered input's explanation and `changed`, `unchanged`, `uncertain`, or exact-confirmation `confirmed` disposition, with immutable evidence IDs and optional natural-correction links.
-Every delivered input must be assessed before a pair is proposed or a Role completes work, and unresolved material uncertainty remains blocking outside the current question frontier.
+Every delivered input must be assessed before a Role completes work, and unresolved material uncertainty remains blocking outside the current question frontier.
 Assessment effects, including confirmation invalidation, are bound to their exact reservation; identical historical content from another operation is not recovery proof.
 Human-facing references do not replace internal reconciliation identities.
 

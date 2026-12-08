@@ -62,7 +62,7 @@ Socket group membership has host-root authority; mounting the socket read-only d
 
 Run repository [doctor](health-and-diagnostics.md#repository-preflight) after placing or changing secrets.
 Preflight checks configuration and prerequisites without a paid provider prompt; it cannot prove live provider authorization.
-Use a controlled Work Item to verify actual selected models after credential changes.
+Verifying actual selected models through a controlled Work Item needs Turn admission, which is not available on this branch.
 The separate [live-provider gate](../contributors/runtime-qualification.md#live-provider-smoke) is an opt-in source-checkout diagnostic.
 
 ## Rotation

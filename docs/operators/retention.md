@@ -87,14 +87,14 @@ Deploy the writer and collector changes together on all orchestrators sharing th
 The backing filesystem must provide shared advisory file locks, Linux mount-identity reporting and atomic no-replace directory renames, and the orchestrator must own the configured directories.
 The installation-owned `.participant-storage-locks` control files intentionally remain; never delete or replace them while an orchestrator or Git child might be using them.
 Do not manually recreate old-Participant directories after collection begins.
-Fresh Assignment Generations use different identities.
+New Participants use different identities.
 
 Look for `Participant storage collection` records with `agent_participant_id`, `category`, `status`, `reason`, `allocated_bytes_observed_removed` and `measurement`, and the separate retained-state outcome.
 Allocated bytes are observations of deleted directory blocks and last file links, not apparent sparse sizes or a guarantee of physical release.
 Shared extents, external hardlinks and open handles can delay or prevent physical reclamation; retained-state byte measurement is explicitly unavailable.
 A partial result is never proof of full collection.
-Transient failures use existing collection retries; exhausted retries enter the existing Human Handoff recovery flow.
-After interruption, resolve permission/ownership/mount problems through the normal operator recovery procedure and retry the existing Work Item, rather than editing SQL or marking the generation collected.
+Transient failures use existing collection retries; an authorized collection continues after its retries are exhausted, and reporting that in a Human Handoff is not available on this branch.
+After interruption, resolve permission/ownership/mount problems through the normal operator recovery procedure and let collection continue, rather than editing SQL or marking the generation collected.
 Deep owned trees make restart-safe progress by atomically moving a validated subtree to a collision-protected `.collection-<random ID>` name inside the same authorized category before returning a retryable incomplete result.
 These checkpoints need no special operator action or in-memory cursor; retries validate and remove them as ordinary category contents.
 A checkpoint does not itself reclaim bytes, and collection remains incomplete until every category is absent.

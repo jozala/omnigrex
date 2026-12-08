@@ -6,7 +6,7 @@ Compaction-enabled Pi runtime images use Pi 1.4.0's native automatic context com
 Pi estimates context, generates a checkpoint summary, and projects that summary plus retained recent messages into subsequent model requests.
 Successful recovery continues the authorized assignment without a new Session, a workspace reset, or human permission.
 Compaction is maintenance within the same Agent Turn, not a completion receipt or a new retry allowance.
-Ordinary automatic provider retries remain disabled; orchestrator retry and Human Handoff policy are unchanged.
+Ordinary automatic provider retries remain disabled; compaction does not change coordinator retry or Human Handoff policy.
 
 ## Thresholds and capacity
 
@@ -39,7 +39,7 @@ If cancellation is requested after a summary succeeds, the native settlement rec
 Pre-prompt compaction can legitimately delay prompt admission beyond the ordinary RPC timeout, but remains bounded by the existing Agent Turn deadline and cancellation/cleanup budgets.
 
 For repeated failures, inspect safe [diagnostics](health-and-diagnostics.md), the selected model, and the Participant's retained runtime image before using normal [troubleshooting](troubleshooting.md) and Human Handoff procedures.
-Do not copy protected summaries or raw provider errors into public Issue comments, raise execution limits merely to hide a failure, or repeatedly reactivate a Workflow without addressing its cause.
+Do not copy protected summaries or raw provider errors into public Issue comments, raise execution limits merely to hide a failure, or repeatedly rerun work without addressing its cause.
 Historical Human Handoffs, including #116, have not been established as context-exhaustion incidents.
 
 ## Runtime-image compatibility
