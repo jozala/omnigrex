@@ -219,7 +219,7 @@ const placeholderMarkerOperationID = "00000000-0000-4000-8000-000000000000"
 
 func signedPublicationTool(tool string) bool {
 	switch tool {
-	case mcp.ToolPublishPlanCheckpoint, mcp.ToolRequestClarification, mcp.ToolCommentOnIssue, mcp.ToolCommentOnPullRequest, mcp.ToolSubmitReview, mcp.ToolRequestReview:
+	case mcp.ToolRequestClarification, mcp.ToolCommentOnIssue, mcp.ToolCommentOnPullRequest, mcp.ToolSubmitReview, mcp.ToolRequestReview:
 		return true
 	default:
 		return false

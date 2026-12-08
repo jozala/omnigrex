@@ -29,11 +29,6 @@ type RequestRejectionLedger interface {
 	GetRequestRejection(ctx context.Context, workflowID, participant, turn string, epoch int64, operationID string) (*collaboration.RequestValidationError, error)
 }
 
-// PlanConfirmationLedger reports whether the Turn's participant awaits plan confirmation.
-type PlanConfirmationLedger interface {
-	IsAwaitingPlanConfirmation(ctx context.Context, workflowID, participant string) (bool, error)
-}
-
 // NonPublicationLedger proves that a clarification round was never published
 // before its Turn was stopped and fenced.
 type NonPublicationLedger interface {
@@ -114,14 +109,6 @@ func (tool requestTool) ReconcileMutation(ctx context.Context, invocation mcp.In
 	}
 	if len(args.Questions) == 0 {
 		pending, err := ledger.HasPendingHumanInput(ctx, workflowID, participant)
-		if err != nil {
-			return unresolved(), err
-		}
-		if !pending {
-			if confirmations, ok := ledger.(PlanConfirmationLedger); ok {
-				pending, err = confirmations.IsAwaitingPlanConfirmation(ctx, workflowID, participant)
-			}
-		}
 		if err != nil || !pending {
 			return unresolved(), err
 		}

@@ -15,8 +15,8 @@ import (
 // invocation scope is neutral. It carries the ledger-derived execution
 // identity, the explicit grant, expiry, provider-auth entitlement, ports, and
 // binding-supplied correlation and capability context that it never
-// interprets. GitHub resources and legacy Workflow, Stage, Role, and Profile
-// correlation belong to the GitHub provider and the legacy binding.
+// interprets. GitHub resources and Workflow, Stage, Role, and Profile
+// correlation belong to the GitHub provider and the registering binding.
 func TestGenericCoreScopeCarriesNoGitHubOrWorkflowFields(t *testing.T) {
 	forbiddenImports := []string{"github.com/jozala/omnigrex/internal/role", "github.com/jozala/omnigrex/internal/workflow",
 		"github.com/jozala/omnigrex/internal/github", "github.com/jozala/omnigrex/internal/store"}

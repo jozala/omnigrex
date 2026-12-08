@@ -13,8 +13,8 @@ import (
 // binding rebuilds from durable owner state to reconcile its mutations. The
 // execution identity itself comes from the recovery ToolScope.
 //
-// WorkflowID and Role are the legacy Workflow correlation that markers and
-// credential selection still use, as in Scope.
+// WorkflowID and Role are the opaque owner correlation and Role identity that
+// markers and credential selection use, as in Scope.
 type Recovery struct {
 	WorkflowID     string
 	Role           role.ID

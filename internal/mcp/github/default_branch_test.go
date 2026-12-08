@@ -2,7 +2,6 @@ package github_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http/httptest"
@@ -15,18 +14,17 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
-	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 type refreshStore struct {
-	mcptest.LegacyStore
+	mcptest.Store
 	fenceErr error
 	fences   int
 }
 
-func (s *refreshStore) WithSnapshotInstallationFence(ctx context.Context, lease store.AgentTurnLease, key execution.Key, apply func(context.Context) error) error {
+func (s *refreshStore) WithSnapshotInstallationFence(ctx context.Context, _ mcptest.Turn, key execution.Key, apply func(context.Context) error) error {
 	s.fences++
 	if s.fenceErr != nil {
 		return s.fenceErr
@@ -100,9 +98,9 @@ func (i *refreshInstaller) install(ref execution.WorkspaceRef, snapshot gitdeliv
 
 func TestRefreshGatewaySnapshotFreshnessReplayAndRoleBoundaries(t *testing.T) {
 	b, c := strings.Repeat("b", 40), strings.Repeat("c", 40)
-	for _, role := range []workflow.Role{workflow.RoleDeveloper, workflow.RoleReviewer} {
+	for _, roleID := range []role.ID{role.Developer, role.Reviewer} {
 		for _, status := range []string{"current", "stale", "default_branch_changed", "unavailable"} {
-			t.Run(string(role)+"/"+status, func(t *testing.T) {
+			t.Run(string(roleID)+"/"+status, func(t *testing.T) {
 				api := &refreshAPI{observations: []githubapi.DefaultBranch{{Name: "trunk", CommitSHA: b}, {Name: "trunk", CommitSHA: b}}}
 				switch status {
 				case "stale":
@@ -121,20 +119,20 @@ func TestRefreshGatewaySnapshotFreshnessReplayAndRoleBoundaries(t *testing.T) {
 					t.Fatal(err)
 				}
 				now := time.Now()
-				gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend, Now: func() time.Time { return now }})
+				gateway, err := mcptest.NewGateway(mcptest.Config{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend, Now: func() time.Time { return now }})
 				if err != nil {
 					t.Fatal(err)
 				}
 				scope := mcptest.ValidScope(now)
-				scope.Role = role
-				scope.AllowedTools = mcptest.BuiltinRoleGrant(role)
+				scope.Role = roleID
+				scope.AllowedTools = mcptest.BuiltinRoleGrant(roleID)
 				scope.DefaultBranch = "trunk"
 				scope.HeadSHA = mcptest.HeadSHA
-				scope.Lease.AgentProfileConfig = json.RawMessage(fmt.Sprintf(`{"name":"fixture","role":%q}`, role))
-				if role == workflow.RoleReviewer {
+				scope.AgentProfileName = "fixture"
+				if roleID == role.Reviewer {
 					scope.PullRequest = &mcpgithub.PullRequestScope{ID: 789, Number: 23}
-					scope.Lease.ChangeProposalID = "proposal"
-					scope.Lease.ExpectedHeadSHA = scope.HeadSHA
+					scope.Turn.ChangeProposalID = "proposal"
+					scope.Turn.ExpectedHeadSHA = scope.HeadSHA
 				}
 				registration, err := gateway.Register(scope)
 				if err != nil {
@@ -166,7 +164,7 @@ func TestRefreshGatewaySnapshotFreshnessReplayAndRoleBoundaries(t *testing.T) {
 					t.Fatal("wrong credential authority")
 				}
 				if status == "current" || status == "stale" {
-					if installer.calls != 1 || durable.fences != 1 || installer.ref.Key.AgentTurnID != scope.Lease.ID || acquirer.sha != b || installer.snapshot.Ref != acquirer.ref {
+					if installer.calls != 1 || durable.fences != 1 || installer.ref.Key.AgentTurnID != scope.Turn.ID || acquirer.sha != b || installer.snapshot.Ref != acquirer.ref {
 						t.Fatal("installation not scoped/fenced")
 					}
 					if !strings.Contains(first, b) || !strings.Contains(first, acquirer.ref) {
@@ -189,13 +187,13 @@ func TestRefreshGatewaySnapshotFreshnessReplayAndRoleBoundaries(t *testing.T) {
 func TestRefreshGatewayLostFenceNeverInstalls(t *testing.T) {
 	api := &refreshAPI{observations: []githubapi.DefaultBranch{{Name: "main", CommitSHA: mcptest.HeadSHA}}}
 	installer := &refreshInstaller{}
-	durable := &refreshStore{fenceErr: store.ErrAgentTurnFenceLost}
+	durable := &refreshStore{fenceErr: execution.ErrAuthorityLost}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "secret"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}, Snapshots: &refreshAcquirer{}, Installer: installer, Publications: &mcptest.ReconciliationPublications{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend})
+	gateway, err := mcptest.NewGateway(mcptest.Config{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +239,7 @@ func TestRefreshGatewayFailureAndRepositoryIdentity(t *testing.T) {
 				t.Fatal(err)
 			}
 			now := time.Now()
-			gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend})
+			gateway, err := mcptest.NewGateway(mcptest.Config{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -300,7 +298,7 @@ func TestRefreshLostResponseAndConcurrentDuplicateUseOneSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend})
+	gateway, err := mcptest.NewGateway(mcptest.Config{EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend})
 	if err != nil {
 		t.Fatal(err)
 	}

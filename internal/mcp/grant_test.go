@@ -12,7 +12,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
-	"github.com/jozala/omnigrex/internal/workflow"
+	"github.com/jozala/omnigrex/internal/role"
 )
 
 // Section 8.2 of the phase-one plan: zero tools must never expand to full
@@ -20,7 +20,7 @@ import (
 // register it with no tools, but it must never advertise or authorize the
 // Role's tool set that the caller did not grant explicitly.
 func TestRegisterNeverExpandsAnOmittedOrEmptyGrantToRoleAuthority(t *testing.T) {
-	for _, roleID := range []workflow.Role{workflow.RolePlanner, workflow.RoleDeveloper, workflow.RoleReviewer} {
+	for _, roleID := range []role.ID{role.Planner, role.Developer, role.Reviewer} {
 		for _, grant := range []struct {
 			name  string
 			tools []string
@@ -30,7 +30,7 @@ func TestRegisterNeverExpandsAnOmittedOrEmptyGrantToRoleAuthority(t *testing.T) 
 		} {
 			t.Run(string(roleID)+"/"+grant.name, func(t *testing.T) {
 				now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-				durable := &mcptest.LegacyStore{}
+				durable := &mcptest.Store{}
 				backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{}`)}
 				gateway := mcptest.NewTestGateway(t, now, durable, backend)
 				scope := mcptest.GrantScope(now, roleID)
@@ -63,10 +63,10 @@ func TestRegisterNeverExpandsAnOmittedOrEmptyGrantToRoleAuthority(t *testing.T) 
 
 func TestRegisterAdvertisesAndAuthorizesExactlyTheExplicitGrant(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{}
+	durable := &mcptest.Store{}
 	backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{"number":12}`)}
 	gateway := mcptest.NewTestGateway(t, now, durable, backend)
-	scope := mcptest.GrantScope(now, workflow.RoleDeveloper)
+	scope := mcptest.GrantScope(now, role.Developer)
 	granted := []string{mcp.ToolGetIssue, "comment_on_issue"}
 	scope.AllowedTools = granted
 
@@ -98,28 +98,21 @@ func TestRegisterAdvertisesAndAuthorizesExactlyTheExplicitGrant(t *testing.T) {
 	}
 }
 
-// Duplicate, unknown, and blank tools are rejected by the generic gateway;
-// grants beyond the Role Policy are rejected by the legacy registration path.
-// Either way no bearer authority is issued.
+// Duplicate, unknown, and blank tools are rejected by the generic gateway,
+// and no bearer authority is issued.
 func TestRegisterRejectsInvalidExplicitGrants(t *testing.T) {
 	for _, testCase := range []struct {
 		name  string
-		role  workflow.Role
+		role  role.ID
 		tools []string
 	}{
-		{name: "duplicate tool", role: workflow.RoleDeveloper, tools: []string{"get_issue", "comment_on_issue", "get_issue"}},
-		{name: "unknown tool", role: workflow.RoleDeveloper, tools: []string{"get_issue", "delete_repository"}},
-		{name: "blank tool name", role: workflow.RoleDeveloper, tools: []string{"get_issue", ""}},
-		{name: "Developer granted Reviewer authority", role: workflow.RoleDeveloper, tools: []string{"get_issue", "submit_review"}},
-		{name: "Developer granted Planner authority", role: workflow.RoleDeveloper, tools: []string{"complete_planning"}},
-		{name: "Reviewer granted Developer authority", role: workflow.RoleReviewer, tools: []string{"get_issue", "publish_changes"}},
-		{name: "Reviewer granted Planner authority", role: workflow.RoleReviewer, tools: []string{"publish_plan_checkpoint"}},
-		{name: "Planner granted Developer authority", role: workflow.RolePlanner, tools: []string{"get_issue", "open_pr"}},
-		{name: "Planner granted Reviewer authority", role: workflow.RolePlanner, tools: []string{"submit_review"}},
+		{name: "duplicate tool", role: role.Developer, tools: []string{"get_issue", "comment_on_issue", "get_issue"}},
+		{name: "unknown tool", role: role.Developer, tools: []string{"get_issue", "delete_repository"}},
+		{name: "blank tool name", role: role.Developer, tools: []string{"get_issue", ""}},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-			gateway := mcptest.NewTestGateway(t, now, &mcptest.LegacyStore{}, &mcptest.RecordingBackend{})
+			gateway := mcptest.NewTestGateway(t, now, &mcptest.Store{}, &mcptest.RecordingBackend{})
 			scope := mcptest.GrantScope(now, testCase.role)
 			scope.AllowedTools = testCase.tools
 			registration, err := gateway.Register(scope)

@@ -979,7 +979,7 @@ func (gateway *Gateway) callMutation(response http.ResponseWriter, request *http
 			writeToolError(response, id, "cached mutation result is unavailable")
 			return
 		}
-		toolSucceeded(operationContext, invocation.Name)
+		toolSucceeded(operationContext)
 		finishCall(true)
 		writeToolResult(response, id, reservation.Result)
 		return
@@ -1023,7 +1023,7 @@ func (gateway *Gateway) callMutation(response http.ResponseWriter, request *http
 		defer finishOperation()
 		completed := gateway.executeMutation(operationContext, registration.ledger, capability, reservation, invocation)
 		if completed.message == "" {
-			toolSucceeded(operationContext, invocation.Name)
+			toolSucceeded(operationContext)
 		}
 		// Publish telemetry before signalling drain completion, so provider
 		// shutdown cannot race the last admitted operation's span/metrics.

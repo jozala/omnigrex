@@ -1,7 +1,7 @@
 [
   {
     "name": "get_collaboration_record",
-    "description": "Read a frozen collaboration record in bounded JSON-text chunks. When collaboration_projection.retrieval_required, retrieve all human_input records before interpretation or handoff. Concatenate content chunks using next_offset; then advance next_index. Older input and rounds remain available by collection and index. planning_history counts remain frozen at preparation, even after same-Turn publication; guessed indices do not establish mutation outcome. Exception: planning_rejection reads immutable decision prerequisites by the exact rejection_id returned by publish_plan_checkpoint, including same-Turn receipts. Supply that rejection_id, index and offset; follow all next_offset/next_index links. Other collections reject rejection_id.",
+    "description": "Read a frozen collaboration record in bounded JSON-text chunks. When collaboration_projection.retrieval_required, retrieve all human_input records before interpretation or handoff. Concatenate content chunks using next_offset; then advance next_index. Older input and rounds remain available by collection and index. planning_history counts remain frozen at preparation, even after same-Turn publication; guessed indices do not establish mutation outcome.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -13,8 +13,7 @@
             "planning_request",
             "planning_history",
             "assessment_history",
-            "accepted_plan",
-            "planning_rejection"
+            "accepted_plan"
           ],
           "type": "string"
         },
@@ -27,11 +26,6 @@
           "maximum": 2147483647,
           "minimum": 0,
           "type": "integer"
-        },
-        "rejection_id": {
-          "maxLength": 128,
-          "minLength": 1,
-          "type": "string"
         }
       },
       "required": [
@@ -42,149 +36,8 @@
     }
   },
   {
-    "name": "complete_planning",
-    "description": "Finish planning only after exact current-pair human confirmation, pending input delivery, and a fresh current repository snapshot with evidence-based relevance revalidation. Changed material commitments require a new pair and renewed confirmation. Does not itself grant implementation authority: only a separately recorded exact implement command can let the Orchestrator queue development at fenced settlement.",
-    "inputSchema": {
-      "additionalProperties": false,
-      "properties": {
-        "evidence": {
-          "maxLength": 32768,
-          "minLength": 1,
-          "type": "string"
-        },
-        "material_decisions_resolved": {
-          "type": "boolean"
-        },
-        "operation_id": {
-          "maxLength": 128,
-          "minLength": 1,
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
-          "type": "string"
-        },
-        "repository_commit": {
-          "maxLength": 64,
-          "minLength": 40,
-          "type": "string"
-        },
-        "revision_id": {
-          "maxLength": 128,
-          "minLength": 1,
-          "type": "string"
-        }
-      },
-      "required": [
-        "operation_id",
-        "revision_id",
-        "repository_commit",
-        "evidence",
-        "material_decisions_resolved"
-      ],
-      "type": "object"
-    }
-  },
-  {
-    "name": "publish_plan_checkpoint",
-    "description": "Publish one complete immutable requirements brief / technical plan pair at a substantial milestone, revised direction, human request, or final review, not after every answer or Turn. Lead with a concise summary, changes and material unresolved decisions; both full documents remain one comment. Every delivered input needs an explicit assessment before proposed status. Proposed is not a human decision. Preserve decision response IDs and repository evidence. Structural presence is not semantic completeness. Inspect the result: input_pending/not_applied is not publication. For late_input, request_clarification with empty questions and a fresh operation ID, then end the Turn without report_blocked; for unread_input, complete scoped human_input retrieval first; for historical_decisions_unresolved, read the returned scoped historical round/question/input references and every remaining prerequisite via the returned planning_rejection retrieval instructions, then explicitly reconcile every affected interpretation, reaffirming unchanged decisions with existing original/correction evidence without repeating settled human questions, then publish with a new operation ID; for payload_too_large, rewrite the complete pair concisely without losing commitments and use a new operation ID. Identical-operation replay returns the recorded result, not a fresh attempt. Use a new ID for revised content after delivery, never to bypass uncertain-publication reconciliation. Current-operation results, not frozen planning_history indices, establish outcome.",
-    "inputSchema": {
-      "additionalProperties": false,
-      "properties": {
-        "content": {
-          "additionalProperties": false,
-          "properties": {
-            "changes": {
-              "maxLength": 8192,
-              "minLength": 1,
-              "type": "string"
-            },
-            "decision_response_ids": {
-              "items": {
-                "maxLength": 128,
-                "minLength": 1,
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "evidence": {
-              "items": {
-                "maxLength": 8192,
-                "minLength": 1,
-                "type": "string"
-              },
-              "minItems": 1,
-              "type": "array"
-            },
-            "investigated_commit": {
-              "maxLength": 64,
-              "minLength": 40,
-              "type": "string"
-            },
-            "requirements_brief": {
-              "maxLength": 32768,
-              "minLength": 1,
-              "type": "string"
-            },
-            "status": {
-              "enum": [
-                "draft",
-                "proposed"
-              ],
-              "type": "string"
-            },
-            "summary": {
-              "maxLength": 8192,
-              "minLength": 1,
-              "type": "string"
-            },
-            "technical_plan": {
-              "maxLength": 32768,
-              "minLength": 1,
-              "type": "string"
-            },
-            "title": {
-              "maxLength": 512,
-              "minLength": 1,
-              "type": "string"
-            },
-            "unresolved_decisions": {
-              "items": {
-                "maxLength": 8192,
-                "minLength": 1,
-                "type": "string"
-              },
-              "maxItems": 100,
-              "type": "array"
-            }
-          },
-          "required": [
-            "title",
-            "summary",
-            "unresolved_decisions",
-            "status",
-            "changes",
-            "requirements_brief",
-            "technical_plan",
-            "investigated_commit",
-            "evidence"
-          ],
-          "type": "object"
-        },
-        "operation_id": {
-          "maxLength": 128,
-          "minLength": 1,
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
-          "type": "string"
-        }
-      },
-      "required": [
-        "operation_id",
-        "content"
-      ],
-      "type": "object"
-    }
-  },
-  {
     "name": "request_clarification",
-    "description": "Publish a new immutable clarification round on the Work Item and end this Turn in expected waiting. Use introduction for short acknowledgment/consequential implications, not a full draft. Use the returned short reference in human-facing prose and the internal round_id only in tools. Supply stable question IDs; carry unresolved questions forward and use new IDs for materially revised questions. Use empty questions only to yield to already queued human input after a handoff fence or await exact-revision confirmation of a published proposed plan. Inspect the result: status rejected / publication not_applied is nonterminal, not CLARIFICATION_WAIT. For correct_arguments_new_operation, repair the request using existing evidence and a fresh identity; keep the exact original body and explain it in introduction, or use a new ID with replaces. Identical-operation replay stays rejected. For reconcile_prior_operation, reconcile the earlier unsettled publication exactly; a fresh request cannot bypass it. Unknown effects remain on exact-operation recovery. Do not repeat sufficient human answers or post internal-error comments. This does not create a Human Handoff or authorize implementation. This Role may submit at most 5 questions; count mistakes return actionable admission rejection.",
+    "description": "Publish a new immutable clarification round on the Work Item and end this Turn in expected waiting. Use introduction for short acknowledgment/consequential implications, not a full draft. Use the returned short reference in human-facing prose and the internal round_id only in tools. Supply stable question IDs; carry unresolved questions forward and use new IDs for materially revised questions. Use empty questions only to yield to already queued human input after a handoff fence or await exact-revision confirmation of a published proposed plan. Inspect the result: status rejected / publication not_applied is nonterminal, not CLARIFICATION_WAIT. For correct_arguments_new_operation, repair the request using existing evidence and a fresh identity; keep the exact original body and explain it in introduction, or use a new ID with replaces. Identical-operation replay stays rejected. For reconcile_prior_operation, reconcile the earlier unsettled publication exactly; a fresh request cannot bypass it. Unknown effects remain on exact-operation recovery. Do not repeat sufficient human answers or post internal-error comments. This does not create a Human Handoff or authorize implementation.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -225,6 +78,7 @@
             ],
             "type": "object"
           },
+          "maxItems": 50,
           "type": "array"
         }
       },
@@ -610,72 +464,6 @@
       "required": [
         "operation_id",
         "body"
-      ],
-      "type": "object"
-    }
-  },
-  {
-    "name": "report_blocked",
-    "description": "Stop autonomous work with a Human Handoff. Supply context for a concise action-first explanation; omit unknown facts. Context is reported communication only, not authority to resume.",
-    "inputSchema": {
-      "additionalProperties": false,
-      "properties": {
-        "context": {
-          "additionalProperties": false,
-          "properties": {
-            "completed_work": {
-              "maxLength": 3000,
-              "minLength": 1,
-              "type": "string"
-            },
-            "evidence": {
-              "maxLength": 3000,
-              "minLength": 1,
-              "type": "string"
-            },
-            "explanation": {
-              "maxLength": 3000,
-              "minLength": 1,
-              "type": "string"
-            },
-            "intervention": {
-              "maxLength": 3000,
-              "minLength": 1,
-              "type": "string"
-            },
-            "observations": {
-              "maxLength": 3000,
-              "minLength": 1,
-              "type": "string"
-            },
-            "uncertainty": {
-              "maxLength": 3000,
-              "minLength": 1,
-              "type": "string"
-            }
-          },
-          "type": "object"
-        },
-        "details": {
-          "maxLength": 65536,
-          "minLength": 1,
-          "type": "string"
-        },
-        "operation_id": {
-          "maxLength": 128,
-          "minLength": 1,
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
-          "type": "string"
-        },
-        "reason": {
-          "maxLength": 4096,
-          "minLength": 1,
-          "type": "string"
-        }
-      },
-      "required": [
-        "operation_id",
-        "reason"
       ],
       "type": "object"
     }
