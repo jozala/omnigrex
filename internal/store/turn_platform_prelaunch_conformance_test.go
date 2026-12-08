@@ -15,6 +15,15 @@ package store_test
 // the lease to expire into recovery, the Turn is never claimed again, and
 // the Session admits the next request once the result is consumed.
 //
+// A subscription failure before launch is a pre-launch ending too: an
+// entitled Turn whose subscription admission check reports exhausted quota
+// or failed authentication, or whose launch fails on unsupported provider
+// configuration before its runtime is bound, publishes its live result with
+// the SUBSCRIPTION_* classification. That classification is
+// early-prerequisite evidence, not a claim that a prompt ran, so closing
+// admission with it stays allowed on a CREATING Session under the full lease
+// fence, and the classification is never lost to lease-expiry recovery.
+//
 // The cases run turnexecution.ExecutionWorker.ProcessNext over the binding's
 // production execution claim (platformHarness.Claim), never the finalization
 // barriers directly, so every call finalize makes reaches the binding.
@@ -22,11 +31,13 @@ package store_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jozala/omnigrex/internal/providerauth"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/runtime/session"
 	"github.com/jozala/omnigrex/internal/turnexecution"
@@ -44,6 +55,13 @@ func runPreLaunchFinalizationConformance(t *testing.T, newHarness platformHarnes
 		cancel bool
 		// prerequisites is the application's prerequisite failure.
 		prerequisites error
+		// entitled marks the Turn provider-auth entitled, so the worker
+		// checks its subscription admission before any prerequisite;
+		// subscription is that check's result.
+		entitled     bool
+		subscription error
+		// launchErr is the launch failure; nil means a generic failure.
+		launchErr error
 		// reserve makes the failing launch reserve the Session's runtime
 		// identity before it fails, as a production launch that fails
 		// before its runtime is ready does.
@@ -72,13 +90,31 @@ func runPreLaunchFinalizationConformance(t *testing.T, newHarness platformHarnes
 			name: "launch failure after runtime reservation", reserve: true, launches: 1,
 			want: turnexecution.TechnicalResult{PromptError: turnexecution.PromptErrorFailure},
 		},
+		{
+			name: "subscription quota before launch", entitled: true, subscription: providerauth.ErrQuota,
+			want: turnexecution.TechnicalResult{PromptError: turnexecution.PromptErrorSubscriptionQuota},
+		},
+		{
+			name: "subscription authentication before launch", entitled: true, subscription: providerauth.ErrAuthentication,
+			want: turnexecution.TechnicalResult{PromptError: turnexecution.PromptErrorSubscriptionAuth},
+		},
+		{
+			name: "provider configuration launch failure before runtime reservation", entitled: true, launches: 1,
+			launchErr: fmt.Errorf("start the Runtime Process: %w", providerauth.ErrConfiguration),
+			want:      turnexecution.TechnicalResult{PromptError: turnexecution.PromptErrorSubscriptionConfiguration},
+		},
+		{
+			name: "provider configuration launch failure after runtime reservation", entitled: true, reserve: true, launches: 1,
+			launchErr: fmt.Errorf("start the Runtime Process: %w", providerauth.ErrConfiguration),
+			want:      turnexecution.TechnicalResult{PromptError: turnexecution.PromptErrorSubscriptionConfiguration},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			harness := newHarness(t)
 			session := harness.NewSession(t)
 			request := platformRequest(session, "request-"+uuid.NewString(), "count")
 			acceptance := submitPlatform(t, session, request)
-			turns := preLaunchTurns{harness: harness, application: preLaunchApplication{prerequisites: tc.prerequisites}}
+			turns := preLaunchTurns{harness: harness, application: preLaunchApplication{prerequisites: tc.prerequisites, entitled: tc.entitled}}
 			if tc.cancel {
 				turns.afterClaim = func() {
 					if _, err := session.Requests.Cancel(context.Background(), request.ID); err != nil {
@@ -86,11 +122,16 @@ func runPreLaunchFinalizationConformance(t *testing.T, newHarness platformHarnes
 					}
 				}
 			}
-			launcher := &preLaunchLauncher{reserve: tc.reserve}
+			launcher := &preLaunchLauncher{reserve: tc.reserve, err: tc.launchErr}
+			var subscription turnexecution.SubscriptionAccess
+			gate := &preLaunchSubscription{err: tc.subscription}
+			if tc.entitled {
+				subscription = gate
+			}
 			// The lease outlives the case: a result that is delivered was
 			// published live, never recovered after the lease expired.
 			worker, err := turnexecution.NewExecutionWorker(turnexecution.ExecutionWorkerDependencies{
-				Turns: turns, Launcher: launcher, Workspace: preLaunchWorkspace{},
+				Turns: turns, Launcher: launcher, Workspace: preLaunchWorkspace{}, Subscription: subscription,
 			}, turnexecution.ExecutionWorkerConfig{
 				ClaimOwner: "pre-launch-worker", LeaseDuration: time.Minute, HeartbeatInterval: 100 * time.Millisecond,
 				IdlePollInterval: time.Millisecond, TurnTimeout: 30 * time.Second, CleanupTimeout: time.Second,
@@ -109,6 +150,16 @@ func runPreLaunchFinalizationConformance(t *testing.T, newHarness platformHarnes
 			}
 			if launches := launcher.calls.Load(); launches != tc.launches {
 				t.Fatalf("launch attempts = %d, want %d", launches, tc.launches)
+			}
+			wantChecks := int32(0)
+			if tc.entitled {
+				wantChecks = 1
+			}
+			if checks := gate.checks.Load(); checks != wantChecks {
+				t.Fatalf("subscription admission checks = %d, want %d", checks, wantChecks)
+			}
+			if reports := gate.reports.Load(); reports != 0 {
+				t.Fatalf("subscription failure reports = %d, want none: no prompt ran", reports)
 			}
 			delivery, delivered := claimDelivery(t, harness, conformanceRoute, "consumer-1", time.Minute)
 			if !delivered {
@@ -177,13 +228,15 @@ func (turns preLaunchTurns) Claim(ctx context.Context, owner string, leaseDurati
 // durable binding does: a cancelled context fails the read.
 type preLaunchApplication struct {
 	prerequisites error
+	// entitled is the Turn's provider-auth entitlement.
+	entitled bool
 }
 
-func (preLaunchApplication) Describe(ctx context.Context) (turnexecution.Description, error) {
+func (application preLaunchApplication) Describe(ctx context.Context) (turnexecution.Description, error) {
 	if err := ctx.Err(); err != nil {
 		return turnexecution.Description{}, err
 	}
-	return turnexecution.Description{Role: "conformance-participant"}, nil
+	return turnexecution.Description{Role: "conformance-participant", ProviderAuthEntitled: application.entitled}, nil
 }
 
 func (application preLaunchApplication) Prerequisites(context.Context, func(string)) (turnexecution.Repository, error) {
@@ -203,9 +256,11 @@ func (preLaunchApplication) Refresh(context.Context, turnexecution.PromptRefresh
 }
 
 // preLaunchLauncher fails every launch before the runtime is ready,
-// optionally after reserving the Session's runtime identity.
+// optionally after reserving the Session's runtime identity, with err or a
+// generic failure.
 type preLaunchLauncher struct {
 	reserve bool
+	err     error
 	calls   atomic.Int32
 }
 
@@ -220,7 +275,28 @@ func (launcher *preLaunchLauncher) LaunchExecution(ctx context.Context, request 
 			return nil, err
 		}
 	}
+	if launcher.err != nil {
+		return nil, launcher.err
+	}
 	return nil, errors.New("the Runtime Process exited before it was ready")
+}
+
+// preLaunchSubscription is the deployment's subscription admission: its
+// check returns err, and it counts checks and failure reports.
+type preLaunchSubscription struct {
+	err     error
+	checks  atomic.Int32
+	reports atomic.Int32
+}
+
+func (subscription *preLaunchSubscription) Check() error {
+	subscription.checks.Add(1)
+	return subscription.err
+}
+
+func (subscription *preLaunchSubscription) Report(string, string) error {
+	subscription.reports.Add(1)
+	return nil
 }
 
 // preLaunchWorkspace has no terminal capture: nothing ran.
