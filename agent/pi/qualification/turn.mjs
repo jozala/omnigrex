@@ -34,7 +34,7 @@ try {
     const tools = '/home/omnigrex/.local/share/omnigrex-tool-data';
     // A Stage prompt names no Turn: unless the gate named it, the Turn-scoped
     // paths must name one Turn directory, whose binding to the Turn's identity
-    // the Pi adapter's own tests prove.
+    // the launcher and workspace tests prove.
     const scoped = new RegExp(`^${tools.replaceAll(".", "\\.")}/turn/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/build-tmp$`).exec(process.env.TMPDIR ?? '')?.[1];
     const turnID = stage ? (named ?? scoped) : envelope.agent_turn_id;
     if (!turnID) throw new Error('Turn identity mismatch');
