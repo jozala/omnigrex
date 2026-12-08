@@ -242,6 +242,10 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, credential strin
 	return nil
 }
 
+// errChangeProposalReplaced reports a Pull Request that no longer has the
+// identity of the Work Item's Change Proposal.
+var errChangeProposalReplaced = errors.New("the Pull Request is no longer the Work Item's Change Proposal")
+
 // changeProposal reads the Pull Request of a Change Proposal, which must
 // still have the association's identity.
 func (coordinator *Coordinator) changeProposal(ctx context.Context, credential string, repository Repository, id, number int64) (githubapi.PullRequest, error) {
@@ -250,7 +254,7 @@ func (coordinator *Coordinator) changeProposal(ctx context.Context, credential s
 		return githubapi.PullRequest{}, fmt.Errorf("read the Change Proposal: %w", err)
 	}
 	if pullRequest.ID != id {
-		return githubapi.PullRequest{}, fmt.Errorf("pull Request #%d is no longer the Work Item's Change Proposal", number)
+		return githubapi.PullRequest{}, fmt.Errorf("%w: Pull Request #%d", errChangeProposalReplaced, number)
 	}
 	return pullRequest, nil
 }
@@ -371,8 +375,11 @@ func (application *application) Launch(ctx context.Context) (turnexecution.Launc
 	launch := &launchState{profile: profile, policy: policy, stage: state.stage}
 	if proposal := turn.ChangeProposal; proposal != nil {
 		pullRequest, err := coordinator.changeProposal(ctx, credential, turn.Repository, proposal.ID, proposal.Number)
-		if err != nil {
+		if errors.Is(err, errChangeProposalReplaced) {
 			return turnexecution.LaunchIntent{}, fmt.Errorf("%w: %w", turnexecution.ErrRuntimeBinding, err)
+		}
+		if err != nil {
+			return turnexecution.LaunchIntent{}, err
 		}
 		launch.headRef, launch.baseRef = pullRequest.Head.Ref, pullRequest.Base.Ref
 	}
