@@ -29,6 +29,9 @@ const (
 	// DefaultCompletedLabel projects a COMPLETED Attempt on the Issue
 	// unless the settings file renames it (Q28).
 	DefaultCompletedLabel = "omnigrex:completed"
+	// WaitingLabel projects an activation that waits for a human answer on
+	// the Issue (decision 0069), outside the Stage status labels.
+	WaitingLabel = "omnigrex:waiting-for-input"
 	// maxLabelLength is GitHub's limit of a label name, in characters.
 	maxLabelLength = 50
 )
@@ -43,12 +46,12 @@ func SameLabel(left, right string) bool { return strings.EqualFold(left, right) 
 
 // Builtin reports whether label names a label that Omnigrex itself owns in
 // every repository: a binding label omnigrex:workflow:<name> (Q9), the
-// default COMPLETED label (Q28), or a legacy label omnigrex:run or
-// omnigrex:plan. A repository never configures one of them for another
+// default COMPLETED label (Q28), the waiting label (decision 0069), or a
+// legacy label omnigrex:run or omnigrex:plan. A repository never configures one of them for another
 // purpose. The COMPLETED label a settings file names instead is Omnigrex's
 // own label of that repository only.
 func Builtin(label string) bool {
-	return bindingLabel(label) || SameLabel(label, DefaultCompletedLabel) || legacyLabel(label)
+	return bindingLabel(label) || SameLabel(label, DefaultCompletedLabel) || SameLabel(label, WaitingLabel) || legacyLabel(label)
 }
 
 func bindingLabel(label string) bool {

@@ -455,6 +455,7 @@ func RunWorkItems(t *testing.T, binding Binding) {
 	})
 	runChangeProposalAssociation(t, binding)
 	runEventsAndEffects(t, binding)
+	runWaits(t, binding)
 	runWorkItemInvariants(t, binding)
 }
 

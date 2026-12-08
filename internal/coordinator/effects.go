@@ -33,12 +33,23 @@ const (
 	maxRecordedError = 2000
 )
 
-// ProcessEffects runs the effects of at most one Work Item whose next
+// ProcessEffects continues at most one Work Item whose waiting activation
+// was answered, or else runs the effects of at most one Work Item whose next
 // effect is due, in queue order, and reports whether it found one. An
 // effect that fails is recorded with its retry, or FAILED once its retries
 // are exhausted, and is no error of the worker; only a repository failure
 // is.
 func (coordinator *Coordinator) ProcessEffects(ctx context.Context) (bool, error) {
+	answered, err := coordinator.config.Repositories.WorkItems.Answered(ctx, 1)
+	if err != nil {
+		return false, err
+	}
+	if len(answered) != 0 {
+		if err := coordinator.resume(ctx, answered[0]); err != nil {
+			return true, err
+		}
+		return true, coordinator.drain(ctx, answered[0])
+	}
 	due, err := coordinator.config.Repositories.WorkItems.DueEffects(ctx, coordinator.config.Now(), 1)
 	if err != nil || len(due) == 0 {
 		return false, err
@@ -199,8 +210,10 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 // project projects an Attempt of the Work Item on its Issue, level-based
 // (Q19, decision 0069): while a Stage with a status label is active, the
 // Issue has that label and no other Stage status label of the Definition,
-// whoever added it; with no active Stage it has none; and once the Attempt
-// is COMPLETED it has the completed label of the repository's GitHub
+// whoever added it; with no active Stage it has none; while an active
+// activation waits for a human answer it has the waiting label, which is no
+// Stage status label (decision 0069), and otherwise not; and once the
+// Attempt is COMPLETED it has the completed label of the repository's GitHub
 // settings at the Attempt's commit (Q28). Labels are matched as GitHub
 // names them, in any case.
 func (coordinator *Coordinator) project(ctx context.Context, issue issueOf, item repository.WorkItem, number int) error {
@@ -210,12 +223,18 @@ func (coordinator *Coordinator) project(ctx context.Context, issue issueOf, item
 		return err
 	}
 	var desired labelNames
+	managed := append(labelNames(restored.StatusLabels()), githubsettings.WaitingLabel)
 	for _, activation := range attempt.Activations {
-		if stage, found := restored.Stage(activation.Stage); found && activation.State == repository.ActivationActive && stage.StatusLabel() != "" {
+		if activation.State != repository.ActivationActive {
+			continue
+		}
+		if stage, found := restored.Stage(activation.Stage); found && stage.StatusLabel() != "" {
 			desired = append(desired, stage.StatusLabel())
 		}
+		if _, waiting := item.Waiting(activation.ID); waiting {
+			desired = append(desired, githubsettings.WaitingLabel)
+		}
 	}
-	managed := labelNames(restored.StatusLabels())
 	if attempt.State == repository.AttemptCompleted {
 		settings, err := coordinator.settings(ctx, issue.credential, issue.reference.Repository, attempt.SourceCommit)
 		if err != nil {
@@ -223,9 +242,6 @@ func (coordinator *Coordinator) project(ctx context.Context, issue issueOf, item
 		}
 		desired = append(desired, settings.CompletedLabel)
 		managed = append(managed, settings.CompletedLabel)
-	}
-	if len(managed) == 0 {
-		return nil
 	}
 	present, err := issue.labels(ctx)
 	if err != nil {

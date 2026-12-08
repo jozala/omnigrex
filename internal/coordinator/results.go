@@ -44,9 +44,11 @@ func (coordinator *Coordinator) ConsumeResult(ctx context.Context) (bool, error)
 	return true, nil
 }
 
-// settle ends the activation of a published Turn result's request and runs
-// the Work Item's due effects. It is idempotent: an ended activation only
-// runs the due effects again.
+// settle ends the activation of a published Turn result's request, or, when
+// the Turn declared an outcome that waits for a human answer, keeps the
+// activation waiting (decision 0055) and continues it at once if an answer
+// was already accepted; then it runs the Work Item's due effects. It is
+// idempotent: a settled request only runs the due effects again.
 //
 // An activation can end without an outcome that ends the Attempt: its Turn
 // failed or declared nothing, or it declared an outcome without
@@ -62,12 +64,13 @@ func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution
 	requestID := result.RequestID
 	for range staleRetries {
 		state, err := coordinator.activation(ctx, workItemOfRequest(requestID), func(activation repository.Activation) bool {
-			return activation.TurnRequestID == requestID
+			return Turn{Activation: activation.ID}.requests(requestID)
 		})
 		if err != nil {
 			return err
 		}
-		if state.activation.State == repository.ActivationActive {
+		_, waiting := state.item.Waiting(state.activation.ID)
+		if state.activation.State == repository.ActivationActive && state.activation.TurnRequestID == requestID && !waiting {
 			var declaration *definition.Declaration
 			if state.activation.Outcome != "" {
 				recorded, err := declared(state.stage, *state.activation)
@@ -78,9 +81,12 @@ func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution
 			}
 			index := slices.IndexFunc(state.attempt.Activations, func(activation repository.Activation) bool { return activation.ID == state.activation.ID })
 			item := state.item.Clone()
-			engine{
-				item: &item, attempt: state.attempt.Number - 1, definition: state.definition, stepBudget: coordinator.config.StepBudget,
-			}.end(index, declaration)
+			changed := engine{item: &item, attempt: state.attempt.Number - 1, definition: state.definition, stepBudget: coordinator.config.StepBudget}
+			if declaration != nil && declaration.Waits() {
+				changed.wait(index, result.AgentTurnID)
+			} else {
+				changed.end(index, declaration)
+			}
 			_, err := coordinator.config.Repositories.WorkItems.Save(ctx, item)
 			if errors.Is(err, repository.ErrStale) {
 				continue
@@ -93,6 +99,9 @@ func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution
 				coordinator.config.Logger.WarnContext(ctx, "an activation ended with no outcome; its Attempt runs no further Stage",
 					"work_item", item.ID, "activation", state.activation.ID, "turn_request", requestID, "cause", noOutcomeCause(result.Technical))
 			}
+		}
+		if err := coordinator.resume(ctx, state.item.ID); err != nil {
+			return err
 		}
 		return coordinator.drain(ctx, state.item.ID)
 	}

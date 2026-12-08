@@ -33,6 +33,11 @@ const (
 	listOnStart = "on_start"
 	listEnd     = "end"
 	listOutcome = "outcome"
+	// listWait and listContinue name the effects of an activation's nth
+	// wait, with the wait's ordinal from 1: its projection when it begins,
+	// and the projection and Turn submission of its continuation.
+	listWait     = "wait.%d"
+	listContinue = "continue.%d"
 )
 
 // engine changes one Attempt of a Work Item aggregate by the Attempt's
@@ -190,6 +195,50 @@ func (engine engine) end(index int, declaration *definition.Declaration) {
 		}
 	}
 	engine.startNext()
+}
+
+// wait ends the Turn of an active activation whose declaration waits for a
+// human answer (decision 0055) without ending the activation: the
+// declaration moves, unchanged, from the activation to a new open Wait with
+// the Agent Turn that declared it, and the projection of the waiting label
+// queues. A waiting outcome has no actions.
+func (engine engine) wait(index int, agentTurn string) {
+	activation := &engine.current().Activations[index]
+	engine.item.Waits = append(engine.item.Waits, repository.Wait{
+		Activation: activation.ID, TurnRequestID: activation.TurnRequestID, AgentTurn: agentTurn,
+		Outcome: activation.Outcome, Summary: activation.OutcomeSummary, Operation: activation.OutcomeOperation,
+	})
+	activation.Outcome, activation.OutcomeHead, activation.OutcomeSummary, activation.OutcomeOperation = "", "", "", ""
+	engine.enqueue(activation.ID, fmt.Sprintf(listWait, engine.waits(activation.ID)), 0, effectProject, "")
+}
+
+// resume ends the open wait of an active activation with the accepted
+// answers: the activation continues with its next Turn request, the
+// activation's ID and the wait's ordinal, in the same Participant and Agent
+// Session (Q22). The projection that removes the waiting label queues before
+// the continued Turn's submission, with the operator's step budget fallback
+// of now.
+func (engine engine) resume(index int, answers []repository.Answer) {
+	activation := &engine.current().Activations[index]
+	ordinal := engine.waits(activation.ID)
+	continuation := fmt.Sprintf("%s.%d", activation.ID, ordinal)
+	open := slices.IndexFunc(engine.item.Waits, func(wait repository.Wait) bool { return wait.Activation == activation.ID && wait.Open() })
+	engine.item.Waits[open].Continuation, engine.item.Waits[open].Answers = continuation, answers
+	activation.TurnRequestID = continuation
+	list := fmt.Sprintf(listContinue, ordinal)
+	engine.enqueue(activation.ID, list, 0, effectProject, "")
+	engine.enqueue(activation.ID, list, 1, effectSubmitTurn, engine.stepBudget.String())
+}
+
+// waits counts the waits of an activation.
+func (engine engine) waits(activation string) int {
+	count := 0
+	for _, wait := range engine.item.Waits {
+		if wait.Activation == activation {
+			count++
+		}
+	}
+	return count
 }
 
 // triggeringEvent returns the event that created an activation, if an

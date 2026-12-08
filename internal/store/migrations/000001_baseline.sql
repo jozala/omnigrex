@@ -971,6 +971,31 @@ CREATE TABLE public.coordinator_events (
 
 CREATE TRIGGER coordinator_events_immutable BEFORE DELETE OR UPDATE ON public.coordinator_events FOR EACH ROW EXECUTE FUNCTION public.reject_coordinator_record_change();
 
+-- The waits of activations for human answers (phase-two V6, decision 0055): the Turn request
+-- whose declaration began each wait, with its Agent Turn and the declaration moved from the
+-- activation, and the Turn request that continued the activation with the answers delivered to
+-- it, NULL while the activation still waits.
+CREATE TABLE public.coordinator_waits (
+    work_item_id text NOT NULL,
+    "position" integer NOT NULL,
+    activation_id text NOT NULL,
+    turn_request_id text NOT NULL,
+    agent_turn_id text NOT NULL,
+    outcome text NOT NULL,
+    outcome_summary text NOT NULL,
+    outcome_operation text NOT NULL,
+    continuation_turn_request_id text,
+    answers jsonb,
+    CONSTRAINT coordinator_waits_pkey PRIMARY KEY (work_item_id, "position"),
+    CONSTRAINT coordinator_waits_turn_request_key UNIQUE (work_item_id, turn_request_id),
+    CONSTRAINT coordinator_waits_activation_fkey FOREIGN KEY (work_item_id, activation_id) REFERENCES public.coordinator_activations(work_item_id, id),
+    CONSTRAINT coordinator_waits_position_check CHECK (("position" >= 0)),
+    CONSTRAINT coordinator_waits_declaration_check CHECK (((turn_request_id <> ''::text) AND (agent_turn_id <> ''::text) AND (outcome <> ''::text) AND (outcome_summary <> ''::text) AND (outcome_operation <> ''::text))),
+    CONSTRAINT coordinator_waits_continuation_check CHECK ((((continuation_turn_request_id IS NULL) AND (answers IS NULL)) OR ((continuation_turn_request_id <> ''::text) AND (jsonb_typeof(answers) = 'array'::text))))
+);
+
+CREATE INDEX coordinator_waits_open_idx ON public.coordinator_waits USING btree (work_item_id) WHERE (continuation_turn_request_id IS NULL);
+
 -- The ordered effect queue of each Work Item (phase-two V2, Q14): durable effect jobs with
 -- deterministic idempotency keys and bounded retries, written atomically with the Work Item
 -- change that queued them. A FAILED effect is the durable record of exhausted retries.

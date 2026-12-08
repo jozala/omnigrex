@@ -1,8 +1,9 @@
 // Package repository holds the persistence ports of the configurable
 // coordinator (phase-two plan sections 3.2 and 8, Q23): content-addressed
-// Definition snapshots and the Work Item aggregate with its binding,
-// Attempts, activations, Participants, Change Proposal association, emitted
-// events, and ordered effect queue. Every binding enforces the
+// Definition snapshots, the Work Item aggregate with its binding, Attempts,
+// activations, Participants, Change Proposal association, emitted events,
+// waits for human answers, and ordered effect queue, and the Work Item's
+// collaboration with its humans (collaboration.go). Every binding enforces the
 // aggregate's invariants itself through Validate, so the memory and
 // PostgreSQL bindings agree on them; the conformance suite in repositorytest
 // pins both.
@@ -38,11 +39,13 @@ var (
 	ErrOutcomeUnknown = errors.New("write outcome unknown")
 )
 
-// Repositories are the coordinator's persistence ports. Both share one
-// store: an Attempt may only name a Definition snapshot that Snapshots holds.
+// Repositories are the coordinator's persistence ports. They share one
+// store: an Attempt may only name a Definition snapshot that Snapshots holds,
+// and WorkItems finds the waits that an answer in Collaboration ended.
 type Repositories struct {
-	Snapshots DefinitionSnapshots
-	WorkItems WorkItems
+	Snapshots     DefinitionSnapshots
+	WorkItems     WorkItems
+	Collaboration Collaboration
 }
 
 // DefinitionSnapshot is the content-addressed Definition snapshot of an
@@ -86,8 +89,9 @@ func ValidateSnapshot(snapshot DefinitionSnapshot) error {
 // ChangeProposal is the integration's reference to the Work Item's one
 // active Change Proposal (Q20), a JSON object the repository stores without
 // interpreting, like Subject; nil before the Work Item has one. Events are
-// the events its Stages emitted, in emission order (plan section 3.4), and
-// Effects its ordered effect queue (Q14).
+// the events its Stages emitted, in emission order (plan section 3.4),
+// Waits the waits of its activations for human answers, in the order they
+// began (decision 0055), and Effects its ordered effect queue (Q14).
 type WorkItem struct {
 	ID             string
 	Subject        json.RawMessage
@@ -97,6 +101,7 @@ type WorkItem struct {
 	Participants   []Participant
 	ChangeProposal json.RawMessage
 	Events         []Event
+	Waits          []Wait
 	Effects        []Effect
 }
 
@@ -130,7 +135,11 @@ const (
 )
 
 // Activation is one activation of a Stage by a trigger. An agent Stage's
-// activation runs one Turn of its Participant through TurnRequestID. An
+// activation runs Turns of its Participant, one at a time: TurnRequestID is
+// its current Turn request, at first its own ID. A Turn that declares an
+// outcome which waits for a human answer ends without ending the activation
+// (decision 0055): its declaration moves to a Wait, and the answer that ends
+// the wait continues the activation with its next Turn request. An
 // activation is PENDING, ACTIVE, and ENDED in that order; it may end
 // without having been active when its Attempt completes first.
 //
@@ -139,8 +148,9 @@ const (
 // its kind names one; OutcomeSummary, the declared bounded summary; and
 // OutcomeOperation, the complete_stage operation that declared it. The
 // declaration details are empty without an Outcome, the summary and the
-// operation are required with one, and a recorded declaration never changes.
-// The activation ends after its Turn, with the declaration or without one.
+// operation are required with one, and a recorded declaration never changes
+// but by moving, unchanged, to the Wait it began. The activation ends after
+// a Turn that does not wait, with the declaration or without one.
 type Activation struct {
 	ID, Stage, Trigger string
 	State              ActivationState
@@ -150,6 +160,48 @@ type Activation struct {
 	OutcomeHead        string
 	OutcomeSummary     string
 	OutcomeOperation   string
+}
+
+// Wait is one wait of an activation for a human answer (decision 0055): the
+// Turn request whose declaration began it, the Agent Turn that executed that
+// request, and the declaration, as the activation recorded it. Continuation
+// is the activation's next Turn request, which an accepted answer started
+// with Answers, the human inputs delivered to it; "" while the activation
+// still waits. A Wait is append-only: it changes only once, when its
+// continuation starts.
+type Wait struct {
+	Activation                  string
+	TurnRequestID, AgentTurn    string
+	Outcome, Summary, Operation string
+	Continuation                string
+	Answers                     []Answer
+}
+
+// Answer is one accepted human input that ended a wait: its short reference
+// (decision 0062, such as A1) and the integration's identity of its source,
+// such as the Issue comment's ID.
+type Answer struct{ Reference, Source string }
+
+// Open reports whether the activation still waits for the answer.
+func (wait Wait) Open() bool { return wait.Continuation == "" }
+
+// Waiting returns the open wait of an activation, if it waits.
+func (item WorkItem) Waiting(activation string) (Wait, bool) {
+	index := slices.IndexFunc(item.Waits, func(wait Wait) bool { return wait.Activation == activation && wait.Open() })
+	if index < 0 {
+		return Wait{}, false
+	}
+	return item.Waits[index], true
+}
+
+// latestWait returns the latest wait of an activation, if it ever waited.
+func (item WorkItem) latestWait(activation string) (Wait, bool) {
+	for index := len(item.Waits) - 1; index >= 0; index-- {
+		if item.Waits[index].Activation == activation {
+			return item.Waits[index], true
+		}
+	}
+	return Wait{}, false
 }
 
 // Participant is the one Participant of the Work Item's Workflow for an
@@ -251,6 +303,11 @@ type WorkItems interface {
 	// Work Items whose next effect is due at now (EffectDue). A Work Item
 	// whose next effect FAILED is never due.
 	DueEffects(ctx context.Context, now time.Time, limit int) ([]string, error)
+	// Answered returns, in ID order and at most limit, the IDs of the Work
+	// Items one of whose activations waits while Collaboration holds
+	// pending human input for the activation's Participant, which ends
+	// the wait.
+	Answered(ctx context.Context, limit int) ([]string, error)
 }
 
 // NextEffect returns the index of the first effect of the queue that is not
@@ -296,6 +353,10 @@ func (item WorkItem) Clone() WorkItem {
 	for index := range item.Events {
 		item.Events[index].Payload = bytes.Clone(item.Events[index].Payload)
 	}
+	item.Waits = slices.Clone(item.Waits)
+	for index := range item.Waits {
+		item.Waits[index].Answers = slices.Clone(item.Waits[index].Answers)
+	}
 	item.Effects = slices.Clone(item.Effects)
 	item.Attempts = slices.Clone(item.Attempts)
 	for index := range item.Attempts {
@@ -329,6 +390,9 @@ func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) 
 		return err
 	}
 	if err := validateEvents(stored, next); err != nil {
+		return err
+	}
+	if err := validateWaits(stored, next); err != nil {
 		return err
 	}
 	return validateEffects(stored, next)
@@ -384,6 +448,12 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 			if activationIDs[activation.ID] || activation.TurnRequestID != "" && turnRequests[activation.TurnRequestID] {
 				return invalid("activation IDs and Turn request IDs are unique")
 			}
+			if wait, waiting := next.Waiting(activation.ID); waiting && (activation.State != ActivationActive || activation.Outcome != "" || activation.TurnRequestID != wait.TurnRequestID) {
+				return invalid("a waiting activation is active with the Turn request that began the wait and no declaration")
+			}
+			if latest, waited := next.latestWait(activation.ID); waited && !latest.Open() && activation.TurnRequestID != latest.Continuation {
+				return invalid("an activation whose wait ended runs the Turn request that continued it")
+			}
 			activationIDs[activation.ID] = true
 			if activation.TurnRequestID != "" {
 				turnRequests[activation.TurnRequestID] = true
@@ -420,14 +490,14 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 		return invalid("Attempts are never removed")
 	}
 	for index, before := range stored.Attempts {
-		if err := validateAttemptChange(before, next.Attempts[index]); err != nil {
+		if err := validateAttemptChange(before, next.Attempts[index], next.Waits); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func validateAttemptChange(before, after Attempt) error {
+func validateAttemptChange(before, after Attempt, waits []Wait) error {
 	if after.Definition != before.Definition || after.SourceCommit != before.SourceCommit {
 		return invalid("an Attempt never changes its Definition snapshot")
 	}
@@ -442,9 +512,21 @@ func validateAttemptChange(before, after Attempt) error {
 	}
 	for index, previous := range before.Activations {
 		current := after.Activations[index]
-		if current.ID != previous.ID || current.Stage != previous.Stage || current.Trigger != previous.Trigger ||
-			current.Participant != previous.Participant || current.TurnRequestID != previous.TurnRequestID {
+		if current.ID != previous.ID || current.Stage != previous.Stage || current.Trigger != previous.Trigger || current.Participant != previous.Participant {
 			return invalid("an activation's identity never changes")
+		}
+		// Of the Turn that began it, a wait records the request and the
+		// declaration, and its continuation the next request: only these
+		// moves change them.
+		began := slices.ContainsFunc(waits, func(wait Wait) bool {
+			return wait.Activation == previous.ID && wait.TurnRequestID == previous.TurnRequestID &&
+				[4]string{wait.Outcome, "", wait.Summary, wait.Operation} == declaration(previous)
+		})
+		continued := slices.ContainsFunc(waits, func(wait Wait) bool {
+			return wait.Activation == previous.ID && wait.TurnRequestID == previous.TurnRequestID && wait.Continuation == current.TurnRequestID
+		})
+		if current.TurnRequestID != previous.TurnRequestID && !continued {
+			return invalid("an activation's Turn request changes only to the continuation of its wait")
 		}
 		if previous.State == ActivationEnded && current != previous {
 			return invalid("an ended activation never changes")
@@ -452,8 +534,8 @@ func validateAttemptChange(before, after Attempt) error {
 		if previous.State == ActivationActive && current.State == ActivationPending {
 			return invalid("an active activation never becomes pending again")
 		}
-		if previous.Outcome != "" && declaration(current) != declaration(previous) {
-			return invalid("a recorded declaration never changes")
+		if previous.Outcome != "" && declaration(current) != declaration(previous) && (current.Outcome != "" || !began) {
+			return invalid("a recorded declaration never changes but by moving to the wait it began")
 		}
 	}
 	return nil
@@ -500,6 +582,59 @@ func validateEvents(stored *WorkItem, next WorkItem) error {
 			after.SourceStage != before.SourceStage || after.Revision != before.Revision || !sameOptionalJSON(after.Payload, before.Payload) ||
 			after.Activation != before.Activation || after.Refusal != before.Refusal {
 			return invalid("an emitted event never changes")
+		}
+	}
+	return nil
+}
+
+// validateWaits checks the waits of the Work Item's activations: each names
+// an activation of the Work Item and the Turn request and Agent Turn that
+// began it with the declaration, whole; Turn requests are unique among the
+// waits and their continuations; an activation waits once at a time; and
+// waits are append-only, each changing only when its continuation starts
+// with the answers delivered to it.
+func validateWaits(stored *WorkItem, next WorkItem) error {
+	activations := map[string]bool{}
+	for _, attempt := range next.Attempts {
+		for _, activation := range attempt.Activations {
+			activations[activation.ID] = true
+		}
+	}
+	requests, open := map[string]bool{}, map[string]bool{}
+	for _, wait := range next.Waits {
+		if !activations[wait.Activation] || wait.TurnRequestID == "" || wait.AgentTurn == "" || wait.Outcome == "" || wait.Summary == "" || wait.Operation == "" {
+			return invalid("a wait names an activation of the Work Item and the Turn request, the Agent Turn, and the declaration that began it")
+		}
+		if requests[wait.TurnRequestID] || wait.Continuation != "" && (requests[wait.Continuation] || wait.Continuation == wait.TurnRequestID) {
+			return invalid("the Turn requests of waits and their continuations are unique")
+		}
+		requests[wait.TurnRequestID] = true
+		if wait.Open() {
+			if len(wait.Answers) != 0 || open[wait.Activation] {
+				return invalid("an activation waits once at a time, and an open wait has no answers")
+			}
+			open[wait.Activation] = true
+			continue
+		}
+		requests[wait.Continuation] = true
+		if len(wait.Answers) == 0 || slices.ContainsFunc(wait.Answers, func(answer Answer) bool { return answer.Reference == "" || answer.Source == "" }) {
+			return invalid("a continued wait records the answers delivered to its continuation")
+		}
+	}
+	if stored == nil {
+		return nil
+	}
+	if len(next.Waits) < len(stored.Waits) {
+		return invalid("waits are never removed")
+	}
+	for index, before := range stored.Waits {
+		after := next.Waits[index]
+		if after.Activation != before.Activation || after.TurnRequestID != before.TurnRequestID || after.AgentTurn != before.AgentTurn ||
+			after.Outcome != before.Outcome || after.Summary != before.Summary || after.Operation != before.Operation {
+			return invalid("a wait's Turn request and declaration never change")
+		}
+		if !before.Open() && (after.Continuation != before.Continuation || !slices.Equal(after.Answers, before.Answers)) {
+			return invalid("a continued wait never changes")
 		}
 	}
 	return nil
