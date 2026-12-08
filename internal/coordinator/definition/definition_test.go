@@ -251,7 +251,6 @@ func TestParseRejectsConstructsNoMergedSliceImplements(t *testing.T) {
 		"github_push trigger":                  stage(trigger, "      - github_push: change_proposal\n"),
 		"reactivating trigger":                 stage(trigger, "      - omnigrex_event: workflow.started\n        reactivates: true\n"),
 		"review_changes_requested outcome":     stage("kind: change_proposal_published", "kind: review_changes_requested"),
-		"needs_human_input outcome kind":       stage("kind: change_proposal_published", "kind: needs_human_input"),
 		"blocked outcome kind":                 stage("kind: change_proposal_published", "kind: blocked"),
 		"done outcome kind":                    stage("kind: change_proposal_published", "kind: done"),
 		"event that nothing emits":             stage("omnigrex_event: workflow.started", "omnigrex_event: proposal.published"),
@@ -279,13 +278,13 @@ func TestParseAcceptsOptionalStageFields(t *testing.T) {
 // V2 registers only what V1 and V2 implement (plan section 6.5): the first
 // actions and the review_approved outcome kind. V2 registers only
 // review_approved of the review kinds; review_changes_requested and its loop
-// are V3's.
+// are V3's. V6 adds the needs_human_input outcome kind (v6_test.go).
 func TestRegistriesHoldOnlyWhatV2Implements(t *testing.T) {
 	got := definition.Registered()
 	want := definition.Registries{
 		StageKinds:   []string{"agent"},
 		Triggers:     []string{"omnigrex_event"},
-		OutcomeKinds: []string{"change_proposal_published", "review_approved"},
+		OutcomeKinds: []string{"change_proposal_published", "needs_human_input", "review_approved"},
 		Actions:      []string{"github_comment", "github_label_add", "github_label_remove", "omnigrex_event"},
 	}
 	if !equalNames(got.StageKinds, want.StageKinds) || !equalNames(got.Triggers, want.Triggers) ||
@@ -314,10 +313,13 @@ const (
 )
 
 type evidence struct {
-	proposal definition.ChangeProposalEvidence
-	review   definition.ReviewEvidence
-	err      error
-	reads    int
+	proposal      definition.ChangeProposalEvidence
+	review        definition.ReviewEvidence
+	clarification definition.ClarificationEvidence
+	err           error
+	reads         int
+	// clarificationReads counts the reads of clarification evidence (V6).
+	clarificationReads int
 }
 
 func (source *evidence) ChangeProposal(context.Context) (definition.ChangeProposalEvidence, error) {
@@ -329,6 +331,14 @@ func (source *evidence) ChangeProposal(context.Context) (definition.ChangePropos
 func (source *evidence) Review(context.Context) (definition.ReviewEvidence, error) {
 	source.reads++
 	return source.review, source.err
+}
+
+// Clarification is the clarification evidence of a needs_human_input
+// declaration (V6).
+func (source *evidence) Clarification(context.Context) (definition.ClarificationEvidence, error) {
+	source.reads++
+	source.clarificationReads++
+	return source.clarification, source.err
 }
 
 func developmentStage(t *testing.T) definition.Stage {
