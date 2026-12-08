@@ -3,6 +3,7 @@ package mcptest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 	"sync"
 	"testing"
@@ -209,8 +210,35 @@ type LegacyReconciler interface {
 // reconciler, with the durable context and record the binding read for it.
 func NewRecoveryWorker(durable legacyworkflow.RecoveryStore, reconciler LegacyReconciler, config turnexecution.MutationRecoveryWorkerConfig) (*turnexecution.MutationRecoveryWorker, error) {
 	recording := &recordingRecoveryStore{RecoveryStore: durable, mutations: map[string]store.MutationReservation{}}
-	return turnexecution.NewMutationRecoveryWorker(legacyworkflow.RecoveryJobs(recording, legacyworkflow.RecoveryConfig{}),
+	return turnexecution.NewMutationRecoveryWorker(legacyRecoveryJobs{legacyworkflow.RecoveryJobs(recording, legacyworkflow.RecoveryConfig{})},
 		legacyReconcilerPort{store: recording, reconciler: reconciler}, config)
+}
+
+// legacyRecoveryJobs leaves recovery scope validation to the legacy
+// reconciler, as the legacy recovery Worker did, so that test reconcilers
+// see every mutation in invocation order.
+type legacyRecoveryJobs struct {
+	turnexecution.MutationReconciliationJobs
+}
+
+func (jobs legacyRecoveryJobs) ClaimMutationReconciliation(ctx context.Context, owner string, lease time.Duration) (turnexecution.MutationReconciliationJob, bool, error) {
+	job, claimed, err := jobs.MutationReconciliationJobs.ClaimMutationReconciliation(ctx, owner, lease)
+	if !claimed {
+		return job, claimed, err
+	}
+	return legacyRecoveryJob{job}, claimed, err
+}
+
+type legacyRecoveryJob struct {
+	turnexecution.MutationReconciliationJob
+}
+
+func (job legacyRecoveryJob) Recovery(ctx context.Context, reservation mcp.MutationReservation) (mcp.MutationRecovery, error) {
+	recovery, err := job.MutationReconciliationJob.Recovery(ctx, reservation)
+	if errors.Is(err, mcp.ErrInvalidMutationReconciliation) {
+		return mcp.MutationRecovery{}, nil
+	}
+	return recovery, err
 }
 
 // recordingRecoveryStore remembers the reconciliation context and records that
