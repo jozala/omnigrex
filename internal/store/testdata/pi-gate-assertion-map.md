@@ -86,25 +86,21 @@ Exit 137 without OOM evidence is not reported as an OOM.
 
 ## Legacy assertions with no covering golden
 
-These are reported explicitly; each is either removed by design or must be pinned by a V1 scenario.
+Each assertion below is either removed by design or re-established by a named phase-two slice scenario.
+None is dropped silently.
 
-1. Planner Workflow (P, and the `planning` subtest of W): planning Turns, `complete_planning`, `publish_plan_checkpoint`, and plan checkpoints.
-   No golden covers it, because the Planner Stage was deleted by design (phase-two plan, Q26).
-2. Mutation reconciliation exhaustion leads to NeedsHuman with exactly one `PUBLISH_HUMAN_HANDOFF` job whose reason is `agent_turn_mutation_reconciliation_exhausted` (R `interrupted-publication-capture`).
-   No golden exercises reconciliation exhaustion; the platform evidence (`MutationReconciliationExhausted`) stays in R, but the coordinator's handoff reaction needs a V1 scenario.
-3. Step-budget exhaustion (limits 1 and 3) settles with `step_budget_exhausted`, moves the Workflow to NeedsHuman, and is not retried, while limit 5 reaches Reviewing (W `step-budget-*`).
-   No golden exercises a step budget; the budget evidence and the absence of an unrequested Turn stay in W.
-4. CI repair usage is 1 during repair and resets to 0 after a successful repair (W `ci-repair`).
-   No golden observes the counter or its reset.
-5. The Reviewer prompt carries the actual successful admission context (`review_start`, `completed_ci`, `terminal_success`) (W main).
-   Goldens pin GitHub effects, not prompt content.
-6. The CI repair prompt carries the scoped repair context (`ci_repair.repair_usage`, `release_reason=failed_ci`, available PR context), enforced by the `CI_REPAIR` branch of `agent/pi/qualification/turn.mjs`.
-   Goldens pin GitHub effects, not prompt content.
-7. Terminal corroboration recovers a durable terminal intent after a cleanup failure, and a second corroboration finds nothing (R `post-publication-cleanup`, `clarification-restart`, `lost-terminal-mutation-response`).
-   Legacy-only mechanism: in 2.0 the owner consumes the recovered result from ResultDeliveries, which R asserts.
+| Assertion | Legacy | Re-established by |
+| --- | --- | --- |
+| Planner Workflow: planning Turns, `complete_planning`, `publish_plan_checkpoint`, and plan checkpoints | P, and the `planning` subtest of W | Legacy-only, removed by design: the Planner Stage was deleted (phase-two plan, Q26) |
+| Mutation reconciliation exhaustion leads to NeedsHuman with exactly one `PUBLISH_HUMAN_HANDOFF` job whose reason is `agent_turn_mutation_reconciliation_exhausted` | R `interrupted-publication-capture` | V3 `effect-failure-exhausted-handoff` scenario and its Human Handoff; the platform evidence (`MutationReconciliationExhausted`) stays in R |
+| Step-budget exhaustion (limits 1 and 3) settles with `step_budget_exhausted`, moves the Workflow to NeedsHuman, and is not retried, while limit 5 reaches Reviewing | W `step-budget-*` | V7 `infra-retry-limit` scenario and step budget; the budget evidence and the absence of an unrequested Turn stay in W |
+| CI repair usage is 1 during repair and resets to 0 after a successful repair | W `ci-repair` | V4 `ci-fail-repair-limit` scenario |
+| The Reviewer prompt carries the actual successful admission context (`review_start`, `completed_ci`, `terminal_success`) | W main | V2 and V4 admission inputs |
+| The CI repair prompt carries the scoped repair context (`ci_repair.repair_usage`, `release_reason=failed_ci`, available PR context) | W `ci-repair`, the `CI_REPAIR` branch of `agent/pi/qualification/turn.mjs` | V2 and V4 admission inputs |
+| Terminal corroboration recovers a durable terminal intent after a cleanup failure, and a second corroboration finds nothing | R `post-publication-cleanup`, `clarification-restart`, `lost-terminal-mutation-response` | Legacy-only, removed by design: in 2.0 the owner consumes the recovered result from ResultDeliveries, which R asserts |
 
 ## Fixture changes
 
 The `long-blocked` mode of `agent/pi/qualification/turn.mjs` called the removed `report_blocked` tool; it is now `long-idle`, a long retained transcript without any tool, used as the source Session of the refresh gate.
-The `planning` and `CI_REPAIR` branches of `turn.mjs` are no longer reached by any gate; V1 removes or rewires them with the configurable coordinator.
+F1b deleted the `planning` and `CI_REPAIR` branches of `turn.mjs`, which no gate reaches; their assertions are mapped above.
 `turn.mjs` still reads the prompt envelope fields the test coordinator must render (see the API header of `pi_workflow_integration_test.go`).

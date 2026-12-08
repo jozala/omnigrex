@@ -25,9 +25,8 @@ case "$1 $2" in
     case "$*" in
       *' doctor '*)
         for check in runtime-profile-contract runtime-profile-image pi-runtime postgres-connectivity postgres-schema protected-runtime-profiles pending-runtime-profile-compatibility mcp-endpoint docker-resources; do printf 'PASS %s\n' "$check"; done;;
-      *"delivery.status || ':'"*) if [ MODE = duplicate-event ]; then printf 'PROCESSED:2\n'; else printf 'PROCESSED:1\n'; fi;;
-      *"SELECT status"*323e*) printf 'IGNORED\n';;
-      *"SELECT status"*123e*) printf 'PROCESSED\n';;
+      *"status || ':' || attempt_count"*) if [ MODE = duplicate-event ]; then printf 'IGNORED:2\n'; else printf 'IGNORED:1\n'; fi;;
+      *"SELECT status"*) printf 'IGNORED\n';;
       *"SELECT count(*)"*) printf '0\n';;
       *'SELECT value FROM deployment_marker'*) printf 'persistent-ledger\n';;
       *'test "$(cat'*'.pi-deployment-marker'*) if [ MODE = lost-storage ]; then exit 42; fi;;
