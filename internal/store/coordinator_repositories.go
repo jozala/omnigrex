@@ -43,7 +43,10 @@ func (f agentTurnFence) heldTurnLease() AgentTurnLease { return f.lease }
 
 // holdTurnAuthority validates the authority of fence inside tx and keeps its
 // row locks until tx ends. A fence this Store did not issue, or whose
-// authority does not name its own lease, is lost authority.
+// authority does not name its own lease, is lost authority. A fenced save is
+// a mutation's write, so it holds the authority exactly as the mutation
+// ledger's writes do: the Session must be ACTIVE under automation control,
+// never still CREATING, and the claim must be exactly the fence's.
 func holdTurnAuthority(ctx context.Context, tx pgx.Tx, fence execution.AuthorityFence, action string) error {
 	held, ok := fence.(heldTurnLease)
 	if !ok {
@@ -56,7 +59,7 @@ func holdTurnAuthority(ctx context.Context, tx pgx.Tx, fence execution.Authority
 	if !validUUID(lease.ID) || !validUUID(lease.AgentSessionID) || !validUUID(lease.OwnerToken) || lease.ExecutionEpoch <= 0 || lease.ControlRevision <= 0 {
 		return AuthorityError(ErrAgentTurnFenceLost)
 	}
-	_, err := validateAgentTurnLeaseTx(ctx, tx, lease, action, true, true, " FOR UPDATE")
+	_, err := validateAgentTurnLeaseTx(ctx, tx, lease, action, false, true, " FOR UPDATE")
 	return AuthorityError(err)
 }
 

@@ -938,7 +938,7 @@ CREATE TABLE public.coordinator_activations (
     CONSTRAINT coordinator_activations_declaration_check CHECK ((((outcome IS NULL) AND (outcome_head IS NULL) AND (outcome_summary IS NULL) AND (outcome_operation IS NULL)) OR ((outcome <> ''::text) AND (outcome_summary <> ''::text) AND (outcome_operation <> ''::text))))
 );
 
--- One active activation, and so at most one active Turn, per Work Item (Q15).
+-- One active activation per Work Item (Q15).
 CREATE UNIQUE INDEX coordinator_activations_one_active_idx ON public.coordinator_activations USING btree (work_item_id) WHERE (state = 'ACTIVE'::text);
 
 CREATE TRIGGER coordinator_definition_snapshots_immutable BEFORE DELETE OR UPDATE ON public.coordinator_definition_snapshots FOR EACH ROW EXECUTE FUNCTION public.reject_coordinator_record_change();
