@@ -108,5 +108,6 @@ None is dropped silently.
 
 The `long-blocked` mode of `agent/pi/qualification/turn.mjs` called the removed `report_blocked` tool; it is now `long-idle`, a long retained transcript without any tool, used as the source Session of the refresh gate.
 F1b deleted the `planning` and `CI_REPAIR` branches of `turn.mjs`, which no gate reaches; their assertions are mapped above.
+F1b also deleted the `implementation_handoff` check of `turn.mjs`, which required the accepted plan pair and its original request in a Developer envelope; no producer of that handoff remains, so it is legacy-only planning, removed by design.
 The `clarification` mode of `turn.mjs` gained a rejection round in each Session, which carries the clarification-tool assertions of the deleted `planning` branch: in the second Turn a 51-question request and a reworded stable question identity, each sent twice, and in the third Turn an assessment correcting the first answer, an invalid resolution sent twice, and the explicit reinterpretation of the first round; `clarification-restart` is unchanged.
 `turn.mjs` still reads the prompt envelope fields the test coordinator must render (see the API header of `pi_workflow_integration_test.go`).

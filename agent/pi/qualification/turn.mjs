@@ -27,10 +27,6 @@ try {
       if (process.env[name] !== path || !(await stat(path)).isDirectory()) throw new Error('admitted disk-backed path was not preserved');
     }
     const role = envelope.triggering_event.role;
-    if(envelope.implementation_handoff){
-      const accepted=envelope.accepted_plan?.[0];
-      if(!accepted?.published || accepted.id!==envelope.implementation_handoff.revision_id || !accepted.content?.requirements_brief || !accepted.content?.technical_plan || !accepted.original_request?.body || !accepted.decisions?.length)throw new Error('missing exact accepted pair or original source handoff');
-    }
     if (['restart-during-prompt', 'lost-transport', 'lease-expiry', 'cleanup-failure'].includes(fault)) return;
     if (fault === 'runtime-exit-137') { process.exit(137); }
     if (fault === 'resource-exhaustion') {
