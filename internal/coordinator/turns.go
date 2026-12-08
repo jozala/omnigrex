@@ -15,6 +15,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/completestage"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/profilelaunch"
@@ -33,7 +34,11 @@ import (
 // triggering event the Turn works on, if any, and the step budget resolved
 // when the Turn was requested. Every content the Turn launches with is read
 // from these references at launch; the budget is fixed in the request, so a
-// changed operator fallback never changes an admitted Turn.
+// changed operator fallback never changes an admitted Turn. The intent
+// derives only from the Work Item's durable state and the immutable content
+// of the Attempt's commit, so a submission retried after a restart requests
+// the same Turn: what GitHub may change in the meantime, such as the branches
+// of the Change Proposal, is read at launch.
 type Turn struct {
 	WorkItem   string     `json:"work_item"`
 	Workflow   string     `json:"workflow"`
@@ -56,14 +61,12 @@ type Turn struct {
 }
 
 // TurnChangeProposal is the Pull Request of the Work Item's Change Proposal
-// a Turn works on: its identity, head and base branches, and the verified
-// head the Turn checks out and reviews.
+// a Turn works on: its identity and the verified head the Turn checks out
+// and reviews.
 type TurnChangeProposal struct {
-	ID      int64  `json:"id"`
-	Number  int64  `json:"number"`
-	Head    string `json:"head"`
-	HeadRef string `json:"head_ref"`
-	BaseRef string `json:"base_ref"`
+	ID     int64  `json:"id"`
+	Number int64  `json:"number"`
+	Head   string `json:"head"`
 }
 
 // TurnEvent is the event that triggered a Turn's activation: its name, its
@@ -151,12 +154,18 @@ func (coordinator *Coordinator) profile(ctx context.Context, credential string, 
 	return profile, policy, nil
 }
 
-// submit provisions the Session and submits the Turn request of an active
-// activation of the Work Item; an activation that is no longer active
-// submits nothing. Both are idempotent, so a submission retried after a
-// lost response submits the Turn once.
-func (coordinator *Coordinator) submit(ctx context.Context, credential string, item repository.WorkItem, activationID string) error {
-	state, err := coordinator.activation(ctx, item.ID, func(activation repository.Activation) bool { return activation.ID == activationID })
+// submit provisions the Session and submits the Turn request of the active
+// activation of a submit_turn effect, with the step budget fallback the
+// effect recorded; an activation that is no longer active submits nothing.
+// Both are idempotent, and the request derives only from durable state, so
+// a submission retried after a lost response or a restart submits the Turn
+// once.
+func (coordinator *Coordinator) submit(ctx context.Context, credential string, item repository.WorkItem, effect repository.Effect) error {
+	fallback, err := stepbudget.Parse(effect.Value)
+	if err != nil {
+		return fmt.Errorf("effect %s records no step budget fallback: %w", effect.ID, err)
+	}
+	state, err := coordinator.activation(ctx, item.ID, func(activation repository.Activation) bool { return activation.ID == effect.Activation })
 	if err != nil {
 		return err
 	}
@@ -180,7 +189,7 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 		WorkItem: state.item.ID, Workflow: state.item.Workflow, Attempt: state.attempt.Number, Activation: state.activation.ID,
 		Stage: state.stage.Name(), Profile: string(profile.Name()), Role: profile.Role(),
 		Repository: reference.Repository, Issue: reference.Issue, Inputs: state.stage.Inputs(),
-		StepBudget: stepbudget.Resolve(profile.MaxSteps(), coordinator.config.StepBudget),
+		StepBudget: stepbudget.Resolve(profile.MaxSteps(), fallback),
 	}
 	if err := coordinator.turnInputs(ctx, credential, state, &turn); err != nil {
 		return err
@@ -204,8 +213,9 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 
 // turnInputs resolves the triggering event and the Change Proposal of a
 // Turn: the event an action emitted, and the Work Item's Change Proposal at
-// the head that event carries. A Stage input that the activation cannot
-// provide fails the submission.
+// the head that event carries, which must still be the Pull Request of the
+// association's identity. A Stage input that the activation cannot provide
+// fails the submission.
 func (coordinator *Coordinator) turnInputs(ctx context.Context, credential string, state activationState, turn *Turn) error {
 	event, triggered := triggeringEvent(state.item, state.activation.ID)
 	if triggered {
@@ -216,16 +226,10 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, credential strin
 		if err != nil {
 			return err
 		}
-		pullRequest, err := coordinator.config.GitHub.GetPullRequest(ctx, credential, turn.Repository.Owner, turn.Repository.Name, int(association.Number))
-		if err != nil {
-			return fmt.Errorf("read the Change Proposal: %w", err)
+		if _, err := coordinator.changeProposal(ctx, credential, turn.Repository, association.ID, association.Number); err != nil {
+			return err
 		}
-		if pullRequest.ID != association.ID {
-			return fmt.Errorf("pull Request #%d is no longer the Work Item's Change Proposal", association.Number)
-		}
-		turn.ChangeProposal = &TurnChangeProposal{
-			ID: association.ID, Number: association.Number, Head: event.Revision, HeadRef: pullRequest.Head.Ref, BaseRef: pullRequest.Base.Ref,
-		}
+		turn.ChangeProposal = &TurnChangeProposal{ID: association.ID, Number: association.Number, Head: event.Revision}
 	}
 	for _, input := range turn.Inputs {
 		switch {
@@ -236,6 +240,19 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, credential strin
 		}
 	}
 	return nil
+}
+
+// changeProposal reads the Pull Request of a Change Proposal, which must
+// still have the association's identity.
+func (coordinator *Coordinator) changeProposal(ctx context.Context, credential string, repository Repository, id, number int64) (githubapi.PullRequest, error) {
+	pullRequest, err := coordinator.config.GitHub.GetPullRequest(ctx, credential, repository.Owner, repository.Name, int(number))
+	if err != nil {
+		return githubapi.PullRequest{}, fmt.Errorf("read the Change Proposal: %w", err)
+	}
+	if pullRequest.ID != id {
+		return githubapi.PullRequest{}, fmt.Errorf("pull Request #%d is no longer the Work Item's Change Proposal", number)
+	}
+	return pullRequest, nil
 }
 
 // ClaimedTurn is one claimed Turn execution as the execution platform binds
@@ -278,11 +295,14 @@ type application struct {
 	launch   *launchState
 }
 
-// launchState is what Launch resolved for the hooks of the launch.
+// launchState is what Launch resolved for the hooks of the launch: the
+// Agent Profile, its Role Policy, the Stage, and the head and base branches
+// of the Change Proposal the Turn works on, if any.
 type launchState struct {
-	profile agentprofile.Profile
-	policy  role.Policy
-	stage   definition.Stage
+	profile          agentprofile.Profile
+	policy           role.Policy
+	stage            definition.Stage
+	headRef, baseRef string
 }
 
 func (application *application) Describe(context.Context) (turnexecution.Description, error) {
@@ -314,9 +334,10 @@ func (application *application) Prerequisites(ctx context.Context, redact func(s
 
 // Launch revalidates the Turn against the Work Item: its activation must
 // still be active with this request, and its Participant's Session must be
-// the claimed one. It resolves the Stage from the Attempt's snapshot, and the
+// the claimed one. It resolves the Stage from the Attempt's snapshot, the
 // Agent Profile and the repository Turn configuration from the snapshot's
-// commit.
+// commit, and the current branches of the Change Proposal the Turn works on,
+// which must still be the Pull Request of the Turn's identity.
 func (application *application) Launch(ctx context.Context) (turnexecution.LaunchIntent, error) {
 	coordinator, turn := application.coordinator, application.turn
 	state, err := coordinator.activation(ctx, turn.WorkItem, func(activation repository.Activation) bool { return activation.ID == turn.Activation })
@@ -347,6 +368,14 @@ func (application *application) Launch(ctx context.Context) (turnexecution.Launc
 	if err != nil {
 		return turnexecution.LaunchIntent{}, fmt.Errorf("load the Turn configuration at %s: %w", state.attempt.SourceCommit, err)
 	}
+	launch := &launchState{profile: profile, policy: policy, stage: state.stage}
+	if proposal := turn.ChangeProposal; proposal != nil {
+		pullRequest, err := coordinator.changeProposal(ctx, credential, turn.Repository, proposal.ID, proposal.Number)
+		if err != nil {
+			return turnexecution.LaunchIntent{}, fmt.Errorf("%w: %w", turnexecution.ErrRuntimeBinding, err)
+		}
+		launch.headRef, launch.baseRef = pullRequest.Head.Ref, pullRequest.Base.Ref
+	}
 	budget := turn.StepBudget
 	configuration.StepBudget = &budget
 	encoded, err := json.Marshal(configuration)
@@ -354,7 +383,7 @@ func (application *application) Launch(ctx context.Context) (turnexecution.Launc
 		return turnexecution.LaunchIntent{}, err
 	}
 	application.mutex.Lock()
-	application.launch = &launchState{profile: profile, policy: policy, stage: state.stage}
+	application.launch = launch
 	application.mutex.Unlock()
 	return turnexecution.LaunchIntent{
 		Key: application.claimed.Key, Runtime: application.claimed.Runtime, SessionRuntime: application.claimed.Runtime,
@@ -435,11 +464,18 @@ type hooks struct{ application *application }
 // Checkout selects the Change Proposal head the Turn works on, or the
 // default revision when it works on none.
 func (hooks hooks) Checkout(repository turnexecution.Repository) (string, error) {
-	proposal := hooks.application.turn.ChangeProposal
+	application := hooks.application
+	proposal := application.turn.ChangeProposal
 	if proposal == nil {
 		return repository.DefaultRevision, nil
 	}
-	if proposal.BaseRef != repository.DefaultBranch {
+	application.mutex.Lock()
+	launch := application.launch
+	application.mutex.Unlock()
+	if launch == nil {
+		return "", fmt.Errorf("%w: checked out before launch", turnexecution.ErrRuntimeBinding)
+	}
+	if launch.baseRef != repository.DefaultBranch {
 		return "", fmt.Errorf("%w: the Change Proposal's base branch is not the default branch", turnexecution.ErrRuntimeBinding)
 	}
 	return proposal.Head, nil
@@ -470,7 +506,7 @@ func (hooks hooks) RegisterCapabilities(expiresAt time.Time) (turnexecution.Capa
 	}
 	if proposal := turn.ChangeProposal; proposal != nil {
 		scope.PullRequest = &mcpgithub.PullRequestScope{ID: proposal.ID, Number: proposal.Number}
-		scope.Branch, scope.BranchExists, scope.HeadSHA = proposal.HeadRef, true, proposal.Head
+		scope.Branch, scope.BranchExists, scope.HeadSHA = launch.headRef, true, proposal.Head
 	}
 	registration, err := coordinator.config.Gateway.Register(mcp.TokenScope{
 		Ledger: application.claimed.Ledger, AllowedTools: grant, ExpiresAt: expiresAt,

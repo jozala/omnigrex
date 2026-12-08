@@ -191,7 +191,7 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 	case effectProject:
 		return coordinator.project(ctx, issue, item, effect.Attempt)
 	case effectSubmitTurn:
-		return coordinator.submit(ctx, credential, item, effect.Activation)
+		return coordinator.submit(ctx, credential, item, effect)
 	}
 	return fmt.Errorf("the effect kind %s is unknown", effect.Kind)
 }

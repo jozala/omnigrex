@@ -74,7 +74,9 @@ func (coordinator *Coordinator) settle(ctx context.Context, requestID string) er
 			}
 			index := slices.IndexFunc(state.attempt.Activations, func(activation repository.Activation) bool { return activation.ID == state.activation.ID })
 			item := state.item.Clone()
-			engine{item: &item, attempt: state.attempt.Number - 1, definition: state.definition}.end(index, declaration)
+			engine{
+				item: &item, attempt: state.attempt.Number - 1, definition: state.definition, stepBudget: coordinator.config.StepBudget,
+			}.end(index, declaration)
 			_, err := coordinator.config.Repositories.WorkItems.Save(ctx, item)
 			if errors.Is(err, repository.ErrStale) {
 				continue

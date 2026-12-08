@@ -138,7 +138,9 @@ type Config struct {
 	Publications PublicationTips
 	Operator     agentinstructions.Operator
 	// StepBudget is the operator's step budget of a Turn whose Agent
-	// Profile omits max_steps; its zero value is unlimited.
+	// Profile omits max_steps; its zero value is unlimited. The Work Item
+	// records the fallback when it requests a Turn, so a changed fallback
+	// never changes a requested Turn (decision 0045).
 	StepBudget stepbudget.Limit
 	// PathEnvironmentAllowlist names the path environment variables that a
 	// repository Turn configuration may bind to its directories.
