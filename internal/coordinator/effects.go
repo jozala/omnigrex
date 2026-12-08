@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
@@ -319,17 +320,23 @@ func (issue issueOf) removeLabel(ctx context.Context, label string) error {
 }
 
 // comment posts text on the Issue once, with the Omnigrex marker of the
-// Work Item and the operation: a comment that already carries the marker
-// was posted by an earlier try whose response was lost.
+// Work Item and the operation: a comment of the Developer App that already
+// carries the marker was posted by an earlier try whose response was lost.
+// Anyone can copy a marker into a comment of their own, so only the
+// Developer App's comments count.
 func (issue issueOf) comment(ctx context.Context, workItem, operation, text string) error {
 	repository := issue.reference.Repository
 	github, number := issue.coordinator.config.GitHub, int(issue.reference.Issue.Number)
+	developer, err := issue.coordinator.developerLogin(ctx)
+	if err != nil {
+		return err
+	}
 	comments, err := github.ListIssueComments(ctx, issue.credential, repository.Owner, repository.Name, number)
 	if err != nil {
 		return fmt.Errorf("read the Issue comments: %w", err)
 	}
 	for _, comment := range comments {
-		if slices.ContainsFunc(githubapi.ParseMarkers(comment.Body), func(marker githubapi.Marker) bool {
+		if strings.EqualFold(comment.User.Login, developer) && slices.ContainsFunc(githubapi.ParseMarkers(comment.Body), func(marker githubapi.Marker) bool {
 			return marker.WorkflowID == workItem && marker.OperationID == operation
 		}) {
 			return nil

@@ -205,6 +205,16 @@ func (coordinator *Coordinator) apps(ctx context.Context) ([]string, error) {
 	return trimmed, nil
 }
 
+// developerLogin resolves the Developer App's bot login, the first of the
+// Omnigrex Apps.
+func (coordinator *Coordinator) developerLogin(ctx context.Context) (string, error) {
+	logins, err := coordinator.apps(ctx)
+	if err != nil {
+		return "", err
+	}
+	return logins[0], nil
+}
+
 // reviewerLogin resolves the Reviewer App's bot login, the second of the
 // Omnigrex Apps.
 func (coordinator *Coordinator) reviewerLogin(ctx context.Context) (string, error) {
