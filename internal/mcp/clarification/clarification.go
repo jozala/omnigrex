@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
@@ -103,6 +104,26 @@ type Config struct {
 	BindRequestDefinition func(mcp.ToolDefinition, mcp.ToolScope) mcp.ToolDefinition
 }
 
+// QuestionLimit is the platform bound of one clarification round that the
+// collaboration model and its stores enforce.
+const QuestionLimit = 50
+
+// BindQuestionLimit advertises QuestionLimit in prose instead of as a schema
+// bound, as a Config.BindRequestDefinition. Pi validates discovered schemas
+// before execute, so a hard count bound would mask the server-owned
+// actionable admission rejection of a count mistake. Item validation stays;
+// the limit is enforced under the Turn's fence.
+func BindQuestionLimit(definition mcp.ToolDefinition, _ mcp.ToolScope) mcp.ToolDefinition {
+	definition.InputSchema = maps.Clone(definition.InputSchema)
+	properties := maps.Clone(definition.InputSchema["properties"].(map[string]any))
+	questions := maps.Clone(properties["questions"].(map[string]any))
+	delete(questions, "maxItems")
+	properties["questions"] = questions
+	definition.InputSchema["properties"] = properties
+	definition.Description += fmt.Sprintf(" This Role may submit at most %d questions; count mistakes return actionable admission rejection.", QuestionLimit)
+	return definition
+}
+
 // Capabilities returns the group's tools by name; the composing application orders them.
 func Capabilities(config Config) (map[string]mcp.Capability, error) {
 	if config.Channel == nil {
@@ -144,7 +165,7 @@ func WorkflowMutationMetadata(scope mcp.ToolScope) (mcp.MutationMetadata, error)
 type recordTool struct{}
 
 func (recordTool) Definition() mcp.ToolDefinition {
-	return mcp.ToolDefinition{Name: mcp.ToolGetCollaborationRecord, Description: "Read a frozen collaboration record in bounded JSON-text chunks. When collaboration_projection.retrieval_required, retrieve all human_input records before interpretation or handoff. Concatenate content chunks using next_offset; then advance next_index. Older input and rounds remain available by collection and index. planning_history counts remain frozen at preparation, even after same-Turn publication; guessed indices do not establish mutation outcome.", InputSchema: mcp.ObjectSchema(map[string]any{"collection": map[string]any{"type": "string", "enum": []string{"human_input", "human_input_history", "clarification_history", "planning_request", "planning_history", "assessment_history", "accepted_plan"}}, "index": mcp.IntegerSchema(0, math.MaxInt32), "offset": mcp.IntegerSchema(0, math.MaxInt32)}, "collection", "index"), Class: mcp.ReadTool}
+	return mcp.ToolDefinition{Name: mcp.ToolGetCollaborationRecord, Description: "Read a frozen collaboration record in bounded JSON-text chunks. When collaboration_projection.retrieval_required, retrieve all human_input records before interpretation or handoff. Concatenate content chunks using next_offset; then advance next_index. Older input, rounds and assessments remain available by collection and index. Counts remain frozen at preparation, even after same-Turn publication; guessed indices do not establish mutation outcome.", InputSchema: mcp.ObjectSchema(map[string]any{"collection": map[string]any{"type": "string", "enum": []string{"human_input", "human_input_history", "clarification_history", "assessment_history"}}, "index": mcp.IntegerSchema(0, math.MaxInt32), "offset": mcp.IntegerSchema(0, math.MaxInt32)}, "collection", "index"), Class: mcp.ReadTool}
 }
 
 func (recordTool) Execute(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
@@ -196,7 +217,7 @@ type requestTool struct {
 }
 
 func (requestTool) Definition() mcp.ToolDefinition {
-	return mcp.ToolDefinition{Name: mcp.ToolRequestClarification, Description: "Publish a new immutable clarification round on the Work Item and end this Turn in expected waiting. Use introduction for short acknowledgment/consequential implications, not a full draft. Use the returned short reference in human-facing prose and the internal round_id only in tools. Supply stable question IDs; carry unresolved questions forward and use new IDs for materially revised questions. Use empty questions only to yield to already queued human input after a handoff fence or await exact-revision confirmation of a published proposed plan. Inspect the result: status rejected / publication not_applied is nonterminal, not CLARIFICATION_WAIT. For correct_arguments_new_operation, repair the request using existing evidence and a fresh identity; keep the exact original body and explain it in introduction, or use a new ID with replaces. Identical-operation replay stays rejected. For reconcile_prior_operation, reconcile the earlier unsettled publication exactly; a fresh request cannot bypass it. Unknown effects remain on exact-operation recovery. Do not repeat sufficient human answers or post internal-error comments. This does not create a Human Handoff or authorize implementation.", InputSchema: mcp.ObjectSchema(map[string]any{"operation_id": mcp.OperationIDSchema(), "introduction": mcp.StringSchema(0, 8192), "questions": map[string]any{"type": "array", "maxItems": 50, "items": mcp.ObjectSchema(map[string]any{"id": mcp.StringSchema(1, 128), "body": mcp.StringSchema(1, 8192), "replaces": mcp.StringSchema(1, 128)}, "id", "body")}}, "operation_id", "questions"), Class: mcp.MutationTool}
+	return mcp.ToolDefinition{Name: mcp.ToolRequestClarification, Description: "Publish a new immutable clarification round on the Work Item to ask a human. After it is published, end the Stage by declaring its needs_human_input outcome with complete_stage; the Stage continues in a new Turn of this Session once a human answers, with the answers delivered to that Turn. Use introduction for short acknowledgment/consequential implications, not a full draft. Use the returned short reference in human-facing prose and the internal round_id only in tools. Supply stable question IDs; carry unresolved questions forward and use new IDs for materially revised questions. Use empty questions only to yield to human input queued after this Turn started; they ask nothing. Inspect the result: status rejected / publication not_applied is nonterminal: nothing was asked, so do not declare needs_human_input on it. For correct_arguments_new_operation, repair the request using existing evidence and a fresh identity; keep the exact original body and explain it in introduction, or use a new ID with replaces. Identical-operation replay stays rejected. For reconcile_prior_operation, reconcile the earlier unsettled publication exactly; a fresh request cannot bypass it. Unknown effects remain on exact-operation recovery. Do not repeat sufficient human answers or post internal-error comments. This does not create a Human Handoff.", InputSchema: mcp.ObjectSchema(map[string]any{"operation_id": mcp.OperationIDSchema(), "introduction": mcp.StringSchema(0, 8192), "questions": map[string]any{"type": "array", "maxItems": 50, "items": mcp.ObjectSchema(map[string]any{"id": mcp.StringSchema(1, 128), "body": mcp.StringSchema(1, 8192), "replaces": mcp.StringSchema(1, 128)}, "id", "body")}}, "operation_id", "questions"), Class: mcp.MutationTool}
 }
 
 func (tool requestTool) BindDefinition(scope mcp.ToolScope) mcp.ToolDefinition {
@@ -292,7 +313,7 @@ func (tool requestTool) Execute(ctx context.Context, invocation mcp.Invocation) 
 type assessTool struct{ workflowMutation }
 
 func (assessTool) Definition() mcp.ToolDefinition {
-	return mcp.ToolDefinition{Name: mcp.ToolAssessHumanInput, Description: "Record an explicit assessment of every delivered human input before proposing a plan or completing work. Explain changed understanding, no change, or unresolved uncertainty. Link natural corrections to the exact earlier input without rewriting it. Preserve incompatible human evidence and mark uncertainty until reconciled. Set invalidate_confirmation for withdrawal or a material objection/change affecting accepted commitments. Only confirmed assessments of exact confirm-plan or implement input support planning completion; changed/qualified confirmations require a replacement pair and fresh confirmation. Reading or delivery alone is not assessment.", InputSchema: mcp.ObjectSchema(map[string]any{"operation_id": mcp.OperationIDSchema(), "assessments": map[string]any{"type": "array", "minItems": 1, "maxItems": 100, "items": mcp.ObjectSchema(map[string]any{"input_id": mcp.StringSchema(1, 128), "evidence_ids": map[string]any{"type": "array", "minItems": 1, "maxItems": 100, "items": mcp.StringSchema(1, 128)}, "disposition": map[string]any{"type": "string", "enum": []string{"changed", "unchanged", "uncertain", "confirmed"}}, "explanation": mcp.StringSchema(1, 8192), "corrects": map[string]any{"type": "array", "maxItems": 100, "items": mcp.StringSchema(1, 128)}, "invalidate_confirmation": map[string]any{"type": "boolean"}}, "input_id", "evidence_ids", "disposition", "explanation")}}, "operation_id", "assessments"), Class: mcp.MutationTool}
+	return mcp.ToolDefinition{Name: mcp.ToolAssessHumanInput, Description: "Record an explicit assessment of every delivered human input before declaring any Stage outcome with complete_stage, which refuses while a delivered input is unassessed. Explain changed understanding, no change, or unresolved uncertainty. Link natural corrections to the exact earlier input without rewriting it. Preserve incompatible human evidence and mark uncertainty until reconciled. Reading or delivery alone is not assessment.", InputSchema: mcp.ObjectSchema(map[string]any{"operation_id": mcp.OperationIDSchema(), "assessments": map[string]any{"type": "array", "minItems": 1, "maxItems": 100, "items": mcp.ObjectSchema(map[string]any{"input_id": mcp.StringSchema(1, 128), "evidence_ids": map[string]any{"type": "array", "minItems": 1, "maxItems": 100, "items": mcp.StringSchema(1, 128)}, "disposition": map[string]any{"type": "string", "enum": []string{"changed", "unchanged", "uncertain"}}, "explanation": mcp.StringSchema(1, 8192), "corrects": map[string]any{"type": "array", "maxItems": 100, "items": mcp.StringSchema(1, 128)}}, "input_id", "evidence_ids", "disposition", "explanation")}}, "operation_id", "assessments"), Class: mcp.MutationTool}
 }
 
 func (assessTool) Execute(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
