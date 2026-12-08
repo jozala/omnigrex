@@ -589,8 +589,10 @@ func validateEvents(stored *WorkItem, next WorkItem) error {
 
 // validateWaits checks the waits of the Work Item's activations: each names
 // an activation of the Work Item and the Turn request and Agent Turn that
-// began it with the declaration, whole; Turn requests are unique among the
-// waits and their continuations; an activation waits once at a time; and
+// began it with the declaration, whole; no two waits began in one Turn
+// request, no two continued with one, and no wait continues with the
+// request that began it, while a continuation may begin the activation's
+// next wait; an activation waits once at a time; and
 // waits are append-only, each changing only when its continuation starts
 // with the answers delivered to it.
 func validateWaits(stored *WorkItem, next WorkItem) error {
@@ -600,15 +602,15 @@ func validateWaits(stored *WorkItem, next WorkItem) error {
 			activations[activation.ID] = true
 		}
 	}
-	requests, open := map[string]bool{}, map[string]bool{}
+	began, continued, open := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, wait := range next.Waits {
 		if !activations[wait.Activation] || wait.TurnRequestID == "" || wait.AgentTurn == "" || wait.Outcome == "" || wait.Summary == "" || wait.Operation == "" {
 			return invalid("a wait names an activation of the Work Item and the Turn request, the Agent Turn, and the declaration that began it")
 		}
-		if requests[wait.TurnRequestID] || wait.Continuation != "" && (requests[wait.Continuation] || wait.Continuation == wait.TurnRequestID) {
-			return invalid("the Turn requests of waits and their continuations are unique")
+		if began[wait.TurnRequestID] || wait.Continuation != "" && (continued[wait.Continuation] || wait.Continuation == wait.TurnRequestID) {
+			return invalid("no two waits begin or continue in one Turn request, and no wait continues in the request that began it")
 		}
-		requests[wait.TurnRequestID] = true
+		began[wait.TurnRequestID] = true
 		if wait.Open() {
 			if len(wait.Answers) != 0 || open[wait.Activation] {
 				return invalid("an activation waits once at a time, and an open wait has no answers")
@@ -616,7 +618,7 @@ func validateWaits(stored *WorkItem, next WorkItem) error {
 			open[wait.Activation] = true
 			continue
 		}
-		requests[wait.Continuation] = true
+		continued[wait.Continuation] = true
 		if len(wait.Answers) == 0 || slices.ContainsFunc(wait.Answers, func(answer Answer) bool { return answer.Reference == "" || answer.Source == "" }) {
 			return invalid("a continued wait records the answers delivered to its continuation")
 		}

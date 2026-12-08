@@ -75,6 +75,34 @@ func runWaits(t *testing.T, binding Binding) {
 			wantWaits(t, "Get() after a rejected change", got, item.Waits)
 		})
 	}
+	// The continued Turn may ask again: its request begins the activation's
+	// next wait, which another answer continues.
+	t.Run("SaveStoresTheNextWaitOfAContinuedActivation", func(t *testing.T) {
+		repositories := binding.Open(t)
+		item := saved(t, repositories, continuation(waiting(repositories, t, create(t, repositories, "work-item-1"))))
+		activation := &item.Attempts[0].Activations[0]
+		activation.Outcome, activation.OutcomeSummary, activation.OutcomeOperation = "needs_input", "Which colour?", "operation-ask-again"
+		item = saved(t, repositories, item)
+		activation = &item.Attempts[0].Activations[0]
+		activation.Outcome, activation.OutcomeSummary, activation.OutcomeOperation = "", "", ""
+		item.Waits = append(item.Waits, repository.Wait{
+			Activation: "activation-1", TurnRequestID: "turn-request-1.1", AgentTurn: "agent-turn-2",
+			Outcome: "needs_input", Summary: "Which colour?", Operation: "operation-ask-again",
+		})
+		item = saved(t, repositories, item)
+		item.Waits[1].Continuation = "turn-request-1.2"
+		item.Waits[1].Answers = []repository.Answer{{Reference: "A2", Source: "4002"}}
+		item.Attempts[0].Activations[0].TurnRequestID = "turn-request-1.2"
+		stored := saved(t, repositories, item)
+		got, err := repositories.WorkItems.Get(t.Context(), item.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantWaits(t, "Get() after the second continuation", got, stored.Waits)
+		if got.Attempts[0].Activations[0].TurnRequestID != "turn-request-1.2" {
+			t.Errorf("continued activation = %+v, want Turn request turn-request-1.2", got.Attempts[0].Activations[0])
+		}
+	})
 	t.Run("ContinuedWaitNeverChanges", func(t *testing.T) {
 		repositories := binding.Open(t)
 		item := saved(t, repositories, continuation(waiting(repositories, t, create(t, repositories, "work-item-1"))))
