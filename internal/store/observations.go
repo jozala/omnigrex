@@ -31,7 +31,7 @@ func (store *Store) ObserveDurableState(ctx context.Context) (telemetry.DurableS
 		return telemetry.DurableState{}, fmt.Errorf("query durable observation: %w", err)
 	}
 	defer rows.Close()
-	state := telemetry.DurableState{Workflows: map[string]int64{}, Pending: map[string]telemetry.PendingWork{}}
+	state := telemetry.DurableState{Pending: map[string]telemetry.PendingWork{}}
 	for rows.Next() {
 		var family, label string
 		var count int64

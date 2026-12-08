@@ -18,14 +18,12 @@ const Scope = "github.com/jozala/omnigrex/operations"
 type OperationName string
 
 const (
-	AgentTurnPrepare          OperationName = "agent_turn.prepare"
-	AgentTurnExecute          OperationName = "agent_turn.execute"
-	RuntimeProcessLaunch      OperationName = "runtime_process.launch"
-	AgentTurnReconcileOutcome OperationName = "agent_turn.reconcile_outcome"
-	MCPToolExecute            OperationName = "mcp.tool.execute"
-	WebhookProcess            OperationName = "webhook.process"
-	MutationRecover           OperationName = "mutation.recover"
-	RuntimeProcessCleanup     OperationName = "runtime_process.cleanup"
+	AgentTurnExecute      OperationName = "agent_turn.execute"
+	RuntimeProcessLaunch  OperationName = "runtime_process.launch"
+	MCPToolExecute        OperationName = "mcp.tool.execute"
+	WebhookProcess        OperationName = "webhook.process"
+	MutationRecover       OperationName = "mutation.recover"
+	RuntimeProcessCleanup OperationName = "runtime_process.cleanup"
 )
 
 type Outcome string
@@ -127,11 +125,7 @@ func (op *Operation) Finish(err *error) {
 	if op.category != "" {
 		attrs = append(attrs, "failure_category", op.category)
 	}
-	message := "operation finished"
-	if op.name == AgentTurnReconcileOutcome {
-		message = "Agent Turn outcome reconciled"
-	}
-	slog.InfoContext(op.ctx, message, attrs...)
+	slog.InfoContext(op.ctx, "operation finished", attrs...)
 	recordOperation(op.ctx, op.name, op.outcome, time.Since(op.started))
 	if op.name == MCPToolExecute {
 		for _, attr := range op.attrs {
