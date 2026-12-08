@@ -82,7 +82,7 @@ func probeTargetOf(publishing bool, created **probeCoordinator) scenario.TargetF
 		grant = append(grant, mcp.ToolPublishChanges, mcp.ToolOpenPR)
 	}
 	return memorytarget.New(memorytarget.Config{
-		Routes: []turnexecution.ResultRoute{probeRoute},
+		Routes: []turnexecution.ResultRoute{probeRoute}, Policies: role.BuiltinPolicyCatalog(),
 		Coordinator: func(ports memorytarget.Ports) (memorytarget.Coordinator, error) {
 			probe := &probeCoordinator{ports: ports, grant: grant, publishing: publishing, requests: map[string]probeIntent{}, sessions: map[int64]string{}}
 			if created != nil {

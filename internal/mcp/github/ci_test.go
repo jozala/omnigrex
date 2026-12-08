@@ -114,7 +114,8 @@ func ciRegressionServer(t *testing.T, logContent string) (*httptest.Server, *git
 func ciBackend(t *testing.T, client *githubapi.APIClient, role role.ID) (*mcpgithub.Provider, mcp.ToolScope) {
 	t.Helper()
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: client, Credentials: &mcptest.Credentials{Developer: "developer-secret", Reviewer: "reviewer-secret"},
+		Policies: mcptest.HandoffPolicies(),
+		GitHub:   client, Credentials: &mcptest.Credentials{Developer: "developer-secret", Reviewer: "reviewer-secret"},
 		Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
 		Publications: &mcptest.ReconciliationPublications{},
 	})
@@ -283,7 +284,8 @@ func TestCIScopeRejectionForgedAndCrossHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	crossBackend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: crossClient, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
+		Policies: mcptest.HandoffPolicies(),
+		GitHub:   crossClient, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
 		Publications: &mcptest.ReconciliationPublications{},
 	})
@@ -526,7 +528,8 @@ func TestCIDiagnosticStatesAndPermissionsAreDistinguishable(t *testing.T) {
 		t.Fatal(err)
 	}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: client, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
+		Policies: mcptest.HandoffPolicies(),
+		GitHub:   client, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
 		Publications: &mcptest.ReconciliationPublications{},
 	})
@@ -546,7 +549,8 @@ func TestCIGatewayExposesDistinctErrorsWithoutRawLogs(t *testing.T) {
 	server, client := ciRegressionServer(t, logContent)
 	defer server.Close()
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: client, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
+		Policies: mcptest.HandoffPolicies(),
+		GitHub:   client, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
 		Publications: &mcptest.ReconciliationPublications{},
 	})

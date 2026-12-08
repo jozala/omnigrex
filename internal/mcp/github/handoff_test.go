@@ -19,7 +19,8 @@ func TestRequestReviewWaitsForConfirmedCommentPublication(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
 	api := &handoffGitHub{GitHub: &mcptest.GitHub{}, started: started, release: release}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
+		Policies: mcptest.HandoffPolicies(),
+		GitHub:   api, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
 		Publications: &mcptest.ReconciliationPublications{},
 	})
@@ -59,7 +60,8 @@ func TestRequestReviewWaitsForConfirmedCommentPublication(t *testing.T) {
 func TestRequestReviewLostResponseRequiresExactPublicationEvidence(t *testing.T) {
 	api := &handoffGitHub{GitHub: &mcptest.GitHub{}, afterPost: context.DeadlineExceeded}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
+		Policies: mcptest.HandoffPolicies(),
+		GitHub:   api, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
 		Publications: &mcptest.ReconciliationPublications{},
 	})
@@ -108,7 +110,8 @@ func TestRequestReviewLostResponseRequiresExactPublicationEvidence(t *testing.T)
 func TestRequestReviewRejectedPublicationCannotSucceed(t *testing.T) {
 	api := &mcptest.GitHub{MutationErr: &githubapi.PermissionError{APIError: &githubapi.APIError{StatusCode: 403}}}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
+		Policies: mcptest.HandoffPolicies(),
+		GitHub:   api, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
 		Publications: &mcptest.ReconciliationPublications{},
 	})
@@ -125,7 +128,8 @@ func TestGetHandoffUsesOnlyTheAuthorizedScope(t *testing.T) {
 	reader := &handoffReader{}
 	credentials := &mcptest.Credentials{}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: &mcptest.GitHub{}, Credentials: credentials, Publisher: &mcptest.Publisher{},
+		Policies: mcptest.HandoffPolicies(),
+		GitHub:   &mcptest.GitHub{}, Credentials: credentials, Publisher: &mcptest.Publisher{},
 		Workflow: mcpgithub.LedgerWorkflowMutations{}, Handoffs: reader,
 		Publications: &mcptest.ReconciliationPublications{},
 	})

@@ -10,7 +10,8 @@ import (
 
 func TestTelemetryToolVocabularyMatchesCatalog(t *testing.T) {
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Policies: mcptest.HandoffPolicies(),
+		GitHub:   &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
 		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {

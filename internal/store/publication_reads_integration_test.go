@@ -30,7 +30,7 @@ func TestGatewayReadsDurablePublishedHeadWithoutRebindingAuthority(t *testing.T)
 			api := &publicationReadGitHub{gatewayGitHub: &gatewayGitHub{head: base, branch: "omnigrex/issue-12", base: "main"}}
 			handoffs := &publicationHandoffReader{}
 			newBackend := func() *mcpgithub.Provider {
-				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: gatewayCredentials{}, Publisher: publisher, Workflow: &gatewayWorkflow{}, Handoffs: handoffs, Publications: &mcptest.ReconciliationPublications{}})
+				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{Policies: mcptest.HandoffPolicies(), GitHub: api, Credentials: gatewayCredentials{}, Publisher: publisher, Workflow: &gatewayWorkflow{}, Handoffs: handoffs, Publications: &mcptest.ReconciliationPublications{}})
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -114,6 +114,25 @@ func Policies() role.PolicyCatalog {
 	return catalog
 }
 
+// HandoffPolicies is the built-in Role Policy with every Role's handoff
+// tools (mcpgithub.HandoffTools): the Role Policy of a GitHub provider
+// fixture that serves the built-in Roles every GitHub tool the provider
+// implements.
+func HandoffPolicies() role.PolicyCatalog {
+	builtin := role.BuiltinPolicyCatalog()
+	policies := make([]role.Policy, 0, len(builtin.Roles()))
+	for _, id := range builtin.Roles() {
+		policy, _ := builtin.Lookup(id)
+		policy.MCPTools = append(slices.Clone(policy.MCPTools), mcpgithub.HandoffTools(id)...)
+		policies = append(policies, policy)
+	}
+	catalog, err := role.NewPolicyCatalog(builtin.Roles(), policies)
+	if err != nil {
+		panic(fmt.Sprintf("handoff Role Policy: %v", err))
+	}
+	return catalog
+}
+
 // clarificationTools are the tools of the clarification group.
 func clarificationTools() []string {
 	return []string{mcp.ToolGetCollaborationRecord, mcp.ToolRequestClarification, mcp.ToolAssessHumanInput, mcp.ToolResolveClarification}

@@ -201,34 +201,13 @@ func HandoffTools(roleID role.ID) []string {
 	return nil
 }
 
-// handoffPolicies is the built-in Role Policy with every Role's handoff
-// tools: the policy of a composition that names none, under which the
-// provider authorizes every tool it serves a built-in Role. A production
-// composition names the built-in Role Policy itself.
-func handoffPolicies() role.PolicyCatalog {
-	builtin := role.BuiltinPolicyCatalog()
-	policies := make([]role.Policy, 0, len(builtin.Roles()))
-	for _, id := range builtin.Roles() {
-		policy, _ := builtin.Lookup(id)
-		policy.MCPTools = append(slices.Clone(policy.MCPTools), HandoffTools(id)...)
-		policies = append(policies, policy)
-	}
-	catalog, err := role.NewPolicyCatalog(builtin.Roles(), policies)
-	if err != nil {
-		panic(fmt.Sprintf("handoff Role Policy: %v", err))
-	}
-	return catalog
-}
-
-// NewProvider composes the provider. A configuration without Policies
-// authorizes the built-in Role Policy with the handoff tools.
+// NewProvider composes the provider. Policies, the Role Policy under which
+// the provider authorizes every tool it serves, is required: a composition
+// names its own.
 func NewProvider(config ProviderConfig) (*Provider, error) {
 	if nilDependency(config.GitHub) || nilDependency(config.Credentials) || nilDependency(config.Publisher) ||
-		nilDependency(config.Publications) || nilDependency(config.Workflow) {
+		nilDependency(config.Publications) || nilDependency(config.Workflow) || len(config.Policies.Roles()) == 0 {
 		return nil, ErrInvalidProviderConfiguration
-	}
-	if len(config.Policies.Roles()) == 0 {
-		config.Policies = handoffPolicies()
 	}
 	if len(config.RoleCatalog.IDs()) == 0 {
 		config.RoleCatalog = role.BuiltinCatalog()
