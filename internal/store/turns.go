@@ -472,7 +472,9 @@ FROM job_attempts WHERE job_id = $1 AND attempt_number = $2 FOR UPDATE`,
 	if err != nil {
 		return AgentTurnRecovery{}, err
 	}
-	if !hierarchy.allowsActiveTurn() || hierarchy.controlRevision != lease.ControlRevision {
+	// A pre-launch failure whose runtime cleanup failed hands its Turn to
+	// recovery while the Session is still CREATING, under the same fence.
+	if !hierarchy.allowsAcquisition() || hierarchy.controlRevision != lease.ControlRevision {
 		return AgentTurnRecovery{}, ErrAgentTurnFenceLost
 	}
 	turn, err := lockAgentTurn(ctx, tx, lease.ID)
@@ -1243,10 +1245,13 @@ func (store *Store) BeginMutationReconciliation(ctx context.Context, lease Agent
 	return store.mutateMutationState(ctx, lease, mutationID, "begin mutation reconciliation", []MutationState{MutationUnknown}, MutationReconciling, nil, nil)
 }
 
-// ListUnsettledMutations returns every non-terminal mutation under a validated fence.
+// ListUnsettledMutations returns every non-terminal mutation under a validated
+// fence. Finalization lists them also for a Session still CREATING: a
+// pre-launch failure or cancellation has none, because admission opens only
+// on an ACTIVE Session, and still publishes its result live.
 func (store *Store) ListUnsettledMutations(ctx context.Context, lease AgentTurnLease) ([]MutationReservation, error) {
 	var mutations []MutationReservation
-	err := store.withLockedAgentTurnLease(ctx, lease, "list unsettled mutations", func(tx pgx.Tx, _ lockedTurn) error {
+	err := store.withLockedAgentTurnLeaseStatus(ctx, lease, "list unsettled mutations", true, func(tx pgx.Tx, _ lockedTurn) error {
 		rows, err := tx.Query(ctx, mutationSelect+`
 WHERE agent_turn_id = $1 AND execution_epoch = $2 AND kind = 'MUTATION'
 AND state IN ('RESERVED', 'IN_FLIGHT', 'UNKNOWN', 'RECONCILING')
