@@ -741,6 +741,49 @@ func runTurnExecutionConformance(t *testing.T, newHarness platformHarnessFactory
 		requireNoDelivery(t, harness, conformanceRoute, "an expired pre-launch execution cannot publish")
 	})
 
+	// A pre-launch ending whose runtime stop stays unconfirmed hands its
+	// Turn to fenced recovery live, under the same full lease fence as its
+	// other finalization steps, while its first Session is still CREATING:
+	// recovery starts at once instead of after the lease expires. The live
+	// handoff revokes the execution's authority, publishes nothing, and keeps
+	// the Session's unfinished Turn exclusive.
+	t.Run("pre-launch recovery handoff under the live lease", func(t *testing.T) {
+		harness := newHarness(t)
+		session := harness.NewSession(t)
+		submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "count"))
+		turn := claimPlatform(t, harness, "worker-1", 8)
+		if err := turn.CloseMutationAdmission(ctx); err != nil {
+			t.Fatalf("pre-launch CloseMutationAdmission() error = %v", err)
+		}
+		if err := turn.BeginRecovery(ctx); err != nil {
+			t.Fatalf("pre-launch BeginRecovery() under the live lease error = %v, want the live recovery handoff", err)
+		}
+		requireAuthorityLostError(t, "Validate() after the recovery handoff", turn.Validate(ctx))
+		if err := turn.PublishResult(ctx, failedTechnical()); err == nil {
+			t.Fatal("an execution handed to recovery published its live result")
+		}
+		requireNoDelivery(t, harness, conformanceRoute, "recovery owns the Turn and has not stopped it")
+		requireNoClaim(t, harness, 8, "a Turn handed to recovery is never claimed again")
+		requireSessionBusy(t, session, platformRequest(session, "request-"+uuid.NewString(), "next"), "its Turn is in recovery")
+	})
+
+	t.Run("pre-launch recovery handoff keeps the lease fence", func(t *testing.T) {
+		harness := newHarness(t)
+		session := harness.NewSession(t)
+		submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "expiring"))
+		const lease = 400 * time.Millisecond
+		turn, claimed := claimWithLease(t, harness, "worker-1", lease, 1)
+		if !claimed {
+			t.Fatal("Claim() found no runnable Turn")
+		}
+		if err := turn.CloseMutationAdmission(ctx); err != nil {
+			t.Fatalf("pre-launch CloseMutationAdmission() error = %v", err)
+		}
+		time.Sleep(3 * lease)
+		requireAuthorityLostError(t, "expired pre-launch BeginRecovery()", turn.BeginRecovery(ctx))
+		requireNoDelivery(t, harness, conformanceRoute, "a refused recovery handoff publishes nothing")
+	})
+
 	t.Run("publication barriers roll back", func(t *testing.T) {
 		harness := newHarness(t)
 		session := harness.NewSession(t)

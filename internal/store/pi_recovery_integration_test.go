@@ -138,14 +138,22 @@ func (f *piWorkflowFixture) testStartupTimeout(t *testing.T) {
 	if len(f.fault.executions) != 1 || f.fault.executions[0].key.AgentTurnID != turn.turnID || f.github.openCalls != 0 {
 		t.Fatalf("startup timeout admitted prompt or lost execution identity: %+v", f.fault.executions)
 	}
-	// The Session is still CREATING. Live finalization cannot close mutation
-	// admission under an active-Session fence, so recovery starts only after
-	// the abandoned execution lease is expired and reconciled.
-	if err := testcoordinator.ExpireExecution(f.ctx, f.pool(t), f.fault.executions[0].key); err != nil {
-		t.Fatal(err)
+	// The Session is still CREATING: the runtime never became ready, so it
+	// was never bound. Pre-launch finalization runs live under the full
+	// execution lease fence on a CREATING Session, including the recovery
+	// handoff: the worker closes admission, finds the runtime stop
+	// unconfirmed, and hands the Turn to fenced recovery at once. Nothing is
+	// left for lease-expiry recovery, which the restart-during-creation case
+	// covers for a CREATING Session whose execution was abandoned.
+	if errors.Is(err, execution.ErrAuthorityLost) {
+		t.Fatalf("startup timeout lost its authority under the live lease instead of handing off to recovery: %v", err)
 	}
-	if recovered, err := f.database.ExecutionRecovery().RecoverNextExpired(f.ctx); err != nil || !recovered {
-		t.Fatalf("startup timeout did not enter fenced recovery: %t %v", recovered, err)
+	var status string
+	if queryErr := f.pool(t).QueryRow(f.ctx, `SELECT status FROM agent_sessions WHERE id = $1`, f.fault.executions[0].key.AgentSessionID).Scan(&status); queryErr != nil || status != string(store.AgentSessionCreating) {
+		t.Fatalf("Session after the startup timeout = (%q, %v), want CREATING", status, queryErr)
+	}
+	if recovered, err := f.database.ExecutionRecovery().RecoverNextExpired(f.ctx); err != nil || recovered {
+		t.Fatalf("live recovery handoff left an execution to lease-expiry recovery: %t %v", recovered, err)
 	}
 	f.assertRecoveryBarrier(t, turn)
 	f.recover(t, turn, true)
