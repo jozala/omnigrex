@@ -141,10 +141,7 @@ func TestResolveClarificationForwardsOrchestratorReservationIdentity(t *testing.
 }
 
 func TestPlannerQuestionRoundsAreBoundedBeforePublication(t *testing.T) {
-	policies, err := role.NewBuiltinPolicyCatalog([]role.ID{role.Planner})
-	if err != nil {
-		t.Fatal(err)
-	}
+	policies := mcptest.Policies()
 	for _, count := range []int{1, 5, 6} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			ledger := &mcptest.ClarificationLedger{Limit: 5}

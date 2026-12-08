@@ -399,7 +399,7 @@ func composedCapabilities(configured any) ([]mcp.Capability, error) {
 func definitionProvider() (*mcpgithub.Provider, error) {
 	return mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: unusedGitHub{}, Credentials: unusedCredentials{}, Publisher: unusedPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
-		Publications: &ReconciliationPublications{},
+		Publications: &ReconciliationPublications{}, Policies: Policies(),
 	})
 }
 
@@ -482,7 +482,11 @@ type ProviderBackend struct {
 }
 
 // NewProviderBackend composes the tools over a production GitHub provider bound to ports.
+// Without Policies it uses the gateway fixtures' Role Policy.
 func NewProviderBackend(config mcpgithub.ProviderConfig, ports mcp.TurnPorts) (ProviderBackend, error) {
+	if len(config.Policies.Roles()) == 0 {
+		config.Policies = Policies()
+	}
 	provider, err := mcpgithub.NewProvider(config)
 	if err != nil {
 		return ProviderBackend{}, err
