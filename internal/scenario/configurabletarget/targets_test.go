@@ -26,6 +26,26 @@ var targets = map[string]newTarget{
 	},
 }
 
+// The V1 PostgreSQL fix round 1 (T3) guard: the target registry is exactly
+// memory in the default tier and memory and postgres in the integration
+// tier, so the PostgreSQL target cannot silently drop out of the integration
+// build. integrationBuild is defined once per tier (build_*_test.go), so
+// removing the integration tier's definition fails that build too.
+func TestEveryTierRegistersItsTargets(t *testing.T) {
+	want := []string{"memory"}
+	if integrationBuild {
+		want = append(want, "postgres")
+	}
+	names := make([]string, 0, len(targets))
+	for name := range targets {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, want) {
+		t.Fatalf("registered targets = %q, want %q (integration tier: %t)", names, want, integrationBuild)
+	}
+}
+
 // onTargets runs test on every target as a subtest named after it.
 func onTargets(t *testing.T, test func(t *testing.T, target newTarget)) {
 	t.Helper()

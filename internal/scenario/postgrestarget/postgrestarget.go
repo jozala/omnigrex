@@ -12,12 +12,18 @@
 // complete_stage behind the real gateway, mutation recovery through the
 // coordinator's recovery scopes, expired-Turn recovery, and the stale
 // Runtime Process stop worker. Every component is built with its production
-// constructor.
+// constructor, and the coordinator reaches the platform through the
+// production Store bindings: its Participants' Agent Sessions are provisioned
+// by store.CoordinatorSessions, and its claimed Turns and recovered mutations
+// are bound by store.CoordinatorExecutions, with their owner checks and the
+// persisted publication evidence of each recovered reservation.
 //
 // Only the edges differ, as on the memory target: the scripted agent's
 // Runtime replaces Pi and the execution backend, the fake GitHub replaces
 // GitHub through the real API client, and the shared fakegithub.Publisher is
-// the Git remote of publications. Each ProcessNext of a worker handles at
+// the Git remote of publications. A test that needs to place a fault at an
+// edge, or to read what the production bindings were handed, builds the
+// target with NewProbed (probe.go). Each ProcessNext of a worker handles at
 // most one item, so stepping is deterministic. PostgreSQL decides leases and
 // deadlines with its own clock; AdvanceClock moves every persisted time back
 // instead (see databaseClock).
@@ -114,13 +120,22 @@ func Main(m *testing.M) int {
 // migrated on open and dropped when t ends.
 func New(t testing.TB, observed *configurabletarget.Intake) scenario.TargetFactory {
 	t.Helper()
+	return factory(t, observed, &Probe{})
+}
+
+func factory(t testing.TB, observed *configurabletarget.Intake, probe *Probe) scenario.TargetFactory {
 	return func(environment scenario.Environment) (scenario.Target, error) {
 		databaseURL := shared.Database(t)
 		passwordFile := filepath.Join(t.TempDir(), "database-password")
 		if err := os.WriteFile(passwordFile, []byte(postgrestest.Password), 0o600); err != nil {
 			return nil, err
 		}
-		return newTarget(t.Context(), environment, databaseURL, passwordFile, observed)
+		built, err := newTarget(t.Context(), environment, databaseURL, passwordFile, observed, probe)
+		if err != nil {
+			return nil, err
+		}
+		probe.attach(built)
+		return built, nil
 	}
 }
 
@@ -131,9 +146,12 @@ type target struct {
 	pool    *pgxpool.Pool
 	clock   *databaseClock
 	adapter *configurabletarget.Adapter
-	runtime *scriptedagent.Runtime
-	handler http.Handler
-	workers []scenario.Worker
+	// executions is the production binding of the coordinator's claimed
+	// Turns and recovered mutations.
+	executions store.CoordinatorExecutions
+	runtime    *scriptedagent.Runtime
+	handler    http.Handler
+	workers    []scenario.Worker
 
 	mutex      sync.Mutex
 	receipts   []scenario.Receipt
@@ -141,7 +159,7 @@ type target struct {
 	profiles   map[string]string
 }
 
-func newTarget(ctx context.Context, environment scenario.Environment, databaseURL, passwordFile string, observed *configurabletarget.Intake) (built *target, err error) {
+func newTarget(ctx context.Context, environment scenario.Environment, databaseURL, passwordFile string, observed *configurabletarget.Intake, probe *Probe) (built *target, err error) {
 	routes := []store.AgentTurnResultRoute{store.AgentTurnResultRoute(coordinator.ResultRoute)}
 	database, err := store.Open(ctx, databaseURL, passwordFile, store.Config{ResultRoutes: routes})
 	if err != nil {
@@ -165,7 +183,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	if err != nil {
 		return nil, err
 	}
-	api, err := githubapi.NewAPIClient(nil, environment.GitHub.URL())
+	api, err := githubapi.NewAPIClient(faultyGitHub{doer: http.DefaultClient, probe: probe}, environment.GitHub.URL())
 	if err != nil {
 		return nil, fmt.Errorf("postgrestarget: GitHub API client: %w", err)
 	}
@@ -187,7 +205,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	}
 	built.runtime = runtime
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: api, Credentials: apps, Publisher: runtime.Publishing(publisher), Publications: publisher,
+		GitHub: api, Credentials: apps, Publisher: runtime.Publishing(publisher), Publications: remotePublications{Publisher: publisher, github: environment.GitHub},
 		Workflow: mcpgithub.LedgerWorkflowMutations{}, Policies: policies, RoleCatalog: role.BuiltinCatalog(),
 	})
 	if err != nil {
@@ -222,9 +240,11 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	}
 
 	inbox := database.WebhookInbox()
+	repositories := database.CoordinatorRepositories()
+	repositories.WorkItems = faultyWorkItems{WorkItems: repositories.WorkItems, probe: probe}
 	built.adapter, err = configurabletarget.NewAdapter(configurabletarget.Platform{
-		Repositories: database.CoordinatorRepositories(), Inbox: inbox,
-		Sessions: sessions{database: database, runtime: runtime.Binding()},
+		Repositories: repositories, Inbox: inbox,
+		Sessions: database.CoordinatorSessions(scriptedProfile),
 		Turns:    admittingRequests{TurnRequests: database.TurnRequests(), target: built}, Results: database.ResultDeliveries(),
 		Route: coordinator.ResultRoute, Gateway: gateway, GitHub: api, Credential: apps.token,
 		Publications: database.PublicationTips(), Now: time.Now,
@@ -232,6 +252,8 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	if err != nil {
 		return nil, fmt.Errorf("postgrestarget: coordinator: %w", err)
 	}
+	built.executions = store.CoordinatorExecutions{Coordinator: built.adapter.Coordinator()}
+	bindings := observedExecutions{CoordinatorExecutions: built.executions, probe: probe}
 
 	launcher, err := turnexecution.NewLauncher(turnexecution.LauncherConfig{
 		Registry: runtimeRegistry, Workspace: runtime, Gateway: gateway, States: runtime, Execution: runtime,
@@ -241,7 +263,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 		return nil, fmt.Errorf("postgrestarget: Runtime Process Launcher: %w", err)
 	}
 	executions, err := turnexecution.NewExecutionWorker(turnexecution.ExecutionWorkerDependencies{
-		Turns: database.TurnSource(applications{target: built}), Launcher: launcher, Workspace: runtime,
+		Turns: database.TurnSource(bindings), Launcher: launcher, Workspace: runtime,
 	}, turnexecution.ExecutionWorkerConfig{
 		ClaimOwner: claimOwner + ":execute-agent-turn", LeaseDuration: leaseDuration, HeartbeatInterval: heartbeatInterval,
 		IdlePollInterval: pollInterval, TurnTimeout: time.Hour, CleanupTimeout: 10 * time.Second, ConcurrencyLimit: 1,
@@ -250,7 +272,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	if err != nil {
 		return nil, fmt.Errorf("postgrestarget: Agent Turn execution worker: %w", err)
 	}
-	mutationRecovery, err := turnexecution.NewMutationRecoveryWorker(database.MutationReconciliationJobs(recoveries{target: built}), gateway, turnexecution.MutationRecoveryWorkerConfig{
+	mutationRecovery, err := turnexecution.NewMutationRecoveryWorker(database.MutationReconciliationJobs(bindings), gateway, turnexecution.MutationRecoveryWorkerConfig{
 		ClaimOwner: claimOwner + ":reconcile-agent-turn-mutations", LeaseDuration: leaseDuration, HeartbeatInterval: heartbeatInterval,
 		IdlePollInterval: pollInterval, RetryDelay: retryDelay,
 	})
@@ -371,38 +393,6 @@ func (requests admittingRequests) Submit(ctx context.Context, request turnexecut
 	target.admissions = append(target.admissions, admission)
 	target.profiles[acceptance.AgentTurnID] = admission.Profile
 	return acceptance, nil
-}
-
-// applications binds every claimed execution to the coordinator, as
-// cmd/omnigrex binds the configurable coordinator's owner kind.
-type applications struct{ target *target }
-
-func (bound applications) Bind(claimed store.TurnExecution) (turnexecution.TurnApplication, error) {
-	return bound.target.adapter.BindTurn(coordinator.ClaimedTurn{
-		Request: claimed.Request, Key: claimed.Key, Runtime: claimed.Runtime, Ledger: claimed.Ledger, Session: claimed.Session,
-	})
-}
-
-// recoveries rebuilds the recovery scope of every recovered execution
-// through the coordinator, from what the platform persisted.
-type recoveries struct{ target *target }
-
-func (bound recoveries) Recovery(ctx context.Context, recovered store.RecoveredExecution, reservation mcp.MutationReservation) (mcp.MutationRecovery, error) {
-	return bound.target.adapter.Coordinator().Recovery(ctx, coordinator.RecoveredTurn{Request: recovered.Request, Key: recovered.Key}, reservation)
-}
-
-// sessions provisions each Agent Session on PostgreSQL with the scripted
-// runtime's binding, under the configurable coordinator's owner kind.
-type sessions struct {
-	database *store.Store
-	runtime  runtimeprofile.Binding
-}
-
-func (sessions sessions) ProvisionSession(ctx context.Context, participantID, sessionID string) error {
-	return sessions.database.ProvisionAgentSession(ctx, store.AgentSessionProvision{
-		Owner:         store.Owner{Kind: "coordinator", ID: participantID},
-		ParticipantID: participantID, SessionID: sessionID, Runtime: sessions.runtime,
-	})
 }
 
 // scriptedEndings is the execution worker. A Turn that ends as its script
