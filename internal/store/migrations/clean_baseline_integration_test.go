@@ -70,6 +70,23 @@ func TestRunRejectsPreBaselineLegacyMigrationHistory(t *testing.T) {
 	requireLegacyHistoryRejected(t, ctx, pool, 1)
 }
 
+// A legacy database whose recorded history was emptied, for example by an
+// operator who cleared schema_migrations to force a re-run, still holds the
+// legacy Workflow schema. It is legacy too and gets the fresh-install error,
+// rather than a baseline that fails part-way on relations that already exist.
+func TestRunRejectsLegacySchemaWithEmptyMigrationHistory(t *testing.T) {
+	pool, _ := migrationPostgres(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	if err := run(ctx, pool, legacyHistoryFixture(t)); err != nil {
+		t.Fatalf("produce the legacy database with the legacy migrations: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM schema_migrations`); err != nil {
+		t.Fatalf("empty the legacy migration history: %v", err)
+	}
+	requireLegacyHistoryRejected(t, ctx, pool, 0)
+}
+
 func TestFreshDatabaseMigratesToTheCleanBaseline(t *testing.T) {
 	pool, _ := migrationPostgres(t)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)

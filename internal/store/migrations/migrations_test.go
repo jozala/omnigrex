@@ -129,3 +129,20 @@ func TestLegacySchemaMakesAnyRecordedHistoryLegacy(t *testing.T) {
 		})
 	}
 }
+
+// The legacy schema is legacy even with an empty recorded history; an empty
+// database without it is a fresh install with every migration pending.
+func TestLegacySchemaWithEmptyHistoryIsLegacy(t *testing.T) {
+	expected, err := discover(Files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, allowPending := range []bool{true, false} {
+		if err := compareHistory(nil, expected, true, allowPending); !errors.Is(err, ErrLegacyMigrationHistory) {
+			t.Fatalf("compareHistory(empty history beside the legacy schema, allowPending=%v) error = %v, want ErrLegacyMigrationHistory", allowPending, err)
+		}
+	}
+	if err := compareHistory(nil, expected, false, true); err != nil {
+		t.Fatalf("compareHistory(fresh database) error = %v, want every migration pending", err)
+	}
+}
