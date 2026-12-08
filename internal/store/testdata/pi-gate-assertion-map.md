@@ -111,3 +111,24 @@ F1b deleted the `planning` and `CI_REPAIR` branches of `turn.mjs`, which no gate
 F1b also deleted the `implementation_handoff` check of `turn.mjs`, which required the accepted plan pair and its original request in a Developer envelope; no producer of that handoff remains, so it is legacy-only planning, removed by design.
 The `clarification` mode of `turn.mjs` gained a rejection round in each Session, which carries the clarification-tool assertions of the deleted `planning` branch: in the second Turn a 51-question request and a reworded stable question identity, each sent twice, and in the third Turn an assessment correcting the first answer, an invalid resolution sent twice, and the explicit reinterpretation of the first round; `clarification-restart` is unchanged.
 `turn.mjs` still reads the prompt envelope fields the test coordinator must render (see the API header of `pi_workflow_integration_test.go`).
+
+## V1: the gates on the configurable coordinator
+
+Phase-two plan section 6.6: V1 rewires the gates from the test-only coordinator to the configurable coordinator, and no gate is paused, skipped, or narrowed.
+Every platform assertion above stays where it is listed; V1 removes none.
+V1 adds the coordinator's own completion to every Developer path that the configurable coordinator drives, in `requireStageCompleted` of W.
+
+| Assertion | Gate |
+| --- | --- |
+| The Developer Turn is admitted on the configurable coordinator's result route (`coordinator.ResultRoute`) | W `no-pr-target`, main loop (Developer), `TestPiSlowRepositoryBootstrap` |
+| Real Pi declares the Stage outcome through `complete_stage`, which succeeds exactly once with the `published` outcome | W `no-pr-target`, main loop (Developer), `TestPiSlowRepositoryBootstrap` |
+| The coordinator records the declaration on its activation and completes the Attempt in its PostgreSQL repositories | W `no-pr-target`, main loop (Developer), `TestPiSlowRepositoryBootstrap` |
+
+The step-budget gates keep their platform assertions unchanged: a Turn that the budget stops is not required to declare.
+
+### Gates the V1 coordinator cannot drive
+
+The V1 coordinator composes one Stage, the Developer's, and its current Role Policy grants no clarification tool (V6 composes them with their coordinator ports).
+So it cannot drive the Reviewer Turn of the main loop and of `default-branch-refresh`, the `clarification` and `clarification-large-history` gates, the second Developer Turn of `default-branch-refresh`, and the R modes `post-publication-cleanup` (Reviewer launch), `lost-terminal-mutation-response` (`submit_review`), and `clarification-restart`.
+These gates keep their platform assertions on the test-only coordinator (`internal/store/testcoordinator`) until the slice that composes their Stages and tools: V2 for review Stages, V6 for clarification.
+This is reported to the slice owner as a conflict with "no gate is paused, skipped, or narrowed": rewiring them in V1 would need Stages and tools that V1 does not compose.

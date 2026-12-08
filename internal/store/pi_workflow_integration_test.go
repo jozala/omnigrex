@@ -139,6 +139,8 @@ import (
 	"github.com/jozala/omnigrex/internal/agentprofile"
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/config"
+	"github.com/jozala/omnigrex/internal/coordinator"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/role"
@@ -177,6 +179,7 @@ func TestPiControlledWorkflow(t *testing.T) {
 		if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FILTER (WHERE state='SUCCEEDED' AND result->>'status'='no_pr_target'),count(*) FILTER (WHERE state='SUCCEEDED' AND kind='READ') FROM tool_invocations WHERE agent_turn_id=$1`, developer.turnID).Scan(&absent, &reads); err != nil || absent != 4 || reads != 8 {
 			t.Fatalf("scoped reads: absent=%d reads=%d err=%v; want 4 explicit absences before open_pr and 4 successful reads after", absent, reads, err)
 		}
+		f.requireStageCompleted(t, developer)
 	})
 
 	for _, largeHistory := range []bool{false, true} {
@@ -298,6 +301,9 @@ func TestPiControlledWorkflow(t *testing.T) {
 		ciReads := f.github.ciReads
 		f.runTurn(t)
 		f.requireCompleted(t, turn)
+		if agentProfile == "developer" {
+			f.requireStageCompleted(t, turn)
+		}
 		if agentProfile == "reviewer" {
 			reviewerCIReads = f.github.ciReads - ciReads
 		}
@@ -387,6 +393,7 @@ func TestPiSlowRepositoryBootstrap(t *testing.T) {
 	if f.github.openCalls != 1 {
 		t.Fatalf("controlled prompt did not publish a Change Proposal: %d", f.github.openCalls)
 	}
+	f.requireStageCompleted(t, turn)
 }
 
 // piWorkflowFixture is one owner of the test coordinator on the real
@@ -569,6 +576,54 @@ func (f *piWorkflowFixture) deliver(t *testing.T, turn piGateTurn) turnexecution
 		t.Fatalf("Deliver() = (%#v, %t, %v), want the result of Turn %s", result, delivered, err, turn.turnID)
 	}
 	return result
+}
+
+// requireStageCompleted requires the V1 completion of a Developer Turn of
+// the configurable coordinator (V1 PostgreSQL part, plan 6.6): the Turn was
+// admitted on the coordinator's result route, real Pi declared the Stage
+// outcome through complete_stage, which succeeded exactly once with the
+// published outcome that ends the Attempt (Q5, Q28), and the coordinator
+// recorded the declaration on its activation and completed the Attempt in
+// its PostgreSQL repositories once it consumed the Turn's result.
+func (f *piWorkflowFixture) requireStageCompleted(t *testing.T, turn piGateTurn) {
+	t.Helper()
+	var route string
+	var intent json.RawMessage
+	if err := f.pool(t).QueryRow(f.ctx, `SELECT route, intent FROM agent_turn_requests WHERE agent_turn_id=$1`, turn.turnID).Scan(&route, &intent); err != nil {
+		t.Fatalf("read the Turn request of %s: %v", turn.turnID, err)
+	}
+	if route != string(coordinator.ResultRoute) {
+		t.Fatalf("Turn %s was admitted on route %s, want the configurable coordinator's %s", turn.turnID, route, coordinator.ResultRoute)
+	}
+	var declarations int
+	var outcome string
+	if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*), COALESCE(max(result->>'outcome'), '') FROM tool_invocations
+WHERE agent_turn_id=$1 AND tool_name='complete_stage' AND kind='MUTATION' AND state='SUCCEEDED'`, turn.turnID).Scan(&declarations, &outcome); err != nil || declarations != 1 || outcome != "published" {
+		t.Fatalf("complete_stage of Turn %s: succeeded %d times with outcome %q, err %v; want exactly one published declaration", turn.turnID, declarations, outcome, err)
+	}
+	declared, err := coordinator.DecodeTurn(intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := f.database.CoordinatorRepositories().WorkItems.Get(f.ctx, declared.WorkItem)
+	if err != nil {
+		t.Fatalf("read Work Item %s: %v", declared.WorkItem, err)
+	}
+	for _, attempt := range item.Attempts {
+		if attempt.Number != declared.Attempt {
+			continue
+		}
+		if attempt.State != repository.AttemptCompleted {
+			t.Fatalf("Attempt %d of Work Item %s = %s, want COMPLETED", attempt.Number, item.ID, attempt.State)
+		}
+		for _, activation := range attempt.Activations {
+			if activation.ID == declared.Activation && activation.Outcome == "published" && activation.OutcomeOperation != "" {
+				return
+			}
+		}
+		t.Fatalf("Attempt %d of Work Item %s records no published declaration on activation %s: %+v", attempt.Number, item.ID, declared.Activation, attempt.Activations)
+	}
+	t.Fatalf("Work Item %s has no Attempt %d", item.ID, declared.Attempt)
 }
 
 func (f *piWorkflowFixture) session(t *testing.T, participant testcoordinator.Participant) store.AgentSession {
