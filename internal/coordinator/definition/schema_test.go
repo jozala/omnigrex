@@ -113,7 +113,9 @@ func schemaCorpus() map[string]schemaCase {
 		"outcome actions":           {content: walkingSkeleton + "        actions: [{ omnigrex_event: proposal.published }]\n"},
 		"non-boolean ends_attempt":  {content: replace("ends_attempt: true", "ends_attempt: \"true\"")},
 		"event that nothing emits":  {content: replace("omnigrex_event: workflow.started", "omnigrex_event: proposal.published"), semantic: true},
-		"input no trigger provides": {content: replace("inputs: [issue]", "inputs: [change_proposal]"), semantic: true},
+		// No V1 trigger provides a Change Proposal, so the schema does not
+		// offer the input source either (C8).
+		"change_proposal input": {content: replace("inputs: [issue]", "inputs: [change_proposal]")},
 	}
 }
 
@@ -153,7 +155,8 @@ func TestSchemaAndValidatorFollowTheOutcomeKindRegistry(t *testing.T) {
 }
 
 // Every registered trigger kind is a member name of the schema, and no
-// unregistered trigger or action kind of the plan is.
+// unregistered trigger or action kind of the plan is. V1 registers no
+// action, so the schema offers no actions member (C8).
 func TestSchemaNamesExactlyTheRegisteredTriggersAndActions(t *testing.T) {
 	schema := generatedSchema(t)
 	members := map[string]bool{}
@@ -165,7 +168,7 @@ func TestSchemaNamesExactlyTheRegisteredTriggersAndActions(t *testing.T) {
 		}
 	})
 	registered := definition.Registered()
-	kinds := slices.Concat(registered.Triggers, registered.Actions)
+	kinds := slices.Clone(registered.Triggers)
 	for _, name := range kinds {
 		if !members[name] {
 			t.Errorf("registered kind %s is not in the schema", name)
@@ -176,8 +179,8 @@ func TestSchemaNamesExactlyTheRegisteredTriggersAndActions(t *testing.T) {
 			t.Errorf("the schema names %s, which no registry holds", name)
 		}
 	}
-	if members["actions"] != (len(registered.Actions) > 0) {
-		t.Errorf("the schema has an actions member %t with registered actions %q", members["actions"], registered.Actions)
+	if members["actions"] {
+		t.Error("the schema has an actions member, but V1 registers no action")
 	}
 }
 
@@ -197,7 +200,7 @@ func TestEveryRegisteredKindHasItsOwnFile(t *testing.T) {
 	}
 	registered := definition.Registered()
 	for registry, names := range map[string][]string{
-		"Stage kind": registered.StageKinds, "trigger": registered.Triggers, "action": registered.Actions, "outcome kind": registered.OutcomeKinds,
+		"Stage kind": registered.StageKinds, "trigger": registered.Triggers, "outcome kind": registered.OutcomeKinds,
 	} {
 		for _, name := range names {
 			if len(files[name]) != 1 {

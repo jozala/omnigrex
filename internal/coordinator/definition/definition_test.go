@@ -25,9 +25,11 @@ package definition_test
 //	// from, which is not part of the hashed content (Q8).
 //	func (Definition) Snapshot(sourceCommit string) (Snapshot, error)
 //	type Snapshot struct { SourceCommit string; Canonical []byte; Hash string }
-//	// Restore validates canonical snapshot content like Parse and returns
-//	// its Definition.
-//	func Restore(canonical []byte) (Definition, error)
+//	// Restore returns the Definition of stored snapshot content: it
+//	// verifies that hash is the content's and decodes it structurally, so
+//	// an in-flight Attempt keeps running when semantic rules tighten later
+//	// (review fix C10); semantic validation stays at load time.
+//	func Restore(hash string, canonical []byte) (Definition, error)
 //
 //	func (Stage) Name() string
 //	func (Stage) Profile() string
@@ -36,7 +38,9 @@ package definition_test
 //	// allowed to declare the outcome's kind (checked before any evidence is
 //	// read), and the kind's evidence contract must hold.
 //	func (Stage) Declare(ctx context.Context, actor role.ID, outcome string, evidence Evidence) (Declaration, error)
-//	type Declaration struct { Outcome, Kind string; EndsAttempt bool }
+//	// Head is the verified Change Proposal head of the evidence, for a
+//	// kind whose contract names one (review fix C3).
+//	type Declaration struct { Outcome, Kind, Head string; EndsAttempt bool }
 //	type Evidence interface {
 //		ChangeProposal(context.Context) (ChangeProposalEvidence, error)
 //	}
@@ -58,14 +62,17 @@ package definition_test
 //	// Load resolves the default branch once and reads every Definition and
 //	// every Agent Profile at that exact commit; any invalid file fails the
 //	// whole load (Q7), and an agent Stage must name an Agent Profile of the
-//	// same commit (Q19).
+//	// same commit (Q19) whose Role may declare every outcome kind of the
+//	// Stage (review fix C4).
 //	func (*Loader) Load(ctx context.Context, credential, owner, repository string) (Set, error)
 //	func (Set) CommitSHA() string
 //	func (Set) Names() []string // sorted
 //	func (Set) Definition(name string) (Definition, bool)
 //
 //	// Registered lists the sorted kind names of each registry (section 6.5).
-//	type Registries struct { StageKinds, Triggers, Actions, OutcomeKinds []string }
+//	type Registries struct { StageKinds, Triggers, OutcomeKinds []string }
+//	// V1 registers no action kind and keeps no action registry; the slice
+//	// that implements the first action adds it (review fix C8).
 //	func Registered() Registries
 //	// Schema generates the JSON Schema of version 1 from the registries.
 //	func Schema() ([]byte, error)
@@ -76,8 +83,9 @@ package definition_test
 // (kind and ends_attempt). V1 implements the agent Stage kind, the
 // omnigrex_event trigger subscribed to the built-in workflow.started event,
 // the change_proposal_published outcome kind, Stage instructions, and the
-// input sources issue and change_proposal; it implements no action. Anything
-// else is rejected, never ignored.
+// input source issue; it implements no action. The change_proposal input
+// source arrives with the first trigger that provides it (review fix C8).
+// Anything else is rejected, never ignored.
 
 import (
 	"context"
@@ -249,6 +257,7 @@ func TestParseRejectsConstructsV1DoesNotImplement(t *testing.T) {
 		"done outcome kind":                    stage("kind: change_proposal_published", "kind: done"),
 		"event that nothing emits":             stage("omnigrex_event: workflow.started", "omnigrex_event: proposal.published"),
 		"input that no trigger provides (Q17)": stage("inputs: [issue]", "inputs: [issue, change_proposal]"),
+		"change_proposal input (C8)":           stage("inputs: [issue]", "inputs: [change_proposal]"),
 	} {
 		_, err := definition.Parse(definitionX, []byte(content))
 		wantInvalid(t, name, err)
@@ -274,11 +283,10 @@ func TestRegistriesHoldOnlyWhatV1Implements(t *testing.T) {
 	want := definition.Registries{
 		StageKinds:   []string{"agent"},
 		Triggers:     []string{"omnigrex_event"},
-		Actions:      nil,
 		OutcomeKinds: []string{"change_proposal_published"},
 	}
 	if !equalNames(got.StageKinds, want.StageKinds) || !equalNames(got.Triggers, want.Triggers) ||
-		!equalNames(got.Actions, want.Actions) || !equalNames(got.OutcomeKinds, want.OutcomeKinds) {
+		!equalNames(got.OutcomeKinds, want.OutcomeKinds) {
 		t.Fatalf("Registered() = %+v, want %+v", got, want)
 	}
 }
@@ -328,7 +336,7 @@ func TestDeclarePublishedWithEvidenceEndsTheAttempt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Declare() error = %v", err)
 	}
-	if want := (definition.Declaration{Outcome: "published", Kind: "change_proposal_published", EndsAttempt: true}); declaration != want {
+	if want := (definition.Declaration{Outcome: "published", Kind: "change_proposal_published", Head: publishedHead, EndsAttempt: true}); declaration != want {
 		t.Errorf("Declare() = %+v, want %+v", declaration, want)
 	}
 	if source.reads == 0 {

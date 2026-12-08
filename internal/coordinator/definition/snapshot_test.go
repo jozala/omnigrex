@@ -105,7 +105,7 @@ func TestSnapshotNeedsASourceCommit(t *testing.T) {
 // default branch.
 func TestRestoreReturnsTheSnapshottedDefinition(t *testing.T) {
 	snapshot := snapshotOf(t, walkingSkeleton, commitA)
-	restored, err := definition.Restore(bytes.Clone(snapshot.Canonical))
+	restored, err := definition.Restore(snapshot.Hash, bytes.Clone(snapshot.Canonical))
 	if err != nil {
 		t.Fatalf("Restore() error = %v", err)
 	}
@@ -126,7 +126,14 @@ func TestRestoreReturnsTheSnapshottedDefinition(t *testing.T) {
 	}
 }
 
-func TestRestoreValidatesLikeParse(t *testing.T) {
+func contentHash(content []byte) string {
+	digest := sha256.Sum256(content)
+	return hex.EncodeToString(digest[:])
+}
+
+// Restore verifies the content hash and rejects content it cannot decode
+// into the Definition model: the stored snapshot is corrupt (C10).
+func TestRestoreRejectsContentItCannotDecode(t *testing.T) {
 	snapshot := snapshotOf(t, walkingSkeleton, commitA)
 	for name, content := range map[string][]byte{
 		"empty":          nil,
@@ -134,10 +141,47 @@ func TestRestoreValidatesLikeParse(t *testing.T) {
 		"not an object":  []byte(`[1]`),
 		"truncated":      snapshot.Canonical[:len(snapshot.Canonical)-1],
 		"unknown member": append(append([]byte(`{"unexpected":true,`), snapshot.Canonical[1:len(snapshot.Canonical)-1]...), '}'),
-		"unimplemented":  bytes.Replace(snapshot.Canonical, []byte("change_proposal_published"), []byte("review_approved"), 1),
+		"unregistered":   bytes.Replace(snapshot.Canonical, []byte("change_proposal_published"), []byte("review_approved"), 1),
+		"no Workflow":    bytes.Replace(snapshot.Canonical, []byte(`"name":"x"`), []byte(`"name":""`), 1),
 	} {
-		if _, err := definition.Restore(content); !errors.Is(err, definition.ErrInvalidDefinition) {
+		if _, err := definition.Restore(contentHash(content), content); !errors.Is(err, definition.ErrInvalidDefinition) {
 			t.Errorf("%s: Restore() error = %v, want ErrInvalidDefinition", name, err)
 		}
+	}
+	for name, hash := range map[string]string{
+		"another content's hash": snapshotOf(t, strings.Replace(walkingSkeleton, "Implement the Issue", "Implement it", 1), commitA).Hash,
+		"uppercase hash":         strings.ToUpper(snapshot.Hash),
+		"no hash":                "",
+	} {
+		if _, err := definition.Restore(hash, snapshot.Canonical); !errors.Is(err, definition.ErrInvalidDefinition) {
+			t.Errorf("%s: Restore() error = %v, want ErrInvalidDefinition", name, err)
+		}
+	}
+}
+
+// A snapshot that load-time rules reject today, such as one stored before a
+// rule tightened, still restores: an in-flight Attempt keeps running on the
+// Definition it started with (Q8, C10). Here its Stage subscribes to an
+// event that nothing emits, which Parse rejects.
+func TestRestoreKeepsASnapshotThatLaterRulesReject(t *testing.T) {
+	snapshot := snapshotOf(t, walkingSkeleton, commitA)
+	tightened := bytes.Replace(snapshot.Canonical, []byte(`"workflow.started"`), []byte(`"proposal.published"`), 1)
+	if bytes.Equal(tightened, snapshot.Canonical) {
+		t.Fatalf("the canonical content %s names no workflow.started event", snapshot.Canonical)
+	}
+	if _, err := definition.Parse(definitionX, []byte(strings.Replace(walkingSkeleton, "workflow.started", "proposal.published", 1))); !errors.Is(err, definition.ErrInvalidDefinition) {
+		t.Fatalf("Parse() of the same Definition error = %v, want ErrInvalidDefinition", err)
+	}
+	restored, err := definition.Restore(contentHash(tightened), tightened)
+	if err != nil {
+		t.Fatalf("Restore() error = %v", err)
+	}
+	stage, found := restored.Stage("development")
+	if !found || stage.Profile() != "developer" {
+		t.Fatalf("restored Stage(development) = (%+v, %t)", stage, found)
+	}
+	source := &evidence{proposal: definition.ChangeProposalEvidence{Associated: true, Open: true, Head: publishedHead, PublishedHead: publishedHead}}
+	if declaration, err := stage.Declare(t.Context(), role.Developer, "published", source); err != nil || !declaration.EndsAttempt {
+		t.Fatalf("restored Declare() = (%+v, %v), want the published outcome that ends the Attempt", declaration, err)
 	}
 }

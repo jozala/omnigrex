@@ -64,6 +64,13 @@
 //		Participant        string // the Participant ID of an agent Stage
 //		TurnRequestID      string
 //		Outcome            string // the outcome it ended with, if any
+//		// The declaration recorded with Outcome (review fix C3): the
+//		// verified Change Proposal head of its evidence, if its kind has
+//		// one, the declared bounded summary, and the complete_stage
+//		// operation that declared it. All are empty without an Outcome,
+//		// the summary and operation are required with one, and a recorded
+//		// declaration never changes.
+//		OutcomeHead, OutcomeSummary, OutcomeOperation string
 //	}
 //	// Participant is the one Participant of the Work Item's Workflow for an
 //	// Agent Profile, with its Agent Session (Q22).
@@ -80,6 +87,11 @@
 //		// returns it at the next revision; a stale revision is ErrStale and
 //		// a change that breaks an invariant of the aggregate is ErrInvalid.
 //		Save(ctx context.Context, item WorkItem) (WorkItem, error)
+//		// SaveFenced is Save while fence, a live Turn execution's
+//		// authority, still validates (review fix C2). The fence is
+//		// validated atomically with the write: a fence that does not
+//		// validate stores nothing and its error is returned.
+//		SaveFenced(ctx context.Context, item WorkItem, fence execution.AuthorityFence) (WorkItem, error)
 //	}
 //
 // Implementations may add fields and methods; the suite only relies on these.
@@ -100,6 +112,7 @@ import (
 	"testing"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
 // Open returns empty repositories of the implementation under test, released
@@ -308,16 +321,26 @@ func RunWorkItems(t *testing.T, open Open) {
 		}
 		wantWorkItem(t, "Get() after Save()", got, want)
 
+		// The active activation records its declaration.
+		declare(&got.Attempts[0].Activations[0])
+		recorded, err := repositories.WorkItems.Save(t.Context(), got)
+		if err != nil {
+			t.Fatalf("Save() of the declaration error = %v", err)
+		}
+		want = got
+		want.Revision = 3
+		wantWorkItem(t, "Save() of the declaration", recorded, want)
+
 		// The activation ends with its outcome and the Attempt completes.
+		got = recorded
 		got.Attempts[0].Activations[0].State = repository.ActivationEnded
-		got.Attempts[0].Activations[0].Outcome = "published"
 		got.Attempts[0].State = repository.AttemptCompleted
 		completed, err := repositories.WorkItems.Save(t.Context(), got)
 		if err != nil {
 			t.Fatalf("Save() of the completed Attempt error = %v", err)
 		}
 		want = got
-		want.Revision = 3
+		want.Revision = 4
 		wantWorkItem(t, "Save() of the completed Attempt", completed, want)
 	})
 	t.Run("SaveRejectsAStaleRevision", func(t *testing.T) {
@@ -469,6 +492,34 @@ func runWorkItemInvariants(t *testing.T, open Open) {
 			item.Attempts[0].Activations[0].State = repository.ActivationActive
 		}},
 		{"EndedActivationKeepsItsOutcome", endedActivation, func(item *repository.WorkItem) { item.Attempts[0].Activations[0].Outcome = "blocked" }},
+		// A declaration is recorded whole, with its verified head, summary,
+		// and operation, and never changes once recorded (C2, C3).
+		{"OutcomeNeedsItsOperation", activeAttempt, func(item *repository.WorkItem) {
+			declare(&item.Attempts[0].Activations[0])
+			item.Attempts[0].Activations[0].OutcomeOperation = ""
+		}},
+		{"OutcomeNeedsItsSummary", activeAttempt, func(item *repository.WorkItem) {
+			declare(&item.Attempts[0].Activations[0])
+			item.Attempts[0].Activations[0].OutcomeSummary = ""
+		}},
+		{"DeclarationDetailsNeedAnOutcome", activeAttempt, func(item *repository.WorkItem) {
+			declare(&item.Attempts[0].Activations[0])
+			item.Attempts[0].Activations[0].Outcome = ""
+		}},
+		{"RecordedOutcomeIsImmutable", declaredOutcome, func(item *repository.WorkItem) { item.Attempts[0].Activations[0].Outcome = "opened" }},
+		{"RecordedOutcomeHeadIsImmutable", declaredOutcome, func(item *repository.WorkItem) {
+			item.Attempts[0].Activations[0].OutcomeHead = "dddddddddddddddddddddddddddddddddddddddd"
+		}},
+		{"RecordedOutcomeSummaryIsImmutable", declaredOutcome, func(item *repository.WorkItem) {
+			item.Attempts[0].Activations[0].OutcomeSummary = "Something else."
+		}},
+		{"RecordedOutcomeOperationIsImmutable", declaredOutcome, func(item *repository.WorkItem) {
+			item.Attempts[0].Activations[0].OutcomeOperation = "operation-2"
+		}},
+		{"RecordedDeclarationIsNeverCleared", declaredOutcome, func(item *repository.WorkItem) {
+			activation := &item.Attempts[0].Activations[0]
+			activation.Outcome, activation.OutcomeHead, activation.OutcomeSummary, activation.OutcomeOperation = "", "", "", ""
+		}},
 		// One Participant per (Workflow, Agent Profile), whose Agent Session
 		// never changes (Q22).
 		{"OneParticipantPerProfile", activeAttempt, func(item *repository.WorkItem) {
@@ -502,6 +553,7 @@ func runWorkItemInvariants(t *testing.T, open Open) {
 			wantWorkItem(t, "Get() after a rejected Save()", got, before)
 		})
 	}
+	runFencedSaves(t, open)
 	// The positive counterparts: a new Attempt may start after a completed
 	// one, keeping the Participants and their Sessions across Attempts (Q22).
 	t.Run("SaveAcceptsANewAttemptAfterACompletedOne", func(t *testing.T) {
@@ -617,8 +669,24 @@ func activeAttempt(repositories repository.Repositories, t *testing.T, item repo
 func endedActivation(repositories repository.Repositories, t *testing.T, item repository.WorkItem) repository.WorkItem {
 	item = activeAttempt(repositories, t, item)
 	item.Attempts[0].Activations[0].State = repository.ActivationEnded
-	item.Attempts[0].Activations[0].Outcome = "published"
+	declare(&item.Attempts[0].Activations[0])
 	return saved(t, repositories, item)
+}
+
+// declaredOutcome stores Attempt 1, active, whose active activation recorded
+// the declaration of the outcome published.
+func declaredOutcome(repositories repository.Repositories, t *testing.T, item repository.WorkItem) repository.WorkItem {
+	item = activeAttempt(repositories, t, item)
+	declare(&item.Attempts[0].Activations[0])
+	return saved(t, repositories, item)
+}
+
+// declare records the declaration of the outcome published on activation.
+func declare(activation *repository.Activation) {
+	activation.Outcome = "published"
+	activation.OutcomeHead = "cccccccccccccccccccccccccccccccccccccccc"
+	activation.OutcomeSummary = "Added the greeting."
+	activation.OutcomeOperation = "operation-1"
 }
 
 // completedAttempt stores Attempt 1, completed after its activation ended.
@@ -687,4 +755,91 @@ func equalOrEmpty[T any](got, want []T) bool {
 		}
 	}
 	return true
+}
+
+// fence is a Turn execution's authority whose validation the test controls
+// and counts.
+type fence struct {
+	mutex       sync.Mutex
+	err         error
+	validations int
+}
+
+func (fence *fence) Authority() execution.TurnAuthority {
+	return execution.TurnAuthority{Key: execution.Key{AssignmentID: "participant-developer", AgentSessionID: "session-developer", AgentTurnID: "turn-1", ExecutionEpoch: 1}}
+}
+
+func (fence *fence) Validate(context.Context) error {
+	fence.mutex.Lock()
+	defer fence.mutex.Unlock()
+	fence.validations++
+	return fence.err
+}
+
+func (fence *fence) validated() int {
+	fence.mutex.Lock()
+	defer fence.mutex.Unlock()
+	return fence.validations
+}
+
+// runFencedSaves checks SaveFenced: a write fenced by a live execution's
+// authority, which an execution that lost its lease can no longer make
+// (review fix C2).
+func runFencedSaves(t *testing.T, open Open) {
+	t.Run("SaveFencedStoresWhileTheFenceHolds", func(t *testing.T) {
+		repositories := open(t)
+		item := activeAttempt(repositories, t, create(t, repositories, "work-item-1"))
+		declare(&item.Attempts[0].Activations[0])
+		live := &fence{}
+		stored, err := repositories.WorkItems.SaveFenced(t.Context(), item, live)
+		if err != nil {
+			t.Fatalf("SaveFenced() error = %v", err)
+		}
+		want := item
+		want.Revision = item.Revision + 1
+		wantWorkItem(t, "SaveFenced()", stored, want)
+		if live.validated() == 0 {
+			t.Error("SaveFenced() stored without validating the fence")
+		}
+		got, err := repositories.WorkItems.Get(t.Context(), item.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantWorkItem(t, "Get() after SaveFenced()", got, want)
+	})
+	t.Run("SaveFencedStoresNothingOnceTheFenceIsLost", func(t *testing.T) {
+		repositories := open(t)
+		item := activeAttempt(repositories, t, create(t, repositories, "work-item-1"))
+		before := cloneWorkItem(item)
+		declare(&item.Attempts[0].Activations[0])
+		lost := &fence{err: fmt.Errorf("lease expired: %w", execution.ErrAuthorityLost)}
+		if _, err := repositories.WorkItems.SaveFenced(t.Context(), item, lost); !errors.Is(err, execution.ErrAuthorityLost) {
+			t.Fatalf("SaveFenced() error = %v, want the fence's ErrAuthorityLost", err)
+		}
+		got, err := repositories.WorkItems.Get(t.Context(), item.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantWorkItem(t, "Get() after a fenced-out SaveFenced()", got, before)
+	})
+	t.Run("SaveFencedKeepsTheRulesOfSave", func(t *testing.T) {
+		repositories := open(t)
+		item := activeAttempt(repositories, t, create(t, repositories, "work-item-1"))
+		stale := cloneWorkItem(item)
+		stale.Revision--
+		declare(&stale.Attempts[0].Activations[0])
+		if _, err := repositories.WorkItems.SaveFenced(t.Context(), stale, &fence{}); !errors.Is(err, repository.ErrStale) {
+			t.Errorf("SaveFenced() of a stale revision error = %v, want ErrStale", err)
+		}
+		invalid := cloneWorkItem(item)
+		invalid.Attempts[0].Activations[0].Outcome = "published"
+		if _, err := repositories.WorkItems.SaveFenced(t.Context(), invalid, &fence{}); !errors.Is(err, repository.ErrInvalid) {
+			t.Errorf("SaveFenced() of a declaration without its operation error = %v, want ErrInvalid", err)
+		}
+		got, err := repositories.WorkItems.Get(t.Context(), item.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantWorkItem(t, "Get() after rejected SaveFenced()", got, item)
+	})
 }

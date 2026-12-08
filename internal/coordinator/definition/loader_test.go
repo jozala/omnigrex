@@ -240,3 +240,27 @@ func TestLoaderAcceptsARepositoryWithoutDefinitions(t *testing.T) {
 		t.Fatalf("Load() = (%q at %s), want no Definitions at %s", set.Names(), set.CommitSHA(), commitA)
 	}
 }
+
+// An agent Stage whose bound Agent Profile serves a Role that may not
+// declare one of the Stage's outcome kinds can never complete: the
+// Definition fails validation at load time, before any Attempt starts
+// (review fix C4, Q18, Q19). The same Stage bound to a Developer Profile is
+// the control.
+func TestLoaderRejectsAStageWhoseProfileMayNotDeclareItsOutcomes(t *testing.T) {
+	boundToReviewer := strings.Replace(walkingSkeleton, "profile: developer", "profile: reviewer", 1)
+	_, err := load(newFakeSource(map[string]map[string]string{commitA: repositoryFiles(map[string]string{definitionX: boundToReviewer})}, commitA))
+	wantInvalid(t, "change_proposal_published bound to a Reviewer Profile", err)
+	if err != nil {
+		for _, named := range []string{"development", "reviewer", "change_proposal_published"} {
+			if !strings.Contains(err.Error(), named) {
+				t.Errorf("Load() error %q does not name %s", err, named)
+			}
+		}
+	}
+
+	files := repositoryFiles(map[string]string{definitionX: strings.Replace(walkingSkeleton, "profile: developer", "profile: implementer", 1)})
+	files[".omnigrex/team/implementer.md"] = implementer
+	if _, err := load(newFakeSource(map[string]map[string]string{commitA: files}, commitA)); err != nil {
+		t.Errorf("Load() of a Stage bound to another Developer Profile error = %v", err)
+	}
+}
