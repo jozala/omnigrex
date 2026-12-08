@@ -21,7 +21,7 @@ Profile integers are YAML integers, not quoted numeric strings; `unlimited` is t
 The finite implementation bound is 2147483647, representable on 32-bit Go and exactly in JavaScript.
 
 Selecting the Profile and resolving its budget against the operator fallback belong to the coordinator that admits a Turn.
-The configurable coordinator that does this is not available on this branch: startup validates `OMNIGREX_AGENT_MAX_STEPS`, but nothing consumes it yet, and no Turn is admitted.
+The configurable coordinator resolves the budget of the Stage's Agent Profile, at the Attempt's commit, when it requests the Turn, and fixes it in the Turn request.
 The execution platform launches a Turn with the budget fixed in its Turn configuration; a queued or running Turn never rereads checkout configuration or recomputes against a changed fallback.
 Session Continuation receives a fresh counter at the next admitted prompt, regardless of prior history.
 History Replay is metadata presentation and never reconstructs a live budget.

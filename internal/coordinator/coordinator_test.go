@@ -60,6 +60,8 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/session"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
+	"github.com/jozala/omnigrex/internal/stepbudget"
+	"github.com/jozala/omnigrex/internal/turnconfig"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
@@ -899,3 +901,55 @@ func TestLaunchUsesTheAgentProfileOfTheAttemptsSourceCommit(t *testing.T) {
 }
 
 var _ repository.Repositories = repositorymemory.New()
+
+// The step budget of a Turn is its Agent Profile's max_steps, or the
+// operator's fallback when the Profile omits it. It is resolved when the
+// Turn is requested and fixed in the request, so the Turn launches with it.
+func TestTheStepBudgetIsTheProfilesOrTheOperatorFallback(t *testing.T) {
+	fallback, err := stepbudget.Parse("7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		profile string
+		want    string
+	}{
+		"the Profile omits max_steps": {profile: developerProfile, want: "7"},
+		"the Profile sets max_steps":  {profile: strings.Replace(developerProfile, "model: scripted/agent\n", "model: scripted/agent\nmax_steps: 3\n", 1), want: "3"},
+		"the Profile is unlimited":    {profile: strings.Replace(developerProfile, "model: scripted/agent\n", "model: scripted/agent\nmax_steps: unlimited\n", 1), want: "unlimited"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			if tc.profile != developerProfile {
+				if _, err := h.github.CommitDefaultBranch(h.maintainer, map[string]string{".omnigrex/team/developer.md": tc.profile}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			config := h.config
+			config.StepBudget = fallback
+			if h.coordinator, err = coordinator.New(config); err != nil {
+				t.Fatal(err)
+			}
+			request := h.bind(h.openIssue())
+			turn, err := coordinator.DecodeTurn(request.Intent)
+			if err != nil || turn.StepBudget.String() != tc.want {
+				t.Fatalf("requested step budget = %s, %v, want %s", turn.StepBudget, err, tc.want)
+			}
+			application, err := h.coordinator.BindTurn(h.claimed(request))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := application.Prerequisites(context.Background(), func(string) {}); err != nil {
+				t.Fatal(err)
+			}
+			intent, err := application.Launch(context.Background())
+			if err != nil {
+				t.Fatalf("Launch() error = %v", err)
+			}
+			var configuration turnconfig.Configuration
+			if err := json.Unmarshal(intent.TurnConfiguration, &configuration); err != nil || configuration.StepBudget == nil || configuration.StepBudget.String() != tc.want {
+				t.Errorf("launched Turn configuration = %s, %v, want the step budget %s", intent.TurnConfiguration, err, tc.want)
+			}
+		})
+	}
+}

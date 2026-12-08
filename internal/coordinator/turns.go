@@ -23,13 +23,17 @@ import (
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/runtime/session"
 	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
+	"github.com/jozala/omnigrex/internal/stepbudget"
+	"github.com/jozala/omnigrex/internal/turnconfig"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
 // Turn is the logical intent of one agent Stage Turn request: references to
 // the Work Item, its Attempt and activation, the Stage with its Agent
-// Profile and Role, and the Stage's input sources. Every content the Turn
-// launches with is read from these references at launch.
+// Profile and Role, the Stage's input sources, and the step budget resolved
+// when the Turn was requested. Every content the Turn launches with is read
+// from these references at launch; the budget is fixed in the request, so a
+// changed operator fallback never changes an admitted Turn.
 type Turn struct {
 	WorkItem   string     `json:"work_item"`
 	Workflow   string     `json:"workflow"`
@@ -41,6 +45,9 @@ type Turn struct {
 	Repository Repository `json:"repository"`
 	Issue      Issue      `json:"issue"`
 	Inputs     []string   `json:"inputs"`
+	// StepBudget is the Agent Profile's max_steps, or the operator's
+	// fallback when the Profile omits it.
+	StepBudget stepbudget.Limit `json:"step_budget"`
 }
 
 // DecodeTurn decodes the intent of a Turn request the coordinator submitted.
@@ -156,6 +163,7 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 		WorkItem: item.ID, Workflow: item.Workflow, Attempt: attempt.Number, Activation: state.activation.ID,
 		Stage: state.stage.Name(), Profile: string(profile.Name()), Role: profile.Role(),
 		Repository: reference.Repository, Issue: reference.Issue, Inputs: state.stage.Inputs(),
+		StepBudget: stepbudget.Resolve(profile.MaxSteps(), coordinator.config.StepBudget),
 	})
 	if err != nil {
 		return err
@@ -270,12 +278,17 @@ func (application *application) Launch(ctx context.Context) (turnexecution.Launc
 	if profile.Role() != turn.Role {
 		return turnexecution.LaunchIntent{}, fmt.Errorf("%w: the Agent Profile %s no longer serves Role %s", turnexecution.ErrRuntimeBinding, turn.Profile, turn.Role)
 	}
+	budget := turn.StepBudget
+	configuration, err := json.Marshal(turnconfig.Configuration{StepBudget: &budget})
+	if err != nil {
+		return turnexecution.LaunchIntent{}, err
+	}
 	application.mutex.Lock()
 	application.launch = &launchState{profile: profile, policy: policy, stage: state.stage}
 	application.mutex.Unlock()
 	return turnexecution.LaunchIntent{
 		Key: application.claimed.Key, Runtime: application.claimed.Runtime, SessionRuntime: application.claimed.Runtime,
-		Session: record, DiscardWorkspace: policy.DiscardWorkspace, Hooks: hooks{application: application},
+		Session: record, TurnConfiguration: configuration, DiscardWorkspace: policy.DiscardWorkspace, Hooks: hooks{application: application},
 	}, nil
 }
 

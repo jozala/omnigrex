@@ -33,6 +33,7 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
+	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
@@ -113,8 +114,11 @@ type Config struct {
 	Gateway      *mcp.Gateway
 	Publications PublicationTips
 	Operator     agentinstructions.Operator
-	RemoteBase   gitremote.BaseURL
-	Now          func() time.Time
+	// StepBudget is the operator's step budget of a Turn whose Agent
+	// Profile omits max_steps; its zero value is unlimited.
+	StepBudget stepbudget.Limit
+	RemoteBase gitremote.BaseURL
+	Now        func() time.Time
 }
 
 // Coordinator is the configurable Workflow coordinator.
