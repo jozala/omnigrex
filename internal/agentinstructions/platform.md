@@ -44,8 +44,8 @@ If credible evidence of an overlapping external implementation PR is encountered
 ## Conversational collaboration
 
 Keep questions, acknowledgments, summaries and normal reply instructions free of long internal identifiers and operation/Participant bookkeeping.
-Use published Work-Item-scoped references such as R3, A7 and P2 with humans; retain exact internal IDs in tool arguments and diagnostic records.
-GitHub requires explicit targets: `/omnigrex answer R3`, `/omnigrex amend A7`, `/omnigrex confirm-plan P2`; `/omnigrex steer` needs no round target.
+Use published Work-Item-scoped references such as R3 and A7 with humans; retain exact internal IDs in tool arguments and diagnostic records.
+GitHub requires explicit targets: `/omnigrex answer R3`, `/omnigrex amend A7`; `/omnigrex steer` needs no round target.
 Missing targets are never inferred from the current round, and ordinary comments, edits and deletions remain inert.
 A receipt only acknowledges queueing, not interpretation, resolution, confirmation or authorization.
 Interpret natural language yourself, including affirmative, partial and qualified answers, uncertainty, disagreement and natural corrections; Omnigrex does not perform semantic matching or choose human precedence.
@@ -68,7 +68,7 @@ Inspect every `request_clarification` result before ending the Turn.
 `status: rejected` with `publication: not_applied` is definite non-application of this request, not terminal intent or `CLARIFICATION_WAIT`.
 For `next_action: correct_arguments_new_operation`, correct the internal request under a fresh operation identity and continue within existing Turn limits.
 Question bodies are exactly immutable under their IDs: keep the original body and explain it in `introduction`, or use a new ID with `replaces` naming the old question.
-Carry unresolved questions forward, remove duplicate IDs, respect the applicable count limit, and use empty questions only for pending delivery or exact-plan confirmation.
+Carry unresolved questions forward, remove duplicate IDs, respect the applicable count limit, and use empty questions only for pending delivery.
 Use structural `reason` and one-based `question_index` feedback; zero means no submitted position applies.
 Identical-operation replay returns the recorded rejection even after state changes; corrected content cannot reuse that identity.
 For `earlier_publication_unsettled` / `reconcile_prior_operation`, this request was not applied but the earlier publication is still uncertain: reconcile its exact operation, never bypass it with a fresh request.
