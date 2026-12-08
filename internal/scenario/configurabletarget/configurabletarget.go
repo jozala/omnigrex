@@ -5,11 +5,13 @@
 // MemoryObserved composes the coordinator with the memory repositories
 // (internal/coordinator/repository/memory) behind internal/scenario/memorytarget:
 // the real webhook Handler, the real generic MCP gateway with the GitHub
-// group and the generic complete_stage tool, and the turnexecution memory
-// bindings. The coordinator receives normalized events as the
-// webhook.Coordinator of the real webhook Processor, which claims the memory
-// target's deliveries from an in-memory inbox (intake.go). Its Omnigrex Apps
-// are scenario.DeveloperApp and scenario.ReviewerApp.
+// group, the generic complete_stage tool, and the clarification group, and
+// the turnexecution memory bindings. The coordinator receives normalized
+// events as the webhook.Coordinator of the real webhook Processor, which
+// claims the memory target's deliveries from an in-memory inbox (intake.go)
+// and admits human answers on the Issue through the real
+// webhook.IssueCollaboration into the Work Item collaboration. Its Omnigrex
+// Apps are scenario.DeveloperApp and scenario.ReviewerApp.
 //
 // NewAdapter composes the same coordinator over the ports of any execution
 // platform, so the PostgreSQL target (internal/scenario/postgrestarget) runs
@@ -20,6 +22,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -53,10 +58,10 @@ func Policies() (role.PolicyCatalog, error) {
 }
 
 // Capabilities composes the coordinator's own tools over the GitHub
-// capability provider of a target: complete_stage.
+// capability provider of a target: complete_stage and the clarification
+// group (coordinator.Tools).
 func Capabilities(github *mcpgithub.Provider) ([]mcp.Capability, error) {
-	capability, err := completestage.New(github)
-	return []mcp.Capability{capability}, err
+	return coordinator.Tools(github)
 }
 
 // MemoryObserved returns the memory target of the configurable coordinator
@@ -153,13 +158,30 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 		return nil, err
 	}
 	processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
-		Coordinator: built, ClaimOwner: "scenario-webhook-processor",
+		Coordinator: built, Collaboration: Collaboration(platform.Repositories.Collaboration, platform.GitHub, platform.Credential),
+		ClaimOwner:    "scenario-webhook-processor",
 		LeaseDuration: 10 * time.Minute, IdlePollInterval: time.Second, RetryDelay: time.Second,
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &Adapter{coordinator: built, processor: processor}, nil
+}
+
+// Collaboration is the human answer intake of a target: the real
+// webhook.IssueCollaboration over the Work Item collaboration of store, which
+// checks the answering actor's permission and publishes each receipt with the
+// Developer App's credential that credential mints.
+func Collaboration(store webhook.CollaborationStore, github *githubapi.APIClient, credential func(ctx context.Context, app string) (string, error)) *webhook.IssueCollaboration {
+	return &webhook.IssueCollaboration{Store: store, API: github, Credentials: developerCredentials(credential)}
+}
+
+// developerCredentials mints the Developer App's credential of every
+// repository.
+type developerCredentials func(ctx context.Context, app string) (string, error)
+
+func (credential developerCredentials) RepositoryCredential(ctx context.Context, _, _ string) (string, error) {
+	return credential(ctx, scenario.DeveloperApp)
 }
 
 // Coordinator is the composed coordinator.
@@ -185,7 +207,7 @@ type target struct {
 }
 
 func newTarget(ports memorytarget.Ports, repositories repository.Repositories, observed *Intake) (*target, error) {
-	deliveries := &intake{claims: map[string]webhook.Claim{}}
+	deliveries := &intake{now: ports.Now, claims: map[string]webhook.Claim{}}
 	adapter, err := NewAdapter(Platform{
 		Repositories: repositories, Inbox: deliveries,
 		Sessions: &sessions{ports: ports, provisioned: map[string]string{}},
@@ -214,7 +236,8 @@ func (target *target) Bind(claimed memory.Execution) (turnexecution.TurnApplicat
 // Admission describes an accepted Turn request: the Stage's Agent Profile
 // and its Role, the Stage, and the Stage's inputs in their Definition order:
 // the Issue, the Change Proposal at the head the Turn works on, and the
-// triggering event with its source Stage and revision.
+// triggering event with its source Stage and revision; then the answers that
+// a continued Turn's request delivers, by the answering Issue comment.
 func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.Admission, error) {
 	turn, err := coordinator.DecodeTurn(request.Intent)
 	if err != nil {
@@ -233,6 +256,13 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 			return scenario.Admission{}, fmt.Errorf("the Turn request has no input %s", input)
 		}
 	}
+	for _, answer := range turn.Answers {
+		comment, err := strconv.ParseInt(answer.Source, 10, 64)
+		if err != nil {
+			return scenario.Admission{}, fmt.Errorf("the answer %s has no Issue comment source: %w", answer.Reference, err)
+		}
+		admission.Inputs = append(admission.Inputs, scenario.AnswerInput(comment))
+	}
 	return admission, nil
 }
 
@@ -241,9 +271,12 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 var reviewEvents = map[string]string{baseline.OutcomeApproved: "APPROVE", baseline.OutcomeChangesRequested: "REQUEST_CHANGES"}
 
 // Intents binds the portable intents to the coordinator's tools, each call
-// with a fresh operation id.
+// with a fresh operation id. Finish with the portable needs_input outcome
+// asks its summary as the one question of a clarification round before it
+// declares; AssessInput assesses every human input that the Turn's prompt
+// delivers and resolves the questions of the rounds they answer.
 func (adapter *Adapter) Intents() scriptedagent.Binding {
-	return func(_ scriptedagent.Turn, intent scriptedagent.Intent) ([]scriptedagent.ToolCall, error) {
+	return func(turn scriptedagent.Turn, intent scriptedagent.Intent) ([]scriptedagent.ToolCall, error) {
 		switch intent.Kind {
 		case scriptedagent.KindComment:
 			return []scriptedagent.ToolCall{adapter.call(mcp.ToolCommentOnIssue, map[string]any{"body": intent.Body})}, nil
@@ -259,13 +292,56 @@ func (adapter *Adapter) Intents() scriptedagent.Binding {
 			if event, verdict := reviewEvents[intent.Outcome]; verdict {
 				return []scriptedagent.ToolCall{adapter.call(mcp.ToolSubmitReview, map[string]any{"event": event, "body": intent.Summary}), declare}, nil
 			}
+			if intent.Outcome == baseline.OutcomeNeedsInput {
+				questions := []any{map[string]any{"id": "question-1", "body": intent.Summary}}
+				return []scriptedagent.ToolCall{adapter.call(mcp.ToolRequestClarification, map[string]any{"questions": questions}), declare}, nil
+			}
 			return []scriptedagent.ToolCall{declare}, nil
+		case scriptedagent.KindAssessInput:
+			return adapter.assess(turn.Prompt, intent.Body)
 		case scriptedagent.KindDeclare:
 			return []scriptedagent.ToolCall{adapter.call(completestage.ToolName, map[string]any{"outcome": intent.Outcome, "summary": intent.Summary})}, nil
 		default:
 			return nil, fmt.Errorf("the configurable coordinator binds no %s intent", intent.Kind)
 		}
 	}
+}
+
+// deliveredInput is one human input line of a Turn's prompt: the input's
+// ID, and the ID and questions of the round it answers.
+var deliveredInput = regexp.MustCompile(`(?m)^- Human input \S+ \(id (\S+)\) answers round \S+ \(id (\S+), questions ([^)]+)\)\.$`)
+
+// assess binds AssessInput: one assess_human_input of every human input the
+// prompt delivers, each changing the Turn's understanding with explanation,
+// and one resolve_clarification of each answered round, whose every question
+// the round's answers resolve.
+func (adapter *Adapter) assess(prompt, explanation string) ([]scriptedagent.ToolCall, error) {
+	matches := deliveredInput.FindAllStringSubmatch(prompt, -1)
+	if len(matches) == 0 {
+		return nil, errors.New("the Turn's prompt delivers no human input to assess")
+	}
+	var assessments []any
+	var rounds []string
+	answers := map[string][]any{}
+	questions := map[string][]string{}
+	for _, match := range matches {
+		input, round := match[1], match[2]
+		assessments = append(assessments, map[string]any{"input_id": input, "evidence_ids": []any{input}, "disposition": "changed", "explanation": explanation})
+		if _, seen := questions[round]; !seen {
+			rounds = append(rounds, round)
+			questions[round] = strings.Split(match[3], ", ")
+		}
+		answers[round] = append(answers[round], input)
+	}
+	calls := []scriptedagent.ToolCall{adapter.call(mcp.ToolAssessHumanInput, map[string]any{"assessments": assessments})}
+	for _, round := range rounds {
+		var resolutions []any
+		for _, question := range questions[round] {
+			resolutions = append(resolutions, map[string]any{"question_id": question, "response_ids": answers[round], "explanation": explanation})
+		}
+		calls = append(calls, adapter.call(mcp.ToolResolveClarification, map[string]any{"round_id": round, "resolutions": resolutions}))
+	}
+	return calls, nil
 }
 
 func (adapter *Adapter) call(tool string, arguments map[string]any) scriptedagent.ToolCall {

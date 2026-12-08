@@ -221,9 +221,7 @@ func (target *target) processDelivery(ctx context.Context) (bool, error) {
 	if !found {
 		return false, nil
 	}
-	if err := target.coordinator.HandleDelivery(ctx, webhook.Delivery{
-		DeliveryID: delivery.DeliveryID, EventName: delivery.EventName, Action: delivery.Action, Payload: delivery.Payload,
-	}); err != nil {
+	if err := target.coordinator.HandleDelivery(ctx, delivery); err != nil {
 		return true, fmt.Errorf("memorytarget: coordinator delivery %s (%s.%s): %w", delivery.DeliveryID, delivery.EventName, delivery.Action, err)
 	}
 	return true, nil
