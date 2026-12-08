@@ -1,9 +1,6 @@
 package webhook
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
 func TestCollaborationCommandRecognition(t *testing.T) {
 	for _, body := range []string{"ordinary", "> /omnigrex answer R1\nQuoted", "```\n/omnigrex steer\n```", "    /omnigrex steer\nCode", "\t/omnigrex steer\nCode", "text\n/omnigrex steer\nLater"} {
@@ -29,29 +26,22 @@ func TestCollaborationCommandRecognition(t *testing.T) {
 	}
 }
 
-func TestImplementationCommandsRequireExactUnqualifiedConsent(t *testing.T) {
-	for _, kind := range []string{"implement", "withdraw-implementation"} {
-		for _, body := range []string{"/omnigrex " + kind + " P2", "\n/omnigrex " + kind + " P2\n \n"} {
-			c, ok := ParseCollaborationCommand("issue_comment", "created", body)
-			if !ok || c.Kind != kind || c.Target != "P2" || strings.TrimSpace(c.Body) != "" {
-				t.Fatal(c, ok)
-			}
+// Phase-two V6, carry-over 1 (Q26): planning is deleted, so the planning
+// commands are no longer collaboration commands. A first-line /omnigrex
+// confirm-plan, implement, or withdraw-implementation is an invalid command,
+// never an answer, a steer, or a consent, while answer, amend, and steer
+// keep their meaning.
+func TestPlanningCommandsAreNotCollaborationCommands(t *testing.T) {
+	for _, body := range []string{"/omnigrex confirm-plan P2", "/omnigrex implement P2", "/omnigrex withdraw-implementation P2", "/omnigrex implement P2 But use PostgreSQL", "\n/omnigrex withdraw-implementation P2\nBecause"} {
+		command, ok := ParseCollaborationCommand("issue_comment", "created", body)
+		if !ok || command.Kind != "invalid" || command.Target != "" {
+			t.Errorf("ParseCollaborationCommand(%q) = %+v, %t, want an invalid command", body, command, ok)
 		}
-		for _, body := range []string{"/omnigrex " + kind + " P2 But use PostgreSQL", "/omnigrex " + kind + " P2\nBut use PostgreSQL"} {
-			c, ok := ParseCollaborationCommand("issue_comment", "created", body)
-			if !ok || c.Kind != kind || strings.TrimSpace(c.Body) == "" {
-				t.Fatal("conditional consent lost", c, ok)
-			}
-		}
-		for _, body := range []string{"> /omnigrex " + kind + " P2", "yes\n/omnigrex " + kind + " P2", "    /omnigrex " + kind + " P2", "`/omnigrex " + kind + " P2`"} {
-			if _, ok := ParseCollaborationCommand("issue_comment", "created", body); ok {
-				t.Fatal("implicit consent recognized", body)
-			}
-		}
-		for _, action := range []string{"edited", "deleted"} {
-			if _, ok := ParseCollaborationCommand("issue_comment", action, "/omnigrex "+kind+" P2"); ok {
-				t.Fatal("edit became authority")
-			}
+	}
+	for kind, body := range map[string]string{"answer": "/omnigrex answer R1\nUse English.", "amend": "/omnigrex amend A1\nUse Polish.", "steer": "/omnigrex steer\nPrefer small commits."} {
+		command, ok := ParseCollaborationCommand("issue_comment", "created", body)
+		if !ok || command.Kind != kind {
+			t.Errorf("ParseCollaborationCommand(%q) = %+v, %t, want a %s command", body, command, ok, kind)
 		}
 	}
 }
