@@ -4,8 +4,8 @@ The Astro homepage and Starlight documentation are one static website.
 The homepage is based on the original, untracked `site/index.html`; that file is not modified or published automatically.
 GitHub Actions validates Pull Requests and publishes relevant `main` changes through SSH after the production environment is configured.
 The homepage presents the intended product experience, including `omnigrex:run` starting Planner discovery before approved implementation.
-That positioning does not change the current operational contract: planning currently uses `omnigrex:plan`, and the implementation handoff is follow-up [#165](https://github.com/jozala/omnigrex/issues/165).
-The published user guides continue to document current supported behavior.
+That positioning does not describe the current operational contract: the legacy coordinator, including `omnigrex:plan` planning, has been removed, and Work Item activation returns with the configurable Workflow coordinator.
+The published user guides mark the legacy Workflow behavior they still describe.
 
 ## Preview
 

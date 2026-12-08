@@ -115,6 +115,6 @@ Already prepared historical Turns without a resolved snapshot are not retroactiv
 Select a newly qualified Participant binding through the existing reassignment lifecycle to enable the feature for such history.
 
 The shared protocol configuration gate executes durable controlled-provider SDK regression tests and production bootstrap tests on Docker and Microsandbox.
-The existing `TestPiControlledWorkflow` CI selection also includes bounded-work Human Handoff and successful terminal-evidence summary-boundary subtests.
+The existing `TestPiControlledWorkflow` CI selection also includes bounded step-budget subtests that verify the summary boundary and that the platform launches no unrequested Turn afterwards.
 Run local Docker gates; executable Microsandbox qualification belongs to the PR's Linux/KVM CI job, not nested virtualization inside an Agent Turn.
 Passing local Docker tests alone does not prove native startup, packaging, transport, cancellation, or lifecycle compatibility.

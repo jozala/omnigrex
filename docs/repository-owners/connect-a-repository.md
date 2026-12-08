@@ -37,13 +37,11 @@ Ask the operator to run `doctor --repository OWNER/REPOSITORY` and verify a real
 All preflight checks must pass before starting work.
 Doctor validates configuration and prerequisites but does not prove that the project's complete build or tests pass.
 
-Managed labels are normally provisioned asynchronously when Developer App access is granted.
-Wait for `omnigrex:run` to appear.
-If it does not appear, ask the operator to inspect [label provisioning](../operators/health-and-diagnostics.md#label-provisioning).
-Repositories installed before automatic provisioning, or with deleted idle labels, may need the operator to create the trigger label manually.
+Granting App access no longer provisions repository labels, and Work Item activation is not available on this revision.
+See the [current status](../README.md#current-status).
 
 Configure GitHub branch protection if CI checks must be mandatory before merge.
-Omnigrex's `omnigrex:pr-ready` label does not enforce required CI checks.
+Omnigrex does not enforce required CI checks.
 
-Setup is complete when access, default-branch configuration, preflight, webhook delivery, and the trigger label are ready.
+Setup is complete when access, default-branch configuration, preflight, and webhook delivery are ready.
 Next: [Your first Work Item](../users/first-work-item.md).

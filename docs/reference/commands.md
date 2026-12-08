@@ -82,15 +82,14 @@ See [testing](../contributors/testing.md) and [mise.toml](../../mise.toml) for e
 
 ## Work Item collaboration commands
 
+> **Legacy Workflow.** The legacy coordinator interpreted these comment commands; this revision completes their webhook deliveries without effects.
+> See the [current status](../README.md#current-status).
+> The planning commands `confirm-plan`, `implement`, and `withdraw-implementation` were removed with [planning](../users/planning.md).
+
 On the first nonblank line of a new Work Item Issue comment, use `/omnigrex answer R3`, `/omnigrex amend A7`, or `/omnigrex steer`, followed by natural-language content.
 Use the actual permanent short reference from the conversation; missing targets are never inferred from the current round.
-For exact proposed-pair confirmation use `/omnigrex confirm-plan P2` with the published reference, after reviewing both complete documents.
 Repository write-or-higher permission and an active Workflow or normal clarification wait are required.
-These commands do not authorize implementation or recover Human Handoff.
-To accept a current proposed pair and authorize implementation, submit `/omnigrex implement P2` alone, with no additional non-whitespace prose.
-To withdraw unused authority, submit `/omnigrex withdraw-implementation P2` alone.
-Both use the actual pair reference, require write-or-higher authority and are distinct from `confirm-plan`; receipt is not validation or admission.
-See [planning authorization and withdrawal](../users/planning.md#authorize-an-exact-pair) for ready-plan compatibility, relevance validation, lifetime and the first Developer admission boundary.
+These commands do not recover Human Handoff.
 See [clarification and steering](../users/clarification.md) for partial answers, immutable history, acknowledgment identifiers, rejections, and waiting behavior.
 
 ## Agent collaboration history

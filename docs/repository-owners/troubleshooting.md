@@ -7,7 +7,6 @@ Publish fixes to the authoritative revision, then coordinate preflight before [r
 
 | Symptom | What to check |
 | --- | --- |
-| `omnigrex:run` is missing | Both App installations, Developer webhook delivery, asynchronous provisioning, and the operator's [label diagnostics](../operators/health-and-diagnostics.md#label-provisioning) |
 | Profile discovery fails | Every direct `.omnigrex/team/*.md` file, strict front matter, unique names, known Roles, and exactly one Profile per required Role |
 | Model or thinking is rejected | Exact provider/model support in the selected image, supported thinking level, and matching operator credentials |
 | A required skill is missing | Physical skill file, `read` and `skill` permissions, and the actual Change Proposal checkout as well as the default branch |

@@ -7,47 +7,16 @@ A fresh-install smoke does not prove historical upgrade compatibility; follow a 
 Create a coordinated backup before every application, PostgreSQL, or Runtime Profile upgrade.
 Use the same backend, logical namespace, protected images, and selected Compose file set throughout.
 
-## Publication association upgrade precondition
+## Omnigrex 2.0 clean-baseline cutover
 
-Before upgrading across the publication-evidence change in [decision 0042](../decisions/0042-associate-publication-at-turn-settlement.md), finish or explicitly resolve pre-change publication operations and their related Agent Turn settlement, recovery, and deferred-event reconciliation under the old orchestrator.
-Keep the installation quiescent through the orchestrator replacement; do not admit new work that can create pre-change evidence during this boundary.
-A successful old-format `open_pr` result lacks metadata needed for the new settlement-time association path and is unsupported there.
-Do not rely on a restart, another webhook, or another Agent Turn to enrich it.
-If unfinished pre-change processing cannot be resolved, postpone the upgrade and retain its ledger and protected state for operator investigation using [the troubleshooting guide](troubleshooting.md).
-This is a manual upgrade precondition, not an automated drain or migration facility.
+<a id="publication-association-upgrade-precondition"></a>
+<a id="execution-platform-cutover-precondition"></a>
 
-The updated orchestrator records PR association independently of review readiness and tracks valid heads without resuming a Human Handoff.
-Deploying it does not reopen completed settlements, reset failed reconciliation deliveries, repair historical Workflows, or authorize new work in existing Human Handoffs.
-Historical repair requires separate authorization; never reset the database or delete retained state to bypass this boundary.
-
-## Execution platform cutover precondition
-
-The Omnigrex 2.0 phase-one execution platform changes execution-state semantics in two decisions, and they form one cutover.
-[Decision 0074](../decisions/0074-publish-live-turn-results-for-a-registered-consumer.md) makes execution and fenced recovery publish a technical Agent Turn result for a registered result consumer instead of settling the Turn themselves.
-[Decision 0075](../decisions/0075-deliver-every-turn-result-through-one-consumption-path.md) makes every result go through one delivery and consumption path with a consumption receipt, and adds idempotent Turn requests and draining cancellation.
-Their forward-only migrations are `000011_live_result_protocol`, `000012_recovery_result_publication`, and `000013_turn_requests_and_result_receipts`.
-Quiesce the installation once for the whole boundary, even when an older orchestrator already contains part of it.
-This is a manual upgrade precondition, not an automated drain or migration facility.
-
-Before replacing the orchestrator:
-
-1. Read the selected Release notes and create the coordinated pre-upgrade [backup](backup.md); record the deployed revision, images, and configuration privately.
-2. Stop admitting new work: do not add `omnigrex:run` or `omnigrex:plan`, and do not send human input that can start an Agent Turn while the boundary is open.
-   Use the existing [Workflow lifecycle](../users/workflow-and-labels.md) controls; there is no installation-wide pause command.
-3. Let every active Agent Turn finish settlement, expired-execution recovery (Runtime Process stop and mutation reconciliation), and terminal corroboration under the old orchestrator.
-   Where a Turn cannot finish, stop its Workflow with the existing lifecycle procedure, such as closing the Issue, and let closure settlement finish under the old orchestrator.
-4. Do not leave an admitted external mutation in flight or uncertain; old execution must not keep controlling GitHub resources that the new orchestrator's state controls independently.
-5. Stop all old orchestrator workers before deploying; do not run mixed-version workers against the migrated schema.
-
-Turns admitted before decision 0074 have no result route, and startup refuses to run while any of them is still active or still has unsettled expired-execution recovery, or while a pending result uses an unregistered route.
-Do not edit, reset, or delete Turn, Job, or result state to bypass this refusal.
-The old orchestrator cannot settle Turns on the migrated schema, so restore the coordinated pre-upgrade backup with [the restore procedure](restore.md), resolve the Turn under the old orchestrator, and retry the upgrade.
-Workflows with no active Turn, unsettled recovery, or pending verification at the boundary continue under the new orchestrator, and their next Agent Turn is admitted with a registered result route.
-Historical results keep their recorded evidence: results consumed before decision 0075 have no consumption receipt, and recovery settlements recorded before recovery publication have no result-ready Job.
-
-After the cutover, require [readiness and repository preflight](health-and-diagnostics.md) before resuming new work.
-Orchestrator shutdown now lets the admitted MCP mutations of a running Turn finish within their operation timeout before the Turn publishes a cancelled result, so keep `OMNIGREX_STOP_GRACE_PERIOD` long enough for draining and cleanup as described in [deployment settings](../reference/deployment-configuration.md).
-A result whose delivery exhausts its attempts stays pending and is reported through one safety Human Handoff (`agent_turn_result_delivery_exhausted`) while delivery keeps retrying; follow [troubleshooting](troubleshooting.md#pending-agent-turn-results) rather than editing the ledger.
+The Omnigrex 2.0 configurable-coordinator cutover replaces every earlier PostgreSQL migration with one clean schema baseline.
+There is no migration path from legacy Workflows or their ledger: the cutover is a fresh installation on an empty database.
+Startup and migration refuse a database that holds the legacy migration history, without converting or deleting it.
+The earlier publication-association and execution-platform upgrade preconditions applied only to databases on that legacy history.
+The cutover procedure is documented with the release that ships it; until then, do not point this revision at an existing installation's database.
 
 ## Orchestrator-only upgrade
 

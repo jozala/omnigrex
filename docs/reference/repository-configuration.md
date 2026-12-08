@@ -34,7 +34,7 @@ MCP capabilities are authorized independently.
 Delegation, unknown Profile fields, and unknown permissions are unsupported.
 Every direct lowercase Markdown child of `.omnigrex/team/` is treated as configuration.
 Stage preparation requires exactly one Profile for the current Role.
-Direct development requires Developer/Reviewer Profiles; a Planner Profile is required only for [planning](../users/planning.md).
+Development requires Developer/Reviewer Profiles; [planning](../users/planning.md) was removed with the legacy coordinator, so a Planner Profile is not used on this revision.
 Doctor validates configured Profiles but does not require the optional Planner Profile.
 
 `max` is Pi's native maximum reasoning level and is distinct from `xhigh`; neither is substituted for the other.
@@ -87,6 +87,9 @@ Historical internal-only handoffs remain readable with `publication_confirmed=fa
 Reviewer summaries are claims to verify; inline findings use `submit_review.comments` and bodies hold findings without valid diff locations.
 
 ## Review scheduling
+
+> **Legacy Workflow.** Orchestrator-side CI-qualified review admission was removed with the legacy coordinator, so on this revision only doctor validates `.omnigrex/review-policy.yaml`; the scheduling contract below records the legacy behavior.
+> See the [current status](../README.md#current-status).
 
 `.omnigrex/review-policy.yaml` is optional and is read from one trusted default-branch revision for each new logical review-admission request, never from the PR head.
 An accepted Developer handoff, synchronization after a previous Reviewer Turn, or explicit human reactivation creates a new request.

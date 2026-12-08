@@ -2,6 +2,9 @@
 
 [User guide](README.md) · [Documentation hub](../README.md)
 
+> **Legacy Workflow.** This guide describes the legacy code-defined Workflow, which this revision does not provide.
+> See the [current status](../README.md#current-status).
+
 ## Read the labels
 
 | Label | Meaning |

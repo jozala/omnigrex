@@ -21,6 +21,16 @@ A contributor changes the Omnigrex application and qualifies its behavior.
 For a new self-hosted setup, follow **operator installation -> repository onboarding -> first Work Item**.
 No shell access to the installation is required for everyday GitHub use.
 
+## Current status
+
+This revision is part of the Omnigrex 2.0 cutover from the legacy code-defined Workflow to a configurable Workflow coordinator.
+The legacy coordinator has been removed: its Stage graph, label management, planning, and Workflow-specific MCP tools are gone.
+Until the first configurable coordinator lands, the orchestrator verifies and persists GitHub webhook deliveries and completes them without effects: it applies no labels, posts no comments, and admits no Agent Turn.
+The execution platform, the generic MCP gateway with its GitHub and clarification capabilities, Agent Profiles, Role Policies, execution backends, and doctor remain.
+The database starts from one clean schema baseline, and startup refuses a database that holds legacy migration history.
+The cutover is a fresh installation with no migration path from legacy Workflows; its procedure is documented with the release.
+Guides marked as describing the legacy Workflow record behavior that this revision does not provide; they are rewritten as the configurable coordinator delivers it.
+
 ## Look up a contract
 
 - [Repository configuration](reference/repository-configuration.md): file locations, fields, authority, and lifecycle.
