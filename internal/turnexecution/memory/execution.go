@@ -118,7 +118,7 @@ func (platform *Platform) Claim(_ context.Context, owner string, leaseDuration t
 	claimed := &claimedTurn{platform: platform, turn: next, claim: next.claim}
 	claimedExecution := Execution{
 		Request: next.request.request.Clone(), Key: next.key, Runtime: next.session.binding,
-		Ledger: mutationLedger{turn: claimed}, Session: claimed.currentSession,
+		Ledger: mutationLedger{turn: claimed}, Session: claimed.currentSession, Ports: executionPorts{turn: claimed},
 	}
 	platform.mutex.Unlock()
 
@@ -598,6 +598,27 @@ func revokeExecutionLocked(turn *turnState) execution.Reservation {
 	turn.reservation.Revoked = true
 	turn.reservation.CreationSettled = turn.reservation.CreationSettled || turn.reservation.Phase == execution.Reserved
 	return *turn.reservation
+}
+
+// executionPorts are the platform's capability view of one execution
+// claim's ledger.
+type executionPorts struct{ turn *claimedTurn }
+
+func (ports executionPorts) Authority() execution.TurnAuthority { return ports.turn.Authority() }
+
+// HasPriorSuccessfulReview reports, under the claim's live authority and
+// open mutation admission, whether the execution's Turn already submitted a
+// review successfully.
+func (ports executionPorts) HasPriorSuccessfulReview(context.Context) (bool, error) {
+	submitted := false
+	err := ports.turn.locked(func(turn *turnState) error {
+		if turn.ledger == nil || !turn.admissionOpen || turn.admissionClosed {
+			return mcp.ErrMutationAdmissionClosed
+		}
+		submitted = ports.turn.platform.ledgers.Succeeded(turn.key, mcp.ToolSubmitReview)
+		return nil
+	})
+	return submitted, err
 }
 
 // mutationLedger is the registration-bound mutation ledger of one execution

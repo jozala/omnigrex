@@ -73,6 +73,9 @@ type Execution struct {
 	Ledger mcp.Ledger
 	// Session is a fenced read of the current durable Session.
 	Session func(context.Context) (session.Record, error)
+	// Ports is the platform's capability view of Ledger: the review
+	// history of the execution's Turn.
+	Ports mcp.TurnPorts
 }
 
 // Session is an Agent Session owner record provisioned outside the port
