@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/uuidtext"
 )
@@ -22,10 +23,12 @@ const (
 )
 
 // WebhookInbox is the PostgreSQL binding of webhook intake: the Handler's
-// durable insert boundary and the Processor's inbox.
+// durable insert boundary, the Processor's inbox, and the deliveries the
+// configurable coordinator completes.
 type WebhookInbox interface {
 	webhook.DeliveryInbox
 	webhook.Inbox
+	coordinator.Deliveries
 }
 
 // WebhookInbox binds webhook intake to the durable delivery inbox.
@@ -147,17 +150,29 @@ RETURNING delivery.delivery_id::text, delivery.event_name, COALESCE(delivery.act
 // CompleteIgnored implements webhook.Inbox: it completes a claimed delivery
 // that carries no coordinator event.
 func (inbox webhookInbox) CompleteIgnored(ctx context.Context, deliveryID, claimToken string) error {
+	return inbox.complete(ctx, deliveryID, claimToken, "IGNORED", "complete ignored webhook delivery")
+}
+
+// CompleteDelivery implements coordinator.Deliveries: it completes a claimed
+// delivery whose event the coordinator applied.
+func (inbox webhookInbox) CompleteDelivery(ctx context.Context, deliveryID, claimToken string) error {
+	return inbox.complete(ctx, deliveryID, claimToken, "PROCESSED", "complete processed webhook delivery")
+}
+
+// complete settles a delivery that is still claimed under claimToken with a
+// live lease in its final status.
+func (inbox webhookInbox) complete(ctx context.Context, deliveryID, claimToken, status, action string) error {
 	if !validUUID(deliveryID) || !validUUID(claimToken) {
 		return ErrWebhookClaimLost
 	}
 	result, err := inbox.store.pool.Exec(ctx, `
 UPDATE webhook_deliveries
-SET status = 'IGNORED', claim_owner = NULL, claim_token = NULL, claimed_at = NULL,
+SET status = $3, claim_owner = NULL, claim_token = NULL, claimed_at = NULL,
     lease_expires_at = NULL, processed_at = clock_timestamp(), last_error = NULL
 WHERE delivery_id = $1 AND status = 'PROCESSING' AND claim_token = $2
-  AND lease_expires_at > clock_timestamp()`, deliveryID, claimToken)
+  AND lease_expires_at > clock_timestamp()`, deliveryID, claimToken, status)
 	if err != nil {
-		return fmt.Errorf("complete ignored webhook delivery: %w", err)
+		return fmt.Errorf("%s: %w", action, err)
 	}
 	if result.RowsAffected() != 1 {
 		return ErrWebhookClaimLost

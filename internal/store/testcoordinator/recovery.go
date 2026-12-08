@@ -16,17 +16,13 @@ import (
 // Recovery implements store.MutationRecoveries: the credential-free recovery
 // scope of one fenced execution of an owner this coordinator serves, rebuilt
 // from the submitted Turn request and the reservation's persisted
-// publication evidence, with the recovery grant of the Participant's Role.
+// publication evidence (recovered.Publication), with the recovery grant of the Participant's Role.
 func (coordinator *Coordinator) Recovery(ctx context.Context, recovered store.RecoveredExecution, reservation mcp.MutationReservation) (mcp.MutationRecovery, error) {
 	owner, err := coordinator.platform.owner(recovered.Owner)
 	if err != nil {
 		return mcp.MutationRecovery{}, err
 	}
 	decoded, err := decodeIntent(recovered.Request)
-	if err != nil {
-		return mcp.MutationRecovery{}, err
-	}
-	mutation, err := owner.platform.config.Store.ExecutionMutation(ctx, recovered.Key, reservation.ID)
 	if err != nil {
 		return mcp.MutationRecovery{}, err
 	}
@@ -56,15 +52,7 @@ func (coordinator *Coordinator) Recovery(ctx context.Context, recovered store.Re
 		},
 		Ports: recoveryPorts{
 			authority: execution.TurnAuthority{Key: key}, ledger: owner.platform.config.Store,
-			record: mcpgithub.PublicationRecord{
-				MutationReservation: mcp.MutationReservation{
-					ID: mutation.ID, Provenance: mcp.MutationProvenance{AgentTurnID: mutation.AgentTurnID, ExecutionEpoch: mutation.ExecutionEpoch},
-					OperationID: mutation.OperationID, ToolName: mutation.ToolName, Arguments: mutation.Request,
-					Metadata: mcp.MutationMetadata{ExternalService: mutation.ExternalService, ExternalResourceID: mutation.ExternalResourceID, ExpectedSHA: mutation.ExpectedSHA},
-					State:    mcp.MutationState(mutation.State), Result: mutation.Result, LastError: mutation.LastError,
-				},
-				InvocationNumber: mutation.InvocationNumber, ProposedSHA: mutation.ProposedSHA, HistoryPublication: mutation.HistoryPublication,
-			},
+			record: recovered.Publication,
 		},
 		AllowedTools: mcpgithub.RecoveryGrant(owner.platform.policies, decoded.Role),
 	}
