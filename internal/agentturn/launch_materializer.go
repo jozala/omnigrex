@@ -3,12 +3,12 @@ package agentturn
 import (
 	"context"
 	"fmt"
+	"github.com/jozala/omnigrex/internal/profilelaunch"
 	"slices"
 
 	"github.com/jozala/omnigrex/internal/agentinstructions"
 	"github.com/jozala/omnigrex/internal/agentprofile"
 	"github.com/jozala/omnigrex/internal/role"
-	"github.com/jozala/omnigrex/internal/runtime/composition"
 	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
 	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/store"
@@ -86,7 +86,7 @@ func (materializer *LegacyLaunchMaterializer) Materialize(ctx context.Context, r
 		captured.Runtime() != binding.RuntimeProfileName+"/"+binding.RuntimeProfileVersion {
 		return turnlaunch.Inputs{}, fmt.Errorf("%w: captured Agent Profile binding", turnexecution.ErrRuntimeBinding)
 	}
-	inputs, err := composition.ProfileInputs(captured, policy, materializer.operator, LegacyStage(stage, execution.Turn.Purpose))
+	inputs, err := profilelaunch.ProfileInputs(captured, policy, materializer.operator, LegacyStage(stage, execution.Turn.Purpose))
 	if err != nil {
 		return turnlaunch.Inputs{}, err
 	}

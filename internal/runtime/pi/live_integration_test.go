@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jozala/omnigrex/internal/profilelaunch"
 	"io"
 	"net"
 	"net/http"
@@ -26,7 +27,6 @@ import (
 	"github.com/jozala/omnigrex/internal/providerauth"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
-	"github.com/jozala/omnigrex/internal/runtime/composition"
 	"github.com/jozala/omnigrex/internal/runtime/conformance"
 	"github.com/jozala/omnigrex/internal/runtime/dirstate"
 	"github.com/jozala/omnigrex/internal/runtime/docker"
@@ -257,7 +257,7 @@ func providerSmokeConfiguration(model string, credentials []byte, endpoint agent
 		return pi.Configuration{}, pi.ErrConfiguration
 	}
 	policy, _ := role.BuiltinPolicyCatalog().Lookup(role.Reviewer)
-	inputs, err := composition.ProfileInputs(p, policy, agentinstructions.Operator{}, agentinstructions.Stage{Role: role.Reviewer, Instructions: instructions, Purpose: "provider_smoke"})
+	inputs, err := profilelaunch.ProfileInputs(p, policy, agentinstructions.Operator{}, agentinstructions.Stage{Role: role.Reviewer, Instructions: instructions, Purpose: "provider_smoke"})
 	if err != nil {
 		return pi.Configuration{}, pi.ErrConfiguration
 	}

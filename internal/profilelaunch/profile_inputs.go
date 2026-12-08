@@ -1,4 +1,7 @@
-package composition
+// Package profilelaunch checks an Agent Profile against its Role Policy and
+// composes its Pi launch inputs. Launch materializers, doctor, and diagnostics
+// share it without reaching Runtime Process backends.
+package profilelaunch
 
 import (
 	"github.com/jozala/omnigrex/internal/agentinstructions"

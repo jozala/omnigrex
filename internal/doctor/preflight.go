@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jozala/omnigrex/internal/profilelaunch"
 	"io"
 	"net"
 	"net/http"
@@ -681,7 +682,7 @@ func validateEffectiveProfile(registry runtimeprofile.Registry, roleID role.ID, 
 	if len(credentials) > 0 {
 		auth = credentials[0]
 	}
-	inputs, err := composition.ProfileInputs(profile, policy, operator, agentinstructions.Stage{Role: roleID})
+	inputs, err := profilelaunch.ProfileInputs(profile, policy, operator, agentinstructions.Stage{Role: roleID})
 	if err != nil {
 		return err
 	}

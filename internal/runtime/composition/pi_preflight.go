@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/jozala/omnigrex/internal/profilelaunch"
 	"io"
 	"slices"
 	"strings"
@@ -48,7 +49,7 @@ func PiConfigurationDiagnostic(roleID role.ID) (pi.Configuration, error) {
 	if err != nil {
 		return pi.Configuration{}, err
 	}
-	inputs, err := ProfileInputs(profile, policy, agentinstructions.Operator{}, agentinstructions.Stage{Role: roleID, Instructions: "CURRENT_STAGE_OBJECTIVE", Purpose: "fixture"})
+	inputs, err := profilelaunch.ProfileInputs(profile, policy, agentinstructions.Operator{}, agentinstructions.Stage{Role: roleID, Instructions: "CURRENT_STAGE_OBJECTIVE", Purpose: "fixture"})
 	if err != nil {
 		return pi.Configuration{}, err
 	}

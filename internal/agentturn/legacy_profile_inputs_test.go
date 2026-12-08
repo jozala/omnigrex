@@ -2,6 +2,7 @@ package agentturn_test
 
 import (
 	"errors"
+	"github.com/jozala/omnigrex/internal/profilelaunch"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,7 +14,6 @@ import (
 	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
-	"github.com/jozala/omnigrex/internal/runtime/composition"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
@@ -37,7 +37,7 @@ func TestLegacyProfileInputsComposeCurrentDeploymentGuidance(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		inputs, err := composition.ProfileInputs(p, policy, operator, agentturn.LegacyStage(stage, workflow.TurnPurposeRequestedChanges))
+		inputs, err := profilelaunch.ProfileInputs(p, policy, operator, agentturn.LegacyStage(stage, workflow.TurnPurposeRequestedChanges))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -79,7 +79,7 @@ func TestLegacyProfileInputsRejectInvalidBindingWithRuntimeBinding(t *testing.T)
 		"repository skills without the read tool": {profile: skillsWithoutRead, stage: implementation},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := composition.ProfileInputs(tc.profile, developer, agentinstructions.Operator{}, agentturn.LegacyStage(tc.stage, workflow.TurnPurposeInitialDevelopment)); !errors.Is(err, turnexecution.ErrRuntimeBinding) {
+			if _, err := profilelaunch.ProfileInputs(tc.profile, developer, agentinstructions.Operator{}, agentturn.LegacyStage(tc.stage, workflow.TurnPurposeInitialDevelopment)); !errors.Is(err, turnexecution.ErrRuntimeBinding) {
 				t.Fatalf("ProfileInputs() error = %v, want ErrRuntimeBinding", err)
 			}
 		})
