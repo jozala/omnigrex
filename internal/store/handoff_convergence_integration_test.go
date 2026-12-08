@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/githubeffects"
 	"strings"
 	"testing"
 	"time"
@@ -148,7 +149,7 @@ FROM workflows w JOIN change_proposals p ON p.workflow_id = w.id AND p.active WH
 					}
 				}
 			}
-			worker, err := github.NewHumanHandoffWorker(database, handoffFixtureCredential{}, api, github.VisibleEffectWorkerConfig{
+			worker, err := githubeffects.NewHumanHandoffWorker(database, handoffFixtureCredential{}, api, githubeffects.VisibleEffectWorkerConfig{
 				ClaimOwner: "handoff", LeaseDuration: 20 * time.Second, HeartbeatInterval: 5 * time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 			})
 			if err != nil {

@@ -1,9 +1,10 @@
-package github_test
+package githubeffects_test
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/githubeffects"
 	"testing"
 	"time"
 
@@ -144,8 +145,8 @@ func provisioningLease() *store.JobLease {
 	}
 }
 
-func provisioningWorker(durable *provisioningStore, credentials *provisioningCredentials, api *provisioningAPI) *githubapi.LabelProvisioningWorker {
-	worker, err := githubapi.NewLabelProvisioningWorker(durable, credentials, api, githubapi.LabelProvisioningWorkerConfig{
+func provisioningWorker(durable *provisioningStore, credentials *provisioningCredentials, api *provisioningAPI) *githubeffects.LabelProvisioningWorker {
+	worker, err := githubeffects.NewLabelProvisioningWorker(durable, credentials, api, githubeffects.LabelProvisioningWorkerConfig{
 		ClaimOwner: "provisioner", LeaseDuration: 30 * time.Second,
 		HeartbeatInterval: 10 * time.Second, IdlePollInterval: time.Second, RetryDelay: 5 * time.Second,
 	})

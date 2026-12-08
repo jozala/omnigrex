@@ -37,6 +37,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/githubeffects"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -352,15 +353,15 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: pending-event reconciliation worker: %w", err)
 	}
-	effects := githubapi.VisibleEffectWorkerConfig{
+	effects := githubeffects.VisibleEffectWorkerConfig{
 		ClaimOwner: claimOwner + ":github-effects", LeaseDuration: leaseDuration, HeartbeatInterval: heartbeatInterval,
 		IdlePollInterval: pollInterval, RetryDelay: retryDelay,
 	}
-	labels, err := githubapi.NewLabelWorker(database, developer, api, effects)
+	labels, err := githubeffects.NewLabelWorker(database, developer, api, effects)
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: GitHub label worker: %w", err)
 	}
-	handoffs, err := githubapi.NewHumanHandoffWorker(database, developer, api, effects)
+	handoffs, err := githubeffects.NewHumanHandoffWorker(database, developer, api, effects)
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: GitHub Human Handoff worker: %w", err)
 	}

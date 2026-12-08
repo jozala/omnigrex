@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/githubeffects"
 	"io"
 	"log/slog"
 	"net/http"
@@ -510,7 +511,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure pending-event reconciliation Worker: %w", err)
 	}
-	labelWorker, err := githubapi.NewLabelWorker(database, developerRepositoryCredentials, githubServices.api, githubapi.VisibleEffectWorkerConfig{
+	labelWorker, err := githubeffects.NewLabelWorker(database, developerRepositoryCredentials, githubServices.api, githubeffects.VisibleEffectWorkerConfig{
 		ClaimOwner: githubServices.claimOwner + ":reconcile-github-labels", LeaseDuration: settings.WorkflowEffectLeaseDuration,
 		HeartbeatInterval: settings.WorkflowEffectHeartbeatInterval, IdlePollInterval: settings.WorkflowEffectPollInterval,
 		RetryDelay: settings.WorkflowEffectRetryDelay,
@@ -522,7 +523,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		return fmt.Errorf("configure GitHub label Worker: %w", err)
 	}
 	collaborationStatusWorker := &webhook.CollaborationStatusWorker{Store: database, Adapter: &webhook.IssueCollaboration{Store: database, API: githubServices.api, Credentials: developerRepositoryCredentials}, Owner: githubServices.claimOwner + ":collaboration-status", OnError: func(err error) { logger.Error("publish collaboration milestone", "error", err) }}
-	humanHandoffWorker, err := githubapi.NewHumanHandoffWorker(database, developerRepositoryCredentials, githubServices.api, githubapi.VisibleEffectWorkerConfig{
+	humanHandoffWorker, err := githubeffects.NewHumanHandoffWorker(database, developerRepositoryCredentials, githubServices.api, githubeffects.VisibleEffectWorkerConfig{
 		ClaimOwner: githubServices.claimOwner + ":publish-human-handoff", LeaseDuration: settings.WorkflowEffectLeaseDuration,
 		HeartbeatInterval: settings.WorkflowEffectHeartbeatInterval, IdlePollInterval: settings.WorkflowEffectPollInterval,
 		RetryDelay: settings.WorkflowEffectRetryDelay,
@@ -533,7 +534,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure GitHub Human Handoff Worker: %w", err)
 	}
-	provisioningWorker, err := githubapi.NewLabelProvisioningWorker(database, developerRepositoryCredentials, githubServices.api, githubapi.LabelProvisioningWorkerConfig{
+	provisioningWorker, err := githubeffects.NewLabelProvisioningWorker(database, developerRepositoryCredentials, githubServices.api, githubeffects.LabelProvisioningWorkerConfig{
 		ClaimOwner: githubServices.claimOwner + ":provision-managed-labels", LeaseDuration: settings.WorkflowEffectLeaseDuration,
 		HeartbeatInterval: settings.WorkflowEffectHeartbeatInterval, IdlePollInterval: settings.WorkflowEffectPollInterval,
 		RetryDelay: settings.WorkflowEffectRetryDelay,

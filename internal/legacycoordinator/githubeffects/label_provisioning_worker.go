@@ -1,10 +1,11 @@
-package github
+package githubeffects
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	githubapi "github.com/jozala/omnigrex/internal/github"
 	"strings"
 	"time"
 
@@ -38,9 +39,9 @@ type LabelProvisioningCredentialProvider interface {
 
 // LabelProvisioningAPI is the narrow GitHub API surface needed for verification and creation.
 type LabelProvisioningAPI interface {
-	LabelAPI
-	GetRepositoryByID(context.Context, string, int64) (InstallationRepository, error)
-	GetRepository(context.Context, string, string, string) (InstallationRepository, error)
+	githubapi.LabelAPI
+	GetRepositoryByID(context.Context, string, int64) (githubapi.InstallationRepository, error)
+	GetRepository(context.Context, string, string, string) (githubapi.InstallationRepository, error)
 }
 
 // LabelProvisioningWorkerConfig controls claims, heartbeats, retries, and idle polling.
@@ -58,7 +59,7 @@ type LabelProvisioningWorker struct {
 	store       LabelProvisioningWorkerStore
 	credentials LabelProvisioningCredentialProvider
 	api         LabelProvisioningAPI
-	reconciler  *LabelReconciler
+	reconciler  *githubapi.LabelReconciler
 	claimOwner  string
 	lease       time.Duration
 	heartbeat   time.Duration
@@ -69,7 +70,7 @@ type LabelProvisioningWorker struct {
 
 var (
 	_ LabelProvisioningWorkerStore        = (*store.Store)(nil)
-	_ LabelProvisioningCredentialProvider = (*RepositoryInstallationCredentialProvider)(nil)
+	_ LabelProvisioningCredentialProvider = (*githubapi.RepositoryInstallationCredentialProvider)(nil)
 )
 
 // NewLabelProvisioningWorker creates a Worker that ensures managed labels exist.
@@ -84,7 +85,7 @@ func NewLabelProvisioningWorker(workerStore LabelProvisioningWorkerStore, creden
 	}
 	return &LabelProvisioningWorker{
 		store: workerStore, credentials: credentials, api: api,
-		reconciler: NewLabelReconciler(api),
+		reconciler: githubapi.NewLabelReconciler(api),
 		claimOwner: config.ClaimOwner, lease: config.LeaseDuration,
 		heartbeat: config.HeartbeatInterval, idlePoll: config.IdlePollInterval,
 		retryDelay: config.RetryDelay, onError: config.OnError,
@@ -197,16 +198,16 @@ func (worker *LabelProvisioningWorker) provision(ctx context.Context, lease stor
 		if ctx.Err() != nil {
 			return safeErr
 		}
-		if ExtractSafeErrorMetadata(err).Permanent {
+		if githubapi.ExtractSafeErrorMetadata(err).Permanent {
 			// A name may have changed after the ID lookup. Check the stable ID
 			// again before treating the old name's missing installation as final.
 			refreshed, refreshErr := worker.api.GetRepositoryByID(ctx, credential, job.RepositoryID)
 			if refreshErr == nil && refreshed.ID == job.RepositoryID &&
 				(!strings.EqualFold(refreshed.Owner, resolved.Owner) || !strings.EqualFold(refreshed.Name, resolved.Name)) {
-				return worker.fail(ctx, lease, &TransientError{Cause: fmt.Errorf("%w: repository renamed during installation verification", ErrLabelProvisioningRepositoryMismatch)})
+				return worker.fail(ctx, lease, &githubapi.TransientError{Cause: fmt.Errorf("%w: repository renamed during installation verification", ErrLabelProvisioningRepositoryMismatch)})
 			}
 			if refreshErr != nil {
-				metadata := ExtractSafeErrorMetadata(refreshErr)
+				metadata := githubapi.ExtractSafeErrorMetadata(refreshErr)
 				if metadata.Transient || metadata.APIRetryable {
 					return worker.fail(ctx, lease, redactProvisioningError(refreshErr, credential))
 				}
@@ -223,12 +224,12 @@ func (worker *LabelProvisioningWorker) provision(ctx context.Context, lease stor
 		}
 		if isAPIStatus(err, 404) {
 			// A rename between the ID lookup and this read can invalidate the old name.
-			return worker.fail(ctx, lease, &TransientError{Cause: safeErr})
+			return worker.fail(ctx, lease, &githubapi.TransientError{Cause: safeErr})
 		}
 		return worker.fail(ctx, lease, safeErr)
 	}
 	if observed.ID != job.RepositoryID || !strings.EqualFold(observed.Owner, resolved.Owner) || !strings.EqualFold(observed.Name, resolved.Name) {
-		return worker.fail(ctx, lease, &TransientError{
+		return worker.fail(ctx, lease, &githubapi.TransientError{
 			Cause: fmt.Errorf("%w: repository identity changed while provisioning %d",
 				ErrLabelProvisioningRepositoryMismatch, job.RepositoryID),
 		})
@@ -263,7 +264,7 @@ func (worker *LabelProvisioningWorker) fail(ctx context.Context, lease store.Job
 }
 
 func (worker *LabelProvisioningWorker) classify(err error) (bool, time.Duration) {
-	metadata := ExtractSafeErrorMetadata(err)
+	metadata := githubapi.ExtractSafeErrorMetadata(err)
 	if metadata.Permanent {
 		return false, worker.retryDelay
 	}
@@ -315,11 +316,11 @@ func (err permanentProvisioningError) Permanent() bool { return true }
 
 type credentialSafeProvisioningError struct {
 	message  string
-	metadata SafeErrorMetadata
+	metadata githubapi.SafeErrorMetadata
 }
 
 func (err credentialSafeProvisioningError) Error() string { return err.message }
-func (err credentialSafeProvisioningError) SafeErrorMetadata() SafeErrorMetadata {
+func (err credentialSafeProvisioningError) SafeErrorMetadata() githubapi.SafeErrorMetadata {
 	return err.metadata
 }
 
@@ -329,6 +330,6 @@ func redactProvisioningError(err error, credential string) error {
 	}
 	return credentialSafeProvisioningError{
 		message:  strings.ReplaceAll(err.Error(), credential, "[REDACTED]"),
-		metadata: ExtractSafeErrorMetadata(err),
+		metadata: githubapi.ExtractSafeErrorMetadata(err),
 	}
 }

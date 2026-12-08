@@ -1,10 +1,11 @@
-package github
+package githubeffects
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	githubapi "github.com/jozala/omnigrex/internal/github"
 	"reflect"
 	"sort"
 	"strings"
@@ -42,14 +43,14 @@ type VisibleEffectCredentialProvider interface {
 }
 
 type LabelWorkerAPI interface {
-	LabelAPI
-	GetPullRequest(context.Context, string, string, string, int) (PullRequest, error)
+	githubapi.LabelAPI
+	GetPullRequest(context.Context, string, string, string, int) (githubapi.PullRequest, error)
 }
 
 type HandoffWorkerAPI interface {
-	ListIssueComments(context.Context, string, string, string, int) ([]IssueComment, error)
-	CreateIssueComment(context.Context, string, string, string, int, CommentRequest) (IssueComment, error)
-	CreatePullRequestComment(context.Context, string, string, string, int, CommentRequest) (IssueComment, error)
+	ListIssueComments(context.Context, string, string, string, int) ([]githubapi.IssueComment, error)
+	CreateIssueComment(context.Context, string, string, string, int, githubapi.CommentRequest) (githubapi.IssueComment, error)
+	CreatePullRequestComment(context.Context, string, string, string, int, githubapi.CommentRequest) (githubapi.IssueComment, error)
 	DeleteIssueComment(context.Context, string, string, string, int64) error
 }
 
@@ -78,7 +79,7 @@ type visibleEffectWorker struct {
 type LabelWorker struct {
 	worker     visibleEffectWorker
 	api        LabelWorkerAPI
-	reconciler *LabelReconciler
+	reconciler *githubapi.LabelReconciler
 }
 
 // HumanHandoffWorker publishes idempotent Human Handoff diagnostics.
@@ -89,7 +90,7 @@ type HumanHandoffWorker struct {
 
 var (
 	_ VisibleEffectWorkerStore        = (*store.Store)(nil)
-	_ VisibleEffectCredentialProvider = (*RepositoryInstallationCredentialProvider)(nil)
+	_ VisibleEffectCredentialProvider = (*githubapi.RepositoryInstallationCredentialProvider)(nil)
 )
 
 func NewLabelWorker(workerStore VisibleEffectWorkerStore, credentials VisibleEffectCredentialProvider, api LabelWorkerAPI, config VisibleEffectWorkerConfig) (*LabelWorker, error) {
@@ -97,7 +98,7 @@ func NewLabelWorker(workerStore VisibleEffectWorkerStore, credentials VisibleEff
 	if err != nil || nilVisibleEffectDependency(api) {
 		return nil, ErrInvalidVisibleEffectWorkerConfiguration
 	}
-	return &LabelWorker{worker: worker, api: api, reconciler: NewLabelReconciler(api)}, nil
+	return &LabelWorker{worker: worker, api: api, reconciler: githubapi.NewLabelReconciler(api)}, nil
 }
 
 func NewHumanHandoffWorker(workerStore VisibleEffectWorkerStore, credentials VisibleEffectCredentialProvider, api HandoffWorkerAPI, config VisibleEffectWorkerConfig) (*HumanHandoffWorker, error) {
@@ -314,7 +315,7 @@ func (worker *visibleEffectWorker) heartbeat(ctx context.Context, lease store.Jo
 }
 
 func (worker *visibleEffectWorker) classify(err error) (bool, time.Duration) {
-	metadata := ExtractSafeErrorMetadata(err)
+	metadata := githubapi.ExtractSafeErrorMetadata(err)
 	if metadata.Permanent {
 		return false, worker.retryDelay
 	}
@@ -327,7 +328,7 @@ func (worker *visibleEffectWorker) classify(err error) (bool, time.Duration) {
 	return true, worker.retryAfter(metadata)
 }
 
-func (worker *visibleEffectWorker) retryAfter(metadata SafeErrorMetadata) time.Duration {
+func (worker *visibleEffectWorker) retryAfter(metadata githubapi.SafeErrorMetadata) time.Duration {
 	delay := worker.retryDelay
 	rateLimitDelay := metadata.RetryAfter
 	if rateLimitDelay <= 0 && !metadata.ResetAt.IsZero() {
@@ -384,14 +385,14 @@ func (worker *LabelWorker) reconcile(ctx context.Context, credential string, eff
 		targets = append(targets, pullRequestNumber)
 	}
 
-	if desired == StatePRReady {
+	if desired == githubapi.StatePRReady {
 		for _, target := range targets {
-			if err := worker.reconciler.ReconcileState(ctx, credential, effect.RepositoryOwner, effect.RepositoryName, target, StateNone); err != nil {
+			if err := worker.reconciler.ReconcileState(ctx, credential, effect.RepositoryOwner, effect.RepositoryName, target, githubapi.StateNone); err != nil {
 				return nil, err
 			}
 		}
 		if effect.ChangeProposal == nil {
-			return nil, &ConfigurationError{Cause: errors.New("PR_READY Workflow has no active Change Proposal")}
+			return nil, &githubapi.ConfigurationError{Cause: errors.New("PR_READY Workflow has no active Change Proposal")}
 		}
 		pullRequest, getErr := worker.api.GetPullRequest(ctx, credential, effect.RepositoryOwner, effect.RepositoryName, targets[1])
 		if getErr != nil {
@@ -414,24 +415,24 @@ func (worker *LabelWorker) reconcile(ctx context.Context, credential string, eff
 	return json.Marshal(map[string]any{"state": effect.State, "revision": effect.Revision, "targets": len(targets), "progress_comments": progress, "review_presentation_revision": effect.ReviewPresentationRevision})
 }
 
-func managedLabelState(state workflow.State) (WorkflowState, error) {
+func managedLabelState(state workflow.State) (githubapi.WorkflowState, error) {
 	switch state {
 	case workflow.StatePlanning:
-		return StatePlanning, nil
+		return githubapi.StatePlanning, nil
 	case workflow.StatePlanReady:
-		return StatePlanReady, nil
+		return githubapi.StatePlanReady, nil
 	case workflow.StateDeveloping:
-		return StateDeveloping, nil
+		return githubapi.StateDeveloping, nil
 	case workflow.StateReviewing:
-		return StateReviewing, nil
+		return githubapi.StateReviewing, nil
 	case workflow.StatePRReady:
-		return StatePRReady, nil
+		return githubapi.StatePRReady, nil
 	case workflow.StateNeedsHuman:
-		return StateNeedsHuman, nil
+		return githubapi.StateNeedsHuman, nil
 	case workflow.StateDormant, workflow.StateClosing, workflow.StateClosed:
-		return StateNone, nil
+		return githubapi.StateNone, nil
 	default:
-		return StateNone, &ConfigurationError{Cause: fmt.Errorf("%w: Workflow state %q", ErrInvalidWorkflowState, state)}
+		return githubapi.StateNone, &githubapi.ConfigurationError{Cause: fmt.Errorf("%w: Workflow state %q", githubapi.ErrInvalidWorkflowState, state)}
 	}
 }
 
@@ -440,24 +441,24 @@ func (worker *HumanHandoffWorker) publish(ctx context.Context, credential string
 		return json.Marshal(map[string]any{"superseded": true, "current_revision": effect.Revision, "current_state": effect.State})
 	}
 	if strings.TrimSpace(effect.HandoffReason) == "" {
-		return nil, &ConfigurationError{Cause: errors.New("Human Handoff has no reason")}
+		return nil, &githubapi.ConfigurationError{Cause: errors.New("Human Handoff has no reason")}
 	}
-	marker, err := RenderMarker(Marker{WorkflowID: effect.WorkflowID, OperationID: lease.ID})
+	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: effect.WorkflowID, OperationID: lease.ID})
 	if err != nil {
 		return nil, err
 	}
 	if err := effect.HandoffContext.Validate(); err != nil {
-		return nil, &ConfigurationError{Cause: err}
+		return nil, &githubapi.ConfigurationError{Cause: err}
 	}
 	body := handoffCommentBody(effect, credential)
 	if len(body)+len(marker)+2 > 60000 {
-		return nil, &ConfigurationError{Cause: errors.New("Human Handoff exceeds safe comment size")}
+		return nil, &githubapi.ConfigurationError{Cause: errors.New("Human Handoff exceeds safe comment size")}
 	}
 	issueNumber, err := positiveGitHubNumber(effect.IssueNumber)
 	if err != nil {
 		return nil, err
 	}
-	markerIdentity := Marker{WorkflowID: effect.WorkflowID, OperationID: lease.ID}
+	markerIdentity := githubapi.Marker{WorkflowID: effect.WorkflowID, OperationID: lease.ID}
 	issueComment, err := worker.ensureComment(ctx, credential, effect, issueNumber, markerIdentity, marker, body, false)
 	if err != nil {
 		return nil, err
@@ -487,15 +488,15 @@ type commentReference struct {
 	URL string `json:"url"`
 }
 
-func (worker *HumanHandoffWorker) ensureComment(ctx context.Context, credential string, effect store.WorkflowGitHubEffectContext, number int, markerIdentity Marker, marker, body string, pullRequest bool) (IssueComment, error) {
+func (worker *HumanHandoffWorker) ensureComment(ctx context.Context, credential string, effect store.WorkflowGitHubEffectContext, number int, markerIdentity githubapi.Marker, marker, body string, pullRequest bool) (githubapi.IssueComment, error) {
 	comments, err := worker.api.ListIssueComments(ctx, credential, effect.RepositoryOwner, effect.RepositoryName, number)
 	if err != nil {
-		return IssueComment{}, err
+		return githubapi.IssueComment{}, err
 	}
 	if existing, found, err := worker.reconcileMarkedComments(ctx, credential, effect, number, comments, markerIdentity); found || err != nil {
 		return existing, err
 	}
-	request := CommentRequest{Body: body, Marker: marker}
+	request := githubapi.CommentRequest{Body: body, Marker: marker}
 	if pullRequest {
 		_, err = worker.api.CreatePullRequestComment(ctx, credential, effect.RepositoryOwner, effect.RepositoryName, number, request)
 	} else {
@@ -503,21 +504,21 @@ func (worker *HumanHandoffWorker) ensureComment(ctx context.Context, credential 
 	}
 	comments, observeErr := worker.api.ListIssueComments(ctx, credential, effect.RepositoryOwner, effect.RepositoryName, number)
 	if observeErr != nil {
-		return IssueComment{}, errors.Join(err, observeErr)
+		return githubapi.IssueComment{}, errors.Join(err, observeErr)
 	}
 	if existing, found, markerErr := worker.reconcileMarkedComments(ctx, credential, effect, number, comments, markerIdentity); found || markerErr != nil {
 		return existing, markerErr
 	}
 	if err == nil {
-		return IssueComment{}, handoffCommentConvergenceError{cause: errors.New("created comment was not observable")}
+		return githubapi.IssueComment{}, handoffCommentConvergenceError{cause: errors.New("created comment was not observable")}
 	}
-	return IssueComment{}, err
+	return githubapi.IssueComment{}, err
 }
 
-func (worker *HumanHandoffWorker) reconcileMarkedComments(ctx context.Context, credential string, effect store.WorkflowGitHubEffectContext, number int, comments []IssueComment, marker Marker) (IssueComment, bool, error) {
+func (worker *HumanHandoffWorker) reconcileMarkedComments(ctx context.Context, credential string, effect store.WorkflowGitHubEffectContext, number int, comments []githubapi.IssueComment, marker githubapi.Marker) (githubapi.IssueComment, bool, error) {
 	marked := exactMarkedComments(comments, marker)
 	if len(marked) == 0 {
-		return IssueComment{}, false, nil
+		return githubapi.IssueComment{}, false, nil
 	}
 	sort.Slice(marked, func(left, right int) bool { return marked[left].ID < marked[right].ID })
 	retained := marked[0]
@@ -531,30 +532,30 @@ func (worker *HumanHandoffWorker) reconcileMarkedComments(ctx context.Context, c
 		}
 		observed, observeErr := worker.api.ListIssueComments(ctx, credential, effect.RepositoryOwner, effect.RepositoryName, number)
 		if observeErr != nil {
-			return IssueComment{}, false, errors.Join(deleteErr, observeErr)
+			return githubapi.IssueComment{}, false, errors.Join(deleteErr, observeErr)
 		}
 		if markedCommentWithID(observed, marker, extra.ID) {
-			return IssueComment{}, false, deleteErr
+			return githubapi.IssueComment{}, false, deleteErr
 		}
 	}
 	observed, err := worker.api.ListIssueComments(ctx, credential, effect.RepositoryOwner, effect.RepositoryName, number)
 	if err != nil {
-		return IssueComment{}, false, err
+		return githubapi.IssueComment{}, false, err
 	}
 	marked = exactMarkedComments(observed, marker)
 	if len(marked) > 1 {
-		return IssueComment{}, false, duplicateHandoffMarkerError{count: len(marked)}
+		return githubapi.IssueComment{}, false, duplicateHandoffMarkerError{count: len(marked)}
 	}
 	if len(marked) != 1 || marked[0].ID != retained.ID {
-		return IssueComment{}, false, handoffCommentConvergenceError{cause: errors.New("deterministically retained comment was not observable")}
+		return githubapi.IssueComment{}, false, handoffCommentConvergenceError{cause: errors.New("deterministically retained comment was not observable")}
 	}
 	return marked[0], true, nil
 }
 
-func exactMarkedComments(comments []IssueComment, marker Marker) []IssueComment {
-	marked := make([]IssueComment, 0, len(comments))
+func exactMarkedComments(comments []githubapi.IssueComment, marker githubapi.Marker) []githubapi.IssueComment {
+	marked := make([]githubapi.IssueComment, 0, len(comments))
 	for _, comment := range comments {
-		for _, parsed := range ParseMarkers(comment.Body) {
+		for _, parsed := range githubapi.ParseMarkers(comment.Body) {
 			if parsed == marker {
 				marked = append(marked, comment)
 				break
@@ -564,7 +565,7 @@ func exactMarkedComments(comments []IssueComment, marker Marker) []IssueComment 
 	return marked
 }
 
-func markedCommentWithID(comments []IssueComment, marker Marker, commentID int64) bool {
+func markedCommentWithID(comments []githubapi.IssueComment, marker githubapi.Marker, commentID int64) bool {
 	for _, comment := range exactMarkedComments(comments, marker) {
 		if comment.ID == commentID {
 			return true
@@ -574,7 +575,7 @@ func markedCommentWithID(comments []IssueComment, marker Marker, commentID int64
 }
 
 func (worker *HumanHandoffWorker) removeSupersededComments(ctx context.Context, credential string, effect store.WorkflowGitHubEffectContext, lease store.JobLease) error {
-	marker := Marker{WorkflowID: effect.WorkflowID, OperationID: lease.ID}
+	marker := githubapi.Marker{WorkflowID: effect.WorkflowID, OperationID: lease.ID}
 	issueNumber := effect.CleanupIssueNumber
 	if issueNumber == 0 {
 		issueNumber = effect.IssueNumber
@@ -674,11 +675,11 @@ func (err permanentVisibleEffectError) Permanent() bool { return true }
 
 type credentialSafeVisibleEffectError struct {
 	message  string
-	metadata SafeErrorMetadata
+	metadata githubapi.SafeErrorMetadata
 }
 
 func (err credentialSafeVisibleEffectError) Error() string { return err.message }
-func (err credentialSafeVisibleEffectError) SafeErrorMetadata() SafeErrorMetadata {
+func (err credentialSafeVisibleEffectError) SafeErrorMetadata() githubapi.SafeErrorMetadata {
 	return err.metadata
 }
 
@@ -688,14 +689,14 @@ func redactVisibleEffectError(err error, credential string) error {
 	}
 	return credentialSafeVisibleEffectError{
 		message:  strings.ReplaceAll(err.Error(), credential, "[REDACTED]"),
-		metadata: ExtractSafeErrorMetadata(err),
+		metadata: githubapi.ExtractSafeErrorMetadata(err),
 	}
 }
 
 func positiveGitHubNumber(number int64) (int, error) {
 	converted := int(number)
 	if number <= 0 || int64(converted) != number {
-		return 0, &ConfigurationError{Cause: errors.New("GitHub resource number is out of range")}
+		return 0, &githubapi.ConfigurationError{Cause: errors.New("GitHub resource number is out of range")}
 	}
 	return converted, nil
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/githubeffects"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1402,9 +1403,9 @@ func (api *redirectLabelGitHub) GetPullRequest(context.Context, string, string, 
 	return githubapi.PullRequest{}, errors.New("unexpected Pull Request read")
 }
 
-func redirectLabelWorker(t *testing.T, database *store.Store, api *redirectLabelGitHub, owner string) *githubapi.LabelWorker {
+func redirectLabelWorker(t *testing.T, database *store.Store, api *redirectLabelGitHub, owner string) *githubeffects.LabelWorker {
 	t.Helper()
-	worker, err := githubapi.NewLabelWorker(database, &integrationCredentialProvider{credential: "installation-token"}, api, githubapi.VisibleEffectWorkerConfig{
+	worker, err := githubeffects.NewLabelWorker(database, &integrationCredentialProvider{credential: "installation-token"}, api, githubeffects.VisibleEffectWorkerConfig{
 		ClaimOwner: owner, LeaseDuration: time.Minute,
 		HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Second,
 	})
