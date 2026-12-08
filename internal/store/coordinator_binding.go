@@ -56,7 +56,7 @@ func (executions CoordinatorExecutions) Bind(claimed TurnExecution) (turnexecuti
 		return nil, err
 	}
 	return executions.Coordinator.BindTurn(coordinator.ClaimedTurn{
-		Request: claimed.Request, Key: claimed.Key, Runtime: claimed.Runtime, Ledger: claimed.Ledger, Session: claimed.Session,
+		Request: claimed.Request, Key: claimed.Key, Runtime: claimed.Runtime, Ledger: claimed.Ledger, Ports: claimed.Ports, Session: claimed.Session,
 	})
 }
 

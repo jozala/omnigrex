@@ -185,6 +185,10 @@ type ClaimedTurn struct {
 	Runtime runtimeprofile.Binding
 	// Ledger is the registration-bound mutation ledger of the execution.
 	Ledger mcp.Ledger
+	// Ports is the platform's capability view of Ledger, which backs the
+	// GitHub group's publication-bound reads, snapshot installation, review
+	// history, and replay sources; nil on a platform that serves none.
+	Ports mcp.TurnPorts
 	// Session is a fenced read of the current durable Session.
 	Session func(context.Context) (session.Record, error)
 }
@@ -373,7 +377,9 @@ func (hooks hooks) RegisterCapabilities(expiresAt time.Time) (turnexecution.Capa
 			Issue:      mcpgithub.IssueScope{ID: turn.Issue.ID, Number: turn.Issue.Number},
 			Branch:     turn.branch(), DefaultBranch: defaultBranch, HeadSHA: revision, TurnCreatedAt: coordinator.config.Now(),
 		},
-		Ports: turnPorts{fence: application.claimed.Ledger, coordinator: coordinator, turn: turn, requestID: application.claimed.Request.ID},
+		Ports: turnPorts{
+			fence: application.claimed.Ledger, platform: application.claimed.Ports, coordinator: coordinator, turn: turn, requestID: application.claimed.Request.ID,
+		},
 	})
 	return turnexecution.CapabilityRegistration{Registration: registration, Grant: grant}, err
 }
@@ -405,15 +411,65 @@ func (hooks hooks) Materialize(_ context.Context, materialization turnexecution.
 
 // turnPorts are the registration-bound ports of one Turn. fence is the
 // authority of the Turn's execution, which fences every record the Turn's
-// tools make.
+// tools make; platform is the execution platform's capability view of the
+// Turn's ledger, through which the GitHub group reads what the execution
+// published.
 type turnPorts struct {
 	fence       execution.AuthorityFence
+	platform    mcp.TurnPorts
 	coordinator *Coordinator
 	turn        Turn
 	requestID   string
 }
 
+var (
+	_ mcpgithub.PublicationReadPorts      = turnPorts{}
+	_ mcpgithub.SnapshotInstallationPorts = turnPorts{}
+	_ mcpgithub.ReviewHistoryPorts        = turnPorts{}
+	_ mcpgithub.ReplaySourcePorts         = turnPorts{}
+)
+
 func (ports turnPorts) Authority() execution.TurnAuthority { return ports.fence.Authority() }
+
+// ListPublicationReads returns the execution's publication evidence from the
+// platform; a platform that keeps none serves no publication-bound read.
+func (ports turnPorts) ListPublicationReads(ctx context.Context, includeReplays bool) ([]mcpgithub.PublicationRecord, error) {
+	reads, ok := ports.platform.(mcpgithub.PublicationReadPorts)
+	if !ok {
+		return nil, mcp.ErrToolDependency
+	}
+	return reads.ListPublicationReads(ctx, includeReplays)
+}
+
+// WithSnapshotInstallationFence holds the execution's live authority on the
+// platform while a default-branch snapshot is installed.
+func (ports turnPorts) WithSnapshotInstallationFence(ctx context.Context, key execution.Key, apply func(context.Context) error) error {
+	fence, ok := ports.platform.(mcpgithub.SnapshotInstallationPorts)
+	if !ok {
+		return mcp.ErrToolDependency
+	}
+	return fence.WithSnapshotInstallationFence(ctx, key, apply)
+}
+
+// HasPriorSuccessfulReview reports from the platform whether the Turn
+// already submitted a review.
+func (ports turnPorts) HasPriorSuccessfulReview(ctx context.Context) (bool, error) {
+	history, ok := ports.platform.(mcpgithub.ReviewHistoryPorts)
+	if !ok {
+		return false, mcp.ErrToolDependency
+	}
+	return history.HasPriorSuccessfulReview(ctx)
+}
+
+// ReplaySource returns the publication record of a reservation that the
+// platform's ledger returned to this registration.
+func (ports turnPorts) ReplaySource(id string) (mcpgithub.PublicationRecord, bool) {
+	sources, ok := ports.platform.(mcpgithub.ReplaySourcePorts)
+	if !ok {
+		return mcpgithub.PublicationRecord{}, false
+	}
+	return sources.ReplaySource(id)
+}
 
 func (ports turnPorts) RecordProposedPublicationTip(ctx context.Context, mutationID, tip string) error {
 	return ports.coordinator.config.Publications.RecordProposedPublicationTip(ctx, ports.fence.Authority().Key, mutationID, tip)
