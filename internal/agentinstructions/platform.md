@@ -21,10 +21,7 @@ If the prompt describes an interrupted successful action, reconcile it using the
 An uncertain mutation result is not proof of failure; do not repeat it under a new operation identity to bypass reconciliation.
 
 Use only the publication and review actions required by the current Stage.
-Before `publish_changes`, commit every intended change locally: it requires a clean committed workspace and preserves exact commit history, including merge commits.
-Intermediate commits remain visible even if later commits remove their contents; do not rewrite published commits.
 Git identity is configured during workspace preparation.
-`open_pr` creates a new Pull Request; it does not edit an already bound PR.
 In the `complete_stage` summary, supply concise changes, observed verification commands/results, and material limitations; omit empty sections and do not duplicate the summary with a separate comment.
 
 Use `refresh_default_branch` to acquire current default-branch Git objects through the orchestrator; do not fetch GitHub directly or reuse workspace preparation during a Turn.

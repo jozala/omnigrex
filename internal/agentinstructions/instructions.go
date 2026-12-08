@@ -27,6 +27,16 @@ var platform string
 //go:embed planner.md
 var plannerDiscovery string
 
+// developerPublication is the Developer's publication guidance, and
+// reviewerEvidence the Reviewer's review evidence guidance: each names only
+// tools its own Role is granted, so neither is composed for another Role.
+//
+//go:embed developer.md
+var developerPublication string
+
+//go:embed reviewer.md
+var reviewerEvidence string
+
 // Operator is an immutable startup-loaded set of deployment instructions.
 // Its zero value adds no operator guidance.
 type Operator struct {
@@ -140,8 +150,13 @@ func (operator Operator) Compose(policy role.Policy, stage Stage, repositoryInst
 	if policy.DiscardWorkspace {
 		appendSection("Workspace lifetime", "Verification may create temporary files; Omnigrex discards workspace changes after the Agent Turn.")
 	}
-	if policy.Role == role.Planner {
+	switch policy.Role {
+	case role.Planner:
 		appendSection("Built-in Planner discovery", plannerDiscovery)
+	case role.Developer:
+		appendSection("Developer publication", developerPublication)
+	case role.Reviewer:
+		appendSection("Reviewer evidence", reviewerEvidence)
 	}
 	appendSection("Current Stage: "+stage.ID, stage.Instructions)
 	appendSection("Current Turn purpose: "+stage.Purpose, stage.PurposeInstructions)
