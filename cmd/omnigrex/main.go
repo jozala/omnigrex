@@ -313,7 +313,9 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		Repositories: database.CoordinatorRepositories(), Policies: rolePolicies, Roles: roleCatalog,
 		GitHub: githubServices.api, Credential: developerRepositoryCredentials.RepositoryCredential,
 		ReviewerCredential: reviewerRepositoryCredentials.RepositoryCredential,
-		Apps:               githubServices.apps.resolve,
+		Apps:               appLogins{githubServices.developer, githubServices.reviewer}.resolve,
+		DeveloperLogin:     githubServices.developer.resolve,
+		ReviewerLogin:      githubServices.reviewer.resolve,
 		Deliveries:         githubServices.inbox,
 		Sessions:           database.CoordinatorSessions(profiles[0]),
 		Turns:              database.TurnRequests(), Results: database.ResultDeliveries(), Route: coordinator.ResultRoute,
@@ -599,9 +601,12 @@ type configuredGitHub struct {
 	api             *githubapi.APIClient
 	developerSigner *githubapi.AppJWTSigner
 	reviewerSigner  *githubapi.AppJWTSigner
-	apps            *appLogins
-	inbox           store.WebhookInbox
-	webhookHandler  *webhook.Handler
+	// developer and reviewer resolve the bot logins of the Developer and
+	// Reviewer Apps, each from its own App identity.
+	developer      *appLogin
+	reviewer       *appLogin
+	inbox          store.WebhookInbox
+	webhookHandler *webhook.Handler
 	// processor composes the webhook Processor over the inbox once the
 	// coordinator that consumes its events exists.
 	processor  func(webhook.Coordinator) (*webhook.Processor, error)
@@ -670,7 +675,7 @@ func configureGitHub(settings config.Config, database *store.Store, logger *slog
 	}
 	return &configuredGitHub{
 		api: api, developerSigner: developerSigner, reviewerSigner: reviewerSigner,
-		apps:  &appLogins{api: api, signers: []githubapi.AppJWTProvider{developerSigner, reviewerSigner}},
+		developer: &appLogin{api: api, signer: developerSigner}, reviewer: &appLogin{api: api, signer: reviewerSigner},
 		inbox: inbox, webhookHandler: handler, processor: processor, claimOwner: claimOwner,
 	}, nil
 }

@@ -31,7 +31,8 @@ func (apps *authenticatedApps) GetAuthenticatedApp(_ context.Context, jwt string
 
 func TestAppLoginsResolveOnceFromTheAuthenticatedApps(t *testing.T) {
 	api := &authenticatedApps{err: errors.New("GitHub is unavailable")}
-	logins := &appLogins{api: api, signers: []githubapi.AppJWTProvider{fixedJWT("developer"), fixedJWT("reviewer")}}
+	developer, reviewer := &appLogin{api: api, signer: fixedJWT("developer")}, &appLogin{api: api, signer: fixedJWT("reviewer")}
+	logins := appLogins{developer, reviewer}
 	if _, err := logins.resolve(t.Context()); err == nil {
 		t.Fatal("resolve() succeeded while GitHub was unavailable")
 	}
@@ -40,6 +41,9 @@ func TestAppLoginsResolveOnceFromTheAuthenticatedApps(t *testing.T) {
 	if _, err := logins.resolve(t.Context()); err == nil {
 		t.Fatal("resolve() succeeded for an App without a slug")
 	}
+	if _, err := reviewer.resolve(t.Context()); err == nil {
+		t.Fatal("the Reviewer App's login resolved without a slug")
+	}
 	api.apps["reviewer"] = githubapi.AuthenticatedApp{ID: 2, Slug: "acme-reviewer"}
 	api.calls = 0
 	for range 2 {
@@ -47,9 +51,33 @@ func TestAppLoginsResolveOnceFromTheAuthenticatedApps(t *testing.T) {
 		if err != nil || !slices.Equal(got, []string{"acme-developer[bot]", "acme-reviewer[bot]"}) {
 			t.Fatalf("resolve() = %q, %v, want both bot logins", got, err)
 		}
+		if login, err := developer.resolve(t.Context()); err != nil || login != "acme-developer[bot]" {
+			t.Fatalf("the Developer App's login = %q, %v", login, err)
+		}
+		if login, err := reviewer.resolve(t.Context()); err != nil || login != "acme-reviewer[bot]" {
+			t.Fatalf("the Reviewer App's login = %q, %v", login, err)
+		}
 	}
-	if api.calls != 2 {
-		t.Errorf("GET /app calls = %d, want one per App: resolved logins are kept", api.calls)
+	if api.calls != 1 {
+		t.Errorf("GET /app calls = %d after the Developer App resolved, want one for the Reviewer App: resolved logins are kept", api.calls)
+	}
+}
+
+// Each App's login comes from that App's own identity: the Reviewer App's
+// login is the Reviewer signer's App, whatever the order of the Apps.
+func TestEachAppLoginIsItsOwnAppsIdentity(t *testing.T) {
+	api := &authenticatedApps{apps: map[string]githubapi.AuthenticatedApp{
+		"developer": {ID: 1, Slug: "acme-developer"}, "reviewer": {ID: 2, Slug: "acme-reviewer"},
+	}}
+	developer, reviewer := &appLogin{api: api, signer: fixedJWT("developer")}, &appLogin{api: api, signer: fixedJWT("reviewer")}
+	if got, err := (appLogins{reviewer, developer}).resolve(t.Context()); err != nil || !slices.Equal(got, []string{"acme-reviewer[bot]", "acme-developer[bot]"}) {
+		t.Fatalf("resolve() = %q, %v", got, err)
+	}
+	if login, err := reviewer.resolve(t.Context()); err != nil || login != "acme-reviewer[bot]" {
+		t.Errorf("the Reviewer App's login = %q, %v, want its own App's", login, err)
+	}
+	if login, err := developer.resolve(t.Context()); err != nil || login != "acme-developer[bot]" {
+		t.Errorf("the Developer App's login = %q, %v, want its own App's", login, err)
 	}
 }
 

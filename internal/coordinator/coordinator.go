@@ -120,23 +120,29 @@ type Config struct {
 	// evidence of a review outcome (Q5). Without it no review outcome can
 	// be declared.
 	ReviewerCredential func(ctx context.Context, owner, repository string) (string, error)
-	// Apps returns the bot logins of Omnigrex's own GitHub Apps: the
-	// Developer App's, then the Reviewer App's. Their events never trigger
-	// (Q16). They are required: GitHub may report an App as a collaborator
-	// with write permission, so these logins alone keep Omnigrex's own
-	// events from triggering. The Reviewer App's login is the Reviewer
-	// authority of a native review (Q5). They are resolved when needed,
-	// since only GitHub knows an App's login; a binding is never applied
-	// and no review evidence is observed without them.
-	Apps         func(ctx context.Context) ([]string, error)
-	Deliveries   Deliveries
-	Sessions     Sessions
-	Turns        turnexecution.TurnRequests
-	Results      turnexecution.ResultDeliveries
-	Route        turnexecution.ResultRoute
-	Gateway      *mcp.Gateway
-	Publications PublicationTips
-	Operator     agentinstructions.Operator
+	// Apps returns the bot logins of Omnigrex's own GitHub Apps, in no
+	// particular order. Their events never trigger (Q16). They are
+	// required: GitHub may report an App as a collaborator with write
+	// permission, so these logins alone keep Omnigrex's own events from
+	// triggering. They are resolved when needed, since only GitHub knows an
+	// App's login; a binding is never applied without them.
+	Apps func(ctx context.Context) ([]string, error)
+	// DeveloperLogin returns the Developer App's bot login: only its
+	// comments are Omnigrex's own (Q14). ReviewerLogin returns the Reviewer
+	// App's bot login, the Reviewer authority of a native review (Q5). Both
+	// are required and resolved from each App's own identity, never from
+	// the order of Apps; no comment is deduplicated and no review evidence
+	// is observed without them.
+	DeveloperLogin func(ctx context.Context) (string, error)
+	ReviewerLogin  func(ctx context.Context) (string, error)
+	Deliveries     Deliveries
+	Sessions       Sessions
+	Turns          turnexecution.TurnRequests
+	Results        turnexecution.ResultDeliveries
+	Route          turnexecution.ResultRoute
+	Gateway        *mcp.Gateway
+	Publications   PublicationTips
+	Operator       agentinstructions.Operator
 	// StepBudget is the operator's step budget of a Turn whose Agent
 	// Profile omits max_steps; its zero value is unlimited. The Work Item
 	// records the fallback when it requests a Turn, so a changed fallback
@@ -170,6 +176,8 @@ func New(config Config) (*Coordinator, error) {
 		return nil, errors.New("coordinator: GitHub and its credential are required")
 	case config.Apps == nil:
 		return nil, errors.New("coordinator: the bot logins of the Omnigrex Apps are required")
+	case config.DeveloperLogin == nil || config.ReviewerLogin == nil:
+		return nil, errors.New("coordinator: the bot logins of the Developer and Reviewer Apps are required")
 	case config.Deliveries == nil:
 		return nil, errors.New("coordinator: the webhook deliveries are required")
 	case config.Sessions == nil || config.Turns == nil || config.Results == nil || config.Route == "":
@@ -207,27 +215,27 @@ func (coordinator *Coordinator) apps(ctx context.Context) ([]string, error) {
 	return trimmed, nil
 }
 
-// developerLogin resolves the Developer App's bot login, the first of the
-// Omnigrex Apps.
+// developerLogin resolves the Developer App's bot login.
 func (coordinator *Coordinator) developerLogin(ctx context.Context) (string, error) {
-	logins, err := coordinator.apps(ctx)
-	if err != nil {
-		return "", err
-	}
-	return logins[0], nil
+	return appLogin(ctx, "Developer", coordinator.config.DeveloperLogin)
 }
 
-// reviewerLogin resolves the Reviewer App's bot login, the second of the
-// Omnigrex Apps.
+// reviewerLogin resolves the Reviewer App's bot login.
 func (coordinator *Coordinator) reviewerLogin(ctx context.Context) (string, error) {
-	logins, err := coordinator.apps(ctx)
+	return appLogin(ctx, "Reviewer", coordinator.config.ReviewerLogin)
+}
+
+// appLogin resolves one App's bot login. A blank login names no App, so it
+// fails closed.
+func appLogin(ctx context.Context, app string, resolve func(context.Context) (string, error)) (string, error) {
+	login, err := resolve(ctx)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("resolve the bot login of the %s App: %w", app, err)
 	}
-	if len(logins) < 2 {
-		return "", fmt.Errorf("the bot logins of the Omnigrex Apps %q name no Reviewer App", logins)
+	if login = strings.TrimSpace(login); login == "" {
+		return "", fmt.Errorf("the bot login of the %s App is blank", app)
 	}
-	return logins[1], nil
+	return login, nil
 }
 
 // reviewerCredential returns the Reviewer App's credential of a repository.
