@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jozala/omnigrex/internal/mcp"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -712,4 +713,23 @@ WHERE verification_job_id = $1 AND state = 'PENDING'`, lease.ID, failureCode); e
 		}
 	}
 	return tx.Commit(ctx)
+}
+
+// corroboratedSuccessExemption exempts successful mutations from fresh
+// recovery verification when the legacy coordinator already holds their
+// outcome: a clarification request whose durable result is an admission
+// rejection, and, once a later verifier corroborates the Turn's terminal
+// effects, the terminal publication, planning, clarification, and review
+// tools. Its parameters $3 to $5 are corroboratedSuccessArguments.
+var corroboratedSuccessExemption = `((tool_name = $4 AND ` + clarificationRejectionSQL("result") + `) OR ($3 AND tool_name = ANY($5::text[])))`
+
+// terminallyCorroboratedTools are the tools whose successful effects a later
+// terminal corroboration verifies, so recovery need not verify them again.
+var terminallyCorroboratedTools = []string{
+	mcp.ToolPublishChanges, mcp.ToolOpenPR, mcp.ToolPublishPlanCheckpoint, mcp.ToolCompletePlanning,
+	mcp.ToolRequestClarification, mcp.ToolRequestReview, mcp.ToolSubmitReview, mcp.ToolConfirmPriorTerminalIntent,
+}
+
+func corroboratedSuccessArguments(skipCorroborated bool) []any {
+	return []any{skipCorroborated, mcp.ToolRequestClarification, terminallyCorroboratedTools}
 }
