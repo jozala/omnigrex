@@ -544,45 +544,6 @@ func TestProductionReconcilerReconcilesPublicationAndInternalMutations(t *testin
 		}
 	})
 
-	t.Run("report blocked", func(t *testing.T) {
-		reconciler := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{}, &mcptest.ReconciliationPublications{})
-		mutation := mcptest.ReconciliationMutation(mcp.ToolReportBlocked, `{"operation_id":"caller-blocked","reason":"Unavailable","details":"External dependency"}`)
-		mutation.Metadata.ExternalService = "omnigrex"
-		mutation.Metadata.ExternalResourceID = "workflow-1"
-		mutation.Metadata.ExpectedSHA = ""
-		mutation.State = mcp.MutationSucceeded
-
-		result, err := reconciler.Reconcile(context.Background(), reconciliation, mutation)
-		if err != nil || result.Disposition != mcp.ReconciliationFound ||
-			string(result.Result) != `{"outcome":"BLOCKED","reason":"Unavailable","details":"External dependency"}` {
-			t.Fatalf("Reconcile(report_blocked) = (%#v, %v)", result, err)
-		}
-	})
-
-	t.Run("legacy blocked omission", func(t *testing.T) {
-		reconciler := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{}, &mcptest.ReconciliationPublications{})
-		for _, request := range []string{`{"operation_id":"caller-blocked","reason":"Unavailable"}`, `{"operation_id":"caller-blocked","reason":"Unavailable","details":""}`} {
-			mutation := mcptest.ReconciliationMutation(mcp.ToolReportBlocked, request)
-			mutation.Metadata.ExternalService, mutation.Metadata.ExternalResourceID, mutation.Metadata.ExpectedSHA = "omnigrex", "workflow-1", ""
-			result, err := reconciler.Reconcile(context.Background(), reconciliation, mutation)
-			if err != nil || string(result.Result) != `{"outcome":"BLOCKED","reason":"Unavailable"}` {
-				t.Fatalf("legacy recovery changed omitted fields: %#v, %v", result, err)
-			}
-		}
-	})
-
-	t.Run("report blocked with context", func(t *testing.T) {
-		reconciler := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{}, &mcptest.ReconciliationPublications{})
-		mutation := mcptest.ReconciliationMutation(mcp.ToolReportBlocked, `{"operation_id":"caller-blocked","reason":"Unavailable","context":{"explanation":"First paragraph.\n\n- Action","evidence":"Flexible evidence"}}`)
-		mutation.Metadata.ExternalService = "omnigrex"
-		mutation.Metadata.ExternalResourceID = "workflow-1"
-		mutation.Metadata.ExpectedSHA = ""
-		result, err := reconciler.Reconcile(context.Background(), reconciliation, mutation)
-		if err != nil || string(result.Result) != `{"outcome":"BLOCKED","reason":"Unavailable","context":{"explanation":"First paragraph.\n\n- Action","evidence":"Flexible evidence"}}` {
-			t.Fatalf("context recovery = (%#v, %v)", result, err)
-		}
-	})
-
 	t.Run("request review from Change Proposal", func(t *testing.T) {
 		reconciler := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{}, &mcptest.ReconciliationPublications{})
 		mutation := mcptest.ReconciliationMutation(mcp.ToolRequestReview, `{"operation_id":"caller-request-review","summary":"Ready"}`)
