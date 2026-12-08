@@ -15,6 +15,7 @@ package configurabletarget
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -24,7 +25,6 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/completestage"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
-	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/gitremote"
 	"github.com/jozala/omnigrex/internal/mcp"
@@ -67,17 +67,10 @@ func policies() (role.PolicyCatalog, error) {
 	return role.NewPolicyCatalog(builtin.Roles(), current)
 }
 
-// Memory returns the memory target of the configurable coordinator; each
-// target it builds has new memory repositories of its own.
-func Memory() scenario.TargetFactory {
-	return func(environment scenario.Environment) (scenario.Target, error) {
-		return MemoryWith(repositorymemory.New())(environment)
-	}
-}
-
-// MemoryWith returns the memory target of the configurable coordinator over
-// repositories, which one Run uses alone.
-func MemoryWith(repositories repository.Repositories) scenario.TargetFactory {
+// MemoryObserved returns the memory target of the configurable coordinator
+// over repositories, which one Run uses alone, recording its webhook intake
+// in observed.
+func MemoryObserved(repositories repository.Repositories, observed *Intake) scenario.TargetFactory {
 	catalog, err := policies()
 	if err != nil {
 		return func(scenario.Environment) (scenario.Target, error) { return nil, err }
@@ -90,7 +83,7 @@ func MemoryWith(repositories repository.Repositories) scenario.TargetFactory {
 			return []mcp.Capability{capability}, err
 		},
 		Coordinator: func(ports memorytarget.Ports) (memorytarget.Coordinator, error) {
-			return newTarget(ports, repositories, catalog)
+			return newTarget(ports, repositories, observed, catalog)
 		},
 	})
 }
@@ -105,12 +98,15 @@ type target struct {
 	operations int
 }
 
-func newTarget(ports memorytarget.Ports, repositories repository.Repositories, catalog role.PolicyCatalog) (*target, error) {
+func newTarget(ports memorytarget.Ports, repositories repository.Repositories, observed *Intake, catalog role.PolicyCatalog) (*target, error) {
+	if observed == nil {
+		return nil, errors.New("configurabletarget: an observed Intake is required")
+	}
 	remote, err := gitremote.ParseBaseURL("https://github.test")
 	if err != nil {
 		return nil, err
 	}
-	deliveries := &intake{claims: map[string]webhook.Claim{}}
+	deliveries := &intake{claims: map[string]webhook.Claim{}, observed: observed}
 	built, err := coordinator.New(coordinator.Config{
 		Repositories: repositories, Policies: catalog, Roles: role.BuiltinCatalog(), GitHub: ports.GitHub,
 		Credential: func(ctx context.Context, _, _ string) (string, error) {
