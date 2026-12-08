@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -136,6 +137,27 @@ type Coordinator struct {
 	repository Repository
 }
 
+// clarificationTools are the clarification group, which the test
+// coordinator composes for the Pi paths it still drives, until V6 moves
+// clarification to the configurable coordinator.
+var clarificationTools = []string{
+	mcp.ToolRequestClarification, mcp.ToolResolveClarification, mcp.ToolAssessHumanInput, mcp.ToolGetCollaborationRecord,
+}
+
+// testPolicies is the Role Policy of the test coordinator: the built-in
+// one without complete_stage, which only the configurable coordinator
+// serves, and with the clarification group for every Role.
+func testPolicies() (role.PolicyCatalog, error) {
+	builtin := role.BuiltinPolicyCatalog()
+	policies := make([]role.Policy, 0, len(builtin.Roles()))
+	for _, id := range builtin.Roles() {
+		policy, _ := builtin.Lookup(id)
+		policy.MCPTools = append(slices.DeleteFunc(policy.MCPTools, func(tool string) bool { return tool == "complete_stage" }), clarificationTools...)
+		policies = append(policies, policy)
+	}
+	return role.NewPolicyCatalog(builtin.Roles(), policies)
+}
+
 // New composes the gateway and attaches the configured owner, provisioning a
 // new one when Config.Owner is zero.
 func New(config Config) (*Coordinator, error) {
@@ -154,7 +176,10 @@ func New(config Config) (*Coordinator, error) {
 	if config.Now == nil {
 		config.Now = time.Now
 	}
-	policies := role.BuiltinPolicyCatalog()
+	policies, err := testPolicies()
+	if err != nil {
+		return nil, err
+	}
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: config.GitHub, Credentials: credentials(config.Credentials),
 		Publisher: config.Workspaces, Snapshots: config.Workspaces, Publications: config.Workspaces, Installer: config.Installer,

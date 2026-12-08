@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 	"time"
 
@@ -43,30 +42,13 @@ import (
 )
 
 // route is the coordinator's result route on the memory platform.
-const route turnexecution.ResultRoute = "CONFIGURABLE_COORDINATOR"
+const route = coordinator.ResultRoute
 
-// unservedTools are the built-in Role Policy's tools that V1 does not
-// compose: the clarification group, which V6 composes with its coordinator
-// ports. The current Role Policy of V1 is the built-in one without them and
-// with complete_stage.
-var unservedTools = []string{
-	mcp.ToolRequestClarification, mcp.ToolResolveClarification, mcp.ToolAssessHumanInput, mcp.ToolGetCollaborationRecord,
-}
-
-// Policies is the current Role Policy of V1's coordinator.
+// Policies is the current Role Policy of V1's coordinator: the built-in
+// one, which grants every Role complete_stage. Its error is always nil: the
+// built-in catalog is valid by construction.
 func Policies() (role.PolicyCatalog, error) {
-	builtin := role.BuiltinPolicyCatalog()
-	var current []role.Policy
-	for _, id := range builtin.Roles() {
-		policy, _ := builtin.Lookup(id)
-		policy.MCPTools = slices.DeleteFunc(policy.MCPTools, func(tool string) bool { return slices.Contains(unservedTools, tool) })
-		policy.MCPTools = append(policy.MCPTools, completestage.ToolName)
-		for _, tool := range unservedTools {
-			delete(policy.ToolCredentialAuthorities, tool)
-		}
-		current = append(current, policy)
-	}
-	return role.NewPolicyCatalog(builtin.Roles(), current)
+	return role.BuiltinPolicyCatalog(), nil
 }
 
 // Capabilities composes the coordinator's own tools over the GitHub
