@@ -102,12 +102,6 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			http.Error(response, "invalid webhook Issue identity", http.StatusBadRequest)
 			return
 		}
-	} else if provisioningEvent(eventName) {
-		// Accept authenticated provisioning deliveries durably and let Normalize
-		// classify malformed payloads as terminal observable failures.
-		// Only the action (and repository identity when present) is extracted
-		// leniently here; strict validation happens during processing.
-		_ = json.Unmarshal(body, &envelope)
 	} else {
 		// Every other authenticated event is stored without validation. Its
 		// top-level action, such as check_run.completed, is recorded when the
