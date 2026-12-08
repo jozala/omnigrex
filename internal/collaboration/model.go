@@ -191,8 +191,13 @@ func (s *State) Request(id, participant, turn, head string, questions []Question
 			return Round{}, ErrInvalid
 		}
 		seen[q.ID] = true
-		// A stable question identity must never acquire materially different content.
+		// A stable question identity of the Participant must never acquire
+		// materially different content. Each Participant names its own
+		// questions, so another Participant's identity is no constraint.
 		for _, r := range s.Rounds {
+			if r.ParticipantID != participant {
+				continue
+			}
 			for _, old := range r.Questions {
 				if old.ID == q.ID && old.Body != q.Body {
 					return Round{}, &RequestValidationError{Code: "question_identity_content_changed", QuestionIndex: i + 1}
