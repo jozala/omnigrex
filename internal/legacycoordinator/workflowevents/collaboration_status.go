@@ -1,4 +1,4 @@
-package webhook
+package workflowevents
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/store"
 )
 
@@ -13,7 +14,7 @@ import (
 // Retry re-observes the exact frozen artifact and never bypasses unknown POSTs.
 type CollaborationStatusWorker struct {
 	Store   *store.Store
-	Adapter *IssueCollaboration
+	Adapter *webhook.IssueCollaboration
 	Owner   string
 	OnError func(error)
 }
@@ -34,7 +35,7 @@ func (w *CollaborationStatusWorker) ProcessNext(ctx context.Context) (bool, erro
 		var credential string
 		credential, err = w.Adapter.Credentials.RepositoryCredential(call, status.Owner, status.Repository)
 		if err == nil {
-			err = w.Adapter.publishReceipt(call, lease.WorkflowID, status.Receipt, credential, status.Owner, status.Repository, status.Issue)
+			err = w.Adapter.PublishReceipt(call, lease.WorkflowID, status.Receipt, credential, status.Owner, status.Repository, status.Issue)
 		}
 	}
 	if err != nil {

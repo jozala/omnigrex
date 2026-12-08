@@ -19,7 +19,6 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
-	"github.com/jozala/omnigrex/internal/store"
 )
 
 const (
@@ -37,9 +36,9 @@ var (
 )
 
 // recordingInbox is the durable inbox behind the real webhook Handler.
-type recordingInbox struct{ deliveries []store.WebhookDelivery }
+type recordingInbox struct{ deliveries []webhook.Delivery }
 
-func (inbox *recordingInbox) InsertWebhookDelivery(_ context.Context, delivery store.WebhookDelivery) (bool, error) {
+func (inbox *recordingInbox) InsertWebhookDelivery(_ context.Context, delivery webhook.Delivery) (bool, error) {
 	for _, existing := range inbox.deliveries {
 		if existing.DeliveryID == delivery.DeliveryID {
 			return false, nil
@@ -116,9 +115,9 @@ func (fixture *fixture) deliver() {
 	fixture.t.Fatal("the fake kept emitting webhooks")
 }
 
-func (fixture *fixture) delivery(event, action string) store.WebhookDelivery {
+func (fixture *fixture) delivery(event, action string) webhook.Delivery {
 	fixture.t.Helper()
-	var found []store.WebhookDelivery
+	var found []webhook.Delivery
 	for _, delivery := range fixture.inbox.deliveries {
 		if delivery.EventName == event && delivery.Action == action {
 			found = append(found, delivery)
@@ -130,7 +129,7 @@ func (fixture *fixture) delivery(event, action string) store.WebhookDelivery {
 	return found[0]
 }
 
-func normalize(t *testing.T, delivery store.WebhookDelivery) *webhook.NormalizedEvent {
+func normalize(t *testing.T, delivery webhook.Delivery) *webhook.NormalizedEvent {
 	t.Helper()
 	normalized, err := webhook.Normalize(webhook.Delivery{DeliveryID: delivery.DeliveryID, EventName: delivery.EventName, Action: delivery.Action, Payload: delivery.Payload})
 	if err != nil || normalized.Outcome != webhook.NormalizationSupported {

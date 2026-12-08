@@ -11,15 +11,26 @@ import (
 
 	"github.com/jozala/omnigrex/internal/collaboration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
-	"github.com/jozala/omnigrex/internal/store"
 )
 
 type CollaborationHandler interface {
-	HandleCollaboration(context.Context, store.WebhookClaim) (bool, error)
+	HandleCollaboration(context.Context, Claim) (bool, error)
 }
+
+// HumanInput is one human command submitted on a Work Item.
+type HumanInput struct {
+	SourceSequence uint64
+	WorkItemID     string
+	Command        collaboration.Command
+	Actor          collaboration.Actor
+	Source         collaboration.Source
+	Authorized     bool
+	At             time.Time
+}
+
 type CollaborationStore interface {
 	FindCollaborationWorkItem(context.Context, int64, int64, int64) (string, error)
-	AdmitHumanInput(context.Context, store.HumanInputSubmission) (collaboration.Receipt, error)
+	AdmitHumanInput(context.Context, HumanInput) (collaboration.Receipt, error)
 	ReserveCollaborationReceipt(context.Context, string, string, collaboration.RenderedPublication) (collaboration.RenderedPublication, uint64, error)
 	RejectCollaborationReceipt(context.Context, string, string, uint64) error
 }
@@ -40,7 +51,7 @@ type IssueCollaboration struct {
 	Credentials CollaborationCredentials
 }
 
-func (adapter *IssueCollaboration) HandleCollaboration(ctx context.Context, claim store.WebhookClaim) (bool, error) {
+func (adapter *IssueCollaboration) HandleCollaboration(ctx context.Context, claim Claim) (bool, error) {
 	if claim.EventName != "issue_comment" {
 		return false, nil
 	}
@@ -94,11 +105,11 @@ func (adapter *IssueCollaboration) HandleCollaboration(ctx context.Context, clai
 	if payload.Comment.User.Type != "User" {
 		return true, nil
 	}
-	workflowID, err := adapter.Store.FindCollaborationWorkItem(ctx, claim.RepositoryID, claim.IssueID, claim.IssueNumber)
+	workItemID, err := adapter.Store.FindCollaborationWorkItem(ctx, claim.RepositoryID, claim.IssueID, claim.IssueNumber)
 	if err != nil {
 		return true, err
 	}
-	if workflowID == "" {
+	if workItemID == "" {
 		return true, nil
 	}
 	credential, err := adapter.Credentials.RepositoryCredential(ctx, claim.RepositoryOwner, claim.RepositoryName)
@@ -109,15 +120,18 @@ func (adapter *IssueCollaboration) HandleCollaboration(ctx context.Context, clai
 	if err != nil {
 		return true, err
 	}
-	receipt, err := adapter.Store.AdmitHumanInput(ctx, store.HumanInputSubmission{SourceSequence: uint64(payload.Comment.ID), WorkflowID: workflowID, Command: command, Actor: collaboration.Actor{ID: fmt.Sprint(payload.Comment.User.ID), Name: payload.Comment.User.Login}, Source: collaboration.Source{Channel: "github", ID: fmt.Sprint(payload.Comment.ID), URL: payload.Comment.HTMLURL}, Authorized: authorized, At: claim.ReceivedAt})
+	receipt, err := adapter.Store.AdmitHumanInput(ctx, HumanInput{SourceSequence: uint64(payload.Comment.ID), WorkItemID: workItemID, Command: command, Actor: collaboration.Actor{ID: fmt.Sprint(payload.Comment.User.ID), Name: payload.Comment.User.Login}, Source: collaboration.Source{Channel: "github", ID: fmt.Sprint(payload.Comment.ID), URL: payload.Comment.HTMLURL}, Authorized: authorized, At: claim.ReceivedAt})
 	if err != nil {
 		return true, err
 	}
-	return true, adapter.publishReceipt(ctx, workflowID, receipt, credential, claim.RepositoryOwner, claim.RepositoryName, int(claim.IssueNumber))
+	return true, adapter.PublishReceipt(ctx, workItemID, receipt, credential, claim.RepositoryOwner, claim.RepositoryName, int(claim.IssueNumber))
 }
 
-func (adapter *IssueCollaboration) publishReceipt(ctx context.Context, workflowID string, receipt collaboration.Receipt, credential, owner, repository string, issue int) error {
-	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: workflowID, OperationID: strings.TrimPrefix(receipt.ID, "A")})
+// PublishReceipt publishes the exact reserved acknowledgment of one human
+// input receipt on the Work Item Issue, reconciling an uncertain earlier post
+// before posting again.
+func (adapter *IssueCollaboration) PublishReceipt(ctx context.Context, workItemID string, receipt collaboration.Receipt, credential, owner, repository string, issue int) error {
+	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: workItemID, OperationID: strings.TrimPrefix(receipt.ID, "A")})
 	if err != nil {
 		return err
 	}
@@ -129,7 +143,7 @@ func (adapter *IssueCollaboration) publishReceipt(ctx context.Context, workflowI
 	if err != nil {
 		return err
 	}
-	artifact, attempt, err := adapter.Store.ReserveCollaborationReceipt(ctx, workflowID, receipt.ID, collaboration.RenderedPublication{Body: githubapi.JoinPostedBody(receipt.Feedback, marker), Marker: marker})
+	artifact, attempt, err := adapter.Store.ReserveCollaborationReceipt(ctx, workItemID, receipt.ID, collaboration.RenderedPublication{Body: githubapi.JoinPostedBody(receipt.Feedback, marker), Marker: marker})
 	if err != nil {
 		return err
 	}
@@ -143,7 +157,7 @@ func (adapter *IssueCollaboration) publishReceipt(ctx context.Context, workflowI
 	}
 	_, err = adapter.API.CreateIssueComment(ctx, credential, owner, repository, issue, githubapi.CommentRequest{Body: artifact.Body})
 	if err != nil && receiptPostDefinitelyRejected(err) {
-		if releaseErr := adapter.Store.RejectCollaborationReceipt(ctx, workflowID, receipt.ID, attempt); releaseErr != nil {
+		if releaseErr := adapter.Store.RejectCollaborationReceipt(ctx, workItemID, receipt.ID, attempt); releaseErr != nil {
 			return errors.Join(err, releaseErr)
 		}
 	}

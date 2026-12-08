@@ -38,6 +38,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/jozala/omnigrex/internal/legacycoordinator/githubeffects"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/workflowevents"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -338,15 +339,19 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	}
 	corroboration = corroboration.WithChangeProposalVerifier(api)
 
-	collaboration := &webhook.IssueCollaboration{Store: database, API: api, Credentials: developer}
-	processor, err := webhook.NewProcessor(database, webhook.ProcessorConfig{
-		Collaboration: collaboration, ClaimOwner: claimOwner + ":process-webhooks", LeaseDuration: leaseDuration,
-		IdlePollInterval: pollInterval, RetryDelay: retryDelay, AssignmentRetentionDuration: 30 * 24 * time.Hour,
+	collaboration := &webhook.IssueCollaboration{Store: workflowevents.CollaborationStore{Store: database}, API: api, Credentials: developer}
+	coordinator, err := workflowevents.NewCoordinator(database, 30*24*time.Hour)
+	if err != nil {
+		return nil, fmt.Errorf("legacytarget: webhook processor: %w", err)
+	}
+	processor, err := webhook.NewProcessor(workflowevents.NewInbox(database), webhook.ProcessorConfig{
+		Coordinator: coordinator, Collaboration: collaboration, ClaimOwner: claimOwner + ":process-webhooks", LeaseDuration: leaseDuration,
+		IdlePollInterval: pollInterval, RetryDelay: retryDelay,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: webhook processor: %w", err)
 	}
-	reconciliation, err := webhook.NewReconciliationWorker(database, processor, webhook.ReconciliationWorkerConfig{
+	reconciliation, err := workflowevents.NewReconciliationWorker(database, coordinator, workflowevents.ReconciliationWorkerConfig{
 		ClaimOwner: claimOwner + ":reconcile-pending-events", LeaseDuration: leaseDuration, HeartbeatInterval: heartbeatInterval,
 		IdlePollInterval: pollInterval, RetryDelay: retryDelay,
 	})
@@ -365,7 +370,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: GitHub Human Handoff worker: %w", err)
 	}
-	collaborationStatus := &webhook.CollaborationStatusWorker{Store: database, Adapter: collaboration, Owner: claimOwner + ":collaboration-status"}
+	collaborationStatus := &workflowevents.CollaborationStatusWorker{Store: database, Adapter: collaboration, Owner: claimOwner + ":collaboration-status"}
 	failures, err := workflowaction.NewFailureWorker(database, workflowaction.FailureWorkerConfig{
 		ClaimOwner: claimOwner + ":escalate-workflow-action-failure", LeaseDuration: leaseDuration, IdlePollInterval: pollInterval,
 	})
@@ -384,7 +389,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: Workflow closure settlement worker: %w", err)
 	}
-	built.handler, err = webhook.NewHandler(environment.WebhookSecret, receivingInbox{DeliveryInbox: database, target: built}, nil)
+	built.handler, err = webhook.NewHandler(environment.WebhookSecret, receivingInbox{DeliveryInbox: workflowevents.DeliveryInbox{Store: database}, target: built}, nil)
 	if err != nil {
 		return nil, fmt.Errorf("legacytarget: webhook handler: %w", err)
 	}
@@ -431,7 +436,7 @@ type receivingInbox struct {
 	target *target
 }
 
-func (inbox receivingInbox) InsertWebhookDelivery(ctx context.Context, delivery store.WebhookDelivery) (bool, error) {
+func (inbox receivingInbox) InsertWebhookDelivery(ctx context.Context, delivery webhook.Delivery) (bool, error) {
 	inserted, err := inbox.DeliveryInbox.InsertWebhookDelivery(ctx, delivery)
 	if err != nil {
 		return inserted, err

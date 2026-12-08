@@ -7,10 +7,10 @@ import (
 	"sync"
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/github/webhook"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
-	"github.com/jozala/omnigrex/internal/store"
 )
 
 // inbox is the in-memory durable inbox behind the real webhook Handler. It
@@ -20,11 +20,11 @@ import (
 type inbox struct {
 	mutex    sync.Mutex
 	seen     map[string]bool
-	pending  []store.WebhookDelivery
+	pending  []webhook.Delivery
 	receipts []scenario.Receipt
 }
 
-func (inbox *inbox) InsertWebhookDelivery(_ context.Context, delivery store.WebhookDelivery) (bool, error) {
+func (inbox *inbox) InsertWebhookDelivery(_ context.Context, delivery webhook.Delivery) (bool, error) {
 	inbox.mutex.Lock()
 	defer inbox.mutex.Unlock()
 	if inbox.seen[delivery.DeliveryID] {
@@ -43,11 +43,11 @@ func (inbox *inbox) decisions() []scenario.Receipt {
 	return slices.Clone(inbox.receipts)
 }
 
-func (inbox *inbox) next() (store.WebhookDelivery, bool) {
+func (inbox *inbox) next() (webhook.Delivery, bool) {
 	inbox.mutex.Lock()
 	defer inbox.mutex.Unlock()
 	if len(inbox.pending) == 0 {
-		return store.WebhookDelivery{}, false
+		return webhook.Delivery{}, false
 	}
 	delivery := inbox.pending[0]
 	inbox.pending = inbox.pending[1:]

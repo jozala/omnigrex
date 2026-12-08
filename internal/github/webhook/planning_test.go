@@ -3,19 +3,18 @@ package webhook
 import (
 	"context"
 	githubapi "github.com/jozala/omnigrex/internal/github"
-	"github.com/jozala/omnigrex/internal/store"
 	"strings"
 	"testing"
 )
 
 type planningActivationFixture struct {
 	*collaborationFixture
-	routing store.PlanningActivationState
+	routing PlanningActivationState
 	issue   githubapi.Issue
 	checked int
 }
 
-func (f *planningActivationFixture) GetPlanningActivationState(context.Context, int64, int64, int64) (store.PlanningActivationState, error) {
+func (f *planningActivationFixture) GetPlanningActivationState(context.Context, int64, int64, int64) (PlanningActivationState, error) {
 	return f.routing, nil
 }
 func (f *planningActivationFixture) GetIssue(context.Context, string, string, string, int) (githubapi.Issue, error) {
@@ -51,7 +50,7 @@ func TestPlanningActivationCurrentAuthorityAndOriginal(t *testing.T) {
 }
 func TestPlanningRunRejectionReconcilesLostReceipt(t *testing.T) {
 	for _, state := range []string{"PLANNING", "PLAN_READY", "CLOSED"} {
-		f := &planningActivationFixture{collaborationFixture: &collaborationFixture{authorized: true, loseResponse: true}, routing: store.PlanningActivationState{Exists: true, PlanningOnly: true, State: state}}
+		f := &planningActivationFixture{collaborationFixture: &collaborationFixture{authorized: true, loseResponse: true}, routing: PlanningActivationState{Exists: true, PlanningOnly: true, State: state}}
 		a := &IssueCollaboration{Store: f, API: f, Credentials: f}
 		claim := collaborationClaim("created", "")
 		claim.EventName = "issues"

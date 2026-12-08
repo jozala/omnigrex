@@ -1,10 +1,11 @@
-package webhook_test
+package workflowevents_test
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/workflowevents"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -38,13 +39,12 @@ func TestProcessorAppliesSupportedDeliveryAtomically(t *testing.T) {
 		}},
 		atomicSnapshot: workflow.Snapshot{State: workflow.StateAbsent},
 	}
-	processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
-		ClaimOwner:                  "processor-a",
-		LeaseDuration:               30 * time.Second,
-		IdlePollInterval:            time.Second,
-		RetryDelay:                  5 * time.Second,
-		AssignmentRetentionDuration: 30 * 24 * time.Hour,
-	})
+	processor, err := newLegacyProcessor(inbox, webhook.ProcessorConfig{
+		ClaimOwner:       "processor-a",
+		LeaseDuration:    30 * time.Second,
+		IdlePollInterval: time.Second,
+		RetryDelay:       5 * time.Second,
+	}, 30*24*time.Hour)
 	if err != nil {
 		t.Fatalf("NewProcessor() error = %v", err)
 	}
@@ -501,22 +501,23 @@ func TestProcessorReturnsDurableOperationErrors(t *testing.T) {
 }
 
 func TestNewProcessorValidatesConfig(t *testing.T) {
-	valid := webhook.ProcessorConfig{ClaimOwner: "processor", LeaseDuration: 30 * time.Second, IdlePollInterval: time.Second, RetryDelay: 5 * time.Second, AssignmentRetentionDuration: 30 * 24 * time.Hour}
+	valid := webhook.ProcessorConfig{ClaimOwner: "processor", LeaseDuration: 30 * time.Second, IdlePollInterval: time.Second, RetryDelay: 5 * time.Second}
 	tests := []struct {
-		name   string
-		store  webhook.ProcessorStore
-		config webhook.ProcessorConfig
+		name      string
+		store     workflowevents.Store
+		config    webhook.ProcessorConfig
+		retention time.Duration
 	}{
-		{name: "nil store", config: valid},
-		{name: "empty owner", store: &processorInbox{}, config: webhook.ProcessorConfig{LeaseDuration: time.Second, IdlePollInterval: time.Second}},
-		{name: "short lease", store: &processorInbox{}, config: webhook.ProcessorConfig{ClaimOwner: "processor", LeaseDuration: time.Second, IdlePollInterval: time.Second}},
-		{name: "zero idle poll", store: &processorInbox{}, config: webhook.ProcessorConfig{ClaimOwner: "processor", LeaseDuration: time.Second}},
+		{name: "nil store", config: valid, retention: 30 * 24 * time.Hour},
+		{name: "empty owner", store: &processorInbox{}, config: webhook.ProcessorConfig{LeaseDuration: time.Second, IdlePollInterval: time.Second}, retention: 30 * 24 * time.Hour},
+		{name: "short lease", store: &processorInbox{}, config: webhook.ProcessorConfig{ClaimOwner: "processor", LeaseDuration: time.Second, IdlePollInterval: time.Second}, retention: 30 * 24 * time.Hour},
+		{name: "zero idle poll", store: &processorInbox{}, config: webhook.ProcessorConfig{ClaimOwner: "processor", LeaseDuration: time.Second}, retention: 30 * 24 * time.Hour},
 		{name: "zero assignment retention", store: &processorInbox{}, config: webhook.ProcessorConfig{ClaimOwner: "processor", LeaseDuration: 30 * time.Second, IdlePollInterval: time.Second}},
-		{name: "zero retry delay", store: &processorInbox{}, config: webhook.ProcessorConfig{ClaimOwner: "processor", LeaseDuration: 30 * time.Second, IdlePollInterval: time.Second, AssignmentRetentionDuration: time.Hour}},
+		{name: "zero retry delay", store: &processorInbox{}, config: webhook.ProcessorConfig{ClaimOwner: "processor", LeaseDuration: 30 * time.Second, IdlePollInterval: time.Second}, retention: time.Hour},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if _, err := webhook.NewProcessor(test.store, test.config); err == nil {
+			if _, err := newLegacyProcessor(test.store, test.config, test.retention); err == nil {
 				t.Error("NewProcessor() error = nil, want invalid config error")
 			}
 		})
@@ -526,13 +527,12 @@ func TestNewProcessorValidatesConfig(t *testing.T) {
 func TestProcessorRunUsesBoundedIdlePollingUntilContextEnds(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	inbox := &pollingInbox{cancel: cancel}
-	processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
-		ClaimOwner:                  "processor",
-		LeaseDuration:               30 * time.Second,
-		IdlePollInterval:            time.Millisecond,
-		RetryDelay:                  5 * time.Second,
-		AssignmentRetentionDuration: 30 * 24 * time.Hour,
-	})
+	processor, err := newLegacyProcessor(inbox, webhook.ProcessorConfig{
+		ClaimOwner:       "processor",
+		LeaseDuration:    30 * time.Second,
+		IdlePollInterval: time.Millisecond,
+		RetryDelay:       5 * time.Second,
+	}, 30*24*time.Hour)
 	if err != nil {
 		t.Fatalf("NewProcessor() error = %v", err)
 	}
@@ -551,19 +551,18 @@ func TestProcessorRunReportsAndRetriesOperationFailures(t *testing.T) {
 	operationErr := errors.New("database unavailable")
 	inbox := &retryingInbox{operationErr: operationErr, cancel: cancel}
 	var reported atomic.Int32
-	processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
-		ClaimOwner:                  "processor",
-		LeaseDuration:               30 * time.Second,
-		IdlePollInterval:            time.Millisecond,
-		RetryDelay:                  5 * time.Second,
-		AssignmentRetentionDuration: 30 * 24 * time.Hour,
+	processor, err := newLegacyProcessor(inbox, webhook.ProcessorConfig{
+		ClaimOwner:       "processor",
+		LeaseDuration:    30 * time.Second,
+		IdlePollInterval: time.Millisecond,
+		RetryDelay:       5 * time.Second,
 		OnError: func(err error) {
 			if !errors.Is(err, operationErr) {
 				t.Errorf("reported error = %v, want database unavailable", err)
 			}
 			reported.Add(1)
 		},
-	})
+	}, 30*24*time.Hour)
 	if err != nil {
 		t.Fatalf("NewProcessor() error = %v", err)
 	}
@@ -864,27 +863,45 @@ func (*pollingInbox) AcknowledgeWebhookDeliveryFailureAfter(context.Context, str
 	return nil
 }
 
-func newTestProcessor(t *testing.T, inbox webhook.ProcessorStore) *webhook.Processor {
+// newLegacyProcessor composes webhook intake with the legacy coordinator,
+// both bound to durable.
+func newLegacyProcessor(durable workflowevents.Store, config webhook.ProcessorConfig, assignmentRetention time.Duration) (*webhook.Processor, error) {
+	coordinator, err := workflowevents.NewCoordinator(durable, assignmentRetention)
+	if err != nil {
+		return nil, err
+	}
+	config.Coordinator = coordinator
+	return webhook.NewProcessor(workflowevents.NewInbox(durable), config)
+}
+
+func newTestCoordinator(t *testing.T, durable workflowevents.Store) *workflowevents.Coordinator {
 	t.Helper()
-	processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
-		ClaimOwner:                  "processor-a",
-		LeaseDuration:               30 * time.Second,
-		IdlePollInterval:            time.Second,
-		RetryDelay:                  5 * time.Second,
-		AssignmentRetentionDuration: 30 * 24 * time.Hour,
-	})
+	coordinator, err := workflowevents.NewCoordinator(durable, 30*24*time.Hour)
+	if err != nil {
+		t.Fatalf("NewCoordinator() error = %v", err)
+	}
+	return coordinator
+}
+
+func newTestProcessor(t *testing.T, inbox workflowevents.Store) *webhook.Processor {
+	t.Helper()
+	processor, err := newLegacyProcessor(inbox, webhook.ProcessorConfig{
+		ClaimOwner:       "processor-a",
+		LeaseDuration:    30 * time.Second,
+		IdlePollInterval: time.Second,
+		RetryDelay:       5 * time.Second,
+	}, 30*24*time.Hour)
 	if err != nil {
 		t.Fatalf("NewProcessor() error = %v", err)
 	}
 	return processor
 }
 
-func newTestProvisioningProcessor(t *testing.T, inbox webhook.ProcessorStore) *webhook.Processor {
+func newTestProvisioningProcessor(t *testing.T, inbox workflowevents.Store) *webhook.Processor {
 	t.Helper()
-	processor, err := webhook.NewProvisioningProcessor(inbox, webhook.ProcessorConfig{
+	processor, err := webhook.NewProvisioningProcessor(workflowevents.NewInbox(inbox), webhook.ProcessorConfig{
 		ClaimOwner: "provisioner", LeaseDuration: 30 * time.Second,
 		IdlePollInterval: time.Second, RetryDelay: 5 * time.Second,
-		AssignmentRetentionDuration: 30 * 24 * time.Hour,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -917,4 +934,8 @@ func reviewingSnapshot() workflow.Snapshot {
 		Assignments:       workflow.Assignments{Status: workflow.AssignmentActive, RuntimeState: workflow.RuntimeStateActive},
 		LastAttemptNumber: 1,
 	}
+}
+
+func validDeliveryID() string {
+	return "123e4567-e89b-12d3-a456-426614174000"
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/workflowevents"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
@@ -312,7 +313,7 @@ func TestImplementationMilestoneOutboxReconcilesLostReceiptWithoutRetryNoise(t *
 	defer cancel()
 	fixture, settled := seedAuthorizedHandoff(t, databases[0], pool, ctx, 2370)
 	api := &implementationStatusAPI{lost: true}
-	worker := &webhook.CollaborationStatusWorker{Store: databases[0], Adapter: &webhook.IssueCollaboration{Store: databases[0], API: api, Credentials: api}, Owner: "first-status-worker"}
+	worker := &workflowevents.CollaborationStatusWorker{Store: databases[0], Adapter: &webhook.IssueCollaboration{Store: workflowevents.CollaborationStore{Store: databases[0]}, API: api, Credentials: api}, Owner: "first-status-worker"}
 	if processed, err := worker.ProcessNext(ctx); !processed || err == nil {
 		t.Fatal(processed, err)
 	}
@@ -324,7 +325,7 @@ func TestImplementationMilestoneOutboxReconcilesLostReceiptWithoutRetryNoise(t *
 	}
 	// A new Store/worker observes the reserved exact artifact after restart.
 	worker.Store = databases[1]
-	worker.Adapter.Store = databases[1]
+	worker.Adapter.Store = workflowevents.CollaborationStore{Store: databases[1]}
 	if processed, err := worker.ProcessNext(ctx); !processed || err != nil {
 		t.Fatal(processed, err)
 	}
