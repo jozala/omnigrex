@@ -84,7 +84,8 @@ See [testing](../contributors/testing.md) and [mise.toml](../../mise.toml) for e
 
 > **Legacy Workflow.** The legacy coordinator interpreted these comment commands; this revision completes their webhook deliveries without effects.
 > See the [current status](../README.md#current-status).
-> The planning commands `confirm-plan`, `implement`, and `withdraw-implementation` were removed with [planning](../users/planning.md).
+> The planning commands `confirm-plan`, `implement`, and `withdraw-implementation` are still parsed, but like every command here they have no effect on this revision, because production opens no Work Item collaboration.
+> The planning behavior they controlled was removed with [planning](../users/planning.md).
 
 On the first nonblank line of a new Work Item Issue comment, use `/omnigrex answer R3`, `/omnigrex amend A7`, or `/omnigrex steer`, followed by natural-language content.
 Use the actual permanent short reference from the conversation; missing targets are never inferred from the current round.
