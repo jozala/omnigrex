@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
@@ -86,8 +87,9 @@ func ValidateSnapshot(snapshot DefinitionSnapshot) error {
 // ChangeProposal is the integration's reference to the Work Item's one
 // active Change Proposal (Q20), a JSON object the repository stores without
 // interpreting, like Subject; nil before the Work Item has one. Events are
-// the events its Stages emitted, in emission order (plan section 3.4), and
-// Effects its ordered effect queue (Q14).
+// the events its Stages emitted, in emission order (plan section 3.4),
+// Effects its ordered effect queue (Q14), and Projection the job that
+// projects its state on the integration (Q19).
 type WorkItem struct {
 	ID             string
 	Subject        json.RawMessage
@@ -98,6 +100,7 @@ type WorkItem struct {
 	ChangeProposal json.RawMessage
 	Events         []Event
 	Effects        []Effect
+	Projection     Projection
 }
 
 // AttemptState is the lifecycle state of an Attempt.
@@ -106,6 +109,10 @@ type AttemptState string
 const (
 	AttemptActive    AttemptState = "ACTIVE"
 	AttemptCompleted AttemptState = "COMPLETED"
+	// AttemptHumanHandoff is an Attempt that stopped for a human (Q12): no
+	// Stage activates in it any more, and it is final like COMPLETED. V5
+	// resumes the interrupted activation in a new Attempt.
+	AttemptHumanHandoff AttemptState = "HUMAN_HANDOFF"
 )
 
 // Attempt is one run of the Workflow on the Work Item, pinned to the
@@ -116,6 +123,60 @@ type Attempt struct {
 	SourceCommit string
 	State        AttemptState
 	Activations  []Activation
+	// Handoff is why the Attempt moved to Human Handoff: set exactly when
+	// State is HUMAN_HANDOFF, and never changed once recorded.
+	Handoff *Handoff
+}
+
+// final reports whether the Attempt reached a final state.
+func (attempt Attempt) final() bool { return attempt.State != AttemptActive }
+
+// HandoffCause classifies why an Attempt moved to Human Handoff. The causes
+// of an activation that ended without an agent-declared outcome are kept
+// apart, so that a deployment-owned infrastructure retry limit can precede
+// the handoff of TURN_FAILED alone (V7).
+type HandoffCause string
+
+const (
+	// HandoffLimitExhausted is a Stage whose activation budget per Attempt
+	// was used up (Q11).
+	HandoffLimitExhausted HandoffCause = "LIMIT_EXHAUSTED"
+	// HandoffEffectFailed is an effect that failed for good (Q14).
+	HandoffEffectFailed HandoffCause = "EFFECT_FAILED"
+	// HandoffNoOutcome is a Turn that completed without an accepted
+	// declaration.
+	HandoffNoOutcome HandoffCause = "NO_OUTCOME"
+	// HandoffStepBudgetExhausted is a Turn that its step budget stopped
+	// before it declared; it is never retried.
+	HandoffStepBudgetExhausted HandoffCause = "STEP_BUDGET_EXHAUSTED"
+	// HandoffPromptFailed is a Turn whose prompt ended in failure, such as a
+	// refused or aborted prompt or an output limit.
+	HandoffPromptFailed HandoffCause = "PROMPT_FAILED"
+	// HandoffTurnFailed is a Turn that failed in the runtime, such as a
+	// crash, a deadline, or a failed launch.
+	HandoffTurnFailed HandoffCause = "TURN_FAILED"
+	// HandoffMutationsUnreconciled is a Turn whose recovery could not
+	// reconcile its mutations.
+	HandoffMutationsUnreconciled HandoffCause = "MUTATIONS_UNRECONCILED"
+)
+
+var handoffCauses = []HandoffCause{
+	HandoffLimitExhausted, HandoffEffectFailed, HandoffNoOutcome, HandoffStepBudgetExhausted,
+	HandoffPromptFailed, HandoffTurnFailed, HandoffMutationsUnreconciled,
+}
+
+// MaxHandoffDetail bounds a Handoff's Detail, in characters.
+const MaxHandoffDetail = 4000
+
+// Handoff is the record of a Human Handoff. Activation names the activation
+// of the Attempt whose ending, emitted event, or effect caused it; Event,
+// for LIMIT_EXHAUSTED only, the event whose activation the budget refused;
+// and Effect, for EFFECT_FAILED only, the FAILED effect. Detail is a
+// bounded, human-readable explanation.
+type Handoff struct {
+	Cause                     HandoffCause
+	Activation, Event, Effect string
+	Detail                    string
 }
 
 // ActivationState is the lifecycle state of an activation.
@@ -141,6 +202,15 @@ const (
 // declaration details are empty without an Outcome, the summary and the
 // operation are required with one, and a recorded declaration never changes.
 // The activation ends after its Turn, with the declaration or without one.
+//
+// Capabilities is the tool grant of its Turn request, frozen from the Role
+// Policy before the Turn is first submitted, so that every submission of
+// the Turn requests the same grant; nil until then, and never changed once
+// recorded. ReviewWatermark is frozen with it: the greatest ID of a native
+// review of the Work Item's Change Proposal before the Turn was first
+// submitted, or 0, so that only a later review, one submitted after the
+// activation started, is evidence of its declaration (Q5).
+// GitHub review IDs increase with submission.
 type Activation struct {
 	ID, Stage, Trigger string
 	State              ActivationState
@@ -150,6 +220,8 @@ type Activation struct {
 	OutcomeHead        string
 	OutcomeSummary     string
 	OutcomeOperation   string
+	Capabilities       []string
+	ReviewWatermark    int64
 }
 
 // Participant is the one Participant of the Work Item's Workflow for an
@@ -161,10 +233,10 @@ type Participant struct{ ID, Profile, SessionID string }
 type Refusal string
 
 const (
-	// RefusalStageActivated refuses a second activation of a Stage in one
-	// Attempt: until the Stage activation budgets of V3, a Stage activates
-	// at most once per Attempt, so an event loop cannot run unbounded.
-	RefusalStageActivated Refusal = "STAGE_ALREADY_ACTIVATED"
+	// RefusalBudgetExhausted refuses an activation of a Stage that used up
+	// its activation budget in the Attempt (Q11); the Attempt moves to
+	// Human Handoff.
+	RefusalBudgetExhausted Refusal = "BUDGET_EXHAUSTED"
 	// RefusalAttemptCompleted refuses the activation by an event that the
 	// outcome which completed its Attempt emitted.
 	RefusalAttemptCompleted Refusal = "ATTEMPT_COMPLETED"
@@ -197,9 +269,15 @@ const (
 	EffectPending EffectState = "PENDING"
 	// EffectDone is an effect that took effect.
 	EffectDone EffectState = "DONE"
-	// EffectFailed is an effect whose bounded retries were exhausted: the
-	// Work Item fails closed, so no later effect ever runs.
+	// EffectFailed is an effect whose bounded retries were exhausted, or
+	// whose failure is permanent: no later effect runs until its Attempt
+	// moves to Human Handoff for it.
 	EffectFailed EffectState = "FAILED"
+	// EffectSkipped is an effect that never ran because its Attempt moved
+	// to Human Handoff after an earlier effect FAILED: the handoff ends the
+	// effects queued after the FAILED one SKIPPED, so that the handoff's
+	// own effects, queued after them, run (Q12, Q14).
+	EffectSkipped EffectState = "SKIPPED"
 )
 
 // Effect is one durable effect job of the Work Item's ordered queue (Q14):
@@ -207,10 +285,11 @@ const (
 // Turn submission. ID is its deterministic idempotency key. Kind and Value
 // say what it does; Attempt and Activation, which part of the Workflow it
 // belongs to. Effects run strictly in queue order, so an effect never takes
-// effect before every earlier one did. Tries counts the claims of the
+// effect before every earlier one did; only the effects SKIPPED by the
+// Human Handoff of a FAILED effect before them never take effect. Tries counts the claims of the
 // effect; a claim holds until ClaimedUntil, and a retry is due at NotBefore.
 // LastError is the cause of the latest failed try, and FinishedAt the time
-// the effect ended DONE or FAILED.
+// the effect ended DONE, FAILED, or SKIPPED.
 type Effect struct {
 	ID           string
 	Attempt      int
@@ -223,6 +302,38 @@ type Effect struct {
 	ClaimedUntil time.Time
 	LastError    string
 	FinishedAt   time.Time
+}
+
+// Projection is the Work Item's projection job (Q19). It projects the state
+// of the Work Item's latest Attempt on the integration level-based, apart
+// from the ordered effect queue, so a FAILED effect never keeps a Human
+// Handoff from being shown (as label-only jobs bypass Stage effects,
+// decision 0069). Every change of the projected state counts in Requested;
+// Projected is the Requested that the latest successful projection began
+// at, so the job is wanted while Requested is greater. Tries counts the
+// claims since the latest request; a claim holds until ClaimedUntil, and a
+// retry is due at NotBefore. Failed records that the latest request's
+// bounded retries were exhausted, and LastError is the cause of its latest
+// failed try; the next request clears both.
+type Projection struct {
+	Requested, Projected int64
+	Tries                int
+	NotBefore            time.Time
+	ClaimedUntil         time.Time
+	LastError            string
+	Failed               bool
+}
+
+// Wanted reports whether a change of the projected state is not projected
+// yet and its retries are not exhausted.
+func (projection Projection) Wanted() bool {
+	return projection.Requested > projection.Projected && !projection.Failed
+}
+
+// Due reports whether the projection job is wanted, its retry is due at
+// now, and no claim holds it.
+func (projection Projection) Due(now time.Time) bool {
+	return projection.Wanted() && !projection.NotBefore.After(now) && !projection.ClaimedUntil.After(now)
 }
 
 // WorkItems stores Work Item aggregates under optimistic revisions.
@@ -247,16 +358,20 @@ type WorkItems interface {
 	// execution.ErrAuthorityLost, is returned. A commit whose outcome is
 	// unknown is ErrOutcomeUnknown, as for every write.
 	SaveFenced(ctx context.Context, item WorkItem, fence execution.AuthorityFence) (WorkItem, error)
-	// DueEffects returns, oldest first and at most limit, the IDs of the
-	// Work Items whose next effect is due at now (EffectDue). A Work Item
-	// whose next effect FAILED is never due.
+	// DueEffects returns, oldest first by DueAt and at most limit, the IDs
+	// of the Work Items whose next effect or projection job is due at now
+	// (DueAt). A next effect that FAILED is never due.
 	DueEffects(ctx context.Context, now time.Time, limit int) ([]string, error)
 }
 
-// NextEffect returns the index of the first effect of the queue that is not
-// DONE, if any.
+// NextEffect returns the index of the first effect of the queue that has
+// not ended, if any: the first PENDING effect, or a FAILED one that blocks
+// the queue. DONE and SKIPPED effects have ended, and so has the FAILED
+// effect for which its Attempt moved to Human Handoff.
 func (item WorkItem) NextEffect() (int, bool) {
-	index := slices.IndexFunc(item.Effects, func(effect Effect) bool { return effect.State != EffectDone })
+	index := slices.IndexFunc(item.Effects, func(effect Effect) bool {
+		return effect.State == EffectPending || effect.State == EffectFailed && !item.HandedOff(effect)
+	})
 	return index, index >= 0
 }
 
@@ -288,6 +403,34 @@ func (item WorkItem) Participant(profile string) (Participant, bool) {
 	return item.Participants[index], true
 }
 
+// HandedOff reports whether effect is the FAILED effect for which its
+// Attempt moved to Human Handoff.
+func (item WorkItem) HandedOff(effect Effect) bool {
+	if effect.State != EffectFailed || effect.Attempt < 1 || effect.Attempt > len(item.Attempts) {
+		return false
+	}
+	handoff := item.Attempts[effect.Attempt-1].Handoff
+	return handoff != nil && handoff.Effect == effect.ID
+}
+
+// DueAt returns when the Work Item is due at now, the earlier of when its
+// next effect and its projection job are due, if either is (EffectDue,
+// Projection.Due).
+func (item WorkItem) DueAt(now time.Time) (time.Time, bool) {
+	var due []time.Time
+	if item.EffectDue(now) {
+		index, _ := item.NextEffect()
+		due = append(due, item.Effects[index].NotBefore)
+	}
+	if item.Projection.Due(now) {
+		due = append(due, item.Projection.NotBefore)
+	}
+	if len(due) == 0 {
+		return time.Time{}, false
+	}
+	return slices.MinFunc(due, time.Time.Compare), true
+}
+
 // Clone returns a deep copy of item.
 func (item WorkItem) Clone() WorkItem {
 	item.Subject = bytes.Clone(item.Subject)
@@ -299,7 +442,15 @@ func (item WorkItem) Clone() WorkItem {
 	item.Effects = slices.Clone(item.Effects)
 	item.Attempts = slices.Clone(item.Attempts)
 	for index := range item.Attempts {
-		item.Attempts[index].Activations = slices.Clone(item.Attempts[index].Activations)
+		attempt := &item.Attempts[index]
+		attempt.Activations = slices.Clone(attempt.Activations)
+		for position := range attempt.Activations {
+			attempt.Activations[position].Capabilities = slices.Clone(attempt.Activations[position].Capabilities)
+		}
+		if attempt.Handoff != nil {
+			handoff := *attempt.Handoff
+			attempt.Handoff = &handoff
+		}
 	}
 	item.Participants = slices.Clone(item.Participants)
 	return item
@@ -331,7 +482,13 @@ func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) 
 	if err := validateEvents(stored, next); err != nil {
 		return err
 	}
-	return validateEffects(stored, next)
+	if err := validateHandoffs(next); err != nil {
+		return err
+	}
+	if err := validateEffects(stored, next); err != nil {
+		return err
+	}
+	return validateProjection(stored, next)
 }
 
 func validateParticipants(stored *WorkItem, next WorkItem) error {
@@ -370,9 +527,12 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 			if index != len(next.Attempts)-1 {
 				return invalid("only the latest Attempt may be active")
 			}
-		case AttemptCompleted:
+		case AttemptCompleted, AttemptHumanHandoff:
 		default:
 			return invalid("unknown Attempt state")
+		}
+		if (attempt.State == AttemptHumanHandoff) != (attempt.Handoff != nil) {
+			return invalid("an Attempt in Human Handoff, and only one, records its Handoff")
 		}
 		if attempt.Definition == "" || attempt.SourceCommit == "" || !snapshotStored(attempt.Definition) {
 			return invalid("an Attempt names a stored Definition snapshot and its source commit")
@@ -394,15 +554,18 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 			if err := validateDeclaration(activation); err != nil {
 				return err
 			}
+			if activation.Capabilities == nil && activation.ReviewWatermark != 0 || activation.ReviewWatermark < 0 {
+				return invalid("an activation records its review watermark with its Turn grant")
+			}
 			switch activation.State {
 			case ActivationActive, ActivationPending:
 				if activation.State == ActivationActive {
 					activeActivations++
-				} else if activation.Outcome != "" {
-					return invalid("a pending activation has no declaration")
+				} else if activation.Outcome != "" || activation.Capabilities != nil {
+					return invalid("a pending activation has no declaration and no Turn grant")
 				}
-				if attempt.State != AttemptActive {
-					return invalid("a completed Attempt has no active or pending activation")
+				if attempt.final() {
+					return invalid("a completed or handed-off Attempt has no active or pending activation")
 				}
 			case ActivationEnded:
 			default:
@@ -431,14 +594,17 @@ func validateAttemptChange(before, after Attempt) error {
 	if after.Definition != before.Definition || after.SourceCommit != before.SourceCommit {
 		return invalid("an Attempt never changes its Definition snapshot")
 	}
-	if before.State == AttemptCompleted && after.State != AttemptCompleted {
-		return invalid("a completed Attempt stays completed")
+	if before.final() && after.State != before.State {
+		return invalid("a completed or handed-off Attempt keeps its state")
+	}
+	if before.Handoff != nil && (after.Handoff == nil || *after.Handoff != *before.Handoff) {
+		return invalid("a recorded Handoff never changes")
 	}
 	if len(after.Activations) < len(before.Activations) {
 		return invalid("activations are never removed")
 	}
-	if before.State == AttemptCompleted && len(after.Activations) != len(before.Activations) {
-		return invalid("a completed Attempt gets no new activation")
+	if before.final() && len(after.Activations) != len(before.Activations) {
+		return invalid("a completed or handed-off Attempt gets no new activation")
 	}
 	for index, previous := range before.Activations {
 		current := after.Activations[index]
@@ -446,7 +612,7 @@ func validateAttemptChange(before, after Attempt) error {
 			current.Participant != previous.Participant || current.TurnRequestID != previous.TurnRequestID {
 			return invalid("an activation's identity never changes")
 		}
-		if previous.State == ActivationEnded && current != previous {
+		if previous.State == ActivationEnded && !sameActivation(current, previous) {
 			return invalid("an ended activation never changes")
 		}
 		if previous.State == ActivationActive && current.State == ActivationPending {
@@ -454,6 +620,51 @@ func validateAttemptChange(before, after Attempt) error {
 		}
 		if previous.Outcome != "" && declaration(current) != declaration(previous) {
 			return invalid("a recorded declaration never changes")
+		}
+		if previous.Capabilities != nil && (!slices.Equal(current.Capabilities, previous.Capabilities) || current.ReviewWatermark != previous.ReviewWatermark) {
+			return invalid("a recorded Turn grant and review watermark never change")
+		}
+	}
+	return nil
+}
+
+// sameActivation reports whether two activations are equal.
+func sameActivation(left, right Activation) bool {
+	return left.ID == right.ID && left.Stage == right.Stage && left.Trigger == right.Trigger && left.State == right.State &&
+		left.Participant == right.Participant && left.TurnRequestID == right.TurnRequestID && declaration(left) == declaration(right) &&
+		(left.Capabilities == nil) == (right.Capabilities == nil) && slices.Equal(left.Capabilities, right.Capabilities) &&
+		left.ReviewWatermark == right.ReviewWatermark
+}
+
+// validateHandoffs checks the Handoff of every Attempt in Human Handoff: a
+// known cause; an activation of the Attempt; for LIMIT_EXHAUSTED only,
+// optionally the event of the Attempt whose activation the budget refused;
+// for EFFECT_FAILED only, optionally the FAILED effect of the Attempt; and
+// a bounded detail.
+func validateHandoffs(next WorkItem) error {
+	for _, attempt := range next.Attempts {
+		handoff := attempt.Handoff
+		if handoff == nil {
+			continue
+		}
+		if !slices.Contains(handoffCauses, handoff.Cause) {
+			return invalid("unknown Handoff cause")
+		}
+		if !slices.ContainsFunc(attempt.Activations, func(activation Activation) bool { return activation.ID == handoff.Activation }) {
+			return invalid("a Handoff names an activation of its Attempt")
+		}
+		if handoff.Event != "" && (handoff.Cause != HandoffLimitExhausted || !slices.ContainsFunc(next.Events, func(event Event) bool {
+			return event.ID == handoff.Event && event.Attempt == attempt.Number && event.Refusal == RefusalBudgetExhausted
+		})) {
+			return invalid("only the Handoff of an exhausted limit names an event: one of its Attempt that the budget refused")
+		}
+		if handoff.Effect != "" && (handoff.Cause != HandoffEffectFailed || !slices.ContainsFunc(next.Effects, func(effect Effect) bool {
+			return effect.ID == handoff.Effect && effect.Attempt == attempt.Number && effect.State == EffectFailed
+		})) {
+			return invalid("only the Handoff of a failed effect names an effect: a FAILED one of its Attempt")
+		}
+		if !utf8.ValidString(handoff.Detail) || utf8.RuneCountInString(handoff.Detail) > MaxHandoffDetail {
+			return invalid("a Handoff detail is bounded UTF-8 text")
 		}
 	}
 	return nil
@@ -477,7 +688,7 @@ func validateEvents(stored *WorkItem, next WorkItem) error {
 		}
 		switch event.Refusal {
 		case "":
-		case RefusalStageActivated, RefusalAttemptCompleted:
+		case RefusalBudgetExhausted, RefusalAttemptCompleted:
 			if event.Activation != "" {
 				return invalid("a refused event activated nothing")
 			}
@@ -506,11 +717,14 @@ func validateEvents(stored *WorkItem, next WorkItem) error {
 }
 
 // validateEffects checks the effect queue: unique IDs, known states, strict
-// order, so no effect ends after one that has not taken effect, and
+// order, so no effect ends after one that has not taken effect, apart from
+// the effects SKIPPED right after the FAILED effect of a Human Handoff, and
 // append-only effects of which an ended one never changes.
 func validateEffects(stored *WorkItem, next WorkItem) error {
 	ids := map[string]bool{}
-	open := false
+	// open is an earlier effect that has not taken effect; skippable, the
+	// run right after the FAILED effect of a Human Handoff.
+	open, skippable := false, false
 	for _, effect := range next.Effects {
 		if effect.ID == "" || effect.Kind == "" || ids[effect.ID] {
 			return invalid("an effect needs a unique ID and a kind")
@@ -521,13 +735,18 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 			return invalid("an effect names an activation of an Attempt of the Work Item")
 		}
 		switch effect.State {
+		case EffectSkipped:
+			if !skippable {
+				return invalid("only the effects right after the FAILED effect of a Human Handoff are skipped")
+			}
 		case EffectDone, EffectFailed:
 			if open {
 				return invalid("an effect never ends before an earlier effect took effect")
 			}
-			open = effect.State == EffectFailed
+			handedOff := next.HandedOff(effect)
+			open, skippable = effect.State == EffectFailed && !handedOff, handedOff
 		case EffectPending:
-			open = true
+			open, skippable = true, false
 		default:
 			return invalid("unknown effect state")
 		}
@@ -549,6 +768,20 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 		if after.Tries < before.Tries {
 			return invalid("an effect's tries never decrease")
 		}
+	}
+	return nil
+}
+
+// validateProjection checks the projection job: counts that are never
+// negative, a Projected that never passes Requested, and counts that never
+// decrease.
+func validateProjection(stored *WorkItem, next WorkItem) error {
+	projection := next.Projection
+	if projection.Projected < 0 || projection.Requested < projection.Projected || projection.Tries < 0 {
+		return invalid("a projection job projects at most what was requested")
+	}
+	if stored != nil && (projection.Requested < stored.Projection.Requested || projection.Projected < stored.Projection.Projected) {
+		return invalid("a projection job's counts never decrease")
 	}
 	return nil
 }
