@@ -60,7 +60,7 @@ Reassess the earlier uncertain input with evidence of reconciliation when resolv
 Read `assessment_history` through the bounded collaboration projection/retrieval when needed; reading or delivery alone is not assessment.
 For Planner, set `invalidate_confirmation` when recognizing withdrawal, unresolved material objection, or a change affecting accepted commitments; never silently restore invalidated confirmation.
 These reference, correction, assessment and conflict safeguards apply to Planner, Developer and Reviewer.
-Developer and Reviewer retain their own responsibilities, question limits and outcomes: they do not acquire Planner documents, plan confirmation, checkpoint cadence or a five-question limit.
+Developer and Reviewer retain their own responsibilities, question limits and outcomes.
 
 ## Clarification request rejection recovery
 

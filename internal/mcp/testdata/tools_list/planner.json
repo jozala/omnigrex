@@ -37,7 +37,7 @@
   },
   {
     "name": "request_clarification",
-    "description": "Publish a new immutable clarification round on the Work Item and end this Turn in expected waiting. Use introduction for short acknowledgment/consequential implications, not a full draft. Use the returned short reference in human-facing prose and the internal round_id only in tools. Supply stable question IDs; carry unresolved questions forward and use new IDs for materially revised questions. Use empty questions only to yield to already queued human input after a handoff fence or await exact-revision confirmation of a published proposed plan. Inspect the result: status rejected / publication not_applied is nonterminal, not CLARIFICATION_WAIT. For correct_arguments_new_operation, repair the request using existing evidence and a fresh identity; keep the exact original body and explain it in introduction, or use a new ID with replaces. Identical-operation replay stays rejected. For reconcile_prior_operation, reconcile the earlier unsettled publication exactly; a fresh request cannot bypass it. Unknown effects remain on exact-operation recovery. Do not repeat sufficient human answers or post internal-error comments. This does not create a Human Handoff or authorize implementation.",
+    "description": "Publish a new immutable clarification round on the Work Item and end this Turn in expected waiting. Use introduction for short acknowledgment/consequential implications, not a full draft. Use the returned short reference in human-facing prose and the internal round_id only in tools. Supply stable question IDs; carry unresolved questions forward and use new IDs for materially revised questions. Use empty questions only to yield to already queued human input after a handoff fence or await exact-revision confirmation of a published proposed plan. Inspect the result: status rejected / publication not_applied is nonterminal, not CLARIFICATION_WAIT. For correct_arguments_new_operation, repair the request using existing evidence and a fresh identity; keep the exact original body and explain it in introduction, or use a new ID with replaces. Identical-operation replay stays rejected. For reconcile_prior_operation, reconcile the earlier unsettled publication exactly; a fresh request cannot bypass it. Unknown effects remain on exact-operation recovery. Do not repeat sufficient human answers or post internal-error comments. This does not create a Human Handoff or authorize implementation. This Role may submit at most 50 questions; count mistakes return actionable admission rejection.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -78,7 +78,6 @@
             ],
             "type": "object"
           },
-          "maxItems": 50,
           "type": "array"
         }
       },

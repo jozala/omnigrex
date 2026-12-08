@@ -4,6 +4,7 @@ package toolset
 
 import (
 	"fmt"
+	"maps"
 
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
@@ -27,7 +28,7 @@ func Capabilities(provider *mcpgithub.Provider) ([]mcp.Capability, error) {
 	if provider == nil {
 		return nil, fmt.Errorf("%w: GitHub provider is nil", mcp.ErrInvalidConfiguration)
 	}
-	byName, err := clarification.Capabilities(clarification.Config{Channel: provider})
+	byName, err := clarification.Capabilities(clarification.Config{Channel: provider, BindRequestDefinition: bindQuestionLimit})
 	if err != nil {
 		return nil, err
 	}
@@ -46,4 +47,24 @@ func Capabilities(provider *mcpgithub.Provider) ([]mcp.Capability, error) {
 		ordered = append(ordered, capability)
 	}
 	return ordered, nil
+}
+
+// clarificationQuestionLimit is the platform bound of one clarification
+// round that the collaboration model and the Store enforce.
+const clarificationQuestionLimit = 50
+
+// bindQuestionLimit advertises the clarification question limit in prose
+// instead of as a schema bound. Pi validates discovered schemas before
+// execute, so a hard count bound would mask the server-owned actionable
+// admission rejection of a count mistake. Item validation stays; the limit
+// is enforced under the Store fence.
+func bindQuestionLimit(definition mcp.ToolDefinition, _ mcp.ToolScope) mcp.ToolDefinition {
+	definition.InputSchema = maps.Clone(definition.InputSchema)
+	properties := maps.Clone(definition.InputSchema["properties"].(map[string]any))
+	questions := maps.Clone(properties["questions"].(map[string]any))
+	delete(questions, "maxItems")
+	properties["questions"] = questions
+	definition.InputSchema["properties"] = properties
+	definition.Description += fmt.Sprintf(" This Role may submit at most %d questions; count mistakes return actionable admission rejection.", clarificationQuestionLimit)
+	return definition
 }
