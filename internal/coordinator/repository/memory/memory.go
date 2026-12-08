@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
 // New returns empty in-memory repositories sharing one store.
@@ -81,7 +82,20 @@ func (items workItems) Get(_ context.Context, id string) (repository.WorkItem, e
 	return stored.Clone(), nil
 }
 
-func (items workItems) Save(_ context.Context, item repository.WorkItem) (repository.WorkItem, error) {
+func (items workItems) Save(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {
+	return items.save(ctx, item, nil)
+}
+
+func (items workItems) SaveFenced(ctx context.Context, item repository.WorkItem, fence execution.AuthorityFence) (repository.WorkItem, error) {
+	if fence == nil {
+		return repository.WorkItem{}, fmt.Errorf("Work Item %s: a fenced save needs a fence: %w", item.ID, repository.ErrInvalid)
+	}
+	return items.save(ctx, item, fence)
+}
+
+// save stores item; with a fence, only while the fence validates, under the
+// same lock as the write.
+func (items workItems) save(ctx context.Context, item repository.WorkItem, fence execution.AuthorityFence) (repository.WorkItem, error) {
 	items.store.mutex.Lock()
 	defer items.store.mutex.Unlock()
 	stored, found := items.store.workItems[item.ID]
@@ -93,6 +107,11 @@ func (items workItems) Save(_ context.Context, item repository.WorkItem) (reposi
 	}
 	if err := repository.Validate(&stored, item, items.store.snapshotStored); err != nil {
 		return repository.WorkItem{}, err
+	}
+	if fence != nil {
+		if err := fence.Validate(ctx); err != nil {
+			return repository.WorkItem{}, err
+		}
 	}
 	saved := item.Clone()
 	saved.Revision = stored.Revision + 1

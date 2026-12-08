@@ -16,6 +16,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
 var (
@@ -110,14 +112,23 @@ const (
 
 // Activation is one activation of a Stage by a trigger. An agent Stage's
 // activation runs one Turn of its Participant through TurnRequestID.
-// Outcome is the outcome the Turn declared; once recorded it never changes,
-// and the activation ends with it.
+//
+// Outcome is the outcome the Turn declared, recorded with its declaration:
+// OutcomeHead, the Change Proposal head the outcome's evidence verified, if
+// its kind names one; OutcomeSummary, the declared bounded summary; and
+// OutcomeOperation, the complete_stage operation that declared it. The
+// declaration details are empty without an Outcome, the summary and the
+// operation are required with one, and a recorded declaration never changes.
+// The activation ends after its Turn, with the declaration or without one.
 type Activation struct {
 	ID, Stage, Trigger string
 	State              ActivationState
 	Participant        string
 	TurnRequestID      string
 	Outcome            string
+	OutcomeHead        string
+	OutcomeSummary     string
+	OutcomeOperation   string
 }
 
 // Participant is the one Participant of the Work Item's Workflow for an
@@ -136,6 +147,11 @@ type WorkItems interface {
 	// it at the next revision; a stale revision is ErrStale and a change
 	// that breaks an invariant of the aggregate is ErrInvalid.
 	Save(ctx context.Context, item WorkItem) (WorkItem, error)
+	// SaveFenced is Save while fence, a live Turn execution's authority,
+	// still validates. The fence is validated atomically with the write: a
+	// fence that does not validate stores nothing and its error is
+	// returned, so an execution that lost its authority records nothing.
+	SaveFenced(ctx context.Context, item WorkItem, fence execution.AuthorityFence) (WorkItem, error)
 }
 
 // ActiveAttempt returns the Work Item's active Attempt, the latest, if any.
@@ -243,6 +259,9 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 			if activation.Participant != "" && !participants[activation.Participant] {
 				return invalid("an activation names a Participant of the Work Item")
 			}
+			if err := validateDeclaration(activation); err != nil {
+				return err
+			}
 			switch activation.State {
 			case ActivationActive:
 				activeActivations++
@@ -294,11 +313,31 @@ func validateAttemptChange(before, after Attempt) error {
 		if previous.State == ActivationEnded && current != previous {
 			return invalid("an ended activation never changes")
 		}
-		if previous.Outcome != "" && current.Outcome != previous.Outcome {
-			return invalid("a recorded outcome never changes")
+		if previous.Outcome != "" && declaration(current) != declaration(previous) {
+			return invalid("a recorded declaration never changes")
 		}
 	}
 	return nil
+}
+
+// validateDeclaration checks that an activation records a declaration
+// whole or not at all.
+func validateDeclaration(activation Activation) error {
+	if activation.Outcome == "" {
+		if activation.OutcomeHead != "" || activation.OutcomeSummary != "" || activation.OutcomeOperation != "" {
+			return invalid("declaration details are recorded only with an outcome")
+		}
+		return nil
+	}
+	if activation.OutcomeSummary == "" || activation.OutcomeOperation == "" {
+		return invalid("an outcome is recorded with its summary and its operation")
+	}
+	return nil
+}
+
+// declaration returns the recorded declaration of an activation.
+func declaration(activation Activation) [4]string {
+	return [4]string{activation.Outcome, activation.OutcomeHead, activation.OutcomeSummary, activation.OutcomeOperation}
 }
 
 func jsonObject(content []byte) bool {
