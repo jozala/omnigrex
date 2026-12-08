@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 )
@@ -31,8 +32,12 @@ type WorkItemIssue struct {
 }
 
 // OpenWorkItemCollaboration binds the owner's collaboration to its Issue.
-// Opening it again for the same Issue is a no-op; another Issue, or an
-// owner ID already used under another kind, conflicts.
+// Opening it again for the same Issue is a no-op. Another Issue for the
+// owner, or an Issue whose collaboration already belongs to another owner,
+// conflicts with ErrParticipantConfigurationConflict; an owner ID already
+// used under another kind is ErrInvalidOwner. The database keeps one
+// collaboration per (repository, Issue) and per owner ID, so concurrent
+// openings by different owners yield exactly one owner.
 func (s *Store) OpenWorkItemCollaboration(ctx context.Context, owner Owner, issue WorkItemIssue) error {
 	if !owner.Valid() {
 		return ErrInvalidOwner
@@ -64,6 +69,10 @@ WHERE owner_kind = $1 AND owner_id = $2`, owner.Kind, owner.ID).Scan(&existing.R
 	if _, err := tx.Exec(ctx, `
 INSERT INTO work_item_collaboration (owner_kind, owner_id, repository_id, issue_id, issue_number)
 VALUES ($1, $2, $3, $4, $5)`, owner.Kind, owner.ID, issue.RepositoryID, issue.IssueID, issue.IssueNumber); err != nil {
+		var postgresError *pgconn.PgError
+		if errors.As(err, &postgresError) && postgresError.Code == "23505" && postgresError.ConstraintName == "work_item_collaboration_issue_idx" {
+			return ErrParticipantConfigurationConflict
+		}
 		return fmt.Errorf("open Work Item collaboration: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {

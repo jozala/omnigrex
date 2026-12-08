@@ -746,7 +746,9 @@ CREATE INDEX webhook_deliveries_claimable_idx ON public.webhook_deliveries USING
 
 CREATE INDEX webhook_deliveries_repository_issue_idx ON public.webhook_deliveries USING btree (repository_id, issue_id, received_at DESC) WHERE (issue_id IS NOT NULL);
 
-CREATE INDEX work_item_collaboration_issue_idx ON public.work_item_collaboration USING btree (repository_id, issue_id);
+CREATE UNIQUE INDEX work_item_collaboration_issue_idx ON public.work_item_collaboration USING btree (repository_id, issue_id);
+
+CREATE UNIQUE INDEX work_item_collaboration_owner_id_idx ON public.work_item_collaboration USING btree (owner_id);
 
 CREATE TRIGGER agent_participants_binding_immutable BEFORE UPDATE ON public.agent_participants FOR EACH ROW EXECUTE FUNCTION public.protect_agent_participant_binding();
 
