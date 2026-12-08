@@ -63,8 +63,10 @@ func TestObservationSeriesBudget(t *testing.T) {
 	}
 	// The current tool vocabulary contributes 53 layer/tool pairs; temporary
 	// filesystem used bytes add 11 series to main's 1191-series extension.
-	if series != 1202 || series+653 > 2050 {
-		t.Fatalf("extension=%d total=%d target=2050", series, series+653)
+	// The other application series are the 120-series baseline and the
+	// 476-series step-budget extension: 120 + 476 = 596.
+	if series != 1202 || series+596 > 2050 {
+		t.Fatalf("extension=%d total=%d target=2050", series, series+596)
 	}
 }
 
