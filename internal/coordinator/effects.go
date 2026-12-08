@@ -201,26 +201,27 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 // Issue has that label and no other Stage status label of the Definition,
 // whoever added it; with no active Stage it has none; and once the Attempt
 // is COMPLETED it has the completed label of the repository's GitHub
-// settings at the Attempt's commit (Q28).
+// settings at the Attempt's commit (Q28). Labels are matched as GitHub
+// names them, in any case.
 func (coordinator *Coordinator) project(ctx context.Context, issue issueOf, item repository.WorkItem, number int) error {
 	attempt := item.Attempts[number-1]
 	restored, err := coordinator.restore(ctx, attempt.Definition)
 	if err != nil {
 		return err
 	}
-	desired := map[string]bool{}
+	var desired labelNames
 	for _, activation := range attempt.Activations {
 		if stage, found := restored.Stage(activation.Stage); found && activation.State == repository.ActivationActive && stage.StatusLabel() != "" {
-			desired[stage.StatusLabel()] = true
+			desired = append(desired, stage.StatusLabel())
 		}
 	}
-	managed := restored.StatusLabels()
+	managed := labelNames(restored.StatusLabels())
 	if attempt.State == repository.AttemptCompleted {
 		settings, err := coordinator.settings(ctx, issue.credential, issue.reference.Repository, attempt.SourceCommit)
 		if err != nil {
 			return err
 		}
-		desired[settings.CompletedLabel] = true
+		desired = append(desired, settings.CompletedLabel)
 		managed = append(managed, settings.CompletedLabel)
 	}
 	if len(managed) == 0 {
@@ -230,19 +231,36 @@ func (coordinator *Coordinator) project(ctx context.Context, issue issueOf, item
 	if err != nil {
 		return err
 	}
-	for _, label := range managed {
+	for index, label := range managed {
+		if _, seen := managed[:index].find(label); seen {
+			continue
+		}
+		_, wanted := desired.find(label)
+		name, found := present.find(label)
 		switch {
-		case desired[label] && !present[label]:
+		case wanted && !found:
 			if err := issue.add(ctx, label); err != nil {
 				return err
 			}
-		case !desired[label] && present[label]:
-			if err := issue.remove(ctx, label); err != nil {
+		case !wanted && found:
+			if err := issue.remove(ctx, name); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// labelNames are label names, which name GitHub labels in any case.
+type labelNames []string
+
+// find returns the name in names of the label that label names.
+func (names labelNames) find(label string) (string, bool) {
+	index := slices.IndexFunc(names, func(name string) bool { return githubsettings.SameLabel(name, label) })
+	if index < 0 {
+		return "", false
+	}
+	return names[index], true
 }
 
 // settings loads the repository's GitHub settings file at commit; a
@@ -272,15 +290,16 @@ type issueOf struct {
 	reference   subject
 }
 
-func (issue issueOf) labels(ctx context.Context) (map[string]bool, error) {
+// labels returns the Issue's labels, spelt as GitHub reports them.
+func (issue issueOf) labels(ctx context.Context) (labelNames, error) {
 	repository := issue.reference.Repository
 	labels, err := issue.coordinator.config.GitHub.ListIssueLabels(ctx, issue.credential, repository.Owner, repository.Name, int(issue.reference.Issue.Number))
 	if err != nil {
 		return nil, fmt.Errorf("read the Issue labels: %w", err)
 	}
-	present := make(map[string]bool, len(labels))
+	present := make(labelNames, 0, len(labels))
 	for _, label := range labels {
-		present[label.Name] = true
+		present = append(present, label.Name)
 	}
 	return present, nil
 }
@@ -303,20 +322,30 @@ func (issue issueOf) remove(ctx context.Context, label string) error {
 	return nil
 }
 
+// addLabel adds a label the Issue does not have in any case.
 func (issue issueOf) addLabel(ctx context.Context, label string) error {
 	present, err := issue.labels(ctx)
-	if err != nil || present[label] {
+	if err != nil {
 		return err
+	}
+	if _, found := present.find(label); found {
+		return nil
 	}
 	return issue.add(ctx, label)
 }
 
+// removeLabel removes the Issue's label of that name in any case, by the
+// name GitHub reports for it.
 func (issue issueOf) removeLabel(ctx context.Context, label string) error {
 	present, err := issue.labels(ctx)
-	if err != nil || !present[label] {
+	if err != nil {
 		return err
 	}
-	return issue.remove(ctx, label)
+	name, found := present.find(label)
+	if !found {
+		return nil
+	}
+	return issue.remove(ctx, name)
 }
 
 // comment posts text on the Issue once, with the Omnigrex marker of the
