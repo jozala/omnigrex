@@ -260,6 +260,8 @@ func (adapter *Adapter) Intents() scriptedagent.Binding {
 				return []scriptedagent.ToolCall{adapter.call(mcp.ToolSubmitReview, map[string]any{"event": event, "body": intent.Summary}), declare}, nil
 			}
 			return []scriptedagent.ToolCall{declare}, nil
+		case scriptedagent.KindDeclare:
+			return []scriptedagent.ToolCall{adapter.call(completestage.ToolName, map[string]any{"outcome": intent.Outcome, "summary": intent.Summary})}, nil
 		default:
 			return nil, fmt.Errorf("the configurable coordinator binds no %s intent", intent.Kind)
 		}

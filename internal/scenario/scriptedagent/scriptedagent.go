@@ -2,12 +2,12 @@
 // driver. It is test support and never imported by production code.
 //
 // Scenarios script what an agent does in one Turn with the portable intent
-// vocabulary (Comment, OpenChangeProposal, PublishChanges, AssessInput), the
-// Hook intent that acts while the Turn is live, and one terminal intent
-// (Finish, Hang, Crash, WorkerLost). A target binds the vocabulary to MCP
-// tool calls of its own coordinator (Binding), given the Turn's Agent
-// Profile and prompt. The Runtime replaces Pi as
-// the Runtime Process backend below the real Launcher: when a Turn is
+// vocabulary (Comment, OpenChangeProposal, PublishChanges, AssessInput,
+// Declare), the Hook intent that acts while the Turn is live, and one
+// terminal intent (Finish, Hang, Crash, WorkerLost). A target binds the
+// vocabulary to MCP tool calls of its own coordinator (Binding), given the
+// Turn's Agent Profile and prompt. The Runtime replaces Pi as the Runtime
+// Process backend below the real Launcher: when a Turn is
 // prompted, its connection takes the next script queued for the Turn's Agent
 // Profile, issues each bound tool call through the real MCP gateway with the
 // Turn's own registered credential, records each call's outcome, and ends the
@@ -34,6 +34,7 @@ const (
 	KindOpenChangeProposal Kind = "open_change_proposal"
 	KindPublishChanges     Kind = "publish_changes"
 	KindAssessInput        Kind = "assess_input"
+	KindDeclare            Kind = "declare"
 	KindHook               Kind = "hook"
 	KindFinish             Kind = "finish"
 	KindHang               Kind = "hang"
@@ -65,6 +66,14 @@ func PublishChanges(message string) Intent { return Intent{Kind: KindPublishChan
 // explanation and resolves the clarification questions those inputs answer.
 // The target's binding learns the inputs from the Turn's prompt.
 func AssessInput(explanation string) Intent { return Intent{Kind: KindAssessInput, Body: explanation} }
+
+// Declare declares outcome with summary in the middle of the Turn, which
+// goes on with the intents after it whatever the declaration's result, such
+// as a declaration the coordinator refuses before the Turn establishes the
+// evidence it needs. Unlike Finish, it does not end the prompt.
+func Declare(outcome, summary string) Intent {
+	return Intent{Kind: KindDeclare, Outcome: outcome, Summary: summary}
+}
 
 // Hook runs action while the Turn is live, between the intents around it,
 // such as a human closing the Issue in the middle of a Turn. It binds to no
@@ -195,7 +204,7 @@ func (agent *Agent) Queue(profile string, intents []Intent) error {
 	for index, intent := range intents {
 		terminal := false
 		switch intent.Kind {
-		case KindComment, KindOpenChangeProposal, KindPublishChanges, KindAssessInput:
+		case KindComment, KindOpenChangeProposal, KindPublishChanges, KindAssessInput, KindDeclare:
 		case KindHook:
 			if intent.Action == nil {
 				return errors.New("scriptedagent: a hook needs an action")
