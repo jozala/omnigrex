@@ -120,8 +120,8 @@ func TestLoadUsesDefaults(t *testing.T) {
 	if got.WorkflowEffectLeaseDuration != 30*time.Second || got.WorkflowEffectHeartbeatInterval != 10*time.Second || got.WorkflowEffectPollInterval != 250*time.Millisecond || got.WorkflowEffectRetryDelay != 5*time.Second {
 		t.Errorf("Workflow effect timing = (%s, %s, %s, %s), want (30s, 10s, 250ms, 5s)", got.WorkflowEffectLeaseDuration, got.WorkflowEffectHeartbeatInterval, got.WorkflowEffectPollInterval, got.WorkflowEffectRetryDelay)
 	}
-	if got.AssignmentRetentionDuration != 30*24*time.Hour || got.AgentTurnConcurrencyLimit != 2 {
-		t.Errorf("workflow limits = (%s, %d), want (720h, 2)", got.AssignmentRetentionDuration, got.AgentTurnConcurrencyLimit)
+	if got.AgentTurnConcurrencyLimit != 2 {
+		t.Errorf("Agent Turn concurrency limit = %d, want 2", got.AgentTurnConcurrencyLimit)
 	}
 	if got.HTTPAddr != ":8080" {
 		t.Errorf("HTTPAddr = %q, want %q", got.HTTPAddr, ":8080")
@@ -173,7 +173,6 @@ func TestLoadUsesEnvironment(t *testing.T) {
 		"OMNIGREX_WORKFLOW_EFFECT_HEARTBEAT_INTERVAL":         "20s",
 		"OMNIGREX_WORKFLOW_EFFECT_POLL_INTERVAL":              "600ms",
 		"OMNIGREX_WORKFLOW_EFFECT_RETRY_DELAY":                "4s",
-		"OMNIGREX_ASSIGNMENT_RETENTION_DURATION":              "48h",
 		"OMNIGREX_AGENT_TURN_CONCURRENCY_LIMIT":               "7",
 		"OMNIGREX_AGENT_TURN_MEMORY_MIB":                      "1024",
 		"OMNIGREX_HTTP_ADDR":                                  "127.0.0.1:9000",
@@ -238,8 +237,8 @@ func TestLoadUsesEnvironment(t *testing.T) {
 	if got.WorkflowEffectLeaseDuration != time.Minute || got.WorkflowEffectHeartbeatInterval != 20*time.Second || got.WorkflowEffectPollInterval != 600*time.Millisecond || got.WorkflowEffectRetryDelay != 4*time.Second {
 		t.Errorf("Workflow effect timing = (%s, %s, %s, %s)", got.WorkflowEffectLeaseDuration, got.WorkflowEffectHeartbeatInterval, got.WorkflowEffectPollInterval, got.WorkflowEffectRetryDelay)
 	}
-	if got.AssignmentRetentionDuration != 48*time.Hour || got.AgentTurnConcurrencyLimit != 7 {
-		t.Errorf("workflow limits = (%s, %d), want (48h, 7)", got.AssignmentRetentionDuration, got.AgentTurnConcurrencyLimit)
+	if got.AgentTurnConcurrencyLimit != 7 {
+		t.Errorf("Agent Turn concurrency limit = %d, want 7", got.AgentTurnConcurrencyLimit)
 	}
 	if got.AgentTurnMemoryBytes != 1073741824 {
 		t.Errorf("AgentTurnMemoryBytes = %d, want 1073741824", got.AgentTurnMemoryBytes)
@@ -323,10 +322,6 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		{name: "Workflow effect heartbeat reaches lease", key: "OMNIGREX_WORKFLOW_EFFECT_HEARTBEAT_INTERVAL", value: "30s"},
 		{name: "Workflow effect poll value", key: "OMNIGREX_WORKFLOW_EFFECT_POLL_INTERVAL", value: "0s"},
 		{name: "Workflow effect retry above maximum", key: "OMNIGREX_WORKFLOW_EFFECT_RETRY_DELAY", value: "8760h1us"},
-		{name: "assignment retention syntax", key: "OMNIGREX_ASSIGNMENT_RETENTION_DURATION", value: "later"},
-		{name: "assignment retention value", key: "OMNIGREX_ASSIGNMENT_RETENTION_DURATION", value: "0s"},
-		{name: "assignment retention below Store precision", key: "OMNIGREX_ASSIGNMENT_RETENTION_DURATION", value: "1ns"},
-		{name: "assignment retention above maximum", key: "OMNIGREX_ASSIGNMENT_RETENTION_DURATION", value: "8760h1us"},
 		{name: "Agent Turn concurrency syntax", key: "OMNIGREX_AGENT_TURN_CONCURRENCY_LIMIT", value: "many"},
 		{name: "Agent Turn concurrency value", key: "OMNIGREX_AGENT_TURN_CONCURRENCY_LIMIT", value: "0"},
 		{name: "Agent Turn memory zero", key: "OMNIGREX_AGENT_TURN_MEMORY_MIB", value: "0"},
@@ -398,7 +393,6 @@ func TestLoadReportsAllConfigurationProblemsInOrder(t *testing.T) {
 		"OMNIGREX_GITHUB_DEVELOPER_PRIVATE_KEY_FILE": "relative.pem",
 		"OMNIGREX_DOCKER_AGENT_NETWORK":              "   ",
 		"OMNIGREX_READINESS_TIMEOUT":                 "eventually",
-		"OMNIGREX_ASSIGNMENT_RETENTION_DURATION":     "0s",
 		"OMNIGREX_AGENT_TURN_CONCURRENCY_LIMIT":      "many",
 	}))
 	if !reflect.DeepEqual(got, config.Config{}) {
@@ -421,7 +415,6 @@ func TestLoadReportsAllConfigurationProblemsInOrder(t *testing.T) {
 		"OMNIGREX_GITHUB_DEVELOPER_PRIVATE_KEY_FILE must be an absolute path",
 		"OMNIGREX_DOCKER_AGENT_NETWORK must not be blank",
 		"OMNIGREX_READINESS_TIMEOUT must be a valid duration",
-		"OMNIGREX_ASSIGNMENT_RETENTION_DURATION must be between one microsecond and 8760h0m0s",
 		"OMNIGREX_AGENT_TURN_CONCURRENCY_LIMIT must be a positive integer",
 	}
 	problems := validation.Problems()

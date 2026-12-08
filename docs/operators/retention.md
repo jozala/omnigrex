@@ -8,8 +8,7 @@
 > See the [current status](../README.md#current-status).
 
 Closing an Issue fences new work, settles admitted mutations, completes Participants, and schedules retained Runtime Process state deletion.
-`OMNIGREX_ASSIGNMENT_RETENTION_DURATION` defaults to 30 days (`720h`).
-Startup validates it, and the configurable coordinator consumes it when it schedules retention; that coordinator is not available on this branch, so nothing consumes the setting yet.
+The configurable coordinator does not schedule Participant retention on this branch, so no retention period is configured; the `OMNIGREX_ASSIGNMENT_RETENTION_DURATION` setting is removed and ignored if still set.
 Reopening before collection cancels deletion but does not resume automation.
 
 Physical collection is irrevocable once started.
