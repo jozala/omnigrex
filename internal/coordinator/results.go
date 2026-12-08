@@ -30,6 +30,8 @@ func (coordinator *Coordinator) ConsumeResult(ctx context.Context) (bool, error)
 	requestID := delivery.Result().RequestID
 	if err := coordinator.settle(ctx, requestID); err != nil {
 		err = fmt.Errorf("consume the result of Turn request %s: %w", requestID, err)
+		coordinator.config.Logger.WarnContext(ctx, "a Turn result consumption failed; the result is released for a retry",
+			"turn_request", requestID, "retry_after", resultRetryDelay, "error", err)
 		if releaseErr := delivery.Release(ctx, err, resultRetryDelay); releaseErr != nil {
 			return true, errors.Join(err, releaseErr)
 		}
