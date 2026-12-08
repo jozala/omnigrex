@@ -30,8 +30,9 @@ type RecoveredTurn struct {
 // Work Item as WorkflowID, Role, repository, and Issue), the recovery ports,
 // which read the coordinator's record of the Turn's activation and return
 // the reservation's publication evidence, and the recovery grant of the
-// Turn's Role. A request that is not a coordinator Turn, or a reservation of
-// another execution, is refused.
+// Turn's Role. A request that is not a coordinator Turn, a reservation of
+// another execution, or a GitHub tool's reservation that
+// mcpgithub.ValidRecovery does not admit is refused.
 func (coordinator *Coordinator) Recovery(ctx context.Context, recovered RecoveredTurn, reservation mcp.MutationReservation) (mcp.MutationRecovery, error) {
 	turn, err := DecodeTurn(recovered.Request.Intent)
 	if err != nil {
@@ -45,7 +46,7 @@ func (coordinator *Coordinator) Recovery(ctx context.Context, recovered Recovere
 	if _, err := coordinator.turnActivation(ctx, turn); err != nil {
 		return mcp.MutationRecovery{}, err
 	}
-	return mcp.MutationRecovery{
+	recovery := mcp.MutationRecovery{
 		Scope: mcp.ToolScope{
 			AgentParticipantID: key.AssignmentID, AgentSessionID: key.AgentSessionID, AgentTurnID: key.AgentTurnID, ExecutionEpoch: key.ExecutionEpoch,
 			Correlation: mcp.Correlation{
@@ -67,7 +68,15 @@ func (coordinator *Coordinator) Recovery(ctx context.Context, recovered Recovere
 			coordinator: coordinator, turn: turn, requestID: recovered.Request.ID, publication: recovered.Publication,
 		},
 		AllowedTools: mcpgithub.RecoveryGrant(coordinator.config.Policies, turn.Role),
-	}, nil
+	}
+	// The recovered scope must be complete and consistent for a GitHub
+	// tool's reservation before the tool reconciles it, and the GitHub
+	// tools check it again; complete_stage checks its own reservation
+	// against the Work Item it names.
+	if reservation.ToolName != completestage.ToolName && !mcpgithub.ValidRecovery(coordinator.config.Policies, recovery.Scope, recovery.Ports, reservation) {
+		return mcp.MutationRecovery{}, fmt.Errorf("%w: the recovery scope of Turn %s does not admit the reservation", mcp.ErrInvalidMutationReconciliation, recovered.Request.ID)
+	}
+	return recovery, nil
 }
 
 // recoveryContext is the capability context of a recovered Turn: its GitHub
