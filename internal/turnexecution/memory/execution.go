@@ -298,26 +298,29 @@ func (claimed *claimedTurn) CloseMutationAdmissionWithPromptEvidence(_ context.C
 	if (stopReason == "") == (class == "") {
 		return errors.New("close memory mutation admission: exactly one prompt ending is required")
 	}
-	return claimed.locked(claimed.platform.closeBoundAdmissionLocked)
+	earlyPrerequisite := stopReason == "" && turnexecution.SubscriptionPromptFailure(class)
+	return claimed.locked(func(turn *turnState) error {
+		// Only a subscription failure found before launch closes a Session
+		// still CREATING: admission never opened, so no prompt ran.
+		if !(earlyPrerequisite && turn.ledger == nil && !turn.admissionOpen) {
+			if err := requireBoundRuntime(turn); err != nil {
+				return err
+			}
+		}
+		return claimed.platform.closeAdmissionLocked(turn)
+	})
 }
 
-// requireBoundRuntime refuses opening admission and closing it with prompt
-// evidence for an execution whose Session has no bound runtime yet, as the
-// PostgreSQL binding does: a CREATING Session becomes ACTIVE only when the
-// ready runtime binds it, and no prompt exists before that. The execution
+// requireBoundRuntime refuses opening admission and closing it with evidence
+// that a prompt ran for an execution whose Session has no bound runtime yet,
+// as the PostgreSQL binding does: a CREATING Session becomes ACTIVE only when
+// the ready runtime binds it, and no prompt exists before that. The execution
 // keeps its authority.
 func requireBoundRuntime(turn *turnState) error {
 	if turn.session.record.Status != session.StatusActive {
 		return fmt.Errorf("%w: the Agent Session has no bound runtime", execution.ErrAuthorityLost)
 	}
 	return nil
-}
-
-func (platform *Platform) closeBoundAdmissionLocked(turn *turnState) error {
-	if err := requireBoundRuntime(turn); err != nil {
-		return err
-	}
-	return platform.closeAdmissionLocked(turn)
 }
 
 func (platform *Platform) closeAdmissionLocked(turn *turnState) error {

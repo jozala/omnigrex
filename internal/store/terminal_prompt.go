@@ -15,11 +15,17 @@ var ErrAgentTurnPromptEvidenceConflict = errors.New("agent turn prompt evidence 
 // CloseMutationAdmissionWithPromptEvidence atomically fences new MCP mutations
 // and records only the eligible or ineligible agent outcome before Runtime Process
 // cleanup. A repeated identical call is safe after an ambiguous commit.
+//
+// Evidence that a prompt ran needs a bound runtime, so it requires an ACTIVE
+// Session. Only a subscription failure found before launch may close a Turn
+// whose Session is still CREATING: under the same lease fence, admission has
+// never opened there and no prompt evidence exists but this one's own replay.
 func (store *Store) CloseMutationAdmissionWithPromptEvidence(ctx context.Context, lease AgentTurnLease, stopReason, errorClass string) error {
 	if !validAgentTurnPromptEvidence(stopReason, errorClass) {
 		return ErrAgentTurnPromptEvidenceConflict
 	}
-	return store.withLockedAgentTurnLease(ctx, lease, "close mutation admission with agent outcome", func(tx pgx.Tx, turn lockedTurn) error {
+	allowCreating := stopReason == "" && subscriptionPrerequisiteClass(errorClass)
+	return store.withLockedAgentTurnLeaseStatus(ctx, lease, "close mutation admission with agent outcome", allowCreating, func(tx pgx.Tx, turn lockedTurn) error {
 		return closeLiveMutationAdmissionTx(ctx, tx, turn, true, stopReason, errorClass)
 	})
 }
