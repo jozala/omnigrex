@@ -124,6 +124,9 @@ type Receipt struct {
 type Preparation struct {
 	ParticipantID string `json:"participant_id"`
 	TurnID        string `json:"turn_id"`
+	// Counts are the record counts of the Turn's projection, frozen when it
+	// was prepared; bounded retrieval never exceeds them.
+	Counts map[string]int `json:"counts,omitempty"`
 }
 
 type State struct {
