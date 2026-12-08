@@ -36,6 +36,23 @@ fi
 # at that target's tests and reports only the coordinator tree. The one
 # exception is definition.Schema, the published JSON Schema of the
 # Definition format, which no caller serves before the composition root does.
+# deadcode loads only the packages the target's tests import, so every
+# production package of the coordinator tree must be among them first: an
+# orphan package would otherwise escape both passes.
+orphans="$(go list -deps -test ./internal/scenario/configurabletarget | awk -v packages="$(go list ./internal/coordinator/... | tr '\n' ' ')" -v roots="$test_support" '
+  { reached[$1] = 1 }
+  END {
+    count = split(roots, root, " "); total = split(packages, package, " ")
+    for (p = 1; p <= total; p++) {
+      exempt = 0
+      for (r = 1; r <= count; r++) if (package[p] == root[r] || index(package[p], root[r] "/") == 1) exempt = 1
+      if (!exempt && !reached[package[p]]) print package[p]
+    }
+  }')"
+if [ -n "$orphans" ]; then
+  printf 'coordinator packages the configurable scenario target does not reach:\n%s\n' "$orphans"
+  exit 1
+fi
 if ! coordinator="$("$@" -test -filter '^github.com/jozala/omnigrex/internal/coordinator($|/)' ./internal/scenario/configurabletarget)"; then
   exit 1
 fi
