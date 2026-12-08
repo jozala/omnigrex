@@ -45,6 +45,20 @@ type Coordinator interface {
 // same delivery cannot fix.
 var ErrPermanent = errors.New("permanent webhook delivery failure")
 
+// Permanent marks cause as a failure that retrying the same delivery cannot
+// fix. The marked error keeps the text and identity of cause.
+func Permanent(cause error) error {
+	if cause == nil {
+		return nil
+	}
+	return permanentFailure{cause: cause}
+}
+
+type permanentFailure struct{ cause error }
+
+func (failure permanentFailure) Error() string   { return failure.cause.Error() }
+func (failure permanentFailure) Unwrap() []error { return []error{failure.cause, ErrPermanent} }
+
 // InertCoordinator is the production Coordinator until a configurable
 // coordinator exists. It accepts every normalized event and produces no
 // effect: the claimed delivery is completed as ignored and no event is left

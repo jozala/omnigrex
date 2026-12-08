@@ -1,0 +1,120 @@
+package definition
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+
+	"github.com/jozala/omnigrex/internal/role"
+)
+
+// The registries hold every Stage kind, trigger kind, and outcome kind that
+// the merged slices implement (plan section 6.5). V1 implements no action, so
+// it keeps no action registry: the slice that implements the first action
+// adds that registry beside these. Each kind
+// registers itself from a file of its own, named after the kind, so parallel
+// slices add files instead of editing shared switches. The JSON Schema and
+// the validator are both derived from these registries; a construct no
+// registry holds is rejected, never ignored.
+var (
+	stageKinds   = map[string]stageKind{}
+	triggerKinds = map[string]triggerKind{}
+	outcomeKinds = map[string]outcomeKind{}
+)
+
+// Registries lists the sorted kind names of each registry.
+type Registries struct {
+	StageKinds, Triggers, OutcomeKinds []string
+}
+
+// Registered returns the kinds of every registry, each sorted by name.
+func Registered() Registries {
+	return Registries{
+		StageKinds:   sortedNames(stageKinds),
+		Triggers:     sortedNames(triggerKinds),
+		OutcomeKinds: sortedNames(outcomeKinds),
+	}
+}
+
+func sortedNames[T any](registry map[string]T) []string {
+	if len(registry) == 0 {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(registry))
+}
+
+// stageKind is one registered Stage kind.
+type stageKind struct {
+	name string
+	// implicit marks the kind of a Stage without a kind member. At most one
+	// kind is implicit.
+	implicit bool
+	// properties are the JSON Schemas of the kind's own Stage members, beside
+	// kind, triggers, and outcomes, and required the members it needs.
+	properties func() map[string]any
+	required   []string
+	// configure reads the kind's own members of a structurally valid Stage
+	// into stage.
+	configure func(stage *Stage, members map[string]any)
+	// validate applies the kind's semantic rules to a decoded Stage.
+	validate func(stage Stage) error
+	// canonical returns the kind's own members of stage in canonical form.
+	canonical func(stage Stage) map[string]any
+}
+
+// triggerKind is one registered trigger kind: a one-member object whose
+// member name is the kind.
+type triggerKind struct {
+	name string
+	// value is the JSON Schema of the member's value.
+	value func() map[string]any
+	// decode reads a structurally valid value, and encode returns the
+	// canonical value of a decoded trigger.
+	decode func(value any) stageTrigger
+	encode func(trigger stageTrigger) any
+	// validate applies the kind's semantic rules to a decoded trigger.
+	validate func(trigger stageTrigger) error
+}
+
+// outcomeKind is one registered outcome kind: the Roles whose Turns may
+// declare it (Q18) and its evidence contract (Q5).
+type outcomeKind struct {
+	name string
+	// declarers are the Roles whose Turns may declare the kind.
+	declarers []role.ID
+	// verify checks the kind's evidence contract and returns the Change
+	// Proposal head it verified, if the contract names one. A failed
+	// contract wraps ErrOutcomeEvidence; an evidence read failure is
+	// returned as it is.
+	verify func(context.Context, Evidence) (head string, err error)
+}
+
+func (kind outcomeKind) declarableBy(actor role.ID) bool {
+	return slices.Contains(kind.declarers, actor)
+}
+
+func registerStageKind(kind stageKind) {
+	if kind.implicit {
+		for _, registered := range stageKinds {
+			if registered.implicit {
+				panic(fmt.Sprintf("definition: Stage kinds %s and %s are both implicit", registered.name, kind.name))
+			}
+		}
+	}
+	register(stageKinds, kind.name, kind)
+}
+
+func registerTriggerKind(kind triggerKind) { register(triggerKinds, kind.name, kind) }
+
+func registerOutcomeKind(kind outcomeKind) { register(outcomeKinds, kind.name, kind) }
+
+func register[T any](registry map[string]T, name string, kind T) {
+	if !kindName.MatchString(name) {
+		panic(fmt.Sprintf("definition: invalid kind name %q", name))
+	}
+	if _, duplicate := registry[name]; duplicate {
+		panic(fmt.Sprintf("definition: kind %s is registered twice", name))
+	}
+	registry[name] = kind
+}
