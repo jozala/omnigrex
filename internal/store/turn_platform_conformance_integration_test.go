@@ -153,6 +153,33 @@ func (harness *postgresPlatformHarness) Deliveries() turnexecution.ResultDeliver
 	return harness.database.ResultDeliveries()
 }
 
+func (harness *postgresPlatformHarness) Expired() turnexecution.ExpiredExecutions {
+	return harness.database.ExecutionRecovery()
+}
+
+func (harness *postgresPlatformHarness) StopJobs() turnexecution.StopJobs {
+	return harness.database
+}
+
+// RequireRetentionAvailable schedules retention of the Session's owner,
+// which nothing of its Turns may refuse any longer.
+func (harness *postgresPlatformHarness) RequireRetentionAvailable(t *testing.T, session platformSession) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var owner store.Owner
+	if err := harness.pool.QueryRow(ctx, `
+SELECT participant.owner_kind, participant.owner_id
+FROM agent_sessions AS session
+JOIN agent_participants AS participant ON participant.id = session.agent_participant_id
+WHERE session.id = $1`, session.ID).Scan(&owner.Kind, &owner.ID); err != nil {
+		t.Fatalf("read the Session owner: %v", err)
+	}
+	if err := harness.database.ScheduleParticipantRetention(ctx, owner, "conformance-"+uuid.NewString()[:8], time.Now()); err != nil {
+		t.Fatalf("ScheduleParticipantRetention() of the Session owner error = %v, want retention available", err)
+	}
+}
+
 // inertStoreApplications binds an application that conformance never
 // launches, as inertApplications does for the memory binding.
 type inertStoreApplications struct{}
@@ -196,4 +223,8 @@ func openCleanStore(t *testing.T, routes ...turnexecution.ResultRoute) (*store.S
 
 func TestPostgresPreLaunchFinalizationConformance(t *testing.T) {
 	runPreLaunchFinalizationConformance(t, newPostgresPlatformHarness)
+}
+
+func TestPostgresPreLaunchSubscriptionRecoveryConformance(t *testing.T) {
+	runPreLaunchSubscriptionRecoveryConformance(t, newPostgresPlatformHarness)
 }

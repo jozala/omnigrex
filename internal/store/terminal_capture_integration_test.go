@@ -322,3 +322,97 @@ WHERE agent_turn_id = $1 AND execution_epoch = $2`, lease.ID, lease.ExecutionEpo
 		})
 	}
 }
+
+// Early-prerequisite subscription evidence closes admission before it ever
+// opened: a subscription failure found before launch, after the execution's
+// main resource was created, is no prompt and no Turn activity. The
+// preparation-only cleanup proofs stay admissible after it, a replay of
+// either proof is accepted, and recovery then needs no terminal capture.
+// Admission that opened stays activity
+// (TestAgentTurnTerminalCaptureRequiredUsesDurableSessionAndTurnEvidence).
+func TestPreparationOnlyProofsAcceptEarlyPrerequisiteEvidence(t *testing.T) {
+	for index, test := range []struct {
+		name string
+		// existingSession seeds a Session an earlier Turn already bound.
+		existingSession bool
+		// unprompted records the Launcher's unprompted cleanup proof under
+		// the live lease; otherwise recovery records the never-started proof.
+		unprompted bool
+	}{
+		{name: "unprompted cleanup on a first Session", unprompted: true},
+		{name: "never-started recovery on a first Session"},
+		{name: "never-started recovery on an existing Session", existingSession: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			// Each case has its own database, so one case's unrecovered Turn
+			// never stands in another's claim order.
+			databases, pool := openPhaseFiveStores(t, 1)
+			database := databases[0]
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			var fixture agentFixture
+			if test.existingSession {
+				fixture = seedAgentSession(t, pool, 1900+index)
+			} else {
+				fixture = seedCreatingAgentSession(t, pool, 1900+index)
+			}
+			turn, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec())
+			if err != nil {
+				t.Fatal(err)
+			}
+			lease, err := acquireFixtureAgentTurn(t, database, pool, ctx, agentTurnExecutionJob(t, pool, ctx, turn), turn.ControlRevision, "early-prerequisite-owner", time.Minute, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := execution.Key{AssignmentID: lease.AgentParticipantID, AgentSessionID: lease.AgentSessionID,
+				AgentTurnID: lease.ID, ExecutionEpoch: lease.ExecutionEpoch, RuntimeProfileName: "pi-rpc", RuntimeProfileVersion: "v2"}
+			const resource = "early-prerequisite-main"
+			ledger := database.ExecutionLedger(lease.ExecutionKey())
+			if _, _, err := ledger.ReserveExecution(ctx, key, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); err != nil {
+				t.Fatal(err)
+			}
+			if err := ledger.BeginExecutionPhase(ctx, key, execution.Main); err != nil {
+				t.Fatal(err)
+			}
+			if err := ledger.BindExecution(ctx, key, resource); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.CloseMutationAdmissionWithPromptEvidence(ctx, lease, "", "SUBSCRIPTION_CONFIGURATION"); err != nil {
+				t.Fatalf("early-prerequisite CloseMutationAdmissionWithPromptEvidence() error = %v", err)
+			}
+			if test.unprompted {
+				for range 2 {
+					if err := database.RecordAgentTurnUnpromptedCleanup(ctx, lease); err != nil {
+						t.Fatalf("RecordAgentTurnUnpromptedCleanup() after early-prerequisite evidence error = %v, want it accepted: admission never opened, so no prompt ran", err)
+					}
+				}
+			}
+			expireAgentTurnExecution(t, pool, ctx, lease.JobLease.ID, lease.ID)
+			if _, err := database.RecoverExpiredAgentTurn(ctx, lease.ID, lease.ExecutionEpoch); err != nil {
+				t.Fatal(err)
+			}
+			recovery, err := database.ClaimJobKind(ctx, store.AgentTurnRecoveryQueue, store.StopStaleRuntimeJobKind, "early-prerequisite-stop", time.Minute)
+			if err != nil || recovery == nil || recovery.AgentTurnID != lease.ID {
+				t.Fatalf("claim recovery = (%v, %v)", recovery, err)
+			}
+			if !test.unprompted {
+				if _, _, err := database.RevokeExecution(ctx, key); err != nil {
+					t.Fatal(err)
+				}
+				for range 2 {
+					if err := database.RecordRecoveredRuntimeNeverStarted(ctx, *recovery, resource); err != nil {
+						t.Fatalf("RecordRecoveredRuntimeNeverStarted() after early-prerequisite evidence error = %v, want it accepted: admission never opened, so no prompt ran", err)
+					}
+				}
+			}
+			var proof bool
+			if err := pool.QueryRow(ctx, `SELECT preparation_only_cleanup FROM execution_reservations
+WHERE agent_turn_id = $1 AND execution_epoch = $2`, lease.ID, lease.ExecutionEpoch).Scan(&proof); err != nil || !proof {
+				t.Fatalf("preparation-only cleanup proof = (%t, %v), want it recorded", proof, err)
+			}
+			if required, err := database.AgentTurnTerminalCaptureRequired(ctx, *recovery); err != nil || required {
+				t.Fatalf("capture required after the preparation-only proof = (%t, %v), want false: early-prerequisite evidence is no prompt activity", required, err)
+			}
+		})
+	}
+}

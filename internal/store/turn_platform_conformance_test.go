@@ -60,6 +60,15 @@ type platformHarness interface {
 	Claim(ctx context.Context, owner string, leaseDuration time.Duration, limit int) (turnexecution.Turn, bool, error)
 	// Deliveries is the binding's result delivery.
 	Deliveries() turnexecution.ResultDeliveries
+	// Expired is the binding's expired-execution recovery.
+	Expired() turnexecution.ExpiredExecutions
+	// StopJobs is the binding's stale-runtime stop queue of executions
+	// fenced into recovery.
+	StopJobs() turnexecution.StopJobs
+	// RequireRetentionAvailable requires that the Session's owner can be
+	// scheduled for Participant retention. A binding without Participant
+	// retention has nothing that could block it.
+	RequireRetentionAvailable(t *testing.T, session platformSession)
 }
 
 // platformSession is one provisioned Agent Session and the submission
@@ -696,6 +705,9 @@ func runTurnExecutionConformance(t *testing.T, newHarness platformHarnessFactory
 	// it may not open admission or close it with prompt evidence, because
 	// no prompt can have run, but it may still finalize without launch, as a
 	// pre-launch cancelled, failed, or prerequisite-conflict execution does.
+	// Only a subscription failure found before launch is early-prerequisite
+	// evidence rather than prompt evidence, and only while admission is
+	// still unclosed: after a plain close the ending is already decided.
 	t.Run("mutation admission needs a bound runtime", func(t *testing.T) {
 		harness := newHarness(t)
 		session := harness.NewSession(t)
@@ -704,8 +716,18 @@ func runTurnExecutionConformance(t *testing.T, newHarness platformHarnessFactory
 		if err := turn.OpenMutationAdmission(ctx); err == nil {
 			t.Fatal("OpenMutationAdmission() succeeded before a runtime was bound")
 		}
-		if err := turn.CloseMutationAdmissionWithPromptEvidence(ctx, string(agent.Completed), ""); err == nil {
-			t.Fatal("CloseMutationAdmissionWithPromptEvidence() succeeded before a runtime was bound")
+		for _, stopReason := range []string{string(agent.Completed), "limit_reached", string(agent.Aborted)} {
+			if err := turn.CloseMutationAdmissionWithPromptEvidence(ctx, stopReason, ""); err == nil {
+				t.Fatalf("CloseMutationAdmissionWithPromptEvidence(%q) succeeded before a runtime was bound", stopReason)
+			}
+		}
+		for _, class := range []turnexecution.PromptErrorClassification{
+			turnexecution.PromptErrorFailure, turnexecution.PromptErrorDeadline,
+			turnexecution.PromptErrorCancellation, turnexecution.PromptErrorInvalidResponse,
+		} {
+			if err := turn.CloseMutationAdmissionWithPromptEvidence(ctx, "", class); err == nil {
+				t.Fatalf("CloseMutationAdmissionWithPromptEvidence(%s) succeeded before a runtime was bound: only a subscription failure is early-prerequisite evidence", class)
+			}
 		}
 		requireNoDelivery(t, harness, conformanceRoute, "refused admission publishes nothing")
 		if err := turn.Validate(ctx); err != nil {
@@ -715,12 +737,52 @@ func runTurnExecutionConformance(t *testing.T, newHarness platformHarnessFactory
 		if err := turn.CloseMutationAdmission(ctx); err != nil {
 			t.Fatalf("pre-launch CloseMutationAdmission() error = %v, want it allowed under the lease fence", err)
 		}
+		if err := turn.CloseMutationAdmissionWithPromptEvidence(ctx, "", turnexecution.PromptErrorSubscriptionQuota); err == nil {
+			t.Fatal("early-prerequisite CloseMutationAdmissionWithPromptEvidence() after a plain close succeeded: the pre-launch ending was already decided")
+		}
+		if err := turn.Validate(ctx); err != nil {
+			t.Fatalf("Validate() after the refused early-prerequisite close error = %v, want authority kept", err)
+		}
 		if err := turn.PublishResult(ctx, turnexecution.TechnicalResult{PrerequisiteConflict: true}); err != nil {
 			t.Fatalf("pre-launch PublishResult() error = %v, want it allowed under the lease fence", err)
 		}
 		delivery := requireDelivery(t, harness, conformanceRoute, "consumer-1", time.Minute)
 		if result := delivery.Result(); !result.Technical.PrerequisiteConflict || result.Technical.PromptResponse != nil {
 			t.Fatalf("published result = %#v, want the pre-launch prerequisite conflict", result.Technical)
+		}
+	})
+
+	// Early-prerequisite evidence replays only identically, as all prompt
+	// evidence does: a lost acknowledgment repeats the same close, and a
+	// different classification of the same Turn is a conflict.
+	t.Run("early-prerequisite evidence replays only identically", func(t *testing.T) {
+		harness := newHarness(t)
+		session := harness.NewSession(t)
+		submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "count"))
+		turn := claimPlatform(t, harness, "worker-1", 8)
+		if err := turn.CloseMutationAdmissionWithPromptEvidence(ctx, "", turnexecution.PromptErrorSubscriptionQuota); err != nil {
+			t.Fatalf("early-prerequisite CloseMutationAdmissionWithPromptEvidence() error = %v", err)
+		}
+		if err := turn.CloseMutationAdmissionWithPromptEvidence(ctx, "", turnexecution.PromptErrorSubscriptionQuota); err != nil {
+			t.Fatalf("replayed early-prerequisite CloseMutationAdmissionWithPromptEvidence() error = %v, want the same close", err)
+		}
+		for _, class := range []turnexecution.PromptErrorClassification{
+			turnexecution.PromptErrorSubscriptionAuth, turnexecution.PromptErrorSubscriptionConfiguration,
+		} {
+			if err := turn.CloseMutationAdmissionWithPromptEvidence(ctx, "", class); err == nil {
+				t.Fatalf("conflicting early-prerequisite CloseMutationAdmissionWithPromptEvidence(%s) succeeded after SUBSCRIPTION_QUOTA was recorded", class)
+			}
+		}
+		if err := turn.Validate(ctx); err != nil {
+			t.Fatalf("Validate() after the refused conflicting close error = %v, want authority kept", err)
+		}
+		technical := turnexecution.TechnicalResult{PromptError: turnexecution.PromptErrorSubscriptionQuota, PromptDiagnostic: "subscription quota exhausted"}
+		if err := turn.PublishResult(ctx, technical); err != nil {
+			t.Fatalf("PublishResult() of the early-prerequisite ending error = %v", err)
+		}
+		delivery := requireDelivery(t, harness, conformanceRoute, "consumer-1", time.Minute)
+		if result := delivery.Result(); result.Technical.PromptError != turnexecution.PromptErrorSubscriptionQuota || result.Technical.Recovery != nil {
+			t.Fatalf("published result = %#v, want the recorded SUBSCRIPTION_QUOTA ending", result.Technical)
 		}
 	})
 
@@ -1030,6 +1092,18 @@ func (harness *memoryPlatformHarness) Claim(ctx context.Context, owner string, l
 func (harness *memoryPlatformHarness) Deliveries() turnexecution.ResultDeliveries {
 	return harness.platform
 }
+
+func (harness *memoryPlatformHarness) Expired() turnexecution.ExpiredExecutions {
+	return harness.platform
+}
+
+func (harness *memoryPlatformHarness) StopJobs() turnexecution.StopJobs {
+	return harness.platform
+}
+
+// RequireRetentionAvailable has nothing to check: the memory binding has no
+// Participant retention.
+func (*memoryPlatformHarness) RequireRetentionAvailable(*testing.T, platformSession) {}
 
 // inertApplications binds an application that conformance never launches.
 type inertApplications struct{}

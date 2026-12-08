@@ -41,6 +41,7 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/runtime/session"
 	"github.com/jozala/omnigrex/internal/turnexecution"
+	"github.com/jozala/omnigrex/internal/workspace"
 )
 
 func TestMemoryPreLaunchFinalizationConformance(t *testing.T) {
@@ -304,4 +305,186 @@ type preLaunchWorkspace struct{}
 
 func (preLaunchWorkspace) TerminalCapture(context.Context, execution.Key) (execution.CaptureRef, error) {
 	return execution.CaptureRef{}, errors.New("no terminal capture exists before launch")
+}
+
+func TestMemoryPreLaunchSubscriptionRecoveryConformance(t *testing.T) {
+	runPreLaunchSubscriptionRecoveryConformance(t, newMemoryPlatformHarness)
+}
+
+// runPreLaunchSubscriptionRecoveryConformance covers recovery of a Turn that
+// closed admission with early-prerequisite subscription evidence and then
+// never published: its process died before PublishResult, or it handed the
+// Turn to recovery live. Admission never opened, so no prompt ran and there
+// is no terminal workspace to capture: the stop worker finds neither a
+// Runtime Process nor a workspace, and recovery still settles without a
+// terminal capture. The recovered result is delivered, the Session admits
+// its next Turn, and retention of its owner is not blocked.
+//
+// The recovered result carries the recovery ending only: a technical result
+// has exactly one ending, and a recovery ending has no prompt
+// classification, so the SUBSCRIPTION_* class recorded at the close is not
+// part of it.
+//
+// A first Turn's Session is still CREATING; a later Turn whose subscription
+// check fails before admission runs on an ACTIVE Session, whose binding
+// belongs to its earlier Turns.
+func runPreLaunchSubscriptionRecoveryConformance(t *testing.T, newHarness platformHarnessFactory) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		// later runs a first Turn to its consumed result before the failing
+		// Turn, so the failing Turn's Session is ACTIVE.
+		later bool
+		// expire lets the lease expire into recovery, as a process that dies
+		// before publishing does; otherwise the execution hands its Turn to
+		// recovery live, under its lease.
+		expire bool
+	}{
+		{name: "first Turn, live recovery handoff"},
+		{name: "first Turn, process dies before publication", expire: true},
+		{name: "later Turn, live recovery handoff", later: true},
+		{name: "later Turn, process dies before publication", later: true, expire: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			harness := newHarness(t)
+			session := harness.NewSession(t)
+			if tc.later {
+				submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "first"))
+				publishPlatform(t, claimPlatform(t, harness, "worker-first", 8))
+				consumeDelivery(t, requireDelivery(t, harness, conformanceRoute, "consumer-first", time.Minute))
+			}
+			request := platformRequest(session, "request-"+uuid.NewString(), "count")
+			acceptance := submitPlatform(t, session, request)
+			lease := time.Minute
+			if tc.expire {
+				lease = 400 * time.Millisecond
+			}
+			turn, claimed := claimWithLease(t, harness, "worker-1", lease, 8)
+			if !claimed || turn.Authority().Key.AgentTurnID != acceptance.AgentTurnID {
+				t.Fatalf("Claim() = (%v, %t), want the submitted Turn %s", turn, claimed, acceptance.AgentTurnID)
+			}
+			if err := turn.CloseMutationAdmissionWithPromptEvidence(ctx, "", turnexecution.PromptErrorSubscriptionQuota); err != nil {
+				t.Fatalf("early-prerequisite CloseMutationAdmissionWithPromptEvidence() error = %v", err)
+			}
+			if tc.expire {
+				time.Sleep(3 * lease)
+				if recovered, err := harness.Expired().RecoverNextExpired(ctx); err != nil || !recovered {
+					t.Fatalf("RecoverNextExpired() = (%t, %v), want the expired Turn fenced into recovery", recovered, err)
+				}
+			} else if err := turn.BeginRecovery(ctx); err != nil {
+				t.Fatalf("BeginRecovery() under the live lease error = %v, want the live recovery handoff", err)
+			}
+			requireNoDelivery(t, harness, conformanceRoute, "recovery owns the Turn and has not stopped it")
+			requireSessionBusy(t, session, platformRequest(session, "request-"+uuid.NewString(), "busy"), "its Turn is in recovery")
+
+			runtime := &neverCreatedRuntime{}
+			workspaces := &absentWorkspace{}
+			processed, err := newConformanceStopWorker(t, harness, runtime, workspaces).ProcessNext(ctx)
+			if !processed {
+				t.Fatalf("stop worker ProcessNext() claimed nothing: %v", err)
+			}
+			if err != nil || workspaces.captures.Load() != 0 || runtime.removals.Load() != 1 {
+				t.Fatalf("recovery stop = (error %v, captures %d, removals %d), want it settled without a terminal capture: admission never opened, so no prompt ran",
+					err, workspaces.captures.Load(), runtime.removals.Load())
+			}
+			delivery, delivered := claimDelivery(t, harness, conformanceRoute, "consumer-1", time.Minute)
+			if !delivered {
+				t.Fatal("no recovered result was delivered after the recovery stop")
+			}
+			result := delivery.Result()
+			if result.AgentTurnID != acceptance.AgentTurnID || result.RequestID != request.ID ||
+				result.Technical.Recovery == nil || result.Technical.Recovery.RuntimeOOM || result.Technical.PromptResponse != nil {
+				t.Fatalf("delivered result = %#v, want the recovered result of Turn %s", result, acceptance.AgentTurnID)
+			}
+			requireNoDelivery(t, harness, conformanceRoute, "a recovery publishes one result")
+			consumeDelivery(t, delivery)
+			requireNoClaim(t, harness, 8, "a recovered Turn is never relaunched")
+			next := requireNextTurn(t, harness, session, platformRequest(session, "request-"+uuid.NewString(), "next"))
+			publishPlatform(t, next)
+			consumeDelivery(t, requireDelivery(t, harness, conformanceRoute, "consumer-next", time.Minute))
+			harness.RequireRetentionAvailable(t, session)
+		})
+	}
+
+	// Subscription evidence recorded after admission opened belongs to a
+	// prompt that ran: its recovery still requires the terminal capture, and
+	// without one it does not settle.
+	t.Run("a prompt that ran still requires terminal capture", func(t *testing.T) {
+		harness := newHarness(t)
+		session := harness.NewSession(t)
+		submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "count"))
+		turn := claimPlatform(t, harness, "worker-1", 8)
+		bindRuntime(t, turn)
+		if err := turn.OpenMutationAdmission(ctx); err != nil {
+			t.Fatalf("OpenMutationAdmission() error = %v", err)
+		}
+		if err := turn.CloseMutationAdmissionWithPromptEvidence(ctx, "", turnexecution.PromptErrorSubscriptionQuota); err != nil {
+			t.Fatalf("CloseMutationAdmissionWithPromptEvidence() after the prompt error = %v", err)
+		}
+		if err := turn.BeginRecovery(ctx); err != nil {
+			t.Fatalf("BeginRecovery() error = %v", err)
+		}
+		runtime := &neverCreatedRuntime{}
+		workspaces := &absentWorkspace{}
+		processed, err := newConformanceStopWorker(t, harness, runtime, workspaces).ProcessNext(ctx)
+		if !processed {
+			t.Fatalf("stop worker ProcessNext() claimed nothing: %v", err)
+		}
+		if !errors.Is(err, errNoWorkspace) || workspaces.captures.Load() != 1 || runtime.removals.Load() != 0 {
+			t.Fatalf("recovery stop = (error %v, captures %d, removals %d), want the terminal capture required and the resource kept",
+				err, workspaces.captures.Load(), runtime.removals.Load())
+		}
+		requireNoDelivery(t, harness, conformanceRoute, "a recovery without its terminal capture publishes nothing")
+	})
+}
+
+func newConformanceStopWorker(t *testing.T, harness platformHarness, runtime turnexecution.ExactRuntimeCleaner, workspaces turnexecution.WorkspaceDiscarder) *turnexecution.StopWorker {
+	t.Helper()
+	worker, err := turnexecution.NewStopWorker(harness.StopJobs(), runtime, workspaces, turnexecution.StopWorkerConfig{
+		ClaimOwner: "conformance-stop", LeaseDuration: 5 * time.Second, HeartbeatInterval: 100 * time.Millisecond,
+		IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return worker
+}
+
+// neverCreatedRuntime is a runtime backend that never created a Runtime
+// Process for the execution: it observes nothing, and stop and removal are
+// no-ops it counts.
+type neverCreatedRuntime struct {
+	removals atomic.Int32
+}
+
+func (*neverCreatedRuntime) ObserveKeyExit(context.Context, execution.Key) (execution.ExitObservation, error) {
+	return execution.ExitObservation{}, nil
+}
+
+func (*neverCreatedRuntime) EnsureKeyStopped(context.Context, execution.Key) error { return nil }
+
+func (runtime *neverCreatedRuntime) EnsureKeyAbsent(context.Context, execution.Key) error {
+	runtime.removals.Add(1)
+	return nil
+}
+
+var errNoWorkspace = errors.New("no workspace exists to capture")
+
+// absentWorkspace has no workspace: a capture fails, and cleanup and discard
+// have nothing to remove beyond their fence.
+type absentWorkspace struct {
+	captures atomic.Int32
+}
+
+func (workspaces *absentWorkspace) Capture(context.Context, execution.CaptureRequest) (execution.CaptureRef, error) {
+	workspaces.captures.Add(1)
+	return execution.CaptureRef{}, errNoWorkspace
+}
+
+func (*absentWorkspace) Discard(ctx context.Context, _ execution.WorkspaceRef, fence workspace.WorkspaceFence) error {
+	return fence(ctx, func(context.Context) error { return nil })
+}
+
+func (*absentWorkspace) CleanupTurnPaths(ctx context.Context, _, _ string, fence workspace.WorkspaceFence) error {
+	return fence(ctx, func(context.Context) error { return nil })
 }
