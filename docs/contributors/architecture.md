@@ -21,13 +21,14 @@ GitHub Apps <- trusted MCP capabilities <- scoped gateway <- Pi runtime
 | `cmd/omnigrex/` | Process composition, lifecycle, and operational commands |
 | `internal/workflow/`, `internal/workflowaction/` | Code-defined Stage graph, state transitions, and durable effects |
 | `internal/store/` | PostgreSQL ledger, jobs, leases, and forward-only migrations; legacy coordination policy and the PostgreSQL bindings of the execution platform ports |
-| `internal/github/` | Apps, webhook intake, reads, and external mutations |
-| `internal/turnexecution/` | Technical Agent Turn execution: idempotent Turn requests and cancellation, launch, prompt, Session coordination, stop and cleanup, technical result publication and delivery, and startup and periodic fencing of expired or unauthorized Runtime Processes behind neutral ports; `internal/turnexecution/memory` is the neutral memory binding used by tests |
+| `internal/github/` | Apps, webhook intake behind a coordinator port, reads, and external mutations |
+| `internal/turnexecution/` | Technical Agent Turn execution: idempotent Turn requests and cancellation, launch, prompt, Session coordination, stop and cleanup, technical result publication and delivery, and startup and periodic fencing of expired or unauthorized Runtime Processes, and reconciliation of the unknown mutations of fenced executions behind neutral ports; `internal/turnexecution/memory` is the neutral memory binding used by tests |
 | `internal/agentturn/` | Legacy Agent Turn application: preparation, the legacy Turn source and launch hooks for execution, result consumption, settlement, and recovery |
 | `internal/runtime/` | Runtime Profiles, neutral Session coordination (`session`), checked per-launch inputs (`turnlaunch`), the Pi adapter, and backend contracts/implementations |
-| `internal/mcp/` | Generic MCP gateway: transport, authentication, explicit grant enforcement, per-Session mutation serialization, the neutral mutation ledger port, admission and drain, and the per-tool hook contract |
+| `internal/mcp/` | Generic MCP gateway: transport, authentication, explicit grant enforcement, per-Session mutation serialization, the neutral mutation ledger port, admission and drain, the per-tool hook contract, and the mutation reconciliation hook through which each capability resolves its own unknown mutations |
 | `internal/mcp/github/`, `internal/mcp/clarification/` | Reusable capability groups: GitHub provider operations, and Work Item clarification over `internal/collaboration` |
-| `internal/mcp/legacyworkflow/` | Legacy-Workflow tools and rules, the Role grant compiler, the PostgreSQL ledger binding of one Agent Turn lease, and static composition of every tool group; `internal/mcp/memoryledger` is the neutral memory ledger binding |
+| `internal/mcp/legacyworkflow/` | Legacy-Workflow tools and rules, the Role grant compiler, the PostgreSQL ledger binding of one Agent Turn lease, the PostgreSQL binding of mutation recovery jobs, and static composition of every tool group; `internal/mcp/memoryledger` is the neutral memory ledger binding |
+| `internal/legacycoordinator/` | Legacy implementations of survivor ports that have no other home: the webhook coordinator, GitHub presentation workers, and Assignment collection |
 | `internal/workspace/` | Repository preparation, captures, and publication |
 | `agent/pi/` | Owned non-root runner, configuration/resource boundary, and fixtures |
 | `.omnigrex/team/` | Repository Agent Profiles for Omnigrex dogfooding |
@@ -43,7 +44,8 @@ The Workflow coordinator decides which Agent Turn should run, interprets its out
 Today that coordinator is the legacy code-defined Workflow: `internal/workflow`, `internal/workflowaction`, `internal/agentturn`, and the coordination policy inside `internal/store`.
 The execution platform in `internal/turnexecution` runs an already-authorized Agent Turn and reports technical facts; it never selects a Stage, reduces a Workflow, or starts another Turn because a result was unsuccessful.
 The platform, `internal/runtime/session`, the Pi adapter, and the generic MCP gateway do not import the Workflow domain, the concrete Store, GitHub clients, Role Policy, or application Profile and instruction composition; dependency tests in `internal/runtime/execution` enforce this.
-Composition in `cmd/omnigrex` binds their neutral ports to PostgreSQL adapters in `internal/store` and `internal/mcp/legacyworkflow`, and tests bind them to the memory bindings.
+Composition in `cmd/omnigrex` binds their neutral ports to PostgreSQL adapters in `internal/store`, `internal/mcp/legacyworkflow`, and `internal/legacycoordinator`, and tests bind them to the memory bindings.
+The surviving components never reach the legacy coordinator, directly or transitively, in any build variant; `internal/runtime/execution` enforces this boundary.
 
 A **Turn request** is an idempotent durable request to execute an already-authorized Agent Turn in a specific Agent Participant and Agent Session.
 The same request identity with the same canonical request returns the existing acceptance, a different request under that identity is a conflict, and a new request on a Session that still has an unfinished Turn is refused as busy.
