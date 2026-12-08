@@ -6,14 +6,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/jozala/omnigrex/internal/mcp/mcptest"
-	"github.com/jozala/omnigrex/internal/turnexecution"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 

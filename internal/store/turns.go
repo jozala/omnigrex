@@ -7,13 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"io"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jozala/omnigrex/internal/collaboration"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/workflow"
 )

@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/jozala/omnigrex/internal/legacycoordinator/workflowevents"
 	"sync"
 	"testing"
 	"time"
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/workflowevents"
 	"github.com/jozala/omnigrex/internal/store"
 )
 

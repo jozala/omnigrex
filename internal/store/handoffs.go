@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 )
 
 // GetReviewHandoff returns the latest completed handoff for an exact Workflow, PR, and head.

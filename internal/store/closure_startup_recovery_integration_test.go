@@ -24,12 +24,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workflow"

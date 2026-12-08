@@ -3,10 +3,10 @@ package githubeffects
 import (
 	"context"
 	"errors"
-	githubapi "github.com/jozala/omnigrex/internal/github"
 	"strings"
 	"testing"
 
+	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/workflow"
 )

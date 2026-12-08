@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/jozala/omnigrex/internal/retention"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jozala/omnigrex/internal/retention"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 

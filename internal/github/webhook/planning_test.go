@@ -2,9 +2,10 @@ package webhook
 
 import (
 	"context"
-	githubapi "github.com/jozala/omnigrex/internal/github"
 	"strings"
 	"testing"
+
+	githubapi "github.com/jozala/omnigrex/internal/github"
 )
 
 type planningActivationFixture struct {

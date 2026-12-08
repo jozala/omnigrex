@@ -2,6 +2,7 @@ package githubeffects
 
 import (
 	"context"
+
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/store"
 )

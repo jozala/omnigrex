@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/jozala/omnigrex/internal/legacycoordinator/githubeffects"
 	"testing"
 	"time"
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/githubeffects"
 	"github.com/jozala/omnigrex/internal/store"
 )
 

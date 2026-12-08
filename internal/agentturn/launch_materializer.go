@@ -3,11 +3,11 @@ package agentturn
 import (
 	"context"
 	"fmt"
-	"github.com/jozala/omnigrex/internal/profilelaunch"
 	"slices"
 
 	"github.com/jozala/omnigrex/internal/agentinstructions"
 	"github.com/jozala/omnigrex/internal/agentprofile"
+	"github.com/jozala/omnigrex/internal/profilelaunch"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
 	"github.com/jozala/omnigrex/internal/stepbudget"

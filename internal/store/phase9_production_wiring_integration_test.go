@@ -5,12 +5,12 @@ package store_test
 import (
 	"context"
 	"errors"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/legacycoordinator/assignmentcollection"
+	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/retention"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
