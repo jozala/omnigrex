@@ -47,7 +47,6 @@ const (
 	defaultExecutionTurnTimeout        = 2 * time.Hour
 	defaultPiStartupTimeout            = 10 * time.Minute
 	defaultExecutionCleanupTimeout     = 10 * time.Second
-	defaultTerminalCorroboration       = 30 * time.Minute
 	defaultWorkflowEffectLeaseDuration = 30 * time.Second
 	defaultWorkflowEffectHeartbeat     = 10 * time.Second
 	defaultWorkflowEffectPollInterval  = 250 * time.Millisecond
@@ -107,7 +106,6 @@ type Config struct {
 	AgentTurnExecutionPollInterval         time.Duration
 	AgentTurnExecutionTurnTimeout          time.Duration
 	AgentTurnExecutionCleanupTimeout       time.Duration
-	TerminalCorroborationDuration          time.Duration
 	WorkflowEffectLeaseDuration            time.Duration
 	WorkflowEffectHeartbeatInterval        time.Duration
 	WorkflowEffectPollInterval             time.Duration
@@ -193,7 +191,6 @@ func Load(getenv func(string) string, lookup ...func(string) (string, bool)) (Co
 		AgentTurnExecutionPollInterval:         defaultExecutionPollInterval,
 		AgentTurnExecutionTurnTimeout:          defaultExecutionTurnTimeout,
 		AgentTurnExecutionCleanupTimeout:       defaultExecutionCleanupTimeout,
-		TerminalCorroborationDuration:          defaultTerminalCorroboration,
 		WorkflowEffectLeaseDuration:            defaultWorkflowEffectLeaseDuration,
 		WorkflowEffectHeartbeatInterval:        defaultWorkflowEffectHeartbeat,
 		WorkflowEffectPollInterval:             defaultWorkflowEffectPollInterval,
@@ -428,7 +425,6 @@ func Load(getenv func(string) string, lookup ...func(string) (string, bool)) (Co
 		{name: "OMNIGREX_AGENT_TURN_EXECUTION_POLL_INTERVAL", destination: &config.AgentTurnExecutionPollInterval},
 		{name: "OMNIGREX_AGENT_TURN_EXECUTION_TURN_TIMEOUT", destination: &config.AgentTurnExecutionTurnTimeout},
 		{name: "OMNIGREX_AGENT_TURN_EXECUTION_CLEANUP_TIMEOUT", destination: &config.AgentTurnExecutionCleanupTimeout},
-		{name: "OMNIGREX_TERMINAL_CORROBORATION_DURATION", destination: &config.TerminalCorroborationDuration},
 		{name: "OMNIGREX_WORKFLOW_EFFECT_LEASE_DURATION", destination: &config.WorkflowEffectLeaseDuration},
 		{name: "OMNIGREX_WORKFLOW_EFFECT_HEARTBEAT_INTERVAL", destination: &config.WorkflowEffectHeartbeatInterval},
 		{name: "OMNIGREX_WORKFLOW_EFFECT_POLL_INTERVAL", destination: &config.WorkflowEffectPollInterval},
