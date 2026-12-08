@@ -443,16 +443,17 @@ func (application *application) CurrentSession(ctx context.Context) (session.Rec
 // Refresh freezes the batch of human input delivered to the Turn before its
 // prompt is rendered (decision 0062): the input that the Work Item's
 // collaboration accepted for the Turn's Participant and delivered to no
-// earlier Turn. Preparing the Turn again returns the same batch.
+// earlier Turn. Preparing the Turn again returns the same batch. The
+// prompt's Stage is the activation's in the Attempt's Definition snapshot,
+// so a claimed Turn's prompt renders whether or not it launched.
 func (application *application) Refresh(ctx context.Context, _ turnexecution.PromptRefresh) (turnexecution.PromptRenderer, error) {
-	application.mutex.Lock()
-	launch := application.launch
-	application.mutex.Unlock()
-	if launch == nil {
-		return nil, errors.New("the prompt was refreshed before launch")
+	turn := application.turn
+	state, err := application.coordinator.activation(ctx, turn.WorkItem, func(activation repository.Activation) bool { return activation.ID == turn.Activation })
+	if err != nil {
+		return nil, err
 	}
 	key := application.claimed.Key
-	projection, err := application.coordinator.config.Repositories.Collaboration.Prepare(ctx, application.turn.WorkItem, key.AssignmentID, key.AgentTurnID)
+	projection, err := application.coordinator.config.Repositories.Collaboration.Prepare(ctx, turn.WorkItem, key.AssignmentID, key.AgentTurnID)
 	if err != nil {
 		return nil, fmt.Errorf("prepare the human input of Turn %s: %w", key.AgentTurnID, err)
 	}
@@ -460,7 +461,7 @@ func (application *application) Refresh(ctx context.Context, _ turnexecution.Pro
 	if err != nil {
 		return nil, err
 	}
-	return prompt{turn: application.turn, stage: launch.stage, delivered: delivered}, nil
+	return prompt{turn: turn, stage: state.stage, delivered: delivered}, nil
 }
 
 // prompt renders the Turn's prompt: the Stage, its input references, the
