@@ -129,8 +129,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -142,6 +144,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/composition"
@@ -396,9 +399,11 @@ func TestPiSlowRepositoryBootstrap(t *testing.T) {
 	f.requireStageCompleted(t, turn)
 }
 
-// piWorkflowFixture is one owner of the test coordinator on the real
-// platform: PostgreSQL on the clean schema, the selected backend, the
-// production Pi adapter, workspaces, and the real gateway.
+// piWorkflowFixture is one owner of the test coordinator and the
+// configurable coordinator on the real platform: PostgreSQL on the clean
+// schema, the selected backend, the production Pi adapter, workspaces, and
+// the real gateway. In a coordinated mode the configurable coordinator
+// drives the Developer (pi_gate_coordinator_integration_test.go).
 type piWorkflowFixture struct {
 	ctx                   context.Context
 	database              *store.Store
@@ -414,6 +419,16 @@ type piWorkflowFixture struct {
 	github                *workflowQualificationGitHub
 	repository            testcoordinator.Repository
 	head, git, root       string
+
+	// coordinated is set in the modes whose Developer the configurable
+	// coordinator drives; developer is the Developer Turn it bound.
+	coordinated  bool
+	configurable *coordinator.Coordinator
+	webhooks     http.Handler
+	processor    *webhook.Processor
+	results      *observedResults
+	developer    *piGateTurn
+	bearers      observedBearers
 }
 
 // requireClarificationRejectionRound checks the rejection round that the
@@ -518,14 +533,22 @@ func requireClarificationRejectionRound(t *testing.T, state collaboration.State,
 	}
 }
 
-// piGateTurn is one submitted Turn and its Participant.
+// piGateTurn is one submitted Turn, its Participant, and the result route
+// of its coordinator.
 type piGateTurn struct {
 	participant testcoordinator.Participant
 	turnID      string
+	route       turnexecution.ResultRoute
 }
 
+// participant is the Participant of an Agent Profile: the Developer that the
+// configurable coordinator bound, once it bound one, and otherwise the test
+// coordinator's.
 func (f *piWorkflowFixture) participant(t *testing.T, agentProfile string) testcoordinator.Participant {
 	t.Helper()
+	if f.developer != nil && agentProfile == f.developer.participant.Profile {
+		return f.developer.participant
+	}
 	participant, err := f.coordinator.Participant(f.ctx, agentProfile)
 	if err != nil {
 		t.Fatal(err)
@@ -538,16 +561,32 @@ func (f *piWorkflowFixture) submit(t *testing.T, agentProfile, purpose string) p
 	return f.submitTurn(t, agentProfile, purpose, nil)
 }
 
+// submitTurn requests a Turn of an Agent Profile. In a coordinated mode the
+// Developer's Turn is the configurable coordinator's, which the Issue's
+// binding requests; a budget is the Developer Profile's max_steps, since the
+// coordinator resolves each Turn's budget from its Agent Profile. Every
+// other Turn is the test coordinator's, and a Reviewer reviews the Change
+// Proposal of the configurable coordinator's Developer once it opened one.
 func (f *piWorkflowFixture) submitTurn(t *testing.T, agentProfile, purpose string, budget *stepbudget.Limit) piGateTurn {
 	t.Helper()
+	if f.coordinated && agentProfile == "developer" {
+		if budget != nil {
+			f.github.maxSteps = budget.String()
+		}
+		return f.bind(t)
+	}
 	participant := f.participant(t, agentProfile)
-	acceptance, err := f.coordinator.Submit(f.ctx, testcoordinator.Turn{
+	turn := testcoordinator.Turn{
 		Participant: participant, Purpose: purpose, StepBudget: budget, DiscardWorkspace: participant.Role == role.Reviewer,
-	})
+	}
+	if f.developer != nil && participant.Role == role.Reviewer {
+		turn.ChangeProposalOwner = store.Owner{Kind: coordinator.OwnerKind, ID: f.developer.participant.ID}
+	}
+	acceptance, err := f.coordinator.Submit(f.ctx, turn)
 	if err != nil {
 		t.Fatalf("Submit(%s %s) error = %v", agentProfile, purpose, err)
 	}
-	return piGateTurn{participant: participant, turnID: acceptance.AgentTurnID}
+	return piGateTurn{participant: participant, turnID: acceptance.AgentTurnID, route: testcoordinator.Route}
 }
 
 // runTurn executes the next Turn on the production execution worker.
@@ -569,8 +608,12 @@ func (f *piWorkflowFixture) requireCompleted(t *testing.T, turn piGateTurn) turn
 	return result
 }
 
+// deliver has the Turn's coordinator consume its published result.
 func (f *piWorkflowFixture) deliver(t *testing.T, turn piGateTurn) turnexecution.PublishedResult {
 	t.Helper()
+	if turn.route == coordinator.ResultRoute {
+		return f.consume(t, turn)
+	}
 	result, delivered, err := f.coordinator.Deliver(f.ctx)
 	if err != nil || !delivered || result.AgentTurnID != turn.turnID || result.Route != testcoordinator.Route {
 		t.Fatalf("Deliver() = (%#v, %t, %v), want the result of Turn %s", result, delivered, err, turn.turnID)
@@ -663,7 +706,7 @@ func (f *piWorkflowFixture) requireSecretFreeHistory(t *testing.T, participant t
 			t.Fatal("credential retained in Session")
 		}
 	}
-	for _, token := range f.coordinator.Tokens() {
+	for _, token := range append(f.coordinator.Tokens(), f.bearers.list()...) {
 		if strings.Contains(history, token) {
 			t.Fatal("MCP authority entered retained Session")
 		}
@@ -697,8 +740,15 @@ func (f *piWorkflowFixture) pool(t *testing.T) *pgxpool.Pool {
 
 func newPiWorkflowFixture(t *testing.T, mode string) *piWorkflowFixture {
 	t.Helper()
-	return newPiWorkflowFixtureForIssue(t, mode, piGateIssueID, piGateIssueNumber)
+	// Each fixture binds its own Issue: the configurable coordinator derives
+	// its Participant and Session identities from the Work Item, and the
+	// fixtures of one run share the storage roots.
+	offset := piGateFixtures.Add(1)
+	return newPiWorkflowFixtureForIssue(t, mode, piGateIssueID+offset, piGateIssueNumber+offset)
 }
+
+// piGateFixtures counts the fixtures of this run.
+var piGateFixtures atomic.Int64
 
 func newPiWorkflowFixtureForIssue(t *testing.T, mode string, issueID, issueNumber int64) *piWorkflowFixture {
 	t.Helper()
@@ -733,7 +783,7 @@ func newPiWorkflowFixtureForIssue(t *testing.T, mode string, issueID, issueNumbe
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &piWorkflowFixture{ctx: ctx, database: database, databaseURL: databaseURL, password: secret, settings: settings, runtime: runtime, fault: fault, root: root}
+	f := &piWorkflowFixture{ctx: ctx, database: database, databaseURL: databaseURL, password: secret, settings: settings, runtime: runtime, fault: fault, root: root, coordinated: slices.Contains(coordinatedModes, mode)}
 	f.backend, err = composition.NewBackend(ctx, settings, runtime, database, database)
 	if err != nil {
 		t.Fatal(err)
@@ -781,7 +831,7 @@ func newPiWorkflowFixtureForIssue(t *testing.T, mode string, issueID, issueNumbe
 	if err := os.WriteFile(f.git, []byte("#!/bin/sh\nexec /usr/bin/git -c 'url.file://"+bare+".insteadOf=https://github.com/owner/repo.git' \"$@\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	f.github = &workflowQualificationGitHub{GitHub: &mcptest.GitHub{}, bare: bare, base: f.head, branch: fmt.Sprintf("omnigrex/issue-%d", issueNumber), issueID: issueID, issueNumber: issueNumber, loseReviewResponse: mode == "lost-terminal-mutation-response"}
+	f.github = &workflowQualificationGitHub{GitHub: &mcptest.GitHub{}, workflowQualificationProfiles: workflowQualificationProfiles{head: f.head}, bare: bare, base: f.head, branch: fmt.Sprintf("omnigrex/issue-%d", issueNumber), issueID: issueID, issueNumber: issueNumber, loseReviewResponse: mode == "lost-terminal-mutation-response"}
 	f.repository = testcoordinator.Repository{
 		ID: piGateRepository, Owner: "owner", Name: "repo", URL: "https://github.com/owner/repo.git",
 		DefaultBranch: "main", DefaultRevision: f.head, IssueID: issueID, IssueNumber: issueNumber,
@@ -792,6 +842,7 @@ func newPiWorkflowFixtureForIssue(t *testing.T, mode string, issueID, issueNumbe
 			fault.serveReadBarrier(response, request)
 			return
 		}
+		f.bearers.record(request)
 		f.coordinator.Gateway().ServeHTTP(response, request)
 	}), ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = server.Serve(listener) }()
@@ -805,8 +856,9 @@ func newPiWorkflowFixtureForIssue(t *testing.T, mode string, issueID, issueNumbe
 }
 
 // attach composes the workspaces, the test coordinator of owner (a new
-// owner when zero), the launcher, and the execution worker over the
-// fixture's current Store and backend, as a fresh process does.
+// owner when zero), the configurable coordinator, the launcher, and the
+// execution worker over the fixture's current Store and backend, as a fresh
+// process does.
 func (f *piWorkflowFixture) attach(t *testing.T, owner store.Owner) {
 	t.Helper()
 	allowedPaths := []string{"TMPDIR", "GOTMPDIR", "GOCACHE", "GOPATH"}
@@ -825,6 +877,7 @@ func (f *piWorkflowFixture) attach(t *testing.T, owner store.Owner) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.composeConfigurable(t, allowedPaths)
 	startupTimeout := 2 * time.Minute
 	if f.fault.mode == "startup-timeout" {
 		startupTimeout = 200 * time.Millisecond
@@ -842,14 +895,16 @@ func (f *piWorkflowFixture) attach(t *testing.T, owner store.Owner) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.worker, err = turnexecution.NewExecutionWorker(turnexecution.ExecutionWorkerDependencies{Turns: f.database.TurnSource(f.coordinator), Launcher: f.launcher, Workspace: f.workspaces}, turnexecution.ExecutionWorkerConfig{ClaimOwner: "qualified-workflow", LeaseDuration: 30 * time.Second, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, TurnTimeout: 3 * time.Minute, CleanupTimeout: 30 * time.Second, ConcurrencyLimit: 1, ProviderCredentialJSON: json.RawMessage(`{"controlled":{"type":"api_key","key":"` + piGateProviderKey + `"}}`)})
+	f.worker, err = turnexecution.NewExecutionWorker(turnexecution.ExecutionWorkerDependencies{Turns: f.database.TurnSource(piGateApplications{test: f.coordinator, configurable: store.CoordinatorExecutions{Coordinator: f.configurable}}), Launcher: f.launcher, Workspace: f.workspaces}, turnexecution.ExecutionWorkerConfig{ClaimOwner: "qualified-workflow", LeaseDuration: 30 * time.Second, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, TurnTimeout: 3 * time.Minute, CleanupTimeout: 30 * time.Second, ConcurrencyLimit: 1, ProviderCredentialJSON: json.RawMessage(`{"controlled":{"type":"api_key","key":"` + piGateProviderKey + `"}}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
 }
 
 func piGateStoreConfig() store.Config {
-	return store.Config{ResultRoutes: []store.AgentTurnResultRoute{store.AgentTurnResultRoute(testcoordinator.Route)}}
+	return store.Config{ResultRoutes: []store.AgentTurnResultRoute{
+		store.AgentTurnResultRoute(testcoordinator.Route), store.AgentTurnResultRoute(coordinator.ResultRoute),
+	}}
 }
 
 func qualificationAddress(t *testing.T) string {
@@ -879,15 +934,19 @@ func (f workflowFixtureFactory) New(request execution.Request, ledger execution.
 	// and all launch/state/MCP/capture/result boundaries stay in use.
 	request.Command = append([]string(nil), request.Command...)
 	request.Command[len(request.Command)-1] = "/opt/omnigrex/pi/qualification/turn.mjs"
-	if f.fault != nil && f.fault.mode != "" {
-		values := make([]string, 0, len(request.Environment))
-		for _, value := range request.Environment {
-			if !strings.HasPrefix(value, "OMNIGREX_RUNTIME_ENV_KEYS=") {
-				values = append(values, value)
-			}
+	// The fixture model checks the Turn-scoped paths against the Turn's
+	// identity, which the configurable coordinator's prompt does not name.
+	values := make([]string, 0, len(request.Environment))
+	for _, value := range request.Environment {
+		if !strings.HasPrefix(value, "OMNIGREX_RUNTIME_ENV_KEYS=") {
+			values = append(values, value)
 		}
-		request.Environment = environment.BindEnvironment(append(values, "OMNIGREX_PI_WORKFLOW_FAULT="+f.fault.mode, "OMNIGREX_PI_WORKFLOW_CONTROL_URL="+f.fault.controlURL))
 	}
+	values = append(values, "OMNIGREX_PI_WORKFLOW_TURN="+request.Key.AgentTurnID)
+	if f.fault != nil && f.fault.mode != "" {
+		values = append(values, "OMNIGREX_PI_WORKFLOW_FAULT="+f.fault.mode, "OMNIGREX_PI_WORKFLOW_CONTROL_URL="+f.fault.controlURL)
+	}
+	request.Environment = environment.BindEnvironment(values)
 	if f.localImage != "" {
 		request.Image = f.localImage
 		request.State.Image = f.localImage
@@ -935,7 +994,10 @@ func (e workflowFixtureEngine) Create(ctx context.Context, _ execution.Request, 
 	return process, err
 }
 
-type workflowQualificationProfiles struct{ head string }
+// workflowQualificationProfiles is the gate repository's content at the
+// seed commit. maxSteps is the Developer Profile's max_steps, empty to omit
+// it.
+type workflowQualificationProfiles struct{ head, maxSteps string }
 
 func (p workflowQualificationProfiles) ResolveDefaultBranchCommit(context.Context, string, string, string) (string, error) {
 	return p.head, nil
@@ -947,17 +1009,27 @@ func (p workflowQualificationProfiles) ListRepositoryDirectoryFiles(_ context.Co
 	if directory == ".omnigrex" {
 		return []string{turnconfig.Path}, nil
 	}
+	if directory == ".omnigrex/workflows" {
+		return []string{piGateWorkflowPath}, nil
+	}
 	return nil, nil
 }
 func (p workflowQualificationProfiles) FetchRepositoryFile(_ context.Context, _, _, _, path, _ string) ([]byte, error) {
 	if path == turnconfig.Path {
 		return []byte(workflowQualificationTurnConfiguration), nil
 	}
+	if path == piGateWorkflowPath {
+		return []byte(piGateDefinition), nil
+	}
 	agentRole := "DEVELOPER"
 	if strings.Contains(path, "reviewer") {
 		agentRole = "REVIEWER"
 	}
-	return []byte(fmt.Sprintf("---\nname: %s\nrole: %s\nruntime: pi-rpc/v2\nmodel: controlled/workflow\npermissions:\n  read: allow\n  bash: allow\n---\nPerform the controlled Work Item.\n", strings.ToLower(agentRole), agentRole)), nil
+	limit := ""
+	if agentRole == "DEVELOPER" && p.maxSteps != "" {
+		limit = "max_steps: " + p.maxSteps + "\n"
+	}
+	return []byte(fmt.Sprintf("---\nname: %s\nrole: %s\nruntime: pi-rpc/v2\nmodel: controlled/workflow\n%spermissions:\n  read: allow\n  bash: allow\n---\nPerform the controlled Work Item.\n", strings.ToLower(agentRole), agentRole, limit)), nil
 }
 
 // Match this repository's approved Turn scratch and assignment cache requests.
@@ -982,10 +1054,13 @@ environment-paths:
 `
 
 // workflowQualificationGitHub is the controlled GitHub of the gate: a bare
-// Git remote for publication and an exact Pull Request, review, and CI
-// model. Every authority check names the credential the Role must use.
+// Git remote for publication, the repository content at the seed commit,
+// the Issue's labels, and an exact Pull Request, review, and CI model.
+// Every authority check names the credential the Role must use.
 type workflowQualificationGitHub struct {
 	*mcptest.GitHub
+	workflowQualificationProfiles
+	labels              []string
 	mutex               sync.Mutex
 	bare, base, head    string
 	branch, title, body string

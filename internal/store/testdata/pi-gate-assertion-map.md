@@ -123,12 +123,34 @@ V1 adds the coordinator's own completion to every Developer path that the config
 | The Developer Turn is admitted on the configurable coordinator's result route (`coordinator.ResultRoute`) | W `no-pr-target`, main loop (Developer), `TestPiSlowRepositoryBootstrap` |
 | Real Pi declares the Stage outcome through `complete_stage`, which succeeds exactly once with the `published` outcome | W `no-pr-target`, main loop (Developer), `TestPiSlowRepositoryBootstrap` |
 | The coordinator records the declaration on its activation and completes the Attempt in its PostgreSQL repositories | W `no-pr-target`, main loop (Developer), `TestPiSlowRepositoryBootstrap` |
+| The binding label reaches the coordinator through the real webhook Handler, the durable inbox, and the webhook Processor, and its delivery is `PROCESSED` | Every path the configurable coordinator drives (`bind` in `pi_gate_coordinator_integration_test.go`) |
 
-The step-budget gates keep their platform assertions unchanged: a Turn that the budget stops is not required to declare.
+The step-budget gates keep their platform assertions unchanged: a Turn that the budget stops is not required to declare, so its Attempt may stay active.
+
+### Which coordinator drives each path
+
+The configurable coordinator and the test-only coordinator share one PostgreSQL Store, one MCP gateway, and one execution worker, whose TurnSource routes each claimed Turn by its owner kind.
+`coordinatedModes` in `pi_gate_coordinator_integration_test.go` names the fixture modes whose Developer the configurable coordinator drives.
+
+| Path | Coordinator |
+| --- | --- |
+| W `no-pr-target` | Configurable |
+| W main loop, Developer | Configurable |
+| W main loop, Reviewer | Test-only, reviewing the Change Proposal of the configurable coordinator's Developer (`Turn.ChangeProposalOwner`) |
+| W `TestPiSlowRepositoryBootstrap` | Configurable |
+| S `TestPiProtectedStateRecovery` | Configurable (its Developer Turn) |
+| W `step-budget-*` | Configurable, with the limit as the Developer Profile's `max_steps`, from which the coordinator resolves the Turn's budget |
+| W `clarification`, `clarification-large-history` | Test-only, until V6 |
+| W `default-branch-refresh` (both Developer Turns and the Reviewer) | Test-only, until V2 and V6 |
+| R, every mode | Test-only, until V3 and V7 |
+
+In a Turn of the configurable coordinator the prompt is the Stage's plain text, which names no Turn identity, so the gate gives `turn.mjs` the Turn identity in `OMNIGREX_PI_WORKFLOW_TURN` and the Turn-scoped path check stays exact for both coordinators.
+`turn.mjs` checks that the Stage prompt names the `published` outcome, and ends the Stage with `complete_stage` where a test-only coordinator Turn calls `request_review`.
 
 ### Gates the V1 coordinator cannot drive
 
 The V1 coordinator composes one Stage, the Developer's, and its current Role Policy grants no clarification tool (V6 composes them with their coordinator ports).
 So it cannot drive the Reviewer Turn of the main loop and of `default-branch-refresh`, the `clarification` and `clarification-large-history` gates, the second Developer Turn of `default-branch-refresh`, and the R modes `post-publication-cleanup` (Reviewer launch), `lost-terminal-mutation-response` (`submit_review`), and `clarification-restart`.
-These gates keep their platform assertions on the test-only coordinator (`internal/store/testcoordinator`) until the slice that composes their Stages and tools: V2 for review Stages, V6 for clarification.
-This is reported to the slice owner as a conflict with "no gate is paused, skipped, or narrowed": rewiring them in V1 would need Stages and tools that V1 does not compose.
+The other R modes resubmit or reattach the same owner explicitly (a successor Turn in the same Session, `ErrSessionBusy` on a busy Session, a restarted owner), which the configurable coordinator expresses only through the recovery and retry semantics of V3 and V7.
+These gates keep their platform assertions on the test-only coordinator (`internal/store/testcoordinator`) until the slice that composes their Stages and tools: V2 for review Stages, V6 for clarification, and V3 and V7 for recovery.
+F2 deletes `internal/store/testcoordinator`.
