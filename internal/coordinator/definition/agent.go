@@ -51,11 +51,6 @@ func init() {
 			if !utf8.ValidString(stage.instructions) {
 				return fmt.Errorf("Stage %s: instructions are not UTF-8", stage.name)
 			}
-			for _, input := range stage.inputs {
-				if !inputSources[input].providedBy(stage.triggers) {
-					return fmt.Errorf("Stage %s: no trigger of the Stage provides its input %s", stage.name, input)
-				}
-			}
 			return nil
 		},
 		canonical: func(stage Stage) map[string]any {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/jozala/omnigrex/internal/agentprofile"
 	"github.com/jozala/omnigrex/internal/role"
@@ -45,9 +46,11 @@ type Set struct {
 }
 
 // Load resolves the default branch once and reads every Definition and Agent
-// Profile at that exact commit. Any invalid file, or a Stage whose Agent
-// Profile the commit does not hold, fails the whole load with
-// ErrInvalidDefinition: no Definition of the commit is usable then (Q7).
+// Profile at that exact commit. Any invalid file, a Stage whose Agent Profile
+// the commit does not hold, or a Stage whose Profile's Role may not declare
+// one of its outcome kinds, which could never complete, fails the whole load
+// with ErrInvalidDefinition: no Definition of the commit is usable then (Q7,
+// Q18, Q19).
 // Other failures are reads that a later attempt may get past.
 func (loader *Loader) Load(ctx context.Context, credential, owner, repository string) (Set, error) {
 	if loader == nil || loader.source == nil {
@@ -97,6 +100,9 @@ func (loader *Loader) Load(ctx context.Context, credential, owner, repository st
 			profile, found := profiles[agentprofile.Name(stage.profile)]
 			if !found {
 				return Set{}, fmt.Errorf("%w %s: Stage %s binds the Agent Profile %s, which .omnigrex/team does not hold at %s", ErrInvalidDefinition, files[name], stageName, stage.profile, commitSHA)
+			}
+			if kinds := stage.undeclarableKinds(profile.Role()); len(kinds) > 0 {
+				return Set{}, fmt.Errorf("%w %s: Stage %s binds the Agent Profile %s of Role %s, which may not declare its outcome kinds %s", ErrInvalidDefinition, files[name], stageName, stage.profile, profile.Role(), strings.Join(kinds, ", "))
 			}
 			set.profiles[profile.Name()] = profile
 		}

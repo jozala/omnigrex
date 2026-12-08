@@ -97,7 +97,7 @@ func (coordinator *Coordinator) restore(ctx context.Context, hash string) (defin
 	if err != nil {
 		return definition.Definition{}, fmt.Errorf("read Definition snapshot %s: %w", hash, err)
 	}
-	return definition.Restore(snapshot.Canonical)
+	return definition.Restore(snapshot.Hash, snapshot.Canonical)
 }
 
 // profile reads an Agent Profile at the exact commit of an Attempt's

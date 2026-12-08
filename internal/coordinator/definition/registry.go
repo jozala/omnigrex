@@ -9,8 +9,10 @@ import (
 	"github.com/jozala/omnigrex/internal/role"
 )
 
-// The registries hold every Stage kind, trigger kind, action kind, and
-// outcome kind that the merged slices implement (plan section 6.5). Each kind
+// The registries hold every Stage kind, trigger kind, and outcome kind that
+// the merged slices implement (plan section 6.5). V1 implements no action, so
+// it keeps no action registry: the slice that implements the first action
+// adds that registry beside these. Each kind
 // registers itself from a file of its own, named after the kind, so parallel
 // slices add files instead of editing shared switches. The JSON Schema and
 // the validator are both derived from these registries; a construct no
@@ -18,13 +20,12 @@ import (
 var (
 	stageKinds   = map[string]stageKind{}
 	triggerKinds = map[string]triggerKind{}
-	actionKinds  = map[string]actionKind{}
 	outcomeKinds = map[string]outcomeKind{}
 )
 
 // Registries lists the sorted kind names of each registry.
 type Registries struct {
-	StageKinds, Triggers, Actions, OutcomeKinds []string
+	StageKinds, Triggers, OutcomeKinds []string
 }
 
 // Registered returns the kinds of every registry, each sorted by name.
@@ -32,7 +33,6 @@ func Registered() Registries {
 	return Registries{
 		StageKinds:   sortedNames(stageKinds),
 		Triggers:     sortedNames(triggerKinds),
-		Actions:      sortedNames(actionKinds),
 		OutcomeKinds: sortedNames(outcomeKinds),
 	}
 }
@@ -77,22 +77,17 @@ type triggerKind struct {
 	validate func(trigger stageTrigger) error
 }
 
-// actionKind is one registered action kind. No V1 Definition construct uses
-// one yet; the registry exists so that the schema and the validator name
-// exactly the registered actions.
-type actionKind struct {
-	name string
-}
-
 // outcomeKind is one registered outcome kind: the Roles whose Turns may
 // declare it (Q18) and its evidence contract (Q5).
 type outcomeKind struct {
 	name string
 	// declarers are the Roles whose Turns may declare the kind.
 	declarers []role.ID
-	// verify checks the kind's evidence contract. A failed contract wraps
-	// ErrOutcomeEvidence; an evidence read failure is returned as it is.
-	verify func(context.Context, Evidence) error
+	// verify checks the kind's evidence contract and returns the Change
+	// Proposal head it verified, if the contract names one. A failed
+	// contract wraps ErrOutcomeEvidence; an evidence read failure is
+	// returned as it is.
+	verify func(context.Context, Evidence) (head string, err error)
 }
 
 func (kind outcomeKind) declarableBy(actor role.ID) bool {

@@ -95,9 +95,6 @@ type Stage struct {
 type stageTrigger struct {
 	kind  string
 	event string
-	// changeProposal reports whether the trigger provides the
-	// change_proposal input.
-	changeProposal bool
 }
 
 // Outcome is one named outcome of a Stage and the outcome kind it maps to
@@ -135,9 +132,22 @@ func parse(filePath string, content []byte) (Definition, error) {
 	return fromDocument(name, document)
 }
 
-// fromDocument validates a decoded document against the generated schema,
-// decodes it, and applies the semantic rules of the registered kinds.
+// fromDocument decodes a document structurally and applies the semantic
+// rules of the registered kinds.
 func fromDocument(name string, document any) (Definition, error) {
+	definition, err := decode(name, document)
+	if err != nil {
+		return Definition{}, err
+	}
+	if err := definition.validate(); err != nil {
+		return Definition{}, err
+	}
+	return definition, nil
+}
+
+// decode validates a decoded document against the generated schema and
+// decodes it into the Definition model, without the semantic rules.
+func decode(name string, document any) (Definition, error) {
 	schema := generatedSchema()
 	if err := evaluate(schema, schema, document, ""); err != nil {
 		return Definition{}, err
@@ -146,9 +156,6 @@ func fromDocument(name string, document any) (Definition, error) {
 	definition := Definition{name: name, stages: map[string]Stage{}}
 	for stageName, value := range members["stages"].(map[string]any) {
 		definition.stages[stageName] = decodeStage(stageName, value.(map[string]any))
-	}
-	if err := definition.validate(); err != nil {
-		return Definition{}, err
 	}
 	return definition, nil
 }
@@ -266,10 +273,12 @@ func (stage Stage) Outcomes() []Outcome {
 	return outcomes
 }
 
-// Declaration is a declared outcome that the Stage accepted.
+// Declaration is a declared outcome that the Stage accepted. Head is the
+// Change Proposal head its evidence verified, for a kind whose contract names
+// one, so the declaration points at a verified revision.
 type Declaration struct {
-	Outcome, Kind string
-	EndsAttempt   bool
+	Outcome, Kind, Head string
+	EndsAttempt         bool
 }
 
 // Evidence is what the coordinator observes, never what the agent claims,
@@ -300,8 +309,22 @@ func (stage Stage) Declare(ctx context.Context, actor role.ID, outcome string, e
 	if !kind.declarableBy(actor) {
 		return Declaration{}, fmt.Errorf("%w: Role %q may not declare %s", ErrOutcomeNotAuthorized, actor, declared.Kind)
 	}
-	if err := kind.verify(ctx, evidence); err != nil {
+	head, err := kind.verify(ctx, evidence)
+	if err != nil {
 		return Declaration{}, err
 	}
-	return Declaration{Outcome: declared.Name, Kind: declared.Kind, EndsAttempt: declared.EndsAttempt}, nil
+	return Declaration{Outcome: declared.Name, Kind: declared.Kind, Head: head, EndsAttempt: declared.EndsAttempt}, nil
+}
+
+// undeclarableKinds returns the sorted outcome kinds of the Stage that a Turn
+// of Role actor may not declare (Q18).
+func (stage Stage) undeclarableKinds(actor role.ID) []string {
+	var kinds []string
+	for _, outcome := range stage.outcomes {
+		if !outcomeKinds[outcome.Kind].declarableBy(actor) && !slices.Contains(kinds, outcome.Kind) {
+			kinds = append(kinds, outcome.Kind)
+		}
+	}
+	slices.Sort(kinds)
+	return kinds
 }

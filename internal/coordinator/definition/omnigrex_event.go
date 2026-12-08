@@ -9,15 +9,9 @@ import (
 // (Q11).
 const EventWorkflowStarted = "workflow.started"
 
-// builtinEvent is an event the coordinator itself emits.
-type builtinEvent struct {
-	// changeProposal reports whether the event names a Change Proposal
-	// revision that the change_proposal input can render.
-	changeProposal bool
-}
-
-var builtinEvents = map[string]builtinEvent{
-	EventWorkflowStarted: {},
+// builtinEvents are the events the coordinator itself emits.
+var builtinEvents = map[string]bool{
+	EventWorkflowStarted: true,
 }
 
 var eventName = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
@@ -37,12 +31,11 @@ func init() {
 			}
 		},
 		decode: func(value any) stageTrigger {
-			event := value.(string)
-			return stageTrigger{kind: "omnigrex_event", event: event, changeProposal: builtinEvents[event].changeProposal}
+			return stageTrigger{kind: "omnigrex_event", event: value.(string)}
 		},
 		encode: func(trigger stageTrigger) any { return trigger.event },
 		validate: func(trigger stageTrigger) error {
-			if _, builtin := builtinEvents[trigger.event]; !builtin {
+			if !builtinEvents[trigger.event] {
 				return fmt.Errorf("no Stage or built-in emits the event %s", trigger.event)
 			}
 			return nil

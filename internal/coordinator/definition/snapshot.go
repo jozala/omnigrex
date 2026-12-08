@@ -59,19 +59,26 @@ func (definition Definition) canonical() ([]byte, error) {
 	return encoded, nil
 }
 
-// Restore decodes the canonical content of a snapshot and validates it as
-// Parse validates a file: the snapshot an Attempt stored is the Definition
-// it runs, whatever the default branch holds now. Every failure wraps
-// ErrInvalidDefinition.
-func Restore(canonical []byte) (Definition, error) {
-	definition, err := restore(canonical)
+// Restore returns the Definition of stored snapshot content whose content hash
+// is hash: the snapshot an Attempt stored is the Definition it runs, whatever
+// the default branch holds now (Q8). It verifies the hash and decodes the
+// content structurally, against the schema of the registered kinds, but
+// applies no semantic rule: those run when a Definition is loaded, so an
+// in-flight Attempt keeps running when a rule tightens later. Every failure
+// wraps ErrInvalidDefinition.
+func Restore(hash string, canonical []byte) (Definition, error) {
+	definition, err := restore(hash, canonical)
 	if err != nil {
 		return Definition{}, fmt.Errorf("%w snapshot: %w", ErrInvalidDefinition, err)
 	}
 	return definition, nil
 }
 
-func restore(canonical []byte) (Definition, error) {
+func restore(hash string, canonical []byte) (Definition, error) {
+	digest := sha256.Sum256(canonical)
+	if hash != hex.EncodeToString(digest[:]) {
+		return Definition{}, errors.New("the content is not the content of the snapshot hash")
+	}
 	document, err := decodeJSONObject(canonical)
 	if err != nil {
 		return Definition{}, err
@@ -81,7 +88,7 @@ func restore(canonical []byte) (Definition, error) {
 		return Definition{}, errors.New("the snapshot has no valid Workflow name")
 	}
 	delete(document, "name")
-	return fromDocument(name, document)
+	return decode(name, document)
 }
 
 // validCommitSHA reports whether value is an exact lowercase 40-character
