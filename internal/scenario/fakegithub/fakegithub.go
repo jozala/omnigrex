@@ -424,6 +424,34 @@ func (server *Server) RemoveLabel(user User, number int, label string) error {
 	return nil
 }
 
+// CreateLabel creates the repository label name as user, as POST
+// /repos/{owner}/{repo}/labels does: a name that differs from an existing
+// label only in case already exists, so it is an error and changes nothing.
+func (server *Server) CreateLabel(user User, name string) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	actor, err := server.human(user)
+	if err != nil {
+		return err
+	}
+	if !validLabel(name) {
+		return fmt.Errorf("fakegithub: invalid label %q", name)
+	}
+	if server.hasRepositoryLabel(name) {
+		return fmt.Errorf("fakegithub: the label %q already exists", name)
+	}
+	server.labels = append(server.labels, name)
+	server.emit("label", "created", actor, map[string]any{"label": labelPayload(name)})
+	server.logMutation(actor, http.MethodPost, server.repositoryPath("/labels"), map[string]string{"labels": name})
+	return nil
+}
+
+// hasRepositoryLabel reports whether the repository has a label of name, in
+// any case. Callers hold the mutex.
+func (server *Server) hasRepositoryLabel(name string) bool {
+	return slices.ContainsFunc(server.labels, func(label string) bool { return strings.EqualFold(label, name) })
+}
+
 // Comment comments on the Issue or Pull Request number as user.
 func (server *Server) Comment(user User, number int, body string) error {
 	server.mutex.Lock()
@@ -649,18 +677,30 @@ func (server *Server) createIssue(author *account, title, body string) *item {
 }
 
 // addLabels adds the labels target does not have yet, creating unknown
-// repository labels as GitHub does. Callers hold the mutex.
+// repository labels as GitHub does. GitHub names a repository label
+// case-insensitively: a label that differs from an existing one only in case
+// is that label, so the Issue gets the repository's label, spelt as the
+// repository spells it. Callers hold the mutex.
 func (server *Server) addLabels(actor *account, target *item, labels []string) {
-	for _, label := range labels {
+	for _, requested := range labels {
+		label := server.repositoryLabel(requested)
 		if slices.Contains(target.labels, label) {
 			continue
-		}
-		if !slices.Contains(server.labels, label) {
-			server.labels = append(server.labels, label)
 		}
 		target.labels = append(target.labels, label)
 		server.emitItem(target, "labeled", actor, map[string]any{"label": labelPayload(label)})
 	}
+}
+
+// repositoryLabel returns the repository's label of name, matched
+// case-insensitively as GitHub matches it, and creates it as name when the
+// repository has none. Callers hold the mutex.
+func (server *Server) repositoryLabel(name string) string {
+	if index := slices.IndexFunc(server.labels, func(label string) bool { return strings.EqualFold(label, name) }); index >= 0 {
+		return server.labels[index]
+	}
+	server.labels = append(server.labels, name)
+	return name
 }
 
 // setState moves target to state, open or closed, and emits closed or
