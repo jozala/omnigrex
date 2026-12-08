@@ -27,8 +27,9 @@ func (coordinator *Coordinator) ConsumeResult(ctx context.Context) (bool, error)
 	if err != nil || !claimed {
 		return false, err
 	}
-	requestID := delivery.Result().RequestID
-	if err := coordinator.settle(ctx, requestID); err != nil {
+	result := delivery.Result()
+	requestID := result.RequestID
+	if err := coordinator.settle(ctx, result); err != nil {
 		err = fmt.Errorf("consume the result of Turn request %s: %w", requestID, err)
 		coordinator.config.Logger.WarnContext(ctx, "a Turn result consumption failed; the result is released for a retry",
 			"turn_request", requestID, "retry_after", resultRetryDelay, "error", err)
@@ -43,9 +44,9 @@ func (coordinator *Coordinator) ConsumeResult(ctx context.Context) (bool, error)
 	return true, nil
 }
 
-// settle ends the activation of a Turn request and runs the Work Item's due
-// effects. It is idempotent: an ended activation only runs the due effects
-// again.
+// settle ends the activation of a published Turn result's request and runs
+// the Work Item's due effects. It is idempotent: an ended activation only
+// runs the due effects again.
 //
 // An activation can end without an outcome that ends the Attempt: its Turn
 // failed or declared nothing, or it declared an outcome without
@@ -54,8 +55,11 @@ func (coordinator *Coordinator) ConsumeResult(ctx context.Context) (bool, error)
 // recorded, and the Attempt stays ACTIVE with no active activation, so
 // nothing more runs and a repeated binding label starts no Turn. This is a
 // known gap: retrying the activation (V3) and handing the Attempt to a
-// human (Human Handoff, V7) resolve it.
-func (coordinator *Coordinator) settle(ctx context.Context, requestID string) error {
+// human (Human Handoff, V7) resolve it. Until then, an activation that ends
+// with no outcome is logged with the cause its Turn's technical result
+// records, the only trace of a Turn that failed at Launch or Checkout.
+func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution.PublishedResult) error {
+	requestID := result.RequestID
 	for range staleRetries {
 		state, err := coordinator.activation(ctx, workItemOfRequest(requestID), func(activation repository.Activation) bool {
 			return activation.TurnRequestID == requestID
@@ -85,10 +89,32 @@ func (coordinator *Coordinator) settle(ctx context.Context, requestID string) er
 				return fmt.Errorf("end activation %s: %w", state.activation.ID, err)
 			}
 			coordinator.logRefusals(ctx, state.item, item)
+			if declaration == nil {
+				coordinator.config.Logger.WarnContext(ctx, "an activation ended with no outcome; its Attempt runs no further Stage",
+					"work_item", item.ID, "activation", state.activation.ID, "turn_request", requestID, "cause", noOutcomeCause(result.Technical))
+			}
 		}
 		return coordinator.drain(ctx, state.item.ID)
 	}
 	return fmt.Errorf("end the activation of Turn request %s: %w", requestID, repository.ErrStale)
+}
+
+// noOutcomeCause describes why a Turn whose technical result is technical
+// declared no outcome.
+func noOutcomeCause(technical turnexecution.TechnicalResult) string {
+	switch recovery := technical.Recovery; {
+	case technical.PrerequisiteConflict:
+		return "a launch prerequisite conflicted with existing external state"
+	case recovery != nil && recovery.MutationReconciliationExhausted:
+		return "recovery stopped the Turn and could not reconcile its mutations: " + recovery.MutationReconciliationDiagnostic
+	case recovery != nil && recovery.RuntimeOOM:
+		return "recovery stopped the Turn after an out-of-memory kill"
+	case recovery != nil:
+		return "recovery stopped the Turn"
+	case technical.PromptError != "":
+		return fmt.Sprintf("the Turn failed (%s): %s", technical.PromptError, technical.PromptDiagnostic)
+	}
+	return "the Turn declared no outcome"
 }
 
 // logRefusals reports the activations that the change from before to after
