@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/agentturn"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/assignmentcollection"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
@@ -1041,9 +1042,9 @@ func (database *phaseNineRetentionResponseLossStore) FinalizeAssignmentCollectio
 	return store.AssignmentCollection{}, store.ErrAssignmentCollectionFenceLost
 }
 
-func newPhaseNineRetentionWorker(t *testing.T, workerStore retention.WorkerStore, cleaner retention.Cleaner, owner string) *retention.Worker {
+func newPhaseNineRetentionWorker(t *testing.T, workerStore assignmentcollection.Store, cleaner retention.Cleaner, owner string) *retention.Worker {
 	t.Helper()
-	worker, err := retention.NewWorker(workerStore, cleaner, retention.WorkerConfig{
+	worker, err := retention.NewWorker(assignmentcollection.Bind(workerStore), cleaner, retention.WorkerConfig{
 		ClaimOwner: owner, LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 	})

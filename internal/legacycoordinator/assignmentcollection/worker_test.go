@@ -1,4 +1,4 @@
-package retention_test
+package assignmentcollection_test
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/legacycoordinator/assignmentcollection"
 	"github.com/jozala/omnigrex/internal/retention"
 	"github.com/jozala/omnigrex/internal/store"
 )
@@ -228,13 +229,13 @@ func TestNewWorkerValidatesConfiguration(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			config := valid
 			test.mutate(&config)
-			if _, err := retention.NewWorker(&workerStore{}, &recordingCleaner{}, config); err == nil {
+			if _, err := retention.NewWorker(assignmentcollection.Bind(&workerStore{}), &recordingCleaner{}, config); err == nil {
 				t.Fatal("NewWorker() error = nil, want validation error")
 			}
 		})
 	}
 	var nilCleaner *recordingCleaner
-	if _, err := retention.NewWorker(&workerStore{}, nilCleaner, valid); err == nil {
+	if _, err := retention.NewWorker(assignmentcollection.Bind(&workerStore{}), nilCleaner, valid); err == nil {
 		t.Fatal("NewWorker() with typed nil Cleaner error = nil")
 	}
 }
@@ -245,7 +246,7 @@ func newWorker(t *testing.T, durable *workerStore, cleaner *recordingCleaner, le
 	if heartbeat < time.Microsecond {
 		heartbeat = time.Microsecond
 	}
-	worker, err := retention.NewWorker(durable, cleaner, retention.WorkerConfig{
+	worker, err := retention.NewWorker(assignmentcollection.Bind(durable), cleaner, retention.WorkerConfig{
 		ClaimOwner: "retention-worker", LeaseDuration: lease, HeartbeatInterval: heartbeat,
 		IdlePollInterval: time.Millisecond, RetryDelay: retry,
 	})

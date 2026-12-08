@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/jozala/omnigrex/internal/retention"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -160,7 +161,7 @@ AND NOT EXISTS (SELECT 1 FROM execution_reservations r
 		return execution.StateRef{}, err
 	}
 	if !allowed {
-		return execution.StateRef{}, ErrAssignmentCollectionFenceLost
+		return execution.StateRef{}, retention.Classified(ErrAssignmentCollectionFenceLost, retention.ErrCollectionFenceLost)
 	}
 	return readStateRef(ctx, store.pool, participantID, "")
 }

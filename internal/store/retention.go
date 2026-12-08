@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jozala/omnigrex/internal/retention"
 	"reflect"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jozala/omnigrex/internal/uuidtext"
 	"github.com/jozala/omnigrex/internal/workflow"
 )
 
@@ -26,7 +26,7 @@ var (
 	// ErrAssignmentCollectionIrrevocable means physical deletion was already authorized for this generation.
 	ErrAssignmentCollectionIrrevocable = errors.New("assignment collection is irrevocably authorized")
 	// ErrInvalidAssignmentCleanupTargets means deletion cannot be safely authorized for the captured target set.
-	ErrInvalidAssignmentCleanupTargets = errors.New("invalid Assignment collection cleanup targets")
+	ErrInvalidAssignmentCleanupTargets = retention.ErrInvalidCleanupTargets
 )
 
 const CollectAssignmentsJobKind = "COLLECT_ASSIGNMENTS"
@@ -657,47 +657,19 @@ FOR SHARE`, generationID)
 	return targets, rows.Err()
 }
 
-// ValidateAssignmentCleanupTargets verifies that a complete immutable target set maps to canonical Assignment paths.
+// ValidateAssignmentCleanupTargets verifies that a complete immutable target
+// set maps to canonical Assignment paths, as retention defines them.
 func ValidateAssignmentCleanupTargets(targets []AssignmentCleanupTarget) error {
-	if len(targets) == 0 {
-		return fmt.Errorf("%w: target set is empty", ErrInvalidAssignmentCleanupTargets)
-	}
-	type assignmentIdentity struct {
-		path, imageDigest string
-		hasRoot           bool
-	}
-	assignments := make(map[string]assignmentIdentity)
+	return retention.ValidateCleanupTargets(retentionCleanupTargets(targets))
+}
+
+// retentionCleanupTargets maps captured Assignment cleanup targets to retention targets.
+func retentionCleanupTargets(targets []AssignmentCleanupTarget) []retention.CleanupTarget {
+	converted := make([]retention.CleanupTarget, 0, len(targets))
 	for _, target := range targets {
-		if !uuidtext.ValidCanonicalNonNil(target.AssignmentID) ||
-			target.SessionID != "" && !uuidtext.ValidCanonicalNonNil(target.SessionID) ||
-			strings.TrimSpace(target.RuntimeImageDigest) == "" {
-			return fmt.Errorf("%w: target identity is malformed", ErrInvalidAssignmentCleanupTargets)
-		}
-		canonicalPath := "assignment-" + target.AssignmentID + "/runtime-state"
-		if target.RuntimeStatePath != canonicalPath {
-			return fmt.Errorf("%w: runtime-state path is not canonical for its Assignment", ErrInvalidAssignmentCleanupTargets)
-		}
-		identity, exists := assignments[target.AssignmentID]
-		if exists && (identity.path != target.RuntimeStatePath || identity.imageDigest != target.RuntimeImageDigest) {
-			return fmt.Errorf("%w: Session target does not match its immutable Assignment", ErrInvalidAssignmentCleanupTargets)
-		}
-		if !exists {
-			identity = assignmentIdentity{path: target.RuntimeStatePath, imageDigest: target.RuntimeImageDigest}
-		}
-		if target.SessionID == "" {
-			if identity.hasRoot {
-				return fmt.Errorf("%w: Assignment target is duplicated", ErrInvalidAssignmentCleanupTargets)
-			}
-			identity.hasRoot = true
-		}
-		assignments[target.AssignmentID] = identity
+		converted = append(converted, retention.CleanupTarget(target))
 	}
-	for _, identity := range assignments {
-		if !identity.hasRoot {
-			return fmt.Errorf("%w: Assignment-level target is missing", ErrInvalidAssignmentCleanupTargets)
-		}
-	}
-	return nil
+	return converted
 }
 
 func validateDurableAssignmentCleanupTargets(ctx context.Context, tx pgx.Tx, payload collectAssignmentsPayload, generation lockedRetentionGeneration, targets []AssignmentCleanupTarget) error {

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/legacycoordinator/assignmentcollection"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/retention"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
@@ -154,7 +155,7 @@ func TestPhaseNineProductionWiringRecoversBeforeExecutionAndConsumesClosureReten
 	}
 
 	retentionCleaner := &wiringRetentionCleaner{}
-	retentionWorker, err := retention.NewWorker(database, retentionCleaner, retention.WorkerConfig{
+	retentionWorker, err := retention.NewWorker(assignmentcollection.Bind(database), retentionCleaner, retention.WorkerConfig{
 		ClaimOwner: "production-retention", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 	})

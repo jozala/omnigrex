@@ -24,6 +24,7 @@ import (
 	"github.com/jozala/omnigrex/internal/doctor"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
+	"github.com/jozala/omnigrex/internal/legacycoordinator/assignmentcollection"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
@@ -574,7 +575,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure Workflow closure settlement Worker: %w", err)
 	}
-	retentionWorker, err := retention.NewWorker(database, retention.NewStorageCleaner(workspaces, retention.NewToolPathCleaner(retention.StateCleaner{Source: database, States: retainedState}, workspaces)), retention.WorkerConfig{
+	retentionWorker, err := retention.NewWorker(assignmentcollection.Bind(database), retention.NewStorageCleaner(workspaces, retention.NewToolPathCleaner(retention.StateCleaner{Source: database, States: retainedState}, workspaces)), retention.WorkerConfig{
 		ClaimOwner:    githubServices.claimOwner + ":collect-retained-assignments",
 		LeaseDuration: settings.WorkflowEffectLeaseDuration, HeartbeatInterval: settings.WorkflowEffectHeartbeatInterval,
 		IdlePollInterval: settings.WorkflowEffectPollInterval, RetryDelay: settings.WorkflowEffectRetryDelay,
