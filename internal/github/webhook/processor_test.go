@@ -411,6 +411,26 @@ func TestProvisioningNeverReachesTheCoordinatorPath(t *testing.T) {
 	}
 }
 
+func TestProvisioningPermanentlyFailsAMisroutedCoordinatorEvent(t *testing.T) {
+	inbox := &intakeInbox{claims: []*webhook.Claim{intakeClaim("issues", "labeled", runLabelPayload)}}
+	processor := newProvisioningIntakeProcessor(t, inbox, nil, 30*time.Second)
+
+	processed, err := processor.ProcessNext(context.Background())
+	if !processed || err != nil {
+		t.Fatalf("ProcessNext() = (%t, %v), want the misrouted delivery durably handled", processed, err)
+	}
+	if len(inbox.failures) != 1 {
+		t.Fatalf("failures = %#v, want one", inbox.failures)
+	}
+	failure := inbox.failures[0]
+	if failure.deliveryID != validDeliveryID() || failure.claimToken != intakeClaimToken || failure.retryable || failure.cause == nil {
+		t.Fatalf("failure = %#v, want one fenced terminal failure", failure)
+	}
+	if len(inbox.provisioned) != 0 || len(inbox.ignored) != 0 {
+		t.Fatalf("provisioned %d, ignored %d; want the coordinator event neither provisioned nor completed", len(inbox.provisioned), len(inbox.ignored))
+	}
+}
+
 func TestProvisioningClassifiesFailures(t *testing.T) {
 	for _, test := range []struct {
 		name       string

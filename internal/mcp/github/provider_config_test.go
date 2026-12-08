@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/workspace"
 )
 
 // The publication reconciler is required at construction: without it every
@@ -32,5 +33,13 @@ func TestNewProviderRequiresThePublicationReconciler(t *testing.T) {
 	provider, err := mcpgithub.NewProvider(withoutPublications)
 	if provider != nil || !errors.Is(err, mcpgithub.ErrInvalidProviderConfiguration) {
 		t.Fatalf("NewProvider() without Publications = (%v, %v), want ErrInvalidProviderConfiguration", provider, err)
+	}
+
+	// A typed nil, such as an unset *workspace.Lifecycle, is no reconciler.
+	withTypedNilPublications := complete
+	withTypedNilPublications.Publications = (*workspace.Lifecycle)(nil)
+	provider, err = mcpgithub.NewProvider(withTypedNilPublications)
+	if provider != nil || !errors.Is(err, mcpgithub.ErrInvalidProviderConfiguration) {
+		t.Fatalf("NewProvider() with typed nil Publications = (%v, %v), want ErrInvalidProviderConfiguration", provider, err)
 	}
 }
