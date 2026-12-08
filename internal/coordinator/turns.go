@@ -1,0 +1,445 @@
+package coordinator
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jozala/omnigrex/internal/agentinstructions"
+	"github.com/jozala/omnigrex/internal/agentprofile"
+	"github.com/jozala/omnigrex/internal/coordinator/completestage"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	"github.com/jozala/omnigrex/internal/mcp"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/profilelaunch"
+	"github.com/jozala/omnigrex/internal/role"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
+	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
+	"github.com/jozala/omnigrex/internal/runtime/session"
+	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
+	"github.com/jozala/omnigrex/internal/turnexecution"
+)
+
+// Turn is the logical intent of one agent Stage Turn request: references to
+// the Work Item, its Attempt and activation, the Stage with its Agent
+// Profile and Role, and the Stage's input sources. Every content the Turn
+// launches with is read from these references at launch.
+type Turn struct {
+	WorkItem   string     `json:"work_item"`
+	Workflow   string     `json:"workflow"`
+	Attempt    int        `json:"attempt"`
+	Activation string     `json:"activation"`
+	Stage      string     `json:"stage"`
+	Profile    string     `json:"profile"`
+	Role       role.ID    `json:"role"`
+	Repository Repository `json:"repository"`
+	Issue      Issue      `json:"issue"`
+	Inputs     []string   `json:"inputs"`
+}
+
+// DecodeTurn decodes the intent of a Turn request the coordinator submitted.
+func DecodeTurn(intent json.RawMessage) (Turn, error) {
+	var turn Turn
+	if err := json.Unmarshal(intent, &turn); err != nil || turn.WorkItem == "" || turn.Activation == "" || turn.Profile == "" || turn.Attempt <= 0 {
+		return Turn{}, fmt.Errorf("the Turn request intent %s is not a coordinator Turn", intent)
+	}
+	return turn, nil
+}
+
+// branch is the Change Proposal branch of the Work Item's Issue.
+func (turn Turn) branch() string { return fmt.Sprintf("omnigrex/issue-%d", turn.Issue.Number) }
+
+// activationState is an Attempt's Definition and one of its activations.
+type activationState struct {
+	item       repository.WorkItem
+	attempt    *repository.Attempt
+	activation *repository.Activation
+	definition definition.Definition
+	stage      definition.Stage
+}
+
+// activation reads the Work Item and resolves one activation with its
+// Stage from the Attempt's Definition snapshot (Q8).
+func (coordinator *Coordinator) activation(ctx context.Context, workItem string, match func(repository.Activation) bool) (activationState, error) {
+	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
+	if err != nil {
+		return activationState{}, fmt.Errorf("read Work Item %s: %w", workItem, err)
+	}
+	for attemptIndex := range item.Attempts {
+		attempt := &item.Attempts[attemptIndex]
+		for activationIndex := range attempt.Activations {
+			activation := &attempt.Activations[activationIndex]
+			if !match(*activation) {
+				continue
+			}
+			restored, err := coordinator.restore(ctx, attempt.Definition)
+			if err != nil {
+				return activationState{}, err
+			}
+			stage, found := restored.Stage(activation.Stage)
+			if !found {
+				return activationState{}, fmt.Errorf("the Definition snapshot of Work Item %s Attempt %d has no Stage %s", workItem, attempt.Number, activation.Stage)
+			}
+			return activationState{item: item, attempt: attempt, activation: activation, definition: restored, stage: stage}, nil
+		}
+	}
+	return activationState{}, fmt.Errorf("work Item %s has no such activation: %w", workItem, repository.ErrNotFound)
+}
+
+func (coordinator *Coordinator) restore(ctx context.Context, hash string) (definition.Definition, error) {
+	snapshot, err := coordinator.config.Repositories.Snapshots.Get(ctx, hash)
+	if err != nil {
+		return definition.Definition{}, fmt.Errorf("read Definition snapshot %s: %w", hash, err)
+	}
+	return definition.Restore(snapshot.Canonical)
+}
+
+// profile reads an Agent Profile at the exact commit of an Attempt's
+// Definition (Q19).
+func (coordinator *Coordinator) profile(ctx context.Context, credential string, repository Repository, commit, name string) (agentprofile.Profile, role.Policy, error) {
+	profiles, err := coordinator.profiles.Profiles(ctx, credential, repository.Owner, repository.Name, commit)
+	if err != nil {
+		return agentprofile.Profile{}, role.Policy{}, fmt.Errorf("load the Agent Profiles at %s: %w", commit, err)
+	}
+	profile, found := profiles[agentprofile.Name(name)]
+	if !found {
+		return agentprofile.Profile{}, role.Policy{}, fmt.Errorf("the Agent Profile %s is missing at %s", name, commit)
+	}
+	policy, found := coordinator.config.Policies.Lookup(profile.Role())
+	if !found {
+		return agentprofile.Profile{}, role.Policy{}, fmt.Errorf("the current Role Policy has no Role %s", profile.Role())
+	}
+	return profile, policy, nil
+}
+
+// submit provisions the Session and submits the Turn request of the Work
+// Item's active activation, if it has one. Both are idempotent, so a
+// repeated binding resumes an interrupted submission.
+func (coordinator *Coordinator) submit(ctx context.Context, credential string, item repository.WorkItem) error {
+	attempt, active := item.ActiveAttempt()
+	if !active {
+		return nil
+	}
+	index := slices.IndexFunc(attempt.Activations, func(activation repository.Activation) bool {
+		return activation.State == repository.ActivationActive && activation.TurnRequestID != ""
+	})
+	if index < 0 {
+		return nil
+	}
+	state, err := coordinator.activation(ctx, item.ID, func(activation repository.Activation) bool { return activation.ID == attempt.Activations[index].ID })
+	if err != nil {
+		return err
+	}
+	reference, err := decodeSubject(item.Subject)
+	if err != nil {
+		return err
+	}
+	participantIndex := slices.IndexFunc(item.Participants, func(participant repository.Participant) bool { return participant.ID == state.activation.Participant })
+	if participantIndex < 0 {
+		return fmt.Errorf("work Item %s has no Participant %s", item.ID, state.activation.Participant)
+	}
+	participant := item.Participants[participantIndex]
+	profile, policy, err := coordinator.profile(ctx, credential, reference.Repository, attempt.SourceCommit, participant.Profile)
+	if err != nil {
+		return err
+	}
+	if err := coordinator.config.Sessions.ProvisionSession(ctx, participant.ID, participant.SessionID); err != nil {
+		return fmt.Errorf("provision the Agent Session of Participant %s: %w", participant.ID, err)
+	}
+	intent, err := json.Marshal(Turn{
+		WorkItem: item.ID, Workflow: item.Workflow, Attempt: attempt.Number, Activation: state.activation.ID,
+		Stage: state.stage.Name(), Profile: string(profile.Name()), Role: profile.Role(),
+		Repository: reference.Repository, Issue: reference.Issue, Inputs: state.stage.Inputs(),
+	})
+	if err != nil {
+		return err
+	}
+	_, err = coordinator.config.Turns.Submit(ctx, turnexecution.TurnRequest{
+		ID: state.activation.TurnRequestID, SessionID: participant.SessionID, Intent: intent,
+		Capabilities: slices.Clone(policy.MCPTools), Route: coordinator.config.Route,
+	})
+	if err != nil {
+		return fmt.Errorf("submit the Turn of activation %s: %w", state.activation.ID, err)
+	}
+	return nil
+}
+
+// ClaimedTurn is one claimed Turn execution as the execution platform binds
+// it to the coordinator.
+type ClaimedTurn struct {
+	Request turnexecution.TurnRequest
+	Key     execution.Key
+	Runtime runtimeprofile.Binding
+	// Ledger is the registration-bound mutation ledger of the execution.
+	Ledger mcp.Ledger
+	// Session is a fenced read of the current durable Session.
+	Session func(context.Context) (session.Record, error)
+}
+
+// BindTurn binds the trusted application hooks of one claimed Turn.
+func (coordinator *Coordinator) BindTurn(claimed ClaimedTurn) (turnexecution.TurnApplication, error) {
+	turn, err := DecodeTurn(claimed.Request.Intent)
+	if err != nil {
+		return nil, err
+	}
+	if claimed.Request.ID != turn.Activation || claimed.Ledger == nil || claimed.Session == nil {
+		return nil, fmt.Errorf("%w: the claimed Turn does not match its request", turnexecution.ErrRuntimeBinding)
+	}
+	return &application{coordinator: coordinator, claimed: claimed, turn: turn}, nil
+}
+
+// application is the coordinator's view of one claimed Turn.
+type application struct {
+	coordinator *Coordinator
+	claimed     ClaimedTurn
+	turn        Turn
+
+	mutex    sync.Mutex
+	revision string
+	branch   string
+	launch   *launchState
+}
+
+// launchState is what Launch resolved for the hooks of the launch.
+type launchState struct {
+	profile agentprofile.Profile
+	policy  role.Policy
+	stage   definition.Stage
+}
+
+func (application *application) Describe(context.Context) (turnexecution.Description, error) {
+	return turnexecution.Description{Role: string(application.turn.Role)}, nil
+}
+
+func (application *application) Prerequisites(ctx context.Context, redact func(string)) (turnexecution.Repository, error) {
+	turn := application.turn
+	credential, err := application.coordinator.credential(ctx, turn.Repository)
+	if err != nil {
+		return turnexecution.Repository{}, err
+	}
+	redact(credential)
+	branch, err := application.coordinator.config.GitHub.ResolveDefaultBranch(ctx, credential, turn.Repository.Owner, turn.Repository.Name)
+	if err != nil {
+		return turnexecution.Repository{}, fmt.Errorf("resolve the default branch: %w", err)
+	}
+	url, err := application.coordinator.config.RemoteBase.RepositoryURL(turn.Repository.Owner, turn.Repository.Name)
+	if err != nil {
+		return turnexecution.Repository{}, err
+	}
+	application.mutex.Lock()
+	application.revision, application.branch = branch.CommitSHA, branch.Name
+	application.mutex.Unlock()
+	return turnexecution.Repository{
+		URL: url, Credential: credential, DefaultBranch: branch.Name, DefaultRevision: branch.CommitSHA, InitialBranch: turn.branch(),
+	}, nil
+}
+
+// Launch revalidates the Turn against the Work Item: its activation must
+// still be active with this request, and its Participant's Session must be
+// the claimed one. It resolves the Stage from the Attempt's snapshot and the
+// Agent Profile from the snapshot's commit.
+func (application *application) Launch(ctx context.Context) (turnexecution.LaunchIntent, error) {
+	coordinator, turn := application.coordinator, application.turn
+	state, err := coordinator.activation(ctx, turn.WorkItem, func(activation repository.Activation) bool { return activation.ID == turn.Activation })
+	if err != nil {
+		return turnexecution.LaunchIntent{}, err
+	}
+	record, err := application.claimed.Session(ctx)
+	if err != nil {
+		return turnexecution.LaunchIntent{}, err
+	}
+	participant, found := state.item.Participant(turn.Profile)
+	if state.activation.State != repository.ActivationActive || state.activation.TurnRequestID != application.claimed.Request.ID ||
+		!found || participant.ID != state.activation.Participant || participant.SessionID != record.ID {
+		return turnexecution.LaunchIntent{}, fmt.Errorf("%w: activation %s is no longer this Turn's", turnexecution.ErrRuntimeBinding, turn.Activation)
+	}
+	credential, err := coordinator.credential(ctx, turn.Repository)
+	if err != nil {
+		return turnexecution.LaunchIntent{}, err
+	}
+	profile, policy, err := coordinator.profile(ctx, credential, turn.Repository, state.attempt.SourceCommit, turn.Profile)
+	if err != nil {
+		return turnexecution.LaunchIntent{}, err
+	}
+	if profile.Role() != turn.Role {
+		return turnexecution.LaunchIntent{}, fmt.Errorf("%w: the Agent Profile %s no longer serves Role %s", turnexecution.ErrRuntimeBinding, turn.Profile, turn.Role)
+	}
+	application.mutex.Lock()
+	application.launch = &launchState{profile: profile, policy: policy, stage: state.stage}
+	application.mutex.Unlock()
+	return turnexecution.LaunchIntent{
+		Key: application.claimed.Key, Runtime: application.claimed.Runtime, SessionRuntime: application.claimed.Runtime,
+		Session: record, DiscardWorkspace: policy.DiscardWorkspace, Hooks: hooks{application: application},
+	}, nil
+}
+
+func (application *application) CurrentSession(ctx context.Context) (session.Record, error) {
+	return application.claimed.Session(ctx)
+}
+
+func (application *application) Refresh(context.Context, turnexecution.PromptRefresh) (turnexecution.PromptRenderer, error) {
+	application.mutex.Lock()
+	launch := application.launch
+	application.mutex.Unlock()
+	if launch == nil {
+		return nil, errors.New("the prompt was refreshed before launch")
+	}
+	return prompt{turn: application.turn, stage: launch.stage}, nil
+}
+
+// prompt renders the Turn's prompt: the Stage, its input references, and
+// the outcomes it can complete with. Larger context is retrieved through
+// MCP tools (Q17).
+type prompt struct {
+	turn  Turn
+	stage definition.Stage
+}
+
+func (prompt prompt) Render() (string, error) {
+	turn := prompt.turn
+	var text strings.Builder
+	fmt.Fprintf(&text, "Work on Stage %s of Workflow %s for Issue #%d of %s/%s.\n", turn.Stage, turn.Workflow, turn.Issue.Number, turn.Repository.Owner, turn.Repository.Name)
+	if len(turn.Inputs) != 0 {
+		text.WriteString("\nInputs:\n")
+		for _, input := range turn.Inputs {
+			switch input {
+			case definition.InputIssue:
+				fmt.Fprintf(&text, "- Issue #%d: read it with get_issue.\n", turn.Issue.Number)
+			default:
+				return "", fmt.Errorf("the input source %s is not rendered by this coordinator", input)
+			}
+		}
+	}
+	text.WriteString("\nWhen the Stage is done, call complete_stage with one of these outcomes:\n")
+	for _, outcome := range prompt.stage.Outcomes() {
+		fmt.Fprintf(&text, "- %s (%s)\n", outcome.Name, outcome.Kind)
+	}
+	return text.String(), nil
+}
+
+// hooks are the trusted hooks of one launch.
+type hooks struct{ application *application }
+
+func (hooks hooks) Checkout(repository turnexecution.Repository) (string, error) {
+	return repository.DefaultRevision, nil
+}
+
+// RegisterCapabilities registers the request's grant, which must still be
+// exactly the Role's tools in the current Role Policy (fail-closed), under
+// the execution's ledger and the GitHub capability context of the Issue.
+func (hooks hooks) RegisterCapabilities(expiresAt time.Time) (turnexecution.CapabilityRegistration, error) {
+	application := hooks.application
+	application.mutex.Lock()
+	revision, defaultBranch, launch := application.revision, application.branch, application.launch
+	application.mutex.Unlock()
+	if revision == "" || launch == nil {
+		return turnexecution.CapabilityRegistration{}, errors.New("capabilities registered before the launch prerequisites")
+	}
+	grant := slices.Clone(application.claimed.Request.Capabilities)
+	if !slices.Equal(slices.Sorted(slices.Values(grant)), slices.Sorted(slices.Values(launch.policy.MCPTools))) {
+		return turnexecution.CapabilityRegistration{}, fmt.Errorf("%w: the requested grant is not the current Role Policy of %s", turnexecution.ErrRuntimeBinding, launch.policy.Role)
+	}
+	turn, coordinator := application.turn, application.coordinator
+	metadata, _ := coordinator.config.Roles.Lookup(turn.Role)
+	registration, err := coordinator.config.Gateway.Register(mcp.TokenScope{
+		Ledger: application.claimed.Ledger, AllowedTools: grant, ExpiresAt: expiresAt,
+		Context: mcpgithub.Scope{
+			WorkflowID: turn.WorkItem, Role: turn.Role, AgentProfileName: turn.Profile, RoleDisplayName: metadata.DisplayName,
+			Repository: mcpgithub.RepositoryScope{ID: turn.Repository.ID, Owner: turn.Repository.Owner, Name: turn.Repository.Name},
+			Issue:      mcpgithub.IssueScope{ID: turn.Issue.ID, Number: turn.Issue.Number},
+			Branch:     turn.branch(), DefaultBranch: defaultBranch, HeadSHA: revision, TurnCreatedAt: coordinator.config.Now(),
+		},
+		Ports: turnPorts{authority: application.claimed.Ledger.Authority(), coordinator: coordinator, turn: turn, requestID: application.claimed.Request.ID},
+	})
+	return turnexecution.CapabilityRegistration{Registration: registration, Grant: grant}, err
+}
+
+func (hooks hooks) RepositoryCredential(ctx context.Context) (string, error) {
+	return hooks.application.coordinator.credential(ctx, hooks.application.turn.Repository)
+}
+
+// Materialize composes the launch inputs of the Agent Profile under its
+// current Role Policy with the Stage's instructions (Q17, Q19).
+func (hooks hooks) Materialize(_ context.Context, materialization turnexecution.LaunchMaterialization) (turnlaunch.Inputs, error) {
+	application := hooks.application
+	application.mutex.Lock()
+	launch := application.launch
+	application.mutex.Unlock()
+	if launch == nil {
+		return turnlaunch.Inputs{}, fmt.Errorf("%w: materialized before launch", turnexecution.ErrRuntimeBinding)
+	}
+	inputs, err := profilelaunch.ProfileInputs(launch.profile, launch.policy, application.coordinator.config.Operator, agentinstructions.Stage{
+		ID: launch.stage.Name(), Role: launch.policy.Role, Instructions: launch.stage.Instructions(),
+	})
+	if err != nil {
+		return turnlaunch.Inputs{}, err
+	}
+	inputs.MCPTools = slices.Clone(materialization.Grant)
+	inputs.StepBudget = materialization.StepBudget
+	return inputs, nil
+}
+
+// turnPorts are the registration-bound ports of one Turn.
+type turnPorts struct {
+	authority   execution.TurnAuthority
+	coordinator *Coordinator
+	turn        Turn
+	requestID   string
+}
+
+func (ports turnPorts) Authority() execution.TurnAuthority { return ports.authority }
+
+func (ports turnPorts) RecordProposedPublicationTip(ctx context.Context, mutationID, tip string) error {
+	return ports.coordinator.config.Publications.RecordProposedPublicationTip(ctx, ports.authority.Key, mutationID, tip)
+}
+
+// CompleteStage resolves the outcome the Turn declares against the Stage of
+// the Attempt's snapshot and the Turn's Role, and records it on the
+// activation, which ends with it when the Turn's result is consumed.
+// Declaring the recorded outcome again returns it again.
+func (ports turnPorts) CompleteStage(ctx context.Context, outcome string, evidence definition.Evidence) (definition.Declaration, error) {
+	coordinator := ports.coordinator
+	for range staleRetries {
+		state, err := coordinator.activation(ctx, ports.turn.WorkItem, func(activation repository.Activation) bool { return activation.ID == ports.turn.Activation })
+		if err != nil {
+			return definition.Declaration{}, err
+		}
+		if state.activation.State != repository.ActivationActive || state.activation.TurnRequestID != ports.requestID {
+			return definition.Declaration{}, mcp.ErrToolPrecondition
+		}
+		if recorded := state.activation.Outcome; recorded != "" {
+			if recorded != outcome {
+				return definition.Declaration{}, completestage.ErrAlreadyDeclared
+			}
+			return declared(state.stage, recorded)
+		}
+		declaration, err := state.stage.Declare(ctx, ports.turn.Role, outcome, evidence)
+		if err != nil {
+			return definition.Declaration{}, err
+		}
+		state.activation.Outcome = declaration.Outcome
+		if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, state.item); errors.Is(err, repository.ErrStale) {
+			continue
+		} else if err != nil {
+			return definition.Declaration{}, fmt.Errorf("record the declared outcome: %w", err)
+		}
+		return declaration, nil
+	}
+	return definition.Declaration{}, fmt.Errorf("record the declared outcome: %w", repository.ErrStale)
+}
+
+// declared is the declaration of a recorded outcome of stage.
+func declared(stage definition.Stage, name string) (definition.Declaration, error) {
+	for _, outcome := range stage.Outcomes() {
+		if outcome.Name == name {
+			return definition.Declaration{Outcome: outcome.Name, Kind: outcome.Kind, EndsAttempt: outcome.EndsAttempt}, nil
+		}
+	}
+	return definition.Declaration{}, fmt.Errorf("the Stage %s has no recorded outcome %s", stage.Name(), name)
+}

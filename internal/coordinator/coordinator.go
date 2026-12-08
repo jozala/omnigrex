@@ -1,0 +1,163 @@
+// Package coordinator is the configurable Workflow coordinator (phase-two
+// plan sections 3 and 6.4): it binds a Work Item to a repository-owned
+// Workflow by the binding label omnigrex:workflow:<name> (Q9, Q16), starts
+// an Attempt on the Workflow's Definition snapshot (Q8), activates the Stage
+// of the built-in workflow.started event (Q11), runs that agent Stage as one
+// Turn of its Participant on the Turn execution platform (Q19, Q22), records
+// the outcome the Turn declares through complete_stage (Q5), and projects
+// COMPLETED on the Issue level-based (Q28).
+//
+// The coordinator acts only through its ports: the Work Item and snapshot
+// repositories, GitHub with the Developer App's credential, the execution
+// platform's Turn requests and result deliveries, the MCP gateway, and the
+// Agent Session provisioning of the platform binding.
+package coordinator
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/jozala/omnigrex/internal/agentinstructions"
+	"github.com/jozala/omnigrex/internal/agentprofile"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/gitremote"
+	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/role"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
+	"github.com/jozala/omnigrex/internal/turnexecution"
+)
+
+const (
+	// BindingLabelPrefix starts the binding label omnigrex:workflow:<name>.
+	BindingLabelPrefix = "omnigrex:workflow:"
+	// CompletedLabel projects a COMPLETED Attempt on the Issue (Q28).
+	CompletedLabel = "omnigrex:completed"
+	// resultLease is the delivery lease of one result consumption.
+	resultLease = time.Minute
+	// resultRetryDelay delays a released result consumption.
+	resultRetryDelay = 30 * time.Second
+	// staleRetries bounds the optimistic retries of one aggregate change.
+	staleRetries = 3
+)
+
+// GitHub is the GitHub API the coordinator reads and mutates through.
+type GitHub interface {
+	definition.Source
+	ResolveDefaultBranch(ctx context.Context, credential, owner, repository string) (githubapi.DefaultBranch, error)
+	CanDecideWorkItem(ctx context.Context, credential, owner, repository, login string, actorID int64) (bool, error)
+	ListIssueLabels(ctx context.Context, credential, owner, repository string, issue int) ([]githubapi.Label, error)
+	AddIssueLabels(ctx context.Context, credential, owner, repository string, issue int, labels []string) ([]githubapi.Label, error)
+	RemoveIssueLabel(ctx context.Context, credential, owner, repository string, issue int, label string) error
+	ListIssueComments(ctx context.Context, credential, owner, repository string, issue int) ([]githubapi.IssueComment, error)
+	CreateIssueComment(ctx context.Context, credential, owner, repository string, issue int, comment githubapi.CommentRequest) (githubapi.IssueComment, error)
+}
+
+// Sessions provisions the Agent Session of a Participant on the execution
+// platform. Provisioning an already provisioned Session of the same
+// Participant succeeds without change.
+type Sessions interface {
+	ProvisionSession(ctx context.Context, participantID, sessionID string) error
+}
+
+// PublicationTips records the proposed Git tip of a publish_changes
+// reservation before it is pushed, so recovery can reconcile the push. The
+// execution platform binding that owns the mutation ledger provides it.
+type PublicationTips interface {
+	RecordProposedPublicationTip(ctx context.Context, key execution.Key, mutationID, tip string) error
+}
+
+// Config holds the coordinator's ports and policies.
+type Config struct {
+	Repositories repository.Repositories
+	// Policies is the current Role Policy: a Turn's grant is exactly its
+	// Role's tools, which Stages never narrow or widen.
+	Policies role.PolicyCatalog
+	Roles    role.Catalog
+	GitHub   GitHub
+	// Credential returns the Developer App's installation credential for a
+	// repository.
+	Credential func(ctx context.Context, owner, repository string) (string, error)
+	// Apps are the bot logins of Omnigrex's own GitHub Apps, whose events
+	// never trigger (Q16).
+	Apps         []string
+	Sessions     Sessions
+	Turns        turnexecution.TurnRequests
+	Results      turnexecution.ResultDeliveries
+	Route        turnexecution.ResultRoute
+	Gateway      *mcp.Gateway
+	Publications PublicationTips
+	Operator     agentinstructions.Operator
+	RemoteBase   gitremote.BaseURL
+	Now          func() time.Time
+}
+
+// Coordinator is the configurable Workflow coordinator.
+type Coordinator struct {
+	config      Config
+	source      definition.Source
+	definitions *definition.Loader
+	profiles    *agentprofile.Loader
+}
+
+// New validates config and returns the coordinator.
+func New(config Config) (*Coordinator, error) {
+	switch {
+	case config.Repositories.Snapshots == nil || config.Repositories.WorkItems == nil:
+		return nil, errors.New("coordinator: repositories are required")
+	case len(config.Policies.Roles()) == 0 || len(config.Roles.IDs()) == 0:
+		return nil, errors.New("coordinator: the Role catalog and Role Policy are required")
+	case config.GitHub == nil || config.Credential == nil:
+		return nil, errors.New("coordinator: GitHub and its credential are required")
+	case config.Sessions == nil || config.Turns == nil || config.Results == nil || config.Route == "":
+		return nil, errors.New("coordinator: the execution platform ports and result route are required")
+	case config.Gateway == nil || config.Publications == nil:
+		return nil, errors.New("coordinator: the MCP gateway and publication tips are required")
+	case config.RemoteBase.String() == "" || config.Now == nil:
+		return nil, errors.New("coordinator: the Git remote base and clock are required")
+	}
+	source := contentSource{github: config.GitHub}
+	return &Coordinator{
+		config: config, source: source,
+		definitions: definition.NewLoader(source, config.Policies),
+		profiles:    agentprofile.NewLoader(source, config.Policies),
+	}, nil
+}
+
+// credential returns the Developer App's credential of a repository.
+func (coordinator *Coordinator) credential(ctx context.Context, repository Repository) (string, error) {
+	credential, err := coordinator.config.Credential(ctx, repository.Owner, repository.Name)
+	if err != nil {
+		return "", fmt.Errorf("acquire the Developer App credential of %s/%s: %w", repository.Owner, repository.Name, err)
+	}
+	return credential, nil
+}
+
+// contentSource reads repository content for the Definition and Agent
+// Profile loaders. A directory the commit does not hold is empty.
+type contentSource struct{ github GitHub }
+
+func (source contentSource) ResolveDefaultBranchCommit(ctx context.Context, credential, owner, repository string) (string, error) {
+	return source.github.ResolveDefaultBranchCommit(ctx, credential, owner, repository)
+}
+
+func (source contentSource) ListRepositoryDirectoryFiles(ctx context.Context, credential, owner, repository, directory, commitSHA string) ([]string, error) {
+	files, err := source.github.ListRepositoryDirectoryFiles(ctx, credential, owner, repository, directory, commitSHA)
+	if notFound(err) {
+		return nil, nil
+	}
+	return files, err
+}
+
+func (source contentSource) FetchRepositoryFile(ctx context.Context, credential, owner, repository, path, commitSHA string) ([]byte, error) {
+	return source.github.FetchRepositoryFile(ctx, credential, owner, repository, path, commitSHA)
+}
+
+func notFound(err error) bool {
+	var apiError *githubapi.APIError
+	return errors.As(err, &apiError) && apiError.StatusCode == http.StatusNotFound
+}
