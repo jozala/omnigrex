@@ -18,6 +18,10 @@ const (
 	// effectLease is how long a claim of one effect holds: a worker that
 	// is lost while it runs an effect leaves it to be claimed again.
 	effectLease = time.Minute
+	// effectLeaseMargin is the part of a claim's lease that its try leaves
+	// for recording its result: a try is abandoned that much before the
+	// lease ends.
+	effectLeaseMargin = 10 * time.Second
 	// maxEffectTries bounds the tries of one effect (Q14); a failed try
 	// is retried after firstEffectRetry, doubled for every further try.
 	maxEffectTries   = 8
@@ -62,11 +66,25 @@ func (coordinator *Coordinator) runNextEffect(ctx context.Context, workItem stri
 	if err != nil || !claimed {
 		return false, err
 	}
-	failure := coordinator.runEffect(ctx, item, effect)
+	failure := coordinator.tryEffect(ctx, item, effect)
 	if err := coordinator.finishEffect(ctx, workItem, effect, failure); err != nil {
 		return false, err
 	}
 	return failure == nil, nil
+}
+
+// tryEffect runs one try of a claimed effect under a deadline that ends
+// before the claim's lease does, measured on the coordinator's clock: a try
+// that outlived its lease would run at the same time as the next claim of the
+// effect by a concurrent drain.
+func (coordinator *Coordinator) tryEffect(ctx context.Context, item repository.WorkItem, effect repository.Effect) error {
+	left := effect.ClaimedUntil.Sub(coordinator.config.Now()) - effectLeaseMargin
+	if left <= 0 {
+		return fmt.Errorf("the claim of effect %s ended before its try started", effect.ID)
+	}
+	tryCtx, cancel := context.WithTimeout(ctx, left)
+	defer cancel()
+	return coordinator.runEffect(tryCtx, item, effect)
 }
 
 // claimEffect claims the Work Item's next effect when it is due: its try
