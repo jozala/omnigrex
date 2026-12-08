@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/agentinstructions"
 	"github.com/jozala/omnigrex/internal/config"
 	"github.com/jozala/omnigrex/internal/doctor"
 	githubapi "github.com/jozala/omnigrex/internal/github"
@@ -176,6 +177,12 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	}()
 	roleCatalog := role.BuiltinCatalog()
 	rolePolicies := role.BuiltinPolicyCatalog()
+	// A misconfigured operator guidance directory fails startup. Nothing
+	// composes the guidance yet: the configurable coordinator consumes it
+	// when it composes launch instructions.
+	if _, err := agentinstructions.Load(settings.AgentInstructionsDir, rolePolicies); err != nil {
+		return fmt.Errorf("configure operator agent instructions: %w", err)
+	}
 	startupCtx, startupCancel := context.WithTimeout(ctx, settings.ReadinessTimeout)
 	database, err := store.Open(startupCtx, settings.DatabaseURL, settings.DatabasePasswordSecretFile, store.Config{})
 	startupCancel()

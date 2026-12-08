@@ -20,11 +20,9 @@ Both boundaries reject zero, negative, fractional, unknown, overflowing, and emp
 Profile integers are YAML integers, not quoted numeric strings; `unlimited` is the only accepted string.
 The finite implementation bound is 2147483647, representable on 32-bit Go and exactly in JavaScript.
 
-Preparation selects the named Profile from one pinned latest default-branch snapshot using the existing selection lifecycle.
-The Profile's canonical snapshot preserves omitted `max_steps` versus explicit unlimited.
-The resolved budget is recorded separately in the prepared Turn's `turn_configuration.step_budget`, using the orchestrator fallback in effect at preparation.
-A running or queued prepared Turn never rereads checkout configuration or recomputes against a changed fallback.
-After changing an operator fallback, restart the orchestrator through the normal deployment procedure; subsequently prepared inherited Turns use it.
+Selecting the Profile and resolving its budget against the operator fallback belong to the coordinator that admits a Turn.
+The configurable coordinator that does this is not available on this branch: startup validates `OMNIGREX_AGENT_MAX_STEPS`, but nothing consumes it yet, and no Turn is admitted.
+The execution platform launches a Turn with the budget fixed in its Turn configuration; a queued or running Turn never rereads checkout configuration or recomputes against a changed fallback.
 Session Continuation receives a fresh counter at the next admitted prompt, regardless of prior history.
 History Replay is metadata presentation and never reconstructs a live budget.
 
@@ -50,16 +48,13 @@ Configured tools are restored after activity settles; summary transcript project
 ## Completion and recovery
 
 Summary-only entry does not prove failure.
-Existing durable terminal MCP evidence, mutation settlement, publication/workspace captures, fencing, and fresh corroboration still determine success.
 The summary's wording cannot establish completion.
-When positive, complete budget settlement leaves required work incomplete, the existing blocked outcome immediately stops automation in Human Handoff, without an infrastructure retry and fresh allowance.
-Diagnostics include the effective limit, usage, reason, and bounded/redacted agent summary when available.
-Inspect the published/committed work before deciding whether to reactivate; a new Turn has a fresh allowance, not proof that prior work was complete.
-See [Human Handoffs](../users/human-handoffs.md).
+The Turn's technical result carries the step-budget observation, with the effective limit and usage, and the bounded/redacted agent summary when available.
+Deciding whether exhaustion left required work incomplete, and then stopping automation in a Human Handoff without an infrastructure retry, belongs to the coordinator that consumes the result; the configurable coordinator is not available on this branch.
+A new Turn has a fresh allowance, not proof that prior work was complete.
 
 Provider errors, explicit cancellation, transport loss, and token-length limits are not positive step exhaustion.
 They retain existing failure/recovery policies even when summary-only mode was entered.
-Unavailable GitHub, database, or workspace corroboration and not-yet-visible reviews remain uncertain completion under the existing corroboration-recovery policy, not positive evidence of incomplete-work exhaustion.
 A request admitted at the SDK request-preparation boundary consumes an iteration even if routing/provider transport fails or cancellation prevents a successful response.
 Finalized error/cancelled responses increment the response count; missing responses never count as successful work.
 

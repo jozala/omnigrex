@@ -60,6 +60,13 @@ const (
 	maximumWorkerDuration              = 365 * 24 * time.Hour
 )
 
+// Config is the validated orchestrator configuration.
+//
+// AgentMaxSteps (OMNIGREX_AGENT_MAX_STEPS) and AssignmentRetentionDuration
+// (OMNIGREX_ASSIGNMENT_RETENTION_DURATION) are parsed and validated at
+// startup, but nothing consumes them yet: the configurable coordinator
+// consumes them, as the step-budget fallback of Profiles that omit max_steps
+// and as the Participant retention period, once it is wired.
 type Config struct {
 	ExecutionBackend                       string
 	MicrosandboxExecutable                 string
