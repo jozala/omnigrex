@@ -57,7 +57,7 @@ func (loader *Loader) Load(ctx context.Context, credential, owner, repository st
 	if err != nil {
 		return Set{}, fmt.Errorf("resolve the Workflow Definition default-branch commit: %w", err)
 	}
-	if !ValidCommitSHA(commitSHA) {
+	if !validCommitSHA(commitSHA) {
 		return Set{}, ErrInvalidCommitSHA
 	}
 	paths, err := loader.source.ListRepositoryDirectoryFiles(ctx, credential, owner, repository, Directory, commitSHA)
@@ -89,7 +89,7 @@ func (loader *Loader) Load(ctx context.Context, credential, owner, repository st
 		return Set{}, fmt.Errorf("load the Agent Profiles at %s: %w", commitSHA, err)
 	}
 	for _, name := range set.Names() {
-		for _, stageName := range set.definitions[name].StageNames() {
+		for _, stageName := range set.definitions[name].stageNames() {
 			stage := set.definitions[name].stages[stageName]
 			if stage.profile == "" {
 				continue

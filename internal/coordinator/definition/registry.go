@@ -71,10 +71,10 @@ type triggerKind struct {
 	value func() map[string]any
 	// decode reads a structurally valid value, and encode returns the
 	// canonical value of a decoded trigger.
-	decode func(value any) Trigger
-	encode func(trigger Trigger) any
+	decode func(value any) stageTrigger
+	encode func(trigger stageTrigger) any
 	// validate applies the kind's semantic rules to a decoded trigger.
-	validate func(trigger Trigger) error
+	validate func(trigger stageTrigger) error
 }
 
 // actionKind is one registered action kind. No V1 Definition construct uses

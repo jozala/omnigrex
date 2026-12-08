@@ -82,7 +82,7 @@ type Definition struct {
 type Stage struct {
 	name     string
 	kind     string
-	triggers []Trigger
+	triggers []stageTrigger
 	outcomes map[string]Outcome
 	// The members of the agent Stage kind.
 	profile      string
@@ -90,11 +90,11 @@ type Stage struct {
 	inputs       []string
 }
 
-// Trigger is one trigger of a Stage: its kind and, for omnigrex_event, the
+// stageTrigger is one trigger of a Stage: its kind and, for omnigrex_event, the
 // event it subscribes to.
-type Trigger struct {
-	Kind  string
-	Event string
+type stageTrigger struct {
+	kind  string
+	event string
 	// changeProposal reports whether the trigger provides the
 	// change_proposal input.
 	changeProposal bool
@@ -185,14 +185,14 @@ func implicitStageKind() string {
 // validate applies the semantic rules that the schema does not express.
 func (definition Definition) validate() error {
 	subscribers := map[string][]string{}
-	for _, stageName := range definition.StageNames() {
+	for _, stageName := range definition.stageNames() {
 		stage := definition.stages[stageName]
 		for _, trigger := range stage.triggers {
-			if err := triggerKinds[trigger.Kind].validate(trigger); err != nil {
+			if err := triggerKinds[trigger.kind].validate(trigger); err != nil {
 				return fmt.Errorf("Stage %s: %w", stageName, err)
 			}
-			if trigger.Kind == "omnigrex_event" {
-				subscribers[trigger.Event] = append(subscribers[trigger.Event], stageName)
+			if trigger.kind == "omnigrex_event" {
+				subscribers[trigger.event] = append(subscribers[trigger.event], stageName)
 			}
 		}
 		if err := stageKinds[stage.kind].validate(stage); err != nil {
@@ -218,17 +218,17 @@ func (definition Definition) Stage(name string) (Stage, bool) {
 	return stage.clone(), found
 }
 
-// StageNames returns the Stage names, sorted.
-func (definition Definition) StageNames() []string {
+// stageNames returns the Stage names, sorted.
+func (definition Definition) stageNames() []string {
 	return slices.Sorted(maps.Keys(definition.stages))
 }
 
 // Activated returns the Stage that an emitted event activates, if any.
 func (definition Definition) Activated(event string) (Stage, bool) {
-	for _, name := range definition.StageNames() {
+	for _, name := range definition.stageNames() {
 		stage := definition.stages[name]
-		if slices.ContainsFunc(stage.triggers, func(trigger Trigger) bool {
-			return trigger.Kind == "omnigrex_event" && trigger.Event == event
+		if slices.ContainsFunc(stage.triggers, func(trigger stageTrigger) bool {
+			return trigger.kind == "omnigrex_event" && trigger.event == event
 		}) {
 			return stage.clone(), true
 		}
@@ -245,9 +245,6 @@ func (stage Stage) clone() Stage {
 
 // Name is the Stage name.
 func (stage Stage) Name() string { return stage.name }
-
-// Kind is the Stage kind.
-func (stage Stage) Kind() string { return stage.kind }
 
 // Profile is the Agent Profile an agent Stage binds (Q19).
 func (stage Stage) Profile() string { return stage.profile }
@@ -267,17 +264,6 @@ func (stage Stage) Outcomes() []Outcome {
 		outcomes = append(outcomes, stage.outcomes[name])
 	}
 	return outcomes
-}
-
-// DeclarableBy reports whether a Turn of Role actor may declare at least one
-// outcome of the Stage (Q18).
-func (stage Stage) DeclarableBy(actor role.ID) bool {
-	for _, outcome := range stage.outcomes {
-		if outcomeKinds[outcome.Kind].declarableBy(actor) {
-			return true
-		}
-	}
-	return false
 }
 
 // Declaration is a declared outcome that the Stage accepted.

@@ -19,13 +19,13 @@ const (
 type inputSource struct {
 	// providedBy reports whether every one of a Stage's triggers provides the
 	// input, so that no activation of the Stage lacks it (Q17).
-	providedBy func(triggers []Trigger) bool
+	providedBy func(triggers []stageTrigger) bool
 }
 
 var inputSources = map[string]inputSource{
-	InputIssue: {providedBy: func([]Trigger) bool { return true }},
-	InputChangeProposal: {providedBy: func(triggers []Trigger) bool {
-		return !slices.ContainsFunc(triggers, func(trigger Trigger) bool { return !trigger.changeProposal })
+	InputIssue: {providedBy: func([]stageTrigger) bool { return true }},
+	InputChangeProposal: {providedBy: func(triggers []stageTrigger) bool {
+		return !slices.ContainsFunc(triggers, func(trigger stageTrigger) bool { return !trigger.changeProposal })
 	}},
 }
 

@@ -36,14 +36,14 @@ func init() {
 				"type":        "string", "pattern": eventName.String(), "maxLength": 128,
 			}
 		},
-		decode: func(value any) Trigger {
+		decode: func(value any) stageTrigger {
 			event := value.(string)
-			return Trigger{Kind: "omnigrex_event", Event: event, changeProposal: builtinEvents[event].changeProposal}
+			return stageTrigger{kind: "omnigrex_event", event: event, changeProposal: builtinEvents[event].changeProposal}
 		},
-		encode: func(trigger Trigger) any { return trigger.Event },
-		validate: func(trigger Trigger) error {
-			if _, builtin := builtinEvents[trigger.Event]; !builtin {
-				return fmt.Errorf("no Stage or built-in emits the event %s", trigger.Event)
+		encode: func(trigger stageTrigger) any { return trigger.event },
+		validate: func(trigger stageTrigger) error {
+			if _, builtin := builtinEvents[trigger.event]; !builtin {
+				return fmt.Errorf("no Stage or built-in emits the event %s", trigger.event)
 			}
 			return nil
 		},

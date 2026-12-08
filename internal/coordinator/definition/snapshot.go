@@ -22,20 +22,15 @@ type Snapshot struct {
 // Snapshot returns the canonical snapshot of the Definition loaded from
 // sourceCommit, an exact lowercase commit SHA.
 func (definition Definition) Snapshot(sourceCommit string) (Snapshot, error) {
-	if !ValidCommitSHA(sourceCommit) {
+	if !validCommitSHA(sourceCommit) {
 		return Snapshot{}, ErrInvalidCommitSHA
 	}
 	canonical, err := definition.canonical()
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return Snapshot{SourceCommit: sourceCommit, Canonical: canonical, Hash: ContentHash(canonical)}, nil
-}
-
-// ContentHash is the lowercase hex SHA-256 that addresses snapshot content.
-func ContentHash(canonical []byte) string {
 	digest := sha256.Sum256(canonical)
-	return hex.EncodeToString(digest[:])
+	return Snapshot{SourceCommit: sourceCommit, Canonical: canonical, Hash: hex.EncodeToString(digest[:])}, nil
 }
 
 // canonical is the compact JSON of the Definition with sorted members and
@@ -47,7 +42,7 @@ func (definition Definition) canonical() ([]byte, error) {
 		members["kind"] = stage.kind
 		triggers := make([]any, 0, len(stage.triggers))
 		for _, trigger := range stage.triggers {
-			triggers = append(triggers, map[string]any{trigger.Kind: triggerKinds[trigger.Kind].encode(trigger)})
+			triggers = append(triggers, map[string]any{trigger.kind: triggerKinds[trigger.kind].encode(trigger)})
 		}
 		members["triggers"] = triggers
 		outcomes := map[string]any{}
@@ -89,9 +84,9 @@ func restore(canonical []byte) (Definition, error) {
 	return fromDocument(name, document)
 }
 
-// ValidCommitSHA reports whether value is an exact lowercase 40-character
+// validCommitSHA reports whether value is an exact lowercase 40-character
 // hex commit SHA.
-func ValidCommitSHA(value string) bool {
+func validCommitSHA(value string) bool {
 	if len(value) != 40 {
 		return false
 	}
