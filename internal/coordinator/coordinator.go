@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/agentinstructions"
@@ -110,7 +111,6 @@ type Config struct {
 // Coordinator is the configurable Workflow coordinator.
 type Coordinator struct {
 	config      Config
-	source      definition.Source
 	definitions *definition.Loader
 	profiles    *agentprofile.Loader
 }
@@ -124,7 +124,7 @@ func New(config Config) (*Coordinator, error) {
 		return nil, errors.New("coordinator: the Role catalog and Role Policy are required")
 	case config.GitHub == nil || config.Credential == nil:
 		return nil, errors.New("coordinator: GitHub and its credential are required")
-	case len(config.Apps) == 0 || slices.Contains(config.Apps, ""):
+	case len(config.Apps) == 0 || slices.ContainsFunc(config.Apps, func(app string) bool { return strings.TrimSpace(app) == "" }):
 		return nil, errors.New("coordinator: the bot logins of the Omnigrex Apps are required")
 	case config.Deliveries == nil:
 		return nil, errors.New("coordinator: the webhook deliveries are required")
@@ -135,9 +135,14 @@ func New(config Config) (*Coordinator, error) {
 	case config.RemoteBase.String() == "" || config.Now == nil:
 		return nil, errors.New("coordinator: the Git remote base and clock are required")
 	}
+	apps := make([]string, 0, len(config.Apps))
+	for _, app := range config.Apps {
+		apps = append(apps, strings.TrimSpace(app))
+	}
+	config.Apps = apps
 	source := contentSource{github: config.GitHub}
 	return &Coordinator{
-		config: config, source: source,
+		config:      config,
 		definitions: definition.NewLoader(source, config.Policies),
 		profiles:    agentprofile.NewLoader(source, config.Policies),
 	}, nil

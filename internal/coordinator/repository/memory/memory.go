@@ -94,7 +94,12 @@ func (items workItems) SaveFenced(ctx context.Context, item repository.WorkItem,
 }
 
 // save stores item; with a fence, only while the fence validates, under the
-// same lock as the write.
+// same lock as the write. Validating the fence under the store's lock is the
+// in-transaction re-check that SaveFenced requires only because this binding
+// is the whole store: the memory execution platform's authority lives in the
+// same process, and no other writer can commit between the check and the
+// write. A durable binding cannot share a lock with the platform and must
+// re-check the authority inside the write's transaction instead.
 func (items workItems) save(ctx context.Context, item repository.WorkItem, fence execution.AuthorityFence) (repository.WorkItem, error) {
 	items.store.mutex.Lock()
 	defer items.store.mutex.Unlock()

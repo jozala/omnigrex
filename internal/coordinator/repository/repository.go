@@ -148,9 +148,13 @@ type WorkItems interface {
 	// that breaks an invariant of the aggregate is ErrInvalid.
 	Save(ctx context.Context, item WorkItem) (WorkItem, error)
 	// SaveFenced is Save while fence, a live Turn execution's authority,
-	// still validates. The fence is validated atomically with the write: a
-	// fence that does not validate stores nothing and its error is
-	// returned, so an execution that lost its authority records nothing.
+	// still holds, so an execution that lost its authority records nothing.
+	// A binding re-checks the authority of fence.Authority() inside the
+	// write's own transaction, against the execution platform's durable
+	// authority state; as execution.AuthorityFence requires, a Validate
+	// call before the write never stands in for that check. An authority
+	// that no longer holds stores nothing, and its error, which wraps
+	// execution.ErrAuthorityLost, is returned.
 	SaveFenced(ctx context.Context, item WorkItem, fence execution.AuthorityFence) (WorkItem, error)
 }
 
