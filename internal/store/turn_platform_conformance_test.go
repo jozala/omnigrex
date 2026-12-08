@@ -151,11 +151,37 @@ func failedTechnical() turnexecution.TechnicalResult {
 	return turnexecution.TechnicalResult{PromptError: turnexecution.PromptErrorFailure, PromptDiagnostic: "prompt failed"}
 }
 
+// conformanceRuntimeCapabilities is the credential-free capability contract
+// a ready Pi runtime reports when it binds its Session.
+const conformanceRuntimeCapabilities = `{"history_replay":true,"session_continuation":true,"state_format":"pi-session/v3"}`
+
+// bindRuntime does what production launch does before any prompt: it
+// reserves the Session's runtime identity and binds the ready runtime,
+// which activates the Session. Mutation admission, its closure, and live
+// result publication need that bound runtime. A replay is a no-op.
+func bindRuntime(t *testing.T, turn turnexecution.Turn) {
+	t.Helper()
+	ctx := context.Background()
+	bound, err := turn.Session(turn.Authority().Key)
+	if err != nil {
+		t.Fatalf("Session() error = %v", err)
+	}
+	reserved, err := bound.ReserveRuntime(ctx)
+	if err != nil {
+		t.Fatalf("ReserveRuntime() error = %v", err)
+	}
+	if _, err := bound.BindRuntime(ctx, agent.Ready{RuntimeSessionID: reserved.RuntimeSessionID, Capabilities: json.RawMessage(conformanceRuntimeCapabilities)}); err != nil {
+		t.Fatalf("BindRuntime() error = %v", err)
+	}
+}
+
 // finishPrompt runs the platform's live finalization barriers of one
-// completed prompt: admission opens, then closes with prompt evidence.
+// completed prompt on a bound runtime: admission opens, then closes with
+// prompt evidence.
 func finishPrompt(t *testing.T, turn turnexecution.Turn) {
 	t.Helper()
 	ctx := context.Background()
+	bindRuntime(t, turn)
 	if err := turn.OpenMutationAdmission(ctx); err != nil {
 		t.Fatalf("OpenMutationAdmission() error = %v", err)
 	}
@@ -411,6 +437,7 @@ func runCancellationConformance(t *testing.T, newHarness platformHarnessFactory)
 		session := harness.NewSession(t)
 		acceptance := submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "count"))
 		turn := claimPlatform(t, harness, "worker-1", 8)
+		bindRuntime(t, turn)
 		if err := turn.OpenMutationAdmission(ctx); err != nil {
 			t.Fatalf("OpenMutationAdmission() error = %v", err)
 		}
@@ -609,6 +636,7 @@ func runTurnExecutionConformance(t *testing.T, newHarness platformHarnessFactory
 		if !claimed {
 			t.Fatal("Claim() found no runnable Turn")
 		}
+		bindRuntime(t, turn)
 		if err := turn.OpenMutationAdmission(ctx); err != nil {
 			t.Fatalf("OpenMutationAdmission() error = %v", err)
 		}
@@ -634,11 +662,41 @@ func runTurnExecutionConformance(t *testing.T, newHarness platformHarnessFactory
 		}
 	})
 
+	t.Run("mutation admission needs a bound runtime", func(t *testing.T) {
+		harness := newHarness(t)
+		session := harness.NewSession(t)
+		submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "count"))
+		turn := claimPlatform(t, harness, "worker-1", 8)
+		// The claimed first Turn's Session is still CREATING: no runtime has
+		// been bound, so nothing may be admitted, closed, or published live.
+		if err := turn.OpenMutationAdmission(ctx); err == nil {
+			t.Fatal("OpenMutationAdmission() succeeded before a runtime was bound")
+		}
+		if err := turn.CloseMutationAdmission(ctx); err == nil {
+			t.Fatal("CloseMutationAdmission() succeeded before a runtime was bound")
+		}
+		if err := turn.CloseMutationAdmissionWithPromptEvidence(ctx, string(agent.Completed), ""); err == nil {
+			t.Fatal("CloseMutationAdmissionWithPromptEvidence() succeeded before a runtime was bound")
+		}
+		if err := turn.PublishResult(ctx, completedTechnical()); err == nil {
+			t.Fatal("PublishResult() succeeded before a runtime was bound")
+		}
+		requireNoDelivery(t, harness, conformanceRoute, "nothing is published before a runtime is bound")
+		// The refusals left the execution's authority intact: once the
+		// runtime is bound, the normal barriers proceed.
+		if err := turn.Validate(ctx); err != nil {
+			t.Fatalf("Validate() after refused admission error = %v, want authority kept", err)
+		}
+		publishPlatform(t, turn)
+		requireDelivery(t, harness, conformanceRoute, "consumer-1", time.Minute)
+	})
+
 	t.Run("publication barriers roll back", func(t *testing.T) {
 		harness := newHarness(t)
 		session := harness.NewSession(t)
 		submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "count"))
 		turn := claimPlatform(t, harness, "worker-1", 8)
+		bindRuntime(t, turn)
 		if err := turn.PublishResult(ctx, completedTechnical()); err == nil {
 			t.Fatal("PublishResult() before mutation admission closed succeeded")
 		}
