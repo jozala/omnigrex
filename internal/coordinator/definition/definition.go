@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
 	"github.com/jozala/omnigrex/internal/role"
 )
 
@@ -206,6 +207,9 @@ func implicitStageKind() string {
 
 // validate applies the semantic rules that the schema does not express.
 func (definition Definition) validate() error {
+	if err := definition.validateLabels(); err != nil {
+		return err
+	}
 	emitters := definition.emitters()
 	subscribers := map[string][]string{}
 	for _, stageName := range definition.stageNames() {
@@ -234,6 +238,81 @@ func (definition Definition) validate() error {
 		}
 	}
 	return nil
+}
+
+// validateLabels checks the labels the Definition names and the events its
+// actions emit. No label is one that Omnigrex owns in every repository
+// (githubsettings.Builtin), two Stages never share a status label, since
+// status labels are mutually exclusive (Q19), and no action emits a built-in
+// event, which only the coordinator emits (Q11). GitHub compares label names
+// without regard to case, and so do these rules.
+func (definition Definition) validateLabels() error {
+	var statusLabels []string
+	for _, stageName := range definition.stageNames() {
+		stage := definition.stages[stageName]
+		if label := stage.statusLabel; label != "" {
+			if slices.ContainsFunc(statusLabels, func(other string) bool { return githubsettings.SameLabel(other, label) }) {
+				return fmt.Errorf("Stage %s: the status label %s is another Stage's", stageName, label)
+			}
+			statusLabels = append(statusLabels, label)
+		}
+		for _, label := range stage.labels() {
+			if githubsettings.Builtin(label) {
+				return fmt.Errorf("Stage %s: the label %s is one that Omnigrex owns", stageName, label)
+			}
+		}
+		for _, actions := range stage.actionLists() {
+			for _, event := range emittedEvents(actions) {
+				if builtinEvents[event] {
+					return fmt.Errorf("Stage %s: an action emits the built-in event %s, which only Omnigrex emits", stageName, event)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// actionLists returns the Stage's on_start hook and its outcomes' actions.
+func (stage Stage) actionLists() [][]Action {
+	lists := [][]Action{stage.onStart}
+	for _, name := range slices.Sorted(maps.Keys(stage.actions)) {
+		lists = append(lists, stage.actions[name])
+	}
+	return lists
+}
+
+// labels returns the labels the Stage names: its status label and the
+// labels of its label actions.
+func (stage Stage) labels() []string {
+	var labels []string
+	if stage.statusLabel != "" {
+		labels = append(labels, stage.statusLabel)
+	}
+	for _, actions := range stage.actionLists() {
+		for _, action := range actions {
+			if action.Kind == ActionLabelAdd || action.Kind == ActionLabelRemove {
+				labels = append(labels, action.Value)
+			}
+		}
+	}
+	return labels
+}
+
+// Labels returns every label the Definition names, sorted and without
+// duplicates: the Stage status labels and the labels of the label actions.
+// The binding checks them against the COMPLETED label of the repository's
+// GitHub settings file, which the Definition alone does not know.
+func (definition Definition) Labels() []string {
+	var labels []string
+	for _, stage := range definition.stages {
+		for _, label := range stage.labels() {
+			if !slices.Contains(labels, label) {
+				labels = append(labels, label)
+			}
+		}
+	}
+	slices.Sort(labels)
+	return labels
 }
 
 // emitter is one action list that emits an event: an outcome's actions, or

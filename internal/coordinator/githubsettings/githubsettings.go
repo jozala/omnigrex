@@ -11,9 +11,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/jozala/omnigrex/internal/github/webhook"
 )
 
 const (
@@ -29,6 +32,38 @@ const (
 	// maxLabelLength is GitHub's limit of a label name, in characters.
 	maxLabelLength = 50
 )
+
+// legacyLabels are the labels of the legacy coordinator that the webhook
+// intake still recognizes.
+var legacyLabels = []string{"omnigrex:run", "omnigrex:plan"}
+
+// SameLabel reports whether two label names name one GitHub label: GitHub
+// compares label names without regard to case.
+func SameLabel(left, right string) bool { return strings.EqualFold(left, right) }
+
+// Builtin reports whether label names a label that Omnigrex itself owns in
+// every repository: a binding label omnigrex:workflow:<name> (Q9), the
+// default COMPLETED label (Q28), or a legacy label omnigrex:run or
+// omnigrex:plan. A repository never configures one of them for another
+// purpose. The COMPLETED label a settings file names instead is Omnigrex's
+// own label of that repository only.
+func Builtin(label string) bool {
+	return bindingLabel(label) || SameLabel(label, DefaultCompletedLabel) || legacyLabel(label)
+}
+
+func bindingLabel(label string) bool {
+	prefix := webhook.WorkflowBindingLabelPrefix
+	return len(label) >= len(prefix) && SameLabel(label[:len(prefix)], prefix)
+}
+
+func legacyLabel(label string) bool {
+	for _, legacy := range legacyLabels {
+		if SameLabel(label, legacy) {
+			return true
+		}
+	}
+	return false
+}
 
 // ErrInvalid reports a settings file that fails validation. Retrying the
 // same commit cannot fix it.
@@ -86,6 +121,9 @@ func parse(content []byte) (Settings, error) {
 		label := *decoded.Labels.Completed
 		if label == "" || !utf8.ValidString(label) || utf8.RuneCountInString(label) > maxLabelLength {
 			return Settings{}, fmt.Errorf("labels.completed must be a label name of 1 to %d characters", maxLabelLength)
+		}
+		if bindingLabel(label) || legacyLabel(label) {
+			return Settings{}, fmt.Errorf("labels.completed %q is another label that Omnigrex owns", label)
 		}
 		settings.CompletedLabel = label
 	}

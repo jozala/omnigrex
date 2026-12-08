@@ -172,10 +172,14 @@ func (coordinator *Coordinator) bind(ctx context.Context, credential string, eve
 	if !found {
 		return coordinator.reject(ctx, credential, event, id, fmt.Sprintf("no Stage of Workflow `%s` is activated by %s.", event.workflow, definition.EventWorkflowStarted))
 	}
-	if _, err := coordinator.settings(ctx, credential, event.repository, set.CommitSHA()); errors.Is(err, githubsettings.ErrInvalid) {
+	settings, err := coordinator.settings(ctx, credential, event.repository, set.CommitSHA())
+	if errors.Is(err, githubsettings.ErrInvalid) {
 		return coordinator.reject(ctx, credential, event, id, "the GitHub settings file of the default branch does not load: "+err.Error())
 	} else if err != nil {
 		return err
+	}
+	if reason, conflict := completedLabelConflict(set, settings); conflict {
+		return coordinator.reject(ctx, credential, event, id, "the Workflow Definitions of the default branch do not load: "+reason)
 	}
 	profile, _ := set.Profile(stage.Profile())
 	snapshot, err := loaded.Snapshot(set.CommitSHA())
@@ -212,6 +216,23 @@ func (coordinator *Coordinator) bind(ctx context.Context, credential string, eve
 	}
 	coordinator.logRefusals(ctx, repository.WorkItem{}, created)
 	return coordinator.drain(ctx, created.ID)
+}
+
+// completedLabelConflict reports a Definition of the set that names the
+// COMPLETED label of the repository's GitHub settings, in any case, as a
+// status label or in a label action: that label is Omnigrex's own label of
+// the repository (Q19, Q28), so such a Definition is invalid there, as any
+// invalid Definition fails the whole load (Q7).
+func completedLabelConflict(set definition.Set, settings githubsettings.Settings) (string, bool) {
+	for _, name := range set.Names() {
+		loaded, _ := set.Definition(name)
+		for _, label := range loaded.Labels() {
+			if githubsettings.SameLabel(label, settings.CompletedLabel) {
+				return fmt.Sprintf("the Workflow `%s` names the label `%s`, which is the COMPLETED label `%s` of %s.", name, label, settings.CompletedLabel, githubsettings.Path), true
+			}
+		}
+	}
+	return "", false
 }
 
 // rebind handles a binding label of an already bound Work Item.
