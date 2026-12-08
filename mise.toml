@@ -34,7 +34,7 @@ run = "sh scripts/go-test.sh -race ./..."
 [tasks.test-integration]
 description = "Run Docker-backed integration tests"
 depends = ["pi-image"]
-run = "sh scripts/go-test.sh -p 1 -race -tags=integration -timeout 30m ./internal/doctor ./internal/runtime/docker ./internal/store ./internal/store/migrations ./internal/deployment ./internal/scenario ./internal/scenario/legacytarget"
+run = "sh scripts/go-test.sh -p 1 -race -tags=integration -timeout 30m ./internal/doctor ./internal/runtime/docker ./internal/store ./internal/store/migrations ./internal/deployment ./internal/scenario"
 
 [tasks.test-compose]
 description = "Run disposable Pi full-stack deployment, persistence, webhook, and readiness gates"
