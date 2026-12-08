@@ -63,7 +63,7 @@ func TestRequestRejectionGatewayConversationAndCorrection(t *testing.T) {
 					t.Fatal(err)
 				}
 				api := &requestRejectionGitHub{}
-				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: gatewayCredentials{}, Publisher: &gatewayPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}})
+				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: gatewayCredentials{}, Policies: mcptest.Policies(), Publisher: &gatewayPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -202,7 +202,7 @@ func TestClarificationRenderPreflightDoesNotClaimQuestionIdentities(t *testing.T
 	}
 	lease := acquireGatewayTurn(t, database, pool, fixture, "preflight-root").Lease
 	api := &requestRejectionGitHub{}
-	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: gatewayCredentials{}, Publisher: &gatewayPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}})
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api, Credentials: gatewayCredentials{}, Policies: mcptest.Policies(), Publisher: &gatewayPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}})
 	if err != nil {
 		t.Fatal(err)
 	}
