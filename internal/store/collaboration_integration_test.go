@@ -556,3 +556,122 @@ func preparedCollaborationInputs(t *testing.T, database *store.Store, ctx contex
 	}
 	return state.Inputs
 }
+
+// TestWorkItemCollaborationHasOneOwnerPerIssue covers the routing invariant
+// of human input: an Issue's collaboration belongs to exactly one owner, so
+// FindCollaborationWorkItem resolves it deterministically. Opening
+// collaboration for a second owner on the same (repository, Issue) conflicts
+// and records nothing, whatever Issue number it claims, while owners race
+// to open it or open it one after another; the first owner's own replay
+// stays a no-op.
+func TestWorkItemCollaborationHasOneOwnerPerIssue(t *testing.T) {
+	databases, pool := openPhaseFiveStores(t, 2)
+	database := databases[0]
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	issue := fixtureWorkItemIssue(971)
+	first := seedAgentSession(t, pool, 971)
+	if err := database.OpenWorkItemCollaboration(ctx, first.owner, issue); err != nil {
+		t.Fatalf("OpenWorkItemCollaboration(first owner) error = %v", err)
+	}
+	second := seedAgentSession(t, pool, 972)
+	renumbered := issue
+	renumbered.IssueNumber++
+	for name, claimed := range map[string]store.WorkItemIssue{"same Issue": issue, "same Issue under another number": renumbered} {
+		if err := database.OpenWorkItemCollaboration(ctx, second.owner, claimed); !errors.Is(err, store.ErrParticipantConfigurationConflict) {
+			t.Fatalf("OpenWorkItemCollaboration(second owner, %s) error = %v, want ErrParticipantConfigurationConflict", name, err)
+		}
+	}
+	if err := database.OpenWorkItemCollaboration(ctx, first.owner, issue); err != nil {
+		t.Fatalf("replayed OpenWorkItemCollaboration(first owner) error = %v", err)
+	}
+	requireOneCollaborationOwner(t, database, pool, ctx, issue, first.owner)
+
+	// Owners racing to open one Issue: exactly one wins, every other one
+	// conflicts, on both Store instances.
+	contested := fixtureWorkItemIssue(973)
+	const racers = 8
+	owners := make([]store.Owner, racers)
+	for i := range owners {
+		owners[i] = seedAgentSession(t, pool, 980+i).owner
+	}
+	errs := make([]error, racers)
+	start := make(chan struct{})
+	var wait sync.WaitGroup
+	for i := range owners {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			<-start
+			errs[i] = databases[i%len(databases)].OpenWorkItemCollaboration(ctx, owners[i], contested)
+		}()
+	}
+	close(start)
+	wait.Wait()
+	winner := -1
+	for i, err := range errs {
+		switch {
+		case err == nil && winner < 0:
+			winner = i
+		case err == nil:
+			t.Fatalf("owners %s and %s both opened collaboration on one Issue", owners[winner].ID, owners[i].ID)
+		case !errors.Is(err, store.ErrParticipantConfigurationConflict):
+			t.Fatalf("racing OpenWorkItemCollaboration(%s) error = %v, want ErrParticipantConfigurationConflict", owners[i].ID, err)
+		}
+	}
+	if winner < 0 {
+		t.Fatal("no racing owner opened the Issue's collaboration")
+	}
+	requireOneCollaborationOwner(t, database, pool, ctx, contested, owners[winner])
+}
+
+// requireOneCollaborationOwner requires that exactly one collaboration row
+// is bound to the Issue, that it is owner's, and that every lookup of the
+// Issue resolves to owner.
+func requireOneCollaborationOwner(t *testing.T, database *store.Store, pool *pgxpool.Pool, ctx context.Context, issue store.WorkItemIssue, owner store.Owner) {
+	t.Helper()
+	var rows int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM work_item_collaboration WHERE repository_id = $1 AND issue_id = $2`,
+		issue.RepositoryID, issue.IssueID).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 {
+		t.Fatalf("collaboration rows bound to Issue %d = %d, want exactly one owner's", issue.IssueID, rows)
+	}
+	for range 5 {
+		found, err := database.FindCollaborationWorkItem(ctx, issue.RepositoryID, issue.IssueID, issue.IssueNumber)
+		if err != nil || found != owner.ID {
+			t.Fatalf("FindCollaborationWorkItem() = (%q, %v), want the one owner %q", found, err, owner.ID)
+		}
+	}
+}
+
+// TestWorkItemCollaborationOwnerIdentityIsUniqueAcrossKinds covers the owner
+// identity rule of collaboration persistence, whose reads are keyed by owner
+// identity: an owner identity already used under one kind cannot open
+// collaboration, or provision a Participant, under another kind. This passes
+// today through the owner lock; it guards the identity that collaboration
+// reads rely on.
+func TestWorkItemCollaborationOwnerIdentityIsUniqueAcrossKinds(t *testing.T) {
+	databases, pool := openPhaseFiveStores(t, 1)
+	database := databases[0]
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	fixture := seedAgentSession(t, pool, 975)
+	if err := database.OpenWorkItemCollaboration(ctx, fixture.owner, fixtureWorkItemIssue(975)); err != nil {
+		t.Fatal(err)
+	}
+	impostor := store.Owner{Kind: "other", ID: fixture.owner.ID}
+	if err := database.OpenWorkItemCollaboration(ctx, impostor, fixtureWorkItemIssue(976)); !errors.Is(err, store.ErrInvalidOwner) {
+		t.Fatalf("OpenWorkItemCollaboration(same identity, another kind) error = %v, want ErrInvalidOwner", err)
+	}
+	if err := database.ProvisionAgentSession(ctx, store.AgentSessionProvision{
+		Owner: impostor, ParticipantID: "49000000-0000-4000-8000-000000009751", SessionID: "49000000-0000-4000-8000-000000009752", Runtime: fixtureRuntimeBinding(),
+	}); !errors.Is(err, store.ErrInvalidOwner) {
+		t.Fatalf("ProvisionAgentSession(same identity, another kind) error = %v, want ErrInvalidOwner", err)
+	}
+	var rows int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM work_item_collaboration WHERE owner_id = $1`, fixture.owner.ID).Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("collaboration rows of owner identity %q = %d (%v), want one", fixture.owner.ID, rows, err)
+	}
+}

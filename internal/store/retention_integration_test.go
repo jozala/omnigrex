@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/retention"
+	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/store"
 )
 
@@ -172,6 +174,89 @@ func TestCancelledRetentionReturnsCreatingSessionWithoutRuntimeIdentity(t *testi
 	collectOwnerParticipants(t, database, ctx, "creating-collector")
 	if !participantDeleted(t, pool, ctx, fixture.assignmentID) || sessionStatus(t, pool, ctx, fixture.sessionID) != string(store.AgentSessionDeleted) {
 		t.Fatal("second generation did not collect the CREATING Session")
+	}
+}
+
+// TestCancelledRetentionReturnsReservedUnboundSessionToCreating covers a
+// Session whose first launch reserved its runtime identity and then failed
+// before the runtime was bound: it keeps runtime_session_id without runtime
+// capabilities. Retention captures it, and cancellation returns it to
+// CREATING, never to ACTIVE, because no runtime was ever bound. The owner
+// can then launch it again: the next Turn reserves the same identity and
+// binds the runtime, which activates the Session.
+func TestCancelledRetentionReturnsReservedUnboundSessionToCreating(t *testing.T) {
+	databases, pool := openPhaseFiveStores(t, 1)
+	database := databases[0]
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	fixture := seedCreatingAgentSession(t, pool, 2126)
+
+	turn, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := acquireFixtureAgentTurn(t, database, pool, ctx, agentTurnExecutionJob(t, pool, ctx, turn), turn.ControlRevision, "reserving-launch", time.Minute, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reserved, err := database.ReserveAgentSessionRuntime(ctx, lease)
+	if err != nil {
+		t.Fatalf("ReserveAgentSessionRuntime() error = %v", err)
+	}
+	// The launch fails before Bind: the execution closes admission and
+	// publishes its pre-launch failure, and the owner consumes it.
+	if err := database.CloseMutationAdmission(ctx, lease); err != nil {
+		t.Fatalf("pre-launch CloseMutationAdmission() error = %v", err)
+	}
+	consumeLiveTurn(t, database, ctx, lease, failedTechnicalResult("the Runtime Process exited before it was ready"))
+	requireReservedUnboundSession(t, pool, ctx, fixture.sessionID, reserved.RuntimeSessionID, store.AgentSessionCreating)
+
+	scheduleRetention(t, database, ctx, fixture.owner, "reserved-unbound", time.Now().Add(time.Hour))
+	if status := sessionStatus(t, pool, ctx, fixture.sessionID); status != string(store.AgentSessionRetained) {
+		t.Fatalf("reserved unbound Session after scheduling = %s, want RETAINED", status)
+	}
+	if err := database.CancelParticipantRetention(ctx, fixture.owner, "reserved-unbound"); err != nil {
+		t.Fatalf("CancelParticipantRetention() of a reserved unbound Session error = %v", err)
+	}
+	requireReservedUnboundSession(t, pool, ctx, fixture.sessionID, reserved.RuntimeSessionID, store.AgentSessionCreating)
+	if generation, jobStatus := retentionGenerationState(t, pool, ctx, fixture.owner); generation != "CANCELLED" || jobStatus != string(store.JobCancelled) {
+		t.Fatalf("cancelled generation = %s, Job %s", generation, jobStatus)
+	}
+
+	// The owner launches the Session again: the same runtime identity is
+	// reserved and the bound runtime activates the Session.
+	next, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec())
+	if err != nil {
+		t.Fatalf("the Session returned to service refused a Turn: %v", err)
+	}
+	relaunch, err := acquireFixtureAgentTurn(t, database, pool, ctx, agentTurnExecutionJob(t, pool, ctx, next), next.ControlRevision, "relaunch", time.Minute, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := database.ReserveAgentSessionRuntime(ctx, relaunch)
+	if err != nil || again.RuntimeSessionID != reserved.RuntimeSessionID {
+		t.Fatalf("relaunch ReserveAgentSessionRuntime() = (%q, %v), want the reserved identity %q", again.RuntimeSessionID, err, reserved.RuntimeSessionID)
+	}
+	if _, err := database.BindAgentSessionRuntime(ctx, relaunch, agent.Ready{RuntimeSessionID: again.RuntimeSessionID, Capabilities: json.RawMessage(`{"history_replay":true,"session_continuation":true,"state_format":"pi-session/v3"}`)}); err != nil {
+		t.Fatalf("relaunch BindAgentSessionRuntime() error = %v", err)
+	}
+	if status := sessionStatus(t, pool, ctx, fixture.sessionID); status != string(store.AgentSessionActive) {
+		t.Fatalf("Session after the relaunch bound its runtime = %s, want ACTIVE", status)
+	}
+}
+
+// requireReservedUnboundSession requires the Session to hold the reserved
+// runtime identity, no runtime capabilities, and status.
+func requireReservedUnboundSession(t *testing.T, pool *pgxpool.Pool, ctx context.Context, sessionID, runtimeSessionID string, status store.AgentSessionStatus) {
+	t.Helper()
+	var current, runtimeID string
+	var unbound bool
+	if err := pool.QueryRow(ctx, `SELECT status, COALESCE(runtime_session_id, ''), runtime_capabilities IS NULL FROM agent_sessions WHERE id = $1`,
+		sessionID).Scan(&current, &runtimeID, &unbound); err != nil {
+		t.Fatal(err)
+	}
+	if current != string(status) || runtimeID != runtimeSessionID || !unbound {
+		t.Fatalf("Session = (%s, runtime %q, unbound %t), want (%s, runtime %q, unbound)", current, runtimeID, unbound, status, runtimeSessionID)
 	}
 }
 
