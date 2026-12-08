@@ -135,7 +135,9 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 		Credential: func(ctx context.Context, _, _ string) (string, error) {
 			return platform.Credential(ctx, scenario.DeveloperApp)
 		},
-		Apps:       []string{scenario.DeveloperApp + "[bot]", scenario.ReviewerApp + "[bot]"},
+		Apps: func(context.Context) ([]string, error) {
+			return []string{scenario.DeveloperApp + "[bot]", scenario.ReviewerApp + "[bot]"}, nil
+		},
 		Deliveries: inbox,
 		Sessions:   platform.Sessions,
 		Turns:      platform.Turns, Results: platform.Results, Route: platform.Route, Gateway: platform.Gateway,

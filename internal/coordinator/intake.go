@@ -117,7 +117,11 @@ func decodeBinding(event webhook.NormalizedEvent) (bindingEvent, error) {
 func (coordinator *Coordinator) applyBinding(ctx context.Context, event bindingEvent) error {
 	// Events of Omnigrex's own Apps never trigger (Q16), whatever
 	// permission GitHub reports for the App.
-	if slices.ContainsFunc(coordinator.config.Apps, func(app string) bool { return strings.EqualFold(app, event.senderLogin) }) {
+	apps, err := coordinator.apps(ctx)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(apps, func(app string) bool { return strings.EqualFold(app, event.senderLogin) }) {
 		return nil
 	}
 	credential, err := coordinator.credential(ctx, event.repository)

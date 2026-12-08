@@ -192,7 +192,7 @@ func newHarness(t *testing.T) *harness {
 		Credential: func(ctx context.Context, _, _ string) (string, error) {
 			return credentials.token(ctx, scenario.DeveloperApp)
 		},
-		Apps:       []string{developerBot, reviewerBot},
+		Apps:       apps(developerBot, reviewerBot),
 		Deliveries: h.deliveries,
 		Sessions:   h.sessions, Turns: h.turns, Results: noResults{}, Route: route, Gateway: h.gateway,
 		Publications: noPublications{}, RemoteBase: remote, Now: time.Now,
@@ -554,25 +554,54 @@ func (h *harness) launch(claimed coordinator.ClaimedTurn) (turnexecution.LaunchH
 }
 
 // C9: the Apps are the coordinator's only defense against its own events
-// triggering when GitHub reports an App as a collaborator. R4: a login of
-// only whitespace names no App.
-func TestNewRequiresTheOmnigrexApps(t *testing.T) {
+// triggering when GitHub reports an App as a collaborator. New rejects a
+// Config without them, and a binding is never applied while they do not
+// resolve to complete logins. R4: a login of only whitespace names no App.
+func TestTheOmnigrexAppsAreRequired(t *testing.T) {
 	h := newHarness(t)
-	for name, apps := range map[string][]string{
-		"no Apps": nil, "empty Apps": {}, "blank App": {""},
-		"whitespace App": {" \t"}, "whitespace App beside the Apps": {developerBot, " ", reviewerBot},
-	} {
-		config := h.config
-		config.Apps = apps
-		if _, err := coordinator.New(config); err == nil {
-			t.Errorf("%s: New() accepted the configuration", name)
-		}
-	}
 	config := h.config
+	config.Apps = nil
+	if _, err := coordinator.New(config); err == nil {
+		t.Error("New() accepted a configuration without Apps")
+	}
+	config = h.config
 	config.Deliveries = nil
 	if _, err := coordinator.New(config); err == nil {
 		t.Error("New() accepted a configuration without Deliveries")
 	}
+	unresolved := func(context.Context) ([]string, error) { return nil, errors.New("GitHub is unavailable") }
+	for name, logins := range map[string]func(context.Context) ([]string, error){
+		"no Apps": apps(), "blank App": apps(""), "whitespace App": apps(" \t"),
+		"whitespace App beside the Apps": apps(developerBot, " ", reviewerBot), "unresolved Apps": unresolved,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.permissions.grantEveryone = true
+			config := h.config
+			config.Apps = logins
+			built, err := coordinator.New(config)
+			if err != nil {
+				t.Fatalf("New() error = %v", err)
+			}
+			h.coordinator = built
+			delivery := h.labelAsUser(h.maintainer, h.openIssue(), "omnigrex:workflow:x")
+			claim := h.claim(delivery)
+			if err := h.complete(claim, h.normalized(delivery), 1); err == nil || errors.Is(err, webhook.ErrPermanent) {
+				t.Errorf("Complete() error = %v, want a retryable failure", err)
+			}
+			if requests := h.turns.submitted(); len(requests) != 0 {
+				t.Errorf("submitted Turn requests = %+v, want none", requests)
+			}
+			if completed := h.deliveries.list(); len(completed) != 0 {
+				t.Errorf("completed deliveries = %q, want none", completed)
+			}
+		})
+	}
+}
+
+// apps resolves to logins.
+func apps(logins ...string) func(context.Context) ([]string, error) {
+	return func(context.Context) ([]string, error) { return slices.Clone(logins), nil }
 }
 
 // T1, Q16: a binding label added by an Omnigrex App is ignored by the
