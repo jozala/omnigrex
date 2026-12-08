@@ -53,7 +53,7 @@ var ErrLegacyMigrationHistory = errors.New("database holds the legacy coordinato
 // version-1 baseline that is not the embedded one is legacy only with the
 // shipped legacy checksum; otherwise it is a changed clean baseline. Beside
 // the legacy schema, any recorded history is legacy, including the pre-squash
-// chain these names do not cover.
+// chain these names do not cover and an emptied history.
 var legacyHistory = map[int64]string{
 	1:  "baseline",
 	2:  "subscription_prompt_evidence",
@@ -233,29 +233,31 @@ func checkHistory(ctx context.Context, source historySource, expected []migratio
 		return fmt.Errorf("read migration history: %w", err)
 	}
 	legacySchema := false
-	if len(history) > 0 {
-		schemaRows, err := source.Query(ctx, legacySchemaSQL)
-		if err != nil {
+	schemaRows, err := source.Query(ctx, legacySchemaSQL)
+	if err != nil {
+		return fmt.Errorf("inspect legacy schema: %w", err)
+	}
+	for schemaRows.Next() {
+		if err := schemaRows.Scan(&legacySchema); err != nil {
+			schemaRows.Close()
 			return fmt.Errorf("inspect legacy schema: %w", err)
 		}
-		for schemaRows.Next() {
-			if err := schemaRows.Scan(&legacySchema); err != nil {
-				schemaRows.Close()
-				return fmt.Errorf("inspect legacy schema: %w", err)
-			}
-		}
-		schemaRows.Close()
-		if err := schemaRows.Err(); err != nil {
-			return fmt.Errorf("inspect legacy schema: %w", err)
-		}
+	}
+	schemaRows.Close()
+	if err := schemaRows.Err(); err != nil {
+		return fmt.Errorf("inspect legacy schema: %w", err)
 	}
 	return compareHistory(history, expected, legacySchema, allowPending)
 }
 
 // compareHistory classifies recorded history against the expected migrations.
-// Any recorded history beside the legacy schema is legacy history.
+// Any recorded history beside the legacy schema is legacy history, even an
+// empty one.
 func compareHistory(history []recordedMigration, expected []migration, legacySchema, allowPending bool) error {
-	if legacySchema && len(history) > 0 {
+	if legacySchema {
+		if len(history) == 0 {
+			return fmt.Errorf("%w (legacy schema with an empty recorded history)", ErrLegacyMigrationHistory)
+		}
 		return fmt.Errorf("%w (recorded %06d_%s.sql)", ErrLegacyMigrationHistory, history[0].version, history[0].name)
 	}
 	for _, entry := range history {
