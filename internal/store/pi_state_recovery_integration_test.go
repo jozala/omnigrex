@@ -17,26 +17,29 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/workflow"
 	mobyclient "github.com/moby/moby/client"
 )
 
+// Phase-two plan section 6.6: the protected-state gate runs on the test
+// coordinator's owner (see pi_workflow_integration_test.go). The source
+// Turn's business outcome is not asserted here; only retained state is.
 func TestPiProtectedStateRecovery(t *testing.T) {
 	f := newPiWorkflowFixture(t, "")
-	prepared := f.prepare(t)
-	participant := prepared.Commit.Participant
+	turn := f.submit(t, "developer", "INITIAL_DEVELOPMENT")
+	participant, err := f.database.GetAgentParticipant(f.ctx, turn.participant.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Offline recovery must fail while the durable writer is admitted, even
 	// before a physical execution exists.
 	if err := f.database.WithStateRecovery(f.ctx, participant.ID, func(execution.StateRef, execution.StateMetadataSource) error { return nil }); !errors.Is(err, execution.ErrConflict) {
 		t.Fatalf("live Turn allowed offline recovery: %v", err)
 	}
-	if processed, err := f.worker.ProcessNext(f.ctx); err != nil || !processed {
-		t.Fatalf("source Pi Turn: %t %v", processed, err)
-	}
-	f.assertState(t, workflow.StateReviewing)
+	f.runTurn(t)
+	f.requireCompleted(t, turn)
 	var archive bytes.Buffer
 	var bound execution.StateRef
-	err := f.database.WithStateRecovery(f.ctx, participant.ID, func(ref execution.StateRef, source execution.StateMetadataSource) error {
+	err = f.database.WithStateRecovery(f.ctx, participant.ID, func(ref execution.StateRef, source execution.StateMetadataSource) error {
 		bound = ref
 		recovery, err := composition.StateRecovery(f.ctx, f.settings, source)
 		if err != nil {
@@ -144,11 +147,7 @@ func TestPiProtectedStateRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	durable, err := f.database.GetAgentSessionForParticipant(f.ctx, participant.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(replacementRoot, "assignment-"+participant.ID, "runtime-state", "sessions", durable.ID, "session.jsonl")); err != nil {
+	if _, err := os.Stat(filepath.Join(replacementRoot, "assignment-"+participant.ID, "runtime-state", "sessions", turn.participant.SessionID, "session.jsonl")); err != nil {
 		t.Fatal(err)
 	}
 	statePath := filepath.Join(f.settings.RuntimeStateRoot, "assignment-"+participant.ID, "runtime-state")

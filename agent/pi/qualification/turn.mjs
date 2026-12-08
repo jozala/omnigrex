@@ -209,8 +209,8 @@ try {
         if (result(7).number !== result(6).number || result(8).head_sha !== result(5).head || result(9).head_sha !== result(5).head || result(10) !== null) throw new Error('post-open observations disagree');
         name='omnigrex_request_review'; args={operation_id:'controlled-handoff',summary:'Validated explicit absence and post-open scoped reads.'};
       }
-    } else if (fault === 'long-blocked') {
-      if (step === 0) { name = 'omnigrex_report_blocked'; args = { operation_id: 'controlled-blocked', reason: 'Controlled prerequisite unavailable', details: 'Synthetic long-Turn blocked completion.' }; }
+    } else if (fault === 'long-idle') {
+      // A long retained transcript without any tool: the source Session of the refresh gate.
     } else if (fault === 'default-branch-refresh') {
       if (!names.includes('omnigrex_refresh_default_branch')) throw new Error('refresh missing from production MCP discovery');
       const check = index => {
@@ -258,7 +258,7 @@ try {
     }
     const paddingCalls = data.messages.slice(userIndex + 1).filter(m => m.role === 'assistant')
       .flatMap(m => m.tool_calls ?? []).filter(t => t.function.name === 'read' && JSON.parse(t.function.arguments).path === longFile);
-    const longMessage = ['', 'long-blocked'].includes(fault) && !name && paddingCalls.length < 6;
+    const longMessage = ['', 'long-idle'].includes(fault) && !name && paddingCalls.length < 6;
     if (longMessage) { name = 'read'; args = { path: longFile }; }
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
     const tool = name ? { id: `controlled-${++requestCount}`, type: 'function', function: { name, arguments: JSON.stringify(args) } } : null;
