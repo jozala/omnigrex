@@ -2,9 +2,10 @@
 
 package store_test
 
-// Human control of Agent Sessions on owner-keyed bindings: a human prompt
-// lease that expired without release fails closed, and control never moves
-// while a human prompt lease is live or its outcome is uncertain.
+// Human control of Agent Sessions on owner-keyed bindings: an owner has at
+// most one human-controlled Session, a human prompt lease that expired
+// without release fails closed, and control never moves while a human prompt
+// lease is live or its outcome is uncertain.
 
 import (
 	"context"
@@ -16,11 +17,51 @@ import (
 	"github.com/jozala/omnigrex/internal/store"
 )
 
+func TestHumanControlIsUniquePerOwner(t *testing.T) {
+	databases, pool := openPhaseFiveStores(t, 1)
+	database := databases[0]
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	fixture, human := prepareHumanControlledSession(t, database, pool, ctx, 93)
+	const participantID = "63000000-0000-4000-8000-000000000093"
+	const sessionID = "64000000-0000-4000-8000-000000000093"
+	if _, err := pool.Exec(ctx, `
+INSERT INTO agent_participants (
+    id, owner_kind, owner_id, runtime_profile_name, runtime_profile_version,
+    runtime_profile_content_sha256, runtime_image_digest, runtime_state_path
+)
+SELECT $2, $3, $4, runtime_profile_name, runtime_profile_version,
+       runtime_profile_content_sha256, runtime_image_digest, $5
+FROM agent_sessions WHERE id = $1`, human.ID, participantID, fixture.owner.Kind, fixture.owner.ID,
+		"assignment-"+participantID+"/runtime-state"); err != nil {
+		t.Fatalf("insert second Agent Participant of the owner: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+INSERT INTO agent_sessions (
+    id, agent_participant_id, session_number, runtime_session_id, runtime_profile_name,
+    runtime_profile_version, runtime_profile_content_sha256, runtime_image_digest, runtime_state_path, status, runtime_capabilities
+)
+SELECT $1::uuid, $2, 1, ($1::uuid)::text, runtime_profile_name, runtime_profile_version,
+       runtime_profile_content_sha256, runtime_image_digest, $3, 'ACTIVE', runtime_capabilities
+FROM agent_sessions WHERE id = $4`,
+		sessionID, participantID, "assignment-"+participantID+"/runtime-state", human.ID); err != nil {
+		t.Fatalf("insert second Agent Session of the owner: %v", err)
+	}
+
+	if _, err := database.TransferAgentSessionControl(ctx, sessionID, 1, store.SessionControlHuman, "human-2"); !errors.Is(err, store.ErrHumanSessionControlActive) {
+		t.Fatalf("second human control transfer error = %v, want ErrHumanSessionControlActive", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE agent_sessions SET control_owner = 'HUMAN' WHERE id = $1`, sessionID); err == nil {
+		t.Fatal("database allowed a second human-controlled Session of one owner")
+	}
+}
+
 func TestHumanPromptAdmissionLeaseEnforcesFencesAndFailsClosedAfterExpiry(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 2)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	human := prepareHumanControlledSession(t, databases[0], pool, ctx, 20)
+	_, human := prepareHumanControlledSession(t, databases[0], pool, ctx, 20)
 
 	if _, err := databases[0].AcquireHumanPromptLease(ctx, human.ID, human.ControlRevision-1, human.RuntimeSessionID, time.Second); !errors.Is(err, store.ErrAgentSessionControlFenceLost) {
 		t.Fatalf("AcquireHumanPromptLease() stale revision error = %v, want ErrAgentSessionControlFenceLost", err)
@@ -82,7 +123,7 @@ func TestHumanPromptAdmissionLeaseEnforcesFencesAndFailsClosedAfterExpiry(t *tes
 
 // prepareHumanControlledSession runs one Turn of a fixture owner's Session to
 // its consumed result and then transfers the Session to human control.
-func prepareHumanControlledSession(t *testing.T, database *store.Store, pool *pgxpool.Pool, ctx context.Context, number int) store.AgentSession {
+func prepareHumanControlledSession(t *testing.T, database *store.Store, pool *pgxpool.Pool, ctx context.Context, number int) (agentFixture, store.AgentSession) {
 	t.Helper()
 	fixture := seedAgentSession(t, pool, number)
 	lease := acquireAndBindFixtureTurn(t, database, pool, ctx, fixture, "human-runtime")
@@ -101,5 +142,5 @@ func prepareHumanControlledSession(t *testing.T, database *store.Store, pool *pg
 	if err != nil {
 		t.Fatalf("TransferAgentSessionControl() to human error = %v", err)
 	}
-	return human
+	return fixture, human
 }
