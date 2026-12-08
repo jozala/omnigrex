@@ -312,13 +312,14 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	configurable, err := coordinator.New(coordinator.Config{
 		Repositories: database.CoordinatorRepositories(), Policies: rolePolicies, Roles: roleCatalog,
 		GitHub: githubServices.api, Credential: developerRepositoryCredentials.RepositoryCredential,
-		Apps:       githubServices.apps.resolve,
-		Deliveries: githubServices.inbox,
-		Sessions:   database.CoordinatorSessions(profiles[0]),
-		Turns:      database.TurnRequests(), Results: database.ResultDeliveries(), Route: coordinator.ResultRoute,
+		ReviewerCredential: reviewerRepositoryCredentials.RepositoryCredential,
+		Apps:               githubServices.apps.resolve,
+		Deliveries:         githubServices.inbox,
+		Sessions:           database.CoordinatorSessions(profiles[0]),
+		Turns:              database.TurnRequests(), Results: database.ResultDeliveries(), Route: coordinator.ResultRoute,
 		Gateway: toolGateway, Publications: database.PublicationTips(), Operator: operatorInstructions,
 		StepBudget: settings.AgentMaxSteps, PathEnvironmentAllowlist: settings.AgentPathEnvironmentAllowlist,
-		RemoteBase: remoteBase, Now: time.Now,
+		RemoteBase: remoteBase, Now: time.Now, Logger: logger,
 	})
 	if err != nil {
 		return fmt.Errorf("configure the configurable coordinator: %w", err)
@@ -490,6 +491,9 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		webhookProcessor.Run,
 		consumeResults(configurable.ConsumeResult, settings.WorkflowEffectPollInterval, settings.WorkflowEffectRetryDelay, func(err error) {
 			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "consume Agent Turn result", "error", err)
+		}),
+		consumeResults(configurable.ProcessEffects, settings.WorkflowEffectPollInterval, settings.WorkflowEffectRetryDelay, func(err error) {
+			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "run Work Item effect", "error", err)
 		}),
 		executionWorker.Run,
 		runtimeStopWorker.Run,

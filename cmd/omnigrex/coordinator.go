@@ -65,9 +65,10 @@ func (apps *appLogins) resolve(ctx context.Context) ([]string, error) {
 	return slices.Clone(logins), nil
 }
 
-// consumeResults runs a result consumer until ctx ends: it consumes the
-// next published result at once, waits idle when none is pending, and
-// reports a failed consumption to onError and retries after retryDelay.
+// consumeResults runs a result consumer or the effect worker until ctx
+// ends: it consumes the next published result or due effect at once, waits
+// idle when none is pending, and reports a failed consumption to onError
+// and retries after retryDelay.
 func consumeResults(consume func(context.Context) (bool, error), idle, retryDelay time.Duration, onError func(error)) func(context.Context) error {
 	return func(ctx context.Context) error {
 		for {
