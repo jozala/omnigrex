@@ -7,9 +7,10 @@ package repositorytest
 //
 //   - D3: human input is admitted for a Participant only when its active
 //     activation runs a Stage that defines a needs_human_input outcome, read
-//     from the Attempt's Definition snapshot, or when it answers the
-//     Participant's open round. Otherwise AdmitHumanInput records no input
-//     and returns an explicit receipt that nothing was queued.
+//     from the Attempt's Definition snapshot. Otherwise AdmitHumanInput
+//     records no input and returns an explicit receipt that nothing was
+//     queued. D8 (round 3) extends the rule to answers and amendments
+//     (collaboration_r3.go).
 //   - C3b: a steer while the Work Item's ACTIVE Attempt has no active
 //     activation gets an explicit rejection receipt and records no input,
 //     in words that fit an Attempt between activations: no Human Handoff
@@ -90,14 +91,6 @@ func runCollaborationRound2(t *testing.T, binding Binding) {
 		receipt := c.admit(t, steer("Check the wording too."))
 		if input := c.input(t, receipt); input.ParticipantID != c.reviewer.Participant || !queued.MatchString(receipt.Feedback) {
 			t.Errorf("steer during review = %+v, receipt %+v, want it queued for the Reviewer", input, receipt)
-		}
-	})
-	t.Run("AnAnswerToTheParticipantsOpenRoundIsAdmittedInAStageThatCannotPause", func(t *testing.T) {
-		c := collaborateOn(t, binding, unpausableDefinition, repository.AttemptActive, "development", true)
-		round := c.ask(t, c.developer, "Should the greeting be in English or in Polish?")
-		receipt := c.admit(t, answer(round, "English."))
-		if input := c.input(t, receipt); input.ParticipantID != c.developer.Participant || input.RoundID != round.ID {
-			t.Errorf("answer to %s = %+v, want it accepted for the Developer", round.Reference, input)
 		}
 	})
 	t.Run("SteeringBetweenActivationsGetsAnExplicitReceipt", func(t *testing.T) {

@@ -444,4 +444,5 @@ func RunCollaboration(t *testing.T, binding Binding) {
 	})
 	runCollaborationAfterHandoff(t, binding)
 	runCollaborationRound2(t, binding)
+	runCollaborationRound3(t, binding)
 }
