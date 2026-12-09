@@ -134,7 +134,9 @@ func (coordinator *Coordinator) claimEffect(ctx context.Context, workItem string
 // with backoff, or FAILED once its tries are exhausted or its failure is
 // permanent (Q14). An effect that FAILED in an active Attempt moves the
 // Attempt to Human Handoff in the same write (Q12); in an Attempt that is
-// already handed off, it stops the queue and causes no second handoff. The
+// already final, the escalation already happened, so it causes no second
+// handoff and the effects after it still run in order. Either way the
+// failure stays recorded and is logged. The
 // Attempt's completion completes the Attempt in the write that records it
 // DONE (Q28). A claim that another drain took over after its lease records
 // nothing.
@@ -181,8 +183,9 @@ func (coordinator *Coordinator) finishEffect(ctx context.Context, workItem strin
 			return fmt.Errorf("record the result of effect %s: %w", claimed.ID, err)
 		}
 		if failed := item.Effects[index]; failed.State == repository.EffectFailed {
-			coordinator.config.Logger.ErrorContext(ctx, "an effect of a Work Item failed for good; no later effect of its queue runs until its Attempt hands off for it",
-				"work_item", workItem, "effect", failed.ID, "kind", failed.Kind, "tries", failed.Tries, "error", failed.LastError)
+			coordinator.config.Logger.ErrorContext(ctx, "an effect of a Work Item failed for good",
+				"work_item", workItem, "attempt", failed.Attempt, "effect", failed.ID, "kind", failed.Kind, "tries", failed.Tries,
+				"error", failed.LastError, "attempt_state", string(stored.Attempts[failed.Attempt-1].State))
 		}
 		coordinator.logChange(ctx, stored, item)
 		return nil

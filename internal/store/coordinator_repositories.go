@@ -560,9 +560,9 @@ func (items coordinatorWorkItems) DueEffects(ctx context.Context, now time.Time,
 		return nil, fmt.Errorf("%w: the limit of due effects must be positive", repository.ErrInvalid)
 	}
 	// A Work Item is due when its next effect is: a PENDING effect, due
-	// and unclaimed, with no earlier effect that has not ended (Q14), where
-	// the FAILED effect an Attempt's Human Handoff names has ended; or when
-	// its projection job is wanted, due, and unclaimed (Q19).
+	// and unclaimed, with no earlier effect that is PENDING or FAILED in an
+	// Attempt that is still active (Q14, WorkItem.Blocking); or when its
+	// projection job is wanted, due, and unclaimed (Q19).
 	rows, err := items.store.pool.Query(ctx, `
 SELECT due.work_item_id
 FROM (
@@ -574,9 +574,9 @@ FROM (
       AND NOT EXISTS (
           SELECT 1 FROM coordinator_effects AS earlier
           WHERE earlier.work_item_id = effect.work_item_id AND earlier."position" < effect."position"
-            AND (earlier.state = 'PENDING' OR earlier.state = 'FAILED' AND NOT EXISTS (
+            AND (earlier.state = 'PENDING' OR earlier.state = 'FAILED' AND EXISTS (
                 SELECT 1 FROM coordinator_attempts AS attempt
-                WHERE attempt.work_item_id = earlier.work_item_id AND attempt.number = earlier.attempt_number AND attempt.handoff_effect_id = earlier.id
+                WHERE attempt.work_item_id = earlier.work_item_id AND attempt.number = earlier.attempt_number AND attempt.state = 'ACTIVE'
             ))
       )
     UNION ALL

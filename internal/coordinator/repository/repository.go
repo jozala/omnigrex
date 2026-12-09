@@ -271,8 +271,10 @@ const (
 	// EffectDone is an effect that took effect.
 	EffectDone EffectState = "DONE"
 	// EffectFailed is an effect whose bounded retries were exhausted, or
-	// whose failure is permanent: no later effect runs until its Attempt
-	// moves to Human Handoff for it.
+	// whose failure is permanent. While its Attempt is active, no later
+	// effect runs until the Attempt moves to Human Handoff for it; once its
+	// Attempt is final, the escalation already happened, so it blocks
+	// nothing and keeps its record (Q14).
 	EffectFailed EffectState = "FAILED"
 	// EffectSkipped is an effect that never ran because its Attempt moved
 	// to Human Handoff after an earlier effect FAILED: the handoff ends the
@@ -286,11 +288,13 @@ const (
 // Turn submission. ID is its deterministic idempotency key. Kind and Value
 // say what it does; Attempt and Activation, which part of the Workflow it
 // belongs to. Effects run strictly in queue order, so an effect never takes
-// effect before every earlier one did; only the effects SKIPPED by the
-// Human Handoff of a FAILED effect before them never take effect. Tries counts the claims of the
-// effect; a claim holds until ClaimedUntil, and a retry is due at NotBefore.
-// LastError is the cause of the latest failed try, and FinishedAt the time
-// the effect ended DONE, FAILED, or SKIPPED.
+// effect before every earlier one ended, and never while an earlier effect
+// FAILED in an active Attempt (Blocking); only the effects SKIPPED by the
+// Human Handoff of a FAILED effect before them never take effect. Tries
+// counts the claims of the effect; a claim holds until ClaimedUntil, and a
+// retry is due at NotBefore. LastError is the cause of the latest failed
+// try, and FinishedAt the time the effect ended DONE or FAILED; a SKIPPED
+// effect never ran and has none.
 type Effect struct {
 	ID           string
 	Attempt      int
@@ -361,17 +365,18 @@ type WorkItems interface {
 	SaveFenced(ctx context.Context, item WorkItem, fence execution.AuthorityFence) (WorkItem, error)
 	// DueEffects returns, oldest first by DueAt and at most limit, the IDs
 	// of the Work Items whose next effect or projection job is due at now
-	// (DueAt). A next effect that FAILED is never due.
+	// (DueAt). A next effect that FAILED, and so blocks the queue, is never
+	// due.
 	DueEffects(ctx context.Context, now time.Time, limit int) ([]string, error)
 }
 
 // NextEffect returns the index of the first effect of the queue that has
 // not ended, if any: the first PENDING effect, or a FAILED one that blocks
-// the queue. DONE and SKIPPED effects have ended, and so has the FAILED
-// effect for which its Attempt moved to Human Handoff.
+// the queue (Blocking). DONE and SKIPPED effects have ended, and so has a
+// FAILED effect of a final Attempt.
 func (item WorkItem) NextEffect() (int, bool) {
 	index := slices.IndexFunc(item.Effects, func(effect Effect) bool {
-		return effect.State == EffectPending || effect.State == EffectFailed && !item.HandedOff(effect)
+		return effect.State == EffectPending || item.Blocking(effect)
 	})
 	return index, index >= 0
 }
@@ -402,6 +407,17 @@ func (item WorkItem) Participant(profile string) (Participant, bool) {
 		return Participant{}, false
 	}
 	return item.Participants[index], true
+}
+
+// Blocking reports whether effect FAILED in an Attempt that is still
+// active, so that no later effect runs until the Attempt moves to Human
+// Handoff for it (Q14). A FAILED effect of a completed or handed-off
+// Attempt blocks nothing: the escalation already happened, whether the
+// effect caused it or failed after it, such as an outcome action queued
+// before a handoff or a failing hook action.
+func (item WorkItem) Blocking(effect Effect) bool {
+	return effect.State == EffectFailed && effect.Attempt >= 1 && effect.Attempt <= len(item.Attempts) &&
+		item.Attempts[effect.Attempt-1].State == AttemptActive
 }
 
 // HandedOff reports whether effect is the FAILED effect for which its
@@ -718,13 +734,14 @@ func validateEvents(stored *WorkItem, next WorkItem) error {
 }
 
 // validateEffects checks the effect queue: unique IDs, known states, strict
-// order, so no effect ends after one that has not taken effect, apart from
-// the effects SKIPPED right after the FAILED effect of a Human Handoff, and
-// append-only effects of which an ended one never changes.
+// order, so no effect ends after one that is PENDING or blocks the queue
+// (Blocking), the effects SKIPPED only right after the FAILED effect of a
+// Human Handoff, and append-only effects of which an ended one never
+// changes.
 func validateEffects(stored *WorkItem, next WorkItem) error {
 	ids := map[string]bool{}
-	// open is an earlier effect that has not taken effect; skippable, the
-	// run right after the FAILED effect of a Human Handoff.
+	// open is an earlier effect that has not ended or blocks the queue;
+	// skippable, the run right after the FAILED effect of a Human Handoff.
 	open, skippable := false, false
 	for _, effect := range next.Effects {
 		if effect.ID == "" || effect.Kind == "" || ids[effect.ID] {
@@ -744,8 +761,7 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 			if open {
 				return invalid("an effect never ends before an earlier effect took effect")
 			}
-			handedOff := next.HandedOff(effect)
-			open, skippable = effect.State == EffectFailed && !handedOff, handedOff
+			open, skippable = next.Blocking(effect), next.HandedOff(effect)
 		case EffectPending:
 			open, skippable = true, false
 		default:

@@ -47,6 +47,7 @@ The binding and the result consumption run the projection and the effects they q
 Each Stage has an activation budget per Attempt, `max_activations_per_attempt`, 1 by default; an event that would activate a Stage past it records its refusal and moves the Attempt to Human Handoff.
 Human Handoff is a final Attempt state with an immutable record of its cause: an exhausted limit, an effect that failed for good, or an activation that ended without a declared outcome, classified from the Turn's technical result.
 A failed effect skips the effects queued after it, and the Stage's `on_limit_exhausted` hook and the Workflow's `on_handoff` hook then run once each.
+An effect that fails once its Attempt is already in Human Handoff stays recorded and logged but blocks nothing, so the hooks and any later Attempt's effects still run in order.
 The Reviewer is a second Participant of the Work Item, works on the Work Item's persisted Change Proposal at the head its triggering event carries, and its `review_approved` or `review_changes_requested` evidence is observed through the Reviewer App's credential, counting only reviews submitted after the activation started.
 A Stage that reuses the Developer Profile, such as `review_fix`, continues in the Developer's Agent Session, and the result consumption acknowledges a result before it submits the next Turn, so the Session is never busy with it.
 A Turn submission freezes the Role Policy grant on its activation, so a retry requests the same grant.
