@@ -379,6 +379,7 @@ func (connection *connection) Prompt(ctx context.Context, prompt string, _ agent
 		return agent.Outcome{Status: agent.Unknown}, scripted.fail(err)
 	}
 	turn := Turn{Profile: profile, Prompt: prompt}
+	scripted.recordTurn(turn)
 	connection.runtime.setLive(connection.key, true)
 	defer connection.runtime.setLive(connection.key, false)
 	hookContext := context.WithValue(ctx, liveTurnKey{}, liveTurn{runtime: connection.runtime, key: connection.key})
