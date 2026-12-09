@@ -1107,7 +1107,7 @@ func (ports turnPorts) GetCollaborationRecord(ctx context.Context, workflowID, p
 // Participant; the human inputs accepted for the Participant and not yet
 // delivered to it, in acceptance order; and the inputs delivered to it that
 // it has not assessed, or whose latest assessment is uncertain, in delivery
-// order.
+// order. A retired input is neither.
 func (ports turnPorts) ObserveClarification(ctx context.Context) (definition.ClarificationEvidence, error) {
 	coordinator, key := ports.coordinator, ports.fence.Authority().Key
 	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, ports.turn.WorkItem)
@@ -1135,7 +1135,9 @@ func (ports turnPorts) ObserveClarification(ctx context.Context) (definition.Cla
 		evidence.Requests = append(evidence.Requests, definition.ClarificationRequest{Reference: round.Reference, Published: round.Published, Answered: answered})
 	}
 	for _, input := range state.Inputs {
-		if input.ParticipantID != key.AssignmentID {
+		// A retired input never reaches a Turn (collaboration.State.Retire),
+		// so it waits for no delivery or assessment (V7 r3 P6).
+		if input.ParticipantID != key.AssignmentID || input.Retired {
 			continue
 		}
 		if input.DeliveredTo == "" {

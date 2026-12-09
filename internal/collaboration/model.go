@@ -113,7 +113,20 @@ type Input struct {
 	// assignment from successful delivery when contents are omitted from the envelope.
 	DeliveredTo     string `json:"delivered_to,omitempty"`
 	DeliveryPending bool   `json:"delivery_pending,omitempty"`
+	// Retired records that the input was admitted for a round that retired
+	// before any Turn received it (Retire): it is never delivered, so an
+	// answer to an earlier Attempt's question never reaches a Turn of a
+	// later Attempt.
+	Retired bool `json:"retired,omitempty"`
 }
+
+// Undelivered reports whether the input waits for delivery to the next Turn
+// of its Participant: no Turn received it, or its frozen Turn has not read
+// it yet, and it did not retire.
+func (in Input) Undelivered() bool {
+	return !in.Retired && (in.DeliveredTo == "" || in.DeliveryPending)
+}
+
 type Receipt struct {
 	// Attempt ownership is separate from the immutable artifact. Only a proven
 	// rejection releases that attempt; uncertainty never permits another POST.
@@ -433,8 +446,10 @@ func (s *State) answerableElsewhere(running string) bool {
 // a new Attempt after an earlier one ended: the earlier Attempt's questions
 // end with it, so no round of it is current or answerable any more, and a
 // Participant of the new Attempt asks afresh, with question identities of
-// its own. The rounds keep their history. It reports whether it retired any
-// round.
+// its own. The input admitted for a round, an answer or an amendment of
+// one, that no Turn received yet retires with it, so it never reaches a
+// Turn of the new Attempt (V7 r3 P6). The rounds and inputs keep their
+// history. It reports whether it retired any round or input.
 func (s *State) Retire() bool {
 	retired := false
 	for index := range s.Rounds {
@@ -442,12 +457,17 @@ func (s *State) Retire() bool {
 			s.Rounds[index].Retired, retired = true, true
 		}
 	}
+	for index := range s.Inputs {
+		if input := &s.Inputs[index]; input.RoundID != "" && input.Undelivered() {
+			input.Retired, retired = true, true
+		}
+	}
 	return retired
 }
 
 func (s *State) Pending(participant string) bool {
 	for _, input := range s.Inputs {
-		if input.ParticipantID == participant && (input.DeliveredTo == "" || input.DeliveryPending) {
+		if input.ParticipantID == participant && input.Undelivered() {
 			return true
 		}
 	}
@@ -471,7 +491,7 @@ func (s *State) Prepare(participant, turn string) []Input {
 	s.Preparations = append(s.Preparations, Preparation{ParticipantID: participant, TurnID: turn})
 	for i := range s.Inputs {
 		input := &s.Inputs[i]
-		if input.ParticipantID == participant && (input.DeliveredTo == "" || input.DeliveryPending) {
+		if input.ParticipantID == participant && input.Undelivered() {
 			input.DeliveredTo = turn
 			input.DeliveryPending = false
 			batch = append(batch, *input)

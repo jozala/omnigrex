@@ -820,8 +820,9 @@ func decodeRequiredChecks(encoded []byte, checks *repository.ChecksEvaluation) e
 
 // Answered reads the Work Items one of whose activations is Resumable, an
 // ACTIVE activation of the ACTIVE Attempt that waits, while the Work Item's
-// collaboration holds pending human input, not yet delivered to a Turn, for
-// the activation's Participant.
+// collaboration holds pending human input, not yet delivered to a Turn and
+// not retired (collaboration.Input.Undelivered), for the activation's
+// Participant.
 func (items coordinatorWorkItems) Answered(ctx context.Context, limit int) ([]string, error) {
 	if limit <= 0 {
 		return nil, fmt.Errorf("%w: the limit of answered Work Items must be positive", repository.ErrInvalid)
@@ -840,6 +841,7 @@ WHERE wait.continuation_turn_request_id IS NULL AND NOT wait.closed
       SELECT 1 FROM jsonb_array_elements(collaboration.state->'inputs') AS input
       WHERE input->>'participant_id' = activation.participant_id
         AND (COALESCE(input->>'delivered_to', '') = '' OR COALESCE((input->>'delivery_pending')::boolean, false))
+        AND NOT COALESCE((input->>'retired')::boolean, false)
   )
 ORDER BY wait.work_item_id
 LIMIT $2`, coordinator.OwnerKind, limit)
