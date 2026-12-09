@@ -259,14 +259,17 @@ type Server struct {
 	commitCount   int
 	// merges are the test merge commits of open Pull Requests by SHA, with
 	// their base and head parents.
-	merges     map[string][2]string
-	branches   map[string]string
-	checkRuns  []*checkRun
-	mutations  []Mutation
-	deliveries []Delivery
-	delivered  int
-	receiver   http.Handler
-	faults     []*injectedFault
+	merges   map[string][2]string
+	branches map[string]string
+	// protections are the required status checks of the protected
+	// branches by name.
+	protections map[string][]RequiredCheck
+	checkRuns   []*checkRun
+	mutations   []Mutation
+	deliveries  []Delivery
+	delivered   int
+	receiver    http.Handler
+	faults      []*injectedFault
 }
 
 // New validates config, records the initial default-branch commit, and starts
@@ -286,6 +289,7 @@ func New(config Config) (*Server, error) {
 		defaultBranch: config.DefaultBranch, secret: slices.Clone(config.WebhookSecret), now: config.Now,
 		accounts: map[string]*account{}, tokens: map[string]*token{},
 		items: map[int]*item{}, commits: map[string]*commit{}, merges: map[string][2]string{}, branches: map[string]string{},
+		protections: map[string][]RequiredCheck{},
 	}
 	for _, app := range config.Apps {
 		if !validName(app.Slug) || app.ID <= 0 || app.InstallationID <= 0 {

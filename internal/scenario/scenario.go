@@ -386,6 +386,14 @@ func (run *Run) SetCheckRun(headSHA, name, status, conclusion string) {
 	}
 }
 
+// ProtectBranch protects branch with exactly the required status checks.
+func (run *Run) ProtectBranch(branch string, required ...fakegithub.RequiredCheck) {
+	run.t.Helper()
+	if err := run.github.ProtectBranch(branch, required...); err != nil {
+		run.t.Fatalf("scenario: protect branch: %v", err)
+	}
+}
+
 // Script queues the intents of the next Turn of profile.
 func (run *Run) Script(profile string, intents ...scriptedagent.Intent) {
 	run.t.Helper()

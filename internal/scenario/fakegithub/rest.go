@@ -232,7 +232,13 @@ func (server *Server) route(call *request, rest []string) (int, any, *apiError) 
 		if !found {
 			return 0, nil, failure(http.StatusNotFound, "Branch not found")
 		}
-		return ok(map[string]any{"name": rest[1], "commit": map[string]any{"sha": head, "url": server.apiURL("/commits/" + head)}, "protected": false})
+		_, protected := server.protections[rest[1]]
+		return ok(map[string]any{"name": rest[1], "commit": map[string]any{"sha": head, "url": server.apiURL("/commits/" + head)}, "protected": protected})
+	case len(rest) == 3 && rest[0] == "branches" && rest[2] == "protection" && get:
+		return server.branchProtection(rest[1])
+	case len(rest) == 3 && rest[0] == "rules" && rest[1] == "branches" && get:
+		// The repository has no rulesets, so no branch has effective rules.
+		return ok([]any{})
 	case len(rest) >= 2 && rest[0] == "contents" && get:
 		return server.serveContents(strings.Join(rest[1:], "/"), call.query.Get("ref"))
 	case len(rest) == 1 && rest[0] == "labels" && get:

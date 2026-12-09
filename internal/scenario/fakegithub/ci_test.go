@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
@@ -137,5 +138,53 @@ func TestPublisherObservesRemoteBranchesAndRefusesUnmodeledRecovery(t *testing.T
 	}
 	if err := publisher.PrepareRecoveredPublication(ctx, "assignment", remote, fixture.token, head); !errors.Is(err, fakegithub.ErrNotModeled) {
 		t.Errorf("PrepareRecoveredPublication() error = %v, want ErrNotModeled", err)
+	}
+}
+
+// The real client's required-CI discovery reads the fake's branch
+// protection: an unprotected default branch requires nothing, a protected
+// one exactly its required status checks with their producer App, and the
+// repository has no rulesets. Protection is configuration, not a mutation.
+func TestBranchProtectionServesTheRequiredStatusChecks(t *testing.T) {
+	fixture := newFixture(t)
+	ctx := context.Background()
+	head := fixture.fake.DefaultBranchHead()
+	mutations := len(fixture.fake.Mutations())
+	discover := func() githubapi.CIInventory {
+		t.Helper()
+		inventory := fixture.client.DiscoverRequiredCI(ctx, fixture.token, owner, repository, "main")
+		if inventory.Availability != githubapi.CIAvailable || len(inventory.Failures) != 0 || len(inventory.Unresolved) != 0 || inventory.BranchSHA != head {
+			t.Fatalf("DiscoverRequiredCI() = %+v, want an available inventory of %s", inventory, head)
+		}
+		return inventory
+	}
+
+	if inventory := discover(); len(inventory.Requirements) != 0 {
+		t.Errorf("requirements of the unprotected branch = %+v, want none", inventory.Requirements)
+	}
+	fixture.must(fixture.fake.ProtectBranch("main", fakegithub.RequiredCheck{Context: "ci", AppID: 15368}, fakegithub.RequiredCheck{Context: "e2e"}))
+	want := []githubapi.CIRequirement{{Context: "ci", AppID: 15368, Source: "classic"}, {Context: "e2e", Source: "classic"}}
+	if inventory := discover(); !slices.Equal(inventory.Requirements, want) {
+		t.Errorf("requirements of the protected branch = %+v, want %+v", inventory.Requirements, want)
+	}
+	fixture.must(fixture.fake.ProtectBranch("main"))
+	if inventory := discover(); len(inventory.Requirements) != 0 {
+		t.Errorf("requirements of a branch protected without required checks = %+v, want none", inventory.Requirements)
+	}
+
+	for name, required := range map[string][]fakegithub.RequiredCheck{
+		"a blank context":     {{Context: " "}},
+		"a duplicate context": {{Context: "ci"}, {Context: "ci", AppID: 15368}},
+		"a negative App":      {{Context: "ci", AppID: -1}},
+	} {
+		if err := fixture.fake.ProtectBranch("main", required...); err == nil {
+			t.Errorf("ProtectBranch() with %s succeeded", name)
+		}
+	}
+	if err := fixture.fake.ProtectBranch("missing", fakegithub.RequiredCheck{Context: "ci"}); err == nil {
+		t.Error("ProtectBranch() of a missing branch succeeded")
+	}
+	if got := len(fixture.fake.Mutations()); got != mutations {
+		t.Errorf("mutations = %d after protecting the branch, want %d", got, mutations)
 	}
 }

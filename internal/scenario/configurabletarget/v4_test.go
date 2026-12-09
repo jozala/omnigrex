@@ -43,6 +43,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
@@ -636,6 +637,81 @@ func TestTimedOutRoutesThroughItsOutcome(t *testing.T) {
 		}
 		if !slices.Equal(outcomes, []string{"timed_out", "passed"}) {
 			t.Errorf("ci outcomes = %q, want timed_out, then passed", outcomes)
+		}
+	})
+}
+
+// requiredChecks makes the ci Stage of v4Workflow select the required status
+// checks of the default branch instead of naming its checks (V4 decision 9).
+const requiredChecks = "    checks: required\n"
+
+// requiredRun starts a run of the CI gate with checks: required on a default
+// branch that requires the checks ci and e2e: the Change Proposal is
+// published and ci polls it.
+func requiredRun(t *testing.T, target newTarget) *scenario.Run {
+	t.Helper()
+	required := v4Replace(t, v4Workflow, "    checks:\n      - name: ci\n", requiredChecks)
+	run, maintainer, issue := v2Run(t, target, v3Files(required))
+	run.ProtectBranch("main", fakegithub.RequiredCheck{Context: baseline.CheckName}, fakegithub.RequiredCheck{Context: "e2e"})
+	scriptProposal(run)
+	run.AddLabel(maintainer, issue, bindingLabelX)
+	run.Step()
+	return run
+}
+
+// checks: required selects exactly the required status checks of the
+// default branch's protection, read by the coordinator at each poll (Q10):
+// every one of them must pass, and a check the protection does not require
+// neither fails the gate nor holds it.
+func TestRequiredChecksSelectExactlyTheProtectedChecks(t *testing.T) {
+	onTargets(t, func(t *testing.T, target newTarget) {
+		run := requiredRun(t, target)
+		run.Script(baseline.Reviewer, scriptedagent.Finish(baseline.OutcomeApproved, "CI passed and the greeting is right."))
+		run.SetCheckRun(proposalHead(t, run), "e2e", "in_progress", "")
+		run.SetCheckRun(proposalHead(t, run), "lint", "completed", "failure")
+		reportCheck(t, run, baseline.CheckName, "completed", "success")
+		if stages := admittedStages(run); !slices.Equal(stages, []string{"development"}) {
+			t.Fatalf("admitted Stages while the required check e2e is pending = %q, want only development", stages)
+		}
+		if labels := issueLabelsOf(run); !slices.Contains(labels, waitingForCILabel) {
+			t.Errorf("Issue labels while e2e is pending = %q, want ci's wait label", labels)
+		}
+
+		reportCheck(t, run, "e2e", "completed", "success")
+		if stages := admittedStages(run); !slices.Equal(stages, []string{"development", "review"}) {
+			t.Fatalf("admitted Stages after every required check passed = %q, want review, whatever lint concluded", stages)
+		}
+		if labels := issueLabelsOf(run); !slices.Contains(labels, "omnigrex:pr-ready") {
+			t.Errorf("Issue labels = %q, want COMPLETED", labels)
+		}
+	})
+}
+
+// A failing required status check fails ci, and the ci_fix Turn gets it, and
+// not the failing check the protection does not require, as its event's
+// failing checks.
+func TestAFailingRequiredCheckFailsTheGate(t *testing.T) {
+	onTargets(t, func(t *testing.T, target newTarget) {
+		run := requiredRun(t, target)
+		scriptFixes(run, 1)
+		failed := proposalHead(t, run)
+		run.SetCheckRun(failed, baseline.CheckName, "completed", "success")
+		run.SetCheckRun(failed, "lint", "completed", "failure")
+		reportCheck(t, run, "e2e", "completed", "failure")
+		if stages := admittedStages(run); !slices.Equal(stages, []string{"development", "ci_fix"}) {
+			t.Fatalf("admitted Stages after the required check e2e failed = %q, want ci_fix", stages)
+		}
+		fixes := prompts(run, baseline.Developer)
+		if len(fixes) != 2 {
+			t.Fatalf("Developer prompts = %d, want development and ci_fix", len(fixes))
+		}
+		for _, want := range []string{"Event ci.failed from Stage ci at head " + failed, "after outcome failed", "e2e", "failure"} {
+			if !strings.Contains(fixes[1], want) {
+				t.Errorf("the ci_fix prompt lacks %q:\n%s", want, fixes[1])
+			}
+		}
+		if strings.Contains(fixes[1], "lint") {
+			t.Errorf("the ci_fix prompt names lint, which the protection does not require:\n%s", fixes[1])
 		}
 	})
 }
