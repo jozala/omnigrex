@@ -293,9 +293,10 @@ const (
 // works on, frozen with the request's first submission (HeadRequest) from
 // the Work Item's associated Change Proposal: the activation's Revision for
 // its first request when the request carries one, and otherwise the Change
-// Proposal's head then; "" when the Work Item had no Change Proposal (V5).
-// It changes only with HeadRequest, to the activation's current request (V5
-// r1 D6).
+// Proposal's head then. Without an association it is the head of the Pull
+// Request that the request adopted, and "" when it adopted none (V5 r3 N3,
+// r4 K2). It changes only with HeadRequest, to the activation's current
+// request (V5 r1 D6).
 //
 // Stopping marks an activation that a Human Handoff ended while its Turn
 // was unfinished: the Turn is being stopped, and the mark is cleared once

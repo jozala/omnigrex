@@ -38,10 +38,12 @@ import (
 // resolved when the Turn was requested. Every content the Turn launches with is read
 // from these references at launch; the budget is fixed in the request, so a
 // changed operator fallback never changes an admitted Turn. The intent
-// derives only from the Work Item's durable state and the immutable content
-// of the Attempt's commit, so a submission retried after a restart requests
-// the same Turn: what GitHub may change in the meantime, such as the branches
-// of the Change Proposal, is read at launch.
+// derives from the Work Item's durable state, the immutable content of the
+// Attempt's commit, and the Change Proposal head frozen with the request,
+// so a submission retried after a restart requests the same Turn: what
+// GitHub may change in the meantime, such as the branches of the Change
+// Proposal, is read at launch. Only a Change Proposal that the request
+// adopted is read again on a retry, at the frozen head (freezeGrant).
 type Turn struct {
 	WorkItem   string     `json:"work_item"`
 	Workflow   string     `json:"workflow"`
@@ -247,11 +249,11 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 			}
 		}
 	}
-	grant, head, err := coordinator.freezeGrant(ctx, credential, state.item.ID, state.activation.TurnRequestID, turn, policy.MCPTools)
+	frozen, err := coordinator.freezeGrant(ctx, credential, state.item.ID, state.activation.TurnRequestID, turn, policy.MCPTools)
 	if err != nil {
 		return err
 	}
-	if err := coordinator.turnInputs(ctx, credential, state, head, &turn); err != nil {
+	if err := coordinator.turnInputs(ctx, credential, state, frozen, &turn); err != nil {
 		return err
 	}
 	issue := repository.CollaborationIssue{RepositoryID: reference.Repository.ID, IssueID: reference.Issue.ID, IssueNumber: reference.Issue.Number}
@@ -267,7 +269,7 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 	}
 	_, err = coordinator.config.Turns.Submit(ctx, turnexecution.TurnRequest{
 		ID: state.activation.TurnRequestID, SessionID: participant.SessionID, Intent: intent,
-		Capabilities: grant, Route: coordinator.config.Route,
+		Capabilities: frozen.grant, Route: coordinator.config.Route,
 	})
 	if err != nil {
 		return fmt.Errorf("submit the Turn of activation %s: %w", state.activation.ID, err)
@@ -275,7 +277,18 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 	return nil
 }
 
-// freezeGrant returns the tool grant of an activation's Turn requests: the
+// frozenRequest is what the first submission of a Turn request froze, as
+// every retried submission of the request finds it again: the activation's
+// tool grant, the Change Proposal head the request works on, or "" for
+// none, and, for a Work Item without an association, the Change Proposal
+// that the request adopted at that head (V5 r3 N3, r4 K2).
+type frozenRequest struct {
+	grant   []string
+	head    string
+	adopted *completestage.PullRequest
+}
+
+// freezeGrant returns what an activation's Turn request froze: the tool
 // grant recorded on the activation, or, before its first submission, the
 // Role Policy's tools, which it records first, so that every submission of
 // every Turn request of the activation, its continuations included,
@@ -292,29 +305,48 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 // submission of the same request reuses it. A Change Proposal that is no
 // longer open is worked on by no Turn: the submission fails for good,
 // which hands the Attempt off.
-func (coordinator *Coordinator) freezeGrant(ctx context.Context, credential, workItem, requestID string, turn Turn, tools []string) ([]string, string, error) {
+//
+// A request of a Work Item without an association adopts the one open Pull
+// Request that the Developer App opened from the Work Item's branch with
+// its marker (branchProposals), at its head then, which it freezes as any
+// head, so its scope, its prompt, and open_pr agree (V5 r3 N3, r4 K2). A
+// retried submission reads the adoption's identity again with the frozen
+// head; if it changed in between, the retry is not the accepted request,
+// and the platform refuses it as a conflict, which hands the Attempt off.
+func (coordinator *Coordinator) freezeGrant(ctx context.Context, credential, workItem, requestID string, turn Turn, tools []string) (frozenRequest, error) {
 	for range staleRetries {
 		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
 		if err != nil {
-			return nil, "", fmt.Errorf("read Work Item %s: %w", workItem, err)
+			return frozenRequest{}, fmt.Errorf("read Work Item %s: %w", workItem, err)
 		}
 		recorded := findActivation(&item, turn.Activation)
 		if recorded == nil {
-			return nil, "", fmt.Errorf("work Item %s has no activation %s: %w", workItem, turn.Activation, repository.ErrNotFound)
-		}
-		if recorded.Capabilities != nil && recorded.HeadRequest == requestID {
-			return slices.Clone(recorded.Capabilities), recorded.Head, nil
+			return frozenRequest{}, fmt.Errorf("work Item %s has no activation %s: %w", workItem, turn.Activation, repository.ErrNotFound)
 		}
 		var association completestage.PullRequest
 		if len(item.ChangeProposal) != 0 {
 			if association, err = completestage.DecodePullRequest(item.ChangeProposal); err != nil {
-				return nil, "", err
+				return frozenRequest{}, err
 			}
+		}
+		if recorded.Capabilities != nil && recorded.HeadRequest == requestID {
+			frozen := frozenRequest{grant: slices.Clone(recorded.Capabilities), head: recorded.Head}
+			if association.ID == 0 && recorded.Head != "" {
+				proposals, err := coordinator.branchProposals(ctx, credential, turn.Repository, turn.Issue.Number, workItem)
+				if err != nil {
+					return frozenRequest{}, err
+				}
+				if frozen.adopted = proposals.adoptable; frozen.adopted == nil {
+					return frozenRequest{}, changedProposalError{fmt.Sprintf("The Change Proposal that Turn request %s adopted at head %s is no longer the one open Pull Request of the branch %s.",
+						requestID, recorded.Head, turn.branch())}
+				}
+			}
+			return frozen, nil
 		}
 		if recorded.Capabilities == nil && association.ID != 0 {
 			reviews, err := coordinator.config.GitHub.ListPullRequestReviews(ctx, credential, turn.Repository.Owner, turn.Repository.Name, int(association.Number))
 			if err != nil {
-				return nil, "", fmt.Errorf("read the Change Proposal's reviews: %w", err)
+				return frozenRequest{}, fmt.Errorf("read the Change Proposal's reviews: %w", err)
 			}
 			recorded.ReviewWatermarkProposal = association.ID
 			for _, review := range reviews {
@@ -322,23 +354,32 @@ func (coordinator *Coordinator) freezeGrant(ctx context.Context, credential, wor
 			}
 		}
 		head := ""
+		var adopted *completestage.PullRequest
 		if association.ID != 0 {
 			pullRequest, err := coordinator.changeProposal(ctx, credential, turn.Repository, association.ID, association.Number)
 			if errors.Is(err, errChangeProposalReplaced) {
-				return nil, "", fmt.Errorf("%w: %w", errPermanent, err)
+				return frozenRequest{}, fmt.Errorf("%w: %w", errPermanent, err)
 			} else if err != nil {
-				return nil, "", err
+				return frozenRequest{}, err
 			}
 			if pullRequest.Merged {
-				return nil, "", changedProposalError{fmt.Sprintf("Pull Request #%d was merged.", association.Number)}
+				return frozenRequest{}, changedProposalError{fmt.Sprintf("Pull Request #%d was merged.", association.Number)}
 			}
 			if pullRequest.State != "open" {
-				return nil, "", changedProposalError{fmt.Sprintf("Pull Request #%d was closed.", association.Number)}
+				return frozenRequest{}, changedProposalError{fmt.Sprintf("Pull Request #%d was closed.", association.Number)}
 			}
 			head = pullRequest.Head.SHA
-			if recorded.Capabilities == nil && recorded.Revision != "" {
-				head = recorded.Revision
+		} else {
+			proposals, err := coordinator.branchProposals(ctx, credential, turn.Repository, turn.Issue.Number, workItem)
+			if err != nil {
+				return frozenRequest{}, err
 			}
+			if adopted = proposals.adoptable; adopted != nil {
+				head = proposals.head
+			}
+		}
+		if head != "" && recorded.Capabilities == nil && recorded.Revision != "" {
+			head = recorded.Revision
 		}
 		if recorded.Capabilities == nil {
 			recorded.Capabilities = append([]string{}, tools...)
@@ -347,11 +388,11 @@ func (coordinator *Coordinator) freezeGrant(ctx context.Context, credential, wor
 		if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, item); errors.Is(err, repository.ErrStale) {
 			continue
 		} else if err != nil {
-			return nil, "", fmt.Errorf("record the tool grant of activation %s: %w", turn.Activation, err)
+			return frozenRequest{}, fmt.Errorf("record the tool grant of activation %s: %w", turn.Activation, err)
 		}
-		return slices.Clone(recorded.Capabilities), recorded.Head, nil
+		return frozenRequest{grant: slices.Clone(recorded.Capabilities), head: recorded.Head, adopted: adopted}, nil
 	}
-	return nil, "", fmt.Errorf("record the tool grant of activation %s: %w", turn.Activation, repository.ErrStale)
+	return frozenRequest{}, fmt.Errorf("record the tool grant of activation %s: %w", turn.Activation, repository.ErrStale)
 }
 
 // findActivation returns the activation of any Attempt of item with id, or
@@ -368,24 +409,25 @@ func findActivation(item *repository.WorkItem, id string) *repository.Activation
 }
 
 // turnInputs resolves the triggering event and the Change Proposal of a
-// Turn: the event an action emitted, and the Work Item's Change Proposal at
-// head, the head frozen with the activation's grant, which must still be the
-// Pull Request of the association's identity: a replaced Change Proposal
-// fails the submission for good (Q20). A Stage input that the activation
-// cannot provide fails the submission, except the Change Proposal of a
-// resumed activation, which then works on none (V5 r2 E5). The first Turn
-// of a resumed activation on a new Participant identity receives the Human
-// Handoff record of the interrupted Attempt (decision 8 of the V5 tests).
-func (coordinator *Coordinator) turnInputs(ctx context.Context, credential string, state activationState, head string, turn *Turn) error {
+// Turn: the event an action emitted, and the Change Proposal at the head
+// frozen with the request (frozenRequest): the Work Item's association,
+// which must still be the Pull Request of its identity, since a replaced
+// Change Proposal fails the submission for good (Q20), or else the Change
+// Proposal the request adopted. A Stage input that the activation cannot provide fails the submission,
+// except the Change Proposal of a resumed activation, which then works on
+// none (V5 r2 E5). The first Turn of a resumed activation on a new
+// Participant identity receives the Human Handoff record of the interrupted
+// Attempt (decision 8 of the V5 tests).
+func (coordinator *Coordinator) turnInputs(ctx context.Context, credential string, state activationState, frozen frozenRequest, turn *Turn) error {
 	event, triggered := triggeringEvent(state.item, state.activation.ID)
 	if triggered {
 		turn.Event = &TurnEvent{Name: event.Name, SourceStage: event.SourceStage, Revision: event.Revision, Payload: event.Payload}
 	}
-	revision := head
 	if handoff, fresh := resumedHandoff(state.item, *state.attempt, *state.activation); fresh && state.activation.TurnRequestID == state.activation.ID {
 		turn.Handoff = &TurnHandoff{Attempt: state.attempt.Number - 1, Cause: string(handoff.Cause), Detail: handoff.Detail}
 	}
-	if revision != "" && len(state.item.ChangeProposal) != 0 {
+	switch {
+	case frozen.head != "" && len(state.item.ChangeProposal) != 0:
 		association, err := completestage.DecodePullRequest(state.item.ChangeProposal)
 		if err != nil {
 			return err
@@ -395,19 +437,9 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, credential strin
 		} else if err != nil {
 			return err
 		}
-		turn.ChangeProposal = &TurnChangeProposal{ID: association.ID, Number: association.Number, Head: revision}
-	} else if len(state.item.ChangeProposal) == 0 {
-		// A Turn of a Work Item without an association adopts the one open
-		// Pull Request that the Developer App opened from the Work Item's
-		// branch with its marker, at its head, so its scope and its prompt
-		// agree with what open_pr finds (V5 r3 N3).
-		proposals, err := coordinator.branchProposals(ctx, credential, turn.Repository, turn.Issue.Number, turn.WorkItem)
-		if err != nil {
-			return err
-		}
-		if adopted := proposals.adoptable; adopted != nil {
-			turn.ChangeProposal = &TurnChangeProposal{ID: adopted.ID, Number: adopted.Number, Head: proposals.head}
-		}
+		turn.ChangeProposal = turnChangeProposal(association, frozen.head)
+	case frozen.adopted != nil:
+		turn.ChangeProposal = turnChangeProposal(*frozen.adopted, frozen.head)
 	}
 	for _, input := range turn.Inputs {
 		switch {
@@ -423,6 +455,12 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, credential strin
 		}
 	}
 	return nil
+}
+
+// turnChangeProposal is the Change Proposal of reference that a Turn works
+// on at head.
+func turnChangeProposal(reference completestage.PullRequest, head string) *TurnChangeProposal {
+	return &TurnChangeProposal{ID: reference.ID, Number: reference.Number, Head: head}
 }
 
 // changedProposalError is a permanent failure of a Turn submission whose
