@@ -466,6 +466,7 @@ func RunWorkItems(t *testing.T, binding Binding) {
 	runHandoff(t, binding)
 	runFailedEffectsAfterHandoff(t, binding)
 	runStopLane(t, binding)
+	runStopLaneR4(t, binding)
 }
 
 // runWorkItemInvariants checks that Save rejects every change that breaks an
