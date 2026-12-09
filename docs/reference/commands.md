@@ -102,9 +102,9 @@ Input for any other agent is queued and delivered when that agent next runs on t
 There are no planning commands.
 These commands do not recover Human Handoff; adding `omnigrex:run` does, as [resume](repository-configuration.md#resume-and-reactivation) describes.
 
-A first nonblank line that is exactly `/omnigrex <name>`, with a lowercase name of letters, digits, and inner hyphens of at most 32 characters other than `answer`, `amend`, and `steer`, is a trigger command instead.
-It activates the Stage whose `github_command` trigger names it, when the author's repository role meets the trigger's actor policy, and is otherwise ignored without an acknowledgment; see [Workflow triggers](repository-configuration.md#workflow-triggers).
-Any other `/omnigrex` command line receives feedback that names the supported collaboration commands.
+A first nonblank line that is exactly `/omnigrex <name>`, with a lowercase name of letters, digits, and inner hyphens of at most 32 characters other than `answer`, `amend`, and `steer`, is a trigger command when a Stage of the Work Item's Workflow subscribes to it.
+It activates that Stage when the author's repository role meets the trigger's actor policy, and is otherwise ignored without an acknowledgment; see [Workflow triggers](repository-configuration.md#workflow-triggers).
+Any other `/omnigrex` command line, an unsubscribed `/omnigrex <name>` included, receives feedback that names the supported collaboration commands.
 See [clarification and steering](../users/clarification.md) for partial answers, immutable history, acknowledgment identifiers, rejections, and waiting behavior.
 
 ## Agent collaboration history

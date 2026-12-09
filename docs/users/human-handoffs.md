@@ -10,7 +10,8 @@
 A Work Item in Human Handoff has the label `omnigrex:human-handoff`, or the one the repository's [GitHub settings](../reference/repository-configuration.md#github-settings) name, and runs no Stage.
 After you resolved the cause, add `omnigrex:run` to the Issue; you need at least repository write permission.
 Omnigrex removes `omnigrex:run` and starts a new Attempt on the Workflow Definition currently on the default branch, with fresh budgets, so a corrected Definition takes effect.
-The new Attempt restarts the Stage that stopped, or the Stage whose budget ran out, and continues its agent's Agent Session.
+The new Attempt restarts the Stage that was running or queued when the work stopped, or the Stage whose budget ran out, and continues its agent's Agent Session.
+A handoff stops the Turn that is running; until it has finished, Omnigrex removes `omnigrex:run` with a comment asking you to add it again.
 If retention already deleted that Session, a new agent identity with a fresh Session receives the Handoff explanation instead.
 `omnigrex:run` on a Work Item that is not in Human Handoff is removed and does nothing.
 Labels, `/omnigrex` commands, reviews, and pushes that the Workflow subscribes to start nothing after a handoff unless the Workflow marks them `reactivates: true`; see [Workflow triggers](../reference/repository-configuration.md#workflow-triggers).
