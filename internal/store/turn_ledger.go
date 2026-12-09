@@ -86,6 +86,16 @@ func (ledger *turnLedger) ReserveMutation(ctx context.Context, request mcp.Mutat
 	return publicationRecord(record).MutationReservation, nil
 }
 
+// FindMutation implements mcp.MutationFinder: the existing reservation of the
+// operation by this Turn, which ReserveMutation would return.
+func (ledger *turnLedger) FindMutation(ctx context.Context, request mcp.MutationRequest) (mcp.MutationReservation, bool, error) {
+	record, found, err := ledger.store.FindMutation(ctx, ledger.lease, request.ToolName, request.OperationID)
+	if err != nil || !found {
+		return mcp.MutationReservation{}, false, ledgerError(err)
+	}
+	return publicationRecord(record).MutationReservation, true, nil
+}
+
 // AcknowledgeReplay implements mcp.Ledger. An operation identity belongs to
 // one Turn execution and a Turn has no terminal ancestor, so a replay
 // acknowledgement under live authority is always an operation conflict.

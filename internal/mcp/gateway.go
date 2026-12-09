@@ -919,13 +919,33 @@ func (gateway *Gateway) callMutation(response http.ResponseWriter, request *http
 		if err != nil {
 			observeToolError(operationContext, err)
 			finishCall(true)
-			writeToolError(response, id, callRejectionMessage(err, "mutation planning failed"))
+			writeToolError(response, id, "mutation planning failed")
 			return
 		}
 	}
 	mutation := MutationRequest{
 		OperationID: operationID, ToolName: invocation.Name, Arguments: append(json.RawMessage(nil), invocation.Arguments...),
 		Metadata: invocation.Mutation,
+	}
+	if admitter, ok := capability.(MutationAdmitter); ok {
+		found := false
+		if finder, ok := registration.ledger.(MutationFinder); ok {
+			_, found, err = finder.FindMutation(operationContext, mutation)
+			if err != nil {
+				observeToolError(operationContext, err)
+				finishCall(true)
+				writeToolError(response, id, "mutation was not admitted")
+				return
+			}
+		}
+		if !found {
+			if err := admitter.AdmitMutation(operationContext, cloneInvocation(invocation)); err != nil {
+				observeToolError(operationContext, err)
+				finishCall(true)
+				writeToolError(response, id, callRejectionMessage(err, "mutation was not admitted"))
+				return
+			}
+		}
 	}
 	reservation, err := registration.ledger.ReserveMutation(operationContext, mutation)
 	if err != nil {

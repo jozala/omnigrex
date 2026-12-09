@@ -992,6 +992,25 @@ type MutationReservationRejection struct{ Cause error }
 func (err *MutationReservationRejection) Error() string { return err.Cause.Error() }
 func (err *MutationReservationRejection) Unwrap() error { return err.Cause }
 
+// FindMutation returns the Turn's existing reservation of an operation, which
+// ReserveMutation would return, without admitting one.
+func (store *Store) FindMutation(ctx context.Context, lease AgentTurnLease, toolName, operationID string) (MutationReservation, bool, error) {
+	var reservation MutationReservation
+	found := false
+	err := store.withLockedAgentTurnLease(ctx, lease, "find mutation", func(tx pgx.Tx, turn lockedTurn) error {
+		existing, err := getMutationByOperation(ctx, tx, turn.ID, toolName, operationID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		reservation, found = existing, true
+		return nil
+	})
+	return reservation, found, err
+}
+
 // ReserveMutation allocates a stable operation and monotonic invocation before a side effect.
 func (store *Store) ReserveMutation(ctx context.Context, lease AgentTurnLease, spec MutationSpec) (MutationReservation, error) {
 	request, err := validateMutationSpec(spec)

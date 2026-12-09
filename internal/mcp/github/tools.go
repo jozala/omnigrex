@@ -38,8 +38,10 @@ type ReviewHistoryPorts interface {
 }
 
 // ReviewAdmissionPorts are the optional Ports through which the composing
-// coordinator fences a native review by its own rule before the review is
-// reserved, so a refused review reaches neither the ledger nor GitHub. A
+// coordinator fences a new native review by its own rule before the review
+// is reserved, so a refused review reaches neither the ledger nor GitHub,
+// and an exact retry of a reserved or completed review returns what the
+// ledger recorded (mcp.MutationAdmitter). A
 // refusal is a *mcp.CallRejection with the coordinator's agent-visible
 // message; any other error is a dependency failure. Ports without them
 // apply no such rule.
@@ -126,16 +128,24 @@ func (tool mutationTool) PrepareArguments(invocation mcp.Invocation) (json.RawMe
 	return signPublicationArguments(invocation)
 }
 
-func (tool mutationTool) PlanMutation(ctx context.Context, invocation mcp.Invocation) (mcp.MutationMetadata, error) {
-	if admission, ok := invocation.Ports.(ReviewAdmissionPorts); ok && invocation.Name == mcp.ToolSubmitReview {
-		if err := admission.AdmitReview(ctx); err != nil {
-			var rejection *mcp.CallRejection
-			if errors.As(err, &rejection) && rejection.Message != "" {
-				return mcp.MutationMetadata{}, rejection
-			}
-			return mcp.MutationMetadata{}, mcp.ErrToolDependency
-		}
+// AdmitMutation asks the coordinator to admit a new native review
+// (ReviewAdmissionPorts); every other mutation is admitted.
+func (tool mutationTool) AdmitMutation(ctx context.Context, invocation mcp.Invocation) error {
+	admission, ok := invocation.Ports.(ReviewAdmissionPorts)
+	if !ok || invocation.Name != mcp.ToolSubmitReview {
+		return nil
 	}
+	if err := admission.AdmitReview(ctx); err != nil {
+		var rejection *mcp.CallRejection
+		if errors.As(err, &rejection) && rejection.Message != "" {
+			return rejection
+		}
+		return mcp.ErrToolDependency
+	}
+	return nil
+}
+
+func (tool mutationTool) PlanMutation(ctx context.Context, invocation mcp.Invocation) (mcp.MutationMetadata, error) {
 	invocation.Mutation = gitHubMutationMetadata(invocation.Name, TurnScopeOf(invocation.Scope))
 	return tool.provider.planMutation(ctx, invocation)
 }

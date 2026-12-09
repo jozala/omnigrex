@@ -650,6 +650,23 @@ func (ledger mutationLedger) ReserveMutation(ctx context.Context, request mcp.Mu
 	return reservation, err
 }
 
+// FindMutation implements mcp.MutationFinder through the bound ledger; a
+// ledger without it finds nothing.
+func (ledger mutationLedger) FindMutation(ctx context.Context, request mcp.MutationRequest) (mcp.MutationReservation, bool, error) {
+	var reservation mcp.MutationReservation
+	var found bool
+	err := ledger.bound(func(bound mcp.Ledger) error {
+		finder, ok := bound.(mcp.MutationFinder)
+		if !ok {
+			return nil
+		}
+		var err error
+		reservation, found, err = finder.FindMutation(ctx, request)
+		return err
+	})
+	return reservation, found, err
+}
+
 func (ledger mutationLedger) AcknowledgeReplay(ctx context.Context, id string, request mcp.MutationRequest) error {
 	return ledger.bound(func(bound mcp.Ledger) error { return bound.AcknowledgeReplay(ctx, id, request) })
 }
