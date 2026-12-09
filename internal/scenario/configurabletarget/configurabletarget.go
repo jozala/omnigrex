@@ -251,7 +251,8 @@ func (target *target) Bind(claimed memory.Execution) (turnexecution.TurnApplicat
 // Admission describes an accepted Turn request: the Stage's Agent Profile
 // and its Role, the Stage, and the Stage's inputs in their Definition order:
 // the Issue, the Change Proposal at the head the Turn works on, and the
-// triggering event with its source Stage and revision; then the answers that
+// triggering event with its source Stage and revision, except the Change
+// Proposal of a resumed Turn that works on none; then the answers that
 // a continued Turn's request delivers, by the answering Issue comment.
 func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.Admission, error) {
 	turn, err := coordinator.DecodeTurn(request.Intent)
@@ -267,6 +268,10 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 			admission.Inputs = append(admission.Inputs, scenario.PullRequestInput(int(turn.ChangeProposal.Number), turn.ChangeProposal.Head))
 		case input == definition.InputEvent && turn.Event != nil:
 			admission.Inputs = append(admission.Inputs, scenario.EventInput(turn.Event.Name, turn.Event.SourceStage, turn.Event.Revision))
+		case input == definition.InputChangeProposal:
+			// The coordinator submits a Turn without its Change Proposal
+			// input only for a resume of a Work Item with no open Change
+			// Proposal, which works on none (V5 r2 E5).
 		default:
 			return scenario.Admission{}, fmt.Errorf("the Turn request has no input %s", input)
 		}

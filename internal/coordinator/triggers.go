@@ -270,7 +270,7 @@ func (coordinator *Coordinator) fire(ctx context.Context, credential string, eve
 		}
 		return coordinator.newAttempt(ctx, credential, event, item, resumedStage(*latest), nil)
 	}
-	concerns, err := coordinator.concernsChangeProposal(ctx, credential, item, event)
+	associated, concerns, err := coordinator.concernsChangeProposal(ctx, credential, item, event)
 	if err != nil {
 		return ignored, err
 	}
@@ -279,6 +279,10 @@ func (coordinator *Coordinator) fire(ctx context.Context, credential string, eve
 			"work_item", item.ID, "trigger", event.trigger(), "delivery", event.delivery)
 		return ignored, nil
 	}
+	// A trigger on the Pull Request a resume would adopt records it as the
+	// association in the save of its request, so a later dequeue checks
+	// the request's revision against its head (V5 r2, D12 extension).
+	item.ChangeProposal = associated
 	if latest.State == repository.AttemptActive && completing(item, latest.Number) {
 		// The Attempt completes once its ending outcome's actions took
 		// effect (Q28): a trigger then starts nothing (V3 carry-over 2).
@@ -293,10 +297,25 @@ func (coordinator *Coordinator) fire(ctx context.Context, credential string, eve
 	if err != nil || !allowed {
 		return ignored, err
 	}
+	if queuedRequest(item, event.delivery) {
+		// A redelivery of an occurrence whose request is still queued
+		// leaves its label on the Issue until the request starts or ends
+		// (V5 r1 D9, V5 r2 nit).
+		return ignored, nil
+	}
 	if requested(item, event.delivery) {
 		return consumed, nil
 	}
 	if latest.State != repository.AttemptActive {
+		if subscription.refused != "" {
+			return coordinator.refuseAttempt(ctx, credential, event, item, subscription.refused)
+		}
+		// A Turn that the handoff stops may still mutate GitHub until it
+		// finishes: no new Attempt starts beside it (V5 r1 D5, V5 r2 nit).
+		if unfinishedTurn(*latest) {
+			return coordinator.refuseAttempt(ctx, credential, event, item, fmt.Sprintf(
+				"the Turn that the Human Handoff of Attempt %d stopped is still finishing. Trigger it again once it has finished.", latest.Number))
+		}
 		return coordinator.newAttempt(ctx, credential, event, item, stage.Name(), subscription.set)
 	}
 	head, err := coordinator.queueHead(ctx, item, event.revision != "" || slices.ContainsFunc(latest.Activations, func(activation repository.Activation) bool {
@@ -335,33 +354,34 @@ func (coordinator *Coordinator) fire(ctx context.Context, credential string, eve
 // open one of the Work Item's branch that the Developer App opened with the
 // Work Item's marker, such as one its running Turn just opened. Without
 // either, neither concerns the Work Item. Any other human event concerns
-// it.
-func (coordinator *Coordinator) concernsChangeProposal(ctx context.Context, credential string, item repository.WorkItem, event humanEvent) (bool, error) {
+// it. It returns the Work Item's association, the adopted one for a review
+// or push that concerns an adoptable Pull Request.
+func (coordinator *Coordinator) concernsChangeProposal(ctx context.Context, credential string, item repository.WorkItem, event humanEvent) (json.RawMessage, bool, error) {
 	if event.kind != definition.TriggerReview && event.kind != definition.TriggerPush {
-		return true, nil
+		return item.ChangeProposal, true, nil
 	}
 	reference, err := decodeSubject(item.Subject)
 	if err != nil || reference.Repository.ID != event.repository.ID {
-		return false, nil
+		return nil, false, nil
 	}
 	associated := item.ChangeProposal
 	if len(associated) == 0 {
 		if associated, err = coordinator.adoptChangeProposal(ctx, credential, item); err != nil || len(associated) == 0 {
-			return false, err
+			return nil, false, err
 		}
 	}
 	association, err := completestage.DecodePullRequest(associated)
 	if err != nil {
-		return false, nil
+		return nil, false, nil
 	}
 	if event.kind == definition.TriggerReview {
-		return event.pullRequest != nil && event.pullRequest.ID == association.ID && event.pullRequest.Number == association.Number, nil
+		return associated, event.pullRequest != nil && event.pullRequest.ID == association.ID && event.pullRequest.Number == association.Number, nil
 	}
 	head := association.HeadRef
 	if head == "" {
 		head = branchPrefix + strconv.FormatInt(reference.Issue.Number, 10)
 	}
-	return event.branch == head, nil
+	return associated, event.branch == head, nil
 }
 
 // SubscribesTriggerCommand reports whether the Work Item's Workflow
@@ -401,15 +421,20 @@ type subscribed struct {
 	// set is the default branch's Definition set that a finished Attempt's
 	// subscription was matched on, which the new Attempt snapshots.
 	set *definition.Set
+	// refused is why a finished Attempt's reactivating trigger starts no
+	// Attempt, when the default branch cannot run it (V5 r2, D10 nit).
+	refused string
 }
 
 // subscription matches a human trigger occurrence of kind with value on the
 // Work Item's Definition (V5 r1 D10): an ACTIVE Attempt's own snapshot; for
 // a finished Attempt, in Human Handoff or COMPLETED, the Definition of the
 // Work Item's Workflow at the current default branch, the one a new Attempt
-// would snapshot, whose trigger must reactivate. A default branch whose
-// Definitions do not load, or that no longer defines the Workflow,
-// subscribes nothing.
+// would snapshot, whose trigger must reactivate. When the default branch's
+// Definitions do not load, or no longer define the Workflow, the
+// occurrence is matched on the finished Attempt's snapshot instead: a
+// reactivating trigger there is refused with the reason (V5 r2, D10 nit),
+// and anything else subscribes nothing.
 func (coordinator *Coordinator) subscription(ctx context.Context, credential string, item repository.WorkItem, kind, value string) (subscribed, bool, error) {
 	latest := item.Attempts[len(item.Attempts)-1]
 	if latest.State == repository.AttemptActive {
@@ -426,22 +451,37 @@ func (coordinator *Coordinator) subscription(ctx context.Context, credential str
 	}
 	set, err := coordinator.definitions.Load(ctx, credential, reference.Repository.Owner, reference.Repository.Name)
 	if errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA) {
-		coordinator.config.Logger.DebugContext(ctx, "a human trigger of a finished Attempt matched nothing: the default branch's Workflow Definitions do not load",
-			"work_item", item.ID, "kind", kind, "error", err)
-		return subscribed{}, false, nil
+		return coordinator.refusedSubscription(ctx, latest, kind, value, "the Workflow Definitions of the default branch do not load: "+err.Error())
 	}
 	if err != nil {
 		return subscribed{}, false, fmt.Errorf("load the Workflow Definitions: %w", err)
 	}
 	loaded, found := set.Definition(item.Workflow)
 	if !found {
-		return subscribed{}, false, nil
+		return coordinator.refusedSubscription(ctx, latest, kind, value,
+			fmt.Sprintf("the default branch at %s defines no Workflow `%s` under %s.", set.CommitSHA(), item.Workflow, definition.Directory))
 	}
 	stage, trigger, found := loaded.Triggered(kind, value)
 	if !found || !trigger.Reactivates {
 		return subscribed{}, false, nil
 	}
 	return subscribed{definition: loaded, stage: stage, trigger: trigger, set: &set}, true, nil
+}
+
+// refusedSubscription matches a human trigger occurrence on the snapshot of
+// the finished Attempt latest when the default branch cannot run the Work
+// Item's Workflow: a reactivating trigger there is refused with reason, so
+// the occurrence is reported and its label consumed (V5 r2, D10 nit).
+func (coordinator *Coordinator) refusedSubscription(ctx context.Context, latest repository.Attempt, kind, value, reason string) (subscribed, bool, error) {
+	restored, err := coordinator.restore(ctx, latest.Definition)
+	if err != nil {
+		return subscribed{}, false, err
+	}
+	stage, trigger, found := restored.Triggered(kind, value)
+	if !found || !trigger.Reactivates {
+		return subscribed{}, false, nil
+	}
+	return subscribed{definition: restored, stage: stage, trigger: trigger, refused: reason}, true, nil
 }
 
 // actorHas reports whether the event's actor has at least the repository
@@ -468,6 +508,19 @@ func requested(item repository.WorkItem, occurrence string) bool {
 	return false
 }
 
+// queuedRequest reports whether the human trigger occurrence requested an
+// activation that is still queued.
+func queuedRequest(item repository.WorkItem, occurrence string) bool {
+	for _, attempt := range item.Attempts {
+		if slices.ContainsFunc(attempt.Activations, func(activation repository.Activation) bool {
+			return activation.Occurrence == occurrence && activation.State == repository.ActivationPending
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
 // completing reports whether an Attempt's ending outcome was consumed and
 // its completion waits for the outcome's actions (Q28).
 func completing(item repository.WorkItem, attempt int) bool {
@@ -477,13 +530,15 @@ func completing(item repository.WorkItem, attempt int) bool {
 }
 
 // resumedStage is the Stage a resume of an Attempt in Human Handoff
-// restarts: the refused Stage of an exhausted budget (decision 6 of the V5
-// tests); otherwise the Stage of the activation the handoff interrupted
-// (V5 r1 D4); and, when none was active or queued, such as after the
-// Attempt's ending outcome, the Stage of the activation the Handoff names,
-// which owned the failed effect.
+// restarts: for a human trigger's budget refusal while an activation was
+// active, the Stage of that interrupted activation (V5 r2 E4); otherwise the
+// refused Stage of an exhausted budget (decision 6 of the V5 tests); then
+// the Stage of the activation the handoff interrupted (V5 r1 D4); and, when
+// none was active or queued, such as after the Attempt's ending outcome,
+// the Stage of the activation the Handoff names, which owned the failed
+// effect.
 func resumedStage(attempt repository.Attempt) string {
-	if attempt.Handoff.Stage != "" {
+	if attempt.Handoff.Stage != "" && (attempt.Handoff.Occurrence == "" || attempt.Handoff.Interrupted == "") {
 		return attempt.Handoff.Stage
 	}
 	named := attempt.Handoff.Interrupted
@@ -581,6 +636,19 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, credential strin
 		return ignored, fmt.Errorf("store the Definition snapshot: %w", err)
 	}
 	next := item.Clone()
+	if len(next.ChangeProposal) != 0 {
+		carried, merged, err := coordinator.carriedChangeProposal(ctx, credential, next)
+		if err != nil {
+			return ignored, err
+		}
+		if merged != 0 {
+			return coordinator.refuseAttempt(ctx, credential, event, item, fmt.Sprintf(
+				"its Change Proposal, Pull Request #%d, was merged, so no Stage works on it again. Open a new Issue for further work.", merged))
+		}
+		if !carried {
+			next.ChangeProposal = nil
+		}
+	}
 	if len(next.ChangeProposal) == 0 {
 		if next.ChangeProposal, err = coordinator.adoptChangeProposal(ctx, credential, next); err != nil {
 			return ignored, err
@@ -633,6 +701,33 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, credential strin
 	}
 	coordinator.logChange(ctx, item, next)
 	return changed, nil
+}
+
+// carriedChangeProposal reports whether a new Attempt carries the Work
+// Item's association (V5 r2 E5): it does while the Pull Request is open.
+// One that was closed without being merged, or replaced by another Pull
+// Request, is not carried, so the new Attempt adopts or opens a Change
+// Proposal as when the Work Item has none; one that was merged is returned
+// by number, and no new Attempt starts on it.
+func (coordinator *Coordinator) carriedChangeProposal(ctx context.Context, credential string, item repository.WorkItem) (bool, int64, error) {
+	reference, err := decodeSubject(item.Subject)
+	if err != nil {
+		return false, 0, err
+	}
+	association, err := completestage.DecodePullRequest(item.ChangeProposal)
+	if err != nil {
+		return false, 0, err
+	}
+	pullRequest, err := coordinator.changeProposal(ctx, credential, reference.Repository, association.ID, association.Number)
+	switch {
+	case errors.Is(err, errChangeProposalReplaced):
+		return false, 0, nil
+	case err != nil:
+		return false, 0, err
+	case pullRequest.Merged:
+		return false, association.Number, nil
+	}
+	return pullRequest.State == "open", 0, nil
 }
 
 // adoptChangeProposal returns the association of the Change Proposal that

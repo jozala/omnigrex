@@ -65,6 +65,9 @@ type GitHub interface {
 	definition.Source
 	CIObserver
 	ResolveDefaultBranch(ctx context.Context, credential, owner, repository string) (githubapi.DefaultBranch, error)
+	// ResolveBranchHead is the head commit of a branch; a branch that does
+	// not exist is a 404 APIError.
+	ResolveBranchHead(ctx context.Context, credential, owner, repository, branch string) (string, error)
 	CanDecideWorkItem(ctx context.Context, credential, owner, repository, login string, actorID int64) (bool, error)
 	// RepositoryRole is the current repository role of the exact actor, from
 	// githubapi.RoleNone to githubapi.RoleAdmin, which the actor policy of
