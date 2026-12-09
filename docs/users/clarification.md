@@ -9,7 +9,7 @@ These short references are permanent within the Work Item; they are not shortene
 A required answer target is never inferred from the round current when the comment is processed.
 Each agent has its own current round: a Reviewer's round never replaces a Developer's, and each stays answerable.
 
-The Issue-only [`omnigrex:waiting-for-input` observation](workflow-and-labels.md#waiting-for-human-input) distinguishes a genuine response wait from active or queued work without changing continuation or authorization.
+The Issue-only `omnigrex:waiting-for-input` label distinguishes a genuine response wait from active or queued work without changing continuation or authorization.
 
 ## Submit a complete or partial answer
 
@@ -59,8 +59,9 @@ Materially changed questions or recommendations receive a new round identity; un
 The deployment target has changed. Reconsider the compatibility assumptions before continuing.
 ```
 
-Steering is accepted while the Work Item has an active Attempt, for the agent of the active Stage.
-It is queued for that agent's next safe Turn boundary, not an immediate stop command.
+Steering is queued for the agent of the active Stage only while that Stage can wait for human input, that is, it defines a `needs_human_input` outcome, and only until the agent declares another outcome.
+Otherwise the steer is not queued, and the acknowledgment says why: the Stage cannot pause, it already declared its outcome, or no Stage is running right now; send it again once the next Stage starts.
+A queued steer reaches the agent at its next safe Turn boundary; it is not an immediate stop command.
 Use the existing closing/cancellation procedure when work must stop immediately.
 
 Commands execute only on creation of a new comment on the Work Item Issue.
@@ -76,10 +77,10 @@ No `omnigrex:run` is needed and no timeout or inactivity period decides an unans
 An accepted partial answer is enough to continue discussion.
 All input pending at next-Turn preparation is delivered together, preserving its content, identity, author, and order, without an artificial collection delay.
 Later input waits for another Turn; an active Turn is not automatically interrupted.
-Pending input fences successful Stage handoff until delivery and explicit agent assessment, but does not undo already-published commits or native reviews.
+Pending input fences successful Stage handoff and native review submission until delivery and explicit agent assessment, but does not undo already-published commits or native reviews.
 An agent whose Turn receives input it was not delivered yields by declaring `needs_human_input`, and continues at once in a new Turn with that input.
-An assessment that records material uncertainty also fences handoff until the agent asks again or assesses the input anew.
-An answer always reaches the agent that asked its round, even after that agent's Stage ended.
+An assessment that records material uncertainty also fences handoff and review submission until the agent asks again or assesses the input anew.
+An answer reaches the agent that asked its round when that agent runs again.
 
 The agent must reconsider old questions and answers against relevant default-branch and Change Proposal changes.
 An earlier answer is not approval of code that was never reviewed.

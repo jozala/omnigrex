@@ -1,35 +1,34 @@
 ---
 status: accepted
 date: 2026-12-09
-decision-makers: [Mariusz (phase-two plan Q11, Q12, Q13, Q16, Q22), phase-two V6 delivery]
+decision-makers: [Mariusz]
 ---
 # Continue a waiting activation in the same Session, fenced by pending input
 
 ## Context
-Decision 0055 serializes clarification at Turn boundaries, and decision 0062 requires explicit assessments.
-The configurable coordinator needed concrete semantics for a Stage that waits for humans: what waits, what continues it, who may answer, what it costs, and how an agent yields to input that arrives while its Turn runs.
+Decisions 0055 and 0062 serialize clarification at Turn boundaries and require explicit assessments.
+The configurable coordinator needed concrete semantics for a Stage that waits for humans.
 
 ## Decision
-A Developer or Reviewer Turn waits by declaring its Stage's `needs_human_input` outcome.
-The declaration ends the Turn, not the activation: the activation stays ACTIVE in its Stage, with no Turn and no Runtime Process, and its declaration moves unchanged to an append-only wait.
-Only human input admitted for the activation's Participant ends the wait: the activation continues in a new Turn request of the same activation, Attempt, Stage, Participant and Agent Session, with that input delivered.
-A continuation is no new activation, so it consumes no Stage activation budget and is not refused by the once-per-Stage bound.
-Human input is admitted only while the Work Item has an active Attempt, and only from a `User` with write, maintain or admin permission; anything else is ignored without a receipt.
-An answer is admitted for the Participant that asked its round, an amendment for the Participant of the input it amends, and steering for the Participant of the active activation; each Participant has its own current round.
-`needs_human_input` is the only yield: its evidence is a published round of the activation that no delivered answer ended, or input admitted for the Participant and not yet delivered to it.
-A non-waiting outcome is refused while such input is pending or while an assessment of the Participant is uncertain.
-The continuation is submitted once the asking Turn's result is consumed, because its Session has an unfinished Turn until then.
+A Developer or Reviewer Turn waits by declaring its Stage's `needs_human_input` outcome, the only yield.
+The declaration ends the Turn, not the activation: it stays ACTIVE with an append-only wait.
+Only human input admitted for its Participant ends the wait, and the activation continues in a new Turn of the same Session with that input delivered, consuming no activation budget.
+Human input is admitted only during an active Attempt and only from a `User` with write, maintain or admin permission.
+An answer goes to the Participant that asked its round, and an amendment to the Participant of the input it amends.
+A steer is queued for the active activation's Participant only while its Stage defines a `needs_human_input` outcome and the activation has declared no other outcome.
+A non-waiting outcome and a native review are refused, in the same order and words, while delivered input is unassessed, input is pending, or an assessment is uncertain.
 
 ## Rationale
-Keeping the activation, Participant and Session preserves the agent's context and the Work Item's single active activation, so a wait is neither a failure nor a new Stage.
-Only a delivered answer ends a round, so an answer that arrives before the Turn declares its wait continues it at once instead of stranding it.
-Refusing handoff while input is pending keeps the promise of the receipt that the input is queued for the agent.
-An empty-question request was rejected as a second yield: it asks nothing and cannot continue the Stage by itself.
+Keeping the activation and Session preserves the agent's context, so a wait is neither a failure nor a new Stage.
+A receipt that says "queued" must be a promise that the agent reads the input.
 
 ## Consequences
-A Human Handoff of the Attempt, whatever its cause, ends the waiting activation and closes its wait explicitly, so no later answer continues it; resuming such a Work Item needs its own decision.
-A continuation that ends without an outcome hands off like any other Turn without one, while the waiting declaration itself is never a no-outcome ending.
-Admission advances the Work Item's revision, so a declaration that observed the collaboration before the input arrived is retried.
+- A steer to a Stage that cannot pause, to an activation that already declared its outcome but is not yet settled, or between activations is not queued, and the human gets a receipt saying why.
+  We refuse rather than deliver late input to the next Stage, so no input changes a Stage that never saw it.
+- `submit_review` is fenced by the coordinator through the capability hooks on every platform, and the Store no longer guards review tools.
+  An open or unresolved round alone fences nothing.
+- `request_clarification` without questions is always rejected and names `complete_stage(needs_human_input)` as the yield.
+- A Human Handoff closes an open wait, so no later answer continues it.
 
 ## Links
 - [Phase-two plan, section 3.10](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#310-human-interaction)
