@@ -151,7 +151,9 @@ type Command struct {
 // Admission is how the Work Item admits one human input. Active reports
 // whether it accepts input at all. ParticipantID is the Participant that a
 // steering message addresses; Route, when no Participant is known yet, holds
-// the input for the first Turn that prepares. An answer always addresses the
+// the input for the first Turn that prepares. Without either, a steering
+// message is rejected with SteeringRefusal, the owner's reason that no agent
+// can take it now, or a general one. An answer always addresses the
 // Participant that asked its round, and an amendment the Participant of the
 // input it amends.
 type Admission struct {
@@ -161,9 +163,11 @@ type Admission struct {
 	Active         bool
 	Authorized     bool
 	ParticipantID  string
-	Actor          Actor
-	Source         Source
-	At             time.Time
+	// SteeringRefusal explains why no agent can take a steering message.
+	SteeringRefusal string
+	Actor           Actor
+	Source          Source
+	At              time.Time
 }
 
 var ErrInvalid = errors.New("invalid collaboration operation")
@@ -368,7 +372,10 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 			return reject("Rejected: /omnigrex steer does not take a target.")
 		}
 		if participant == "" && a.Route == "" {
-			return reject("Rejected: this Work Item is not accepting input; resolve Human Handoff or lifecycle state explicitly before retrying.")
+			if a.SteeringRefusal != "" {
+				return reject(a.SteeringRefusal)
+			}
+			return reject("Not queued: no agent is working on this Work Item right now, so no agent would read this. Please send it again once work resumes.")
 		}
 	default:
 		return reject("Please include a short target: `/omnigrex answer R3` or `/omnigrex amend A7`. To change direction, use `/omnigrex steer`.")

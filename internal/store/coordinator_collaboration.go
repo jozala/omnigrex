@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jozala/omnigrex/internal/collaboration"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
@@ -103,11 +104,20 @@ func (collaborations coordinatorCollaboration) AdmitHumanInput(ctx context.Conte
 	if err != nil || !found {
 		return collaboration.Receipt{}, err
 	}
-	steering, admits := item.HumanInputRoute()
-	if !admits {
+	attempt, active := item.ActiveAttempt()
+	if !active {
 		return collaboration.Receipt{}, nil
 	}
-	receipt, err := acceptHumanInputTx(ctx, tx, &state, input, collaboration.Admission{Active: true, ParticipantID: steering})
+	var canonical []byte
+	if err := tx.QueryRow(ctx, `SELECT canonical FROM coordinator_definition_snapshots WHERE hash = $1`, attempt.Definition).Scan(&canonical); err != nil {
+		return collaboration.Receipt{}, fmt.Errorf("read the Definition snapshot of Work Item %s: %w", item.ID, err)
+	}
+	restored, err := definition.Restore(attempt.Definition, canonical)
+	if err != nil {
+		return collaboration.Receipt{}, fmt.Errorf("restore the Definition of Work Item %s: %w", item.ID, err)
+	}
+	route := item.HumanInputRoute(restored)
+	receipt, err := acceptHumanInputTx(ctx, tx, &state, input, collaboration.Admission{Active: true, ParticipantID: route.Steering, SteeringRefusal: route.SteeringRefusal})
 	if err != nil {
 		return collaboration.Receipt{}, err
 	}

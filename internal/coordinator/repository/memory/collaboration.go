@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
@@ -360,15 +361,20 @@ func (collaborations collaborations) AdmitHumanInput(_ context.Context, input we
 		if !found {
 			return nil
 		}
-		steering, admits := item.HumanInputRoute()
-		if !admits {
+		attempt, active := item.ActiveAttempt()
+		if !active {
 			return nil
 		}
+		restored, err := definition.Restore(attempt.Definition, collaborations.store.snapshots[attempt.Definition])
+		if err != nil {
+			return fmt.Errorf("restore the Definition of Work Item %s: %w", input.WorkItemID, err)
+		}
+		route := item.HumanInputRoute(restored)
 		stored.inputs++
 		id := uuid.NewSHA1(uuid.NameSpaceURL, fmt.Appendf(nil, "omnigrex:work-item:%s:input:%d", input.WorkItemID, stored.inputs))
 		receipt = stored.state.Accept("A"+id.String(), input.Command, collaboration.Admission{
 			SourceSequence: input.SourceSequence, Active: true, Authorized: input.Authorized,
-			ParticipantID: steering, Actor: input.Actor, Source: input.Source, At: input.At,
+			ParticipantID: route.Steering, SteeringRefusal: route.SteeringRefusal, Actor: input.Actor, Source: input.Source, At: input.At,
 		})
 		if receipt.ResponseID != "" {
 			item.Revision++

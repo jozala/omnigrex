@@ -21,6 +21,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
@@ -474,25 +475,58 @@ func (item WorkItem) ActiveAttempt() (*Attempt, bool) {
 }
 
 // HumanInputRoute is how the Work Item admits human input into its
-// collaboration (plan section 3.10, decisions 0055 and 0062). It admits input
-// only while it has an ACTIVE Attempt; without one, human input is ignored
-// silently, without a receipt, as a command by an actor without authority is
-// (Q12). A steering message addresses steering, the Participant of the
-// Attempt's ACTIVE activation, "" while no activation is active. An answer
-// addresses the Participant that asked its round and an amendment the
-// Participant of the input it amends (collaboration.State.Accept), so every
-// Participant's round stays answerable.
-func (item WorkItem) HumanInputRoute() (steering string, admits bool) {
+// collaboration (plan section 3.10, decisions 0055, 0062, and 0076). Admits
+// reports whether it admits input at all: only while it has an ACTIVE
+// Attempt; without one, human input is ignored silently, without a receipt,
+// as a command by an actor without authority is (Q12).
+//
+// A steering message addresses Steering, the Participant of the Attempt's
+// ACTIVE activation, only when that activation can still yield to it (D3,
+// D6): its Stage, read from the Attempt's Definition, defines an outcome
+// that waits for human input, and it recorded no outcome yet, or a waiting
+// one. Otherwise Steering is "" and SteeringRefusal tells the human why
+// nothing was queued, so a steer never dead-ends a Stage that cannot yield
+// in a Human Handoff and is never queued for a Turn that will not deliver
+// it. An answer addresses the Participant that asked its round and an
+// amendment the Participant of the input it amends
+// (collaboration.State.Accept), so every Participant's round stays
+// answerable.
+type HumanInputRoute struct {
+	Admits          bool
+	Steering        string
+	SteeringRefusal string
+}
+
+// The refusals of a steering message that no agent can yield to.
+const (
+	refusalBetweenActivations = "Not queued: no Stage is running on this Work Item right now, so no agent would read this. Please send it again once the next Stage starts."
+	refusalCannotPause        = "Not queued: the current Stage cannot pause for human input, so its agent would finish without reading this. Answer an open question with its short reference, or send it again once a Stage that can wait for input runs."
+	refusalDeclared           = "Not queued: the current Stage already declared its outcome, so its agent will not read this. Please send it again once the next Stage starts."
+)
+
+// HumanInputRoute returns how the Work Item admits human input, with
+// restored the Definition of its latest Attempt.
+func (item WorkItem) HumanInputRoute(restored definition.Definition) HumanInputRoute {
 	attempt, active := item.ActiveAttempt()
 	if !active {
-		return "", false
+		return HumanInputRoute{}
 	}
 	for _, activation := range attempt.Activations {
-		if activation.State == ActivationActive {
-			return activation.Participant, true
+		if activation.State != ActivationActive {
+			continue
 		}
+		stage, found := restored.Stage(activation.Stage)
+		switch {
+		case !found || !slices.ContainsFunc(stage.Outcomes(), func(outcome definition.Outcome) bool { return definition.KindWaits(outcome.Kind) }):
+			return HumanInputRoute{Admits: true, SteeringRefusal: refusalCannotPause}
+		case activation.Outcome != "" && !slices.ContainsFunc(stage.Outcomes(), func(outcome definition.Outcome) bool {
+			return outcome.Name == activation.Outcome && definition.KindWaits(outcome.Kind)
+		}):
+			return HumanInputRoute{Admits: true, SteeringRefusal: refusalDeclared}
+		}
+		return HumanInputRoute{Admits: true, Steering: activation.Participant}
 	}
-	return "", true
+	return HumanInputRoute{Admits: true, SteeringRefusal: refusalBetweenActivations}
 }
 
 // Resumable reports whether the activation waits for a human answer in a
