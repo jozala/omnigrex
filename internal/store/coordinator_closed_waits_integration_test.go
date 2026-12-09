@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 )
@@ -42,6 +43,59 @@ func storeWaiting(t *testing.T, repositories repository.Repositories, item repos
 		t.Fatalf("begin the wait: %v", err)
 	}
 	return waiting
+}
+
+// clarifyingSnapshot is the snapshot of Workflow x whose development Stage
+// may wait for human input, so that a steer is admitted for the Participant
+// of its activation (decision 0076, D3).
+var clarifyingSnapshot = func() repository.DefinitionSnapshot {
+	parsed, err := definition.Parse(definition.Directory+"/x.yaml", []byte(`version: 1
+stages:
+  development:
+    profile: developer
+    instructions: Implement the Issue and open one Change Proposal.
+    inputs: [issue]
+    triggers:
+      - omnigrex_event: workflow.started
+    outcomes:
+      published:
+        kind: change_proposal_published
+        ends_attempt: true
+      needs_input:
+        kind: needs_human_input
+`))
+	if err != nil {
+		panic(err)
+	}
+	snapshot, err := parsed.Snapshot("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	if err != nil {
+		panic(err)
+	}
+	return repository.DefinitionSnapshot{Hash: snapshot.Hash, Canonical: snapshot.Canonical}
+}()
+
+// clarifyingWorkItem is coordinatorWorkItem whose Attempt runs
+// clarifyingSnapshot.
+func clarifyingWorkItem(t *testing.T, repositories repository.Repositories) repository.WorkItem {
+	t.Helper()
+	if err := repositories.Snapshots.Put(t.Context(), clarifyingSnapshot); err != nil {
+		t.Fatalf("Put() error = %v", err)
+	}
+	created, err := repositories.WorkItems.Create(t.Context(), repository.WorkItem{
+		ID: "work-item-1", Subject: []byte(`{"integration":"github","issue_id":1001,"repository_id":9123}`), Workflow: "x",
+		Attempts: []repository.Attempt{{
+			Number: 1, Definition: clarifyingSnapshot.Hash, SourceCommit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", State: repository.AttemptActive,
+			Activations: []repository.Activation{{
+				ID: "activation-1", Stage: "development", Trigger: "workflow.started", State: repository.ActivationActive,
+				Participant: "participant-developer", TurnRequestID: "turn-request-1",
+			}},
+		}},
+		Participants: []repository.Participant{{ID: "participant-developer", Profile: "developer", SessionID: "session-developer"}},
+	})
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	return created
 }
 
 // A Human Handoff's write closes the wait; the database then refuses to
@@ -88,7 +142,7 @@ func TestCoordinatorAnsweredExcludesAClosedWait(t *testing.T) {
 	database, pool := openCleanStore(t, conformanceRoute)
 	repositories := database.CoordinatorRepositories()
 	ctx := t.Context()
-	waiting := storeWaiting(t, repositories, coordinatorWorkItem(t, repositories))
+	waiting := storeWaiting(t, repositories, clarifyingWorkItem(t, repositories))
 	if err := repositories.Collaboration.Open(ctx, waiting.ID, repository.CollaborationIssue{RepositoryID: 9123, IssueID: 1001, IssueNumber: 1}); err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}

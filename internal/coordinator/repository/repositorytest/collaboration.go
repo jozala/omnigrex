@@ -43,6 +43,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
@@ -104,8 +105,51 @@ func (*keyedFence) Validate(context.Context) error { return nil }
 const collaborationWorkItem = "work-item-1"
 
 // collaborationDefinition is the snapshot of a Workflow whose development
-// Stage is followed by a review Stage.
-var collaborationDefinition = snapshotOf(`{"name":"x","stages":{"development":{"profile":"developer"},"review":{"profile":"reviewer"}},"version":1}`)
+// Stage is followed by a review Stage, each of which may wait for human
+// input (a needs_human_input outcome), so that human input is admitted for
+// the Participant of either (decision 0076, D3).
+var collaborationDefinition = definitionSnapshot(`version: 1
+stages:
+  development:
+    profile: developer
+    instructions: Implement the Issue and open one Change Proposal.
+    inputs: [issue]
+    triggers:
+      - omnigrex_event: workflow.started
+    outcomes:
+      published:
+        kind: change_proposal_published
+        actions:
+          - omnigrex_event: proposal.published
+      needs_input:
+        kind: needs_human_input
+  review:
+    profile: reviewer
+    instructions: Review the Change Proposal and approve it when it is right.
+    inputs: [issue, change_proposal]
+    triggers:
+      - omnigrex_event: proposal.published
+    outcomes:
+      approved:
+        kind: review_approved
+        ends_attempt: true
+      needs_input:
+        kind: needs_human_input
+`)
+
+// definitionSnapshot is the canonical snapshot of the Definition of
+// Workflow x with content, as an Attempt stores it.
+func definitionSnapshot(content string) repository.DefinitionSnapshot {
+	parsed, err := definition.Parse(definition.Directory+"/x.yaml", []byte(content))
+	if err != nil {
+		panic(err)
+	}
+	snapshot, err := parsed.Snapshot("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	if err != nil {
+		panic(err)
+	}
+	return repository.DefinitionSnapshot{Hash: snapshot.Hash, Canonical: snapshot.Canonical}
+}
 
 // collaborating is a Work Item with a developer and a reviewer Participant,
 // each with a live Turn, and an open collaboration.
@@ -124,9 +168,16 @@ type collaborating struct {
 // binding that routes by the latest Turn fails.
 func collaborate(t *testing.T, binding Binding, state repository.AttemptState, active string, prepared bool) collaborating {
 	t.Helper()
+	return collaborateOn(t, binding, collaborationDefinition, state, active, prepared)
+}
+
+// collaborateOn is collaborate with the Attempt running snapshot, a
+// Definition with the same development and review Stages.
+func collaborateOn(t *testing.T, binding Binding, snapshot repository.DefinitionSnapshot, state repository.AttemptState, active string, prepared bool) collaborating {
+	t.Helper()
 	ctx := t.Context()
 	repositories := binding.Open(t)
-	if err := repositories.Snapshots.Put(ctx, collaborationDefinition); err != nil {
+	if err := repositories.Snapshots.Put(ctx, snapshot); err != nil {
 		t.Fatal(err)
 	}
 	item, err := repositories.WorkItems.Create(ctx, newWorkItem(collaborationWorkItem, "x"))
@@ -152,7 +203,7 @@ func collaborate(t *testing.T, binding Binding, state repository.AttemptState, a
 		}
 		declare(&activations[index])
 	}
-	item.Attempts = []repository.Attempt{{Number: 1, Definition: collaborationDefinition.Hash, SourceCommit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", State: state, Activations: activations}}
+	item.Attempts = []repository.Attempt{{Number: 1, Definition: snapshot.Hash, SourceCommit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", State: state, Activations: activations}}
 	item.Participants = []repository.Participant{
 		{ID: c.developer.Participant, Profile: "developer", SessionID: "session-developer"},
 		{ID: c.reviewer.Participant, Profile: "reviewer", SessionID: "session-reviewer"},
@@ -392,4 +443,5 @@ func RunCollaboration(t *testing.T, binding Binding) {
 		wantAnswered("an answer for the waiting developer", true)
 	})
 	runCollaborationAfterHandoff(t, binding)
+	runCollaborationRound2(t, binding)
 }
