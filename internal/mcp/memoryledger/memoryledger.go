@@ -236,6 +236,21 @@ func (ledger *bound) ReserveMutation(ctx context.Context, request mcp.MutationRe
 	return clone(*reservation), nil
 }
 
+// FindMutation implements mcp.MutationFinder: the existing reservation of
+// the operation in the Turn's lineage, which ReserveMutation would return.
+func (ledger *bound) FindMutation(ctx context.Context, request mcp.MutationRequest) (mcp.MutationReservation, bool, error) {
+	turn, unlock, err := ledger.lock(ctx)
+	if err != nil {
+		return mcp.MutationReservation{}, false, err
+	}
+	defer unlock()
+	id, found := ledger.ledgers.byOp[operationKey(turn.lineage, request.ToolName, request.OperationID)]
+	if !found {
+		return mcp.MutationReservation{}, false, nil
+	}
+	return clone(*ledger.ledgers.mutations[id]), true, nil
+}
+
 func (ledger *bound) AcknowledgeReplay(ctx context.Context, id string, request mcp.MutationRequest) error {
 	arguments, err := canonical(request.Arguments)
 	if err != nil {

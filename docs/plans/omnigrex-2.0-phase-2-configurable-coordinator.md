@@ -160,6 +160,10 @@ Phase one already provides the pieces this phase builds on:
 - A trigger marked `reactivates: true` may start a new Attempt at its own Stage while the Work Item is in Human Handoff or COMPLETED; other triggers are ignored outside an active Attempt (Q12).
 - Closing the Issue ends the Workflow and stops active work; reopening it leaves the Workflow dormant until a human starts it (Q12).
 - Clarification uses the integration-neutral clarification domain from decision 0055, with only a GitHub adapter in this phase (Q13).
+- A Turn that declares a `needs_human_input` outcome ends, but its activation does not: the activation stays active while it waits, so the Work Item keeps at most one active activation, and no Turn runs (Q13, Q15).
+- An accepted answer continues the waiting activation in a new Turn of the same Participant and Agent Session with the answer as input; a continuation is no new activation, so it consumes no Stage budget and is not refused by the once-per-Stage bound (Q11, Q22).
+- Only a `User` with write, maintain, or admin permission answers; a command from a bot, an App, Omnigrex itself, or an actor below write is ignored with no receipt (Q16).
+- While an activation waits, the Issue shows `omnigrex:waiting-for-input`, projected level-based beside the Stage status label (Q19).
 
 ### 3.11 Presentation
 
@@ -331,10 +335,10 @@ The scenario driver is built in F0a and used by every slice.
   Each of these Developer Turns that is not stopped by its budget ends with `complete_stage`.
   The paths that need Stages or tools V1 does not compose stay on the test-only coordinator, unchanged and not narrowed.
   V2 moves the main-loop Reviewer.
-  The `default-branch-refresh` Reviewer stays on the test-only coordinator with the gate's second Developer Turn: that Turn is a successor Turn after review, which only the changes-requested loop of V3 expresses, so the gate stays there until V3 and V6, as the assertion map records.
-  V6 moves the clarification gates, the second Developer Turn of `default-branch-refresh`, and the recovery mode `clarification-restart`.
+  The `default-branch-refresh` Reviewer stays on the test-only coordinator with the gate's second Developer Turn, until V5 or V7 as explained below.
+  V6 moves the clarification gates `clarification` and `clarification-large-history` and the recovery mode `clarification-restart`: each waiting activation continues in a new Turn of the same Participant and Agent Session once the maintainer's answer arrives as an Issue comment webhook.
   V3 moves the paths whose expected end is a Human Handoff: the step-budget gates require the Human Handoff of limits 1 and 3 and the completion of limit 5, and `interrupted-publication-capture` requires the Human Handoff of its unreconciled mutations.
-  `default-branch-refresh` does not need only V3: its source Developer Turn declares no outcome, so its second Developer Turn is a successor after a Human Handoff, which V5's resumption or V7's `done` outcome expresses.
+  `default-branch-refresh` needs neither V3 nor V6 alone: its source Developer Turn declares no outcome, so its second Developer Turn is a successor after a Human Handoff, which V5's resumption or V7's `done` outcome expresses, and it stays on the test-only coordinator until then.
   V7 moves the rest of the recovery matrix, including `post-publication-cleanup` and `lost-terminal-mutation-response`, whose recovered Turns end in a successor Turn or need no Human Handoff.
   `internal/store/testdata/pi-gate-assertion-map.md` records which coordinator drives each path.
   F2 deletes `internal/store/testcoordinator`.

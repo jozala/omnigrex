@@ -30,6 +30,8 @@ type HumanInput struct {
 
 type CollaborationStore interface {
 	FindCollaborationWorkItem(context.Context, int64, int64, int64) (string, error)
+	// AdmitHumanInput admits one human input and returns its receipt; the
+	// zero Receipt records that the Work Item ignored the input silently.
 	AdmitHumanInput(context.Context, HumanInput) (collaboration.Receipt, error)
 	ReserveCollaborationReceipt(context.Context, string, string, collaboration.RenderedPublication) (collaboration.RenderedPublication, uint64, error)
 	RejectCollaborationReceipt(context.Context, string, string, uint64) error
@@ -120,9 +122,20 @@ func (adapter *IssueCollaboration) HandleCollaboration(ctx context.Context, clai
 	if err != nil {
 		return true, err
 	}
+	// A command by an actor below write permission is no human input: it is
+	// ignored without a receipt, as every unauthorized actor causes no
+	// Omnigrex effect (Q16).
+	if !authorized {
+		return true, nil
+	}
 	receipt, err := adapter.Store.AdmitHumanInput(ctx, HumanInput{SourceSequence: uint64(payload.Comment.ID), WorkItemID: workItemID, Command: command, Actor: collaboration.Actor{ID: fmt.Sprint(payload.Comment.User.ID), Name: payload.Comment.User.Login}, Source: collaboration.Source{Channel: "github", ID: fmt.Sprint(payload.Comment.ID), URL: payload.Comment.HTMLURL}, Authorized: authorized, At: claim.ReceivedAt})
 	if err != nil {
 		return true, err
+	}
+	// A Work Item that admits no input, such as one without an active
+	// Attempt, ignores it silently: the zero Receipt publishes nothing.
+	if receipt.ID == "" {
+		return true, nil
 	}
 	return true, adapter.PublishReceipt(ctx, workItemID, receipt, credential, claim.RepositoryOwner, claim.RepositoryName, int(claim.IssueNumber))
 }

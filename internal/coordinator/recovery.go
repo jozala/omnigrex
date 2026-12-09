@@ -4,9 +4,12 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/completestage"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/clarification"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/turnexecution"
@@ -40,7 +43,7 @@ func (coordinator *Coordinator) Recovery(ctx context.Context, recovered Recovere
 		return mcp.MutationRecovery{}, fmt.Errorf("%w: %w", mcp.ErrInvalidMutationReconciliation, err)
 	}
 	key := recovered.Key
-	if recovered.Request.ID != turn.Activation || recovered.Request.SessionID != key.AgentSessionID ||
+	if !turn.requests(recovered.Request.ID) || recovered.Request.SessionID != key.AgentSessionID ||
 		reservation.Provenance.AgentTurnID != key.AgentTurnID || reservation.Provenance.ExecutionEpoch != key.ExecutionEpoch {
 		return mcp.MutationRecovery{}, fmt.Errorf("%w: the reservation is not of the recovered Turn %s", mcp.ErrInvalidMutationReconciliation, recovered.Request.ID)
 	}
@@ -81,15 +84,27 @@ func (coordinator *Coordinator) Recovery(ctx context.Context, recovered Recovere
 	// The recovered scope must be complete and consistent for a GitHub
 	// tool's reservation before the tool reconciles it, and the GitHub
 	// tools check it again; complete_stage checks its own reservation
-	// against the Work Item it names.
-	if reservation.ToolName != completestage.ToolName && !mcpgithub.ValidRecovery(coordinator.config.Policies, recovery.Scope, recovery.Ports, reservation) {
+	// against the Work Item it names, and the clarification group its
+	// reservations against the Work Item's collaboration.
+	if !ownReconciliation(reservation.ToolName) && !mcpgithub.ValidRecovery(coordinator.config.Policies, recovery.Scope, recovery.Ports, reservation) {
 		return mcp.MutationRecovery{}, fmt.Errorf("%w: the recovery scope of Turn %s does not admit the reservation", mcp.ErrInvalidMutationReconciliation, recovered.Request.ID)
 	}
 	return recovery, nil
 }
 
+// ownReconciliation reports whether a tool reconciles its reservations
+// against the coordinator's own records rather than GitHub: complete_stage
+// and the mutations of the clarification group.
+func ownReconciliation(tool string) bool {
+	switch tool {
+	case completestage.ToolName, mcp.ToolRequestClarification, mcp.ToolResolveClarification, mcp.ToolAssessHumanInput:
+		return true
+	}
+	return false
+}
+
 // recoveryContext is the capability context of a recovered Turn: its GitHub
-// Recovery.
+// Recovery, whose Work Item owns the Turn's collaboration records.
 type recoveryContext struct{ github mcpgithub.Recovery }
 
 func (context recoveryContext) CloneCapabilityContext() mcp.CapabilityContext {
@@ -97,6 +112,12 @@ func (context recoveryContext) CloneCapabilityContext() mcp.CapabilityContext {
 }
 
 func (context recoveryContext) GitHubRecovery() mcpgithub.Recovery { return context.github.Clone() }
+
+// ClarificationScope names the Work Item that owns the recovered Turn's
+// collaboration records; recovery has no question revision.
+func (context recoveryContext) ClarificationScope() clarification.Scope {
+	return clarification.Scope{WorkflowID: context.github.WorkflowID}
+}
 
 // recoveryPorts are the ports of a recovered Turn. They read what the Turn
 // recorded and never record: the execution lost its authority.
@@ -111,7 +132,29 @@ type recoveryPorts struct {
 var (
 	_ completestage.Ports              = recoveryPorts{}
 	_ mcpgithub.RecoveredMutationPorts = recoveryPorts{}
+	_ clarification.RecoveryPorts      = recoveryPorts{}
 )
+
+// CollaborationLedger is the Work Item collaboration that the clarification
+// group reconciles a recovered mutation against.
+func (ports recoveryPorts) CollaborationLedger() clarification.RecoveryLedger {
+	return collaborationLedger{ports.coordinator.config.Repositories.Collaboration}
+}
+
+// collaborationLedger is the collaboration repository as the clarification
+// group's recovery ledger, with every optional ledger.
+type collaborationLedger struct{ repository.Collaboration }
+
+var (
+	_ clarification.RequestRejectionLedger    = collaborationLedger{}
+	_ clarification.NonPublicationLedger      = collaborationLedger{}
+	_ clarification.ResolutionRejectionLedger = collaborationLedger{}
+	_ clarification.AssessmentEffectLedger    = collaborationLedger{}
+)
+
+func (ledger collaborationLedger) ConfirmClarificationPublication(ctx context.Context, workItem, round string, source collaboration.Source) error {
+	return ledger.ConfirmPublication(ctx, workItem, round, source)
+}
 
 func (ports recoveryPorts) Authority() execution.TurnAuthority { return ports.authority }
 

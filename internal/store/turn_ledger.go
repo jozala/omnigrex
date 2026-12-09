@@ -86,6 +86,16 @@ func (ledger *turnLedger) ReserveMutation(ctx context.Context, request mcp.Mutat
 	return publicationRecord(record).MutationReservation, nil
 }
 
+// FindMutation implements mcp.MutationFinder: the existing reservation of the
+// operation by this Turn, which ReserveMutation would return.
+func (ledger *turnLedger) FindMutation(ctx context.Context, request mcp.MutationRequest) (mcp.MutationReservation, bool, error) {
+	record, found, err := ledger.store.FindMutation(ctx, ledger.lease, request.ToolName, request.OperationID)
+	if err != nil || !found {
+		return mcp.MutationReservation{}, false, ledgerError(err)
+	}
+	return publicationRecord(record).MutationReservation, true, nil
+}
+
 // AcknowledgeReplay implements mcp.Ledger. An operation identity belongs to
 // one Turn execution and a Turn has no terminal ancestor, so a replay
 // acknowledgement under live authority is always an operation conflict.
@@ -121,9 +131,8 @@ func (ledger *turnLedger) RecordRead(ctx context.Context, read mcp.ReadEvidence)
 	return ledgerError(err)
 }
 
-// admissionRejection supplies the safe agent-visible explanation of a
-// collaboration admission rule, and the actionable result of a count-only
-// clarification rejection.
+// admissionRejection maps a definite admission rejection, and supplies the
+// actionable result of a count-only clarification rejection.
 func admissionRejection(tool string, rejection *MutationReservationRejection) *mcp.MutationRejection {
 	mapped := &mcp.MutationRejection{Cause: ledgerError(rejection.Cause)}
 	var validation *collaboration.RequestValidationError
@@ -132,10 +141,6 @@ func admissionRejection(tool string, rejection *MutationReservationRejection) *m
 		if result, err := collaboration.RequestRejectionResult(validation); err == nil {
 			mapped.Result = result
 		}
-	case errors.Is(rejection.Cause, ErrUnresolvedClarification):
-		mapped.Message = ErrUnresolvedClarification.Error()
-	case errors.Is(rejection.Cause, ErrPendingHumanInput):
-		mapped.Message = ErrPendingHumanInput.Error()
 	}
 	return mapped
 }

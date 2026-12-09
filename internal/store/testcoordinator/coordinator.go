@@ -26,9 +26,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/agentprofile"
-	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/completestage"
-	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
@@ -143,19 +141,11 @@ type Coordinator struct {
 	repository Repository
 }
 
-// clarificationTools are the clarification group, which the test
-// coordinator composes for the Pi paths it still drives, until V6 moves
-// clarification to the configurable coordinator.
-var clarificationTools = []string{
-	mcp.ToolRequestClarification, mcp.ToolResolveClarification, mcp.ToolAssessHumanInput, mcp.ToolGetCollaborationRecord,
-}
-
 // servingPolicies is the Role Policy the gateway serves: the built-in one,
 // which the configurable coordinator of the same gate grants, with the
-// handoff tools of the test coordinator's Turns and the clarification group
-// for every Role.
+// handoff tools of the test coordinator's Turns.
 func servingPolicies() (role.PolicyCatalog, error) {
-	return policiesOf(func(tools []string) []string { return append(tools, clarificationTools...) })
+	return policiesOf(func(tools []string) []string { return tools })
 }
 
 // testPolicies is the Role Policy of the test coordinator's own Turns: the
@@ -163,7 +153,7 @@ func servingPolicies() (role.PolicyCatalog, error) {
 // coordinator implements.
 func testPolicies() (role.PolicyCatalog, error) {
 	return policiesOf(func(tools []string) []string {
-		return append(slices.DeleteFunc(tools, func(tool string) bool { return tool == completestage.ToolName }), clarificationTools...)
+		return slices.DeleteFunc(tools, func(tool string) bool { return tool == completestage.ToolName })
 	})
 }
 
@@ -236,19 +226,13 @@ func New(config Config) (*Coordinator, error) {
 	if owner == (store.Owner{}) {
 		owner = store.Owner{Kind: OwnerKind, ID: uuid.NewString()}
 	}
-	return shared.attach(config.LifecycleContext, owner, config.Repository)
+	return shared.attach(owner, config.Repository)
 }
 
-// attach opens the owner's Work Item collaboration and serves the owner
-// through the shared bindings.
-func (shared *platform) attach(ctx context.Context, owner store.Owner, repository Repository) (*Coordinator, error) {
+// attach serves the owner through the shared bindings.
+func (shared *platform) attach(owner store.Owner, repository Repository) (*Coordinator, error) {
 	if owner.Kind != OwnerKind || !owner.Valid() || !repository.valid() {
 		return nil, store.ErrInvalidOwner
-	}
-	if err := shared.config.Store.OpenWorkItemCollaboration(ctx, owner, store.WorkItemIssue{
-		RepositoryID: repository.ID, IssueID: repository.IssueID, IssueNumber: repository.IssueNumber,
-	}); err != nil {
-		return nil, fmt.Errorf("open owner collaboration: %w", err)
 	}
 	shared.mutex.Lock()
 	shared.owners[owner.ID] = repository
@@ -273,8 +257,8 @@ func (coordinator *Coordinator) Owner() store.Owner { return coordinator.owner }
 // AddOwner provisions another owner for repository, served by the same
 // gateway, Bind, Recovery, and Route. Tokens of either lists every
 // registration in issue order.
-func (coordinator *Coordinator) AddOwner(ctx context.Context, repository Repository) (*Coordinator, error) {
-	return coordinator.platform.attach(ctx, store.Owner{Kind: OwnerKind, ID: uuid.NewString()}, repository)
+func (coordinator *Coordinator) AddOwner(_ context.Context, repository Repository) (*Coordinator, error) {
+	return coordinator.platform.attach(store.Owner{Kind: OwnerKind, ID: uuid.NewString()}, repository)
 }
 
 // Gateway is the real MCP gateway of the GitHub and clarification groups
@@ -356,6 +340,15 @@ func (coordinator *Coordinator) Submit(ctx context.Context, turn Turn) (turnexec
 	if policy.RequiresChangeProposal && proposal == nil {
 		return turnexecution.TurnAcceptance{}, fmt.Errorf("%w: Role requires a Change Proposal", turnexecution.ErrTurnRequestInvalid)
 	}
+	// The owner's Work Item collaboration opens with its first Turn, as the
+	// configurable coordinator opens a Work Item's, so a gate whose Issue
+	// the configurable coordinator binds leaves that Issue's collaboration
+	// to it.
+	if err := coordinator.platform.config.Store.OpenWorkItemCollaboration(ctx, coordinator.owner, store.WorkItemIssue{
+		RepositoryID: coordinator.repository.ID, IssueID: coordinator.repository.IssueID, IssueNumber: coordinator.repository.IssueNumber,
+	}); err != nil {
+		return turnexecution.TurnAcceptance{}, fmt.Errorf("open owner collaboration: %w", err)
+	}
 	encoded, err := json.Marshal(intent{
 		Profile: participant.Profile, Role: participant.Role, Purpose: turn.Purpose, StepBudget: turn.StepBudget,
 		DiscardWorkspace: turn.DiscardWorkspace, ChangeProposal: proposal, SubmittedAt: time.Now().UTC(),
@@ -416,37 +409,6 @@ func (coordinator *Coordinator) Deliver(ctx context.Context) (turnexecution.Publ
 		return turnexecution.PublishedResult{}, false, fmt.Errorf("acknowledge Turn result: %w", err)
 	}
 	return result, true, nil
-}
-
-// Collaboration reads the owner's collaboration state.
-func (coordinator *Coordinator) Collaboration(ctx context.Context) (collaboration.State, error) {
-	return coordinator.platform.config.Store.GetCollaboration(ctx, coordinator.owner.ID)
-}
-
-// UpdateCollaboration rewrites the owner's collaboration state. It only
-// seeds already-delivered fixture history.
-func (coordinator *Coordinator) UpdateCollaboration(ctx context.Context, change func(*collaboration.State)) error {
-	return coordinator.platform.config.Store.UpdateCollaboration(ctx, coordinator.owner, func(state *collaboration.State) error {
-		change(state)
-		return nil
-	})
-}
-
-// Answer admits one authorized human answer to the clarification round
-// target into the owner's collaboration and returns its response identity.
-func (coordinator *Coordinator) Answer(ctx context.Context, target, body string) (string, error) {
-	receipt, err := coordinator.platform.config.Store.AdmitHumanInput(ctx, webhook.HumanInput{
-		WorkItemID: coordinator.owner.ID, Command: collaboration.Command{Kind: "answer", Target: target, Body: body},
-		Actor:  collaboration.Actor{ID: "test-maintainer", Name: "Test maintainer"},
-		Source: collaboration.Source{Channel: "test-coordinator", ID: uuid.NewString()}, Authorized: true, At: time.Now().UTC(),
-	})
-	if err != nil {
-		return "", err
-	}
-	if receipt.ResponseID == "" {
-		return "", fmt.Errorf("answer rejected: %s", receipt.Feedback)
-	}
-	return receipt.ResponseID, nil
 }
 
 // Tokens are the bearer tokens of every MCP registration issued, in issue

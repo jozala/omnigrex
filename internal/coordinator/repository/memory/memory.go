@@ -18,14 +18,16 @@ import (
 
 // New returns empty in-memory repositories sharing one store.
 func New() repository.Repositories {
-	shared := &store{snapshots: map[string][]byte{}, workItems: map[string]repository.WorkItem{}}
-	return repository.Repositories{Snapshots: snapshots{shared}, WorkItems: workItems{shared}}
+	shared := &store{snapshots: map[string][]byte{}, workItems: map[string]repository.WorkItem{}, collaborations: map[string]*workItemCollaboration{}}
+	return repository.Repositories{Snapshots: snapshots{shared}, WorkItems: workItems{shared}, Collaboration: collaborations{shared}}
 }
 
 type store struct {
 	mutex     sync.Mutex
 	snapshots map[string][]byte
 	workItems map[string]repository.WorkItem
+	// collaborations are the Work Items' collaborations by Work Item.
+	collaborations map[string]*workItemCollaboration
 }
 
 // snapshotStored reports whether hash is stored. Callers hold the mutex.
@@ -154,4 +156,30 @@ func (items workItems) DueEffects(_ context.Context, now time.Time, limit int) (
 		ids = append(ids, item.id)
 	}
 	return ids, nil
+}
+
+func (items workItems) Answered(_ context.Context, limit int) ([]string, error) {
+	if limit <= 0 {
+		return nil, fmt.Errorf("%w: the limit of answered Work Items must be positive", repository.ErrInvalid)
+	}
+	items.store.mutex.Lock()
+	defer items.store.mutex.Unlock()
+	var answered []string
+	for id, item := range items.store.workItems {
+		collaboration, found := items.store.collaborations[id]
+		if !found {
+			continue
+		}
+		attempt, active := item.ActiveAttempt()
+		if !active {
+			continue
+		}
+		if slices.ContainsFunc(attempt.Activations, func(activation repository.Activation) bool {
+			return item.Resumable(activation) && collaboration.state.Pending(activation.Participant)
+		}) {
+			answered = append(answered, id)
+		}
+	}
+	slices.Sort(answered)
+	return answered[:min(limit, len(answered))], nil
 }

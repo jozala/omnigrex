@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -36,6 +37,13 @@ var developerPublication string
 
 //go:embed reviewer.md
 var reviewerEvidence string
+
+// clarification is the guidance of the clarification group: how to ask a
+// human and how to continue with the answers. It names the group's tools, so
+// it is composed only for a Role the group is granted to.
+//
+//go:embed clarification.md
+var clarification string
 
 // Operator is an immutable startup-loaded set of deployment instructions.
 // Its zero value adds no operator guidance.
@@ -157,6 +165,9 @@ func (operator Operator) Compose(policy role.Policy, stage Stage, repositoryInst
 		appendSection("Developer publication", developerPublication)
 	case role.Reviewer:
 		appendSection("Reviewer evidence", reviewerEvidence)
+	}
+	if slices.Contains(policy.MCPTools, "request_clarification") {
+		appendSection("Asking a human", clarification)
 	}
 	appendSection("Current Stage: "+stage.ID, stage.Instructions)
 	appendSection("Current Turn purpose: "+stage.Purpose, stage.PurposeInstructions)

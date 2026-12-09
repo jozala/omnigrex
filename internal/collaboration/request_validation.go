@@ -45,10 +45,21 @@ type RequestRejectedResult struct {
 	NextAction    string `json:"next_action"`
 }
 
+// StageCannotPause rejects a clarification request in a Stage that defines
+// no outcome that waits for human input (decision 0076, D8): no round is
+// recorded, and the agent goes on without asking.
+const StageCannotPause = "stage_cannot_pause"
+
 func requestRejectionAction(code string) string {
 	switch code {
-	case "question_identity_content_changed", "duplicate_question", "unresolved_question_dropped", "question_limit_exceeded", "empty_questions_without_wait":
+	case StageCannotPause:
+		return "continue_without_asking"
+	case "question_identity_content_changed", "duplicate_question", "unresolved_question_dropped", "question_limit_exceeded":
 		return "correct_arguments_new_operation"
+	case "empty_questions_without_wait":
+		// A request without questions asks nothing and never waits: the
+		// only yield to human input is the Stage's waiting outcome.
+		return "yield_with_complete_stage_needs_human_input"
 	case "earlier_publication_unsettled":
 		return "reconcile_prior_operation"
 	}

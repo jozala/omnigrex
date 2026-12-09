@@ -88,16 +88,31 @@ func TestIssueCommandsQueueOnceAndReconcileAcknowledgment(t *testing.T) {
 		t.Fatal("edit or deletion rewrote history")
 	}
 }
-func TestIssueCommandsRejectUnauthorizedAndLifecycleWithoutPrompting(t *testing.T) {
-	for _, authorized := range []bool{false, true} {
-		f := &collaborationFixture{authorized: authorized, active: false}
+
+// A command by an actor below write permission is ignored without a
+// receipt (Q16): unauthorized actors cause no Omnigrex effect.
+func TestIssueCommandsIgnoreUnauthorizedActorsWithoutAReceipt(t *testing.T) {
+	for _, active := range []bool{false, true} {
+		f := &collaborationFixture{authorized: false, active: active}
 		adapter := &IssueCollaboration{Store: f, API: f, Credentials: f}
-		if _, err := adapter.HandleCollaboration(context.Background(), collaborationClaim("created", "/omnigrex steer\nContinue")); err != nil {
-			t.Fatal(err)
+		handled, err := adapter.HandleCollaboration(context.Background(), collaborationClaim("created", "/omnigrex steer\nContinue"))
+		if err != nil || !handled {
+			t.Fatalf("HandleCollaboration() = (%t, %v), want the command handled", handled, err)
 		}
-		if len(f.state.Inputs) != 0 || len(f.comments) != 1 || f.state.Receipts[0].ResponseID != "" {
-			t.Fatal("rejection did not preserve lifecycle")
+		if len(f.state.Inputs) != 0 || len(f.state.Receipts) != 0 || len(f.comments) != 0 {
+			t.Fatal("an unauthorized command was admitted or acknowledged")
 		}
+	}
+}
+
+func TestIssueCommandsRejectLifecycleWithoutPrompting(t *testing.T) {
+	f := &collaborationFixture{authorized: true, active: false}
+	adapter := &IssueCollaboration{Store: f, API: f, Credentials: f}
+	if _, err := adapter.HandleCollaboration(context.Background(), collaborationClaim("created", "/omnigrex steer\nContinue")); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.state.Inputs) != 0 || len(f.comments) != 1 || f.state.Receipts[0].ResponseID != "" {
+		t.Fatal("rejection did not preserve lifecycle")
 	}
 }
 

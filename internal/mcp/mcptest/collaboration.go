@@ -11,10 +11,6 @@ import (
 // Authority binds the fake to its test Turn as registration-bound ports.
 func (*ClarificationLedger) Authority() execution.TurnAuthority { return execution.TurnAuthority{} }
 
-func (f *ClarificationLedger) HasPendingHumanInput(context.Context, string, string) (bool, error) {
-	return false, nil
-}
-
 // ClarificationLedger is an in-memory clarification and collaboration ledger for one Agent Turn.
 type ClarificationLedger struct {
 	ResolutionOperation string

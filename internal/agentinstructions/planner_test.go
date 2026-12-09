@@ -22,13 +22,15 @@ func TestPlannerDiscoveryComesFromCurrentDeploymentWithoutRepositorySkill(t *tes
 	for _, purpose := range []string{"INITIAL_PLANNING", "REACTIVATION", "RETRY"} {
 		stage := agentinstructions.Stage{ID: "planning", Role: policy.Role, Instructions: "Plan only.", Purpose: purpose}
 		current := operator.Compose(policy, stage, "Repository preferences only.")
-		for _, want := range []string{"Omnigrex discovery procedure v2", "top-level consequential questions in a round", `Word each question so "yes" accepts your recommended answer.`, "prerequisites", "Investigate repository facts", "unresolved", "confirmed human decisions", "request_clarification", "no sub-agents"} {
+		for _, want := range []string{"Omnigrex discovery procedure v2", "top-level consequential questions in a round", `Word each question so "yes" accepts your recommended answer.`, "prerequisites", "Investigate repository facts", "unresolved", "confirmed human decisions", "no sub-agents"} {
 			if !strings.Contains(current, want) {
 				t.Errorf("%s instructions missing %q", purpose, want)
 			}
 		}
 		// Plan publication, plan confirmation, and planning completion need
-		// planning tools that this deployment does not have.
+		// planning tools that this deployment does not have. V6: the Planner
+		// is granted no clarification tool, so its instructions name none
+		// (clarification_instructions_test.go).
 		for _, removed := range []string{"at most five", "checkpoint", "requirements brief", "technical plan", "/omnigrex implement", "planning-ready"} {
 			if strings.Contains(current, removed) {
 				t.Errorf("%s instructions still describe the removed planning publication: %q", purpose, removed)

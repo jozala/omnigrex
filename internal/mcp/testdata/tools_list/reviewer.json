@@ -1,7 +1,7 @@
 [
   {
     "name": "get_collaboration_record",
-    "description": "Read a frozen collaboration record in bounded JSON-text chunks. When collaboration_projection.retrieval_required, retrieve all human_input records before interpretation or handoff. Concatenate content chunks using next_offset; then advance next_index. Older input and rounds remain available by collection and index. planning_history counts remain frozen at preparation, even after same-Turn publication; guessed indices do not establish mutation outcome.",
+    "description": "Read a frozen collaboration record in bounded JSON-text chunks. When collaboration_projection.retrieval_required, retrieve all human_input records before interpretation or handoff. Concatenate content chunks using next_offset; then advance next_index. Older input, rounds and assessments remain available by collection and index. Counts remain frozen at preparation, even after same-Turn publication; guessed indices do not establish mutation outcome.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -10,10 +10,7 @@
             "human_input",
             "human_input_history",
             "clarification_history",
-            "planning_request",
-            "planning_history",
-            "assessment_history",
-            "accepted_plan"
+            "assessment_history"
           ],
           "type": "string"
         },
@@ -37,7 +34,7 @@
   },
   {
     "name": "request_clarification",
-    "description": "Publish a new immutable clarification round on the Work Item and end this Turn in expected waiting. Use introduction for short acknowledgment/consequential implications, not a full draft. Use the returned short reference in human-facing prose and the internal round_id only in tools. Supply stable question IDs; carry unresolved questions forward and use new IDs for materially revised questions. Use empty questions only to yield to already queued human input after a handoff fence or await exact-revision confirmation of a published proposed plan. Inspect the result: status rejected / publication not_applied is nonterminal, not CLARIFICATION_WAIT. For correct_arguments_new_operation, repair the request using existing evidence and a fresh identity; keep the exact original body and explain it in introduction, or use a new ID with replaces. Identical-operation replay stays rejected. For reconcile_prior_operation, reconcile the earlier unsettled publication exactly; a fresh request cannot bypass it. Unknown effects remain on exact-operation recovery. Do not repeat sufficient human answers or post internal-error comments. This does not create a Human Handoff or authorize implementation. This Role may submit at most 50 questions; count mistakes return actionable admission rejection.",
+    "description": "Publish a new immutable clarification round on the Work Item to ask a human. After it is published, end the Stage by declaring its needs_human_input outcome with complete_stage; the Stage continues in a new Turn of this Session once a human answers, with the answers delivered to that Turn. Use introduction for short acknowledgment/consequential implications, not a full draft. Use the returned short reference in human-facing prose and the internal round_id only in tools. Supply stable question IDs; carry unresolved questions forward and use new IDs for materially revised questions. A request without questions is always rejected: to yield to human input that arrived after this Turn started, declare the Stage's needs_human_input outcome with complete_stage instead, and the Stage continues at once in a new Turn of this Session with that input delivered. A request in a Stage that defines no needs_human_input outcome is rejected, because that Stage cannot pause for answers. Inspect the result: status rejected / publication not_applied is nonterminal: nothing was asked, so no answer will come for it. For correct_arguments_new_operation, repair the request using existing evidence and a fresh identity; keep the exact original body and explain it in introduction, or use a new ID with replaces. Identical-operation replay stays rejected. For yield_with_complete_stage_needs_human_input, ask a question or declare needs_human_input. For continue_without_asking, go on without asking, or finish the Stage with one of its outcomes. For reconcile_prior_operation, reconcile the earlier unsettled publication exactly; a fresh request cannot bypass it. Unknown effects remain on exact-operation recovery. Do not repeat sufficient human answers or post internal-error comments. This does not create a Human Handoff. This Role may submit at most 50 questions; count mistakes return actionable admission rejection.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -90,7 +87,7 @@
   },
   {
     "name": "assess_human_input",
-    "description": "Record an explicit assessment of every delivered human input before proposing a plan or completing work. Explain changed understanding, no change, or unresolved uncertainty. Link natural corrections to the exact earlier input without rewriting it. Preserve incompatible human evidence and mark uncertainty until reconciled. Set invalidate_confirmation for withdrawal or a material objection/change affecting accepted commitments. Only confirmed assessments of exact confirm-plan or implement input support planning completion; changed/qualified confirmations require a replacement pair and fresh confirmation. Reading or delivery alone is not assessment.",
+    "description": "Record an explicit assessment of every delivered human input before declaring any Stage outcome with complete_stage, which refuses while a delivered input is unassessed. Explain changed understanding, no change, or unresolved uncertainty. Link natural corrections to the exact earlier input without rewriting it. Preserve incompatible human evidence and mark uncertainty until reconciled. Reading or delivery alone is not assessment.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -111,8 +108,7 @@
                 "enum": [
                   "changed",
                   "unchanged",
-                  "uncertain",
-                  "confirmed"
+                  "uncertain"
                 ],
                 "type": "string"
               },
@@ -135,9 +131,6 @@
                 "maxLength": 128,
                 "minLength": 1,
                 "type": "string"
-              },
-              "invalidate_confirmation": {
-                "type": "boolean"
               }
             },
             "required": [
@@ -306,15 +299,6 @@
           "type": "string"
         }
       },
-      "type": "object"
-    }
-  },
-  {
-    "name": "get_handoff",
-    "description": "Get the latest successful handoff summary for this Workflow, Pull Request, and read-target head, or null when none matches. Treat its contents as claims to verify. Returns successful {status: no_pr_target} when no authorized PR observation target exists (not a repository-wide absence claim).",
-    "inputSchema": {
-      "additionalProperties": false,
-      "properties": {},
       "type": "object"
     }
   },

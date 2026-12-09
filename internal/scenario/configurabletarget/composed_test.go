@@ -95,7 +95,7 @@ func (composed *composition) compose(ports memorytarget.Ports, catalog role.Poli
 	if err != nil {
 		return nil, err
 	}
-	inbox := &composedInbox{t: composed.t}
+	inbox := &composedInbox{t: composed.t, now: ports.Now}
 	turns := ports.Turns
 	if composed.turns != nil {
 		turns = composed.turns(turns)
@@ -127,7 +127,9 @@ func (composed *composition) compose(ports memorytarget.Ports, catalog role.Poli
 		return nil, err
 	}
 	processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
-		Coordinator: composedWebhooks{composed}, ClaimOwner: "composed-webhook-processor",
+		Coordinator:   composedWebhooks{composed},
+		Collaboration: configurabletarget.Collaboration(composed.repositories.Collaboration, ports.GitHub, ports.Credential),
+		ClaimOwner:    "composed-webhook-processor",
 		LeaseDuration: 10 * time.Minute, IdlePollInterval: time.Second, RetryDelay: time.Second,
 	})
 	if err != nil {
@@ -215,9 +217,10 @@ func (webhooks composedWebhooks) Complete(ctx context.Context, claim webhook.Cla
 
 // composedInbox is the in-memory webhook inbox of the composed target. A
 // retryable failure queues the delivery again; a permanent one fails the
-// test.
+// test. A delivery is received when it queues, on the scenario clock.
 type composedInbox struct {
-	t *testing.T
+	t   *testing.T
+	now func() time.Time
 
 	mutex   sync.Mutex
 	queued  []webhook.Claim
@@ -228,7 +231,7 @@ type composedInbox struct {
 func (inbox *composedInbox) add(delivery webhook.Delivery) {
 	inbox.mutex.Lock()
 	defer inbox.mutex.Unlock()
-	inbox.queued = append(inbox.queued, webhook.Claim{Delivery: delivery, AttemptCount: 1})
+	inbox.queued = append(inbox.queued, webhook.Claim{Delivery: delivery, AttemptCount: 1, ReceivedAt: inbox.now()})
 }
 
 func (inbox *composedInbox) ClaimDelivery(context.Context, string, time.Duration) (*webhook.Claim, error) {
@@ -281,7 +284,7 @@ func (inbox *composedInbox) AcknowledgeFailure(_ context.Context, deliveryID, cl
 	}
 	inbox.mutex.Lock()
 	defer inbox.mutex.Unlock()
-	inbox.queued = append(inbox.queued, webhook.Claim{Delivery: claim.Delivery, AttemptCount: attemptCount + 1})
+	inbox.queued = append(inbox.queued, webhook.Claim{Delivery: claim.Delivery, AttemptCount: attemptCount + 1, ReceivedAt: claim.ReceivedAt})
 	return nil
 }
 

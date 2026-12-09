@@ -21,7 +21,7 @@ func init() {
 		name:         "review_changes_requested",
 		declarers:    []role.ID{role.Reviewer},
 		verifiesHead: true,
-		verify: func(ctx context.Context, evidence Evidence) (string, error) {
+		verify: func(ctx context.Context, evidence Evidence, _ ClarificationEvidence) (string, error) {
 			return verifyLatestReview(ctx, evidence, ReviewChangesRequested)
 		},
 	})

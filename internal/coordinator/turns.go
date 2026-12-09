@@ -12,11 +12,13 @@ import (
 
 	"github.com/jozala/omnigrex/internal/agentinstructions"
 	"github.com/jozala/omnigrex/internal/agentprofile"
+	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/completestage"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/clarification"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/profilelaunch"
 	"github.com/jozala/omnigrex/internal/role"
@@ -31,8 +33,9 @@ import (
 // Turn is the logical intent of one agent Stage Turn request: references to
 // the Work Item, its Attempt and activation, the Stage with its Agent
 // Profile and Role, the Stage's input sources, the Change Proposal and the
-// triggering event the Turn works on, if any, and the step budget resolved
-// when the Turn was requested. Every content the Turn launches with is read
+// triggering event the Turn works on, if any, the human answers that ended
+// the wait the Turn continues, if it continues one, and the step budget
+// resolved when the Turn was requested. Every content the Turn launches with is read
 // from these references at launch; the budget is fixed in the request, so a
 // changed operator fallback never changes an admitted Turn. The intent
 // derives only from the Work Item's durable state and the immutable content
@@ -55,6 +58,10 @@ type Turn struct {
 	ChangeProposal *TurnChangeProposal `json:"change_proposal,omitempty"`
 	// Event is the triggering event when an action emitted it (Q17).
 	Event *TurnEvent `json:"event,omitempty"`
+	// Answers are the accepted human inputs that ended the wait of the
+	// activation which the Turn continues (decision 0055), in acceptance
+	// order; none for the activation's first Turn.
+	Answers []TurnAnswer `json:"answers,omitempty"`
 	// StepBudget is the Agent Profile's max_steps, or the operator's
 	// fallback when the Profile omits it.
 	StepBudget stepbudget.Limit `json:"step_budget"`
@@ -79,6 +86,14 @@ type TurnEvent struct {
 	Payload     json.RawMessage `json:"payload,omitempty"`
 }
 
+// TurnAnswer is one accepted human input that ended a wait: its short
+// reference (decision 0062, such as A1) and the integration's identity of its
+// source, such as the Issue comment's ID.
+type TurnAnswer struct {
+	Reference string `json:"reference"`
+	Source    string `json:"source"`
+}
+
 // DecodeTurn decodes the intent of a Turn request the coordinator submitted.
 func DecodeTurn(intent json.RawMessage) (Turn, error) {
 	var turn Turn
@@ -86,6 +101,17 @@ func DecodeTurn(intent json.RawMessage) (Turn, error) {
 		return Turn{}, fmt.Errorf("the Turn request intent %s is not a coordinator Turn", intent)
 	}
 	return turn, nil
+}
+
+// requests reports whether requestID is a Turn request of the activation:
+// its first, named by the activation's own ID, or a continuation, the
+// activation's ID followed by "." and the continuation's ordinal.
+func (turn Turn) requests(requestID string) bool {
+	if requestID == turn.Activation {
+		return true
+	}
+	ordinal, continued := strings.CutPrefix(requestID, turn.Activation+".")
+	return continued && ordinal != "" && strings.Trim(ordinal, "0123456789") == "" && ordinal[0] != '0'
 }
 
 // branch is the Change Proposal branch of the Work Item's Issue.
@@ -154,13 +180,18 @@ func (coordinator *Coordinator) profile(ctx context.Context, credential string, 
 	return profile, policy, nil
 }
 
-// submit provisions the Session and submits the Turn request of the active
-// activation of a submit_turn effect, with the step budget fallback the
-// effect recorded and the tool grant frozen on the activation; an
-// activation that is no longer active submits nothing. Both are idempotent,
-// and the request derives only from durable state, so a submission retried
-// after a lost response or a restart submits the Turn once, even when a
-// binary upgrade changed the Role Policy in between.
+// submit opens the Work Item's collaboration on its Issue, provisions the
+// Session, and submits the current Turn request of the active activation of
+// a submit_turn effect, with the step budget fallback the effect recorded,
+// the tool grant frozen on the activation, and the answers of the wait the
+// request continues; an activation that is no longer active, or that waits,
+// submits nothing. All are idempotent, and the request derives only from
+// durable state, so a submission retried after a lost response or a restart
+// submits the Turn once, even when a binary upgrade changed the Role Policy
+// in between. A continuation is a new Turn request of the same activation,
+// <activation>.<n>, which no activation identity equals, so it never
+// collides with a resubmission of an earlier request, and it requests the
+// grant frozen at the activation's first submission.
 func (coordinator *Coordinator) submit(ctx context.Context, credential string, item repository.WorkItem, effect repository.Effect) error {
 	fallback, err := stepbudget.Parse(effect.Value)
 	if err != nil {
@@ -170,7 +201,7 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 	if err != nil {
 		return err
 	}
-	if state.activation.State != repository.ActivationActive {
+	if _, waiting := state.item.Waiting(state.activation.ID); state.activation.State != repository.ActivationActive || waiting {
 		return nil
 	}
 	reference, err := decodeSubject(state.item.Subject)
@@ -192,8 +223,19 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 		Repository: reference.Repository, Issue: reference.Issue, Inputs: state.stage.Inputs(),
 		StepBudget: stepbudget.Resolve(profile.MaxSteps(), fallback),
 	}
+	for _, wait := range state.item.Waits {
+		if wait.Activation == state.activation.ID && wait.Continuation == state.activation.TurnRequestID {
+			for _, answer := range wait.Answers {
+				turn.Answers = append(turn.Answers, TurnAnswer(answer))
+			}
+		}
+	}
 	if err := coordinator.turnInputs(ctx, credential, state, &turn); err != nil {
 		return err
+	}
+	issue := repository.CollaborationIssue{RepositoryID: reference.Repository.ID, IssueID: reference.Issue.ID, IssueNumber: reference.Issue.Number}
+	if err := coordinator.config.Repositories.Collaboration.Open(ctx, state.item.ID, issue); err != nil {
+		return fmt.Errorf("open the collaboration of Work Item %s: %w", state.item.ID, err)
 	}
 	if err := coordinator.config.Sessions.ProvisionSession(ctx, ParticipantSession{WorkItem: state.item.ID, Participant: participant.ID, Session: participant.SessionID}); err != nil {
 		return fmt.Errorf("provision the Agent Session of Participant %s: %w", participant.ID, err)
@@ -216,10 +258,11 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 	return nil
 }
 
-// freezeGrant returns the tool grant of an activation's Turn request: the
+// freezeGrant returns the tool grant of an activation's Turn requests: the
 // grant recorded on the activation, or, before its first submission, the
 // Role Policy's tools, which it records first, so that every submission of
-// the Turn requests the grant of its first. With the grant it records the
+// every Turn request of the activation, its continuations included,
+// requests the grant of its first. With the grant it records the
 // activation's review watermark from the Work Item's associated Change
 // Proposal, if it has one, whatever triggered the activation: the Change
 // Proposal and the greatest ID of a native review of it, so that only a
@@ -349,7 +392,7 @@ func (coordinator *Coordinator) BindTurn(claimed ClaimedTurn) (turnexecution.Tur
 	if err != nil {
 		return nil, err
 	}
-	if claimed.Request.ID != turn.Activation || claimed.Ledger == nil || claimed.Session == nil {
+	if !turn.requests(claimed.Request.ID) || claimed.Ledger == nil || claimed.Session == nil {
 		return nil, fmt.Errorf("%w: the claimed Turn does not match its request", turnexecution.ErrRuntimeBinding)
 	}
 	return &application{coordinator: coordinator, claimed: claimed, turn: turn}, nil
@@ -470,22 +513,63 @@ func (application *application) CurrentSession(ctx context.Context) (session.Rec
 	return application.claimed.Session(ctx)
 }
 
-func (application *application) Refresh(context.Context, turnexecution.PromptRefresh) (turnexecution.PromptRenderer, error) {
-	application.mutex.Lock()
-	launch := application.launch
-	application.mutex.Unlock()
-	if launch == nil {
-		return nil, errors.New("the prompt was refreshed before launch")
+// Refresh freezes the batch of human input delivered to the Turn before its
+// prompt is rendered (decision 0062): the input that the Work Item's
+// collaboration accepted for the Turn's Participant and delivered to no
+// earlier Turn. Preparing the Turn again returns the same batch. The
+// prompt's Stage is the activation's in the Attempt's Definition snapshot,
+// so a claimed Turn's prompt renders whether or not it launched.
+func (application *application) Refresh(ctx context.Context, _ turnexecution.PromptRefresh) (turnexecution.PromptRenderer, error) {
+	turn := application.turn
+	state, err := application.coordinator.activation(ctx, turn.WorkItem, func(activation repository.Activation) bool { return activation.ID == turn.Activation })
+	if err != nil {
+		return nil, err
 	}
-	return prompt{turn: application.turn, stage: launch.stage}, nil
+	key := application.claimed.Key
+	projection, err := application.coordinator.config.Repositories.Collaboration.Prepare(ctx, turn.WorkItem, key.AssignmentID, key.AgentTurnID)
+	if err != nil {
+		return nil, fmt.Errorf("prepare the human input of Turn %s: %w", key.AgentTurnID, err)
+	}
+	delivered, err := deliveredInput(projection)
+	if err != nil {
+		return nil, err
+	}
+	return prompt{turn: turn, stage: state.stage, delivered: delivered}, nil
 }
 
-// prompt renders the Turn's prompt: the Stage, its input references, and
-// the outcomes it can complete with. Larger context is retrieved through
-// MCP tools (Q17).
+// prompt renders the Turn's prompt: the Stage, its input references, the
+// human input delivered to it, and the outcomes it can complete with.
+// Larger context is retrieved through MCP tools (Q17).
 type prompt struct {
-	turn  Turn
-	stage definition.Stage
+	turn      Turn
+	stage     definition.Stage
+	delivered delivered
+}
+
+// delivered is the human input batch of a Turn as its collaboration
+// projection shows it: the count of delivered inputs, and the inputs and
+// the rounds they answer when the projection inlines them.
+type delivered struct {
+	count  int
+	inputs []collaboration.Input
+	rounds []collaboration.Round
+}
+
+// deliveredInput reads the delivered human input of a collaboration
+// projection (collaboration.State.Project).
+func deliveredInput(projection map[string]json.RawMessage) (delivered, error) {
+	var manifest collaboration.Projection
+	if err := json.Unmarshal(projection["collaboration_projection"], &manifest); err != nil {
+		return delivered{}, fmt.Errorf("read the collaboration projection: %w", err)
+	}
+	batch := delivered{count: manifest.Counts["human_input"]}
+	if err := json.Unmarshal(projection["human_input"], &batch.inputs); err != nil {
+		return delivered{}, fmt.Errorf("read the delivered human input: %w", err)
+	}
+	if err := json.Unmarshal(projection["clarification_history"], &batch.rounds); err != nil {
+		return delivered{}, fmt.Errorf("read the clarification history: %w", err)
+	}
+	return batch, nil
 }
 
 func (prompt prompt) Render() (string, error) {
@@ -500,11 +584,36 @@ func (prompt prompt) Render() (string, error) {
 			}
 		}
 	}
+	prompt.renderDelivered(&text)
 	text.WriteString("\nWhen the Stage is done, call complete_stage with one of these outcomes:\n")
 	for _, outcome := range prompt.stage.Outcomes() {
 		fmt.Fprintf(&text, "- %s (%s)\n", outcome.Name, outcome.Kind)
 	}
 	return text.String(), nil
+}
+
+// renderDelivered renders the human input delivered to the Turn (decision
+// 0062): where to read it, that every input needs an assessment before any
+// outcome, and each inlined input with the round and questions it answers.
+func (prompt prompt) renderDelivered(text *strings.Builder) {
+	if prompt.delivered.count == 0 {
+		return
+	}
+	fmt.Fprintf(text, "\nHuman input delivered to this Turn: %d. Read every record with get_collaboration_record (collection human_input, from index 0), "+
+		"assess each input with assess_human_input, and resolve the questions it answers with resolve_clarification before you call complete_stage.\n", prompt.delivered.count)
+	for _, input := range prompt.delivered.inputs {
+		fmt.Fprintf(text, "- Human input %s (id %s)", input.Reference, input.ID)
+		index := slices.IndexFunc(prompt.delivered.rounds, func(round collaboration.Round) bool { return round.ID == input.RoundID })
+		if index >= 0 {
+			round := prompt.delivered.rounds[index]
+			questions := make([]string, 0, len(round.Questions))
+			for _, question := range round.Questions {
+				questions = append(questions, question.ID)
+			}
+			fmt.Fprintf(text, " answers round %s (id %s, questions %s)", round.Reference, round.ID, strings.Join(questions, ", "))
+		}
+		text.WriteString(".\n")
+	}
 }
 
 // renderInput renders one input source reference (Q17): the Issue, the
@@ -585,7 +694,7 @@ func (hooks hooks) RegisterCapabilities(expiresAt time.Time) (turnexecution.Capa
 	}
 	registration, err := coordinator.config.Gateway.Register(mcp.TokenScope{
 		Ledger: application.claimed.Ledger, AllowedTools: grant, ExpiresAt: expiresAt,
-		Context: scope,
+		Context: turnContext{github: scope},
 		Ports: turnPorts{
 			fence: application.claimed.Ledger, platform: application.claimed.Ports, coordinator: coordinator, turn: turn, requestID: application.claimed.Request.ID,
 		},
@@ -618,6 +727,21 @@ func (hooks hooks) Materialize(_ context.Context, materialization turnexecution.
 	return inputs, nil
 }
 
+// turnContext is the capability context of a Turn: its GitHub Scope, whose
+// Work Item owns the Turn's collaboration records and whose head is the
+// revision its questions are asked against.
+type turnContext struct{ github mcpgithub.Scope }
+
+func (context turnContext) CloneCapabilityContext() mcp.CapabilityContext {
+	return turnContext{github: context.github.Clone()}
+}
+
+func (context turnContext) GitHubScope() mcpgithub.Scope { return context.github.Clone() }
+
+func (context turnContext) ClarificationScope() clarification.Scope {
+	return clarification.Scope{WorkflowID: context.github.WorkflowID, HeadSHA: context.github.HeadSHA}
+}
+
 // turnPorts are the registration-bound ports of one Turn. fence is the
 // authority of the Turn's execution, which fences every record the Turn's
 // tools make; platform is the execution platform's capability view of the
@@ -637,6 +761,12 @@ var (
 	_ mcpgithub.ReviewHistoryPorts        = turnPorts{}
 	_ mcpgithub.ReplaySourcePorts         = turnPorts{}
 	_ completestage.ReviewPorts           = turnPorts{}
+	_ completestage.ClarificationPorts    = turnPorts{}
+	_ clarification.RequestPorts          = turnPorts{}
+	_ clarification.ResolutionPorts       = turnPorts{}
+	_ clarification.AssessmentPorts       = turnPorts{}
+	_ clarification.RecordPorts           = turnPorts{}
+	_ clarification.ArtifactPorts         = turnPorts{}
 )
 
 func (ports turnPorts) Authority() execution.TurnAuthority { return ports.fence.Authority() }
@@ -681,6 +811,108 @@ func (ports turnPorts) ReplaySource(id string) (mcpgithub.PublicationRecord, boo
 	return sources.ReplaySource(id)
 }
 
+// The clarification group's ports record and read the Work Item's
+// collaboration, every record fenced by the execution's authority.
+
+func (ports turnPorts) RequestClarification(ctx context.Context, operationID string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
+	return ports.coordinator.config.Repositories.Collaboration.Request(ctx, ports.fence, ports.turn.WorkItem, operationID, questions, preflight)
+}
+
+func (ports turnPorts) ConfirmClarificationPublication(ctx context.Context, workflowID, roundID string, source collaboration.Source) error {
+	return ports.coordinator.config.Repositories.Collaboration.ConfirmPublication(ctx, workflowID, roundID, source)
+}
+
+func (ports turnPorts) SaveCollaborationArtifact(ctx context.Context, id string, artifact collaboration.RenderedPublication) error {
+	return ports.coordinator.config.Repositories.Collaboration.SaveArtifact(ctx, ports.fence, ports.turn.WorkItem, id, artifact)
+}
+
+func (ports turnPorts) ResolveClarification(ctx context.Context, operationID, roundID string, resolutions []collaboration.Resolution) error {
+	return ports.coordinator.config.Repositories.Collaboration.Resolve(ctx, ports.fence, ports.turn.WorkItem, operationID, roundID, resolutions)
+}
+
+func (ports turnPorts) AssessHumanInput(ctx context.Context, operationID string, assessments []collaboration.Assessment) error {
+	return ports.coordinator.config.Repositories.Collaboration.Assess(ctx, ports.fence, ports.turn.WorkItem, operationID, assessments)
+}
+
+func (ports turnPorts) GetCollaborationRecord(ctx context.Context, workflowID, participant, turn, collection string, index, offset int) (collaboration.RecordPage, error) {
+	return ports.coordinator.config.Repositories.Collaboration.Record(ctx, workflowID, participant, turn, collection, index, offset)
+}
+
+// ObserveClarification observes the clarification evidence of the Turn's
+// declaration in the Work Item's collaboration (Q18, decisions 0055 and
+// 0062): the requests of the Turn's activation, the rounds that its
+// Participant asked in this Turn or in an earlier Turn of the activation,
+// each published or not and answered or not by an answer delivered to the
+// Participant; the human inputs accepted for the Participant and not yet
+// delivered to it, in acceptance order; and the inputs delivered to it that
+// it has not assessed, or whose latest assessment is uncertain, in delivery
+// order.
+func (ports turnPorts) ObserveClarification(ctx context.Context) (definition.ClarificationEvidence, error) {
+	coordinator, key := ports.coordinator, ports.fence.Authority().Key
+	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, ports.turn.WorkItem)
+	if err != nil {
+		return definition.ClarificationEvidence{}, fmt.Errorf("read Work Item %s: %w", ports.turn.WorkItem, err)
+	}
+	state, err := coordinator.config.Repositories.Collaboration.Get(ctx, ports.turn.WorkItem)
+	if err != nil {
+		return definition.ClarificationEvidence{}, fmt.Errorf("read the collaboration of Work Item %s: %w", ports.turn.WorkItem, err)
+	}
+	turns := []string{key.AgentTurnID}
+	for _, wait := range item.Waits {
+		if wait.Activation == ports.turn.Activation {
+			turns = append(turns, wait.AgentTurn)
+		}
+	}
+	var evidence definition.ClarificationEvidence
+	for _, round := range state.Rounds {
+		if round.ParticipantID != key.AssignmentID || !slices.Contains(turns, round.TurnID) {
+			continue
+		}
+		answered := slices.ContainsFunc(state.Inputs, func(input collaboration.Input) bool {
+			return input.Kind == "answer" && input.RoundID == round.ID && input.DeliveredTo != ""
+		})
+		evidence.Requests = append(evidence.Requests, definition.ClarificationRequest{Reference: round.Reference, Published: round.Published, Answered: answered})
+	}
+	for _, input := range state.Inputs {
+		if input.ParticipantID != key.AssignmentID {
+			continue
+		}
+		if input.DeliveredTo == "" {
+			evidence.Pending = append(evidence.Pending, input.Reference)
+			continue
+		}
+		switch assessment, assessed := state.LatestAssessment(input.ID); {
+		case !assessed:
+			evidence.Unassessed = append(evidence.Unassessed, input.Reference)
+		case assessment.Disposition == "uncertain":
+			evidence.Uncertain = append(evidence.Uncertain, input.Reference)
+		}
+	}
+	return evidence, nil
+}
+
+// AdmitReview fences the Turn's native review by the coordinator's rule
+// (decision 0076): a review is a verdict, so it is refused while human
+// input for the Turn's Participant is unassessed, pending, or uncertain, in
+// the same order and words as complete_stage refuses an outcome that does
+// not wait for human input. An open or unresolved round alone fences
+// nothing.
+func (ports turnPorts) AdmitReview(ctx context.Context) error {
+	evidence, err := ports.ObserveClarification(ctx)
+	if err != nil {
+		return err
+	}
+	fenced := evidence.FenceVerdict("submitting a review")
+	if fenced == nil {
+		return nil
+	}
+	message, refused := completestage.HumanInputRefusal(fenced)
+	if !refused {
+		return fenced
+	}
+	return &mcp.CallRejection{Message: message}
+}
+
 func (ports turnPorts) RecordProposedPublicationTip(ctx context.Context, mutationID, tip string) error {
 	return ports.coordinator.config.Publications.RecordProposedPublicationTip(ctx, ports.fence.Authority().Key, mutationID, tip)
 }
@@ -697,7 +929,7 @@ func (ports turnPorts) CompleteStage(ctx context.Context, request completestage.
 		if err != nil {
 			return definition.Declaration{}, err
 		}
-		if state.activation.State != repository.ActivationActive || state.activation.TurnRequestID != ports.requestID {
+		if _, waiting := state.item.Waiting(state.activation.ID); state.activation.State != repository.ActivationActive || state.activation.TurnRequestID != ports.requestID || waiting {
 			return definition.Declaration{}, mcp.ErrToolPrecondition
 		}
 		if recorded := state.activation.Outcome; recorded != "" {
@@ -824,20 +1056,28 @@ func (coordinator *Coordinator) turnActivation(ctx context.Context, turn Turn) (
 }
 
 // recorded reads the declaration that the Turn request requestID recorded
-// on the activation of turn.
+// on the activation of turn, or that moved from it to the wait it began.
 func (coordinator *Coordinator) recorded(ctx context.Context, turn Turn, requestID string) (completestage.Recorded, bool, error) {
 	state, err := coordinator.turnActivation(ctx, turn)
 	if err != nil {
 		return completestage.Recorded{}, false, err
 	}
-	if state.activation.TurnRequestID != requestID || state.activation.Outcome == "" {
+	activation := *state.activation
+	if index := slices.IndexFunc(state.item.Waits, func(wait repository.Wait) bool {
+		return wait.Activation == activation.ID && wait.TurnRequestID == requestID
+	}); index >= 0 {
+		wait := state.item.Waits[index]
+		activation.TurnRequestID, activation.Outcome, activation.OutcomeHead = requestID, wait.Outcome, ""
+		activation.OutcomeSummary, activation.OutcomeOperation = wait.Summary, wait.Operation
+	}
+	if activation.TurnRequestID != requestID || activation.Outcome == "" {
 		return completestage.Recorded{}, false, nil
 	}
-	declaration, err := declared(state.stage, *state.activation)
+	declaration, err := declared(state.stage, activation)
 	if err != nil {
 		return completestage.Recorded{}, false, err
 	}
-	return completestage.Recorded{Declaration: declaration, Summary: state.activation.OutcomeSummary, OperationID: state.activation.OutcomeOperation}, true, nil
+	return completestage.Recorded{Declaration: declaration, Summary: activation.OutcomeSummary, OperationID: activation.OutcomeOperation}, true, nil
 }
 
 // declared is the declaration recorded on an activation of stage.

@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
@@ -30,7 +31,9 @@ import (
 // platform and is refused as lost authority, so a fence that merely reports
 // itself valid never stands in for the check.
 func (store *Store) CoordinatorRepositories() repository.Repositories {
-	return repository.Repositories{Snapshots: coordinatorSnapshots{store: store}, WorkItems: coordinatorWorkItems{store: store}}
+	return repository.Repositories{
+		Snapshots: coordinatorSnapshots{store: store}, WorkItems: coordinatorWorkItems{store: store}, Collaboration: coordinatorCollaboration{Store: store},
+	}
 }
 
 // heldTurnLease is a fence this Store issued for one claimed Turn execution.
@@ -348,30 +351,31 @@ WHERE coordinator_attempts.state IS DISTINCT FROM EXCLUDED.state`,
 			if _, err := tx.Exec(ctx, `
 INSERT INTO coordinator_activations (
     work_item_id, attempt_number, "position", id, stage, trigger, state, participant_id, turn_request_id,
-    outcome, outcome_head, outcome_summary, outcome_operation, capabilities, review_watermark, review_watermark_proposal
+    outcome, outcome_head, outcome_summary, outcome_operation, capabilities, review_watermark, review_watermark_proposal, settling
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16)
+VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16, $17)
 ON CONFLICT (work_item_id, attempt_number, "position") DO UPDATE SET
-    state = EXCLUDED.state, outcome = EXCLUDED.outcome, outcome_head = EXCLUDED.outcome_head,
+    state = EXCLUDED.state, turn_request_id = EXCLUDED.turn_request_id, outcome = EXCLUDED.outcome, outcome_head = EXCLUDED.outcome_head,
     outcome_summary = EXCLUDED.outcome_summary, outcome_operation = EXCLUDED.outcome_operation,
     capabilities = EXCLUDED.capabilities, review_watermark = EXCLUDED.review_watermark,
-    review_watermark_proposal = EXCLUDED.review_watermark_proposal
-WHERE (coordinator_activations.state, coordinator_activations.outcome, coordinator_activations.outcome_head,
+    review_watermark_proposal = EXCLUDED.review_watermark_proposal, settling = EXCLUDED.settling
+WHERE (coordinator_activations.state, coordinator_activations.turn_request_id, coordinator_activations.outcome, coordinator_activations.outcome_head,
        coordinator_activations.outcome_summary, coordinator_activations.outcome_operation,
-       coordinator_activations.capabilities, coordinator_activations.review_watermark, coordinator_activations.review_watermark_proposal)
-      IS DISTINCT FROM (EXCLUDED.state, EXCLUDED.outcome, EXCLUDED.outcome_head, EXCLUDED.outcome_summary, EXCLUDED.outcome_operation,
-       EXCLUDED.capabilities, EXCLUDED.review_watermark, EXCLUDED.review_watermark_proposal)`,
+       coordinator_activations.capabilities, coordinator_activations.review_watermark, coordinator_activations.review_watermark_proposal,
+       coordinator_activations.settling)
+      IS DISTINCT FROM (EXCLUDED.state, EXCLUDED.turn_request_id, EXCLUDED.outcome, EXCLUDED.outcome_head, EXCLUDED.outcome_summary, EXCLUDED.outcome_operation,
+       EXCLUDED.capabilities, EXCLUDED.review_watermark, EXCLUDED.review_watermark_proposal, EXCLUDED.settling)`,
 				next.ID, attempt.Number, position, activation.ID, activation.Stage, activation.Trigger, string(activation.State),
 				activation.Participant, activation.TurnRequestID, activation.Outcome, activation.OutcomeHead,
 				activation.OutcomeSummary, activation.OutcomeOperation, activation.Capabilities, activation.ReviewWatermark,
-				activation.ReviewWatermarkProposal); err != nil {
+				activation.ReviewWatermarkProposal, activation.Settling); err != nil {
 				return fmt.Errorf("store activation %s of Work Item %s: %w", activation.ID, next.ID, err)
 			}
 		}
 	}
-	knownEvents, knownEffects := 0, 0
+	knownEvents, knownWaits, knownEffects := 0, 0, 0
 	if stored != nil {
-		knownEvents, knownEffects = len(stored.Events), len(stored.Effects)
+		knownEvents, knownWaits, knownEffects = len(stored.Events), len(stored.Waits), len(stored.Effects)
 	}
 	for position, event := range next.Events[knownEvents:] {
 		if _, err := tx.Exec(ctx, `
@@ -382,6 +386,31 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), $9, NULLIF($10, ''), NULLIF(
 			next.ID, knownEvents+position, event.ID, event.Attempt, event.Name, event.SourceActivation, event.SourceStage,
 			event.Revision, optionalJSON(event.Payload), event.Activation, string(event.Refusal)); err != nil {
 			return fmt.Errorf("store event %s of Work Item %s: %w", event.ID, next.ID, err)
+		}
+	}
+	for position, wait := range next.Waits {
+		if position < knownWaits && stored.Waits[position].Continuation == wait.Continuation && stored.Waits[position].Closed == wait.Closed {
+			continue
+		}
+		var answers any
+		if wait.Continuation != "" {
+			encoded, err := json.Marshal(storedAnswers(wait.Answers))
+			if err != nil {
+				return err
+			}
+			answers = encoded
+		}
+		if _, err := tx.Exec(ctx, `
+INSERT INTO coordinator_waits (
+    work_item_id, "position", activation_id, turn_request_id, agent_turn_id, outcome, outcome_summary, outcome_operation,
+    continuation_turn_request_id, answers, closed
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), $10, $11)
+ON CONFLICT (work_item_id, "position") DO UPDATE SET
+    continuation_turn_request_id = EXCLUDED.continuation_turn_request_id, answers = EXCLUDED.answers, closed = EXCLUDED.closed`,
+			next.ID, position, wait.Activation, wait.TurnRequestID, wait.AgentTurn, wait.Outcome, wait.Summary, wait.Operation,
+			wait.Continuation, answers, wait.Closed); err != nil {
+			return fmt.Errorf("store wait %s of Work Item %s: %w", wait.TurnRequestID, next.ID, err)
 		}
 	}
 	for position, effect := range next.Effects {
@@ -469,7 +498,7 @@ FROM coordinator_attempts WHERE work_item_id = $1 ORDER BY number`, id)
 	rows, err = tx.Query(ctx, `
 SELECT attempt_number, id, stage, trigger, state, COALESCE(participant_id, ''), COALESCE(turn_request_id, ''),
        COALESCE(outcome, ''), COALESCE(outcome_head, ''), COALESCE(outcome_summary, ''), COALESCE(outcome_operation, ''),
-       capabilities, review_watermark, review_watermark_proposal
+       capabilities, review_watermark, review_watermark_proposal, settling
 FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "position"`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
@@ -480,7 +509,7 @@ FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "p
 		var activation repository.Activation
 		if err := rows.Scan(&number, &activation.ID, &activation.Stage, &activation.Trigger, &activation.State, &activation.Participant,
 			&activation.TurnRequestID, &activation.Outcome, &activation.OutcomeHead, &activation.OutcomeSummary, &activation.OutcomeOperation,
-			&activation.Capabilities, &activation.ReviewWatermark, &activation.ReviewWatermarkProposal); err != nil {
+			&activation.Capabilities, &activation.ReviewWatermark, &activation.ReviewWatermarkProposal, &activation.Settling); err != nil {
 			return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
 		}
 		if number < 1 || number > len(item.Attempts) || item.Attempts[number-1].Number != number {
@@ -493,6 +522,9 @@ FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "p
 	}
 	rows.Close()
 	if item.Events, err = loadEventsTx(ctx, tx, id); err != nil {
+		return repository.WorkItem{}, false, err
+	}
+	if item.Waits, err = loadWaitsTx(ctx, tx, id); err != nil {
 		return repository.WorkItem{}, false, err
 	}
 	if item.Effects, err = loadEffectsTx(ctx, tx, id); err != nil {
@@ -524,6 +556,53 @@ FROM coordinator_events WHERE work_item_id = $1 ORDER BY "position"`, id)
 		return nil, nil
 	}
 	return events, nil
+}
+
+// storedAnswer is the stored form of a wait's answer.
+type storedAnswer struct {
+	Reference string `json:"reference"`
+	Source    string `json:"source"`
+}
+
+func storedAnswers(answers []repository.Answer) []storedAnswer {
+	stored := make([]storedAnswer, 0, len(answers))
+	for _, answer := range answers {
+		stored = append(stored, storedAnswer(answer))
+	}
+	return stored
+}
+
+func loadWaitsTx(ctx context.Context, tx pgx.Tx, id string) ([]repository.Wait, error) {
+	rows, err := tx.Query(ctx, `
+SELECT activation_id, turn_request_id, agent_turn_id, outcome, outcome_summary, outcome_operation, COALESCE(continuation_turn_request_id, ''), answers, closed
+FROM coordinator_waits WHERE work_item_id = $1 ORDER BY "position"`, id)
+	if err != nil {
+		return nil, fmt.Errorf("read the waits of Work Item %s: %w", id, err)
+	}
+	waits, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (repository.Wait, error) {
+		var wait repository.Wait
+		var answers []byte
+		if err := row.Scan(&wait.Activation, &wait.TurnRequestID, &wait.AgentTurn, &wait.Outcome, &wait.Summary, &wait.Operation, &wait.Continuation, &answers, &wait.Closed); err != nil {
+			return repository.Wait{}, err
+		}
+		if answers != nil {
+			var stored []storedAnswer
+			if err := json.Unmarshal(answers, &stored); err != nil {
+				return repository.Wait{}, err
+			}
+			for _, answer := range stored {
+				wait.Answers = append(wait.Answers, repository.Answer(answer))
+			}
+		}
+		return wait, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read the waits of Work Item %s: %w", id, err)
+	}
+	if len(waits) == 0 {
+		return nil, nil
+	}
+	return waits, nil
 }
 
 func loadEffectsTx(ctx context.Context, tx pgx.Tx, id string) ([]repository.Effect, error) {
@@ -597,6 +676,41 @@ LIMIT $2`, now, limit)
 	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return nil, fmt.Errorf("read the Work Items with due effects: %w", err)
+	}
+	return ids, nil
+}
+
+// Answered reads the Work Items one of whose activations is Resumable, an
+// ACTIVE activation of the ACTIVE Attempt that waits, while the Work Item's
+// collaboration holds pending human input, not yet delivered to a Turn, for
+// the activation's Participant.
+func (items coordinatorWorkItems) Answered(ctx context.Context, limit int) ([]string, error) {
+	if limit <= 0 {
+		return nil, fmt.Errorf("%w: the limit of answered Work Items must be positive", repository.ErrInvalid)
+	}
+	rows, err := items.store.pool.Query(ctx, `
+SELECT DISTINCT wait.work_item_id
+FROM coordinator_waits AS wait
+JOIN coordinator_activations AS activation ON activation.work_item_id = wait.work_item_id AND activation.id = wait.activation_id
+JOIN coordinator_attempts AS attempt ON attempt.work_item_id = activation.work_item_id AND attempt.number = activation.attempt_number
+JOIN work_item_collaboration AS collaboration ON collaboration.owner_kind = $1 AND collaboration.owner_id = wait.work_item_id
+WHERE wait.continuation_turn_request_id IS NULL AND NOT wait.closed
+  AND activation.state = 'ACTIVE' AND attempt.state = 'ACTIVE'
+  AND NOT EXISTS (SELECT 1 FROM coordinator_attempts AS later WHERE later.work_item_id = attempt.work_item_id AND later.number > attempt.number)
+  AND jsonb_typeof(collaboration.state->'inputs') = 'array'
+  AND EXISTS (
+      SELECT 1 FROM jsonb_array_elements(collaboration.state->'inputs') AS input
+      WHERE input->>'participant_id' = activation.participant_id
+        AND (COALESCE(input->>'delivered_to', '') = '' OR COALESCE((input->>'delivery_pending')::boolean, false))
+  )
+ORDER BY wait.work_item_id
+LIMIT $2`, coordinator.OwnerKind, limit)
+	if err != nil {
+		return nil, fmt.Errorf("read the answered Work Items: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("read the answered Work Items: %w", err)
 	}
 	return ids, nil
 }

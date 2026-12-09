@@ -2,12 +2,12 @@
 // driver. It is test support and never imported by production code.
 //
 // Scenarios script what an agent does in one Turn with the portable intent
-// vocabulary (Comment, OpenChangeProposal, PublishChanges, AssessInput), the
-// Hook intent that acts while the Turn is live, and one terminal intent
-// (Finish, Hang, Crash, WorkerLost). A target binds the vocabulary to MCP
-// tool calls of its own coordinator (Binding), given the Turn's Agent
-// Profile and prompt. The Runtime replaces Pi as
-// the Runtime Process backend below the real Launcher: when a Turn is
+// vocabulary (Comment, OpenChangeProposal, PublishChanges, Ask,
+// AssessInput, AssessInputUncertain, Declare), the Hook intent that acts while the Turn is live, and one
+// terminal intent (Finish, Hang, Crash, WorkerLost). A target binds the
+// vocabulary to MCP tool calls of its own coordinator (Binding), given the
+// Turn's Agent Profile and prompt. The Runtime replaces Pi as the Runtime
+// Process backend below the real Launcher: when a Turn is
 // prompted, its connection takes the next script queued for the Turn's Agent
 // Profile, issues each bound tool call through the real MCP gateway with the
 // Turn's own registered credential, records each call's outcome, and ends the
@@ -33,20 +33,27 @@ const (
 	KindComment            Kind = "comment"
 	KindOpenChangeProposal Kind = "open_change_proposal"
 	KindPublishChanges     Kind = "publish_changes"
+	KindAsk                Kind = "ask"
 	KindAssessInput        Kind = "assess_input"
+	KindDeclare            Kind = "declare"
 	KindHook               Kind = "hook"
 	KindFinish             Kind = "finish"
 	KindHang               Kind = "hang"
 	KindCrash              Kind = "crash"
 	KindWorkerLost         Kind = "worker_lost"
 	KindExhaustStepBudget  Kind = "exhaust_step_budget"
+	KindReview             Kind = "review"
+	KindRetry              Kind = "retry"
 )
 
 // Intent is one portable step of a scripted Turn. Action is the action of
-// a Hook, and Steps the step budget an ExhaustStepBudget ending used up.
+// a Hook, Steps the step budget an ExhaustStepBudget ending used up,
+// Question the question identity of an Ask, and Disposition the disposition
+// of an assessment, "" for the default "changed".
 type Intent struct {
 	Kind                          Kind
 	Body, Title, Outcome, Summary string
+	Question, Disposition         string
 	Action                        func(context.Context) error
 	Steps                         uint32
 }
@@ -63,10 +70,56 @@ func OpenChangeProposal(title, body string) Intent {
 // Proposal branch again, with message.
 func PublishChanges(message string) Intent { return Intent{Kind: KindPublishChanges, Body: message} }
 
+// Ask asks body as the one question, identified by question, of a
+// clarification round and goes on with the intents after it, without
+// declaring any outcome: the Turn may wait for the answer later (Declare or
+// Finish of an outcome of kind needs_human_input) or go on without waiting.
+func Ask(question, body string) Intent { return Intent{Kind: KindAsk, Question: question, Body: body} }
+
+// AskNothing calls the clarification request with no question: it asks
+// nothing and goes on with the intents after it.
+func AskNothing() Intent { return Intent{Kind: KindAsk} }
+
 // AssessInput assesses every human input delivered to the Turn with
 // explanation and resolves the clarification questions those inputs answer.
 // The target's binding learns the inputs from the Turn's prompt.
 func AssessInput(explanation string) Intent { return Intent{Kind: KindAssessInput, Body: explanation} }
+
+// AssessInputUncertain assesses every human input delivered to the Turn as
+// uncertain with explanation (decision 0062: material uncertainty), and
+// resolves no clarification question.
+func AssessInputUncertain(explanation string) Intent {
+	return Intent{Kind: KindAssessInput, Body: explanation, Disposition: "uncertain"}
+}
+
+// AssessInputUnresolved assesses every human input delivered to the Turn
+// as changed with explanation, like AssessInput, but resolves no
+// clarification question: the rounds the inputs answer stay unresolved.
+func AssessInputUnresolved(explanation string) Intent {
+	return Intent{Kind: KindAssessInput, Body: explanation, Disposition: DispositionChangedUnresolved}
+}
+
+// DispositionChangedUnresolved is the disposition of AssessInputUnresolved.
+const DispositionChangedUnresolved = "changed-unresolved"
+
+// Declare declares outcome with summary in the middle of the Turn, which
+// goes on with the intents after it whatever the declaration's result, such
+// as a declaration the coordinator refuses before the Turn establishes the
+// evidence it needs. Unlike Finish, it does not end the prompt.
+func Declare(outcome, summary string) Intent {
+	return Intent{Kind: KindDeclare, Outcome: outcome, Summary: summary}
+}
+
+// Review submits the native review of the portable verdict outcome, such
+// as approved, with body, and goes on with the intents after it without
+// declaring the outcome.
+func Review(outcome, body string) Intent {
+	return Intent{Kind: KindReview, Outcome: outcome, Body: body}
+}
+
+// Retry sends the Turn's previous tool call again, with the same arguments
+// and operation identity, as an agent does after it lost the response.
+func Retry() Intent { return Intent{Kind: KindRetry} }
 
 // Hook runs action while the Turn is live, between the intents around it,
 // such as a human closing the Issue in the middle of a Turn. It binds to no
@@ -190,6 +243,7 @@ type Agent struct {
 	mutex          sync.Mutex
 	scripts        map[string][][]Intent
 	calls          []Call
+	results        []string
 	failures       []error
 	cleanupFailure error
 }
@@ -206,7 +260,7 @@ func (agent *Agent) Queue(profile string, intents []Intent) error {
 	for index, intent := range intents {
 		terminal := false
 		switch intent.Kind {
-		case KindComment, KindOpenChangeProposal, KindPublishChanges, KindAssessInput:
+		case KindComment, KindOpenChangeProposal, KindPublishChanges, KindAsk, KindAssessInput, KindDeclare, KindReview, KindRetry:
 		case KindHook:
 			if intent.Action == nil {
 				return errors.New("scriptedagent: a hook needs an action")
@@ -236,6 +290,15 @@ func (agent *Agent) Calls() []Call {
 	agent.mutex.Lock()
 	defer agent.mutex.Unlock()
 	return slices.Clone(agent.calls)
+}
+
+// Results returns the text of the gateway's answer to every call, in the
+// order of Calls: the text content of a tool result, or the message of a
+// JSON-RPC error, "" for an unanswered call.
+func (agent *Agent) Results() []string {
+	agent.mutex.Lock()
+	defer agent.mutex.Unlock()
+	return slices.Clone(agent.results)
 }
 
 // Err reports every prompt the agent could not perform as scripted, such as
@@ -275,10 +338,11 @@ func (agent *Agent) next(profile string) ([]Intent, bool) {
 	return queued[0], true
 }
 
-func (agent *Agent) record(call Call) {
+func (agent *Agent) record(call Call, result string) {
 	agent.mutex.Lock()
 	defer agent.mutex.Unlock()
 	agent.calls = append(agent.calls, call)
+	agent.results = append(agent.results, result)
 }
 
 // fail records and returns a failure to perform a prompt as scripted.

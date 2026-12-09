@@ -72,10 +72,17 @@ func TestRecoveryDiagnosticsCountSelectedSuccessfulEffectsSeparately(t *testing.
 			if _, err := database.StartMutation(ctx, lease, mutation.ID); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := database.RequestClarification(ctx, lease, mutation.ID, nil, nil); err != nil {
+			// A request without questions is a definite rejection (decision
+			// 0076) whose tool result is a successful effect like any other.
+			var rejection *collaboration.RequestValidationError
+			if _, err := database.RequestClarification(ctx, lease, mutation.ID, nil, nil); !errors.As(err, &rejection) {
+				t.Fatalf("RequestClarification() without questions error = %v, want a request rejection", err)
+			}
+			rejected, err := collaboration.RequestRejectionResult(rejection)
+			if err != nil {
 				t.Fatal(err)
 			}
-			if err := database.CompleteMutation(ctx, lease, mutation.ID, json.RawMessage(`{"outcome":"CLARIFICATION_WAIT","round_id":""}`)); err != nil {
+			if err := database.CompleteMutation(ctx, lease, mutation.ID, rejected); err != nil {
 				t.Fatal(err)
 			}
 			if recorded {

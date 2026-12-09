@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
@@ -624,84 +623,6 @@ func (f *piWorkflowFixture) testPostPublicationCleanupRecovery(t *testing.T) {
 		t.Fatalf("publication/review replayed: opened=%d reviews=%d", f.github.openCalls, f.github.reviewCalls)
 	}
 	t.Log("POST-PUBLICATION RECOVERY PASS: publish_changes=request_review=acknowledged cleanup=unknown reviewer_before_confirmed_stop=blocked recovered_result=delivered exact_cleanup=idempotent reviewer_launch=pass external_effect_replay=none")
-}
-
-// Crash after a real Pi completed its prompt and published a question, before
-// execution settlement. No live orchestrator state is reused by recovery.
-func (f *piWorkflowFixture) testClarificationRestart(t *testing.T, agentProfile string) {
-	if agentProfile == "reviewer" {
-		f.fault.mode = ""
-		developer := f.submit(t, "developer", "INITIAL_DEVELOPMENT")
-		f.runTurn(t)
-		f.requireCompleted(t, developer)
-		f.fault.mode = "clarification-restart"
-	}
-	turn, err := f.launch(t, f.coordinator, agentProfile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	outcome, err := f.prompt(t, turn, nil)
-	if err != nil || !outcome.Admitted || outcome.Status != agent.Completed {
-		t.Fatal(outcome, err)
-	}
-	if err = turn.claim.Turn.CloseMutationAdmissionWithPromptEvidence(f.ctx, "completed", ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := testcoordinator.ExpireExecution(f.ctx, f.pool(t), turn.key()); err != nil {
-		t.Fatal(err)
-	}
-	_ = turn.handle.AgentConnection().Close()
-	f.restart(t)
-	f.recover(t, turn.piGateTurn, false)
-	f.reconcileMutations(t)
-	f.requireRecovered(t, turn.piGateTurn)
-	var rounds int
-	if err = f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name='request_clarification'`, turn.turnID).Scan(&rounds); err != nil || rounds != 1 {
-		t.Fatalf("restart invented or lost the question: publications=%d %v", rounds, err)
-	}
-	// Recovery never schedules a retry by itself: nothing is claimable and
-	// no Runtime Process is kept while the question waits.
-	if retry, claimed, err := f.database.TurnSource(f.coordinator).Claim(f.ctx, "clarification-restart", time.Minute, 2); err != nil || claimed {
-		t.Fatalf("restart invented retry %#v: %t %v", retry, claimed, err)
-	}
-	if observation, err := f.backend.Cleaner.ObserveKeyExit(f.ctx, f.fault.executions[len(f.fault.executions)-1].key); err != nil || observation.Running {
-		t.Fatalf("Runtime Process retained during wait: %+v %v", observation, err)
-	}
-	state := f.collaboration(t)
-	if len(state.Rounds) != 1 || state.Rounds[0].ID != state.CurrentRound || state.Rounds[0].Reference != "R1" {
-		t.Fatal("restart lost the permanent published target", state.Rounds)
-	}
-	response, err := f.coordinator.Answer(f.ctx, state.Rounds[0].Reference, "Use option one.")
-	if err != nil || response == "" {
-		t.Fatal(response, err)
-	}
-	next := f.submit(t, agentProfile, "CLARIFICATION")
-	claim, claimed, err := f.database.TurnSource(f.coordinator).Claim(f.ctx, "clarification-continuation", time.Minute, 2)
-	if err != nil || !claimed {
-		t.Fatalf("answer did not admit the continuation: %t %v", claimed, err)
-	}
-	key := claim.Turn.Authority().Key
-	if next.participant != turn.participant || key.AgentTurnID != next.turnID || key.AgentSessionID != turn.participant.SessionID || key.ExecutionEpoch <= turn.key().ExecutionEpoch {
-		t.Fatalf("recovered response lost retained ownership: %+v", key)
-	}
-	renderer, err := claim.Application.Refresh(f.ctx, turnexecution.PromptRefresh{DefaultRevision: f.head})
-	if err != nil {
-		t.Fatal(err)
-	}
-	content, err := renderer.Render()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var envelope struct {
-		Input []collaboration.Input `json:"human_input"`
-	}
-	if err = json.Unmarshal([]byte(content), &envelope); err != nil {
-		t.Fatal(err)
-	}
-	if len(envelope.Input) != 1 || envelope.Input[0].ID != response {
-		t.Fatalf("continuation prompt lost the recovered answer: %+v", envelope.Input)
-	}
-	t.Logf("%s: recovered published clarification waits without retry or Runtime Process; only the human reply schedules retained-Session continuation", agentProfile)
 }
 
 func isolatedPiWorkflowDatabase(t *testing.T, ctx context.Context) string {

@@ -407,11 +407,11 @@ func (connection *connection) Prompt(ctx context.Context, prompt string, _ agent
 			return agent.Outcome{Admitted: true, Status: agent.Unknown}, scripted.fail(fmt.Errorf("scriptedagent: bind %s intent: %w", intent.Kind, err))
 		}
 		for _, call := range calls {
-			status, err := connection.call(ctx, call)
+			status, text, err := connection.call(ctx, call)
 			if err != nil {
 				return agent.Outcome{Admitted: true, Status: agent.Unknown}, scripted.fail(err)
 			}
-			scripted.record(Call{Profile: profile, Tool: call.Name, Status: status})
+			scripted.record(Call{Profile: profile, Tool: call.Name, Status: status}, text)
 		}
 	}
 	return agent.Outcome{Admitted: true, Status: agent.Completed}, nil
@@ -434,34 +434,42 @@ func (connection *connection) initialize(ctx context.Context) error {
 // call issues one tool call. A JSON-RPC error is Rejected, a tool result is
 // Succeeded or ToolError, and an HTTP failure without an MCP answer, such as
 // a refused credential, is Unanswered.
-func (connection *connection) call(ctx context.Context, call ToolCall) (Status, error) {
+func (connection *connection) call(ctx context.Context, call ToolCall) (Status, string, error) {
 	connection.nextID++
 	params, err := json.Marshal(map[string]any{"name": call.Name, "arguments": call.Arguments})
 	if err != nil {
-		return "", fmt.Errorf("scriptedagent: encode %s arguments: %w", call.Name, err)
+		return "", "", fmt.Errorf("scriptedagent: encode %s arguments: %w", call.Name, err)
 	}
 	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":%s}`, connection.nextID, params)
 	status, answer := connection.rpc(ctx, mcp.ProtocolVersion, []byte(body))
 	if status != http.StatusOK {
-		return Unanswered, nil
+		return Unanswered, "", nil
 	}
 	var payload struct {
 		Result *struct {
 			IsError bool `json:"isError"`
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
 		} `json:"result"`
-		Error *json.RawMessage `json:"error"`
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
 	}
 	if err := json.Unmarshal(answer, &payload); err != nil || (payload.Result == nil) == (payload.Error == nil) {
-		return "", fmt.Errorf("scriptedagent: %s answered an invalid JSON-RPC response: %s", call.Name, answer)
+		return "", "", fmt.Errorf("scriptedagent: %s answered an invalid JSON-RPC response: %s", call.Name, answer)
 	}
-	switch {
-	case payload.Error != nil:
-		return Rejected, nil
-	case payload.Result.IsError:
-		return ToolError, nil
-	default:
-		return Succeeded, nil
+	if payload.Error != nil {
+		return Rejected, payload.Error.Message, nil
 	}
+	var texts []string
+	for _, content := range payload.Result.Content {
+		texts = append(texts, content.Text)
+	}
+	if payload.Result.IsError {
+		return ToolError, strings.Join(texts, "\n"), nil
+	}
+	return Succeeded, strings.Join(texts, "\n"), nil
 }
 
 // rpc posts one JSON-RPC message to the gateway with the endpoint's headers.

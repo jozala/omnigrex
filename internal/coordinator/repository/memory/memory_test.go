@@ -23,6 +23,7 @@ func TestMemoryRepositoriesConform(t *testing.T) {
 	binding := repositorytest.Binding{
 		Open:      func(*testing.T) repository.Repositories { return memory.New() },
 		Execution: repositorytest.ControlledExecution,
+		Turns:     repositorytest.ControlledTurns,
 	}
 	repositorytest.Run(t, binding)
 	t.Run("ProjectionAndGrants", func(t *testing.T) { repositorytest.RunProjectionAndGrants(t, binding) })

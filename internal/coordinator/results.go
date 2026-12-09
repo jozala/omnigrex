@@ -19,13 +19,18 @@ const resultConsumer = "configurable-coordinator"
 // Turn declared (Q5), in one write that also emits the events of its
 // actions with the activations they create (Q4), queues its effects (Q14),
 // and moves the Attempt to Human Handoff when the Turn declared nothing or
-// an event was refused by its Stage's budget (Q11, Q12). It acknowledges
-// the result once that write is durable and only then runs the queued
-// effects: the Turn's Session is no longer busy with an unconsumed result,
-// so a next Turn of the same Participant is submitted at once. A
-// consumption that fails before the write is durable releases the result,
-// with its cause, for a later retry, and effects that fail to run are left
-// to the effect worker; neither is an error of the worker.
+// an event was refused by its Stage's budget (Q11, Q12); a Turn that
+// declared an outcome which waits for a human answer keeps its activation
+// waiting instead (decision 0055). It acknowledges the result once that
+// write is durable, and only then continues an answered wait and runs the
+// queued effects: the Turn's Session is no longer busy with an unconsumed
+// result (turnexecution.ErrSessionBusy), so a next Turn of the same
+// Participant, a continuation of the same activation included, is submitted
+// at once. Human input accepted while the Turn ran thus continues the
+// activation that began to wait at once. A consumption that fails before
+// the write is durable releases the result, with its cause, for a later
+// retry, and a continuation or effects that fail after it are left to the
+// effect worker; neither is an error of the worker.
 func (coordinator *Coordinator) ConsumeResult(ctx context.Context) (bool, error) {
 	delivery, claimed, err := coordinator.config.Results.ClaimResult(ctx, coordinator.config.Route, resultConsumer, resultLease)
 	if err != nil || !claimed {
@@ -46,6 +51,11 @@ func (coordinator *Coordinator) ConsumeResult(ctx context.Context) (bool, error)
 	if err := delivery.Acknowledge(ctx, turnexecution.ConsumptionReceipt{ID: "settled-" + requestID}); err != nil {
 		return true, fmt.Errorf("acknowledge the result of Turn request %s: %w", requestID, err)
 	}
+	if err := coordinator.resume(ctx, workItem); err != nil {
+		// The answer is durable: the effect worker continues the wait.
+		coordinator.config.Logger.WarnContext(ctx, "the answered wait of a consumed Turn result did not continue; the effect worker continues it",
+			"turn_request", requestID, "work_item", workItem, "error", err)
+	}
 	if err := coordinator.drain(ctx, workItem); err != nil {
 		// The effects are durable: the effect worker runs them.
 		coordinator.config.Logger.WarnContext(ctx, "the effects of a consumed Turn result did not run; the effect worker runs them",
@@ -54,27 +64,31 @@ func (coordinator *Coordinator) ConsumeResult(ctx context.Context) (bool, error)
 	return true, nil
 }
 
-// settle ends the activation of a published Turn result's request and
-// returns its Work Item. It is idempotent: an ended activation is left as
-// it is.
+// settle ends the activation of a published Turn result's request, or, when
+// the Turn declared an outcome that waits for a human answer, keeps the
+// activation waiting (decision 0055), and returns its Work Item. It is
+// idempotent: an ended or waiting activation, or one that runs a later Turn
+// request, is left as it is.
 //
-// An activation that ends without an agent-declared outcome moves its
-// Attempt to Human Handoff with the cause its Turn's technical result
-// records (Q12), the only trace of a Turn that failed at Launch or
-// Checkout. An activation that declared an outcome without ends_attempt
+// An activation whose Turn, a continuation included, ends without an
+// agent-declared outcome moves its Attempt to Human Handoff with the cause
+// its Turn's technical result records (Q12), the only trace of a Turn that
+// failed at Launch or Checkout; a waiting declaration is an outcome, never
+// a no-outcome ending. An activation that declared an outcome without ends_attempt
 // that activates no further Stage leaves its Attempt ACTIVE with no active
 // activation, so nothing more runs and a repeated binding label starts no
 // Turn.
 func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution.PublishedResult) (string, error) {
 	requestID := result.RequestID
-	for range staleRetries {
+	for stale := 0; stale < staleRetries; {
 		state, err := coordinator.activation(ctx, workItemOfRequest(requestID), func(activation repository.Activation) bool {
-			return activation.TurnRequestID == requestID
+			return Turn{Activation: activation.ID}.requests(requestID)
 		})
 		if err != nil {
 			return "", err
 		}
-		if state.activation.State != repository.ActivationActive {
+		_, waiting := state.item.Waiting(state.activation.ID)
+		if state.activation.State != repository.ActivationActive || state.activation.TurnRequestID != requestID || waiting {
 			return state.item.ID, nil
 		}
 		var declaration *definition.Declaration
@@ -86,12 +100,31 @@ func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution
 			declaration = &recorded
 		}
 		index := slices.IndexFunc(state.attempt.Activations, func(activation repository.Activation) bool { return activation.ID == state.activation.ID })
+		if declaration == nil && !state.activation.Settling {
+			// The Turn ended without an outcome: no input is queued for the
+			// activation from now on, before it ends (D8).
+			settling := state.item.Clone()
+			settling.Attempts[state.attempt.Number-1].Activations[index].Settling = true
+			_, err := coordinator.config.Repositories.WorkItems.Save(ctx, settling)
+			if errors.Is(err, repository.ErrStale) {
+				stale++
+				continue
+			}
+			if err != nil {
+				return "", fmt.Errorf("record the settling of activation %s: %w", state.activation.ID, err)
+			}
+			continue
+		}
 		item := state.item.Clone()
-		(&engine{
-			item: &item, attempt: state.attempt.Number - 1, definition: state.definition, stepBudget: coordinator.config.StepBudget,
-		}).end(index, declaration, classifyEnding(result.Technical))
+		changed := &engine{item: &item, attempt: state.attempt.Number - 1, definition: state.definition, stepBudget: coordinator.config.StepBudget}
+		if declaration != nil && declaration.Waits() {
+			changed.wait(index, result.AgentTurnID)
+		} else {
+			changed.end(index, declaration, classifyEnding(result.Technical))
+		}
 		_, err = coordinator.config.Repositories.WorkItems.Save(ctx, item)
 		if errors.Is(err, repository.ErrStale) {
+			stale++
 			continue
 		}
 		if err != nil {
