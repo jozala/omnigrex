@@ -437,7 +437,7 @@ func (coordinator *Coordinator) close(ctx context.Context, item *repository.Work
 	if _, active := item.ActiveAttempt(); active {
 		changed.cancel()
 	}
-	if _, live := liveRetention(*item); live || coordinator.config.Retention == nil {
+	if _, live := liveRetention(*item); live || coordinator.config.Retention == nil || !provisioned(*item) {
 		return nil
 	}
 	closures := 0
@@ -450,6 +450,16 @@ func (coordinator *Coordinator) close(ctx context.Context, item *repository.Work
 	deadline := coordinator.config.Now().Add(coordinator.config.ParticipantRetention).UTC().Truncate(time.Microsecond)
 	changed.enqueue(activations[len(activations)-1].ID, fmt.Sprintf(listRetain, closures+1), 0, effectRetainParticipants, deadline.Format(time.RFC3339Nano))
 	return nil
+}
+
+// provisioned reports whether the platform may hold a Participant of the
+// Work Item: a Turn submission, which provisions its Participant's Agent
+// Session first, was tried. A Work Item whose every Attempt ended before
+// its first Turn submission has nothing to retain.
+func provisioned(item repository.WorkItem) bool {
+	return slices.ContainsFunc(item.Effects, func(effect repository.Effect) bool {
+		return effect.Kind == effectSubmitTurn && (effect.State == repository.EffectDone || effect.Tries > 0)
+	})
 }
 
 // liveRetention returns the token of the Work Item's Participant retention
