@@ -248,7 +248,7 @@ func (server *Server) route(call *request, rest []string) (int, any, *apiError) 
 		if collaborator == nil || collaborator.permission == "" {
 			return 0, nil, failure(http.StatusNotFound, "Not Found")
 		}
-		return ok(map[string]any{"permission": string(collaborator.permission), "role_name": string(collaborator.permission), "user": accountPayload(collaborator)})
+		return ok(map[string]any{"permission": string(legacyPermission(collaborator.permission)), "role_name": string(collaborator.permission), "user": accountPayload(collaborator)})
 	case len(rest) == 3 && rest[0] == "issues" && rest[1] == "comments":
 		return server.routeComment(call, rest[2])
 	case len(rest) >= 2 && rest[0] == "issues":
