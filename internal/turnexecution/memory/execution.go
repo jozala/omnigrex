@@ -324,15 +324,19 @@ func (claimed *claimedTurn) CloseMutationAdmissionWithPromptEvidence(_ context.C
 		if turn.prompt != nil && *turn.prompt != evidence {
 			return errors.New("close memory mutation admission: prompt evidence conflicts with the recorded evidence")
 		}
-		// Only a subscription failure found before launch closes a Session
-		// still CREATING: admission never opened, so no prompt ran. After a
-		// plain close the ending is already decided.
-		if earlyPrerequisite && turn.ledger == nil && !turn.admissionOpen {
-			if turn.prompt == nil && turn.admissionClosed {
-				return fmt.Errorf("%w: mutation admission already closed without prompt evidence", execution.ErrAuthorityLost)
+		// A prompt runs only while mutation admission is open, so new
+		// evidence needs an open admission. Only a subscription failure found
+		// before launch closes an admission that never opened, and only while
+		// admission was not closed plainly: after a plain close the ending is
+		// already decided. A refusal records nothing.
+		if turn.prompt == nil && !turn.admissionOpen && (!earlyPrerequisite || turn.admissionClosed) {
+			return fmt.Errorf("%w: prompt evidence needs open mutation admission", execution.ErrAuthorityLost)
+		}
+		// Only that early failure closes a Session still CREATING.
+		if !earlyPrerequisite || turn.ledger != nil || turn.admissionOpen {
+			if err := requireBoundRuntime(turn); err != nil {
+				return err
 			}
-		} else if err := requireBoundRuntime(turn); err != nil {
-			return err
 		}
 		if err := claimed.platform.closeAdmissionLocked(turn); err != nil {
 			return err

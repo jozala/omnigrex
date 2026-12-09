@@ -314,9 +314,16 @@ func (claimed *stopJob) RecordRuntimeOOM(_ context.Context, resource string, exi
 	})
 }
 
+// RecordNeverStarted records the proof that the execution's exact main
+// resource was created and never started, after revoking further dispatch,
+// as the PostgreSQL binding does. Only an execution without prompt activity
+// has the proof: a Session binding may predate this execution, so it does
+// not deny it.
 func (claimed *stopJob) RecordNeverStarted(_ context.Context, resource string) error {
 	return claimed.locked(func(turn *turnState) error {
-		if resource == "" || turn.reservation == nil || turn.reservation.Resource != resource {
+		reservation := revokeExecutionLocked(turn)
+		if resource == "" || reservation.Phase != execution.Main || reservation.Resource != resource || !reservation.CreationSettled ||
+			promptActivity(turn) {
 			return execution.ErrConflict
 		}
 		turn.neverStarted = true
@@ -325,19 +332,28 @@ func (claimed *stopJob) RecordNeverStarted(_ context.Context, resource string) e
 }
 
 // TerminalCaptureRequired revokes further dispatch of the execution, then
-// exempts only an execution proven to have had no prompt activity and no
-// main Runtime Process from terminal capture.
+// exempts only an execution without prompt activity that had no main
+// Runtime Process or whose main resource is proven to have stopped without
+// a prompt (an unprompted cleanup or a never-started proof).
 func (claimed *stopJob) TerminalCaptureRequired(context.Context) (bool, error) {
 	required := true
 	err := claimed.locked(func(turn *turnState) error {
 		reservation := revokeExecutionLocked(turn)
-		activity := turn.ledger != nil
 		noMainDispatch := reservation.Phase == execution.Reserved || reservation.Phase == execution.Setup
 		noCreationEffects := reservation.Phase == execution.Main && reservation.CreationSettled && reservation.Resource == ""
-		required = activity || !turn.unprompted && (!(noMainDispatch || noCreationEffects) || reservation.Resource != "")
+		proven := turn.unprompted || turn.neverStarted
+		required = promptActivity(turn) || !proven && (!(noMainDispatch || noCreationEffects) || reservation.Resource != "")
 		return nil
 	})
 	return required, err
+}
+
+// promptActivity reports whether a prompt may have run for the execution:
+// mutation admission opened, or prompt evidence other than an
+// early-prerequisite subscription failure was recorded.
+func promptActivity(turn *turnState) bool {
+	early := turn.prompt != nil && turn.prompt.stopReason == "" && turnexecution.SubscriptionPromptFailure(turn.prompt.class)
+	return turn.ledger != nil || turn.admissionOpen || turn.prompt != nil && !early
 }
 
 // AcknowledgeStopped completes the stop. When every admitted mutation of the
