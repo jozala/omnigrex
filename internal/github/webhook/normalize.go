@@ -157,7 +157,7 @@ type Review struct {
 
 // Normalize turns a durable raw delivery into a supported typed event or an ignored outcome.
 func Normalize(delivery Delivery) (Normalization, error) {
-	if workflowEvent(delivery.EventName) && delivery.Action == "" {
+	if workflowEvent(delivery.EventName) && delivery.EventName != "push" && delivery.Action == "" {
 		return Normalization{}, malformed("missing action for %s event", delivery.EventName)
 	}
 	if !supportedEventAction(delivery.EventName, delivery.Action) {

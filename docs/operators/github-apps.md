@@ -23,7 +23,8 @@ Configure these repository permissions:
 | Pull requests | Read and write |
 | Workflows | Read and write |
 
-Subscribe to exactly **Issues**, **Issue comment**, **Pull request**, **Pull request review**, and **Repository** events.
+Subscribe to exactly **Issues**, **Issue comment**, **Pull request**, **Pull request review**, **Push**, and **Repository** events.
+The **Push** event delivers the branch pushes that a `github_push` Workflow trigger fires on; an existing installation adds it to the Developer App at the Omnigrex 2.0 cutover.
 After upgrading to human clarification support, add **Issue comment** to the Developer App subscriptions and rerun preflight.
 The Repository subscription supplies `repository.created` for onboarding.
 GitHub also supplies the default `installation.created` and `installation_repositories.added` deliveries.
