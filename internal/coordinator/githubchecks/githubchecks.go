@@ -11,6 +11,7 @@ package githubchecks
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -106,7 +107,7 @@ func Evaluate(selection definition.CheckSelection, evidence Evidence, window Win
 		inventory = githubapi.CIInventory{Availability: githubapi.CIAvailable}
 		for _, selector := range selection.Checks {
 			inventory.Requirements = append(inventory.Requirements, githubapi.CIRequirement{
-				Context: selector.Name, AppID: selector.AppID, Source: requirementExplicit, SourceType: selector.Source,
+				Context: selector.Name, AppID: selector.AppID, Source: requirementExplicit, SourceType: selectedSource(selector),
 			})
 		}
 	} else {
@@ -231,25 +232,34 @@ func NextPoll(now, deadline time.Time) time.Time {
 	return next
 }
 
-// narrow restricts an observation to the source an explicit selector names:
-// it never substitutes a status creator for an App, and keeps only the
-// observation failures of that source.
+// selectedSource is the source a selector matches: its own, check runs for
+// a selector of an App, since a commit status has no App identity (legacy
+// reviewpolicy.Validate), and "" for both otherwise.
+func selectedSource(selector definition.CheckSelector) string {
+	if selector.Source == "" && selector.AppID != 0 {
+		return definition.CheckSourceRun
+	}
+	return selector.Source
+}
+
+// narrow restricts an observation to the source an explicit selector
+// matches: it never substitutes a status creator for an App, and keeps only
+// the observation failures of that source. A selector of both sources keeps
+// the failures of both, so it stays unevaluable while either could not be
+// read: unavailable evidence never passes.
 func narrow(observed githubapi.CIObservation, source string) githubapi.CIObservation {
 	selected := observed
+	operations := []string{"checks", "statuses"}
 	switch source {
 	case definition.CheckSourceRun:
-		selected.Statuses = nil
+		selected.Statuses, operations = nil, []string{"checks"}
 	case definition.CheckSourceStatus:
-		selected.Checks = nil
+		selected.Checks, operations = nil, []string{"statuses"}
 	}
 	selected.Failures = nil
 	selected.Availability = githubapi.CIAvailable
-	operation := "checks"
-	if source == definition.CheckSourceStatus {
-		operation = "statuses"
-	}
 	for _, failure := range observed.Failures {
-		if failure.Operation == operation || failure.Operation == "repository" {
+		if slices.Contains(operations, failure.Operation) || failure.Operation == "repository" {
 			selected.Failures = append(selected.Failures, failure)
 			selected.Availability = githubapi.CIPartial
 		}
