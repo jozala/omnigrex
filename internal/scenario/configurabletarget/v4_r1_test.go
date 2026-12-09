@@ -27,6 +27,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -55,6 +56,10 @@ type shared struct {
 	repositories func() repository.Repositories
 	read         workItemReader
 	now          func(run *scenario.Run) time.Time
+	// corrupt damages the stored Change Proposal association of the Run's
+	// Work Item to raw outside the repository, which never stores a
+	// recorded association changed (decision D2).
+	corrupt func(t *testing.T, raw json.RawMessage)
 }
 
 // sharedTargets are the targets whose repositories a test reaches; the
@@ -66,6 +71,7 @@ var sharedTargets = map[string]sharedTarget{
 		repositories.WorkItems = items
 		return configurabletarget.MemoryObserved(repositories, observed), shared{
 			repositories: func() repository.Repositories { return repositories }, read: items.read, now: (*scenario.Run).Now,
+			corrupt: func(_ *testing.T, raw json.RawMessage) { items.corrupt(raw) },
 		}
 	},
 }
@@ -96,6 +102,8 @@ func sharedRun(t *testing.T, target sharedTarget, files map[string]string) (*sce
 		}
 	})
 	factory, sharing := target(t, intake)
+	sharings.Store(t, sharing)
+	t.Cleanup(func() { sharings.Delete(t) })
 	all := map[string]string{
 		".omnigrex/team/developer.md": developerProfile,
 		".omnigrex/team/reviewer.md":  reviewerProfile,
@@ -107,6 +115,20 @@ func sharedRun(t *testing.T, target sharedTarget, files map[string]string) (*sce
 	maintainer := run.User(baseline.Maintainer, fakegithub.Write)
 	now := func() time.Time { return sharing.now(run) }
 	return run, maintainer, run.OpenIssue(maintainer, "Add a greeting", "Add a file with a friendly greeting for new contributors."), sharing.repositories(), sharing.read, now
+}
+
+// sharings are the shared targets of the running sharedRun tests.
+var sharings sync.Map // *testing.T -> shared
+
+// corruptAssociation damages the stored Change Proposal association of the
+// Work Item of t's sharedRun to raw.
+func corruptAssociation(t *testing.T, raw json.RawMessage) {
+	t.Helper()
+	sharing, found := sharings.Load(t)
+	if !found {
+		t.Fatal("corruptAssociation() without a sharedRun in the same test")
+	}
+	sharing.(shared).corrupt(t, raw)
 }
 
 // activeChecks returns the one ci activation of the Work Item's first
@@ -381,19 +403,17 @@ func TestTheFailingChecksSummaryKeepsWholeEntries(t *testing.T) {
 // reporting a timeout.
 func TestAPermanentReadErrorHandsTheGateOffAtOnce(t *testing.T) {
 	onSharedTargets(t, func(t *testing.T, target sharedTarget) {
-		run, maintainer, issue, repositories, read, _ := sharedRun(t, target, v3Files(v4Workflow))
+		run, maintainer, issue, _, read, _ := sharedRun(t, target, v3Files(v4Workflow))
 		scriptProposal(run)
 		run.AddLabel(maintainer, issue, bindingLabelX)
 		run.Step()
-		item := mustRead(t, read)
-		item.ChangeProposal = json.RawMessage(`{"integration":"gitlab","merge_request":7}`)
-		if _, err := repositories.WorkItems.Save(t.Context(), item); err != nil {
-			t.Fatal(err)
-		}
+		// Round 2 (D2): the repository never stores a recorded association
+		// changed, so the test damages the stored one.
+		corruptAssociation(t, json.RawMessage(`{"integration":"gitlab","merge_request":7}`))
 		run.AdvanceClock(baseline.CIPollInterval)
 		run.Step()
 
-		item = mustRead(t, read)
+		item := mustRead(t, read)
 		attempt := item.Attempts[0]
 		ci := activationsOf(attempt, "ci")
 		if attempt.State != repository.AttemptHumanHandoff || attempt.Handoff == nil || len(ci) != 1 || attempt.Handoff.Activation != ci[0].ID {

@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
@@ -66,72 +67,20 @@ func TestEveryTierHasSharedTargets(t *testing.T) {
 	}
 }
 
-// jsonValues returns every scalar value of the JSON document raw, numbers as
-// float64.
-func jsonValues(t *testing.T, raw json.RawMessage) []any {
+// associationRefs decodes the head ref, base ref, and base repository ID
+// that the Change Proposal association raw records (the encoding of
+// repositorytest's changeProposalWithRefs).
+func associationRefs(t *testing.T, raw json.RawMessage) (headRef, baseRef string, baseRepository int64) {
 	t.Helper()
-	var document any
-	if err := json.Unmarshal(raw, &document); err != nil {
+	var association struct {
+		HeadRef          string `json:"head_ref"`
+		BaseRef          string `json:"base_ref"`
+		BaseRepositoryID int64  `json:"base_repository_id"`
+	}
+	if err := json.Unmarshal(raw, &association); err != nil {
 		t.Fatalf("the Change Proposal association %s is not JSON: %v", raw, err)
 	}
-	var values []any
-	var walk func(any)
-	walk = func(value any) {
-		switch value := value.(type) {
-		case map[string]any:
-			for _, child := range value {
-				walk(child)
-			}
-		case []any:
-			for _, child := range value {
-				walk(child)
-			}
-		default:
-			values = append(values, value)
-		}
-	}
-	walk(document)
-	return values
-}
-
-// replaceJSONValue returns raw with its one scalar value from replaced by
-// to, failing the test unless exactly one value is from.
-func replaceJSONValue(t *testing.T, raw json.RawMessage, from, to any) json.RawMessage {
-	t.Helper()
-	var document any
-	if err := json.Unmarshal(raw, &document); err != nil {
-		t.Fatalf("the Change Proposal association %s is not JSON: %v", raw, err)
-	}
-	replaced := 0
-	var walk func(any) any
-	walk = func(value any) any {
-		switch typed := value.(type) {
-		case map[string]any:
-			for key, child := range typed {
-				typed[key] = walk(child)
-			}
-			return typed
-		case []any:
-			for index, child := range typed {
-				typed[index] = walk(child)
-			}
-			return typed
-		}
-		if value == from {
-			replaced++
-			return to
-		}
-		return value
-	}
-	document = walk(document)
-	if replaced != 1 {
-		t.Fatalf("the Change Proposal association %s holds %v %d times, want once", raw, from, replaced)
-	}
-	encoded, err := json.Marshal(document)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return encoded
+	return association.HeadRef, association.BaseRef, association.BaseRepositoryID
 }
 
 // D2: the Change Proposal association that publication records holds the
@@ -145,12 +94,9 @@ func TestTheAssociationRecordsTheChangeProposalRefs(t *testing.T) {
 		run.Step()
 
 		association := mustRead(t, read).ChangeProposal
-		values := jsonValues(t, association)
-		for _, want := range []any{branch, "main", float64(repositoryID), float64(pullRequest)} {
-			if !slices.Contains(values, want) {
-				t.Errorf("the Change Proposal association %s lacks %v: want the head ref %s, the base ref main, and the base repository %d of Pull Request #%d",
-					association, want, branch, repositoryID, pullRequest)
-			}
+		if headRef, baseRef, baseRepository := associationRefs(t, association); headRef != branch || baseRef != "main" || baseRepository != repositoryID {
+			t.Errorf("the Change Proposal association %s records %q, %q, %d: want the head ref %s, the base ref main, and the base repository %d",
+				association, headRef, baseRef, baseRepository, branch, repositoryID)
 		}
 	})
 }
@@ -216,58 +162,69 @@ func TestARetargetDuringCIFixHandsTheNextGateOff(t *testing.T) {
 }
 
 // D2: ci's reads take the refs and the base repository from the Change
-// Proposal association, the one source of truth: VerifyCITarget receives
-// the association's refs, and a Pull Request whose base repository is not
-// the association's hands ci off. The test rewrites the stored association
-// to tell its refs from what ci's first read found.
+// Proposal association, the one source of truth. VerifyCITarget receives
+// the association's refs, and a read of the Pull Request whose head ref,
+// base ref, or base repository is not the association's hands ci off with
+// CHANGE_PROPOSAL_CHANGED, without verifying any test merge. A drain's
+// GitHub changes the Pull Request it reads, while the association, which
+// never changes once recorded, stays as published.
 func TestTheChecksReadVerifiesTheAssociationRefs(t *testing.T) {
-	t.Run("refs", func(t *testing.T) {
+	t.Run("as published", func(t *testing.T) {
 		onSharedTargets(t, func(t *testing.T, target sharedTarget) {
 			run, maintainer, issue, repositories, read, now := sharedRun(t, target, v3Files(v4Workflow))
 			scriptProposal(run)
 			run.AddLabel(maintainer, issue, bindingLabelX)
 			run.Step()
 			run.SetCheckRun(proposalHead(t, run), baseline.CheckName, "in_progress", "")
-			run.PushBranch(maintainer, "release", map[string]string{"RELEASE.md": "1.0\n"})
-			run.RetargetPullRequest(maintainer, pullRequest, "release")
-			item := mustRead(t, read)
-			item.ChangeProposal = replaceJSONValue(t, item.ChangeProposal, "main", "release")
-			if _, err := repositories.WorkItems.Save(t.Context(), item); err != nil {
-				t.Fatalf("Save() of the association moved with its Change Proposal: %v", err)
-			}
 			drain, github := newDrain(t, run, repositories, now().Add(baseline.CIPollInterval))
 			if _, err := drain.ProcessEffects(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 
-			if reads := github.reads(); !slices.Equal(reads, [][2]string{{branch, "release"}}) {
-				t.Errorf("VerifyCITarget() refs = %q, want the association's head and base refs %q once", reads, [2]string{branch, "release"})
+			association := mustRead(t, read).ChangeProposal
+			headRef, baseRef, _ := associationRefs(t, association)
+			if headRef == "" || baseRef == "" {
+				t.Fatalf("the Change Proposal association %s records no refs for VerifyCITarget to receive", association)
+			}
+			if want := [2]string{headRef, baseRef}; !slices.Equal(github.reads(), [][2]string{want}) {
+				t.Errorf("VerifyCITarget() refs = %q, want the association's head and base refs %q once", github.reads(), want)
 			}
 			if ci := activeChecks(t, mustRead(t, read)); ci.State != repository.ActivationActive {
-				t.Errorf("ci activation = %+v, want it still evaluating the Change Proposal its association names", ci)
+				t.Errorf("ci activation = %+v, want it still evaluating the Change Proposal as published", ci)
 			}
 		})
 	})
-	t.Run("base repository", func(t *testing.T) {
-		onSharedTargets(t, func(t *testing.T, target sharedTarget) {
-			run, maintainer, issue, repositories, read, now := sharedRun(t, target, v3Files(v4Workflow))
-			scriptProposal(run)
-			run.AddLabel(maintainer, issue, bindingLabelX)
-			run.Step()
-			run.SetCheckRun(proposalHead(t, run), baseline.CheckName, "completed", "success")
-			item := mustRead(t, read)
-			item.ChangeProposal = replaceJSONValue(t, item.ChangeProposal, float64(repositoryID), float64(repositoryID+1))
-			if _, err := repositories.WorkItems.Save(t.Context(), item); err != nil {
-				t.Fatalf("Save() of the association with another base repository: %v", err)
+	for name, change := range map[string]func(*githubapi.PullRequest){
+		"with another head ref": func(pull *githubapi.PullRequest) { pull.Head.Ref = "renamed/issue-1" },
+		"with another base ref": func(pull *githubapi.PullRequest) { pull.Base.Ref = "release" },
+		"with another base repository": func(pull *githubapi.PullRequest) {
+			if pull.Base.Repository != nil {
+				repository := *pull.Base.Repository
+				repository.ID = repositoryID + 1
+				pull.Base.Repository = &repository
 			}
-			drain, _ := newDrain(t, run, repositories, now().Add(baseline.CIPollInterval))
-			if _, err := drain.ProcessEffects(t.Context()); err != nil {
-				t.Fatal(err)
-			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onSharedTargets(t, func(t *testing.T, target sharedTarget) {
+				run, maintainer, issue, repositories, read, now := sharedRun(t, target, v3Files(v4Workflow))
+				scriptProposal(run)
+				run.AddLabel(maintainer, issue, bindingLabelX)
+				run.Step()
+				run.SetCheckRun(proposalHead(t, run), baseline.CheckName, "completed", "success")
+				drain, github := newDrain(t, run, repositories, now().Add(baseline.CIPollInterval))
+				github.pullRequest = change
+				if _, err := drain.ProcessEffects(t.Context()); err != nil {
+					t.Fatal(err)
+				}
 
-			wantHandoff(t, mustRead(t, read), handoffChangeProposalChanged)
+				wantHandoff(t, mustRead(t, read), handoffChangeProposalChanged)
+				if reads := github.reads(); len(reads) != 0 {
+					t.Errorf("VerifyCITarget() refs = %q, want no test merge verified for a changed Change Proposal", reads)
+				}
+			})
 		})
-	})
+	}
 }
 
 // Round-2 nit: a deadline reached while a read kept failing names the read

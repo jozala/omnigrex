@@ -29,13 +29,17 @@ import (
 )
 
 // drainGitHub is the fake GitHub as one drain reads it: it records the refs
-// of every test merge verification and counts the CI observations. With
+// of every test merge verification, counts the CI observations, and changes
+// the Pull Request reads with pullRequest when it is set. With
 // hold set, its first CI observation reads GitHub, closes entered, and
 // returns what it read only once hold is closed, as a drain stalled
 // mid-poll.
 type drainGitHub struct {
 	*githubapi.APIClient
 	hold, entered chan struct{}
+	// pullRequest, when set, changes every read of a Pull Request, as a
+	// GitHub whose Pull Request differs from what Omnigrex recorded.
+	pullRequest func(*githubapi.PullRequest)
 
 	mutex    sync.Mutex
 	verified [][2]string
@@ -47,6 +51,14 @@ func (github *drainGitHub) VerifyCITarget(ctx context.Context, credential, owner
 	github.verified = append(github.verified, [2]string{headRef, baseRef})
 	github.mutex.Unlock()
 	return github.APIClient.VerifyCITarget(ctx, credential, owner, repository, repositoryID, pullRequestID, number, head, headRef, baseRef)
+}
+
+func (github *drainGitHub) GetPullRequest(ctx context.Context, credential, owner, repository string, number int) (githubapi.PullRequest, error) {
+	pullRequest, err := github.APIClient.GetPullRequest(ctx, credential, owner, repository, number)
+	if err == nil && github.pullRequest != nil {
+		github.pullRequest(&pullRequest)
+	}
+	return pullRequest, err
 }
 
 func (github *drainGitHub) ObserveCI(ctx context.Context, credential, owner, repository, head string, repositoryID int64) githubapi.CIObservation {

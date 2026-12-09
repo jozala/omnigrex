@@ -88,6 +88,7 @@ func runChangeProposalAssociation(t *testing.T, binding Binding) {
 			}
 		}
 	})
+	runChangeProposalRefs(t, binding)
 }
 
 func changeProposal(number int) json.RawMessage {
