@@ -92,10 +92,10 @@ ci:
 
 | Member | Contract |
 | --- | --- |
-| `checks` | Either `required`, the checks that the Change Proposal's base branch requires through branch protection and rulesets, read at every poll, or a non-empty list of unique selectors |
+| `checks` | Either `required`, the checks that the Change Proposal's base branch requires through branch protection and rulesets, read once per activation at the first poll that reads them all, or a non-empty list of unique selectors |
 | `checks[].name` | A check run name or commit status context of at most 256 characters, on one line and without leading or trailing white space |
 | `checks[].source` | Optional `check` or `status`; without it, both a check run and a commit status of the name count |
-| `checks[].app_id` | Optional ID, of at least 1, of the GitHub App that must produce the check run |
+| `checks[].app_id` | Optional ID, of at least 1, of the GitHub App that must produce the check run; a selector with it matches check runs only, because a commit status has no App, so it cannot have `source: status` |
 | `deadline` | How long after its activation starts the Stage waits, a duration of whole seconds from `1s` to `2h`, such as `60m` or `1h30m` |
 | `outcomes` | `passed` and `failed`, and optionally `timed_out`, each with optional `actions` and `ends_attempt` and no `kind` |
 
@@ -110,12 +110,19 @@ It polls every 15 seconds the Pull Request head, the verified test merge of that
 `failed` follows as soon as one selected check concludes `failure`, `cancelled`, `timed_out`, `action_required`, `stale`, or `startup_failure`, or one selected commit status is `failure` or `error`, even while others are still running.
 A newer pending rerun of the same producer supersedes an older result.
 Checks that the selection does not name never decide the Stage, and missing results, pending checks, unknown conclusions, and evidence that cannot be read wait.
+A selector without `source` waits while either the check runs or the commit statuses of the commit cannot be read.
 With `checks: required` and a base branch that requires no check, every observed check is selected, and the Stage passes once one minute has passed since its evaluation started.
 When the Change Proposal head moves while the Stage waits, the evaluation restarts on the new head, and results of the old head no longer count; the deadline is not extended.
+A move of the base branch that changes the head's base or test merge commit restarts the one-minute wait of a base branch that requires no check in the same way.
+The required checks of `checks: required` do not change during an activation: a check that branch protection starts or stops requiring later counts only for the next activation.
+The first poll records the Pull Request's head and base branches.
+When a later poll finds the Pull Request closed, merged, replaced, moved to another repository, retargeted to another base branch, or with another head branch, the Stage decides no outcome and moves the Work Item to Human Handoff with cause `CHANGE_PROPOSAL_CHANGED`.
+When the checks can never be read, because the Stage is missing from the Attempt's Definition snapshot or the Work Item's Issue or Change Proposal reference cannot be decoded, the Stage moves the Work Item to Human Handoff at once with cause `CHECKS_UNREADABLE`.
+A GitHub read that fails, such as a server error, only delays the decision to a later poll.
 When the deadline passes first, the Stage ends with `timed_out` and runs its actions, or, without a `timed_out` outcome, moves the Work Item to Human Handoff with cause `CHECKS_TIMED_OUT`.
 
 The events of the outcome carry the evaluated head, so a Stage they activate may take the `change_proposal` and `event` inputs.
-Its event input names the source Stage, the head, the outcome, and a summary: for `failed`, at most eight failing selected checks with their source, ID, commit, conclusion, and https link, each value bounded and with markup characters replaced; for `passed`, no check names.
+Its event input names the source Stage, the head, the outcome, and a summary of at most 4000 characters: for `failed`, at most eight failing selected checks with their source, ID, commit, conclusion, and https link, each value bounded and with markup characters replaced, as many whole entries as the bound holds, followed by the number of failing checks the summary omitted; for `passed`, no check names.
 
 ## Environment
 
