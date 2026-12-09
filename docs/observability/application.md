@@ -43,6 +43,7 @@ A reactivating review or push whose revision is no longer the Change Proposal he
 When the labels an earlier Attempt projected cannot be read, a warning `the labels an earlier Attempt projected were not read; the projection leaves them alone` names `attempt` and `error`, and the latest Attempt is projected regardless.
 A Human Handoff that ends a running Turn queues a `stop_turn` effect in `coordinator_effects`, and the activation's `stopping` column stays true until the Turn's result is consumed.
 Human trigger events that do not fire, because the actor is below the trigger's policy, is a GitHub App or bot, or no Stage subscribes, are ignored without a log entry; the webhook delivery records the event.
+A review or push that does not concern the Work Item's Change Proposal logs at debug level `a review or push that does not concern the Work Item's Change Proposal fires no trigger` with `work_item`, `trigger`, and `delivery`.
 When the Turn submissions of a consumed Turn result cannot be made due at once, a warning `the Turn submissions of a consumed Turn result were not expedited; the effect worker retries them` names `turn_request`, `work_item`, and `error`.
 When the effects of a consumed Turn result fail to run after the result was acknowledged, a warning `the effects of a consumed Turn result did not run; the effect worker runs them` names `turn_request`, `work_item`, and `error`.
 

@@ -270,6 +270,15 @@ func (coordinator *Coordinator) fire(ctx context.Context, credential string, eve
 		}
 		return coordinator.newAttempt(ctx, credential, event, item, resumedStage(*latest), nil)
 	}
+	concerns, err := coordinator.concernsChangeProposal(ctx, credential, item, event)
+	if err != nil {
+		return ignored, err
+	}
+	if !concerns {
+		coordinator.config.Logger.DebugContext(ctx, "a review or push that does not concern the Work Item's Change Proposal fires no trigger",
+			"work_item", item.ID, "trigger", event.trigger(), "delivery", event.delivery)
+		return ignored, nil
+	}
 	if latest.State == repository.AttemptActive && completing(item, latest.Number) {
 		// The Attempt completes once its ending outcome's actions took
 		// effect (Q28): a trigger then starts nothing (V3 carry-over 2).
@@ -316,6 +325,43 @@ func (coordinator *Coordinator) fire(ctx context.Context, credential string, eve
 	}
 	coordinator.logChange(ctx, item, next)
 	return outcome, nil
+}
+
+// concernsChangeProposal reports whether a review or a push concerns the
+// Work Item's associated Change Proposal (V5 r1 D12): a review of that Pull
+// Request in the Work Item's repository, or a push to its recorded head
+// branch there. Before an outcome recorded the association, the Change
+// Proposal is the one Pull Request that a resume would adopt (Q20): the
+// open one of the Work Item's branch that the Developer App opened with the
+// Work Item's marker, such as one its running Turn just opened. Without
+// either, neither concerns the Work Item. Any other human event concerns
+// it.
+func (coordinator *Coordinator) concernsChangeProposal(ctx context.Context, credential string, item repository.WorkItem, event humanEvent) (bool, error) {
+	if event.kind != definition.TriggerReview && event.kind != definition.TriggerPush {
+		return true, nil
+	}
+	reference, err := decodeSubject(item.Subject)
+	if err != nil || reference.Repository.ID != event.repository.ID {
+		return false, nil
+	}
+	associated := item.ChangeProposal
+	if len(associated) == 0 {
+		if associated, err = coordinator.adoptChangeProposal(ctx, credential, item); err != nil || len(associated) == 0 {
+			return false, err
+		}
+	}
+	association, err := completestage.DecodePullRequest(associated)
+	if err != nil {
+		return false, nil
+	}
+	if event.kind == definition.TriggerReview {
+		return event.pullRequest != nil && event.pullRequest.ID == association.ID && event.pullRequest.Number == association.Number, nil
+	}
+	head := association.HeadRef
+	if head == "" {
+		head = branchPrefix + strconv.FormatInt(reference.Issue.Number, 10)
+	}
+	return event.branch == head, nil
 }
 
 // SubscribesTriggerCommand reports whether the Work Item's Workflow
