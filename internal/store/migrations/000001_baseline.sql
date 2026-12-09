@@ -894,6 +894,11 @@ CREATE TABLE public.coordinator_work_items (
     projection_claimed_until timestamp with time zone,
     projection_last_error text,
     projection_failed boolean DEFAULT false NOT NULL,
+    -- The Work Item's lifecycle by its Issue (phase-two V7, Q12): closed when the Issue is closed,
+    -- which ended the Work Item, and dormant once it is reopened, until a binding starts its next Attempt.
+    closed boolean DEFAULT false NOT NULL,
+    dormant boolean DEFAULT false NOT NULL,
+    CONSTRAINT coordinator_work_items_lifecycle_check CHECK ((NOT (closed AND dormant))),
     CONSTRAINT coordinator_work_items_projection_check CHECK (((projection_projected >= 0) AND (projection_requested >= projection_projected) AND (projection_tries >= 0)))
 );
 
@@ -930,9 +935,9 @@ CREATE TABLE public.coordinator_attempts (
     CONSTRAINT coordinator_attempts_definition_fkey FOREIGN KEY (definition_hash) REFERENCES public.coordinator_definition_snapshots(hash),
     CONSTRAINT coordinator_attempts_number_check CHECK ((number > 0)),
     CONSTRAINT coordinator_attempts_source_commit_check CHECK ((source_commit <> ''::text)),
-    CONSTRAINT coordinator_attempts_state_check CHECK ((state = ANY (ARRAY['ACTIVE'::text, 'COMPLETED'::text, 'HUMAN_HANDOFF'::text]))),
+    CONSTRAINT coordinator_attempts_state_check CHECK ((state = ANY (ARRAY['ACTIVE'::text, 'COMPLETED'::text, 'HUMAN_HANDOFF'::text, 'CANCELLED'::text]))),
     CONSTRAINT coordinator_attempts_handoff_check CHECK ((((state = 'HUMAN_HANDOFF'::text) = (handoff_cause IS NOT NULL)) AND ((handoff_cause IS NULL) = (handoff_activation_id IS NULL)) AND ((handoff_cause IS NULL) = (handoff_detail IS NULL)) AND ((handoff_cause IS NOT NULL) OR ((handoff_event_id IS NULL) AND (handoff_effect_id IS NULL))))),
-    CONSTRAINT coordinator_attempts_handoff_cause_check CHECK (((handoff_cause IS NULL) OR (handoff_cause = ANY (ARRAY['LIMIT_EXHAUSTED'::text, 'EFFECT_FAILED'::text, 'NO_OUTCOME'::text, 'STEP_BUDGET_EXHAUSTED'::text, 'PROMPT_FAILED'::text, 'TURN_FAILED'::text, 'MUTATIONS_UNRECONCILED'::text]))))
+    CONSTRAINT coordinator_attempts_handoff_cause_check CHECK (((handoff_cause IS NULL) OR (handoff_cause = ANY (ARRAY['LIMIT_EXHAUSTED'::text, 'EFFECT_FAILED'::text, 'NO_OUTCOME'::text, 'STEP_BUDGET_EXHAUSTED'::text, 'PROMPT_FAILED'::text, 'TURN_FAILED'::text, 'MUTATIONS_UNRECONCILED'::text, 'BLOCKED'::text]))))
 );
 
 CREATE TABLE public.coordinator_activations (
@@ -1046,7 +1051,9 @@ CREATE TRIGGER coordinator_waits_append_only BEFORE DELETE OR UPDATE ON public.c
 -- The ordered effect queue of each Work Item (phase-two V2, Q14): durable effect jobs with
 -- deterministic idempotency keys and bounded retries, written atomically with the Work Item
 -- change that queued them. A FAILED effect is the durable record of exhausted retries; a SKIPPED
--- effect never ran because its Attempt moved to Human Handoff for the FAILED effect before it.
+-- effect never ran because its Attempt moved to Human Handoff for the FAILED effect before it, or
+-- because the closure of its Issue cancelled its Attempt (phase-two V7). The FAILED effect of an
+-- action with ignore_failure blocks nothing (phase-two V7, Q14).
 CREATE TABLE public.coordinator_effects (
     work_item_id text NOT NULL,
     "position" integer NOT NULL,
@@ -1061,6 +1068,7 @@ CREATE TABLE public.coordinator_effects (
     claimed_until timestamp with time zone,
     last_error text,
     finished_at timestamp with time zone,
+    ignore_failure boolean DEFAULT false NOT NULL,
     CONSTRAINT coordinator_effects_pkey PRIMARY KEY (work_item_id, "position"),
     CONSTRAINT coordinator_effects_id_key UNIQUE (work_item_id, id),
     CONSTRAINT coordinator_effects_attempt_fkey FOREIGN KEY (work_item_id, attempt_number) REFERENCES public.coordinator_attempts(work_item_id, number),

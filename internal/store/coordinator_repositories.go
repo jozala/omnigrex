@@ -153,12 +153,12 @@ func (items coordinatorWorkItems) Create(ctx context.Context, item repository.Wo
 	if _, err := tx.Exec(ctx, `
 INSERT INTO coordinator_work_items (
     id, subject, workflow, revision, change_proposal, projection_requested, projection_projected, projection_tries,
-    projection_not_before, projection_claimed_until, projection_last_error, projection_failed
+    projection_not_before, projection_claimed_until, projection_last_error, projection_failed, closed, dormant
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12)`,
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12, $13, $14)`,
 		created.ID, []byte(created.Subject), created.Workflow, created.Revision, optionalJSON(created.ChangeProposal),
 		projection.Requested, projection.Projected, projection.Tries, optionalTime(projection.NotBefore), optionalTime(projection.ClaimedUntil),
-		projection.LastError, projection.Failed); err != nil {
+		projection.LastError, projection.Failed, created.Closed, created.Dormant); err != nil {
 		return repository.WorkItem{}, fmt.Errorf("create Work Item %s: %w", created.ID, err)
 	}
 	if err := writeWorkItemTx(ctx, tx, nil, created); err != nil {
@@ -240,10 +240,11 @@ func (items coordinatorWorkItems) save(ctx context.Context, item repository.Work
 UPDATE coordinator_work_items SET
     revision = $2, change_proposal = $3, projection_requested = $4, projection_projected = $5, projection_tries = $6,
     projection_not_before = $7, projection_claimed_until = $8, projection_last_error = NULLIF($9, ''), projection_failed = $10,
-    updated_at = clock_timestamp()
+    closed = $11, dormant = $12, updated_at = clock_timestamp()
 WHERE id = $1`,
 		saved.ID, saved.Revision, optionalJSON(saved.ChangeProposal), projection.Requested, projection.Projected, projection.Tries,
-		optionalTime(projection.NotBefore), optionalTime(projection.ClaimedUntil), projection.LastError, projection.Failed); err != nil {
+		optionalTime(projection.NotBefore), optionalTime(projection.ClaimedUntil), projection.LastError, projection.Failed,
+		saved.Closed, saved.Dormant); err != nil {
 		return repository.WorkItem{}, fmt.Errorf("save Work Item %s: %w", saved.ID, err)
 	}
 	if err := writeWorkItemTx(ctx, tx, &stored, saved); err != nil {
@@ -419,14 +420,16 @@ ON CONFLICT (work_item_id, "position") DO UPDATE SET
 		}
 		if _, err := tx.Exec(ctx, `
 INSERT INTO coordinator_effects (
-    work_item_id, "position", id, attempt_number, activation_id, kind, value, state, tries, not_before, claimed_until, last_error, finished_at
+    work_item_id, "position", id, attempt_number, activation_id, kind, value, state, tries, not_before, claimed_until, last_error, finished_at,
+    ignore_failure
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13, $14)
 ON CONFLICT (work_item_id, "position") DO UPDATE SET
     state = EXCLUDED.state, tries = EXCLUDED.tries, not_before = EXCLUDED.not_before, claimed_until = EXCLUDED.claimed_until,
     last_error = EXCLUDED.last_error, finished_at = EXCLUDED.finished_at`,
 			next.ID, position, effect.ID, effect.Attempt, effect.Activation, effect.Kind, effect.Value, string(effect.State), effect.Tries,
-			optionalTime(effect.NotBefore), optionalTime(effect.ClaimedUntil), effect.LastError, optionalTime(effect.FinishedAt)); err != nil {
+			optionalTime(effect.NotBefore), optionalTime(effect.ClaimedUntil), effect.LastError, optionalTime(effect.FinishedAt),
+			effect.IgnoreFailure); err != nil {
 			return fmt.Errorf("store effect %s of Work Item %s: %w", effect.ID, next.ID, err)
 		}
 	}
@@ -448,10 +451,10 @@ func loadWorkItemTx(ctx context.Context, tx pgx.Tx, id, lock string) (repository
 	projection := &item.Projection
 	err := tx.QueryRow(ctx, `
 SELECT id, subject, workflow, revision, change_proposal, projection_requested, projection_projected, projection_tries,
-       projection_not_before, projection_claimed_until, COALESCE(projection_last_error, ''), projection_failed
+       projection_not_before, projection_claimed_until, COALESCE(projection_last_error, ''), projection_failed, closed, dormant
 FROM coordinator_work_items WHERE id = $1`+lock, id).
 		Scan(&item.ID, &subject, &item.Workflow, &item.Revision, &changeProposal, &projection.Requested, &projection.Projected, &projection.Tries,
-			&notBefore, &claimedUntil, &projection.LastError, &projection.Failed)
+			&notBefore, &claimedUntil, &projection.LastError, &projection.Failed, &item.Closed, &item.Dormant)
 	projection.NotBefore, projection.ClaimedUntil = timeOrZero(notBefore), timeOrZero(claimedUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return repository.WorkItem{}, false, nil
@@ -607,7 +610,7 @@ FROM coordinator_waits WHERE work_item_id = $1 ORDER BY "position"`, id)
 
 func loadEffectsTx(ctx context.Context, tx pgx.Tx, id string) ([]repository.Effect, error) {
 	rows, err := tx.Query(ctx, `
-SELECT id, attempt_number, activation_id, kind, value, state, tries, not_before, claimed_until, COALESCE(last_error, ''), finished_at
+SELECT id, attempt_number, activation_id, kind, value, state, tries, not_before, claimed_until, COALESCE(last_error, ''), finished_at, ignore_failure
 FROM coordinator_effects WHERE work_item_id = $1 ORDER BY "position"`, id)
 	if err != nil {
 		return nil, fmt.Errorf("read the effects of Work Item %s: %w", id, err)
@@ -616,7 +619,7 @@ FROM coordinator_effects WHERE work_item_id = $1 ORDER BY "position"`, id)
 		var effect repository.Effect
 		var notBefore, claimedUntil, finishedAt *time.Time
 		err := row.Scan(&effect.ID, &effect.Attempt, &effect.Activation, &effect.Kind, &effect.Value, &effect.State, &effect.Tries,
-			&notBefore, &claimedUntil, &effect.LastError, &finishedAt)
+			&notBefore, &claimedUntil, &effect.LastError, &finishedAt, &effect.IgnoreFailure)
 		effect.NotBefore, effect.ClaimedUntil, effect.FinishedAt = timeOrZero(notBefore), timeOrZero(claimedUntil), timeOrZero(finishedAt)
 		return effect, err
 	})
@@ -641,8 +644,9 @@ func (items coordinatorWorkItems) DueEffects(ctx context.Context, now time.Time,
 		return nil, fmt.Errorf("%w: the limit of due effects must be positive", repository.ErrInvalid)
 	}
 	// A Work Item is due when its next effect is: a PENDING effect, due
-	// and unclaimed, with no earlier effect that is PENDING or FAILED in an
-	// Attempt that is still active (Q14, WorkItem.Blocking); or when its
+	// and unclaimed, with no earlier effect that is PENDING or FAILED, with
+	// its failure not ignored, in an Attempt that is still active (Q14,
+	// WorkItem.Blocking); or when its
 	// projection job is wanted, due, and unclaimed (Q19).
 	rows, err := items.store.pool.Query(ctx, `
 SELECT due.work_item_id
@@ -655,7 +659,7 @@ FROM (
       AND NOT EXISTS (
           SELECT 1 FROM coordinator_effects AS earlier
           WHERE earlier.work_item_id = effect.work_item_id AND earlier."position" < effect."position"
-            AND (earlier.state = 'PENDING' OR earlier.state = 'FAILED' AND EXISTS (
+            AND (earlier.state = 'PENDING' OR earlier.state = 'FAILED' AND NOT earlier.ignore_failure AND EXISTS (
                 SELECT 1 FROM coordinator_attempts AS attempt
                 WHERE attempt.work_item_id = earlier.work_item_id AND attempt.number = earlier.attempt_number AND attempt.state = 'ACTIVE'
             ))

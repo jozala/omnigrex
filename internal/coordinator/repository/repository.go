@@ -18,6 +18,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -95,11 +97,20 @@ func ValidateSnapshot(snapshot DefinitionSnapshot) error {
 // Waits the waits of its activations for human answers, in the order they
 // began (decision 0055), Effects its ordered effect queue (Q14), and
 // Projection the job that projects its state on the integration (Q19).
+//
+// Closed records that the Work Item's Issue is closed, which ended the Work
+// Item (Q12): no Attempt of it is ACTIVE, and nothing starts one. Dormant
+// records that the Issue was reopened after it was closed: the Work Item
+// stays ended, with no ACTIVE Attempt, until a binding starts its next
+// Attempt (plan section 3.10). A Work Item is never both; one that is
+// neither is open.
 type WorkItem struct {
 	ID             string
 	Subject        json.RawMessage
 	Workflow       string
 	Revision       int64
+	Closed         bool
+	Dormant        bool
 	Attempts       []Attempt
 	Participants   []Participant
 	ChangeProposal json.RawMessage
@@ -119,6 +130,10 @@ const (
 	// Stage activates in it any more, and it is final like COMPLETED. V5
 	// resumes the interrupted activation in a new Attempt.
 	AttemptHumanHandoff AttemptState = "HUMAN_HANDOFF"
+	// AttemptCancelled is an Attempt that the closure of its Issue ended
+	// while it was ACTIVE (Q12): no Stage activates in it any more, it
+	// records no Handoff, and it is final like COMPLETED.
+	AttemptCancelled AttemptState = "CANCELLED"
 )
 
 // Attempt is one run of the Workflow on the Work Item, pinned to the
@@ -165,11 +180,15 @@ const (
 	// HandoffMutationsUnreconciled is a Turn whose recovery could not
 	// reconcile its mutations.
 	HandoffMutationsUnreconciled HandoffCause = "MUTATIONS_UNRECONCILED"
+	// HandoffBlocked is an agent that declared an outcome of kind blocked
+	// (Q5): it cannot go on without a human, and its activation records the
+	// outcome and its summary as the reason.
+	HandoffBlocked HandoffCause = "BLOCKED"
 )
 
 var handoffCauses = []HandoffCause{
 	HandoffLimitExhausted, HandoffEffectFailed, HandoffNoOutcome, HandoffStepBudgetExhausted,
-	HandoffPromptFailed, HandoffTurnFailed, HandoffMutationsUnreconciled,
+	HandoffPromptFailed, HandoffTurnFailed, HandoffMutationsUnreconciled, HandoffBlocked,
 }
 
 // MaxHandoffDetail bounds a Handoff's Detail, in characters.
@@ -199,7 +218,10 @@ const (
 
 // Activation is one activation of a Stage by a trigger. An agent Stage's
 // activation runs Turns of its Participant, one at a time: TurnRequestID is
-// its current Turn request, at first its own ID. A Turn that declares an
+// its current Turn request, at first its own ID. A Turn request that failed
+// for an infrastructure cause may be retried in the same activation, by the
+// request RetryRequest names (Q11); a retry continues the wait or the
+// continuation of the request it retries. A Turn that declares an
 // outcome which waits for a human answer ends without ending the activation
 // (decision 0055): its declaration moves to a Wait, and the answer that ends
 // the wait continues the activation with its next Turn request. An
@@ -370,19 +392,22 @@ const (
 // counts the claims of the effect; a claim holds until ClaimedUntil, and a
 // retry is due at NotBefore. LastError is the cause of the latest failed
 // try, and FinishedAt the time the effect ended DONE or FAILED; a SKIPPED
-// effect never ran and has none.
+// effect never ran and has none. IgnoreFailure marks the effect of an action
+// with ignore_failure: once FAILED it blocks nothing and hands nothing off,
+// and its record stays (Q14).
 type Effect struct {
-	ID           string
-	Attempt      int
-	Activation   string
-	Kind         string
-	Value        string
-	State        EffectState
-	Tries        int
-	NotBefore    time.Time
-	ClaimedUntil time.Time
-	LastError    string
-	FinishedAt   time.Time
+	ID            string
+	Attempt       int
+	Activation    string
+	Kind          string
+	Value         string
+	IgnoreFailure bool
+	State         EffectState
+	Tries         int
+	NotBefore     time.Time
+	ClaimedUntil  time.Time
+	LastError     string
+	FinishedAt    time.Time
 }
 
 // Projection is the Work Item's projection job (Q19). It projects the state
@@ -592,12 +617,13 @@ func (item WorkItem) Participant(profile string) (Participant, bool) {
 
 // Blocking reports whether effect FAILED in an Attempt that is still
 // active, so that no later effect runs until the Attempt moves to Human
-// Handoff for it (Q14). A FAILED effect of a completed or handed-off
-// Attempt blocks nothing: the escalation already happened, whether the
-// effect caused it or failed after it, such as an outcome action queued
-// before a handoff or a failing hook action.
+// Handoff for it (Q14). A FAILED effect of a completed, handed-off, or
+// cancelled Attempt blocks nothing: the escalation already happened, whether
+// the effect caused it or failed after it, such as an outcome action queued
+// before a handoff or a failing hook action. Neither does a FAILED effect
+// whose failure is ignored (IgnoreFailure).
 func (item WorkItem) Blocking(effect Effect) bool {
-	return effect.State == EffectFailed && effect.Attempt >= 1 && effect.Attempt <= len(item.Attempts) &&
+	return effect.State == EffectFailed && !effect.IgnoreFailure && effect.Attempt >= 1 && effect.Attempt <= len(item.Attempts) &&
 		item.Attempts[effect.Attempt-1].State == AttemptActive
 }
 
@@ -675,6 +701,12 @@ func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) 
 	if len(next.ChangeProposal) != 0 && !jsonObject(next.ChangeProposal) {
 		return invalid("the Change Proposal association is not a JSON object")
 	}
+	if next.Closed && next.Dormant {
+		return invalid("a Work Item is closed or dormant, never both")
+	}
+	if _, active := next.ActiveAttempt(); active && (next.Closed || next.Dormant) {
+		return invalid("a closed or dormant Work Item has no ACTIVE Attempt")
+	}
 	if err := validateParticipants(stored, next); err != nil {
 		return err
 	}
@@ -732,7 +764,7 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 			if index != len(next.Attempts)-1 {
 				return invalid("only the latest Attempt may be active")
 			}
-		case AttemptCompleted, AttemptHumanHandoff:
+		case AttemptCompleted, AttemptHumanHandoff, AttemptCancelled:
 		default:
 			return invalid("unknown Attempt state")
 		}
@@ -752,8 +784,8 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 			if wait, waiting := next.Waiting(activation.ID); waiting && (activation.State != ActivationActive || activation.Outcome != "" || activation.TurnRequestID != wait.TurnRequestID) {
 				return invalid("a waiting activation is active with the Turn request that began the wait and no declaration")
 			}
-			if latest, waited := next.latestWait(activation.ID); waited && latest.Continuation != "" && activation.TurnRequestID != latest.Continuation {
-				return invalid("an activation whose wait ended runs the Turn request that continued it")
+			if latest, waited := next.latestWait(activation.ID); waited && latest.Continuation != "" && RetriedRequest(activation.TurnRequestID) != latest.Continuation {
+				return invalid("an activation whose wait ended runs the Turn request that continued it, or a retry of it")
 			}
 			if latest, waited := next.latestWait(activation.ID); waited && latest.Closed && (activation.State != ActivationEnded || activation.TurnRequestID != latest.TurnRequestID) {
 				return invalid("an activation whose wait was closed ended with the Turn request that began the wait")
@@ -783,7 +815,7 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 					return invalid("a pending activation has no declaration and no Turn grant")
 				}
 				if attempt.final() {
-					return invalid("a completed or handed-off Attempt has no active or pending activation")
+					return invalid("a final Attempt has no active or pending activation")
 				}
 			case ActivationEnded:
 			default:
@@ -813,7 +845,7 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 		return invalid("an Attempt never changes its Definition snapshot")
 	}
 	if before.final() && after.State != before.State {
-		return invalid("a completed or handed-off Attempt keeps its state")
+		return invalid("a final Attempt keeps its state")
 	}
 	if before.Handoff != nil && (after.Handoff == nil || *after.Handoff != *before.Handoff) {
 		return invalid("a recorded Handoff never changes")
@@ -822,7 +854,7 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 		return invalid("activations are never removed")
 	}
 	if before.final() && len(after.Activations) != len(before.Activations) {
-		return invalid("a completed or handed-off Attempt gets no new activation")
+		return invalid("a final Attempt gets no new activation")
 	}
 	for index, previous := range before.Activations {
 		current := after.Activations[index]
@@ -839,8 +871,9 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 		continued := slices.ContainsFunc(waits, func(wait Wait) bool {
 			return wait.Activation == previous.ID && wait.TurnRequestID == previous.TurnRequestID && wait.Continuation == current.TurnRequestID
 		})
-		if current.TurnRequestID != previous.TurnRequestID && !continued {
-			return invalid("an activation's Turn request changes only to the continuation of its wait")
+		retried := current.TurnRequestID == RetryRequest(previous.TurnRequestID) && previous.Outcome == "" && !previous.Settling
+		if current.TurnRequestID != previous.TurnRequestID && !continued && !retried {
+			return invalid("an activation's Turn request changes only to the continuation of its wait or to its retry")
 		}
 		if previous.State == ActivationEnded && !sameActivation(current, previous) {
 			return invalid("an ended activation never changes")
@@ -1016,8 +1049,8 @@ func validateWaits(stored *WorkItem, next WorkItem) error {
 // validateEffects checks the effect queue: unique IDs, known states, strict
 // order, so no effect ends after one that is PENDING or blocks the queue
 // (Blocking), the effects SKIPPED only right after the FAILED effect of a
-// Human Handoff, and append-only effects of which an ended one never
-// changes.
+// Human Handoff or in an Attempt that the closure of its Issue cancelled,
+// and append-only effects of which an ended one never changes.
 func validateEffects(stored *WorkItem, next WorkItem) error {
 	ids := map[string]bool{}
 	// open is an earlier effect that has not ended or blocks the queue;
@@ -1034,8 +1067,8 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 		}
 		switch effect.State {
 		case EffectSkipped:
-			if !skippable {
-				return invalid("only the effects right after the FAILED effect of a Human Handoff are skipped")
+			if !skippable && next.Attempts[effect.Attempt-1].State != AttemptCancelled {
+				return invalid("only the effects right after the FAILED effect of a Human Handoff, or of a cancelled Attempt, are skipped")
 			}
 		case EffectDone, EffectFailed:
 			if open {
@@ -1056,7 +1089,8 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 	}
 	for index, before := range stored.Effects {
 		after := next.Effects[index]
-		if after.ID != before.ID || after.Attempt != before.Attempt || after.Activation != before.Activation || after.Kind != before.Kind || after.Value != before.Value {
+		if after.ID != before.ID || after.Attempt != before.Attempt || after.Activation != before.Activation || after.Kind != before.Kind || after.Value != before.Value ||
+			after.IgnoreFailure != before.IgnoreFailure {
 			return invalid("an effect's identity and order never change")
 		}
 		if before.State != EffectPending && !sameEffect(after, before) {
@@ -1085,7 +1119,7 @@ func validateProjection(stored *WorkItem, next WorkItem) error {
 
 func sameEffect(left, right Effect) bool {
 	return left.ID == right.ID && left.Attempt == right.Attempt && left.Activation == right.Activation && left.Kind == right.Kind &&
-		left.Value == right.Value && left.State == right.State && left.Tries == right.Tries && left.NotBefore.Equal(right.NotBefore) &&
+		left.Value == right.Value && left.IgnoreFailure == right.IgnoreFailure && left.State == right.State && left.Tries == right.Tries && left.NotBefore.Equal(right.NotBefore) &&
 		left.ClaimedUntil.Equal(right.ClaimedUntil) && left.LastError == right.LastError && left.FinishedAt.Equal(right.FinishedAt)
 }
 
@@ -1133,3 +1167,57 @@ func sameJSON(left, right []byte) bool {
 }
 
 func invalid(reason string) error { return fmt.Errorf("%w: %s", ErrInvalid, reason) }
+
+// retrySeparator separates a retried Turn request's identity from its retry
+// ordinal.
+const retrySeparator = ".r"
+
+// RetryRequest is the identity of the Turn request that retries requestID
+// (Q11): the retried request followed by ".r" and the retry's ordinal from
+// 1, so that a retry of a retry counts on, as "<request>.r2", rather than
+// nesting.
+func RetryRequest(requestID string) string {
+	retried, retries := retriedRequest(requestID)
+	return retried + retrySeparator + strconv.Itoa(retries+1)
+}
+
+// RetriedRequest is the Turn request that requestID retries, through every
+// retry, or requestID itself when it retries nothing.
+func RetriedRequest(requestID string) string {
+	retried, _ := retriedRequest(requestID)
+	return retried
+}
+
+// Retries counts the retries that requestID is of the request it retries: 0
+// for a request that retries nothing.
+func Retries(requestID string) int {
+	_, retries := retriedRequest(requestID)
+	return retries
+}
+
+// PreviousRequest is the Turn request that the retry requestID retries
+// directly: the previous retry, or the retried request for the first retry;
+// "" for a request that retries nothing.
+func PreviousRequest(requestID string) string {
+	retried, retries := retriedRequest(requestID)
+	switch retries {
+	case 0:
+		return ""
+	case 1:
+		return retried
+	}
+	return retried + retrySeparator + strconv.Itoa(retries-1)
+}
+
+func retriedRequest(requestID string) (string, int) {
+	index := strings.LastIndex(requestID, retrySeparator)
+	if index <= 0 {
+		return requestID, 0
+	}
+	ordinal := requestID[index+len(retrySeparator):]
+	retries, err := strconv.Atoi(ordinal)
+	if err != nil || retries <= 0 || strconv.Itoa(retries) != ordinal {
+		return requestID, 0
+	}
+	return requestID[:index], retries
+}
