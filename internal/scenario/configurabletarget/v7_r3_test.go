@@ -501,3 +501,43 @@ func TestARetriedContinuationKeepsItsAnswers(t *testing.T) {
 		}
 	})
 }
+
+// P9: an infrastructure retry of a continued Turn carries the human input
+// that the Turn it retries was given, so the retry assesses the answer and
+// declares its outcome, and the Attempt completes as it would without the
+// crash. Development waits for an answer; the maintainer's answer
+// continues it, and the continued Turn crashes before it assessed the
+// answer. Its retry's prompt delivers the answer, which it assesses before
+// it opens the Change Proposal and declares published.
+func TestARetriedContinuationDeliversTheAnswerAndReachesItsOutcome(t *testing.T) {
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := deployedRun(t, target, workflowFile(clarifyingWorkflow), 1)
+		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, baseline.Question))
+		run.Script(baseline.Developer, scriptedagent.Crash())
+		run.Script(baseline.Developer,
+			scriptedagent.AssessInput("The maintainer chose English."),
+			scriptedagent.OpenChangeProposal("Add a greeting", "Adds the English greeting requested in the Issue."),
+			scriptedagent.Finish(baseline.OutcomePublished, "Added the English greeting."))
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+		run.Comment(maintainer, issue, baseline.Answer)
+		run.Step()
+		settleForADay(run)
+
+		turns := run.AgentTurns()
+		if len(turns) != 3 {
+			t.Fatalf("agent Turns = %d, want the asking Turn, the continued one, and its retry", len(turns))
+		}
+		if prompt := turns[2].Prompt; !promptedInput.MatchString(prompt) {
+			t.Errorf("the retry's prompt delivers no human input, want the answer its continued Turn was given:\n%s", prompt)
+		}
+		item := mustRead(t, read)
+		if len(item.Attempts) != 1 || item.Attempts[0].State != repository.AttemptCompleted || item.Attempts[0].Handoff != nil {
+			t.Fatalf("Attempts = %s, want Attempt 1 COMPLETED by the retried continuation", described(item.Attempts))
+		}
+		development := activationsOf(item.Attempts[0], "development")
+		if len(development) != 1 || development[0].TurnRequestID != repository.RetryRequest(development[0].ID+".1") || development[0].Outcome != baseline.OutcomePublished {
+			t.Errorf("development = %+v, want its retried continuation to declare published", development)
+		}
+	})
+}
