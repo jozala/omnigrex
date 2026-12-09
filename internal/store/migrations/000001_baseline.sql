@@ -647,6 +647,9 @@ ALTER TABLE ONLY public.agent_turns
     ADD CONSTRAINT agent_turns_agent_session_id_turn_number_key UNIQUE (agent_session_id, turn_number);
 
 ALTER TABLE ONLY public.agent_turns
+    ADD CONSTRAINT agent_turns_id_agent_session_id_key UNIQUE (id, agent_session_id);
+
+ALTER TABLE ONLY public.agent_turns
     ADD CONSTRAINT agent_turns_id_execution_epoch_key UNIQUE (id, execution_epoch);
 
 ALTER TABLE ONLY public.agent_turns
@@ -818,7 +821,7 @@ ALTER TABLE ONLY public.agent_turns
     ADD CONSTRAINT agent_turns_agent_session_id_fkey FOREIGN KEY (agent_session_id) REFERENCES public.agent_sessions(id);
 
 ALTER TABLE ONLY public.agent_turns
-    ADD CONSTRAINT agent_turns_lineage_root_turn_id_fkey FOREIGN KEY (lineage_root_turn_id) REFERENCES public.agent_turns(id);
+    ADD CONSTRAINT agent_turns_lineage_root_turn_id_fkey FOREIGN KEY (lineage_root_turn_id, agent_session_id) REFERENCES public.agent_turns(id, agent_session_id);
 
 ALTER TABLE ONLY public.agent_turns
     ADD CONSTRAINT agent_turns_reconcile_mutations_job_id_fkey FOREIGN KEY (reconcile_mutations_job_id) REFERENCES public.jobs(id);
