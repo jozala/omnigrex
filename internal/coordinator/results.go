@@ -183,4 +183,3 @@ func (coordinator *Coordinator) expedite(ctx context.Context, workItem string) e
 	}
 	return fmt.Errorf("expedite the Turn submissions of Work Item %s: %w", workItem, repository.ErrStale)
 }
-

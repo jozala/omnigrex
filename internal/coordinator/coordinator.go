@@ -155,13 +155,13 @@ type Config struct {
 	Sessions       Sessions
 	// Retention is the platform's Participant retention, or nil on a
 	// platform that retains no Participant after its Work Item ended.
-	Retention Retention
-	Turns          turnexecution.TurnRequests
-	Results        turnexecution.ResultDeliveries
-	Route          turnexecution.ResultRoute
-	Gateway        *mcp.Gateway
-	Publications   PublicationTips
-	Operator       agentinstructions.Operator
+	Retention    Retention
+	Turns        turnexecution.TurnRequests
+	Results      turnexecution.ResultDeliveries
+	Route        turnexecution.ResultRoute
+	Gateway      *mcp.Gateway
+	Publications PublicationTips
+	Operator     agentinstructions.Operator
 	// StepBudget is the operator's step budget of a Turn whose Agent
 	// Profile omits max_steps; its zero value is unlimited. The Work Item
 	// records the fallback when it requests a Turn, so a changed fallback

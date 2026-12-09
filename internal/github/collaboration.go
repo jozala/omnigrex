@@ -100,4 +100,3 @@ func (client *APIClient) RepositoryRole(ctx context.Context, credential, owner, 
 	}
 	return RoleNone, nil
 }
-

@@ -223,4 +223,3 @@ func (coordinator *Coordinator) earlierProjectedLabels(ctx context.Context, cred
 	}
 	return labels, nil
 }
-
