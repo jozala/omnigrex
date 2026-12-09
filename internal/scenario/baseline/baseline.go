@@ -489,6 +489,7 @@ func Divergences() []Divergence {
 		{ID: "Infrastructure retry count", Description: "Legacy retries a crashed Runtime Process once."},
 		{ID: "Review-loop budget", Description: "Legacy hands off on the third change request, after two fixes."},
 		{ID: "Review as a fix Turn input", Description: "Legacy fix Turns do not reference the review that requested the changes."},
+		{ID: "Change Proposal as a resumed Turn input", Description: "Legacy resumed Developer Turns reference the open Change Proposal."},
 	}
 }
 

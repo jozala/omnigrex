@@ -123,3 +123,10 @@ A legacy Developer Turn that addresses requested changes does not reference the 
 The configurable coordinator passes the triggering event payload, which is the changes-requested review, as a Stage input of `review_fix` (Q17), with its source activation and Stage provenance (Q18).
 This is expected, because Stage inputs come from the Definition's fixed source set, while the Profile, Role, and the Issue and Change Proposal inputs stay compared.
 It affects `changes-requested-loop` and `review-limit-exhausted-handoff`.
+
+## 16. Change Proposal as a resumed Turn input
+
+A legacy Developer Turn that resumes work after a Human Handoff references the open Change Proposal at its current head as an input, so the resumed admission in `handoff-and-resume` shows the Issue and the Change Proposal.
+The configurable coordinator resumes the interrupted activation in a new Attempt with its Stage's inputs from the Definition (Q12, Q17), and the `development` Stage started by `workflow.started` takes only the Issue.
+This is expected, because Stage inputs come from the Definition's fixed source set, and the resumed agent finds the Change Proposal through its MCP tools, while the Profile, Role, Stage, and Issue input of the resumed admission stay compared.
+It affects `handoff-and-resume`.
