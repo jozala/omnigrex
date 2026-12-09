@@ -18,8 +18,14 @@ import (
 )
 
 // triggerResume is the trigger of an activation that resumes a Work Item in
-// Human Handoff in a new Attempt, through the resume label (Q12).
+// Human Handoff in a new Attempt, through the resume label (Q12), or that
+// restarts a dormant one whose Attempt the closure of its Issue cancelled.
 const triggerResume = githubsettings.ResumeLabel
+
+// triggerBinding is the trigger of the activation with which the binding
+// label of a dormant Work Item restarts it in a new Attempt, at the Stage
+// of workflow.started (Q12).
+const triggerBinding = definition.EventWorkflowStarted
 
 // branchPrefix starts the head branch of a Work Item's Change Proposal,
 // omnigrex/issue-<number> (Turn.branch).
@@ -27,9 +33,11 @@ const branchPrefix = "omnigrex/issue-"
 
 // humanEvent is one normalized event that a human caused on GitHub and that
 // may fire a human trigger of the Work Item's Definition (plan section 3.5)
-// or resume it (Q12). kind is a human trigger kind, or triggerResume; value
-// is the label, command name, review state, or push target; revision is the
-// reviewed commit or the pushed head, which the request carries (Q15).
+// or resume it (Q12). kind is a human trigger kind, triggerResume, or
+// triggerBinding for the binding label of a dormant Work Item (rebind);
+// value is the label, command name, review state, push target, or Workflow;
+// revision is the reviewed commit or the pushed head, which the request
+// carries (Q15).
 type humanEvent struct {
 	delivery   string
 	repository Repository
@@ -51,8 +59,8 @@ type humanEvent struct {
 
 // trigger is the activation trigger a human event's request records.
 func (event humanEvent) trigger() string {
-	if event.kind == triggerResume {
-		return triggerResume
+	if event.kind == triggerResume || event.kind == triggerBinding {
+		return event.kind
 	}
 	return event.kind + ":" + event.value
 }
@@ -257,16 +265,21 @@ func (coordinator *Coordinator) fire(ctx context.Context, credential string, eve
 			return ignored, err
 		}
 		// The resume label resumes only a Work Item in Human Handoff
-		// (decision 1 of the V5 tests); anywhere else it is consumed, so
-		// that no later Human Handoff resumes from a stale label.
-		if latest.State != repository.AttemptHumanHandoff || requested(item, event.delivery) {
+		// (decision 1 of the V5 tests), or restarts one whose Attempt the
+		// closure of its Issue cancelled (V7 r2 M6); anywhere else it is
+		// consumed, so that no later Human Handoff resumes from a stale
+		// label.
+		if latest.State != repository.AttemptHumanHandoff && latest.State != repository.AttemptCancelled || requested(item, event.delivery) {
 			return consumed, nil
 		}
-		// A Turn that the handoff stops may still mutate GitHub until it
-		// finishes: no new Attempt starts beside it (V5 r1 D5).
+		if item.Closed {
+			return coordinator.refuseClosed(ctx, credential, event, item)
+		}
+		// A Turn that the handoff or the closure stops may still mutate
+		// GitHub until it finishes: no new Attempt starts beside it (V5 r1
+		// D5).
 		if unfinishedTurn(*latest) {
-			return coordinator.refuseAttempt(ctx, credential, event, item, fmt.Sprintf(
-				"the Turn that the Human Handoff of Attempt %d stopped is still finishing. Add `%s` again once it has finished.", latest.Number, githubsettings.ResumeLabel))
+			return coordinator.refuseAttempt(ctx, credential, event, item, finishingRefusal(*latest, fmt.Sprintf("Add `%s` again once it has finished.", githubsettings.ResumeLabel)))
 		}
 		return coordinator.newAttempt(ctx, credential, event, item, resumedStage(*latest), nil)
 	}
@@ -307,14 +320,18 @@ func (coordinator *Coordinator) fire(ctx context.Context, credential string, eve
 		return consumed, nil
 	}
 	if latest.State != repository.AttemptActive {
+		// A closed Issue starts no work (Q12, V7 r2 M6).
+		if item.Closed {
+			return coordinator.refuseClosed(ctx, credential, event, item)
+		}
 		if subscription.refused != "" {
 			return coordinator.refuseAttempt(ctx, credential, event, item, subscription.refused)
 		}
-		// A Turn that the handoff stops may still mutate GitHub until it
-		// finishes: no new Attempt starts beside it (V5 r1 D5, V5 r2 nit).
+		// A Turn that the handoff or the closure stops may still mutate
+		// GitHub until it finishes: no new Attempt starts beside it (V5 r1
+		// D5, V5 r2 nit).
 		if unfinishedTurn(*latest) {
-			return coordinator.refuseAttempt(ctx, credential, event, item, fmt.Sprintf(
-				"the Turn that the Human Handoff of Attempt %d stopped is still finishing. Trigger it again once it has finished.", latest.Number))
+			return coordinator.refuseAttempt(ctx, credential, event, item, finishingRefusal(*latest, "Trigger it again once it has finished."))
 		}
 		return coordinator.newAttempt(ctx, credential, event, item, stage.Name(), subscription.set)
 	}
@@ -536,8 +553,13 @@ func completing(item repository.WorkItem, attempt int) bool {
 // the Stage of the activation the handoff interrupted (V5 r1 D4); and, when
 // none was active or queued, such as after the Attempt's ending outcome,
 // the Stage of the activation the Handoff names, which owned the failed
-// effect.
+// effect. An Attempt without a Handoff, which the closure of its Issue
+// cancelled, has nothing to resume: it is "", and the restart begins at the
+// Stage of workflow.started (newAttempt, V7 r2 M6).
 func resumedStage(attempt repository.Attempt) string {
+	if attempt.Handoff == nil {
+		return ""
+	}
 	if attempt.Handoff.Stage != "" && (attempt.Handoff.Occurrence == "" || attempt.Handoff.Interrupted == "") {
 		return attempt.Handoff.Stage
 	}
@@ -585,18 +607,24 @@ func (coordinator *Coordinator) queueHead(ctx context.Context, item repository.W
 	return pullRequest.Head.SHA, nil
 }
 
-// newAttempt starts a new Attempt of the Work Item at stage (Q12): a resume
-// from Human Handoff, or a reactivation from Human Handoff or COMPLETED. It
-// binds the snapshot of the default branch's Definition of the Work Item's
-// Workflow and the GitHub settings at that time (Q8, decision 7 of the V5
-// tests), and runs no workflow.started: its one activation of the Stage
-// starts at once, with a fresh budget (Q11), on the Change Proposal that
-// the Work Item's earlier work opened, which it adopts when no outcome
-// verified it yet. Its first effect cancels the Work Item's Participant
-// retention (V1p r2, V5 r1 D7), so the cancellation takes effect only with
-// the Attempt that commits. A
-// default branch that cannot run the Stage consumes the label and reports
-// why on the Issue, as a binding that does not bind does.
+// newAttempt starts a new Attempt of the Work Item at stage (Q12), the one
+// path of every Attempt after the first: a resume from Human Handoff, a
+// reactivation from Human Handoff or COMPLETED, and the restart of a
+// dormant Work Item, whose Issue was reopened, by its binding label, the
+// resume label, or a reactivating trigger. A stage of "" is the Stage of
+// workflow.started, at which a restart without a Human Handoff begins
+// (V7 r2 M6). It binds the snapshot of the default branch's Definition of
+// the Work Item's Workflow and the GitHub settings at that time (Q8,
+// decision 7 of the V5 tests), and emits no workflow.started: its one
+// activation of the Stage starts at once, with a fresh budget (Q11), on the
+// Change Proposal that the Work Item's earlier work opened, which it adopts
+// when no outcome verified it yet. Its first effects release the Work
+// Item's Participant retention (V1p r2, V5 r1 D7), so the release takes
+// effect only with the Attempt that commits, and retire the clarification
+// rounds of the earlier Attempts, so that no answer to one reaches the new
+// Attempt (V7 r2 M7). The Attempt clears Dormant. A default branch that
+// cannot run the Stage consumes the label and reports why on the Issue, as
+// a binding that does not bind does.
 func (coordinator *Coordinator) newAttempt(ctx context.Context, credential string, event humanEvent, item repository.WorkItem, stageName string, matched *definition.Set) (fired, error) {
 	var set definition.Set
 	if matched != nil {
@@ -615,8 +643,12 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, credential strin
 	if !found {
 		return coordinator.refuseAttempt(ctx, credential, event, item, fmt.Sprintf("the default branch at %s defines no Workflow `%s` under %s.", set.CommitSHA(), item.Workflow, definition.Directory))
 	}
-	stage, found := loaded.Stage(stageName)
-	if !found {
+	var stage definition.Stage
+	if stageName == "" {
+		if stage, found = loaded.Activated(definition.EventWorkflowStarted); !found {
+			return coordinator.refuseAttempt(ctx, credential, event, item, fmt.Sprintf("no Stage of Workflow `%s` of the default branch at %s is activated by %s.", item.Workflow, set.CommitSHA(), definition.EventWorkflowStarted))
+		}
+	} else if stage, found = loaded.Stage(stageName); !found {
 		return coordinator.refuseAttempt(ctx, credential, event, item, fmt.Sprintf("the Workflow `%s` of the default branch at %s has no Stage `%s`.", item.Workflow, set.CommitSHA(), stageName))
 	}
 	settings, err := coordinator.settings(ctx, credential, event.repository, set.CommitSHA())
@@ -668,6 +700,7 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, credential strin
 		}
 	}
 	number := len(next.Attempts) + 1
+	next.Dormant = false
 	next.Attempts = append(next.Attempts, repository.Attempt{
 		Number: number, Definition: snapshot.Hash, SourceCommit: snapshot.SourceCommit, State: repository.AttemptActive,
 		CompletedLabel: settings.CompletedLabel, HandoffLabel: settings.HumanHandoffLabel,
@@ -679,6 +712,7 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, credential strin
 	if coordinator.config.Retention != nil {
 		starting.enqueue(id, listRetention, 0, effectReleaseRetention, "")
 	}
+	starting.enqueue(id, listRetire, 0, effectRetireRounds, "")
 	starting.start(0)
 	if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, next); err != nil {
 		if errors.Is(err, repository.ErrStale) {
@@ -822,6 +856,29 @@ func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, cr
 		return attemptRefusal{}, nil
 	}
 	return attemptRefusal{reason: fmt.Sprintf("the Work Item has no open Change Proposal for the Stage `%s`, whose Role `%s` cannot open one.", stage.Name(), policy.Role)}, nil
+}
+
+// refuseClosed refuses a human trigger that would start an Attempt of a
+// Work Item whose Issue is closed (Q12, V7 r2 M6), with a comment: once per
+// refused label or command, and, as for a closed Change Proposal, once per
+// kind of trigger and Attempt for the reviews and pushes, however many of
+// them arrive (V5 r4 K3).
+func (coordinator *Coordinator) refuseClosed(ctx context.Context, credential string, event humanEvent, item repository.WorkItem) (fired, error) {
+	refusal := attemptRefusal{reason: "the Issue is closed, and a closed Issue starts no work. Reopen it, then trigger it again."}
+	if event.kind == definition.TriggerReview || event.kind == definition.TriggerPush {
+		refusal.once = fmt.Sprintf("issue-closed-%d-%s", len(item.Attempts), event.kind)
+	}
+	return coordinator.reportRefusal(ctx, credential, item, refusal.operation(event), refusal.reason)
+}
+
+// finishingRefusal is why no new Attempt starts after latest while a Turn
+// that its Human Handoff or the closure of its Issue stopped is still
+// finishing (V5 r1 D5), with what to do then.
+func finishingRefusal(latest repository.Attempt, again string) string {
+	if latest.State == repository.AttemptCancelled {
+		return fmt.Sprintf("the Turn that the closure of the Issue stopped in Attempt %d is still finishing. %s", latest.Number, again)
+	}
+	return fmt.Sprintf("the Turn that the Human Handoff of Attempt %d stopped is still finishing. %s", latest.Number, again)
 }
 
 // mergedRefusal is why no new Attempt starts on merged work.

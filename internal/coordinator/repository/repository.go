@@ -105,8 +105,8 @@ func ValidateSnapshot(snapshot DefinitionSnapshot) error {
 // Closed records that the Work Item's Issue is closed, which ended the Work
 // Item (Q12): no Attempt of it is ACTIVE, and nothing starts one. Dormant
 // records that the Issue was reopened after it was closed: the Work Item
-// stays ended, with no ACTIVE Attempt, until a binding starts its next
-// Attempt (plan section 3.10). A Work Item is never both; one that is
+// stays ended, with no ACTIVE Attempt, until a binding or a human trigger
+// starts its next Attempt (plan section 3.10). A Work Item is never both; one that is
 // neither is open.
 type WorkItem struct {
 	ID             string

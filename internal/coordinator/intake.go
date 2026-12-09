@@ -202,7 +202,7 @@ func (coordinator *Coordinator) bind(ctx context.Context, credential string, eve
 		return err
 	}
 	item = repository.WorkItem{ID: id, Subject: reference, Workflow: event.workflow}
-	started.begin(&item, 0, coordinator.config.Now())
+	started.begin(&item, coordinator.config.Now())
 	created, err := coordinator.config.Repositories.WorkItems.Create(ctx, item)
 	if errors.Is(err, repository.ErrExists) {
 		return coordinator.rebind(ctx, credential, event, created)
@@ -214,9 +214,9 @@ func (coordinator *Coordinator) bind(ctx context.Context, credential string, eve
 	return coordinator.drain(ctx, created.ID)
 }
 
-// attemptStart is a new Attempt of a Work Item, loaded for a binding: the
-// Workflow's Definition at the default branch, its snapshot, and the Stage
-// that workflow.started activates.
+// attemptStart is the first Attempt of a Work Item, loaded for its binding:
+// the Workflow's Definition at the default branch, its snapshot, and the
+// Stage that workflow.started activates.
 type attemptStart struct {
 	definition definition.Definition
 	snapshot   definition.Snapshot
@@ -228,30 +228,24 @@ type attemptStart struct {
 	completedLabel, handoffLabel string
 }
 
-// begin appends the Attempt to item, which has number Attempts before it,
-// with the activation of the workflow.started Stage in the Participant of
-// its Agent Profile (Q22), new or the Work Item's own one that is not
-// retired, and starts it at now. before queues the Attempt's first effects
-// ahead of the activation's start.
-func (start attemptStart) begin(item *repository.WorkItem, number int, now time.Time, before ...func(*engine, string)) {
+// begin appends the first Attempt to item, with the activation of the
+// workflow.started Stage in a new Participant of its Agent Profile (Q22),
+// and starts it at now.
+func (start attemptStart) begin(item *repository.WorkItem, now time.Time) {
 	participant := participantFor(item, start.profile)
-	activationID := activationIdentity(item.ID, number+1, 1)
+	activationID := activationIdentity(item.ID, 1, 1)
 	item.Attempts = append(item.Attempts, repository.Attempt{
-		Number: number + 1, Definition: start.snapshot.Hash, SourceCommit: start.snapshot.SourceCommit, State: repository.AttemptActive,
+		Number: 1, Definition: start.snapshot.Hash, SourceCommit: start.snapshot.SourceCommit, State: repository.AttemptActive,
 		CompletedLabel: start.completedLabel, HandoffLabel: start.handoffLabel,
 		Activations: []repository.Activation{{
 			ID: activationID, Stage: start.stage.Name(), Trigger: definition.EventWorkflowStarted, State: repository.ActivationPending,
 			Participant: participant.ID, TurnRequestID: activationID,
 		}},
 	})
-	changed := &engine{item: item, attempt: number, definition: start.definition, stepBudget: start.stepBudget, now: now}
-	for _, queue := range before {
-		queue(changed, activationID)
-	}
-	changed.start(0)
+	(&engine{item: item, definition: start.definition, stepBudget: start.stepBudget, now: now}).start(0)
 }
 
-// startAttempt loads the Attempt that a binding starts on Work Item id: the
+// startAttempt loads the first Attempt that a binding starts on Work Item id: the
 // Workflow's Definitions and the repository's GitHub settings file must
 // both load at the default branch (Q7), and a Stage must be activated by
 // workflow.started. It stores the Definition snapshot. A rejection is the
@@ -321,12 +315,15 @@ func projectedLabelConflict(set definition.Set, settings githubsettings.Settings
 
 // rebind handles a binding label of an already bound Work Item. A dormant
 // Work Item, whose Issue was reopened after it was closed, starts its next
-// Attempt with workflow.started in its own Participants, Agent Sessions,
-// and collaboration (Q12, Q22), once the Participant retention of the
-// closure is cancelled and the clarification rounds of its earlier
-// Attempts are retired; a closed one starts nothing. Any other Work Item
-// bound to the same Workflow resumes its due effects, so a repeated binding
-// is idempotent; one bound to another Workflow keeps its binding.
+// Attempt at the Stage of workflow.started through the one path of every
+// new Attempt (newAttempt, Q12): on the Change Proposal its earlier work
+// opened, carried or adopted, in its own Participants and collaboration
+// (Q22), once the Participant retention of the closure is released and the
+// clarification rounds of its earlier Attempts are retired. Merged work, or
+// a Turn that the closure stopped and that is still finishing, refuses the
+// rebind with a comment. Any other Work Item bound to the same Workflow
+// resumes its due effects, so a repeated binding is idempotent; one bound to
+// another Workflow keeps its binding.
 func (coordinator *Coordinator) rebind(ctx context.Context, credential string, event bindingEvent, item repository.WorkItem) error {
 	if item.Workflow != event.workflow {
 		return coordinator.reject(ctx, credential, event, item.ID, fmt.Sprintf("this Issue is already bound to Workflow `%s`, and a binding never changes.", item.Workflow))
@@ -337,37 +334,32 @@ func (coordinator *Coordinator) rebind(ctx context.Context, credential string, e
 	if open, err := coordinator.issueOpen(ctx, credential, event.repository, event.issue); err != nil || !open {
 		return err
 	}
-	started, rejection, err := coordinator.startAttempt(ctx, credential, event, item.ID)
-	if rejection != "" {
-		return coordinator.reject(ctx, credential, event, item.ID, rejection)
-	}
-	if err != nil {
-		return err
+	restart := humanEvent{
+		delivery: event.deliveryID, repository: event.repository, kind: triggerBinding, value: event.workflow, issue: event.issue,
+		actor: webhook.Actor{ID: event.senderID, Login: event.senderLogin, Type: "User"},
 	}
 	for range staleRetries {
 		if !item.Dormant {
 			return coordinator.drain(ctx, item.ID)
 		}
-		next := item.Clone()
-		next.Dormant = false
-		started.begin(&next, len(next.Attempts), coordinator.config.Now(), func(changed *engine, activation string) {
-			if coordinator.config.Retention != nil {
-				changed.enqueue(activation, listRetention, 0, effectReleaseRetention, "")
-			}
-			changed.enqueue(activation, listRetire, 0, effectRetireRounds, "")
-		})
-		saved, err := coordinator.config.Repositories.WorkItems.Save(ctx, next)
+		latest := item.Attempts[len(item.Attempts)-1]
+		var outcome fired
+		var err error
+		if unfinishedTurn(latest) {
+			outcome, err = coordinator.refuseAttempt(ctx, credential, restart, item, finishingRefusal(latest, "Add the label `"+event.label+"` again once it has finished."))
+		} else {
+			outcome, err = coordinator.newAttempt(ctx, credential, restart, item, "", nil)
+		}
 		if errors.Is(err, repository.ErrStale) {
 			if item, err = coordinator.config.Repositories.WorkItems.Get(ctx, item.ID); err != nil {
 				return fmt.Errorf("read Work Item %s: %w", item.ID, err)
 			}
 			continue
 		}
-		if err != nil {
-			return fmt.Errorf("start the next Attempt of Work Item %s: %w", item.ID, err)
+		if err != nil || outcome != changed {
+			return err
 		}
-		coordinator.logChange(ctx, item, saved)
-		return coordinator.drain(ctx, saved.ID)
+		return coordinator.drain(ctx, item.ID)
 	}
 	return fmt.Errorf("start the next Attempt of Work Item %s: %w", item.ID, repository.ErrStale)
 }
@@ -394,7 +386,8 @@ func (coordinator *Coordinator) issueOpen(ctx context.Context, credential string
 // per closure, if the platform keeps retention and no retention of an
 // earlier closure is still live; a COMPLETED or handed-off Attempt stays as
 // it is. The reopening leaves the closed Work Item dormant: nothing runs
-// until a binding starts its next Attempt.
+// until a binding (rebind) or a human trigger (fire) starts its next
+// Attempt.
 func (coordinator *Coordinator) applyIssueState(ctx context.Context, where Repository, issue Issue) error {
 	id := workItemID(where, issue)
 	if _, err := coordinator.config.Repositories.WorkItems.Get(ctx, id); errors.Is(err, repository.ErrNotFound) {
@@ -438,7 +431,7 @@ func (coordinator *Coordinator) applyIssueState(ctx context.Context, where Repos
 			cancelled := len(saved.Attempts) > 0 && saved.Attempts[len(saved.Attempts)-1].State == repository.AttemptCancelled && item.Attempts[len(item.Attempts)-1].State == repository.AttemptActive
 			coordinator.config.Logger.InfoContext(ctx, "an Issue was closed; its Work Item ended", "work_item", id, "attempt", saved.Attempts[len(saved.Attempts)-1].Number, "cancelled", cancelled)
 		} else {
-			coordinator.config.Logger.InfoContext(ctx, "an Issue was reopened; its Work Item is dormant until a binding starts its next Attempt", "work_item", id)
+			coordinator.config.Logger.InfoContext(ctx, "an Issue was reopened; its Work Item is dormant until a binding or a human trigger starts its next Attempt", "work_item", id)
 		}
 		return coordinator.drain(ctx, id)
 	}
