@@ -713,7 +713,10 @@ func (items coordinatorWorkItems) DueEffects(ctx context.Context, now time.Time,
 	}
 	// A Work Item is due when its next effect is: a PENDING effect, due
 	// and unclaimed, with no earlier effect that is PENDING or FAILED in an
-	// Attempt that is still active (Q14, WorkItem.Blocking); or when its
+	// Attempt that is still active (Q14, WorkItem.Blocking), where a stop
+	// of a Turn runs in a lane of its own, ahead of the queue
+	// (WorkItem.NextDueEffect): a stop waits only for an earlier stop, and
+	// the queue never waits for a stop; or when its
 	// projection job is wanted, due, and unclaimed (Q19); or when the
 	// active github_checks activation of its active Attempt is due for its
 	// next poll and unclaimed (Q10).
@@ -728,7 +731,8 @@ FROM (
       AND NOT EXISTS (
           SELECT 1 FROM coordinator_effects AS earlier
           WHERE earlier.work_item_id = effect.work_item_id AND earlier."position" < effect."position"
-            AND (earlier.state = 'PENDING' OR earlier.state = 'FAILED' AND EXISTS (
+            AND (earlier.kind = 'stop_turn') = (effect.kind = 'stop_turn')
+            AND (earlier.state = 'PENDING' OR earlier.state = 'FAILED' AND earlier.kind <> 'stop_turn' AND EXISTS (
                 SELECT 1 FROM coordinator_attempts AS attempt
                 WHERE attempt.work_item_id = earlier.work_item_id AND attempt.number = earlier.attempt_number AND attempt.state = 'ACTIVE'
             ))

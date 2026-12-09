@@ -229,10 +229,10 @@ func (coordinator *Coordinator) claimEffect(ctx context.Context, workItem string
 			return repository.WorkItem{}, repository.Effect{}, false, fmt.Errorf("read Work Item %s: %w", workItem, err)
 		}
 		now := coordinator.config.Now()
-		if !item.EffectDue(now) {
+		index, due := item.NextDueEffect(now)
+		if !due {
 			return repository.WorkItem{}, repository.Effect{}, false, nil
 		}
-		index, _ := item.NextEffect()
 		effect := &item.Effects[index]
 		effect.Tries++
 		effect.ClaimedUntil = now.Add(effectLease)

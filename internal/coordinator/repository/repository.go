@@ -503,6 +503,11 @@ const (
 // retry is due at NotBefore. LastError is the cause of the latest failed
 // try, and FinishedAt the time the effect ended DONE or FAILED; a SKIPPED
 // effect never ran and has none.
+//
+// A stop of a Turn (EffectKindStopTurn) is the one exception to the queue
+// order: stops run in a lane of their own, ahead of the queue, so a Human
+// Handoff's stop never waits behind an effect that is backing off (V5 r2
+// E1), and the queue never waits behind a stop.
 type Effect struct {
 	ID           string
 	Attempt      int
@@ -583,26 +588,58 @@ type WorkItems interface {
 	Answered(ctx context.Context, limit int) ([]string, error)
 }
 
+// EffectKindStopTurn is the kind of the effect that stops the unfinished
+// Turn of an activation that a Human Handoff ended (V5 r1 D5). Stops run in
+// their own lane, ahead of the queue (Effect).
+const EffectKindStopTurn = "stop_turn"
+
 // NextEffect returns the index of the first effect of the queue that has
 // not ended, if any: the first PENDING effect, or a FAILED one that blocks
 // the queue (Blocking). DONE and SKIPPED effects have ended, and so has a
-// FAILED effect of a final Attempt.
+// FAILED effect of a final Attempt. Stops are not part of the queue
+// (NextStop).
 func (item WorkItem) NextEffect() (int, bool) {
 	index := slices.IndexFunc(item.Effects, func(effect Effect) bool {
-		return effect.State == EffectPending || item.Blocking(effect)
+		return effect.Kind != EffectKindStopTurn && (effect.State == EffectPending || item.Blocking(effect))
 	})
 	return index, index >= 0
 }
 
-// EffectDue reports whether the Work Item's next effect is due at now: it
-// is PENDING, its retry is due, and no claim holds it.
-func (item WorkItem) EffectDue(now time.Time) bool {
-	index, found := item.NextEffect()
-	if !found {
-		return false
+// NextStop returns the index of the first PENDING stop of the stop lane,
+// if any.
+func (item WorkItem) NextStop() (int, bool) {
+	index := slices.IndexFunc(item.Effects, func(effect Effect) bool {
+		return effect.Kind == EffectKindStopTurn && effect.State == EffectPending
+	})
+	return index, index >= 0
+}
+
+// NextDueEffect returns the index of the effect to run at now, if one is
+// due: the next stop when it is due, and otherwise the queue's next effect
+// when it is due. An effect is due when it is PENDING, its retry is due, and
+// no claim holds it.
+func (item WorkItem) NextDueEffect(now time.Time) (int, bool) {
+	due := func(index int, found bool) bool {
+		if !found {
+			return false
+		}
+		effect := item.Effects[index]
+		return effect.State == EffectPending && !effect.NotBefore.After(now) && !effect.ClaimedUntil.After(now)
 	}
-	effect := item.Effects[index]
-	return effect.State == EffectPending && !effect.NotBefore.After(now) && !effect.ClaimedUntil.After(now)
+	if index, found := item.NextStop(); due(index, found) {
+		return index, true
+	}
+	if index, found := item.NextEffect(); due(index, found) {
+		return index, true
+	}
+	return -1, false
+}
+
+// EffectDue reports whether an effect of the Work Item is due at now
+// (NextDueEffect).
+func (item WorkItem) EffectDue(now time.Time) bool {
+	_, found := item.NextDueEffect(now)
+	return found
 }
 
 // ActiveAttempt returns the Work Item's active Attempt, the latest, if any.
@@ -752,8 +789,7 @@ func (item WorkItem) HandedOff(effect Effect) bool {
 // activation are due, if any is (EffectDue, Projection.Due, ChecksDue).
 func (item WorkItem) DueAt(now time.Time) (time.Time, bool) {
 	var due []time.Time
-	if item.EffectDue(now) {
-		index, _ := item.NextEffect()
+	if index, found := item.NextDueEffect(now); found {
 		due = append(due, item.Effects[index].NotBefore)
 	}
 	if item.Projection.Due(now) {
@@ -1297,12 +1333,13 @@ func validateWaits(stored *WorkItem, next WorkItem) error {
 // order, so no effect ends after one that is PENDING or blocks the queue
 // (Blocking), the effects SKIPPED only right after the FAILED effect of a
 // Human Handoff, and append-only effects of which an ended one never
-// changes.
+// changes. Stops keep the order of their own lane and are never SKIPPED
+// (Effect).
 func validateEffects(stored *WorkItem, next WorkItem) error {
 	ids := map[string]bool{}
 	// open is an earlier effect that has not ended or blocks the queue;
 	// skippable, the run right after the FAILED effect of a Human Handoff.
-	open, skippable := false, false
+	open, skippable, stopOpen := false, false, false
 	for _, effect := range next.Effects {
 		if effect.ID == "" || effect.Kind == "" || ids[effect.ID] {
 			return invalid("an effect needs a unique ID and a kind")
@@ -1311,6 +1348,20 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 		if effect.Attempt < 1 || effect.Attempt > len(next.Attempts) || effect.Tries < 0 ||
 			!slices.ContainsFunc(next.Attempts[effect.Attempt-1].Activations, func(activation Activation) bool { return activation.ID == effect.Activation }) {
 			return invalid("an effect names an activation of an Attempt of the Work Item")
+		}
+		if effect.Kind == EffectKindStopTurn {
+			// The stop lane keeps its own order, and no stop is skipped.
+			switch effect.State {
+			case EffectDone, EffectFailed:
+				if stopOpen {
+					return invalid("a stop never ends before an earlier stop ended")
+				}
+			case EffectPending:
+				stopOpen = true
+			default:
+				return invalid("a stop is PENDING, DONE, or FAILED")
+			}
+			continue
 		}
 		switch effect.State {
 		case EffectSkipped:

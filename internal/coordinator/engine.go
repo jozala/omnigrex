@@ -27,7 +27,7 @@ const (
 	effectCompleteAttempt = "complete_attempt"
 	// effectStopTurn stops the unfinished Turn of an activation that a
 	// Human Handoff ended (V5 r1 D5); its value is the Turn request.
-	effectStopTurn = "stop_turn"
+	effectStopTurn = repository.EffectKindStopTurn
 	// effectReleaseRetention cancels the Work Item's scheduled Participant
 	// retention, the first effect of an Attempt after the first (V5 r1 D7).
 	effectReleaseRetention = "release_retention"
@@ -246,19 +246,24 @@ func (engine *engine) request(stage definition.Stage, trigger, revision, occurre
 
 // refuse hands the Attempt off because a human trigger's request of stage
 // was refused by the Stage's budget (Q11, decision 5 of the V5 tests): the
-// Handoff names the refused Stage, which a resume restarts, and the active
-// activation, or else the Attempt's latest one, on which the hooks queue.
+// Handoff names the refused Stage and the active activation, or else the
+// Attempt's latest one, on which the hooks queue. It records the active
+// activation as interrupted, and no other (V5 r2 E4): a resume restarts the
+// interrupted activation, and only when none was active the refused Stage;
+// the refused trigger is never replayed.
 func (engine *engine) refuse(stage definition.Stage, trigger, occurrence string) {
 	attempt := engine.current()
-	named := attempt.Activations[len(attempt.Activations)-1].ID
+	named, interrupted := attempt.Activations[len(attempt.Activations)-1].ID, ""
 	if index := slices.IndexFunc(attempt.Activations, func(activation repository.Activation) bool {
 		return activation.State == repository.ActivationActive
 	}); index >= 0 {
-		named = attempt.Activations[index].ID
+		named, interrupted = attempt.Activations[index].ID, attempt.Activations[index].ID
 	}
 	detail := fmt.Sprintf("Stage %s used up its budget of %d activations per Attempt: the trigger %s would activate it again.",
 		stage.Name(), stage.MaxActivationsPerAttempt(), trigger)
-	engine.handOff(repository.Handoff{Cause: repository.HandoffLimitExhausted, Activation: named, Stage: stage.Name(), Occurrence: occurrence, Detail: detail}, stage.OnLimitExhausted())
+	engine.handOff(repository.Handoff{
+		Cause: repository.HandoffLimitExhausted, Activation: named, Stage: stage.Name(), Occurrence: occurrence, Interrupted: interrupted, Detail: detail,
+	}, stage.OnLimitExhausted())
 }
 
 // activate appends a pending activation of stage by trigger, with the
@@ -308,6 +313,7 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 		for position := range attempt.Activations {
 			if attempt.Activations[position].State == repository.ActivationPending {
 				attempt.Activations[position].State = repository.ActivationEnded
+				engine.consumeLabel(attempt.Activations[position])
 			}
 		}
 	}
@@ -399,14 +405,20 @@ func (engine *engine) handOffExhausted() bool {
 // and the handoff is projected.
 //
 // The Handoff records the activation it interrupts, unless its caller
-// named it: the ACTIVE one, or else the first PENDING one (V5 r1 D4). An
-// ACTIVE activation whose Turn was submitted and does not wait ends
-// stopping: its Turn is stopped by a stop_turn effect, queued first, and
-// its mutations are refused from now on (V5 r1 D5).
+// named it: the ACTIVE one, or else the first PENDING one (V5 r1 D4). A
+// human trigger's budget refusal, which records its occurrence, names the
+// interrupted activation itself (refuse). An
+// ACTIVE activation that does not wait and whose Turn request the platform
+// may have accepted (submitted) ends stopping: its Turn is stopped by a
+// stop_turn effect, and its mutations are refused from now on (V5 r1 D5).
+// The stops are queued after the skipped effects are skipped, so no stop is
+// ever skipped, and they run in the stop lane, ahead of the queue (V5 r2
+// E1). The trigger labels of the queued requests it ends are consumed, also
+// after the skip (V5 r2 nit).
 func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition.Action) {
 	attempt := engine.current()
 	handoff.Detail = bounded(handoff.Detail, repository.MaxHandoffDetail)
-	if handoff.Interrupted == "" {
+	if handoff.Interrupted == "" && handoff.Occurrence == "" {
 		if index := slices.IndexFunc(attempt.Activations, func(activation repository.Activation) bool {
 			return activation.State == repository.ActivationActive
 		}); index >= 0 {
@@ -418,11 +430,15 @@ func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition
 		}
 	}
 	attempt.State, attempt.Handoff = repository.AttemptHumanHandoff, &handoff
+	var stopping, queued []repository.Activation
 	for position := range attempt.Activations {
 		activation := &attempt.Activations[position]
-		if _, waiting := engine.item.Waiting(activation.ID); activation.State == repository.ActivationActive && activation.Capabilities != nil && !waiting {
+		if activation.State == repository.ActivationPending {
+			queued = append(queued, *activation)
+		}
+		if _, waiting := engine.item.Waiting(activation.ID); activation.State == repository.ActivationActive && activation.Capabilities != nil && !waiting && engine.submitted(*activation) {
 			activation.Stopping = true
-			engine.enqueue(activation.ID, listStop, 0, effectStopTurn, activation.TurnRequestID)
+			stopping = append(stopping, *activation)
 		}
 		attempt.Activations[position].State = repository.ActivationEnded
 		for index := range engine.item.Waits {
@@ -438,6 +454,12 @@ func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition
 			}
 		}
 	}
+	for _, activation := range stopping {
+		engine.enqueue(activation.ID, listStop, 0, effectStopTurn, activation.TurnRequestID)
+	}
+	for _, activation := range queued {
+		engine.consumeLabel(activation)
+	}
 	for position, action := range limitHook {
 		engine.enqueue(handoff.Activation, listOnLimitExhausted, position, action.Kind, action.Value)
 	}
@@ -445,6 +467,21 @@ func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition
 		engine.enqueue(handoff.Activation, listOnHandoff, position, action.Kind, action.Value)
 	}
 	engine.project()
+}
+
+// submitted reports whether the platform may have accepted the current Turn
+// request of activation (V5 r2 E1): the request's latest submission is
+// DONE, or PENDING after a try whose outcome is unknown. A submission that
+// FAILED or was never tried leaves no Turn to stop.
+func (engine *engine) submitted(activation repository.Activation) bool {
+	for index := len(engine.item.Effects) - 1; index >= 0; index-- {
+		effect := engine.item.Effects[index]
+		if effect.Activation != activation.ID || effect.Kind != effectSubmitTurn {
+			continue
+		}
+		return effect.State == repository.EffectDone || effect.State == repository.EffectPending && effect.Tries > 0
+	}
+	return false
 }
 
 // triggeringEvent returns the event that created an activation, if an
