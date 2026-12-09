@@ -36,17 +36,15 @@ func TestConversationAssessmentFencesAllRoleTerminalAdmissionAndRecoversExactly(
 			if _, err := pool.Exec(ctx, `UPDATE work_item_collaboration SET state=$2 WHERE owner_id=$1`, fixture.owner.ID, raw); err != nil {
 				t.Fatal(err)
 			}
-			tool := "request_review"
-			if roleID == role.Reviewer {
-				tool = "submit_review"
-			}
-			terminal := store.MutationSpec{OperationID: "terminal", ToolName: tool, Request: json.RawMessage(`{"operation_id":"terminal"}`), ExternalService: "omnigrex", ExternalResourceID: fixture.owner.ID}
 			// Decision 0076 D4 removed the owner-neutral Store's request_review and
 			// submit_review gate: the coordinator refuses submit_review while the
 			// Reviewer has unassessed, pending, or uncertain input (conformance:
 			// configurabletarget TestSubmitReviewIsRefusedWhile*, TestSubmitReviewIsAllowedWith*).
-			// Delivery alone is no assessment: the input stays blocking.
-			assessmentBlocked(t, pool, ctx, fixture.owner.ID, lease.AgentParticipantID, "delivery bypassed assessment")
+			// The rule reads the stored delivery and assessments. Delivery
+			// alone is no assessment: the input is delivered and unassessed.
+			if input, assessment := storedAssessment(t, pool, ctx, fixture.owner.ID, "internal-input"); input.ParticipantID != lease.AgentParticipantID || input.DeliveredTo != lease.ID || input.DeliveryPending || assessment != nil {
+				t.Fatalf("delivery bypassed assessment: input %+v, latest assessment %+v, want it delivered to %s and unassessed", input, assessment, lease.ID)
+			}
 			apply := func(label, disposition string) string {
 				t.Helper()
 				batch := []collaboration.Assessment{{InputID: "internal-input", EvidenceIDs: []string{"internal-input"}, Corrects: []string{}, Disposition: disposition, Explanation: "The agent explicitly records material uncertainty or its evidence-based resolution."}}
@@ -79,11 +77,13 @@ func TestConversationAssessmentFencesAllRoleTerminalAdmissionAndRecoversExactly(
 				}
 				return m.ID
 			}
-			apply("uncertainty", "uncertain")
-			assessmentBlocked(t, pool, ctx, fixture.owner.ID, lease.AgentParticipantID, "historical uncertainty unblocked the input")
-			apply("reconciled", "unchanged")
-			if _, err := databases[0].ReserveMutation(ctx, lease, terminal); err != nil {
-				t.Fatal("explicitly reconciled input remained fenced", err)
+			uncertainty := apply("uncertainty", "uncertain")
+			if _, assessment := storedAssessment(t, pool, ctx, fixture.owner.ID, "internal-input"); assessment == nil || assessment.Disposition != "uncertain" || assessment.OriginOperationID != uncertainty {
+				t.Fatalf("historical uncertainty unblocked the input: latest assessment %+v, want the uncertain assessment of %s", assessment, uncertainty)
+			}
+			reconciled := apply("reconciled", "unchanged")
+			if _, assessment := storedAssessment(t, pool, ctx, fixture.owner.ID, "internal-input"); assessment == nil || assessment.Disposition != "unchanged" || assessment.OriginOperationID != reconciled {
+				t.Fatalf("explicitly reconciled input remained uncertain: latest assessment %+v, want the unchanged assessment of %s", assessment, reconciled)
 			}
 			if err := pool.QueryRow(ctx, `SELECT state FROM work_item_collaboration WHERE owner_id=$1`, fixture.owner.ID).Scan(&raw); err != nil {
 				t.Fatal(err)
@@ -240,22 +240,18 @@ func assessDeliveredFixtureInputs(t *testing.T, database *store.Store, ctx conte
 	}
 }
 
-// assessmentBlocked checks that the owner's durable collaboration state
-// still blocks the Participant on its human input (an input not delivered,
-// unassessed, or assessed as uncertain), the evidence the coordinator's
-// rule reads since decision 0076 D4 moved the terminal fence out of the
-// Store.
-func assessmentBlocked(t *testing.T, pool *pgxpool.Pool, ctx context.Context, owner, participant, failure string) {
+// storedAssessment reads the owner's durable collaboration state and
+// returns the stored input id and its latest stored assessment, nil when it
+// has none: the evidence the coordinator's rule reads since decision 0076
+// D4 moved the terminal fence out of the Store.
+func storedAssessment(t *testing.T, pool *pgxpool.Pool, ctx context.Context, owner, id string) (collaboration.Input, *collaboration.Assessment) {
 	t.Helper()
-	var raw []byte
-	if err := pool.QueryRow(ctx, `SELECT state FROM work_item_collaboration WHERE owner_id=$1`, owner).Scan(&raw); err != nil {
-		t.Fatal(err)
+	state := storedCollaboration(t, pool, ctx, owner)
+	input := storedInput(t, state, id)
+	for index := len(state.Assessments) - 1; index >= 0; index-- {
+		if state.Assessments[index].InputID == input.ID {
+			return input, &state.Assessments[index]
+		}
 	}
-	var state collaboration.State
-	if err := json.Unmarshal(raw, &state); err != nil {
-		t.Fatal(err)
-	}
-	if !state.AssessmentBlocked(participant) {
-		t.Fatal(failure)
-	}
+	return input, nil
 }

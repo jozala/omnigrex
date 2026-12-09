@@ -60,10 +60,8 @@ func TestClarificationDurableWaitAndInputFences(t *testing.T) {
 			// Reviewer has unassessed, pending, or uncertain input (conformance:
 			// configurabletarget TestSubmitReviewIsRefusedWhile*, TestSubmitReviewIsAllowedWith*).
 			// The Store still records the accepted input as pending for the
-			// Participant, the evidence that rule reads.
-			if pending, err := database.HasPendingHumanInput(ctx, fixture.owner.ID, lease.AgentParticipantID); err != nil || !pending {
-				t.Fatalf("accepted input during publication pending = (%t, %v), want pending", pending, err)
-			}
+			// Participant, undelivered: the stored evidence that rule reads.
+			wantUndelivered(t, storedCollaboration(t, pool, ctx, fixture.owner.ID), lease.AgentParticipantID, "accepted input during publication", receipt.ResponseID)
 			endCollaborationTurn(t, database, ctx, lease)
 			var stateRaw []byte
 			if err = pool.QueryRow(ctx, `SELECT state FROM work_item_collaboration WHERE owner_id=$1`, fixture.owner.ID).Scan(&stateRaw); err != nil {
@@ -116,9 +114,11 @@ func TestClarificationDurableWaitAndInputFences(t *testing.T) {
 			if len(state.Inputs) != 5 {
 				t.Fatalf("concurrent input count=%d", len(state.Inputs))
 			}
-			if pending, err := database.HasPendingHumanInput(ctx, fixture.owner.ID, lease.AgentParticipantID); err != nil || !pending {
-				t.Fatalf("accepted input pending = (%t, %v), want pending for the Participant", pending, err)
+			ids := make([]string, 0, len(state.Inputs))
+			for _, input := range state.Inputs {
+				ids = append(ids, input.ID)
 			}
+			wantUndelivered(t, state, lease.AgentParticipantID, "accepted input", ids...)
 			// An owner without retained state accepts no input, steering included.
 			scheduleRetention(t, database, ctx, fixture.owner, "collaboration-retention", time.Now())
 			collectOwnerParticipants(t, database, ctx, "collaboration-collector")
@@ -176,9 +176,7 @@ func TestHumanInputDuringTurnFencesHandoffAndReachesNextTurn(t *testing.T) {
 	// submit_review gate: the coordinator refuses submit_review while the
 	// Reviewer has unassessed, pending, or uncertain input (conformance:
 	// configurabletarget TestSubmitReviewIsRefusedWhile*, TestSubmitReviewIsAllowedWith*).
-	if pending, err := database.HasPendingHumanInput(ctx, fixture.owner.ID, lease.AgentParticipantID); err != nil || !pending {
-		t.Fatalf("input accepted during the Turn pending = (%t, %v), want pending", pending, err)
-	}
+	wantUndelivered(t, storedCollaboration(t, pool, ctx, fixture.owner.ID), lease.AgentParticipantID, "input accepted during the Turn", receipt.ResponseID)
 	endCollaborationTurn(t, database, ctx, lease)
 	next, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec())
 	if err != nil {
@@ -301,13 +299,13 @@ func TestRetrievalOnlyInputFencesHandoffUntilEveryChunkIsRecorded(t *testing.T) 
 			// submit_review gate: the coordinator refuses submit_review while the
 			// Reviewer has unassessed, pending, or uncertain input (conformance:
 			// configurabletarget TestSubmitReviewIsRefusedWhile*, TestSubmitReviewIsAllowedWith*).
-			// Input stays pending until every chunk is durably recorded, the
-			// evidence that rule reads.
+			// Input stays pending, delivered to the Turn with its delivery
+			// pending, until every chunk is durably recorded: the stored
+			// evidence that rule reads. A1 is the input whose chunks stay
+			// incomplete until the end.
 			assertFenced := func() {
 				t.Helper()
-				if pending, err := database.HasPendingHumanInput(ctx, fixture.owner.ID, lease.AgentParticipantID); err != nil || !pending {
-					t.Fatalf("partly retrieved input pending = (%t, %v), want pending", pending, err)
-				}
+				wantDelivery(t, storedCollaboration(t, pool, ctx, fixture.owner.ID), lease.AgentParticipantID, lease.ID, true, "partly retrieved input", "A1")
 			}
 			assertFenced()
 			read := func(index, offset int, mode string) collaboration.RecordPage {
@@ -383,16 +381,14 @@ func TestRetrievalOnlyInputFencesHandoffUntilEveryChunkIsRecorded(t *testing.T) 
 			if retried.Content != lastGap.Content || retried.RecordSHA256 != lastGap.RecordSHA256 {
 				t.Fatal("delivery bookkeeping changed retry contents")
 			}
-			pending, err := database.HasPendingHumanInput(ctx, fixture.owner.ID, lease.AgentParticipantID)
-			if err != nil || pending {
-				t.Fatalf("complete durable coverage did not clear fence: %t %v", pending, err)
-			}
+			// Complete durable coverage delivers every input.
+			wantDelivery(t, storedCollaboration(t, pool, ctx, fixture.owner.ID), lease.AgentParticipantID, lease.ID, false, "completely retrieved input", "A1", "A2")
 			tool := "request_review"
 			if roleID == role.Reviewer {
 				tool = "submit_review"
 			}
 			assessDeliveredFixtureInputs(t, database, ctx, lease, "assess-read-input", []string{"A1", "A2"})
-			if _, err = database.ReserveMutation(ctx, lease, store.MutationSpec{ToolName: tool, OperationID: "complete", Request: json.RawMessage(`{"operation_id":"complete"}`), ExternalService: "fixture", ExternalResourceID: "resource"}); err != nil {
+			if _, err := database.ReserveMutation(ctx, lease, store.MutationSpec{ToolName: tool, OperationID: "complete", Request: json.RawMessage(`{"operation_id":"complete"}`), ExternalService: "fixture", ExternalResourceID: "resource"}); err != nil {
 				t.Fatalf("fully delivered and assessed input blocked handoff: %v", err)
 			}
 		})
@@ -415,9 +411,7 @@ func TestRetrievalOnlyInputReachesNextTurnOfRetainedSession(t *testing.T) {
 	// submit_review gate: the coordinator refuses submit_review while the
 	// Reviewer has unassessed, pending, or uncertain input (conformance:
 	// configurabletarget TestSubmitReviewIsRefusedWhile*, TestSubmitReviewIsAllowedWith*).
-	if pending, err := database.HasPendingHumanInput(ctx, fixture.owner.ID, lease.AgentParticipantID); err != nil || !pending {
-		t.Fatalf("unretrieved input pending = (%t, %v), want pending", pending, err)
-	}
+	wantDelivery(t, storedCollaboration(t, pool, ctx, fixture.owner.ID), lease.AgentParticipantID, lease.ID, true, "unretrieved input", "A1")
 	endCollaborationTurn(t, database, ctx, lease)
 	next, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec())
 	if err != nil {
@@ -440,7 +434,7 @@ func TestRetrievalOnlyInputReachesNextTurnOfRetainedSession(t *testing.T) {
 	if err = pool.QueryRow(ctx, `SELECT state FROM work_item_collaboration WHERE owner_id=$1`, fixture.owner.ID).Scan(&state); err != nil {
 		t.Fatal(err)
 	}
-	if !state.Pending(lease.AgentParticipantID) || state.Inputs[0].DeliveredTo != next.ID {
+	if !state.Inputs[0].DeliveryPending || state.Inputs[0].DeliveredTo != next.ID {
 		t.Fatal("re-preparation dropped unread contents")
 	}
 }
@@ -690,5 +684,58 @@ func TestWorkItemCollaborationOwnerIdentityIsUniqueAcrossKinds(t *testing.T) {
 	var rows int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM work_item_collaboration WHERE owner_id = $1`, fixture.owner.ID).Scan(&rows); err != nil || rows != 1 {
 		t.Fatalf("collaboration rows of owner identity %q = %d (%v), want one", fixture.owner.ID, rows, err)
+	}
+}
+
+// storedCollaboration reads the owner's durable collaboration state. Since
+// decision 0076 D4 the Store fences no review tool; the coordinator's human
+// input rule reads these stored fields.
+func storedCollaboration(t *testing.T, pool *pgxpool.Pool, ctx context.Context, owner string) collaboration.State {
+	t.Helper()
+	var raw []byte
+	if err := pool.QueryRow(ctx, `SELECT state FROM work_item_collaboration WHERE owner_id=$1`, owner).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var state collaboration.State
+	if err := json.Unmarshal(raw, &state); err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+// storedInput is the stored input whose identity or short reference is id.
+func storedInput(t *testing.T, state collaboration.State, id string) collaboration.Input {
+	t.Helper()
+	for _, input := range state.Inputs {
+		if input.ID == id || input.Reference == id {
+			return input
+		}
+	}
+	t.Fatalf("inputs = %+v, want input %s stored", state.Inputs, id)
+	return collaboration.Input{}
+}
+
+// wantUndelivered checks that each input is stored for the Participant and
+// not yet delivered to any Turn.
+func wantUndelivered(t *testing.T, state collaboration.State, participant, what string, ids ...string) {
+	t.Helper()
+	if len(ids) == 0 {
+		t.Fatalf("%s: no input to check", what)
+	}
+	for _, id := range ids {
+		if input := storedInput(t, state, id); input.ParticipantID != participant || input.DeliveredTo != "" || input.DeliveryPending {
+			t.Fatalf("%s: input %s = %+v, want it stored for %s and undelivered", what, id, input, participant)
+		}
+	}
+}
+
+// wantDelivery checks that each input is stored for the Participant,
+// delivered to turn, and with its delivery pending or complete.
+func wantDelivery(t *testing.T, state collaboration.State, participant, turn string, pending bool, what string, ids ...string) {
+	t.Helper()
+	for _, id := range ids {
+		if input := storedInput(t, state, id); input.ParticipantID != participant || input.DeliveredTo != turn || input.DeliveryPending != pending {
+			t.Fatalf("%s: input %s = %+v, want it stored for %s, delivered to %s, delivery pending %t", what, id, input, participant, turn, pending)
+		}
 	}
 }
