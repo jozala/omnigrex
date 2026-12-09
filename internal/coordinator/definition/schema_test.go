@@ -145,6 +145,28 @@ func schemaCorpus() map[string]schemaCase {
 		"changes requested outcome":      {content: replace("kind: change_proposal_published", "kind: review_changes_requested"), valid: true},
 		"event input of an event":        {content: strings.Replace(reviewChain, "inputs: [issue, change_proposal, event]", "inputs: [event]", 1), valid: true},
 		"review subscribed to nothing":   {content: strings.Replace(reviewChain, "omnigrex_event: proposal.published\n    outcomes", "omnigrex_event: proposal.ready\n    outcomes", 1), semantic: true},
+		// V4 (v4_test.go): the github_checks Stage kind.
+		"CI gate":                          {content: ciGate, valid: true},
+		"explicit check selectors":         {content: strings.Replace(ciGate, "    checks: required\n", "    checks:\n      - { name: build, source: check, app_id: 7 }\n      - { name: lint, source: status }\n", 1), valid: true},
+		"timed_out outcome":                {content: strings.Replace(ciGate, "          - omnigrex_event: ci.failed\n  ci_fix:", "          - omnigrex_event: ci.failed\n      timed_out:\n        ends_attempt: false\n  ci_fix:", 1), valid: true},
+		"checks Stage without checks":      {content: strings.Replace(ciGate, "    checks: required\n", "", 1)},
+		"checks Stage without a deadline":  {content: strings.Replace(ciGate, "    deadline: 60m\n", "", 1)},
+		"unknown check selection":          {content: strings.Replace(ciGate, "checks: required", "checks: all", 1)},
+		"empty check selectors":            {content: strings.Replace(ciGate, "checks: required", "checks: []", 1)},
+		"check selector without a name":    {content: strings.Replace(ciGate, "    checks: required\n", "    checks:\n      - { source: check }\n", 1)},
+		"check selector of another source": {content: strings.Replace(ciGate, "    checks: required\n", "    checks:\n      - { name: ci, source: deployment }\n", 1)},
+		"check selector of App 0":          {content: strings.Replace(ciGate, "    checks: required\n", "    checks:\n      - { name: ci, app_id: 0 }\n", 1)},
+		"checks Stage with a profile":      {content: strings.Replace(ciGate, "    deadline: 60m\n", "    deadline: 60m\n    profile: developer\n", 1)},
+		"checks Stage with a budget":       {content: strings.Replace(ciGate, "    deadline: 60m\n", "    deadline: 60m\n    max_activations_per_attempt: 2\n", 1)},
+		"checks outcome with a kind":       {content: strings.Replace(ciGate, "      passed:\n        actions:\n", "      passed:\n        kind: review_approved\n        actions:\n", 1)},
+		"unknown checks outcome":           {content: strings.Replace(ciGate, "          - omnigrex_event: ci.failed\n  ci_fix:", "          - omnigrex_event: ci.failed\n      skipped:\n        ends_attempt: false\n  ci_fix:", 1)},
+		"checks Stage without failed":      {content: strings.Replace(ciGate, "      failed:\n        actions:\n          - omnigrex_event: ci.failed\n", "", 1)},
+		"checks on an agent Stage":         {content: replace("    profile: developer\n", "    profile: developer\n    checks: required\n")},
+		"unregistered Stage kind":          {content: strings.Replace(ciGate, "kind: github_checks", "kind: github_deployment", 1)},
+		// The duration bounds and the trigger rules are semantic.
+		"deadline over 2h":                     {content: strings.Replace(ciGate, "deadline: 60m", "deadline: 3h", 1), semantic: true},
+		"unparsable deadline":                  {content: strings.Replace(ciGate, "deadline: 60m", "deadline: an hour", 1), semantic: true},
+		"checks Stage started by the Workflow": {content: checksOnly, semantic: true},
 	}
 }
 
