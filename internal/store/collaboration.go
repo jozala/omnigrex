@@ -189,7 +189,6 @@ SELECT EXISTS (
 		}
 	}
 	state.Prepare(participantID, turnID)
-	state.Waiting = false
 	projection := state.Project(participantID, turnID)
 	var manifest collaboration.Projection
 	if err := json.Unmarshal(projection["collaboration_projection"], &manifest); err != nil {

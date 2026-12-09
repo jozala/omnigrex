@@ -114,7 +114,6 @@ func (collaborations collaborations) Prepare(_ context.Context, workItem, partic
 	err := collaborations.change(workItem, func(stored *workItemCollaboration) error {
 		state := &stored.state
 		state.Prepare(participant, turn)
-		state.Waiting = false
 		projection = state.Project(participant, turn)
 		var manifest collaboration.Projection
 		if err := json.Unmarshal(projection["collaboration_projection"], &manifest); err != nil {
