@@ -66,7 +66,7 @@ No Workflow Definition names a label that Omnigrex owns as a Stage `status_label
 Two Stages never share a status label, no label action names a Stage status label, which the coordinator projects, and no `omnigrex_event` action emits the built-in `workflow.started`.
 The hooks of a Human Handoff, a Stage's `on_limit_exhausted` and the Workflow's `on_handoff`, emit no `omnigrex_event`, since an Attempt in Human Handoff activates no Stage.
 The Workflow's `on_cancel` hook runs once when closing the Issue cancels an ACTIVE Attempt, and emits no `omnigrex_event` either, since a cancelled Attempt activates no Stage.
-An outcome of kind `blocked`, which a Developer or a Reviewer may declare, moves the Attempt to Human Handoff with its summary as the reason after its actions run; it neither ends the Attempt nor emits an event.
+An outcome of kind `blocked`, which a Developer or a Reviewer may declare, moves the Attempt to Human Handoff with its summary as the reason after its actions run; it neither ends the Attempt nor emits an event, and `omnigrex:run` then restarts the blocked Stage.
 An outcome of kind `done` needs no Change Proposal or review evidence and may end the Attempt or emit an event.
 A GitHub action may set `ignore_failure: true`: when it fails for good, the Attempt does not move to Human Handoff and the effects queued after it still run; an `omnigrex_event` action cannot ignore failure.
 Label names are compared without regard to case, as GitHub compares them, and a Definition that breaks one of these rules rejects the binding like any invalid Definition.
@@ -135,13 +135,14 @@ A trigger that arrives while the Attempt is completing starts nothing.
 
 Adding `omnigrex:run` to the Issue of a Work Item in Human Handoff resumes it, when the actor has at least repository write permission.
 The resume starts a new Attempt on the latest default-branch Definition snapshot and GitHub settings, with fresh budgets and no `workflow.started`.
-Its first activation restarts the Stage of the activation the handoff interrupted, the one running or else the first queued.
+Its first activation restarts the Stage of the activation the handoff interrupted: the one that declared `blocked` or ended without an outcome, even when another request was queued behind it, or else the one running, or else the first queued.
 When a human trigger's budget ran out while another activation was running, the resume restarts that activation, and the refused trigger is not replayed: trigger it again in the new Attempt, whose budgets are fresh.
 When an exhausted budget interrupted nothing, the resume restarts the refused Stage.
 When the handoff interrupted no activation, such as after an effect of the Attempt's ending outcome failed, it restarts the Stage whose effect failed.
 It continues the Agent Session of that Stage's Agent Participant.
 A resumed `github_checks` Stage runs no Turn: it starts a fresh evaluation of the checks of the Change Proposal's current head, and with no open Change Proposal the resume starts nothing and explains why on the Issue.
 While the Turn that the handoff, or the Issue's closure, stopped is still finishing, `omnigrex:run`, a reactivating trigger, and the binding label of a dormant Work Item start nothing: Omnigrex explains on the Issue that the trigger can be repeated once the Turn has finished, and removes `omnigrex:run` or the trigger label.
+The binding label stays on the Issue, so the explanation says to remove it and add it again.
 A new Attempt carries the Work Item's Change Proposal only while its Pull Request is open.
 When that Pull Request, or a Pull Request that the Developer App opened from the Work Item's branch with its marker, was merged, no resume, reactivating trigger, or binding of a dormant Work Item starts an Attempt, whatever state the latest Attempt ended in: Omnigrex explains on the Issue that the merged work needs a new Issue, and removes `omnigrex:run` or the trigger label.
 When it was closed without being merged, the new Attempt works as when the Work Item has no Change Proposal, except that a reactivating review or push of that closed Pull Request starts nothing and Omnigrex explains on the Issue that it was closed.
@@ -160,7 +161,7 @@ A Work Item whose Issue was closed and then reopened is dormant, and three trigg
 - `omnigrex:run` resumes an Attempt in Human Handoff as above, and restarts an Attempt that the closure cancelled, which has no Handoff to resume, at the Stage of `workflow.started`;
 - a `reactivates: true` trigger starts its own Stage.
 
-While the Issue is closed, `omnigrex:run` and reactivating triggers start nothing: Omnigrex explains on the Issue that it is closed and removes the label, and explains it once for the pushes and once for the reviews, however many of them arrive.
+While the Issue is closed, `omnigrex:run`, reactivating triggers, and the binding label start nothing: Omnigrex explains on the Issue that it is closed and removes `omnigrex:run` or the trigger label, and explains it once for the pushes and once for the reviews, however many of them arrive.
 The first effect of a new Attempt cancels the Work Item's scheduled Participant retention, so the retention is cancelled only once the Attempt is recorded.
 The next retires the question rounds of the earlier Attempts, so an answer to an earlier question reaches no Turn of the new Attempt.
 When retention already collected a Participant's state, the new Attempt runs that Agent Profile as a new Agent Participant with a fresh Agent Session.

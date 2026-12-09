@@ -9,7 +9,9 @@ Collection starts after `OMNIGREX_PARTICIPANT_RETENTION_DURATION`, 30 days (`720
 While a Turn of the Work Item is still settling, scheduling is retried every minute until it succeeds.
 Reopening the Issue leaves the Work Item dormant and keeps the retention scheduled, so collection still happens if nobody starts work again.
 Binding the reopened Issue again, `omnigrex:run`, or a reactivating trigger starts its next Attempt, whose first effect cancels the retention before any Turn, so the Attempt continues in the same Participants and Sessions.
-Closing the Issue again before that cancellation took effect schedules no second retention: the first one stays scheduled.
+Closing the Issue again before that cancellation was tried schedules no second retention: the first one stays scheduled.
+Once the cancellation was tried, it may have taken effect, so it runs to its end, and the closure's retention is scheduled after it.
+A retention is scheduled only while the Work Item has a Participant that was not collected and no retention is live: after a cancellation that failed for good, the first retention stays in place, and after collection removed every Participant, nothing is left to retain.
 The `OMNIGREX_ASSIGNMENT_RETENTION_DURATION` setting is removed and ignored if still set.
 
 Physical collection is irrevocable once started.
