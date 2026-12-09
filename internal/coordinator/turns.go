@@ -53,8 +53,11 @@ type Turn struct {
 	Repository Repository `json:"repository"`
 	Issue      Issue      `json:"issue"`
 	Inputs     []string   `json:"inputs"`
-	// ChangeProposal is the Work Item's Change Proposal at the head that
-	// the triggering event carries, when it carries one (Q17, Q20).
+	// ChangeProposal is the Work Item's Change Proposal at the revision
+	// that the activation's request carries, when it carries one: the head
+	// that the triggering event's outcome verified, the reviewed commit or
+	// the pushed head of a human trigger, or the head when a resume started
+	// the activation (Q17, Q20).
 	ChangeProposal *TurnChangeProposal `json:"change_proposal,omitempty"`
 	// Event is the triggering event when an action emitted it (Q17).
 	Event *TurnEvent `json:"event,omitempty"`
@@ -65,6 +68,20 @@ type Turn struct {
 	// StepBudget is the Agent Profile's max_steps, or the operator's
 	// fallback when the Profile omits it.
 	StepBudget stepbudget.Limit `json:"step_budget"`
+	// Handoff is the Human Handoff record of the Attempt that a resume
+	// interrupted, for the first Turn of the resumed activation when its
+	// Participant is a new identity whose fresh Agent Session holds none of
+	// the interrupted work (decision 8 of the V5 tests); such a Turn also
+	// receives the Change Proposal, whatever its Stage's inputs.
+	Handoff *TurnHandoff `json:"handoff,omitempty"`
+}
+
+// TurnHandoff is the Human Handoff record of an earlier Attempt: its
+// number, its cause, and its detail (Q12).
+type TurnHandoff struct {
+	Attempt int    `json:"attempt"`
+	Cause   string `json:"cause"`
+	Detail  string `json:"detail"`
 }
 
 // TurnChangeProposal is the Pull Request of the Work Item's Change Proposal
@@ -230,7 +247,11 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 			}
 		}
 	}
-	if err := coordinator.turnInputs(ctx, credential, state, &turn); err != nil {
+	grant, head, err := coordinator.freezeGrant(ctx, credential, state.item.ID, turn, policy.MCPTools)
+	if err != nil {
+		return err
+	}
+	if err := coordinator.turnInputs(ctx, credential, state, head, &turn); err != nil {
 		return err
 	}
 	issue := repository.CollaborationIssue{RepositoryID: reference.Repository.ID, IssueID: reference.Issue.ID, IssueNumber: reference.Issue.Number}
@@ -241,10 +262,6 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 		return fmt.Errorf("provision the Agent Session of Participant %s: %w", participant.ID, err)
 	}
 	intent, err := json.Marshal(turn)
-	if err != nil {
-		return err
-	}
-	grant, err := coordinator.freezeGrant(ctx, credential, state.item.ID, turn, policy.MCPTools)
 	if err != nil {
 		return err
 	}
@@ -267,43 +284,56 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 // Proposal, if it has one, whatever triggered the activation: the Change
 // Proposal and the greatest ID of a native review of it, so that only a
 // review submitted after the activation started is evidence of its
-// declaration (Q5).
-func (coordinator *Coordinator) freezeGrant(ctx context.Context, credential, workItem string, turn Turn, tools []string) ([]string, error) {
+// declaration (Q5). With them it records the Change Proposal head the
+// activation's Turns work on (V5): the revision its request carries, or
+// else the associated Change Proposal's head then, so that a Stage whose
+// trigger carries no revision still works on the Change Proposal.
+func (coordinator *Coordinator) freezeGrant(ctx context.Context, credential, workItem string, turn Turn, tools []string) ([]string, string, error) {
 	for range staleRetries {
 		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
 		if err != nil {
-			return nil, fmt.Errorf("read Work Item %s: %w", workItem, err)
+			return nil, "", fmt.Errorf("read Work Item %s: %w", workItem, err)
 		}
 		recorded := findActivation(&item, turn.Activation)
 		if recorded == nil {
-			return nil, fmt.Errorf("work Item %s has no activation %s: %w", workItem, turn.Activation, repository.ErrNotFound)
+			return nil, "", fmt.Errorf("work Item %s has no activation %s: %w", workItem, turn.Activation, repository.ErrNotFound)
 		}
 		if recorded.Capabilities != nil {
-			return slices.Clone(recorded.Capabilities), nil
+			return slices.Clone(recorded.Capabilities), recorded.Head, nil
 		}
 		if len(item.ChangeProposal) != 0 {
 			association, err := completestage.DecodePullRequest(item.ChangeProposal)
 			if err != nil {
-				return nil, err
+				return nil, "", err
 			}
 			reviews, err := coordinator.config.GitHub.ListPullRequestReviews(ctx, credential, turn.Repository.Owner, turn.Repository.Name, int(association.Number))
 			if err != nil {
-				return nil, fmt.Errorf("read the Change Proposal's reviews: %w", err)
+				return nil, "", fmt.Errorf("read the Change Proposal's reviews: %w", err)
 			}
 			recorded.ReviewWatermarkProposal = association.ID
 			for _, review := range reviews {
 				recorded.ReviewWatermark = max(recorded.ReviewWatermark, review.ID)
+			}
+			recorded.Head = recorded.Revision
+			if recorded.Head == "" {
+				pullRequest, err := coordinator.changeProposal(ctx, credential, turn.Repository, association.ID, association.Number)
+				if errors.Is(err, errChangeProposalReplaced) {
+					return nil, "", fmt.Errorf("%w: %w", errPermanent, err)
+				} else if err != nil {
+					return nil, "", err
+				}
+				recorded.Head = pullRequest.Head.SHA
 			}
 		}
 		recorded.Capabilities = append([]string{}, tools...)
 		if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, item); errors.Is(err, repository.ErrStale) {
 			continue
 		} else if err != nil {
-			return nil, fmt.Errorf("record the tool grant of activation %s: %w", turn.Activation, err)
+			return nil, "", fmt.Errorf("record the tool grant of activation %s: %w", turn.Activation, err)
 		}
-		return slices.Clone(recorded.Capabilities), nil
+		return slices.Clone(recorded.Capabilities), recorded.Head, nil
 	}
-	return nil, fmt.Errorf("record the tool grant of activation %s: %w", turn.Activation, repository.ErrStale)
+	return nil, "", fmt.Errorf("record the tool grant of activation %s: %w", turn.Activation, repository.ErrStale)
 }
 
 // findActivation returns the activation of any Attempt of item with id, or
@@ -321,16 +351,22 @@ func findActivation(item *repository.WorkItem, id string) *repository.Activation
 
 // turnInputs resolves the triggering event and the Change Proposal of a
 // Turn: the event an action emitted, and the Work Item's Change Proposal at
-// the head that event carries, which must still be the Pull Request of the
-// association's identity: a replaced Change Proposal fails the submission
-// for good (Q20). A Stage input that the activation cannot provide fails
-// the submission.
-func (coordinator *Coordinator) turnInputs(ctx context.Context, credential string, state activationState, turn *Turn) error {
+// head, the head frozen with the activation's grant, which must still be the
+// Pull Request of the association's identity: a replaced Change Proposal
+// fails the submission for good (Q20). A Stage input that the activation
+// cannot provide fails the submission. The first Turn of a resumed
+// activation on a new Participant identity receives the Human Handoff
+// record of the interrupted Attempt (decision 8 of the V5 tests).
+func (coordinator *Coordinator) turnInputs(ctx context.Context, credential string, state activationState, head string, turn *Turn) error {
 	event, triggered := triggeringEvent(state.item, state.activation.ID)
 	if triggered {
 		turn.Event = &TurnEvent{Name: event.Name, SourceStage: event.SourceStage, Revision: event.Revision, Payload: event.Payload}
 	}
-	if triggered && event.Revision != "" && len(state.item.ChangeProposal) != 0 {
+	revision := head
+	if handoff, fresh := resumedHandoff(state.item, *state.attempt, *state.activation); fresh && state.activation.TurnRequestID == state.activation.ID {
+		turn.Handoff = &TurnHandoff{Attempt: state.attempt.Number - 1, Cause: string(handoff.Cause), Detail: handoff.Detail}
+	}
+	if revision != "" && len(state.item.ChangeProposal) != 0 {
 		association, err := completestage.DecodePullRequest(state.item.ChangeProposal)
 		if err != nil {
 			return err
@@ -340,7 +376,7 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, credential strin
 		} else if err != nil {
 			return err
 		}
-		turn.ChangeProposal = &TurnChangeProposal{ID: association.ID, Number: association.Number, Head: event.Revision}
+		turn.ChangeProposal = &TurnChangeProposal{ID: association.ID, Number: association.Number, Head: revision}
 	}
 	for _, input := range turn.Inputs {
 		switch {
@@ -584,12 +620,28 @@ func (prompt prompt) Render() (string, error) {
 			}
 		}
 	}
+	prompt.renderHandoff(&text)
 	prompt.renderDelivered(&text)
 	text.WriteString("\nWhen the Stage is done, call complete_stage with one of these outcomes:\n")
 	for _, outcome := range prompt.stage.Outcomes() {
 		fmt.Fprintf(&text, "- %s (%s)\n", outcome.Name, outcome.Kind)
 	}
 	return text.String(), nil
+}
+
+// renderHandoff renders the Human Handoff record that a Turn resumed on a
+// new Participant identity receives (decision 8 of the V5 tests), with the
+// Change Proposal the interrupted work left, so the agent can pick it up.
+func (prompt prompt) renderHandoff(text *strings.Builder) {
+	turn := prompt.turn
+	if turn.Handoff == nil {
+		return
+	}
+	fmt.Fprintf(text, "\nThis Stage resumes Attempt %d of the Work Item, which moved to Human Handoff (%s): %s\n", turn.Handoff.Attempt, turn.Handoff.Cause, turn.Handoff.Detail)
+	text.WriteString("Your Agent Session is new and holds none of that work; read the Issue and its comments to pick it up.\n")
+	if turn.ChangeProposal != nil && !slices.Contains(turn.Inputs, definition.InputChangeProposal) {
+		fmt.Fprintf(text, "The interrupted work left the Change Proposal: Pull Request #%d at head %s.\n", turn.ChangeProposal.Number, turn.ChangeProposal.Head)
+	}
 }
 
 // renderDelivered renders the human input delivered to the Turn (decision

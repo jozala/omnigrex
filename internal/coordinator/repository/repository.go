@@ -257,6 +257,12 @@ const (
 // emitted event; it is unique in the Work Item, so an occurrence delivered
 // again requests nothing more, and it never changes.
 //
+// Head is the Change Proposal head the activation's Turns work on, frozen
+// with the Turn grant from the Work Item's associated Change Proposal: the
+// activation's Revision when its request carries one, and otherwise the
+// Change Proposal's head then; "" when the Work Item had no Change Proposal
+// (V5). It never changes once recorded.
+//
 // Dropped records why a queued activation ended without having been
 // active, or "" when it was not dropped: an older queued request of its
 // Stage superseded it, or its revision was stale at dequeue (Q15). Only an
@@ -277,6 +283,7 @@ type Activation struct {
 	ReviewWatermarkProposal int64
 	Settling                bool
 	Revision                string
+	Head                    string
 	Occurrence              string
 	Dropped                 DropReason
 }
@@ -840,7 +847,7 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 			if err := validateDeclaration(activation); err != nil {
 				return err
 			}
-			if activation.Capabilities == nil && (activation.ReviewWatermark != 0 || activation.ReviewWatermarkProposal != 0) ||
+			if activation.Capabilities == nil && (activation.ReviewWatermark != 0 || activation.ReviewWatermarkProposal != 0 || activation.Head != "") ||
 				activation.ReviewWatermark < 0 || activation.ReviewWatermarkProposal < 0 {
 				return invalid("an activation records its review watermark with its Turn grant")
 			}
@@ -931,7 +938,7 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 			return invalid("a recorded declaration never changes but by moving to the wait it began")
 		}
 		if previous.Capabilities != nil && (!slices.Equal(current.Capabilities, previous.Capabilities) ||
-			current.ReviewWatermark != previous.ReviewWatermark || current.ReviewWatermarkProposal != previous.ReviewWatermarkProposal) {
+			current.ReviewWatermark != previous.ReviewWatermark || current.ReviewWatermarkProposal != previous.ReviewWatermarkProposal || current.Head != previous.Head) {
 			return invalid("a recorded Turn grant and review watermark never change")
 		}
 	}
@@ -944,7 +951,7 @@ func sameActivation(left, right Activation) bool {
 		left.Participant == right.Participant && left.TurnRequestID == right.TurnRequestID && declaration(left) == declaration(right) &&
 		(left.Capabilities == nil) == (right.Capabilities == nil) && slices.Equal(left.Capabilities, right.Capabilities) &&
 		left.ReviewWatermark == right.ReviewWatermark && left.ReviewWatermarkProposal == right.ReviewWatermarkProposal &&
-		left.Settling == right.Settling && left.Revision == right.Revision && left.Occurrence == right.Occurrence && left.Dropped == right.Dropped
+		left.Settling == right.Settling && left.Revision == right.Revision && left.Head == right.Head && left.Occurrence == right.Occurrence && left.Dropped == right.Dropped
 }
 
 // validateHandoffs checks the Handoff of every Attempt in Human Handoff: a

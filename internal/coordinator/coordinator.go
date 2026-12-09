@@ -65,6 +65,12 @@ type GitHub interface {
 	definition.Source
 	ResolveDefaultBranch(ctx context.Context, credential, owner, repository string) (githubapi.DefaultBranch, error)
 	CanDecideWorkItem(ctx context.Context, credential, owner, repository, login string, actorID int64) (bool, error)
+	// RepositoryRole is the current repository role of the exact actor, from
+	// githubapi.RoleNone to githubapi.RoleAdmin, which the actor policy of
+	// a human trigger checks (Q16).
+	RepositoryRole(ctx context.Context, credential, owner, repository, login string, actorID int64) (string, error)
+	GetIssue(ctx context.Context, credential, owner, repository string, issue int) (githubapi.Issue, error)
+	ListPullRequests(ctx context.Context, credential, owner, repository string, input githubapi.ListPullRequestsRequest) ([]githubapi.PullRequest, error)
 	ListIssueLabels(ctx context.Context, credential, owner, repository string, issue int) ([]githubapi.Label, error)
 	AddIssueLabels(ctx context.Context, credential, owner, repository string, issue int, labels []string) ([]githubapi.Label, error)
 	RemoveIssueLabel(ctx context.Context, credential, owner, repository string, issue int, label string) error
@@ -87,6 +93,16 @@ type Deliveries interface {
 // change.
 type Sessions interface {
 	ProvisionSession(ctx context.Context, session ParticipantSession) error
+}
+
+// Retention is the execution platform's retention of a Work Item's
+// Participants after the Work Item ended (V1p r2, decision 8 of the V5
+// tests). Reactivate cancels the Work Item's live retention before a new
+// Attempt provisions an Agent Session, and returns the Participants whose
+// retained state the platform already collected, which can never run
+// again; a collection already in progress is an error to retry.
+type Retention interface {
+	Reactivate(ctx context.Context, workItem string) (collected []string, err error)
 }
 
 // ParticipantSession is the Agent Session of one Participant of a Work
@@ -137,6 +153,9 @@ type Config struct {
 	ReviewerLogin  func(ctx context.Context) (string, error)
 	Deliveries     Deliveries
 	Sessions       Sessions
+	// Retention is the platform's Participant retention, or nil on a
+	// platform that retains no Participant after its Work Item ended.
+	Retention Retention
 	Turns          turnexecution.TurnRequests
 	Results        turnexecution.ResultDeliveries
 	Route          turnexecution.ResultRoute

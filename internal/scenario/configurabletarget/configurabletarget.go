@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -97,10 +98,13 @@ type Platform struct {
 	Repositories repository.Repositories
 	Inbox        Inbox
 	Sessions     coordinator.Sessions
-	Turns        turnexecution.TurnRequests
-	Results      turnexecution.ResultDeliveries
-	Route        turnexecution.ResultRoute
-	Gateway      *mcp.Gateway
+	// Retention is the platform's Participant retention, or nil when it
+	// retains none.
+	Retention coordinator.Retention
+	Turns     turnexecution.TurnRequests
+	Results   turnexecution.ResultDeliveries
+	Route     turnexecution.ResultRoute
+	Gateway   *mcp.Gateway
 	// GitHub is the API client of the fake GitHub.
 	GitHub *githubapi.APIClient
 	// Credential mints an installation token of the App slug.
@@ -153,6 +157,7 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 		ReviewerLogin:  func(context.Context) (string, error) { return scenario.ReviewerApp + "[bot]", nil },
 		Deliveries:     inbox,
 		Sessions:       platform.Sessions,
+		Retention:      platform.Retention,
 		Turns:          platform.Turns, Results: platform.Results, Route: platform.Route, Gateway: platform.Gateway,
 		Publications: platform.Publications, RemoteBase: remote, Now: platform.Now,
 	})
@@ -257,6 +262,15 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 		default:
 			return scenario.Admission{}, fmt.Errorf("the Turn request has no input %s", input)
 		}
+	}
+	// A Turn resumed on a new Participant identity receives the Change
+	// Proposal and the Human Handoff record of the interrupted Attempt
+	// (decision 8 of the V5 tests).
+	if turn.Handoff != nil {
+		if turn.ChangeProposal != nil && !slices.Contains(turn.Inputs, definition.InputChangeProposal) {
+			admission.Inputs = append(admission.Inputs, scenario.PullRequestInput(int(turn.ChangeProposal.Number), turn.ChangeProposal.Head))
+		}
+		admission.Inputs = append(admission.Inputs, scenario.HandoffInput(turn.Handoff.Attempt))
 	}
 	for _, answer := range turn.Answers {
 		comment, err := strconv.ParseInt(answer.Source, 10, 64)

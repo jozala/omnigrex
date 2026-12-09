@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
@@ -50,6 +51,10 @@ func (coordinator *Coordinator) ConsumeResult(ctx context.Context) (bool, error)
 	}
 	if err := delivery.Acknowledge(ctx, turnexecution.ConsumptionReceipt{ID: "settled-" + requestID}); err != nil {
 		return true, fmt.Errorf("acknowledge the result of Turn request %s: %w", requestID, err)
+	}
+	if err := coordinator.expedite(ctx, workItem); err != nil {
+		coordinator.config.Logger.WarnContext(ctx, "the Turn submissions of a consumed Turn result were not expedited; the effect worker retries them",
+			"turn_request", requestID, "work_item", workItem, "error", err)
 	}
 	if err := coordinator.resume(ctx, workItem); err != nil {
 		// The answer is durable: the effect worker continues the wait.
@@ -115,8 +120,19 @@ func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution
 			}
 			continue
 		}
+		// A declaration's verified head is the Change Proposal's head when
+		// the next queued request is dequeued (Q15).
+		var head string
+		if declaration != nil {
+			head = declaration.Head
+		}
+		if head == "" {
+			if head, err = coordinator.queueHead(ctx, state.item, false); err != nil {
+				return "", err
+			}
+		}
 		item := state.item.Clone()
-		changed := &engine{item: &item, attempt: state.attempt.Number - 1, definition: state.definition, stepBudget: coordinator.config.StepBudget}
+		changed := &engine{item: &item, attempt: state.attempt.Number - 1, definition: state.definition, stepBudget: coordinator.config.StepBudget, head: head}
 		if declaration != nil && declaration.Waits() {
 			changed.wait(index, result.AgentTurnID)
 		} else {
@@ -135,3 +151,36 @@ func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution
 	}
 	return "", fmt.Errorf("end the activation of Turn request %s: %w", requestID, repository.ErrStale)
 }
+
+// expedite makes the Work Item's pending Turn submissions that wait for a
+// retry due at once, once a consumed result freed the Session they need: an
+// effect worker may have tried one while the result was saved but not yet
+// acknowledged, when the Session was still busy with it
+// (turnexecution.ErrSessionBusy), so a chained Turn of the same Participant
+// starts without waiting for its retry (V3 carry-over 4).
+func (coordinator *Coordinator) expedite(ctx context.Context, workItem string) error {
+	for range staleRetries {
+		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
+		if err != nil {
+			return fmt.Errorf("read Work Item %s: %w", workItem, err)
+		}
+		now, expedited := coordinator.config.Now(), false
+		for index := range item.Effects {
+			effect := &item.Effects[index]
+			if effect.State == repository.EffectPending && effect.Kind == effectSubmitTurn && effect.NotBefore.After(now) && !effect.ClaimedUntil.After(now) {
+				effect.NotBefore, expedited = time.Time{}, true
+			}
+		}
+		if !expedited {
+			return nil
+		}
+		if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, item); errors.Is(err, repository.ErrStale) {
+			continue
+		} else if err != nil {
+			return fmt.Errorf("expedite the Turn submissions of Work Item %s: %w", workItem, err)
+		}
+		return nil
+	}
+	return fmt.Errorf("expedite the Turn submissions of Work Item %s: %w", workItem, repository.ErrStale)
+}
+

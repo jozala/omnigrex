@@ -363,25 +363,25 @@ WHERE coordinator_attempts.state IS DISTINCT FROM EXCLUDED.state`,
 INSERT INTO coordinator_activations (
     work_item_id, attempt_number, "position", id, stage, trigger, state, participant_id, turn_request_id,
     outcome, outcome_head, outcome_summary, outcome_operation, capabilities, review_watermark, review_watermark_proposal, settling,
-    revision, occurrence, dropped
+    revision, head, occurrence, dropped
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16, $17,
-        NULLIF($18, ''), NULLIF($19, ''), NULLIF($20, ''))
+        NULLIF($18, ''), NULLIF($19, ''), NULLIF($20, ''), NULLIF($21, ''))
 ON CONFLICT (work_item_id, attempt_number, "position") DO UPDATE SET
     state = EXCLUDED.state, turn_request_id = EXCLUDED.turn_request_id, outcome = EXCLUDED.outcome, outcome_head = EXCLUDED.outcome_head,
     outcome_summary = EXCLUDED.outcome_summary, outcome_operation = EXCLUDED.outcome_operation,
     capabilities = EXCLUDED.capabilities, review_watermark = EXCLUDED.review_watermark,
-    review_watermark_proposal = EXCLUDED.review_watermark_proposal, settling = EXCLUDED.settling, dropped = EXCLUDED.dropped
+    review_watermark_proposal = EXCLUDED.review_watermark_proposal, settling = EXCLUDED.settling, head = EXCLUDED.head, dropped = EXCLUDED.dropped
 WHERE (coordinator_activations.state, coordinator_activations.turn_request_id, coordinator_activations.outcome, coordinator_activations.outcome_head,
        coordinator_activations.outcome_summary, coordinator_activations.outcome_operation,
        coordinator_activations.capabilities, coordinator_activations.review_watermark, coordinator_activations.review_watermark_proposal,
-       coordinator_activations.settling, coordinator_activations.dropped)
+       coordinator_activations.settling, coordinator_activations.head, coordinator_activations.dropped)
       IS DISTINCT FROM (EXCLUDED.state, EXCLUDED.turn_request_id, EXCLUDED.outcome, EXCLUDED.outcome_head, EXCLUDED.outcome_summary, EXCLUDED.outcome_operation,
-       EXCLUDED.capabilities, EXCLUDED.review_watermark, EXCLUDED.review_watermark_proposal, EXCLUDED.settling, EXCLUDED.dropped)`,
+       EXCLUDED.capabilities, EXCLUDED.review_watermark, EXCLUDED.review_watermark_proposal, EXCLUDED.settling, EXCLUDED.head, EXCLUDED.dropped)`,
 				next.ID, attempt.Number, position, activation.ID, activation.Stage, activation.Trigger, string(activation.State),
 				activation.Participant, activation.TurnRequestID, activation.Outcome, activation.OutcomeHead,
 				activation.OutcomeSummary, activation.OutcomeOperation, activation.Capabilities, activation.ReviewWatermark,
-				activation.ReviewWatermarkProposal, activation.Settling, activation.Revision, activation.Occurrence, string(activation.Dropped)); err != nil {
+				activation.ReviewWatermarkProposal, activation.Settling, activation.Revision, activation.Head, activation.Occurrence, string(activation.Dropped)); err != nil {
 				return fmt.Errorf("store activation %s of Work Item %s: %w", activation.ID, next.ID, err)
 			}
 		}
@@ -512,7 +512,7 @@ FROM coordinator_attempts WHERE work_item_id = $1 ORDER BY number`, id)
 SELECT attempt_number, id, stage, trigger, state, COALESCE(participant_id, ''), COALESCE(turn_request_id, ''),
        COALESCE(outcome, ''), COALESCE(outcome_head, ''), COALESCE(outcome_summary, ''), COALESCE(outcome_operation, ''),
        capabilities, review_watermark, review_watermark_proposal, settling,
-       COALESCE(revision, ''), COALESCE(occurrence, ''), COALESCE(dropped, '')
+       COALESCE(revision, ''), COALESCE(head, ''), COALESCE(occurrence, ''), COALESCE(dropped, '')
 FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "position"`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
@@ -524,7 +524,7 @@ FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "p
 		if err := rows.Scan(&number, &activation.ID, &activation.Stage, &activation.Trigger, &activation.State, &activation.Participant,
 			&activation.TurnRequestID, &activation.Outcome, &activation.OutcomeHead, &activation.OutcomeSummary, &activation.OutcomeOperation,
 			&activation.Capabilities, &activation.ReviewWatermark, &activation.ReviewWatermarkProposal, &activation.Settling,
-			&activation.Revision, &activation.Occurrence, &activation.Dropped); err != nil {
+			&activation.Revision, &activation.Head, &activation.Occurrence, &activation.Dropped); err != nil {
 			return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
 		}
 		if number < 1 || number > len(item.Attempts) || item.Attempts[number-1].Number != number {

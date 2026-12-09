@@ -60,6 +60,10 @@ type engine struct {
 	// exhausted is the first event of the change whose activation the
 	// Stage's budget refused (Q11), if any.
 	exhausted *repository.Event
+	// head is the Change Proposal's head when the change began, or "" when
+	// the Work Item has none: a queued activation of another revision is
+	// stale at dequeue (Q15).
+	head string
 }
 
 func (engine *engine) current() *repository.Attempt { return &engine.item.Attempts[engine.attempt] }
@@ -103,7 +107,9 @@ func (engine *engine) start(index int) {
 }
 
 // startNext starts the earliest pending activation of the Attempt when no
-// activation is active (Q15).
+// activation is active (Q15). At dequeue, a pending activation whose
+// revision is no longer the Change Proposal's head is dropped as stale
+// without having run, and the next one is dequeued.
 func (engine *engine) startNext() {
 	attempt := engine.current()
 	if attempt.State != repository.AttemptActive || slices.ContainsFunc(attempt.Activations, func(activation repository.Activation) bool {
@@ -111,10 +117,17 @@ func (engine *engine) startNext() {
 	}) {
 		return
 	}
-	if index := slices.IndexFunc(attempt.Activations, func(activation repository.Activation) bool {
-		return activation.State == repository.ActivationPending
-	}); index >= 0 {
+	for index := range attempt.Activations {
+		activation := &attempt.Activations[index]
+		if activation.State != repository.ActivationPending {
+			continue
+		}
+		if activation.Revision != "" && engine.head != "" && activation.Revision != engine.head {
+			activation.State, activation.Dropped = repository.ActivationEnded, repository.DropStaleRevision
+			continue
+		}
 		engine.start(index)
+		return
 	}
 }
 
@@ -144,16 +157,15 @@ func (engine *engine) emit(source, sourceStage, list string, position int, name,
 		ID: id, Attempt: attempt.Number, Name: name, SourceActivation: source, SourceStage: sourceStage, Revision: revision, Payload: payload,
 	}
 	if stage, subscribed := engine.definition.Activated(name); subscribed {
-		switch {
-		case attempt.State != repository.AttemptActive || engine.completing:
+		if attempt.State != repository.AttemptActive || engine.completing {
 			event.Refusal = repository.RefusalAttemptCompleted
-		case engine.budgetUsed(stage.Name()) >= stage.MaxActivationsPerAttempt():
+		} else if id, admitted := engine.request(stage, name, revision, ""); admitted {
+			event.Activation = id
+		} else {
 			event.Refusal = repository.RefusalBudgetExhausted
 			if engine.exhausted == nil {
 				engine.exhausted = &event
 			}
-		default:
-			event.Activation = engine.activate(stage, name)
 		}
 	}
 	engine.item.Events = append(engine.item.Events, event)
@@ -172,15 +184,51 @@ func (engine *engine) budgetUsed(stage string) int {
 	return used
 }
 
+// request queues a request of stage by trigger, with the revision the
+// trigger carried and the human trigger occurrence that made it, if any
+// (Q15): it supersedes the queued requests of the same Stage, which end
+// dropped without having run and so use no budget, and then, unless the
+// Stage used up its activation budget in the Attempt (Q11), appends a
+// pending activation at the end of the queue and returns its ID. A refused
+// request appends nothing.
+func (engine *engine) request(stage definition.Stage, trigger, revision, occurrence string) (string, bool) {
+	attempt := engine.current()
+	for index := range attempt.Activations {
+		if activation := &attempt.Activations[index]; activation.State == repository.ActivationPending && activation.Stage == stage.Name() {
+			activation.State, activation.Dropped = repository.ActivationEnded, repository.DropSuperseded
+		}
+	}
+	if engine.budgetUsed(stage.Name()) >= stage.MaxActivationsPerAttempt() {
+		return "", false
+	}
+	id := engine.activate(stage, trigger)
+	activation := &attempt.Activations[len(attempt.Activations)-1]
+	activation.Revision, activation.Occurrence = revision, occurrence
+	return id, true
+}
+
+// refuse hands the Attempt off because a human trigger's request of stage
+// was refused by the Stage's budget (Q11, decision 5 of the V5 tests): the
+// Handoff names the refused Stage, which a resume restarts, and the active
+// activation, or else the Attempt's latest one, on which the hooks queue.
+func (engine *engine) refuse(stage definition.Stage, trigger string) {
+	attempt := engine.current()
+	named := attempt.Activations[len(attempt.Activations)-1].ID
+	if index := slices.IndexFunc(attempt.Activations, func(activation repository.Activation) bool {
+		return activation.State == repository.ActivationActive
+	}); index >= 0 {
+		named = attempt.Activations[index].ID
+	}
+	detail := fmt.Sprintf("Stage %s used up its budget of %d activations per Attempt: the trigger %s would activate it again.",
+		stage.Name(), stage.MaxActivationsPerAttempt(), trigger)
+	engine.handOff(repository.Handoff{Cause: repository.HandoffLimitExhausted, Activation: named, Stage: stage.Name(), Detail: detail}, stage.OnLimitExhausted())
+}
+
 // activate appends a pending activation of stage by trigger, with the
 // Participant of the Stage's Agent Profile (Q22), and returns its ID.
 func (engine *engine) activate(stage definition.Stage, trigger string) string {
 	attempt := engine.current()
-	participant, found := engine.item.Participant(stage.Profile())
-	if !found {
-		participant = participantOf(engine.item.ID, stage.Profile())
-		engine.item.Participants = append(engine.item.Participants, participant)
-	}
+	participant := participantFor(engine.item, stage.Profile())
 	id := activationIdentity(engine.item.ID, attempt.Number, len(attempt.Activations)+1)
 	attempt.Activations = append(attempt.Activations, repository.Activation{
 		ID: id, Stage: stage.Name(), Trigger: trigger, State: repository.ActivationPending, Participant: participant.ID, TurnRequestID: id,
@@ -289,7 +337,7 @@ func (engine *engine) handOffExhausted() bool {
 	stage, _ := engine.definition.Activated(event.Name)
 	detail := fmt.Sprintf("Stage %s used up its budget of %d activations per Attempt: the event %s of Stage %s would activate it again.",
 		stage.Name(), stage.MaxActivationsPerAttempt(), event.Name, event.SourceStage)
-	engine.handOff(repository.Handoff{Cause: repository.HandoffLimitExhausted, Activation: event.SourceActivation, Event: event.ID, Detail: detail}, stage.OnLimitExhausted())
+	engine.handOff(repository.Handoff{Cause: repository.HandoffLimitExhausted, Activation: event.SourceActivation, Event: event.ID, Stage: stage.Name(), Detail: detail}, stage.OnLimitExhausted())
 	return true
 }
 
@@ -329,11 +377,56 @@ func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition
 }
 
 // triggeringEvent returns the event that created an activation, if an
-// action emitted it.
+// action emitted it. A resumed activation, the first of an Attempt that a
+// resume started, has the triggering event of the activation it restarts:
+// the event whose activation the budget refused, or that of the activation
+// the Handoff names, when it is of the same Stage.
 func triggeringEvent(item repository.WorkItem, activation string) (repository.Event, bool) {
 	index := slices.IndexFunc(item.Events, func(event repository.Event) bool { return event.Activation == activation })
-	if index < 0 {
-		return repository.Event{}, false
+	if index >= 0 {
+		return item.Events[index], true
 	}
-	return item.Events[index], true
+	for number, attempt := range item.Attempts {
+		if number == 0 || len(attempt.Activations) == 0 || attempt.Activations[0].ID != activation || attempt.Activations[0].Trigger != triggerResume {
+			continue
+		}
+		handoff := item.Attempts[number-1].Handoff
+		if handoff == nil {
+			return repository.Event{}, false
+		}
+		if handoff.Event != "" {
+			refused := slices.IndexFunc(item.Events, func(event repository.Event) bool { return event.ID == handoff.Event })
+			if refused < 0 {
+				return repository.Event{}, false
+			}
+			return item.Events[refused], true
+		}
+		interrupted := slices.IndexFunc(item.Attempts[number-1].Activations, func(candidate repository.Activation) bool { return candidate.ID == handoff.Activation })
+		if interrupted < 0 || item.Attempts[number-1].Activations[interrupted].Stage != attempt.Activations[0].Stage {
+			return repository.Event{}, false
+		}
+		return triggeringEvent(item, handoff.Activation)
+	}
+	return repository.Event{}, false
+}
+
+// resumedHandoff returns the Handoff of the Attempt before attempt when
+// activation is the first of attempt, which a resume started, and its
+// Participant ran no activation of an earlier Attempt: a new identity whose
+// fresh Agent Session holds none of the interrupted work (decision 8 of the
+// V5 tests).
+func resumedHandoff(item repository.WorkItem, attempt repository.Attempt, activation repository.Activation) (repository.Handoff, bool) {
+	if attempt.Number < 2 || attempt.Activations[0].ID != activation.ID || activation.Trigger != triggerResume {
+		return repository.Handoff{}, false
+	}
+	previous := item.Attempts[attempt.Number-2]
+	if previous.Handoff == nil {
+		return repository.Handoff{}, false
+	}
+	for _, earlier := range item.Attempts[:attempt.Number-1] {
+		if slices.ContainsFunc(earlier.Activations, func(candidate repository.Activation) bool { return candidate.Participant == activation.Participant }) {
+			return repository.Handoff{}, false
+		}
+	}
+	return *previous.Handoff, true
 }

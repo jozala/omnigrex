@@ -114,6 +114,12 @@ func (coordinator *Coordinator) finishProjection(ctx context.Context, workItem s
 // Attempt's commit, so a later Attempt clears the label of an earlier one
 // and no two of the three coexist. Labels are matched as GitHub names them,
 // in any case.
+//
+// The labels an earlier Attempt projected stay managed under the names its
+// own snapshot and settings gave them (V3 carry-over 3), so a new Attempt
+// removes them though the default branch renamed them since; a label the
+// latest Definition names otherwise, such as a trigger label, is left
+// alone.
 func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item repository.WorkItem) error {
 	attempt := item.Attempts[len(item.Attempts)-1]
 	restored, err := coordinator.restore(ctx, attempt.Definition)
@@ -146,6 +152,18 @@ func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item reposi
 		return err
 	}
 	managed := append(labelNames(restored.StatusLabels()), githubsettings.WaitingLabel, settings.CompletedLabel, settings.HumanHandoffLabel)
+	earlier, err := coordinator.earlierProjectedLabels(ctx, credential, reference.Repository, item.Attempts[:len(item.Attempts)-1])
+	if err != nil {
+		return err
+	}
+	named := labelNames(restored.Labels())
+	for _, label := range earlier {
+		_, current := managed.find(label)
+		_, other := named.find(label)
+		if !current && !other {
+			managed = append(managed, label)
+		}
+	}
 	switch attempt.State {
 	case repository.AttemptCompleted:
 		desired = append(desired, settings.CompletedLabel)
@@ -175,3 +193,34 @@ func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item reposi
 	}
 	return nil
 }
+
+// earlierProjectedLabels returns the labels that earlier Attempts may have
+// projected, under the names of each Attempt's own snapshot and settings:
+// its Stage status labels and its COMPLETED and Human Handoff labels.
+func (coordinator *Coordinator) earlierProjectedLabels(ctx context.Context, credential string, repository Repository, attempts []repository.Attempt) (labelNames, error) {
+	var labels labelNames
+	add := func(label string) {
+		if _, found := labels.find(label); !found {
+			labels = append(labels, label)
+		}
+	}
+	seen := map[[2]string]bool{}
+	for _, attempt := range attempts {
+		if key := [2]string{attempt.Definition, attempt.SourceCommit}; !seen[key] {
+			seen[key] = true
+			restored, err := coordinator.restore(ctx, attempt.Definition)
+			if err != nil {
+				return nil, err
+			}
+			settings, err := coordinator.settings(ctx, credential, repository, attempt.SourceCommit)
+			if err != nil {
+				return nil, err
+			}
+			for _, label := range append(restored.StatusLabels(), settings.CompletedLabel, settings.HumanHandoffLabel) {
+				add(label)
+			}
+		}
+	}
+	return labels, nil
+}
+
