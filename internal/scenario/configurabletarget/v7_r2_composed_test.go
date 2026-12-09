@@ -4,8 +4,7 @@ package configurabletarget_test
 // coordinator's Turn requests, Participant retention, and configuration a
 // test may wrap: the Issue close's stop of a Turn whose submission is in
 // flight or was never accepted (M4), the rebind after the reopen through
-// V5's reactivation of a collected Work Item (I1, M1), a closure again
-// before the rebind's release of the retention ran (M14), a retry's Handoff
+// V5's reactivation of a collected Work Item (I1, M1), a retry's Handoff
 // input (M3), and a revision-less Turn's frozen head (I2, M2). They are
 // written before the reconciliation; a pin holds on the merged code and
 // fails under the mutation its report names.
@@ -224,52 +223,8 @@ func TestAReleaseThatFailedForGoodIsResumedOnceTheCollectionFinished(t *testing.
 	wantNewIdentity(t, item, item.Attempts[2].Activations[0], collected)
 }
 
-// M14: closing the Issue again before the rebind's release of the
-// retention took effect neither releases nor schedules another retention.
-// Attempt 1 completes and the closure schedules the retention; after the
-// reopen, the rebind starts Attempt 2, whose release backs off while the
-// platform answers that it is collecting. The maintainer closes the Issue
-// again: the closure cancels Attempt 2 and skips its release, which never
-// runs again, and the first closure's retention, which nothing released,
-// is still the Work Item's one. Pinned outcome: one retain_participants
-// effect, one scheduled retention token, no reactivation after the one the
-// rebind tried, and no Participant retired.
-func TestAClosureBeforeTheRebindsReleaseSchedulesNoOtherRetention(t *testing.T) {
-	run, maintainer, issue, composed, retention := platformRun(t, walkingSkeleton, nil)
-	completeThenReopen(t, run, maintainer, issue, composed, retention)
-	retention.set(1000, false)
-
-	scriptPublication(run, "Published the greeting again.")
-	rebind(run, maintainer, issue)
-	if releases := effectsOf(composedWorkItem(t, composed), "release_retention"); len(releases) != 1 || releases[0].State != repository.EffectPending {
-		t.Fatalf("release_retention effects = %+v, want the rebind's one PENDING while the platform is collecting", releases)
-	}
-	_, tried := retention.state()
-	run.CloseIssue(maintainer, issue)
-	run.Step()
-	settleForADay(run)
-
-	item := composedWorkItem(t, composed)
-	wantCancelled(t, item)
-	if releases := effectsOf(item, "release_retention"); len(releases) != 1 || releases[0].State != repository.EffectSkipped {
-		t.Errorf("release_retention effects = %+v, want the rebind's one SKIPPED by the closure", releases)
-	}
-	if retained := retainEffects(item); len(retained) != 1 {
-		t.Errorf("retain effects = %+v, want the first closure's only: its retention was never released", retained)
-	}
-	scheduled, reactivated := retention.state()
-	if len(scheduled) != 1 {
-		t.Errorf("scheduled retention tokens = %q, want the first closure's one", scheduled)
-	}
-	if reactivated != tried {
-		t.Errorf("reactivations = %d, want none after the closure skipped the release (%d before)", reactivated, tried)
-	}
-	for _, participant := range item.Participants {
-		if participant.Retired {
-			t.Errorf("Participant %+v is retired, want the first closure's retained Participants as they were", participant)
-		}
-	}
-}
+// M14 and its refinement by V7 r3 P1, a closure before or during the
+// rebind's release of the retention: v7_r3_composed_test.go.
 
 // M3: a retry of the first Turn of a resumed activation on a new
 // Participant identity receives the Human Handoff record too, as the Turn

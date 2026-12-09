@@ -244,7 +244,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	repositories.WorkItems = faultyWorkItems{WorkItems: repositories.WorkItems, probe: probe}
 	built.adapter, err = configurabletarget.NewAdapter(configurabletarget.Platform{
 		Repositories: repositories, Inbox: inbox,
-		Sessions: database.CoordinatorSessions(scriptedProfile), Retention: database.CoordinatorRetention(),
+		Sessions: database.CoordinatorSessions(scriptedProfile), Retention: faultyRetention{Retention: database.CoordinatorRetention(), probe: probe},
 		Turns: admittingRequests{TurnRequests: database.TurnRequests(), target: built}, Results: database.ResultDeliveries(),
 		Route: coordinator.ResultRoute, Gateway: gateway, GitHub: api, Credential: apps.token,
 		Publications: database.PublicationTips(), Now: time.Now,

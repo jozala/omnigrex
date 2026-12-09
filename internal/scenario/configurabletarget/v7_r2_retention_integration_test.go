@@ -5,11 +5,9 @@ package configurabletarget_test
 // Phase-two slice V7 fix round 2 on the PostgreSQL platform, which keeps
 // the retention generations of a Work Item's Participants and collects
 // them: the rebind after the reopen of a collected Work Item goes through
-// V5's reactivation (I1, M1), a collection in progress is retried, and a
-// closure again before the rebind's release took effect neither releases
-// nor schedules another generation (M14). The scenario clock moves the
-// persisted times, so a retention deadline passes, and the test collects
-// as the platform's collector does.
+// V5's reactivation (I1, M1), and a collection in progress is retried. The
+// scenario clock moves the persisted times, so a retention deadline
+// passes, and the test collects as the platform's collector does.
 
 import (
 	"testing"
@@ -142,34 +140,5 @@ func TestARebindDuringAnAuthorizedCollectionRetriesUntilItFinished(t *testing.T)
 	wantGenerations(t, run.generations(t), "COLLECTED")
 }
 
-// M14 on the platform: the Issue is closed again while the rebind's
-// release of the retention waits for an authorized collection. The closure
-// cancels Attempt 2 and skips the release; the collection finishes, and the
-// first closure's generation, which nothing released, is the Work Item's
-// only one. Pinned outcome: one generation, COLLECTED, one
-// retain_participants effect, and the collected Participant collected once.
-func TestAClosureBeforeTheRebindsReleaseKeepsTheOneGeneration(t *testing.T) {
-	run := newRetentionRun(t, walkingSkeleton)
-	_, _, collected := completedThenCollecting(t, run)
-
-	scriptPublication(run.Run, "Published the greeting again.")
-	rebind(run.Run, run.maintainer, run.issue)
-	run.CloseIssue(run.maintainer, run.issue)
-	run.Step()
-	settle(run.Run)
-	finishCollection(t, run)
-	settleForADay(run.Run)
-
-	item := run.workItem(t)
-	wantCancelled(t, item)
-	if releases := effectsOf(item, "release_retention"); len(releases) != 1 || releases[0].State != repository.EffectSkipped {
-		t.Errorf("release_retention effects = %+v, want the rebind's one SKIPPED by the closure", releases)
-	}
-	if retained := retainEffects(item); len(retained) != 1 {
-		t.Errorf("retain effects = %+v, want the first closure's only", retained)
-	}
-	wantGenerations(t, run.generations(t), "COLLECTED")
-	if _, claimed, err := run.probe.Database().ParticipantCollections().ClaimCollection(t.Context(), "v7-test-collector", time.Hour); err != nil || claimed {
-		t.Errorf("a further collection claimed = (%t, %v), want none: %s is collected once", claimed, err, collected.ID)
-	}
-}
+// M14 on the platform, whose release was tried, as V7 r3 P1 and P5 refine
+// it: v7_r3_retention_integration_test.go.

@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
@@ -35,8 +36,9 @@ type Probe struct {
 	mutex sync.Mutex
 	built *target
 
-	losePullRequestResponse bool
-	declaration             *declarationFault
+	losePullRequestResponse  bool
+	loseReactivationResponse bool
+	declaration              *declarationFault
 
 	claims     []store.TurnExecution
 	recoveries []RecoveredMutation
@@ -71,6 +73,17 @@ func (probe *Probe) LosePullRequestResponse() {
 	probe.mutex.Lock()
 	defer probe.mutex.Unlock()
 	probe.losePullRequestResponse = true
+}
+
+// LoseReactivationResponse arms the loss of the answer to the next
+// reactivation of a Work Item's Participant retention: the production
+// Retention cancels the Work Item's scheduled retention generations, and
+// the coordinator sees a lost connection instead of its answer, so the
+// release of the retention took effect without the coordinator knowing.
+func (probe *Probe) LoseReactivationResponse() {
+	probe.mutex.Lock()
+	defer probe.mutex.Unlock()
+	probe.loseReactivationResponse = true
 }
 
 // AmbiguousDeclaration arms an unknown commit outcome of the next fenced
@@ -135,6 +148,14 @@ func (probe *Probe) takePullRequestFault() bool {
 	return armed
 }
 
+func (probe *Probe) takeReactivationFault() bool {
+	probe.mutex.Lock()
+	defer probe.mutex.Unlock()
+	armed := probe.loseReactivationResponse
+	probe.loseReactivationResponse = false
+	return armed
+}
+
 func (probe *Probe) takeDeclarationFault() (declarationFault, bool) {
 	probe.mutex.Lock()
 	defer probe.mutex.Unlock()
@@ -188,6 +209,22 @@ func (github faultyGitHub) Do(request *http.Request) (*http.Response, error) {
 		return response, err
 	}
 	_ = response.Body.Close()
+	return nil, &net.OpError{Op: "read", Net: "tcp", Err: errors.New("connection reset by peer")}
+}
+
+// faultyRetention is the production Participant retention of the
+// coordinator, which loses the answer of an armed reactivation after it
+// took effect.
+type faultyRetention struct {
+	coordinator.Retention
+	probe *Probe
+}
+
+func (retention faultyRetention) Reactivate(ctx context.Context, workItem string) ([]string, error) {
+	collected, err := retention.Retention.Reactivate(ctx, workItem)
+	if err != nil || !retention.probe.takeReactivationFault() {
+		return collected, err
+	}
 	return nil, &net.OpError{Op: "read", Net: "tcp", Err: errors.New("connection reset by peer")}
 }
 

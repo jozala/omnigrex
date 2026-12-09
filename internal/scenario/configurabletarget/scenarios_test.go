@@ -127,7 +127,7 @@ func TestInvalidDefinitionNoActivation(t *testing.T) {
 			definitions: map[string]string{"x": strings.Replace(walkingSkeleton, "    profile: developer\n", "    profle: developer\n", 1)},
 			fix:         map[string]string{"x": walkingSkeleton},
 		},
-		"unimplemented construct": {
+		"reactivates on an omnigrex_event trigger": {
 			definitions: map[string]string{"x": strings.Replace(walkingSkeleton, "      - omnigrex_event: workflow.started\n", "      - omnigrex_event: workflow.started\n        reactivates: true\n", 1)},
 			fix:         map[string]string{"x": walkingSkeleton},
 		},

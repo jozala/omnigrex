@@ -854,6 +854,26 @@ func TestRegisterCapabilitiesFailsClosedOnAGrantThatIsNotTheRolePolicy(t *testin
 			if _, err := h.launch(h.claimed(tampered)); !errors.Is(err, turnexecution.ErrPrerequisiteConflict) {
 				t.Errorf("launch error = %v, want ErrPrerequisiteConflict", err)
 			}
+			// The conflict registers nothing, even when a launcher went on
+			// to the Launch and the registration after it (V7 r3 T7).
+			application, err := h.coordinator.BindTurn(h.claimed(tampered))
+			if err != nil {
+				t.Fatalf("BindTurn error = %v", err)
+			}
+			if _, err := application.Prerequisites(context.Background(), func(string) {}); !errors.Is(err, turnexecution.ErrPrerequisiteConflict) {
+				t.Fatalf("Prerequisites error = %v, want ErrPrerequisiteConflict", err)
+			}
+			intent, err := application.Launch(context.Background())
+			if err != nil {
+				t.Fatalf("Launch error = %v", err)
+			}
+			registration, err := intent.Hooks.RegisterCapabilities(time.Now().Add(time.Hour))
+			if err == nil {
+				t.Error("RegisterCapabilities() after the prerequisite conflict succeeded, want an error")
+			}
+			if h.gateway.Revoke(registration.Registration) {
+				t.Error("RegisterCapabilities() registered a grant that is not the Role Policy")
+			}
 		})
 	}
 	hooks, err := h.launch(h.claimed(request))

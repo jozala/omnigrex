@@ -250,8 +250,9 @@ func TestARebindAfterTheReopenOfAMergedBranchPullRequestIsRefused(t *testing.T) 
 
 // wantMergedRefusal checks that the rebind started no Attempt 2 and no
 // Turn, that one Developer App comment refuses it because the Change
-// Proposal was merged and says to open a new Issue, and that a redelivery
-// of the rebind's binding label posts no other comment (M12).
+// Proposal was merged and says to open a new Issue, that the binding label
+// stays on the Issue (V7 r3 T3), and that a redelivery of the rebind's
+// binding label posts no other comment (M12).
 func wantMergedRefusal(t *testing.T, run *scenario.Run, read workItemReader, admitted int) {
 	t.Helper()
 	if item := mustRead(t, read); len(item.Attempts) != 1 {
@@ -263,6 +264,10 @@ func wantMergedRefusal(t *testing.T, run *scenario.Run, read workItemReader, adm
 	refusals := developerComments(t, run, "merged")
 	if len(refusals) != 1 || !strings.Contains(refusals[0], refusedAttempt) || !strings.Contains(refusals[0], "Open a new Issue") {
 		t.Fatalf("Developer App comments on the merge = %q, want one refusing the new Attempt because the Change Proposal was merged", refusals)
+	}
+	// The refused rebind leaves its binding label on the Issue (V7 r3 T3).
+	if !slices.Contains(issueLabelsOf(run), bindingLabelX) {
+		t.Errorf("Issue labels = %q, want the refused rebind's %s kept", issueLabelsOf(run), bindingLabelX)
 	}
 	deliveries := labelDeliveries(t, run, bindingLabelX)
 	run.Redeliver(deliveries[len(deliveries)-1].ID)
