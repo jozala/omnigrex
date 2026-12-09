@@ -366,10 +366,10 @@ INSERT INTO coordinator_activations (
     work_item_id, attempt_number, "position", id, stage, trigger, state, participant_id, turn_request_id,
     outcome, outcome_head, outcome_summary, outcome_operation, capabilities, review_watermark, review_watermark_proposal,
     checks_head, checks_started, checks_deadline, checks_next_poll, checks_claimed_until,
-    checks_head_ref, checks_base_ref, checks_base_sha, checks_test_merge, checks_required
+    checks_base_sha, checks_test_merge, checks_required
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16,
-        NULLIF($17, ''), $18, $19, $20, $21, NULLIF($22, ''), NULLIF($23, ''), NULLIF($24, ''), NULLIF($25, ''), $26)
+        NULLIF($17, ''), $18, $19, $20, $21, NULLIF($22, ''), NULLIF($23, ''), $24)
 ON CONFLICT (work_item_id, attempt_number, "position") DO UPDATE SET
     state = EXCLUDED.state, outcome = EXCLUDED.outcome, outcome_head = EXCLUDED.outcome_head,
     outcome_summary = EXCLUDED.outcome_summary, outcome_operation = EXCLUDED.outcome_operation,
@@ -377,7 +377,6 @@ ON CONFLICT (work_item_id, attempt_number, "position") DO UPDATE SET
     review_watermark_proposal = EXCLUDED.review_watermark_proposal,
     checks_head = EXCLUDED.checks_head, checks_started = EXCLUDED.checks_started, checks_deadline = EXCLUDED.checks_deadline,
     checks_next_poll = EXCLUDED.checks_next_poll, checks_claimed_until = EXCLUDED.checks_claimed_until,
-    checks_head_ref = EXCLUDED.checks_head_ref, checks_base_ref = EXCLUDED.checks_base_ref,
     checks_base_sha = EXCLUDED.checks_base_sha, checks_test_merge = EXCLUDED.checks_test_merge,
     checks_required = EXCLUDED.checks_required
 WHERE (coordinator_activations.state, coordinator_activations.outcome, coordinator_activations.outcome_head,
@@ -385,18 +384,18 @@ WHERE (coordinator_activations.state, coordinator_activations.outcome, coordinat
        coordinator_activations.capabilities, coordinator_activations.review_watermark, coordinator_activations.review_watermark_proposal,
        coordinator_activations.checks_head, coordinator_activations.checks_started, coordinator_activations.checks_deadline,
        coordinator_activations.checks_next_poll, coordinator_activations.checks_claimed_until,
-       coordinator_activations.checks_head_ref, coordinator_activations.checks_base_ref, coordinator_activations.checks_base_sha,
+       coordinator_activations.checks_base_sha,
        coordinator_activations.checks_test_merge, coordinator_activations.checks_required)
       IS DISTINCT FROM (EXCLUDED.state, EXCLUDED.outcome, EXCLUDED.outcome_head, EXCLUDED.outcome_summary, EXCLUDED.outcome_operation,
        EXCLUDED.capabilities, EXCLUDED.review_watermark, EXCLUDED.review_watermark_proposal,
        EXCLUDED.checks_head, EXCLUDED.checks_started, EXCLUDED.checks_deadline, EXCLUDED.checks_next_poll, EXCLUDED.checks_claimed_until,
-       EXCLUDED.checks_head_ref, EXCLUDED.checks_base_ref, EXCLUDED.checks_base_sha, EXCLUDED.checks_test_merge, EXCLUDED.checks_required)`,
+       EXCLUDED.checks_base_sha, EXCLUDED.checks_test_merge, EXCLUDED.checks_required)`,
 				next.ID, attempt.Number, position, activation.ID, activation.Stage, activation.Trigger, string(activation.State),
 				activation.Participant, activation.TurnRequestID, activation.Outcome, activation.OutcomeHead,
 				activation.OutcomeSummary, activation.OutcomeOperation, activation.Capabilities, activation.ReviewWatermark,
 				activation.ReviewWatermarkProposal, checks.Head, optionalTime(checks.Started), optionalTime(checks.Deadline),
 				optionalTime(checks.NextPoll), optionalTime(checks.ClaimedUntil),
-				checks.HeadRef, checks.BaseRef, checks.BaseSHA, checks.TestMerge, required); err != nil {
+				checks.BaseSHA, checks.TestMerge, required); err != nil {
 				return fmt.Errorf("store activation %s of Work Item %s: %w", activation.ID, next.ID, err)
 			}
 		}
@@ -503,7 +502,7 @@ SELECT attempt_number, id, stage, trigger, state, COALESCE(participant_id, ''), 
        COALESCE(outcome, ''), COALESCE(outcome_head, ''), COALESCE(outcome_summary, ''), COALESCE(outcome_operation, ''),
        capabilities, review_watermark, review_watermark_proposal,
        checks_head, checks_started, checks_deadline, checks_next_poll, checks_claimed_until,
-       COALESCE(checks_head_ref, ''), COALESCE(checks_base_ref, ''), COALESCE(checks_base_sha, ''),
+       COALESCE(checks_base_sha, ''),
        COALESCE(checks_test_merge, ''), checks_required
 FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "position"`, id)
 	if err != nil {
@@ -515,19 +514,19 @@ FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "p
 		var activation repository.Activation
 		var checksHead *string
 		var started, deadline, nextPoll, claimedUntil *time.Time
-		var headRef, baseRef, baseSHA, testMerge string
+		var baseSHA, testMerge string
 		var required []byte
 		if err := rows.Scan(&number, &activation.ID, &activation.Stage, &activation.Trigger, &activation.State, &activation.Participant,
 			&activation.TurnRequestID, &activation.Outcome, &activation.OutcomeHead, &activation.OutcomeSummary, &activation.OutcomeOperation,
 			&activation.Capabilities, &activation.ReviewWatermark, &activation.ReviewWatermarkProposal,
-			&checksHead, &started, &deadline, &nextPoll, &claimedUntil, &headRef, &baseRef, &baseSHA, &testMerge, &required); err != nil {
+			&checksHead, &started, &deadline, &nextPoll, &claimedUntil, &baseSHA, &testMerge, &required); err != nil {
 			return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
 		}
 		if checksHead != nil {
 			activation.Checks = &repository.ChecksEvaluation{
 				Head: *checksHead, Started: timeOrZero(started), Deadline: timeOrZero(deadline),
 				NextPoll: timeOrZero(nextPoll), ClaimedUntil: timeOrZero(claimedUntil),
-				HeadRef: headRef, BaseRef: baseRef, BaseSHA: baseSHA, TestMerge: testMerge,
+				BaseSHA: baseSHA, TestMerge: testMerge,
 			}
 			if err := decodeRequiredChecks(required, activation.Checks); err != nil {
 				return repository.WorkItem{}, false, fmt.Errorf("read activation %s of Work Item %s: %w", activation.ID, id, err)

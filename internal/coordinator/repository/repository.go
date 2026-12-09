@@ -86,7 +86,10 @@ func ValidateSnapshot(snapshot DefinitionSnapshot) error {
 //
 // ChangeProposal is the integration's reference to the Work Item's one
 // active Change Proposal (Q20), a JSON object the repository stores without
-// interpreting, like Subject; nil before the Work Item has one. Events are
+// interpreting, like Subject; nil before the Work Item has one. Only its
+// members head_ref, base_ref, and base_repository_id, the refs the
+// Change Proposal was published with (decision D2), are checked: once
+// recorded, they never change and are never dropped. Events are
 // the events its Stages emitted, in emission order (plan section 3.4),
 // Effects its ordered effect queue (Q14), and Projection the job that
 // projects its state on the integration (Q19).
@@ -261,16 +264,12 @@ type Activation struct {
 // due; and until when a poll in progress holds its claim. Started is never
 // after Deadline, and the evaluation of an ended activation never changes.
 //
-// The first read of the Change Proposal records its head and base branches,
-// HeadRef and BaseRef, which never change afterwards: every later read
-// verifies the Change Proposal against them. BaseSHA and TestMerge are the
-// base and test merge commits of the head's last verified mapping, "" before
-// one. RequiredFrozen reports that the evaluation froze the checks its base
+// BaseSHA and TestMerge are the base and test merge commits of the head's
+// last verified mapping, "" before one. RequiredFrozen reports that the evaluation froze the checks its base
 // branch requires, Required, at its first fully available read of them;
 // once frozen they never change.
 type ChecksEvaluation struct {
 	Head                                      string
-	HeadRef, BaseRef                          string
 	BaseSHA, TestMerge                        string
 	RequiredFrozen                            bool
 	Required                                  []RequiredCheck
@@ -562,6 +561,7 @@ func (item WorkItem) Clone() WorkItem {
 			activation.Capabilities = slices.Clone(activation.Capabilities)
 			if activation.Checks != nil {
 				checks := *activation.Checks
+				checks.Required = slices.Clone(checks.Required)
 				activation.Checks = &checks
 			}
 		}
@@ -590,6 +590,9 @@ func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) 
 	}
 	if len(next.ChangeProposal) != 0 && !jsonObject(next.ChangeProposal) {
 		return invalid("the Change Proposal association is not a JSON object")
+	}
+	if stored != nil && !keepsChangeProposalRefs(stored.ChangeProposal, next.ChangeProposal) {
+		return invalid("the recorded refs of the Change Proposal association never change")
 	}
 	if err := validateParticipants(stored, next); err != nil {
 		return err
@@ -738,7 +741,10 @@ func validateAttemptChange(before, after Attempt) error {
 			return invalid("an activation's kind never changes")
 		}
 		if previous.Checks != nil && !keepsChecksRecord(*current.Checks, *previous.Checks) {
-			return invalid("a checks evaluation's recorded refs and frozen required checks never change")
+			return invalid("a checks evaluation's frozen required checks never change")
+		}
+		if previous.Checks != nil && previous.State == ActivationActive && !current.Checks.Deadline.Equal(previous.Checks.Deadline) {
+			return invalid("the deadline of an active checks activation never changes")
 		}
 		if previous.State == ActivationEnded && !sameActivation(current, previous) {
 			return invalid("an ended activation never changes")
@@ -767,11 +773,8 @@ func sameActivation(left, right Activation) bool {
 }
 
 // keepsChecksRecord reports whether current keeps what previous recorded once
-// for good: the refs of the Change Proposal and the frozen required checks.
+// for good: the frozen required checks.
 func keepsChecksRecord(current, previous ChecksEvaluation) bool {
-	if previous.HeadRef != "" && (current.HeadRef != previous.HeadRef || current.BaseRef != previous.BaseRef) {
-		return false
-	}
 	return !previous.RequiredFrozen || current.RequiredFrozen && slices.Equal(current.Required, previous.Required)
 }
 
@@ -779,8 +782,7 @@ func sameChecks(left, right *ChecksEvaluation) bool {
 	if left == nil || right == nil {
 		return left == right
 	}
-	return left.Head == right.Head && left.HeadRef == right.HeadRef && left.BaseRef == right.BaseRef &&
-		left.BaseSHA == right.BaseSHA && left.TestMerge == right.TestMerge &&
+	return left.Head == right.Head && left.BaseSHA == right.BaseSHA && left.TestMerge == right.TestMerge &&
 		left.RequiredFrozen == right.RequiredFrozen && slices.Equal(left.Required, right.Required) &&
 		left.Started.Equal(right.Started) && left.Deadline.Equal(right.Deadline) &&
 		left.NextPoll.Equal(right.NextPoll) && left.ClaimedUntil.Equal(right.ClaimedUntil)
@@ -788,8 +790,7 @@ func sameChecks(left, right *ChecksEvaluation) bool {
 
 // validateChecks checks the evaluation state of a github_checks activation:
 // it runs no Turn, it evaluates a head from a start not after its deadline,
-// it records both refs of its Change Proposal or neither, and it holds
-// required checks only once it froze them.
+// and it holds required checks only once it froze them.
 func validateChecks(activation Activation) error {
 	checks := activation.Checks
 	if checks == nil {
@@ -800,9 +801,6 @@ func validateChecks(activation Activation) error {
 	}
 	if checks.Head == "" || checks.Started.IsZero() || checks.Deadline.IsZero() || checks.Started.After(checks.Deadline) {
 		return invalid("a checks evaluation needs a head and a start not after its deadline")
-	}
-	if (checks.HeadRef == "") != (checks.BaseRef == "") {
-		return invalid("a checks evaluation records both refs of its Change Proposal or neither")
 	}
 	if !checks.RequiredFrozen && len(checks.Required) > 0 {
 		return invalid("a checks evaluation holds required checks only once it froze them")
@@ -989,6 +987,28 @@ func declaration(activation Activation) [4]string {
 func jsonObject(content []byte) bool {
 	var object map[string]json.RawMessage
 	return json.Unmarshal(content, &object) == nil && object != nil
+}
+
+// changeProposalRefs are the members of a Change Proposal association that
+// record the refs it was published with.
+var changeProposalRefs = []string{"head_ref", "base_ref", "base_repository_id"}
+
+// keepsChangeProposalRefs reports whether the association next keeps every
+// ref that the stored association recorded.
+func keepsChangeProposalRefs(stored, next []byte) bool {
+	var recorded, kept map[string]json.RawMessage
+	if len(stored) == 0 || json.Unmarshal(stored, &recorded) != nil {
+		return true
+	}
+	if len(next) != 0 && json.Unmarshal(next, &kept) != nil {
+		return false
+	}
+	for _, member := range changeProposalRefs {
+		if value, found := recorded[member]; found && !sameOptionalJSON(value, kept[member]) {
+			return false
+		}
+	}
+	return true
 }
 
 // sameOptionalJSON is sameJSON, with two absent values equal.
