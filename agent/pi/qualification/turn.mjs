@@ -249,9 +249,10 @@ try {
       }
     } else if (role === 'REVIEWER') {
       // V4: the review Stage of the CI gate's Workflow, ci, gets the CI
-      // result as its triggering event input (carry-over 3): the ci.passed
-      // event line of the head it reviews is required, and any other review
-      // Stage's event line must not claim another CI result.
+      // result as its triggering event input (carry-over 3): its prompt must
+      // carry the ci.passed event line of the head it reviews. A review
+      // Stage of any other Workflow whose prompt has an event line must
+      // carry that same ci.passed line: no review starts from another event.
       const ciPassed = /^- Event ci\.passed from Stage ci at head [0-9a-f]{40}, after outcome passed with the summary /m;
       if (stage && / of Workflow ci for Issue #\d+ /.test(prompt) && !ciPassed.test(prompt)) throw new Error('missing successful CI admission context');
       if (stage && prompt.includes('\n- Event ') && !ciPassed.test(prompt)) throw new Error('missing successful CI admission context');
