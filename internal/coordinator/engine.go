@@ -335,9 +335,11 @@ func (engine *engine) activate(stage definition.Stage, trigger, revision string)
 // after its actions, so the Attempt completes only once they took effect
 // (Q28). An outcome of a kind that hands off, blocked, moves the Attempt to
 // Human Handoff with cause BLOCKED once its actions queued, naming the
-// activation, whose declaration records the reason (Q5, Q12). An event that
-// the budget refused hands the Attempt off (Q11); otherwise the next
-// pending activation starts.
+// activation, whose declaration records the reason (Q5, Q12), as the one
+// the Handoff interrupted, as an ending without an outcome does: a resume
+// redoes the blocked Stage, never a request queued behind it (V7 r3 P3).
+// An event that the budget refused hands the Attempt off (Q11); otherwise
+// the next pending activation starts.
 func (engine *engine) end(index int, declaration *definition.Declaration, ending handoffEnding) {
 	attempt := engine.current()
 	activation := attempt.Activations[index]
@@ -367,7 +369,7 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 	}
 	if declaration.HandsOff() {
 		engine.handOff(repository.Handoff{
-			Cause: repository.HandoffBlocked, Activation: activation.ID,
+			Cause: repository.HandoffBlocked, Activation: activation.ID, Interrupted: activation.ID,
 			Detail: fmt.Sprintf("Stage %s declared %s: %s", activation.Stage, declaration.Outcome, activation.OutcomeSummary),
 		}, nil)
 		return

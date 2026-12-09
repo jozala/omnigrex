@@ -229,7 +229,8 @@ const MaxHandoffDetail = 4000
 //
 // Interrupted is the activation the handoff interrupted: the one ACTIVE, or
 // else the first PENDING, when the Attempt handed off, or the activation
-// whose Turn ended without an outcome; "" when none was (V5 r1 D4).
+// whose Turn ended without an outcome or declared blocked (V7 r3 P3); ""
+// when none was (V5 r1 D4).
 // Occurrence is the trigger occurrence whose request the budget refused,
 // for a LIMIT_EXHAUSTED handoff that a human trigger caused, so that the
 // occurrence is known to be processed (V5 r1 D3).
