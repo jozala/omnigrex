@@ -76,6 +76,7 @@ func buildSchema() map[string]any {
 		"version":    map[string]any{"description": "The Definition format version.", "type": "integer", "const": Version},
 		"stages":     namedObjects("The Stages of the Workflow by name.", "#/$defs/stage"),
 		"on_handoff": actionsSchema("The actions run in order once whenever an Attempt of the Workflow moves to Human Handoff, whatever its cause (Q12, Q19)."),
+		"on_cancel":  actionsSchema("The actions run in order once when the closure of the Work Item's Issue cancels an active Attempt of the Workflow (Q12, Q19)."),
 	}, "version", "stages")
 	root["$schema"] = "https://json-schema.org/draft/2020-12/schema"
 	root["title"] = "Omnigrex Workflow Definition, version 1"
