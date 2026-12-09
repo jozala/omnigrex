@@ -300,7 +300,10 @@ func (adapter *Adapter) Intents() scriptedagent.Binding {
 			}
 			return []scriptedagent.ToolCall{declare}, nil
 		case scriptedagent.KindAsk:
-			questions := []any{map[string]any{"id": intent.Question, "body": intent.Body}}
+			questions := []any{}
+			if intent.Question != "" {
+				questions = append(questions, map[string]any{"id": intent.Question, "body": intent.Body})
+			}
 			return []scriptedagent.ToolCall{adapter.call(mcp.ToolRequestClarification, map[string]any{"questions": questions})}, nil
 		case scriptedagent.KindAssessInput:
 			return adapter.assess(turn.Prompt, intent.Body, intent.Disposition)
@@ -326,7 +329,8 @@ func (adapter *Adapter) assess(prompt, explanation, disposition string) ([]scrip
 	if len(matches) == 0 {
 		return nil, errors.New("the Turn's prompt delivers no human input to assess")
 	}
-	if disposition == "" {
+	resolve := disposition != "uncertain" && disposition != scriptedagent.DispositionChangedUnresolved
+	if disposition == "" || disposition == scriptedagent.DispositionChangedUnresolved {
 		disposition = "changed"
 	}
 	var assessments []any
@@ -336,7 +340,7 @@ func (adapter *Adapter) assess(prompt, explanation, disposition string) ([]scrip
 	for _, match := range matches {
 		input, round := match[1], match[2]
 		assessments = append(assessments, map[string]any{"input_id": input, "evidence_ids": []any{input}, "disposition": disposition, "explanation": explanation})
-		if round == "" || disposition == "uncertain" {
+		if round == "" || !resolve {
 			continue
 		}
 		if _, seen := questions[round]; !seen {

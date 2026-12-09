@@ -74,6 +74,10 @@ func PublishChanges(message string) Intent { return Intent{Kind: KindPublishChan
 // Finish of an outcome of kind needs_human_input) or go on without waiting.
 func Ask(question, body string) Intent { return Intent{Kind: KindAsk, Question: question, Body: body} }
 
+// AskNothing calls the clarification request with no question: it asks
+// nothing and goes on with the intents after it.
+func AskNothing() Intent { return Intent{Kind: KindAsk} }
+
 // AssessInput assesses every human input delivered to the Turn with
 // explanation and resolves the clarification questions those inputs answer.
 // The target's binding learns the inputs from the Turn's prompt.
@@ -85,6 +89,16 @@ func AssessInput(explanation string) Intent { return Intent{Kind: KindAssessInpu
 func AssessInputUncertain(explanation string) Intent {
 	return Intent{Kind: KindAssessInput, Body: explanation, Disposition: "uncertain"}
 }
+
+// AssessInputUnresolved assesses every human input delivered to the Turn
+// as changed with explanation, like AssessInput, but resolves no
+// clarification question: the rounds the inputs answer stay unresolved.
+func AssessInputUnresolved(explanation string) Intent {
+	return Intent{Kind: KindAssessInput, Body: explanation, Disposition: DispositionChangedUnresolved}
+}
+
+// DispositionChangedUnresolved is the disposition of AssessInputUnresolved.
+const DispositionChangedUnresolved = "changed-unresolved"
 
 // Declare declares outcome with summary in the middle of the Turn, which
 // goes on with the intents after it whatever the declaration's result, such
@@ -216,6 +230,7 @@ type Agent struct {
 	mutex          sync.Mutex
 	scripts        map[string][][]Intent
 	calls          []Call
+	results        []string
 	failures       []error
 	cleanupFailure error
 }
@@ -264,6 +279,15 @@ func (agent *Agent) Calls() []Call {
 	return slices.Clone(agent.calls)
 }
 
+// Results returns the text of the gateway's answer to every call, in the
+// order of Calls: the text content of a tool result, or the message of a
+// JSON-RPC error, "" for an unanswered call.
+func (agent *Agent) Results() []string {
+	agent.mutex.Lock()
+	defer agent.mutex.Unlock()
+	return slices.Clone(agent.results)
+}
+
 // Err reports every prompt the agent could not perform as scripted, such as
 // a Turn without a queued script or an intent its target cannot bind.
 func (agent *Agent) Err() error {
@@ -301,10 +325,11 @@ func (agent *Agent) next(profile string) ([]Intent, bool) {
 	return queued[0], true
 }
 
-func (agent *Agent) record(call Call) {
+func (agent *Agent) record(call Call, result string) {
 	agent.mutex.Lock()
 	defer agent.mutex.Unlock()
 	agent.calls = append(agent.calls, call)
+	agent.results = append(agent.results, result)
 }
 
 // fail records and returns a failure to perform a prompt as scripted.
