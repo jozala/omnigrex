@@ -137,6 +137,23 @@ stages:
           - omnigrex_event: fix.published
 `
 
+// ciFixStage is the ci_fix Stage of ciGate as it is written there.
+const ciFixStage = `  ci_fix:
+    profile: developer
+    instructions: Make the failing checks pass on the Change Proposal.
+    inputs: [issue, change_proposal, event]
+    max_activations_per_attempt: 3
+    on_limit_exhausted:
+      - github_comment: The CI repair loop reached its limit.
+    triggers:
+      - omnigrex_event: ci.failed
+    outcomes:
+      published:
+        kind: change_proposal_published
+        actions:
+          - omnigrex_event: fix.published
+`
+
 // ciStage is the ci Stage of ciGate as it is written there, for
 // replacements within it.
 const ciStage = `  ci:
@@ -236,8 +253,14 @@ func TestParseAcceptsV4Constructs(t *testing.T) {
 			ciOutcomes+"      timed_out:\n        actions:\n          - github_comment: CI did not finish in time.\n          - omnigrex_event: ci.failed\n"),
 		"passed ends the Attempt": v3Replace(t, ciGate, "      passed:\n        actions:\n",
 			"      passed:\n        ends_attempt: true\n        actions:\n"),
-		"an outcome without actions": v3Replace(t, ciGate, "      failed:\n        actions:\n          - omnigrex_event: ci.failed\n",
-			"      failed:\n        actions:\n          - github_comment: CI failed.\n"),
+		// A checks outcome need not emit an Omnigrex event. ci_fix, which
+		// subscribes to ci.failed, goes too: a trigger on an event that
+		// nothing emits is rejected (plan 3.4), and review_fix still emits
+		// ci's fix.published.
+		"an outcome without an event": v3Replace(t,
+			v3Replace(t, ciGate, "      failed:\n        actions:\n          - omnigrex_event: ci.failed\n",
+				"      failed:\n        actions:\n          - github_comment: CI failed.\n"),
+			ciFixStage, ""),
 		"no status label": v3Replace(t, ciGate, "    status_label: omnigrex:waiting-for-ci\n", ""),
 		"an on_start hook": v3Replace(t, ciGate, "    status_label: omnigrex:waiting-for-ci\n",
 			"    status_label: omnigrex:waiting-for-ci\n    on_start:\n      - github_comment: Waiting for CI.\n"),
