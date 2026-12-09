@@ -64,9 +64,15 @@ func (coordinator *Coordinator) ProcessEffects(ctx context.Context) (bool, error
 		failures = append(failures, coordinator.drain(ctx, due[0]))
 	}
 	now := coordinator.config.Now()
-	answered, err := coordinator.config.Repositories.WorkItems.Answered(ctx, maxResumed+coordinator.resumptions.waiting(now))
+	limit := maxResumed + coordinator.resumptions.waiting(now)
+	answered, err := coordinator.config.Repositories.WorkItems.Answered(ctx, limit)
 	if err != nil {
 		return found, errors.Join(append(failures, err)...)
+	}
+	if len(answered) < limit {
+		// Every answered Work Item is listed, so one that is not has no
+		// answered wait any more, such as one whose wait closed.
+		coordinator.resumptions.retain(answered)
 	}
 	resumed := 0
 	for _, workItem := range answered {
@@ -82,7 +88,6 @@ func (coordinator *Coordinator) ProcessEffects(ctx context.Context) (bool, error
 			failures = append(failures, err)
 			continue
 		}
-		coordinator.resumptions.succeed(workItem)
 		failures = append(failures, coordinator.drain(ctx, workItem))
 	}
 	return found, errors.Join(failures...)
@@ -135,6 +140,17 @@ func (backoff *resumptionBackoff) fail(workItem string, now time.Time) {
 	failure.failures++
 	failure.due = now.Add(min(firstEffectRetry<<min(failure.failures-1, 16), maxResumptionRetry))
 	backoff.failed[workItem] = failure
+}
+
+// retain forgets the backoff of every Work Item but answered.
+func (backoff *resumptionBackoff) retain(answered []string) {
+	backoff.mutex.Lock()
+	defer backoff.mutex.Unlock()
+	for workItem := range backoff.failed {
+		if !slices.Contains(answered, workItem) {
+			delete(backoff.failed, workItem)
+		}
+	}
 }
 
 // succeed forgets the backoff of a Work Item that resumed.
