@@ -92,21 +92,19 @@ See [testing](../contributors/testing.md) and [mise.toml](../../mise.toml) for e
 
 ## Work Item collaboration commands
 
-> **Legacy Workflow.** The legacy coordinator interpreted these comment commands; this revision completes their webhook deliveries without effects.
-> See the [current status](../README.md#current-status).
-> The planning commands `confirm-plan`, `implement`, and `withdraw-implementation` are still parsed, but like every command here they have no effect on this revision, because production opens no Work Item collaboration.
-> The planning behavior they controlled was removed with [planning](../users/planning.md).
-
 On the first nonblank line of a new Work Item Issue comment, use `/omnigrex answer R3`, `/omnigrex amend A7`, or `/omnigrex steer`, followed by natural-language content.
 Use the actual permanent short reference from the conversation; missing targets are never inferred from the current round.
-Repository write-or-higher permission and an active Workflow or normal clarification wait are required.
+The configurable coordinator admits these commands only while the Work Item has an active Attempt.
+A command on a Work Item without one, by an actor below repository write permission, or by a bot or GitHub App is ignored without an acknowledgment.
+An answer is queued for the agent that asked its round, an amendment for the agent of the input it amends, and steering for the agent of the active Stage.
+There are no planning commands; any other `/omnigrex` command receives feedback that names the supported ones.
 These commands do not recover Human Handoff.
 See [clarification and steering](../users/clarification.md) for partial answers, immutable history, acknowledgment identifiers, rejections, and waiting behavior.
 
 ## Agent collaboration history
 
-Planner, Developer and Reviewer can call the scoped read capability `get_collaboration_record`.
-Its `collection` is `human_input`, `human_input_history`, `clarification_history`, `assessment_history`, `planning_request`, `planning_history`, or `accepted_plan`; `index` is zero-based and `offset` defaults to zero.
+Developer and Reviewer can call the scoped read capability `get_collaboration_record`.
+Its `collection` is `human_input`, `human_input_history`, `clarification_history`, or `assessment_history`; `index` is zero-based and `offset` defaults to zero.
 The Turn envelope supplies frozen collection counts in `collaboration_projection`.
 When `retrieval_required` is true, every pending `human_input` record must be retrieved before interpretation or handoff; older history is available as needed.
 Each result contains JSON-text `content`, `record_sha256`, `index`, and `total`, with `next_offset` for another chunk of the same record or `next_index` for the next record.
@@ -114,7 +112,6 @@ Concatenate content chunks verbatim before parsing the record; offsets count Uni
 Follow `next_offset` from offset zero and keep one `record_sha256` across the chunks of a record; a changed fingerprint requires restarting that record.
 For retrieval-only pending input, frozen assignment is not delivery: every canonical chunk of every batch record must be successfully recorded by the scoped read ledger before handoff is admitted.
 Failed reads, duplicate chunks, and retrieval of only the final chunk do not clear that fence.
-The `planning_request`, `planning_history`, and `accepted_plan` collections hold planning records; planning was removed with the legacy coordinator, so nothing produces them on this branch.
 Unread input is carried to the retained Session's next Turn if execution ends early; successful reads do not reset budgets or interpret the contents.
 Neither retrieval nor command acceptance resolves questions or grants implementation authorization.
 

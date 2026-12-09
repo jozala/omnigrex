@@ -32,7 +32,8 @@ An outcome's `omnigrex_event` action activates the Stage that subscribes to the 
 Outcome and `on_start` actions add or remove Issue labels and post Issue comments in order, and an optional Stage status label shows the active Stage.
 The coordinator labels the Issue `omnigrex:completed`, or the label that [`.omnigrex/github.yaml`](reference/repository-configuration.md#github-settings) names, when the Attempt completes.
 A label that does not bind is removed with one explanatory comment.
-Review fix loops, Human Handoff, CI gates, human triggers, and clarification are not available on this branch, and a Stage activates at most once per Attempt.
+A Developer or Reviewer Stage that defines a `needs_human_input` outcome can ask the humans of the Issue a question and wait for the answer in the same Stage; see [clarification and steering](users/clarification.md).
+Review fix loops, Human Handoff, CI gates, and human triggers are not available on this branch, and a Stage activates at most once per Attempt.
 The execution platform, the generic MCP gateway with its GitHub capabilities and `complete_stage`, Agent Profiles, Role Policies, execution backends, and doctor remain.
 The database starts from one clean schema baseline, and startup refuses a database that holds legacy migration history.
 The cutover is a fresh installation with no migration path from legacy Workflows; its procedure is documented with the release.

@@ -2,14 +2,12 @@
 
 [User guide](README.md) · [Human Handoffs](human-handoffs.md)
 
-> **Legacy Workflow.** This guide describes the legacy code-defined Workflow, which this revision does not provide.
-> See the [current status](../README.md#current-status).
-
-Planner, Developer and Reviewer can publish a clarification round on the Work Item Issue.
+A Developer or Reviewer Turn can publish a clarification round on the Work Item Issue and wait for the answer by declaring its Stage's `needs_human_input` outcome.
+The Stage then waits without a running Turn and continues in a new Turn of the same Agent Session, with the answer delivered, as soon as an answer is accepted.
 A round identifies individual questions and shows the exact round identifier to answer, for example `R7`.
 These short references are permanent within the Work Item; they are not shortened UUIDs or GitHub comment numbers.
 A required answer target is never inferred from the round current when the comment is processed.
-Only one published round is current for a Work Item.
+Each agent has its own current round: a Reviewer's round never replaces a Developer's, and each stays answerable.
 
 The Issue-only [`omnigrex:waiting-for-input` observation](workflow-and-labels.md#waiting-for-human-input) distinguishes a genuine response wait from active or queued work without changing continuation or authorization.
 
@@ -23,10 +21,10 @@ Create a new Issue comment with one command on its first nonblank line, then you
 2. I cannot decide the retention period yet; what evidence would help?
 ```
 
-Repository write, maintain, or admin permission is required.
+Repository write, maintain, or admin permission is required; a command by anyone else, or by a bot or GitHub App, is ignored without an acknowledgment.
 Opening the Issue alone does not grant decision authority.
+Commands are admitted only while the Work Item has an active Attempt; after it completes they are ignored without an acknowledgment.
 Answers may include natural agreement, numbered partial answers, qualifications, disagreement, or uncertainty.
-The Planner phrases each recommendation so a simple "yes" can accept it and may invite "yes to both" for a clear set of recommendations.
 The agent interprets the actual context; admission does not keyword-match yes or treat it as blanket approval.
 Unanswered or ambiguous questions remain unresolved; acceptance of the command is not agreement with its interpretation.
 Conflicting responses retain each author's provenance rather than applying last-answer-wins.
@@ -34,7 +32,7 @@ The agent must ask which decision governs before dependent action.
 
 Omnigrex acknowledges acceptance and queueing with a response identifier, for example `A12`.
 The acknowledgment is separate from the agent's interpretation and does not authorize implementation.
-A rejected command receives feedback explaining missing permission, invalid syntax, an unknown target, a superseded round, or a lifecycle that cannot accept input.
+A rejected command receives feedback explaining invalid syntax, an unknown target, a superseded round, or a lifecycle that cannot accept input.
 If a round was superseded, use the short reference in the new question comment.
 A delayed answer to an old round cannot accept a revised recommendation.
 
@@ -61,8 +59,8 @@ Materially changed questions or recommendations receive a new round identity; un
 The deployment target has changed. Reconsider the compatibility assumptions before continuing.
 ```
 
-Steering is accepted during active development/review or normal clarification waiting.
-It is queued for the responsible agent's next safe Turn boundary, not an immediate stop command.
+Steering is accepted while the Work Item has an active Attempt, for the agent of the active Stage.
+It is queued for that agent's next safe Turn boundary, not an immediate stop command.
 Use the existing closing/cancellation procedure when work must stop immediately.
 
 Commands execute only on creation of a new comment on the Work Item Issue.
@@ -79,7 +77,9 @@ An accepted partial answer is enough to continue discussion.
 All input pending at next-Turn preparation is delivered together, preserving its content, identity, author, and order, without an artificial collection delay.
 Later input waits for another Turn; an active Turn is not automatically interrupted.
 Pending input fences successful Stage handoff until delivery and explicit agent assessment, but does not undo already-published commits or native reviews.
-If a Stage transition committed first, the resulting current Stage determines routing, not an obsolete question's original Stage.
+An agent whose Turn receives input it was not delivered yields by declaring `needs_human_input`, and continues at once in a new Turn with that input.
+An assessment that records material uncertainty also fences handoff until the agent asks again or assesses the input anew.
+An answer always reaches the agent that asked its round, even after that agent's Stage ended.
 
 The agent must reconsider old questions and answers against relevant default-branch and Change Proposal changes.
 An earlier answer is not approval of code that was never reviewed.

@@ -101,7 +101,7 @@ A committed operation-specific rejection receipt also permits recovery after a l
 Unknown outcomes still require exact-operation reconciliation, not a new-ID retry.
 
 A definite pre-reservation handoff rejection, including pending human input, has no mutation row or backend effect and does not itself require recovery.
-The agent can yield with empty questions so that the coordinator delivers that input at the next safe Turn boundary; the configurable coordinator that does this is not available on this branch.
+The agent yields by declaring its Stage's `needs_human_input` outcome with `complete_stage`, so that the coordinator delivers that input in a new Turn of the same Agent Session at once.
 Unclassified reservation/database failures still require controlled recovery; a later successful tool does not clear earlier ambiguity.
 
 Mutation-recovery diagnostics distinguish `unresolved_mutation_count` (actual UNKNOWN/RECONCILING rows), `successful_verification_count` (selected SUCCEEDED effects requiring verification), and `verification_candidate_count` (their sum).
