@@ -329,8 +329,11 @@ func (coordinator *Coordinator) freezeGrant(ctx context.Context, credential, wor
 			} else if err != nil {
 				return nil, "", err
 			}
+			if pullRequest.Merged {
+				return nil, "", changedProposalError{fmt.Sprintf("Pull Request #%d was merged.", association.Number)}
+			}
 			if pullRequest.State != "open" {
-				return nil, "", fmt.Errorf("%w: the Change Proposal, Pull Request #%d, is %s, so no Turn works on it", errPermanent, association.Number, pullRequest.State)
+				return nil, "", changedProposalError{fmt.Sprintf("Pull Request #%d was closed.", association.Number)}
 			}
 			head = pullRequest.Head.SHA
 			if recorded.Capabilities == nil && recorded.Revision != "" {
@@ -403,6 +406,16 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, credential strin
 	}
 	return nil
 }
+
+// changedProposalError is a permanent failure of a Turn submission whose
+// Change Proposal was closed or merged, which hands the Attempt off with
+// cause CHANGE_PROPOSAL_CHANGED, as a CI gate does (V5 r1, after V4). A
+// replaced Pull Request stays an effect that FAILED (V3).
+type changedProposalError struct{ detail string }
+
+func (failure changedProposalError) Error() string { return failure.detail }
+
+func (changedProposalError) Is(target error) bool { return target == errPermanent }
 
 // errChangeProposalReplaced reports a Pull Request that no longer has the
 // identity of the Work Item's Change Proposal.

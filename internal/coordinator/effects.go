@@ -288,7 +288,7 @@ func (coordinator *Coordinator) finishEffect(ctx context.Context, workItem strin
 					return err
 				}
 				failed := *effect
-				(&engine{item: &item, attempt: failed.Attempt - 1, definition: restored, stepBudget: coordinator.config.StepBudget, now: now}).handOff(effectFailure(failed), nil)
+				(&engine{item: &item, attempt: failed.Attempt - 1, definition: restored, stepBudget: coordinator.config.StepBudget, now: now}).handOff(effectFailure(failed, failure), nil)
 			}
 		default:
 			effect.NotBefore, effect.LastError = now.Add(firstEffectRetry<<(effect.Tries-1)), recordedError(failure)

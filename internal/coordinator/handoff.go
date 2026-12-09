@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -65,8 +66,17 @@ func stepBudgetStopped(response *agent.Outcome) bool {
 }
 
 // effectFailure is the Human Handoff of an effect that FAILED in an active
-// Attempt (Q14).
-func effectFailure(effect repository.Effect) repository.Handoff {
+// Attempt (Q14) with failure: CHANGE_PROPOSAL_CHANGED, which names no
+// effect, for a Turn submission whose Change Proposal was closed or merged,
+// as a CI gate hands off on one (V4), and EFFECT_FAILED otherwise.
+func effectFailure(effect repository.Effect, failure error) repository.Handoff {
+	var changed changedProposalError
+	if errors.As(failure, &changed) {
+		return repository.Handoff{
+			Cause: repository.HandoffChangeProposalChanged, Activation: effect.Activation,
+			Detail: changed.detail + " No Turn works on it.",
+		}
+	}
 	return repository.Handoff{
 		Cause: repository.HandoffEffectFailed, Activation: effect.Activation, Effect: effect.ID,
 		Detail: fmt.Sprintf("The %s effect %s failed after %d tries: %s", effect.Kind, effect.ID, effect.Tries, effect.LastError),
