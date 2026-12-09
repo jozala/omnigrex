@@ -18,6 +18,8 @@ func TestQueueAcceptsOnlyScriptsEndingWithTheirOnlyFinish(t *testing.T) {
 		"calls then finish":   {"developer", []scriptedagent.Intent{comment, scriptedagent.OpenChangeProposal("Title", "Body"), finish}, true},
 		"declare then finish": {"developer", []scriptedagent.Intent{scriptedagent.Declare("done", "Declared early."), comment, finish}, true},
 		"declare only":        {"developer", []scriptedagent.Intent{scriptedagent.Declare("done", "Declared early.")}, false},
+		"ask then finish":     {"developer", []scriptedagent.Intent{scriptedagent.Ask("colour", "Which colour?"), scriptedagent.AssessInputUncertain("Unclear."), finish}, true},
+		"ask only":            {"developer", []scriptedagent.Intent{scriptedagent.Ask("colour", "Which colour?")}, false},
 		"no profile":          {"", []scriptedagent.Intent{finish}, false},
 		"no intents":          {"developer", nil, false},
 		"no finish":           {"developer", []scriptedagent.Intent{comment}, false},

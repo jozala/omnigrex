@@ -2,8 +2,8 @@
 // driver. It is test support and never imported by production code.
 //
 // Scenarios script what an agent does in one Turn with the portable intent
-// vocabulary (Comment, OpenChangeProposal, PublishChanges, AssessInput,
-// Declare), the Hook intent that acts while the Turn is live, and one
+// vocabulary (Comment, OpenChangeProposal, PublishChanges, Ask,
+// AssessInput, AssessInputUncertain, Declare), the Hook intent that acts while the Turn is live, and one
 // terminal intent (Finish, Hang, Crash, WorkerLost). A target binds the
 // vocabulary to MCP tool calls of its own coordinator (Binding), given the
 // Turn's Agent Profile and prompt. The Runtime replaces Pi as the Runtime
@@ -33,6 +33,7 @@ const (
 	KindComment            Kind = "comment"
 	KindOpenChangeProposal Kind = "open_change_proposal"
 	KindPublishChanges     Kind = "publish_changes"
+	KindAsk                Kind = "ask"
 	KindAssessInput        Kind = "assess_input"
 	KindDeclare            Kind = "declare"
 	KindHook               Kind = "hook"
@@ -43,10 +44,12 @@ const (
 )
 
 // Intent is one portable step of a scripted Turn. Action is the action of
-// a Hook.
+// a Hook. Question is the question identity of an Ask, and Disposition the
+// disposition of an assessment, "" for the default "changed".
 type Intent struct {
 	Kind                          Kind
 	Body, Title, Outcome, Summary string
+	Question, Disposition         string
 	Action                        func(context.Context) error
 }
 
@@ -62,10 +65,23 @@ func OpenChangeProposal(title, body string) Intent {
 // Proposal branch again, with message.
 func PublishChanges(message string) Intent { return Intent{Kind: KindPublishChanges, Body: message} }
 
+// Ask asks body as the one question, identified by question, of a
+// clarification round and goes on with the intents after it, without
+// declaring any outcome: the Turn may wait for the answer later (Declare or
+// Finish of an outcome of kind needs_human_input) or go on without waiting.
+func Ask(question, body string) Intent { return Intent{Kind: KindAsk, Question: question, Body: body} }
+
 // AssessInput assesses every human input delivered to the Turn with
 // explanation and resolves the clarification questions those inputs answer.
 // The target's binding learns the inputs from the Turn's prompt.
 func AssessInput(explanation string) Intent { return Intent{Kind: KindAssessInput, Body: explanation} }
+
+// AssessInputUncertain assesses every human input delivered to the Turn as
+// uncertain with explanation (decision 0062: material uncertainty), and
+// resolves no clarification question.
+func AssessInputUncertain(explanation string) Intent {
+	return Intent{Kind: KindAssessInput, Body: explanation, Disposition: "uncertain"}
+}
 
 // Declare declares outcome with summary in the middle of the Turn, which
 // goes on with the intents after it whatever the declaration's result, such
@@ -204,7 +220,7 @@ func (agent *Agent) Queue(profile string, intents []Intent) error {
 	for index, intent := range intents {
 		terminal := false
 		switch intent.Kind {
-		case KindComment, KindOpenChangeProposal, KindPublishChanges, KindAssessInput, KindDeclare:
+		case KindComment, KindOpenChangeProposal, KindPublishChanges, KindAsk, KindAssessInput, KindDeclare:
 		case KindHook:
 			if intent.Action == nil {
 				return errors.New("scriptedagent: a hook needs an action")

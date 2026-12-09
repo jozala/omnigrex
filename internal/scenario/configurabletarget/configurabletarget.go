@@ -273,8 +273,10 @@ var reviewEvents = map[string]string{baseline.OutcomeApproved: "APPROVE", baseli
 // Intents binds the portable intents to the coordinator's tools, each call
 // with a fresh operation id. Finish with the portable needs_input outcome
 // asks its summary as the one question of a clarification round before it
-// declares; AssessInput assesses every human input that the Turn's prompt
-// delivers and resolves the questions of the rounds they answer.
+// declares; Ask asks its one question without declaring;
+// AssessInput assesses every human input that the Turn's prompt delivers and
+// resolves the questions of the rounds they answer, unless it assesses them
+// as uncertain.
 func (adapter *Adapter) Intents() scriptedagent.Binding {
 	return func(turn scriptedagent.Turn, intent scriptedagent.Intent) ([]scriptedagent.ToolCall, error) {
 		switch intent.Kind {
@@ -297,8 +299,11 @@ func (adapter *Adapter) Intents() scriptedagent.Binding {
 				return []scriptedagent.ToolCall{adapter.call(mcp.ToolRequestClarification, map[string]any{"questions": questions}), declare}, nil
 			}
 			return []scriptedagent.ToolCall{declare}, nil
+		case scriptedagent.KindAsk:
+			questions := []any{map[string]any{"id": intent.Question, "body": intent.Body}}
+			return []scriptedagent.ToolCall{adapter.call(mcp.ToolRequestClarification, map[string]any{"questions": questions})}, nil
 		case scriptedagent.KindAssessInput:
-			return adapter.assess(turn.Prompt, intent.Body)
+			return adapter.assess(turn.Prompt, intent.Body, intent.Disposition)
 		case scriptedagent.KindDeclare:
 			return []scriptedagent.ToolCall{adapter.call(completestage.ToolName, map[string]any{"outcome": intent.Outcome, "summary": intent.Summary})}, nil
 		default:
@@ -308,17 +313,21 @@ func (adapter *Adapter) Intents() scriptedagent.Binding {
 }
 
 // deliveredInput is one human input line of a Turn's prompt: the input's
-// ID, and the ID and questions of the round it answers.
-var deliveredInput = regexp.MustCompile(`(?m)^- Human input \S+ \(id (\S+)\) answers round \S+ \(id (\S+), questions ([^)]+)\)\.$`)
+// ID, and the ID and questions of the round it answers, if it answers one,
+// such as an answer and unlike a steering message.
+var deliveredInput = regexp.MustCompile(`(?m)^- Human input \S+ \(id (\S+)\)(?: answers round \S+ \(id (\S+), questions ([^)]+)\))?\.$`)
 
 // assess binds AssessInput: one assess_human_input of every human input the
-// prompt delivers, each changing the Turn's understanding with explanation,
-// and one resolve_clarification of each answered round, whose every question
-// the round's answers resolve.
-func (adapter *Adapter) assess(prompt, explanation string) ([]scriptedagent.ToolCall, error) {
+// prompt delivers, each with disposition (changed when "") and explanation,
+// and, unless the disposition is uncertain, one resolve_clarification of each
+// answered round, whose every question the round's answers resolve.
+func (adapter *Adapter) assess(prompt, explanation, disposition string) ([]scriptedagent.ToolCall, error) {
 	matches := deliveredInput.FindAllStringSubmatch(prompt, -1)
 	if len(matches) == 0 {
 		return nil, errors.New("the Turn's prompt delivers no human input to assess")
+	}
+	if disposition == "" {
+		disposition = "changed"
 	}
 	var assessments []any
 	var rounds []string
@@ -326,7 +335,10 @@ func (adapter *Adapter) assess(prompt, explanation string) ([]scriptedagent.Tool
 	questions := map[string][]string{}
 	for _, match := range matches {
 		input, round := match[1], match[2]
-		assessments = append(assessments, map[string]any{"input_id": input, "evidence_ids": []any{input}, "disposition": "changed", "explanation": explanation})
+		assessments = append(assessments, map[string]any{"input_id": input, "evidence_ids": []any{input}, "disposition": disposition, "explanation": explanation})
+		if round == "" || disposition == "uncertain" {
+			continue
+		}
 		if _, seen := questions[round]; !seen {
 			rounds = append(rounds, round)
 			questions[round] = strings.Split(match[3], ", ")
