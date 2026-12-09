@@ -758,9 +758,11 @@ func (refusal attemptRefusal) operation(event humanEvent) string {
 // opened with the Work Item's marker. No Attempt starts on merged work: an
 // associated Pull Request, or one of the branch, that was merged. A review
 // or push that concerns an associated Pull Request that was closed starts
-// none either, reported once per closed Pull Request and kind of trigger,
-// and neither does a Stage that takes change_proposal and whose Role cannot
-// open a Pull Request, when none is open.
+// none either, reported once per closed Pull Request, kind of trigger, and
+// Attempt that it follows (V7 r2 M11), so a Pull Request closed again after
+// a later Attempt is reported again; and neither does a Stage that takes
+// change_proposal and whose Role cannot open a Pull Request, when none is
+// open.
 func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, credential string, event humanEvent, next *repository.WorkItem, stage definition.Stage, commit string) (attemptRefusal, error) {
 	if len(next.ChangeProposal) != 0 {
 		state, number, err := coordinator.carriedChangeProposal(ctx, credential, *next)
@@ -779,7 +781,7 @@ func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, cr
 				return attemptRefusal{
 					reason: fmt.Sprintf("its Change Proposal, Pull Request #%d, was closed without being merged, so the %s starts no Stage on it. "+
 						"Reopen the Pull Request to work on it again.", number, what),
-					once: fmt.Sprintf("closed-%d-%s", number, what),
+					once: fmt.Sprintf("closed-%d-%d-%s", len(next.Attempts), number, what),
 				}, nil
 			}
 			next.ChangeProposal = nil
