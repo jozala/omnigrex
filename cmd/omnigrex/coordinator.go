@@ -7,22 +7,22 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/coordinator/completestage"
+	"github.com/jozala/omnigrex/internal/coordinator"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 )
 
 // productionCapabilities is the production MCP tool set over the GitHub
-// capability provider: the GitHub group and complete_stage, through which
-// every Turn of the configurable coordinator declares its Stage outcome.
+// capability provider: the GitHub group and the configurable coordinator's
+// own tools, complete_stage and the clarification group (coordinator.Tools).
 // The built-in Role Policy grants no tool outside it.
 func productionCapabilities(github *mcpgithub.Provider) ([]mcp.Capability, error) {
-	stage, err := completestage.New(github)
+	own, err := coordinator.Tools(github)
 	if err != nil {
 		return nil, err
 	}
-	return append(github.Capabilities(), stage), nil
+	return append(github.Capabilities(), own...), nil
 }
 
 // appIdentities reads the GitHub App that an App JWT authenticates.

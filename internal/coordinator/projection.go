@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
@@ -105,11 +106,14 @@ func (coordinator *Coordinator) finishProjection(ctx context.Context, workItem s
 // level-based (Q19, decision 0069), in every state of the Attempt: while a
 // Stage with a status label is active, the Issue has that label and no
 // other Stage status label of the Definition, whoever added it; with no
-// active Stage it has none; it has the COMPLETED label (Q28) only once the
-// Attempt is COMPLETED and the Human Handoff label (Q12) only once it is in
-// Human Handoff, of the repository's GitHub settings at the Attempt's
-// commit, so a later Attempt clears the label of an earlier one and the two
-// never coexist. Labels are matched as GitHub names them, in any case.
+// active Stage it has none; it has the waiting label only while an active
+// activation of the ACTIVE Attempt waits for a human answer (decision
+// 0069), which is no Stage status label; it has the COMPLETED label (Q28)
+// only once the Attempt is COMPLETED and the Human Handoff label (Q12) only
+// once it is in Human Handoff, of the repository's GitHub settings at the
+// Attempt's commit, so a later Attempt clears the label of an earlier one
+// and no two of the three coexist. Labels are matched as GitHub names them,
+// in any case.
 func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item repository.WorkItem) error {
 	attempt := item.Attempts[len(item.Attempts)-1]
 	restored, err := coordinator.restore(ctx, attempt.Definition)
@@ -118,8 +122,14 @@ func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item reposi
 	}
 	var desired labelNames
 	for _, activation := range attempt.Activations {
-		if stage, found := restored.Stage(activation.Stage); found && activation.State == repository.ActivationActive && stage.StatusLabel() != "" {
+		if activation.State != repository.ActivationActive {
+			continue
+		}
+		if stage, found := restored.Stage(activation.Stage); found && stage.StatusLabel() != "" {
 			desired = append(desired, stage.StatusLabel())
+		}
+		if _, waiting := item.Waiting(activation.ID); waiting && attempt.State == repository.AttemptActive {
+			desired = append(desired, githubsettings.WaitingLabel)
 		}
 	}
 	reference, err := decodeSubject(item.Subject)
@@ -135,7 +145,7 @@ func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item reposi
 	if err != nil {
 		return err
 	}
-	managed := append(labelNames(restored.StatusLabels()), settings.CompletedLabel, settings.HumanHandoffLabel)
+	managed := append(labelNames(restored.StatusLabels()), githubsettings.WaitingLabel, settings.CompletedLabel, settings.HumanHandoffLabel)
 	switch attempt.State {
 	case repository.AttemptCompleted:
 		desired = append(desired, settings.CompletedLabel)
@@ -147,8 +157,8 @@ func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item reposi
 		return err
 	}
 	// The managed labels are distinct in any case: Stage status labels
-	// are (Q19), and the binding rejects a Definition that names a
-	// projected label of the settings.
+	// are (Q19), the binding rejects a Definition that names a projected
+	// label of the settings, and neither may name the waiting label.
 	for _, label := range managed {
 		_, wanted := desired.find(label)
 		name, found := present.find(label)

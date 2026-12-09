@@ -124,3 +124,5 @@ Do not copy an existing ADR into a second record.
 - [0074: Publish live Agent Turn results for a registered result consumer](0074-publish-live-turn-results-for-a-registered-consumer.md) - Accepted, 2026-12-06.
 
 - [0075: Deliver every Turn result through one consumption path, refuse busy Sessions, and drain cancelled Turns](0075-deliver-every-turn-result-through-one-consumption-path.md) - Accepted, 2026-12-06.
+
+- [0076: Continue a waiting activation in the same Session, fenced by pending input](0076-continue-waiting-activations-in-the-same-session.md) - Accepted, 2026-12-09.

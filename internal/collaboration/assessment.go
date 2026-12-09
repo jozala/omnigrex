@@ -8,13 +8,12 @@ import (
 // Assessment is an explicit agent interpretation, never a semantic inference by
 // admission. Evidence and corrections refer to immutable accepted input.
 type Assessment struct {
-	OriginOperationID      string   `json:"origin_operation_id,omitempty"`
-	InputID                string   `json:"input_id"`
-	EvidenceIDs            []string `json:"evidence_ids"`
-	Disposition            string   `json:"disposition"`
-	Explanation            string   `json:"explanation"`
-	Corrects               []string `json:"corrects,omitempty"`
-	InvalidateConfirmation bool     `json:"invalidate_confirmation,omitempty"`
+	OriginOperationID string   `json:"origin_operation_id,omitempty"`
+	InputID           string   `json:"input_id"`
+	EvidenceIDs       []string `json:"evidence_ids"`
+	Disposition       string   `json:"disposition"`
+	Explanation       string   `json:"explanation"`
+	Corrects          []string `json:"corrects,omitempty"`
 }
 
 // Equal compares persisted meaning: optional empty lists and omitted lists are
@@ -22,8 +21,7 @@ type Assessment struct {
 func (a Assessment) Equal(b Assessment) bool {
 	return a.OriginOperationID == b.OriginOperationID && a.InputID == b.InputID &&
 		slices.Equal(a.EvidenceIDs, b.EvidenceIDs) && a.Disposition == b.Disposition &&
-		a.Explanation == b.Explanation && slices.Equal(a.Corrects, b.Corrects) &&
-		a.InvalidateConfirmation == b.InvalidateConfirmation
+		a.Explanation == b.Explanation && slices.Equal(a.Corrects, b.Corrects)
 }
 
 func (s *State) latestAssessment(id string) *Assessment {
@@ -33,6 +31,15 @@ func (s *State) latestAssessment(id string) *Assessment {
 		}
 	}
 	return nil
+}
+
+// LatestAssessment returns the latest assessment of the input, which governs
+// it, if the input was assessed.
+func (s *State) LatestAssessment(input string) (Assessment, bool) {
+	if latest := s.latestAssessment(input); latest != nil {
+		return *latest, true
+	}
+	return Assessment{}, false
 }
 
 func (s *State) HasAssessmentEffect(operation string, wanted []Assessment) bool {
@@ -65,7 +72,7 @@ func (s *State) Assess(operation, participant, turn string, batch []Assessment) 
 			return ErrInvalid
 		}
 		seen[a.InputID] = true
-		if a.Disposition != "changed" && a.Disposition != "unchanged" && a.Disposition != "uncertain" && a.Disposition != "confirmed" {
+		if a.Disposition != "changed" && a.Disposition != "unchanged" && a.Disposition != "uncertain" {
 			return ErrInvalid
 		}
 		for _, id := range a.EvidenceIDs {
@@ -78,53 +85,14 @@ func (s *State) Assess(operation, participant, turn string, batch []Assessment) 
 				return ErrInvalid
 			}
 		}
-		if a.Disposition == "confirmed" && !slices.ContainsFunc(s.Inputs, func(in Input) bool { return in.ID == a.InputID && exactConfirmation(in.Kind) }) {
-			return ErrInvalid
-		}
 	}
 	for _, a := range batch {
 		a.OriginOperationID = operation
 		a.EvidenceIDs = slices.Clone(a.EvidenceIDs)
 		a.Corrects = slices.Clone(a.Corrects)
 		s.Assessments = append(s.Assessments, a)
-		// Withdrawal or material uncertainty never erases history, nor does resolving
-		// it resurrect the authority of an already invalidated confirmation.
-		invalidate := a.InvalidateConfirmation
-		for _, in := range s.Inputs {
-			if in.ID == a.InputID && exactConfirmation(in.Kind) && a.Disposition != "confirmed" {
-				invalidate = true
-			}
-		}
-		if invalidate && s.Planning != nil && s.Planning.Implementation.FirstDeveloperTurnID == "" {
-			for _, in := range s.Inputs {
-				// Admission order bounds affected authority, not semantic precedence.
-				// A later exact confirmation still needs its own explicit assessment.
-				if in.Kind == "implement" && !slices.Contains(s.Planning.Implementation.Invalidated, in.ID) {
-					s.Planning.Implementation.Invalidated = append(s.Planning.Implementation.Invalidated, in.ID)
-				}
-				if exactConfirmation(in.Kind) && !slices.Contains(s.Planning.InvalidatedConfirmations, in.ID) {
-					s.Planning.InvalidatedConfirmations = append(s.Planning.InvalidatedConfirmations, in.ID)
-				}
-				if in.ID == a.InputID {
-					break
-				}
-			}
-		}
 	}
 	return nil
-}
-
-func (s *State) AssessmentBlocked(participant string) bool {
-	for _, in := range s.Inputs {
-		if in.ParticipantID != participant {
-			continue
-		}
-		a := s.latestAssessment(in.ID)
-		if in.DeliveredTo == "" || in.DeliveryPending || a == nil || a.Disposition == "uncertain" {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *State) explicitlyCorrects(id, prior string) bool {

@@ -31,6 +31,9 @@ const (
 	// DefaultCompletedLabel projects a COMPLETED Attempt on the Issue
 	// unless the settings file renames it (Q28).
 	DefaultCompletedLabel = "omnigrex:completed"
+	// WaitingLabel projects an activation that waits for a human answer on
+	// the Issue (decision 0069), outside the Stage status labels.
+	WaitingLabel = "omnigrex:waiting-for-input"
 	// DefaultHumanHandoffLabel projects an Attempt in Human Handoff on the
 	// Issue unless the settings file renames it (Q12).
 	DefaultHumanHandoffLabel = "omnigrex:human-handoff"
@@ -48,13 +51,13 @@ func SameLabel(left, right string) bool { return strings.EqualFold(left, right) 
 
 // Builtin reports whether label names a label that Omnigrex itself owns in
 // every repository: a binding label omnigrex:workflow:<name> (Q9), the
-// default COMPLETED label (Q28), the default Human Handoff label (Q12), or a
-// legacy label omnigrex:run or omnigrex:plan. A repository never configures
-// one of them for another purpose. The COMPLETED and Human Handoff labels a
-// settings file names instead are Omnigrex's own labels of that repository
-// only.
+// default COMPLETED label (Q28), the default Human Handoff label (Q12), the
+// waiting label (decision 0069), or a legacy label omnigrex:run or
+// omnigrex:plan. A repository never configures one of them for another
+// purpose. The COMPLETED and Human Handoff labels a settings file names
+// instead are Omnigrex's own labels of that repository only.
 func Builtin(label string) bool {
-	return bindingLabel(label) || SameLabel(label, DefaultCompletedLabel) || SameLabel(label, DefaultHumanHandoffLabel) || legacyLabel(label)
+	return bindingLabel(label) || SameLabel(label, DefaultCompletedLabel) || SameLabel(label, DefaultHumanHandoffLabel) || SameLabel(label, WaitingLabel) || legacyLabel(label)
 }
 
 func bindingLabel(label string) bool {
@@ -156,13 +159,14 @@ func parse(content []byte) (Settings, error) {
 }
 
 // validLabel checks the label that member names: a label name of 1 to
-// maxLabelLength characters that is no binding label, no legacy label, and
-// none of the other labels Omnigrex projects, in any case.
+// maxLabelLength characters that is no binding label, no legacy label, not
+// the waiting label, and none of the other labels Omnigrex projects, in any
+// case.
 func validLabel(member, label string, others ...string) error {
 	if label == "" || !utf8.ValidString(label) || utf8.RuneCountInString(label) > maxLabelLength {
 		return fmt.Errorf("%s must be a label name of 1 to %d characters", member, maxLabelLength)
 	}
-	if bindingLabel(label) || legacyLabel(label) || slices.ContainsFunc(others, func(other string) bool { return SameLabel(label, other) }) {
+	if bindingLabel(label) || legacyLabel(label) || SameLabel(label, WaitingLabel) || slices.ContainsFunc(others, func(other string) bool { return SameLabel(label, other) }) {
 		return fmt.Errorf("%s %q is another label that Omnigrex owns", member, label)
 	}
 	return nil

@@ -246,7 +246,7 @@ func (server *Server) route(call *request, rest []string) (int, any, *apiError) 
 		return server.createRepositoryLabel(call)
 	case len(rest) == 3 && rest[0] == "collaborators" && rest[2] == "permission" && get:
 		collaborator := server.accounts[rest[1]]
-		if collaborator == nil || collaborator.kind != "User" {
+		if collaborator == nil || collaborator.permission == "" {
 			return 0, nil, failure(http.StatusNotFound, "Not Found")
 		}
 		return ok(map[string]any{"permission": string(collaborator.permission), "role_name": string(collaborator.permission), "user": accountPayload(collaborator)})

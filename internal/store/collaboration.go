@@ -16,10 +16,6 @@ import (
 	"github.com/jozala/omnigrex/internal/github/webhook"
 )
 
-var ErrUnresolvedClarification = errors.New("human input or decisions remain unassessed or unresolved; assess every delivered input with assess_human_input and explicitly resolve clarification or historical material uncertainty")
-
-var ErrPendingHumanInput = errors.New("pending human input must be delivered before handoff; retrieve all frozen human_input chunks, or call request_clarification with empty questions for input accepted after preparation")
-
 // ErrCollaborationNotOpen means the owner has no Work Item collaboration.
 var ErrCollaborationNotOpen = errors.New("work item collaboration is not open for the owner")
 
@@ -193,7 +189,6 @@ SELECT EXISTS (
 		}
 	}
 	state.Prepare(participantID, turnID)
-	state.Waiting = false
 	projection := state.Project(participantID, turnID)
 	var manifest collaboration.Projection
 	if err := json.Unmarshal(projection["collaboration_projection"], &manifest); err != nil {
@@ -287,9 +282,6 @@ func (s *Store) RequestClarification(ctx context.Context, lease AgentTurnLease, 
 			if !prior.Published && !prior.PublicationFailed {
 				unsettled = true
 			}
-		}
-		if !unsettled && len(questions) == 0 && state.Pending(turn.AgentParticipantID) {
-			return nil
 		}
 		var args struct {
 			Introduction string `json:"introduction"`
@@ -406,18 +398,28 @@ SELECT EXISTS (SELECT 1 FROM agent_participants WHERE owner_kind = $1 AND owner_
            ORDER BY turn.created_at DESC, turn.id DESC LIMIT 1), '')`, ownerKind, input.WorkItemID).Scan(&active, &participant); err != nil {
 		return collaboration.Receipt{}, fmt.Errorf("route human input: %w", err)
 	}
+	receipt, err := acceptHumanInputTx(ctx, tx, &state, input, collaboration.Admission{Active: active, ParticipantID: participant, Route: input.WorkItemID})
+	if err != nil {
+		return collaboration.Receipt{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return collaboration.Receipt{}, err
+	}
+	return receipt, nil
+}
+
+// acceptHumanInputTx accepts input into the owner's collaboration state, read
+// and locked in tx, by admission's lifecycle and routing, and saves it. The
+// input's source and actor complete admission.
+func acceptHumanInputTx(ctx context.Context, tx pgx.Tx, state *collaboration.State, input webhook.HumanInput, admission collaboration.Admission) (collaboration.Receipt, error) {
 	id, err := randomUUID()
 	if err != nil {
 		return collaboration.Receipt{}, err
 	}
-	receipt := state.Accept("A"+id, input.Command, collaboration.Admission{
-		SourceSequence: input.SourceSequence, Active: active, Authorized: input.Authorized,
-		ParticipantID: participant, Route: input.WorkItemID, Actor: input.Actor, Source: input.Source, At: input.At,
-	})
-	if err = saveCollaborationTx(ctx, tx, input.WorkItemID, state); err != nil {
-		return collaboration.Receipt{}, err
-	}
-	if err = tx.Commit(ctx); err != nil {
+	admission.SourceSequence, admission.Authorized = input.SourceSequence, input.Authorized
+	admission.Actor, admission.Source, admission.At = input.Actor, input.Source, input.At
+	receipt := state.Accept("A"+id, input.Command, admission)
+	if err := saveCollaborationTx(ctx, tx, input.WorkItemID, *state); err != nil {
 		return collaboration.Receipt{}, err
 	}
 	return receipt, nil
@@ -525,14 +527,6 @@ WHERE repository_id = $1 AND issue_id = $2 AND issue_number = $3`, repositoryID,
 		return "", nil
 	}
 	return ownerID, err
-}
-
-func (s *Store) HasPendingHumanInput(ctx context.Context, ownerID, participant string) (bool, error) {
-	state, err := s.readCollaboration(ctx, ownerID)
-	if err != nil {
-		return false, err
-	}
-	return state.Pending(participant), nil
 }
 
 // GetCollaborationRecord reads immutable accepted contents without projecting an

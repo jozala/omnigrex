@@ -34,7 +34,8 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 )
 
-// Permission is a human collaborator's repository permission.
+// Permission is a collaborator's repository permission: a human's, or a bot's
+// that AddAppCollaborator granted.
 type Permission string
 
 const (
@@ -352,6 +353,26 @@ func (server *Server) AddUser(login string, permission Permission) User {
 	}
 	added := server.addAccount(login, "User", permission)
 	return User{ID: added.id, Login: added.login}
+}
+
+// AddAppCollaborator makes the bot account of the installed App slug a
+// repository collaborator with permission, as a repository can grant a bot
+// account write access: the collaborator permission API then reports the
+// bot's permission as it reports a human's. The bot stays a Bot, never a
+// User.
+func (server *Server) AddAppCollaborator(slug string, permission Permission) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	if permission != Read && permission != Write {
+		return fmt.Errorf("fakegithub: invalid permission %q", permission)
+	}
+	for _, installed := range server.installations {
+		if installed.app.Slug == slug {
+			installed.bot.permission = permission
+			return nil
+		}
+	}
+	return fmt.Errorf("fakegithub: unknown App %q", slug)
 }
 
 // addAccount registers an account. Callers hold the mutex or construct.

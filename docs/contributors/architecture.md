@@ -42,7 +42,7 @@ It receives normalized webhook events from the webhook Processor, binds an Issue
 Ending an activation, emitting the events of its outcome's `omnigrex_event` actions, creating the activations they trigger, and queuing its GitHub actions commit in one write of the Work Item aggregate.
 The aggregate holds an ordered queue of effects (label and comment actions, Turn submissions, and Attempt completions), each with a deterministic idempotency key, which run strictly in order with bounded retries.
 An outcome with `ends_attempt` completes its Attempt only after its actions took effect.
-Its projection job, apart from the queue, projects the latest Attempt on the Issue level-based: the active Stage's status label, and the COMPLETED or Human Handoff label of the GitHub settings.
+Its projection job, apart from the queue, projects the latest Attempt on the Issue level-based: the active Stage's status label, the waiting label while an activation of the ACTIVE Attempt waits for a human answer, and the COMPLETED or Human Handoff label of the GitHub settings.
 The binding and the result consumption run the projection and the effects they queue at once, and the effect worker runs due retries.
 Each Stage has an activation budget per Attempt, `max_activations_per_attempt`, 1 by default; an event that would activate a Stage past it records its refusal and moves the Attempt to Human Handoff.
 Human Handoff is a final Attempt state with an immutable record of its cause: an exhausted limit, an effect that failed for good, a CI deadline that passed without a `timed_out` outcome, a Change Proposal that changed under a CI gate, checks that can never be read, or an activation that ended without a declared outcome, classified from the Turn's technical result.
@@ -63,7 +63,9 @@ A GitHub read that fails waits for the next poll, and a deadline reached while r
 A decided evaluation ends the activation with its outcome in the same write, and the events of the outcome carry the evaluated head and a bounded, sanitized summary of the failing selected checks, which the next Stage gets through its `event` input.
 A deadline that passes ends the activation with `timed_out` when the Stage defines it, and otherwise moves the Attempt to Human Handoff with cause `CHECKS_TIMED_OUT`.
 A `github_checks` Stage has no activation budget: the Definition validator lets only the events of agent Stages activate it, so their budgets bound the CI repair loop.
-Resuming a Human Handoff, human triggers, and clarification are not available on this branch.
+A Turn that declares a `needs_human_input` outcome ends without ending its activation, which waits; human input admitted for its Participant continues it in a new Turn request of the same activation, Participant, and Agent Session, after the asking Turn's result is acknowledged, and a continuation uses no activation budget ([decision 0076](../decisions/0076-continue-waiting-activations-in-the-same-session.md)).
+Human input is admitted only while the Work Item has an ACTIVE Attempt, and a Human Handoff closes an open wait.
+Resuming a Human Handoff and human triggers are not available on this branch.
 A test-only coordinator in `internal/store/testcoordinator` admits Turns under a non-Workflow owner and drives the Pi gate paths that need those capabilities, until the slices that compose them land.
 The execution platform in `internal/turnexecution` runs an already-authorized Agent Turn and reports technical facts; it never selects a Stage, reduces a Workflow, or starts another Turn because a result was unsuccessful.
 The platform, `internal/runtime/session`, the Pi adapter, and the generic MCP gateway do not import a coordinator, the concrete Store, GitHub clients, Role Policy, or application Profile and instruction composition; dependency tests in `internal/runtime/execution` enforce this.

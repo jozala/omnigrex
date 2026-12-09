@@ -656,7 +656,7 @@ func configureGitHub(settings config.Config, database *store.Store, logger *slog
 	processor := func(consumer webhook.Coordinator) (*webhook.Processor, error) {
 		processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
 			Coordinator:      consumer,
-			Collaboration:    &webhook.IssueCollaboration{Store: database, API: api, Credentials: collaborationCredentials},
+			Collaboration:    &webhook.IssueCollaboration{Store: database.CoordinatorRepositories().Collaboration, API: api, Credentials: collaborationCredentials},
 			ClaimOwner:       claimOwner,
 			LeaseDuration:    settings.WebhookLeaseDuration,
 			IdlePollInterval: settings.WebhookPollInterval,

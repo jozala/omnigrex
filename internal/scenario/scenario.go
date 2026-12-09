@@ -471,6 +471,10 @@ func (run *Run) AgentCalls() []scriptedagent.Call { return run.agent.Calls() }
 // its Agent Profile and exact prompt, in order.
 func (run *Run) AgentTurns() []scriptedagent.Turn { return run.agent.Turns() }
 
+// AgentResults returns the text of the gateway's answer to every tool call
+// of AgentCalls, in the same order.
+func (run *Run) AgentResults() []string { return run.agent.Results() }
+
 // Step runs rounds until one processes nothing. A round calls ProcessNext
 // once on the fake GitHub webhook dispatcher and then once on every target
 // worker in order, except that before a worker marked by RunsTurns it runs

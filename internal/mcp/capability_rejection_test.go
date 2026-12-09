@@ -136,6 +136,10 @@ func TestCapabilityHookFailuresBeforeReservationLeaveNoReservationOrEffect(t *te
 		{"signing rejection", &hookFailures{prepare: &mcp.CallRejection{Message: "agent profile identity is unavailable for signing"}}, "agent profile identity is unavailable for signing"},
 		{"signing failure", &hookFailures{prepare: errors.New("signature cannot be rendered")}, "invalid tool arguments"},
 		{"planning failure", &hookFailures{plan: errors.New("publication target is unavailable")}, "mutation planning failed"},
+		// V6 integrity review round 3 (D4): a planning rejection, such as the
+		// coordinator's human input fence of submit_review, reaches the agent
+		// with its own message and reserves nothing.
+		{"planning rejection", &hookFailures{plan: &mcp.CallRejection{Message: "assess A1 before submitting a review"}}, "assess A1 before submitting a review"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gateway, registration, ledger := newSignedMutationGateway(t, tc.failures, nil, "turn-1")

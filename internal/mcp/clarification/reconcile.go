@@ -19,7 +19,6 @@ type RecoveryPorts interface {
 
 // RecoveryLedger reads and confirms durable collaboration state keyed by the Work Item owner.
 type RecoveryLedger interface {
-	HasPendingHumanInput(ctx context.Context, workflowID, participant string) (bool, error)
 	ConfirmClarificationPublication(ctx context.Context, workflowID, roundID string, source collaboration.Source) error
 	GetClarificationRound(ctx context.Context, workflowID, roundID string) (collaboration.Round, error)
 }
@@ -106,14 +105,6 @@ func (tool requestTool) ReconcileMutation(ctx context.Context, invocation mcp.In
 			}
 			return found(raw), nil
 		}
-	}
-	if len(args.Questions) == 0 {
-		pending, err := ledger.HasPendingHumanInput(ctx, workflowID, participant)
-		if err != nil || !pending {
-			return unresolved(), err
-		}
-		raw, _ := json.Marshal(map[string]any{"outcome": "CLARIFICATION_WAIT", "round_id": ""})
-		return found(raw), nil
 	}
 	if evidence, ok := ledger.(NonPublicationLedger); ok {
 		absent, err := evidence.ReconcileClarificationNonPublication(ctx, workflowID, turn, reservation.ID)

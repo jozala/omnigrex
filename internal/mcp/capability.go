@@ -16,8 +16,8 @@ import (
 // A capability may implement the optional hooks below. They form a fixed Go
 // hook contract, applied by the gateway in this order: definition binding at
 // registration, call authorization, argument preparation, mutation planning,
-// reservation, replay restoration or reserved-argument restoration, and
-// execution.
+// admission of a new operation, reservation, replay restoration or
+// reserved-argument restoration, and execution.
 type Capability interface {
 	Definition() ToolDefinition
 	Execute(context.Context, Invocation) (json.RawMessage, error)
@@ -45,8 +45,19 @@ type ArgumentPreparer interface {
 }
 
 // MutationPlanner supplies external resource metadata for the reservation.
+// A *CallRejection becomes a safe tool error, and the call is not reserved.
 type MutationPlanner interface {
 	PlanMutation(context.Context, Invocation) (MutationMetadata, error)
+}
+
+// MutationAdmitter admits an operation that the Turn's lineage has not
+// reserved yet, after planning and before its reservation. The gateway asks
+// it only when the ledger finds no reservation of the operation
+// (MutationFinder), so an exact retry of a reserved or completed operation
+// returns what the ledger recorded. A *CallRejection becomes a safe tool
+// error, and the call is not reserved.
+type MutationAdmitter interface {
+	AdmitMutation(context.Context, Invocation) error
 }
 
 // MutationReplayRestorer validates a terminal ancestor reservation of the same

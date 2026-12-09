@@ -87,7 +87,36 @@ try {
       let fetchRequest;
       let fetched = 0;
       const collections = {};
-      if (projected?.retrieval_required) {
+      // V6: a Stage prompt of the configurable coordinator has no envelope.
+      // The retained Session's earlier Stage prompts are the Role's earlier
+      // Turns of the waiting activation, each of which asked one round, so a
+      // continued Turn retrieves every delivered input and every round
+      // through bounded get_collaboration_record reads from index 0,
+      // following next_offset and next_index, whatever the prompt inlines.
+      const earlier = stage ? data.messages.slice(0, userIndex).filter(m => m.role === 'user' && text(m.content).startsWith('Work on Stage ')).length : 0;
+      const needsInput = stage ? /\n- (\S+) \(needs_human_input\)\n/.exec(prompt)?.[1] : undefined;
+      if (stage && !needsInput) throw new Error('missing needs_human_input outcome');
+      const retrieveAll = collection => {
+        const records = [];
+        let index = 0, offset = 0, content = '';
+        while (true) {
+          if (fetched >= results.length) { fetchRequest = { collection, index, offset }; return records; }
+          const page = result(fetched++);
+          if (page.index !== index || typeof page.content !== 'string') throw new Error('invalid collaboration retrieval');
+          content += page.content;
+          if (page.next_offset !== undefined) { offset = page.next_offset; continue; }
+          records.push(JSON.parse(content));
+          content = ''; offset = 0;
+          if (page.next_index === undefined) return records;
+          index = page.next_index;
+        }
+      };
+      if (stage && earlier > 0) {
+        for (const collection of ['human_input', 'clarification_history']) {
+          collections[collection] = retrieveAll(collection);
+          if (fetchRequest) break;
+        }
+      } else if (projected?.retrieval_required) {
         for (const collection of ['human_input', 'clarification_history']) {
           collections[collection] = [];
           for (let index = 0; index < projected.counts[collection]; index++) {
@@ -106,8 +135,11 @@ try {
           if (fetchRequest) break;
         }
       }
-      const rounds = (collections.clarification_history ?? envelope.clarification_history ?? []).filter(r => r.participant_id === envelope.agent_participant_id);
+      // A Stage Turn names no Participant: the Role's own rounds are those
+      // whose questions carry the Role's fixture identities.
+      const rounds = (collections.clarification_history ?? envelope.clarification_history ?? []).filter(r => stage ? r.questions?.[0]?.id?.startsWith(`${role}-`) : r.participant_id === envelope.agent_participant_id);
       const input = collections.human_input ?? envelope.human_input ?? [];
+      if (stage && !fetchRequest && rounds.length !== earlier) throw new Error('fixture rounds do not match the Session\'s earlier Turns');
       if (fetchRequest) { name = 'omnigrex_get_collaboration_record'; args = fetchRequest; }
       else {
         // The calls after bounded retrieval, in order. Each is built lazily,
@@ -131,7 +163,7 @@ try {
         const correlated = () => {
           if (!input.length || input.some(i => !i.id || !i.actor?.id || !i.source?.id)) throw new Error('missing correlated human input');
         };
-        if (input.length) add('omnigrex_assess_human_input', { operation_id: `assess-clarification-input-${envelope.agent_turn_id}`, assessments: input.map(i => ({ input_id: i.id, evidence_ids: corrected ? [corrected, i.id] : [i.id], ...(corrected ? { corrects: [corrected] } : {}), disposition: 'changed', explanation: corrected ? 'Explicit fixture answer considered for this round; it corrects the first round answer.' : 'Explicit fixture answer considered for this round.' })) });
+        if (input.length) add('omnigrex_assess_human_input', { operation_id: `assess-clarification-input-${turnID}`, assessments: input.map(i => ({ input_id: i.id, evidence_ids: corrected ? [corrected, i.id] : [i.id], ...(corrected ? { corrects: [corrected] } : {}), disposition: 'changed', explanation: corrected ? 'Explicit fixture answer considered for this round; it corrects the first round answer.' : 'Explicit fixture answer considered for this round.' })) });
         if (rounds.length > 0) {
           const round = rounds.at(-1);
           const resolve = { operation_id: `resolve-${round.id}`, round_id: round.id, resolutions: [{ question_id: round.questions[0].id, response_ids: input.map(i => i.id), explanation: 'The explicit fixture answer resolves this question.' }] };
@@ -169,15 +201,26 @@ try {
               return ask;
             });
           } else add('omnigrex_request_clarification', ask);
+          // A Stage Turn that asked waits by declaring its needs_human_input
+          // outcome, whose evidence is the round it just published (Q18).
+          if (stage) {
+            const asked = calls.length - 1;
+            add('omnigrex_complete_stage', () => {
+              if (at(asked).status === 'rejected') throw new Error('the question was not published');
+              return { operation_id: `wait-${turnID}`, outcome: needsInput, summary: 'Waiting for the maintainer to choose the fixture option.' };
+            });
+          }
         } else if (role === 'DEVELOPER') {
           add('bash', { command: "printf 'clarified\\n' > feature.txt; git add feature.txt; git commit -m 'Implement clarified choice'" });
           add('omnigrex_publish_changes', { operation_id: 'controlled-publish' });
           add('omnigrex_open_pr', { operation_id: 'controlled-open', title: 'Clarified Change Proposal', body: 'Two clarification rounds completed.' });
-          add('omnigrex_request_review', { operation_id: 'controlled-handoff', summary: 'Two clarified choices verified.' });
+          if (stage) add('omnigrex_complete_stage', { operation_id: `clarified-${turnID}`, outcome: 'published', summary: 'Two clarified choices verified.' });
+          else add('omnigrex_request_review', { operation_id: 'controlled-handoff', summary: 'Two clarified choices verified.' });
         } else {
           add('omnigrex_get_check_runs', {});
           add('omnigrex_get_pull_request', {});
           add('omnigrex_submit_review', { operation_id: 'controlled-review', event: 'APPROVE', body: 'Current code reviewed after clarification.', comments: [] });
+          if (stage) add('omnigrex_complete_stage', { operation_id: `clarified-${turnID}`, outcome: 'approved', summary: 'Current code reviewed after clarification.' });
         }
         if (step - fetched < calls.length) ({ name, args } = calls[step - fetched]());
       }

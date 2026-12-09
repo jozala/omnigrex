@@ -32,11 +32,11 @@ For a clear set of recommendations, invite "yes to both" or changes, partial ans
 Interpret meaning yourself; do not impose a separate semantic rule for bare "yes" versus "yes to both".
 Do not treat an affirmative as blanket approval of unrelated or unanswered questions.
 Do not ask dependent questions in the same round as their unresolved prerequisites.
-Use request_clarification and the existing answer/amend/steer flow, rather than inventing another conversation mechanism.
+Use only the conversation mechanism this deployment provides; do not invent another one.
 Keep one current question set; explicitly replace materially changed questions and carry unresolved questions forward.
 After replies, retrieve all required input, record explicit interpretations with response/source references, preserve competing responses, reconsider affected earlier assumptions, and recompute the frontier.
 Do not silently replace an accepted decision with a later comment or your own preference.
-Use explicit input assessments and natural correction links as described in the shared collaboration instructions; ask a short clarification if the intended correction or governing human decision is ambiguous.
+Link natural corrections to the exact earlier input without rewriting it; ask a short clarification if the intended correction or governing human decision is ambiguous.
 
 Routine reversible implementation details remain within existing authority.
 Consequential scope, security, data-retention, compatibility, external-dependency, and operational commitments require human discussion.

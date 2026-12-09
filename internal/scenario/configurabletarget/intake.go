@@ -45,8 +45,10 @@ func (observed *Intake) failed(failure PermanentFailure) {
 // delivery as its webhook Deliveries. Every completion and acknowledgement is
 // fenced by the claim token. A retryable failure queues the delivery again;
 // a permanent one ends it, recorded in observed as the durable inbox records
-// it failed.
+// it failed. A delivery is received when it queues, on the scenario clock.
 type intake struct {
+	now func() time.Time
+
 	mutex   sync.Mutex
 	queued  []webhook.Claim
 	claims  map[string]webhook.Claim // the held claims by delivery ID
@@ -58,7 +60,7 @@ var _ webhook.Inbox = (*intake)(nil)
 func (intake *intake) add(delivery webhook.Delivery) {
 	intake.mutex.Lock()
 	defer intake.mutex.Unlock()
-	intake.queued = append(intake.queued, webhook.Claim{Delivery: delivery, AttemptCount: 1})
+	intake.queued = append(intake.queued, webhook.Claim{Delivery: delivery, AttemptCount: 1, ReceivedAt: intake.now()})
 }
 
 func (intake *intake) ClaimDelivery(context.Context, string, time.Duration) (*webhook.Claim, error) {
@@ -92,7 +94,7 @@ func (intake *intake) AcknowledgeFailure(_ context.Context, deliveryID, claimTok
 	claim := intake.claims[deliveryID]
 	delete(intake.claims, deliveryID)
 	if retryable {
-		intake.queued = append(intake.queued, webhook.Claim{Delivery: claim.Delivery, AttemptCount: attemptCount + 1})
+		intake.queued = append(intake.queued, webhook.Claim{Delivery: claim.Delivery, AttemptCount: attemptCount + 1, ReceivedAt: claim.ReceivedAt})
 	}
 	return nil
 }

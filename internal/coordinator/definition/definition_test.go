@@ -234,7 +234,8 @@ func TestParseRejectsOversizeFiles(t *testing.T) {
 // of v2_test.go (outcome actions, on_start, status_label, review_approved,
 // and the change_proposal and event inputs), and V3 those of v3_test.go
 // (max_activations_per_attempt, on_limit_exhausted, the Workflow's
-// on_handoff, and review_changes_requested), so they left this list.
+// on_handoff, and review_changes_requested), and V6 the needs_human_input
+// outcome kind of v6_test.go, so they left this list.
 func TestParseRejectsConstructsNoMergedSliceImplements(t *testing.T) {
 	stage := func(old, replacement string) string { return strings.Replace(walkingSkeleton, old, replacement, 1) }
 	const outcome = "        kind: change_proposal_published\n        ends_attempt: true\n"
@@ -249,7 +250,6 @@ func TestParseRejectsConstructsNoMergedSliceImplements(t *testing.T) {
 		"github_pull_request_review trigger":   stage(trigger, "      - github_pull_request_review: changes_requested\n"),
 		"github_push trigger":                  stage(trigger, "      - github_push: change_proposal\n"),
 		"reactivating trigger":                 stage(trigger, "      - omnigrex_event: workflow.started\n        reactivates: true\n"),
-		"needs_human_input outcome kind":       stage("kind: change_proposal_published", "kind: needs_human_input"),
 		"blocked outcome kind":                 stage("kind: change_proposal_published", "kind: blocked"),
 		"done outcome kind":                    stage("kind: change_proposal_published", "kind: done"),
 		"event that nothing emits":             stage("omnigrex_event: workflow.started", "omnigrex_event: proposal.published"),
@@ -274,15 +274,16 @@ func TestParseAcceptsOptionalStageFields(t *testing.T) {
 	}
 }
 
-// V4 registers only what V1 to V4 implement (plan section 6.5): the first
-// actions, the review kinds review_approved and review_changes_requested,
-// and the Stage kind github_checks.
-func TestRegistriesHoldOnlyWhatV4Implements(t *testing.T) {
+// V4 and V6 register only what V1 to V4 and V6 implement (plan section
+// 6.5): the first actions, the review kinds review_approved and
+// review_changes_requested, the Stage kind github_checks, and V6's
+// needs_human_input outcome kind (v6_test.go).
+func TestRegistriesHoldOnlyWhatV4AndV6Implement(t *testing.T) {
 	got := definition.Registered()
 	want := definition.Registries{
 		StageKinds:   []string{"agent", "github_checks"},
 		Triggers:     []string{"omnigrex_event"},
-		OutcomeKinds: []string{"change_proposal_published", "review_approved", "review_changes_requested"},
+		OutcomeKinds: []string{"change_proposal_published", "needs_human_input", "review_approved", "review_changes_requested"},
 		Actions:      []string{"github_comment", "github_label_add", "github_label_remove", "omnigrex_event"},
 	}
 	if !equalNames(got.StageKinds, want.StageKinds) || !equalNames(got.Triggers, want.Triggers) ||
@@ -311,10 +312,13 @@ const (
 )
 
 type evidence struct {
-	proposal definition.ChangeProposalEvidence
-	review   definition.ReviewEvidence
-	err      error
-	reads    int
+	proposal      definition.ChangeProposalEvidence
+	review        definition.ReviewEvidence
+	clarification definition.ClarificationEvidence
+	err           error
+	reads         int
+	// clarificationReads counts the reads of clarification evidence (V6).
+	clarificationReads int
 }
 
 func (source *evidence) ChangeProposal(context.Context) (definition.ChangeProposalEvidence, error) {
@@ -326,6 +330,14 @@ func (source *evidence) ChangeProposal(context.Context) (definition.ChangePropos
 func (source *evidence) Review(context.Context) (definition.ReviewEvidence, error) {
 	source.reads++
 	return source.review, source.err
+}
+
+// Clarification is the clarification evidence of a needs_human_input
+// declaration (V6).
+func (source *evidence) Clarification(context.Context) (definition.ClarificationEvidence, error) {
+	source.reads++
+	source.clarificationReads++
+	return source.clarification, source.err
 }
 
 func developmentStage(t *testing.T) definition.Stage {

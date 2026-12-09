@@ -95,15 +95,17 @@ func GrantScope(now time.Time, roleID role.ID) Scope {
 // set of Capabilities: the built-in Role Policy with the clarification group
 // for every Role, with the handoff tools (HandoffTools), and without
 // complete_stage, which only the configurable coordinator's Turn ports serve
-// and its own tests cover. The built-in Role Policy grants no clarification
-// tool until V6 composes the group in production, and no handoff tool,
-// which only the test coordinator consumes.
+// and its own tests cover. The built-in Role Policy grants the clarification
+// group to the Developer and the Reviewer only, and no handoff tool, which
+// only the test coordinator consumes.
 func Policies() role.PolicyCatalog {
 	builtin := role.BuiltinPolicyCatalog()
 	policies := make([]role.Policy, 0, len(builtin.Roles()))
 	for _, id := range builtin.Roles() {
 		policy, _ := builtin.Lookup(id)
-		tools := slices.DeleteFunc(slices.Clone(policy.MCPTools), func(tool string) bool { return tool == "complete_stage" })
+		tools := slices.DeleteFunc(slices.Clone(policy.MCPTools), func(tool string) bool {
+			return tool == "complete_stage" || slices.Contains(clarificationTools(), tool)
+		})
 		policy.MCPTools = append(append(clarificationTools(), tools...), HandoffTools(id)...)
 		policies = append(policies, policy)
 	}
@@ -161,6 +163,18 @@ func BuiltinRoleGrant(roleID role.ID) []string {
 		panic(fmt.Sprintf("built-in Role Policy %s missing", roleID))
 	}
 	return slices.Clone(policy.MCPTools)
+}
+
+// ProductionRoleGrant is the explicit grant of every tool that the built-in
+// Role Policy grants roleID in production, which these fixtures serve:
+// without complete_stage, which only the configurable coordinator's Turn
+// ports serve.
+func ProductionRoleGrant(roleID role.ID) []string {
+	policy, ok := role.BuiltinPolicyCatalog().Lookup(roleID)
+	if !ok {
+		panic(fmt.Sprintf("built-in Role Policy %s missing", roleID))
+	}
+	return slices.DeleteFunc(slices.Clone(policy.MCPTools), func(tool string) bool { return tool == "complete_stage" })
 }
 
 // RPCRequest is an authenticated MCP request of registration.

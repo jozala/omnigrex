@@ -36,6 +36,9 @@ const (
 	listOutcome          = "outcome"
 	listOnLimitExhausted = "on_limit_exhausted"
 	listOnHandoff        = "on_handoff"
+	// listContinue names the effects of the continuation of an activation's
+	// nth wait, with the wait's ordinal from 1: its Turn submission.
+	listContinue = "continue.%d"
 )
 
 // engine changes one Attempt of a Work Item aggregate by the Attempt's
@@ -255,6 +258,50 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 	engine.startNext()
 }
 
+// wait ends the Turn of an active activation whose declaration waits for a
+// human answer (decision 0055) without ending the activation: the
+// declaration moves, unchanged, from the activation to a new open Wait with
+// the Agent Turn that declared it, and the waiting label is projected. A
+// waiting outcome has no actions and is no ending without an outcome.
+func (engine *engine) wait(index int, agentTurn string) {
+	activation := &engine.current().Activations[index]
+	engine.item.Waits = append(engine.item.Waits, repository.Wait{
+		Activation: activation.ID, TurnRequestID: activation.TurnRequestID, AgentTurn: agentTurn,
+		Outcome: activation.Outcome, Summary: activation.OutcomeSummary, Operation: activation.OutcomeOperation,
+	})
+	activation.Outcome, activation.OutcomeHead, activation.OutcomeSummary, activation.OutcomeOperation = "", "", "", ""
+	engine.project()
+}
+
+// resume ends the open wait of an active activation with the accepted
+// answers: the activation continues with its next Turn request, the
+// activation's ID and the wait's ordinal, in the same Participant and Agent
+// Session (Q22). A continuation is no new activation, so it uses no Stage
+// budget (Q11). The projection that removes the waiting label is requested
+// with the continued Turn's submission, which queues with the operator's
+// step budget fallback of now; a drain runs the projection first.
+func (engine *engine) resume(index int, answers []repository.Answer) {
+	activation := &engine.current().Activations[index]
+	ordinal := engine.waits(activation.ID)
+	continuation := fmt.Sprintf("%s.%d", activation.ID, ordinal)
+	open := slices.IndexFunc(engine.item.Waits, func(wait repository.Wait) bool { return wait.Activation == activation.ID && wait.Open() })
+	engine.item.Waits[open].Continuation, engine.item.Waits[open].Answers = continuation, answers
+	activation.TurnRequestID = continuation
+	engine.project()
+	engine.enqueue(activation.ID, fmt.Sprintf(listContinue, ordinal), 0, effectSubmitTurn, engine.stepBudget.String())
+}
+
+// waits counts the waits of an activation.
+func (engine *engine) waits(activation string) int {
+	count := 0
+	for _, wait := range engine.item.Waits {
+		if wait.Activation == activation {
+			count++
+		}
+	}
+	return count
+}
+
 // handOffExhausted moves the Attempt to Human Handoff when an event of the
 // change was refused because its Stage used up its budget (Q11), naming
 // the event and the activation that emitted it, and reports whether it
@@ -272,7 +319,8 @@ func (engine *engine) handOffExhausted() bool {
 }
 
 // handOff moves the active Attempt to Human Handoff with its record (Q12):
-// its pending and active activations end, so no Stage runs any more; the
+// its pending and active activations end, so no Stage runs any more, and
+// the open wait of a waiting one is closed, so no answer continues it; the
 // effects queued after the FAILED effect it names, if any, end SKIPPED;
 // the refused Stage's on_limit_exhausted hook, if any, then the Workflow's
 // on_handoff hook queue once, in order, on the activation it names (Q19);
@@ -283,6 +331,11 @@ func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition
 	attempt.State, attempt.Handoff = repository.AttemptHumanHandoff, &handoff
 	for position := range attempt.Activations {
 		attempt.Activations[position].State = repository.ActivationEnded
+		for index := range engine.item.Waits {
+			if wait := &engine.item.Waits[index]; wait.Activation == attempt.Activations[position].ID && wait.Open() {
+				wait.Closed = true
+			}
+		}
 	}
 	if failed := slices.IndexFunc(engine.item.Effects, func(effect repository.Effect) bool { return effect.ID == handoff.Effect }); handoff.Effect != "" && failed >= 0 {
 		for position := failed + 1; position < len(engine.item.Effects); position++ {

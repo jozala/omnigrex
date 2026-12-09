@@ -156,69 +156,6 @@ func TestNaturalCorrectionsAndHistoricalConflictFenceEveryRole(t *testing.T) {
 	}
 }
 
-func TestQualifiedWithdrawalAndRenewedExactConfirmation(t *testing.T) {
-	for _, disposition := range []string{"changed", "uncertain"} {
-		t.Run(disposition, func(t *testing.T) {
-			s := planningFixture(t)
-			publishCheckpoint(t, s, "internal-pair", "turn-1", planningContent())
-			if r := admitPlanning(s, "initial-confirmation", collaboration.Command{Kind: "confirm-plan", Target: "P1", Body: "Yes, looks right."}); r.ResponseID == "" {
-				t.Fatal(r)
-			}
-			s.Prepare("planner", "turn-2")
-			assessment := collaboration.Assessment{InputID: "initial-confirmation", EvidenceIDs: []string{"initial-confirmation"}, Disposition: "confirmed", Explanation: "Harmless accompanying text accepts the exact published pair."}
-			if err := s.Assess("assess-confirmation", "planner", "turn-2", []collaboration.Assessment{assessment}); err != nil {
-				t.Fatal(err)
-			}
-			if err := s.ValidatePlanning("ready-before-objection", "internal-pair", "planner", "turn-2", strings.Repeat("b", 40), "Repository unchanged.", true); err != nil {
-				t.Fatal(err)
-			}
-			admitPlanning(s, "objection", collaboration.Command{Kind: "steer", Body: "Withdraw my confirmation; reconsider retention."})
-			s.Prepare("planner", "turn-3")
-			objection := collaboration.Assessment{InputID: "objection", EvidenceIDs: []string{"objection"}, Disposition: disposition, Explanation: "Material withdrawal/objection to accepted commitments.", InvalidateConfirmation: true}
-			if err := s.Assess("withdraw", "planner", "turn-3", []collaboration.Assessment{objection}); err != nil {
-				t.Fatal(err)
-			}
-			if s.PlanningValidationCurrent(s.Planning.Revalidations[0]) {
-				t.Fatal("old ready validation survived withdrawal")
-			}
-			objection.Disposition = "unchanged"
-			objection.Explanation = "Investigation resolves the objection without changing the documents."
-			objection.InvalidateConfirmation = false
-			if err := s.Assess("resolve-objection", "planner", "turn-3", []collaboration.Assessment{objection}); err != nil {
-				t.Fatal(err)
-			}
-			if err := s.ValidatePlanning("ready-again", "internal-pair", "planner", "turn-3", strings.Repeat("b", 40), "Unchanged pair remains relevant.", true); err == nil {
-				t.Fatal("resolution resurrected old confirmation")
-			}
-			admitPlanning(s, "renewed", collaboration.Command{Kind: "confirm-plan", Target: "P1"})
-			s.Prepare("planner", "turn-4")
-			assessment.InputID = "renewed"
-			assessment.EvidenceIDs = []string{"renewed"}
-			if err := s.Assess("assess-renewed", "planner", "turn-4", []collaboration.Assessment{assessment}); err != nil {
-				t.Fatal(err)
-			}
-			if err := s.ValidatePlanning("ready-renewed", "internal-pair", "planner", "turn-4", strings.Repeat("b", 40), "Fresh exact confirmation and unchanged documents.", true); err != nil {
-				t.Fatal(err)
-			}
-			if !s.PlanningValidationCurrent(s.Planning.Revalidations[1]) || s.Inputs[0].Body != "Yes, looks right." || s.Planning.ReadyRevision != "" {
-				t.Fatal("renewal lost history or granted premature readiness")
-			}
-		})
-	}
-	// A qualified confirmation requesting changes cannot confirm an unpublished
-	// modified version, even when the application admits its natural-language body.
-	s := planningFixture(t)
-	publishCheckpoint(t, s, "pair", "turn-1", planningContent())
-	admitPlanning(s, "qualified", collaboration.Command{Kind: "confirm-plan", Target: "P1", Body: "Yes, but change retention to seven days."})
-	s.Prepare("planner", "turn-2")
-	if err := s.Assess("qualified", "planner", "turn-2", []collaboration.Assessment{{InputID: "qualified", EvidenceIDs: []string{"qualified"}, Disposition: "changed", Explanation: "This requests a material change, not confirmation of an unpublished version."}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.ValidatePlanning("ready", "pair", "planner", "turn-2", strings.Repeat("b", 40), "Changed commitments.", true); err == nil {
-		t.Fatal("qualified input was automatic confirmation")
-	}
-}
-
 func TestAssessmentBatchIsAtomicAndEvidenceBound(t *testing.T) {
 	var s collaboration.State
 	a := collaboration.Admission{Active: true, Authorized: true, ParticipantID: "developer", Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: "one"}, At: time.Now()}
@@ -232,33 +169,6 @@ func TestAssessmentBatchIsAtomicAndEvidenceBound(t *testing.T) {
 	}
 	if err := s.Assess("good", "reviewer", "turn", []collaboration.Assessment{good}); err == nil {
 		t.Fatal("cross-Role evidence admitted")
-	}
-}
-
-func TestUnassessedInputAndHistoricalUncertaintyPermitOnlyIncompleteDraft(t *testing.T) {
-	s := planningFixture(t)
-	admitPlanning(s, "input", collaboration.Command{Kind: "steer", Body: "I am unsure about retention."})
-	s.Prepare("planner", "turn-2")
-	c := planningContent()
-	if _, err := s.ReserveCheckpoint("blocked-unassessed", "planner", "turn-2", c); err == nil {
-		t.Fatal("unassessed input allowed proposal")
-	}
-	if err := s.Assess("uncertain", "planner", "turn-2", []collaboration.Assessment{{InputID: "input", EvidenceIDs: []string{"input"}, Disposition: "uncertain", Explanation: "Retention is a material unresolved decision."}}); err != nil {
-		t.Fatal(err)
-	}
-	c.Status = "draft"
-	c.UnresolvedDecisions = []string{"Retention remains undecided."}
-	draft, err := s.ReserveCheckpoint("draft", "planner", "turn-2", c)
-	if err != nil {
-		t.Fatal("explicitly incomplete draft rejected", err)
-	}
-	if err = s.ConfirmCheckpoint(draft.ID, collaboration.Source{Channel: "fixture", ID: "draft"}); err != nil {
-		t.Fatal(err)
-	}
-	c.Status = "proposed"
-	c.UnresolvedDecisions = nil
-	if _, err = s.ReserveCheckpoint("blocked-historical", "planner", "turn-2", c); err == nil {
-		t.Fatal("omitting uncertainty from the pair cleared the blocker")
 	}
 }
 
@@ -348,49 +258,6 @@ func TestEmptyCorrectionsRetainAssessmentProofAfterPersistence(t *testing.T) {
 	}
 	if !s.HasAssessmentEffect("operation", batch) {
 		t.Fatal("empty optional corrections lost operation proof")
-	}
-}
-
-func TestRenewalSurvivesEarlierWithdrawalInSharedBatch(t *testing.T) {
-	for _, afterPreparation := range []bool{false, true} {
-		t.Run(fmt.Sprint(afterPreparation), func(t *testing.T) {
-			s := planningFixture(t)
-			publishCheckpoint(t, s, "pair", "turn-1", planningContent())
-			admitPlanning(s, "initial", collaboration.Command{Kind: "confirm-plan", Target: "P1"})
-			s.Prepare("planner", "turn-2")
-			assessment := func(id, disposition string, invalidate bool) collaboration.Assessment {
-				return collaboration.Assessment{InputID: id, EvidenceIDs: []string{id}, Disposition: disposition, Explanation: "Explicit interpretation of exact input.", InvalidateConfirmation: invalidate}
-			}
-			if err := s.Assess("initial", "planner", "turn-2", []collaboration.Assessment{assessment("initial", "confirmed", false)}); err != nil {
-				t.Fatal(err)
-			}
-			admitPlanning(s, "withdrawal", collaboration.Command{Kind: "steer", Body: "Withdraw confirmation."})
-			if afterPreparation {
-				s.Prepare("planner", "turn-3")
-			}
-			admitPlanning(s, "renewal", collaboration.Command{Kind: "confirm-plan", Target: "P1", Body: "I reconsidered; I accept the unchanged complete pair."})
-			s.Prepare("planner", "turn-3")
-			if err := s.Assess("withdraw", "planner", "turn-3", []collaboration.Assessment{assessment("withdrawal", "unchanged", true)}); err != nil {
-				t.Fatal(err)
-			}
-			if err := s.ValidatePlanning("old", "pair", "planner", "turn-3", strings.Repeat("b", 40), "Unchanged.", true); err == nil {
-				t.Fatal("old approval resurrected")
-			}
-			renewalTurn := "turn-3"
-			if afterPreparation {
-				renewalTurn = "turn-4"
-				s.Prepare("planner", renewalTurn)
-			}
-			if err := s.Assess("renew", "planner", renewalTurn, []collaboration.Assessment{assessment("renewal", "confirmed", false)}); err != nil {
-				t.Fatal(err)
-			}
-			if err := s.ValidatePlanning("fresh", "pair", "planner", renewalTurn, strings.Repeat("b", 40), "Unchanged; fresh exact approval.", true); err != nil {
-				t.Fatal(err)
-			}
-			if len(s.Planning.InvalidatedConfirmations) != 1 || s.Planning.InvalidatedConfirmations[0] != "initial" {
-				t.Fatal(s.Planning.InvalidatedConfirmations)
-			}
-		})
 	}
 }
 

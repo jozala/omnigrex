@@ -58,6 +58,20 @@ var (
 	// ErrOutcomeEvidence reports an outcome whose kind's evidence contract
 	// does not hold (Q5).
 	ErrOutcomeEvidence = errors.New("the outcome's evidence contract does not hold")
+	// ErrHumanInputUnassessed refuses a declaration of any outcome while a
+	// human input delivered to the declaring Participant is unassessed
+	// (decision 0062).
+	ErrHumanInputUnassessed = errors.New("a delivered human input is unassessed")
+	// ErrHumanInputPending refuses a declaration of an outcome that does not
+	// wait while human input accepted for the declaring Participant is not
+	// delivered to it (decision 0055: input accepted after a Turn's
+	// preparation fences successful handoff until another safe Turn
+	// boundary).
+	ErrHumanInputPending = errors.New("accepted human input is not delivered")
+	// ErrHumanInputUncertain refuses a declaration of an outcome that does
+	// not wait while an assessment of the declaring Participant is uncertain
+	// (decision 0062: material uncertainty remains blocking).
+	ErrHumanInputUncertain = errors.New("an assessment of human input is uncertain")
 )
 
 var (
@@ -274,6 +288,9 @@ func (definition Definition) validate() error {
 		if err := validateUnbudgetedTriggers(stage, emitters); err != nil {
 			return fmt.Errorf("Stage %s: %w", stageName, err)
 		}
+		if err := stage.validateWaitingOutcomes(); err != nil {
+			return fmt.Errorf("Stage %s: %w", stageName, err)
+		}
 		if err := stageKinds[stage.kind].validate(stage); err != nil {
 			return err
 		}
@@ -332,6 +349,26 @@ func (definition Definition) validateLabels() error {
 		}
 		if events := emittedEvents(stage.onLimitExhausted); len(events) != 0 {
 			return fmt.Errorf("Stage %s: on_limit_exhausted emits the event %s, but an Attempt in Human Handoff activates no Stage", stageName, events[0])
+		}
+	}
+	return nil
+}
+
+// validateWaitingOutcomes checks that no outcome whose kind keeps its
+// activation waiting in the Stage (decision 0055) ends the Attempt or runs an
+// action: waiting is a Turn settlement inside the activation, not an end of
+// the Stage, and no slice defines when such actions would run.
+func (stage Stage) validateWaitingOutcomes() error {
+	for _, name := range slices.Sorted(maps.Keys(stage.outcomes)) {
+		outcome := stage.outcomes[name]
+		if !KindWaits(outcome.Kind) {
+			continue
+		}
+		if outcome.EndsAttempt {
+			return fmt.Errorf("the %s outcome %s keeps the activation waiting and cannot end the Attempt", outcome.Kind, name)
+		}
+		if len(stage.actions[name]) > 0 {
+			return fmt.Errorf("the %s outcome %s keeps the activation waiting and runs no action", outcome.Kind, name)
 		}
 	}
 	return nil
@@ -600,11 +637,80 @@ type Declaration struct {
 	EndsAttempt         bool
 }
 
+// Waits reports whether the declaration ends the Turn but keeps its
+// activation, which then waits in its Stage for a human answer (decision
+// 0055).
+func (declaration Declaration) Waits() bool { return KindWaits(declaration.Kind) }
+
+// KindWaits reports whether a declaration of the outcome kind keeps its
+// activation waiting in its Stage (decision 0055).
+func KindWaits(kind string) bool { return outcomeKinds[kind].waits }
+
 // Evidence is what the coordinator observes, never what the agent claims,
 // for the evidence contract of one declaration.
 type Evidence interface {
 	ChangeProposal(context.Context) (ChangeProposalEvidence, error)
 	Review(context.Context) (ReviewEvidence, error)
+	// Clarification is read once for every declaration: it holds the
+	// unassessed human inputs that refuse any declaration (decision 0062)
+	// and the requests of a needs_human_input declaration (Q18).
+	Clarification(context.Context) (ClarificationEvidence, error)
+}
+
+// ClarificationEvidence is what the coordinator observed in the durable
+// clarification state for one declaration, never what the agent claims.
+// Requests are the clarification requests that the declaring activation made
+// through the clarification group (Q18), in request order. Unassessed are
+// the references (decision 0062, such as A1) of the accepted human inputs
+// delivered to the declaring Participant that it has not assessed, in
+// delivery order. Pending are the references of the human inputs accepted
+// for the declaring Participant and not yet delivered to it, in acceptance
+// order. Uncertain are the references of the human inputs delivered to the
+// declaring Participant whose latest assessment is uncertain, in delivery
+// order.
+type ClarificationEvidence struct {
+	Requests   []ClarificationRequest
+	Unassessed []string
+	Pending    []string
+	Uncertain  []string
+}
+
+// FenceVerdict refuses a verdict on the Work Item's Change Proposal, such as
+// a native review, as Declare refuses an outcome that does not wait for
+// human input, with the same errors in the same order (decision 0076): a
+// delivered input is unassessed, then human input is pending, then an
+// assessment is uncertain. An open or unresolved round alone fences
+// nothing.
+func (evidence ClarificationEvidence) FenceVerdict(verdict string) error {
+	return evidence.fence(false, verdict)
+}
+
+// fence refuses action while a delivered human input is unassessed and,
+// unless the action waits for human input, while human input is pending or
+// an assessment is uncertain, naming only the first refusal's references.
+func (evidence ClarificationEvidence) fence(waits bool, action string) error {
+	if len(evidence.Unassessed) > 0 {
+		return fmt.Errorf("%w: assess %s before %s", ErrHumanInputUnassessed, strings.Join(evidence.Unassessed, ", "), action)
+	}
+	if waits {
+		return nil
+	}
+	if len(evidence.Pending) > 0 {
+		return fmt.Errorf("%w: %s arrived for the Participant before %s", ErrHumanInputPending, strings.Join(evidence.Pending, ", "), action)
+	}
+	if len(evidence.Uncertain) > 0 {
+		return fmt.Errorf("%w: resolve %s before %s", ErrHumanInputUncertain, strings.Join(evidence.Uncertain, ", "), action)
+	}
+	return nil
+}
+
+// ClarificationRequest is one durable clarification request: its short
+// reference (decision 0062, such as R1), whether its publication on the Issue
+// was verified (decision 0055: only a verified publication supports waiting),
+// and whether an accepted answer already ended its wait.
+type ClarificationRequest struct {
+	Reference           string
+	Published, Answered bool
 }
 
 // ChangeProposalEvidence is what the coordinator observed for one
@@ -640,7 +746,11 @@ type NativeReview struct{ State, Commit string }
 // Declare resolves the outcome that a Turn of Role actor declares through
 // complete_stage (Q5, Q18): the named outcome must exist, the actor's Role
 // must be allowed to declare the outcome's kind, which is checked before any
-// evidence is read, and the kind's evidence contract must hold.
+// evidence is read, every human input delivered to the declaring Participant
+// must be assessed (decision 0062), an outcome that does not wait is refused
+// while human input for the Participant is pending (decision 0055) or an
+// assessment is uncertain (decision 0062), and the kind's evidence contract
+// must hold. The clarification evidence is read exactly once.
 func (stage Stage) Declare(ctx context.Context, actor role.ID, outcome string, evidence Evidence) (Declaration, error) {
 	declared, found := stage.outcomes[outcome]
 	if !found {
@@ -650,7 +760,14 @@ func (stage Stage) Declare(ctx context.Context, actor role.ID, outcome string, e
 	if !kind.declarableBy(actor) {
 		return Declaration{}, fmt.Errorf("%w: Role %q may not declare %s", ErrOutcomeNotAuthorized, actor, declared.Kind)
 	}
-	head, err := kind.verify(ctx, evidence)
+	clarification, err := evidence.Clarification(ctx)
+	if err != nil {
+		return Declaration{}, fmt.Errorf("observe the clarification state: %w", err)
+	}
+	if err := clarification.fence(kind.waits, "declaring "+declared.Name); err != nil {
+		return Declaration{}, err
+	}
+	head, err := kind.verify(ctx, evidence, clarification)
 	if err != nil {
 		return Declaration{}, err
 	}
