@@ -45,6 +45,7 @@ const (
 	KindExhaustStepBudget  Kind = "exhaust_step_budget"
 	KindReview             Kind = "review"
 	KindRetry              Kind = "retry"
+	KindOutlastStop        Kind = "outlast_stop"
 )
 
 // Intent is one portable step of a scripted Turn. Action is the action of
@@ -127,6 +128,17 @@ func Retry() Intent { return Intent{Kind: KindRetry} }
 // tool call: the scripted agent runs action itself. A failing action fails
 // the prompt as a script failure, and the intents after it do not run.
 func Hook(action func(context.Context) error) Intent { return Intent{Kind: KindHook, Action: action} }
+
+// OutlastStop, as the first intent of a script, is a Turn whose stop has
+// not landed yet: the platform's cancellation of its Turn (Cancel and
+// RuntimeConfig.Cancelled) does not reach its prompt, which goes on with
+// every intent after it, as a real Turn goes on until its worker observes
+// the stop. Without it, a script honours the cancellation before its next
+// intent. Only a scenario that proves the coordinator refuses the
+// mutations of a Turn whose activation already ended uses it; a stop of
+// the Runtime Process itself (Runtime.EnsureKeyStopped, StopLiveTurn)
+// still ends the prompt.
+func OutlastStop() Intent { return Intent{Kind: KindOutlastStop} }
 
 // Finish completes the prompt; the Turn's result is its response.
 func Finish(outcome, summary string) Intent {
@@ -269,6 +281,10 @@ func (agent *Agent) Queue(profile string, intents []Intent) error {
 		terminal := false
 		switch intent.Kind {
 		case KindComment, KindOpenChangeProposal, KindPublishChanges, KindAsk, KindAssessInput, KindDeclare, KindReview, KindRetry:
+		case KindOutlastStop:
+			if index != 0 {
+				return errors.New("scriptedagent: OutlastStop is a script's first intent")
+			}
 		case KindHook:
 			if intent.Action == nil {
 				return errors.New("scriptedagent: a hook needs an action")

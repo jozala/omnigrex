@@ -122,6 +122,8 @@ func (composed *composition) compose(ports memorytarget.Ports, catalog role.Poli
 		ReviewerLogin:  func(context.Context) (string, error) { return reviewerBot, nil },
 		Deliveries:     inbox, Sessions: sessions, Turns: turns, Results: ports.Results, Route: coordinator.ResultRoute,
 		Gateway: ports.Gateway, Publications: publicationTips{}, RemoteBase: remote, Now: ports.Now,
+		// The retention duration of a Retention that a test configures.
+		ParticipantRetention: 7 * 24 * time.Hour,
 	}
 	if err := composed.restart(composed.configure); err != nil {
 		return nil, err

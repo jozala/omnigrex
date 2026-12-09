@@ -25,6 +25,9 @@ func TestQueueAcceptsOnlyScriptsEndingWithTheirOnlyFinish(t *testing.T) {
 		"no finish":           {"developer", []scriptedagent.Intent{comment}, false},
 		"finish before calls": {"developer", []scriptedagent.Intent{finish, comment, finish}, false},
 		"unknown kind":        {"developer", []scriptedagent.Intent{{Kind: "dance"}, finish}, false},
+		"outlast stop first":  {"developer", []scriptedagent.Intent{scriptedagent.OutlastStop(), comment, finish}, true},
+		"outlast stop later":  {"developer", []scriptedagent.Intent{comment, scriptedagent.OutlastStop(), finish}, false},
+		"outlast stop only":   {"developer", []scriptedagent.Intent{scriptedagent.OutlastStop()}, false},
 	} {
 		err := scriptedagent.New().Queue(tc.profile, tc.intents)
 		if (err == nil) != tc.valid {

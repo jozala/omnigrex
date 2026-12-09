@@ -69,9 +69,10 @@ type Runtime struct {
 	heads    map[execution.Key]string
 	sealed   map[execution.CaptureRequest]string
 	// live are the keys with a prompt in progress, stopped the keys whose
-	// live prompt a stop ended, and stoppedByTarget those of them that the
-	// target stopped.
-	live, stopped, stoppedByTarget map[execution.Key]bool
+	// live prompt a stop ended, stoppedByTarget those of them that the
+	// target stopped, and outlasting those whose script outlasts the
+	// platform's cancellation (OutlastStop).
+	live, stopped, stoppedByTarget, outlasting map[execution.Key]bool
 }
 
 // Runtime returns the scripted Runtime backend of this agent for one target.
@@ -86,6 +87,7 @@ func (agent *Agent) Runtime(config RuntimeConfig) (*Runtime, error) {
 	return &Runtime{
 		agent: agent, config: config, profile: profile, captures: map[execution.Key]execution.CaptureRef{},
 		heads: map[execution.Key]string{}, sealed: map[execution.CaptureRequest]string{}, live: map[execution.Key]bool{}, stopped: map[execution.Key]bool{}, stoppedByTarget: map[execution.Key]bool{},
+		outlasting: map[execution.Key]bool{},
 	}, nil
 }
 
@@ -290,15 +292,24 @@ func (runtime *Runtime) isStopped(key execution.Key) bool {
 	return runtime.stopped[key]
 }
 
-// setLive marks key's prompt as in progress or ended.
-func (runtime *Runtime) setLive(key execution.Key, live bool) {
+// setLive marks key's prompt as in progress, whose script may outlast the
+// platform's cancellation, or ended.
+func (runtime *Runtime) setLive(key execution.Key, live, outlasting bool) {
 	runtime.mutex.Lock()
 	defer runtime.mutex.Unlock()
 	if live {
 		runtime.live[key] = true
+		runtime.outlasting[key] = outlasting
 	} else {
 		delete(runtime.live, key)
+		delete(runtime.outlasting, key)
 	}
+}
+
+func (runtime *Runtime) isOutlasting(key execution.Key) bool {
+	runtime.mutex.Lock()
+	defer runtime.mutex.Unlock()
+	return runtime.outlasting[key]
 }
 
 // liveTurn is the context value through which a hook reaches the Runtime
@@ -370,8 +381,12 @@ func (connection *connection) Replay(_ context.Context, cursor agent.HistoryCurs
 func (connection *connection) SetAgentEventContext(agentevent.Context) {}
 
 // Cancel stops the live prompt, as a real backend aborts it: it performs
-// none of its remaining intents.
+// none of its remaining intents, unless its script outlasts the stop
+// (OutlastStop).
 func (connection *connection) Cancel(context.Context) error {
+	if connection.runtime.isOutlasting(connection.key) {
+		return nil
+	}
 	connection.runtime.stop(connection.key, false)
 	return nil
 }
@@ -397,14 +412,18 @@ func (connection *connection) Prompt(ctx context.Context, prompt string, _ agent
 	checkout := connection.runtime.heads[connection.key]
 	connection.runtime.mutex.Unlock()
 	scripted.recordTurn(turn, checkout)
-	connection.runtime.setLive(connection.key, true)
-	defer connection.runtime.setLive(connection.key, false)
+	outlasting := intents[0].Kind == KindOutlastStop
+	if outlasting {
+		intents = intents[1:]
+	}
+	connection.runtime.setLive(connection.key, true, outlasting)
+	defer connection.runtime.setLive(connection.key, false, false)
 	hookContext := context.WithValue(ctx, liveTurnKey{}, liveTurn{runtime: connection.runtime, key: connection.key})
 	for _, intent := range intents {
 		if connection.runtime.isStopped(connection.key) {
 			return agent.Outcome{Admitted: true, Status: agent.Unknown}, ErrStopped
 		}
-		if err := connection.cancellation(ctx); err != nil {
+		if err := connection.cancellation(ctx, outlasting); err != nil {
 			// A real backend whose prompt context is cancelled aborts the
 			// prompt and issues no further call.
 			connection.runtime.stop(connection.key, false)
@@ -443,13 +462,14 @@ func (connection *connection) Prompt(ctx context.Context, prompt string, _ agent
 
 // cancellation is the reason the live prompt must abort before its next
 // intent: its context is done, or the platform holds a cancellation
-// request for its Turn (RuntimeConfig.Cancelled).
-func (connection *connection) cancellation(ctx context.Context) error {
+// request for its Turn (RuntimeConfig.Cancelled) and its script does not
+// outlast it.
+func (connection *connection) cancellation(ctx context.Context, outlasting bool) error {
 	if ctx.Err() != nil {
 		return ErrCancelled
 	}
 	probe := connection.runtime.config.Cancelled
-	if probe == nil {
+	if probe == nil || outlasting {
 		return nil
 	}
 	cancelled, err := probe(ctx, connection.key)
