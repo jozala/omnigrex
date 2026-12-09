@@ -132,6 +132,12 @@ func (engine *engine) consumeLabel(activation repository.Activation) {
 	}
 }
 
+// consumption reports whether effect consumes the trigger label of its
+// activation (consumeLabel).
+func consumption(effect repository.Effect) bool {
+	return effect.Kind == definition.ActionLabelRemove && effect.ID == fmt.Sprintf("%s:%s:%d", effect.Activation, listConsume, 0)
+}
+
 // project requests the projection of the changed state on the Issue
 // (Q19).
 func (engine *engine) project() { requestProjection(engine.item) }
@@ -575,14 +581,16 @@ func (engine *engine) cancel() {
 
 // cancelSkips reports whether the closure of its Issue skips a PENDING
 // effect of the cancelled Attempt: one that has not taken effect and never
-// will. A stop is never skipped. Neither is an effect that may already have
-// taken effect, which runs to its end: a Turn submission whose claim still
-// holds, which the platform may yet accept, and a release of the Participant
-// retention that is claimed or was tried, which may have cancelled the
-// retention on the platform (V7 r3 P1).
+// will. A stop is never skipped, and neither is the consumption of a
+// trigger label, such as that of the ACTIVE activation, so a label that
+// requested an activation never stays on the Issue (V7 r3 P4). Nor is an
+// effect that may already have taken effect, which runs to its end: a Turn
+// submission whose claim still holds, which the platform may yet accept, and
+// a release of the Participant retention that is claimed or was tried,
+// which may have cancelled the retention on the platform (V7 r3 P1).
 func (engine *engine) cancelSkips(effect repository.Effect) bool {
 	switch {
-	case effect.State != repository.EffectPending || effect.Kind == effectStopTurn:
+	case effect.State != repository.EffectPending || effect.Kind == effectStopTurn || consumption(effect):
 		return false
 	case effect.Kind == effectSubmitTurn:
 		return !effect.ClaimedUntil.After(engine.now)
