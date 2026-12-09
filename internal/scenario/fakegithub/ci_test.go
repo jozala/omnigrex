@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
@@ -186,5 +187,97 @@ func TestBranchProtectionServesTheRequiredStatusChecks(t *testing.T) {
 	}
 	if got := len(fixture.fake.Mutations()); got != mutations {
 		t.Errorf("mutations = %d after protecting the branch, want %d", got, mutations)
+	}
+}
+
+// The fake serves commit statuses, newest first and with their links, and
+// check runs and statuses of a Pull Request's test merge commit, as the
+// real client's CI observation reads them.
+func TestCommitStatusesAndTestMergeResults(t *testing.T) {
+	fixture := newFixture(t)
+	ctx := context.Background()
+	opened, head := openPullRequest(fixture)
+	merge, err := fixture.fake.TestMergeSHA(opened.Number)
+	fixture.must(err)
+	mapping := fixture.client.VerifyCITarget(ctx, fixture.token, owner, repository, repositoryID, opened.ID, opened.Number, head, "omnigrex/issue-1", "main")
+	if mapping.State != "verified" || mapping.TestMergeSHA != merge {
+		t.Fatalf("VerifyCITarget() = %+v, want the verified test merge %s", mapping, merge)
+	}
+	link := "https://ci.example/" + strings.Repeat("x", 1500)
+	fixture.must(fixture.fake.SetCommitStatus(head, "ci/build", "pending", ""))
+	fixture.must(fixture.fake.SetCommitStatus(head, "ci/build", "failure", link))
+	fixture.must(fixture.fake.SetCheckRun(merge, "e2e", "completed", "success"))
+	observed := fixture.client.ObserveCI(ctx, fixture.token, owner, repository, head, repositoryID)
+	if observed.Availability != githubapi.CIAvailable || len(observed.Statuses) != 2 || observed.Statuses[0].State != "failure" ||
+		observed.Statuses[0].TargetURL != link || observed.Statuses[0].ID <= observed.Statuses[1].ID || len(observed.Checks) != 0 {
+		t.Fatalf("ObserveCI(head) = %+v, want its two statuses, newest first with its link", observed)
+	}
+	merged := fixture.client.ObserveCI(ctx, fixture.token, owner, repository, merge, repositoryID)
+	if merged.Availability != githubapi.CIAvailable || len(merged.Checks) != 1 || merged.Checks[0].Name != "e2e" || len(merged.Statuses) != 0 {
+		t.Fatalf("ObserveCI(test merge) = %+v, want its e2e check run", merged)
+	}
+	for name, err := range map[string]error{
+		"an unknown commit": fixture.fake.SetCommitStatus(strings.Repeat("0", 40), "ci/build", "success", ""),
+		"a blank context":   fixture.fake.SetCommitStatus(head, " ", "success", ""),
+		"an unknown state":  fixture.fake.SetCommitStatus(head, "ci/build", "neutral", ""),
+	} {
+		if err == nil {
+			t.Errorf("SetCommitStatus() with %s succeeded", name)
+		}
+	}
+}
+
+// A Pull Request can be closed, merged, retargeted, and have its head branch
+// renamed, and the real client reads each change.
+func TestPullRequestsCloseMergeRetargetAndFollowRenames(t *testing.T) {
+	ctx := context.Background()
+	read := func(fixture *fixture, number int) githubapi.PullRequest {
+		t.Helper()
+		pull, err := fixture.client.GetPullRequest(ctx, fixture.token, owner, repository, number)
+		fixture.must(err)
+		return pull
+	}
+
+	fixture := newFixture(t)
+	alice := fixture.fake.AddUser("maintainer", fakegithub.Write)
+	opened, _ := openPullRequest(fixture)
+	fixture.must(fixture.fake.ClosePullRequest(alice, opened.Number))
+	if pull := read(fixture, opened.Number); pull.State != "closed" || pull.Merged {
+		t.Errorf("closed Pull Request = %+v, want closed and not merged", pull)
+	}
+	if err := fixture.fake.ClosePullRequest(alice, opened.Number); err == nil {
+		t.Error("ClosePullRequest() of a closed Pull Request succeeded")
+	}
+
+	fixture = newFixture(t)
+	alice = fixture.fake.AddUser("maintainer", fakegithub.Write)
+	opened, head := openPullRequest(fixture)
+	base := fixture.fake.DefaultBranchHead()
+	fixture.must(fixture.fake.MergePullRequest(alice, opened.Number))
+	if pull := read(fixture, opened.Number); pull.State != "closed" || !pull.Merged {
+		t.Errorf("merged Pull Request = %+v, want closed and merged", pull)
+	}
+	if tip := fixture.fake.DefaultBranchHead(); tip == base || tip == head {
+		t.Errorf("default branch after the merge = %s, want a new commit on %s", tip, base)
+	}
+
+	fixture = newFixture(t)
+	alice = fixture.fake.AddUser("maintainer", fakegithub.Write)
+	opened, _ = openPullRequest(fixture)
+	_, err := fixture.fake.PushBranch(alice, "release", map[string]string{"RELEASE.md": "1.0\n"})
+	fixture.must(err)
+	fixture.must(fixture.fake.RetargetPullRequest(alice, opened.Number, "release"))
+	if pull := read(fixture, opened.Number); pull.State != "open" || pull.Base.Ref != "release" {
+		t.Errorf("retargeted Pull Request = %+v, want open onto release", pull)
+	}
+	fixture.must(fixture.fake.RenameBranch(alice, "omnigrex/issue-1", "renamed/issue-1"))
+	if pull := read(fixture, opened.Number); pull.State != "open" || pull.Head.Ref != "renamed/issue-1" {
+		t.Errorf("Pull Request after its head branch was renamed = %+v, want its head ref renamed/issue-1", pull)
+	}
+	if err := fixture.fake.RenameBranch(alice, "main", "trunk"); err == nil {
+		t.Error("RenameBranch() of the default branch succeeded")
+	}
+	if err := fixture.fake.RetargetPullRequest(alice, opened.Number, "missing"); err == nil {
+		t.Error("RetargetPullRequest() onto a missing branch succeeded")
 	}
 }

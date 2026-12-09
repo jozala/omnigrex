@@ -386,6 +386,62 @@ func (run *Run) SetCheckRun(headSHA, name, status, conclusion string) {
 	}
 }
 
+// Now is the scenario clock's current time.
+func (run *Run) Now() time.Time { return run.clock.Now() }
+
+// ClosePullRequest closes the open Pull Request number as user.
+func (run *Run) ClosePullRequest(user fakegithub.User, number int) {
+	run.t.Helper()
+	if err := run.github.ClosePullRequest(user, number); err != nil {
+		run.t.Fatalf("scenario: close Pull Request: %v", err)
+	}
+}
+
+// MergePullRequest merges the open Pull Request number as user.
+func (run *Run) MergePullRequest(user fakegithub.User, number int) {
+	run.t.Helper()
+	if err := run.github.MergePullRequest(user, number); err != nil {
+		run.t.Fatalf("scenario: merge Pull Request: %v", err)
+	}
+}
+
+// RetargetPullRequest changes the base branch of the open Pull Request
+// number to base as user.
+func (run *Run) RetargetPullRequest(user fakegithub.User, number int, base string) {
+	run.t.Helper()
+	if err := run.github.RetargetPullRequest(user, number, base); err != nil {
+		run.t.Fatalf("scenario: retarget Pull Request: %v", err)
+	}
+}
+
+// RenameBranch renames the branch from to to as user.
+func (run *Run) RenameBranch(user fakegithub.User, from, to string) {
+	run.t.Helper()
+	if err := run.github.RenameBranch(user, from, to); err != nil {
+		run.t.Fatalf("scenario: rename branch: %v", err)
+	}
+}
+
+// TestMergeSHA returns the test merge commit of the open Pull Request
+// number.
+func (run *Run) TestMergeSHA(number int) string {
+	run.t.Helper()
+	sha, err := run.github.TestMergeSHA(number)
+	if err != nil {
+		run.t.Fatalf("scenario: test merge: %v", err)
+	}
+	return sha
+}
+
+// SetCommitStatus reports a commit status of context on commit sha as the CI
+// bot, with an optional link.
+func (run *Run) SetCommitStatus(sha, context, state, targetURL string) {
+	run.t.Helper()
+	if err := run.github.SetCommitStatus(sha, context, state, targetURL); err != nil {
+		run.t.Fatalf("scenario: set commit status: %v", err)
+	}
+}
+
 // ProtectBranch protects branch with exactly the required status checks.
 func (run *Run) ProtectBranch(branch string, required ...fakegithub.RequiredCheck) {
 	run.t.Helper()

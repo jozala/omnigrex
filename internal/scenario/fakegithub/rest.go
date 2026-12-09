@@ -216,11 +216,7 @@ func (server *Server) route(call *request, rest []string) (int, any, *apiError) 
 	case len(rest) == 3 && rest[0] == "commits" && rest[2] == "check-runs" && get:
 		return server.listCheckRuns(rest[1])
 	case len(rest) == 3 && rest[0] == "commits" && rest[2] == "statuses" && get:
-		// The repository's CI reports check runs only, never commit statuses.
-		if server.resolveRef(rest[1]) == "" {
-			return 0, nil, failure(http.StatusNotFound, "No commit found for SHA: %s", rest[1])
-		}
-		return ok([]any{})
+		return server.listStatuses(rest[1])
 	case len(rest) == 3 && rest[0] == "git" && rest[1] == "commits" && get:
 		object, found := server.gitCommit(rest[2])
 		if !found {

@@ -212,6 +212,7 @@ type pullRequest struct {
 	headRef, headSHA string
 	baseRef, baseSHA string
 	reviews          []*review
+	merged           bool
 }
 
 // item is an Issue or, with pull set, a Pull Request.
@@ -265,6 +266,7 @@ type Server struct {
 	// branches by name.
 	protections map[string][]RequiredCheck
 	checkRuns   []*checkRun
+	statuses    []*commitStatus
 	mutations   []Mutation
 	deliveries  []Delivery
 	delivered   int
@@ -556,7 +558,7 @@ func (server *Server) SubmitReview(user User, number int, event githubapi.Review
 func (server *Server) SetCheckRun(headSHA, name, status, conclusion string) error {
 	server.mutex.Lock()
 	defer server.mutex.Unlock()
-	if server.commits[headSHA] == nil {
+	if _, merge := server.merges[headSHA]; server.commits[headSHA] == nil && !merge {
 		return fmt.Errorf("fakegithub: unknown commit %q", headSHA)
 	}
 	if strings.TrimSpace(name) == "" {
