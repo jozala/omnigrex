@@ -53,8 +53,14 @@ package configurabletarget_test
 //     the snapshot of the default branch's Definition at that time (Q8). The
 //     Developer App removes omnigrex:run (consumed). The interrupted
 //     activation is the one the Handoff names, or, for LIMIT_EXHAUSTED, the
-//     refused Stage's. omnigrex:run is ignored, with no effect at all, while
-//     the Attempt is ACTIVE, waiting or not, and once it is COMPLETED.
+//     refused Stage's. While the Attempt is ACTIVE, waiting or not, and once
+//     it is COMPLETED, an authorized omnigrex:run has no effect but its
+//     consumption: the Developer App removes it, so no later Human Handoff
+//     resumes from a stale label (decision 1 of the V5 tests).
+//   - After the Work Item's Participant retention was collected, a resume
+//     gives the Participant a new identity with a fresh Agent Session, and
+//     the resumed Turn receives the Human Handoff record and the Change
+//     Proposal as inputs (decision 8 of the V5 tests).
 //   - A new Attempt removes every Omnigrex label the previous Attempt
 //     projected, under the names the previous Attempt's snapshot and
 //     settings gave them, and projects its own (V3 carry-over 3).
@@ -631,10 +637,10 @@ func TestATriggerLabelIsEdgeTriggeredAndConsumed(t *testing.T) {
 
 // omnigrex:run resumes only a Work Item in Human Handoff, and only for an
 // actor with write permission or above, closing the legacy actor-check gap
-// (DIVERGENCES entry 3): a read-only collaborator's omnigrex:run is ignored
-// and stays; the maintainer's resumes the interrupted development activation
-// in Attempt 2, on the developer Participant, and is consumed. On a COMPLETED
-// Work Item omnigrex:run has no effect at all.
+// (DIVERGENCES entry 3): a read-only collaborator's omnigrex:run has no
+// effect at all and stays (Q16); the maintainer's resumes the interrupted
+// development activation in Attempt 2, on the developer Participant, and is
+// consumed.
 func TestTheResumeLabelResumesTheHandoffForAnAuthorizedActor(t *testing.T) {
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5ResumeWorkflow)
@@ -642,6 +648,9 @@ func TestTheResumeLabelResumesTheHandoffForAnAuthorizedActor(t *testing.T) {
 		handOffDevelopment(t, run, maintainer, issue, read)
 
 		wantNothingMoreFrom(t, run, read, "a read-only omnigrex:run", func() { run.AddLabel(reader, issue, legacyStartLabel) })
+		if labels := issueLabelsOf(run); !slices.Contains(labels, legacyStartLabel) {
+			t.Errorf("Issue labels = %q, want the unauthorized omnigrex:run left alone", labels)
+		}
 		run.RemoveLabel(maintainer, issue, legacyStartLabel)
 		run.Step()
 
@@ -664,52 +673,108 @@ func TestTheResumeLabelResumesTheHandoffForAnAuthorizedActor(t *testing.T) {
 		if labels := issueLabelsOf(run); !slices.Equal(labels, []string{completedLabel, bindingLabelX}) {
 			t.Errorf("Issue labels = %q, want COMPLETED and the binding label: omnigrex:run consumed, the Human Handoff label gone", labels)
 		}
-
-		wantNothingMoreFrom(t, run, read, "omnigrex:run on a COMPLETED Work Item", func() { run.AddLabel(maintainer, issue, legacyStartLabel) })
-		if labels := issueLabelsOf(run); !slices.Contains(labels, legacyStartLabel) {
-			t.Errorf("Issue labels = %q, want the ignored omnigrex:run left alone", labels)
-		}
 	})
 }
 
-// omnigrex:run is only for Human Handoff (recommended answer to the V6
-// interplay question): on an ACTIVE Attempt it has no effect, whether its
-// activation runs a Turn or waits for an answer, and the wait stays
+// resumeRemovals counts the Developer App's removals of omnigrex:run.
+func resumeRemovals(run *scenario.Run) int {
+	removals := 0
+	for _, mutation := range run.Effects().Mutations {
+		if mutation.Actor == developerBot && mutation.Method == http.MethodDelete && strings.HasSuffix(mutation.Path, "/labels/"+legacyStartLabel) {
+			removals++
+		}
+	}
+	return removals
+}
+
+// wantOnlyConsumed checks that the omnigrex:run that act adds has no effect
+// but its consumption (decision 1 of the V5 tests): no Turn, the Work Item's
+// Attempts and activations as before, and the Developer App's one removal
+// of the label as the only Omnigrex mutation.
+func wantOnlyConsumed(t *testing.T, run *scenario.Run, read workItemReader, what string, act func()) {
+	t.Helper()
+	admissions, mutations, removals, before := len(run.Effects().Admissions), appMutations(run), resumeRemovals(run), mustRead(t, read)
+	act()
+	run.Step()
+	settle(run)
+	if got := len(run.Effects().Admissions); got != admissions {
+		t.Errorf("%s: admissions grew from %d to %d, want no Turn", what, admissions, got)
+	}
+	if got, removed := appMutations(run), resumeRemovals(run); removed != removals+1 || got != mutations+1 {
+		t.Errorf("%s: App mutations grew from %d to %d with %d removals of omnigrex:run, want only the label's removal", what, mutations, got, removed-removals)
+	}
+	if labels := issueLabelsOf(run); slices.Contains(labels, legacyStartLabel) {
+		t.Errorf("%s: Issue labels = %q, want omnigrex:run consumed", what, labels)
+	}
+	after := mustRead(t, read)
+	if len(after.Attempts) != len(before.Attempts) {
+		t.Fatalf("%s: Attempts %+v, want them as before %+v", what, after.Attempts, before.Attempts)
+	}
+	for index, attempt := range after.Attempts {
+		if attempt.State != before.Attempts[index].State || len(attempt.Activations) != len(before.Attempts[index].Activations) {
+			t.Errorf("%s: Attempt %+v, want it as before %+v", what, attempt, before.Attempts[index])
+		}
+	}
+}
+
+// v5ClarifyingResume is v5ResumeWorkflow whose development may wait for an
+// answer (V6).
+var v5ClarifyingResume = v5ResumeWorkflow + "      needs_input:\n        kind: needs_human_input\n"
+
+// omnigrex:run is only for Human Handoff (decision 1 of the V5 tests): on an
+// ACTIVE Attempt, whether its activation runs a Turn or waits for an answer,
+// and on a COMPLETED one, it has no effect but its consumption, so no later
+// Human Handoff resumes from a stale label. The wait stays open and
 // answerable.
-func TestTheResumeLabelIsIgnoredOnAnActiveAttempt(t *testing.T) {
+func TestTheResumeLabelOutsideHumanHandoffIsOnlyConsumed(t *testing.T) {
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
-		var during int
+		run, maintainer, issue, read := v5Run(t, target, v5ClarifyingResume)
+		var during []string
+		removalsDuring := 0
 		run.Script(baseline.Developer,
 			meanwhile(run, func() { run.AddLabel(maintainer, issue, legacyStartLabel) }),
-			scriptedagent.Hook(func(context.Context) error { during = appMutations(run); return nil }),
+			scriptedagent.Hook(func(context.Context) error {
+				during, removalsDuring = issueLabelsOf(run), resumeRemovals(run)
+				return nil
+			}),
 			scriptedagent.Finish(baseline.OutcomeNeedsInput, baseline.Question))
 		run.AddLabel(maintainer, issue, bindingLabelX)
 		run.Step()
-		if item := mustRead(t, read); len(item.Attempts) != 1 || len(item.Attempts[0].Activations) != 1 {
-			t.Fatalf("Attempts = %+v, want one Attempt with the development activation only", item.Attempts)
+		if item := mustRead(t, read); len(item.Attempts) != 1 || len(item.Attempts[0].Activations) != 1 || len(item.Waits) != 1 || !item.Waits[0].Open() {
+			t.Fatalf("Work Item = %+v, want one Attempt whose development activation waits", item)
 		}
-		if during != 1 {
-			t.Errorf("App mutations while development ran = %d, want only its status label: omnigrex:run on a running activation has no effect", during)
+		if slices.Contains(during, legacyStartLabel) || removalsDuring != 1 {
+			t.Errorf("Issue labels while development ran = %q after %d removals, want omnigrex:run consumed once", during, removalsDuring)
 		}
-		run.RemoveLabel(maintainer, issue, legacyStartLabel)
-		run.Step()
+		if stages := admittedStages(run); !slices.Equal(stages, []string{"development"}) {
+			t.Errorf("admitted Stages = %q, want development only", stages)
+		}
 
-		wantNothingMoreFrom(t, run, read, "omnigrex:run while development waits", func() { run.AddLabel(maintainer, issue, legacyStartLabel) })
-		if labels := issueLabelsOf(run); !slices.Contains(labels, waitingLabel) || !slices.Contains(labels, legacyStartLabel) {
-			t.Errorf("Issue labels = %q, want the wait projected and omnigrex:run left alone", labels)
+		wantOnlyConsumed(t, run, read, "omnigrex:run while development waits", func() { run.AddLabel(maintainer, issue, legacyStartLabel) })
+		if item := mustRead(t, read); len(item.Waits) != 1 || !item.Waits[0].Open() {
+			t.Fatalf("Waits = %+v, want development's wait still open", item.Waits)
+		}
+		if labels := issueLabelsOf(run); !slices.Contains(labels, waitingLabel) {
+			t.Errorf("Issue labels = %q, want the wait still projected", labels)
 		}
 
 		run.Script(baseline.Developer,
 			scriptedagent.AssessInput("The maintainer chose English."),
 			scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting requested in the Issue."),
 			scriptedagent.Finish(baseline.OutcomePublished, "Added the English greeting."))
-		scriptApproval(run)
 		run.Comment(maintainer, issue, baseline.Answer)
 		run.Step()
 		settle(run)
-		if stages := admittedStages(run); !slices.Equal(stages, []string{"development", "development", "review"}) {
-			t.Errorf("admitted Stages = %q, want the answered development continued, then review", stages)
+		if stages := admittedStages(run); !slices.Equal(stages, []string{"development", "development"}) {
+			t.Errorf("admitted Stages = %q, want the answered development continued", stages)
+		}
+		if item := mustRead(t, read); item.Attempts[0].State != repository.AttemptCompleted {
+			t.Fatalf("Attempt = %+v, want COMPLETED", item.Attempts[0])
+		}
+
+		wantOnlyConsumed(t, run, read, "omnigrex:run on a COMPLETED Work Item", func() { run.AddLabel(maintainer, issue, legacyStartLabel) })
+		if labels := issueLabelsOf(run); !slices.Equal(labels, []string{completedLabel, bindingLabelX}) {
+			t.Errorf("Issue labels = %q, want COMPLETED and the binding label only", labels)
 		}
 	})
 }
