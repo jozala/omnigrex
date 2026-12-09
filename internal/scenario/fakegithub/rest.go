@@ -447,7 +447,7 @@ func (server *Server) listPullRequests(query url.Values) (int, any, *apiError) {
 			head != "" && head != server.owner+":"+found.pull.headRef || base != "" && base != found.pull.baseRef {
 			continue
 		}
-		pulls = append(pulls, server.pullRequestPayload(found))
+		pulls = append(pulls, server.pullRequestSimplePayload(found))
 	}
 	return ok(pulls)
 }

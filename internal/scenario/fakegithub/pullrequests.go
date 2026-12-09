@@ -56,7 +56,7 @@ func (server *Server) MergePullRequest(user User, number int) error {
 	merged := server.recordCommit(server.branches[target.pull.baseRef], server.commits[target.pull.headSHA].files)
 	server.logMutation(actor, http.MethodPut, server.repositoryPath(fmt.Sprintf("/pulls/%d/merge", number)), map[string]string{"sha": target.pull.headSHA})
 	server.advanceBranch(actor, target.pull.baseRef, merged)
-	target.pull.merged = true
+	target.pull.merged, target.pull.mergedAt = true, server.now()
 	server.setState(actor, target, "closed")
 	return nil
 }

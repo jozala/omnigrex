@@ -234,6 +234,7 @@ type pullRequest struct {
 	baseRef, baseSHA string
 	reviews          []*review
 	merged           bool
+	mergedAt         time.Time
 }
 
 // item is an Issue or, with pull set, a Pull Request.

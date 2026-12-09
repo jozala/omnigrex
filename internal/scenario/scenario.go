@@ -347,6 +347,18 @@ func (run *Run) CommitDefaultBranch(user fakegithub.User, files map[string]strin
 	return sha
 }
 
+// RemoveDefaultBranchFiles pushes a commit that removes the files at paths
+// from the default branch as user, such as a Workflow Definition, and
+// returns its SHA.
+func (run *Run) RemoveDefaultBranchFiles(user fakegithub.User, paths ...string) string {
+	run.t.Helper()
+	sha, err := run.github.RemoveDefaultBranchFiles(user, paths...)
+	if err != nil {
+		run.t.Fatalf("scenario: remove files from the default branch: %v", err)
+	}
+	return sha
+}
+
 // PushBranch pushes a commit that writes files onto branch as user and
 // returns its SHA.
 func (run *Run) PushBranch(user fakegithub.User, branch string, files map[string]string) string {
@@ -478,6 +490,10 @@ func (run *Run) AgentCalls() []scriptedagent.Call { return run.agent.Calls() }
 // AgentTurns returns every Turn the scripted agent was prompted for, with
 // its Agent Profile and exact prompt, in order.
 func (run *Run) AgentTurns() []scriptedagent.Turn { return run.agent.Turns() }
+
+// AgentCheckouts returns the revision that the workspace of every Turn of
+// AgentTurns checked out, in the same order.
+func (run *Run) AgentCheckouts() []string { return run.agent.Checkouts() }
 
 // AgentResults returns the text of the gateway's answer to every tool call
 // of AgentCalls, in the same order.
