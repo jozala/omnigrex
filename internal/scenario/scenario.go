@@ -435,6 +435,15 @@ func (run *Run) ClosePullRequest(user fakegithub.User, number int) {
 	}
 }
 
+// ReopenPullRequest reopens the Pull Request number as user, which was
+// closed without being merged.
+func (run *Run) ReopenPullRequest(user fakegithub.User, number int) {
+	run.t.Helper()
+	if err := run.github.ReopenPullRequest(user, number); err != nil {
+		run.t.Fatalf("scenario: reopen Pull Request: %v", err)
+	}
+}
+
 // MergePullRequest merges the open Pull Request number as user.
 func (run *Run) MergePullRequest(user fakegithub.User, number int) {
 	run.t.Helper()

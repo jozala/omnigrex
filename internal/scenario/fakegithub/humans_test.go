@@ -91,4 +91,26 @@ func TestAHumanOpensAndClosesAPullRequest(t *testing.T) {
 	if !closed {
 		t.Error("no pull_request.closed delivery")
 	}
+
+	fixture.must(fixture.fake.ReopenPullRequest(writer, number))
+	if err := fixture.fake.ReopenPullRequest(writer, number); err == nil {
+		t.Error("ReopenPullRequest() of an open Pull Request succeeded")
+	}
+	pull, err = fixture.client.GetPullRequest(context.Background(), fixture.token, owner, repository, number)
+	fixture.must(err)
+	if pull.State != "open" {
+		t.Errorf("reopened Pull Request state = %q, want open", pull.State)
+	}
+	fixture.deliver()
+	reopened := false
+	for _, delivery := range fixture.inbox.deliveries {
+		reopened = reopened || delivery.EventName == "pull_request" && delivery.Action == "reopened"
+	}
+	if !reopened {
+		t.Error("no pull_request.reopened delivery")
+	}
+	fixture.must(fixture.fake.MergePullRequest(writer, number))
+	if err := fixture.fake.ReopenPullRequest(writer, number); err == nil {
+		t.Error("ReopenPullRequest() of a merged Pull Request succeeded")
+	}
 }
