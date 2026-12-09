@@ -42,7 +42,9 @@ type CheckSelection struct {
 
 // CheckSelector selects a check run or commit status context by Name.
 // Source is CheckSourceRun, CheckSourceStatus, or "" for either, and AppID
-// names the producing GitHub App, or is 0 for any App.
+// names the producing GitHub App, or is 0 for any App. A commit status has
+// no App identity, so a selector with an AppID selects check runs only and
+// never names CheckSourceStatus (legacy reviewpolicy.Validate).
 type CheckSelector struct {
 	Name, Source string
 	AppID        int64
@@ -93,7 +95,7 @@ func init() {
 					"type":        "string", "enum": []any{CheckSourceRun, CheckSourceStatus},
 				},
 				"app_id": map[string]any{
-					"description": "The ID of the GitHub App that produces the check; any App without it.",
+					"description": "The ID of the GitHub App that produces the check run; any App without it. A selector with it matches check runs only, and its source cannot be status.",
 					"type":        "integer", "minimum": 1,
 				},
 			}, "name")
@@ -155,6 +157,11 @@ func init() {
 		validate: func(stage Stage) error {
 			if stage.deadline < MinChecksDeadline || stage.deadline > MaxChecksDeadline || stage.deadline%time.Second != 0 {
 				return fmt.Errorf("Stage %s: the deadline %s is not whole seconds from %s to %s", stage.name, stage.deadline, MinChecksDeadline, MaxChecksDeadline)
+			}
+			for _, check := range stage.checks.Checks {
+				if check.AppID != 0 && check.Source == CheckSourceStatus {
+					return fmt.Errorf("Stage %s: check %s selects a commit status of App %d, but a commit status has no App", stage.name, check.Name, check.AppID)
+				}
 			}
 			return nil
 		},
