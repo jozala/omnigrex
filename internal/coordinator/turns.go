@@ -334,17 +334,27 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, credential strin
 	if triggered {
 		turn.Event = &TurnEvent{Name: event.Name, SourceStage: event.SourceStage, Revision: event.Revision, Payload: event.Payload}
 	}
-	if triggered && event.Revision != "" && len(state.item.ChangeProposal) != 0 {
+	if len(state.item.ChangeProposal) != 0 {
 		association, err := completestage.DecodePullRequest(state.item.ChangeProposal)
 		if err != nil {
 			return err
 		}
-		if _, err := coordinator.changeProposal(ctx, credential, turn.Repository, association.ID, association.Number); errors.Is(err, errChangeProposalReplaced) {
+		pullRequest, err := coordinator.changeProposal(ctx, credential, turn.Repository, association.ID, association.Number)
+		if errors.Is(err, errChangeProposalReplaced) {
 			return fmt.Errorf("%w: %w", errPermanent, err)
 		} else if err != nil {
 			return err
 		}
-		turn.ChangeProposal = &TurnChangeProposal{ID: association.ID, Number: association.Number, Head: event.Revision}
+		switch {
+		case triggered && event.Revision != "":
+			turn.ChangeProposal = &TurnChangeProposal{ID: association.ID, Number: association.Number, Head: event.Revision}
+		case pullRequest.State == "open":
+			// An event without a revision, such as workflow.started of a
+			// later Attempt, carries no head: the Turn works on the Work
+			// Item's open Change Proposal at the head it has now, so that
+			// it publishes onto that Pull Request's branch.
+			turn.ChangeProposal = &TurnChangeProposal{ID: association.ID, Number: association.Number, Head: pullRequest.Head.SHA}
+		}
 	}
 	for _, input := range turn.Inputs {
 		switch {
