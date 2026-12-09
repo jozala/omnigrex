@@ -20,8 +20,8 @@ var triggerCommandName = regexp.MustCompile(TriggerCommandPattern)
 // names.
 var collaborationCommands = []string{"amend", "answer", "steer"}
 
-// commandPrefix starts every Omnigrex command line.
-const commandPrefix = "/omnigrex "
+// commandWord starts every Omnigrex command line.
+const commandWord = "/omnigrex"
 
 // CollaborationCommand reports whether name is a clarification command of
 // decision 0062.
@@ -35,18 +35,19 @@ func ValidTriggerCommand(name string) bool {
 }
 
 // TriggerCommand returns the trigger command of an Issue comment body: its
-// first nonblank line, unindented as code, trimmed, is exactly "/omnigrex
-// <name>" with a trigger command name. The rest of the body is free text.
+// first nonblank line, unindented as code, is exactly the words
+// "/omnigrex <name>" with a trigger command name, however many spaces
+// separate them. The rest of the body is free text.
 func TriggerCommand(body string) (string, bool) {
 	line, found := firstNonblankLine(body)
 	if !found || strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t") {
 		return "", false
 	}
-	name, command := strings.CutPrefix(strings.TrimSpace(line), commandPrefix)
-	if !command || !ValidTriggerCommand(name) {
+	words := strings.Fields(line)
+	if len(words) != 2 || words[0] != commandWord || !ValidTriggerCommand(words[1]) {
 		return "", false
 	}
-	return name, true
+	return words[1], true
 }
 
 func firstNonblankLine(body string) (string, bool) {
