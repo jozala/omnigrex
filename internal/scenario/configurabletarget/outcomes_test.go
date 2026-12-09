@@ -40,6 +40,9 @@ type recordedWorkItems struct {
 	mutex   sync.Mutex
 	created []string
 	fences  []execution.TurnAuthority
+	// checks counts the outcomes of github_checks activations that Saves
+	// recorded.
+	checks int
 }
 
 func (items *recordedWorkItems) Create(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {
@@ -56,7 +59,53 @@ func (items *recordedWorkItems) Save(ctx context.Context, item repository.WorkIt
 	if items.declares(ctx, item) {
 		items.t.Errorf("an unfenced Save recorded a declaration on Work Item %s; only the declaring execution's fenced write may (C2)", item.ID)
 	}
+	items.recordsChecksOutcomes(ctx, item)
 	return items.WorkItems.Save(ctx, item)
+}
+
+// recordsChecksOutcomes checks the outcomes of github_checks activations
+// that item records and the stored Work Item lacks (V4 round 1, N4). Such
+// an outcome is no declaration: the coordinator decides it from its own read
+// of the checks, with no Turn whose execution could fence the write (Q10).
+// It is recorded instead under the claim of the activation's poll, which
+// the stored activation holds, with the checks operation of the activation.
+func (items *recordedWorkItems) recordsChecksOutcomes(ctx context.Context, item repository.WorkItem) {
+	stored, err := items.WorkItems.Get(ctx, item.ID)
+	if err != nil {
+		return
+	}
+	held := map[string]*repository.ChecksEvaluation{}
+	recorded := map[string]bool{}
+	for _, attempt := range stored.Attempts {
+		for _, activation := range attempt.Activations {
+			held[activation.ID], recorded[activation.ID] = activation.Checks, activation.Outcome != ""
+		}
+	}
+	for _, attempt := range item.Attempts {
+		for _, activation := range attempt.Activations {
+			if activation.Checks == nil || activation.Outcome == "" || recorded[activation.ID] {
+				continue
+			}
+			items.mutex.Lock()
+			items.checks++
+			items.mutex.Unlock()
+			if activation.OutcomeOperation != "checks-"+activation.ID {
+				items.t.Errorf("the outcome %s of github_checks activation %s was recorded under operation %q, want checks-%s",
+					activation.Outcome, activation.ID, activation.OutcomeOperation, activation.ID)
+			}
+			if claim := held[activation.ID]; claim == nil || claim.ClaimedUntil.IsZero() {
+				items.t.Errorf("the outcome %s of github_checks activation %s was recorded without the claim of its poll", activation.Outcome, activation.ID)
+			}
+		}
+	}
+}
+
+// checksOutcomes returns how many outcomes of github_checks activations
+// Saves recorded.
+func (items *recordedWorkItems) checksOutcomes() int {
+	items.mutex.Lock()
+	defer items.mutex.Unlock()
+	return items.checks
 }
 
 func (items *recordedWorkItems) SaveFenced(ctx context.Context, item repository.WorkItem, fence execution.AuthorityFence) (repository.WorkItem, error) {
@@ -69,9 +118,8 @@ func (items *recordedWorkItems) SaveFenced(ctx context.Context, item repository.
 }
 
 // declares reports whether item records a declaration that the stored Work
-// Item lacks. The outcome of a github_checks activation is no declaration:
-// the coordinator decides it from its own read of the checks, with no Turn
-// whose execution could fence the write (V4, Q10).
+// Item lacks. The outcome of a github_checks activation is no declaration;
+// recordsChecksOutcomes checks how it is recorded.
 func (items *recordedWorkItems) declares(ctx context.Context, item repository.WorkItem) bool {
 	stored, err := items.WorkItems.Get(ctx, item.ID)
 	if err != nil {

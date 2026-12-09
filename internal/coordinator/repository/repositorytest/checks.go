@@ -167,6 +167,21 @@ func RunChecksEvaluation(t *testing.T, binding Binding) {
 			t.Errorf("Get() = (%+v, %v), want the CHECKS_TIMED_OUT handoff", got.Attempts, err)
 		}
 	})
+	// V4 round 1, decision D1: a checks activation whose Change Proposal
+	// was closed, merged, retargeted, or whose head branch changed hands
+	// its Attempt off with cause CHANGE_PROPOSAL_CHANGED.
+	t.Run("SaveStoresAChangeProposalChangedHandoff", func(t *testing.T) {
+		repositories := open(t)
+		item := checksActivation(repositories, t, create(t, repositories, "work-item-1"))
+		item.Attempts[0].Activations[1].State = repository.ActivationEnded
+		item.Attempts[0].State = repository.AttemptHumanHandoff
+		item.Attempts[0].Handoff = &repository.Handoff{Cause: repository.HandoffCause("CHANGE_PROPOSAL_CHANGED"), Activation: item.Attempts[0].Activations[1].ID, Detail: "Pull Request #2 was closed."}
+		saved(t, repositories, item)
+		got, err := repositories.WorkItems.Get(t.Context(), item.ID)
+		if err != nil || got.Attempts[0].Handoff == nil || got.Attempts[0].Handoff.Cause != "CHANGE_PROPOSAL_CHANGED" {
+			t.Errorf("Get() = (%+v, %v), want the CHANGE_PROPOSAL_CHANGED handoff", got.Attempts, err)
+		}
+	})
 	for _, tc := range []struct {
 		name   string
 		start  func(repository.Repositories, *testing.T, repository.WorkItem) repository.WorkItem
