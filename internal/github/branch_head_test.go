@@ -21,6 +21,8 @@ func TestAPIClientResolvesABranchHead(t *testing.T) {
 			_, _ = fmt.Fprintf(writer, `{"name":"omnigrex/issue-7","commit":{"sha":%q}}`, head)
 		case "/repos/acme/widgets/branches/omnigrex%2Fissue-8":
 			_, _ = fmt.Fprintf(writer, `{"name":"omnigrex/issue-9","commit":{"sha":%q}}`, head)
+		case "/repos/acme/widgets/branches/omnigrex%2Fissue-10":
+			_, _ = fmt.Fprint(writer, `{"name":"omnigrex/issue-10","commit":{"sha":"main"}}`)
 		default:
 			writer.WriteHeader(http.StatusNotFound)
 			_, _ = fmt.Fprint(writer, `{"message":"Branch not found"}`)
@@ -41,8 +43,12 @@ func TestAPIClientResolvesABranchHead(t *testing.T) {
 	if !errors.As(err, &apiError) || apiError.StatusCode != http.StatusNotFound {
 		t.Errorf("ResolveBranchHead of a missing branch: error = %v, want a 404 APIError", err)
 	}
-	if _, err := client.ResolveBranchHead(context.Background(), "installation-token", "acme", "widgets", "omnigrex/issue-8"); !errors.Is(err, githubapi.ErrInvalidAPIResponse) {
-		t.Errorf("ResolveBranchHead of a response naming another branch: error = %v, want ErrInvalidAPIResponse", err)
+	// GitHub redirects a renamed branch to its new name (V5 r3 N5).
+	if _, err := client.ResolveBranchHead(context.Background(), "installation-token", "acme", "widgets", "omnigrex/issue-8"); !errors.Is(err, githubapi.ErrBranchRenamed) {
+		t.Errorf("ResolveBranchHead of a response naming another branch: error = %v, want ErrBranchRenamed", err)
+	}
+	if _, err := client.ResolveBranchHead(context.Background(), "installation-token", "acme", "widgets", "omnigrex/issue-10"); !errors.Is(err, githubapi.ErrInvalidAPIResponse) {
+		t.Errorf("ResolveBranchHead of a response without a commit SHA: error = %v, want ErrInvalidAPIResponse", err)
 	}
 	if _, err := client.ResolveBranchHead(context.Background(), "installation-token", "acme", "widgets", "bad..ref"); !errors.Is(err, githubapi.ErrInvalidBranch) {
 		t.Errorf("ResolveBranchHead of an invalid branch name: error = %v, want ErrInvalidBranch", err)

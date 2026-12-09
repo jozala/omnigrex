@@ -23,6 +23,7 @@ var (
 	ErrInvalidCommitSHA      = errors.New("invalid Git commit SHA")
 	ErrInvalidRepositoryPath = errors.New("invalid repository file path")
 	ErrInvalidBranch         = errors.New("invalid Git branch name")
+	ErrBranchRenamed         = errors.New("the Git branch was renamed")
 )
 
 // DefaultBranch identifies the repository's current default branch and exact head commit.
@@ -65,7 +66,8 @@ func (client *APIClient) ResolveDefaultBranch(ctx context.Context, installationT
 }
 
 // ResolveBranchHead returns the commit SHA at the head of branch. A branch
-// that does not exist is an APIError with status 404.
+// that does not exist is an APIError with status 404, and one that was
+// renamed, which GitHub redirects to its new name, is ErrBranchRenamed.
 func (client *APIClient) ResolveBranchHead(ctx context.Context, installationToken, owner, repository, branch string) (string, error) {
 	if err := validateRepository(owner, repository); err != nil {
 		return "", err
@@ -80,8 +82,16 @@ func (client *APIClient) ResolveBranchHead(ctx context.Context, installationToke
 		} `json:"commit"`
 	}
 	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repository) + "/branches/" + url.PathEscape(branch)
-	if err := client.doJSON(ctx, http.MethodGet, path, installationToken, nil, &observed); err != nil {
+	err := client.doJSON(ctx, http.MethodGet, path, installationToken, nil, &observed)
+	var apiError *APIError
+	if errors.As(err, &apiError) && apiError.StatusCode == http.StatusMovedPermanently {
+		return "", fmt.Errorf("%w: %s", ErrBranchRenamed, branch)
+	}
+	if err != nil {
 		return "", err
+	}
+	if observed.Name != branch && validGitRefName(observed.Name) {
+		return "", fmt.Errorf("%w: %s is now %s", ErrBranchRenamed, branch, observed.Name)
 	}
 	if observed.Name != branch || !validCommitSHA(observed.Commit.SHA) {
 		return "", fmt.Errorf("%w: branch head is invalid", ErrInvalidAPIResponse)
