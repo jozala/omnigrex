@@ -59,6 +59,7 @@ See [configuration examples](../repository-owners/configure-agents.md).
 | `labels.human_handoff` | Optional label name of 1 to 50 characters that marks an Attempt in Human Handoff on the Issue; the default is `omnigrex:human-handoff` |
 
 An invalid file rejects the binding like an invalid Workflow Definition, and unknown fields are rejected.
+Omnigrex manages both labels in every state of the latest Attempt: the Issue has the completed label only while that Attempt is completed and the Human Handoff label only while it is in Human Handoff, so Omnigrex removes either one, whoever added it, at any other time.
 
 `labels.completed` and `labels.human_handoff` never name another label that Omnigrex owns: a binding label `omnigrex:workflow:<name>`, `omnigrex:run`, `omnigrex:plan`, or the other projected label, renamed or by default.
 No Workflow Definition names a label that Omnigrex owns as a Stage `status_label` or in a `github_label_add` or `github_label_remove` action, hooks included: a binding label, `omnigrex:completed`, `omnigrex:human-handoff`, `omnigrex:run`, `omnigrex:plan`, or the COMPLETED or Human Handoff label that this file names.

@@ -102,13 +102,14 @@ func (coordinator *Coordinator) finishProjection(ctx context.Context, workItem s
 }
 
 // projectWorkItem projects the Work Item's latest Attempt on its Issue,
-// level-based (Q19, decision 0069): while a Stage with a status label is
-// active, the Issue has that label and no other Stage status label of the
-// Definition, whoever added it; with no active Stage it has none; once the
-// Attempt is COMPLETED it has the COMPLETED label (Q28), and once it is in
-// Human Handoff the Human Handoff label (Q12), of the repository's GitHub
-// settings at the Attempt's commit. Labels are matched as GitHub names
-// them, in any case.
+// level-based (Q19, decision 0069), in every state of the Attempt: while a
+// Stage with a status label is active, the Issue has that label and no
+// other Stage status label of the Definition, whoever added it; with no
+// active Stage it has none; it has the COMPLETED label (Q28) only once the
+// Attempt is COMPLETED and the Human Handoff label (Q12) only once it is in
+// Human Handoff, of the repository's GitHub settings at the Attempt's
+// commit, so a later Attempt clears the label of an earlier one and the two
+// never coexist. Labels are matched as GitHub names them, in any case.
 func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item repository.WorkItem) error {
 	attempt := item.Attempts[len(item.Attempts)-1]
 	restored, err := coordinator.restore(ctx, attempt.Definition)
@@ -121,10 +122,6 @@ func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item reposi
 			desired = append(desired, stage.StatusLabel())
 		}
 	}
-	managed := labelNames(restored.StatusLabels())
-	if len(managed) == 0 && attempt.State == repository.AttemptActive {
-		return nil
-	}
 	reference, err := decodeSubject(item.Subject)
 	if err != nil {
 		return err
@@ -134,16 +131,16 @@ func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item reposi
 		return err
 	}
 	issue := issueOf{coordinator: coordinator, credential: credential, reference: reference}
-	if attempt.State != repository.AttemptActive {
-		settings, err := coordinator.settings(ctx, credential, reference.Repository, attempt.SourceCommit)
-		if err != nil {
-			return err
-		}
-		label := settings.CompletedLabel
-		if attempt.State == repository.AttemptHumanHandoff {
-			label = settings.HumanHandoffLabel
-		}
-		desired, managed = append(desired, label), append(managed, label)
+	settings, err := coordinator.settings(ctx, credential, reference.Repository, attempt.SourceCommit)
+	if err != nil {
+		return err
+	}
+	managed := append(labelNames(restored.StatusLabels()), settings.CompletedLabel, settings.HumanHandoffLabel)
+	switch attempt.State {
+	case repository.AttemptCompleted:
+		desired = append(desired, settings.CompletedLabel)
+	case repository.AttemptHumanHandoff:
+		desired = append(desired, settings.HumanHandoffLabel)
 	}
 	present, err := issue.labels(ctx)
 	if err != nil {
