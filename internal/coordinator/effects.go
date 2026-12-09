@@ -340,11 +340,7 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 	case effectReleaseRetention:
 		return coordinator.releaseRetention(ctx, item.ID, effect)
 	case effectRetainParticipants:
-		deadline, err := time.Parse(time.RFC3339Nano, effect.Value)
-		if err != nil {
-			return fmt.Errorf("%w: effect %s records no retention deadline: %w", errPermanent, effect.ID, err)
-		}
-		return coordinator.config.Retention.ScheduleRetention(ctx, item.ID, effect.ID, deadline)
+		return coordinator.retainParticipants(ctx, item, effect)
 	case effectRetireRounds:
 		return coordinator.config.Repositories.Collaboration.Retire(ctx, item.ID)
 	}
@@ -573,6 +569,25 @@ func stoppingActivation(item *repository.WorkItem, requestID string) *repository
 // ended is still being stopped (V5 r1 D5).
 func unfinishedTurn(attempt repository.Attempt) bool {
 	return slices.ContainsFunc(attempt.Activations, func(activation repository.Activation) bool { return activation.Stopping })
+}
+
+// retainParticipants schedules the Participant retention that the closure
+// of the Work Item's Issue queued (Q12), with the collection deadline its
+// effect records, under the effect's ID as the retention token, when it can
+// succeed once the effects queued before it ended (retainable): otherwise
+// it schedules nothing, which is no failure (V7 r3 P5).
+func (coordinator *Coordinator) retainParticipants(ctx context.Context, item repository.WorkItem, effect repository.Effect) error {
+	deadline, err := time.Parse(time.RFC3339Nano, effect.Value)
+	if err != nil {
+		return fmt.Errorf("%w: effect %s records no retention deadline: %w", errPermanent, effect.ID, err)
+	}
+	index := slices.IndexFunc(item.Effects, func(queued repository.Effect) bool { return queued.ID == effect.ID })
+	if !retainable(item, item.Effects[:index]) {
+		coordinator.config.Logger.InfoContext(ctx, "a closure's Participant retention scheduled nothing: a retention is live, or no Participant is",
+			"work_item", item.ID, "effect", effect.ID)
+		return nil
+	}
+	return coordinator.config.Retention.ScheduleRetention(ctx, item.ID, effect.ID, deadline)
 }
 
 // releaseRetention cancels the Work Item's scheduled Participant retention

@@ -383,11 +383,10 @@ func (coordinator *Coordinator) issueOpen(ctx context.Context, credential string
 //
 // The closure ends the Work Item: its ACTIVE Attempt, if any, is cancelled
 // (engine.cancel), and the retention of its Participants is scheduled once
-// per closure, if the platform keeps retention and no retention of an
-// earlier closure is still live; a COMPLETED or handed-off Attempt stays as
-// it is. The reopening leaves the closed Work Item dormant: nothing runs
-// until a binding (rebind) or a human trigger (fire) starts its next
-// Attempt.
+// per closure, if the platform keeps retention and the retention can
+// succeed (retainable); a COMPLETED or handed-off Attempt stays as it is.
+// The reopening leaves the closed Work Item dormant: nothing runs until a
+// binding (rebind) or a human trigger (fire) starts its next Attempt.
 func (coordinator *Coordinator) applyIssueState(ctx context.Context, where Repository, issue Issue) error {
 	id := workItemID(where, issue)
 	if _, err := coordinator.config.Repositories.WorkItems.Get(ctx, id); errors.Is(err, repository.ErrNotFound) {
@@ -450,7 +449,7 @@ func (coordinator *Coordinator) close(ctx context.Context, item *repository.Work
 	if _, active := item.ActiveAttempt(); active {
 		changed.cancel()
 	}
-	if liveRetention(*item) || coordinator.config.Retention == nil || !provisioned(*item) {
+	if coordinator.config.Retention == nil || !retainable(*item, item.Effects) {
 		return nil
 	}
 	closures := 0
@@ -475,17 +474,38 @@ func provisioned(item repository.WorkItem) bool {
 	})
 }
 
-// liveRetention reports whether a closure scheduled a Participant retention
-// of the Work Item that no later Attempt released. A release that the
-// closure of its Attempt skipped never took effect, so the retention it
-// would have released is still live (V7 r2 M14): a further closure
-// schedules no other retention beside it.
-func liveRetention(item repository.WorkItem) bool {
-	for index := len(item.Effects) - 1; index >= 0; index-- {
-		switch effect := item.Effects[index]; {
-		case effect.Kind == effectReleaseRetention && effect.State != repository.EffectSkipped:
-			return false
-		case effect.Kind == effectRetainParticipants:
+// retainable reports whether a Participant retention of the Work Item,
+// queued after effects, can succeed (V7 r3 P5): the platform may hold a
+// Participant of it (provisioned), one of its Participants is live, not
+// retired because the platform collected it, and no retention is live
+// after effects (liveRetention), since the platform refuses to schedule a
+// retention beside a live one, or for a Work Item without a live
+// Participant. A closure queues the retention only when it is retainable,
+// and the retention schedules nothing when it is no longer retainable once
+// the effects before it ended (runEffect): a release that was still running
+// when the closure queued it may have failed for good, or retired every
+// Participant as collected, since.
+func retainable(item repository.WorkItem, effects []repository.Effect) bool {
+	return provisioned(item) && !liveRetention(effects) &&
+		slices.ContainsFunc(item.Participants, func(participant repository.Participant) bool { return !participant.Retired })
+}
+
+// liveRetention reports whether effects leave a Participant retention of the
+// Work Item live: the latest retention or release of the retention among
+// them is a retention that a closure queued, or a release that failed for
+// good and so left the retention it could not release live. A release that
+// is DONE, or PENDING, which runs to its end before anything queued after
+// it, releases the retention (V7 r3 P1). A release that a closure SKIPPED
+// was never tried (engine.cancelSkips), so it never took effect, and the
+// retention it would have released is still live (V7 r2 M14).
+func liveRetention(effects []repository.Effect) bool {
+	for index := len(effects) - 1; index >= 0; index-- {
+		switch effect := effects[index]; effect.Kind {
+		case effectReleaseRetention:
+			if effect.State != repository.EffectSkipped {
+				return effect.State == repository.EffectFailed
+			}
+		case effectRetainParticipants:
 			return true
 		}
 	}

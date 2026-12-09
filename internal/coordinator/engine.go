@@ -527,16 +527,14 @@ func (engine *engine) retry(index int, fallback string) {
 // becomes CANCELLED with no Handoff, its pending and active activations end,
 // so no Stage runs any more, the open wait of a waiting one is closed, so no
 // answer continues it, and every effect of the Attempt that has not taken
-// effect ends SKIPPED, so it never runs, except a stop, which is never
-// skipped, and a Turn submission whose claim still holds, which may yet be
-// accepted: it ends with its try. As a Human Handoff does (V5 r1 D5, r3
-// F1), an activation whose Turn the platform may have accepted is marked
-// stopping, and its Turn is stopped by a stop_turn effect of the stop lane
-// on that activation, which waits for that claimed submission. The trigger
-// labels of the queued requests it ends are consumed after the skip, as a
-// Human Handoff consumes them (V7 r2 M13). The Workflow's on_cancel hook
-// queues once, in order, on the Attempt's latest activation (Q19), and the
-// change is projected.
+// effect ends SKIPPED, so it never runs (cancelSkips). As a Human Handoff
+// does (V5 r1 D5, r3 F1), an activation whose Turn the platform may have
+// accepted is marked stopping, and its Turn is stopped by a stop_turn
+// effect of the stop lane on that activation, which waits for a claimed
+// submission. The trigger labels of the queued requests it ends are
+// consumed after the skip, as a Human Handoff consumes them (V7 r2 M13).
+// The Workflow's on_cancel hook queues once, in order, on the Attempt's
+// latest activation (Q19), and the change is projected.
 func (engine *engine) cancel() {
 	attempt := engine.current()
 	attempt.State = repository.AttemptCancelled
@@ -558,12 +556,9 @@ func (engine *engine) cancel() {
 		}
 	}
 	for position := range engine.item.Effects {
-		effect := &engine.item.Effects[position]
-		if effect.Attempt != attempt.Number || effect.State != repository.EffectPending || effect.Kind == effectStopTurn ||
-			effect.Kind == effectSubmitTurn && effect.ClaimedUntil.After(engine.now) {
-			continue
+		if effect := &engine.item.Effects[position]; effect.Attempt == attempt.Number && engine.cancelSkips(*effect) {
+			effect.State, effect.ClaimedUntil = repository.EffectSkipped, time.Time{}
 		}
-		effect.State, effect.ClaimedUntil = repository.EffectSkipped, time.Time{}
 	}
 	for _, activation := range stopping {
 		engine.enqueue(activation.ID, listStop, 0, effectStopTurn, activation.TurnRequestID)
@@ -576,6 +571,25 @@ func (engine *engine) cancel() {
 		engine.enqueueAction(latest, listOnCancel, position, action)
 	}
 	engine.project()
+}
+
+// cancelSkips reports whether the closure of its Issue skips a PENDING
+// effect of the cancelled Attempt: one that has not taken effect and never
+// will. A stop is never skipped. Neither is an effect that may already have
+// taken effect, which runs to its end: a Turn submission whose claim still
+// holds, which the platform may yet accept, and a release of the Participant
+// retention that is claimed or was tried, which may have cancelled the
+// retention on the platform (V7 r3 P1).
+func (engine *engine) cancelSkips(effect repository.Effect) bool {
+	switch {
+	case effect.State != repository.EffectPending || effect.Kind == effectStopTurn:
+		return false
+	case effect.Kind == effectSubmitTurn:
+		return !effect.ClaimedUntil.After(engine.now)
+	case effect.Kind == effectReleaseRetention:
+		return effect.Tries == 0
+	}
+	return true
 }
 
 // submitted reports whether the platform may have accepted the current Turn
