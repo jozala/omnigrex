@@ -476,7 +476,12 @@ func (s *State) Pending(participant string) bool {
 
 // Prepare freezes all pending input at the next Turn boundary. Replays for the
 // same Turn return the same batch; input arriving later is left for another Turn.
-func (s *State) Prepare(participant, turn string) []Input {
+// The batch also holds the carried inputs, by reference, that the Turn's
+// request carries though an earlier Turn of the Participant received them,
+// such as the answers that continued a wait, for the infrastructure retry of
+// the Turn that received them and ended before it could act on them (V7 r3
+// P9); a retired input is never carried.
+func (s *State) Prepare(participant, turn string, carried ...string) []Input {
 	var batch []Input
 	for _, input := range s.Inputs {
 		if input.DeliveredTo == turn {
@@ -491,7 +496,7 @@ func (s *State) Prepare(participant, turn string) []Input {
 	s.Preparations = append(s.Preparations, Preparation{ParticipantID: participant, TurnID: turn})
 	for i := range s.Inputs {
 		input := &s.Inputs[i]
-		if input.ParticipantID == participant && input.Undelivered() {
+		if input.ParticipantID == participant && (input.Undelivered() || !input.Retired && slices.Contains(carried, input.Reference)) {
 			input.DeliveredTo = turn
 			input.DeliveryPending = false
 			batch = append(batch, *input)

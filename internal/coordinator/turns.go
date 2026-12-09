@@ -683,7 +683,14 @@ func (application *application) Refresh(ctx context.Context, _ turnexecution.Pro
 		return nil, err
 	}
 	key := application.claimed.Key
-	projection, err := application.coordinator.config.Repositories.Collaboration.Prepare(ctx, turn.WorkItem, key.AssignmentID, key.AgentTurnID)
+	// The answers that continued the activation's wait are frozen with the
+	// Turn request, so the infrastructure retry of a continuation is given
+	// them again, though the Turn it retries received them (V7 r3 P9).
+	carried := make([]string, 0, len(turn.Answers))
+	for _, answer := range turn.Answers {
+		carried = append(carried, answer.Reference)
+	}
+	projection, err := application.coordinator.config.Repositories.Collaboration.Prepare(ctx, turn.WorkItem, key.AssignmentID, key.AgentTurnID, carried...)
 	if err != nil {
 		return nil, fmt.Errorf("prepare the human input of Turn %s: %w", key.AgentTurnID, err)
 	}

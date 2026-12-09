@@ -50,11 +50,12 @@ type Collaboration interface {
 	// without collaboration, or whose rounds are all retired, changes
 	// nothing.
 	Retire(ctx context.Context, workItem string) error
-	// Prepare freezes the human input batch of one Turn of the Participant
+	// Prepare freezes the human input batch of one Turn of the Participant,
+	// with the inputs its request carries (collaboration.State.Prepare),
 	// before its prompt is rendered and returns the Turn's bounded
 	// collaboration projection (collaboration.State.Project), with the
 	// counts frozen by the first preparation of the Turn.
-	Prepare(ctx context.Context, workItem, participant, turn string) (map[string]json.RawMessage, error)
+	Prepare(ctx context.Context, workItem, participant, turn string, carried ...string) (map[string]json.RawMessage, error)
 	// Record pages one record of a collaboration collection as the Turn's
 	// preparation froze it (collaboration.PageRecord).
 	Record(ctx context.Context, workItem, participant, turn, collection string, index, offset int) (collaboration.RecordPage, error)

@@ -176,10 +176,11 @@ func (s *Store) updateCollaboration(ctx context.Context, ownerID string, change 
 // PrepareCollaboration freezes the human input batch of one Turn of the
 // owner's Participant, before its prompt is rendered, and returns the
 // bounded collaboration projection for the prompt. Input admitted for the
-// owner without a Participant is delivered to the first Turn that prepares.
-// Preparing the same Turn again returns its projection with the counts
-// frozen by the first preparation.
-func (s *Store) PrepareCollaboration(ctx context.Context, owner Owner, participantID, turnID string) (map[string]json.RawMessage, error) {
+// owner without a Participant is delivered to the first Turn that prepares,
+// and the carried inputs that the Turn's request carries are delivered to it
+// again (collaboration.State.Prepare). Preparing the same Turn again returns
+// its projection with the counts frozen by the first preparation.
+func (s *Store) PrepareCollaboration(ctx context.Context, owner Owner, participantID, turnID string, carried ...string) (map[string]json.RawMessage, error) {
 	if !owner.Valid() || !validUUID(participantID) || !validUUID(turnID) {
 		return nil, collaboration.ErrInvalid
 	}
@@ -210,7 +211,7 @@ SELECT EXISTS (
 			state.Inputs[i].ParticipantID = participantID
 		}
 	}
-	state.Prepare(participantID, turnID)
+	state.Prepare(participantID, turnID, carried...)
 	projection := state.Project(participantID, turnID)
 	var manifest collaboration.Projection
 	if err := json.Unmarshal(projection["collaboration_projection"], &manifest); err != nil {
