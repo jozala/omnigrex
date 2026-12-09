@@ -80,7 +80,7 @@ func (coordinator *Coordinator) ConsumeResult(ctx context.Context) (bool, error)
 // Turn.
 func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution.PublishedResult) (string, error) {
 	requestID := result.RequestID
-	for range staleRetries {
+	for stale := 0; stale < staleRetries; {
 		state, err := coordinator.activation(ctx, workItemOfRequest(requestID), func(activation repository.Activation) bool {
 			return Turn{Activation: activation.ID}.requests(requestID)
 		})
@@ -100,6 +100,21 @@ func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution
 			declaration = &recorded
 		}
 		index := slices.IndexFunc(state.attempt.Activations, func(activation repository.Activation) bool { return activation.ID == state.activation.ID })
+		if declaration == nil && !state.activation.Settling {
+			// The Turn ended without an outcome: no input is queued for the
+			// activation from now on, before it ends (D8).
+			settling := state.item.Clone()
+			settling.Attempts[state.attempt.Number-1].Activations[index].Settling = true
+			_, err := coordinator.config.Repositories.WorkItems.Save(ctx, settling)
+			if errors.Is(err, repository.ErrStale) {
+				stale++
+				continue
+			}
+			if err != nil {
+				return "", fmt.Errorf("record the settling of activation %s: %w", state.activation.ID, err)
+			}
+			continue
+		}
 		item := state.item.Clone()
 		changed := &engine{item: &item, attempt: state.attempt.Number - 1, definition: state.definition, stepBudget: coordinator.config.StepBudget}
 		if declaration != nil && declaration.Waits() {
@@ -109,6 +124,7 @@ func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution
 		}
 		_, err = coordinator.config.Repositories.WorkItems.Save(ctx, item)
 		if errors.Is(err, repository.ErrStale) {
+			stale++
 			continue
 		}
 		if err != nil {

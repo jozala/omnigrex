@@ -953,6 +953,8 @@ CREATE TABLE public.coordinator_activations (
     capabilities text[],
     review_watermark bigint DEFAULT 0 NOT NULL,
     review_watermark_proposal bigint DEFAULT 0 NOT NULL,
+    -- The activation's Turn ended without an outcome and its result is being settled, so no human input is queued for it (phase-two V6, decision 0076).
+    settling boolean DEFAULT false NOT NULL,
     CONSTRAINT coordinator_activations_pkey PRIMARY KEY (work_item_id, attempt_number, "position"),
     CONSTRAINT coordinator_activations_id_key UNIQUE (work_item_id, id),
     CONSTRAINT coordinator_activations_turn_request_key UNIQUE (work_item_id, turn_request_id),

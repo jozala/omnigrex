@@ -226,7 +226,13 @@ const (
 // greatest ID of a native review of it visible then, or 0. Only a review of
 // that Change Proposal with a greater ID is evidence of the activation's
 // declaration (Q5); without a watermark of the associated Change Proposal,
-// no review is. A continuation keeps the watermark, so a review its
+// no review is.
+//
+// Settling records that the activation's Turn ended without a declared
+// outcome and that its result is being settled, which ends the activation
+// (D8): from then on no human input is queued for it, because its agent will
+// not read it. It is recorded on an ACTIVE activation without a
+// declaration and never cleared. A continuation keeps the watermark, so a review its
 // activation submitted before it waited stays evidence.
 //
 // GitHub assigns a review its ID when the review is created, not when it is
@@ -247,6 +253,7 @@ type Activation struct {
 	Capabilities            []string
 	ReviewWatermark         int64
 	ReviewWatermarkProposal int64
+	Settling                bool
 }
 
 // Wait is one wait of an activation for a human answer (decision 0055): the
@@ -474,59 +481,93 @@ func (item WorkItem) ActiveAttempt() (*Attempt, bool) {
 	return &item.Attempts[len(item.Attempts)-1], true
 }
 
-// HumanInputRoute is how the Work Item admits human input into its
-// collaboration (plan section 3.10, decisions 0055, 0062, and 0076). Admits
-// reports whether it admits input at all: only while it has an ACTIVE
-// Attempt; without one, human input is ignored silently, without a receipt,
-// as a command by an actor without authority is (Q12).
+// HumanInputRoute is how the Work Item's ACTIVE Attempt admits human input
+// into its collaboration (plan section 3.10, decisions 0055, 0062, and
+// 0076, D3, D6, D8). A Work Item without an ACTIVE Attempt admits none, and
+// ignores it silently, without a receipt, as a command by an actor without
+// authority is (Q12).
 //
-// A steering message addresses Steering, the Participant of the Attempt's
-// ACTIVE activation, only when that activation can still yield to it (D3,
-// D6): its Stage, read from the Attempt's Definition, defines an outcome
-// that waits for human input, and it recorded no outcome yet, or a waiting
-// one. Otherwise Steering is "" and SteeringRefusal tells the human why
-// nothing was queued, so a steer never dead-ends a Stage that cannot yield
-// in a Human Handoff and is never queued for a Turn that will not deliver
-// it. An answer addresses the Participant that asked its round and an
-// amendment the Participant of the input it amends
-// (collaboration.State.Accept), so every Participant's round stays
-// answerable.
+// Running is the Participant of the Attempt's ACTIVE activation, "" between
+// activations. Input for it, a steer, an answer to its round, or an
+// amendment of its input, is queued only while that activation can still
+// read it: it waits for human input, or its Stage, read from the Attempt's
+// Definition, defines an outcome that waits for human input, it recorded no
+// outcome but a waiting one, and its Turn did not end unsettled
+// (Activation.Settling). Otherwise Refusal tells the human why nothing was
+// queued, and a steer between activations is refused the same way, so no
+// input dead-ends a Stage that cannot read it in a Human Handoff or is
+// promised to a Turn that will not deliver it. Input for any other
+// Participant is queued until that agent next runs on the Work Item
+// (collaboration.Admission.Routed).
 type HumanInputRoute struct {
-	Admits          bool
-	Steering        string
-	SteeringRefusal string
+	Running string
+	Refusal string
 }
 
-// The refusals of a steering message that no agent can yield to.
+// The refusals of human input that no running agent will read.
 const (
 	refusalBetweenActivations = "Not queued: no Stage is running on this Work Item right now, so no agent would read this. Please send it again once the next Stage starts."
-	refusalCannotPause        = "Not queued: the current Stage cannot pause for human input, so its agent would finish without reading this. Answer an open question with its short reference, or send it again once a Stage that can wait for input runs."
+	refusalCannotPause        = "Not queued: the current Stage cannot pause for human input, so its agent would finish without reading this. Please send it again once a Stage that can wait for input runs."
 	refusalDeclared           = "Not queued: the current Stage already declared its outcome, so its agent will not read this. Please send it again once the next Stage starts."
+	refusalSettling           = "Not queued: the current Stage's agent already ended its Turn and the Stage is finishing, so its agent will not read this. Please send it again once work resumes."
 )
 
-// HumanInputRoute returns how the Work Item admits human input, with
-// restored the Definition of its latest Attempt.
+// HumanInputRoute returns how the Work Item's ACTIVE Attempt admits human
+// input, with restored the Definition of that Attempt. Without an ACTIVE
+// activation, nothing runs.
 func (item WorkItem) HumanInputRoute(restored definition.Definition) HumanInputRoute {
-	attempt, active := item.ActiveAttempt()
-	if !active {
-		return HumanInputRoute{}
+	var activations []Activation
+	if attempt, active := item.ActiveAttempt(); active {
+		activations = attempt.Activations
 	}
-	for _, activation := range attempt.Activations {
+	for _, activation := range activations {
 		if activation.State != ActivationActive {
 			continue
 		}
+		route := HumanInputRoute{Running: activation.Participant}
+		if _, waiting := item.Waiting(activation.ID); waiting {
+			return route
+		}
 		stage, found := restored.Stage(activation.Stage)
 		switch {
-		case !found || !slices.ContainsFunc(stage.Outcomes(), func(outcome definition.Outcome) bool { return definition.KindWaits(outcome.Kind) }):
-			return HumanInputRoute{Admits: true, SteeringRefusal: refusalCannotPause}
+		case !found || !canPause(stage):
+			route.Refusal = refusalCannotPause
 		case activation.Outcome != "" && !slices.ContainsFunc(stage.Outcomes(), func(outcome definition.Outcome) bool {
 			return outcome.Name == activation.Outcome && definition.KindWaits(outcome.Kind)
 		}):
-			return HumanInputRoute{Admits: true, SteeringRefusal: refusalDeclared}
+			route.Refusal = refusalDeclared
+		case activation.Settling:
+			route.Refusal = refusalSettling
 		}
-		return HumanInputRoute{Admits: true, Steering: activation.Participant}
+		return route
 	}
-	return HumanInputRoute{Admits: true, SteeringRefusal: refusalBetweenActivations}
+	return HumanInputRoute{Refusal: refusalBetweenActivations}
+}
+
+// CannotPause reports whether the ACTIVE activation of participant runs a
+// Stage of restored, the Definition of the Work Item's ACTIVE Attempt, that
+// defines no outcome that waits for human input, so it cannot ask a human
+// (D8): its clarification request is rejected, and no round is recorded
+// that no answer could continue. A Participant without an ACTIVE
+// activation is not refused here; its fenced request is.
+func (item WorkItem) CannotPause(restored definition.Definition, participant string) bool {
+	attempt, active := item.ActiveAttempt()
+	if !active {
+		return false
+	}
+	for _, activation := range attempt.Activations {
+		if activation.State == ActivationActive && activation.Participant == participant {
+			stage, found := restored.Stage(activation.Stage)
+			return !found || !canPause(stage)
+		}
+	}
+	return false
+}
+
+// canPause reports whether stage defines an outcome that waits for human
+// input.
+func canPause(stage definition.Stage) bool {
+	return slices.ContainsFunc(stage.Outcomes(), func(outcome definition.Outcome) bool { return definition.KindWaits(outcome.Kind) })
 }
 
 // Resumable reports whether the activation waits for a human answer in a
@@ -731,6 +772,9 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 				activation.ReviewWatermark < 0 || activation.ReviewWatermarkProposal < 0 {
 				return invalid("an activation records its review watermark with its Turn grant")
 			}
+			if activation.Settling && (activation.State == ActivationPending || activation.Outcome != "") {
+				return invalid("a settling activation was active and has no declaration")
+			}
 			switch activation.State {
 			case ActivationActive, ActivationPending:
 				if activation.State == ActivationActive {
@@ -801,6 +845,9 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 		if previous.State == ActivationEnded && !sameActivation(current, previous) {
 			return invalid("an ended activation never changes")
 		}
+		if previous.Settling && !current.Settling {
+			return invalid("a settling activation stays settling")
+		}
 		if previous.State == ActivationActive && current.State == ActivationPending {
 			return invalid("an active activation never becomes pending again")
 		}
@@ -820,7 +867,8 @@ func sameActivation(left, right Activation) bool {
 	return left.ID == right.ID && left.Stage == right.Stage && left.Trigger == right.Trigger && left.State == right.State &&
 		left.Participant == right.Participant && left.TurnRequestID == right.TurnRequestID && declaration(left) == declaration(right) &&
 		(left.Capabilities == nil) == (right.Capabilities == nil) && slices.Equal(left.Capabilities, right.Capabilities) &&
-		left.ReviewWatermark == right.ReviewWatermark && left.ReviewWatermarkProposal == right.ReviewWatermarkProposal
+		left.ReviewWatermark == right.ReviewWatermark && left.ReviewWatermarkProposal == right.ReviewWatermarkProposal &&
+		left.Settling == right.Settling
 }
 
 // validateHandoffs checks the Handoff of every Attempt in Human Handoff: a

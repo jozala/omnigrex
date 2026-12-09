@@ -151,11 +151,17 @@ type Command struct {
 // Admission is how the Work Item admits one human input. Active reports
 // whether it accepts input at all. ParticipantID is the Participant that a
 // steering message addresses; Route, when no Participant is known yet, holds
-// the input for the first Turn that prepares. Without either, a steering
-// message is rejected with SteeringRefusal, the owner's reason that no agent
-// can take it now, or a general one. An answer always addresses the
+// the input for the first Turn that prepares. An answer always addresses the
 // Participant that asked its round, and an amendment the Participant of the
 // input it amends.
+//
+// Refusal is the owner's reason that input for ParticipantID, or a steering
+// message without a Participant or Route, is not queued; such a steering
+// message without one is rejected with a general reason. Routed reports
+// that the owner names in ParticipantID the only Participant running now
+// (decision 0076): input for any other Participant is queued until that
+// agent next runs, and its receipt says so, and a refusal offers to answer
+// another agent's open question only when such an answer would be queued.
 type Admission struct {
 	// SourceSequence is a transport-provided immutable creation order within its Work Item channel.
 	SourceSequence uint64
@@ -163,11 +169,11 @@ type Admission struct {
 	Active         bool
 	Authorized     bool
 	ParticipantID  string
-	// SteeringRefusal explains why no agent can take a steering message.
-	SteeringRefusal string
-	Actor           Actor
-	Source          Source
-	At              time.Time
+	Refusal        string
+	Routed         bool
+	Actor          Actor
+	Source         Source
+	At             time.Time
 }
 
 var ErrInvalid = errors.New("invalid collaboration operation")
@@ -346,7 +352,7 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 			}
 		}
 		if found == nil {
-			return reject("Which question round? Use its short reference, for example `/omnigrex answer R3`.")
+			return reject("Which question round? Reply with `/omnigrex answer` and the short reference that its questions show, such as R3.")
 		}
 		if found.PublicationFailed {
 			return reject("Rejected: this question publication failed; use the current published round after the agent retries.")
@@ -371,14 +377,17 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 		if c.Target != "" {
 			return reject("Rejected: /omnigrex steer does not take a target.")
 		}
-		if participant == "" && a.Route == "" {
-			if a.SteeringRefusal != "" {
-				return reject(a.SteeringRefusal)
-			}
+		if participant == "" && a.Route == "" && a.Refusal == "" {
 			return reject("Not queued: no agent is working on this Work Item right now, so no agent would read this. Please send it again once work resumes.")
 		}
 	default:
 		return reject("Please include a short target: `/omnigrex answer R3` or `/omnigrex amend A7`. To change direction, use `/omnigrex steer`.")
+	}
+	if a.Refusal != "" && participant == a.ParticipantID {
+		if a.Routed && s.answerableElsewhere(a.ParticipantID) {
+			return reject(a.Refusal + " You can still answer another agent's open question with the short reference that its questions show.")
+		}
+		return reject(a.Refusal)
 	}
 	if strings.TrimSpace(c.Body) == "" {
 		return reject("Please add nonempty content after the command.")
@@ -390,8 +399,19 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 	s.Inputs = append(s.Inputs, input)
 	receipt.ResponseID = id
 	receipt.Feedback = fmt.Sprintf("Thanks, queued as %s for the agent to consider.", input.Reference)
+	if a.Routed && participant != a.ParticipantID {
+		receipt.Feedback = fmt.Sprintf("Thanks, queued as %s for the agent it addresses, which is not running now; it is delivered when that agent next runs on this Work Item.", input.Reference)
+	}
 	s.Receipts = append(s.Receipts, receipt)
 	return receipt
+}
+
+// answerableElsewhere reports whether a published round of a Participant
+// other than running is current, so an answer to it would be queued.
+func (s *State) answerableElsewhere(running string) bool {
+	return slices.ContainsFunc(s.Rounds, func(round Round) bool {
+		return round.ParticipantID != running && round.Published && !round.PublicationFailed && round.SupersededBy == ""
+	})
 }
 
 func (s *State) Pending(participant string) bool {

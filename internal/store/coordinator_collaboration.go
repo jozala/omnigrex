@@ -44,10 +44,22 @@ func (collaborations coordinatorCollaboration) Record(ctx context.Context, workI
 	return page, portError(err)
 }
 
-func (collaborations coordinatorCollaboration) Request(ctx context.Context, fence execution.AuthorityFence, _, operation string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
+// Request records a clarification round of the fenced Turn. A request of a
+// Participant whose ACTIVE activation runs a Stage that cannot pause for
+// human input is rejected first (repository.WorkItem.CannotPause), without
+// a record: the activation's Stage never changes, so the same request is
+// rejected the same way again.
+func (collaborations coordinatorCollaboration) Request(ctx context.Context, fence execution.AuthorityFence, workItem, operation string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
 	lease, err := fencedLease(fence)
 	if err != nil {
 		return collaboration.Round{}, err
+	}
+	cannotPause, err := collaborations.cannotPause(ctx, workItem, fence.Authority().Key.AssignmentID)
+	if err != nil {
+		return collaboration.Round{}, err
+	}
+	if cannotPause {
+		return collaboration.Round{}, &collaboration.RequestValidationError{Code: collaboration.StageCannotPause}
 	}
 	round, err := collaborations.RequestClarification(ctx, lease, operation, questions, preflight)
 	return round, portError(err)
@@ -108,16 +120,12 @@ func (collaborations coordinatorCollaboration) AdmitHumanInput(ctx context.Conte
 	if !active {
 		return collaboration.Receipt{}, nil
 	}
-	var canonical []byte
-	if err := tx.QueryRow(ctx, `SELECT canonical FROM coordinator_definition_snapshots WHERE hash = $1`, attempt.Definition).Scan(&canonical); err != nil {
-		return collaboration.Receipt{}, fmt.Errorf("read the Definition snapshot of Work Item %s: %w", item.ID, err)
-	}
-	restored, err := definition.Restore(attempt.Definition, canonical)
+	restored, err := restoreDefinitionTx(ctx, tx, item.ID, attempt.Definition)
 	if err != nil {
-		return collaboration.Receipt{}, fmt.Errorf("restore the Definition of Work Item %s: %w", item.ID, err)
+		return collaboration.Receipt{}, err
 	}
 	route := item.HumanInputRoute(restored)
-	receipt, err := acceptHumanInputTx(ctx, tx, &state, input, collaboration.Admission{Active: true, ParticipantID: route.Steering, SteeringRefusal: route.SteeringRefusal})
+	receipt, err := acceptHumanInputTx(ctx, tx, &state, input, collaboration.Admission{Active: true, ParticipantID: route.Running, Refusal: route.Refusal, Routed: true})
 	if err != nil {
 		return collaboration.Receipt{}, err
 	}
@@ -130,6 +138,44 @@ func (collaborations coordinatorCollaboration) AdmitHumanInput(ctx context.Conte
 		return collaboration.Receipt{}, fmt.Errorf("commit human input admission: %w", err)
 	}
 	return receipt, nil
+}
+
+// cannotPause reports whether participant's ACTIVE activation of the Work
+// Item runs a Stage that cannot pause for human input
+// (repository.WorkItem.CannotPause).
+func (collaborations coordinatorCollaboration) cannotPause(ctx context.Context, workItem, participant string) (bool, error) {
+	tx, err := collaborations.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return false, fmt.Errorf("begin the Stage read of Work Item %s: %w", workItem, err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	item, found, err := loadWorkItemTx(ctx, tx, workItem, "")
+	if err != nil || !found {
+		return false, err
+	}
+	attempt, active := item.ActiveAttempt()
+	if !active {
+		return false, nil
+	}
+	restored, err := restoreDefinitionTx(ctx, tx, item.ID, attempt.Definition)
+	if err != nil {
+		return false, err
+	}
+	return item.CannotPause(restored, participant), nil
+}
+
+// restoreDefinitionTx restores the stored Definition snapshot hash of a
+// Work Item's Attempt.
+func restoreDefinitionTx(ctx context.Context, tx pgx.Tx, workItem, hash string) (definition.Definition, error) {
+	var canonical []byte
+	if err := tx.QueryRow(ctx, `SELECT canonical FROM coordinator_definition_snapshots WHERE hash = $1`, hash).Scan(&canonical); err != nil {
+		return definition.Definition{}, fmt.Errorf("read the Definition snapshot of Work Item %s: %w", workItem, err)
+	}
+	restored, err := definition.Restore(hash, canonical)
+	if err != nil {
+		return definition.Definition{}, fmt.Errorf("restore the Definition of Work Item %s: %w", workItem, err)
+	}
+	return restored, nil
 }
 
 // fencedLease is the private lease of a fence this Store issued for a

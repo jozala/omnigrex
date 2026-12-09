@@ -170,8 +170,13 @@ func (collaborations collaborations) Request(ctx context.Context, fence executio
 			return nil
 		}
 		unsettled := slices.ContainsFunc(state.Rounds, func(prior collaboration.Round) bool { return !prior.Published && !prior.PublicationFailed })
-		var err error
+		cannotPause, err := collaborations.cannotPause(workItem, key.AssignmentID)
+		if err != nil {
+			return err
+		}
 		switch {
+		case cannotPause:
+			err = &collaboration.RequestValidationError{Code: collaboration.StageCannotPause}
 		case unsettled:
 			err = &collaboration.RequestValidationError{Code: "earlier_publication_unsettled"}
 		case len(questions) > maximumQuestions:
@@ -346,6 +351,25 @@ func (collaborations collaborations) FindCollaborationWorkItem(_ context.Context
 	return "", nil
 }
 
+// cannotPause reports whether participant's ACTIVE activation runs a Stage
+// that cannot pause for human input (repository.WorkItem.CannotPause).
+// The caller holds the store's lock.
+func (collaborations collaborations) cannotPause(workItem, participant string) (bool, error) {
+	item, found := collaborations.store.workItems[workItem]
+	if !found {
+		return false, nil
+	}
+	attempt, active := item.ActiveAttempt()
+	if !active {
+		return false, nil
+	}
+	restored, err := definition.Restore(attempt.Definition, collaborations.store.snapshots[attempt.Definition])
+	if err != nil {
+		return false, fmt.Errorf("restore the Definition of Work Item %s: %w", workItem, err)
+	}
+	return item.CannotPause(restored, participant), nil
+}
+
 // AdmitHumanInput admits one human input into the Work Item's collaboration
 // by its HumanInputRoute, under the store's lock: without an ACTIVE Attempt
 // it records nothing and returns the zero Receipt. An accepted input
@@ -370,7 +394,7 @@ func (collaborations collaborations) AdmitHumanInput(_ context.Context, input we
 		id := uuid.NewSHA1(uuid.NameSpaceURL, fmt.Appendf(nil, "omnigrex:work-item:%s:input:%d", input.WorkItemID, stored.inputs))
 		receipt = stored.state.Accept("A"+id.String(), input.Command, collaboration.Admission{
 			SourceSequence: input.SourceSequence, Active: true, Authorized: input.Authorized,
-			ParticipantID: route.Steering, SteeringRefusal: route.SteeringRefusal, Actor: input.Actor, Source: input.Source, At: input.At,
+			ParticipantID: route.Running, Refusal: route.Refusal, Routed: true, Actor: input.Actor, Source: input.Source, At: input.At,
 		})
 		if receipt.ResponseID != "" {
 			item.Revision++
