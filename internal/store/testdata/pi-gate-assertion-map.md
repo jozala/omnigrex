@@ -234,5 +234,7 @@ Its source Developer Turn runs the `long-idle` mode, a long transcript without a
 Its second Developer Turn is then a successor in the same Session after that Human Handoff, which only the resumption of V5 (`omnigrex:run`) or an outcome kind that needs no Change Proposal (V7's `done`) expresses; its Reviewer Turn follows the second Developer Turn.
 So the gate does not need only V3, and it stays until V5, V6, or V7, which the V3 tests leave as an open question.
 `clarification` and `clarification-large-history` stay until V6.
-The other R modes end in a successor Turn of the recovered Session (`assertSuccessorAllowed`), which the configurable coordinator expresses only with V7's infrastructure retry; V3 hands such a Turn's Work Item to a human instead (cause `TURN_FAILED`), so they stay until V7.
+The other R modes end in a successor Turn of the recovered Session (`assertSuccessorAllowed`), which the configurable coordinator expresses only with V7's infrastructure retry; V3 hands such a Turn's Work Item to a human instead, so they stay until V7.
+On the configurable coordinator, a Turn that fenced recovery stopped, after its worker died or lost its lease, with or without an out-of-memory kill, hands off with cause `TURN_FAILED`, unless recovery could not reconcile its mutations, which is `MUTATIONS_UNRECONCILED` as in `interrupted-publication-capture`; a recovered Turn is never `NO_OUTCOME`.
+The scenario `TestARecoveredTurnHandsOffTurnFailed` (`internal/scenario/configurabletarget`) pins that rule on the memory and PostgreSQL targets.
 `post-publication-cleanup` and `lost-terminal-mutation-response` do not end in a Human Handoff, so V3 does not move them either; they stay with the rest of the recovery matrix until V7.
