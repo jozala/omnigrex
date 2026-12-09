@@ -615,7 +615,15 @@ func (coordinator *Coordinator) adoptChangeProposal(ctx context.Context, credent
 		}) {
 			continue
 		}
-		adopted = append(adopted, completestage.PullRequest{ID: pullRequest.ID, Number: int64(pullRequest.Number)})
+		// The association records the branches and the base repository the
+		// CI gate verifies the Pull Request against, as open_pr's does (V4).
+		if base := pullRequest.Base.Repository; base == nil || base.ID != reference.Repository.ID || pullRequest.Head.Ref != branch || pullRequest.Base.Ref == "" {
+			continue
+		}
+		adopted = append(adopted, completestage.PullRequest{
+			ID: pullRequest.ID, Number: int64(pullRequest.Number),
+			HeadRef: pullRequest.Head.Ref, BaseRef: pullRequest.Base.Ref, BaseRepositoryID: pullRequest.Base.Repository.ID,
+		})
 	}
 	if len(adopted) != 1 {
 		return nil, nil
