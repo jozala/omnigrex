@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
@@ -24,6 +25,22 @@ const (
 	// ends_attempt. It is queued after the outcome's actions, so the
 	// Attempt completes only once every one of them took effect (Q28).
 	effectCompleteAttempt = "complete_attempt"
+	// effectStopTurn stops the Turn of the Turn request its value names,
+	// which the closure of the Issue cancelled with its Attempt (Q12).
+	effectStopTurn = "stop_turn"
+	// effectRetainParticipants schedules the Participant retention of the
+	// Work Item whose Issue was closed, with the collection deadline its
+	// value records (RFC 3339), under its own ID as the retention token
+	// (Q12).
+	effectRetainParticipants = "retain_participants"
+	// effectReleaseParticipants cancels the Participant retention that the
+	// retain_participants effect its value names scheduled, before a
+	// binding's next Attempt uses the Participants again (Q12).
+	effectReleaseParticipants = "release_participants"
+	// effectRetireRounds retires the clarification rounds of the Work
+	// Item's earlier Attempts before the first Turn of its next Attempt
+	// (collaboration.State.Retire).
+	effectRetireRounds = "retire_rounds"
 )
 
 // The effect lists of an activation, which name its effects' idempotency
@@ -36,6 +53,20 @@ const (
 	listOutcome          = "outcome"
 	listOnLimitExhausted = "on_limit_exhausted"
 	listOnHandoff        = "on_handoff"
+	// listCancel names the effects of the closure that cancelled an
+	// Attempt, on its latest activation: the stop of its live Turn and
+	// the Workflow's on_cancel hook.
+	listCancel   = "cancel"
+	listOnCancel = "on_cancel"
+	// listRetain names the Participant retention of a closure, with the
+	// closure's ordinal among the Work Item's closures from 1, and
+	// listRelease its cancellation by a binding's next Attempt.
+	listRetain  = "retain.%d"
+	listRelease = "release"
+	listRetire  = "retire"
+	// listRetry names the Turn submission of a retry, with the retry
+	// request's suffix after the activation's ID.
+	listRetry = "retry%s"
 	// listContinue names the effects of the continuation of an activation's
 	// nth wait, with the wait's ordinal from 1: its Turn submission.
 	listContinue = "continue.%d"
@@ -74,6 +105,13 @@ func (engine *engine) enqueue(activation, list string, index int, kind, value st
 	})
 }
 
+// enqueueAction appends the effect of a Definition action, which records
+// whether the action ignores its failure (Q14).
+func (engine *engine) enqueueAction(activation, list string, index int, action definition.Action) {
+	engine.enqueue(activation, list, index, action.Kind, action.Value)
+	engine.item.Effects[len(engine.item.Effects)-1].IgnoreFailure = action.IgnoreFailure
+}
+
 // project requests the projection of the changed state on the Issue
 // (Q19).
 func (engine *engine) project() { requestProjection(engine.item) }
@@ -94,7 +132,7 @@ func (engine *engine) start(index int) {
 			engine.emit(id, stageName, listOnStart, position, action.Value, "", nil)
 			continue
 		}
-		engine.enqueue(id, listOnStart, position, action.Kind, action.Value)
+		engine.enqueueAction(id, listOnStart, position, action)
 	}
 	if engine.handOffExhausted() {
 		return
@@ -195,8 +233,11 @@ func (engine *engine) activate(stage definition.Stage, trigger string) string {
 // declaration's verified head (Q4, Q14). An outcome with ends_attempt ends
 // the Attempt's pending activations and queues the Attempt's completion
 // after its actions, so the Attempt completes only once they took effect
-// (Q28). An event that the budget refused hands the Attempt off (Q11);
-// otherwise the next pending activation starts.
+// (Q28). An outcome of a kind that hands off, blocked, moves the Attempt to
+// Human Handoff with cause BLOCKED once its actions queued, naming the
+// activation, whose declaration records the reason (Q5, Q12). An event that
+// the budget refused hands the Attempt off (Q11); otherwise the next
+// pending activation starts.
 func (engine *engine) end(index int, declaration *definition.Declaration, ending handoffEnding) {
 	attempt := engine.current()
 	activation := attempt.Activations[index]
@@ -221,7 +262,14 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 			engine.emit(activation.ID, activation.Stage, listOutcome, position, action.Value, declaration.Head, payload)
 			continue
 		}
-		engine.enqueue(activation.ID, listOutcome, position, action.Kind, action.Value)
+		engine.enqueueAction(activation.ID, listOutcome, position, action)
+	}
+	if declaration.HandsOff() {
+		engine.handOff(repository.Handoff{
+			Cause: repository.HandoffBlocked, Activation: activation.ID,
+			Detail: fmt.Sprintf("Stage %s declared %s: %s", activation.Stage, declaration.Outcome, activation.OutcomeSummary),
+		}, nil)
+		return
 	}
 	if declaration.EndsAttempt {
 		engine.enqueue(activation.ID, listEnd, 0, effectCompleteAttempt, "")
@@ -320,10 +368,63 @@ func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition
 		}
 	}
 	for position, action := range limitHook {
-		engine.enqueue(handoff.Activation, listOnLimitExhausted, position, action.Kind, action.Value)
+		engine.enqueueAction(handoff.Activation, listOnLimitExhausted, position, action)
 	}
 	for position, action := range engine.definition.OnHandoff() {
-		engine.enqueue(handoff.Activation, listOnHandoff, position, action.Kind, action.Value)
+		engine.enqueueAction(handoff.Activation, listOnHandoff, position, action)
+	}
+	engine.project()
+}
+
+// retry retries the current Turn request of an active activation whose Turn
+// ended for an infrastructure cause (Q11): the activation continues with
+// the request that retries it, in the same Participant and Agent Session,
+// and its submission queues with the step budget fallback of the
+// submission it retries, so the retry requests the same Turn. A retry is no
+// new activation, so it uses no Stage budget, and nothing is projected: the
+// Stage is still running.
+func (engine *engine) retry(index int, fallback string) {
+	activation := &engine.current().Activations[index]
+	activation.TurnRequestID = repository.RetryRequest(activation.TurnRequestID)
+	list := fmt.Sprintf(listRetry, strings.TrimPrefix(activation.TurnRequestID, activation.ID))
+	engine.enqueue(activation.ID, list, 0, effectSubmitTurn, fallback)
+}
+
+// cancel cancels the active Attempt because its Issue was closed (Q12): it
+// becomes CANCELLED with no Handoff, its pending and active activations end,
+// so no Stage runs any more, the open wait of a waiting one is closed, so no
+// answer continues it, and every effect of the Attempt that has not taken
+// effect ends SKIPPED, so it never runs. The live Turn of its active
+// activation, if any, is stopped, the Workflow's on_cancel hook queues once,
+// in order, on the Attempt's latest activation (Q19), and the change is
+// projected.
+func (engine *engine) cancel() {
+	attempt := engine.current()
+	attempt.State = repository.AttemptCancelled
+	running := ""
+	for position := range attempt.Activations {
+		activation := &attempt.Activations[position]
+		if activation.State == repository.ActivationActive {
+			running = activation.TurnRequestID
+		}
+		activation.State = repository.ActivationEnded
+		for index := range engine.item.Waits {
+			if wait := &engine.item.Waits[index]; wait.Activation == activation.ID && wait.Open() {
+				wait.Closed = true
+			}
+		}
+	}
+	for position := range engine.item.Effects {
+		if effect := &engine.item.Effects[position]; effect.Attempt == attempt.Number && effect.State == repository.EffectPending {
+			effect.State, effect.ClaimedUntil = repository.EffectSkipped, time.Time{}
+		}
+	}
+	latest := attempt.Activations[len(attempt.Activations)-1].ID
+	if running != "" {
+		engine.enqueue(latest, listCancel, 0, effectStopTurn, running)
+	}
+	for position, action := range engine.definition.OnCancel() {
+		engine.enqueueAction(latest, listOnCancel, position, action)
 	}
 	engine.project()
 }

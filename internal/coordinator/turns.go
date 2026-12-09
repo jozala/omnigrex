@@ -105,8 +105,10 @@ func DecodeTurn(intent json.RawMessage) (Turn, error) {
 
 // requests reports whether requestID is a Turn request of the activation:
 // its first, named by the activation's own ID, or a continuation, the
-// activation's ID followed by "." and the continuation's ordinal.
+// activation's ID followed by "." and the continuation's ordinal, or a
+// retry of either (repository.RetryRequest).
 func (turn Turn) requests(requestID string) bool {
+	requestID = repository.RetriedRequest(requestID)
 	if requestID == turn.Activation {
 		return true
 	}
@@ -224,7 +226,7 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 		StepBudget: stepbudget.Resolve(profile.MaxSteps(), fallback),
 	}
 	for _, wait := range state.item.Waits {
-		if wait.Activation == state.activation.ID && wait.Continuation == state.activation.TurnRequestID {
+		if wait.Activation == state.activation.ID && wait.Continuation == repository.RetriedRequest(state.activation.TurnRequestID) {
 			for _, answer := range wait.Answers {
 				turn.Answers = append(turn.Answers, TurnAnswer(answer))
 			}
@@ -248,9 +250,11 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 	if err != nil {
 		return err
 	}
+	// A retry names the request it retries directly, so its Turn
+	// continues the operation lineage of the failed Turn (Q11).
 	_, err = coordinator.config.Turns.Submit(ctx, turnexecution.TurnRequest{
 		ID: state.activation.TurnRequestID, SessionID: participant.SessionID, Intent: intent,
-		Capabilities: grant, Route: coordinator.config.Route,
+		Capabilities: grant, Route: coordinator.config.Route, RetryOf: repository.PreviousRequest(state.activation.TurnRequestID),
 	})
 	if err != nil {
 		return fmt.Errorf("submit the Turn of activation %s: %w", state.activation.ID, err)
@@ -424,8 +428,18 @@ func (application *application) Describe(context.Context) (turnexecution.Descrip
 	return turnexecution.Description{Role: string(application.turn.Role)}, nil
 }
 
+// Prerequisites resolves the repository of the launch. The request's grant,
+// frozen on its activation, must still be exactly the Role's tools in the
+// current Role Policy: a grant that a changed Role Policy no longer matches
+// is a launch prerequisite conflict, which a retry would meet again, so it is
+// never retried (Q11).
 func (application *application) Prerequisites(ctx context.Context, redact func(string)) (turnexecution.Repository, error) {
 	turn := application.turn
+	policy, found := application.coordinator.config.Policies.Lookup(turn.Role)
+	if grant := application.claimed.Request.Capabilities; !found ||
+		!slices.Equal(slices.Sorted(slices.Values(grant)), slices.Sorted(slices.Values(policy.MCPTools))) {
+		return turnexecution.Repository{}, fmt.Errorf("%w: the frozen grant of the Turn is not the current Role Policy of %s", turnexecution.ErrPrerequisiteConflict, turn.Role)
+	}
 	credential, err := application.coordinator.credential(ctx, turn.Repository)
 	if err != nil {
 		return turnexecution.Repository{}, err
@@ -665,8 +679,8 @@ func (hooks hooks) Checkout(repository turnexecution.Repository) (string, error)
 	return proposal.Head, nil
 }
 
-// RegisterCapabilities registers the request's grant, which must still be
-// exactly the Role's tools in the current Role Policy (fail-closed), under
+// RegisterCapabilities registers the request's grant, which the launch
+// prerequisites checked against the current Role Policy (fail-closed), under
 // the execution's ledger and the GitHub capability context of the Issue.
 func (hooks hooks) RegisterCapabilities(expiresAt time.Time) (turnexecution.CapabilityRegistration, error) {
 	application := hooks.application
@@ -677,9 +691,6 @@ func (hooks hooks) RegisterCapabilities(expiresAt time.Time) (turnexecution.Capa
 		return turnexecution.CapabilityRegistration{}, errors.New("capabilities registered before the launch prerequisites")
 	}
 	grant := slices.Clone(application.claimed.Request.Capabilities)
-	if !slices.Equal(slices.Sorted(slices.Values(grant)), slices.Sorted(slices.Values(launch.policy.MCPTools))) {
-		return turnexecution.CapabilityRegistration{}, fmt.Errorf("%w: the requested grant is not the current Role Policy of %s", turnexecution.ErrRuntimeBinding, launch.policy.Role)
-	}
 	turn, coordinator := application.turn, application.coordinator
 	metadata, _ := coordinator.config.Roles.Lookup(turn.Role)
 	scope := mcpgithub.Scope{

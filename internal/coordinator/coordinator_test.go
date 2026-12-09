@@ -828,9 +828,10 @@ func TestCompleteFailsAnIncompleteBindingPermanently(t *testing.T) {
 }
 
 // T3: the grant of a Turn request must still be exactly its Role's tools in
-// the current Role Policy when the Turn registers its capabilities; a grant
-// that is narrower or wider fails closed with ErrRuntimeBinding and
-// registers nothing. The exact grant is the control.
+// the current Role Policy when the Turn launches; a grant that is narrower
+// or wider fails closed in the launch prerequisites with
+// ErrPrerequisiteConflict, which no infrastructure retry repeats (V7,
+// decision 2), and registers nothing. The exact grant is the control.
 func TestRegisterCapabilitiesFailsClosedOnAGrantThatIsNotTheRolePolicy(t *testing.T) {
 	h := newHarness(t)
 	request := h.bind(h.openIssue())
@@ -850,16 +851,8 @@ func TestRegisterCapabilitiesFailsClosedOnAGrantThatIsNotTheRolePolicy(t *testin
 		t.Run(name, func(t *testing.T) {
 			tampered := request
 			tampered.Capabilities = grant
-			hooks, err := h.launch(h.claimed(tampered))
-			if err != nil {
-				t.Fatalf("launch error = %v", err)
-			}
-			registration, err := hooks.RegisterCapabilities(time.Now().Add(time.Hour))
-			if !errors.Is(err, turnexecution.ErrRuntimeBinding) {
-				t.Errorf("RegisterCapabilities() error = %v, want ErrRuntimeBinding", err)
-			}
-			if h.gateway.Revoke(registration.Registration) {
-				t.Error("RegisterCapabilities() registered a grant that is not the Role Policy")
+			if _, err := h.launch(h.claimed(tampered)); !errors.Is(err, turnexecution.ErrPrerequisiteConflict) {
+				t.Errorf("launch error = %v, want ErrPrerequisiteConflict", err)
 			}
 		})
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
 const (
@@ -242,9 +243,13 @@ func (coordinator *Coordinator) claimEffect(ctx context.Context, workItem string
 // finishEffect records the result of a claimed effect's try: DONE, a retry
 // with backoff, or FAILED once its tries are exhausted or its failure is
 // permanent (Q14). An effect that FAILED in an active Attempt moves the
-// Attempt to Human Handoff in the same write (Q12); in an Attempt that is
-// already final, the escalation already happened, so it causes no second
-// handoff and the effects after it still run in order. Either way the
+// Attempt to Human Handoff in the same write (Q12), unless its action
+// ignores its failure; in an Attempt that is already final, the escalation
+// already happened, so it causes no second handoff and the effects after it
+// still run in order, as they do after an ignored failure. A Participant
+// retention that a Turn of the Work Item keeps busy is retried after
+// firstEffectRetry for as long as it is busy: the Turn ends, so its retries
+// are never exhausted. Either way the
 // failure stays recorded and is logged. The
 // Attempt's completion completes the Attempt in the write that records it
 // DONE (Q28). A claim that another drain took over after its lease records
@@ -271,9 +276,11 @@ func (coordinator *Coordinator) finishEffect(ctx context.Context, workItem strin
 				attempt.State = repository.AttemptCompleted
 				requestProjection(&item)
 			}
+		case errors.Is(failure, ErrRetentionBusy):
+			effect.NotBefore, effect.LastError = now.Add(firstEffectRetry), recordedError(failure)
 		case effect.Tries >= maxEffectTries || errors.Is(failure, errPermanent):
 			effect.State, effect.FinishedAt, effect.LastError = repository.EffectFailed, now, recordedError(failure)
-			if attempt.State == repository.AttemptActive {
+			if attempt.State == repository.AttemptActive && !effect.IgnoreFailure {
 				restored, err := coordinator.restore(ctx, attempt.Definition)
 				if err != nil {
 					return err
@@ -294,7 +301,7 @@ func (coordinator *Coordinator) finishEffect(ctx context.Context, workItem strin
 		if failed := item.Effects[index]; failed.State == repository.EffectFailed {
 			coordinator.config.Logger.ErrorContext(ctx, "an effect of a Work Item failed for good",
 				"work_item", workItem, "attempt", failed.Attempt, "effect", failed.ID, "kind", failed.Kind, "tries", failed.Tries,
-				"error", failed.LastError, "attempt_state", string(stored.Attempts[failed.Attempt-1].State))
+				"error", failed.LastError, "attempt_state", string(stored.Attempts[failed.Attempt-1].State), "ignore_failure", failed.IgnoreFailure)
 		}
 		coordinator.logChange(ctx, stored, item)
 		return nil
@@ -316,9 +323,22 @@ func recordedError(err error) string {
 // it, a comment carries the Omnigrex marker of its idempotency key and is
 // never posted twice, and a Turn request is submitted under its fixed ID.
 func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.WorkItem, effect repository.Effect) error {
-	if effect.Kind == effectCompleteAttempt {
+	switch effect.Kind {
+	case effectCompleteAttempt:
 		// The completion takes effect in the write that records it.
 		return nil
+	case effectStopTurn:
+		return coordinator.stopTurn(ctx, effect.Value)
+	case effectRetainParticipants:
+		deadline, err := time.Parse(time.RFC3339Nano, effect.Value)
+		if err != nil {
+			return fmt.Errorf("%w: effect %s records no retention deadline: %w", errPermanent, effect.ID, err)
+		}
+		return coordinator.config.Retention.ScheduleRetention(ctx, item.ID, effect.ID, deadline)
+	case effectReleaseParticipants:
+		return coordinator.config.Retention.CancelRetention(ctx, item.ID, effect.Value)
+	case effectRetireRounds:
+		return coordinator.config.Repositories.Collaboration.Retire(ctx, item.ID)
 	}
 	reference, err := decodeSubject(item.Subject)
 	if err != nil {
@@ -468,6 +488,18 @@ func (issue issueOf) comment(ctx context.Context, workItem, operation, text stri
 	}
 	if _, err := github.CreateIssueComment(ctx, issue.credential, repository.Owner, repository.Name, number, githubapi.CommentRequest{Body: text, Marker: marker}); err != nil {
 		return fmt.Errorf("comment on the Issue: %w", err)
+	}
+	return nil
+}
+
+// stopTurn requests the cancellation of the Turn of a Turn request whose
+// Attempt the closure of its Issue cancelled (Q12): an executing Turn is
+// stopped and publishes a cancelled result, which ends nothing, and a
+// request that was never accepted, or whose Turn already ended, has nothing
+// to stop.
+func (coordinator *Coordinator) stopTurn(ctx context.Context, requestID string) error {
+	if _, err := coordinator.config.Turns.Cancel(ctx, requestID); err != nil && !errors.Is(err, turnexecution.ErrTurnRequestInvalid) {
+		return fmt.Errorf("stop the Turn of request %s: %w", requestID, err)
 	}
 	return nil
 }

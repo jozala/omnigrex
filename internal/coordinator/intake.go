@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/github/webhook"
+	"github.com/jozala/omnigrex/internal/stepbudget"
 )
 
 // maxReportedReason bounds the reason a rejection report quotes.
@@ -76,19 +78,30 @@ var _ webhook.Coordinator = (*Coordinator)(nil)
 func (coordinator *Coordinator) ApplyPending(context.Context) (bool, error) { return false, nil }
 
 // Complete implements webhook.Coordinator: it applies one normalized event
-// and then completes its claimed delivery. Only a binding label added to an
-// Issue is a trigger; every other event completes its delivery with no
-// other effect. Every effect of a binding is idempotent, so a delivery that
-// is delivered again after an effect, because a failure was returned before
-// its completion, applies once. A binding event that lacks its sender,
-// repository, or Issue identity can never be applied and fails permanently.
+// and then completes its claimed delivery. A binding label added to an Issue
+// is a trigger, and the closure and the reopening of an Issue change its
+// Work Item's lifecycle (Q12); every other event completes its delivery
+// with no other effect. Every effect of a binding and of a lifecycle change
+// is idempotent, so a delivery that is delivered again after an effect,
+// because a failure was returned before its completion, applies once. A
+// binding or lifecycle event that lacks its sender, repository, or Issue
+// identity can never be applied and fails permanently.
 func (coordinator *Coordinator) Complete(ctx context.Context, claim webhook.Claim, event webhook.NormalizedEvent, _ json.RawMessage) error {
-	if event.WorkflowBinding != nil {
+	switch {
+	case event.WorkflowBinding != nil:
 		binding, err := decodeBinding(event)
 		if err != nil {
 			return webhook.Permanent(err)
 		}
 		if err := coordinator.applyBinding(ctx, binding); err != nil {
+			return err
+		}
+	case event.EventName == "issues" && (event.Action == "closed" || event.Action == "reopened"):
+		if event.Repository.ID <= 0 || event.Repository.Owner == "" || event.Repository.Name == "" || event.Issue == nil || event.Issue.ID <= 0 || event.Issue.Number <= 0 {
+			return webhook.Permanent(fmt.Errorf("the %s event of delivery %s lacks its repository or Issue identity", event.Action, event.DeliveryID))
+		}
+		where := Repository{ID: event.Repository.ID, Owner: event.Repository.Owner, Name: event.Repository.Name}
+		if err := coordinator.applyIssueState(ctx, where, Issue{ID: event.Issue.ID, Number: event.Issue.Number}); err != nil {
 			return err
 		}
 	}
@@ -139,7 +152,9 @@ func (coordinator *Coordinator) applyBinding(ctx context.Context, event bindingE
 }
 
 // bind binds the Issue's Work Item to the label's Workflow and starts its
-// first Attempt, or rejects the label. The Workflow's Definitions and the
+// first Attempt, or rejects the label. A binding of a closed Issue starts
+// nothing (Q12): the Issue's state is read when the binding applies, so a
+// binding label added while the Issue is closed never starts a Work Item. The Workflow's Definitions and the
 // repository's GitHub settings file must both load at the default branch
 // (Q7). The Attempt starts with the activation of the Stage of
 // workflow.started, whose start effects run at once. A Work Item bound to
@@ -154,59 +169,22 @@ func (coordinator *Coordinator) bind(ctx context.Context, credential string, eve
 	case !errors.Is(err, repository.ErrNotFound):
 		return fmt.Errorf("read Work Item %s: %w", id, err)
 	}
-	if !definition.ValidWorkflowName(event.workflow) {
-		return coordinator.reject(ctx, credential, event, id, fmt.Sprintf("`%s` is not a Workflow name.", event.workflow))
-	}
-	set, err := coordinator.definitions.Load(ctx, credential, event.repository.Owner, event.repository.Name)
-	if errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA) {
-		return coordinator.reject(ctx, credential, event, id, "the Workflow Definitions of the default branch do not load: "+err.Error())
-	}
-	if err != nil {
-		return fmt.Errorf("load the Workflow Definitions: %w", err)
-	}
-	loaded, found := set.Definition(event.workflow)
-	if !found {
-		return coordinator.reject(ctx, credential, event, id, fmt.Sprintf("the default branch at %s defines no Workflow `%s` under %s.", set.CommitSHA(), event.workflow, definition.Directory))
-	}
-	stage, found := loaded.Activated(definition.EventWorkflowStarted)
-	if !found {
-		return coordinator.reject(ctx, credential, event, id, fmt.Sprintf("no Stage of Workflow `%s` is activated by %s.", event.workflow, definition.EventWorkflowStarted))
-	}
-	settings, err := coordinator.settings(ctx, credential, event.repository, set.CommitSHA())
-	if errors.Is(err, githubsettings.ErrInvalid) {
-		return coordinator.reject(ctx, credential, event, id, "the GitHub settings file of the default branch does not load: "+err.Error())
-	} else if err != nil {
+	if open, err := coordinator.issueOpen(ctx, credential, event.repository, event.issue); err != nil || !open {
 		return err
 	}
-	if reason, conflict := projectedLabelConflict(set, settings); conflict {
-		return coordinator.reject(ctx, credential, event, id, "the Workflow Definitions of the default branch do not load: "+reason)
-	}
-	profile, _ := set.Profile(stage.Profile())
-	snapshot, err := loaded.Snapshot(set.CommitSHA())
-	if err != nil {
+	started, rejection, err := coordinator.startAttempt(ctx, credential, event, id)
+	if err != nil || rejection != "" {
+		if rejection != "" {
+			return coordinator.reject(ctx, credential, event, id, rejection)
+		}
 		return err
-	}
-	if err := coordinator.config.Repositories.Snapshots.Put(ctx, repository.DefinitionSnapshot{Hash: snapshot.Hash, Canonical: snapshot.Canonical}); err != nil {
-		return fmt.Errorf("store the Definition snapshot: %w", err)
 	}
 	reference, err := json.Marshal(subject{Integration: "github", Repository: event.repository, Issue: event.issue})
 	if err != nil {
 		return err
 	}
-	participant := participantOf(id, string(profile.Name()))
-	activationID := activationIdentity(id, 1, 1)
-	item = repository.WorkItem{
-		ID: id, Subject: reference, Workflow: event.workflow,
-		Attempts: []repository.Attempt{{
-			Number: 1, Definition: snapshot.Hash, SourceCommit: snapshot.SourceCommit, State: repository.AttemptActive,
-			Activations: []repository.Activation{{
-				ID: activationID, Stage: stage.Name(), Trigger: definition.EventWorkflowStarted, State: repository.ActivationPending,
-				Participant: participant.ID, TurnRequestID: activationID,
-			}},
-		}},
-		Participants: []repository.Participant{participant},
-	}
-	(&engine{item: &item, attempt: 0, definition: loaded, stepBudget: coordinator.config.StepBudget}).start(0)
+	item = repository.WorkItem{ID: id, Subject: reference, Workflow: event.workflow}
+	started.begin(&item, 0)
 	created, err := coordinator.config.Repositories.WorkItems.Create(ctx, item)
 	if errors.Is(err, repository.ErrExists) {
 		return coordinator.rebind(ctx, credential, event, created)
@@ -216,6 +194,88 @@ func (coordinator *Coordinator) bind(ctx context.Context, credential string, eve
 	}
 	coordinator.logChange(ctx, repository.WorkItem{}, created)
 	return coordinator.drain(ctx, created.ID)
+}
+
+// attemptStart is a new Attempt of a Work Item, loaded for a binding: the
+// Workflow's Definition at the default branch, its snapshot, and the Stage
+// that workflow.started activates.
+type attemptStart struct {
+	definition definition.Definition
+	snapshot   definition.Snapshot
+	stage      definition.Stage
+	profile    string
+	stepBudget stepbudget.Limit
+}
+
+// begin appends the Attempt to item, which has number Attempts before it,
+// with the activation of the workflow.started Stage in the Participant of
+// its Agent Profile (Q22), new or the Work Item's own, and starts it.
+// before queues the Attempt's first effects ahead of the activation's start.
+func (start attemptStart) begin(item *repository.WorkItem, number int, before ...func(*engine, string)) {
+	participant, found := item.Participant(start.profile)
+	if !found {
+		participant = participantOf(item.ID, start.profile)
+		item.Participants = append(item.Participants, participant)
+	}
+	activationID := activationIdentity(item.ID, number+1, 1)
+	item.Attempts = append(item.Attempts, repository.Attempt{
+		Number: number + 1, Definition: start.snapshot.Hash, SourceCommit: start.snapshot.SourceCommit, State: repository.AttemptActive,
+		Activations: []repository.Activation{{
+			ID: activationID, Stage: start.stage.Name(), Trigger: definition.EventWorkflowStarted, State: repository.ActivationPending,
+			Participant: participant.ID, TurnRequestID: activationID,
+		}},
+	})
+	changed := &engine{item: item, attempt: number, definition: start.definition, stepBudget: start.stepBudget}
+	for _, queue := range before {
+		queue(changed, activationID)
+	}
+	changed.start(0)
+}
+
+// startAttempt loads the Attempt that a binding starts on Work Item id: the
+// Workflow's Definitions and the repository's GitHub settings file must
+// both load at the default branch (Q7), and a Stage must be activated by
+// workflow.started. It stores the Definition snapshot. A rejection is the
+// reason the binding label is rejected for.
+func (coordinator *Coordinator) startAttempt(ctx context.Context, credential string, event bindingEvent, id string) (attemptStart, string, error) {
+	if !definition.ValidWorkflowName(event.workflow) {
+		return attemptStart{}, fmt.Sprintf("`%s` is not a Workflow name.", event.workflow), nil
+	}
+	set, err := coordinator.definitions.Load(ctx, credential, event.repository.Owner, event.repository.Name)
+	if errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA) {
+		return attemptStart{}, "the Workflow Definitions of the default branch do not load: " + err.Error(), nil
+	}
+	if err != nil {
+		return attemptStart{}, "", fmt.Errorf("load the Workflow Definitions: %w", err)
+	}
+	loaded, found := set.Definition(event.workflow)
+	if !found {
+		return attemptStart{}, fmt.Sprintf("the default branch at %s defines no Workflow `%s` under %s.", set.CommitSHA(), event.workflow, definition.Directory), nil
+	}
+	stage, found := loaded.Activated(definition.EventWorkflowStarted)
+	if !found {
+		return attemptStart{}, fmt.Sprintf("no Stage of Workflow `%s` is activated by %s.", event.workflow, definition.EventWorkflowStarted), nil
+	}
+	settings, err := coordinator.settings(ctx, credential, event.repository, set.CommitSHA())
+	if errors.Is(err, githubsettings.ErrInvalid) {
+		return attemptStart{}, "the GitHub settings file of the default branch does not load: " + err.Error(), nil
+	} else if err != nil {
+		return attemptStart{}, "", err
+	}
+	if reason, conflict := projectedLabelConflict(set, settings); conflict {
+		return attemptStart{}, "the Workflow Definitions of the default branch do not load: " + reason, nil
+	}
+	profile, _ := set.Profile(stage.Profile())
+	snapshot, err := loaded.Snapshot(set.CommitSHA())
+	if err != nil {
+		return attemptStart{}, "", err
+	}
+	if err := coordinator.config.Repositories.Snapshots.Put(ctx, repository.DefinitionSnapshot{Hash: snapshot.Hash, Canonical: snapshot.Canonical}); err != nil {
+		return attemptStart{}, "", fmt.Errorf("store the Definition snapshot: %w", err)
+	}
+	return attemptStart{
+		definition: loaded, snapshot: snapshot, stage: stage, profile: string(profile.Name()), stepBudget: coordinator.config.StepBudget,
+	}, "", nil
 }
 
 // projectedLabelConflict reports a Definition of the set that names the
@@ -239,12 +299,172 @@ func projectedLabelConflict(set definition.Set, settings githubsettings.Settings
 	return "", false
 }
 
-// rebind handles a binding label of an already bound Work Item.
+// rebind handles a binding label of an already bound Work Item. A dormant
+// Work Item, whose Issue was reopened after it was closed, starts its next
+// Attempt with workflow.started in its own Participants, Agent Sessions,
+// and collaboration (Q12, Q22), once the Participant retention of the
+// closure is cancelled and the clarification rounds of its earlier
+// Attempts are retired; a closed one starts nothing. Any other Work Item
+// bound to the same Workflow resumes its due effects, so a repeated binding
+// is idempotent; one bound to another Workflow keeps its binding.
 func (coordinator *Coordinator) rebind(ctx context.Context, credential string, event bindingEvent, item repository.WorkItem) error {
 	if item.Workflow != event.workflow {
 		return coordinator.reject(ctx, credential, event, item.ID, fmt.Sprintf("this Issue is already bound to Workflow `%s`, and a binding never changes.", item.Workflow))
 	}
-	return coordinator.drain(ctx, item.ID)
+	if !item.Dormant {
+		return coordinator.drain(ctx, item.ID)
+	}
+	if open, err := coordinator.issueOpen(ctx, credential, event.repository, event.issue); err != nil || !open {
+		return err
+	}
+	started, rejection, err := coordinator.startAttempt(ctx, credential, event, item.ID)
+	if rejection != "" {
+		return coordinator.reject(ctx, credential, event, item.ID, rejection)
+	}
+	if err != nil {
+		return err
+	}
+	for range staleRetries {
+		if !item.Dormant {
+			return coordinator.drain(ctx, item.ID)
+		}
+		next := item.Clone()
+		next.Dormant = false
+		started.begin(&next, len(next.Attempts), func(changed *engine, activation string) {
+			if retained, live := liveRetention(next); live {
+				changed.enqueue(activation, listRelease, 0, effectReleaseParticipants, retained)
+			}
+			changed.enqueue(activation, listRetire, 0, effectRetireRounds, "")
+		})
+		saved, err := coordinator.config.Repositories.WorkItems.Save(ctx, next)
+		if errors.Is(err, repository.ErrStale) {
+			if item, err = coordinator.config.Repositories.WorkItems.Get(ctx, item.ID); err != nil {
+				return fmt.Errorf("read Work Item %s: %w", item.ID, err)
+			}
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("start the next Attempt of Work Item %s: %w", item.ID, err)
+		}
+		coordinator.logChange(ctx, item, saved)
+		return coordinator.drain(ctx, saved.ID)
+	}
+	return fmt.Errorf("start the next Attempt of Work Item %s: %w", item.ID, repository.ErrStale)
+}
+
+// issueOpen reads whether the Issue is open now.
+func (coordinator *Coordinator) issueOpen(ctx context.Context, credential string, repository Repository, issue Issue) (bool, error) {
+	read, err := coordinator.config.GitHub.GetIssue(ctx, credential, repository.Owner, repository.Name, int(issue.Number))
+	if err != nil {
+		return false, fmt.Errorf("read the state of Issue #%d: %w", issue.Number, err)
+	}
+	if read.ID != issue.ID {
+		return false, fmt.Errorf("issue #%d is no longer the Issue %d", issue.Number, issue.ID)
+	}
+	return read.State == "open", nil
+}
+
+// applyIssueState brings the Work Item of an Issue that was closed or
+// reopened to the Issue's state when the event applies, read from GitHub,
+// so that a replayed or reordered delivery applies the current state (Q12).
+// An Issue without a Work Item changes nothing.
+//
+// The closure ends the Work Item: its ACTIVE Attempt, if any, is cancelled
+// (engine.cancel), and the retention of its Participants is scheduled once
+// per closure, if the platform keeps retention and no retention of an
+// earlier closure is still live; a COMPLETED or handed-off Attempt stays as
+// it is. The reopening leaves the closed Work Item dormant: nothing runs
+// until a binding starts its next Attempt.
+func (coordinator *Coordinator) applyIssueState(ctx context.Context, where Repository, issue Issue) error {
+	id := workItemID(where, issue)
+	if _, err := coordinator.config.Repositories.WorkItems.Get(ctx, id); errors.Is(err, repository.ErrNotFound) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("read Work Item %s: %w", id, err)
+	}
+	credential, err := coordinator.credential(ctx, where)
+	if err != nil {
+		return err
+	}
+	open, err := coordinator.issueOpen(ctx, credential, where, issue)
+	if err != nil {
+		return err
+	}
+	for range staleRetries {
+		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, id)
+		if err != nil {
+			return fmt.Errorf("read Work Item %s: %w", id, err)
+		}
+		next := item.Clone()
+		switch {
+		case !open && !item.Closed:
+			if err := coordinator.close(ctx, &next); err != nil {
+				return err
+			}
+		case open && item.Closed:
+			next.Closed, next.Dormant = false, true
+		default:
+			return coordinator.drain(ctx, id)
+		}
+		saved, err := coordinator.config.Repositories.WorkItems.Save(ctx, next)
+		if errors.Is(err, repository.ErrStale) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("record the Issue state of Work Item %s: %w", id, err)
+		}
+		coordinator.logChange(ctx, item, saved)
+		if saved.Closed {
+			cancelled := len(saved.Attempts) > 0 && saved.Attempts[len(saved.Attempts)-1].State == repository.AttemptCancelled && item.Attempts[len(item.Attempts)-1].State == repository.AttemptActive
+			coordinator.config.Logger.InfoContext(ctx, "an Issue was closed; its Work Item ended", "work_item", id, "attempt", saved.Attempts[len(saved.Attempts)-1].Number, "cancelled", cancelled)
+		} else {
+			coordinator.config.Logger.InfoContext(ctx, "an Issue was reopened; its Work Item is dormant until a binding starts its next Attempt", "work_item", id)
+		}
+		return coordinator.drain(ctx, id)
+	}
+	return fmt.Errorf("record the Issue state of Work Item %s: %w", id, repository.ErrStale)
+}
+
+// close ends the Work Item of a closed Issue (Q12).
+func (coordinator *Coordinator) close(ctx context.Context, item *repository.WorkItem) error {
+	item.Closed, item.Dormant = true, false
+	latest := len(item.Attempts) - 1
+	restored, err := coordinator.restore(ctx, item.Attempts[latest].Definition)
+	if err != nil {
+		return err
+	}
+	changed := &engine{item: item, attempt: latest, definition: restored, stepBudget: coordinator.config.StepBudget}
+	if _, active := item.ActiveAttempt(); active {
+		changed.cancel()
+	}
+	if _, live := liveRetention(*item); live || coordinator.config.Retention == nil {
+		return nil
+	}
+	closures := 0
+	for _, effect := range item.Effects {
+		if effect.Kind == effectRetainParticipants {
+			closures++
+		}
+	}
+	activations := item.Attempts[latest].Activations
+	deadline := coordinator.config.Now().Add(coordinator.config.ParticipantRetention).UTC().Truncate(time.Microsecond)
+	changed.enqueue(activations[len(activations)-1].ID, fmt.Sprintf(listRetain, closures+1), 0, effectRetainParticipants, deadline.Format(time.RFC3339Nano))
+	return nil
+}
+
+// liveRetention returns the token of the Work Item's Participant retention
+// that a closure scheduled and no later binding cancelled, if any: the ID of
+// its retain_participants effect.
+func liveRetention(item repository.WorkItem) (string, bool) {
+	for index := len(item.Effects) - 1; index >= 0; index-- {
+		switch effect := item.Effects[index]; effect.Kind {
+		case effectReleaseParticipants:
+			return "", false
+		case effectRetainParticipants:
+			return effect.ID, true
+		}
+	}
+	return "", false
 }
 
 // participantOf is the one Participant of a Work Item's Workflow for an

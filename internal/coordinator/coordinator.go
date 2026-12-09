@@ -72,6 +72,7 @@ type GitHub interface {
 	CreateIssueComment(ctx context.Context, credential, owner, repository string, issue int, comment githubapi.CommentRequest) (githubapi.IssueComment, error)
 	GetPullRequest(ctx context.Context, credential, owner, repository string, pullRequest int) (githubapi.PullRequest, error)
 	ListPullRequestReviews(ctx context.Context, credential, owner, repository string, pullRequest int) ([]githubapi.Review, error)
+	GetIssue(ctx context.Context, credential, owner, repository string, issue int) (githubapi.Issue, error)
 }
 
 // Deliveries is the webhook inbox as the coordinator completes it.
@@ -103,6 +104,26 @@ type ParticipantSession struct {
 type PublicationTips interface {
 	RecordProposedPublicationTip(ctx context.Context, key execution.Key, mutationID, tip string) error
 }
+
+// Retention schedules and cancels the Participant retention of a Work
+// Item on the execution platform: the retention of every live Participant
+// of the Work Item, the platform owner of kind OwnerKind whose ID is the
+// Work Item's ID, and of their Agent Sessions, which then admit no Turn,
+// and the collection of their state at a deadline (Q12). Scheduling the
+// same token again with the same deadline changes nothing; while a Turn of
+// the Work Item is unfinished, scheduling is ErrRetentionBusy. Cancelling a
+// token that schedules nothing, or that was cancelled, changes nothing.
+type Retention interface {
+	ScheduleRetention(ctx context.Context, workItem, token string, deadline time.Time) error
+	CancelRetention(ctx context.Context, workItem, token string) error
+}
+
+// ErrRetentionBusy reports a Work Item whose Participant retention cannot
+// be scheduled yet because one of its Turns is unfinished.
+var ErrRetentionBusy = errors.New("the Work Item has an unfinished Turn")
+
+// maxInfrastructureRetryLimit bounds Config.InfrastructureRetryLimit.
+const maxInfrastructureRetryLimit = 10
 
 // Config holds the coordinator's ports and policies.
 type Config struct {
@@ -148,6 +169,21 @@ type Config struct {
 	// records the fallback when it requests a Turn, so a changed fallback
 	// never changes a requested Turn (decision 0045).
 	StepBudget stepbudget.Limit
+	// InfrastructureRetryLimit is how many times the coordinator retries a
+	// Turn request whose Turn ended for an infrastructure cause, such as a
+	// crashed Runtime Process or a failed launch, before the Work Item moves
+	// to Human Handoff with cause TURN_FAILED (Q11): from 0, the zero value,
+	// which retries nothing, to 10. An ending that would fail the same way
+	// again is never retried.
+	InfrastructureRetryLimit int
+	// Retention schedules the Participant retention of a Work Item whose
+	// Issue was closed and cancels it when a binding starts the Work Item's
+	// next Attempt (Q12), with ParticipantRetention the time the Participants
+	// are retained before their collection. A platform that keeps no
+	// retention, such as the in-memory one, has no Retention, and the
+	// coordinator then schedules none.
+	Retention            Retention
+	ParticipantRetention time.Duration
 	// PathEnvironmentAllowlist names the path environment variables that a
 	// repository Turn configuration may bind to its directories.
 	PathEnvironmentAllowlist []string
@@ -189,6 +225,10 @@ func New(config Config) (*Coordinator, error) {
 		return nil, errors.New("coordinator: the MCP gateway and publication tips are required")
 	case config.RemoteBase.String() == "" || config.Now == nil:
 		return nil, errors.New("coordinator: the Git remote base and clock are required")
+	case config.InfrastructureRetryLimit < 0 || config.InfrastructureRetryLimit > maxInfrastructureRetryLimit:
+		return nil, fmt.Errorf("coordinator: the infrastructure retry limit must be from 0 to %d", maxInfrastructureRetryLimit)
+	case config.Retention != nil && config.ParticipantRetention <= 0:
+		return nil, errors.New("coordinator: the Participant retention needs a positive retention duration")
 	}
 	if config.Logger == nil {
 		config.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
