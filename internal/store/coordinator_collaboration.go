@@ -5,16 +5,20 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
 // coordinatorCollaboration binds the configurable coordinator's
 // collaboration repository to the Store's Work Item collaboration: the
-// collaboration of the Work Item's owner (workItemOwner), which the webhook
-// intake admits human input into and recovery reconciles against through the
-// Store's own methods. A Turn's records hold the authority of the fence this
+// collaboration of the Work Item's owner (workItemOwner), which recovery
+// reconciles against through the Store's own methods. The webhook intake
+// admits human input through this binding, by the Work Item's
+// repository.WorkItem.HumanInputRoute, never through the owner-neutral
+// Store.AdmitHumanInput. A Turn's records hold the authority of the fence this
 // Store issued for the Turn's execution and are bound to the operation's
 // reservation in the Turn's mutation ledger; the Store takes the owner of
 // such a record from the Turn's lease.
@@ -74,6 +78,45 @@ func (collaborations coordinatorCollaboration) Assess(ctx context.Context, fence
 		return err
 	}
 	return portError(collaborations.AssessHumanInput(ctx, lease, operation, assessments))
+}
+
+// AdmitHumanInput admits one human input into the Work Item's collaboration
+// by its HumanInputRoute (repository.Collaboration), in one transaction that
+// first locks the Work Item, so no write of the Work Item interleaves: a Work
+// Item without an ACTIVE Attempt, or that does not exist, records nothing
+// and returns the zero Receipt. An accepted input advances the Work Item's
+// revision.
+func (collaborations coordinatorCollaboration) AdmitHumanInput(ctx context.Context, input webhook.HumanInput) (collaboration.Receipt, error) {
+	tx, err := collaborations.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return collaboration.Receipt{}, fmt.Errorf("begin human input admission: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	item, found, err := loadWorkItemTx(ctx, tx, input.WorkItemID, " FOR UPDATE")
+	if err != nil || !found {
+		return collaboration.Receipt{}, err
+	}
+	steering, admits := item.HumanInputRoute()
+	if !admits {
+		return collaboration.Receipt{}, nil
+	}
+	state, err := readCollaborationTx(ctx, tx, input.WorkItemID)
+	if err != nil {
+		return collaboration.Receipt{}, err
+	}
+	receipt, err := acceptHumanInputTx(ctx, tx, &state, input, collaboration.Admission{Active: true, ParticipantID: steering})
+	if err != nil {
+		return collaboration.Receipt{}, err
+	}
+	if receipt.ResponseID != "" {
+		if _, err := tx.Exec(ctx, `UPDATE coordinator_work_items SET revision = revision + 1, updated_at = clock_timestamp() WHERE id = $1`, item.ID); err != nil {
+			return collaboration.Receipt{}, fmt.Errorf("advance Work Item %s for its human input: %w", item.ID, err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return collaboration.Receipt{}, fmt.Errorf("commit human input admission: %w", err)
+	}
+	return receipt, nil
 }
 
 // fencedLease is the private lease of a fence this Store issued for a

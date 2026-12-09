@@ -611,9 +611,10 @@ LIMIT $2`, now, limit)
 	return ids, nil
 }
 
-// Answered reads the Work Items one of whose activations waits while the
-// Work Item's collaboration holds pending human input, not yet delivered to
-// a Turn, for the activation's Participant.
+// Answered reads the Work Items one of whose activations is Resumable, an
+// ACTIVE activation of the ACTIVE Attempt that waits, while the Work Item's
+// collaboration holds pending human input, not yet delivered to a Turn, for
+// the activation's Participant.
 func (items coordinatorWorkItems) Answered(ctx context.Context, limit int) ([]string, error) {
 	if limit <= 0 {
 		return nil, fmt.Errorf("%w: the limit of answered Work Items must be positive", repository.ErrInvalid)
@@ -622,8 +623,11 @@ func (items coordinatorWorkItems) Answered(ctx context.Context, limit int) ([]st
 SELECT DISTINCT wait.work_item_id
 FROM coordinator_waits AS wait
 JOIN coordinator_activations AS activation ON activation.work_item_id = wait.work_item_id AND activation.id = wait.activation_id
+JOIN coordinator_attempts AS attempt ON attempt.work_item_id = activation.work_item_id AND attempt.number = activation.attempt_number
 JOIN work_item_collaboration AS collaboration ON collaboration.owner_kind = $1 AND collaboration.owner_id = wait.work_item_id
 WHERE wait.continuation_turn_request_id IS NULL
+  AND activation.state = 'ACTIVE' AND attempt.state = 'ACTIVE'
+  AND NOT EXISTS (SELECT 1 FROM coordinator_attempts AS later WHERE later.work_item_id = attempt.work_item_id AND later.number > attempt.number)
   AND jsonb_typeof(collaboration.state->'inputs') = 'array'
   AND EXISTS (
       SELECT 1 FROM jsonb_array_elements(collaboration.state->'inputs') AS input

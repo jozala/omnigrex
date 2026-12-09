@@ -406,18 +406,28 @@ SELECT EXISTS (SELECT 1 FROM agent_participants WHERE owner_kind = $1 AND owner_
            ORDER BY turn.created_at DESC, turn.id DESC LIMIT 1), '')`, ownerKind, input.WorkItemID).Scan(&active, &participant); err != nil {
 		return collaboration.Receipt{}, fmt.Errorf("route human input: %w", err)
 	}
+	receipt, err := acceptHumanInputTx(ctx, tx, &state, input, collaboration.Admission{Active: active, ParticipantID: participant, Route: input.WorkItemID})
+	if err != nil {
+		return collaboration.Receipt{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return collaboration.Receipt{}, err
+	}
+	return receipt, nil
+}
+
+// acceptHumanInputTx accepts input into the owner's collaboration state, read
+// and locked in tx, by admission's lifecycle and routing, and saves it. The
+// input's source and actor complete admission.
+func acceptHumanInputTx(ctx context.Context, tx pgx.Tx, state *collaboration.State, input webhook.HumanInput, admission collaboration.Admission) (collaboration.Receipt, error) {
 	id, err := randomUUID()
 	if err != nil {
 		return collaboration.Receipt{}, err
 	}
-	receipt := state.Accept("A"+id, input.Command, collaboration.Admission{
-		SourceSequence: input.SourceSequence, Active: active, Authorized: input.Authorized,
-		ParticipantID: participant, Route: input.WorkItemID, Actor: input.Actor, Source: input.Source, At: input.At,
-	})
-	if err = saveCollaborationTx(ctx, tx, input.WorkItemID, state); err != nil {
-		return collaboration.Receipt{}, err
-	}
-	if err = tx.Commit(ctx); err != nil {
+	admission.SourceSequence, admission.Authorized = input.SourceSequence, input.Authorized
+	admission.Actor, admission.Source, admission.At = input.Actor, input.Source, input.At
+	receipt := state.Accept("A"+id, input.Command, admission)
+	if err := saveCollaborationTx(ctx, tx, input.WorkItemID, *state); err != nil {
 		return collaboration.Receipt{}, err
 	}
 	return receipt, nil

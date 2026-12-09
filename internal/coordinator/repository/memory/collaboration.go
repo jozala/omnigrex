@@ -22,13 +22,11 @@ const maximumQuestions = 50
 // errNotOpen reports a Work Item without collaboration.
 var errNotOpen = errors.New("the Work Item collaboration is not open")
 
-// workItemCollaboration is the collaboration of one Work Item: its Issue,
-// its state, and the Participant of its latest prepared Turn, whom human
-// input addresses.
+// workItemCollaboration is the collaboration of one Work Item: its Issue and
+// its state.
 type workItemCollaboration struct {
-	issue       repository.CollaborationIssue
-	state       collaboration.State
-	participant string
+	issue repository.CollaborationIssue
+	state collaboration.State
 	// inputs counts the admitted human inputs, which derive the input
 	// identities.
 	inputs int
@@ -114,14 +112,8 @@ func (collaborations collaborations) Prepare(_ context.Context, workItem, partic
 	var projection map[string]json.RawMessage
 	err := collaborations.change(workItem, func(stored *workItemCollaboration) error {
 		state := &stored.state
-		for index := range state.Inputs {
-			if state.Inputs[index].ParticipantID == "" && state.Inputs[index].Route == workItem {
-				state.Inputs[index].ParticipantID = participant
-			}
-		}
 		state.Prepare(participant, turn)
 		state.Waiting = false
-		stored.participant = participant
 		projection = state.Project(participant, turn)
 		var manifest collaboration.Projection
 		if err := json.Unmarshal(projection["collaboration_projection"], &manifest); err != nil {
@@ -358,17 +350,30 @@ func (collaborations collaborations) FindCollaborationWorkItem(_ context.Context
 }
 
 // AdmitHumanInput admits one human input into the Work Item's collaboration
-// for the Participant of its latest prepared Turn; before any Turn the Work
-// Item accepts no input.
+// by its HumanInputRoute, under the store's lock: without an ACTIVE Attempt
+// it records nothing and returns the zero Receipt. An accepted input
+// advances the Work Item's revision.
 func (collaborations collaborations) AdmitHumanInput(_ context.Context, input webhook.HumanInput) (collaboration.Receipt, error) {
 	var receipt collaboration.Receipt
 	err := collaborations.change(input.WorkItemID, func(stored *workItemCollaboration) error {
+		item, found := collaborations.store.workItems[input.WorkItemID]
+		if !found {
+			return nil
+		}
+		steering, admits := item.HumanInputRoute()
+		if !admits {
+			return nil
+		}
 		stored.inputs++
 		id := uuid.NewSHA1(uuid.NameSpaceURL, fmt.Appendf(nil, "omnigrex:work-item:%s:input:%d", input.WorkItemID, stored.inputs))
 		receipt = stored.state.Accept("A"+id.String(), input.Command, collaboration.Admission{
-			SourceSequence: input.SourceSequence, Active: stored.participant != "", Authorized: input.Authorized,
-			ParticipantID: stored.participant, Route: input.WorkItemID, Actor: input.Actor, Source: input.Source, At: input.At,
+			SourceSequence: input.SourceSequence, Active: true, Authorized: input.Authorized,
+			ParticipantID: steering, Actor: input.Actor, Source: input.Source, At: input.At,
 		})
+		if receipt.ResponseID != "" {
+			item.Revision++
+			collaborations.store.workItems[input.WorkItemID] = item
+		}
 		return nil
 	})
 	return receipt, err

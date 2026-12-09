@@ -171,25 +171,16 @@ func (items workItems) Answered(_ context.Context, limit int) ([]string, error) 
 		if !found {
 			continue
 		}
-		for _, wait := range item.Waits {
-			if wait.Open() && collaboration.state.Pending(waitingParticipant(item, wait)) {
-				answered = append(answered, id)
-				break
-			}
+		attempt, active := item.ActiveAttempt()
+		if !active {
+			continue
+		}
+		if slices.ContainsFunc(attempt.Activations, func(activation repository.Activation) bool {
+			return item.Resumable(activation) && collaboration.state.Pending(activation.Participant)
+		}) {
+			answered = append(answered, id)
 		}
 	}
 	slices.Sort(answered)
 	return answered[:min(limit, len(answered))], nil
-}
-
-// waitingParticipant is the Participant of the activation that waits.
-func waitingParticipant(item repository.WorkItem, wait repository.Wait) string {
-	for _, attempt := range item.Attempts {
-		for _, activation := range attempt.Activations {
-			if activation.ID == wait.Activation {
-				return activation.Participant
-			}
-		}
-	}
-	return ""
 }

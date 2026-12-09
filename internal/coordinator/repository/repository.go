@@ -304,7 +304,7 @@ type WorkItems interface {
 	// whose next effect FAILED is never due.
 	DueEffects(ctx context.Context, now time.Time, limit int) ([]string, error)
 	// Answered returns, in ID order and at most limit, the IDs of the Work
-	// Items one of whose activations waits while Collaboration holds
+	// Items one of whose activations is Resumable while Collaboration holds
 	// pending human input for the activation's Participant, which ends
 	// the wait.
 	Answered(ctx context.Context, limit int) ([]string, error)
@@ -334,6 +334,39 @@ func (item WorkItem) ActiveAttempt() (*Attempt, bool) {
 		return nil, false
 	}
 	return &item.Attempts[len(item.Attempts)-1], true
+}
+
+// HumanInputRoute is how the Work Item admits human input into its
+// collaboration (plan section 3.10, decisions 0055 and 0062). It admits input
+// only while it has an ACTIVE Attempt; without one, human input is ignored
+// silently, without a receipt, as a command by an actor without authority is
+// (Q12). A steering message addresses steering, the Participant of the
+// Attempt's ACTIVE activation, "" while no activation is active. An answer
+// addresses the Participant that asked its round and an amendment the
+// Participant of the input it amends (collaboration.State.Accept), so every
+// Participant's round stays answerable.
+func (item WorkItem) HumanInputRoute() (steering string, admits bool) {
+	attempt, active := item.ActiveAttempt()
+	if !active {
+		return "", false
+	}
+	for _, activation := range attempt.Activations {
+		if activation.State == ActivationActive {
+			return activation.Participant, true
+		}
+	}
+	return "", true
+}
+
+// Resumable reports whether the activation waits for a human answer in a
+// way that human input can end: its wait is open, and it is an ACTIVE
+// activation of the Work Item's ACTIVE Attempt.
+func (item WorkItem) Resumable(activation Activation) bool {
+	attempt, active := item.ActiveAttempt()
+	if _, waiting := item.Waiting(activation.ID); !active || !waiting || activation.State != ActivationActive {
+		return false
+	}
+	return slices.ContainsFunc(attempt.Activations, func(candidate Activation) bool { return candidate.ID == activation.ID })
 }
 
 // Participant returns the Participant of an Agent Profile, if any.

@@ -19,8 +19,14 @@ type CollaborationIssue struct {
 // (plan section 3.10, decision 0055): the clarification rounds its
 // Participants asked, the human inputs accepted on its Issue, and the
 // agents' resolutions and assessments, as one collaboration.State keyed by
-// the Work Item. Input addresses the Participant of the Work Item's latest
-// prepared Turn.
+// the Work Item.
+//
+// AdmitHumanInput admits input by the Work Item's HumanInputRoute, read in
+// the same transaction as the collaboration it changes: without an ACTIVE
+// Attempt it returns the zero Receipt and records nothing. An accepted input
+// advances the Work Item's revision, so a declaration that observed the
+// collaboration before the input was accepted is stale and observes it again
+// (decision 0055: input accepted during a Turn fences its handoff).
 //
 // The clarification group reads and records it through a Turn's ports: every
 // record a Turn makes is fenced by the Turn execution's authority, as
