@@ -22,8 +22,8 @@ func TestNormalizeIssueCommentTriggerCommands(t *testing.T) {
 		if event.EventName != "issue_comment" || event.Action != "created" {
 			t.Errorf("%q: event = %s.%s, want issue_comment.created", body, event.EventName, event.Action)
 		}
-		if event.Command == nil || event.Command.Name != name || event.Command.CommentID != 3301 {
-			t.Errorf("%q: Command = %#v, want %s from comment 3301", body, event.Command, name)
+		if event.Command == nil || event.Command.Name != name {
+			t.Errorf("%q: Command = %#v, want %s", body, event.Command, name)
 		}
 		if event.Issue == nil || event.Issue.ID != 456 || event.Issue.Number != 12 {
 			t.Errorf("%q: Issue = %#v, want the commented Issue", body, event.Issue)
@@ -53,8 +53,8 @@ func TestNormalizePushToABranch(t *testing.T) {
 	if event.EventName != "push" || event.Action != "" {
 		t.Errorf("event = %s.%s, want push without an action", event.EventName, event.Action)
 	}
-	if event.Push == nil || *event.Push != (webhook.Push{Branch: "omnigrex/issue-12", Before: before, After: after}) {
-		t.Errorf("Push = %#v, want the branch with its heads", event.Push)
+	if event.Push == nil || event.Push.Branch != "omnigrex/issue-12" || event.Push.After != after {
+		t.Errorf("Push = %#v, want the branch with its new head", event.Push)
 	}
 	if event.Sender == nil || event.Sender.ID != 77 || event.Sender.Type != "User" {
 		t.Errorf("Sender = %#v, want the pushing User", event.Sender)

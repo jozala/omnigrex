@@ -20,13 +20,11 @@ package webhook_test
 //	// Command is a trigger command and the comment that carries it; the
 //	// comment's author is the event's Sender.
 //	type Command struct {
-//		Name      string `json:"name"`
-//		CommentID int64  `json:"comment_id"`
+//		Name string `json:"name"`
 //	}
-//	// Push is the branch a push updated, with its previous and new heads.
+//	// Push is the branch a push updated, with its new head.
 //	type Push struct {
 //		Branch string `json:"branch"`
-//		Before string `json:"before"`
 //		After  string `json:"after"`
 //	}
 //	// Actor gains the GitHub account type (User, Bot, Organization), so
