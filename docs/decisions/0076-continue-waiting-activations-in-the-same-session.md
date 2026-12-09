@@ -27,7 +27,8 @@ Refusing handoff while input is pending keeps the promise of the receipt that th
 An empty-question request was rejected as a second yield: it asks nothing and cannot continue the Stage by itself.
 
 ## Consequences
-Human Handoff (V7) must close an open wait explicitly, and `omnigrex:run` on a waiting activation needs its own decision.
+A Human Handoff of the Attempt, whatever its cause, ends the waiting activation and closes its wait explicitly, so no later answer continues it; resuming such a Work Item needs its own decision.
+A continuation that ends without an outcome hands off like any other Turn without one, while the waiting declaration itself is never a no-outcome ending.
 Admission advances the Work Item's revision, so a declaration that observed the collaboration before the input arrived is retried.
 
 ## Links

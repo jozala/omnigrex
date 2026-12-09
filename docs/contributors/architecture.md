@@ -42,7 +42,7 @@ It receives normalized webhook events from the webhook Processor, binds an Issue
 Ending an activation, emitting the events of its outcome's `omnigrex_event` actions, creating the activations they trigger, and queuing its GitHub actions commit in one write of the Work Item aggregate.
 The aggregate holds an ordered queue of effects (label and comment actions, Turn submissions, and Attempt completions), each with a deterministic idempotency key, which run strictly in order with bounded retries.
 An outcome with `ends_attempt` completes its Attempt only after its actions took effect.
-Its projection job, apart from the queue, projects the latest Attempt on the Issue level-based: the active Stage's status label, and the COMPLETED or Human Handoff label of the GitHub settings.
+Its projection job, apart from the queue, projects the latest Attempt on the Issue level-based: the active Stage's status label, the waiting label while an activation of the ACTIVE Attempt waits for a human answer, and the COMPLETED or Human Handoff label of the GitHub settings.
 The binding and the result consumption run the projection and the effects they queue at once, and the effect worker runs due retries.
 Each Stage has an activation budget per Attempt, `max_activations_per_attempt`, 1 by default; an event that would activate a Stage past it records its refusal and moves the Attempt to Human Handoff.
 Human Handoff is a final Attempt state with an immutable record of its cause: an exhausted limit, an effect that failed for good, or an activation that ended without a declared outcome, classified from the Turn's technical result.
@@ -53,7 +53,9 @@ The activation records a review watermark of the Work Item's associated Change P
 A Stage that reuses the Developer Profile, such as `review_fix`, continues in the Developer's Agent Session, and the result consumption acknowledges a result before it submits the next Turn, so the Session is never busy with it.
 A Turn submission freezes the Role Policy grant on its activation, so a retry requests the same grant.
 Each Work Item is the platform owner (kind `coordinator`) of all its Participants, and its Work Items, Attempts, activations, Participants, and Definition snapshots are stored in coordinator tables of the clean baseline.
-Resuming a Human Handoff, CI gates, human triggers, and clarification are not available on this branch.
+A Turn that declares a `needs_human_input` outcome ends without ending its activation, which waits; human input admitted for its Participant continues it in a new Turn request of the same activation, Participant, and Agent Session, after the asking Turn's result is acknowledged, and a continuation uses no activation budget ([decision 0076](../decisions/0076-continue-waiting-activations-in-the-same-session.md)).
+Human input is admitted only while the Work Item has an ACTIVE Attempt, and a Human Handoff closes an open wait.
+Resuming a Human Handoff, CI gates, and human triggers are not available on this branch.
 A test-only coordinator in `internal/store/testcoordinator` admits Turns under a non-Workflow owner and drives the Pi gate paths that need those capabilities, until the slices that compose them land.
 The execution platform in `internal/turnexecution` runs an already-authorized Agent Turn and reports technical facts; it never selects a Stage, reduces a Workflow, or starts another Turn because a result was unsuccessful.
 The platform, `internal/runtime/session`, the Pi adapter, and the generic MCP gateway do not import a coordinator, the concrete Store, GitHub clients, Role Policy, or application Profile and instruction composition; dependency tests in `internal/runtime/execution` enforce this.
