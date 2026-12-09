@@ -153,7 +153,8 @@ const (
 	// refused or aborted prompt or an output limit.
 	HandoffPromptFailed HandoffCause = "PROMPT_FAILED"
 	// HandoffTurnFailed is a Turn that failed in the runtime, such as a
-	// crash, a deadline, or a failed launch.
+	// crash, a deadline, a failed launch, or a Turn that fenced recovery
+	// stopped.
 	HandoffTurnFailed HandoffCause = "TURN_FAILED"
 	// HandoffMutationsUnreconciled is a Turn whose recovery could not
 	// reconcile its mutations.
