@@ -364,7 +364,14 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 		*checks = read.checks
 		checks.Required = slices.Clone(read.checks.Required)
 		checks.ClaimedUntil = time.Time{}
-		engine := &engine{item: &item, attempt: attempt.Number - 1, definition: restored, stepBudget: coordinator.config.StepBudget, now: now}
+		// The poll's own read of the Pull Request is the live head against
+		// which an outcome that dequeues checks a queued request's revision
+		// (Q15, V5 r1 D1, V5 r2 E3); a poll whose reads failed checks none.
+		head := ""
+		if len(read.unavailable) == 0 {
+			head = checks.Head
+		}
+		engine := &engine{item: &item, attempt: attempt.Number - 1, definition: restored, stepBudget: coordinator.config.StepBudget, now: now, head: head}
 		verdict := read.evaluation.Verdict
 		outcome, defined := checksOutcome(stage, verdict)
 		switch {
