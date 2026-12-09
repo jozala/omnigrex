@@ -706,8 +706,10 @@ func TestAFailedActionOfTheCompletingOutcomeHandsOff(t *testing.T) {
 
 // A failing on_handoff action is bounded like every action, and causes no
 // further handoff: the Attempt stays in Human Handoff for its first cause,
-// the actions after the failing one never run, the Human Handoff label is
-// projected all the same, and Omnigrex calls GitHub no more.
+// the escalation already happened, so the FAILED action blocks nothing and
+// the actions after it run in order (V3 fix round 1, C2), the Human Handoff
+// label is projected all the same, and Omnigrex calls the failing action no
+// more.
 func TestAFailingHandoffHookDoesNotLoop(t *testing.T) {
 	hooked := strings.Replace(walkingSkeleton, "version: 1\n", "version: 1\non_handoff:\n  - github_label_add: work:handed-off\n  - github_comment: A human needs to take over.\n", 1)
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -734,10 +736,10 @@ func TestAFailingHandoffHookDoesNotLoop(t *testing.T) {
 		if calls != 8 || hits() != calls {
 			t.Errorf("the failing hook action was called %d and then %d times, want 8 and no more", calls, hits())
 		}
-		if bodies := developerComments(t, run, handoffComment); len(bodies) != 0 {
-			t.Errorf("on_handoff comments = %q, want none after the failing action", bodies)
+		if bodies := developerComments(t, run, handoffComment); len(bodies) != 1 {
+			t.Errorf("on_handoff comments = %q, want the one after the failing action", bodies)
 		}
-		wantIssue(t, run, []string{humanHandoffLabel, bindingLabelX}, 0)
+		wantIssue(t, run, []string{humanHandoffLabel, bindingLabelX}, 1)
 	})
 }
 

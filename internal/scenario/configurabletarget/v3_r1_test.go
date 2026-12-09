@@ -461,11 +461,14 @@ func composedRunWithPolicies(t *testing.T, composed *composition, catalog role.P
 // activation started is no evidence for it (V3 carry-over 5): the
 // declaration is refused and the activation ends without an outcome.
 //
-// The built-in Reviewer policy requires a Change Proposal in the Turn's
-// scope, so the gateway refuses every tool of such a review Turn before
-// complete_stage reads any evidence. The coordinator's own evidence rule
-// must not depend on that: the scenario runs with a Reviewer policy that
-// does not require one, so only the activation's review watermark decides.
+// This is defense in depth. Production is also protected by the built-in
+// Reviewer policy's RequiresChangeProposal: a review Turn without a Change
+// Proposal in its scope, as this one has, gets every tool refused by the
+// gateway (validToolScope in internal/mcp/github), complete_stage included,
+// before any evidence is read. The coordinator's own evidence rule must not
+// depend on that gateway rule, so the scenario runs on the memory target
+// with a Reviewer policy that does not require a Change Proposal, where only
+// the activation's review watermark decides.
 func TestReviewEvidenceOfAnActivationWithoutARevisionIsItsOwn(t *testing.T) {
 	composed := &composition{}
 	run, maintainer, issue := composedRunWithPolicies(t, composed, reviewerWithoutAChangeProposal(t), workflowFile(startReviewWorkflow))
