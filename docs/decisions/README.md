@@ -126,3 +126,5 @@ Do not copy an existing ADR into a second record.
 - [0075: Deliver every Turn result through one consumption path, refuse busy Sessions, and drain cancelled Turns](0075-deliver-every-turn-result-through-one-consumption-path.md) - Accepted, 2026-12-06.
 
 - [0076: Continue a waiting activation in the same Session, fenced by pending input](0076-continue-waiting-activations-in-the-same-session.md) - Accepted, 2026-12-09.
+
+- [0077: End Work Items on Issue close and retry infrastructure failures within a deployment limit](0077-end-work-items-on-issue-close-and-retry-infrastructure-failures.md) - Accepted, 2026-12-09.

@@ -62,15 +62,14 @@ After you explicitly reactivate work, Omnigrex verifies the current Pull Request
 
 ## Close and reopen an Issue
 
-Closing the Issue fences new work, settles admitted mutations, and schedules retained Session data for deletion.
+This section describes the configurable coordinator of this revision.
+Closing the Issue ends its Work Item from any state: Omnigrex stops a running Agent Turn, closes an open question round, removes its Stage and waiting labels, runs the Workflow's `on_cancel` actions, and schedules the Work Item's Agent Sessions for deletion.
 The default retention period is 30 days.
-Reopening before collection cancels scheduled deletion but does not restart work.
-For direct-development Work Items, add `omnigrex:run` after reopening when you want a new Workflow Attempt.
-Planning Work Items cannot use that development transition; this increment does not introduce a completed/closed-planning reopening flow.
-See [planning stopping behavior](planning.md#status-stopping-and-boundaries) for the supported boundary.
+A completed Attempt, or one in Human Handoff, stays as it is, and `on_cancel` does not run for it.
+Reopening the Issue leaves the Work Item dormant: nothing runs, and answers to an earlier question round are ignored.
+To start work again, remove and add the Workflow's binding label `omnigrex:workflow:<name>`; the new Attempt starts with `workflow.started` in the same Agent Sessions and cancels the scheduled deletion.
 
-Once physical collection starts, deletion is irrevocable.
-After collection, a new trigger creates new Agent Participants and Agent Sessions while the operational history remains in PostgreSQL.
+Once physical collection starts, deletion is irrevocable, and binding the Issue again is not supported; open a new Issue instead.
 Ask the operator about installation-specific [retention settings](../operators/retention.md).
 
 Next: [Human handoffs](human-handoffs.md).

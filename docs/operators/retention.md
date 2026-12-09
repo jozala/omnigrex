@@ -4,15 +4,17 @@
 
 ## Session retention
 
-> **Legacy Workflow.** Scheduling collection from Issue closure and reopening was legacy Workflow behavior, which this revision does not provide.
-> See the [current status](../README.md#current-status).
-
-Closing an Issue fences new work, settles admitted mutations, completes Participants, and schedules retained Runtime Process state deletion.
-The configurable coordinator does not schedule Participant retention on this branch, so no retention period is configured; the `OMNIGREX_ASSIGNMENT_RETENTION_DURATION` setting is removed and ignored if still set.
-Reopening before collection cancels deletion but does not resume automation.
+Closing the Issue of a Work Item ends it: the configurable coordinator cancels its ACTIVE Attempt, stops its running Turn, and schedules the retention of the Work Item's Participants and Agent Sessions.
+Collection starts after `OMNIGREX_PARTICIPANT_RETENTION_DURATION`, 30 days (`720h`) by default, counted from the closure.
+While a Turn of the Work Item is still settling, scheduling is retried every minute until it succeeds.
+Reopening the Issue leaves the Work Item dormant and keeps the retention scheduled, so collection still happens if nobody binds the Issue again.
+Binding the reopened Issue cancels the retention before its next Attempt starts in the same Participants and Sessions.
+The `OMNIGREX_ASSIGNMENT_RETENTION_DURATION` setting is removed and ignored if still set.
 
 Physical collection is irrevocable once started.
-After collection, a new trigger creates a fresh Assignment Generation with new Participants/Sessions; prior operational history remains in PostgreSQL.
+Once collection has been authorized, the cancellation fails, and the binding's next Attempt moves to Human Handoff with cause `EFFECT_FAILED` before any Turn.
+Binding an Issue whose Participants were already collected is not supported on this revision; open a new Issue instead.
+Prior operational history remains in PostgreSQL.
 Protected Workspace Captures are collected with their Participant rather than Turn scratch or live workspace caches.
 Host-local [Microsandbox native log archives](troubleshooting.md#retained-microsandbox-native-logs) follow this same Participant retention authorization and are collected with Session data.
 Their retention countdown starts after Issue closure, not after an individual Turn finishes or a Change Proposal becomes ready.
