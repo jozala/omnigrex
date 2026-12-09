@@ -848,6 +848,7 @@ var (
 	_ completestage.ReviewPorts            = turnPorts{}
 	_ completestage.ClarificationPorts     = turnPorts{}
 	_ clarification.RequestPorts           = turnPorts{}
+	_ clarification.TurnAdmissionPorts     = turnPorts{}
 	_ clarification.ResolutionPorts        = turnPorts{}
 	_ clarification.AssessmentPorts        = turnPorts{}
 	_ clarification.RecordPorts            = turnPorts{}
@@ -998,9 +999,10 @@ func (ports turnPorts) AdmitReview(ctx context.Context) error {
 	return &mcp.CallRejection{Message: message}
 }
 
-// AdmitTurnMutation refuses every new GitHub mutation of a Turn whose
-// activation no longer runs it: one that a Human Handoff or the Attempt's
-// completion ended, or that moved on to a later Turn request (V5 r1 D5).
+// AdmitTurnMutation refuses every new GitHub mutation and clarification
+// request of a Turn whose activation no longer runs it: one that a Human
+// Handoff or the Attempt's completion ended, or that moved on to a later
+// Turn request (V5 r1 D5, V5 r2 E2).
 func (ports turnPorts) AdmitTurnMutation(ctx context.Context) error {
 	state, err := ports.activation(ctx)
 	if err != nil {
@@ -1009,7 +1011,7 @@ func (ports turnPorts) AdmitTurnMutation(ctx context.Context) error {
 	if state.activation.State == repository.ActivationActive && state.activation.TurnRequestID == ports.requestID {
 		return nil
 	}
-	return &mcp.CallRejection{Message: "This Turn's activation has ended, so Omnigrex admits no further GitHub mutation of it: " +
+	return &mcp.CallRejection{Message: "This Turn's activation has ended, so Omnigrex admits no further GitHub mutation or clarification request of it: " +
 		"the Work Item moved to Human Handoff or its Attempt ended. Stop working and end the Turn."}
 }
 
