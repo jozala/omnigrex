@@ -142,10 +142,10 @@ The configurable coordinator and the test-only coordinator share one PostgreSQL 
 | S `TestPiProtectedStateRecovery` | Configurable (its Developer Turn) |
 | W `step-budget-*` | Configurable, with the limit as the Developer Profile's `max_steps`, from which the coordinator resolves the Turn's budget |
 | W `clarification`, `clarification-large-history` | Configurable since V6 (see "V6: the clarification paths on the configurable coordinator") |
-| W `default-branch-refresh` (both Developer Turns and the Reviewer) | Test-only, until V5 or V7 |
+| W `default-branch-refresh` (both Developer Turns and the Reviewer) | Configurable since V7 (see "V7: the recovery matrix and the refresh gate on the configurable coordinator") |
 | R `interrupted-publication-capture` | Configurable (its one Developer Turn), recovered and reconciled through the production recovery binding `store.CoordinatorExecutions` |
 | R `clarification-restart` | Configurable since V6, for the Developer and the Reviewer (see below) |
-| R, every other mode | Test-only, until V3 and V7 (see below) |
+| R, every other mode | Configurable since V7 (see "V7: the recovery matrix and the refresh gate on the configurable coordinator") |
 
 In R `interrupted-publication-capture` every platform assertion stays: the configurable coordinator's recovery barrier is checked on its own route (no result to consume) and through the platform's `TurnRequests`, which refuses another Turn in the recovered Session with `ErrSessionBusy`, as it refuses the test-only coordinator's `Submit`.
 Its bounded unresolved reconciliation runs through `store.CoordinatorExecutions`, so a real Pi gate exercises the production recovery binding.
@@ -266,3 +266,19 @@ A Stage prompt has no envelope, so `turn.mjs` takes what the `clarification` mod
 The Role's earlier Turns of the waiting activation are the earlier Stage prompts of its retained Session; a continued Turn retrieves every delivered input and every round with bounded `get_collaboration_record` reads from index 0, following `next_offset` and `next_index`, whatever the prompt inlines.
 The Role's own rounds are those whose questions carry the Role's fixture identities, since a Stage Turn names no Participant.
 The outcome name is the Stage prompt's `needs_human_input` outcome; a Turn that asked ends with `complete_stage` and that outcome, the Developer's last Turn with `complete_stage` and `published` instead of `request_review`, and the Reviewer's last Turn adds `complete_stage` and `approved` after its native review.
+
+## V7: the recovery matrix and the refresh gate on the configurable coordinator
+
+Phase-two plan section 6.6: V7 moves every remaining R mode and the W `default-branch-refresh` gate from the test-only coordinator to the configurable coordinator (`pi_gate_recovery_integration_test.go`).
+Every platform assertion of those paths listed above stays; V7 removes none.
+`coordinatedModes` in `pi_gate_coordinator_integration_test.go` now names every fixture mode, so the test-only coordinator drives no gate path; it remains only as fixture plumbing (the MCP gateway composition, `ExpireExecution`, and the owner restart of the restart modes) until F2 deletes it.
+
+| Assertion | Where it is asserted |
+| --- | --- |
+| A recovered Developer Turn that declared no outcome is retried under the deployment-owned infrastructure retry limit instead of a Human Handoff: exactly one new Turn request of the same Work Item, Attempt, activation, and Stage, in the same Participant and Agent Session, with a greater execution epoch on `coordinator.ResultRoute`, while the Attempt stays `ACTIVE` without a Handoff and uses no new activation | R `startup-timeout`, `restart-during-creation`, `restart-during-prompt`, `lost-transport`, `runtime-exit-137`, `resource-exhaustion`, `lease-expiry`, `mcp-expiry`, `cleanup-failure`; `requireRetry`, then the unchanged `assertSuccessorAllowed` |
+| Two owners' Turns run side by side: two Issues bound to the walking skeleton are two Work Items with their own owners | R `concurrent-turns`, `bindNeighbor` |
+| The Developer's recovered result keeps its recorded `published` declaration, which activates the review Stage; the Reviewer launches only after the cleanup recovery, and nothing is replayed | R `post-publication-cleanup` |
+| The Reviewer's lost `submit_review` response is reconciled as found against the Change Proposal at the head the recovered Turn's intent pinned; the coordinator retries the recovered Reviewer Turn, which declares `approved` on the reconciled native approval without a second review | R `lost-terminal-mutation-response` |
+| The long-idle source Developer Turn ends its Stage with the `done` outcome, which needs no Change Proposal and emits the event of the refresh Stage: a second activation in the same Developer Participant and Session, followed by the review Stage | W `default-branch-refresh` (`long-idle`), `requireNewActivation` |
+
+The successor Turn that the test-only coordinator submitted directly is now the coordinator's infrastructure retry: its Turn request is `<request>.r1`, whose `RetryOf` names the recovered request, so the platform continues the recovered Turn's mutation lineage.
