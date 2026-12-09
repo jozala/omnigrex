@@ -121,9 +121,8 @@ func (ledger *turnLedger) RecordRead(ctx context.Context, read mcp.ReadEvidence)
 	return ledgerError(err)
 }
 
-// admissionRejection supplies the safe agent-visible explanation of a
-// collaboration admission rule, and the actionable result of a count-only
-// clarification rejection.
+// admissionRejection maps a definite admission rejection, and supplies the
+// actionable result of a count-only clarification rejection.
 func admissionRejection(tool string, rejection *MutationReservationRejection) *mcp.MutationRejection {
 	mapped := &mcp.MutationRejection{Cause: ledgerError(rejection.Cause)}
 	var validation *collaboration.RequestValidationError
@@ -132,10 +131,6 @@ func admissionRejection(tool string, rejection *MutationReservationRejection) *m
 		if result, err := collaboration.RequestRejectionResult(validation); err == nil {
 			mapped.Result = result
 		}
-	case errors.Is(rejection.Cause, ErrUnresolvedClarification):
-		mapped.Message = ErrUnresolvedClarification.Error()
-	case errors.Is(rejection.Cause, ErrPendingHumanInput):
-		mapped.Message = ErrPendingHumanInput.Error()
 	}
 	return mapped
 }

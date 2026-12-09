@@ -267,6 +267,20 @@ var failures = []failure{
 	{ErrAlreadyDeclared, "stage_outcome_already_declared", "This Turn already declared its Stage outcome."},
 }
 
+// HumanInputRefusal returns the agent-visible message with which
+// complete_stage refuses a declaration for err, when err is one of the
+// human input fences of definition.ClarificationEvidence, so another verdict
+// fenced by the same evidence, such as a native review, is refused in the
+// same words.
+func HumanInputRefusal(err error) (string, bool) {
+	for _, known := range failures {
+		if (known.cause == definition.ErrHumanInputUnassessed || known.cause == definition.ErrHumanInputPending || known.cause == definition.ErrHumanInputUncertain) && errors.Is(err, known.cause) {
+			return known.message, true
+		}
+	}
+	return "", false
+}
+
 func classify(err error) error {
 	for _, known := range failures {
 		if errors.Is(err, known.cause) {

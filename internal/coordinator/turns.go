@@ -891,6 +891,28 @@ func (ports turnPorts) ObserveClarification(ctx context.Context) (definition.Cla
 	return evidence, nil
 }
 
+// AdmitReview fences the Turn's native review by the coordinator's rule
+// (decision 0076): a review is a verdict, so it is refused while human
+// input for the Turn's Participant is unassessed, pending, or uncertain, in
+// the same order and words as complete_stage refuses an outcome that does
+// not wait for human input. An open or unresolved round alone fences
+// nothing.
+func (ports turnPorts) AdmitReview(ctx context.Context) error {
+	evidence, err := ports.ObserveClarification(ctx)
+	if err != nil {
+		return err
+	}
+	fenced := evidence.FenceVerdict("submitting a review")
+	if fenced == nil {
+		return nil
+	}
+	message, refused := completestage.HumanInputRefusal(fenced)
+	if !refused {
+		return fenced
+	}
+	return &mcp.CallRejection{Message: message}
+}
+
 func (ports turnPorts) RecordProposedPublicationTip(ctx context.Context, mutationID, tip string) error {
 	return ports.coordinator.config.Publications.RecordProposedPublicationTip(ctx, ports.fence.Authority().Key, mutationID, tip)
 }

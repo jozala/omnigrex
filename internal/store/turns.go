@@ -1050,20 +1050,6 @@ func (store *Store) ReserveMutation(ctx context.Context, lease AgentTurnLease, s
 				return saveCollaborationTx(ctx, tx, turn.owner.ID, state)
 			}
 		}
-		// A review handoff or verdict must not leave delivered human input
-		// unassessed or unresolved.
-		if spec.ToolName == "request_review" || spec.ToolName == "submit_review" {
-			state, err := readCollaborationTx(ctx, tx, turn.owner.ID)
-			if err != nil {
-				return err
-			}
-			if state.Pending(turn.AgentParticipantID) {
-				return &MutationReservationRejection{Cause: ErrPendingHumanInput}
-			}
-			if state.Unresolved(turn.AgentParticipantID) || state.AssessmentBlocked(turn.AgentParticipantID) {
-				return &MutationReservationRejection{Cause: ErrUnresolvedClarification}
-			}
-		}
 		var number int64
 		if err := tx.QueryRow(ctx, `UPDATE agent_turns SET next_invocation_number = next_invocation_number + 1 WHERE id = $1 RETURNING next_invocation_number - 1`, lease.ID).Scan(&number); err != nil {
 			return err

@@ -919,7 +919,7 @@ func (gateway *Gateway) callMutation(response http.ResponseWriter, request *http
 		if err != nil {
 			observeToolError(operationContext, err)
 			finishCall(true)
-			writeToolError(response, id, "mutation planning failed")
+			writeToolError(response, id, callRejectionMessage(err, "mutation planning failed"))
 			return
 		}
 	}

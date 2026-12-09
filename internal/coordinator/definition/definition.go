@@ -623,6 +623,35 @@ type ClarificationEvidence struct {
 	Uncertain  []string
 }
 
+// FenceVerdict refuses a verdict on the Work Item's Change Proposal, such as
+// a native review, as Declare refuses an outcome that does not wait for
+// human input, with the same errors in the same order (decision 0076): a
+// delivered input is unassessed, then human input is pending, then an
+// assessment is uncertain. An open or unresolved round alone fences
+// nothing.
+func (evidence ClarificationEvidence) FenceVerdict(verdict string) error {
+	return evidence.fence(false, verdict)
+}
+
+// fence refuses action while a delivered human input is unassessed and,
+// unless the action waits for human input, while human input is pending or
+// an assessment is uncertain, naming only the first refusal's references.
+func (evidence ClarificationEvidence) fence(waits bool, action string) error {
+	if len(evidence.Unassessed) > 0 {
+		return fmt.Errorf("%w: assess %s before %s", ErrHumanInputUnassessed, strings.Join(evidence.Unassessed, ", "), action)
+	}
+	if waits {
+		return nil
+	}
+	if len(evidence.Pending) > 0 {
+		return fmt.Errorf("%w: %s arrived for the Participant before %s", ErrHumanInputPending, strings.Join(evidence.Pending, ", "), action)
+	}
+	if len(evidence.Uncertain) > 0 {
+		return fmt.Errorf("%w: resolve %s before %s", ErrHumanInputUncertain, strings.Join(evidence.Uncertain, ", "), action)
+	}
+	return nil
+}
+
 // ClarificationRequest is one durable clarification request: its short
 // reference (decision 0062, such as R1), whether its publication on the Issue
 // was verified (decision 0055: only a verified publication supports waiting),
@@ -683,16 +712,8 @@ func (stage Stage) Declare(ctx context.Context, actor role.ID, outcome string, e
 	if err != nil {
 		return Declaration{}, fmt.Errorf("observe the clarification state: %w", err)
 	}
-	if len(clarification.Unassessed) > 0 {
-		return Declaration{}, fmt.Errorf("%w: assess %s before declaring %s", ErrHumanInputUnassessed, strings.Join(clarification.Unassessed, ", "), declared.Name)
-	}
-	if !kind.waits {
-		if len(clarification.Pending) > 0 {
-			return Declaration{}, fmt.Errorf("%w: %s arrived for the Participant before declaring %s", ErrHumanInputPending, strings.Join(clarification.Pending, ", "), declared.Name)
-		}
-		if len(clarification.Uncertain) > 0 {
-			return Declaration{}, fmt.Errorf("%w: resolve %s before declaring %s", ErrHumanInputUncertain, strings.Join(clarification.Uncertain, ", "), declared.Name)
-		}
+	if err := clarification.fence(kind.waits, "declaring "+declared.Name); err != nil {
+		return Declaration{}, err
 	}
 	head, err := kind.verify(ctx, evidence, clarification)
 	if err != nil {

@@ -37,6 +37,16 @@ type ReviewHistoryPorts interface {
 	HasPriorSuccessfulReview(context.Context) (bool, error)
 }
 
+// ReviewAdmissionPorts are the optional Ports through which the composing
+// coordinator fences a native review by its own rule before the review is
+// reserved, so a refused review reaches neither the ledger nor GitHub. A
+// refusal is a *mcp.CallRejection with the coordinator's agent-visible
+// message; any other error is a dependency failure. Ports without them
+// apply no such rule.
+type ReviewAdmissionPorts interface {
+	AdmitReview(context.Context) error
+}
+
 // ReplaySourcePorts returns the publication record of a reservation that the
 // bound ledger returned to this registration.
 type ReplaySourcePorts interface {
@@ -117,6 +127,15 @@ func (tool mutationTool) PrepareArguments(invocation mcp.Invocation) (json.RawMe
 }
 
 func (tool mutationTool) PlanMutation(ctx context.Context, invocation mcp.Invocation) (mcp.MutationMetadata, error) {
+	if admission, ok := invocation.Ports.(ReviewAdmissionPorts); ok && invocation.Name == mcp.ToolSubmitReview {
+		if err := admission.AdmitReview(ctx); err != nil {
+			var rejection *mcp.CallRejection
+			if errors.As(err, &rejection) && rejection.Message != "" {
+				return mcp.MutationMetadata{}, rejection
+			}
+			return mcp.MutationMetadata{}, mcp.ErrToolDependency
+		}
+	}
 	invocation.Mutation = gitHubMutationMetadata(invocation.Name, TurnScopeOf(invocation.Scope))
 	return tool.provider.planMutation(ctx, invocation)
 }

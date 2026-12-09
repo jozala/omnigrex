@@ -16,10 +16,6 @@ import (
 	"github.com/jozala/omnigrex/internal/github/webhook"
 )
 
-var ErrUnresolvedClarification = errors.New("human input or decisions remain unassessed or unresolved; assess every delivered input with assess_human_input and explicitly resolve clarification or historical material uncertainty")
-
-var ErrPendingHumanInput = errors.New("pending human input must be delivered before handoff; retrieve all frozen human_input chunks, or yield to input accepted after preparation by declaring the Stage's needs_human_input outcome with complete_stage")
-
 // ErrCollaborationNotOpen means the owner has no Work Item collaboration.
 var ErrCollaborationNotOpen = errors.New("work item collaboration is not open for the owner")
 
