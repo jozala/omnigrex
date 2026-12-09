@@ -7,6 +7,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
@@ -32,6 +33,9 @@ const (
 	// maxResumed bounds the answered Work Items one run of the effect
 	// worker continues.
 	maxResumed = 16
+	// maxResumptionRetry bounds the backoff of a Work Item whose
+	// resumption keeps failing.
+	maxResumptionRetry = time.Hour
 	// maxRecordedError bounds the cause an effect records.
 	maxRecordedError = 2000
 )
@@ -59,19 +63,85 @@ func (coordinator *Coordinator) ProcessEffects(ctx context.Context) (bool, error
 		found = true
 		failures = append(failures, coordinator.drain(ctx, due[0]))
 	}
-	answered, err := coordinator.config.Repositories.WorkItems.Answered(ctx, maxResumed)
+	now := coordinator.config.Now()
+	answered, err := coordinator.config.Repositories.WorkItems.Answered(ctx, maxResumed+coordinator.resumptions.waiting(now))
 	if err != nil {
 		return found, errors.Join(append(failures, err)...)
 	}
+	resumed := 0
 	for _, workItem := range answered {
-		found = true
+		if resumed == maxResumed {
+			break
+		}
+		if !coordinator.resumptions.due(workItem, now) {
+			continue
+		}
+		found, resumed = true, resumed+1
 		if err := coordinator.resume(ctx, workItem); err != nil {
+			coordinator.resumptions.fail(workItem, now)
 			failures = append(failures, err)
 			continue
 		}
+		coordinator.resumptions.succeed(workItem)
 		failures = append(failures, coordinator.drain(ctx, workItem))
 	}
 	return found, errors.Join(failures...)
+}
+
+// resumptionBackoff backs off, in the effect worker's memory, each Work
+// Item whose resumption failed (D7): it is tried again after
+// firstEffectRetry, doubled for every further failure up to
+// maxResumptionRetry, while the other answered Work Items continue. The
+// answer stays durable, so a restarted worker simply tries again.
+type resumptionBackoff struct {
+	mutex  sync.Mutex
+	failed map[string]resumptionFailure
+}
+
+// resumptionFailure is the backoff of one Work Item: its consecutive
+// failed resumptions and when it is due again.
+type resumptionFailure struct {
+	failures int
+	due      time.Time
+}
+
+// due reports whether the Work Item's resumption may be tried at now.
+func (backoff *resumptionBackoff) due(workItem string, now time.Time) bool {
+	backoff.mutex.Lock()
+	defer backoff.mutex.Unlock()
+	failure, failed := backoff.failed[workItem]
+	return !failed || !now.Before(failure.due)
+}
+
+// waiting counts the Work Items that are backed off at now, which an
+// answered page skips.
+func (backoff *resumptionBackoff) waiting(now time.Time) int {
+	backoff.mutex.Lock()
+	defer backoff.mutex.Unlock()
+	count := 0
+	for _, failure := range backoff.failed {
+		if now.Before(failure.due) {
+			count++
+		}
+	}
+	return count
+}
+
+// fail backs the Work Item off after a failed resumption at now.
+func (backoff *resumptionBackoff) fail(workItem string, now time.Time) {
+	backoff.mutex.Lock()
+	defer backoff.mutex.Unlock()
+	failure := backoff.failed[workItem]
+	failure.failures++
+	failure.due = now.Add(min(firstEffectRetry<<min(failure.failures-1, 16), maxResumptionRetry))
+	backoff.failed[workItem] = failure
+}
+
+// succeed forgets the backoff of a Work Item that resumed.
+func (backoff *resumptionBackoff) succeed(workItem string) {
+	backoff.mutex.Lock()
+	defer backoff.mutex.Unlock()
+	delete(backoff.failed, workItem)
 }
 
 // drain runs the Work Item's due projection job and its due effects in

@@ -163,6 +163,9 @@ type Coordinator struct {
 	config      Config
 	definitions *definition.Loader
 	profiles    *agentprofile.Loader
+	// resumptions backs off the Work Items whose resumption failed in the
+	// effect worker.
+	resumptions *resumptionBackoff
 }
 
 // New validates config and returns the coordinator.
@@ -195,6 +198,7 @@ func New(config Config) (*Coordinator, error) {
 		config:      config,
 		definitions: definition.NewLoader(source, config.Policies),
 		profiles:    agentprofile.NewLoader(source, config.Policies, config.PathEnvironmentAllowlist...),
+		resumptions: &resumptionBackoff{failed: map[string]resumptionFailure{}},
 	}, nil
 }
 
