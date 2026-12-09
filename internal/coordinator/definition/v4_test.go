@@ -290,6 +290,10 @@ func TestParseRejectsInvalidCheckSelections(t *testing.T) {
 		"a duplicate selector":       withSelection(t, "    checks:\n      - name: ci\n      - name: ci\n"),
 		"a duplicate full selector":  withSelection(t, "    checks:\n      - { name: ci, source: check, app_id: 3 }\n      - { name: ci, source: check, app_id: 3 }\n"),
 		"a selection object":         withSelection(t, "    checks: { name: ci }\n"),
+		// V4 round 1, I2: a commit status has no App identity, so a status
+		// selector cannot name the App that produces it (legacy
+		// reviewpolicy.Validate).
+		"a status of an App": withSelection(t, "    checks:\n      - { name: ci, source: status, app_id: 7 }\n"),
 	} {
 		_, err := definition.Parse(definitionX, []byte(content))
 		wantInvalid(t, name, err)

@@ -426,3 +426,88 @@ func TestNextPollFollowsThePollIntervalUntilTheDeadline(t *testing.T) {
 		t.Errorf("NextPoll() past the deadline = %v, want no later than now", got)
 	}
 }
+
+// V4 round 1, I1: a selector without a source matches check runs and commit
+// statuses alike, so it is unevaluable while either of them could not be
+// read. A successful check run of the selected name never passes a
+// selection whose commit statuses of that name are unknown, and the reverse.
+// Unavailable evidence never passes.
+func TestEvaluateASelectorWithoutASourceWaitsForBothSources(t *testing.T) {
+	mapping := githubapi.CITargetMapping{State: "head_only", ReviewedHead: "head"}
+	anySource := definition.CheckSelection{Checks: []definition.CheckSelector{{Name: "build"}}}
+	checkRuns := definition.CheckSelection{Checks: []definition.CheckSelector{{Name: "build", Source: definition.CheckSourceRun}}}
+	statuses := definition.CheckSelection{Checks: []definition.CheckSelector{{Name: "build", Source: definition.CheckSourceStatus}}}
+	unreadStatuses := githubapi.CIObservation{
+		Availability: githubapi.CIPartial, HeadSHA: "head", Checks: []githubapi.CheckRun{check(1, "build", 7, "completed", "success")},
+		Failures: []githubapi.CIEvidenceFailure{{Operation: "statuses", Code: "transient"}},
+	}
+	unreadCheckRuns := githubapi.CIObservation{
+		Availability: githubapi.CIPartial, HeadSHA: "head", Statuses: []githubapi.CommitStatus{{ID: 2, Context: "build", State: "success"}},
+		Failures: []githubapi.CIEvidenceFailure{{Operation: "checks", Code: "transient"}},
+	}
+	for _, test := range []struct {
+		name      string
+		selection definition.CheckSelection
+		observed  githubapi.CIObservation
+		want      githubchecks.Verdict
+	}{
+		{"any source with its statuses unread", anySource, unreadStatuses, githubchecks.Waiting},
+		{"any source with its check runs unread", anySource, unreadCheckRuns, githubchecks.Waiting},
+		{"check runs with the statuses unread", checkRuns, unreadStatuses, githubchecks.Passed},
+		{"statuses with the check runs unread", statuses, unreadCheckRuns, githubchecks.Passed},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := githubchecks.Evaluate(test.selection, evidence(githubapi.CIInventory{}, mapping, test.observed), window(time.Hour), epoch); got.Verdict != test.want {
+				t.Fatalf("Evaluate() = %+v, want %s", got, test.want)
+			}
+		})
+	}
+	if got := githubchecks.Evaluate(anySource, evidence(githubapi.CIInventory{}, mapping, unreadStatuses), window(time.Hour), epoch.Add(time.Hour)); got.Verdict != githubchecks.TimedOut {
+		t.Errorf("Evaluate() of any source with its statuses unread at the deadline = %+v, want TimedOut", got)
+	}
+}
+
+// V4 round 1, I2: a selector that names an App and no source matches check
+// runs only, because a commit status has no App identity (legacy
+// reviewpolicy.Validate): its commit statuses of the same name neither fail
+// nor pass it.
+func TestEvaluateASelectorOfAnAppIgnoresCommitStatuses(t *testing.T) {
+	mapping := githubapi.CITargetMapping{State: "head_only", ReviewedHead: "head"}
+	app := definition.CheckSelection{Checks: []definition.CheckSelector{{Name: "build", AppID: 7}}}
+	failingStatus := githubapi.CommitStatus{ID: 2, Context: "build", State: "failure"}
+	passingStatus := githubapi.CommitStatus{ID: 3, Context: "build", State: "success"}
+	withRun := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "head",
+		Checks: []githubapi.CheckRun{check(1, "build", 7, "completed", "success")}, Statuses: []githubapi.CommitStatus{failingStatus}}
+	if got := githubchecks.Evaluate(app, evidence(githubapi.CIInventory{}, mapping, withRun), window(time.Hour), epoch); got.Verdict != githubchecks.Passed {
+		t.Errorf("Evaluate() with the App's check run passed and a failing status = %+v, want Passed", got)
+	}
+	onlyStatus := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "head", Statuses: []githubapi.CommitStatus{passingStatus}}
+	if got := githubchecks.Evaluate(app, evidence(githubapi.CIInventory{}, mapping, onlyStatus), window(time.Hour), epoch); got.Verdict != githubchecks.Waiting {
+		t.Errorf("Evaluate() with only a passing status = %+v, want Waiting for the App's check run", got)
+	}
+	unreadStatuses := withRun
+	unreadStatuses.Statuses, unreadStatuses.Availability = nil, githubapi.CIPartial
+	unreadStatuses.Failures = []githubapi.CIEvidenceFailure{{Operation: "statuses", Code: "transient"}}
+	if got := githubchecks.Evaluate(app, evidence(githubapi.CIInventory{}, mapping, unreadStatuses), window(time.Hour), epoch); got.Verdict != githubchecks.Passed {
+		t.Errorf("Evaluate() with the App's check run passed and the statuses unread = %+v, want Passed", got)
+	}
+}
+
+// V4 round 1 nit: a failing check's link is reported only when it is https;
+// an http link, which a check producer controls, is dropped.
+func TestEvaluateReportsOnlyHTTPSLinks(t *testing.T) {
+	mapping := githubapi.CITargetMapping{State: "head_only", ReviewedHead: "head"}
+	explicit := definition.CheckSelection{Checks: []definition.CheckSelector{{Name: "build"}, {Name: "lint"}}}
+	plain := check(1, "build", 7, "completed", "failure")
+	plain.HTMLURL = "http://ci.example/runs/1"
+	secure := check(2, "lint", 7, "completed", "failure")
+	secure.HTMLURL = "https://ci.example/runs/2"
+	observed := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "head", Checks: []githubapi.CheckRun{plain, secure}}
+	got := githubchecks.Evaluate(explicit, evidence(githubapi.CIInventory{}, mapping, observed), window(time.Hour), epoch)
+	if got.Verdict != githubchecks.Failed || len(got.Failing) != 2 {
+		t.Fatalf("Evaluate() = %+v, want both checks failing", got)
+	}
+	if got.Failing[0].URL != "" || got.Failing[1].URL != secure.HTMLURL {
+		t.Errorf("Failing = %+v, want the http link dropped and the https link kept", got.Failing)
+	}
+}
