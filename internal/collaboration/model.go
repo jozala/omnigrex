@@ -140,7 +140,6 @@ type State struct {
 	Rounds                     []Round                     `json:"rounds"`
 	Inputs                     []Input                     `json:"inputs"`
 	Receipts                   []Receipt                   `json:"receipts"`
-	CurrentRound               string                      `json:"current_round,omitempty"`
 	Waiting                    bool                        `json:"waiting"`
 }
 type Command struct {
@@ -148,6 +147,13 @@ type Command struct {
 	Target string
 	Body   string
 }
+
+// Admission is how the Work Item admits one human input. Active reports
+// whether it accepts input at all. ParticipantID is the Participant that a
+// steering message addresses; Route, when no Participant is known yet, holds
+// the input for the first Turn that prepares. An answer always addresses the
+// Participant that asked its round, and an amendment the Participant of the
+// input it amends.
 type Admission struct {
 	// SourceSequence is a transport-provided immutable creation order within its Work Item channel.
 	SourceSequence uint64
@@ -205,8 +211,9 @@ func (s *State) Request(id, participant, turn, head string, questions []Question
 			}
 		}
 	}
+	current := s.current(participant)
 	for _, previous := range s.Rounds {
-		if previous.ID == s.CurrentRound && previous.ParticipantID == participant {
+		if previous.ID == current {
 			for _, old := range previous.Questions {
 				resolution := latestResolution(previous, old.ID)
 				resolved := resolution != nil && s.resolutionCurrent(*resolution)
@@ -219,15 +226,15 @@ func (s *State) Request(id, participant, turn, head string, questions []Question
 	}
 	supersedesReference := ""
 	for _, prior := range s.Rounds {
-		if prior.ID == s.CurrentRound {
+		if prior.ID == current {
 			supersedesReference = prior.Reference
 		}
 	}
-	r := Round{SupersedesReference: supersedesReference, Reference: s.reference("R", id), ID: id, Supersedes: s.CurrentRound, Purpose: Clarification, ParticipantID: participant, TurnID: turn, HeadSHA: head, Questions: slices.Clone(questions)}
+	r := Round{SupersedesReference: supersedesReference, Reference: s.reference("R", id), ID: id, Supersedes: current, Purpose: Clarification, ParticipantID: participant, TurnID: turn, HeadSHA: head, Questions: slices.Clone(questions)}
 	// Carry only unchanged decisions owned by this Participant; changed question
 	// identities require new evidence. The source round retains its full history.
 	for _, previous := range s.Rounds {
-		if previous.ID != s.CurrentRound || previous.ParticipantID != participant {
+		if previous.ID != current {
 			continue
 		}
 		for _, q := range questions {
@@ -243,8 +250,22 @@ func (s *State) Request(id, participant, turn, head string, questions []Question
 	return r, nil
 }
 
-// Publish also supersedes the previous round, but preserves every old question,
-// response and resolution. Replies to an unconfirmed round can already be queued.
+// current returns the ID of the Participant's current round: its latest
+// published round, which no later round of the Participant superseded. Each
+// Participant has its own current round, so one Participant's round never
+// supersedes another's.
+func (s *State) current(participant string) string {
+	for i := len(s.Rounds) - 1; i >= 0; i-- {
+		if r := s.Rounds[i]; r.ParticipantID == participant && r.Published && r.SupersededBy == "" {
+			return r.ID
+		}
+	}
+	return ""
+}
+
+// Publish also supersedes the Participant's previous round, but preserves every
+// old question, response and resolution. Replies to an unconfirmed round can
+// already be queued.
 func (s *State) Publish(id string, source Source) error {
 	for i := range s.Rounds {
 		r := &s.Rounds[i]
@@ -260,16 +281,15 @@ func (s *State) Publish(id string, source Source) error {
 			}
 			return ErrInvalid
 		}
-		if s.CurrentRound != "" {
+		if current := s.current(r.ParticipantID); current != "" {
 			for j := range s.Rounds {
-				if s.Rounds[j].ID == s.CurrentRound {
+				if s.Rounds[j].ID == current {
 					s.Rounds[j].SupersededBy = id
 				}
 			}
 		}
 		r.Published = true
 		r.Source = &source
-		s.CurrentRound = id
 		return nil
 	}
 	return ErrInvalid
@@ -292,7 +312,7 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 	if !a.Authorized {
 		return reject("Rejected: repository write, maintain or admin permission is required.")
 	}
-	if !a.Active || a.ParticipantID == "" && a.Route == "" {
+	if !a.Active {
 		return reject("Rejected: this Work Item is not accepting input; resolve Human Handoff or lifecycle state explicitly before retrying.")
 	}
 	if id == "" || a.Actor.ID == "" || a.Source.ID == "" || a.Source.Channel == "" || a.At.IsZero() {
@@ -305,6 +325,7 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 	}
 	roundID := ""
 	target := ""
+	participant := a.ParticipantID
 	switch c.Kind {
 	case "answer":
 		target = s.target("R", c.Target)
@@ -326,13 +347,10 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 		if found.PublicationFailed {
 			return reject("Rejected: this question publication failed; use the current published round after the agent retries.")
 		}
-		if found.SupersededBy != "" || found.Published && s.CurrentRound != found.ID {
+		if found.SupersededBy != "" {
 			return reject("That round has been replaced. Please use the short reference in the latest questions.")
 		}
-		if found.ParticipantID != a.ParticipantID {
-			return reject("Rejected: the addressed round belongs to an obsolete Stage; use /omnigrex steer for current work.")
-		}
-		roundID = found.ID
+		roundID, participant = found.ID, found.ParticipantID
 	case "amend":
 		var found *Input
 		for i := range s.Inputs {
@@ -344,13 +362,13 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 		if found == nil {
 			return reject("Which earlier input? Use its short reference, for example `/omnigrex amend A7`, or `/omnigrex steer` to explain the change.")
 		}
-		if found.ParticipantID != a.ParticipantID {
-			return reject("Rejected: response belongs to an obsolete Stage; use /omnigrex steer for current work.")
-		}
-		roundID = found.RoundID
+		roundID, participant = found.RoundID, found.ParticipantID
 	case "steer":
 		if c.Target != "" {
 			return reject("Rejected: /omnigrex steer does not take a target.")
+		}
+		if participant == "" && a.Route == "" {
+			return reject("Rejected: this Work Item is not accepting input; resolve Human Handoff or lifecycle state explicitly before retrying.")
 		}
 	default:
 		return reject("Please include a short target: `/omnigrex answer R3` or `/omnigrex amend A7`. To change direction, use `/omnigrex steer`.")
@@ -358,7 +376,7 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 	if strings.TrimSpace(c.Body) == "" {
 		return reject("Please add nonempty content after the command.")
 	}
-	input := Input{Reference: s.reference("A", id), Target: target, ID: id, Kind: c.Kind, RoundID: roundID, Body: c.Body, Actor: a.Actor, Source: a.Source, AcceptedAt: a.At, ParticipantID: a.ParticipantID, Route: a.Route}
+	input := Input{Reference: s.reference("A", id), Target: target, ID: id, Kind: c.Kind, RoundID: roundID, Body: c.Body, Actor: a.Actor, Source: a.Source, AcceptedAt: a.At, ParticipantID: participant, Route: a.Route}
 	if c.Kind == "amend" {
 		input.Amends = target
 	}
@@ -441,7 +459,7 @@ func (s *State) Resolve(roundID, turn string, resolutions []Resolution) error {
 			// cannot bypass a renewed current decision's amendment requirement.
 			if r.SupersededBy != "" {
 				for _, current := range s.Rounds {
-					if current.ID == s.CurrentRound && current.ParticipantID == r.ParticipantID && slices.ContainsFunc(current.Questions, func(q Question) bool { return q.ID == resolution.QuestionID }) && !s.canRevise(latestResolution(current, resolution.QuestionID), resolution) {
+					if current.ID == s.current(r.ParticipantID) && slices.ContainsFunc(current.Questions, func(q Question) bool { return q.ID == resolution.QuestionID }) && !s.canRevise(latestResolution(current, resolution.QuestionID), resolution) {
 						return &ResolutionValidationError{Code: "current_change_requires_correction", ResolutionIndex: resolutionIndex + 1}
 					}
 				}
@@ -486,7 +504,7 @@ func (s *State) Resolve(roundID, turn string, resolutions []Resolution) error {
 			if r.SupersededBy != "" {
 				for j := range s.Rounds {
 					current := &s.Rounds[j]
-					if current.ID == s.CurrentRound && current.ParticipantID == r.ParticipantID && slices.ContainsFunc(current.Questions, func(q Question) bool { return q.ID == resolution.QuestionID }) {
+					if current.ID == s.current(r.ParticipantID) && slices.ContainsFunc(current.Questions, func(q Question) bool { return q.ID == resolution.QuestionID }) {
 						current.Resolutions = append(current.Resolutions, resolution)
 					}
 				}
@@ -521,8 +539,9 @@ func (s *State) Unresolved(participant string) bool {
 		}
 	}
 
+	current := s.current(participant)
 	for _, round := range s.Rounds {
-		if round.ID == s.CurrentRound && round.ParticipantID == participant {
+		if round.ID == current {
 			for _, question := range round.Questions {
 				if resolution := latestResolution(round, question.ID); resolution == nil || !s.resolutionCurrent(*resolution) {
 					return true

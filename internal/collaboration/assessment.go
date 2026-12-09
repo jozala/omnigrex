@@ -33,6 +33,15 @@ func (s *State) latestAssessment(id string) *Assessment {
 	return nil
 }
 
+// LatestAssessment returns the latest assessment of the input, which governs
+// it, if the input was assessed.
+func (s *State) LatestAssessment(input string) (Assessment, bool) {
+	if latest := s.latestAssessment(input); latest != nil {
+		return *latest, true
+	}
+	return Assessment{}, false
+}
+
 func (s *State) HasAssessmentEffect(operation string, wanted []Assessment) bool {
 	if operation == "" || len(wanted) == 0 {
 		return false
