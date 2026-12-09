@@ -205,7 +205,10 @@ func (server *Server) checkRunPayload(run *checkRun) map[string]any {
 		"id": run.id, "node_id": fmt.Sprintf("CR_%d", run.id), "name": run.name, "head_sha": run.headSHA,
 		"status": run.status, "conclusion": nil, "started_at": run.startedAt, "completed_at": nil,
 		"html_url": server.htmlURL(fmt.Sprintf("/runs/%d", run.id)),
-		"app":      map[string]any{"id": 15368, "slug": "github-actions", "name": "GitHub Actions"},
+		"app":      map[string]any{"id": ActionsAppID, "slug": "github-actions", "name": "GitHub Actions"},
+	}
+	if run.app != ActionsAppID {
+		payload["app"] = map[string]any{"id": run.app, "slug": fmt.Sprintf("ci-app-%d", run.app), "name": fmt.Sprintf("CI App %d", run.app)}
 	}
 	if run.completedAt != nil {
 		payload["conclusion"], payload["completed_at"] = run.conclusion, *run.completedAt

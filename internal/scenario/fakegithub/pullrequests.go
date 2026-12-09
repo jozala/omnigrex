@@ -107,6 +107,10 @@ func (server *Server) RenameBranch(user User, from, to string) error {
 	}
 	delete(server.branches, from)
 	server.branches[to] = head
+	if rules, found := server.rules[from]; found {
+		delete(server.rules, from)
+		server.rules[to] = rules
+	}
 	if required, protected := server.protections[from]; protected {
 		delete(server.protections, from)
 		server.protections[to] = required

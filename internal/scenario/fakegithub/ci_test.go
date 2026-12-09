@@ -281,3 +281,59 @@ func TestPullRequestsCloseMergeRetargetAndFollowRenames(t *testing.T) {
 		t.Error("RetargetPullRequest() onto a missing branch succeeded")
 	}
 }
+
+// The fake serves the effective ruleset rules of a branch, which the real
+// client's discovery reads as required checks or as rules it cannot
+// resolve, and they replace and clear like branch protection.
+func TestBranchRulesServeRulesetRequirements(t *testing.T) {
+	fixture := newFixture(t)
+	ctx := context.Background()
+	fixture.must(fixture.fake.SetBranchRules("main",
+		fakegithub.RulesetRule{Type: "required_status_checks", RulesetID: 41, Required: []fakegithub.RequiredCheck{{Context: "lint", AppID: 7}}},
+		fakegithub.RulesetRule{Type: "workflows", RulesetID: 42}))
+	inventory := fixture.client.DiscoverRequiredCI(ctx, fixture.token, owner, repository, "main")
+	want := []githubapi.CIRequirement{{Context: "lint", AppID: 7, Source: owner + "/" + repository, SourceType: "Repository", RulesetID: 41}}
+	if !slices.Equal(inventory.Requirements, want) || len(inventory.Unresolved) != 1 || inventory.Unresolved[0].RulesetID != 42 || len(inventory.Failures) != 0 {
+		t.Fatalf("DiscoverRequiredCI() = %+v, want the ruleset's lint and its unresolved workflows rule", inventory)
+	}
+	fixture.must(fixture.fake.SetBranchRules("main"))
+	if inventory := fixture.client.DiscoverRequiredCI(ctx, fixture.token, owner, repository, "main"); len(inventory.Requirements) != 0 || len(inventory.Unresolved) != 0 {
+		t.Errorf("DiscoverRequiredCI() after clearing the rules = %+v, want none", inventory)
+	}
+	for name, rule := range map[string]fakegithub.RulesetRule{
+		"no type":                     {RulesetID: 1},
+		"no ruleset":                  {Type: "workflows"},
+		"checks of a non-checks rule": {Type: "workflows", RulesetID: 1, Required: []fakegithub.RequiredCheck{{Context: "ci"}}},
+	} {
+		if err := fixture.fake.SetBranchRules("main", rule); err == nil {
+			t.Errorf("SetBranchRules() with %s succeeded", name)
+		}
+	}
+	if err := fixture.fake.SetBranchRules("missing"); err == nil {
+		t.Error("SetBranchRules() of a missing branch succeeded")
+	}
+}
+
+// Check runs of different Apps with one name are different check runs, each
+// served with its App, and SetCheckRun's are GitHub Actions'.
+func TestCheckRunsOfDifferentApps(t *testing.T) {
+	fixture := newFixture(t)
+	ctx := context.Background()
+	head := fixture.fake.DefaultBranchHead()
+	fixture.must(fixture.fake.SetCheckRun(head, "ci", "completed", "success"))
+	fixture.must(fixture.fake.SetAppCheckRun(7, head, "ci", "completed", "failure"))
+	fixture.must(fixture.fake.SetAppCheckRun(7, head, "ci", "completed", "success"))
+	observed := fixture.client.ObserveCI(ctx, fixture.token, owner, repository, head, repositoryID)
+	apps := map[int64]string{}
+	for _, run := range observed.Checks {
+		if run.Name == "ci" && run.App != nil {
+			apps[run.App.ID] = run.Conclusion
+		}
+	}
+	if len(observed.Checks) != 2 || apps[fakegithub.ActionsAppID] != "success" || apps[7] != "success" {
+		t.Fatalf("ObserveCI() check runs = %+v, want ci of GitHub Actions and ci of App 7, both succeeded", observed.Checks)
+	}
+	if err := fixture.fake.SetAppCheckRun(0, head, "ci", "completed", "success"); err == nil {
+		t.Error("SetAppCheckRun() without an App succeeded")
+	}
+}
