@@ -16,6 +16,10 @@ func TestPostgresNeverStartedRecoveryConformance(t *testing.T) {
 	runNeverStartedRecoveryConformance(t, newPostgresPlatformHarness)
 }
 
+func TestPostgresNeverStartedProofRefusedAfterPromptActivityConformance(t *testing.T) {
+	runNeverStartedProofRefusedAfterPromptActivityConformance(t, newPostgresPlatformHarness)
+}
+
 func TestPostgresPromptEvidenceClosureConformance(t *testing.T) {
 	runPromptEvidenceClosureConformance(t, newPostgresPlatformHarness)
 }

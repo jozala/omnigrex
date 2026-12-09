@@ -25,6 +25,7 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -37,6 +38,10 @@ import (
 
 func TestMemoryNeverStartedRecoveryConformance(t *testing.T) {
 	runNeverStartedRecoveryConformance(t, newMemoryPlatformHarness)
+}
+
+func TestMemoryNeverStartedProofRefusedAfterPromptActivityConformance(t *testing.T) {
+	runNeverStartedProofRefusedAfterPromptActivityConformance(t, newMemoryPlatformHarness)
 }
 
 func TestMemoryPromptEvidenceClosureConformance(t *testing.T) {
@@ -131,6 +136,80 @@ func runNeverStartedRecoveryConformance(t *testing.T, newHarness platformHarness
 			next := requireNextTurn(t, harness, session, platformRequest(session, "request-"+uuid.NewString(), "next"))
 			publishPlatform(t, next)
 			consumeDelivery(t, requireDelivery(t, harness, conformanceRoute, "consumer-next", time.Minute))
+		})
+	}
+}
+
+// V7 review round 1: the negative cases of the never-started proof. An
+// execution with prompt activity has no never-started proof, whatever the
+// runtime backend observes: RecordNeverStarted refuses it with
+// execution.ErrConflict, as PostgreSQL does, so the stop records nothing,
+// neither captures nor removes anything, and delivers no result.
+func runNeverStartedProofRefusedAfterPromptActivityConformance(t *testing.T, newHarness platformHarnessFactory) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		// expire lets the lease expire into recovery while mutation
+		// admission is open; otherwise the prompt ran to its evidence and
+		// the execution hands its Turn to recovery live.
+		expire bool
+	}{
+		{name: "a prompt that ran, live recovery handoff"},
+		{name: "admission open when the worker dies", expire: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			harness := newHarness(t)
+			session := harness.NewSession(t)
+			submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "count"))
+			lease := time.Minute
+			if tc.expire {
+				lease = 400 * time.Millisecond
+			}
+			turn, claimed := claimWithLease(t, harness, "worker-1", lease, 8)
+			if !claimed {
+				t.Fatal("Claim() claimed nothing")
+			}
+			key := turn.Authority().Key
+			ledger := turn.Ledger()
+			if _, _, err := ledger.ReserveExecution(ctx, key, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"); err != nil {
+				t.Fatalf("ReserveExecution() error = %v", err)
+			}
+			if err := ledger.BeginExecutionPhase(ctx, key, execution.Main); err != nil {
+				t.Fatalf("BeginExecutionPhase(main) error = %v", err)
+			}
+			if err := ledger.BindExecution(ctx, key, neverStartedResource); err != nil {
+				t.Fatalf("BindExecution() error = %v", err)
+			}
+			bindRuntime(t, turn)
+			if err := turn.OpenMutationAdmission(ctx); err != nil {
+				t.Fatalf("OpenMutationAdmission() error = %v", err)
+			}
+			if tc.expire {
+				time.Sleep(3 * lease)
+				if recovered, err := harness.Expired().RecoverNextExpired(ctx); err != nil || !recovered {
+					t.Fatalf("RecoverNextExpired() = (%t, %v), want the expired Turn fenced into recovery", recovered, err)
+				}
+			} else {
+				if err := turn.CloseMutationAdmissionWithPromptEvidence(ctx, string(agent.Completed), ""); err != nil {
+					t.Fatalf("CloseMutationAdmissionWithPromptEvidence() error = %v", err)
+				}
+				if err := turn.BeginRecovery(ctx); err != nil {
+					t.Fatalf("BeginRecovery() under the live lease error = %v", err)
+				}
+			}
+
+			runtime := &neverStartedRuntime{resource: neverStartedResource, backend: harness.(dispatchRevoker)}
+			workspaces := &absentWorkspace{}
+			processed, err := newConformanceStopWorker(t, harness, runtime, workspaces).ProcessNext(ctx)
+			if !processed || !errors.Is(err, execution.ErrConflict) {
+				t.Fatalf("stop worker ProcessNext() = (%t, %v), want the never-started proof refused with ErrConflict: a prompt ran", processed, err)
+			}
+			if workspaces.captures.Load() != 0 || runtime.removals.Load() != 0 {
+				t.Fatalf("refused never-started stop captured %d and removed %d times, want neither", workspaces.captures.Load(), runtime.removals.Load())
+			}
+			if _, delivered := claimDelivery(t, harness, conformanceRoute, "consumer-1", time.Minute); delivered {
+				t.Fatal("a result was delivered after the refused never-started proof")
+			}
 		})
 	}
 }

@@ -237,8 +237,10 @@ func TestParseRejectsInvalidV7Constructs(t *testing.T) {
 	const blocked = "      blocked:\n        kind: blocked\n        actions:\n          - github_label_add: work:blocked\n"
 	for name, content := range map[string]string{
 		"a blocked outcome ending the Attempt": v7Replace(t, lifecycle, blocked, "      blocked:\n        kind: blocked\n        ends_attempt: true\n"),
+		// An event that no Stage listens to, so only the rule that an
+		// Attempt in Human Handoff activates no Stage rejects it.
 		"a blocked outcome emitting an event": v7Replace(t, lifecycle, blocked,
-			"      blocked:\n        kind: blocked\n        actions:\n          - omnigrex_event: proposal.published\n"),
+			"      blocked:\n        kind: blocked\n        actions:\n          - omnigrex_event: work.blocked\n"),
 		"ignore_failure on an omnigrex_event action": v7Replace(t, lifecycle, "          - omnigrex_event: proposal.published\n",
 			"          - omnigrex_event: proposal.published\n            ignore_failure: true\n"),
 		"a non-boolean ignore_failure":          v7Replace(t, lifecycle, "            ignore_failure: true\n", "            ignore_failure: \"true\"\n"),

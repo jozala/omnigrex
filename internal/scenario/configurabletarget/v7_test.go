@@ -449,21 +449,7 @@ func TestCloseDuringAQueuedEffectCancelsTheAttempt(t *testing.T) {
 	})
 }
 
-// A binding label added while the Issue is closed starts nothing, and
-// reopening the Issue does not start it either (Q12).
-func TestABindingLabelOnAClosedIssueStartsNothing(t *testing.T) {
-	onTargets(t, func(t *testing.T, target newTarget) {
-		run, maintainer, issue := v2Run(t, target, workflowFile(walkingSkeleton))
-		scriptProposal(run)
-		run.CloseIssue(maintainer, issue)
-		run.AddLabel(maintainer, issue, bindingLabelX)
-		run.Step()
-		run.ReopenIssue(maintainer, issue)
-		run.Step()
-		settle(run)
-		wantNoOmnigrexEffect(t, run)
-	})
-}
+// A binding label added while the Issue is closed: v7_r1_test.go.
 
 // roundReference matches a clarification round's short reference
 // (decision 0062) in an Omnigrex comment.

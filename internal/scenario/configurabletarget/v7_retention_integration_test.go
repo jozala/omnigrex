@@ -19,7 +19,9 @@ package configurabletarget_test
 // participant_retention_generations directly.
 
 import (
+	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
@@ -178,5 +180,56 @@ func TestABindingAfterTheReopenCancelsTheRetention(t *testing.T) {
 	}
 	if admissions := run.Effects().Admissions; len(admissions) != 2 {
 		t.Errorf("admissions = %+v, want one Turn per Attempt", admissions)
+	}
+}
+
+// G3 on the PostgreSQL platform: closing, reopening, and closing the Issue
+// again without a binding keeps the first closure's generation, the only
+// one.
+func TestAClosureAfterAReopenKeepsTheOneGeneration(t *testing.T) {
+	run := newRetentionRun(t, walkingSkeleton)
+	scriptProposal(run.Run)
+	run.AddLabel(run.maintainer, run.issue, bindingLabelX)
+	run.Step()
+	for range 2 {
+		run.CloseIssue(run.maintainer, run.issue)
+		run.Step()
+		settle(run.Run)
+		run.ReopenIssue(run.maintainer, run.issue)
+		run.Step()
+		settle(run.Run)
+	}
+	run.CloseIssue(run.maintainer, run.issue)
+	run.Step()
+	settle(run.Run)
+	wantGenerations(t, run.generations(t), "SCHEDULED")
+	if retained := retainEffects(run.workItem(t)); len(retained) != 1 || retained[0].State != repository.EffectDone {
+		t.Errorf("retain effects = %+v, want the first closure's only, DONE", retained)
+	}
+}
+
+// Round-1 nit on the PostgreSQL platform: a Work Item handed off before its
+// first Turn, which provisioned no Participant, keeps no retention
+// generation when its Issue is closed.
+func TestNoGenerationWithoutPlatformParticipants(t *testing.T) {
+	started := strings.Replace(walkingSkeleton, "    profile: developer\n",
+		"    profile: developer\n    on_start:\n      - github_label_add: work:started\n", 1)
+	run := newRetentionRun(t, started)
+	run.GitHub().InjectFault(fakegithub.Fault{
+		Method: http.MethodPost, Path: "/repos/acme/widgets/issues/1/labels", Body: "work:started", Status: http.StatusBadGateway, Times: -1,
+	})
+	scriptProposal(run.Run)
+	run.AddLabel(run.maintainer, run.issue, bindingLabelX)
+	run.Step()
+	settleForADay(run.Run)
+	if state := run.workItem(t).Attempts[0].State; state != repository.AttemptHumanHandoff || len(run.Effects().Admissions) != 0 {
+		t.Fatalf("Attempt %s with admissions %+v, want it handed off before any Turn", state, run.Effects().Admissions)
+	}
+	run.CloseIssue(run.maintainer, run.issue)
+	run.Step()
+	settleForADay(run.Run)
+	wantGenerations(t, run.generations(t))
+	if retained := retainEffects(run.workItem(t)); len(retained) != 0 {
+		t.Errorf("retain effects = %+v, want none", retained)
 	}
 }

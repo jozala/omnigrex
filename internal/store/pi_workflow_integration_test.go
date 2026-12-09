@@ -253,7 +253,7 @@ func TestPiControlledWorkflow(t *testing.T) {
 		if f.github.base == f.head {
 			t.Fatal("default branch did not advance after preparation")
 		}
-		t.Log("PASS: Developer acquisition before PR and after publication, Developer merge and Reviewer read-only verification of acquired ancestry in retained Sessions")
+		t.Log("PASS: on the configurable coordinator, the long-idle Developer Stage declared done and chained a new refresh activation in the same retained Participant and Session; it acquired the advanced default branch before its PR and after publication and merged it, and the review Stage verified the acquired ancestry read-only and declared approved")
 	})
 
 	// Phase-two V2 (plan 6.6): the main Reviewer path runs on the
