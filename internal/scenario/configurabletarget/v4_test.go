@@ -376,12 +376,16 @@ func TestAHeadMoveKeepsTheDeadline(t *testing.T) {
 		run.AdvanceClock(baseline.CIPollInterval)
 		run.Step()
 		run.SetCheckRun(moved, baseline.CheckName, "in_progress", "")
-		run.AdvanceClock(19 * time.Minute)
+		// 59 minutes after ci started, one minute before its deadline: the
+		// minute on either side keeps the check clear of the deadline
+		// itself, where the evaluation times out, and of the real time that
+		// passes on the postgres target.
+		run.AdvanceClock(18 * time.Minute)
 		run.Step()
 		if item := mustRead(t, read); item.Attempts[0].State != repository.AttemptActive {
 			t.Fatalf("Attempt = %+v before the deadline, want it active", item.Attempts[0])
 		}
-		run.AdvanceClock(baseline.CIPollInterval + time.Minute)
+		run.AdvanceClock(2 * time.Minute)
 		run.Step()
 
 		attempt := wantHandoff(t, mustRead(t, read), repository.HandoffCause("CHECKS_TIMED_OUT"))

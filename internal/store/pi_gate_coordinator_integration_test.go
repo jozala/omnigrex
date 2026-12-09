@@ -194,7 +194,7 @@ func (f *piWorkflowFixture) pollCI(t *testing.T) {
 // coordinator's result route, oldest first.
 func (f *piWorkflowFixture) coordinatorTurns(t *testing.T) []piGateTurn {
 	t.Helper()
-	rows, err := f.pool(t).Query(f.ctx, `SELECT agent_turn_id, intent FROM agent_turn_requests WHERE route=$1 ORDER BY created_at, agent_turn_id`, string(coordinator.ResultRoute))
+	rows, err := f.pool(t).Query(f.ctx, `SELECT agent_turn_id, intent FROM agent_turn_requests WHERE route=$1 ORDER BY accepted_at, agent_turn_id`, string(coordinator.ResultRoute))
 	if err != nil {
 		t.Fatalf("read the coordinator's Turn requests: %v", err)
 	}
