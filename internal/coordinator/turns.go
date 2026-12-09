@@ -775,7 +775,7 @@ func (ports turnPorts) ObserveReview(ctx context.Context) (definition.ReviewEvid
 		return definition.ReviewEvidence{}, fmt.Errorf("work Item %s has no activation %s", item.ID, ports.turn.Activation)
 	}
 	if activation.ReviewWatermarkProposal != association.ID {
-		return definition.ReviewEvidence{}, fmt.Errorf("%w: the activation started before the Work Item's Change Proposal was associated, so no review of it is evidence of this activation",
+		return definition.ReviewEvidence{}, fmt.Errorf("%w: the activation recorded no review watermark of the Work Item's associated Change Proposal, so no review of it is evidence of this activation",
 			definition.ErrOutcomeEvidence)
 	}
 	reviewer, err := coordinator.reviewerLogin(ctx)
