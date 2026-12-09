@@ -344,11 +344,13 @@ func TestAResumeAfterAnEffectFailureRestartsTheInterruptedActivation(t *testing.
 // D5: a Human Handoff of an activation whose Turn is unfinished stops the
 // Turn, and refuses the Turn's mutations from then on; omnigrex:run is
 // refused, with a receipt comment, until the Turn is finished. notes has the
-// default budget of 1: a second /omnigrex notes while notes runs hands off
-// (LIMIT_EXHAUSTED). The notes Turn then tries to publish and to comment,
-// and the maintainer adds omnigrex:run: neither the publication nor the
-// comment reaches GitHub, and no Attempt 2 starts while the Turn is live.
-// Once it is finished, omnigrex:run resumes the refused notes.
+// default budget of 1: a /omnigrex notes while polish runs, after notes ran,
+// hands off (LIMIT_EXHAUSTED). The polish Turn then tries to publish and to
+// comment, and the maintainer adds omnigrex:run: neither the publication nor
+// the comment reaches GitHub, and no Attempt 2 starts while the Turn is live.
+// Once it is finished, omnigrex:run restarts polish, the activation the
+// refusal interrupted, not the refused notes, whose trigger is not replayed
+// (V5 review fix round 2, E4).
 func TestAHandoffStopsTheRunningTurnAndRefusesItsMutationsAndTheResume(t *testing.T) {
 	const late = "A comment from the handed-off Turn."
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -356,7 +358,10 @@ func TestAHandoffStopsTheRunningTurnAndRefusesItsMutationsAndTheResume(t *testin
 		var head string
 		var whileLive repository.WorkItem
 		var receipts []string
-		scriptProposal(run, meanwhile(run, func() { run.Comment(maintainer, issue, "/omnigrex notes") }))
+		scriptProposal(run,
+			meanwhile(run, func() { run.Comment(maintainer, issue, "/omnigrex notes") }),
+			meanwhile(run, func() { run.Comment(maintainer, issue, "/omnigrex polish") }))
+		scriptPublication(run, "Added the release notes.")
 		run.Script(baseline.Developer,
 			scriptedagent.Hook(func(context.Context) error {
 				head = pullRequestHead(run)
@@ -369,18 +374,22 @@ func TestAHandoffStopsTheRunningTurnAndRefusesItsMutationsAndTheResume(t *testin
 				whileLive, receipts = item, developerComments(t, run, legacyStartLabel)
 				return err
 			}),
-			scriptedagent.PublishChanges("Added the release notes after the handoff."),
+			scriptedagent.PublishChanges("Polished the greeting after the handoff."),
 			scriptedagent.Comment(late),
-			scriptedagent.Finish(baseline.OutcomePublished, "Added the release notes."))
-		// The resumed notes' script, which a resume while the handed-off Turn
-		// is live would take too early.
-		scriptPublication(run, "Added the release notes in Attempt 2.")
+			scriptedagent.Finish(baseline.OutcomePublished, "Polished the greeting."))
+		// The resumed polish' script, which a resume while the handed-off
+		// Turn is live would take too early.
+		scriptPublication(run, "Polished the greeting in Attempt 2.")
 		run.AddLabel(maintainer, issue, bindingLabelX)
 		run.Step()
 		settle(run)
 
 		if len(whileLive.Attempts) != 1 || whileLive.Attempts[0].State != repository.AttemptHumanHandoff {
-			t.Errorf("Attempts while the handed-off Turn was live = %+v, want Attempt 1 in Human Handoff and no Attempt 2", whileLive.Attempts)
+			t.Fatalf("Attempts while the handed-off Turn was live = %+v, want Attempt 1 in Human Handoff and no Attempt 2", whileLive.Attempts)
+		}
+		handoff, polish := whileLive.Attempts[0].Handoff, activationsOf(whileLive.Attempts[0], "polish")
+		if handoff == nil || handoff.Stage != "notes" || len(polish) != 1 || handoff.Interrupted != polish[0].ID {
+			t.Errorf("Handoff = %+v, want the refused notes and the interrupted polish %+v", handoff, polish)
 		}
 		if len(receipts) != 1 {
 			t.Errorf("Developer App comments on omnigrex:run while the Turn was live = %q, want one receipt refusing the resume", receipts)
@@ -399,7 +408,7 @@ func TestAHandoffStopsTheRunningTurnAndRefusesItsMutationsAndTheResume(t *testin
 			return effect.Kind == "stop_turn"
 		})
 		if !stopped {
-			t.Errorf("effects = %+v, want a stop_turn effect for the handed-off notes Turn", item.Effects)
+			t.Errorf("effects = %+v, want a stop_turn effect for the handed-off polish Turn", item.Effects)
 		}
 
 		if slices.Contains(issueLabelsOf(run), legacyStartLabel) {
@@ -407,12 +416,16 @@ func TestAHandoffStopsTheRunningTurnAndRefusesItsMutationsAndTheResume(t *testin
 			run.Step()
 		}
 		scriptApproval(run)
+		admitted := len(run.Effects().Admissions)
 		run.AddLabel(maintainer, issue, legacyStartLabel)
 		run.Step()
 		settle(run)
 		item = mustRead(t, read)
-		if len(item.Attempts) != 2 || item.Attempts[1].Activations[0].Stage != "notes" || item.Attempts[1].State != repository.AttemptCompleted {
-			t.Errorf("Attempts = %+v, want Attempt 2 resuming the refused notes and COMPLETED", item.Attempts)
+		if len(item.Attempts) != 2 || item.Attempts[1].Activations[0].Stage != "polish" || item.Attempts[1].State != repository.AttemptCompleted {
+			t.Errorf("Attempts = %+v, want Attempt 2 restarting the interrupted polish and COMPLETED", item.Attempts)
+		}
+		if stages := admittedStages(run)[admitted:]; !slices.Equal(stages, []string{"polish", "review"}) {
+			t.Errorf("admitted Stages after the resume = %q, want polish and review: the refused notes is not replayed", stages)
 		}
 	})
 }
@@ -527,8 +540,8 @@ func TestAContinuationWorksOnTheHeadItsActivationPushed(t *testing.T) {
 
 // D6: a closed Change Proposal is not worked on. Development declares
 // published, and a maintainer closes the Pull Request before review starts:
-// review's request hands the Attempt off instead of running a Turn on the
-// closed Change Proposal.
+// review's request hands the Attempt off with cause CHANGE_PROPOSAL_CHANGED
+// instead of running a Turn on the closed Change Proposal.
 func TestARequestOnAClosedChangeProposalHandsOff(t *testing.T) {
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, v3Files(v3Workflow))
@@ -549,7 +562,15 @@ func TestARequestOnAClosedChangeProposalHandsOff(t *testing.T) {
 		if len(item.Attempts) != 1 || item.Attempts[0].State != repository.AttemptHumanHandoff || item.Attempts[0].Handoff == nil {
 			t.Fatalf("Attempts = %+v, want Attempt 1 in Human Handoff", item.Attempts)
 		}
-		t.Logf("Handoff of the closed Change Proposal: %+v", item.Attempts[0].Handoff)
+		// V5 review fix round 2, H2: the cause is the CI gate's for a changed
+		// Change Proposal, which names no effect, and the detail says why.
+		review := activationsOf(item.Attempts[0], "review")
+		want := repository.Handoff{
+			Cause: repository.HandoffChangeProposalChanged, Detail: "Pull Request #2 was closed. No Turn works on it.",
+		}
+		if handoff := *item.Attempts[0].Handoff; handoff.Cause != want.Cause || handoff.Detail != want.Detail || handoff.Effect != "" || len(review) != 1 || handoff.Activation != review[0].ID {
+			t.Errorf("Handoff of the closed Change Proposal = %+v, want %s on review with the detail %q and no effect", handoff, want.Cause, want.Detail)
+		}
 	})
 }
 
@@ -913,34 +934,43 @@ func TestStaleRequestsOfEmittedEventsAndOfAnIdleAttemptAreDropped(t *testing.T) 
 	})
 }
 
-// v5NotesLimit is v5Triggers whose notes has an on_limit_exhausted hook.
-var v5NotesLimit = strings.Replace(v5Triggers,
-	"    instructions: Add release notes to the Change Proposal.\n",
-	"    instructions: Add release notes to the Change Proposal.\n    on_limit_exhausted:\n      - github_comment: The release notes reached their limit.\n", 1)
-
 // G4: a human trigger over its Stage's budget runs the Stage's
 // on_limit_exhausted hook, and the Handoff names the refused Stage, which
-// omnigrex:run restarts in Attempt 2.
+// omnigrex:run restarts in Attempt 2 when the refusal interrupted no
+// activation (decision 6 of the V5 tests). The Attempt is ACTIVE with
+// nothing active after notes published when a second /omnigrex notes
+// arrives. A refusal while another activation is ACTIVE restarts that
+// activation instead (V5 review fix round 2, E4,
+// TestAHandoffStopsTheRunningTurnAndRefusesItsMutationsAndTheResume).
 func TestAHumanTriggerOverItsBudgetRunsTheLimitHookAndResumesTheRefusedStage(t *testing.T) {
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := v5Run(t, target, v5NotesLimit)
-		scriptProposal(run, meanwhile(run, func() { run.Comment(maintainer, issue, "/omnigrex notes") }))
-		scriptPublication(run, "Added the release notes.")
-		scriptApproval(run, meanwhile(run, func() { run.Comment(maintainer, issue, "/omnigrex notes") }))
+		run, maintainer, issue, read := v5Run(t, target, v5IdleNotes)
+		scriptProposal(run)
 		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+		settle(run)
+		scriptPublication(run, "Added the release notes.")
+		run.Comment(maintainer, issue, "/omnigrex notes")
+		run.Step()
+		settle(run)
+		if item := mustRead(t, read); item.Attempts[0].State != repository.AttemptActive || slices.ContainsFunc(item.Attempts[0].Activations, func(activation repository.Activation) bool {
+			return activation.State != repository.ActivationEnded
+		}) {
+			t.Fatalf("Attempts = %+v, want Attempt 1 ACTIVE with nothing active after notes", item.Attempts)
+		}
+		run.Comment(maintainer, issue, "/omnigrex notes")
 		run.Step()
 		settle(run)
 
 		attempt := wantHandoff(t, mustRead(t, read), repository.HandoffLimitExhausted)
-		if attempt.Handoff.Stage != "notes" {
-			t.Errorf("Handoff = %+v, want it to name the refused notes", attempt.Handoff)
+		if attempt.Handoff.Stage != "notes" || attempt.Handoff.Interrupted != "" {
+			t.Errorf("Handoff = %+v, want it to name the refused notes and no interrupted activation", attempt.Handoff)
 		}
 		if bodies := developerComments(t, run, "The release notes reached their limit."); len(bodies) != 1 {
 			t.Errorf("on_limit_exhausted comments = %q, want one", bodies)
 		}
 
-		scriptPublication(run, "Added the release notes again.")
-		scriptApproval(run)
+		run.Script(baseline.Developer, scriptedagent.PublishChanges("Added the release notes again."), scriptedagent.Finish("done", "Added the release notes again."))
 		run.AddLabel(maintainer, issue, legacyStartLabel)
 		run.Step()
 		settle(run)
@@ -1019,10 +1049,16 @@ func TestAResumeAdoptsOnlyTheDeveloperAppsOpenMarkedPullRequest(t *testing.T) {
 	})
 }
 
-// G8: a delivery whose trigger label's removal failed is retried, and
-// GitHub may redeliver it: neither creates a second request (the occurrence
-// guard). notes runs once, its label is consumed, and the Attempt has one
-// notes activation.
+// G8: a trigger label whose removal failed when its activation started is
+// removed by the removal's retry, and a GitHub redelivery of its delivery,
+// which intake deduplicates by delivery ID, creates no second request. notes
+// runs once, its label is consumed, and the Attempt has one notes
+// activation. A label is no longer removed while its delivery is processed
+// (D9), so no processor retry of such a delivery reaches the occurrence
+// guard, requested(), here: TestARetriedBudgetRefusalChangesNothingMore
+// covers that guard through a refused request, whose label is removed while
+// its delivery is processed, and v5_r2_composed_test.go through a queued
+// one (V5 review fix round 2).
 func TestARetriedTriggerAfterAFailedLabelRemovalRequestsOnce(t *testing.T) {
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
