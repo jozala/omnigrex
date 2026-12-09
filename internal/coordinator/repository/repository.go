@@ -207,22 +207,32 @@ const (
 // Capabilities is the tool grant of its Turn request, frozen from the Role
 // Policy before the Turn is first submitted, so that every submission of
 // the Turn requests the same grant; nil until then, and never changed once
-// recorded. ReviewWatermark is frozen with it: the greatest ID of a native
-// review of the Work Item's Change Proposal before the Turn was first
-// submitted, or 0, so that only a later review, one submitted after the
-// activation started, is evidence of its declaration (Q5).
-// GitHub review IDs increase with submission.
+// recorded. The review watermark is frozen with it, from the Work Item's
+// associated Change Proposal when the Turn was first submitted, if it had
+// one: ReviewWatermarkProposal is that Change Proposal's ID, or 0 when the
+// Work Item had none, and ReviewWatermark the greatest ID of a native review
+// of it visible then, or 0. Only a review of that Change Proposal with a
+// greater ID is evidence of the activation's declaration (Q5); without a
+// watermark of the associated Change Proposal, no review is.
+//
+// GitHub assigns a review its ID when the review is created, not when it is
+// submitted, and a pending review is visible only to its author. The
+// watermark is still sound because only the Reviewer App's reviews are
+// evidence, and submit_review creates and submits each of them in one
+// request: none is ever pending, so a review counts exactly when it was
+// created, and so submitted, after the watermark was captured.
 type Activation struct {
-	ID, Stage, Trigger string
-	State              ActivationState
-	Participant        string
-	TurnRequestID      string
-	Outcome            string
-	OutcomeHead        string
-	OutcomeSummary     string
-	OutcomeOperation   string
-	Capabilities       []string
-	ReviewWatermark    int64
+	ID, Stage, Trigger      string
+	State                   ActivationState
+	Participant             string
+	TurnRequestID           string
+	Outcome                 string
+	OutcomeHead             string
+	OutcomeSummary          string
+	OutcomeOperation        string
+	Capabilities            []string
+	ReviewWatermark         int64
+	ReviewWatermarkProposal int64
 }
 
 // Participant is the one Participant of the Work Item's Workflow for an
@@ -571,7 +581,8 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 			if err := validateDeclaration(activation); err != nil {
 				return err
 			}
-			if activation.Capabilities == nil && activation.ReviewWatermark != 0 || activation.ReviewWatermark < 0 {
+			if activation.Capabilities == nil && (activation.ReviewWatermark != 0 || activation.ReviewWatermarkProposal != 0) ||
+				activation.ReviewWatermark < 0 || activation.ReviewWatermarkProposal < 0 {
 				return invalid("an activation records its review watermark with its Turn grant")
 			}
 			switch activation.State {
@@ -638,7 +649,8 @@ func validateAttemptChange(before, after Attempt) error {
 		if previous.Outcome != "" && declaration(current) != declaration(previous) {
 			return invalid("a recorded declaration never changes")
 		}
-		if previous.Capabilities != nil && (!slices.Equal(current.Capabilities, previous.Capabilities) || current.ReviewWatermark != previous.ReviewWatermark) {
+		if previous.Capabilities != nil && (!slices.Equal(current.Capabilities, previous.Capabilities) ||
+			current.ReviewWatermark != previous.ReviewWatermark || current.ReviewWatermarkProposal != previous.ReviewWatermarkProposal) {
 			return invalid("a recorded Turn grant and review watermark never change")
 		}
 	}
@@ -650,7 +662,7 @@ func sameActivation(left, right Activation) bool {
 	return left.ID == right.ID && left.Stage == right.Stage && left.Trigger == right.Trigger && left.State == right.State &&
 		left.Participant == right.Participant && left.TurnRequestID == right.TurnRequestID && declaration(left) == declaration(right) &&
 		(left.Capabilities == nil) == (right.Capabilities == nil) && slices.Equal(left.Capabilities, right.Capabilities) &&
-		left.ReviewWatermark == right.ReviewWatermark
+		left.ReviewWatermark == right.ReviewWatermark && left.ReviewWatermarkProposal == right.ReviewWatermarkProposal
 }
 
 // validateHandoffs checks the Handoff of every Attempt in Human Handoff: a

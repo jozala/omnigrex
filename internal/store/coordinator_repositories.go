@@ -348,21 +348,23 @@ WHERE coordinator_attempts.state IS DISTINCT FROM EXCLUDED.state`,
 			if _, err := tx.Exec(ctx, `
 INSERT INTO coordinator_activations (
     work_item_id, attempt_number, "position", id, stage, trigger, state, participant_id, turn_request_id,
-    outcome, outcome_head, outcome_summary, outcome_operation, capabilities, review_watermark
+    outcome, outcome_head, outcome_summary, outcome_operation, capabilities, review_watermark, review_watermark_proposal
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''), NULLIF($13, ''), $14, $15)
+VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16)
 ON CONFLICT (work_item_id, attempt_number, "position") DO UPDATE SET
     state = EXCLUDED.state, outcome = EXCLUDED.outcome, outcome_head = EXCLUDED.outcome_head,
     outcome_summary = EXCLUDED.outcome_summary, outcome_operation = EXCLUDED.outcome_operation,
-    capabilities = EXCLUDED.capabilities, review_watermark = EXCLUDED.review_watermark
+    capabilities = EXCLUDED.capabilities, review_watermark = EXCLUDED.review_watermark,
+    review_watermark_proposal = EXCLUDED.review_watermark_proposal
 WHERE (coordinator_activations.state, coordinator_activations.outcome, coordinator_activations.outcome_head,
        coordinator_activations.outcome_summary, coordinator_activations.outcome_operation,
-       coordinator_activations.capabilities, coordinator_activations.review_watermark)
+       coordinator_activations.capabilities, coordinator_activations.review_watermark, coordinator_activations.review_watermark_proposal)
       IS DISTINCT FROM (EXCLUDED.state, EXCLUDED.outcome, EXCLUDED.outcome_head, EXCLUDED.outcome_summary, EXCLUDED.outcome_operation,
-       EXCLUDED.capabilities, EXCLUDED.review_watermark)`,
+       EXCLUDED.capabilities, EXCLUDED.review_watermark, EXCLUDED.review_watermark_proposal)`,
 				next.ID, attempt.Number, position, activation.ID, activation.Stage, activation.Trigger, string(activation.State),
 				activation.Participant, activation.TurnRequestID, activation.Outcome, activation.OutcomeHead,
-				activation.OutcomeSummary, activation.OutcomeOperation, activation.Capabilities, activation.ReviewWatermark); err != nil {
+				activation.OutcomeSummary, activation.OutcomeOperation, activation.Capabilities, activation.ReviewWatermark,
+				activation.ReviewWatermarkProposal); err != nil {
 				return fmt.Errorf("store activation %s of Work Item %s: %w", activation.ID, next.ID, err)
 			}
 		}
@@ -467,7 +469,7 @@ FROM coordinator_attempts WHERE work_item_id = $1 ORDER BY number`, id)
 	rows, err = tx.Query(ctx, `
 SELECT attempt_number, id, stage, trigger, state, COALESCE(participant_id, ''), COALESCE(turn_request_id, ''),
        COALESCE(outcome, ''), COALESCE(outcome_head, ''), COALESCE(outcome_summary, ''), COALESCE(outcome_operation, ''),
-       capabilities, review_watermark
+       capabilities, review_watermark, review_watermark_proposal
 FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "position"`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
@@ -478,7 +480,7 @@ FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "p
 		var activation repository.Activation
 		if err := rows.Scan(&number, &activation.ID, &activation.Stage, &activation.Trigger, &activation.State, &activation.Participant,
 			&activation.TurnRequestID, &activation.Outcome, &activation.OutcomeHead, &activation.OutcomeSummary, &activation.OutcomeOperation,
-			&activation.Capabilities, &activation.ReviewWatermark); err != nil {
+			&activation.Capabilities, &activation.ReviewWatermark, &activation.ReviewWatermarkProposal); err != nil {
 			return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
 		}
 		if number < 1 || number > len(item.Attempts) || item.Attempts[number-1].Number != number {

@@ -49,6 +49,7 @@ Human Handoff is a final Attempt state with an immutable record of its cause: an
 A failed effect skips the effects queued after it, and the Stage's `on_limit_exhausted` hook and the Workflow's `on_handoff` hook then run once each.
 An effect that fails once its Attempt is already in Human Handoff stays recorded and logged but blocks nothing, so the hooks and any later Attempt's effects still run in order.
 The Reviewer is a second Participant of the Work Item, works on the Work Item's persisted Change Proposal at the head its triggering event carries, and its `review_approved` or `review_changes_requested` evidence is observed through the Reviewer App's credential, counting only reviews submitted after the activation started.
+The activation records a review watermark of the Work Item's associated Change Proposal when its Turn is first submitted, whatever triggered it; an activation without a watermark of the associated Change Proposal declares no review outcome.
 A Stage that reuses the Developer Profile, such as `review_fix`, continues in the Developer's Agent Session, and the result consumption acknowledges a result before it submits the next Turn, so the Session is never busy with it.
 A Turn submission freezes the Role Policy grant on its activation, so a retry requests the same grant.
 Each Work Item is the platform owner (kind `coordinator`) of all its Participants, and its Work Items, Attempts, activations, Participants, and Definition snapshots are stored in coordinator tables of the clean baseline.

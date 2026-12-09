@@ -220,9 +220,11 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 // grant recorded on the activation, or, before its first submission, the
 // Role Policy's tools, which it records first, so that every submission of
 // the Turn requests the grant of its first. With the grant it records the
-// activation's review watermark: the greatest ID of a native review of the
-// Change Proposal the Turn works on, if any, so that only a review
-// submitted after the activation started is evidence of its declaration.
+// activation's review watermark from the Work Item's associated Change
+// Proposal, if it has one, whatever triggered the activation: the Change
+// Proposal and the greatest ID of a native review of it, so that only a
+// review submitted after the activation started is evidence of its
+// declaration (Q5).
 func (coordinator *Coordinator) freezeGrant(ctx context.Context, credential, workItem string, turn Turn, tools []string) ([]string, error) {
 	for range staleRetries {
 		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
@@ -236,11 +238,16 @@ func (coordinator *Coordinator) freezeGrant(ctx context.Context, credential, wor
 		if recorded.Capabilities != nil {
 			return slices.Clone(recorded.Capabilities), nil
 		}
-		if proposal := turn.ChangeProposal; proposal != nil {
-			reviews, err := coordinator.config.GitHub.ListPullRequestReviews(ctx, credential, turn.Repository.Owner, turn.Repository.Name, int(proposal.Number))
+		if len(item.ChangeProposal) != 0 {
+			association, err := completestage.DecodePullRequest(item.ChangeProposal)
+			if err != nil {
+				return nil, err
+			}
+			reviews, err := coordinator.config.GitHub.ListPullRequestReviews(ctx, credential, turn.Repository.Owner, turn.Repository.Name, int(association.Number))
 			if err != nil {
 				return nil, fmt.Errorf("read the Change Proposal's reviews: %w", err)
 			}
+			recorded.ReviewWatermarkProposal = association.ID
 			for _, review := range reviews {
 				recorded.ReviewWatermark = max(recorded.ReviewWatermark, review.ID)
 			}
@@ -747,6 +754,9 @@ func (evidence *observedEvidence) ChangeProposal(ctx context.Context) (definitio
 // Only a review submitted after the activation started, one whose ID is
 // greater than the activation's review watermark, is evidence of its
 // declaration: a review of an earlier Turn never stands in for this one's.
+// An activation without a watermark of the associated Change Proposal,
+// because the Work Item had no Change Proposal or another one when its Turn
+// was first submitted, has no review evidence at all.
 func (ports turnPorts) ObserveReview(ctx context.Context) (definition.ReviewEvidence, error) {
 	coordinator, repository := ports.coordinator, ports.turn.Repository
 	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, ports.turn.WorkItem)
@@ -759,6 +769,14 @@ func (ports turnPorts) ObserveReview(ctx context.Context) (definition.ReviewEvid
 	association, err := completestage.DecodePullRequest(item.ChangeProposal)
 	if err != nil {
 		return definition.ReviewEvidence{}, err
+	}
+	activation := findActivation(&item, ports.turn.Activation)
+	if activation == nil {
+		return definition.ReviewEvidence{}, fmt.Errorf("work Item %s has no activation %s", item.ID, ports.turn.Activation)
+	}
+	if activation.ReviewWatermarkProposal != association.ID {
+		return definition.ReviewEvidence{}, fmt.Errorf("%w: the activation started before the Work Item's Change Proposal was associated, so no review of it is evidence of this activation",
+			definition.ErrOutcomeEvidence)
 	}
 	reviewer, err := coordinator.reviewerLogin(ctx)
 	if err != nil {
@@ -777,10 +795,6 @@ func (ports turnPorts) ObserveReview(ctx context.Context) (definition.ReviewEvid
 		return definition.ReviewEvidence{}, nil
 	}
 	evidence := definition.ReviewEvidence{Associated: true, Open: pullRequest.State == "open" && !pullRequest.Merged, Head: pullRequest.Head.SHA}
-	activation := findActivation(&item, ports.turn.Activation)
-	if activation == nil {
-		return definition.ReviewEvidence{}, fmt.Errorf("work Item %s has no activation %s", item.ID, ports.turn.Activation)
-	}
 	reviews, err := github.ListPullRequestReviews(ctx, credential, repository.Owner, repository.Name, int(association.Number))
 	if err != nil {
 		return definition.ReviewEvidence{}, fmt.Errorf("read the Change Proposal's reviews: %w", err)

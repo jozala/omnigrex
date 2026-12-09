@@ -949,9 +949,10 @@ CREATE TABLE public.coordinator_activations (
     outcome_head text,
     outcome_summary text,
     outcome_operation text,
-    -- The tool grant and review watermark frozen before the Turn's first submission (phase-two V3).
+    -- The tool grant and review watermark, with the Change Proposal it was captured from, frozen before the Turn's first submission (phase-two V3).
     capabilities text[],
     review_watermark bigint DEFAULT 0 NOT NULL,
+    review_watermark_proposal bigint DEFAULT 0 NOT NULL,
     CONSTRAINT coordinator_activations_pkey PRIMARY KEY (work_item_id, attempt_number, "position"),
     CONSTRAINT coordinator_activations_id_key UNIQUE (work_item_id, id),
     CONSTRAINT coordinator_activations_turn_request_key UNIQUE (work_item_id, turn_request_id),
@@ -961,7 +962,7 @@ CREATE TABLE public.coordinator_activations (
     CONSTRAINT coordinator_activations_identity_check CHECK (((id <> ''::text) AND (stage <> ''::text) AND (trigger <> ''::text))),
     CONSTRAINT coordinator_activations_state_check CHECK ((state = ANY (ARRAY['PENDING'::text, 'ACTIVE'::text, 'ENDED'::text]))),
     CONSTRAINT coordinator_activations_declaration_check CHECK ((((outcome IS NULL) AND (outcome_head IS NULL) AND (outcome_summary IS NULL) AND (outcome_operation IS NULL)) OR ((outcome <> ''::text) AND (outcome_summary <> ''::text) AND (outcome_operation <> ''::text)))),
-    CONSTRAINT coordinator_activations_grant_check CHECK (((review_watermark >= 0) AND ((capabilities IS NOT NULL) OR (review_watermark = 0))))
+    CONSTRAINT coordinator_activations_grant_check CHECK (((review_watermark >= 0) AND (review_watermark_proposal >= 0) AND ((capabilities IS NOT NULL) OR ((review_watermark = 0) AND (review_watermark_proposal = 0)))))
 );
 
 -- One active activation per Work Item (Q15).
