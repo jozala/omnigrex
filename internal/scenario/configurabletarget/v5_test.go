@@ -24,8 +24,9 @@ package configurabletarget_test
 //     removal, no comment.
 //   - github_label fires when the label is added to the Work Item's Issue,
 //     never for a label that was there before (edge-triggered); once the
-//     activation is requested the Developer App removes the label
-//     (consumed), so adding it again fires again.
+//     activation starts, or its queued request is dropped, the Developer App
+//     removes the label (consumed), so adding it again fires again (V5
+//     review fix round 1, D9).
 //   - github_command fires on a new Issue comment whose first line is
 //     "/omnigrex <name>"; it gets no receipt comment (a receipt is the
 //     clarification adapter's, D8).
@@ -526,13 +527,19 @@ func TestAQueuedRequestOfAStaleRevisionIsDroppedAtDequeue(t *testing.T) {
 // Omnigrex ignores the events it caused (Q16): a label an Omnigrex App adds,
 // a review the Reviewer App submits outside a Turn, and the Developer App's
 // own publications, which push to the Change Proposal's branch, fire no
-// trigger, though the Stages subscribe to them.
+// trigger, though the Stages subscribe to them and both Apps have write
+// permission on the repository (V5 review fix round 1, G1).
 func TestOmnigrexAuthoredTriggersAreIgnored(t *testing.T) {
 	pushWorkflow := strings.Replace(v5Triggers,
 		"      - omnigrex_event: fix.published\n",
 		"      - omnigrex_event: fix.published\n      - github_push: change_proposal\n", 1)
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, pushWorkflow)
+		for _, app := range []string{scenario.DeveloperApp, scenario.ReviewerApp} {
+			if err := run.GitHub().AddAppCollaborator(app, fakegithub.Write); err != nil {
+				t.Fatal(err)
+			}
+		}
 		scriptProposal(run, meanwhile(run, func() {
 			addLabelAsApp(t, run, scenario.DeveloperApp, issue, notesLabel)
 			addLabelAsApp(t, run, scenario.ReviewerApp, issue, redoLabel)
