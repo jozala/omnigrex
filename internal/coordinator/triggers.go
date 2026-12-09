@@ -554,18 +554,27 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, credential strin
 			return consumed, nil
 		}
 	}
+	// A github_checks Stage evaluates the checks of a Change Proposal head
+	// (Q10): the revision of its trigger, or for a resume the live head,
+	// on which a fresh evaluation starts.
+	evaluated := event.revision
+	if stage.Kind() == stageKindChecks && evaluated == "" {
+		if evaluated, err = coordinator.queueHead(ctx, next, true); err != nil {
+			return ignored, err
+		}
+		if evaluated == "" {
+			return coordinator.refuseAttempt(ctx, credential, event, item, fmt.Sprintf("the Work Item has no open Change Proposal whose checks the Stage `%s` would evaluate.", stage.Name()))
+		}
+	}
 	number := len(next.Attempts) + 1
-	id := activationIdentity(next.ID, number, 1)
-	participant := participantFor(&next, stage.Profile())
 	next.Attempts = append(next.Attempts, repository.Attempt{
 		Number: number, Definition: snapshot.Hash, SourceCommit: snapshot.SourceCommit, State: repository.AttemptActive,
 		CompletedLabel: settings.CompletedLabel, HandoffLabel: settings.HumanHandoffLabel,
-		Activations: []repository.Activation{{
-			ID: id, Stage: stage.Name(), Trigger: event.trigger(), State: repository.ActivationPending,
-			Participant: participant.ID, TurnRequestID: id, Revision: event.revision, Occurrence: event.delivery,
-		}},
 	})
 	starting := &engine{item: &next, attempt: number - 1, definition: loaded, stepBudget: coordinator.config.StepBudget, now: coordinator.config.Now()}
+	id := starting.activate(stage, event.trigger(), evaluated)
+	first := &next.Attempts[number-1].Activations[0]
+	first.Revision, first.Occurrence = event.revision, event.delivery
 	if coordinator.config.Retention != nil {
 		starting.enqueue(id, listRetention, 0, effectReleaseRetention, "")
 	}
