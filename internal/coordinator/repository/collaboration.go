@@ -75,7 +75,6 @@ type Collaboration interface {
 
 	// The reads that mutation recovery reconciles the group's mutations
 	// against (clarification.RecoveryLedger and its optional ledgers).
-	HasPendingHumanInput(ctx context.Context, workItem, participant string) (bool, error)
 	GetClarificationRound(ctx context.Context, workItem, round string) (collaboration.Round, error)
 	GetRequestRejection(ctx context.Context, workItem, participant, turn string, epoch int64, operation string) (*collaboration.RequestValidationError, error)
 	ReconcileClarificationNonPublication(ctx context.Context, workItem, turn, operation string) (bool, error)

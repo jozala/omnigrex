@@ -19,7 +19,6 @@ type RecoveryPorts interface {
 
 // RecoveryLedger reads and confirms durable collaboration state keyed by the Work Item owner.
 type RecoveryLedger interface {
-	HasPendingHumanInput(ctx context.Context, workflowID, participant string) (bool, error)
 	ConfirmClarificationPublication(ctx context.Context, workflowID, roundID string, source collaboration.Source) error
 	GetClarificationRound(ctx context.Context, workflowID, roundID string) (collaboration.Round, error)
 }

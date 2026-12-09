@@ -529,14 +529,6 @@ WHERE repository_id = $1 AND issue_id = $2 AND issue_number = $3`, repositoryID,
 	return ownerID, err
 }
 
-func (s *Store) HasPendingHumanInput(ctx context.Context, ownerID, participant string) (bool, error) {
-	state, err := s.readCollaboration(ctx, ownerID)
-	if err != nil {
-		return false, err
-	}
-	return state.Pending(participant), nil
-}
-
 // GetCollaborationRecord reads immutable accepted contents without projecting an
 // unbounded history into the prompt. Counts are frozen at Turn preparation.
 func (s *Store) GetCollaborationRecord(ctx context.Context, ownerID, participant, turn, collection string, index, offset int) (collaboration.RecordPage, error) {

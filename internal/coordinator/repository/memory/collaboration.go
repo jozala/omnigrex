@@ -285,11 +285,6 @@ func (collaborations collaborations) Assess(ctx context.Context, fence execution
 	})
 }
 
-func (collaborations collaborations) HasPendingHumanInput(_ context.Context, workItem, participant string) (bool, error) {
-	state, _ := collaborations.read(workItem)
-	return state.Pending(participant), nil
-}
-
 func (collaborations collaborations) GetClarificationRound(_ context.Context, workItem, round string) (collaboration.Round, error) {
 	state, _ := collaborations.read(workItem)
 	if index := slices.IndexFunc(state.Rounds, func(recorded collaboration.Round) bool { return recorded.ID == round }); index >= 0 {
