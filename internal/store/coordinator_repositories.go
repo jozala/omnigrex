@@ -356,7 +356,7 @@ INSERT INTO coordinator_attempts (
     handoff_interrupted, handoff_occurrence, completed_label, handoff_label
 )
 VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, ''), CASE WHEN $6 = '' THEN NULL ELSE $10 END, NULLIF($11, ''),
-        NULLIF($12, ''), NULLIF($13, ''), NULLIF($14, ''), NULLIF($15, ''))
+        NULLIF($12, ''), NULLIF($13, ''), $14, $15)
 ON CONFLICT (work_item_id, number) DO UPDATE SET
     state = EXCLUDED.state, handoff_cause = EXCLUDED.handoff_cause, handoff_activation_id = EXCLUDED.handoff_activation_id,
     handoff_event_id = EXCLUDED.handoff_event_id, handoff_effect_id = EXCLUDED.handoff_effect_id, handoff_detail = EXCLUDED.handoff_detail,
@@ -527,7 +527,7 @@ FROM coordinator_work_items WHERE id = $1`+lock, id).
 	rows, err = tx.Query(ctx, `
 SELECT number, definition_hash, source_commit, state, COALESCE(handoff_cause, ''), COALESCE(handoff_activation_id, ''),
        COALESCE(handoff_event_id, ''), COALESCE(handoff_effect_id, ''), COALESCE(handoff_detail, ''), COALESCE(handoff_stage, ''),
-       COALESCE(handoff_interrupted, ''), COALESCE(handoff_occurrence, ''), COALESCE(completed_label, ''), COALESCE(handoff_label, '')
+       COALESCE(handoff_interrupted, ''), COALESCE(handoff_occurrence, ''), completed_label, handoff_label
 FROM coordinator_attempts WHERE work_item_id = $1 ORDER BY number`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the Attempts of Work Item %s: %w", id, err)

@@ -138,8 +138,8 @@ type Attempt struct {
 	Handoff *Handoff
 	// CompletedLabel and HandoffLabel are the COMPLETED and Human Handoff
 	// labels of the GitHub settings that the Attempt was started with, so
-	// the projection manages them without reading the settings again; ""
-	// when they were not recorded. They never change.
+	// the projection manages them without reading the settings again.
+	// They are required and never change.
 	CompletedLabel, HandoffLabel string
 }
 
@@ -956,6 +956,9 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 		}
 		if (attempt.State == AttemptHumanHandoff) != (attempt.Handoff != nil) {
 			return invalid("an Attempt in Human Handoff, and only one, records its Handoff")
+		}
+		if attempt.CompletedLabel == "" || attempt.HandoffLabel == "" {
+			return invalid("an Attempt records its COMPLETED and Human Handoff labels")
 		}
 		if attempt.Definition == "" || attempt.SourceCommit == "" || !snapshotStored(attempt.Definition) {
 			return invalid("an Attempt names a stored Definition snapshot and its source commit")
