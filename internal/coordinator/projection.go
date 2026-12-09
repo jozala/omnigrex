@@ -114,6 +114,12 @@ func (coordinator *Coordinator) finishProjection(ctx context.Context, workItem s
 // Attempt's commit, so a later Attempt clears the label of an earlier one
 // and no two of the three coexist. Labels are matched as GitHub names them,
 // in any case.
+//
+// The labels an earlier Attempt projected stay managed under the names its
+// own snapshot and settings gave them (V3 carry-over 3), so a new Attempt
+// removes them though the default branch renamed them since; a label the
+// latest Definition names otherwise, such as a trigger label, is left
+// alone.
 func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item repository.WorkItem) error {
 	attempt := item.Attempts[len(item.Attempts)-1]
 	restored, err := coordinator.restore(ctx, attempt.Definition)
@@ -141,16 +147,22 @@ func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item reposi
 		return err
 	}
 	issue := issueOf{coordinator: coordinator, credential: credential, reference: reference}
-	settings, err := coordinator.settings(ctx, credential, reference.Repository, attempt.SourceCommit)
-	if err != nil {
-		return err
+	completed, handoff := attempt.CompletedLabel, attempt.HandoffLabel
+	managed := append(labelNames(restored.StatusLabels()), githubsettings.WaitingLabel, completed, handoff)
+	earlier := coordinator.earlierProjectedLabels(ctx, item.Attempts[:len(item.Attempts)-1])
+	named := labelNames(restored.Labels())
+	for _, label := range earlier {
+		_, current := managed.find(label)
+		_, other := named.find(label)
+		if !current && !other {
+			managed = append(managed, label)
+		}
 	}
-	managed := append(labelNames(restored.StatusLabels()), githubsettings.WaitingLabel, settings.CompletedLabel, settings.HumanHandoffLabel)
 	switch attempt.State {
 	case repository.AttemptCompleted:
-		desired = append(desired, settings.CompletedLabel)
+		desired = append(desired, completed)
 	case repository.AttemptHumanHandoff:
-		desired = append(desired, settings.HumanHandoffLabel)
+		desired = append(desired, handoff)
 	}
 	present, err := issue.labels(ctx)
 	if err != nil {
@@ -174,4 +186,33 @@ func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item reposi
 		}
 	}
 	return nil
+}
+
+// earlierProjectedLabels returns the labels that earlier Attempts may have
+// projected, under the names of each Attempt's own snapshot and recorded
+// labels: its Stage status labels and its COMPLETED and Human Handoff
+// labels. An earlier Attempt whose snapshot cannot be restored contributes
+// only its recorded labels, so it never blocks the projection of the latest
+// one.
+func (coordinator *Coordinator) earlierProjectedLabels(ctx context.Context, attempts []repository.Attempt) labelNames {
+	var labels labelNames
+	add := func(label string) {
+		if _, found := labels.find(label); !found {
+			labels = append(labels, label)
+		}
+	}
+	for _, attempt := range attempts {
+		restored, err := coordinator.restore(ctx, attempt.Definition)
+		if err != nil {
+			coordinator.config.Logger.WarnContext(ctx, "the Stage status labels an earlier Attempt projected were not read; the projection leaves them alone",
+				"attempt", attempt.Number, "error", err)
+		} else {
+			for _, label := range restored.StatusLabels() {
+				add(label)
+			}
+		}
+		add(attempt.CompletedLabel)
+		add(attempt.HandoffLabel)
+	}
+	return labels
 }

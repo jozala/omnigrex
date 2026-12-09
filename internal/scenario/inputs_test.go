@@ -216,6 +216,20 @@ func TestAdmissionInputsRenderTriggeringEvents(t *testing.T) {
 	}
 }
 
+// Phase-two V5 (decision 8): a Turn resumed on a new Participant identity,
+// after its Participants' retention was collected, receives the Human
+// Handoff record of the interrupted Attempt. A coordinator adapter
+// describes it with HandoffInput(Attempt number), and the driver renders it
+// after every other kind as "handoff of attempt <number>".
+func TestAdmissionInputsRenderHandoffRecords(t *testing.T) {
+	got := admittingRun(t, "repository\n", nil, atDefaultHead(func(head string) []scenario.Input {
+		return []scenario.Input{scenario.HandoffInput(1), scenario.PullRequestInput(2, head), scenario.IssueInput(1)}
+	}))
+	if want := []string{"issue #1, pull_request #2 at commit-1, handoff of attempt 1"}; !slices.Equal(got, want) {
+		t.Fatalf("admission inputs = %q, want %q", got, want)
+	}
+}
+
 func TestAdmissionInputsIgnoreRawShasAndInputOrder(t *testing.T) {
 	first := admittingRun(t, "first repository\n", nil, atDefaultHead(func(head string) []scenario.Input {
 		return []scenario.Input{scenario.IssueInput(1), scenario.PullRequestInput(2, head)}

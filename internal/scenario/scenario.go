@@ -127,13 +127,18 @@ const (
 	InputReview      InputKind = "review"
 	InputAnswer      InputKind = "answer"
 	InputEvent       InputKind = "event"
+	// InputHandoff is the Human Handoff record of an earlier Attempt, which
+	// a Turn resumed on a new Participant identity receives because its
+	// fresh Agent Session holds none of the interrupted work (V5).
+	InputHandoff InputKind = "handoff"
 )
 
 // Input references one input of an admitted Turn: an Issue or Pull Request
 // by number, a Pull Request at its head commit, a review or human answer by
 // its GitHub id, or the omnigrex_event that triggered the Turn's Stage by its
 // name, the Stage that emitted it, and its revision reference. Build it with
-// IssueInput, PullRequestInput, ReviewInput, AnswerInput, or EventInput.
+// IssueInput, PullRequestInput, ReviewInput, AnswerInput, EventInput, or
+// HandoffInput.
 type Input struct {
 	Kind   InputKind
 	Number int
@@ -165,6 +170,9 @@ func AnswerInput(id int64) Input { return Input{Kind: InputAnswer, ID: id} }
 func EventInput(event, source, revision string) Input {
 	return Input{Kind: InputEvent, Event: event, Source: source, Commit: revision}
 }
+
+// HandoffInput references the Human Handoff record of Attempt number.
+func HandoffInput(attempt int) Input { return Input{Kind: InputHandoff, Number: attempt} }
 
 // Receipt is a target inbox's decision on one delivery that its webhook
 // endpoint authenticated: Accepted is false when the inbox already held the
@@ -339,6 +347,18 @@ func (run *Run) CommitDefaultBranch(user fakegithub.User, files map[string]strin
 	return sha
 }
 
+// RemoveDefaultBranchFiles pushes a commit that removes the files at paths
+// from the default branch as user, such as a Workflow Definition, and
+// returns its SHA.
+func (run *Run) RemoveDefaultBranchFiles(user fakegithub.User, paths ...string) string {
+	run.t.Helper()
+	sha, err := run.github.RemoveDefaultBranchFiles(user, paths...)
+	if err != nil {
+		run.t.Fatalf("scenario: remove files from the default branch: %v", err)
+	}
+	return sha
+}
+
 // PushBranch pushes a commit that writes files onto branch as user and
 // returns its SHA.
 func (run *Run) PushBranch(user fakegithub.User, branch string, files map[string]string) string {
@@ -470,6 +490,10 @@ func (run *Run) AgentCalls() []scriptedagent.Call { return run.agent.Calls() }
 // AgentTurns returns every Turn the scripted agent was prompted for, with
 // its Agent Profile and exact prompt, in order.
 func (run *Run) AgentTurns() []scriptedagent.Turn { return run.agent.Turns() }
+
+// AgentCheckouts returns the revision that the workspace of every Turn of
+// AgentTurns checked out, in the same order.
+func (run *Run) AgentCheckouts() []string { return run.agent.Checkouts() }
 
 // AgentResults returns the text of the gateway's answer to every tool call
 // of AgentCalls, in the same order.

@@ -162,13 +162,26 @@ func (server *Server) issuePayload(target *item) map[string]any {
 }
 
 func (server *Server) pullRequestPayload(target *item) map[string]any {
+	payload := server.pullRequestSimplePayload(target)
+	payload["merged"] = target.pull.merged
+	return payload
+}
+
+// pullRequestSimplePayload is GitHub's pull-request-simple shape, which the
+// list endpoint returns: a merged Pull Request is told by merged_at, and
+// the shape has no merged field.
+func (server *Server) pullRequestSimplePayload(target *item) map[string]any {
 	branch := func(ref, sha string) map[string]any {
 		return map[string]any{"label": server.owner + ":" + ref, "ref": ref, "sha": sha, "repo": server.repositoryPayload()}
+	}
+	var mergedAt any
+	if target.pull.merged {
+		mergedAt = target.pull.mergedAt
 	}
 	return map[string]any{
 		"id": target.id, "node_id": fmt.Sprintf("PR_%d", target.id), "number": target.number, "title": target.title, "body": target.body,
 		"state": target.state, "user": accountPayload(target.author), "labels": server.labelsPayload(target), "created_at": target.createdAt,
-		"draft": false, "merged": target.pull.merged, "head": branch(target.pull.headRef, target.pull.headSHA), "base": branch(target.pull.baseRef, target.pull.baseSHA),
+		"draft": false, "merged_at": mergedAt, "head": branch(target.pull.headRef, target.pull.headSHA), "base": branch(target.pull.baseRef, target.pull.baseSHA),
 		"url": server.apiURL(fmt.Sprintf("/pulls/%d", target.number)), "html_url": server.htmlURL(fmt.Sprintf("/pull/%d", target.number)),
 	}
 }

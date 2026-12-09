@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -65,8 +66,17 @@ func stepBudgetStopped(response *agent.Outcome) bool {
 }
 
 // effectFailure is the Human Handoff of an effect that FAILED in an active
-// Attempt (Q14).
-func effectFailure(effect repository.Effect) repository.Handoff {
+// Attempt (Q14) with failure: CHANGE_PROPOSAL_CHANGED, which names no
+// effect, for a Turn submission whose Change Proposal was closed or merged,
+// as a CI gate hands off on one (V4), and EFFECT_FAILED otherwise.
+func effectFailure(effect repository.Effect, failure error) repository.Handoff {
+	var changed changedProposalError
+	if errors.As(failure, &changed) {
+		return repository.Handoff{
+			Cause: repository.HandoffChangeProposalChanged, Activation: effect.Activation,
+			Detail: changed.detail + " No Turn works on it.",
+		}
+	}
 	return repository.Handoff{
 		Cause: repository.HandoffEffectFailed, Activation: effect.Activation, Effect: effect.ID,
 		Detail: fmt.Sprintf("The %s effect %s failed after %d tries: %s", effect.Kind, effect.ID, effect.Tries, effect.LastError),
@@ -91,8 +101,9 @@ func bounded(text string, limit int) string {
 }
 
 // logChange reports what the change from before to after did that its
-// state records durably: the activations its events' refusals refused, and
-// the Attempts it moved to Human Handoff.
+// state records durably: the activations its events' refusals refused, the
+// queued activations it dropped, the Attempts it started after the first,
+// and the Attempts it moved to Human Handoff.
 func (coordinator *Coordinator) logChange(ctx context.Context, before, after repository.WorkItem) {
 	for _, event := range after.Events[len(before.Events):] {
 		if event.Refusal != "" {
@@ -101,6 +112,18 @@ func (coordinator *Coordinator) logChange(ctx context.Context, before, after rep
 		}
 	}
 	for index, attempt := range after.Attempts {
+		if index >= len(before.Attempts) && index > 0 && len(attempt.Activations) != 0 {
+			coordinator.config.Logger.InfoContext(ctx, "a Work Item started a new Attempt",
+				"work_item", after.ID, "attempt", attempt.Number, "stage", attempt.Activations[0].Stage, "activation", attempt.Activations[0].ID)
+		}
+		for activationIndex, activation := range attempt.Activations {
+			if activation.Dropped == "" || index < len(before.Attempts) && activationIndex < len(before.Attempts[index].Activations) &&
+				before.Attempts[index].Activations[activationIndex].Dropped != "" {
+				continue
+			}
+			coordinator.config.Logger.InfoContext(ctx, "a queued activation ended without running",
+				"work_item", after.ID, "attempt", attempt.Number, "activation", activation.ID, "stage", activation.Stage, "dropped", string(activation.Dropped))
+		}
 		if attempt.Handoff == nil || index < len(before.Attempts) && before.Attempts[index].Handoff != nil {
 			continue
 		}

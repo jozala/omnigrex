@@ -41,7 +41,27 @@ type Permission string
 const (
 	Read  Permission = "read"
 	Write Permission = "write"
+	// Maintain and Admin are the roles above write. GitHub's collaborator
+	// permission endpoint reports a maintain collaborator's legacy
+	// permission as write and the role as role_name maintain.
+	Maintain Permission = "maintain"
+	Admin    Permission = "admin"
 )
+
+// validPermission reports whether permission is a repository role the fake
+// models.
+func validPermission(permission Permission) bool {
+	return permission == Read || permission == Write || permission == Maintain || permission == Admin
+}
+
+// legacyPermission is the permission field GitHub reports for a role: the
+// legacy permission levels are read, write, and admin.
+func legacyPermission(permission Permission) Permission {
+	if permission == Maintain {
+		return Write
+	}
+	return permission
+}
 
 // App is a GitHub App installed on the repository. The first configured App
 // is the one whose installation the webhook deliveries name. Permissions
@@ -214,6 +234,7 @@ type pullRequest struct {
 	baseRef, baseSHA string
 	reviews          []*review
 	merged           bool
+	mergedAt         time.Time
 }
 
 // item is an Issue or, with pull set, a Pull Request.
@@ -348,7 +369,7 @@ func (server *Server) AddUser(login string, permission Permission) User {
 	if !validName(login) || strings.HasSuffix(login, "[bot]") || server.accounts[login] != nil {
 		panic(fmt.Sprintf("fakegithub: invalid or duplicate user %q", login))
 	}
-	if permission != Read && permission != Write {
+	if !validPermission(permission) {
 		panic(fmt.Sprintf("fakegithub: invalid permission %q", permission))
 	}
 	added := server.addAccount(login, "User", permission)
@@ -363,7 +384,7 @@ func (server *Server) AddUser(login string, permission Permission) User {
 func (server *Server) AddAppCollaborator(slug string, permission Permission) error {
 	server.mutex.Lock()
 	defer server.mutex.Unlock()
-	if permission != Read && permission != Write {
+	if !validPermission(permission) {
 		return fmt.Errorf("fakegithub: invalid permission %q", permission)
 	}
 	for _, installed := range server.installations {
@@ -389,10 +410,11 @@ func (server *Server) newID(kind sequence) int64 {
 	return sequenceBase[kind] + server.sequences[kind]
 }
 
-// human resolves a human account. Callers hold the mutex.
+// human resolves the account of a human collaborator: a User, or an
+// Organization that AddOrganization added. Callers hold the mutex.
 func (server *Server) human(user User) (*account, error) {
 	found := server.accounts[user.Login]
-	if found == nil || found.kind != "User" || found.id != user.ID {
+	if found == nil || found.kind != "User" && found.kind != "Organization" || found.id != user.ID {
 		return nil, fmt.Errorf("fakegithub: unknown user %+v", user)
 	}
 	return found, nil

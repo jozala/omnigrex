@@ -85,6 +85,10 @@ type PullRequestBranch struct {
 	} `json:"repo,omitempty"`
 }
 
+// PullRequest is a Pull Request as GitHub returns it. Merged reports
+// whether it was merged: the list endpoint returns the pull-request-simple
+// shape, which has no merged field, only merged_at, so a decoded merged_at
+// sets it too (UnmarshalJSON).
 type PullRequest struct {
 	ID             int64             `json:"id"`
 	NodeID         string            `json:"node_id"`
@@ -98,8 +102,23 @@ type PullRequest struct {
 	Base           PullRequestBranch `json:"base"`
 	Draft          bool              `json:"draft"`
 	Merged         bool              `json:"merged"`
+	MergedAt       *time.Time        `json:"merged_at,omitempty"`
 	Mergeable      *bool             `json:"mergeable,omitempty"`
 	MergeCommitSHA *string           `json:"merge_commit_sha,omitempty"`
+}
+
+// UnmarshalJSON decodes a Pull Request of either shape that GitHub returns,
+// the full one and the pull-request-simple one of the list endpoint, so
+// that Merged holds for a Pull Request merged_at reports merged.
+func (pullRequest *PullRequest) UnmarshalJSON(data []byte) error {
+	// plain has no UnmarshalJSON, and decoding into the Pull Request
+	// itself keeps the fields the data omits, as json.Unmarshal does.
+	type plain PullRequest
+	if err := json.Unmarshal(data, (*plain)(pullRequest)); err != nil {
+		return err
+	}
+	pullRequest.Merged = pullRequest.Merged || pullRequest.MergedAt != nil
+	return nil
 }
 
 type PullRequestFileStatus string

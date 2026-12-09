@@ -37,6 +37,14 @@ A poll whose read of GitHub fails logs a warning `a read of the checks of a Work
 While an activation waits, its `checks_head`, `checks_started`, `checks_deadline`, and `checks_next_poll` columns show the head it evaluates, when that evaluation started, its deadline, and its next poll.
 Its `checks_base_sha` and `checks_test_merge` columns show the base and test merge commits of the head's last verified mapping, and `checks_required` the required checks it froze, as a JSON array.
 A projection of the Work Item on its Issue that exhausts its retries logs an error `the projection of a Work Item on its Issue exhausted its retries; the next change of the Work Item projects it again` with `work_item`, `tries`, and `error`, and the `coordinator_work_items` row records it in its `projection_*` columns.
+A queued activation that ends without running logs `a queued activation ended without running` with `work_item`, `attempt`, `activation`, `stage`, and `dropped` (`SUPERSEDED` or `STALE_REVISION`), and its `coordinator_activations` row records the same reason in `dropped`.
+A resume or reactivation logs `a Work Item started a new Attempt` with `work_item`, `attempt`, `stage`, and `activation`.
+A reactivating review or push whose revision is no longer the Change Proposal head logs `a reactivation by a stale revision started no Attempt` with `work_item`, `stage`, `revision`, and `head`.
+When the labels an earlier Attempt projected cannot be read, a warning `the labels an earlier Attempt projected were not read; the projection leaves them alone` names `attempt` and `error`, and the latest Attempt is projected regardless.
+A Human Handoff that ends a running Turn queues a `stop_turn` effect in `coordinator_effects`, and the activation's `stopping` column stays true until the Turn's result is consumed.
+Human trigger events that do not fire, because the actor is below the trigger's policy, is a GitHub App or bot, or no Stage subscribes, are ignored without a log entry; the webhook delivery records the event.
+A review or push that does not concern the Work Item's Change Proposal logs at debug level `a review or push that does not concern the Work Item's Change Proposal fires no trigger` with `work_item`, `trigger`, and `delivery`.
+When the Turn submissions of a consumed Turn result cannot be made due at once, a warning `the Turn submissions of a consumed Turn result were not expedited; the effect worker retries them` names `turn_request`, `work_item`, and `error`.
 When the effects of a consumed Turn result fail to run after the result was acknowledged, a warning `the effects of a consumed Turn result did not run; the effect worker runs them` names `turn_request`, `work_item`, and `error`.
 
 ## Metrics

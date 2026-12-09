@@ -76,9 +76,10 @@ var _ webhook.Coordinator = (*Coordinator)(nil)
 func (coordinator *Coordinator) ApplyPending(context.Context) (bool, error) { return false, nil }
 
 // Complete implements webhook.Coordinator: it applies one normalized event
-// and then completes its claimed delivery. Only a binding label added to an
-// Issue is a trigger; every other event completes its delivery with no
-// other effect. Every effect of a binding is idempotent, so a delivery that
+// and then completes its claimed delivery. A binding label added to an
+// Issue binds it; a human event may fire a human trigger of the Work
+// Item's Definition or resume it (applyHuman); every other event completes
+// its delivery with no other effect. Every effect of a binding is idempotent, so a delivery that
 // is delivered again after an effect, because a failure was returned before
 // its completion, applies once. A binding event that lacks its sender,
 // repository, or Issue identity can never be applied and fails permanently.
@@ -89,6 +90,12 @@ func (coordinator *Coordinator) Complete(ctx context.Context, claim webhook.Clai
 			return webhook.Permanent(err)
 		}
 		if err := coordinator.applyBinding(ctx, binding); err != nil {
+			return err
+		}
+	} else if human, found, err := decodeHumanEvent(event); err != nil {
+		return webhook.Permanent(err)
+	} else if found {
+		if err := coordinator.applyHuman(ctx, human); err != nil {
 			return err
 		}
 	}
@@ -193,12 +200,13 @@ func (coordinator *Coordinator) bind(ctx context.Context, credential string, eve
 	if err != nil {
 		return err
 	}
-	participant := participantOf(id, string(profile.Name()))
+	participant := participantOf(id, string(profile.Name()), 0)
 	activationID := activationIdentity(id, 1, 1)
 	item = repository.WorkItem{
 		ID: id, Subject: reference, Workflow: event.workflow,
 		Attempts: []repository.Attempt{{
 			Number: 1, Definition: snapshot.Hash, SourceCommit: snapshot.SourceCommit, State: repository.AttemptActive,
+			CompletedLabel: settings.CompletedLabel, HandoffLabel: settings.HumanHandoffLabel,
 			Activations: []repository.Activation{{
 				ID: activationID, Stage: stage.Name(), Trigger: definition.EventWorkflowStarted, State: repository.ActivationPending,
 				Participant: participant.ID, TurnRequestID: activationID,
@@ -247,13 +255,18 @@ func (coordinator *Coordinator) rebind(ctx context.Context, credential string, e
 	return coordinator.drain(ctx, item.ID)
 }
 
-// participantOf is the one Participant of a Work Item's Workflow for an
-// Agent Profile, with its Agent Session (Q22).
-func participantOf(workItem, profile string) repository.Participant {
+// participantOf is the Participant of a Work Item's Workflow for an Agent
+// Profile, with its Agent Session (Q22): the generation of the Profile's
+// Participants that retired before it, from 0, names a new identity.
+func participantOf(workItem, profile string, generation int) repository.Participant {
+	suffix := ""
+	if generation > 0 {
+		suffix = fmt.Sprintf(":%d", generation)
+	}
 	return repository.Participant{
-		ID:        uuid.NewSHA1(identities, []byte(workItem+":participant:"+profile)).String(),
+		ID:        uuid.NewSHA1(identities, []byte(workItem+":participant:"+profile+suffix)).String(),
 		Profile:   profile,
-		SessionID: uuid.NewSHA1(identities, []byte(workItem+":session:"+profile)).String(),
+		SessionID: uuid.NewSHA1(identities, []byte(workItem+":session:"+profile+suffix)).String(),
 	}
 }
 

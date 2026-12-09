@@ -38,10 +38,12 @@ import (
 // resolved when the Turn was requested. Every content the Turn launches with is read
 // from these references at launch; the budget is fixed in the request, so a
 // changed operator fallback never changes an admitted Turn. The intent
-// derives only from the Work Item's durable state and the immutable content
-// of the Attempt's commit, so a submission retried after a restart requests
-// the same Turn: what GitHub may change in the meantime, such as the branches
-// of the Change Proposal, is read at launch.
+// derives from the Work Item's durable state, the immutable content of the
+// Attempt's commit, and the Change Proposal head frozen with the request,
+// so a submission retried after a restart requests the same Turn: what
+// GitHub may change in the meantime, such as the branches of the Change
+// Proposal, is read at launch. Only a Change Proposal that the request
+// adopted is read again on a retry, at the frozen head (freezeGrant).
 type Turn struct {
 	WorkItem   string     `json:"work_item"`
 	Workflow   string     `json:"workflow"`
@@ -53,8 +55,11 @@ type Turn struct {
 	Repository Repository `json:"repository"`
 	Issue      Issue      `json:"issue"`
 	Inputs     []string   `json:"inputs"`
-	// ChangeProposal is the Work Item's Change Proposal at the head that
-	// the triggering event carries, when it carries one (Q17, Q20).
+	// ChangeProposal is the Work Item's Change Proposal at the revision
+	// that the activation's request carries, when it carries one: the head
+	// that the triggering event's outcome verified, the reviewed commit or
+	// the pushed head of a human trigger, or the head when a resume started
+	// the activation (Q17, Q20).
 	ChangeProposal *TurnChangeProposal `json:"change_proposal,omitempty"`
 	// Event is the triggering event when an action emitted it (Q17).
 	Event *TurnEvent `json:"event,omitempty"`
@@ -65,15 +70,36 @@ type Turn struct {
 	// StepBudget is the Agent Profile's max_steps, or the operator's
 	// fallback when the Profile omits it.
 	StepBudget stepbudget.Limit `json:"step_budget"`
+	// Handoff is the Human Handoff record of the Attempt that a resume
+	// interrupted, for the first Turn of the resumed activation when its
+	// Participant is a new identity whose fresh Agent Session holds none of
+	// the interrupted work (decision 8 of the V5 tests); such a Turn also
+	// receives the Change Proposal, whatever its Stage's inputs.
+	Handoff *TurnHandoff `json:"handoff,omitempty"`
+}
+
+// TurnHandoff is the Human Handoff record of an earlier Attempt: its
+// number, its cause, and its detail (Q12).
+type TurnHandoff struct {
+	Attempt int    `json:"attempt"`
+	Cause   string `json:"cause"`
+	Detail  string `json:"detail"`
 }
 
 // TurnChangeProposal is the Pull Request of the Work Item's Change Proposal
-// a Turn works on: its identity and the verified head the Turn checks out
-// and reviews.
+// a Turn works on: its identity, the verified head the Turn checks out and
+// reviews, and the head and base branches and the base repository of its
+// reference: the association's, or, for a Change Proposal the Turn adopted
+// because the Work Item associated none, those of the GitHub read that
+// adopted it, which a declaration that publishes it associates (decision
+// D2, V5 r4 K1).
 type TurnChangeProposal struct {
-	ID     int64  `json:"id"`
-	Number int64  `json:"number"`
-	Head   string `json:"head"`
+	ID               int64  `json:"id"`
+	Number           int64  `json:"number"`
+	Head             string `json:"head"`
+	HeadRef          string `json:"head_ref,omitempty"`
+	BaseRef          string `json:"base_ref,omitempty"`
+	BaseRepositoryID int64  `json:"base_repository_id,omitempty"`
 }
 
 // TurnEvent is the event that triggered a Turn's activation: its name, its
@@ -230,7 +256,11 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 			}
 		}
 	}
-	if err := coordinator.turnInputs(ctx, credential, state, &turn); err != nil {
+	frozen, err := coordinator.freezeGrant(ctx, credential, state.item.ID, state.activation.TurnRequestID, turn, policy.MCPTools)
+	if err != nil {
+		return err
+	}
+	if err := coordinator.turnInputs(ctx, credential, state, frozen, &turn); err != nil {
 		return err
 	}
 	issue := repository.CollaborationIssue{RepositoryID: reference.Repository.ID, IssueID: reference.Issue.ID, IssueNumber: reference.Issue.Number}
@@ -244,13 +274,9 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 	if err != nil {
 		return err
 	}
-	grant, err := coordinator.freezeGrant(ctx, credential, state.item.ID, turn, policy.MCPTools)
-	if err != nil {
-		return err
-	}
 	_, err = coordinator.config.Turns.Submit(ctx, turnexecution.TurnRequest{
 		ID: state.activation.TurnRequestID, SessionID: participant.SessionID, Intent: intent,
-		Capabilities: grant, Route: coordinator.config.Route,
+		Capabilities: frozen.grant, Route: coordinator.config.Route,
 	})
 	if err != nil {
 		return fmt.Errorf("submit the Turn of activation %s: %w", state.activation.ID, err)
@@ -258,7 +284,18 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 	return nil
 }
 
-// freezeGrant returns the tool grant of an activation's Turn requests: the
+// frozenRequest is what the first submission of a Turn request froze, as
+// every retried submission of the request finds it again: the activation's
+// tool grant, the Change Proposal head the request works on, or "" for
+// none, and, for a Work Item without an association, the Change Proposal
+// that the request adopted at that head (V5 r3 N3, r4 K2).
+type frozenRequest struct {
+	grant   []string
+	head    string
+	adopted *completestage.PullRequest
+}
+
+// freezeGrant returns what an activation's Turn request froze: the tool
 // grant recorded on the activation, or, before its first submission, the
 // Role Policy's tools, which it records first, so that every submission of
 // every Turn request of the activation, its continuations included,
@@ -267,43 +304,104 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 // Proposal, if it has one, whatever triggered the activation: the Change
 // Proposal and the greatest ID of a native review of it, so that only a
 // review submitted after the activation started is evidence of its
-// declaration (Q5).
-func (coordinator *Coordinator) freezeGrant(ctx context.Context, credential, workItem string, turn Turn, tools []string) ([]string, error) {
+// declaration (Q5). With every Turn request's first submission it records
+// the Change Proposal head the request works on (V5 r1 D6): for the
+// activation's first request the revision its request carries, and
+// otherwise the associated Change Proposal's head then, so a continuation
+// works on the head an earlier Turn of the activation pushed; a retried
+// submission of the same request reuses it. A Change Proposal that is no
+// longer open is worked on by no Turn: the submission fails for good,
+// which hands the Attempt off.
+//
+// A request of a Work Item without an association adopts the one open Pull
+// Request that the Developer App opened from the Work Item's branch with
+// its marker (branchProposals), at its head then, which it freezes as any
+// head, so its scope, its prompt, and open_pr agree (V5 r3 N3, r4 K2). The
+// adopted reference carries the refs of that read, which a declaration that
+// publishes it associates (V5 r4 K1). A retried submission reads the
+// adoption's identity and refs again with the frozen head; if they changed
+// in between, the retry is not the accepted request, and the platform
+// refuses it as a conflict, which hands the Attempt off.
+func (coordinator *Coordinator) freezeGrant(ctx context.Context, credential, workItem, requestID string, turn Turn, tools []string) (frozenRequest, error) {
 	for range staleRetries {
 		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
 		if err != nil {
-			return nil, fmt.Errorf("read Work Item %s: %w", workItem, err)
+			return frozenRequest{}, fmt.Errorf("read Work Item %s: %w", workItem, err)
 		}
 		recorded := findActivation(&item, turn.Activation)
 		if recorded == nil {
-			return nil, fmt.Errorf("work Item %s has no activation %s: %w", workItem, turn.Activation, repository.ErrNotFound)
+			return frozenRequest{}, fmt.Errorf("work Item %s has no activation %s: %w", workItem, turn.Activation, repository.ErrNotFound)
 		}
-		if recorded.Capabilities != nil {
-			return slices.Clone(recorded.Capabilities), nil
-		}
+		var association completestage.PullRequest
 		if len(item.ChangeProposal) != 0 {
-			association, err := completestage.DecodePullRequest(item.ChangeProposal)
-			if err != nil {
-				return nil, err
+			if association, err = completestage.DecodePullRequest(item.ChangeProposal); err != nil {
+				return frozenRequest{}, err
 			}
+		}
+		if recorded.Capabilities != nil && recorded.HeadRequest == requestID {
+			frozen := frozenRequest{grant: slices.Clone(recorded.Capabilities), head: recorded.Head}
+			if association.ID == 0 && recorded.Head != "" {
+				proposals, err := coordinator.branchProposals(ctx, credential, turn.Repository, turn.Issue.Number, workItem)
+				if err != nil {
+					return frozenRequest{}, err
+				}
+				if frozen.adopted = proposals.adoptable; frozen.adopted == nil {
+					return frozenRequest{}, changedProposalError{fmt.Sprintf("The Change Proposal that Turn request %s adopted at head %s is no longer the one open Pull Request of the branch %s.",
+						requestID, recorded.Head, turn.branch())}
+				}
+			}
+			return frozen, nil
+		}
+		if recorded.Capabilities == nil && association.ID != 0 {
 			reviews, err := coordinator.config.GitHub.ListPullRequestReviews(ctx, credential, turn.Repository.Owner, turn.Repository.Name, int(association.Number))
 			if err != nil {
-				return nil, fmt.Errorf("read the Change Proposal's reviews: %w", err)
+				return frozenRequest{}, fmt.Errorf("read the Change Proposal's reviews: %w", err)
 			}
 			recorded.ReviewWatermarkProposal = association.ID
 			for _, review := range reviews {
 				recorded.ReviewWatermark = max(recorded.ReviewWatermark, review.ID)
 			}
 		}
-		recorded.Capabilities = append([]string{}, tools...)
+		head := ""
+		var adopted *completestage.PullRequest
+		if association.ID != 0 {
+			pullRequest, err := coordinator.changeProposal(ctx, credential, turn.Repository, association.ID, association.Number)
+			if errors.Is(err, errChangeProposalReplaced) {
+				return frozenRequest{}, fmt.Errorf("%w: %w", errPermanent, err)
+			} else if err != nil {
+				return frozenRequest{}, err
+			}
+			if pullRequest.Merged {
+				return frozenRequest{}, changedProposalError{fmt.Sprintf("Pull Request #%d was merged.", association.Number)}
+			}
+			if pullRequest.State != "open" {
+				return frozenRequest{}, changedProposalError{fmt.Sprintf("Pull Request #%d was closed.", association.Number)}
+			}
+			head = pullRequest.Head.SHA
+		} else {
+			proposals, err := coordinator.branchProposals(ctx, credential, turn.Repository, turn.Issue.Number, workItem)
+			if err != nil {
+				return frozenRequest{}, err
+			}
+			if adopted = proposals.adoptable; adopted != nil {
+				head = proposals.head
+			}
+		}
+		if head != "" && recorded.Capabilities == nil && recorded.Revision != "" {
+			head = recorded.Revision
+		}
+		if recorded.Capabilities == nil {
+			recorded.Capabilities = append([]string{}, tools...)
+		}
+		recorded.Head, recorded.HeadRequest = head, requestID
 		if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, item); errors.Is(err, repository.ErrStale) {
 			continue
 		} else if err != nil {
-			return nil, fmt.Errorf("record the tool grant of activation %s: %w", turn.Activation, err)
+			return frozenRequest{}, fmt.Errorf("record the tool grant of activation %s: %w", turn.Activation, err)
 		}
-		return slices.Clone(recorded.Capabilities), nil
+		return frozenRequest{grant: slices.Clone(recorded.Capabilities), head: recorded.Head, adopted: adopted}, nil
 	}
-	return nil, fmt.Errorf("record the tool grant of activation %s: %w", turn.Activation, repository.ErrStale)
+	return frozenRequest{}, fmt.Errorf("record the tool grant of activation %s: %w", turn.Activation, repository.ErrStale)
 }
 
 // findActivation returns the activation of any Attempt of item with id, or
@@ -320,17 +418,27 @@ func findActivation(item *repository.WorkItem, id string) *repository.Activation
 }
 
 // turnInputs resolves the triggering event and the Change Proposal of a
-// Turn: the event an action emitted, and the Work Item's Change Proposal at
-// the head that event carries, which must still be the Pull Request of the
-// association's identity: a replaced Change Proposal fails the submission
-// for good (Q20). A Stage input that the activation cannot provide fails
-// the submission.
-func (coordinator *Coordinator) turnInputs(ctx context.Context, credential string, state activationState, turn *Turn) error {
+// Turn: the event an action emitted, and the Change Proposal at the head
+// frozen with the request (frozenRequest): the Work Item's association,
+// which must still be the Pull Request of its identity, since a replaced
+// Change Proposal fails the submission for good (Q20), or else the Change
+// Proposal the request adopted. Either carries its refs, so a declaration
+// that publishes an adopted one associates it with them (V5 r4 K1). A
+// Stage input that the activation cannot provide fails the submission,
+// except the Change Proposal of a resumed activation, which then works on
+// none (V5 r2 E5). The first Turn of a resumed activation on a new
+// Participant identity receives the Human Handoff record of the interrupted
+// Attempt (decision 8 of the V5 tests).
+func (coordinator *Coordinator) turnInputs(ctx context.Context, credential string, state activationState, frozen frozenRequest, turn *Turn) error {
 	event, triggered := triggeringEvent(state.item, state.activation.ID)
 	if triggered {
 		turn.Event = &TurnEvent{Name: event.Name, SourceStage: event.SourceStage, Revision: event.Revision, Payload: event.Payload}
 	}
-	if triggered && event.Revision != "" && len(state.item.ChangeProposal) != 0 {
+	if handoff, fresh := resumedHandoff(state.item, *state.attempt, *state.activation); fresh && state.activation.TurnRequestID == state.activation.ID {
+		turn.Handoff = &TurnHandoff{Attempt: state.attempt.Number - 1, Cause: string(handoff.Cause), Detail: handoff.Detail}
+	}
+	switch {
+	case frozen.head != "" && len(state.item.ChangeProposal) != 0:
 		association, err := completestage.DecodePullRequest(state.item.ChangeProposal)
 		if err != nil {
 			return err
@@ -340,18 +448,44 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, credential strin
 		} else if err != nil {
 			return err
 		}
-		turn.ChangeProposal = &TurnChangeProposal{ID: association.ID, Number: association.Number, Head: event.Revision}
+		turn.ChangeProposal = turnChangeProposal(association, frozen.head)
+	case frozen.adopted != nil:
+		turn.ChangeProposal = turnChangeProposal(*frozen.adopted, frozen.head)
 	}
 	for _, input := range turn.Inputs {
 		switch {
-		case input == definition.InputChangeProposal && turn.ChangeProposal == nil:
-			return fmt.Errorf("activation %s has no Change Proposal for its %s input", state.activation.ID, input)
+		case input == definition.InputChangeProposal && turn.ChangeProposal == nil && state.activation.Trigger != triggerResume:
+			// A resume, which no trigger of the Stage carries, restarts the
+			// Stage on the Work Item as it is: with no open Change Proposal,
+			// the Turn opens one (V5 r2 E5). Otherwise no retry provides
+			// the input, so the submission fails for good and the Attempt
+			// moves to Human Handoff (V5 r3 F3).
+			return changedProposalError{fmt.Sprintf("Activation %s has no open Change Proposal for its %s input.", state.activation.ID, input)}
 		case input == definition.InputEvent && turn.Event == nil:
 			return fmt.Errorf("activation %s has no triggering event for its %s input", state.activation.ID, input)
 		}
 	}
 	return nil
 }
+
+// turnChangeProposal is the Change Proposal of reference that a Turn works
+// on at head.
+func turnChangeProposal(reference completestage.PullRequest, head string) *TurnChangeProposal {
+	return &TurnChangeProposal{
+		ID: reference.ID, Number: reference.Number, Head: head,
+		HeadRef: reference.HeadRef, BaseRef: reference.BaseRef, BaseRepositoryID: reference.BaseRepositoryID,
+	}
+}
+
+// changedProposalError is a permanent failure of a Turn submission whose
+// Change Proposal was closed or merged, which hands the Attempt off with
+// cause CHANGE_PROPOSAL_CHANGED, as a CI gate does (V5 r1, after V4). A
+// replaced Pull Request stays an effect that FAILED (V3).
+type changedProposalError struct{ detail string }
+
+func (failure changedProposalError) Error() string { return failure.detail }
+
+func (changedProposalError) Is(target error) bool { return target == errPermanent }
 
 // errChangeProposalReplaced reports a Pull Request that no longer has the
 // identity of the Work Item's Change Proposal.
@@ -418,6 +552,13 @@ type launchState struct {
 	policy           role.Policy
 	stage            definition.Stage
 	headRef, baseRef string
+	// branchHead is the head of the Work Item's branch when the Turn works
+	// on no Change Proposal and the branch exists, such as after the Pull
+	// Request of earlier work was closed: the Turn works on it (V5 r2 E5),
+	// with closed the numbers of the Work Item's Pull Requests from it that
+	// were closed without being merged.
+	branchHead string
+	closed     []int64
 }
 
 func (application *application) Describe(context.Context) (turnexecution.Description, error) {
@@ -493,6 +634,8 @@ func (application *application) Launch(ctx context.Context) (turnexecution.Launc
 			return turnexecution.LaunchIntent{}, err
 		}
 		launch.headRef, launch.baseRef = pullRequest.Head.Ref, pullRequest.Base.Ref
+	} else if launch.branchHead, launch.closed, err = coordinator.existingBranch(ctx, credential, turn); err != nil {
+		return turnexecution.LaunchIntent{}, err
 	}
 	budget := turn.StepBudget
 	configuration.StepBudget = &budget
@@ -534,7 +677,14 @@ func (application *application) Refresh(ctx context.Context, _ turnexecution.Pro
 	if err != nil {
 		return nil, err
 	}
-	return prompt{turn: turn, stage: state.stage, delivered: delivered}, nil
+	application.mutex.Lock()
+	launch := application.launch
+	application.mutex.Unlock()
+	rendered := prompt{turn: turn, stage: state.stage, delivered: delivered}
+	if launch != nil && launch.branchHead != "" {
+		rendered.branch = &existing{name: turn.branch(), head: launch.branchHead, closed: launch.closed}
+	}
+	return rendered, nil
 }
 
 // prompt renders the Turn's prompt: the Stage, its input references, the
@@ -544,6 +694,15 @@ type prompt struct {
 	turn      Turn
 	stage     definition.Stage
 	delivered delivered
+	branch    *existing
+}
+
+// existing is the Work Item's existing branch that a Turn without a Change
+// Proposal works on (V5 r2 E5): its name, its head, and the Work Item's
+// Pull Requests from it that were closed without being merged.
+type existing struct {
+	name, head string
+	closed     []int64
 }
 
 // delivered is the human input batch of a Turn as its collaboration
@@ -584,12 +743,62 @@ func (prompt prompt) Render() (string, error) {
 			}
 		}
 	}
+	prompt.renderHandoff(&text)
+	prompt.renderChangeProposal(&text)
+	prompt.renderBranch(&text)
 	prompt.renderDelivered(&text)
 	text.WriteString("\nWhen the Stage is done, call complete_stage with one of these outcomes:\n")
 	for _, outcome := range prompt.stage.Outcomes() {
 		fmt.Fprintf(&text, "- %s (%s)\n", outcome.Name, outcome.Kind)
 	}
 	return text.String(), nil
+}
+
+// renderHandoff renders the Human Handoff record that a Turn resumed on a
+// new Participant identity receives (decision 8 of the V5 tests).
+func (prompt prompt) renderHandoff(text *strings.Builder) {
+	turn := prompt.turn
+	if turn.Handoff == nil {
+		return
+	}
+	// The detail is diagnostic text, which may quote what a person or a
+	// service wrote: it is quoted as reported text, as an event summary is,
+	// so none of it becomes a line or a control sequence of the prompt (V5
+	// r1 D8).
+	fmt.Fprintf(text, "\nThis Stage resumes Attempt %d of the Work Item, which moved to Human Handoff (%s) with the reported detail %q.\n", turn.Handoff.Attempt, turn.Handoff.Cause, turn.Handoff.Detail)
+	text.WriteString("Your Agent Session is new and holds none of that work; read the Issue and its comments to pick it up.\n")
+}
+
+// renderChangeProposal renders the Change Proposal that a Turn whose Stage
+// does not take change_proposal works on, so the agent knows what it
+// continues: the one the interrupted work left, for a resumed Turn that
+// received the Human Handoff record, or else the Work Item's open one, such
+// as the one that a continuation of a Work Item without an association
+// adopted (V5 r3 N3, r4 K4).
+func (prompt prompt) renderChangeProposal(text *strings.Builder) {
+	turn := prompt.turn
+	if turn.ChangeProposal == nil || slices.Contains(turn.Inputs, definition.InputChangeProposal) {
+		return
+	}
+	if turn.Handoff != nil {
+		fmt.Fprintf(text, "The interrupted work left the Change Proposal: Pull Request #%d at head %s.\n", turn.ChangeProposal.Number, turn.ChangeProposal.Head)
+		return
+	}
+	fmt.Fprintf(text, "\nThis Turn works on the Work Item's open Change Proposal: Pull Request #%d at head %s.\n", turn.ChangeProposal.Number, turn.ChangeProposal.Head)
+}
+
+// renderBranch renders the existing branch a Turn without a Change
+// Proposal works on (V5 r2 E5), with the closed Pull Requests of earlier
+// work, so the agent knows what it builds on and keeps only what it should.
+func (prompt prompt) renderBranch(text *strings.Builder) {
+	branch := prompt.branch
+	if branch == nil {
+		return
+	}
+	fmt.Fprintf(text, "\nThe Work Item's branch %s already exists at head %s, from earlier work; this Turn works on it, and the Work Item has no open Change Proposal.\n", branch.name, branch.head)
+	for _, number := range branch.closed {
+		fmt.Fprintf(text, "Pull Request #%d from it was closed without being merged; review that history and revert what should not be kept before you open a new Change Proposal.\n", number)
+	}
 }
 
 // renderDelivered renders the human input delivered to the Turn (decision
@@ -626,6 +835,8 @@ func (prompt prompt) renderInput(text *strings.Builder, input string) error {
 		fmt.Fprintf(text, "- Issue #%d: read it with get_issue.\n", turn.Issue.Number)
 	case input == definition.InputChangeProposal && turn.ChangeProposal != nil:
 		fmt.Fprintf(text, "- Change Proposal: Pull Request #%d at head %s.\n", turn.ChangeProposal.Number, turn.ChangeProposal.Head)
+	case input == definition.InputChangeProposal:
+		text.WriteString("- Change Proposal: the Work Item has no open Change Proposal; open one with open_pr if the Stage calls for one.\n")
 	case input == definition.InputEvent && turn.Event != nil:
 		fmt.Fprintf(text, "- Event %s from Stage %s", turn.Event.Name, turn.Event.SourceStage)
 		if turn.Event.Revision != "" {
@@ -642,20 +853,47 @@ func (prompt prompt) renderInput(text *strings.Builder, input string) error {
 	return nil
 }
 
+// existingBranch returns the head of the Work Item's branch, which a Turn
+// without a Change Proposal works on when it exists (V5 r2 E5), and the
+// numbers of the Work Item's Pull Requests from it that the Developer App
+// opened and that were closed without being merged. It returns "" when the
+// branch does not exist. The head is read live at each Launch, so a Turn
+// works on the branch as it is when it starts, whoever pushed to it last;
+// a branch that was renamed is reported as such (V5 r3 N5).
+func (coordinator *Coordinator) existingBranch(ctx context.Context, credential string, turn Turn) (string, []int64, error) {
+	branch := turn.branch()
+	head, err := coordinator.config.GitHub.ResolveBranchHead(ctx, credential, turn.Repository.Owner, turn.Repository.Name, branch)
+	if notFound(err) {
+		return "", nil, nil
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("read the branch %s: %w", branch, err)
+	}
+	proposals, err := coordinator.branchProposals(ctx, credential, turn.Repository, turn.Issue.Number, turn.WorkItem)
+	if err != nil {
+		return "", nil, err
+	}
+	return head, proposals.closed, nil
+}
+
 // hooks are the trusted hooks of one launch.
 type hooks struct{ application *application }
 
-// Checkout selects the Change Proposal head the Turn works on, or the
-// default revision when it works on none.
+// Checkout selects the Change Proposal head the Turn works on; without
+// one, the head of the Work Item's existing branch (V5 r2 E5), or else the
+// default revision.
 func (hooks hooks) Checkout(repository turnexecution.Repository) (string, error) {
 	application := hooks.application
 	proposal := application.turn.ChangeProposal
-	if proposal == nil {
-		return repository.DefaultRevision, nil
-	}
 	application.mutex.Lock()
 	launch := application.launch
 	application.mutex.Unlock()
+	if proposal == nil {
+		if launch != nil && launch.branchHead != "" {
+			return launch.branchHead, nil
+		}
+		return repository.DefaultRevision, nil
+	}
 	if launch == nil {
 		return "", fmt.Errorf("%w: checked out before launch", turnexecution.ErrRuntimeBinding)
 	}
@@ -691,6 +929,10 @@ func (hooks hooks) RegisterCapabilities(expiresAt time.Time) (turnexecution.Capa
 	if proposal := turn.ChangeProposal; proposal != nil {
 		scope.PullRequest = &mcpgithub.PullRequestScope{ID: proposal.ID, Number: proposal.Number}
 		scope.Branch, scope.BranchExists, scope.HeadSHA = launch.headRef, true, proposal.Head
+	} else if launch.branchHead != "" {
+		// The Turn works on the Work Item's existing branch, so its
+		// publications continue it (V5 r2 E5).
+		scope.BranchExists, scope.HeadSHA = true, launch.branchHead
 	}
 	registration, err := coordinator.config.Gateway.Register(mcp.TokenScope{
 		Ledger: application.claimed.Ledger, AllowedTools: grant, ExpiresAt: expiresAt,
@@ -756,17 +998,20 @@ type turnPorts struct {
 }
 
 var (
-	_ mcpgithub.PublicationReadPorts      = turnPorts{}
-	_ mcpgithub.SnapshotInstallationPorts = turnPorts{}
-	_ mcpgithub.ReviewHistoryPorts        = turnPorts{}
-	_ mcpgithub.ReplaySourcePorts         = turnPorts{}
-	_ completestage.ReviewPorts           = turnPorts{}
-	_ completestage.ClarificationPorts    = turnPorts{}
-	_ clarification.RequestPorts          = turnPorts{}
-	_ clarification.ResolutionPorts       = turnPorts{}
-	_ clarification.AssessmentPorts       = turnPorts{}
-	_ clarification.RecordPorts           = turnPorts{}
-	_ clarification.ArtifactPorts         = turnPorts{}
+	_ mcpgithub.PublicationReadPorts       = turnPorts{}
+	_ mcpgithub.SnapshotInstallationPorts  = turnPorts{}
+	_ mcpgithub.ReviewHistoryPorts         = turnPorts{}
+	_ mcpgithub.ReplaySourcePorts          = turnPorts{}
+	_ mcpgithub.TurnMutationAdmissionPorts = turnPorts{}
+	_ completestage.ReviewPorts            = turnPorts{}
+	_ completestage.ClarificationPorts     = turnPorts{}
+	_ completestage.BoundPorts             = turnPorts{}
+	_ clarification.RequestPorts           = turnPorts{}
+	_ clarification.TurnAdmissionPorts     = turnPorts{}
+	_ clarification.ResolutionPorts        = turnPorts{}
+	_ clarification.AssessmentPorts        = turnPorts{}
+	_ clarification.RecordPorts            = turnPorts{}
+	_ clarification.ArtifactPorts          = turnPorts{}
 )
 
 func (ports turnPorts) Authority() execution.TurnAuthority { return ports.fence.Authority() }
@@ -911,6 +1156,36 @@ func (ports turnPorts) AdmitReview(ctx context.Context) error {
 		return fenced
 	}
 	return &mcp.CallRejection{Message: message}
+}
+
+// BoundChangeProposal is the reference of the Change Proposal the Turn is
+// bound to, with the refs its Turn request carries: the association's, or
+// those of the GitHub read that adopted it (V5 r4 K1).
+func (ports turnPorts) BoundChangeProposal() (completestage.PullRequest, bool) {
+	proposal := ports.turn.ChangeProposal
+	if proposal == nil {
+		return completestage.PullRequest{}, false
+	}
+	return completestage.PullRequest{
+		ID: proposal.ID, Number: proposal.Number,
+		HeadRef: proposal.HeadRef, BaseRef: proposal.BaseRef, BaseRepositoryID: proposal.BaseRepositoryID,
+	}, true
+}
+
+// AdmitTurnMutation refuses every new GitHub mutation and clarification
+// request of a Turn whose activation no longer runs it: one that a Human
+// Handoff or the Attempt's completion ended, or that moved on to a later
+// Turn request (V5 r1 D5, V5 r2 E2).
+func (ports turnPorts) AdmitTurnMutation(ctx context.Context) error {
+	state, err := ports.activation(ctx)
+	if err != nil {
+		return err
+	}
+	if state.activation.State == repository.ActivationActive && state.activation.TurnRequestID == ports.requestID {
+		return nil
+	}
+	return &mcp.CallRejection{Message: "This Turn's activation has ended, so Omnigrex admits no further GitHub mutation or clarification request of it: " +
+		"the Work Item moved to Human Handoff or its Attempt ended. Stop working and end the Turn."}
 }
 
 func (ports turnPorts) RecordProposedPublicationTip(ctx context.Context, mutationID, tip string) error {

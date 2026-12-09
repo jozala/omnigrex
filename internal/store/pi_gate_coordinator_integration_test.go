@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -520,6 +521,29 @@ func (g *workflowQualificationGitHub) CanDecideWorkItem(_ context.Context, crede
 		return false, errors.New("wrong permission authority")
 	}
 	return login == piGateMaintainer && actorID == piGateMaintainerID, nil
+}
+
+// ResolveBranchHead reads the head of branch from the gate's bare remote; a
+// branch the remote does not hold is a 404, as GitHub reports it.
+func (g *workflowQualificationGitHub) ResolveBranchHead(ctx context.Context, credential, _, _, branch string) (string, error) {
+	if credential != "developer-token" {
+		return "", errors.New("wrong permission authority")
+	}
+	head, err := exec.CommandContext(ctx, "/usr/bin/git", "--git-dir", g.bare, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch).Output()
+	if err != nil {
+		return "", &githubapi.APIError{StatusCode: http.StatusNotFound}
+	}
+	return strings.TrimSpace(string(head)), nil
+}
+
+func (g *workflowQualificationGitHub) RepositoryRole(_ context.Context, credential, _, _, login string, actorID int64) (string, error) {
+	if credential != "developer-token" {
+		return "", errors.New("wrong permission authority")
+	}
+	if login == piGateMaintainer && actorID == piGateMaintainerID {
+		return githubapi.RoleMaintain, nil
+	}
+	return githubapi.RoleNone, nil
 }
 
 func (g *workflowQualificationGitHub) ListIssueLabels(_ context.Context, credential, _, _ string, issue int) ([]githubapi.Label, error) {

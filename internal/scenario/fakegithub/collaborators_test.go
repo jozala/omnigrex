@@ -20,11 +20,15 @@ func TestCollaboratorPermissionsOfHumansAndAppBots(t *testing.T) {
 	ctx := context.Background()
 	writer := fixture.fake.AddUser("wendy", fakegithub.Write)
 	reader := fixture.fake.AddUser("rob", fakegithub.Read)
+	// GitHub reports a maintain collaborator's legacy permission as write
+	// and an admin's as admin, both write or above (V5 actor policies).
+	maintainer := fixture.fake.AddUser("mia", fakegithub.Maintain)
+	admin := fixture.fake.AddUser("ada", fakegithub.Admin)
 	for _, tc := range []struct {
 		login string
 		id    int64
 		want  bool
-	}{{writer.Login, writer.ID, true}, {reader.Login, reader.ID, false}} {
+	}{{writer.Login, writer.ID, true}, {reader.Login, reader.ID, false}, {maintainer.Login, maintainer.ID, true}, {admin.Login, admin.ID, true}} {
 		got, err := fixture.client.CanDecideWorkItem(ctx, fixture.token, owner, repository, tc.login, tc.id)
 		if err != nil || got != tc.want {
 			t.Errorf("CanDecideWorkItem(%s) = (%t, %v), want %t", tc.login, got, err, tc.want)
@@ -43,7 +47,7 @@ func TestCollaboratorPermissionsOfHumansAndAppBots(t *testing.T) {
 	if err := fixture.fake.AddAppCollaborator("no-such-app", fakegithub.Write); err == nil {
 		t.Error("AddAppCollaborator() of an unknown App succeeded")
 	}
-	if err := fixture.fake.AddAppCollaborator(developerApp, fakegithub.Permission("admin")); err == nil {
+	if err := fixture.fake.AddAppCollaborator(developerApp, fakegithub.Permission("owner")); err == nil {
 		t.Error("AddAppCollaborator() with an unknown permission succeeded")
 	}
 	fixture.must(fixture.fake.AddAppCollaborator(developerApp, fakegithub.Write))

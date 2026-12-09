@@ -106,8 +106,6 @@ func TestNormalizeLegacyLabelsCarryNoWorkflowBinding(t *testing.T) {
 func TestNormalizeIgnoresLabelsThatBindNothing(t *testing.T) {
 	const pullRequest = `"pull_request":{"id":654,"number":21,"base":{"ref":"main","sha":"base123"},"head":{"ref":"feature","sha":"head456"}}`
 	for name, delivery := range map[string]webhook.Delivery{
-		"prefix without the separator": bindingDelivery(bindingRepository + `,"sender":{"id":77,"login":"alice"},"issue":{"id":456,"number":12},"label":{"name":"omnigrex:workflow"}`),
-		"another namespace":            bindingDelivery(bindingRepository + `,"sender":{"id":77,"login":"alice"},"issue":{"id":456,"number":12},"label":{"name":"workflow:x"}`),
 		"binding label removed": {
 			DeliveryID: validDeliveryID(), EventName: "issues", Action: "unlabeled",
 			Payload: []byte(`{"action":"unlabeled",` + bindingRepository + `,"sender":{"id":77,"login":"alice"},"issue":{"id":456,"number":12},"label":{"name":"omnigrex:workflow:x"}}`),

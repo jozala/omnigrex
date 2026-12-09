@@ -184,7 +184,7 @@ func TestHandlerRecordsTheActionOfOtherAuthenticatedEvents(t *testing.T) {
 		event, body, action string
 	}{
 		{"check_run", `{"action":"completed","check_run":{"id":1},"repository":"not validated"}`, "completed"},
-		{"push", `{"ref":"refs/heads/main","repository":{"id":9123}}`, ""},
+		{"status", `{"state":"success","repository":{"id":9123}}`, ""},
 		{"check_suite", `{"action":7}`, ""},
 	} {
 		inbox := &recordingInbox{inserted: true}
@@ -397,4 +397,36 @@ func signedRequest(body []byte, secret string) *http.Request {
 
 func validEnvelope() string {
 	return `{"action":"opened","repository":{"id":9123,"name":"omnigrex","owner":{"login":"jozala"}},"issue":{"id":456,"number":12}}`
+}
+
+// A push delivery is a workflow event since a github_push trigger fires on
+// it (V5): the handler validates and records its repository identity.
+func TestHandlerValidatesAndRecordsThePushRepository(t *testing.T) {
+	const secret = "webhook-secret"
+	for _, tc := range []struct {
+		name, body string
+		status     int
+	}{
+		{"complete", `{"ref":"refs/heads/omnigrex/issue-12","repository":{"id":9123,"name":"repo","owner":{"login":"acme"}}}`, http.StatusAccepted},
+		{"without repository", `{"ref":"refs/heads/omnigrex/issue-12"}`, http.StatusBadRequest},
+	} {
+		inbox := &recordingInbox{inserted: true}
+		handler, err := webhook.NewHandler([]byte(secret), inbox, nil)
+		if err != nil {
+			t.Fatalf("NewHandler() error = %v", err)
+		}
+		request := signedRequest([]byte(tc.body), secret)
+		request.Header.Set("X-GitHub-Delivery", validDeliveryID())
+		request.Header.Set("X-GitHub-Event", "push")
+		response := httptest.NewRecorder()
+
+		handler.ServeHTTP(response, request)
+
+		if response.Code != tc.status {
+			t.Fatalf("%s: push webhook status = %d, want %d", tc.name, response.Code, tc.status)
+		}
+		if tc.status == http.StatusAccepted && (inbox.calls != 1 || inbox.deliveries[0].RepositoryID != 9123 || inbox.deliveries[0].RepositoryOwner != "acme") {
+			t.Errorf("%s: push deliveries = %#v, want the validated repository recorded", tc.name, inbox.deliveries)
+		}
+	}
 }

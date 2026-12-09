@@ -140,3 +140,10 @@ The legacy coordinator counts CI repairs per Attempt and resets the count when C
 The configurable coordinator bounds `ci_fix` with its `max_activations_per_attempt` budget, which counts every activation of the Attempt with an agent-declared outcome and is never reset (Q11).
 This is intended, because a budget per Attempt bounds every loop of the Definition without hidden state, while the first three repairs and the Human Handoff after them stay compared.
 No baseline transcript shows it, because no baseline scenario passes CI between two CI failures; the scenario `TestTheCIRepairBudgetIsNotResetBySuccess` covers the behavior.
+
+## 18. Change Proposal as a resumed Turn input
+
+A legacy Developer Turn that resumes work after a Human Handoff references the open Change Proposal at its current head as an input, so the resumed admission in `handoff-and-resume` shows the Issue and the Change Proposal.
+The configurable coordinator resumes the interrupted activation in a new Attempt with its Stage's inputs from the Definition (Q12, Q17), and the `development` Stage started by `workflow.started` takes only the Issue.
+This is expected, because Stage inputs come from the Definition's fixed source set, and the resumed agent finds the Change Proposal through its MCP tools, while the Profile, Role, Stage, and Issue input of the resumed admission stay compared.
+It affects `handoff-and-resume`.

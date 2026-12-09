@@ -86,6 +86,17 @@ type RequestPorts interface {
 	ConfirmClarificationPublication(ctx context.Context, workflowID, roundID string, source collaboration.Source) error
 }
 
+// TurnAdmissionPorts are the optional Ports through which the composing
+// coordinator refuses a new clarification request of a Turn whose work it
+// no longer admits, such as one of an activation that a Human Handoff
+// ended (V5 r2 E2), before the request is reserved, so a refused request is
+// never published. A refusal is a *mcp.CallRejection with the
+// coordinator's agent-visible message; any other error is a dependency
+// failure. Ports without them admit every request.
+type TurnAdmissionPorts interface {
+	AdmitTurnMutation(context.Context) error
+}
+
 // ResolutionPorts records clarification resolutions under the live Turn's fence.
 type ResolutionPorts interface {
 	ResolveClarification(ctx context.Context, operationID, roundID string, resolutions []collaboration.Resolution) error
@@ -248,6 +259,23 @@ func (tool requestTool) RestoreMutationReplay(ctx context.Context, invocation mc
 		return err
 	}
 	return mcp.ValidateReplaySource(invocation, source, expected, collaboration.IsRequestRejection(source.Result))
+}
+
+// AdmitMutation asks the coordinator to admit the Turn's new clarification
+// request (TurnAdmissionPorts).
+func (requestTool) AdmitMutation(ctx context.Context, invocation mcp.Invocation) error {
+	turn, ok := invocation.Ports.(TurnAdmissionPorts)
+	if !ok {
+		return nil
+	}
+	if err := turn.AdmitTurnMutation(ctx); err != nil {
+		var rejection *mcp.CallRejection
+		if errors.As(err, &rejection) && rejection.Message != "" {
+			return rejection
+		}
+		return mcp.ErrToolDependency
+	}
+	return nil
 }
 
 func (tool requestTool) ReservedArguments(invocation mcp.Invocation, reserved json.RawMessage) json.RawMessage {

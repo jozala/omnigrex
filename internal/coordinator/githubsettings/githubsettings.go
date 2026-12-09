@@ -41,9 +41,13 @@ const (
 	maxLabelLength = 50
 )
 
+// ResumeLabel is the label whose addition resumes a Work Item in Human
+// Handoff in a new Attempt (Q12), as the legacy coordinator's run label did.
+const ResumeLabel = "omnigrex:run"
+
 // legacyLabels are the labels of the legacy coordinator that the webhook
 // intake still recognizes.
-var legacyLabels = []string{"omnigrex:run", "omnigrex:plan"}
+var legacyLabels = []string{ResumeLabel, "omnigrex:plan"}
 
 // SameLabel reports whether two label names name one GitHub label: GitHub
 // compares label names without regard to case.

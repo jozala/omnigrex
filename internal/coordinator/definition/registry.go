@@ -79,16 +79,27 @@ type stageKind struct {
 	canonical func(stage Stage) map[string]any
 }
 
-// triggerKind is one registered trigger kind: a one-member object whose
-// member name is the kind.
+// triggerKind is one registered trigger kind: an object with one member
+// named after the kind and, for a human trigger, the optional modifiers
+// actor and reactivates.
 type triggerKind struct {
 	name string
-	// value is the JSON Schema of the member's value.
+	// value is the JSON Schema of the member's value, a string.
 	value func() map[string]any
-	// decode reads a structurally valid value, and encode returns the
-	// canonical value of a decoded trigger.
-	decode func(value any) stageTrigger
-	encode func(trigger stageTrigger) any
+	// human marks a kind that a human's action on GitHub fires (V5): it
+	// takes the actor policy and the reactivates flag, and it never
+	// provides the event input, which only an emitted event is (Q17).
+	human bool
+	// providesChangeProposal marks a human kind whose occurrence carries
+	// the Change Proposal revision it was made on, so it provides the
+	// change_proposal input at that revision (Q17).
+	providesChangeProposal bool
+	// validate applies the kind's semantic rules to a structurally valid
+	// value, or is nil.
+	validate func(value string) error
+	// key identifies the occurrences the trigger subscribes to, so that two
+	// Stages never subscribe to the same one; nil keys by the value.
+	key func(value string) string
 }
 
 // outcomeKind is one registered outcome kind: the Roles whose Turns may

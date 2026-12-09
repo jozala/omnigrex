@@ -89,20 +89,6 @@ func buildSchema() map[string]any {
 	return root
 }
 
-// triggerSchema is an object with exactly one member, named after a
-// registered trigger kind.
-func triggerSchema() map[string]any {
-	properties := map[string]any{}
-	for _, name := range Registered().Triggers {
-		properties[name] = triggerKinds[name].value()
-	}
-	schema := closedObject(properties)
-	schema["description"] = "One trigger: a single member named after its trigger kind."
-	schema["minProperties"] = 1
-	schema["maxProperties"] = 1
-	return schema
-}
-
 func namedObjects(description, reference string) map[string]any {
 	return map[string]any{
 		"description": description,
