@@ -45,6 +45,7 @@ type ArgumentPreparer interface {
 }
 
 // MutationPlanner supplies external resource metadata for the reservation.
+// A *CallRejection becomes a safe tool error, and the call is not reserved.
 type MutationPlanner interface {
 	PlanMutation(context.Context, Invocation) (MutationMetadata, error)
 }
