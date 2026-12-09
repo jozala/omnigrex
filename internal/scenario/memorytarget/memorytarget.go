@@ -59,6 +59,8 @@ type Ports struct {
 	Credential func(ctx context.Context, app string) (string, error)
 	// Now is the scenario clock.
 	Now func() time.Time
+	// Deployment is the Run's deployment configuration.
+	Deployment scenario.Deployment
 }
 
 // Coordinator is the coordinator seam of the memory target. It receives every
@@ -178,6 +180,7 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 	coordinator, err := config.Coordinator(Ports{
 		Turns: admittingRequests{target: built}, Results: built.platform, ProvisionSession: built.platform.ProvisionSession,
 		Runtime: runtime.Binding(), Gateway: gateway, GitHub: client, Credential: apps.token, Now: environment.Clock.Now,
+		Deployment: environment.Deployment,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("memorytarget: coordinator: %w", err)

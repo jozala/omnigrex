@@ -198,16 +198,28 @@ type Environment struct {
 	WebhookSecret []byte
 	Clock         *Clock
 	Agent         *scriptedagent.Agent
+	Deployment    Deployment
+}
+
+// Deployment is the deployment configuration that a target gives the system
+// under test, as the operator's environment gives it to cmd/omnigrex. Its
+// zero value is the configuration that the targets default to.
+type Deployment struct {
+	// InfrastructureRetryLimit is how many times a Turn that failed for an
+	// infrastructure cause is retried before the Human Handoff
+	// (OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT); 0 retries nothing.
+	InfrastructureRetryLimit int
 }
 
 // TargetFactory builds a target in an environment.
 type TargetFactory func(Environment) (Target, error)
 
-// Config configures one Run: its target and the files of the initial
-// default-branch commit.
+// Config configures one Run: its target, the files of the initial
+// default-branch commit, and the deployment configuration.
 type Config struct {
-	Target TargetFactory
-	Files  map[string]string
+	Target     TargetFactory
+	Files      map[string]string
+	Deployment Deployment
 }
 
 // Scenario is a portable scenario: initial repository files and the play.
@@ -255,7 +267,7 @@ func New(t testing.TB, config Config) *Run {
 	}
 	t.Cleanup(github.Close)
 	agent := scriptedagent.New()
-	target, err := config.Target(Environment{GitHub: github, WebhookSecret: webhookSecret, Clock: clock, Agent: agent})
+	target, err := config.Target(Environment{GitHub: github, WebhookSecret: webhookSecret, Clock: clock, Agent: agent, Deployment: config.Deployment})
 	if err != nil {
 		t.Fatalf("scenario: build target: %v", err)
 	}
