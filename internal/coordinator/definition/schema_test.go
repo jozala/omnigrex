@@ -101,7 +101,7 @@ func schemaCorpus() map[string]schemaCase {
 		"duplicate input":           {content: replace("inputs: [issue]", "inputs: [issue, issue]")},
 		"no triggers":               {content: replace("    triggers:\n      - omnigrex_event: workflow.started\n", "")},
 		"empty triggers":            {content: replace("    triggers:\n      - omnigrex_event: workflow.started\n", "    triggers: []\n")},
-		"unregistered trigger":      {content: replace("omnigrex_event: workflow.started", "github_label: omnigrex:develop")},
+		"unregistered trigger":      {content: replace("omnigrex_event: workflow.started", "github_issue_assigned: alice")},
 		"empty trigger":             {content: replace("      - omnigrex_event: workflow.started\n", "      - {}\n")},
 		"two trigger kinds":         {content: replace("      - omnigrex_event: workflow.started\n", "      - { omnigrex_event: workflow.started, github_push: change_proposal }\n")},
 		"non-string event":          {content: replace("omnigrex_event: workflow.started", "omnigrex_event: [workflow.started]")},
@@ -225,12 +225,12 @@ func TestSchemaNamesExactlyTheRegisteredTriggersAndActions(t *testing.T) {
 			t.Errorf("the schema names %s, which no registry holds", name)
 		}
 	}
-	for _, name := range []string{"actions", "on_start", "status_label", "max_activations_per_attempt", "on_limit_exhausted", "on_handoff"} {
+	for _, name := range []string{"actions", "on_start", "status_label", "max_activations_per_attempt", "on_limit_exhausted", "on_handoff", "actor", "reactivates"} {
 		if !members[name] {
-			t.Errorf("the schema has no %s member, which V2 or V3 implements", name)
+			t.Errorf("the schema has no %s member, which V2, V3, or V5 implements", name)
 		}
 	}
-	for _, name := range []string{"ignore_failure", "on_cancel", "reactivates"} {
+	for _, name := range []string{"ignore_failure", "on_cancel"} {
 		if members[name] {
 			t.Errorf("the schema names %s, which no merged slice implements", name)
 		}
