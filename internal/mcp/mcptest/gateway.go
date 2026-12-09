@@ -165,6 +165,18 @@ func BuiltinRoleGrant(roleID role.ID) []string {
 	return slices.Clone(policy.MCPTools)
 }
 
+// ProductionRoleGrant is the explicit grant of every tool that the built-in
+// Role Policy grants roleID in production, which these fixtures serve:
+// without complete_stage, which only the configurable coordinator's Turn
+// ports serve.
+func ProductionRoleGrant(roleID role.ID) []string {
+	policy, ok := role.BuiltinPolicyCatalog().Lookup(roleID)
+	if !ok {
+		panic(fmt.Sprintf("built-in Role Policy %s missing", roleID))
+	}
+	return slices.DeleteFunc(slices.Clone(policy.MCPTools), func(tool string) bool { return tool == "complete_stage" })
+}
+
 // RPCRequest is an authenticated MCP request of registration.
 func RPCRequest(t *testing.T, registration mcp.Registration, protocolVersion, body string) *http.Request {
 	t.Helper()
