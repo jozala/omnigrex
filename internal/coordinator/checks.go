@@ -220,8 +220,20 @@ func (failure unavailableRead) Unwrap() error { return failure.err }
 
 // unavailableEvidence names the evidence of a read that GitHub did not
 // fully serve: the required checks of the base branch, the test merge
-// mapping, and the check runs or commit statuses of a commit.
+// mapping, and the check runs or commit statuses of a commit, only of a
+// source that the selection reads.
 func unavailableEvidence(selection definition.CheckSelection, baseRef string, evidence githubchecks.Evidence) []string {
+	read := map[string]bool{"repository": true, "checks": selection.Required, "statuses": selection.Required}
+	for _, selector := range selection.Checks {
+		switch githubchecks.SelectedSource(selector) {
+		case definition.CheckSourceRun:
+			read["checks"] = true
+		case definition.CheckSourceStatus:
+			read["statuses"] = true
+		default:
+			read["checks"], read["statuses"] = true, true
+		}
+	}
 	var unavailable []string
 	if inventory := evidence.Inventory; selection.Required &&
 		(inventory.Availability != githubapi.CIAvailable || len(inventory.Failures) > 0 || len(inventory.Unresolved) > 0) {
@@ -233,7 +245,7 @@ func unavailableEvidence(selection definition.CheckSelection, baseRef string, ev
 	for _, observed := range evidence.Observations {
 		sources := map[string]string{"checks": "the check runs of ", "statuses": "the commit statuses of ", "repository": "the checks of "}
 		for _, failure := range observed.Failures {
-			if source, known := sources[failure.Operation]; known {
+			if source, known := sources[failure.Operation]; known && read[failure.Operation] {
 				unavailable = append(unavailable, source+githubchecks.Sanitize(observed.HeadSHA))
 				delete(sources, failure.Operation)
 			}
