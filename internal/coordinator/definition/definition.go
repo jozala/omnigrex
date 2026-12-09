@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
 	"github.com/jozala/omnigrex/internal/role"
@@ -130,17 +131,14 @@ type Stage struct {
 	profile      string
 	instructions string
 	inputs       []string
-}
-
-// stageTrigger is one trigger of a Stage: its kind and, for omnigrex_event, the
-// event it subscribes to.
-type stageTrigger struct {
-	kind  string
-	event string
+	// The members of the github_checks Stage kind.
+	checks   CheckSelection
+	deadline time.Duration
 }
 
 // Outcome is one named outcome of a Stage and the outcome kind it maps to
-// (Q5).
+// (Q5). Kind is "" for an outcome that the coordinator decides itself, such
+// as one of a github_checks Stage, which no Turn declares.
 type Outcome struct {
 	Name        string
 	Kind        string
@@ -197,7 +195,11 @@ func decode(name string, document any) (Definition, error) {
 	members := document.(map[string]any)
 	definition := Definition{name: name, stages: map[string]Stage{}}
 	for stageName, value := range members["stages"].(map[string]any) {
-		definition.stages[stageName] = decodeStage(stageName, value.(map[string]any))
+		stage, err := decodeStage(stageName, value.(map[string]any))
+		if err != nil {
+			return Definition{}, fmt.Errorf("Stage %s: %w", stageName, err)
+		}
+		definition.stages[stageName] = stage
 	}
 	if actions, present := members["on_handoff"]; present {
 		definition.onHandoff = decodeActions(actions)
@@ -208,21 +210,20 @@ func decode(name string, document any) (Definition, error) {
 	return definition, nil
 }
 
-func decodeStage(name string, members map[string]any) Stage {
+func decodeStage(name string, members map[string]any) (Stage, error) {
 	stage := Stage{name: name, outcomes: map[string]Outcome{}, actions: map[string][]Action{}}
 	stage.kind = implicitStageKind()
 	if kind, present := members["kind"]; present {
 		stage.kind = kind.(string)
 	}
 	for _, value := range members["triggers"].([]any) {
-		for kind, member := range value.(map[string]any) {
-			stage.triggers = append(stage.triggers, triggerKinds[kind].decode(member))
-		}
+		stage.triggers = append(stage.triggers, decodeTrigger(value.(map[string]any)))
 	}
 	for outcomeName, value := range members["outcomes"].(map[string]any) {
 		outcome := value.(map[string]any)
 		ends, _ := outcome["ends_attempt"].(bool)
-		stage.outcomes[outcomeName] = Outcome{Name: outcomeName, Kind: outcome["kind"].(string), EndsAttempt: ends}
+		kind, _ := outcome["kind"].(string)
+		stage.outcomes[outcomeName] = Outcome{Name: outcomeName, Kind: kind, EndsAttempt: ends}
 		if actions, present := outcome["actions"]; present {
 			stage.actions[outcomeName] = decodeActions(actions)
 		}
@@ -233,7 +234,9 @@ func decodeStage(name string, members map[string]any) Stage {
 	if label, present := members["status_label"]; present {
 		stage.statusLabel = label.(string)
 	}
-	stage.maxActivations = defaultMaxActivations
+	if stageKinds[stage.kind].budgeted {
+		stage.maxActivations = defaultMaxActivations
+	}
 	if budget, present := members["max_activations_per_attempt"]; present {
 		// The schema admits only an integer of at least 1 and at most
 		// MaxActivationBudget.
@@ -243,8 +246,10 @@ func decodeStage(name string, members map[string]any) Stage {
 	if actions, present := members["on_limit_exhausted"]; present {
 		stage.onLimitExhausted = decodeActions(actions)
 	}
-	stageKinds[stage.kind].configure(&stage, members)
-	return stage
+	if err := stageKinds[stage.kind].configure(&stage, members); err != nil {
+		return Stage{}, err
+	}
+	return stage, nil
 }
 
 func implicitStageKind() string {
@@ -261,6 +266,9 @@ func (definition Definition) validate() error {
 	if err := definition.validateLabels(); err != nil {
 		return err
 	}
+	if err := definition.validateTriggers(); err != nil {
+		return err
+	}
 	emitters := definition.emitters()
 	subscribers := map[string][]string{}
 	for _, stageName := range definition.stageNames() {
@@ -269,12 +277,15 @@ func (definition Definition) validate() error {
 			if trigger.kind != ActionEvent {
 				continue
 			}
-			subscribers[trigger.event] = append(subscribers[trigger.event], stageName)
-			if !builtinEvents[trigger.event] && len(emitters[trigger.event]) == 0 {
-				return fmt.Errorf("Stage %s: no Stage or built-in emits the event %s", stageName, trigger.event)
+			subscribers[trigger.value] = append(subscribers[trigger.value], stageName)
+			if !builtinEvents[trigger.value] && len(emitters[trigger.value]) == 0 {
+				return fmt.Errorf("Stage %s: no Stage or built-in emits the event %s", stageName, trigger.value)
 			}
 		}
 		if err := definition.validateInputs(stage, emitters); err != nil {
+			return fmt.Errorf("Stage %s: %w", stageName, err)
+		}
+		if err := validateUnbudgetedTriggers(stage, emitters); err != nil {
 			return fmt.Errorf("Stage %s: %w", stageName, err)
 		}
 		if err := stage.validateOutcomes(); err != nil {
@@ -410,13 +421,14 @@ func actionLabels(actions []Action) []string {
 	return labels
 }
 
-// labels returns the labels the Stage names: its status label and the
-// labels of its label actions.
+// labels returns the labels the Stage names: its status label, its trigger
+// labels, and the labels of its label actions.
 func (stage Stage) labels() []string {
 	var labels []string
 	if stage.statusLabel != "" {
 		labels = append(labels, stage.statusLabel)
 	}
+	labels = append(labels, stage.triggerLabels()...)
 	for _, actions := range stage.actionLists() {
 		labels = append(labels, actionLabels(actions)...)
 	}
@@ -424,8 +436,8 @@ func (stage Stage) labels() []string {
 }
 
 // Labels returns every label the Definition names, sorted and without
-// duplicates: the Stage status labels and the labels of the label actions,
-// hooks included. The binding checks them against the COMPLETED and Human
+// duplicates: the Stage status labels, the trigger labels, and the labels of
+// the label actions, hooks included. The binding checks them against the COMPLETED and Human
 // Handoff labels of the repository's GitHub settings file, which the
 // Definition alone does not know.
 func (definition Definition) Labels() []string {
@@ -450,6 +462,8 @@ func (definition Definition) Labels() []string {
 // the on_start hook when outcome is empty.
 type emitter struct {
 	stage, outcome string
+	// budgeted marks an action list of a Stage whose kind is budgeted.
+	budgeted bool
 	// verifiesHead marks an outcome whose kind verifies a Change Proposal
 	// head, which the event then carries.
 	verifiesHead bool
@@ -460,12 +474,14 @@ func (definition Definition) emitters() map[string][]emitter {
 	emitters := map[string][]emitter{}
 	for _, stageName := range definition.stageNames() {
 		stage := definition.stages[stageName]
+		kind := stageKinds[stage.kind]
 		for _, event := range emittedEvents(stage.onStart) {
-			emitters[event] = append(emitters[event], emitter{stage: stageName})
+			emitters[event] = append(emitters[event], emitter{stage: stageName, budgeted: kind.budgeted})
 		}
 		for _, outcome := range stage.Outcomes() {
+			verifiesHead := kind.outcomesVerifyHead || outcomeKinds[outcome.Kind].verifiesHead
 			for _, event := range emittedEvents(stage.actions[outcome.Name]) {
-				emitters[event] = append(emitters[event], emitter{stage: stageName, outcome: outcome.Name, verifiesHead: outcomeKinds[outcome.Kind].verifiesHead})
+				emitters[event] = append(emitters[event], emitter{stage: stageName, outcome: outcome.Name, budgeted: kind.budgeted, verifiesHead: verifiesHead})
 			}
 		}
 	}
@@ -473,21 +489,53 @@ func (definition Definition) emitters() map[string][]emitter {
 }
 
 // validateInputs checks that every trigger of stage provides each of its
-// input sources (Q17): the Issue every activation has; the Change Proposal
-// only an event whose every emitter is an outcome that verified its head;
-// and the triggering event only an event that a Stage emits.
+// input sources and those its kind needs (Q17): the Issue every activation
+// has; the Change Proposal only an event whose every emitter is an outcome
+// that verified its head, or a human trigger that carries a revision; and
+// the triggering event only an event that a Stage emits, which no human
+// trigger is.
 func (definition Definition) validateInputs(stage Stage, emitters map[string][]emitter) error {
-	for _, input := range stage.inputs {
+	inputs := slices.Clone(stage.inputs)
+	for _, input := range stageKinds[stage.kind].triggerInputs {
+		if !slices.Contains(inputs, input) {
+			inputs = append(inputs, input)
+		}
+	}
+	for _, input := range inputs {
 		for _, trigger := range stage.triggers {
-			switch input {
-			case InputChangeProposal:
-				if builtinEvents[trigger.event] || slices.ContainsFunc(emitters[trigger.event], func(source emitter) bool { return !source.verifiesHead }) {
-					return fmt.Errorf("the trigger %s cannot provide the %s input: only an event that outcomes verifying a Change Proposal head emit provides it", trigger.event, input)
+			kind := triggerKinds[trigger.kind]
+			switch {
+			case kind.human && input == InputChangeProposal && !kind.providesChangeProposal:
+				return fmt.Errorf("the %s trigger %s cannot provide the %s input: only a trigger that carries a Change Proposal revision provides it", trigger.kind, trigger.value, input)
+			case kind.human && input == InputEvent:
+				return fmt.Errorf("the %s trigger %s cannot provide the %s input, which only an emitted event provides", trigger.kind, trigger.value, input)
+			case kind.human:
+			case input == InputChangeProposal:
+				if builtinEvents[trigger.value] || slices.ContainsFunc(emitters[trigger.value], func(source emitter) bool { return !source.verifiesHead }) {
+					return fmt.Errorf("the trigger %s cannot provide the %s input: only an event that outcomes verifying a Change Proposal head emit provides it", trigger.value, input)
 				}
-			case InputEvent:
-				if builtinEvents[trigger.event] {
-					return fmt.Errorf("the built-in trigger %s cannot provide the %s input", trigger.event, input)
+			case input == InputEvent:
+				if builtinEvents[trigger.value] {
+					return fmt.Errorf("the built-in trigger %s cannot provide the %s input", trigger.value, input)
 				}
+			}
+		}
+	}
+	return nil
+}
+
+// validateUnbudgetedTriggers checks that only events of budgeted Stages
+// activate a Stage of an unbudgeted kind, so the budgets of the Stages that
+// re-trigger it bound its loop (Q11): a github_checks Stage runs at most once
+// plus once per activation that those budgets admit.
+func validateUnbudgetedTriggers(stage Stage, emitters map[string][]emitter) error {
+	if stageKinds[stage.kind].budgeted {
+		return nil
+	}
+	for _, trigger := range stage.triggers {
+		for _, source := range emitters[trigger.value] {
+			if !source.budgeted {
+				return fmt.Errorf("the trigger %s is emitted by Stage %s, which has no activation budget to bound the loop; only a budgeted Stage's event may activate a %s Stage", trigger.value, source.stage, stage.kind)
 			}
 		}
 	}
@@ -513,7 +561,7 @@ func (definition Definition) Activated(event string) (Stage, bool) {
 	for _, name := range definition.stageNames() {
 		stage := definition.stages[name]
 		if slices.ContainsFunc(stage.triggers, func(trigger stageTrigger) bool {
-			return trigger.kind == "omnigrex_event" && trigger.event == event
+			return trigger.kind == ActionEvent && trigger.value == event
 		}) {
 			return stage.clone(), true
 		}
@@ -531,6 +579,7 @@ func (stage Stage) clone() Stage {
 	stage.onStart = slices.Clone(stage.onStart)
 	stage.onLimitExhausted = slices.Clone(stage.onLimitExhausted)
 	stage.inputs = slices.Clone(stage.inputs)
+	stage.checks.Checks = slices.Clone(stage.checks.Checks)
 	return stage
 }
 
@@ -559,6 +608,9 @@ func (definition Definition) StatusLabels() []string {
 // Name is the Stage name.
 func (stage Stage) Name() string { return stage.name }
 
+// Kind is the Stage kind (section 6.5): agent, or github_checks.
+func (stage Stage) Kind() string { return stage.kind }
+
 // Profile is the Agent Profile an agent Stage binds (Q19).
 func (stage Stage) Profile() string { return stage.profile }
 
@@ -582,7 +634,9 @@ func (stage Stage) StatusLabel() string { return stage.statusLabel }
 // (Q11): how many of its activations in one Attempt may be pending,
 // active, or ended with an agent-declared outcome.
 // max_activations_per_attempt sets it; without it the budget is 1, so an
-// event loop is always bounded (plan section 3.4).
+// event loop is always bounded (plan section 3.4). It is 0 for a Stage of
+// an unbudgeted kind, such as github_checks, which has no budget: the
+// budgets of the Stages whose events activate it bound it.
 func (stage Stage) MaxActivationsPerAttempt() int { return stage.maxActivations }
 
 // OnLimitExhausted returns the actions run, in order, once when an

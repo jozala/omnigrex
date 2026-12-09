@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/mcp"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
@@ -36,6 +38,41 @@ func (sessions coordinatorSessions) ProvisionSession(ctx context.Context, sessio
 		Owner:         workItemOwner(session.WorkItem),
 		ParticipantID: session.Participant, SessionID: session.Session, Runtime: sessions.runtime.Binding(),
 	})
+}
+
+// Reactivate cancels every scheduled retention generation of the Work
+// Item's owner and returns the Participants of the owner whose retained
+// state was collected. A collection that is already authorized is
+// ErrParticipantCollectionIrrevocable until it finishes; the caller
+// retries it.
+func (retention coordinatorRetention) Reactivate(ctx context.Context, workItem string) ([]string, error) {
+	owner := workItemOwner(workItem)
+	rows, err := retention.store.pool.Query(ctx, `
+SELECT retention_token FROM participant_retention_generations
+WHERE owner_kind = $1 AND owner_id = $2 AND status IN ('SCHEDULED', 'COLLECTING')
+ORDER BY created_at`, owner.Kind, owner.ID)
+	if err != nil {
+		return nil, fmt.Errorf("read the Participant retention of Work Item %s: %w", workItem, err)
+	}
+	tokens, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("read the Participant retention of Work Item %s: %w", workItem, err)
+	}
+	for _, token := range tokens {
+		if err := retention.store.CancelParticipantRetention(ctx, owner, token); err != nil {
+			return nil, fmt.Errorf("cancel the Participant retention of Work Item %s: %w", workItem, err)
+		}
+	}
+	rows, err = retention.store.pool.Query(ctx, `
+SELECT id::text FROM agent_participants WHERE owner_kind = $1 AND owner_id = $2 AND state_deleted_at IS NOT NULL ORDER BY id`, owner.Kind, owner.ID)
+	if err != nil {
+		return nil, fmt.Errorf("read the collected Participants of Work Item %s: %w", workItem, err)
+	}
+	collected, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("read the collected Participants of Work Item %s: %w", workItem, err)
+	}
+	return collected, nil
 }
 
 // CoordinatorExecutions binds the platform work of the configurable

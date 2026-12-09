@@ -48,11 +48,11 @@ func (retention *controlledRetention) ScheduleRetention(_ context.Context, workI
 	return nil
 }
 
-func (retention *controlledRetention) CancelRetention(_ context.Context, _, token string) error {
+func (retention *controlledRetention) Reactivate(_ context.Context, workItem string) ([]string, error) {
 	retention.mutex.Lock()
 	defer retention.mutex.Unlock()
-	retention.cancelled = append(retention.cancelled, token)
-	return nil
+	retention.cancelled = append(retention.cancelled, workItem)
+	return nil, nil
 }
 
 func (retention *controlledRetention) tokens() []string {
@@ -80,7 +80,7 @@ func retainEffects(item repository.WorkItem) []repository.Effect {
 	return effects
 }
 
-func composedItem(t *testing.T, composed *composition) repository.WorkItem {
+func composedWorkItem(t *testing.T, composed *composition) repository.WorkItem {
 	t.Helper()
 	item, err := composed.items.read(t.Context())
 	if err != nil {
@@ -106,7 +106,7 @@ func TestABusyRetentionOutlastsTheEffectTries(t *testing.T) {
 		run.Step()
 	}
 
-	item := composedItem(t, composed)
+	item := composedWorkItem(t, composed)
 	retained := retainEffects(item)
 	if len(retained) != 1 || retained[0].State != repository.EffectDone || retained[0].Tries <= 8 {
 		t.Fatalf("retain effects = %+v, want one DONE after more than eight tries", retained)
@@ -140,7 +140,7 @@ func TestAClosureAfterAReopenWithoutABindingSchedulesNoSecondRetention(t *testin
 	run.Step()
 	settle(run)
 
-	if retained := retainEffects(composedItem(t, composed)); len(retained) != 1 {
+	if retained := retainEffects(composedWorkItem(t, composed)); len(retained) != 1 {
 		t.Errorf("retain effects = %+v, want the first closure's only", retained)
 	}
 	if tokens := retention.tokens(); len(tokens) != 1 {
@@ -167,14 +167,14 @@ func TestAWorkItemWithoutPlatformParticipantsSchedulesNoRetention(t *testing.T) 
 		run.AdvanceClock(10 * time.Minute)
 		run.Step()
 	}
-	if item := composedItem(t, composed); item.Attempts[0].State != repository.AttemptHumanHandoff || len(run.Effects().Admissions) != 0 {
+	if item := composedWorkItem(t, composed); item.Attempts[0].State != repository.AttemptHumanHandoff || len(run.Effects().Admissions) != 0 {
 		t.Fatalf("Attempt = %+v with admissions %+v, want it handed off before any Turn", item.Attempts[0], run.Effects().Admissions)
 	}
 	run.CloseIssue(maintainer, issue)
 	run.Step()
 	settle(run)
 
-	if retained := retainEffects(composedItem(t, composed)); len(retained) != 0 {
+	if retained := retainEffects(composedWorkItem(t, composed)); len(retained) != 0 {
 		t.Errorf("retain effects = %+v, want none: no Participant was provisioned", retained)
 	}
 	if tokens := retention.tokens(); len(tokens) != 0 {
@@ -237,11 +237,11 @@ func TestAnAnswerToAnEarlierAttemptsRoundIsRefusedOnceTheRebindStarts(t *testing
 	if tries := retirement.set(true); tries == 0 {
 		t.Fatal("the rebind did not try to retire the earlier rounds: the scenario must exercise the pending retirement")
 	}
-	if item := composedItem(t, composed); len(item.Attempts) != 2 || item.Attempts[1].State != repository.AttemptActive {
+	if item := composedWorkItem(t, composed); len(item.Attempts) != 2 || item.Attempts[1].State != repository.AttemptActive {
 		t.Fatalf("Attempts = %+v, want the new Attempt ACTIVE while the retirement is pending", item.Attempts)
 	}
 	comments := len(omnigrexCommentBodies(t, run))
-	state, err := repositories.Collaboration.Get(t.Context(), composedItem(t, composed).ID)
+	state, err := repositories.Collaboration.Get(t.Context(), composedWorkItem(t, composed).ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestAnAnswerToAnEarlierAttemptsRoundIsRefusedOnceTheRebindStarts(t *testing
 	run.Comment(maintainer, issue, "/omnigrex answer "+first+"\nUse English.")
 	run.Step()
 
-	state, err = repositories.Collaboration.Get(t.Context(), composedItem(t, composed).ID)
+	state, err = repositories.Collaboration.Get(t.Context(), composedWorkItem(t, composed).ID)
 	if err != nil {
 		t.Fatal(err)
 	}

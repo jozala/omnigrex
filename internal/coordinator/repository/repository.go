@@ -92,7 +92,11 @@ func ValidateSnapshot(snapshot DefinitionSnapshot) error {
 //
 // ChangeProposal is the integration's reference to the Work Item's one
 // active Change Proposal (Q20), a JSON object the repository stores without
-// interpreting, like Subject; nil before the Work Item has one. Events are
+// interpreting, like Subject; nil before the Work Item has one. Only its
+// members head_ref, base_ref, and base_repository_id, the refs the
+// Change Proposal was published with (decision D2), are checked: once
+// recorded, they never change and are never dropped while the association
+// keeps its pull_request_id; another Change Proposal records its own. Events are
 // the events its Stages emitted, in emission order (plan section 3.4),
 // Waits the waits of its activations for human answers, in the order they
 // began (decision 0055), Effects its ordered effect queue (Q14), and
@@ -147,6 +151,11 @@ type Attempt struct {
 	// Handoff is why the Attempt moved to Human Handoff: set exactly when
 	// State is HUMAN_HANDOFF, and never changed once recorded.
 	Handoff *Handoff
+	// CompletedLabel and HandoffLabel are the COMPLETED and Human Handoff
+	// labels of the GitHub settings that the Attempt was started with, so
+	// the projection manages them without reading the settings again.
+	// They are required and never change.
+	CompletedLabel, HandoffLabel string
 }
 
 // final reports whether the Attempt reached a final state.
@@ -184,11 +193,25 @@ const (
 	// (Q5): it cannot go on without a human, and its activation records the
 	// outcome and its summary as the reason.
 	HandoffBlocked HandoffCause = "BLOCKED"
+	// HandoffChecksTimedOut hands off a github_checks activation whose
+	// deadline passed when its Stage defines no timed_out outcome (Q10, Q12).
+	HandoffChecksTimedOut HandoffCause = "CHECKS_TIMED_OUT"
+	// HandoffChangeProposalChanged hands off a github_checks activation
+	// whose Change Proposal is no longer the one it started evaluating: it
+	// was replaced, closed, merged, or moved to another base repository, or
+	// its head or base branch changed (Q10, decision D1).
+	HandoffChangeProposalChanged HandoffCause = "CHANGE_PROPOSAL_CHANGED"
+	// HandoffChecksUnreadable hands off a github_checks activation whose
+	// checks the coordinator can never read: its Stage is missing from the
+	// Attempt's Definition snapshot, or the Work Item's Subject or Change
+	// Proposal reference does not decode (Q10).
+	HandoffChecksUnreadable HandoffCause = "CHECKS_UNREADABLE"
 )
 
 var handoffCauses = []HandoffCause{
 	HandoffLimitExhausted, HandoffEffectFailed, HandoffNoOutcome, HandoffStepBudgetExhausted,
-	HandoffPromptFailed, HandoffTurnFailed, HandoffMutationsUnreconciled, HandoffBlocked,
+	HandoffPromptFailed, HandoffTurnFailed, HandoffMutationsUnreconciled, HandoffBlocked, HandoffChecksTimedOut,
+	HandoffChangeProposalChanged, HandoffChecksUnreadable,
 }
 
 // MaxHandoffDetail bounds a Handoff's Detail, in characters.
@@ -199,10 +222,24 @@ const MaxHandoffDetail = 4000
 // for LIMIT_EXHAUSTED only, the event whose activation the budget refused;
 // and Effect, for EFFECT_FAILED only, the FAILED effect. Detail is a
 // bounded, human-readable explanation.
+//
+// Stage, for LIMIT_EXHAUSTED only, is the Stage whose activation the budget
+// refused, which a resume restarts (V5); a resume of any other cause
+// restarts the Stage of the named activation.
+//
+// Interrupted is the activation the handoff interrupted: the one ACTIVE, or
+// else the first PENDING, when the Attempt handed off, or the activation
+// whose Turn ended without an outcome; "" when none was (V5 r1 D4).
+// Occurrence is the trigger occurrence whose request the budget refused,
+// for a LIMIT_EXHAUSTED handoff that a human trigger caused, so that the
+// occurrence is known to be processed (V5 r1 D3).
 type Handoff struct {
 	Cause                     HandoffCause
 	Activation, Event, Effect string
 	Detail                    string
+	Stage                     string
+	Interrupted               string
+	Occurrence                string
 }
 
 // ActivationState is the lifecycle state of an activation.
@@ -263,6 +300,37 @@ const (
 // evidence, and submit_review creates and submits each of them in one
 // request: none is ever pending, so a review counts exactly when it was
 // created, and so submitted, after the watermark was captured.
+//
+// Revision is the revision reference the activation's trigger carried, such
+// as the Change Proposal head a review was submitted on, a push updated, or
+// an emitting outcome verified, or "" when it carried none. It is recorded
+// when the activation is requested and never changes; at dequeue, an
+// activation whose revision is no longer the Change Proposal's head is
+// dropped (Q15). Occurrence is the identity of the human trigger occurrence
+// that requested the activation, such as its webhook delivery, or "" for an
+// emitted event; it is unique in the Work Item, so an occurrence delivered
+// again requests nothing more, and it never changes.
+//
+// Head is the Change Proposal head the activation's current Turn request
+// works on, frozen with the request's first submission (HeadRequest) from
+// the Work Item's associated Change Proposal: the activation's Revision for
+// its first request when the request carries one, and otherwise the Change
+// Proposal's head then. Without an association it is the head of the Pull
+// Request that the request adopted, and "" when it adopted none (V5 r3 N3,
+// r4 K2). It changes only with HeadRequest, to the activation's current
+// request (V5 r1 D6).
+//
+// Stopping marks an activation that a Human Handoff, or the closure of its
+// Issue, ended while its Turn
+// was unfinished: the Turn is being stopped, and the mark is cleared once
+// its result is consumed (V5 r1 D5). Only an ENDED activation stops.
+//
+// Dropped records why a queued activation ended without having been
+// active, or "" when it was not dropped: an older queued request of its
+// Stage superseded it, or its revision was stale at dequeue (Q15). Only an
+// ENDED activation that was never active, with no Turn grant, no
+// declaration, and not settling, is dropped, and Dropped never changes once
+// recorded.
 type Activation struct {
 	ID, Stage, Trigger      string
 	State                   ActivationState
@@ -275,8 +343,66 @@ type Activation struct {
 	Capabilities            []string
 	ReviewWatermark         int64
 	ReviewWatermarkProposal int64
-	Settling                bool
+	// Checks is the evaluation state of a github_checks activation, nil for
+	// an activation of an agent Stage. Such an activation runs no Turn: it
+	// has no Participant, no Turn request, and no Turn grant (Q15, Q22).
+	Checks      *ChecksEvaluation
+	Settling    bool
+	Revision    string
+	Head        string
+	HeadRequest string
+	Stopping    bool
+	Occurrence  string
+	Dropped     DropReason
 }
+
+// ChecksEvaluation is the state of a github_checks activation (Q10): the
+// Change Proposal head it evaluates; when the evaluation of that head
+// started, which anchors the registration grace and restarts when the head,
+// its base commit, or its test merge commit moves; the activation's absolute
+// deadline, kept when the head moves; when the next read of the checks is
+// due; and until when a poll in progress holds its claim. Started is never
+// after Deadline, and the evaluation of an ended activation never changes.
+//
+// BaseSHA and TestMerge are the base and test merge commits of the head's
+// last verified mapping, "" before one. RequiredFrozen reports that the evaluation froze the checks its base
+// branch requires, Required, at its first fully available read of them;
+// once frozen they never change.
+type ChecksEvaluation struct {
+	Head                                      string
+	BaseSHA, TestMerge                        string
+	RequiredFrozen                            bool
+	Required                                  []RequiredCheck
+	Started, Deadline, NextPoll, ClaimedUntil time.Time
+}
+
+// RequiredCheck is one check that the Change Proposal's base branch required
+// when a checks evaluation froze them: the check run name or commit status
+// context, the GitHub App that must produce it, or 0 for any, the rule that
+// requires it, branch protection or a ruleset with its ID, and the source,
+// check run or commit status, the rule restricts it to, if any.
+type RequiredCheck struct {
+	Context, Source, SourceType string
+	AppID, RulesetID            int64
+}
+
+// PollDue reports whether the checks of an evaluation are due for a read at
+// now: its next poll is due and no poll holds its claim.
+func (checks ChecksEvaluation) PollDue(now time.Time) bool {
+	return !checks.NextPoll.After(now) && !checks.ClaimedUntil.After(now)
+}
+
+// DropReason is why a queued activation ended without having been active.
+type DropReason string
+
+const (
+	// DropSuperseded drops a queued activation for which a newer request
+	// of the same Stage was queued (Q15).
+	DropSuperseded DropReason = "SUPERSEDED"
+	// DropStaleRevision drops a queued activation whose revision was no
+	// longer the Change Proposal's head when it was dequeued (Q15).
+	DropStaleRevision DropReason = "STALE_REVISION"
+)
 
 // Wait is one wait of an activation for a human answer (decision 0055): the
 // Turn request whose declaration began it, the Agent Turn that executed that
@@ -323,9 +449,17 @@ func (item WorkItem) latestWait(activation string) (Wait, bool) {
 	return Wait{}, false
 }
 
-// Participant is the one Participant of the Work Item's Workflow for an
-// Agent Profile, with its Agent Session (Q22).
-type Participant struct{ ID, Profile, SessionID string }
+// Participant is a Participant of the Work Item's Workflow for an Agent
+// Profile, with its Agent Session (Q22). A Profile has one Participant that
+// is not Retired. Retired records that the platform collected the
+// Participant's retained state while the Work Item was in Human Handoff or
+// COMPLETED, so its Agent Session can never run again; a resume gives the
+// Profile a new Participant with a fresh Agent Session (V5). Retired is the
+// only change a Participant ever has.
+type Participant struct {
+	ID, Profile, SessionID string
+	Retired                bool
+}
 
 // Refusal is why an emitted event activated no Stage although a Stage
 // subscribes to it.
@@ -395,6 +529,11 @@ const (
 // effect never ran and has none. IgnoreFailure marks the effect of an action
 // with ignore_failure: once FAILED it blocks nothing and hands nothing off,
 // and its record stays (Q14).
+//
+// A stop of a Turn (EffectKindStopTurn) is the one exception to the queue
+// order: stops run in a lane of their own, ahead of the queue, so a Human
+// Handoff's stop never waits behind an effect that is backing off (V5 r2
+// E1), and the queue never waits behind a stop.
 type Effect struct {
 	ID            string
 	Attempt       int
@@ -476,26 +615,76 @@ type WorkItems interface {
 	Answered(ctx context.Context, limit int) ([]string, error)
 }
 
+// EffectKindStopTurn is the kind of the effect that stops the unfinished
+// Turn of an activation that a Human Handoff ended (V5 r1 D5). Stops run in
+// their own lane, ahead of the queue (Effect).
+const EffectKindStopTurn = "stop_turn"
+
+// EffectKindSubmitTurn is the kind of the effect that submits the Turn
+// request of an activation.
+const EffectKindSubmitTurn = "submit_turn"
+
 // NextEffect returns the index of the first effect of the queue that has
 // not ended, if any: the first PENDING effect, or a FAILED one that blocks
 // the queue (Blocking). DONE and SKIPPED effects have ended, and so has a
-// FAILED effect of a final Attempt.
+// FAILED effect of a final Attempt. Stops are not part of the queue
+// (NextStop).
 func (item WorkItem) NextEffect() (int, bool) {
 	index := slices.IndexFunc(item.Effects, func(effect Effect) bool {
-		return effect.State == EffectPending || item.Blocking(effect)
+		return effect.Kind != EffectKindStopTurn && (effect.State == EffectPending || item.Blocking(effect))
 	})
 	return index, index >= 0
 }
 
-// EffectDue reports whether the Work Item's next effect is due at now: it
-// is PENDING, its retry is due, and no claim holds it.
-func (item WorkItem) EffectDue(now time.Time) bool {
-	index, found := item.NextEffect()
-	if !found {
-		return false
+// SubmissionInFlight reports whether a submission of the Turn of stop's
+// activation is PENDING under a claim that holds at now, so the platform may
+// still accept it (V5 r3 F1).
+func (item WorkItem) SubmissionInFlight(stop Effect, now time.Time) bool {
+	return slices.ContainsFunc(item.Effects, func(effect Effect) bool {
+		return effect.Kind == EffectKindSubmitTurn && effect.Attempt == stop.Attempt && effect.Activation == stop.Activation &&
+			effect.State == EffectPending && effect.ClaimedUntil.After(now)
+	})
+}
+
+// NextStop returns the index of the first PENDING stop of the stop lane,
+// if any.
+func (item WorkItem) NextStop() (int, bool) {
+	index := slices.IndexFunc(item.Effects, func(effect Effect) bool {
+		return effect.Kind == EffectKindStopTurn && effect.State == EffectPending
+	})
+	return index, index >= 0
+}
+
+// NextDueEffect returns the index of the effect to run at now, if one is
+// due: the next stop when it is due, and otherwise the queue's next effect
+// when it is due. An effect is due when it is PENDING, its retry is due, and
+// no claim holds it. A stop is also not due while a submission of its
+// activation's Turn holds an unexpired claim, since the platform may accept
+// that submission after the stop found nothing to cancel; it is due again
+// once the claim ends, and before a submission that only backs off, whose
+// retry checks that the activation is still ACTIVE (V5 r3 F1).
+func (item WorkItem) NextDueEffect(now time.Time) (int, bool) {
+	due := func(index int, found bool) bool {
+		if !found {
+			return false
+		}
+		effect := item.Effects[index]
+		return effect.State == EffectPending && !effect.NotBefore.After(now) && !effect.ClaimedUntil.After(now)
 	}
-	effect := item.Effects[index]
-	return effect.State == EffectPending && !effect.NotBefore.After(now) && !effect.ClaimedUntil.After(now)
+	if index, found := item.NextStop(); due(index, found) && !item.SubmissionInFlight(item.Effects[index], now) {
+		return index, true
+	}
+	if index, found := item.NextEffect(); due(index, found) {
+		return index, true
+	}
+	return -1, false
+}
+
+// EffectDue reports whether an effect of the Work Item is due at now
+// (NextDueEffect).
+func (item WorkItem) EffectDue(now time.Time) bool {
+	_, found := item.NextDueEffect(now)
+	return found
 }
 
 // ActiveAttempt returns the Work Item's active Attempt, the latest, if any.
@@ -515,7 +704,8 @@ func (item WorkItem) ActiveAttempt() (*Attempt, bool) {
 // Running is the Participant of the Attempt's ACTIVE activation, "" between
 // activations. Input for it, a steer, an answer to its round, or an
 // amendment of its input, is queued only while that activation can still
-// read it: it waits for human input, or its Stage, read from the Attempt's
+// read it: it runs an agent, not the CI checks of a github_checks Stage,
+// and it waits for human input, or its Stage, read from the Attempt's
 // Definition, defines an outcome that waits for human input, it recorded no
 // outcome but a waiting one, and its Turn did not end unsettled
 // (Activation.Settling). Otherwise Refusal tells the human why nothing was
@@ -551,6 +741,7 @@ const (
 	refusalCannotPause        = "Not queued: the current Stage cannot pause for human input, so its agent would finish without reading this. Please send it again once a Stage that can wait for input runs."
 	refusalDeclared           = "Not queued: the current Stage already declared its outcome, so its agent will not read this. Please send it again once the next Stage starts."
 	refusalSettling           = "Not queued: the current Stage's agent already ended its Turn and the Stage is finishing, so its agent will not read this. Please send it again once work resumes."
+	refusalWaitingForCI       = "Not queued: the current Stage waits for the CI checks of the Change Proposal and runs no agent, so no agent would read this. Please send it again once the next Stage starts."
 )
 
 // HumanInputRoute returns how the Work Item's ACTIVE Attempt admits human
@@ -575,6 +766,8 @@ func (item WorkItem) HumanInputRoute(restored definition.Definition) HumanInputR
 		}
 		stage, found := restored.Stage(activation.Stage)
 		switch {
+		case activation.Checks != nil:
+			route.Refusal = refusalWaitingForCI
 		case !found || !canPause(stage):
 			route.Refusal = refusalCannotPause
 		case activation.Outcome != "" && !slices.ContainsFunc(stage.Outcomes(), func(outcome definition.Outcome) bool {
@@ -628,7 +821,7 @@ func (item WorkItem) Resumable(activation Activation) bool {
 
 // Participant returns the Participant of an Agent Profile, if any.
 func (item WorkItem) Participant(profile string) (Participant, bool) {
-	index := slices.IndexFunc(item.Participants, func(participant Participant) bool { return participant.Profile == profile })
+	index := slices.IndexFunc(item.Participants, func(participant Participant) bool { return participant.Profile == profile && !participant.Retired })
 	if index < 0 {
 		return Participant{}, false
 	}
@@ -657,22 +850,49 @@ func (item WorkItem) HandedOff(effect Effect) bool {
 	return handoff != nil && handoff.Effect == effect.ID
 }
 
-// DueAt returns when the Work Item is due at now, the earlier of when its
-// next effect and its projection job are due, if either is (EffectDue,
-// Projection.Due).
+// DueAt returns when the Work Item is due at now, the earliest of when its
+// next effect, its projection job, and the next checks poll of its active
+// activation are due, if any is (EffectDue, Projection.Due, ChecksDue).
 func (item WorkItem) DueAt(now time.Time) (time.Time, bool) {
 	var due []time.Time
-	if item.EffectDue(now) {
-		index, _ := item.NextEffect()
+	if index, found := item.NextDueEffect(now); found {
 		due = append(due, item.Effects[index].NotBefore)
 	}
 	if item.Projection.Due(now) {
 		due = append(due, item.Projection.NotBefore)
 	}
+	if checks, found := item.ChecksDue(now); found {
+		due = append(due, checks.NextPoll)
+	}
 	if len(due) == 0 {
 		return time.Time{}, false
 	}
 	return slices.MinFunc(due, time.Time.Compare), true
+}
+
+// ActiveChecks returns the active github_checks activation of the Work
+// Item's active Attempt, if any.
+func (item WorkItem) ActiveChecks() (*Activation, bool) {
+	attempt, found := item.ActiveAttempt()
+	if !found {
+		return nil, false
+	}
+	for index := range attempt.Activations {
+		if activation := &attempt.Activations[index]; activation.State == ActivationActive && activation.Checks != nil {
+			return activation, true
+		}
+	}
+	return nil, false
+}
+
+// ChecksDue returns the evaluation of the active github_checks activation of
+// the Work Item's active Attempt when its poll is due at now.
+func (item WorkItem) ChecksDue(now time.Time) (ChecksEvaluation, bool) {
+	activation, found := item.ActiveChecks()
+	if !found || !activation.Checks.PollDue(now) {
+		return ChecksEvaluation{}, false
+	}
+	return *activation.Checks, true
 }
 
 // Clone returns a deep copy of item.
@@ -693,7 +913,13 @@ func (item WorkItem) Clone() WorkItem {
 		attempt := &item.Attempts[index]
 		attempt.Activations = slices.Clone(attempt.Activations)
 		for position := range attempt.Activations {
-			attempt.Activations[position].Capabilities = slices.Clone(attempt.Activations[position].Capabilities)
+			activation := &attempt.Activations[position]
+			activation.Capabilities = slices.Clone(activation.Capabilities)
+			if activation.Checks != nil {
+				checks := *activation.Checks
+				checks.Required = slices.Clone(checks.Required)
+				activation.Checks = &checks
+			}
 		}
 		if attempt.Handoff != nil {
 			handoff := *attempt.Handoff
@@ -727,6 +953,9 @@ func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) 
 	if _, active := next.ActiveAttempt(); active && (next.Closed || next.Dormant) {
 		return invalid("a closed or dormant Work Item has no ACTIVE Attempt")
 	}
+	if stored != nil && !keepsChangeProposalRefs(stored.ChangeProposal, next.ChangeProposal) {
+		return invalid("the recorded refs of the Change Proposal association never change")
+	}
 	if err := validateParticipants(stored, next); err != nil {
 		return err
 	}
@@ -749,31 +978,40 @@ func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) 
 }
 
 func validateParticipants(stored *WorkItem, next WorkItem) error {
-	ids, profiles := map[string]bool{}, map[string]bool{}
+	ids, sessions, profiles := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, participant := range next.Participants {
 		if participant.ID == "" || participant.Profile == "" || participant.SessionID == "" {
 			return invalid("a Participant needs an ID, an Agent Profile, and an Agent Session")
 		}
-		if ids[participant.ID] || profiles[participant.Profile] {
-			return invalid("Participant IDs are unique and each Agent Profile has one Participant")
+		if ids[participant.ID] || sessions[participant.SessionID] || !participant.Retired && profiles[participant.Profile] {
+			return invalid("Participant IDs and Agent Sessions are unique and each Agent Profile has one Participant that is not retired")
 		}
-		ids[participant.ID], profiles[participant.Profile] = true, true
+		ids[participant.ID], sessions[participant.SessionID] = true, true
+		if !participant.Retired {
+			profiles[participant.Profile] = true
+		}
 	}
 	if stored == nil {
 		return nil
 	}
-	if len(next.Participants) < len(stored.Participants) || !slices.Equal(next.Participants[:len(stored.Participants)], stored.Participants) {
-		return invalid("Participants and their Agent Sessions are never removed or changed")
+	if len(next.Participants) < len(stored.Participants) {
+		return invalid("Participants are never removed")
+	}
+	for index, before := range stored.Participants {
+		after := next.Participants[index]
+		if after.ID != before.ID || after.Profile != before.Profile || after.SessionID != before.SessionID || before.Retired && !after.Retired {
+			return invalid("Participants and their Agent Sessions never change but by retiring")
+		}
 	}
 	return nil
 }
 
 func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash string) bool) error {
-	participants := map[string]bool{}
+	participants, retired := map[string]bool{}, map[string]bool{}
 	for _, participant := range next.Participants {
-		participants[participant.ID] = true
+		participants[participant.ID], retired[participant.ID] = true, participant.Retired
 	}
-	activationIDs, turnRequests := map[string]bool{}, map[string]bool{}
+	activationIDs, turnRequests, occurrences := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	activeActivations := 0
 	for index, attempt := range next.Attempts {
 		if attempt.Number != index+1 {
@@ -790,6 +1028,9 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 		}
 		if (attempt.State == AttemptHumanHandoff) != (attempt.Handoff != nil) {
 			return invalid("an Attempt in Human Handoff, and only one, records its Handoff")
+		}
+		if attempt.CompletedLabel == "" || attempt.HandoffLabel == "" {
+			return invalid("an Attempt records its COMPLETED and Human Handoff labels")
 		}
 		if attempt.Definition == "" || attempt.SourceCommit == "" || !snapshotStored(attempt.Definition) {
 			return invalid("an Attempt names a stored Definition snapshot and its source commit")
@@ -814,13 +1055,37 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 			if activation.TurnRequestID != "" {
 				turnRequests[activation.TurnRequestID] = true
 			}
+			if activation.Occurrence != "" {
+				if occurrences[activation.Occurrence] {
+					return invalid("a trigger occurrence requests at most one activation")
+				}
+				occurrences[activation.Occurrence] = true
+			}
 			if activation.Participant != "" && !participants[activation.Participant] {
 				return invalid("an activation names a Participant of the Work Item")
+			}
+			if activation.State != ActivationEnded && retired[activation.Participant] {
+				return invalid("a pending or active activation names a Participant that is not retired")
+			}
+			switch activation.Dropped {
+			case "":
+			case DropSuperseded, DropStaleRevision:
+				if activation.State != ActivationEnded || activation.Capabilities != nil || activation.Outcome != "" || activation.Settling {
+					return invalid("only an ended activation with no Turn grant, no declaration, and not settling is dropped")
+				}
+			default:
+				return invalid("unknown drop reason")
 			}
 			if err := validateDeclaration(activation); err != nil {
 				return err
 			}
-			if activation.Capabilities == nil && (activation.ReviewWatermark != 0 || activation.ReviewWatermarkProposal != 0) ||
+			if activation.Stopping && (activation.State != ActivationEnded || activation.Capabilities == nil) {
+				return invalid("only an ended activation with a Turn grant stops")
+			}
+			if err := validateChecks(activation); err != nil {
+				return err
+			}
+			if activation.Capabilities == nil && (activation.ReviewWatermark != 0 || activation.ReviewWatermarkProposal != 0 || activation.Head != "" || activation.HeadRequest != "") ||
 				activation.ReviewWatermark < 0 || activation.ReviewWatermarkProposal < 0 {
 				return invalid("an activation records its review watermark with its Turn grant")
 			}
@@ -861,8 +1126,9 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 }
 
 func validateAttemptChange(before, after Attempt, waits []Wait) error {
-	if after.Definition != before.Definition || after.SourceCommit != before.SourceCommit {
-		return invalid("an Attempt never changes its Definition snapshot")
+	if after.Definition != before.Definition || after.SourceCommit != before.SourceCommit ||
+		after.CompletedLabel != before.CompletedLabel || after.HandoffLabel != before.HandoffLabel {
+		return invalid("an Attempt never changes its Definition snapshot or its projected labels")
 	}
 	if before.final() && after.State != before.State {
 		return invalid("a final Attempt keeps its state")
@@ -878,8 +1144,27 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 	}
 	for index, previous := range before.Activations {
 		current := after.Activations[index]
-		if current.ID != previous.ID || current.Stage != previous.Stage || current.Trigger != previous.Trigger || current.Participant != previous.Participant {
-			return invalid("an activation's identity never changes")
+		if current.ID != previous.ID || current.Stage != previous.Stage || current.Trigger != previous.Trigger ||
+			current.Revision != previous.Revision || current.Occurrence != previous.Occurrence {
+			return invalid("an activation's identity, revision, and trigger occurrence never change")
+		}
+		// An activation moves off a Participant that retired before any
+		// of its Turns was submitted (V5 r1 D7), and on no other change.
+		if current.Participant != previous.Participant &&
+			(previous.State == ActivationEnded || previous.Capabilities != nil || current.Capabilities != nil) {
+			return invalid("an activation's Participant changes only before its first Turn submission")
+		}
+		if current.Dropped != "" && previous.State != ActivationPending && current.Dropped != previous.Dropped {
+			return invalid("only a pending activation, which was never active, is dropped")
+		}
+		if (current.Checks == nil) != (previous.Checks == nil) {
+			return invalid("an activation's kind never changes")
+		}
+		if previous.Checks != nil && !keepsChecksRecord(*current.Checks, *previous.Checks) {
+			return invalid("a checks evaluation's frozen required checks never change")
+		}
+		if previous.Checks != nil && previous.State == ActivationActive && !current.Checks.Deadline.Equal(previous.Checks.Deadline) {
+			return invalid("the deadline of an active checks activation never changes")
 		}
 		// Of the Turn that began it, a wait records the request and the
 		// declaration, and its continuation the next request: only these
@@ -895,8 +1180,8 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 		if current.TurnRequestID != previous.TurnRequestID && !continued && !retried {
 			return invalid("an activation's Turn request changes only to the continuation of its wait or to its retry")
 		}
-		if previous.State == ActivationEnded && !sameActivation(current, previous) {
-			return invalid("an ended activation never changes")
+		if previous.State == ActivationEnded && (!sameActivation(current, previous) || current.Stopping && !previous.Stopping) {
+			return invalid("an ended activation never changes but by finishing to stop")
 		}
 		if previous.Settling && !current.Settling {
 			return invalid("a settling activation stays settling")
@@ -911,6 +1196,13 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 			current.ReviewWatermark != previous.ReviewWatermark || current.ReviewWatermarkProposal != previous.ReviewWatermarkProposal) {
 			return invalid("a recorded Turn grant and review watermark never change")
 		}
+		if (current.Head != previous.Head || current.HeadRequest != previous.HeadRequest) &&
+			(previous.HeadRequest != "" && (current.HeadRequest == previous.HeadRequest || current.HeadRequest != current.TurnRequestID)) {
+			return invalid("an activation's frozen head changes only with its Turn request")
+		}
+		if current.Stopping && !previous.Stopping && (previous.State != ActivationActive || current.State != ActivationEnded) {
+			return invalid("only an active activation that ends starts stopping")
+		}
 	}
 	return nil
 }
@@ -921,7 +1213,45 @@ func sameActivation(left, right Activation) bool {
 		left.Participant == right.Participant && left.TurnRequestID == right.TurnRequestID && declaration(left) == declaration(right) &&
 		(left.Capabilities == nil) == (right.Capabilities == nil) && slices.Equal(left.Capabilities, right.Capabilities) &&
 		left.ReviewWatermark == right.ReviewWatermark && left.ReviewWatermarkProposal == right.ReviewWatermarkProposal &&
-		left.Settling == right.Settling
+		sameChecks(left.Checks, right.Checks) && left.Settling == right.Settling && left.Revision == right.Revision && left.Head == right.Head &&
+		left.HeadRequest == right.HeadRequest && left.Occurrence == right.Occurrence && left.Dropped == right.Dropped
+}
+
+// keepsChecksRecord reports whether current keeps what previous recorded once
+// for good: the frozen required checks.
+func keepsChecksRecord(current, previous ChecksEvaluation) bool {
+	return !previous.RequiredFrozen || current.RequiredFrozen && slices.Equal(current.Required, previous.Required)
+}
+
+func sameChecks(left, right *ChecksEvaluation) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	return left.Head == right.Head && left.BaseSHA == right.BaseSHA && left.TestMerge == right.TestMerge &&
+		left.RequiredFrozen == right.RequiredFrozen && slices.Equal(left.Required, right.Required) &&
+		left.Started.Equal(right.Started) && left.Deadline.Equal(right.Deadline) &&
+		left.NextPoll.Equal(right.NextPoll) && left.ClaimedUntil.Equal(right.ClaimedUntil)
+}
+
+// validateChecks checks the evaluation state of a github_checks activation:
+// it runs no Turn and so never settles, it evaluates a head from a start
+// not after its deadline, and it holds required checks only once it froze
+// them.
+func validateChecks(activation Activation) error {
+	checks := activation.Checks
+	if checks == nil {
+		return nil
+	}
+	if activation.Participant != "" || activation.TurnRequestID != "" || activation.Capabilities != nil || activation.Settling {
+		return invalid("a github_checks activation has no Participant, no Turn request, no Turn grant, and never settles")
+	}
+	if checks.Head == "" || checks.Started.IsZero() || checks.Deadline.IsZero() || checks.Started.After(checks.Deadline) {
+		return invalid("a checks evaluation needs a head and a start not after its deadline")
+	}
+	if !checks.RequiredFrozen && len(checks.Required) > 0 {
+		return invalid("a checks evaluation holds required checks only once it froze them")
+	}
+	return nil
 }
 
 // validateHandoffs checks the Handoff of every Attempt in Human Handoff: a
@@ -950,6 +1280,15 @@ func validateHandoffs(next WorkItem) error {
 			return effect.ID == handoff.Effect && effect.Attempt == attempt.Number && effect.State == EffectFailed
 		})) {
 			return invalid("only the Handoff of a failed effect names an effect: a FAILED one of its Attempt")
+		}
+		if handoff.Stage != "" && handoff.Cause != HandoffLimitExhausted {
+			return invalid("only the Handoff of an exhausted limit names the refused Stage")
+		}
+		if handoff.Occurrence != "" && handoff.Cause != HandoffLimitExhausted {
+			return invalid("only the Handoff of an exhausted limit records a refused trigger occurrence")
+		}
+		if handoff.Interrupted != "" && !slices.ContainsFunc(attempt.Activations, func(activation Activation) bool { return activation.ID == handoff.Interrupted }) {
+			return invalid("a Handoff interrupts an activation of its Attempt")
 		}
 		if !utf8.ValidString(handoff.Detail) || utf8.RuneCountInString(handoff.Detail) > MaxHandoffDetail {
 			return invalid("a Handoff detail is bounded UTF-8 text")
@@ -1070,12 +1409,13 @@ func validateWaits(stored *WorkItem, next WorkItem) error {
 // order, so no effect ends after one that is PENDING or blocks the queue
 // (Blocking), the effects SKIPPED only right after the FAILED effect of a
 // Human Handoff or in an Attempt that the closure of its Issue cancelled,
-// and append-only effects of which an ended one never changes.
+// and append-only effects of which an ended one never changes. Stops keep
+// the order of their own lane and are never SKIPPED (Effect).
 func validateEffects(stored *WorkItem, next WorkItem) error {
 	ids := map[string]bool{}
 	// open is an earlier effect that has not ended or blocks the queue;
 	// skippable, the run right after the FAILED effect of a Human Handoff.
-	open, skippable := false, false
+	open, skippable, stopOpen := false, false, false
 	for _, effect := range next.Effects {
 		if effect.ID == "" || effect.Kind == "" || ids[effect.ID] {
 			return invalid("an effect needs a unique ID and a kind")
@@ -1084,6 +1424,20 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 		if effect.Attempt < 1 || effect.Attempt > len(next.Attempts) || effect.Tries < 0 ||
 			!slices.ContainsFunc(next.Attempts[effect.Attempt-1].Activations, func(activation Activation) bool { return activation.ID == effect.Activation }) {
 			return invalid("an effect names an activation of an Attempt of the Work Item")
+		}
+		if effect.Kind == EffectKindStopTurn {
+			// The stop lane keeps its own order, and no stop is skipped.
+			switch effect.State {
+			case EffectDone, EffectFailed:
+				if stopOpen {
+					return invalid("a stop never ends before an earlier stop ended")
+				}
+			case EffectPending:
+				stopOpen = true
+			default:
+				return invalid("a stop is PENDING, DONE, or FAILED")
+			}
+			continue
 		}
 		switch effect.State {
 		case EffectSkipped:
@@ -1166,6 +1520,33 @@ func declaration(activation Activation) [4]string {
 func jsonObject(content []byte) bool {
 	var object map[string]json.RawMessage
 	return json.Unmarshal(content, &object) == nil && object != nil
+}
+
+// changeProposalRefs are the members of a Change Proposal association that
+// record the refs it was published with.
+var changeProposalRefs = []string{"head_ref", "base_ref", "base_repository_id"}
+
+// keepsChangeProposalRefs reports whether the association next keeps every
+// ref that the stored association recorded, when it names the same Change
+// Proposal, the same pull_request_id; an association of another Change
+// Proposal records its own refs.
+func keepsChangeProposalRefs(stored, next []byte) bool {
+	var recorded, kept map[string]json.RawMessage
+	if len(stored) == 0 || json.Unmarshal(stored, &recorded) != nil {
+		return true
+	}
+	if len(next) != 0 && json.Unmarshal(next, &kept) != nil {
+		return false
+	}
+	if !sameOptionalJSON(recorded["pull_request_id"], kept["pull_request_id"]) {
+		return true
+	}
+	for _, member := range changeProposalRefs {
+		if value, found := recorded[member]; found && !sameOptionalJSON(value, kept[member]) {
+			return false
+		}
+	}
+	return true
 }
 
 // sameOptionalJSON is sameJSON, with two absent values equal.

@@ -9,10 +9,14 @@ import (
 )
 
 // CoordinatorRetention binds the configurable coordinator's Participant
-// retention to the retention generations of its Work Items: the owner of a
-// Work Item's Participants is the Work Item (decision D-OWN), so the
-// coordinator schedules and cancels the owner's generation by token, and a
-// Work Item with an unfinished Turn is coordinator.ErrRetentionBusy.
+// retention to the retention generations of its Work Items (V1p r2, Q12):
+// the owner of a Work Item's Participants is the Work Item (decision
+// D-OWN), so the closure of its Issue schedules the owner's generation by
+// token, and a Work Item with an unfinished Turn is
+// coordinator.ErrRetentionBusy; a new Attempt of a Work Item first cancels
+// every retention its owner has scheduled (Reactivate), so the collector
+// never removes a Session the Attempt uses, and learns which Participants
+// the platform already collected, whose Agent Sessions can never run again.
 func (store *Store) CoordinatorRetention() coordinator.Retention {
 	return coordinatorRetention{store: store}
 }
@@ -25,8 +29,4 @@ func (retention coordinatorRetention) ScheduleRetention(ctx context.Context, wor
 		return errors.Join(coordinator.ErrRetentionBusy, err)
 	}
 	return err
-}
-
-func (retention coordinatorRetention) CancelRetention(ctx context.Context, workItem, token string) error {
-	return retention.store.CancelParticipantRetention(ctx, workItemOwner(workItem), token)
 }

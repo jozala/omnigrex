@@ -45,12 +45,26 @@ type CollaborationCredentials interface {
 	RepositoryCredential(context.Context, string, string) (string, error)
 }
 
+// TriggerCommands reports whether a Work Item's Workflow subscribes a
+// trigger command (plan section 3.5): a Stage of the Definition it matches
+// triggers on it.
+type TriggerCommands interface {
+	SubscribesTriggerCommand(ctx context.Context, workItemID, name string) (bool, error)
+}
+
 // IssueCollaboration translates new Issue commands to the same application
 // ingestion operation that another transport can call. It never prompts a Session.
+//
+// Triggers, if set, decides which trigger commands are the coordinator's: a
+// trigger command that the Work Item's Workflow subscribes passes on to
+// Normalize, and any other one is an invalid command that gets the
+// collaboration feedback, as before V5 (V5 r1 D11). Without it every
+// trigger command passes on.
 type IssueCollaboration struct {
 	Store       CollaborationStore
 	API         CollaborationAPI
 	Credentials CollaborationCredentials
+	Triggers    TriggerCommands
 }
 
 func (adapter *IssueCollaboration) HandleCollaboration(ctx context.Context, claim Claim) (bool, error) {
@@ -93,8 +107,15 @@ func (adapter *IssueCollaboration) HandleCollaboration(ctx context.Context, clai
 	if json.Unmarshal(claim.Payload, &payload) != nil || payload.Action != claim.Action {
 		return true, ErrMalformedPayload
 	}
+	// A trigger command is the coordinator's (plan section 3.5), so it
+	// passes on to Normalize without a receipt or a reply, unless the Work
+	// Item's Workflow subscribes no such command.
+	trigger, isTrigger := TriggerCommand(payload.Comment.Body)
+	if isTrigger && adapter.Triggers == nil {
+		return false, nil
+	}
 	command, recognized := ParseCollaborationCommand(claim.EventName, claim.Action, payload.Comment.Body)
-	if !recognized {
+	if !recognized && !isTrigger {
 		return true, nil
 	}
 	if payload.Repository.ID != claim.RepositoryID || payload.Repository.Name != claim.RepositoryName || payload.Repository.Owner.Login != claim.RepositoryOwner || payload.Issue.ID != claim.IssueID || payload.Issue.Number != claim.IssueNumber || payload.Comment.ID <= 0 || payload.Comment.CreatedAt.IsZero() || payload.Comment.User.ID <= 0 || payload.Comment.User.Login == "" || payload.Sender.ID != payload.Comment.User.ID {
@@ -113,6 +134,16 @@ func (adapter *IssueCollaboration) HandleCollaboration(ctx context.Context, clai
 	}
 	if workItemID == "" {
 		return true, nil
+	}
+	if isTrigger {
+		subscribed, err := adapter.Triggers.SubscribesTriggerCommand(ctx, workItemID, trigger)
+		if err != nil {
+			return true, err
+		}
+		if subscribed {
+			return false, nil
+		}
+		command = collaboration.Command{Kind: "invalid", Body: afterCommandLine(payload.Comment.Body)}
 	}
 	credential, err := adapter.Credentials.RepositoryCredential(ctx, claim.RepositoryOwner, claim.RepositoryName)
 	if err != nil {
@@ -186,4 +217,16 @@ func receiptPostDefinitelyRejected(err error) bool {
 	default:
 		return false
 	}
+}
+
+// afterCommandLine returns the text of a comment body after its first
+// nonblank line, the command line.
+func afterCommandLine(body string) string {
+	lines := strings.SplitAfter(body, "\n")
+	for index, line := range lines {
+		if strings.TrimSpace(line) != "" {
+			return strings.Join(lines[index+1:], "")
+		}
+	}
+	return ""
 }

@@ -63,8 +63,18 @@ const (
 // GitHub is the GitHub API the coordinator reads and mutates through.
 type GitHub interface {
 	definition.Source
+	CIObserver
 	ResolveDefaultBranch(ctx context.Context, credential, owner, repository string) (githubapi.DefaultBranch, error)
+	// ResolveBranchHead is the head commit of a branch; a branch that does
+	// not exist is a 404 APIError.
+	ResolveBranchHead(ctx context.Context, credential, owner, repository, branch string) (string, error)
 	CanDecideWorkItem(ctx context.Context, credential, owner, repository, login string, actorID int64) (bool, error)
+	// RepositoryRole is the current repository role of the exact actor, from
+	// githubapi.RoleNone to githubapi.RoleAdmin, which the actor policy of
+	// a human trigger checks (Q16).
+	RepositoryRole(ctx context.Context, credential, owner, repository, login string, actorID int64) (string, error)
+	GetIssue(ctx context.Context, credential, owner, repository string, issue int) (githubapi.Issue, error)
+	ListPullRequests(ctx context.Context, credential, owner, repository string, input githubapi.ListPullRequestsRequest) ([]githubapi.PullRequest, error)
 	ListIssueLabels(ctx context.Context, credential, owner, repository string, issue int) ([]githubapi.Label, error)
 	AddIssueLabels(ctx context.Context, credential, owner, repository string, issue int, labels []string) ([]githubapi.Label, error)
 	RemoveIssueLabel(ctx context.Context, credential, owner, repository string, issue int, label string) error
@@ -72,7 +82,6 @@ type GitHub interface {
 	CreateIssueComment(ctx context.Context, credential, owner, repository string, issue int, comment githubapi.CommentRequest) (githubapi.IssueComment, error)
 	GetPullRequest(ctx context.Context, credential, owner, repository string, pullRequest int) (githubapi.PullRequest, error)
 	ListPullRequestReviews(ctx context.Context, credential, owner, repository string, pullRequest int) ([]githubapi.Review, error)
-	GetIssue(ctx context.Context, credential, owner, repository string, issue int) (githubapi.Issue, error)
 }
 
 // Deliveries is the webhook inbox as the coordinator completes it.
@@ -105,17 +114,24 @@ type PublicationTips interface {
 	RecordProposedPublicationTip(ctx context.Context, key execution.Key, mutationID, tip string) error
 }
 
-// Retention schedules and cancels the Participant retention of a Work
-// Item on the execution platform: the retention of every live Participant
-// of the Work Item, the platform owner of kind OwnerKind whose ID is the
-// Work Item's ID, and of their Agent Sessions, which then admit no Turn,
-// and the collection of their state at a deadline (Q12). Scheduling the
-// same token again with the same deadline changes nothing; while a Turn of
-// the Work Item is unfinished, scheduling is ErrRetentionBusy. Cancelling a
-// token that schedules nothing, or that was cancelled, changes nothing.
+// Retention is the execution platform's retention of a Work Item's
+// Participants after the Work Item ended (V1p r2, Q12, decision 8 of the V5
+// tests).
+//
+// ScheduleRetention schedules the retention of every live Participant of
+// the Work Item, the platform owner of kind OwnerKind whose ID is the Work
+// Item's ID, and of their Agent Sessions, which then admit no Turn, and the
+// collection of their state at a deadline. Scheduling the same token again
+// with the same deadline changes nothing; while a Turn of the Work Item is
+// unfinished, scheduling is ErrRetentionBusy.
+//
+// Reactivate cancels the Work Item's live retention before a new Attempt
+// provisions an Agent Session, and returns the Participants whose retained
+// state the platform already collected, which can never run again; a
+// collection already in progress is an error to retry.
 type Retention interface {
 	ScheduleRetention(ctx context.Context, workItem, token string, deadline time.Time) error
-	CancelRetention(ctx context.Context, workItem, token string) error
+	Reactivate(ctx context.Context, workItem string) (collected []string, err error)
 }
 
 // ErrRetentionBusy reports a Work Item whose Participant retention cannot
@@ -176,12 +192,13 @@ type Config struct {
 	// which retries nothing, to 10. An ending that would fail the same way
 	// again is never retried.
 	InfrastructureRetryLimit int
-	// Retention schedules the Participant retention of a Work Item whose
-	// Issue was closed and cancels it when a binding starts the Work Item's
-	// next Attempt (Q12), with ParticipantRetention the time the Participants
-	// are retained before their collection. A platform that keeps no
-	// retention, such as the in-memory one, has no Retention, and the
-	// coordinator then schedules none.
+	// Retention is the platform's Participant retention: it schedules the
+	// retention of a Work Item whose Issue was closed, and every new Attempt
+	// after the first cancels it (Q12, V5 r1 D7), with ParticipantRetention
+	// the time the Participants are retained before their collection. A
+	// platform that retains no Participant after its Work Item ended, such
+	// as the in-memory one, has no Retention, and the coordinator then
+	// schedules and cancels none.
 	Retention            Retention
 	ParticipantRetention time.Duration
 	// PathEnvironmentAllowlist names the path environment variables that a

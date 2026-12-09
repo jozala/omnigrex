@@ -78,6 +78,18 @@ type ReviewPorts interface {
 	ObserveReview(ctx context.Context) (definition.ReviewEvidence, error)
 }
 
+// BoundPorts are the optional Ports of a Turn bound to a Change Proposal
+// (Q20): the reference of the Pull Request the Turn is bound to, with the
+// refs it carries, as the coordinator bound it. A Turn of a Work Item
+// without an association is bound to the Change Proposal it adopted, with
+// the refs of the GitHub read that adopted it, so a declaration that
+// publishes it associates them as one that open_pr opened does (decision
+// D2, V5 r4 K1). Ports without them leave the refs of a bound Pull Request
+// empty.
+type BoundPorts interface {
+	BoundChangeProposal() (reference PullRequest, bound bool)
+}
+
 // ClarificationPorts are the optional Ports that observe the clarification
 // evidence of a declaration from the durable clarification state (Q18,
 // decision 0062). Ports without them cannot show that every delivered human
@@ -91,10 +103,18 @@ const integration = "github"
 
 // PullRequest is the GitHub reference of a Work Item's Change Proposal,
 // which a change_proposal_published declaration associates with the Work
-// Item (Q20).
+// Item (Q20). HeadRef, BaseRef, and BaseRepositoryID are the head and base
+// branches and the base repository the Pull Request was opened with
+// (open_pr), the durable values every read of its checks verifies it
+// against (decision D2); a reference of a Pull Request that the Turn did
+// not open carries those of the reference it was bound to (BoundPorts),
+// and leaves them empty without one.
 type PullRequest struct {
-	ID     int64 `json:"pull_request_id"`
-	Number int64 `json:"number"`
+	ID               int64  `json:"pull_request_id"`
+	Number           int64  `json:"number"`
+	HeadRef          string `json:"head_ref,omitempty"`
+	BaseRef          string `json:"base_ref,omitempty"`
+	BaseRepositoryID int64  `json:"base_repository_id,omitempty"`
 }
 
 type pullRequestReference struct {
@@ -305,16 +325,29 @@ type evidence struct {
 
 // ChangeProposal observes the Change Proposal this Turn's own publications
 // opened or restored, or, for a Turn bound to the Work Item's Change
-// Proposal, such as a fix after a change request, the bound one once the
-// Turn's publications moved its head (Q20): its current state through the
-// Role Policy's credential for complete_stage, and the head Omnigrex
-// published for the Turn.
+// Proposal, such as a fix after a change request, or to one it adopted, the
+// bound one once the Turn's publications moved its head (Q20): its current
+// state through the Role Policy's credential for complete_stage, and the
+// head Omnigrex published for the Turn. Its reference carries the refs
+// open_pr verified, or the bound reference's (BoundPorts).
 func (evidence evidence) ChangeProposal(ctx context.Context) (definition.ChangeProposalEvidence, error) {
 	scope := evidence.invocation.Scope
 	published := evidence.github.PublishedPullRequest(scope)
+	reference := PullRequest{}
+	if published != nil {
+		// open_pr opened it from the Turn's branch onto the default branch
+		// of the Turn's repository, and verified both.
+		turn := mcpgithub.TurnScopeOf(scope)
+		reference.HeadRef, reference.BaseRef, reference.BaseRepositoryID = turn.Branch, turn.DefaultBranch, turn.Repository.ID
+	}
 	if bound := mcpgithub.TurnScopeOf(scope); published == nil && bound.PullRequest != nil && evidence.github.PublishedHead(scope) != bound.HeadSHA {
 		pullRequest := *bound.PullRequest
 		published = &pullRequest
+		if ports, ok := evidence.ports.(BoundPorts); ok {
+			if bound, found := ports.BoundChangeProposal(); found && bound.ID == pullRequest.ID && bound.Number == pullRequest.Number {
+				reference.HeadRef, reference.BaseRef, reference.BaseRepositoryID = bound.HeadRef, bound.BaseRef, bound.BaseRepositoryID
+			}
+		}
 	}
 	if published == nil {
 		return definition.ChangeProposalEvidence{}, nil
@@ -330,13 +363,14 @@ func (evidence evidence) ChangeProposal(ctx context.Context) (definition.ChangeP
 	if pullRequest.ID != published.ID {
 		return definition.ChangeProposalEvidence{}, nil
 	}
-	reference, err := EncodePullRequest(PullRequest{ID: published.ID, Number: published.Number})
+	reference.ID, reference.Number = published.ID, published.Number
+	encoded, err := EncodePullRequest(reference)
 	if err != nil {
 		return definition.ChangeProposalEvidence{}, err
 	}
 	return definition.ChangeProposalEvidence{
 		Associated: true, Open: pullRequest.State == "open" && !pullRequest.Merged,
-		Head: pullRequest.Head.SHA, PublishedHead: evidence.github.PublishedHead(evidence.invocation.Scope), Reference: reference,
+		Head: pullRequest.Head.SHA, PublishedHead: evidence.github.PublishedHead(evidence.invocation.Scope), Reference: encoded,
 	}, nil
 }
 

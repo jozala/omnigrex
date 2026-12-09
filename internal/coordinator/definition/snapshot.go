@@ -42,12 +42,15 @@ func (definition Definition) canonical() ([]byte, error) {
 		members["kind"] = stage.kind
 		triggers := make([]any, 0, len(stage.triggers))
 		for _, trigger := range stage.triggers {
-			triggers = append(triggers, map[string]any{trigger.kind: triggerKinds[trigger.kind].encode(trigger)})
+			triggers = append(triggers, trigger.encode())
 		}
 		members["triggers"] = triggers
 		outcomes := map[string]any{}
 		for _, outcome := range stage.outcomes {
-			encoded := map[string]any{"kind": outcome.Kind, "ends_attempt": outcome.EndsAttempt}
+			encoded := map[string]any{"ends_attempt": outcome.EndsAttempt}
+			if outcome.Kind != "" {
+				encoded["kind"] = outcome.Kind
+			}
 			if actions := stage.actions[outcome.Name]; len(actions) != 0 {
 				encoded["actions"] = encodeActions(actions)
 			}
@@ -60,9 +63,11 @@ func (definition Definition) canonical() ([]byte, error) {
 		if stage.statusLabel != "" {
 			members["status_label"] = stage.statusLabel
 		}
-		members["max_activations_per_attempt"] = stage.maxActivations
-		if len(stage.onLimitExhausted) != 0 {
-			members["on_limit_exhausted"] = encodeActions(stage.onLimitExhausted)
+		if stageKinds[stage.kind].budgeted {
+			members["max_activations_per_attempt"] = stage.maxActivations
+			if len(stage.onLimitExhausted) != 0 {
+				members["on_limit_exhausted"] = encodeActions(stage.onLimitExhausted)
+			}
 		}
 		stages[name] = members
 	}

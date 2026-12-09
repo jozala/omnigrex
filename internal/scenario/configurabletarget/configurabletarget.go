@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -97,10 +98,13 @@ type Platform struct {
 	Repositories repository.Repositories
 	Inbox        Inbox
 	Sessions     coordinator.Sessions
-	Turns        turnexecution.TurnRequests
-	Results      turnexecution.ResultDeliveries
-	Route        turnexecution.ResultRoute
-	Gateway      *mcp.Gateway
+	// Retention is the platform's Participant retention, or nil when it
+	// retains none.
+	Retention coordinator.Retention
+	Turns     turnexecution.TurnRequests
+	Results   turnexecution.ResultDeliveries
+	Route     turnexecution.ResultRoute
+	Gateway   *mcp.Gateway
 	// GitHub is the API client of the fake GitHub.
 	GitHub *githubapi.APIClient
 	// Credential mints an installation token of the App slug.
@@ -110,8 +114,6 @@ type Platform struct {
 	// Deployment is the Run's deployment configuration, which the
 	// coordinator is configured with as cmd/omnigrex configures it.
 	Deployment scenario.Deployment
-	// Retention is the platform's Participant retention, if it keeps any.
-	Retention coordinator.Retention
 }
 
 // participantRetention is the targets' retention duration of an ended Work
@@ -162,16 +164,17 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 		ReviewerLogin:  func(context.Context) (string, error) { return scenario.ReviewerApp + "[bot]", nil },
 		Deliveries:     inbox,
 		Sessions:       platform.Sessions,
+		Retention:      platform.Retention,
 		Turns:          platform.Turns, Results: platform.Results, Route: platform.Route, Gateway: platform.Gateway,
 		Publications: platform.Publications, RemoteBase: remote, Now: platform.Now,
 		InfrastructureRetryLimit: platform.Deployment.InfrastructureRetryLimit,
-		Retention:                platform.Retention, ParticipantRetention: participantRetention,
+		ParticipantRetention:     participantRetention,
 	})
 	if err != nil {
 		return nil, err
 	}
 	processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
-		Coordinator: built, Collaboration: Collaboration(platform.Repositories.Collaboration, platform.GitHub, platform.Credential),
+		Coordinator: built, Collaboration: collaborationOf(platform, built),
 		ClaimOwner:    "scenario-webhook-processor",
 		LeaseDuration: 10 * time.Minute, IdlePollInterval: time.Second, RetryDelay: time.Second,
 	})
@@ -187,6 +190,14 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 // Developer App's credential that credential mints.
 func Collaboration(store webhook.CollaborationStore, github *githubapi.APIClient, credential func(ctx context.Context, app string) (string, error)) *webhook.IssueCollaboration {
 	return &webhook.IssueCollaboration{Store: store, API: github, Credentials: developerCredentials(credential)}
+}
+
+// collaborationOf is the target's Collaboration with the coordinator's
+// trigger command subscriptions.
+func collaborationOf(platform Platform, built *coordinator.Coordinator) *webhook.IssueCollaboration {
+	collaboration := Collaboration(platform.Repositories.Collaboration, platform.GitHub, platform.Credential)
+	collaboration.Triggers = built
+	return collaboration
 }
 
 // developerCredentials mints the Developer App's credential of every
@@ -250,7 +261,8 @@ func (target *target) Bind(claimed memory.Execution) (turnexecution.TurnApplicat
 // Admission describes an accepted Turn request: the Stage's Agent Profile
 // and its Role, the Stage, and the Stage's inputs in their Definition order:
 // the Issue, the Change Proposal at the head the Turn works on, and the
-// triggering event with its source Stage and revision; then the answers that
+// triggering event with its source Stage and revision, except the Change
+// Proposal of a resumed Turn that works on none; then the answers that
 // a continued Turn's request delivers, by the answering Issue comment.
 func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.Admission, error) {
 	turn, err := coordinator.DecodeTurn(request.Intent)
@@ -266,9 +278,22 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 			admission.Inputs = append(admission.Inputs, scenario.PullRequestInput(int(turn.ChangeProposal.Number), turn.ChangeProposal.Head))
 		case input == definition.InputEvent && turn.Event != nil:
 			admission.Inputs = append(admission.Inputs, scenario.EventInput(turn.Event.Name, turn.Event.SourceStage, turn.Event.Revision))
+		case input == definition.InputChangeProposal:
+			// The coordinator submits a Turn without its Change Proposal
+			// input only for a resume of a Work Item with no open Change
+			// Proposal, which works on none (V5 r2 E5).
 		default:
 			return scenario.Admission{}, fmt.Errorf("the Turn request has no input %s", input)
 		}
+	}
+	// A Turn resumed on a new Participant identity receives the Change
+	// Proposal and the Human Handoff record of the interrupted Attempt
+	// (decision 8 of the V5 tests).
+	if turn.Handoff != nil {
+		if turn.ChangeProposal != nil && !slices.Contains(turn.Inputs, definition.InputChangeProposal) {
+			admission.Inputs = append(admission.Inputs, scenario.PullRequestInput(int(turn.ChangeProposal.Number), turn.ChangeProposal.Head))
+		}
+		admission.Inputs = append(admission.Inputs, scenario.HandoffInput(turn.Handoff.Attempt))
 	}
 	for _, answer := range turn.Answers {
 		comment, err := strconv.ParseInt(answer.Source, 10, 64)

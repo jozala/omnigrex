@@ -162,7 +162,8 @@ func (backoff *resumptionBackoff) succeed(workItem string) {
 }
 
 // drain runs the Work Item's due projection job and its due effects in
-// queue order until nothing is due. The projection runs first whenever it
+// queue order, and then the due poll of its github_checks activation (Q10),
+// until nothing is due. The projection runs first whenever it
 // is due, so the Issue shows a change before the effects that follow it,
 // such as the next Turn's submission, take effect. The binding and the
 // result consumption drain what they queued at once, so the next Turn is
@@ -174,7 +175,14 @@ func (coordinator *Coordinator) drain(ctx context.Context, workItem string) erro
 			return err
 		}
 		ran, err := coordinator.runNextEffect(ctx, workItem)
-		if err != nil || !ran && !projected {
+		if err != nil {
+			return err
+		}
+		if ran || projected {
+			continue
+		}
+		polled, err := coordinator.runPoll(ctx, workItem)
+		if err != nil || !polled {
 			return err
 		}
 	}
@@ -221,10 +229,10 @@ func (coordinator *Coordinator) claimEffect(ctx context.Context, workItem string
 			return repository.WorkItem{}, repository.Effect{}, false, fmt.Errorf("read Work Item %s: %w", workItem, err)
 		}
 		now := coordinator.config.Now()
-		if !item.EffectDue(now) {
+		index, due := item.NextDueEffect(now)
+		if !due {
 			return repository.WorkItem{}, repository.Effect{}, false, nil
 		}
-		index, _ := item.NextEffect()
 		effect := &item.Effects[index]
 		effect.Tries++
 		effect.ClaimedUntil = now.Add(effectLease)
@@ -286,7 +294,7 @@ func (coordinator *Coordinator) finishEffect(ctx context.Context, workItem strin
 					return err
 				}
 				failed := *effect
-				(&engine{item: &item, attempt: failed.Attempt - 1, definition: restored, stepBudget: coordinator.config.StepBudget}).handOff(effectFailure(failed), nil)
+				(&engine{item: &item, attempt: failed.Attempt - 1, definition: restored, stepBudget: coordinator.config.StepBudget, now: now}).handOff(effectFailure(failed, failure), nil)
 			}
 		default:
 			effect.NotBefore, effect.LastError = now.Add(firstEffectRetry<<(effect.Tries-1)), recordedError(failure)
@@ -328,15 +336,15 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 		// The completion takes effect in the write that records it.
 		return nil
 	case effectStopTurn:
-		return coordinator.stopTurn(ctx, effect.Value)
+		return coordinator.stopTurn(ctx, item.ID, effect)
+	case effectReleaseRetention:
+		return coordinator.releaseRetention(ctx, item.ID, effect)
 	case effectRetainParticipants:
 		deadline, err := time.Parse(time.RFC3339Nano, effect.Value)
 		if err != nil {
 			return fmt.Errorf("%w: effect %s records no retention deadline: %w", errPermanent, effect.ID, err)
 		}
 		return coordinator.config.Retention.ScheduleRetention(ctx, item.ID, effect.ID, deadline)
-	case effectReleaseParticipants:
-		return coordinator.config.Retention.CancelRetention(ctx, item.ID, effect.Value)
 	case effectRetireRounds:
 		return coordinator.config.Repositories.Collaboration.Retire(ctx, item.ID)
 	}
@@ -492,14 +500,130 @@ func (issue issueOf) comment(ctx context.Context, workItem, operation, text stri
 	return nil
 }
 
-// stopTurn requests the cancellation of the Turn of a Turn request whose
-// Attempt the closure of its Issue cancelled (Q12): an executing Turn is
-// stopped and publishes a cancelled result, which ends nothing, and a
-// request that was never accepted, or whose Turn already ended, has nothing
-// to stop.
-func (coordinator *Coordinator) stopTurn(ctx context.Context, requestID string) error {
-	if _, err := coordinator.config.Turns.Cancel(ctx, requestID); err != nil && !errors.Is(err, turnexecution.ErrTurnRequestInvalid) {
-		return fmt.Errorf("stop the Turn of request %s: %w", requestID, err)
+// stopTurn requests the cancellation of the unfinished Turn of an activation
+// that a Human Handoff, or the closure of its Issue (Q12), ended (V5 r1 D5). The platform stops it, or publishes
+// its cancelled result at once when its execution was never claimed; its
+// result, when consumed, finishes the activation's stopping. A request the
+// platform does not know runs no Turn, so the activation stops at once,
+// unless a submission of it is still in flight, which the platform may yet
+// accept: the stop then tries again (V5 r3 F1).
+func (coordinator *Coordinator) stopTurn(ctx context.Context, workItem string, effect repository.Effect) error {
+	_, err := coordinator.config.Turns.Cancel(ctx, effect.Value)
+	if errors.Is(err, turnexecution.ErrTurnRequestInvalid) {
+		return coordinator.finishUnsubmittedStopping(ctx, workItem, effect)
+	}
+	if err != nil {
+		return fmt.Errorf("stop Turn request %s: %w", effect.Value, err)
 	}
 	return nil
+}
+
+// finishUnsubmittedStopping clears the stopping mark of the activation of
+// stop, whose Turn request the platform does not know, once no submission
+// of it can still be accepted: none is PENDING under a claim that holds
+// (V5 r3 F1).
+func (coordinator *Coordinator) finishUnsubmittedStopping(ctx context.Context, workItem string, stop repository.Effect) error {
+	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
+	if err != nil {
+		return fmt.Errorf("read Work Item %s: %w", workItem, err)
+	}
+	if item.SubmissionInFlight(stop, coordinator.config.Now()) {
+		return fmt.Errorf("stop Turn request %s: its submission is still in flight", stop.Value)
+	}
+	return coordinator.finishStopping(ctx, workItem, stop.Value)
+}
+
+// finishStopping clears the stopping mark of the ended activation whose
+// Turn request is requestID: its Turn is finished.
+func (coordinator *Coordinator) finishStopping(ctx context.Context, workItem, requestID string) error {
+	for range staleRetries {
+		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
+		if err != nil {
+			return fmt.Errorf("read Work Item %s: %w", workItem, err)
+		}
+		activation := stoppingActivation(&item, requestID)
+		if activation == nil {
+			return nil
+		}
+		activation.Stopping = false
+		if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, item); errors.Is(err, repository.ErrStale) {
+			continue
+		} else if err != nil {
+			return fmt.Errorf("finish stopping Turn request %s: %w", requestID, err)
+		}
+		return nil
+	}
+	return fmt.Errorf("finish stopping Turn request %s: %w", requestID, repository.ErrStale)
+}
+
+// stoppingActivation returns the stopping activation whose Turn request is
+// requestID, if any.
+func stoppingActivation(item *repository.WorkItem, requestID string) *repository.Activation {
+	for attempt := range item.Attempts {
+		for index := range item.Attempts[attempt].Activations {
+			if activation := &item.Attempts[attempt].Activations[index]; activation.Stopping && activation.TurnRequestID == requestID {
+				return activation
+			}
+		}
+	}
+	return nil
+}
+
+// unfinishedTurn reports whether a Turn of the Attempt that a Human Handoff
+// ended is still being stopped (V5 r1 D5).
+func unfinishedTurn(attempt repository.Attempt) bool {
+	return slices.ContainsFunc(attempt.Activations, func(activation repository.Activation) bool { return activation.Stopping })
+}
+
+// releaseRetention cancels the Work Item's scheduled Participant retention
+// as the first effect of an Attempt after the first, so the cancellation
+// takes effect only with the Attempt that committed (V5 r1 D7), before any
+// of its Turns provisions an Agent Session. A Participant whose retained
+// state the platform already collected can never run again: it retires,
+// and the Attempt's activations that would run it, none of which was
+// submitted yet, run its Agent Profile on a new Participant with a fresh
+// Agent Session instead (decision 8 of the V5 tests). A failed cancellation
+// is retried like any effect; one that fails for good hands the Attempt
+// off, from which a resume tries again.
+func (coordinator *Coordinator) releaseRetention(ctx context.Context, workItem string, effect repository.Effect) error {
+	collected, err := coordinator.config.Retention.Reactivate(ctx, workItem)
+	if err != nil {
+		return fmt.Errorf("cancel the Participant retention of Work Item %s: %w", workItem, err)
+	}
+	for range staleRetries {
+		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
+		if err != nil {
+			return fmt.Errorf("read Work Item %s: %w", workItem, err)
+		}
+		attempt := &item.Attempts[effect.Attempt-1]
+		retired := false
+		for index := range item.Participants {
+			participant := &item.Participants[index]
+			if participant.Retired || !slices.Contains(collected, participant.ID) {
+				continue
+			}
+			participant.Retired, retired = true, true
+			profile := participant.Profile
+			for position := range attempt.Activations {
+				activation := &attempt.Activations[position]
+				if activation.State == repository.ActivationEnded || activation.Participant != item.Participants[index].ID {
+					continue
+				}
+				if activation.Capabilities != nil {
+					return fmt.Errorf("%w: activation %s already runs Participant %s, whose retained state the platform collected", errPermanent, activation.ID, activation.Participant)
+				}
+				activation.Participant = participantFor(&item, profile).ID
+			}
+		}
+		if !retired {
+			return nil
+		}
+		if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, item); errors.Is(err, repository.ErrStale) {
+			continue
+		} else if err != nil {
+			return fmt.Errorf("retire the collected Participants of Work Item %s: %w", workItem, err)
+		}
+		return nil
+	}
+	return fmt.Errorf("retire the collected Participants of Work Item %s: %w", workItem, repository.ErrStale)
 }

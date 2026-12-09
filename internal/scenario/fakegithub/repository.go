@@ -51,6 +51,28 @@ func (server *Server) CommitDefaultBranch(user User, files map[string]string) (s
 	return server.push(user, server.defaultBranch, files)
 }
 
+// RemoveDefaultBranchFiles pushes one commit that removes the files at paths
+// from the default branch as user and returns its SHA.
+func (server *Server) RemoveDefaultBranchFiles(user User, paths ...string) (string, error) {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	pusher, err := server.human(user)
+	if err != nil {
+		return "", err
+	}
+	parent := server.branches[server.defaultBranch]
+	snapshot := maps.Clone(server.commits[parent].files)
+	for _, path := range paths {
+		if _, present := snapshot[path]; !present {
+			return "", fmt.Errorf("fakegithub: no file %q on the default branch", path)
+		}
+		delete(snapshot, path)
+	}
+	head := server.recordCommit(parent, snapshot)
+	server.advanceBranch(pusher, server.defaultBranch, head)
+	return head, nil
+}
+
 // PushBranch pushes one commit that writes files onto branch as user and
 // returns its SHA. A new branch starts at the default branch head; an open
 // Pull Request from branch is synchronized to the new head.

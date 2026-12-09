@@ -295,6 +295,21 @@ try {
         if (step === 2 + offset) { if (!text(results[1 + offset].content).includes('SNAPSHOT_VERIFIED')) throw new Error('Reviewer local verification failed'); name = 'omnigrex_submit_review'; args = { operation_id: 'controlled-review', event: 'APPROVE', body: 'Current default snapshot verified locally.', comments: [] }; }
         if (stage && step === 4) { if (result(3).state !== 'APPROVED') throw new Error('native approval failed'); [name, args] = complete('controlled-approval', 'Current default snapshot verified locally.'); }
       }
+    } else if (role === 'DEVELOPER' && prompt.startsWith('Work on Stage ci_fix ')) {
+      // V4: the CI repair Stage continues the Developer's Session with the
+      // failing checks as its triggering event input (carry-over 2): the
+      // ci.failed event of the evaluated head, whose summary names the
+      // failing selected check and its conclusion. It repairs and publishes
+      // to the open Change Proposal, without opening another.
+      const repair = /^- Event ci\.failed from Stage ci at head [0-9a-f]{40}, after outcome failed with the summary (.*)$/m.exec(prompt)?.[1] ?? '';
+      if (!repair.includes('build') || !repair.includes('failure')) throw new Error('missing scoped CI repair context');
+      if (!/- Change Proposal: Pull Request #\d+ at head [0-9a-f]{40}\./.test(prompt)) throw new Error('missing CI repair Change Proposal');
+      if (step === 0) { name = 'bash'; args = { command: "printf 'repaired\\n' >> feature.txt; git add feature.txt; git commit -m 'Repair the failing build'" }; }
+      if (step === 1) { name = 'omnigrex_publish_changes'; args = { operation_id: 'controlled-ci-repair-publish' }; }
+      if (step === 2) {
+        if (!(result(1).head_sha ?? result(1).head)) throw new Error('CI repair publication failed');
+        [name, args] = complete('controlled-ci-repair', 'Repaired the failing build check.');
+      }
     } else if (role === 'DEVELOPER') {
       if (step === 0) { name = 'bash'; args = { command: "printf 'one\\n' > feature.txt; git add feature.txt; git commit -m 'Add first change'; printf 'two\\n' >> feature.txt; git add feature.txt; git commit -m 'Complete change'" }; }
       if (step === 1) { name = 'omnigrex_publish_changes'; args = { operation_id: 'controlled-publish' }; }
@@ -304,6 +319,14 @@ try {
         if (!stage) args.head_sha = result(1).head_sha;
       }
     } else if (role === 'REVIEWER') {
+      // V4: the review Stage of the CI gate's Workflow, ci, gets the CI
+      // result as its triggering event input (carry-over 3): its prompt must
+      // carry the ci.passed event line of the head it reviews. A review
+      // Stage of any other Workflow whose prompt has an event line must
+      // carry that same ci.passed line: no review starts from another event.
+      const ciPassed = /^- Event ci\.passed from Stage ci at head [0-9a-f]{40}, after outcome passed with the summary /m;
+      if (stage && / of Workflow ci for Issue #\d+ /.test(prompt) && !ciPassed.test(prompt)) throw new Error('missing successful CI admission context');
+      if (stage && prompt.includes('\n- Event ') && !ciPassed.test(prompt)) throw new Error('missing successful CI admission context');
       if (step === 0) { name = 'omnigrex_get_check_runs'; args = {}; }
       const ci = head => {
         const evidence = result(0);

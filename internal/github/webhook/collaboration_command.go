@@ -7,9 +7,14 @@ import (
 
 // ParseCollaborationCommand recognizes only an entire first nonblank line in a
 // newly created Issue comment. Everything after that line is exact free-form
-// content, not another executable command. Edits and deletes are inert.
+// content, not another executable command. Edits and deletes are inert, and
+// a trigger command (TriggerCommand) is no collaboration command.
 func ParseCollaborationCommand(event, action, body string) (collaboration.Command, bool) {
 	if event != "issue_comment" || action != "created" {
+		return collaboration.Command{}, false
+	}
+	// A trigger command is the coordinator's (plan section 3.5).
+	if _, trigger := TriggerCommand(body); trigger {
 		return collaboration.Command{}, false
 	}
 	lines := strings.SplitAfter(body, "\n")

@@ -249,6 +249,8 @@ type Agent struct {
 	mutex          sync.Mutex
 	scripts        map[string][][]Intent
 	calls          []Call
+	turns          []Turn
+	checkouts      []string
 	results        []string
 	failures       []error
 	cleanupFailure error
@@ -296,6 +298,29 @@ func (agent *Agent) Calls() []Call {
 	agent.mutex.Lock()
 	defer agent.mutex.Unlock()
 	return slices.Clone(agent.calls)
+}
+
+// Turns returns every Turn the agent was prompted for, with its exact
+// prompt, in order.
+func (agent *Agent) Turns() []Turn {
+	agent.mutex.Lock()
+	defer agent.mutex.Unlock()
+	return slices.Clone(agent.turns)
+}
+
+// Checkouts returns the revision that the workspace of every Turn of Turns
+// checked out, in the same order.
+func (agent *Agent) Checkouts() []string {
+	agent.mutex.Lock()
+	defer agent.mutex.Unlock()
+	return slices.Clone(agent.checkouts)
+}
+
+func (agent *Agent) recordTurn(turn Turn, checkout string) {
+	agent.mutex.Lock()
+	defer agent.mutex.Unlock()
+	agent.turns = append(agent.turns, turn)
+	agent.checkouts = append(agent.checkouts, checkout)
 }
 
 // Results returns the text of the gateway's answer to every call, in the

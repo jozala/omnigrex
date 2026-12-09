@@ -76,6 +76,9 @@ It affects `clarification-round-trip`.
 The legacy coordinator waits for CI inside its review Stage through review admission, and a failed CI returns the Change Proposal to an `implementation` Turn.
 The configurable coordinator gates review with a non-agent `ci` Stage and repairs in a `ci_fix` Stage, as in the legacy-equivalent template.
 This is expected, because a non-agent Stage admits no Turn, so admissions stay comparable apart from the Stage names of entry 4.
+Waiting inside its review Stage, the legacy coordinator shows `omnigrex:reviewing` on the Issue from the Developer's handoff on, beside `omnigrex:waiting-for-ci`, and removes both when CI fails or times out.
+The configurable coordinator shows the review Stage's status label only once the `ci` Stage passed, so the legacy review label's addition belongs at the end of the CI wait, and a review label that only covered a failed or timed-out wait does not exist.
+The CI wait itself, its wait label on the Issue, and the order of the check runs relative to every other change stay compared.
 It affects `ci-pass-then-review`, `ci-fail-repair-limit`, `ci-timeout`, and every scenario that passes CI before a review.
 
 ## 10. Change Proposal left open on closure
@@ -123,3 +126,24 @@ A legacy Developer Turn that addresses requested changes does not reference the 
 The configurable coordinator passes the triggering event payload, which is the changes-requested review, as a Stage input of `review_fix` (Q17), with its source activation and Stage provenance (Q18).
 This is expected, because Stage inputs come from the Definition's fixed source set, while the Profile, Role, and the Issue and Change Proposal inputs stay compared.
 It affects `changes-requested-loop` and `review-limit-exhausted-handoff`.
+
+## 16. CI result as a Turn input
+
+A legacy Developer Turn that repairs CI and a legacy Reviewer Turn admitted after CI do not reference the CI result as an input, so their admissions show only the Issue and the Change Proposal at the evaluated commit.
+The configurable coordinator passes the triggering event of the `ci` Stage's outcome as a Stage input of `ci_fix` and `review` (Q17), with its source activation and Stage provenance (Q18): `ci.failed` with the failing checks, bounded and sanitized, and `ci.passed` with the CI result.
+This is expected, because Stage inputs come from the Definition's fixed source set, while the Profile, Role, and the Issue and Change Proposal inputs stay compared.
+It affects `review-approve`, `ci-pass-then-review`, `ci-fail-repair-limit`, and every scenario that admits a Turn after a CI result.
+
+## 17. CI repair budget per Attempt
+
+The legacy coordinator counts CI repairs per Attempt and resets the count when CI passes after a repair, so a later CI failure may start three more repairs.
+The configurable coordinator bounds `ci_fix` with its `max_activations_per_attempt` budget, which counts every activation of the Attempt with an agent-declared outcome and is never reset (Q11).
+This is intended, because a budget per Attempt bounds every loop of the Definition without hidden state, while the first three repairs and the Human Handoff after them stay compared.
+No baseline transcript shows it, because no baseline scenario passes CI between two CI failures; the scenario `TestTheCIRepairBudgetIsNotResetBySuccess` covers the behavior.
+
+## 18. Change Proposal as a resumed Turn input
+
+A legacy Developer Turn that resumes work after a Human Handoff references the open Change Proposal at its current head as an input, so the resumed admission in `handoff-and-resume` shows the Issue and the Change Proposal.
+The configurable coordinator resumes the interrupted activation in a new Attempt with its Stage's inputs from the Definition (Q12, Q17), and the `development` Stage started by `workflow.started` takes only the Issue.
+This is expected, because Stage inputs come from the Definition's fixed source set, and the resumed agent finds the Change Proposal through its MCP tools, while the Profile, Role, Stage, and Issue input of the resumed admission stay compared.
+It affects `handoff-and-resume`.

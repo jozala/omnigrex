@@ -118,11 +118,12 @@ stages:
         ends_attempt: true
 `
 
-// T3 (guard): a pending activation uses its Stage's budget (Q11): of two
-// events that one outcome emits for a Stage with a budget of 1, the first
-// activates it and the second is refused, so the Work Item moves to Human
-// Handoff in the same change and the pending check never starts.
-func TestAPendingActivationUsesTheBudget(t *testing.T) {
+// T3 (guard), as the V5 queue changed it (Q15, decision 3 of the V5
+// tests): of two events that one outcome emits for a Stage with a budget of
+// 1, the second supersedes the pending activation of the first, which ends
+// dropped without having run and so uses no budget, and the check runs
+// once, for the second event.
+func TestASecondEventSupersedesThePendingActivationOfItsStage(t *testing.T) {
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(budgetPendingWorkflow))
 		scriptProposal(run)
@@ -132,21 +133,20 @@ func TestAPendingActivationUsesTheBudget(t *testing.T) {
 		settle(run)
 
 		item := mustRead(t, read)
-		attempt := wantHandoff(t, item, repository.HandoffLimitExhausted)
-		if stages := admittedStages(run); !slices.Equal(stages, []string{"development"}) {
-			t.Errorf("admitted Stages = %q, want development only: the pending check ended with the handoff", stages)
+		if len(item.Attempts) != 1 || item.Attempts[0].State != repository.AttemptCompleted {
+			t.Fatalf("Attempts = %+v, want one COMPLETED Attempt", item.Attempts)
 		}
-		if len(attempt.Activations) != 2 || attempt.Activations[1].Stage != "check" || attempt.Activations[1].Outcome != "" {
-			t.Fatalf("activations = %+v, want development and one check, never run", attempt.Activations)
+		if stages := admittedStages(run); !slices.Equal(stages, []string{"development", "check"}) {
+			t.Errorf("admitted Stages = %q, want development and one check", stages)
 		}
-		if len(item.Events) != 2 || item.Events[0].Name != "check.first" || item.Events[0].Activation != attempt.Activations[1].ID ||
-			item.Events[1].Name != "check.second" || item.Events[1].Refusal != repository.RefusalBudgetExhausted || item.Events[1].Activation != "" {
-			t.Errorf("events = %+v, want check.first activating the check and check.second refused BUDGET_EXHAUSTED", item.Events)
+		activations := item.Attempts[0].Activations
+		if len(activations) != 3 || activations[1].Dropped != repository.DropSuperseded || activations[1].Outcome != "" || activations[2].Outcome != baseline.OutcomeApproved {
+			t.Fatalf("activations = %+v, want development, the first check superseded, and the second check approved", activations)
 		}
-		if attempt.Handoff.Event != item.Events[1].ID || attempt.Handoff.Activation != attempt.Activations[0].ID {
-			t.Errorf("Handoff = %+v, want it to name check.second and the development activation that emitted it", attempt.Handoff)
+		if len(item.Events) != 2 || item.Events[0].Activation != activations[1].ID || item.Events[1].Activation != activations[2].ID || item.Events[1].Refusal != "" {
+			t.Errorf("events = %+v, want each event activating its check, none refused", item.Events)
 		}
-		wantIssue(t, run, sortedLabels([]string{bindingLabelX, humanHandoffLabel, "work:check-limit"}), 0)
+		wantIssue(t, run, sortedLabels([]string{bindingLabelX, completedLabel}), 0)
 	})
 }
 

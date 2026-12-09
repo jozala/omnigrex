@@ -656,9 +656,16 @@ func configureGitHub(settings config.Config, database *store.Store, logger *slog
 		return nil, fmt.Errorf("configure collaboration credentials: %w", err)
 	}
 	processor := func(consumer webhook.Coordinator) (*webhook.Processor, error) {
+		collaboration := &webhook.IssueCollaboration{Store: database.CoordinatorRepositories().Collaboration, API: api, Credentials: collaborationCredentials}
+		// The configurable coordinator decides which trigger commands are
+		// its own; any other /omnigrex command gets the collaboration
+		// feedback.
+		if triggers, ok := consumer.(webhook.TriggerCommands); ok {
+			collaboration.Triggers = triggers
+		}
 		processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
 			Coordinator:      consumer,
-			Collaboration:    &webhook.IssueCollaboration{Store: database.CoordinatorRepositories().Collaboration, API: api, Credentials: collaborationCredentials},
+			Collaboration:    collaboration,
 			ClaimOwner:       claimOwner,
 			LeaseDuration:    settings.WebhookLeaseDuration,
 			IdlePollInterval: settings.WebhookPollInterval,

@@ -79,13 +79,14 @@ func (coordinator *Coordinator) ApplyPending(context.Context) (bool, error) { re
 
 // Complete implements webhook.Coordinator: it applies one normalized event
 // and then completes its claimed delivery. A binding label added to an Issue
-// is a trigger, and the closure and the reopening of an Issue change its
-// Work Item's lifecycle (Q12); every other event completes its delivery
-// with no other effect. Every effect of a binding and of a lifecycle change
-// is idempotent, so a delivery that is delivered again after an effect,
-// because a failure was returned before its completion, applies once. A
-// binding or lifecycle event that lacks its sender, repository, or Issue
-// identity can never be applied and fails permanently.
+// binds it; the closure and the reopening of an Issue change its Work Item's
+// lifecycle (Q12); a human event may fire a human trigger of the Work Item's
+// Definition or resume it (applyHuman); every other event completes its
+// delivery with no other effect. Every effect of a binding and of a
+// lifecycle change is idempotent, so a delivery that is delivered again
+// after an effect, because a failure was returned before its completion,
+// applies once. A binding or lifecycle event that lacks its sender,
+// repository, or Issue identity can never be applied and fails permanently.
 func (coordinator *Coordinator) Complete(ctx context.Context, claim webhook.Claim, event webhook.NormalizedEvent, _ json.RawMessage) error {
 	switch {
 	case event.WorkflowBinding != nil:
@@ -103,6 +104,16 @@ func (coordinator *Coordinator) Complete(ctx context.Context, claim webhook.Clai
 		where := Repository{ID: event.Repository.ID, Owner: event.Repository.Owner, Name: event.Repository.Name}
 		if err := coordinator.applyIssueState(ctx, where, Issue{ID: event.Issue.ID, Number: event.Issue.Number}); err != nil {
 			return err
+		}
+	default:
+		human, found, err := decodeHumanEvent(event)
+		if err != nil {
+			return webhook.Permanent(err)
+		}
+		if found {
+			if err := coordinator.applyHuman(ctx, human); err != nil {
+				return err
+			}
 		}
 	}
 	if err := coordinator.config.Deliveries.CompleteDelivery(ctx, claim.DeliveryID, claim.ClaimToken); err != nil {
@@ -191,7 +202,7 @@ func (coordinator *Coordinator) bind(ctx context.Context, credential string, eve
 		return err
 	}
 	item = repository.WorkItem{ID: id, Subject: reference, Workflow: event.workflow}
-	started.begin(&item, 0)
+	started.begin(&item, 0, coordinator.config.Now())
 	created, err := coordinator.config.Repositories.WorkItems.Create(ctx, item)
 	if errors.Is(err, repository.ErrExists) {
 		return coordinator.rebind(ctx, credential, event, created)
@@ -212,27 +223,28 @@ type attemptStart struct {
 	stage      definition.Stage
 	profile    string
 	stepBudget stepbudget.Limit
+	// completedLabel and handoffLabel are the COMPLETED and Human Handoff
+	// labels of the GitHub settings the Attempt starts with (V5 r1).
+	completedLabel, handoffLabel string
 }
 
 // begin appends the Attempt to item, which has number Attempts before it,
 // with the activation of the workflow.started Stage in the Participant of
-// its Agent Profile (Q22), new or the Work Item's own, and starts it.
-// before queues the Attempt's first effects ahead of the activation's start.
-func (start attemptStart) begin(item *repository.WorkItem, number int, before ...func(*engine, string)) {
-	participant, found := item.Participant(start.profile)
-	if !found {
-		participant = participantOf(item.ID, start.profile)
-		item.Participants = append(item.Participants, participant)
-	}
+// its Agent Profile (Q22), new or the Work Item's own one that is not
+// retired, and starts it at now. before queues the Attempt's first effects
+// ahead of the activation's start.
+func (start attemptStart) begin(item *repository.WorkItem, number int, now time.Time, before ...func(*engine, string)) {
+	participant := participantFor(item, start.profile)
 	activationID := activationIdentity(item.ID, number+1, 1)
 	item.Attempts = append(item.Attempts, repository.Attempt{
 		Number: number + 1, Definition: start.snapshot.Hash, SourceCommit: start.snapshot.SourceCommit, State: repository.AttemptActive,
+		CompletedLabel: start.completedLabel, HandoffLabel: start.handoffLabel,
 		Activations: []repository.Activation{{
 			ID: activationID, Stage: start.stage.Name(), Trigger: definition.EventWorkflowStarted, State: repository.ActivationPending,
 			Participant: participant.ID, TurnRequestID: activationID,
 		}},
 	})
-	changed := &engine{item: item, attempt: number, definition: start.definition, stepBudget: start.stepBudget}
+	changed := &engine{item: item, attempt: number, definition: start.definition, stepBudget: start.stepBudget, now: now}
 	for _, queue := range before {
 		queue(changed, activationID)
 	}
@@ -282,6 +294,7 @@ func (coordinator *Coordinator) startAttempt(ctx context.Context, credential str
 	}
 	return attemptStart{
 		definition: loaded, snapshot: snapshot, stage: stage, profile: string(profile.Name()), stepBudget: coordinator.config.StepBudget,
+		completedLabel: settings.CompletedLabel, handoffLabel: settings.HumanHandoffLabel,
 	}, "", nil
 }
 
@@ -337,9 +350,9 @@ func (coordinator *Coordinator) rebind(ctx context.Context, credential string, e
 		}
 		next := item.Clone()
 		next.Dormant = false
-		started.begin(&next, len(next.Attempts), func(changed *engine, activation string) {
-			if retained, live := liveRetention(next); live {
-				changed.enqueue(activation, listRelease, 0, effectReleaseParticipants, retained)
+		started.begin(&next, len(next.Attempts), coordinator.config.Now(), func(changed *engine, activation string) {
+			if coordinator.config.Retention != nil {
+				changed.enqueue(activation, listRetention, 0, effectReleaseRetention, "")
 			}
 			changed.enqueue(activation, listRetire, 0, effectRetireRounds, "")
 		})
@@ -440,7 +453,7 @@ func (coordinator *Coordinator) close(ctx context.Context, item *repository.Work
 	if err != nil {
 		return err
 	}
-	changed := &engine{item: item, attempt: latest, definition: restored, stepBudget: coordinator.config.StepBudget}
+	changed := &engine{item: item, attempt: latest, definition: restored, stepBudget: coordinator.config.StepBudget, now: coordinator.config.Now()}
 	if _, active := item.ActiveAttempt(); active {
 		changed.cancel()
 	}
@@ -470,12 +483,12 @@ func provisioned(item repository.WorkItem) bool {
 }
 
 // liveRetention returns the token of the Work Item's Participant retention
-// that a closure scheduled and no later binding cancelled, if any: the ID of
+// that a closure scheduled and no later Attempt cancelled, if any: the ID of
 // its retain_participants effect.
 func liveRetention(item repository.WorkItem) (string, bool) {
 	for index := len(item.Effects) - 1; index >= 0; index-- {
 		switch effect := item.Effects[index]; effect.Kind {
-		case effectReleaseParticipants:
+		case effectReleaseRetention:
 			return "", false
 		case effectRetainParticipants:
 			return effect.ID, true
@@ -484,13 +497,18 @@ func liveRetention(item repository.WorkItem) (string, bool) {
 	return "", false
 }
 
-// participantOf is the one Participant of a Work Item's Workflow for an
-// Agent Profile, with its Agent Session (Q22).
-func participantOf(workItem, profile string) repository.Participant {
+// participantOf is the Participant of a Work Item's Workflow for an Agent
+// Profile, with its Agent Session (Q22): the generation of the Profile's
+// Participants that retired before it, from 0, names a new identity.
+func participantOf(workItem, profile string, generation int) repository.Participant {
+	suffix := ""
+	if generation > 0 {
+		suffix = fmt.Sprintf(":%d", generation)
+	}
 	return repository.Participant{
-		ID:        uuid.NewSHA1(identities, []byte(workItem+":participant:"+profile)).String(),
+		ID:        uuid.NewSHA1(identities, []byte(workItem+":participant:"+profile+suffix)).String(),
 		Profile:   profile,
-		SessionID: uuid.NewSHA1(identities, []byte(workItem+":session:"+profile)).String(),
+		SessionID: uuid.NewSHA1(identities, []byte(workItem+":session:"+profile+suffix)).String(),
 	}
 }
 

@@ -67,6 +67,7 @@ func TestPostgresCoordinatorRepositoriesConform(t *testing.T) {
 	}
 	repositorytest.Run(t, binding)
 	t.Run("ProjectionAndGrants", func(t *testing.T) { repositorytest.RunProjectionAndGrants(t, binding) })
+	t.Run("ChecksEvaluation", func(t *testing.T) { repositorytest.RunChecksEvaluation(t, binding) })
 }
 
 // TestPostgresCoordinatorSaveFencedRechecksTheLeaseInItsTransaction: once
@@ -242,7 +243,7 @@ func coordinatorWorkItem(t *testing.T, repositories repository.Repositories) rep
 	created, err := repositories.WorkItems.Create(t.Context(), repository.WorkItem{
 		ID: "work-item-1", Subject: []byte(`{"integration":"github","issue_id":1001,"repository_id":9123}`), Workflow: "x",
 		Attempts: []repository.Attempt{{
-			Number: 1, Definition: coordinatorSnapshot.Hash, SourceCommit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", State: repository.AttemptActive,
+			Number: 1, Definition: coordinatorSnapshot.Hash, SourceCommit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", State: repository.AttemptActive, CompletedLabel: "omnigrex:completed", HandoffLabel: "omnigrex:human-handoff",
 			Activations: []repository.Activation{{
 				ID: "activation-1", Stage: "development", Trigger: "workflow.started", State: repository.ActivationActive,
 				Participant: "participant-developer", TurnRequestID: "turn-request-1",

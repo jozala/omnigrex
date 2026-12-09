@@ -240,6 +240,24 @@ On the configurable coordinator, a Turn that fenced recovery stopped, after its 
 The scenario `TestARecoveredTurnHandsOffTurnFailed` (`internal/scenario/configurabletarget`) pins that rule on the memory and PostgreSQL targets.
 `post-publication-cleanup` and `lost-terminal-mutation-response` do not end in a Human Handoff, so V3 does not move them either; they stay with the rest of the recovery matrix until V7.
 
+## V4: the CI gate in the gates
+
+Phase-two V4 restores the CI assertions that F1b removed (V4 carry-over 5), on the configurable coordinator, wherever the gate can express them.
+The main loop's Issue is bound to `piGateCIWorkflow`, the review chain behind the `github_checks` Stage `ci`, which reads the gate GitHub's `build` status through the coordinator's own CI reads (`DiscoverRequiredCI`, `ObserveCI`, and `VerifyCITarget` of `workflowQualificationGitHub`, whose `ciState` the gate sets).
+The new W subtest `ci-repair` runs the legacy W `ci-repair` path on the same Workflow.
+`agent/pi/qualification/turn.mjs` gained a `ci_fix` branch for the Developer's CI repair Stage, and its review Stage checks its CI result input.
+
+| Legacy assertion | Where it is asserted |
+| --- | --- |
+| Pending CI does not admit the Reviewer and allocates no runtime work; deferred admission resumes | W main, `requireCIWaitAdmitsNothing` after three polls of the pending build, then `pollCI` after the build passed, which requests the Reviewer's Turn |
+| Failed CI routes back to Developing without creating a Reviewer or an active Turn | W `ci-repair`: after the failed build the only new Turn request is the Developer's CI repair, the Work Item has no Reviewer Participant, and the execution worker has no other work |
+| CI repair Turn in the same Participant and Session with purpose `CI_REPAIR` | W `ci-repair`: the `ci_fix` Turn's Participant and Session are the development Turn's (Q22); the purpose is the Stage name `ci_fix` (DIVERGENCES entry 4) |
+| CI repair succeeds, then review completes to PRReady | W `ci-repair`: the repair publishes to the one Change Proposal, the repaired build passes, and the Reviewer's `approved` completes the Attempt |
+| The Reviewer prompt carries the actual successful admission context (`review_start`, `completed_ci`, `terminal_success`) | W main and `ci-repair`: the review Stage's prompt carries the `ci.passed` event input of `ci` at the reviewed head, which `turn.mjs` requires (DIVERGENCES entry 16) |
+| The CI repair prompt carries the scoped repair context (`ci_repair.repair_usage`, `release_reason=failed_ci`, available PR context) | W `ci-repair`: the `ci_fix` branch of `turn.mjs` requires the `ci.failed` event input of `ci` naming the failing `build` check and its conclusion, and the Change Proposal input; the repair usage has no prompt counterpart, because budgets are per Attempt (DIVERGENCES entry 17) |
+| CI repair usage is 1 during repair and resets to 0 after a successful repair | Not in the gates: the scenario `TestTheCIRepairBudgetIsNotResetBySuccess` (`internal/scenario/configurabletarget`) pins the per-Attempt budget that replaces it (DIVERGENCES entry 17) |
+| Reviewer CI read exercised exactly once | W main (`reviewerCIReads`), unchanged: the coordinator's own CI reads happen before the Reviewer's Turn |
+
 ## V6: the clarification paths on the configurable coordinator
 
 Phase-two plan section 6.6: V6 moves the W `clarification` and `clarification-large-history` gates and the R mode `clarification-restart` from the test-only coordinator to the configurable coordinator (`pi_gate_clarification_integration_test.go`).
