@@ -360,6 +360,16 @@ func (g *workflowQualificationGitHub) CanDecideWorkItem(_ context.Context, crede
 	return login == piGateMaintainer && actorID == piGateMaintainerID, nil
 }
 
+func (g *workflowQualificationGitHub) RepositoryRole(_ context.Context, credential, _, _, login string, actorID int64) (string, error) {
+	if credential != "developer-token" {
+		return "", errors.New("wrong permission authority")
+	}
+	if login == piGateMaintainer && actorID == piGateMaintainerID {
+		return githubapi.RoleMaintain, nil
+	}
+	return githubapi.RoleNone, nil
+}
+
 func (g *workflowQualificationGitHub) ListIssueLabels(_ context.Context, credential, _, _ string, issue int) ([]githubapi.Label, error) {
 	if credential != "developer-token" || int64(issue) != g.issueNumber {
 		return nil, errors.New("wrong label authority or Issue")
