@@ -57,8 +57,12 @@ type Round struct {
 	Questions           []Question           `json:"questions"`
 	Resolutions         []Resolution         `json:"resolutions,omitempty"`
 	SupersededBy        string               `json:"superseded_by,omitempty"`
-	Published           bool                 `json:"published"`
-	Source              *Source              `json:"source,omitempty"`
+	// Retired records that the round was asked in an earlier Attempt of
+	// the Work Item: it is never current or answerable again, and its
+	// question identities bind no later round (Retire).
+	Retired   bool    `json:"retired,omitempty"`
+	Published bool    `json:"published"`
+	Source    *Source `json:"source,omitempty"`
 }
 
 // HasResolutionEffect proves this operation's complete requested interpretation,
@@ -209,9 +213,10 @@ func (s *State) Request(id, participant, turn, head string, questions []Question
 		seen[q.ID] = true
 		// A stable question identity of the Participant must never acquire
 		// materially different content. Each Participant names its own
-		// questions, so another Participant's identity is no constraint.
+		// questions, so another Participant's identity is no constraint,
+		// and neither is a retired round's.
 		for _, r := range s.Rounds {
-			if r.ParticipantID != participant {
+			if r.ParticipantID != participant || r.Retired {
 				continue
 			}
 			for _, old := range r.Questions {
@@ -266,7 +271,7 @@ func (s *State) Request(id, participant, turn, head string, questions []Question
 // supersedes another's.
 func (s *State) current(participant string) string {
 	for i := len(s.Rounds) - 1; i >= 0; i-- {
-		if r := s.Rounds[i]; r.ParticipantID == participant && r.Published && r.SupersededBy == "" {
+		if r := s.Rounds[i]; r.ParticipantID == participant && r.Published && r.SupersededBy == "" && !r.Retired {
 			return r.ID
 		}
 	}
@@ -360,6 +365,9 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 		if found.SupersededBy != "" {
 			return reject("That round has been replaced. Please use the short reference in the latest questions.")
 		}
+		if found.Retired {
+			return reject("That round belongs to an earlier run of this Work Item, which ended. Please use the short reference in the latest questions.")
+		}
 		roundID, participant = found.ID, found.ParticipantID
 	case "amend":
 		var found *Input
@@ -410,8 +418,24 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 // other than running is current, so an answer to it would be queued.
 func (s *State) answerableElsewhere(running string) bool {
 	return slices.ContainsFunc(s.Rounds, func(round Round) bool {
-		return round.ParticipantID != running && round.Published && !round.PublicationFailed && round.SupersededBy == ""
+		return round.ParticipantID != running && round.Published && !round.PublicationFailed && round.SupersededBy == "" && !round.Retired
 	})
+}
+
+// Retire retires every round of the collaboration when the Work Item starts
+// a new Attempt after an earlier one ended: the earlier Attempt's questions
+// end with it, so no round of it is current or answerable any more, and a
+// Participant of the new Attempt asks afresh, with question identities of
+// its own. The rounds keep their history. It reports whether it retired any
+// round.
+func (s *State) Retire() bool {
+	retired := false
+	for index := range s.Rounds {
+		if !s.Rounds[index].Retired {
+			s.Rounds[index].Retired, retired = true, true
+		}
+	}
+	return retired
 }
 
 func (s *State) Pending(participant string) bool {

@@ -31,6 +31,10 @@ func (collaborations coordinatorCollaboration) Open(ctx context.Context, workIte
 	return collaborations.OpenWorkItemCollaboration(ctx, workItemOwner(workItem), WorkItemIssue(issue))
 }
 
+func (collaborations coordinatorCollaboration) Retire(ctx context.Context, workItem string) error {
+	return portError(collaborations.RetireCollaborationRounds(ctx, workItem))
+}
+
 func (collaborations coordinatorCollaboration) Get(ctx context.Context, workItem string) (collaboration.State, error) {
 	return collaborations.GetCollaboration(ctx, workItem)
 }

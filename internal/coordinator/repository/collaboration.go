@@ -44,6 +44,12 @@ type Collaboration interface {
 	// Get reads the Work Item's collaboration; a Work Item without one has
 	// the empty state.
 	Get(ctx context.Context, workItem string) (collaboration.State, error)
+	// Retire retires every clarification round of the Work Item's
+	// collaboration (collaboration.State.Retire) before a new Attempt of the
+	// Work Item starts, so that its Participants ask afresh. A Work Item
+	// without collaboration, or whose rounds are all retired, changes
+	// nothing.
+	Retire(ctx context.Context, workItem string) error
 	// Prepare freezes the human input batch of one Turn of the Participant
 	// before its prompt is rendered and returns the Turn's bounded
 	// collaboration projection (collaboration.State.Project), with the

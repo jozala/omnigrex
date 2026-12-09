@@ -80,6 +80,21 @@ func (collaborations collaborations) read(workItem string) (collaboration.State,
 	return cloneState(stored.state), true
 }
 
+func (collaborations collaborations) Retire(_ context.Context, workItem string) error {
+	collaborations.store.mutex.Lock()
+	defer collaborations.store.mutex.Unlock()
+	stored, found := collaborations.store.collaborations[workItem]
+	if !found {
+		return nil
+	}
+	next := *stored
+	next.state = cloneState(stored.state)
+	if next.state.Retire() {
+		collaborations.store.collaborations[workItem] = &next
+	}
+	return nil
+}
+
 func (collaborations collaborations) Open(_ context.Context, workItem string, issue repository.CollaborationIssue) error {
 	if workItem == "" || issue.RepositoryID <= 0 || issue.IssueID <= 0 || issue.IssueNumber <= 0 {
 		return collaboration.ErrInvalid

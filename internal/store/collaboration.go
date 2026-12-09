@@ -130,6 +130,28 @@ func (s *Store) readCollaboration(ctx context.Context, ownerID string) (collabor
 	return state, err
 }
 
+// RetireCollaborationRounds retires every clarification round of the
+// owner's collaboration (collaboration.State.Retire). An owner without
+// collaboration, or whose rounds are all retired, changes nothing.
+func (s *Store) RetireCollaborationRounds(ctx context.Context, ownerID string) error {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	state, err := readCollaborationTx(ctx, tx, ownerID)
+	if err != nil {
+		return err
+	}
+	if !state.Retire() {
+		return tx.Commit(ctx)
+	}
+	if err := saveCollaborationTx(ctx, tx, ownerID, state); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 // updateCollaboration applies one change to the owner's open collaboration
 // in its own transaction.
 func (s *Store) updateCollaboration(ctx context.Context, ownerID string, change func(*collaboration.State) error) error {
