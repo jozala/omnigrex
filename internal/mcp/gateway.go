@@ -994,14 +994,17 @@ func (gateway *Gateway) callMutation(response http.ResponseWriter, request *http
 				return
 			}
 		}
-		if len(reservation.Result) == 0 || !json.Valid(reservation.Result) {
+		// The recorded result is returned in the canonical form in which
+		// the first call returned it, whatever form the ledger stores.
+		cached, err := CanonicalJSON(reservation.Result)
+		if len(reservation.Result) == 0 || err != nil {
 			finishCall(true)
 			writeToolError(response, id, "cached mutation result is unavailable")
 			return
 		}
 		toolSucceeded(operationContext)
 		finishCall(true)
-		writeToolResult(response, id, reservation.Result)
+		writeToolResult(response, id, cached)
 		return
 	case MutationFailed:
 		if reservation.Provenance != current {
