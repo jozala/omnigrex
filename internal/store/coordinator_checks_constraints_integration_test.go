@@ -5,10 +5,9 @@ package store_test
 // Phase-two slice V4, review fix round 2 (integrity review round 2 nits):
 // the PostgreSQL CHECKs of a github_checks activation's evaluation state
 // hold whatever writes the row, beside the repository's own validation:
-// both refs or neither, each non-empty (checks_refs_check), frozen required
-// checks only as a JSON array (checks_required_check), and no evaluation
-// state at all on an activation of an agent Stage (the agent-NULL clause of
-// checks_check).
+// frozen required checks only as a JSON array (checks_required_check), and
+// no evaluation state at all on an activation of an agent Stage (the
+// agent-NULL clause of checks_check).
 
 import (
 	"errors"
@@ -32,17 +31,6 @@ func TestPostgresChecksEvaluationConstraints(t *testing.T) {
 		{"a test merge on an agent activation", developmentActivationID, `checks_test_merge = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'`, "coordinator_activations_checks_check"},
 		{"required checks on an agent activation", developmentActivationID, `checks_required = '[]'::jsonb`, "coordinator_activations_checks_check"},
 	}, `checks_required = '[]'::jsonb`)
-}
-
-// The per-activation refs of a checks evaluation, which decision D2 may
-// drop with their columns; this test goes with them.
-func TestPostgresChecksRefsConstraints(t *testing.T) {
-	wantViolations(t, []constraintCase{
-		{"a head ref without a base ref", checksActivationID, `checks_head_ref = 'omnigrex/issue-1', checks_base_ref = NULL`, "coordinator_activations_checks_refs_check"},
-		{"a base ref without a head ref", checksActivationID, `checks_head_ref = NULL, checks_base_ref = 'main'`, "coordinator_activations_checks_refs_check"},
-		{"empty refs", checksActivationID, `checks_head_ref = '', checks_base_ref = ''`, "coordinator_activations_checks_refs_check"},
-		{"refs on an agent activation", developmentActivationID, `checks_head_ref = 'omnigrex/issue-1', checks_base_ref = 'main'`, "coordinator_activations_checks_check"},
-	}, `checks_head_ref = 'omnigrex/issue-1', checks_base_ref = 'main'`)
 }
 
 // wantViolations stores repositorytest.StoreChecksActivation and requires

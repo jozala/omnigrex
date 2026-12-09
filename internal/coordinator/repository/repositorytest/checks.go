@@ -234,7 +234,6 @@ func RunChecksEvaluation(t *testing.T, binding Binding) {
 		})
 	}
 	runChecksRecord(t, binding)
-	runChecksRefs(t, binding)
 	t.Run("CreateRejectsAChecksActivationWithAParticipant", func(t *testing.T) {
 		repositories := open(t)
 		item := withChecksActivation(withAttempt(repositories, t, create(t, repositories, "work-item-1"), repository.AttemptActive))
