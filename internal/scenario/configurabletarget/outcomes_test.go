@@ -13,7 +13,9 @@ package configurabletarget_test
 // is not projected COMPLETED, and a repeated binding label starts no Turn.
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"sync"
@@ -40,6 +42,52 @@ type recordedWorkItems struct {
 	mutex   sync.Mutex
 	created []string
 	fences  []execution.TurnAuthority
+	// checks counts the outcomes of github_checks activations that Saves
+	// recorded.
+	checks int
+	// corrupted, when set, is the Change Proposal association every read
+	// returns, as a stored association damaged outside the repository; a
+	// Save that keeps it keeps the stored one.
+	corrupted json.RawMessage
+}
+
+// corrupt makes the stored Change Proposal association read as raw.
+func (items *recordedWorkItems) corrupt(raw json.RawMessage) {
+	items.mutex.Lock()
+	items.corrupted = bytes.Clone(raw)
+	items.mutex.Unlock()
+}
+
+// corruption returns the corrupted association, or nil.
+func (items *recordedWorkItems) corruption() json.RawMessage {
+	items.mutex.Lock()
+	defer items.mutex.Unlock()
+	return items.corrupted
+}
+
+// readAs returns item as reads return it: with the corrupted association,
+// if any.
+func (items *recordedWorkItems) readAs(item repository.WorkItem, err error) (repository.WorkItem, error) {
+	if corrupted := items.corruption(); err == nil && corrupted != nil {
+		item.ChangeProposal = bytes.Clone(corrupted)
+	}
+	return item, err
+}
+
+// writeAs returns item as the memory repository stores it: a corrupted
+// association it kept is the stored one.
+func (items *recordedWorkItems) writeAs(ctx context.Context, item repository.WorkItem) repository.WorkItem {
+	if corrupted := items.corruption(); corrupted != nil && bytes.Equal(item.ChangeProposal, corrupted) {
+		if stored, err := items.WorkItems.Get(ctx, item.ID); err == nil {
+			item = item.Clone()
+			item.ChangeProposal = stored.ChangeProposal
+		}
+	}
+	return item
+}
+
+func (items *recordedWorkItems) Get(ctx context.Context, id string) (repository.WorkItem, error) {
+	return items.readAs(items.WorkItems.Get(ctx, id))
 }
 
 func (items *recordedWorkItems) Create(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {
@@ -56,7 +104,53 @@ func (items *recordedWorkItems) Save(ctx context.Context, item repository.WorkIt
 	if items.declares(ctx, item) {
 		items.t.Errorf("an unfenced Save recorded a declaration on Work Item %s; only the declaring execution's fenced write may (C2)", item.ID)
 	}
-	return items.WorkItems.Save(ctx, item)
+	items.recordsChecksOutcomes(ctx, item)
+	return items.readAs(items.WorkItems.Save(ctx, items.writeAs(ctx, item)))
+}
+
+// recordsChecksOutcomes checks the outcomes of github_checks activations
+// that item records and the stored Work Item lacks (V4 round 1, N4). Such
+// an outcome is no declaration: the coordinator decides it from its own read
+// of the checks, with no Turn whose execution could fence the write (Q10).
+// It is recorded instead under the claim of the activation's poll, which
+// the stored activation holds, with the checks operation of the activation.
+func (items *recordedWorkItems) recordsChecksOutcomes(ctx context.Context, item repository.WorkItem) {
+	stored, err := items.WorkItems.Get(ctx, item.ID)
+	if err != nil {
+		return
+	}
+	held := map[string]*repository.ChecksEvaluation{}
+	recorded := map[string]bool{}
+	for _, attempt := range stored.Attempts {
+		for _, activation := range attempt.Activations {
+			held[activation.ID], recorded[activation.ID] = activation.Checks, activation.Outcome != ""
+		}
+	}
+	for _, attempt := range item.Attempts {
+		for _, activation := range attempt.Activations {
+			if activation.Checks == nil || activation.Outcome == "" || recorded[activation.ID] {
+				continue
+			}
+			items.mutex.Lock()
+			items.checks++
+			items.mutex.Unlock()
+			if activation.OutcomeOperation != "checks-"+activation.ID {
+				items.t.Errorf("the outcome %s of github_checks activation %s was recorded under operation %q, want checks-%s",
+					activation.Outcome, activation.ID, activation.OutcomeOperation, activation.ID)
+			}
+			if claim := held[activation.ID]; claim == nil || claim.ClaimedUntil.IsZero() {
+				items.t.Errorf("the outcome %s of github_checks activation %s was recorded without the claim of its poll", activation.Outcome, activation.ID)
+			}
+		}
+	}
+}
+
+// checksOutcomes returns how many outcomes of github_checks activations
+// Saves recorded.
+func (items *recordedWorkItems) checksOutcomes() int {
+	items.mutex.Lock()
+	defer items.mutex.Unlock()
+	return items.checks
 }
 
 func (items *recordedWorkItems) SaveFenced(ctx context.Context, item repository.WorkItem, fence execution.AuthorityFence) (repository.WorkItem, error) {
@@ -65,11 +159,12 @@ func (items *recordedWorkItems) SaveFenced(ctx context.Context, item repository.
 		items.fences = append(items.fences, fence.Authority())
 		items.mutex.Unlock()
 	}
-	return items.WorkItems.SaveFenced(ctx, item, fence)
+	return items.readAs(items.WorkItems.SaveFenced(ctx, items.writeAs(ctx, item), fence))
 }
 
 // declares reports whether item records a declaration that the stored Work
-// Item lacks.
+// Item lacks. The outcome of a github_checks activation is no declaration;
+// recordsChecksOutcomes checks how it is recorded.
 func (items *recordedWorkItems) declares(ctx context.Context, item repository.WorkItem) bool {
 	stored, err := items.WorkItems.Get(ctx, item.ID)
 	if err != nil {
@@ -83,7 +178,7 @@ func (items *recordedWorkItems) declares(ctx context.Context, item repository.Wo
 	}
 	for _, attempt := range item.Attempts {
 		for _, activation := range attempt.Activations {
-			if activation.Outcome != "" && !recorded[activation.ID] {
+			if activation.Outcome != "" && activation.Checks == nil && !recorded[activation.ID] {
 				return true
 			}
 		}

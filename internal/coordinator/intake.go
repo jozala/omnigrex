@@ -206,7 +206,7 @@ func (coordinator *Coordinator) bind(ctx context.Context, credential string, eve
 		}},
 		Participants: []repository.Participant{participant},
 	}
-	(&engine{item: &item, attempt: 0, definition: loaded, stepBudget: coordinator.config.StepBudget}).start(0)
+	(&engine{item: &item, attempt: 0, definition: loaded, stepBudget: coordinator.config.StepBudget, now: coordinator.config.Now()}).start(0)
 	created, err := coordinator.config.Repositories.WorkItems.Create(ctx, item)
 	if errors.Is(err, repository.ErrExists) {
 		return coordinator.rebind(ctx, credential, event, created)

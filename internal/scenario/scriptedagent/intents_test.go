@@ -220,3 +220,16 @@ func TestQueueAcceptsHooksAsNonTerminalIntentsWithAnAction(t *testing.T) {
 		}
 	}
 }
+
+// The agent records every prompted Turn, so a scenario can check what a
+// Turn was given, such as the failing checks of a CI repair (V4).
+func TestAgentRecordsThePromptedTurns(t *testing.T) {
+	prompt := "Work on Stage ci_fix.\n- event ci.failed"
+	scripted, _, err := promptWith(t, (&commentBinding{}).bind, prompt, scriptedagent.Finish("published", "Fixed."))
+	if err != nil {
+		t.Fatalf("Prompt() error = %v", err)
+	}
+	if got := scripted.Turns(); len(got) != 1 || got[0] != (scriptedagent.Turn{Profile: "developer", Prompt: prompt}) {
+		t.Errorf("Turns() = %+v, want the one prompted Turn", got)
+	}
+}

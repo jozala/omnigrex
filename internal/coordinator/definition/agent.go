@@ -35,7 +35,8 @@ func init() {
 			}
 		},
 		required: []string{"profile"},
-		configure: func(stage *Stage, members map[string]any) {
+		budgeted: true,
+		configure: func(stage *Stage, members map[string]any) error {
 			stage.profile = members["profile"].(string)
 			if instructions, present := members["instructions"]; present {
 				stage.instructions = instructions.(string)
@@ -46,6 +47,7 @@ func init() {
 					stage.inputs = append(stage.inputs, input.(string))
 				}
 			}
+			return nil
 		},
 		validate: func(stage Stage) error {
 			if !utf8.ValidString(stage.instructions) {

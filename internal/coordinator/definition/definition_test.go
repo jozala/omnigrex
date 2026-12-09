@@ -274,14 +274,14 @@ func TestParseAcceptsOptionalStageFields(t *testing.T) {
 	}
 }
 
-// V3 and V6 register only what V1, V2, V3, and V6 implement (plan section
+// V4 and V6 register only what V1 to V4 and V6 implement (plan section
 // 6.5): the first actions, the review kinds review_approved and
-// review_changes_requested, and V6's needs_human_input outcome kind
-// (v6_test.go).
-func TestRegistriesHoldOnlyWhatV3AndV6Implement(t *testing.T) {
+// review_changes_requested, the Stage kind github_checks, and V6's
+// needs_human_input outcome kind (v6_test.go).
+func TestRegistriesHoldOnlyWhatV4AndV6Implement(t *testing.T) {
 	got := definition.Registered()
 	want := definition.Registries{
-		StageKinds:   []string{"agent"},
+		StageKinds:   []string{"agent", "github_checks"},
 		Triggers:     []string{"omnigrex_event"},
 		OutcomeKinds: []string{"change_proposal_published", "needs_human_input", "review_approved", "review_changes_requested"},
 		Actions:      []string{"github_comment", "github_label_add", "github_label_remove", "omnigrex_event"},

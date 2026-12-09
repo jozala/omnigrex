@@ -90,7 +90,11 @@ func ValidateSnapshot(snapshot DefinitionSnapshot) error {
 //
 // ChangeProposal is the integration's reference to the Work Item's one
 // active Change Proposal (Q20), a JSON object the repository stores without
-// interpreting, like Subject; nil before the Work Item has one. Events are
+// interpreting, like Subject; nil before the Work Item has one. Only its
+// members head_ref, base_ref, and base_repository_id, the refs the
+// Change Proposal was published with (decision D2), are checked: once
+// recorded, they never change and are never dropped while the association
+// keeps its pull_request_id; another Change Proposal records its own. Events are
 // the events its Stages emitted, in emission order (plan section 3.4),
 // Waits the waits of its activations for human answers, in the order they
 // began (decision 0055), Effects its ordered effect queue (Q14), and
@@ -165,11 +169,25 @@ const (
 	// HandoffMutationsUnreconciled is a Turn whose recovery could not
 	// reconcile its mutations.
 	HandoffMutationsUnreconciled HandoffCause = "MUTATIONS_UNRECONCILED"
+	// HandoffChecksTimedOut hands off a github_checks activation whose
+	// deadline passed when its Stage defines no timed_out outcome (Q10, Q12).
+	HandoffChecksTimedOut HandoffCause = "CHECKS_TIMED_OUT"
+	// HandoffChangeProposalChanged hands off a github_checks activation
+	// whose Change Proposal is no longer the one it started evaluating: it
+	// was replaced, closed, merged, or moved to another base repository, or
+	// its head or base branch changed (Q10, decision D1).
+	HandoffChangeProposalChanged HandoffCause = "CHANGE_PROPOSAL_CHANGED"
+	// HandoffChecksUnreadable hands off a github_checks activation whose
+	// checks the coordinator can never read: its Stage is missing from the
+	// Attempt's Definition snapshot, or the Work Item's Subject or Change
+	// Proposal reference does not decode (Q10).
+	HandoffChecksUnreadable HandoffCause = "CHECKS_UNREADABLE"
 )
 
 var handoffCauses = []HandoffCause{
 	HandoffLimitExhausted, HandoffEffectFailed, HandoffNoOutcome, HandoffStepBudgetExhausted,
-	HandoffPromptFailed, HandoffTurnFailed, HandoffMutationsUnreconciled,
+	HandoffPromptFailed, HandoffTurnFailed, HandoffMutationsUnreconciled, HandoffChecksTimedOut,
+	HandoffChangeProposalChanged, HandoffChecksUnreadable,
 }
 
 // MaxHandoffDetail bounds a Handoff's Detail, in characters.
@@ -253,7 +271,47 @@ type Activation struct {
 	Capabilities            []string
 	ReviewWatermark         int64
 	ReviewWatermarkProposal int64
-	Settling                bool
+	// Checks is the evaluation state of a github_checks activation, nil for
+	// an activation of an agent Stage. Such an activation runs no Turn: it
+	// has no Participant, no Turn request, and no Turn grant (Q15, Q22).
+	Checks   *ChecksEvaluation
+	Settling bool
+}
+
+// ChecksEvaluation is the state of a github_checks activation (Q10): the
+// Change Proposal head it evaluates; when the evaluation of that head
+// started, which anchors the registration grace and restarts when the head,
+// its base commit, or its test merge commit moves; the activation's absolute
+// deadline, kept when the head moves; when the next read of the checks is
+// due; and until when a poll in progress holds its claim. Started is never
+// after Deadline, and the evaluation of an ended activation never changes.
+//
+// BaseSHA and TestMerge are the base and test merge commits of the head's
+// last verified mapping, "" before one. RequiredFrozen reports that the evaluation froze the checks its base
+// branch requires, Required, at its first fully available read of them;
+// once frozen they never change.
+type ChecksEvaluation struct {
+	Head                                      string
+	BaseSHA, TestMerge                        string
+	RequiredFrozen                            bool
+	Required                                  []RequiredCheck
+	Started, Deadline, NextPoll, ClaimedUntil time.Time
+}
+
+// RequiredCheck is one check that the Change Proposal's base branch required
+// when a checks evaluation froze them: the check run name or commit status
+// context, the GitHub App that must produce it, or 0 for any, the rule that
+// requires it, branch protection or a ruleset with its ID, and the source,
+// check run or commit status, the rule restricts it to, if any.
+type RequiredCheck struct {
+	Context, Source, SourceType string
+	AppID, RulesetID            int64
+}
+
+// PollDue reports whether the checks of an evaluation are due for a read at
+// now: its next poll is due and no poll holds its claim.
+func (checks ChecksEvaluation) PollDue(now time.Time) bool {
+	return !checks.NextPoll.After(now) && !checks.ClaimedUntil.After(now)
 }
 
 // Wait is one wait of an activation for a human answer (decision 0055): the
@@ -490,7 +548,8 @@ func (item WorkItem) ActiveAttempt() (*Attempt, bool) {
 // Running is the Participant of the Attempt's ACTIVE activation, "" between
 // activations. Input for it, a steer, an answer to its round, or an
 // amendment of its input, is queued only while that activation can still
-// read it: it waits for human input, or its Stage, read from the Attempt's
+// read it: it runs an agent, not the CI checks of a github_checks Stage,
+// and it waits for human input, or its Stage, read from the Attempt's
 // Definition, defines an outcome that waits for human input, it recorded no
 // outcome but a waiting one, and its Turn did not end unsettled
 // (Activation.Settling). Otherwise Refusal tells the human why nothing was
@@ -510,6 +569,7 @@ const (
 	refusalCannotPause        = "Not queued: the current Stage cannot pause for human input, so its agent would finish without reading this. Please send it again once a Stage that can wait for input runs."
 	refusalDeclared           = "Not queued: the current Stage already declared its outcome, so its agent will not read this. Please send it again once the next Stage starts."
 	refusalSettling           = "Not queued: the current Stage's agent already ended its Turn and the Stage is finishing, so its agent will not read this. Please send it again once work resumes."
+	refusalWaitingForCI       = "Not queued: the current Stage waits for the CI checks of the Change Proposal and runs no agent, so no agent would read this. Please send it again once the next Stage starts."
 )
 
 // HumanInputRoute returns how the Work Item's ACTIVE Attempt admits human
@@ -530,6 +590,8 @@ func (item WorkItem) HumanInputRoute(restored definition.Definition) HumanInputR
 		}
 		stage, found := restored.Stage(activation.Stage)
 		switch {
+		case activation.Checks != nil:
+			route.Refusal = refusalWaitingForCI
 		case !found || !canPause(stage):
 			route.Refusal = refusalCannotPause
 		case activation.Outcome != "" && !slices.ContainsFunc(stage.Outcomes(), func(outcome definition.Outcome) bool {
@@ -611,9 +673,9 @@ func (item WorkItem) HandedOff(effect Effect) bool {
 	return handoff != nil && handoff.Effect == effect.ID
 }
 
-// DueAt returns when the Work Item is due at now, the earlier of when its
-// next effect and its projection job are due, if either is (EffectDue,
-// Projection.Due).
+// DueAt returns when the Work Item is due at now, the earliest of when its
+// next effect, its projection job, and the next checks poll of its active
+// activation are due, if any is (EffectDue, Projection.Due, ChecksDue).
 func (item WorkItem) DueAt(now time.Time) (time.Time, bool) {
 	var due []time.Time
 	if item.EffectDue(now) {
@@ -623,10 +685,38 @@ func (item WorkItem) DueAt(now time.Time) (time.Time, bool) {
 	if item.Projection.Due(now) {
 		due = append(due, item.Projection.NotBefore)
 	}
+	if checks, found := item.ChecksDue(now); found {
+		due = append(due, checks.NextPoll)
+	}
 	if len(due) == 0 {
 		return time.Time{}, false
 	}
 	return slices.MinFunc(due, time.Time.Compare), true
+}
+
+// ActiveChecks returns the active github_checks activation of the Work
+// Item's active Attempt, if any.
+func (item WorkItem) ActiveChecks() (*Activation, bool) {
+	attempt, found := item.ActiveAttempt()
+	if !found {
+		return nil, false
+	}
+	for index := range attempt.Activations {
+		if activation := &attempt.Activations[index]; activation.State == ActivationActive && activation.Checks != nil {
+			return activation, true
+		}
+	}
+	return nil, false
+}
+
+// ChecksDue returns the evaluation of the active github_checks activation of
+// the Work Item's active Attempt when its poll is due at now.
+func (item WorkItem) ChecksDue(now time.Time) (ChecksEvaluation, bool) {
+	activation, found := item.ActiveChecks()
+	if !found || !activation.Checks.PollDue(now) {
+		return ChecksEvaluation{}, false
+	}
+	return *activation.Checks, true
 }
 
 // Clone returns a deep copy of item.
@@ -647,7 +737,13 @@ func (item WorkItem) Clone() WorkItem {
 		attempt := &item.Attempts[index]
 		attempt.Activations = slices.Clone(attempt.Activations)
 		for position := range attempt.Activations {
-			attempt.Activations[position].Capabilities = slices.Clone(attempt.Activations[position].Capabilities)
+			activation := &attempt.Activations[position]
+			activation.Capabilities = slices.Clone(activation.Capabilities)
+			if activation.Checks != nil {
+				checks := *activation.Checks
+				checks.Required = slices.Clone(checks.Required)
+				activation.Checks = &checks
+			}
 		}
 		if attempt.Handoff != nil {
 			handoff := *attempt.Handoff
@@ -674,6 +770,9 @@ func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) 
 	}
 	if len(next.ChangeProposal) != 0 && !jsonObject(next.ChangeProposal) {
 		return invalid("the Change Proposal association is not a JSON object")
+	}
+	if stored != nil && !keepsChangeProposalRefs(stored.ChangeProposal, next.ChangeProposal) {
+		return invalid("the recorded refs of the Change Proposal association never change")
 	}
 	if err := validateParticipants(stored, next); err != nil {
 		return err
@@ -768,6 +867,9 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 			if err := validateDeclaration(activation); err != nil {
 				return err
 			}
+			if err := validateChecks(activation); err != nil {
+				return err
+			}
 			if activation.Capabilities == nil && (activation.ReviewWatermark != 0 || activation.ReviewWatermarkProposal != 0) ||
 				activation.ReviewWatermark < 0 || activation.ReviewWatermarkProposal < 0 {
 				return invalid("an activation records its review watermark with its Turn grant")
@@ -829,6 +931,15 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 		if current.ID != previous.ID || current.Stage != previous.Stage || current.Trigger != previous.Trigger || current.Participant != previous.Participant {
 			return invalid("an activation's identity never changes")
 		}
+		if (current.Checks == nil) != (previous.Checks == nil) {
+			return invalid("an activation's kind never changes")
+		}
+		if previous.Checks != nil && !keepsChecksRecord(*current.Checks, *previous.Checks) {
+			return invalid("a checks evaluation's frozen required checks never change")
+		}
+		if previous.Checks != nil && previous.State == ActivationActive && !current.Checks.Deadline.Equal(previous.Checks.Deadline) {
+			return invalid("the deadline of an active checks activation never changes")
+		}
 		// Of the Turn that began it, a wait records the request and the
 		// declaration, and its continuation the next request: only these
 		// moves change them.
@@ -868,7 +979,44 @@ func sameActivation(left, right Activation) bool {
 		left.Participant == right.Participant && left.TurnRequestID == right.TurnRequestID && declaration(left) == declaration(right) &&
 		(left.Capabilities == nil) == (right.Capabilities == nil) && slices.Equal(left.Capabilities, right.Capabilities) &&
 		left.ReviewWatermark == right.ReviewWatermark && left.ReviewWatermarkProposal == right.ReviewWatermarkProposal &&
-		left.Settling == right.Settling
+		sameChecks(left.Checks, right.Checks) && left.Settling == right.Settling
+}
+
+// keepsChecksRecord reports whether current keeps what previous recorded once
+// for good: the frozen required checks.
+func keepsChecksRecord(current, previous ChecksEvaluation) bool {
+	return !previous.RequiredFrozen || current.RequiredFrozen && slices.Equal(current.Required, previous.Required)
+}
+
+func sameChecks(left, right *ChecksEvaluation) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	return left.Head == right.Head && left.BaseSHA == right.BaseSHA && left.TestMerge == right.TestMerge &&
+		left.RequiredFrozen == right.RequiredFrozen && slices.Equal(left.Required, right.Required) &&
+		left.Started.Equal(right.Started) && left.Deadline.Equal(right.Deadline) &&
+		left.NextPoll.Equal(right.NextPoll) && left.ClaimedUntil.Equal(right.ClaimedUntil)
+}
+
+// validateChecks checks the evaluation state of a github_checks activation:
+// it runs no Turn and so never settles, it evaluates a head from a start
+// not after its deadline, and it holds required checks only once it froze
+// them.
+func validateChecks(activation Activation) error {
+	checks := activation.Checks
+	if checks == nil {
+		return nil
+	}
+	if activation.Participant != "" || activation.TurnRequestID != "" || activation.Capabilities != nil || activation.Settling {
+		return invalid("a github_checks activation has no Participant, no Turn request, no Turn grant, and never settles")
+	}
+	if checks.Head == "" || checks.Started.IsZero() || checks.Deadline.IsZero() || checks.Started.After(checks.Deadline) {
+		return invalid("a checks evaluation needs a head and a start not after its deadline")
+	}
+	if !checks.RequiredFrozen && len(checks.Required) > 0 {
+		return invalid("a checks evaluation holds required checks only once it froze them")
+	}
+	return nil
 }
 
 // validateHandoffs checks the Handoff of every Attempt in Human Handoff: a
@@ -1112,6 +1260,33 @@ func declaration(activation Activation) [4]string {
 func jsonObject(content []byte) bool {
 	var object map[string]json.RawMessage
 	return json.Unmarshal(content, &object) == nil && object != nil
+}
+
+// changeProposalRefs are the members of a Change Proposal association that
+// record the refs it was published with.
+var changeProposalRefs = []string{"head_ref", "base_ref", "base_repository_id"}
+
+// keepsChangeProposalRefs reports whether the association next keeps every
+// ref that the stored association recorded, when it names the same Change
+// Proposal, the same pull_request_id; an association of another Change
+// Proposal records its own refs.
+func keepsChangeProposalRefs(stored, next []byte) bool {
+	var recorded, kept map[string]json.RawMessage
+	if len(stored) == 0 || json.Unmarshal(stored, &recorded) != nil {
+		return true
+	}
+	if len(next) != 0 && json.Unmarshal(next, &kept) != nil {
+		return false
+	}
+	if !sameOptionalJSON(recorded["pull_request_id"], kept["pull_request_id"]) {
+		return true
+	}
+	for _, member := range changeProposalRefs {
+		if value, found := recorded[member]; found && !sameOptionalJSON(value, kept[member]) {
+			return false
+		}
+	}
+	return true
 }
 
 // sameOptionalJSON is sameJSON, with two absent values equal.

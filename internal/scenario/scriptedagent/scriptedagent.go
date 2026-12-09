@@ -243,6 +243,7 @@ type Agent struct {
 	mutex          sync.Mutex
 	scripts        map[string][][]Intent
 	calls          []Call
+	turns          []Turn
 	results        []string
 	failures       []error
 	cleanupFailure error
@@ -290,6 +291,20 @@ func (agent *Agent) Calls() []Call {
 	agent.mutex.Lock()
 	defer agent.mutex.Unlock()
 	return slices.Clone(agent.calls)
+}
+
+// Turns returns every Turn the agent was prompted for, with its exact
+// prompt, in order.
+func (agent *Agent) Turns() []Turn {
+	agent.mutex.Lock()
+	defer agent.mutex.Unlock()
+	return slices.Clone(agent.turns)
+}
+
+func (agent *Agent) recordTurn(turn Turn) {
+	agent.mutex.Lock()
+	defer agent.mutex.Unlock()
+	agent.turns = append(agent.turns, turn)
 }
 
 // Results returns the text of the gateway's answer to every call, in the

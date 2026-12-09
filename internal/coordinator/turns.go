@@ -946,8 +946,10 @@ func (ports turnPorts) CompleteStage(ctx context.Context, request completestage.
 		state.activation.Outcome, state.activation.OutcomeHead = declaration.Outcome, declaration.Head
 		state.activation.OutcomeSummary, state.activation.OutcomeOperation = request.Summary, request.OperationID
 		// A verified Change Proposal becomes the Work Item's association
-		// (Q20) in the same write, so a later Stage finds it.
-		if observed.proposal != nil && len(observed.proposal.Reference) != 0 {
+		// (Q20) in the same write, so a later Stage finds it. The
+		// association of the Pull Request it already records stays as
+		// recorded at publication, with its refs (decision D2).
+		if observed.proposal != nil && len(observed.proposal.Reference) != 0 && !sameChangeProposal(state.item.ChangeProposal, observed.proposal.Reference) {
 			state.item.ChangeProposal = json.RawMessage(observed.proposal.Reference)
 		}
 		if _, err := ports.coordinator.config.Repositories.WorkItems.SaveFenced(ctx, state.item, ports.fence); errors.Is(err, repository.ErrStale) {
@@ -1088,4 +1090,18 @@ func declared(stage definition.Stage, activation repository.Activation) (definit
 		}
 	}
 	return definition.Declaration{}, fmt.Errorf("the Stage %s has no recorded outcome %s", stage.Name(), activation.Outcome)
+}
+
+// sameChangeProposal reports whether two Change Proposal references name the
+// same Pull Request.
+func sameChangeProposal(recorded, observed []byte) bool {
+	if len(recorded) == 0 {
+		return false
+	}
+	left, err := completestage.DecodePullRequest(recorded)
+	if err != nil {
+		return false
+	}
+	right, err := completestage.DecodePullRequest(observed)
+	return err == nil && left.ID == right.ID && left.Number == right.Number
 }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jozala/omnigrex/internal/coordinator"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/gitremote"
@@ -44,9 +45,14 @@ const (
 	piGateWebhookSecret = "pi-gate-webhook-secret"
 	piGateWorkflowPath  = ".omnigrex/workflows/" + piGateWorkflow + ".yaml"
 
-	// piGateReviewWorkflow is the V2 Workflow of the main loop.
+	// piGateReviewWorkflow is the V2 Workflow of the review chain.
 	piGateReviewWorkflow     = "review"
 	piGateReviewWorkflowPath = ".omnigrex/workflows/" + piGateReviewWorkflow + ".yaml"
+
+	// piGateCIWorkflow is the V4 Workflow of the main loop and of the
+	// ci-repair gate: the review chain behind the CI gate.
+	piGateCIWorkflow     = "ci"
+	piGateCIWorkflowPath = ".omnigrex/workflows/" + piGateCIWorkflow + ".yaml"
 )
 
 // coordinatedModes are the fixture modes whose Developer path the
@@ -110,6 +116,161 @@ stages:
         ends_attempt: true
 `
 
+// piGateCIDefinition is the V4 change loop of the gate repository (plan
+// section 4): the published Change Proposal activates the github_checks
+// Stage ci, which polls the gate GitHub's build status on the Change
+// Proposal head. passed starts review with the CI result as its event
+// input; failed starts ci_fix in the Developer's Participant and Session
+// with the failing checks as its event input, once per Attempt, and its
+// published fix re-triggers ci (Q10, Q11, Q17, Q22).
+const piGateCIDefinition = `version: 1
+stages:
+  development:
+    profile: developer
+    instructions: Implement the controlled Issue and open one Change Proposal.
+    inputs: [issue]
+    triggers:
+      - omnigrex_event: workflow.started
+    outcomes:
+      published:
+        kind: change_proposal_published
+        actions:
+          - omnigrex_event: proposal.published
+  ci:
+    kind: github_checks
+    checks:
+      - name: build
+    deadline: 30m
+    triggers:
+      - omnigrex_event: proposal.published
+      - omnigrex_event: fix.published
+    outcomes:
+      passed:
+        actions:
+          - omnigrex_event: ci.passed
+      failed:
+        actions:
+          - omnigrex_event: ci.failed
+  ci_fix:
+    profile: developer
+    instructions: Repair the failing checks of the controlled Change Proposal.
+    inputs: [issue, change_proposal, event]
+    triggers:
+      - omnigrex_event: ci.failed
+    outcomes:
+      published:
+        kind: change_proposal_published
+        actions:
+          - omnigrex_event: fix.published
+  review:
+    profile: reviewer
+    instructions: Review the controlled Change Proposal and approve it when it is right.
+    inputs: [issue, change_proposal, event]
+    triggers:
+      - omnigrex_event: ci.passed
+    outcomes:
+      approved:
+        kind: review_approved
+        ends_attempt: true
+`
+
+// pollCI lets the configurable coordinator read the checks again: it moves
+// the coordinator's own clock past the next poll and runs its effect worker
+// until nothing is due. The fault clock, which the MCP gateway shares,
+// stays put, or the next Turn's capabilities would outlive its lease.
+func (f *piWorkflowFixture) pollCI(t *testing.T) {
+	t.Helper()
+	f.checksClock.Add(int64(time.Minute))
+	for range 100 {
+		processed, err := f.configurable.ProcessEffects(f.ctx)
+		if err != nil {
+			t.Fatalf("ProcessEffects() error = %v", err)
+		}
+		if !processed {
+			return
+		}
+	}
+	t.Fatal("the configurable coordinator's effect worker never became idle")
+}
+
+// coordinatorTurnsInOrder returns the Turn requests on the configurable
+// coordinator's result route, oldest first.
+func (f *piWorkflowFixture) coordinatorTurnsInOrder(t *testing.T) []piGateTurn {
+	t.Helper()
+	rows, err := f.pool(t).Query(f.ctx, `SELECT agent_turn_id, intent FROM agent_turn_requests WHERE route=$1 ORDER BY accepted_at, agent_turn_id`, string(coordinator.ResultRoute))
+	if err != nil {
+		t.Fatalf("read the coordinator's Turn requests: %v", err)
+	}
+	defer rows.Close()
+	var turns []piGateTurn
+	for rows.Next() {
+		var turnID string
+		var intent json.RawMessage
+		if err := rows.Scan(&turnID, &intent); err != nil {
+			t.Fatal(err)
+		}
+		requested, err := coordinator.DecodeTurn(intent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		item, err := f.database.CoordinatorRepositories().WorkItems.Get(f.ctx, requested.WorkItem)
+		if err != nil {
+			t.Fatal(err)
+		}
+		participant, found := item.Participant(requested.Profile)
+		if !found {
+			t.Fatalf("Work Item %s has no Participant of %s: %+v", item.ID, requested.Profile, item.Participants)
+		}
+		turns = append(turns, piGateTurn{
+			participant: testcoordinator.Participant{ID: participant.ID, SessionID: participant.SessionID, Profile: participant.Profile, Role: requested.Role},
+			turnID:      turnID, route: coordinator.ResultRoute, workItem: item.ID,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return turns
+}
+
+// requireCIWaitAdmitsNothing requires that the CI gate, while it waits for
+// the checks, admitted no Turn after the ones the gate already ran
+// (legacy "Pending CI does not admit the Reviewer and allocates no runtime
+// work"): no further Turn request, no Reviewer Participant, no Turn for the
+// execution worker, and the Attempt's one active activation is ci's, with
+// no Participant (Q15).
+func (f *piWorkflowFixture) requireCIWaitAdmitsNothing(t *testing.T, ran int) {
+	t.Helper()
+	if turns := f.coordinatorTurnsInOrder(t); len(turns) != ran {
+		t.Fatalf("the coordinator requested %d Turns while CI is pending, want the %d that already ran", len(turns), ran)
+	}
+	if next, err := f.worker.ProcessNext(f.ctx); err != nil || next {
+		t.Fatalf("the execution worker ran work while CI is pending: %t %v", next, err)
+	}
+	item, err := f.database.CoordinatorRepositories().WorkItems.Get(f.ctx, f.developer.workItem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found := item.Participant("reviewer"); found {
+		t.Fatalf("Participants = %+v while CI is pending, want no Reviewer", item.Participants)
+	}
+	attempt, found := item.ActiveAttempt()
+	if !found {
+		t.Fatalf("Attempts = %+v while CI is pending, want one active", item.Attempts)
+	}
+	var active []string
+	for _, activation := range attempt.Activations {
+		if activation.State != repository.ActivationEnded {
+			active = append(active, activation.Stage)
+			if activation.Stage == "ci" && activation.Participant != "" {
+				t.Errorf("ci activation %+v holds a Participant, want none", activation)
+			}
+		}
+	}
+	if !slices.Equal(active, []string{"ci"}) {
+		t.Fatalf("active activations while CI is pending = %q, want ci alone", active)
+	}
+}
+
 // composeConfigurable composes the configurable coordinator over the
 // fixture's Store, the test coordinator's gateway, and the gate's GitHub,
 // with the real webhook Handler and Processor over the durable inbox. The
@@ -143,7 +304,8 @@ func (f *piWorkflowFixture) composeConfigurable(t *testing.T, allowedPaths []str
 		Deliveries:     inbox, Sessions: f.database.CoordinatorSessions(f.runtime),
 		Turns: f.database.TurnRequests(), Results: f.results, Route: coordinator.ResultRoute,
 		Gateway: f.coordinator.Gateway(), Publications: f.database.PublicationTips(),
-		PathEnvironmentAllowlist: allowedPaths, RemoteBase: remote, Now: f.fault.now,
+		PathEnvironmentAllowlist: allowedPaths, RemoteBase: remote,
+		Now: func() time.Time { return f.fault.now().Add(time.Duration(f.checksClock.Load())) },
 	})
 	if err != nil {
 		t.Fatal(err)

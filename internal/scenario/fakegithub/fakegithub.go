@@ -213,6 +213,7 @@ type pullRequest struct {
 	headRef, headSHA string
 	baseRef, baseSHA string
 	reviews          []*review
+	merged           bool
 }
 
 // item is an Issue or, with pull set, a Pull Request.
@@ -231,6 +232,7 @@ type item struct {
 
 type checkRun struct {
 	id          int64
+	app         int64
 	headSHA     string
 	name        string
 	status      string
@@ -260,9 +262,15 @@ type Server struct {
 	commitCount   int
 	// merges are the test merge commits of open Pull Requests by SHA, with
 	// their base and head parents.
-	merges     map[string][2]string
-	branches   map[string]string
+	merges   map[string][2]string
+	branches map[string]string
+	// protections are the required status checks of the protected
+	// branches by name.
+	protections map[string][]RequiredCheck
+	// rules are the effective ruleset rules of branches by name.
+	rules      map[string][]RulesetRule
 	checkRuns  []*checkRun
+	statuses   []*commitStatus
 	mutations  []Mutation
 	deliveries []Delivery
 	delivered  int
@@ -287,6 +295,8 @@ func New(config Config) (*Server, error) {
 		defaultBranch: config.DefaultBranch, secret: slices.Clone(config.WebhookSecret), now: config.Now,
 		accounts: map[string]*account{}, tokens: map[string]*token{},
 		items: map[int]*item{}, commits: map[string]*commit{}, merges: map[string][2]string{}, branches: map[string]string{},
+		protections: map[string][]RequiredCheck{},
+		rules:       map[string][]RulesetRule{},
 	}
 	for _, app := range config.Apps {
 		if !validName(app.Slug) || app.ID <= 0 || app.InstallationID <= 0 {
@@ -569,11 +579,26 @@ func (server *Server) SubmitReview(user User, number int, event githubapi.Review
 }
 
 // SetCheckRun creates or updates the check run name of commit headSHA as the
-// CI bot. Its conclusion is required exactly when status is completed.
+// CI bot, produced by the GitHub Actions App. Its conclusion is required
+// exactly when status is completed.
 func (server *Server) SetCheckRun(headSHA, name, status, conclusion string) error {
+	return server.SetAppCheckRun(ActionsAppID, headSHA, name, status, conclusion)
+}
+
+// ActionsAppID is the ID of the GitHub Actions App, which produces the check
+// runs SetCheckRun sets.
+const ActionsAppID int64 = 15368
+
+// SetAppCheckRun creates or updates the check run name of commit headSHA
+// that the GitHub App app produces, as SetCheckRun does for GitHub Actions:
+// check runs of different Apps with one name are different check runs.
+func (server *Server) SetAppCheckRun(app int64, headSHA, name, status, conclusion string) error {
 	server.mutex.Lock()
 	defer server.mutex.Unlock()
-	if server.commits[headSHA] == nil {
+	if app <= 0 {
+		return fmt.Errorf("fakegithub: invalid App ID %d", app)
+	}
+	if _, merge := server.merges[headSHA]; server.commits[headSHA] == nil && !merge {
 		return fmt.Errorf("fakegithub: unknown commit %q", headSHA)
 	}
 	if strings.TrimSpace(name) == "" {
@@ -596,14 +621,14 @@ func (server *Server) SetCheckRun(headSHA, name, status, conclusion string) erro
 	ci := server.accounts[ciLogin]
 	var run *checkRun
 	for _, existing := range server.checkRuns {
-		if existing.headSHA == headSHA && existing.name == name {
+		if existing.headSHA == headSHA && existing.name == name && existing.app == app {
 			run = existing
 		}
 	}
 	created := run == nil
 	method := http.MethodPatch
 	if created {
-		run = &checkRun{id: server.newID(checkRunIDs), headSHA: headSHA, name: name, startedAt: server.now()}
+		run = &checkRun{id: server.newID(checkRunIDs), app: app, headSHA: headSHA, name: name, startedAt: server.now()}
 		server.checkRuns = append(server.checkRuns, run)
 		method = http.MethodPost
 	}
