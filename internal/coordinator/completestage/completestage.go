@@ -7,8 +7,9 @@
 // what is observed on GitHub, never against the agent's claim: the Change
 // Proposal through this capability's GitHub provider, and a review through
 // the Ports' ReviewPorts, and the clarification state, which holds the
-// unassessed human inputs that refuse every declaration (decision 0062),
-// through the Ports' ClarificationPorts. The mutation is idempotent by its operation id through
+// unassessed human inputs that refuse every declaration (decision 0062) and
+// the pending and uncertain ones that refuse a non-waiting outcome, through
+// the Ports' ClarificationPorts. The mutation is idempotent by its operation id through
 // the gateway's ledger, and the declaration records the operation that made
 // it, so a lost execution's declaration reconciles from the coordinator's
 // record.
@@ -56,6 +57,7 @@ type Ports interface {
 	// outcome declared again is returned again. Its failures are
 	// definition.ErrUnknownOutcome, definition.ErrOutcomeNotAuthorized,
 	// definition.ErrOutcomeEvidence, definition.ErrHumanInputUnassessed,
+	// definition.ErrHumanInputPending, definition.ErrHumanInputUncertain,
 	// ErrAlreadyDeclared, the fence's
 	// execution.ErrAuthorityLost, or dependency failures. A record whose
 	// commit outcome is unknown is classified with mcp.OutcomeUnknown.
@@ -257,6 +259,8 @@ var failures = []failure{
 	{definition.ErrOutcomeNotAuthorized, "stage_outcome_not_authorized", "Your Role may not declare this outcome."},
 	{definition.ErrOutcomeEvidence, "stage_outcome_evidence_missing", "The outcome's evidence does not hold yet, such as an open Change Proposal at the head you published; establish it and declare again."},
 	{definition.ErrHumanInputUnassessed, "stage_human_input_unassessed", "A human input delivered to you is not assessed yet; assess every delivered input with assess_human_input and declare again."},
+	{definition.ErrHumanInputPending, "stage_human_input_pending", "Human input for you arrived during this Turn and is not delivered to you yet; yield to it by declaring the Stage's needs_human_input outcome, which continues at once with the input delivered."},
+	{definition.ErrHumanInputUncertain, "stage_human_input_uncertain", "Your assessment of a human input is uncertain; resolve it before declaring this outcome: ask with request_clarification and wait, or assess the input again with assess_human_input."},
 	{ErrAlreadyDeclared, "stage_outcome_already_declared", "This Turn already declared its Stage outcome."},
 }
 

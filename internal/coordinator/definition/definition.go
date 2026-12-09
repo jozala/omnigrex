@@ -59,6 +59,16 @@ var (
 	// human input delivered to the declaring Participant is unassessed
 	// (decision 0062).
 	ErrHumanInputUnassessed = errors.New("a delivered human input is unassessed")
+	// ErrHumanInputPending refuses a declaration of an outcome that does not
+	// wait while human input accepted for the declaring Participant is not
+	// delivered to it (decision 0055: input accepted after a Turn's
+	// preparation fences successful handoff until another safe Turn
+	// boundary).
+	ErrHumanInputPending = errors.New("accepted human input is not delivered")
+	// ErrHumanInputUncertain refuses a declaration of an outcome that does
+	// not wait while an assessment of the declaring Participant is uncertain
+	// (decision 0062: material uncertainty remains blocking).
+	ErrHumanInputUncertain = errors.New("an assessment of human input is uncertain")
 )
 
 var (
@@ -513,10 +523,16 @@ type Evidence interface {
 // through the clarification group (Q18), in request order. Unassessed are
 // the references (decision 0062, such as A1) of the accepted human inputs
 // delivered to the declaring Participant that it has not assessed, in
-// delivery order.
+// delivery order. Pending are the references of the human inputs accepted
+// for the declaring Participant and not yet delivered to it, in acceptance
+// order. Uncertain are the references of the human inputs delivered to the
+// declaring Participant whose latest assessment is uncertain, in delivery
+// order.
 type ClarificationEvidence struct {
 	Requests   []ClarificationRequest
 	Unassessed []string
+	Pending    []string
+	Uncertain  []string
 }
 
 // ClarificationRequest is one durable clarification request: its short
@@ -562,8 +578,10 @@ type NativeReview struct{ State, Commit string }
 // complete_stage (Q5, Q18): the named outcome must exist, the actor's Role
 // must be allowed to declare the outcome's kind, which is checked before any
 // evidence is read, every human input delivered to the declaring Participant
-// must be assessed (decision 0062), and the kind's evidence contract must
-// hold. The clarification evidence is read exactly once.
+// must be assessed (decision 0062), an outcome that does not wait is refused
+// while human input for the Participant is pending (decision 0055) or an
+// assessment is uncertain (decision 0062), and the kind's evidence contract
+// must hold. The clarification evidence is read exactly once.
 func (stage Stage) Declare(ctx context.Context, actor role.ID, outcome string, evidence Evidence) (Declaration, error) {
 	declared, found := stage.outcomes[outcome]
 	if !found {
@@ -579,6 +597,14 @@ func (stage Stage) Declare(ctx context.Context, actor role.ID, outcome string, e
 	}
 	if len(clarification.Unassessed) > 0 {
 		return Declaration{}, fmt.Errorf("%w: assess %s before declaring %s", ErrHumanInputUnassessed, strings.Join(clarification.Unassessed, ", "), declared.Name)
+	}
+	if !kind.waits {
+		if len(clarification.Pending) > 0 {
+			return Declaration{}, fmt.Errorf("%w: %s arrived for the Participant before declaring %s", ErrHumanInputPending, strings.Join(clarification.Pending, ", "), declared.Name)
+		}
+		if len(clarification.Uncertain) > 0 {
+			return Declaration{}, fmt.Errorf("%w: resolve %s before declaring %s", ErrHumanInputUncertain, strings.Join(clarification.Uncertain, ", "), declared.Name)
+		}
 	}
 	head, err := kind.verify(ctx, evidence, clarification)
 	if err != nil {
