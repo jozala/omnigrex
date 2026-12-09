@@ -208,8 +208,8 @@ func reportCheck(t *testing.T, run *scenario.Run, name, status, conclusion strin
 	run.Step()
 }
 
-// prompts returns the prompts of the Turns of profile, in order.
-func prompts(run *scenario.Run, profile string) []string {
+// profilePrompts returns the prompts of the Turns of profile, in order.
+func profilePrompts(run *scenario.Run, profile string) []string {
 	var got []string
 	for _, turn := range run.AgentTurns() {
 		if turn.Profile == profile {
@@ -340,7 +340,7 @@ func TestTheHeadMovingWhilePollingRestartsTheEvaluation(t *testing.T) {
 				if stages := admittedStages(run); !slices.Equal(stages, []string{"development", "review"}) {
 					t.Fatalf("admitted Stages after the new head passed = %q, want review", stages)
 				}
-				reviews := prompts(run, baseline.Reviewer)
+				reviews := profilePrompts(run, baseline.Reviewer)
 				if len(reviews) != 1 {
 					t.Fatalf("Reviewer prompts = %q, want one", reviews)
 				}
@@ -444,7 +444,7 @@ func TestTheCIResultReachesTheNextTurnThroughItsEvent(t *testing.T) {
 		if stages := admittedStages(run); !slices.Equal(stages, []string{"development", "ci_fix"}) {
 			t.Fatalf("admitted Stages after a selected check failed = %q, want ci_fix", stages)
 		}
-		fixes := prompts(run, baseline.Developer)
+		fixes := profilePrompts(run, baseline.Developer)
 		if len(fixes) != 2 {
 			t.Fatalf("Developer prompts = %d, want development and ci_fix", len(fixes))
 		}
@@ -466,7 +466,7 @@ func TestTheCIResultReachesTheNextTurnThroughItsEvent(t *testing.T) {
 		passed := proposalHead(t, run)
 		run.SetCheckRun(passed, "lint", "completed", "success")
 		reportCheck(t, run, "unit-tests", "completed", "success")
-		reviews := prompts(run, baseline.Reviewer)
+		reviews := profilePrompts(run, baseline.Reviewer)
 		if len(reviews) != 1 {
 			t.Fatalf("Reviewer prompts = %q, want one", reviews)
 		}
@@ -623,7 +623,7 @@ func TestTimedOutRoutesThroughItsOutcome(t *testing.T) {
 		if got := developerComments(t, run, "CI did not finish in time."); len(got) != 1 {
 			t.Errorf("timed_out comments = %q, want one", got)
 		}
-		fixes := prompts(run, baseline.Developer)
+		fixes := profilePrompts(run, baseline.Developer)
 		if len(fixes) != 2 || !strings.Contains(fixes[1], "Event ci.timed_out from Stage ci at head "+timedOut) || !strings.Contains(fixes[1], "after outcome timed_out") {
 			t.Errorf("the ci_fix prompts = %q, want the ci.timed_out event of the timed-out head", fixes)
 		}
@@ -705,7 +705,7 @@ func TestAFailingRequiredCheckFailsTheGate(t *testing.T) {
 		if stages := admittedStages(run); !slices.Equal(stages, []string{"development", "ci_fix"}) {
 			t.Fatalf("admitted Stages after the required check e2e failed = %q, want ci_fix", stages)
 		}
-		fixes := prompts(run, baseline.Developer)
+		fixes := profilePrompts(run, baseline.Developer)
 		if len(fixes) != 2 {
 			t.Fatalf("Developer prompts = %d, want development and ci_fix", len(fixes))
 		}

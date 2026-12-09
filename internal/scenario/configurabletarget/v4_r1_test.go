@@ -342,7 +342,7 @@ func TestAFailureOnTheTestMergeFailsTheGate(t *testing.T) {
 		if stages := admittedStages(run); !slices.Equal(stages, []string{"development", "ci_fix"}) {
 			t.Fatalf("admitted Stages after the test merge's check failed = %q, want ci_fix", stages)
 		}
-		if fixes := prompts(run, baseline.Developer); len(fixes) != 2 || !strings.Contains(fixes[1], merge) {
+		if fixes := profilePrompts(run, baseline.Developer); len(fixes) != 2 || !strings.Contains(fixes[1], merge) {
 			t.Errorf("Developer prompts = %q, want the ci_fix prompt to name the test merge commit %s", fixes, merge)
 		}
 	})
@@ -508,7 +508,7 @@ func TestAnOutcomeRecordsTheHeadOfItsRead(t *testing.T) {
 		if ci := activeChecks(t, mustRead(t, read)); ci.Outcome != "passed" || ci.OutcomeHead != moved {
 			t.Fatalf("ci activation = %+v, want passed on the moved head %s", ci, moved)
 		}
-		reviews := prompts(run, baseline.Reviewer)
+		reviews := profilePrompts(run, baseline.Reviewer)
 		want := `- Event ci.passed from Stage ci at head ` + moved + `, after outcome passed with the summary "Every selected check succeeded on ` + moved + `."`
 		if len(reviews) != 1 || !strings.Contains(reviews[0], want) {
 			t.Errorf("Reviewer prompts = %q, want one with the line %q", reviews, want)
