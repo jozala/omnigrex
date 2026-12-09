@@ -913,7 +913,8 @@ CREATE TABLE public.coordinator_work_items (
     projection_last_error text,
     projection_failed boolean DEFAULT false NOT NULL,
     -- The Work Item's lifecycle by its Issue (phase-two V7, Q12): closed when the Issue is closed,
-    -- which ended the Work Item, and dormant once it is reopened, until a binding starts its next Attempt.
+    -- which ended the Work Item, and dormant once it is reopened, until its binding label, omnigrex:run,
+    -- or a reactivating human trigger starts its next Attempt (phase-two V5, V7 r2 M6).
     closed boolean DEFAULT false NOT NULL,
     dormant boolean DEFAULT false NOT NULL,
     CONSTRAINT coordinator_work_items_lifecycle_check CHECK ((NOT (closed AND dormant))),
