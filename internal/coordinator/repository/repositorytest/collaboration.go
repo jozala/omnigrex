@@ -406,8 +406,18 @@ func RunCollaboration(t *testing.T, binding Binding) {
 		}) {
 			t.Errorf("assessments = %+v, want the uncertain assessment of %s", state.Assessments, input.Reference)
 		}
-		if !state.AssessmentBlocked(c.developer.Participant) || state.AssessmentBlocked(c.reviewer.Participant) {
-			t.Errorf("AssessmentBlocked() = developer %t, reviewer %t, want only the developer blocked by the uncertain assessment", state.AssessmentBlocked(c.developer.Participant), state.AssessmentBlocked(c.reviewer.Participant))
+		// The coordinator's human input rule reads these stored fields
+		// (decision 0076 D4): the uncertain assessment is this operation's,
+		// of an input of the Developer, and the Reviewer has no input.
+		if !slices.ContainsFunc(state.Assessments, func(assessment collaboration.Assessment) bool {
+			return assessment.InputID == input.ID && assessment.OriginOperationID == operation
+		}) {
+			t.Errorf("assessments = %+v, want the assessment of %s attributed to operation %s", state.Assessments, input.Reference, operation)
+		}
+		for _, stored := range state.Inputs {
+			if stored.ParticipantID != c.developer.Participant {
+				t.Errorf("input %s is for %q, want every input the Developer's", stored.Reference, stored.ParticipantID)
+			}
 		}
 	})
 	t.Run("AnsweredOnlyWhenThePendingInputIsTheWaitingParticipants", func(t *testing.T) {
@@ -445,4 +455,5 @@ func RunCollaboration(t *testing.T, binding Binding) {
 	runCollaborationAfterHandoff(t, binding)
 	runCollaborationRound2(t, binding)
 	runCollaborationRound3(t, binding)
+	runCollaborationIntegrityRound3(t, binding)
 }
