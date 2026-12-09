@@ -98,7 +98,7 @@ An event that an actor below the policy causes is ignored, and so is every event
 `omnigrex_event` triggers take no modifier.
 
 A `github_label` trigger is edge-triggered: the addition fires it, never the label's presence.
-Omnigrex removes the label when its activation starts or its queued request is dropped, so the label stays on the Issue while the request waits in the queue; a request that the budget refuses consumes it at once.
+Omnigrex removes the label when its activation starts or its queued request is dropped or ends with the Attempt, through a Human Handoff or an outcome that ends the Attempt, so the label stays on the Issue while the request waits in the queue, also when GitHub delivers the event again; a request that the budget refuses consumes it at once.
 Its label is never a label that Omnigrex owns or a Stage status label.
 A command name is a lowercase word of letters, digits, and inner hyphens of at most 32 characters, and never `answer`, `amend`, or `steer`, which the [collaboration commands](commands.md#work-item-collaboration-commands) keep.
 The rest of the comment after the command line is free text.
@@ -119,22 +119,32 @@ One activation runs at a time per Work Item.
 A trigger that fires while another activation is active or waiting for human input queues its request behind it, in arrival order, and a queued request uses its Stage's budget like any activation.
 A newer request for a Stage replaces that Stage's queued one, which ends dropped as `SUPERSEDED` without using the budget, and the newer request takes the last position.
 A queued request whose revision is no longer the live Change Proposal head when it reaches the front ends dropped as `STALE_REVISION`, without running, whoever moved the head.
-A human trigger over its Stage's budget moves the Work Item to Human Handoff with the cause `LIMIT_EXHAUSTED`, naming the refused Stage, and a redelivery of the same event changes nothing more.
-A Human Handoff stops the Turn that is running, and Omnigrex refuses that Turn's GitHub mutations, such as publications, comments, and reviews, from then on.
+A human trigger over its Stage's budget moves the Work Item to Human Handoff with the cause `LIMIT_EXHAUSTED`, naming the refused Stage and the activation that was running, if any, and a redelivery of the same event changes nothing more.
+A Human Handoff stops the Turn that is running once the execution platform accepted its request, ahead of any effect still waiting to be retried, and Omnigrex refuses that Turn's GitHub mutations and clarification requests, such as publications, comments, reviews, and questions, from then on.
+A Turn whose submission failed for good leaves nothing to stop.
 A trigger that arrives while the Attempt is completing starts nothing.
 
 ### Resume and reactivation
 
 Adding `omnigrex:run` to the Issue of a Work Item in Human Handoff resumes it, when the actor has at least repository write permission.
 The resume starts a new Attempt on the latest default-branch Definition snapshot and GitHub settings, with fresh budgets and no `workflow.started`.
-Its first activation restarts the refused Stage of an exhausted budget; otherwise the Stage of the activation the handoff interrupted, the one running or else the first queued; and, when none was, such as after an effect of the Attempt's ending outcome failed, the Stage whose effect failed.
+Its first activation restarts the Stage of the activation the handoff interrupted, the one running or else the first queued.
+When a human trigger's budget ran out while another activation was running, the resume restarts that activation, and the refused trigger is not replayed: trigger it again in the new Attempt, whose budgets are fresh.
+When an exhausted budget interrupted nothing, the resume restarts the refused Stage.
+When the handoff interrupted no activation, such as after an effect of the Attempt's ending outcome failed, it restarts the Stage whose effect failed.
 It continues the Agent Session of that Stage's Agent Participant.
 A resumed `github_checks` Stage runs no Turn: it starts a fresh evaluation of the checks of the Change Proposal's current head, and with no open Change Proposal the resume starts nothing and explains why on the Issue.
-While the Turn that the handoff stopped is still finishing, `omnigrex:run` starts nothing: Omnigrex removes it and explains on the Issue that it can be added again once the Turn has finished.
+While the Turn that the handoff stopped is still finishing, `omnigrex:run` and a reactivating trigger start nothing: Omnigrex removes the label and explains on the Issue that the trigger can be repeated once the Turn has finished.
+A new Attempt carries the Work Item's Change Proposal only while its Pull Request is open.
+When that Pull Request was merged, a resume starts nothing and explains on the Issue that the merged work needs a new Issue.
+When it was closed without being merged, the new Attempt works as when the Work Item has no Change Proposal.
 A new Attempt also adopts the Change Proposal that the earlier work opened but no outcome verified yet, with the head branch, base branch, and base repository that a CI gate verifies it against.
+A Turn of a Work Item without a Change Proposal whose branch `omnigrex/issue-<number>` already exists, such as after its Pull Request was closed, works on that branch's head, and its prompt names the Pull Requests from it that were closed without being merged, so the agent can revert what should not be kept before it opens a new Change Proposal from the same branch.
+A resumed Stage that takes the `change_proposal` input runs without it when the Work Item has no open Change Proposal.
 Anywhere else `omnigrex:run` from such an actor is removed without effect, and from any other actor it is ignored.
 After the latest Attempt completed or moved to Human Handoff, only a trigger marked `reactivates: true` fires, and it starts a new Attempt at its own Stage in the same way, a `github_checks` Stage on the trigger's revision; without the modifier it is ignored.
 Such a trigger is matched on the Workflow Definition of the current default branch, the one the new Attempt would use, not on the ended Attempt's snapshot.
+When the default branch has no valid Definition of the Work Item's Workflow, a trigger that the ended Attempt's snapshot marks `reactivates: true` starts nothing: Omnigrex consumes its label and explains on the Issue why.
 A review or push whose revision is no longer the Change Proposal's head starts no Attempt.
 The first effect of a new Attempt cancels the Work Item's scheduled Participant retention, so the retention is cancelled only once the Attempt is recorded.
 When retention already collected a Participant's state, the new Attempt runs that Agent Profile as a new Agent Participant with a fresh Agent Session.
