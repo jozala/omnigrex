@@ -115,14 +115,15 @@ With `checks: required` and a base branch that requires no check, every observed
 When the Change Proposal head moves while the Stage waits, the evaluation restarts on the new head, and results of the old head no longer count; the deadline is not extended.
 A move of the base branch that changes the head's base or test merge commit restarts the one-minute wait of a base branch that requires no check in the same way.
 The required checks of `checks: required` do not change during an activation: a check that branch protection starts or stops requiring later counts only for the next activation.
-The first poll records the Pull Request's head and base branches.
-When a later poll finds the Pull Request closed, merged, replaced, moved to another repository, retargeted to another base branch, or with another head branch, the Stage decides no outcome and moves the Work Item to Human Handoff with cause `CHANGE_PROPOSAL_CHANGED`.
-When the checks can never be read, because the Stage is missing from the Attempt's Definition snapshot or the Work Item's Issue or Change Proposal reference cannot be decoded, the Stage moves the Work Item to Human Handoff at once with cause `CHECKS_UNREADABLE`.
+The Work Item's Change Proposal records the head branch, the base branch, and the repository that the Developer opened the Pull Request with, and they never change afterwards.
+When a poll finds the Pull Request closed, merged, replaced, moved to another repository, retargeted to another base branch, or with another head branch, the Stage decides no outcome and moves the Work Item to Human Handoff with cause `CHANGE_PROPOSAL_CHANGED`, even when that happened before the Stage's first poll or during an earlier repair.
+When the checks can never be read, because the Stage is missing from the Attempt's Definition snapshot, the Work Item has no Change Proposal, or the Work Item's Issue or Change Proposal reference cannot be decoded, the Stage moves the Work Item to Human Handoff at once with cause `CHECKS_UNREADABLE`.
 A GitHub read that fails, such as a server error, only delays the decision to a later poll.
 When the deadline passes first, the Stage ends with `timed_out` and runs its actions, or, without a `timed_out` outcome, moves the Work Item to Human Handoff with cause `CHECKS_TIMED_OUT`.
+When a read was unavailable at the deadline, the summary of `timed_out` or the handoff detail names it instead of reporting checks that did not finish.
 
 The events of the outcome carry the evaluated head, so a Stage they activate may take the `change_proposal` and `event` inputs.
-Its event input names the source Stage, the head, the outcome, and a summary of at most 4000 characters: for `failed`, at most eight failing selected checks with their source, ID, commit, conclusion, and https link, each value bounded and with markup characters replaced, as many whole entries as the bound holds, followed by the number of failing checks the summary omitted; for `passed`, no check names.
+Its event input names the source Stage, the head, the outcome, and a summary of at most 4000 characters: for `failed`, at most eight failing selected checks, each counted once even when it failed on the head and on the test merge, with their source, ID, commit, conclusion, and https link, each value bounded and with markup characters replaced, as many whole entries as the bound holds, followed by the number of failing checks the summary omitted; for `passed`, no check names.
 
 ## Environment
 

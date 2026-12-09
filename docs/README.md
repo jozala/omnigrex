@@ -33,7 +33,7 @@ Outcome and `on_start` actions add or remove Issue labels and post Issue comment
 The coordinator labels the Issue `omnigrex:completed`, or the label that [`.omnigrex/github.yaml`](reference/repository-configuration.md#github-settings) names, when the Attempt completes.
 Each Stage activates at most `max_activations_per_attempt` times per Attempt, once by default.
 A [`github_checks` Stage](reference/repository-configuration.md#ci-gate-github_checks-stages) gates the Workflow on the checks of the Change Proposal head: the coordinator polls the selected checks itself, runs no Turn while it waits, and decides the outcome `passed`, `failed`, or `timed_out`.
-An exhausted budget, an effect that fails for good, a Turn that ends without a declared outcome, or a CI deadline without a `timed_out` outcome moves the Work Item to Human Handoff: no Stage runs any more, the Issue gets the label `omnigrex:human-handoff` or the one the settings file names, and the Workflow's `on_handoff` actions run once.
+An exhausted budget, an effect that fails for good, a Turn that ends without a declared outcome, a CI deadline without a `timed_out` outcome, a Change Proposal that changed under the CI gate, or checks that can never be read moves the Work Item to Human Handoff: no Stage runs any more, the Issue gets the label `omnigrex:human-handoff` or the one the settings file names, and the Workflow's `on_handoff` actions run once.
 A label that does not bind is removed with one explanatory comment.
 Resuming a Work Item after Human Handoff, human triggers, and clarification are not available on this branch.
 The execution platform, the generic MCP gateway with its GitHub capabilities and `complete_stage`, Agent Profiles, Role Policies, execution backends, and doctor remain.
