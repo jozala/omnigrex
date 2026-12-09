@@ -555,30 +555,6 @@ func (s *State) canRevise(old *Resolution, next Resolution) bool {
 	})
 }
 
-// Unresolved fences completion without interpreting natural-language answers.
-func (s *State) Unresolved(participant string) bool {
-	// Follow explicit interpretation order, not round recency: an agent may
-	// reconcile a historical decision after it has left the current frontier.
-	effective := s.effectiveResolutions(participant)
-	for _, r := range effective {
-		if !s.resolutionCurrent(r) {
-			return true
-		}
-	}
-
-	current := s.current(participant)
-	for _, round := range s.Rounds {
-		if round.ID == current {
-			for _, question := range round.Questions {
-				if resolution := latestResolution(round, question.ID); resolution == nil || !s.resolutionCurrent(*resolution) {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
 // FailPublication records a proven absent effect, never an uncertain delivery.
 func (s *State) FailPublication(id string) error {
 	for i := range s.Rounds {

@@ -95,19 +95,6 @@ func (s *State) Assess(operation, participant, turn string, batch []Assessment) 
 	return nil
 }
 
-func (s *State) AssessmentBlocked(participant string) bool {
-	for _, in := range s.Inputs {
-		if in.ParticipantID != participant {
-			continue
-		}
-		a := s.latestAssessment(in.ID)
-		if in.DeliveredTo == "" || in.DeliveryPending || a == nil || a.Disposition == "uncertain" {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *State) explicitlyCorrects(id, prior string) bool {
 	return slices.ContainsFunc(s.Assessments, func(a Assessment) bool {
 		return a.InputID == id && a.Disposition == "changed" && slices.Contains(a.Corrects, prior)
