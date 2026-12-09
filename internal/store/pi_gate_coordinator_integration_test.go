@@ -193,9 +193,9 @@ func (f *piWorkflowFixture) pollCI(t *testing.T) {
 	t.Fatal("the configurable coordinator's effect worker never became idle")
 }
 
-// coordinatorTurns returns the Turn requests on the configurable
+// coordinatorTurnsInOrder returns the Turn requests on the configurable
 // coordinator's result route, oldest first.
-func (f *piWorkflowFixture) coordinatorTurns(t *testing.T) []piGateTurn {
+func (f *piWorkflowFixture) coordinatorTurnsInOrder(t *testing.T) []piGateTurn {
 	t.Helper()
 	rows, err := f.pool(t).Query(f.ctx, `SELECT agent_turn_id, intent FROM agent_turn_requests WHERE route=$1 ORDER BY accepted_at, agent_turn_id`, string(coordinator.ResultRoute))
 	if err != nil {
@@ -240,7 +240,7 @@ func (f *piWorkflowFixture) coordinatorTurns(t *testing.T) []piGateTurn {
 // no Participant (Q15).
 func (f *piWorkflowFixture) requireCIWaitAdmitsNothing(t *testing.T, ran int) {
 	t.Helper()
-	if turns := f.coordinatorTurns(t); len(turns) != ran {
+	if turns := f.coordinatorTurnsInOrder(t); len(turns) != ran {
 		t.Fatalf("the coordinator requested %d Turns while CI is pending, want the %d that already ran", len(turns), ran)
 	}
 	if next, err := f.worker.ProcessNext(f.ctx); err != nil || next {

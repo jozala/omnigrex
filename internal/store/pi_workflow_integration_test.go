@@ -341,7 +341,7 @@ func TestPiControlledWorkflow(t *testing.T) {
 		r.requireCompleted(t, developer)
 		r.requireStageOutcome(t, developer, "published", false)
 		r.pollCI(t)
-		turns := r.coordinatorTurns(t)
+		turns := r.coordinatorTurnsInOrder(t)
 		if len(turns) != 2 || turns[1].participant.Role != role.Developer {
 			t.Fatalf("Turn requests after the failed build = %+v, want the Developer's CI repair after its development Turn", turns)
 		}
@@ -368,7 +368,7 @@ func TestPiControlledWorkflow(t *testing.T) {
 		}
 		r.github.setCI("success")
 		r.pollCI(t)
-		turns = r.coordinatorTurns(t)
+		turns = r.coordinatorTurnsInOrder(t)
 		if len(turns) != 3 || turns[2].participant.Role != role.Reviewer {
 			t.Fatalf("Turn requests after the repaired build passed = %+v, want the Reviewer's last", turns)
 		}
