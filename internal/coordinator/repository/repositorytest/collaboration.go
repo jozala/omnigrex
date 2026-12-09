@@ -391,4 +391,5 @@ func RunCollaboration(t *testing.T, binding Binding) {
 		c.admit(t, answer(developers, "English."))
 		wantAnswered("an answer for the waiting developer", true)
 	})
+	runCollaborationAfterHandoff(t, binding)
 }

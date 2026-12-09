@@ -460,6 +460,7 @@ func RunWorkItems(t *testing.T, binding Binding) {
 	runChangeProposalAssociation(t, binding)
 	runEventsAndEffects(t, binding)
 	runWaits(t, binding)
+	runClosedWaits(t, binding)
 	runWorkItemInvariants(t, binding)
 	runHandoff(t, binding)
 	runFailedEffectsAfterHandoff(t, binding)
