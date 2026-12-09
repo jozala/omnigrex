@@ -3,6 +3,7 @@ package coordinator
 import (
 	"context"
 	"fmt"
+	"strconv"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/completestage"
@@ -30,7 +31,9 @@ type RecoveredTurn struct {
 // Recovery rebuilds the credential-free mutation recovery scope of a
 // recovered Turn for reservation, from what the platform persisted and never
 // from a live registration: the scope with the Turn's GitHub context (its
-// Work Item as WorkflowID, Role, repository, and Issue), the recovery ports,
+// Work Item as WorkflowID, Role, repository, and Issue, and the Change
+// Proposal the Turn worked on at its pinned head, if any, so that a
+// submit_review reconciles against it), the recovery ports,
 // which read the coordinator's record of the Turn's activation and return
 // the reservation's publication evidence, and the recovery grant of the
 // Turn's Role. A request that is not a coordinator Turn, a Session that is
@@ -58,6 +61,25 @@ func (coordinator *Coordinator) Recovery(ctx context.Context, recovered Recovere
 	if !found || participant.ID != state.activation.Participant || participant.ID != key.AssignmentID || participant.SessionID != key.AgentSessionID {
 		return mcp.MutationRecovery{}, fmt.Errorf("%w: the recovered Session is not the Session of the Participant of activation %s", mcp.ErrInvalidMutationReconciliation, turn.Activation)
 	}
+	github := mcpgithub.Recovery{
+		WorkflowID: turn.WorkItem, Role: turn.Role,
+		Repository: mcpgithub.RepositoryScope{ID: turn.Repository.ID, Owner: turn.Repository.Owner, Name: turn.Repository.Name},
+		Issue:      mcpgithub.IssueScope{ID: turn.Issue.ID, Number: turn.Issue.Number},
+	}
+	if proposal := turn.ChangeProposal; proposal != nil {
+		// The Turn's intent pins the Change Proposal's identity and head;
+		// its head branch is Omnigrex's branch of the Issue. The base
+		// branch is read at launch and not persisted, so a recovered Turn
+		// that already worked on a Change Proposal reconciles no open_pr.
+		// The Reviewer App's actor ID is not known to the coordinator: the
+		// review's operation marker, which names the Work Item, the
+		// Participant, and the operation, binds it to the Turn.
+		id := strconv.FormatInt(proposal.ID, 10)
+		github.ChangeProposal = &mcpgithub.RecoveredChangeProposal{
+			ID: id, HeadRef: turn.branch(), PullRequestID: proposal.ID, PullRequestNumber: proposal.Number,
+		}
+		github.TurnChangeProposalID, github.ExpectedHeadSHA = id, proposal.Head
+	}
 	recovery := mcp.MutationRecovery{
 		Scope: mcp.ToolScope{
 			AgentParticipantID: key.AssignmentID, AgentSessionID: key.AgentSessionID, AgentTurnID: key.AgentTurnID, ExecutionEpoch: key.ExecutionEpoch,
@@ -65,11 +87,7 @@ func (coordinator *Coordinator) Recovery(ctx context.Context, recovered Recovere
 				Owner:  mcp.Label{Key: "work_item", Value: turn.WorkItem},
 				Labels: []mcp.Label{{Key: "role", Value: string(turn.Role)}},
 			},
-			Context: recoveryContext{github: mcpgithub.Recovery{
-				WorkflowID: turn.WorkItem, Role: turn.Role,
-				Repository: mcpgithub.RepositoryScope{ID: turn.Repository.ID, Owner: turn.Repository.Owner, Name: turn.Repository.Name},
-				Issue:      mcpgithub.IssueScope{ID: turn.Issue.ID, Number: turn.Issue.Number},
-			}},
+			Context: recoveryContext{github: github},
 		},
 		// Reconciliation reads durable state only, so the recovered
 		// authority carries no Runtime Profile identity.
