@@ -161,8 +161,7 @@ func Canonicalize(request TurnRequest) (CanonicalTurnRequest, error) {
 		ID: request.ID, SessionID: request.SessionID, Intent: intent, Capabilities: capabilities, Route: request.Route, RetryOf: request.RetryOf,
 	}
 	// The retried request is part of the logical request: a retry and a
-	// request of the same identity that retries nothing conflict. A request
-	// that retries nothing keeps the digest it had before retries existed.
+	// request of the same identity that retries nothing conflict.
 	encoded, err := json.Marshal(struct {
 		SessionID    string          `json:"session_id"`
 		Intent       json.RawMessage `json:"intent"`

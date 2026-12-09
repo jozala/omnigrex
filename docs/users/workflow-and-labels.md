@@ -63,7 +63,7 @@ After you explicitly reactivate work, Omnigrex verifies the current Pull Request
 ## Close and reopen an Issue
 
 This section describes the configurable coordinator of this revision.
-Closing the Issue ends its Work Item from any state: Omnigrex stops a running Agent Turn, closes an open question round, removes its Stage and waiting labels, runs the Workflow's `on_cancel` actions, and schedules the Work Item's Agent Sessions for deletion.
+Closing the Issue ends its Work Item from any state: Omnigrex stops a running Agent Turn, stops waiting for answers to an open question, so a later answer continues nothing, removes its Stage and waiting labels, runs the Workflow's `on_cancel` actions, and schedules the Work Item's Agent Sessions for deletion.
 The default retention period is 30 days.
 A completed Attempt, or one in Human Handoff, stays as it is, and `on_cancel` does not run for it.
 Reopening the Issue leaves the Work Item dormant: nothing runs, and answers to an earlier question round are ignored.
