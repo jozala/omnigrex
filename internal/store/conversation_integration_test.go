@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/store"
@@ -40,9 +41,12 @@ func TestConversationAssessmentFencesAllRoleTerminalAdmissionAndRecoversExactly(
 				tool = "submit_review"
 			}
 			terminal := store.MutationSpec{OperationID: "terminal", ToolName: tool, Request: json.RawMessage(`{"operation_id":"terminal"}`), ExternalService: "omnigrex", ExternalResourceID: fixture.owner.ID}
-			if _, err := databases[0].ReserveMutation(ctx, lease, terminal); !errors.Is(err, store.ErrUnresolvedClarification) {
-				t.Fatal("delivery bypassed assessment", err)
-			}
+			// Decision 0076 D4 removed the owner-neutral Store's request_review and
+			// submit_review gate: the coordinator refuses submit_review while the
+			// Reviewer has unassessed, pending, or uncertain input (conformance:
+			// configurabletarget TestSubmitReviewIsRefusedWhile*, TestSubmitReviewIsAllowedWith*).
+			// Delivery alone is no assessment: the input stays blocking.
+			assessmentBlocked(t, pool, ctx, fixture.owner.ID, lease.AgentParticipantID, "delivery bypassed assessment")
 			apply := func(label, disposition string) string {
 				t.Helper()
 				batch := []collaboration.Assessment{{InputID: "internal-input", EvidenceIDs: []string{"internal-input"}, Corrects: []string{}, Disposition: disposition, Explanation: "The agent explicitly records material uncertainty or its evidence-based resolution."}}
@@ -76,9 +80,7 @@ func TestConversationAssessmentFencesAllRoleTerminalAdmissionAndRecoversExactly(
 				return m.ID
 			}
 			apply("uncertainty", "uncertain")
-			if _, err := databases[0].ReserveMutation(ctx, lease, terminal); !errors.Is(err, store.ErrUnresolvedClarification) {
-				t.Fatal("historical uncertainty bypassed terminal fence", err)
-			}
+			assessmentBlocked(t, pool, ctx, fixture.owner.ID, lease.AgentParticipantID, "historical uncertainty unblocked the input")
 			apply("reconciled", "unchanged")
 			if _, err := databases[0].ReserveMutation(ctx, lease, terminal); err != nil {
 				t.Fatal("explicitly reconciled input remained fenced", err)
@@ -235,5 +237,25 @@ func assessDeliveredFixtureInputs(t *testing.T, database *store.Store, ctx conte
 	}
 	if err = database.CompleteMutation(ctx, lease, mutation.ID, json.RawMessage(`{"recorded":true}`)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// assessmentBlocked checks that the owner's durable collaboration state
+// still blocks the Participant on its human input (an input not delivered,
+// unassessed, or assessed as uncertain), the evidence the coordinator's
+// rule reads since decision 0076 D4 moved the terminal fence out of the
+// Store.
+func assessmentBlocked(t *testing.T, pool *pgxpool.Pool, ctx context.Context, owner, participant, failure string) {
+	t.Helper()
+	var raw []byte
+	if err := pool.QueryRow(ctx, `SELECT state FROM work_item_collaboration WHERE owner_id=$1`, owner).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var state collaboration.State
+	if err := json.Unmarshal(raw, &state); err != nil {
+		t.Fatal(err)
+	}
+	if !state.AssessmentBlocked(participant) {
+		t.Fatal(failure)
 	}
 }

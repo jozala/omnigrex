@@ -55,9 +55,14 @@ func TestClarificationDurableWaitAndInputFences(t *testing.T) {
 			if err = database.CompleteMutation(ctx, lease, mutation.ID, result); err != nil {
 				t.Fatal(err)
 			}
-			_, err = database.ReserveMutation(ctx, lease, store.MutationSpec{ToolName: "request_review", OperationID: "handoff", Request: json.RawMessage(`{"operation_id":"handoff","summary":"ready"}`), ExternalService: "github", ExternalResourceID: "fixture"})
-			if !errors.Is(err, store.ErrPendingHumanInput) {
-				t.Fatalf("pending input did not fence handoff: %v", err)
+			// Decision 0076 D4 removed the owner-neutral Store's request_review and
+			// submit_review gate: the coordinator refuses submit_review while the
+			// Reviewer has unassessed, pending, or uncertain input (conformance:
+			// configurabletarget TestSubmitReviewIsRefusedWhile*, TestSubmitReviewIsAllowedWith*).
+			// The Store still records the accepted input as pending for the
+			// Participant, the evidence that rule reads.
+			if pending, err := database.HasPendingHumanInput(ctx, fixture.owner.ID, lease.AgentParticipantID); err != nil || !pending {
+				t.Fatalf("accepted input during publication pending = (%t, %v), want pending", pending, err)
 			}
 			endCollaborationTurn(t, database, ctx, lease)
 			var stateRaw []byte
@@ -154,8 +159,9 @@ func TestHumanInputBeforeFirstTurnReachesFirstPreparedTurn(t *testing.T) {
 }
 
 // TestHumanInputDuringTurnFencesHandoffAndReachesNextTurn covers input
-// accepted while a Turn runs: it fences the Turn's handoff and is delivered
-// to the next Turn of the same retained Session.
+// accepted while a Turn runs: it stays pending for the Participant, the
+// evidence that fences the Turn's handoff in the coordinator, and is
+// delivered to the next Turn of the same retained Session.
 func TestHumanInputDuringTurnFencesHandoffAndReachesNextTurn(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
@@ -166,8 +172,12 @@ func TestHumanInputDuringTurnFencesHandoffAndReachesNextTurn(t *testing.T) {
 	if err != nil || receipt.ResponseID == "" {
 		t.Fatal(receipt, err)
 	}
-	if _, err := database.ReserveMutation(ctx, lease, store.MutationSpec{ToolName: "request_review", OperationID: "handoff", Request: json.RawMessage(`{"operation_id":"handoff"}`), ExternalService: "github", ExternalResourceID: "fixture"}); !errors.Is(err, store.ErrPendingHumanInput) {
-		t.Fatalf("pending input did not fence handoff: %v", err)
+	// Decision 0076 D4 removed the owner-neutral Store's request_review and
+	// submit_review gate: the coordinator refuses submit_review while the
+	// Reviewer has unassessed, pending, or uncertain input (conformance:
+	// configurabletarget TestSubmitReviewIsRefusedWhile*, TestSubmitReviewIsAllowedWith*).
+	if pending, err := database.HasPendingHumanInput(ctx, fixture.owner.ID, lease.AgentParticipantID); err != nil || !pending {
+		t.Fatalf("input accepted during the Turn pending = (%t, %v), want pending", pending, err)
 	}
 	endCollaborationTurn(t, database, ctx, lease)
 	next, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec())
@@ -287,13 +297,16 @@ func TestRetrievalOnlyInputFencesHandoffUntilEveryChunkIsRecorded(t *testing.T) 
 			if _, err := database.PrepareCollaboration(ctx, fixture.owner, lease.AgentParticipantID, lease.ID); err != nil {
 				t.Fatal(err)
 			}
+			// Decision 0076 D4 removed the owner-neutral Store's request_review and
+			// submit_review gate: the coordinator refuses submit_review while the
+			// Reviewer has unassessed, pending, or uncertain input (conformance:
+			// configurabletarget TestSubmitReviewIsRefusedWhile*, TestSubmitReviewIsAllowedWith*).
+			// Input stays pending until every chunk is durably recorded, the
+			// evidence that rule reads.
 			assertFenced := func() {
 				t.Helper()
-				for _, tool := range []string{"request_review", "submit_review"} {
-					_, err := database.ReserveMutation(ctx, lease, store.MutationSpec{ToolName: tool, OperationID: "handoff-" + tool, Request: json.RawMessage(`{"operation_id":"handoff"}`), ExternalService: "fixture", ExternalResourceID: "resource"})
-					if !errors.Is(err, store.ErrPendingHumanInput) {
-						t.Fatalf("%s bypassed undelivered input: %v", tool, err)
-					}
+				if pending, err := database.HasPendingHumanInput(ctx, fixture.owner.ID, lease.AgentParticipantID); err != nil || !pending {
+					t.Fatalf("partly retrieved input pending = (%t, %v), want pending", pending, err)
 				}
 			}
 			assertFenced()
@@ -398,8 +411,12 @@ func TestRetrievalOnlyInputReachesNextTurnOfRetainedSession(t *testing.T) {
 	if _, err := database.PrepareCollaboration(ctx, fixture.owner, lease.AgentParticipantID, lease.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.ReserveMutation(ctx, lease, store.MutationSpec{ToolName: "request_review", OperationID: "handoff", Request: json.RawMessage(`{"operation_id":"handoff"}`), ExternalService: "fixture", ExternalResourceID: "resource"}); !errors.Is(err, store.ErrPendingHumanInput) {
-		t.Fatalf("undelivered contents bypassed the handoff fence: %v", err)
+	// Decision 0076 D4 removed the owner-neutral Store's request_review and
+	// submit_review gate: the coordinator refuses submit_review while the
+	// Reviewer has unassessed, pending, or uncertain input (conformance:
+	// configurabletarget TestSubmitReviewIsRefusedWhile*, TestSubmitReviewIsAllowedWith*).
+	if pending, err := database.HasPendingHumanInput(ctx, fixture.owner.ID, lease.AgentParticipantID); err != nil || !pending {
+		t.Fatalf("unretrieved input pending = (%t, %v), want pending", pending, err)
 	}
 	endCollaborationTurn(t, database, ctx, lease)
 	next, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec())
