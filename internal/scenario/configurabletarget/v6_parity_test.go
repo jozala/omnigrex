@@ -203,12 +203,10 @@ func v6Scoped(t *testing.T, side string, transcript []byte, rules []scopeRule) [
 	return parts.render()
 }
 
+// commentsPath matches the comment path of an Issue or Pull Request; with
+// it, isOmnigrexComment of v3_parity_test.go, the same predicate, matches
+// an Omnigrex comment.
 var commentsPath = regexp.MustCompile(`^/repos/acme/widgets/issues/(\d+)/comments$`)
-
-func isOmnigrexComment(entry string) bool {
-	actor, method, path, details := mutation(entry)
-	return omnigrexApp.MatchString(actor) && method == "POST" && commentsPath.MatchString(path) && details == ` class="omnigrex"`
-}
 
 // omnigrexCommentsAfterProposal drops every Omnigrex comment posted after
 // the Change Proposal opened, and as many of the last Omnigrex comments of

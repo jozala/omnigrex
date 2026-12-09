@@ -884,8 +884,20 @@ CREATE TABLE public.coordinator_work_items (
     CONSTRAINT coordinator_work_items_workflow_check CHECK ((workflow <> ''::text)),
     change_proposal jsonb,
     CONSTRAINT coordinator_work_items_revision_check CHECK ((revision > 0)),
-    CONSTRAINT coordinator_work_items_change_proposal_check CHECK (((change_proposal IS NULL) OR (jsonb_typeof(change_proposal) = 'object'::text)))
+    CONSTRAINT coordinator_work_items_change_proposal_check CHECK (((change_proposal IS NULL) OR (jsonb_typeof(change_proposal) = 'object'::text))),
+    -- The projection job of the Work Item (phase-two V3, Q19): it projects the latest Attempt on the
+    -- Issue apart from the ordered effect queue, so a FAILED effect never hides a Human Handoff.
+    projection_requested bigint DEFAULT 0 NOT NULL,
+    projection_projected bigint DEFAULT 0 NOT NULL,
+    projection_tries integer DEFAULT 0 NOT NULL,
+    projection_not_before timestamp with time zone,
+    projection_claimed_until timestamp with time zone,
+    projection_last_error text,
+    projection_failed boolean DEFAULT false NOT NULL,
+    CONSTRAINT coordinator_work_items_projection_check CHECK (((projection_projected >= 0) AND (projection_requested >= projection_projected) AND (projection_tries >= 0)))
 );
+
+CREATE INDEX coordinator_work_items_projection_idx ON public.coordinator_work_items USING btree (projection_not_before) WHERE ((projection_requested > projection_projected) AND (NOT projection_failed));
 
 CREATE TABLE public.coordinator_participants (
     work_item_id text NOT NULL,
@@ -907,12 +919,20 @@ CREATE TABLE public.coordinator_attempts (
     definition_hash text NOT NULL,
     source_commit text NOT NULL,
     state text NOT NULL,
+    -- The Human Handoff record of an Attempt in HUMAN_HANDOFF (phase-two V3, Q12).
+    handoff_cause text,
+    handoff_activation_id text,
+    handoff_event_id text,
+    handoff_effect_id text,
+    handoff_detail text,
     CONSTRAINT coordinator_attempts_pkey PRIMARY KEY (work_item_id, number),
     CONSTRAINT coordinator_attempts_work_item_fkey FOREIGN KEY (work_item_id) REFERENCES public.coordinator_work_items(id),
     CONSTRAINT coordinator_attempts_definition_fkey FOREIGN KEY (definition_hash) REFERENCES public.coordinator_definition_snapshots(hash),
     CONSTRAINT coordinator_attempts_number_check CHECK ((number > 0)),
     CONSTRAINT coordinator_attempts_source_commit_check CHECK ((source_commit <> ''::text)),
-    CONSTRAINT coordinator_attempts_state_check CHECK ((state = ANY (ARRAY['ACTIVE'::text, 'COMPLETED'::text])))
+    CONSTRAINT coordinator_attempts_state_check CHECK ((state = ANY (ARRAY['ACTIVE'::text, 'COMPLETED'::text, 'HUMAN_HANDOFF'::text]))),
+    CONSTRAINT coordinator_attempts_handoff_check CHECK ((((state = 'HUMAN_HANDOFF'::text) = (handoff_cause IS NOT NULL)) AND ((handoff_cause IS NULL) = (handoff_activation_id IS NULL)) AND ((handoff_cause IS NULL) = (handoff_detail IS NULL)) AND ((handoff_cause IS NOT NULL) OR ((handoff_event_id IS NULL) AND (handoff_effect_id IS NULL))))),
+    CONSTRAINT coordinator_attempts_handoff_cause_check CHECK (((handoff_cause IS NULL) OR (handoff_cause = ANY (ARRAY['LIMIT_EXHAUSTED'::text, 'EFFECT_FAILED'::text, 'NO_OUTCOME'::text, 'STEP_BUDGET_EXHAUSTED'::text, 'PROMPT_FAILED'::text, 'TURN_FAILED'::text, 'MUTATIONS_UNRECONCILED'::text]))))
 );
 
 CREATE TABLE public.coordinator_activations (
@@ -929,6 +949,10 @@ CREATE TABLE public.coordinator_activations (
     outcome_head text,
     outcome_summary text,
     outcome_operation text,
+    -- The tool grant and review watermark, with the Change Proposal it was captured from, frozen before the Turn's first submission (phase-two V3).
+    capabilities text[],
+    review_watermark bigint DEFAULT 0 NOT NULL,
+    review_watermark_proposal bigint DEFAULT 0 NOT NULL,
     CONSTRAINT coordinator_activations_pkey PRIMARY KEY (work_item_id, attempt_number, "position"),
     CONSTRAINT coordinator_activations_id_key UNIQUE (work_item_id, id),
     CONSTRAINT coordinator_activations_turn_request_key UNIQUE (work_item_id, turn_request_id),
@@ -937,7 +961,8 @@ CREATE TABLE public.coordinator_activations (
     CONSTRAINT coordinator_activations_position_check CHECK (("position" >= 0)),
     CONSTRAINT coordinator_activations_identity_check CHECK (((id <> ''::text) AND (stage <> ''::text) AND (trigger <> ''::text))),
     CONSTRAINT coordinator_activations_state_check CHECK ((state = ANY (ARRAY['PENDING'::text, 'ACTIVE'::text, 'ENDED'::text]))),
-    CONSTRAINT coordinator_activations_declaration_check CHECK ((((outcome IS NULL) AND (outcome_head IS NULL) AND (outcome_summary IS NULL) AND (outcome_operation IS NULL)) OR ((outcome <> ''::text) AND (outcome_summary <> ''::text) AND (outcome_operation <> ''::text))))
+    CONSTRAINT coordinator_activations_declaration_check CHECK ((((outcome IS NULL) AND (outcome_head IS NULL) AND (outcome_summary IS NULL) AND (outcome_operation IS NULL)) OR ((outcome <> ''::text) AND (outcome_summary <> ''::text) AND (outcome_operation <> ''::text)))),
+    CONSTRAINT coordinator_activations_grant_check CHECK (((review_watermark >= 0) AND (review_watermark_proposal >= 0) AND ((capabilities IS NOT NULL) OR ((review_watermark = 0) AND (review_watermark_proposal = 0)))))
 );
 
 -- One active activation per Work Item (Q15).
@@ -966,7 +991,7 @@ CREATE TABLE public.coordinator_events (
     CONSTRAINT coordinator_events_position_check CHECK (("position" >= 0)),
     CONSTRAINT coordinator_events_identity_check CHECK (((id <> ''::text) AND (name <> ''::text) AND (source_stage <> ''::text))),
     CONSTRAINT coordinator_events_payload_check CHECK (((payload IS NULL) OR (jsonb_typeof(payload) = 'object'::text))),
-    CONSTRAINT coordinator_events_refusal_check CHECK (((refusal IS NULL) OR ((refusal = ANY (ARRAY['STAGE_ALREADY_ACTIVATED'::text, 'ATTEMPT_COMPLETED'::text])) AND (activation_id IS NULL))))
+    CONSTRAINT coordinator_events_refusal_check CHECK (((refusal IS NULL) OR ((refusal = ANY (ARRAY['BUDGET_EXHAUSTED'::text, 'ATTEMPT_COMPLETED'::text])) AND (activation_id IS NULL))))
 );
 
 CREATE TRIGGER coordinator_events_immutable BEFORE DELETE OR UPDATE ON public.coordinator_events FOR EACH ROW EXECUTE FUNCTION public.reject_coordinator_record_change();
@@ -1015,7 +1040,8 @@ CREATE TRIGGER coordinator_waits_append_only BEFORE DELETE OR UPDATE ON public.c
 
 -- The ordered effect queue of each Work Item (phase-two V2, Q14): durable effect jobs with
 -- deterministic idempotency keys and bounded retries, written atomically with the Work Item
--- change that queued them. A FAILED effect is the durable record of exhausted retries.
+-- change that queued them. A FAILED effect is the durable record of exhausted retries; a SKIPPED
+-- effect never ran because its Attempt moved to Human Handoff for the FAILED effect before it.
 CREATE TABLE public.coordinator_effects (
     work_item_id text NOT NULL,
     "position" integer NOT NULL,
@@ -1036,9 +1062,9 @@ CREATE TABLE public.coordinator_effects (
     CONSTRAINT coordinator_effects_activation_fkey FOREIGN KEY (work_item_id, activation_id) REFERENCES public.coordinator_activations(work_item_id, id),
     CONSTRAINT coordinator_effects_position_check CHECK (("position" >= 0)),
     CONSTRAINT coordinator_effects_identity_check CHECK (((id <> ''::text) AND (kind <> ''::text))),
-    CONSTRAINT coordinator_effects_state_check CHECK ((state = ANY (ARRAY['PENDING'::text, 'DONE'::text, 'FAILED'::text]))),
+    CONSTRAINT coordinator_effects_state_check CHECK ((state = ANY (ARRAY['PENDING'::text, 'DONE'::text, 'FAILED'::text, 'SKIPPED'::text]))),
     CONSTRAINT coordinator_effects_tries_check CHECK ((tries >= 0)),
-    CONSTRAINT coordinator_effects_finished_check CHECK (((state = 'PENDING'::text) = (finished_at IS NULL)))
+    CONSTRAINT coordinator_effects_finished_check CHECK (((state = ANY (ARRAY['DONE'::text, 'FAILED'::text])) = (finished_at IS NOT NULL)))
 );
 
 CREATE INDEX coordinator_effects_pending_idx ON public.coordinator_effects USING btree (not_before) WHERE (state = 'PENDING'::text);

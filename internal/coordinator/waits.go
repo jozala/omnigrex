@@ -54,7 +54,7 @@ func (coordinator *Coordinator) resume(ctx context.Context, workItem string) err
 			if err != nil {
 				return err
 			}
-			engine{item: &next, attempt: attemptIndex, definition: restored, stepBudget: coordinator.config.StepBudget}.resume(index, answers)
+			(&engine{item: &next, attempt: attemptIndex, definition: restored, stepBudget: coordinator.config.StepBudget}).resume(index, answers)
 			resumed = true
 		}
 		if !resumed {

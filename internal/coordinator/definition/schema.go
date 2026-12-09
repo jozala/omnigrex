@@ -57,6 +57,11 @@ func buildSchema() map[string]any {
 		properties["outcomes"] = map[string]any{"$ref": "#/$defs/outcomes"}
 		properties["on_start"] = actionsSchema("The actions run in order when the Stage's activation starts (Q19).")
 		properties["status_label"] = labelSchema("The label that shows the Stage on the Issue while its activation is active (Q19).")
+		properties["max_activations_per_attempt"] = map[string]any{
+			"description": "How many activations of the Stage one Attempt may have pending, active, or ended with an agent-declared outcome (Q11); 1 without it.",
+			"type":        "integer", "minimum": 1, "maximum": MaxActivationBudget,
+		}
+		properties["on_limit_exhausted"] = actionsSchema("The actions run in order once when an activation of the Stage is refused because its budget is used up, before the Work Item moves to Human Handoff (Q11, Q19).")
 		required := append(slices.Clone(kind.required), "triggers", "outcomes")
 		if !kind.implicit {
 			required = append(required, "kind")
@@ -68,8 +73,9 @@ func buildSchema() map[string]any {
 	}
 	definitions["stage"] = map[string]any{"oneOf": alternatives}
 	root := closedObject(map[string]any{
-		"version": map[string]any{"description": "The Definition format version.", "type": "integer", "const": Version},
-		"stages":  namedObjects("The Stages of the Workflow by name.", "#/$defs/stage"),
+		"version":    map[string]any{"description": "The Definition format version.", "type": "integer", "const": Version},
+		"stages":     namedObjects("The Stages of the Workflow by name.", "#/$defs/stage"),
+		"on_handoff": actionsSchema("The actions run in order once whenever an Attempt of the Workflow moves to Human Handoff, whatever its cause (Q12, Q19)."),
 	}, "version", "stages")
 	root["$schema"] = "https://json-schema.org/draft/2020-12/schema"
 	root["title"] = "Omnigrex Workflow Definition, version 1"
@@ -230,6 +236,14 @@ func evaluateKeyword(root, schema map[string]any, keyword string, value any, at 
 			length := utf8.RuneCountInString(text)
 			if limit := schema[keyword].(int); keyword == "minLength" && length < limit || keyword == "maxLength" && length > limit {
 				return fmt.Errorf("%s: must be at %s %d characters", location(at), map[string]string{"minLength": "least", "maxLength": "most"}[keyword], limit)
+			}
+		}
+	case "minimum", "maximum":
+		if number, ok := value.(json.Number); ok {
+			rational, valid := new(big.Rat).SetString(number.String())
+			limit := big.NewRat(int64(schema[keyword].(int)), 1)
+			if !valid || keyword == "minimum" && rational.Cmp(limit) < 0 || keyword == "maximum" && rational.Cmp(limit) > 0 {
+				return fmt.Errorf("%s: must be at %s %d", location(at), map[string]string{"minimum": "least", "maximum": "most"}[keyword], schema[keyword])
 			}
 		}
 	case "pattern":

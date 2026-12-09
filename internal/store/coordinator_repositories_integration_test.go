@@ -49,7 +49,7 @@ import (
 // the fences of real claimed Turns of the PostgreSQL platform.
 func TestPostgresCoordinatorRepositoriesConform(t *testing.T) {
 	var databases sync.Map // *testing.T -> coordinatorDatabase
-	repositorytest.Run(t, repositorytest.Binding{
+	binding := repositorytest.Binding{
 		Open: func(t *testing.T) repository.Repositories {
 			database, pool := openCleanStore(t, conformanceRoute)
 			databases.Store(t, coordinatorDatabase{database: database, pool: pool})
@@ -64,7 +64,9 @@ func TestPostgresCoordinatorRepositoriesConform(t *testing.T) {
 			return claimedExecution(t, database.database, database.pool)
 		},
 		Turns: coordinatorTurns(&databases),
-	})
+	}
+	repositorytest.Run(t, binding)
+	t.Run("ProjectionAndGrants", func(t *testing.T) { repositorytest.RunProjectionAndGrants(t, binding) })
 }
 
 // TestPostgresCoordinatorSaveFencedRechecksTheLeaseInItsTransaction: once

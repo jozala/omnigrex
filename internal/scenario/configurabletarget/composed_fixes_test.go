@@ -19,6 +19,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
@@ -127,15 +128,44 @@ func TestARetriedTurnSubmissionAfterARestartIsIdempotent(t *testing.T) {
 	retarget := func(config *coordinator.Config) {
 		config.GitHub = retargetedGitHub{GitHub: config.GitHub, base: "release"}
 	}
+	// V3 carry-over 7: a binary upgrade may change the built-in Role
+	// Policy. The Reviewer's grant loses a tool that the scripted Turn
+	// never calls; the retried submission still requests the grant that
+	// was frozen with the Turn when review was activated.
+	policy := func(config *coordinator.Config) { config.Policies = policiesWithout(t, role.Reviewer, "list_ci_runs") }
 	for name, restart := range map[string]func(*coordinator.Config){
 		"another operator step budget": budget,
 		"a retargeted Change Proposal": retarget,
 		"both":                         func(config *coordinator.Config) { budget(config); retarget(config) },
+		"another Role Policy":          policy,
 	} {
 		t.Run(name, func(t *testing.T) {
 			retriedTurnSubmission(t, func(config *coordinator.Config) { config.StepBudget = before }, restart)
 		})
 	}
+}
+
+// policiesWithout is the built-in Role Policy with tool taken from the
+// grant of id.
+func policiesWithout(t *testing.T, id role.ID, tool string) role.PolicyCatalog {
+	t.Helper()
+	builtin := role.BuiltinPolicyCatalog()
+	var policies []role.Policy
+	for _, roleID := range builtin.Roles() {
+		policy, _ := builtin.Lookup(roleID)
+		if roleID == id {
+			if !slices.Contains(policy.MCPTools, tool) {
+				t.Fatalf("the %s policy has no tool %s", id, tool)
+			}
+			policy.MCPTools = slices.DeleteFunc(slices.Clone(policy.MCPTools), func(name string) bool { return name == tool })
+		}
+		policies = append(policies, policy)
+	}
+	catalog, err := role.NewPolicyCatalog(builtin.Roles(), policies)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return catalog
 }
 
 func retriedTurnSubmission(t *testing.T, configure, restart func(*coordinator.Config)) {

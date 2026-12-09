@@ -70,7 +70,10 @@ type Ports interface {
 // ReviewPorts are the optional Ports that observe the review evidence of a
 // declaration (Q5): the native reviews of the Work Item's Change Proposal by
 // Reviewer authority. Ports without them serve no review outcome, so its
-// declaration fails closed.
+// declaration fails closed. An observation that no review can be evidence
+// of the declaration, such as one for an activation without a review
+// watermark of the associated Change Proposal, wraps
+// definition.ErrOutcomeEvidence.
 type ReviewPorts interface {
 	ObserveReview(ctx context.Context) (definition.ReviewEvidence, error)
 }
@@ -287,11 +290,18 @@ type evidence struct {
 }
 
 // ChangeProposal observes the Change Proposal this Turn's own publications
-// opened or restored (Q20): its current state through the Role Policy's
-// credential for complete_stage, and the head Omnigrex published for the
-// Turn.
+// opened or restored, or, for a Turn bound to the Work Item's Change
+// Proposal, such as a fix after a change request, the bound one once the
+// Turn's publications moved its head (Q20): its current state through the
+// Role Policy's credential for complete_stage, and the head Omnigrex
+// published for the Turn.
 func (evidence evidence) ChangeProposal(ctx context.Context) (definition.ChangeProposalEvidence, error) {
-	published := evidence.github.PublishedPullRequest(evidence.invocation.Scope)
+	scope := evidence.invocation.Scope
+	published := evidence.github.PublishedPullRequest(scope)
+	if bound := mcpgithub.TurnScopeOf(scope); published == nil && bound.PullRequest != nil && evidence.github.PublishedHead(scope) != bound.HeadSHA {
+		pullRequest := *bound.PullRequest
+		published = &pullRequest
+	}
 	if published == nil {
 		return definition.ChangeProposalEvidence{}, nil
 	}

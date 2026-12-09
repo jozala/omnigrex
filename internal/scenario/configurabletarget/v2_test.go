@@ -758,13 +758,14 @@ func wantNoReviewNorCompletion(t *testing.T, run *scenario.Run) {
 	}
 }
 
-// Until V3's budgets (max_activations_per_attempt), a Stage activates at
-// most once per Attempt (orchestrator decision for V2): an omnigrex_event
-// that would activate a Stage a second time in the same Attempt is not
-// admitted, does nothing further, and is recorded. A Definition whose Stage
-// re-triggers itself, or whose two Stages trigger each other, cannot loop:
-// the run reaches quiescence with each Stage activated once.
-func TestStageActivatesAtMostOncePerAttemptUntilV3(t *testing.T) {
+// A Stage without max_activations_per_attempt activates at most once per
+// Attempt, V3's default budget of 1 (Q11), which replaced V2's temporary
+// once-per-Attempt bound: an omnigrex_event that would activate a Stage a
+// second time in the same Attempt is not admitted and is recorded, and the
+// Work Item moves to Human Handoff. A Definition whose Stage re-triggers
+// itself, or whose two Stages trigger each other, cannot loop: the run
+// reaches quiescence with each Stage activated once.
+func TestTheDefaultBudgetBoundsEveryLoop(t *testing.T) {
 	selfLoop := strings.Replace(strings.Replace(walkingSkeleton,
 		"      - omnigrex_event: workflow.started\n", "      - omnigrex_event: workflow.started\n      - omnigrex_event: work.again\n", 1),
 		"        ends_attempt: true\n", "        actions:\n          - omnigrex_event: work.again\n", 1)
@@ -807,8 +808,8 @@ func TestStageActivatesAtMostOncePerAttemptUntilV3(t *testing.T) {
 				if after := len(run.Effects().Mutations); after != before {
 					t.Errorf("GitHub mutations grew from %d to %d after quiescence", before, after)
 				}
-				if slices.Contains(issueLabelsOf(run), completedLabel) {
-					t.Error("the Work Item is COMPLETED, but no outcome ended the Attempt")
+				if labels := issueLabelsOf(run); slices.Contains(labels, completedLabel) || !slices.Contains(labels, humanHandoffLabel) {
+					t.Errorf("Issue labels = %q, want the Work Item in Human Handoff, not COMPLETED", labels)
 				}
 			})
 		})

@@ -41,16 +41,19 @@ const (
 	KindHang               Kind = "hang"
 	KindCrash              Kind = "crash"
 	KindWorkerLost         Kind = "worker_lost"
+	KindExhaustStepBudget  Kind = "exhaust_step_budget"
 )
 
 // Intent is one portable step of a scripted Turn. Action is the action of
-// a Hook. Question is the question identity of an Ask, and Disposition the
-// disposition of an assessment, "" for the default "changed".
+// a Hook, Steps the step budget an ExhaustStepBudget ending used up,
+// Question the question identity of an Ask, and Disposition the disposition
+// of an assessment, "" for the default "changed".
 type Intent struct {
 	Kind                          Kind
 	Body, Title, Outcome, Summary string
 	Question, Disposition         string
 	Action                        func(context.Context) error
+	Steps                         uint32
 }
 
 // Comment comments body on the Turn's Work Item.
@@ -119,6 +122,15 @@ func Crash() Intent { return Intent{Kind: KindCrash} }
 // Runtime Process but neither publishes a result nor hands the Turn to
 // recovery. Only recovery after the lease expires ends the Turn.
 func WorkerLost() Intent { return Intent{Kind: KindWorkerLost} }
+
+// ExhaustStepBudget is an agent that used up its step budget of steps
+// model iterations before it declared an outcome: the prompt completes, as
+// Pi's does when its budget extension forces the final summary-only
+// response, and reports the step budget observation of a budget that was
+// exhausted and stopped the Turn (Used and Responses equal to the limit,
+// Summary and Stopped set). The scenario sets the Agent Profile's max_steps
+// to the same steps, so the observation is the Turn's own.
+func ExhaustStepBudget(steps uint32) Intent { return Intent{Kind: KindExhaustStepBudget, Steps: steps} }
 
 // The prompt errors of the scripted endings other than Finish.
 var (
@@ -226,6 +238,11 @@ func (agent *Agent) Queue(profile string, intents []Intent) error {
 				return errors.New("scriptedagent: a hook needs an action")
 			}
 		case KindFinish, KindHang, KindCrash, KindWorkerLost:
+			terminal = true
+		case KindExhaustStepBudget:
+			if intent.Steps == 0 {
+				return errors.New("scriptedagent: an exhausted step budget has at least one step")
+			}
 			terminal = true
 		default:
 			return fmt.Errorf("scriptedagent: unknown intent kind %q", intent.Kind)

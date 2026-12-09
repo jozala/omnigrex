@@ -141,9 +141,8 @@ func (items workItems) DueEffects(_ context.Context, now time.Time, limit int) (
 	}
 	var found []due
 	for id, item := range items.store.workItems {
-		if item.EffectDue(now) {
-			index, _ := item.NextEffect()
-			found = append(found, due{id: id, at: item.Effects[index].NotBefore})
+		if at, isDue := item.DueAt(now); isDue {
+			found = append(found, due{id: id, at: at})
 		}
 	}
 	slices.SortFunc(found, func(left, right due) int {

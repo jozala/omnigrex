@@ -53,7 +53,7 @@ func runEventsAndEffects(t *testing.T, binding Binding) {
 		wantEventsAndEffects(t, "Get()", got, item)
 
 		// Events and effects are appended, and an effect's try is recorded.
-		got.Events = append(got.Events, event("event-3", "work.again", repository.RefusalStageActivated, ""))
+		got.Events = append(got.Events, event("event-3", "work.again", repository.RefusalBudgetExhausted, ""))
 		got.Effects[1].Tries, got.Effects[1].LastError = 3, "a later failure"
 		got.Effects[1].NotBefore, got.Effects[1].ClaimedUntil = effectsEpoch.Add(4*time.Minute), time.Time{}
 		got.Effects = append(got.Effects, effect("effect-3", "github_comment", "Done.", repository.EffectPending))
@@ -146,7 +146,7 @@ func runEventAndEffectInvariants(t *testing.T, binding Binding) {
 			item.Events = append(item.Events, event("event-3", "work.again", "", "activation-9"))
 		}},
 		{"RefusedEventActivatesNothing", withEventsAndEffects, func(item *repository.WorkItem) {
-			item.Events = append(item.Events, event("event-3", "work.again", repository.RefusalStageActivated, "activation-2"))
+			item.Events = append(item.Events, event("event-3", "work.again", repository.RefusalBudgetExhausted, "activation-2"))
 		}},
 		{"UnknownEventRefusal", withEventsAndEffects, func(item *repository.WorkItem) {
 			item.Events = append(item.Events, event("event-3", "work.again", "LATER", ""))
@@ -351,7 +351,7 @@ func withEventsAndEffects(repositories repository.Repositories, t *testing.T, it
 		Participant: "participant-reviewer", TurnRequestID: "turn-request-2",
 	})
 	item.Events = []repository.Event{
-		event("event-1", "work.again", repository.RefusalStageActivated, ""),
+		event("event-1", "work.again", repository.RefusalBudgetExhausted, ""),
 		event("event-2", "proposal.published", "", "activation-2"),
 	}
 	done := effect("effect-1", "github_label_add", "work:started", repository.EffectDone)

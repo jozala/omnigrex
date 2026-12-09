@@ -337,9 +337,9 @@ The scenario driver is built in F0a and used by every slice.
   V2 moves the main-loop Reviewer.
   The `default-branch-refresh` Reviewer stays on the test-only coordinator with the gate's second Developer Turn: that Turn is a successor Turn after review, which only the changes-requested loop of V3 expresses, so the gate stays there until V3 and V6, as the assertion map records.
   V6 moves the clarification gates `clarification` and `clarification-large-history` and the recovery mode `clarification-restart`: each waiting activation continues in a new Turn of the same Participant and Agent Session once the maintainer's answer arrives as an Issue comment webhook.
-  The second Developer Turn of `default-branch-refresh` is a successor Turn after review, which only the changes-requested loop of V3 expresses, so V6 leaves it on the test-only coordinator.
-  Whichever of V3 and V6 merges second moves that Turn, with the gate's Reviewer, to the configurable coordinator.
-  V3 and V7 move the recovery matrix, including `post-publication-cleanup` and `lost-terminal-mutation-response`.
+  V3 moves the paths whose expected end is a Human Handoff: the step-budget gates require the Human Handoff of limits 1 and 3 and the completion of limit 5, and `interrupted-publication-capture` requires the Human Handoff of its unreconciled mutations.
+  `default-branch-refresh` needs neither V3 nor V6 alone: its source Developer Turn declares no outcome, so its second Developer Turn is a successor after a Human Handoff, which V5's resumption or V7's `done` outcome expresses, and it stays on the test-only coordinator until then.
+  V7 moves the rest of the recovery matrix, including `post-publication-cleanup` and `lost-terminal-mutation-response`, whose recovered Turns end in a successor Turn or need no Human Handoff.
   `internal/store/testdata/pi-gate-assertion-map.md` records which coordinator drives each path.
   F2 deletes `internal/store/testcoordinator`.
 - V5 extends webhook normalization in `internal/github/webhook/normalize.go` with `issue_comment` and `push`.

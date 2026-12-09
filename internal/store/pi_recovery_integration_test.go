@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jozala/omnigrex/internal/coordinator"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/runtime/composition"
@@ -343,6 +344,13 @@ func (f *piWorkflowFixture) testMutationFault(t *testing.T) {
 		}
 		if processed, err := worker.ProcessNext(f.ctx); processed || err != nil {
 			t.Fatalf("exhausted recovery kept retrying: %t %v", processed, err)
+		}
+		// Phase-two V3 (carry-over 2): the coordinator moves the Work Item
+		// to Human Handoff for the unreconciled mutations, the equivalent of
+		// the legacy PUBLISH_HUMAN_HANDOFF, and requests no successor Turn.
+		f.requireStageHandoff(t, turn, repository.HandoffMutationsUnreconciled)
+		if processed, err := f.worker.ProcessNext(f.ctx); processed || err != nil {
+			t.Fatalf("the coordinator requested a Turn after the Human Handoff: %t %v", processed, err)
 		}
 		return
 	}

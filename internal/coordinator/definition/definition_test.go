@@ -230,19 +230,19 @@ func TestParseRejectsOversizeFiles(t *testing.T) {
 // The strict validator rejects every construct that no merged slice
 // implements yet (plan section 3.1), so a partial feature is never silently
 // ignored. Each document here is a well-formed use of a construct from the
-// plan that V1 and V2 do not implement; V2 implemented the constructs of
-// v2_test.go (outcome actions, on_start, status_label, review_approved, and
-// the change_proposal and event inputs), so they left this list.
+// plan that V1, V2, and V3 do not implement; V2 implemented the constructs
+// of v2_test.go (outcome actions, on_start, status_label, review_approved,
+// and the change_proposal and event inputs), and V3 those of v3_test.go
+// (max_activations_per_attempt, on_limit_exhausted, the Workflow's
+// on_handoff, and review_changes_requested), and V6 the needs_human_input
+// outcome kind of v6_test.go, so they left this list.
 func TestParseRejectsConstructsNoMergedSliceImplements(t *testing.T) {
 	stage := func(old, replacement string) string { return strings.Replace(walkingSkeleton, old, replacement, 1) }
 	const outcome = "        kind: change_proposal_published\n        ends_attempt: true\n"
 	const trigger = "      - omnigrex_event: workflow.started\n"
 	for name, content := range map[string]string{
 		"github_checks Stage kind":             stage("    profile: developer\n", "    kind: github_checks\n    checks: required\n    deadline: 60m\n"),
-		"max_activations_per_attempt":          stage("    profile: developer\n", "    profile: developer\n    max_activations_per_attempt: 3\n"),
-		"on_handoff hook":                      stage("    profile: developer\n", "    profile: developer\n    on_handoff: [{ github_comment: Handed off. }]\n"),
 		"on_cancel hook":                       stage("    profile: developer\n", "    profile: developer\n    on_cancel: [{ github_label_remove: omnigrex:developing }]\n"),
-		"on_limit_exhausted hook":              stage("    profile: developer\n", "    profile: developer\n    on_limit_exhausted: [{ github_comment: Limit reached. }]\n"),
 		"ignore_failure outcome action (V7)":   stage(outcome, outcome+"        actions: [{ github_comment: Done., ignore_failure: true }]\n"),
 		"ignore_failure on_start action (V7)":  stage("    profile: developer\n", "    profile: developer\n    on_start: [{ github_label_add: omnigrex:developing, ignore_failure: true }]\n"),
 		"github_label trigger":                 stage(trigger, "      - github_label: omnigrex:develop\n"),
@@ -250,7 +250,6 @@ func TestParseRejectsConstructsNoMergedSliceImplements(t *testing.T) {
 		"github_pull_request_review trigger":   stage(trigger, "      - github_pull_request_review: changes_requested\n"),
 		"github_push trigger":                  stage(trigger, "      - github_push: change_proposal\n"),
 		"reactivating trigger":                 stage(trigger, "      - omnigrex_event: workflow.started\n        reactivates: true\n"),
-		"review_changes_requested outcome":     stage("kind: change_proposal_published", "kind: review_changes_requested"),
 		"blocked outcome kind":                 stage("kind: change_proposal_published", "kind: blocked"),
 		"done outcome kind":                    stage("kind: change_proposal_published", "kind: done"),
 		"event that nothing emits":             stage("omnigrex_event: workflow.started", "omnigrex_event: proposal.published"),
@@ -275,16 +274,16 @@ func TestParseAcceptsOptionalStageFields(t *testing.T) {
 	}
 }
 
-// V2 registers only what V1 and V2 implement (plan section 6.5): the first
-// actions and the review_approved outcome kind. V2 registers only
-// review_approved of the review kinds; review_changes_requested and its loop
-// are V3's. V6 adds the needs_human_input outcome kind (v6_test.go).
-func TestRegistriesHoldOnlyWhatV2Implements(t *testing.T) {
+// V3 and V6 register only what V1, V2, V3, and V6 implement (plan section
+// 6.5): the first actions, the review kinds review_approved and
+// review_changes_requested, and V6's needs_human_input outcome kind
+// (v6_test.go).
+func TestRegistriesHoldOnlyWhatV3AndV6Implement(t *testing.T) {
 	got := definition.Registered()
 	want := definition.Registries{
 		StageKinds:   []string{"agent"},
 		Triggers:     []string{"omnigrex_event"},
-		OutcomeKinds: []string{"change_proposal_published", "needs_human_input", "review_approved"},
+		OutcomeKinds: []string{"change_proposal_published", "needs_human_input", "review_approved", "review_changes_requested"},
 		Actions:      []string{"github_comment", "github_label_add", "github_label_remove", "omnigrex_event"},
 	}
 	if !equalNames(got.StageKinds, want.StageKinds) || !equalNames(got.Triggers, want.Triggers) ||

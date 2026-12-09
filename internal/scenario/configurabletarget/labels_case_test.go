@@ -12,11 +12,13 @@ package configurabletarget_test
 
 import (
 	"context"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
@@ -100,22 +102,36 @@ func TestLabelActionsMatchTheIssuesLabelsInAnyCase(t *testing.T) {
 }
 
 // R1 (red): the completed label of the repository's GitHub settings file is
-// matched in any case. The settings file names it Done:Shipped and a human
-// already labelled the Issue done:shipped, so the COMPLETED projection finds
-// the label on the Issue and adds nothing.
+// matched in any case. The settings file names it Done:Shipped and the
+// repository's label is done:shipped, so the COMPLETED projection gives the
+// Issue the repository's label. The response to that addition is lost, so
+// the projection is tried again: it finds done:shipped on the Issue, the
+// label it projects in another case, and adds nothing more.
+//
+// V3 review fix round 1 (N2) changed the fixture: the Issue used to carry a
+// human's done:shipped before the binding, but the projected labels are
+// Omnigrex's (decision 0069), so the ACTIVE Attempt's projection now
+// removes a COMPLETED label a human added. The lost response keeps a
+// projection that finds the label on the Issue.
 func TestTheCompletedLabelMatchesTheIssuesLabelInAnyCase(t *testing.T) {
 	onTargets(t, func(t *testing.T, target newTarget) {
 		files := workflowFile(walkingSkeleton)
 		files[settingsFile] = "version: 1\nlabels:\n  completed: Done:Shipped\n"
 		run, maintainer, issue := v2Run(t, target, files)
-		if err := run.GitHub().AddLabel(maintainer, issue, "done:shipped"); err != nil {
+		if err := run.GitHub().CreateLabel(maintainer, "done:shipped"); err != nil {
 			t.Fatal(err)
 		}
+		hits := run.GitHub().InjectFault(fakegithub.Fault{
+			Method: http.MethodPost, Path: "/repos/acme/widgets/issues/1/labels", Body: "Done:Shipped", Status: http.StatusBadGateway, AfterApply: true, Times: 1,
+		})
 		scriptProposal(run)
 		run.AddLabel(maintainer, issue, bindingLabelX)
 		run.Step()
 		settle(run)
+		if hits() != 1 {
+			t.Fatalf("lost COMPLETED label responses = %d, want one", hits())
+		}
 		wantIssue(t, run, []string{"done:shipped", bindingLabelX}, 0)
-		wantOmnigrexMutations(t, run, publication...)
+		wantOmnigrexMutations(t, run, append(slices.Clone(publication), `POST /repos/acme/widgets/issues/1/labels labels="Done:Shipped"`)...)
 	})
 }

@@ -142,6 +142,7 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/config"
 	"github.com/jozala/omnigrex/internal/coordinator"
+	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
@@ -329,6 +330,15 @@ func TestPiControlledWorkflow(t *testing.T) {
 			}
 			if next, err := bounded.worker.ProcessNext(bounded.ctx); err != nil || next {
 				t.Fatalf("platform launched an unrequested Turn after the bounded one: %t %v", next, err)
+			}
+			// Phase-two V3 (carry-over 2): limits 1 and 3 stop the Developer
+			// before it declares, which moves the Work Item to Human Handoff
+			// with no retry; limit 5 leaves it the steps to declare
+			// published, which completes the walking skeleton's Attempt.
+			if value == "5" {
+				bounded.requireStageCompleted(t, turn)
+			} else {
+				bounded.requireStageHandoff(t, turn, repository.HandoffStepBudgetExhausted)
 			}
 		})
 	}
@@ -655,6 +665,63 @@ WHERE agent_turn_id=$1 AND tool_name='complete_stage' AND kind='MUTATION' AND st
 	}
 	t.Fatalf("Work Item %s has no Attempt %d", item.ID, requested.Attempt)
 	return ""
+}
+
+// requireStageHandoff requires that a Turn of the configurable coordinator
+// ended its activation without an agent-declared outcome and that the
+// coordinator, once it consumed the Turn's result, moved the Work Item to
+// Human Handoff for cause (phase-two V3, carry-overs 1 and 2): no
+// complete_stage declaration succeeded, the Turn's Attempt is HUMAN_HANDOFF
+// with a Handoff of cause naming the Turn's activation, which recorded no
+// outcome, and the Developer App projected the default Human Handoff label
+// on the gate Issue, without the COMPLETED label.
+func (f *piWorkflowFixture) requireStageHandoff(t *testing.T, turn piGateTurn, cause repository.HandoffCause) {
+	t.Helper()
+	var route string
+	var intent json.RawMessage
+	if err := f.pool(t).QueryRow(f.ctx, `SELECT route, intent FROM agent_turn_requests WHERE agent_turn_id=$1`, turn.turnID).Scan(&route, &intent); err != nil {
+		t.Fatalf("read the Turn request of %s: %v", turn.turnID, err)
+	}
+	if route != string(coordinator.ResultRoute) {
+		t.Fatalf("Turn %s was admitted on route %s, want the configurable coordinator's %s", turn.turnID, route, coordinator.ResultRoute)
+	}
+	var declarations int
+	if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations
+WHERE agent_turn_id=$1 AND tool_name='complete_stage' AND kind='MUTATION' AND state='SUCCEEDED'`, turn.turnID).Scan(&declarations); err != nil || declarations != 0 {
+		t.Fatalf("complete_stage of Turn %s succeeded %d times, err %v; want no declaration", turn.turnID, declarations, err)
+	}
+	requested, err := coordinator.DecodeTurn(intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := f.database.CoordinatorRepositories().WorkItems.Get(f.ctx, requested.WorkItem)
+	if err != nil {
+		t.Fatalf("read Work Item %s: %v", requested.WorkItem, err)
+	}
+	found := false
+	for _, attempt := range item.Attempts {
+		if attempt.Number != requested.Attempt {
+			continue
+		}
+		found = true
+		if attempt.State != repository.AttemptHumanHandoff || attempt.Handoff == nil || attempt.Handoff.Cause != cause || attempt.Handoff.Activation != requested.Activation {
+			t.Fatalf("Attempt %d of Work Item %s = %s with Handoff %+v, want HUMAN_HANDOFF for %s naming activation %s", attempt.Number, item.ID, attempt.State, attempt.Handoff, cause, requested.Activation)
+		}
+		for _, activation := range attempt.Activations {
+			if activation.ID == requested.Activation && (activation.State != repository.ActivationEnded || activation.Outcome != "") {
+				t.Fatalf("activation %+v, want it ENDED without an outcome", activation)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("Work Item %s has no Attempt %d", item.ID, requested.Attempt)
+	}
+	f.github.mutex.Lock()
+	labels := slices.Clone(f.github.labels)
+	f.github.mutex.Unlock()
+	if !slices.Contains(labels, githubsettings.DefaultHumanHandoffLabel) || slices.Contains(labels, githubsettings.DefaultCompletedLabel) {
+		t.Fatalf("gate Issue labels = %q, want %s and no %s", labels, githubsettings.DefaultHumanHandoffLabel, githubsettings.DefaultCompletedLabel)
+	}
 }
 
 func (f *piWorkflowFixture) session(t *testing.T, participant testcoordinator.Participant) store.AgentSession {

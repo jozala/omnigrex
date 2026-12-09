@@ -12,12 +12,14 @@ package definition
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
@@ -81,6 +83,14 @@ var (
 // maxMemberNameLength bounds Stage, outcome, and Agent Profile names.
 const maxMemberNameLength = 64
 
+const (
+	// defaultMaxActivations is the activation budget of a Stage without
+	// max_activations_per_attempt.
+	defaultMaxActivations = 1
+	// MaxActivationBudget bounds max_activations_per_attempt.
+	MaxActivationBudget = 1000
+)
+
 // ValidWorkflowName reports whether name is a Workflow name: lowercase words
 // joined by hyphens, at most MaxWorkflowNameLength characters.
 func ValidWorkflowName(name string) bool {
@@ -91,6 +101,9 @@ func ValidWorkflowName(name string) bool {
 type Definition struct {
 	name   string
 	stages map[string]Stage
+	// onHandoff is the Workflow's hook run once whenever an Attempt moves
+	// to Human Handoff, whatever its cause (Q12, Q19).
+	onHandoff []Action
 }
 
 // Stage is one validated Stage of a Definition.
@@ -105,6 +118,11 @@ type Stage struct {
 	// statusLabel the label that shows the Stage while it is active (Q19).
 	onStart     []Action
 	statusLabel string
+	// maxActivations is the Stage's activation budget per Attempt (Q11),
+	// and onLimitExhausted the hook run once when an activation of the
+	// Stage is refused because the budget is used up (Q19).
+	maxActivations   int
+	onLimitExhausted []Action
 	// The members of the agent Stage kind.
 	profile      string
 	instructions string
@@ -178,6 +196,9 @@ func decode(name string, document any) (Definition, error) {
 	for stageName, value := range members["stages"].(map[string]any) {
 		definition.stages[stageName] = decodeStage(stageName, value.(map[string]any))
 	}
+	if actions, present := members["on_handoff"]; present {
+		definition.onHandoff = decodeActions(actions)
+	}
 	return definition, nil
 }
 
@@ -205,6 +226,16 @@ func decodeStage(name string, members map[string]any) Stage {
 	}
 	if label, present := members["status_label"]; present {
 		stage.statusLabel = label.(string)
+	}
+	stage.maxActivations = defaultMaxActivations
+	if budget, present := members["max_activations_per_attempt"]; present {
+		// The schema admits only an integer of at least 1 and at most
+		// MaxActivationBudget.
+		value, _ := strconv.Atoi(budget.(json.Number).String())
+		stage.maxActivations = value
+	}
+	if actions, present := members["on_limit_exhausted"]; present {
+		stage.onLimitExhausted = decodeActions(actions)
 	}
 	stageKinds[stage.kind].configure(&stage, members)
 	return stage
@@ -260,30 +291,47 @@ func (definition Definition) validate() error {
 // validateLabels checks the labels the Definition names and the events its
 // actions emit. No label is one that Omnigrex owns in every repository
 // (githubsettings.Builtin), two Stages never share a status label, since
-// status labels are mutually exclusive (Q19), and no action emits a built-in
-// event, which only the coordinator emits (Q11). GitHub compares label names
-// without regard to case, and so do these rules.
+// status labels are mutually exclusive (Q19), and no label action names a
+// status label, which the coordinator projects level-based (Q19). No action
+// emits a built-in event, which only the coordinator emits (Q11), and no
+// hook of a Human Handoff emits an event at all: an Attempt in Human Handoff
+// activates no Stage, so the event could only be lost. GitHub compares
+// label names without regard to case, and so do these rules.
 func (definition Definition) validateLabels() error {
 	var statusLabels []string
 	for _, stageName := range definition.stageNames() {
-		stage := definition.stages[stageName]
-		if label := stage.statusLabel; label != "" {
-			if slices.ContainsFunc(statusLabels, func(other string) bool { return githubsettings.SameLabel(other, label) }) {
-				return fmt.Errorf("Stage %s: the status label %s is another Stage's", stageName, label)
-			}
-			statusLabels = append(statusLabels, label)
+		label := definition.stages[stageName].statusLabel
+		if label == "" {
+			continue
 		}
-		for _, label := range stage.labels() {
-			if githubsettings.Builtin(label) {
-				return fmt.Errorf("Stage %s: the label %s is one that Omnigrex owns", stageName, label)
-			}
+		if slices.ContainsFunc(statusLabels, func(other string) bool { return githubsettings.SameLabel(other, label) }) {
+			return fmt.Errorf("Stage %s: the status label %s is another Stage's", stageName, label)
+		}
+		statusLabels = append(statusLabels, label)
+	}
+	if err := validateActionLabels("on_handoff", definition.onHandoff, statusLabels); err != nil {
+		return err
+	}
+	if events := emittedEvents(definition.onHandoff); len(events) != 0 {
+		return fmt.Errorf("on_handoff emits the event %s, but an Attempt in Human Handoff activates no Stage", events[0])
+	}
+	for _, stageName := range definition.stageNames() {
+		stage := definition.stages[stageName]
+		if githubsettings.Builtin(stage.statusLabel) {
+			return fmt.Errorf("Stage %s: the status label %s is one that Omnigrex owns", stageName, stage.statusLabel)
 		}
 		for _, actions := range stage.actionLists() {
+			if err := validateActionLabels("Stage "+stageName, actions, statusLabels); err != nil {
+				return err
+			}
 			for _, event := range emittedEvents(actions) {
 				if builtinEvents[event] {
 					return fmt.Errorf("Stage %s: an action emits the built-in event %s, which only Omnigrex emits", stageName, event)
 				}
 			}
+		}
+		if events := emittedEvents(stage.onLimitExhausted); len(events) != 0 {
+			return fmt.Errorf("Stage %s: on_limit_exhausted emits the event %s, but an Attempt in Human Handoff activates no Stage", stageName, events[0])
 		}
 	}
 	return nil
@@ -309,13 +357,39 @@ func (stage Stage) validateWaitingOutcomes() error {
 	return nil
 }
 
-// actionLists returns the Stage's on_start hook and its outcomes' actions.
+// validateActionLabels checks the labels of a list of actions: none is a
+// label that Omnigrex owns or a Stage status label, in any case.
+func validateActionLabels(owner string, actions []Action, statusLabels []string) error {
+	for _, label := range actionLabels(actions) {
+		if githubsettings.Builtin(label) {
+			return fmt.Errorf("%s: the label %s is one that Omnigrex owns", owner, label)
+		}
+		if slices.ContainsFunc(statusLabels, func(status string) bool { return githubsettings.SameLabel(status, label) }) {
+			return fmt.Errorf("%s: a label action names the status label %s, which Omnigrex projects", owner, label)
+		}
+	}
+	return nil
+}
+
+// actionLists returns the Stage's action lists: its on_start hook, its
+// outcomes' actions, and its on_limit_exhausted hook.
 func (stage Stage) actionLists() [][]Action {
 	lists := [][]Action{stage.onStart}
 	for _, name := range slices.Sorted(maps.Keys(stage.actions)) {
 		lists = append(lists, stage.actions[name])
 	}
-	return lists
+	return append(lists, stage.onLimitExhausted)
+}
+
+// actionLabels returns the labels of the label actions of a list.
+func actionLabels(actions []Action) []string {
+	var labels []string
+	for _, action := range actions {
+		if action.Kind == ActionLabelAdd || action.Kind == ActionLabelRemove {
+			labels = append(labels, action.Value)
+		}
+	}
+	return labels
 }
 
 // labels returns the labels the Stage names: its status label and the
@@ -326,21 +400,18 @@ func (stage Stage) labels() []string {
 		labels = append(labels, stage.statusLabel)
 	}
 	for _, actions := range stage.actionLists() {
-		for _, action := range actions {
-			if action.Kind == ActionLabelAdd || action.Kind == ActionLabelRemove {
-				labels = append(labels, action.Value)
-			}
-		}
+		labels = append(labels, actionLabels(actions)...)
 	}
 	return labels
 }
 
 // Labels returns every label the Definition names, sorted and without
-// duplicates: the Stage status labels and the labels of the label actions.
-// The binding checks them against the COMPLETED label of the repository's
-// GitHub settings file, which the Definition alone does not know.
+// duplicates: the Stage status labels and the labels of the label actions,
+// hooks included. The binding checks them against the COMPLETED and Human
+// Handoff labels of the repository's GitHub settings file, which the
+// Definition alone does not know.
 func (definition Definition) Labels() []string {
-	var labels []string
+	labels := actionLabels(definition.onHandoff)
 	for _, stage := range definition.stages {
 		for _, label := range stage.labels() {
 			if !slices.Contains(labels, label) {
@@ -435,9 +506,14 @@ func (stage Stage) clone() Stage {
 		stage.actions[name] = slices.Clone(actions)
 	}
 	stage.onStart = slices.Clone(stage.onStart)
+	stage.onLimitExhausted = slices.Clone(stage.onLimitExhausted)
 	stage.inputs = slices.Clone(stage.inputs)
 	return stage
 }
+
+// OnHandoff returns the actions run, in order, once whenever an Attempt of
+// the Workflow moves to Human Handoff (Q12, Q19), or nil.
+func (definition Definition) OnHandoff() []Action { return slices.Clone(definition.onHandoff) }
 
 // StatusLabels returns the status labels of the Definition's Stages, sorted
 // and without duplicates (Q19).
@@ -473,6 +549,18 @@ func (stage Stage) OnStart() []Action { return slices.Clone(stage.onStart) }
 // StatusLabel is the label that shows the Stage on the Issue while its
 // activation is active, or "" (Q19).
 func (stage Stage) StatusLabel() string { return stage.statusLabel }
+
+// MaxActivationsPerAttempt is the Stage's activation budget per Attempt
+// (Q11): how many of its activations in one Attempt may be pending,
+// active, or ended with an agent-declared outcome.
+// max_activations_per_attempt sets it; without it the budget is 1, so an
+// event loop is always bounded (plan section 3.4).
+func (stage Stage) MaxActivationsPerAttempt() int { return stage.maxActivations }
+
+// OnLimitExhausted returns the actions run, in order, once when an
+// activation of the Stage is refused because its budget is used up, before
+// the Workflow's on_handoff (Q11, Q19), or nil.
+func (stage Stage) OnLimitExhausted() []Action { return slices.Clone(stage.onLimitExhausted) }
 
 // OutcomeActions returns the actions run, in order, after a declaration of
 // the named outcome is consumed (Q14).

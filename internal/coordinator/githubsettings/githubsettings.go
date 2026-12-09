@@ -1,9 +1,10 @@
 // Package githubsettings holds the repository's GitHub settings file of the
 // configurable coordinator (phase-two plan section 3.11, Q19):
 // .omnigrex/github.yaml, a strict version 1 YAML file that may rename the
-// labels Omnigrex projects on GitHub. V2 offers labels.completed, the label
-// that projects a COMPLETED Attempt. The file is optional; an invalid one
-// fails like an invalid Workflow Definition (Q7).
+// labels Omnigrex projects on GitHub: labels.completed, the label that
+// projects a COMPLETED Attempt (Q28), and labels.human_handoff, the label
+// that projects an Attempt in Human Handoff (Q12). The file is optional; an
+// invalid one fails like an invalid Workflow Definition (Q7).
 package githubsettings
 
 import (
@@ -11,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -32,6 +34,9 @@ const (
 	// WaitingLabel projects an activation that waits for a human answer on
 	// the Issue (decision 0069), outside the Stage status labels.
 	WaitingLabel = "omnigrex:waiting-for-input"
+	// DefaultHumanHandoffLabel projects an Attempt in Human Handoff on the
+	// Issue unless the settings file renames it (Q12).
+	DefaultHumanHandoffLabel = "omnigrex:human-handoff"
 	// maxLabelLength is GitHub's limit of a label name, in characters.
 	maxLabelLength = 50
 )
@@ -46,12 +51,13 @@ func SameLabel(left, right string) bool { return strings.EqualFold(left, right) 
 
 // Builtin reports whether label names a label that Omnigrex itself owns in
 // every repository: a binding label omnigrex:workflow:<name> (Q9), the
-// default COMPLETED label (Q28), the waiting label (decision 0069), or a
-// legacy label omnigrex:run or omnigrex:plan. A repository never configures one of them for another
-// purpose. The COMPLETED label a settings file names instead is Omnigrex's
-// own label of that repository only.
+// default COMPLETED label (Q28), the default Human Handoff label (Q12), the
+// waiting label (decision 0069), or a legacy label omnigrex:run or
+// omnigrex:plan. A repository never configures one of them for another
+// purpose. The COMPLETED and Human Handoff labels a settings file names
+// instead are Omnigrex's own labels of that repository only.
 func Builtin(label string) bool {
-	return bindingLabel(label) || SameLabel(label, DefaultCompletedLabel) || SameLabel(label, WaitingLabel) || legacyLabel(label)
+	return bindingLabel(label) || SameLabel(label, DefaultCompletedLabel) || SameLabel(label, DefaultHumanHandoffLabel) || SameLabel(label, WaitingLabel) || legacyLabel(label)
 }
 
 func bindingLabel(label string) bool {
@@ -76,15 +82,26 @@ var ErrInvalid = errors.New("invalid GitHub settings file")
 type Settings struct {
 	// CompletedLabel projects a COMPLETED Attempt on the Issue.
 	CompletedLabel string
+	// HumanHandoffLabel projects an Attempt in Human Handoff on the Issue.
+	HumanHandoffLabel string
 }
 
 // Default returns the settings of a repository without a settings file.
-func Default() Settings { return Settings{CompletedLabel: DefaultCompletedLabel} }
+func Default() Settings {
+	return Settings{CompletedLabel: DefaultCompletedLabel, HumanHandoffLabel: DefaultHumanHandoffLabel}
+}
+
+// Labels returns the labels the settings project: the COMPLETED label and
+// the Human Handoff label.
+func (settings Settings) Labels() []string {
+	return []string{settings.CompletedLabel, settings.HumanHandoffLabel}
+}
 
 type document struct {
 	Version *int `yaml:"version"`
 	Labels  *struct {
-		Completed *string `yaml:"completed"`
+		Completed    *string `yaml:"completed"`
+		HumanHandoff *string `yaml:"human_handoff"`
 	} `yaml:"labels"`
 }
 
@@ -120,15 +137,37 @@ func parse(content []byte) (Settings, error) {
 		return Settings{}, fmt.Errorf("version must be %d", Version)
 	}
 	settings := Default()
-	if decoded.Labels != nil && decoded.Labels.Completed != nil {
-		label := *decoded.Labels.Completed
-		if label == "" || !utf8.ValidString(label) || utf8.RuneCountInString(label) > maxLabelLength {
-			return Settings{}, fmt.Errorf("labels.completed must be a label name of 1 to %d characters", maxLabelLength)
+	if decoded.Labels == nil {
+		return settings, nil
+	}
+	// Each projected label is a label name that no other label Omnigrex
+	// owns has, and the two never name one label, since a Work Item is
+	// never COMPLETED and in Human Handoff at once.
+	if completed := decoded.Labels.Completed; completed != nil {
+		if err := validLabel("labels.completed", *completed, DefaultHumanHandoffLabel); err != nil {
+			return Settings{}, err
 		}
-		if bindingLabel(label) || legacyLabel(label) {
-			return Settings{}, fmt.Errorf("labels.completed %q is another label that Omnigrex owns", label)
+		settings.CompletedLabel = *completed
+	}
+	if handoff := decoded.Labels.HumanHandoff; handoff != nil {
+		if err := validLabel("labels.human_handoff", *handoff, DefaultCompletedLabel, settings.CompletedLabel); err != nil {
+			return Settings{}, err
 		}
-		settings.CompletedLabel = label
+		settings.HumanHandoffLabel = *handoff
 	}
 	return settings, nil
+}
+
+// validLabel checks the label that member names: a label name of 1 to
+// maxLabelLength characters that is no binding label, no legacy label, not
+// the waiting label, and none of the other labels Omnigrex projects, in any
+// case.
+func validLabel(member, label string, others ...string) error {
+	if label == "" || !utf8.ValidString(label) || utf8.RuneCountInString(label) > maxLabelLength {
+		return fmt.Errorf("%s must be a label name of 1 to %d characters", member, maxLabelLength)
+	}
+	if bindingLabel(label) || legacyLabel(label) || SameLabel(label, WaitingLabel) || slices.ContainsFunc(others, func(other string) bool { return SameLabel(label, other) }) {
+		return fmt.Errorf("%s %q is another label that Omnigrex owns", member, label)
+	}
+	return nil
 }

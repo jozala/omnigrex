@@ -147,7 +147,8 @@ func workItemOf(t *testing.T, probe *postgrestarget.Probe) repository.WorkItem {
 // the coordinator's reconciler reads the activation: FOUND when the
 // declaration was recorded, so the recovered result completes the Attempt,
 // and DEFINITELY_FAILED when it was not, so the activation ends without an
-// outcome and nothing is projected.
+// outcome and its Work Item moves to Human Handoff for the recovery-stopped
+// Turn (TURN_FAILED).
 func TestPostgresReconcilesAnUnknownDeclarationThroughTheProductionBinding(t *testing.T) {
 	for name, recorded := range map[string]bool{"recorded": true, "not recorded": false} {
 		t.Run(name, func(t *testing.T) {
@@ -181,8 +182,11 @@ func TestPostgresReconcilesAnUnknownDeclarationThroughTheProductionBinding(t *te
 				if declaration.state != "FAILED" || declaration.lastError == "" {
 					t.Errorf("complete_stage = %+v, want FAILED with its reason: reconciliation found no declaration (DEFINITELY_FAILED)", declaration)
 				}
-				if attempt.State != repository.AttemptActive || activation.Outcome != "" {
-					t.Errorf("Attempt = %+v, want it ACTIVE with no recorded outcome", attempt)
+				// The Turn handed itself to recovery, which reconciled
+				// its mutations: a recovery-stopped Turn failed in the
+				// runtime (V3 fix round 1, C1).
+				if attempt.State != repository.AttemptHumanHandoff || attempt.Handoff == nil || attempt.Handoff.Cause != repository.HandoffTurnFailed || activation.Outcome != "" {
+					t.Errorf("Attempt = %+v, want it in Human Handoff for TURN_FAILED with no recorded outcome (V3)", attempt)
 				}
 				if slices.Contains(labels, completedLabel) {
 					t.Errorf("Issue labels = %q, want no %s", labels, completedLabel)
