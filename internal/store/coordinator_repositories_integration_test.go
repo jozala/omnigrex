@@ -63,6 +63,7 @@ func TestPostgresCoordinatorRepositoriesConform(t *testing.T) {
 			database := opened.(coordinatorDatabase)
 			return claimedExecution(t, database.database, database.pool)
 		},
+		Turns: coordinatorTurns(&databases),
 	})
 }
 

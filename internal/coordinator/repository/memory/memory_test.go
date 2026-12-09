@@ -23,5 +23,6 @@ func TestMemoryRepositoriesConform(t *testing.T) {
 	repositorytest.Run(t, repositorytest.Binding{
 		Open:      func(*testing.T) repository.Repositories { return memory.New() },
 		Execution: repositorytest.ControlledExecution,
+		Turns:     repositorytest.ControlledTurns,
 	})
 }

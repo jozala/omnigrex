@@ -139,6 +139,9 @@ type Execution func(t *testing.T, repositories repository.Repositories) (fence e
 type Binding struct {
 	Open      Open
 	Execution Execution
+	// Turns starts live Turns of Participants on the binding's execution
+	// platform for the Collaboration tests (collaboration.go).
+	Turns Turns
 }
 
 // Run runs every conformance test of the coordinator repositories against
@@ -146,6 +149,7 @@ type Binding struct {
 func Run(t *testing.T, binding Binding) {
 	t.Run("DefinitionSnapshots", func(t *testing.T) { RunDefinitionSnapshots(t, binding.Open) })
 	t.Run("WorkItems", func(t *testing.T) { RunWorkItems(t, binding) })
+	t.Run("Collaboration", func(t *testing.T) { RunCollaboration(t, binding) })
 }
 
 // ControlledExecution is the Execution of a binding that validates the fence
