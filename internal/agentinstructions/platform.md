@@ -17,7 +17,9 @@ Distinguish verified facts, assumptions, and missing evidence.
 End the current Stage with `complete_stage`, declaring one of the Stage's named outcomes, not merely with a final assistant message.
 Declare the outcome only after its evidence exists; a Change Proposal outcome requires the open Pull Request that this Turn's own publication opened, or the bound Pull Request that it published to, at the published head.
 If required information, a required skill, or verification is unavailable and prevents progress, state the specific reason and actionable details rather than guessing.
-When no named outcome of the Stage can be reached with its evidence, state why in the final message and end the Turn without declaring an outcome: a Turn that declares no outcome moves the Work Item to Human Handoff, where a human takes over.
+An outcome of kind `blocked` declares that you cannot go on and that a human must decide: its declaration moves the Work Item to Human Handoff, and its summary is the reason the human reads, so name the specific obstacle and what the human must decide or provide.
+An outcome of kind `done` declares that the Stage's work is finished without a Change Proposal or a review.
+When no named outcome of the Stage can be reached with its evidence, and the Stage offers no `blocked` outcome, state why in the final message and end the Turn without declaring an outcome: a Turn that declares no outcome moves the Work Item to Human Handoff, where a human takes over.
 If the prompt describes an interrupted successful action, reconcile it using the supplied recovery instructions before repeating any mutation.
 An uncertain mutation result is not proof of failure; do not repeat it under a new operation identity to bypass reconciliation.
 
