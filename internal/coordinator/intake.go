@@ -319,24 +319,44 @@ func projectedLabelConflict(set definition.Set, settings githubsettings.Settings
 // new Attempt (newAttempt, Q12): on the Change Proposal its earlier work
 // opened, carried or adopted, in its own Participants and collaboration
 // (Q22), once the Participant retention of the closure is released and the
-// clarification rounds of its earlier Attempts are retired. Merged work, or
-// a Turn that the closure stopped and that is still finishing, refuses the
-// rebind with a comment. Any other Work Item bound to the same Workflow
-// resumes its due effects, so a repeated binding is idempotent; one bound to
-// another Workflow keeps its binding.
+// clarification rounds of its earlier Attempts are retired. A closed Issue
+// (V7 r3 P2), merged work, or a Turn that the closure stopped and that is
+// still finishing refuses the rebind with a comment, and the refused label
+// stays on the Issue: the finishing refusal says to remove it and add it
+// again (V7 r3 P7). A Work Item whose Issue was reopened after the closure,
+// before the reopening applied, first applies it. Any other Work Item bound
+// to the same Workflow resumes its due effects, so a repeated binding is
+// idempotent; one bound to another Workflow keeps its binding.
 func (coordinator *Coordinator) rebind(ctx context.Context, credential string, event bindingEvent, item repository.WorkItem) error {
 	if item.Workflow != event.workflow {
 		return coordinator.reject(ctx, credential, event, item.ID, fmt.Sprintf("this Issue is already bound to Workflow `%s`, and a binding never changes.", item.Workflow))
 	}
-	if !item.Dormant {
-		return coordinator.drain(ctx, item.ID)
-	}
-	if open, err := coordinator.issueOpen(ctx, credential, event.repository, event.issue); err != nil || !open {
-		return err
-	}
 	restart := humanEvent{
 		delivery: event.deliveryID, repository: event.repository, kind: triggerBinding, value: event.workflow, issue: event.issue,
 		actor: webhook.Actor{ID: event.senderID, Login: event.senderLogin, Type: "User"},
+	}
+	if !item.Closed && !item.Dormant {
+		return coordinator.drain(ctx, item.ID)
+	}
+	open, err := coordinator.issueOpen(ctx, credential, event.repository, event.issue)
+	if err != nil {
+		return err
+	}
+	if !open {
+		// A closed Issue starts no work (Q12), as for every other human
+		// trigger (V7 r3 P2).
+		_, err := coordinator.refuseClosed(ctx, credential, restart, item)
+		return err
+	}
+	if item.Closed {
+		// The Issue's reopening has not applied yet: it applies now, as its
+		// own delivery would, since the Issue state is level-based.
+		if err := coordinator.applyIssueState(ctx, event.repository, event.issue); err != nil {
+			return err
+		}
+		if item, err = coordinator.config.Repositories.WorkItems.Get(ctx, item.ID); err != nil {
+			return fmt.Errorf("read Work Item %s: %w", item.ID, err)
+		}
 	}
 	for range staleRetries {
 		if !item.Dormant {
@@ -344,9 +364,9 @@ func (coordinator *Coordinator) rebind(ctx context.Context, credential string, e
 		}
 		latest := item.Attempts[len(item.Attempts)-1]
 		var outcome fired
-		var err error
 		if unfinishedTurn(latest) {
-			outcome, err = coordinator.refuseAttempt(ctx, credential, restart, item, finishingRefusal(latest, "Add the label `"+event.label+"` again once it has finished."))
+			again := fmt.Sprintf("Remove the label `%s` and add it again once it has finished.", event.label)
+			outcome, err = coordinator.refuseAttempt(ctx, credential, restart, item, finishingRefusal(latest, again))
 		} else {
 			outcome, err = coordinator.newAttempt(ctx, credential, restart, item, "", nil)
 		}
