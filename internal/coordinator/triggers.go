@@ -636,10 +636,10 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, credential strin
 		return ignored, fmt.Errorf("store the Definition snapshot: %w", err)
 	}
 	next := item.Clone()
-	if reason, err := coordinator.newAttemptChangeProposal(ctx, credential, event, &next, stage, set.CommitSHA()); err != nil {
+	if refusal, err := coordinator.newAttemptChangeProposal(ctx, credential, event, &next, stage, set.CommitSHA()); err != nil {
 		return ignored, err
-	} else if reason != "" {
-		return coordinator.refuseAttempt(ctx, credential, event, item, reason)
+	} else if refusal.reason != "" {
+		return coordinator.reportRefusal(ctx, credential, item, refusal.operation(event), refusal.reason)
 	}
 	// A reactivation by a request whose revision is no longer the Change
 	// Proposal's head starts nothing, as a queued one is dropped at dequeue
@@ -731,6 +731,25 @@ func (coordinator *Coordinator) carriedChangeProposal(ctx context.Context, crede
 	return carriedOpen, association.Number, nil
 }
 
+// attemptRefusal is why a new Attempt cannot start, and the identity of the
+// one comment that reports it: by default the refused delivery's, so each
+// refused delivery is reported once, or, for a refusal that does not change
+// from one delivery to the next, such as that of every push to the branch
+// of a closed Change Proposal, its own, so it is reported once however many
+// deliveries it refuses (V5 r4 K3).
+type attemptRefusal struct {
+	reason string
+	once   string
+}
+
+// operation is the comment operation of the refusal of event.
+func (refusal attemptRefusal) operation(event humanEvent) string {
+	if refusal.once != "" {
+		return "attempt-refused-" + refusal.once
+	}
+	return "attempt-refused-" + event.delivery
+}
+
 // newAttemptChangeProposal settles the Change Proposal of a new Attempt
 // whose first activation runs stage (V5 r2 E5, r3 F2, F3, N2), on next, and
 // returns why the Attempt cannot start, if it cannot. The Attempt carries
@@ -739,25 +758,29 @@ func (coordinator *Coordinator) carriedChangeProposal(ctx context.Context, crede
 // opened with the Work Item's marker. No Attempt starts on merged work: an
 // associated Pull Request, or one of the branch, that was merged. A review
 // or push that concerns an associated Pull Request that was closed starts
-// none either, and neither does a Stage that takes change_proposal and
-// whose Role cannot open a Pull Request, when none is open.
-func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, credential string, event humanEvent, next *repository.WorkItem, stage definition.Stage, commit string) (string, error) {
+// none either, reported once per closed Pull Request and kind of trigger,
+// and neither does a Stage that takes change_proposal and whose Role cannot
+// open a Pull Request, when none is open.
+func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, credential string, event humanEvent, next *repository.WorkItem, stage definition.Stage, commit string) (attemptRefusal, error) {
 	if len(next.ChangeProposal) != 0 {
 		state, number, err := coordinator.carriedChangeProposal(ctx, credential, *next)
 		if err != nil {
-			return "", err
+			return attemptRefusal{}, err
 		}
 		switch state {
 		case carriedMerged:
-			return mergedRefusal(number), nil
+			return attemptRefusal{reason: mergedRefusal(number)}, nil
 		case carriedClosed:
 			if event.revision != "" {
 				what := "push"
 				if event.kind == definition.TriggerReview {
 					what = "review"
 				}
-				return fmt.Sprintf("its Change Proposal, Pull Request #%d, was closed without being merged, so the %s starts no Stage on it. "+
-					"Reopen the Pull Request to work on it again.", number, what), nil
+				return attemptRefusal{
+					reason: fmt.Sprintf("its Change Proposal, Pull Request #%d, was closed without being merged, so the %s starts no Stage on it. "+
+						"Reopen the Pull Request to work on it again.", number, what),
+					once: fmt.Sprintf("closed-%d-%s", number, what),
+				}, nil
 			}
 			next.ChangeProposal = nil
 		case carriedReplaced:
@@ -767,36 +790,36 @@ func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, cr
 	if len(next.ChangeProposal) == 0 {
 		reference, err := decodeSubject(next.Subject)
 		if err != nil {
-			return "", err
+			return attemptRefusal{}, err
 		}
 		proposals, err := coordinator.branchProposals(ctx, credential, reference.Repository, reference.Issue.Number, next.ID)
 		if err != nil {
-			return "", err
+			return attemptRefusal{}, err
 		}
 		switch {
 		case proposals.adoptable != nil:
 			if next.ChangeProposal, err = completestage.EncodePullRequest(*proposals.adoptable); err != nil {
-				return "", err
+				return attemptRefusal{}, err
 			}
 		case len(proposals.merged) != 0:
-			return mergedRefusal(proposals.merged[len(proposals.merged)-1]), nil
+			return attemptRefusal{reason: mergedRefusal(proposals.merged[len(proposals.merged)-1])}, nil
 		}
 	}
 	if len(next.ChangeProposal) != 0 || stage.Kind() == stageKindChecks || !slices.Contains(stage.Inputs(), definition.InputChangeProposal) {
-		return "", nil
+		return attemptRefusal{}, nil
 	}
 	reference, err := decodeSubject(next.Subject)
 	if err != nil {
-		return "", err
+		return attemptRefusal{}, err
 	}
 	_, policy, err := coordinator.profile(ctx, credential, reference.Repository, commit, stage.Profile())
 	if err != nil {
-		return "", err
+		return attemptRefusal{}, err
 	}
 	if slices.Contains(policy.MCPTools, "open_pr") {
-		return "", nil
+		return attemptRefusal{}, nil
 	}
-	return fmt.Sprintf("the Work Item has no open Change Proposal for the Stage `%s`, whose Role `%s` cannot open one.", stage.Name(), policy.Role), nil
+	return attemptRefusal{reason: fmt.Sprintf("the Work Item has no open Change Proposal for the Stage `%s`, whose Role `%s` cannot open one.", stage.Name(), policy.Role)}, nil
 }
 
 // mergedRefusal is why no new Attempt starts on merged work.
@@ -843,13 +866,20 @@ func participantFor(item *repository.WorkItem, profile string) repository.Partic
 // start and reports why in one Omnigrex comment on the Issue; both are
 // level-based, so a retried delivery repeats neither.
 func (coordinator *Coordinator) refuseAttempt(ctx context.Context, credential string, event humanEvent, item repository.WorkItem, reason string) (fired, error) {
+	return coordinator.reportRefusal(ctx, credential, item, attemptRefusal{reason: reason}.operation(event), reason)
+}
+
+// reportRefusal consumes the label of an event whose new Attempt cannot
+// start and reports why in the Omnigrex comment of operation on the Issue,
+// which is posted once.
+func (coordinator *Coordinator) reportRefusal(ctx context.Context, credential string, item repository.WorkItem, operation, reason string) (fired, error) {
 	reference, err := decodeSubject(item.Subject)
 	if err != nil {
 		return ignored, err
 	}
 	issue := issueOf{coordinator: coordinator, credential: credential, reference: reference}
 	body := fmt.Sprintf("Omnigrex did not start a new Attempt of Workflow `%s`: %s", item.Workflow, bounded(reason, maxReportedReason))
-	if err := issue.comment(ctx, item.ID, "attempt-refused-"+event.delivery, body); err != nil {
+	if err := issue.comment(ctx, item.ID, operation, body); err != nil {
 		return ignored, fmt.Errorf("report the refused Attempt: %w", err)
 	}
 	return consumed, nil
