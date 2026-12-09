@@ -532,15 +532,20 @@ func (engine *engine) retry(index int, fallback string) {
 // accepted: it ends with its try. As a Human Handoff does (V5 r1 D5, r3
 // F1), an activation whose Turn the platform may have accepted is marked
 // stopping, and its Turn is stopped by a stop_turn effect of the stop lane
-// on that activation, which waits for that claimed submission. The
-// Workflow's on_cancel hook queues once, in order, on the Attempt's latest
-// activation (Q19), and the change is projected.
+// on that activation, which waits for that claimed submission. The trigger
+// labels of the queued requests it ends are consumed after the skip, as a
+// Human Handoff consumes them (V7 r2 M13). The Workflow's on_cancel hook
+// queues once, in order, on the Attempt's latest activation (Q19), and the
+// change is projected.
 func (engine *engine) cancel() {
 	attempt := engine.current()
 	attempt.State = repository.AttemptCancelled
-	var stopping []repository.Activation
+	var stopping, queued []repository.Activation
 	for position := range attempt.Activations {
 		activation := &attempt.Activations[position]
+		if activation.State == repository.ActivationPending {
+			queued = append(queued, *activation)
+		}
 		if _, waiting := engine.item.Waiting(activation.ID); activation.State == repository.ActivationActive && activation.Capabilities != nil && !waiting && engine.submitted(*activation) {
 			activation.Stopping = true
 			stopping = append(stopping, *activation)
@@ -562,6 +567,9 @@ func (engine *engine) cancel() {
 	}
 	for _, activation := range stopping {
 		engine.enqueue(activation.ID, listStop, 0, effectStopTurn, activation.TurnRequestID)
+	}
+	for _, activation := range queued {
+		engine.consumeLabel(activation)
 	}
 	latest := attempt.Activations[len(attempt.Activations)-1].ID
 	for position, action := range engine.definition.OnCancel() {
