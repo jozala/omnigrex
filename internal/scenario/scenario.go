@@ -127,13 +127,18 @@ const (
 	InputReview      InputKind = "review"
 	InputAnswer      InputKind = "answer"
 	InputEvent       InputKind = "event"
+	// InputHandoff is the Human Handoff record of an earlier Attempt, which
+	// a Turn resumed on a new Participant identity receives because its
+	// fresh Agent Session holds none of the interrupted work (V5).
+	InputHandoff InputKind = "handoff"
 )
 
 // Input references one input of an admitted Turn: an Issue or Pull Request
 // by number, a Pull Request at its head commit, a review or human answer by
 // its GitHub id, or the omnigrex_event that triggered the Turn's Stage by its
 // name, the Stage that emitted it, and its revision reference. Build it with
-// IssueInput, PullRequestInput, ReviewInput, AnswerInput, or EventInput.
+// IssueInput, PullRequestInput, ReviewInput, AnswerInput, EventInput, or
+// HandoffInput.
 type Input struct {
 	Kind   InputKind
 	Number int
@@ -165,6 +170,9 @@ func AnswerInput(id int64) Input { return Input{Kind: InputAnswer, ID: id} }
 func EventInput(event, source, revision string) Input {
 	return Input{Kind: InputEvent, Event: event, Source: source, Commit: revision}
 }
+
+// HandoffInput references the Human Handoff record of Attempt number.
+func HandoffInput(attempt int) Input { return Input{Kind: InputHandoff, Number: attempt} }
 
 // Receipt is a target inbox's decision on one delivery that its webhook
 // endpoint authenticated: Accepted is false when the inbox already held the

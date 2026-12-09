@@ -59,7 +59,7 @@ func symbolNumber(symbol string) int {
 }
 
 // inputKindOrder is the order of kinds in a canonical input list.
-var inputKindOrder = map[InputKind]int{InputIssue: 1, InputPullRequest: 2, InputReview: 3, InputAnswer: 4, InputEvent: 5}
+var inputKindOrder = map[InputKind]int{InputIssue: 1, InputPullRequest: 2, InputReview: 3, InputAnswer: 4, InputEvent: 5, InputHandoff: 6}
 
 // renderInputs renders the canonical symbolized list of inputs, such as
 // [issue #1, pull_request #2 at commit-1, answer-1]. Each reference is
@@ -99,6 +99,8 @@ func renderInputs(inputs []Input, commits commitSymbols, identities identitySymb
 			if input.Commit != "" {
 				current.text += " at " + commits.of(input.Commit)
 			}
+		case InputHandoff:
+			current.text = fmt.Sprintf("handoff of attempt %d", input.Number)
 		default:
 			current.text = fmt.Sprintf("unknown %q", input.Kind)
 		}
