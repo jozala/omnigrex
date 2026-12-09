@@ -198,16 +198,25 @@ func TestPiControlledWorkflow(t *testing.T) {
 		})
 	}
 
+	// V7 (plan section 6.6): the configurable coordinator drives every Turn
+	// of the refresh gate on piGateRefreshDefinition. The long-idle source
+	// Developer Turn ends its Stage with the done outcome, which needs no
+	// Change Proposal and emits the event of the refresh Stage; that second
+	// Developer Turn is a new activation in the same retained Participant
+	// and Session, publishes, and declares published, which activates the
+	// review Stage, whose approved outcome completes the Attempt.
 	t.Run("default-branch-refresh", func(t *testing.T) {
 		f := newPiWorkflowFixture(t, "long-idle")
+		f.github.workflow = piGateRefreshWorkflow
 		source := f.submit(t, "developer", "INITIAL_DEVELOPMENT")
 		f.runTurn(t)
 		f.requireCompleted(t, source)
+		f.requireStageOutcome(t, source, "studied", false)
 		retained := f.session(t, source.participant)
 		f.fault.mode = "default-branch-refresh"
 		f.github.advanceDefault = true
 		for _, agentProfile := range []string{"developer", "reviewer"} {
-			turn := f.submit(t, agentProfile, "INITIAL_DEVELOPMENT")
+			turn := f.requestedTurn(t, agentProfile)
 			if agentProfile == "developer" {
 				if turn.participant != source.participant {
 					t.Fatal("refresh replaced retained Participant")
@@ -215,9 +224,15 @@ func TestPiControlledWorkflow(t *testing.T) {
 				if current := f.session(t, turn.participant); current.ID != retained.ID || current.RuntimeSessionID != retained.RuntimeSessionID {
 					t.Fatal("refresh replaced retained Session")
 				}
+				f.requireNewActivation(t, source, turn, "refresh")
 			}
 			f.runTurn(t)
 			f.requireCompleted(t, turn)
+			if agentProfile == "developer" {
+				f.requireStageOutcome(t, turn, "published", false)
+			} else {
+				f.requireStageOutcome(t, turn, "approved", true)
+			}
 			var count int
 			if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name='refresh_default_branch' AND state='SUCCEEDED' AND result->>'status'='current'`, turn.turnID).Scan(&count); err != nil || count < 1 {
 				t.Fatalf("refresh not reached through Pi MCP discovery: %d %v", count, err)
@@ -1145,8 +1160,9 @@ func (e workflowFixtureEngine) Create(ctx context.Context, _ execution.Request, 
 // workflow is the one Workflow Definition the repository holds: empty for
 // the walking skeleton piGateWorkflow, piGateReviewWorkflow for the V2
 // development and review chain that the main loop runs on the configurable
-// coordinator, or piGateClarificationWorkflow for the V6 chain whose Stages
-// may wait for a human answer.
+// coordinator, piGateClarificationWorkflow for the V6 chain whose Stages
+// may wait for a human answer, or piGateRefreshWorkflow for the V7 chain of
+// the refresh gate.
 type workflowQualificationProfiles struct{ head, maxSteps, workflow string }
 
 func (p workflowQualificationProfiles) workflowFile() (path, content string) {
@@ -1155,6 +1171,9 @@ func (p workflowQualificationProfiles) workflowFile() (path, content string) {
 	}
 	if p.workflow == piGateClarificationWorkflow {
 		return piGateClarificationWorkflowPath, piGateClarificationDefinition
+	}
+	if p.workflow == piGateRefreshWorkflow {
+		return piGateRefreshWorkflowPath, piGateRefreshDefinition
 	}
 	return piGateWorkflowPath, piGateDefinition
 }

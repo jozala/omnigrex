@@ -63,7 +63,18 @@ const (
 // Issue is bound to piGateReviewWorkflow. Since V6 the clarification paths
 // are the configurable coordinator's: their Issue is bound to
 // piGateClarificationWorkflow (pi_gate_clarification_integration_test.go).
-var coordinatedModes = []string{"", "no-pr-target", "slow-bootstrap", "interrupted-publication-capture", "clarification", "clarification-restart"}
+// Since V7 every other mode is the configurable coordinator's too
+// (pi_gate_recovery_integration_test.go): the recovery modes whose
+// successor is the coordinator's infrastructure retry, concurrent-turns on
+// two Work Items, post-publication-cleanup and
+// lost-terminal-mutation-response on the review chain, and the refresh gate,
+// whose long-idle source Stage ends with the done outcome.
+var coordinatedModes = []string{
+	"", "no-pr-target", "slow-bootstrap", "interrupted-publication-capture", "clarification", "clarification-restart",
+	"restart-during-creation", "restart-during-prompt", "lost-transport", "runtime-exit-137", "resource-exhaustion",
+	"lease-expiry", "mcp-expiry", "cleanup-failure", "startup-timeout", "concurrent-turns",
+	"post-publication-cleanup", "lost-terminal-mutation-response", "long-idle",
+}
 
 // piGateDefinition is the walking-skeleton Workflow of the gate repository.
 const piGateDefinition = `version: 1
@@ -144,6 +155,12 @@ func (f *piWorkflowFixture) composeConfigurable(t *testing.T, allowedPaths []str
 		Turns: f.database.TurnRequests(), Results: f.results, Route: coordinator.ResultRoute,
 		Gateway: f.coordinator.Gateway(), Publications: f.database.PublicationTips(),
 		PathEnvironmentAllowlist: allowedPaths, RemoteBase: remote, Now: f.fault.now,
+		// V7: the deployment-owned infrastructure retry limit (Q11). One
+		// retry is the legacy limit and the recovery matrix's successor
+		// Turn; the gates whose Turn must not be retried (step budget,
+		// unreconciled mutations, a recovered waiting declaration) check
+		// that no retry is requested under it.
+		InfrastructureRetryLimit: 1,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -172,25 +189,7 @@ func (f *piWorkflowFixture) bind(t *testing.T) piGateTurn {
 	if f.developer != nil {
 		t.Fatal("the configurable coordinator already bound the gate's Issue")
 	}
-	delivery := uuid.NewString()
-	payload := map[string]any{
-		"action":       "labeled",
-		"installation": map[string]any{"id": 77},
-		"sender":       map[string]any{"id": piGateMaintainerID, "login": piGateMaintainer},
-		"repository":   map[string]any{"id": piGateRepository, "name": "repo", "owner": map[string]any{"login": "owner"}},
-		"issue":        map[string]any{"id": f.repository.IssueID, "number": f.repository.IssueNumber, "state": "open", "title": "Scoped controlled Work Item"},
-		"label":        map[string]any{"name": webhook.WorkflowBindingLabelPrefix + f.boundWorkflow()},
-	}
-	if status := postSignedWebhook(t, f.webhooks, []byte(piGateWebhookSecret), delivery, "issues", payload); status != http.StatusAccepted {
-		t.Fatalf("binding delivery status = %d, want 202", status)
-	}
-	if processed, err := f.processor.ProcessNext(f.ctx); err != nil || !processed {
-		t.Fatalf("webhook Processor: %t %v", processed, err)
-	}
-	var status string
-	if err := f.pool(t).QueryRow(f.ctx, `SELECT status FROM webhook_deliveries WHERE delivery_id=$1`, delivery).Scan(&status); err != nil || status != "PROCESSED" {
-		t.Fatalf("binding delivery = %s, %v; want PROCESSED by the configurable coordinator", status, err)
-	}
+	f.postBinding(t, f.repository.IssueID, f.repository.IssueNumber)
 	var turnID string
 	var intent json.RawMessage
 	if err := f.pool(t).QueryRow(f.ctx, `SELECT agent_turn_id, intent FROM agent_turn_requests WHERE route=$1`, string(coordinator.ResultRoute)).Scan(&turnID, &intent); err != nil {
@@ -214,6 +213,32 @@ func (f *piWorkflowFixture) bind(t *testing.T) piGateTurn {
 	}
 	f.developer = &turn
 	return turn
+}
+
+// postBinding labels the Issue with the Workflow's binding label as its
+// maintainer through the real webhook Handler, and has the webhook Processor
+// apply it from the durable inbox.
+func (f *piWorkflowFixture) postBinding(t *testing.T, issueID, issueNumber int64) {
+	t.Helper()
+	delivery := uuid.NewString()
+	payload := map[string]any{
+		"action":       "labeled",
+		"installation": map[string]any{"id": 77},
+		"sender":       map[string]any{"id": piGateMaintainerID, "login": piGateMaintainer},
+		"repository":   map[string]any{"id": piGateRepository, "name": "repo", "owner": map[string]any{"login": "owner"}},
+		"issue":        map[string]any{"id": issueID, "number": issueNumber, "state": "open", "title": "Scoped controlled Work Item"},
+		"label":        map[string]any{"name": webhook.WorkflowBindingLabelPrefix + f.boundWorkflow()},
+	}
+	if status := postSignedWebhook(t, f.webhooks, []byte(piGateWebhookSecret), delivery, "issues", payload); status != http.StatusAccepted {
+		t.Fatalf("binding delivery status = %d, want 202", status)
+	}
+	if processed, err := f.processor.ProcessNext(f.ctx); err != nil || !processed {
+		t.Fatalf("webhook Processor: %t %v", processed, err)
+	}
+	var status string
+	if err := f.pool(t).QueryRow(f.ctx, `SELECT status FROM webhook_deliveries WHERE delivery_id=$1`, delivery).Scan(&status); err != nil || status != "PROCESSED" {
+		t.Fatalf("binding delivery = %s, %v; want PROCESSED by the configurable coordinator", status, err)
+	}
 }
 
 // boundWorkflow is the Workflow the repository holds, which bind binds.

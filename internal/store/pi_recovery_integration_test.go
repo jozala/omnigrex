@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -40,6 +41,11 @@ import (
 // in the same Session, the fenced stale ledger, and mutation reconciliation
 // without repeated external effects. testdata/pi-gate-assertion-map.md maps
 // the removed Workflow assertions to the goldens that cover them.
+//
+// Since V7 the configurable coordinator drives every mode
+// (pi_gate_recovery_integration_test.go): the successor Turn of the
+// recovered Session is its infrastructure retry of the recovered Turn, a new
+// Turn request of the same activation (Q11).
 func TestPiFailureRecovery(t *testing.T) {
 	for _, mode := range []string{
 		"clarification-restart", "restart-during-creation", "restart-during-prompt", "lost-transport",
@@ -77,34 +83,6 @@ type piLaunchedTurn struct {
 }
 
 func (turn piLaunchedTurn) key() execution.Key { return turn.claim.Turn.Authority().Key }
-
-// launch submits a Turn for agentProfile of coordinator, claims it, and
-// launches it with the production Launcher.
-func (f *piWorkflowFixture) launch(t *testing.T, coordinator *testcoordinator.Coordinator, agentProfile string) (piLaunchedTurn, error) {
-	t.Helper()
-	participant, err := coordinator.Participant(f.ctx, agentProfile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	acceptance, err := coordinator.Submit(f.ctx, testcoordinator.Turn{Participant: participant, Purpose: "INITIAL_DEVELOPMENT"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	claim, claimed, err := f.database.TurnSource(f.coordinator).Claim(f.ctx, "failure-qualification", time.Minute, 2)
-	if err != nil || !claimed || claim.Turn.Authority().Key.AgentTurnID != acceptance.AgentTurnID {
-		t.Fatalf("claim Turn %s: %t %v", acceptance.AgentTurnID, claimed, err)
-	}
-	repository, err := claim.Application.Prerequisites(f.ctx, func(string) {})
-	if err != nil {
-		t.Fatal(err)
-	}
-	turn := piLaunchedTurn{piGateTurn: piGateTurn{participant: participant, turnID: acceptance.AgentTurnID}, claim: claim}
-	turn.handle, err = f.launcher.Launch(f.ctx, turnexecution.LaunchRequest{
-		Turn: claim.Turn, Application: claim.Application, LeaseDuration: time.Minute, Repository: repository,
-		ProviderCredentialJSON: json.RawMessage(`{"controlled":{"type":"api_key","key":"` + piGateProviderKey + `"}}`),
-	})
-	return turn, err
-}
 
 // prompt renders the coordinator's prompt and submits it to the launched
 // Runtime Process, as the execution worker does.
@@ -163,7 +141,7 @@ func (f *piWorkflowFixture) testStartupTimeout(t *testing.T) {
 }
 
 func (f *piWorkflowFixture) testExecutionFault(t *testing.T) {
-	turn, err := f.launch(t, f.coordinator, "developer")
+	turn, err := f.launchClaimed(t, f.bind(t))
 	if f.fault.mode == "restart-during-creation" {
 		if !errors.Is(err, execution.ErrUnknownEffect) || turn.handle == nil {
 			t.Fatalf("lost creation response did not retain recovery ownership: %v", err)
@@ -187,7 +165,7 @@ func (f *piWorkflowFixture) testExecutionFault(t *testing.T) {
 			t.Fatalf("fault invented settled execution: %+v %v", outcome, promptErr)
 		}
 		if f.fault.mode == "mcp-expiry" {
-			f.assertTokenRejected(t, f.coordinator.Tokens()[0])
+			f.assertTokenRejected(t, f.onlyBearer(t))
 			var mutations int
 			if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1`, turn.turnID).Scan(&mutations); err != nil || mutations != 0 {
 				t.Fatalf("expired MCP authority admitted mutation: %d %v", mutations, err)
@@ -284,13 +262,22 @@ func (f *piWorkflowFixture) restart(t *testing.T) {
 // assertSuccessorAllowed requires that, once recovery delivered its result,
 // the same Participant and Session admit and claim a successor Turn with a
 // greater epoch, and that the recovered execution's ledger stays fenced.
+//
+// On the configurable coordinator the successor is the coordinator's own
+// infrastructure retry of the recovered Turn (V7, Q11): the gate requests
+// nothing, and requireRetry requires the retry's Turn request.
 func (f *piWorkflowFixture) assertSuccessorAllowed(t *testing.T, recovered piGateTurn, stale execution.Key) {
 	t.Helper()
-	successor := f.submit(t, recovered.participant.Profile, "INITIAL_DEVELOPMENT")
+	var successor piGateTurn
+	if recovered.route == coordinator.ResultRoute {
+		successor = f.requireRetry(t, recovered)
+	} else {
+		successor = f.submit(t, recovered.participant.Profile, "INITIAL_DEVELOPMENT")
+	}
 	if successor.participant != recovered.participant {
 		t.Fatal("successor changed retained ownership")
 	}
-	claim, claimed, err := f.database.TurnSource(f.coordinator).Claim(f.ctx, "successor", time.Minute, 2)
+	claim, claimed, err := f.database.TurnSource(f.applications()).Claim(f.ctx, "successor", time.Minute, 2)
 	if err != nil || !claimed {
 		t.Fatalf("confirmed recovery did not release successor: %t %v", claimed, err)
 	}
@@ -354,10 +341,15 @@ func (f *piWorkflowFixture) testMutationFault(t *testing.T) {
 		}
 		return
 	}
+	// V7: the review chain on the configurable coordinator. The Developer's
+	// published outcome activates the review Stage, whose Reviewer Turn
+	// loses its submit_review response.
+	f.github.workflow = piGateReviewWorkflow
 	developer := f.submit(t, "developer", "INITIAL_DEVELOPMENT")
 	f.runTurn(t)
 	f.requireCompleted(t, developer)
-	turn := f.submit(t, "reviewer", "INITIAL_DEVELOPMENT")
+	f.requireStageOutcome(t, developer, "published", false)
+	turn := f.requestedTurn(t, "reviewer")
 	if processed, err := f.worker.ProcessNext(f.ctx); !processed {
 		t.Fatalf("Reviewer fault not processed: %v", err)
 	}
@@ -379,6 +371,21 @@ func (f *piWorkflowFixture) testMutationFault(t *testing.T) {
 	if processed, err := worker.ProcessNext(f.ctx); processed || err != nil {
 		t.Fatalf("recovery was not idempotent: %t %v", processed, err)
 	}
+	// V7: the recovered Reviewer Turn declared nothing, so the coordinator
+	// retries it under the infrastructure retry limit in the same activation,
+	// Participant, and Session. The retry finds the reconciled native
+	// approval of the current head and declares approved on it without
+	// reviewing again, which completes the Attempt.
+	retry := f.requireRetry(t, turn)
+	f.runTurn(t)
+	f.requireCompleted(t, retry)
+	if head := f.requireStageOutcome(t, retry, "approved", true); head == "" || head != f.github.review.CommitID {
+		t.Fatalf("the retried approved declaration verified head %q, want the reconciled review's commit %q", head, f.github.review.CommitID)
+	}
+	if f.github.reviewCalls != 1 || f.github.openCalls != 1 {
+		t.Fatalf("the retry repeated an external effect: reviews=%d opened=%d", f.github.reviewCalls, f.github.openCalls)
+	}
+	f.requireNoTurnRequested(t)
 }
 
 // reconcileMutations runs mutation recovery until no reconciliation job of
@@ -416,31 +423,24 @@ func (f *piWorkflowFixture) mutationWorker(t *testing.T) *turnexecution.Mutation
 	return worker
 }
 
-// Two owners' Turns run concurrently: each Runtime Process sees only its
-// own Issue through its own MCP authority, and cleanup of one never stops
-// or exposes the other.
+// Two Work Items' Turns run concurrently on the configurable coordinator
+// (V7): each Runtime Process sees only its own Issue through its own MCP
+// authority, and cleanup of one never stops or exposes the other.
 func (f *piWorkflowFixture) testConcurrentTurns(t *testing.T) {
-	first, err := f.launch(t, f.coordinator, "developer")
+	first, err := f.launchClaimed(t, f.bind(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	repository := f.repository
-	repository.IssueID++
-	repository.IssueNumber++
-	neighbor, err := f.coordinator.AddOwner(f.ctx, repository)
+	neighborIssue := f.repository.IssueNumber + 1
+	second, err := f.launchClaimed(t, f.bindNeighbor(t, f.repository.IssueID+1, neighborIssue))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if neighbor.Owner() == f.coordinator.Owner() {
-		t.Fatal("second Work Item shares the first owner")
+	if first.workItem == second.workItem {
+		t.Fatal("second Work Item shares the first Work Item's owner")
 	}
-	second, err := f.launch(t, neighbor, "developer")
-	if err != nil {
-		t.Fatal(err)
-	}
-	tokens := f.coordinator.Tokens()
-	if first.participant.SessionID == second.participant.SessionID || first.participant.ID == second.participant.ID || len(tokens) != 2 || tokens[0] == tokens[1] {
-		t.Fatal("concurrent Turns shared Session, Participant or MCP authority")
+	if first.participant.SessionID == second.participant.SessionID || first.participant.ID == second.participant.ID {
+		t.Fatal("concurrent Turns shared Session or Participant")
 	}
 	admitted := make(chan struct{}, 2)
 	type result struct {
@@ -461,12 +461,27 @@ func (f *piWorkflowFixture) testConcurrentTurns(t *testing.T) {
 			t.Fatal("concurrent prompt admission timed out")
 		}
 	}
-	issues := map[string]int64{first.turnID: f.repository.IssueNumber, second.turnID: repository.IssueNumber}
+	issues := map[string]int64{first.turnID: f.repository.IssueNumber, second.turnID: neighborIssue}
 	f.expectScopedReads(t, "first", issues, first.turnID, second.turnID)
+	// Both processes read through the gateway by now, each with the bearer
+	// of its own registration.
+	tokens := f.bearers.list()
+	if len(tokens) != 2 || tokens[0] == tokens[1] {
+		t.Fatalf("concurrent Turns used %d MCP authorities, want two distinct ones", len(tokens))
+	}
 	if err := first.handle.Cleanup(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	f.assertTokenRejected(t, tokens[0])
+	// The first Turn's cleanup revoked exactly its own authority.
+	rejected := 0
+	for _, token := range tokens {
+		if f.tokenStatus(t, token) == http.StatusUnauthorized {
+			rejected++
+		}
+	}
+	if rejected != 1 {
+		t.Fatalf("one Turn's cleanup revoked %d MCP authorities, want exactly its own", rejected)
+	}
 	if observation, err := f.fault.executions[1].process.ObserveExit(f.ctx); err != nil || !observation.Running {
 		t.Fatalf("one Turn cleanup stopped its neighbor: %+v %v", observation, err)
 	}
@@ -481,9 +496,12 @@ func (f *piWorkflowFixture) testConcurrentTurns(t *testing.T) {
 	if err := second.handle.Cleanup(f.ctx); err != nil {
 		t.Fatal(err)
 	}
+	// A Stage prompt names its Issue, not its Turn: each retained Session
+	// holds its own Work Item's Stage prompt and never the neighbor's.
 	for _, pair := range []struct{ own, other piLaunchedTurn }{{first, second}, {second, first}} {
-		content := f.history(t, pair.own.participant)
-		if !strings.Contains(string(content), pair.own.turnID) || strings.Contains(string(content), pair.other.turnID) {
+		content := string(f.history(t, pair.own.participant))
+		own, other := fmt.Sprintf(" for Issue #%d of ", issues[pair.own.turnID]), fmt.Sprintf(" for Issue #%d of ", issues[pair.other.turnID])
+		if !strings.Contains(content, own) || strings.Contains(content, other) {
 			t.Fatal("concurrent retained Session isolation failed")
 		}
 	}
@@ -580,6 +598,14 @@ func (f *piWorkflowFixture) requireRecovered(t *testing.T, turn piGateTurn) turn
 
 func (f *piWorkflowFixture) assertTokenRejected(t *testing.T, token string) {
 	t.Helper()
+	if status := f.tokenStatus(t, token); status != http.StatusUnauthorized {
+		t.Fatalf("expired/revoked MCP token accepted: %d", status)
+	}
+}
+
+// tokenStatus is the gateway's HTTP status for a tools/list with token.
+func (f *piWorkflowFixture) tokenStatus(t *testing.T, token string) int {
+	t.Helper()
 	request, _ := http.NewRequestWithContext(f.ctx, http.MethodPost, f.settings.MCPEndpointURL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("Content-Type", "application/json")
@@ -588,24 +614,27 @@ func (f *piWorkflowFixture) assertTokenRejected(t *testing.T, token string) {
 		t.Fatal(err)
 	}
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("expired/revoked MCP token accepted: %d", response.StatusCode)
-	}
+	return response.StatusCode
 }
 
-// The incident happened after request_review succeeded, not during publication
-// or an unfinished prompt. The acknowledged publication and handoff must
-// survive cleanup failure, but the Reviewer cannot launch before exact
-// stop/capture/removal is proven.
+// The incident happened after the Developer declared its published outcome,
+// not during publication or an unfinished prompt. The acknowledged
+// publication and declaration must survive cleanup failure, but the
+// Reviewer cannot launch before exact stop/capture/removal is proven. Since
+// V7 the configurable coordinator drives it on the review chain: once the
+// recovered result is delivered, the recorded published declaration
+// activates the review Stage, and its Reviewer Turn is the only Turn the
+// coordinator requests (no infrastructure retry of a Turn that declared).
 func (f *piWorkflowFixture) testPostPublicationCleanupRecovery(t *testing.T) {
+	f.github.workflow = piGateReviewWorkflow
 	turn := f.submit(t, "developer", "INITIAL_DEVELOPMENT")
 	processed, err := f.worker.ProcessNext(f.ctx)
 	if !processed || !errors.Is(err, execution.ErrUnknownEffect) {
 		t.Fatalf("post-publication cleanup fault: processed=%t, %v", processed, err)
 	}
 	var succeeded int
-	if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name IN ('publish_changes','request_review') AND state='SUCCEEDED'`, turn.turnID).Scan(&succeeded); err != nil || succeeded != 2 || f.github.openCalls != 1 {
-		t.Fatalf("cleanup failed before acknowledged publication/handoff: succeeded=%d opened=%d, %v", succeeded, f.github.openCalls, err)
+	if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name IN ('publish_changes','complete_stage') AND state='SUCCEEDED'`, turn.turnID).Scan(&succeeded); err != nil || succeeded != 2 || f.github.openCalls != 1 {
+		t.Fatalf("cleanup failed before acknowledged publication/declaration: succeeded=%d opened=%d, %v", succeeded, f.github.openCalls, err)
 	}
 	f.assertRecoveryBarrier(t, turn)
 	f.recover(t, turn, true)
@@ -616,13 +645,17 @@ func (f *piWorkflowFixture) testPostPublicationCleanupRecovery(t *testing.T) {
 	if err := f.backend.Cleaner.EnsureKeyAbsent(f.ctx, f.fault.executions[0].key); err != nil {
 		t.Fatalf("idempotent recovered cleanup: %v", err)
 	}
-	reviewer := f.submit(t, "reviewer", "INITIAL_DEVELOPMENT")
+	f.requireStageOutcome(t, turn, "published", false)
+	f.settleConfigurable(t)
+	reviewer := f.requestedTurn(t, "reviewer")
 	f.runTurn(t)
 	f.requireCompleted(t, reviewer)
+	f.requireStageOutcome(t, reviewer, "approved", true)
 	if f.github.openCalls != 1 || f.github.reviewCalls != 1 {
 		t.Fatalf("publication/review replayed: opened=%d reviews=%d", f.github.openCalls, f.github.reviewCalls)
 	}
-	t.Log("POST-PUBLICATION RECOVERY PASS: publish_changes=request_review=acknowledged cleanup=unknown reviewer_before_confirmed_stop=blocked recovered_result=delivered exact_cleanup=idempotent reviewer_launch=pass external_effect_replay=none")
+	f.requireNoTurnRequested(t)
+	t.Log("POST-PUBLICATION RECOVERY PASS: publish_changes=complete_stage=acknowledged cleanup=unknown reviewer_before_confirmed_stop=blocked recovered_result=delivered exact_cleanup=idempotent reviewer_launch=pass external_effect_replay=none")
 }
 
 func isolatedPiWorkflowDatabase(t *testing.T, ctx context.Context) string {
