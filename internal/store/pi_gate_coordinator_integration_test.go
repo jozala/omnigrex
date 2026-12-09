@@ -154,7 +154,7 @@ func (f *piWorkflowFixture) composeConfigurable(t *testing.T, allowedPaths []str
 	}
 	f.processor, err = webhook.NewProcessor(inbox, webhook.ProcessorConfig{
 		Coordinator:   f.configurable,
-		Collaboration: &webhook.IssueCollaboration{Store: f.database, API: f.github, Credentials: piGateCredentials{}},
+		Collaboration: &webhook.IssueCollaboration{Store: f.database.CoordinatorRepositories().Collaboration, API: f.github, Credentials: piGateCredentials{}},
 		ClaimOwner:    "pi-gate-webhooks", LeaseDuration: time.Minute,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 	})
