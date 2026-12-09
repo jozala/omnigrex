@@ -107,7 +107,8 @@ const integration = "github"
 // branches and the base repository the Pull Request was opened with
 // (open_pr), the durable values every read of its checks verifies it
 // against (decision D2); a reference of a Pull Request that the Turn did
-// not open leaves them empty.
+// not open carries those of the reference it was bound to (BoundPorts),
+// and leaves them empty without one.
 type PullRequest struct {
 	ID               int64  `json:"pull_request_id"`
 	Number           int64  `json:"number"`
