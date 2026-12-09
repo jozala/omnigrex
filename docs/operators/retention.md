@@ -7,13 +7,14 @@
 Closing the Issue of a Work Item ends it: the configurable coordinator cancels its ACTIVE Attempt, stops its running Turn, and schedules the retention of the Work Item's Participants and Agent Sessions.
 Collection starts after `OMNIGREX_PARTICIPANT_RETENTION_DURATION`, 30 days (`720h`) by default, counted from the closure.
 While a Turn of the Work Item is still settling, scheduling is retried every minute until it succeeds.
-Reopening the Issue leaves the Work Item dormant and keeps the retention scheduled, so collection still happens if nobody binds the Issue again.
-Binding the reopened Issue cancels the retention before its next Attempt starts in the same Participants and Sessions.
+Reopening the Issue leaves the Work Item dormant and keeps the retention scheduled, so collection still happens if nobody starts work again.
+Binding the reopened Issue again, `omnigrex:run`, or a reactivating trigger starts its next Attempt, whose first effect cancels the retention before any Turn, so the Attempt continues in the same Participants and Sessions.
+Closing the Issue again before that cancellation took effect schedules no second retention: the first one stays scheduled.
 The `OMNIGREX_ASSIGNMENT_RETENTION_DURATION` setting is removed and ignored if still set.
 
 Physical collection is irrevocable once started.
-Once collection has been authorized, the cancellation fails, and the binding's next Attempt moves to Human Handoff with cause `EFFECT_FAILED` before any Turn.
-Binding an Issue whose Participants were already collected is not supported on this revision; open a new Issue instead.
+Once collection has been authorized, the cancellation is retried with backoff until the collection finished, and the next Attempt then runs each collected Participant's Agent Profile as a new Participant with a fresh Agent Session.
+A collection that outlasts the cancellation's retries moves the Attempt to Human Handoff with cause `EFFECT_FAILED` before any Turn, and `omnigrex:run` resumes it once the collection finished.
 Prior operational history remains in PostgreSQL.
 Protected Workspace Captures are collected with their Participant rather than Turn scratch or live workspace caches.
 Host-local [Microsandbox native log archives](troubleshooting.md#retained-microsandbox-native-logs) follow this same Participant retention authorization and are collected with Session data.

@@ -67,9 +67,16 @@ Closing the Issue ends its Work Item from any state: Omnigrex stops a running Ag
 The default retention period is 30 days.
 A completed Attempt, or one in Human Handoff, stays as it is, and `on_cancel` does not run for it.
 Reopening the Issue leaves the Work Item dormant: nothing runs, and answers to an earlier question round are ignored.
-To start work again, remove and add the Workflow's binding label `omnigrex:workflow:<name>`; the new Attempt starts with `workflow.started` in the same Agent Sessions and cancels the scheduled deletion.
+To start work again, remove and add the Workflow's binding label `omnigrex:workflow:<name>`: the new Attempt starts with the Stage of `workflow.started`, cancels the scheduled deletion, and continues the same Agent Sessions.
+`omnigrex:run` also starts work again: it resumes an Attempt that was in Human Handoff where it stopped, and restarts a cancelled one with the Stage of `workflow.started`.
+A label, command, review, or push that the Workflow marks `reactivates: true` starts its own Stage.
+The new Attempt continues an open pull request, adopts the one the agent opened but never reported, or works on the branch `omnigrex/issue-<number>` when its pull request was closed, as a [resume](human-handoffs.md#resume-in-the-configurable-coordinator) does.
+If that pull request was merged, nothing starts, and a comment asks for a new Issue.
+While the Turn that the closure stopped is still finishing, nothing starts either, and a comment asks you to try again once it has finished.
+While the Issue is closed, `omnigrex:run` and reactivating triggers start nothing: Omnigrex removes the label and explains in a comment that the Issue is closed.
 
-Once physical collection starts, deletion is irrevocable, and binding the Issue again is not supported; open a new Issue instead.
+Once physical collection of the Agent Sessions has started, it is irrevocable: the new Attempt waits for it to finish, then starts each agent as a new identity with a fresh Agent Session.
+If the collection takes too long, the Attempt moves to Human Handoff before any Agent Turn, and `omnigrex:run` resumes it once the collection finished.
 Ask the operator about installation-specific [retention settings](../operators/retention.md).
 
 Next: [Human handoffs](human-handoffs.md).

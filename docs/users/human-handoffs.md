@@ -16,10 +16,13 @@ A handoff stops the Turn that is running; until it has finished, Omnigrex remove
 If the pull request was merged, `omnigrex:run` starts nothing and the comment asks for a new Issue; the same holds for a merged pull request that the agent opened but never reported, and for a reactivating label, command, review, or push after the Work Item completed.
 If you closed the pull request without merging it, the new Attempt opens a new one from the same branch `omnigrex/issue-<number>`: the agent starts from the branch as the closed pull request left it, is told that pull request was closed, and can revert what should not be kept.
 Delete the branch first if the new work should start from the default branch.
-A reactivating review or push on a closed pull request starts nothing; Omnigrex says so in one comment for its pushes and one for its reviews, however many arrive, and you reopen the pull request to work on it again.
+A reactivating review or push on a closed pull request starts nothing; Omnigrex says so in one comment for its pushes and one for its reviews per Attempt, however many arrive, and you reopen the pull request to work on it again.
 A Stage that only reviews the pull request cannot resume without an open one: reopen the pull request first, or the comment explains that no Change Proposal is open.
 If retention already deleted that Session, a new agent identity with a fresh Session receives the Handoff explanation instead.
-`omnigrex:run` on a Work Item that is not in Human Handoff is removed and does nothing.
+After you closed and reopened the Issue, `omnigrex:run` resumes a Work Item in Human Handoff in the same way, and restarts one whose Attempt the closure cancelled with the Stage of `workflow.started`; see [Close and reopen an Issue](workflow-and-labels.md#close-and-reopen-an-issue).
+While the Issue is closed, `omnigrex:run` is removed with a comment that says the Issue is closed.
+The new Attempt does not accept answers to the questions of earlier Attempts.
+`omnigrex:run` on any other Work Item that is not in Human Handoff is removed and does nothing.
 Labels, `/omnigrex` commands, reviews, and pushes that the Workflow subscribes to start nothing after a handoff unless the Workflow marks them `reactivates: true`; see [Workflow triggers](../reference/repository-configuration.md#workflow-triggers).
 
 For ordinary agent questions, use [clarification](clarification.md), which preserves the current Workflow Attempt without `omnigrex:run`.
