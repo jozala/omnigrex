@@ -35,6 +35,10 @@ type checksRead struct {
 	evaluation  githubchecks.Evaluation
 	handoff     *repository.Handoff
 	unavailable []string
+	// headRead reports that the read of the Pull Request succeeded, so
+	// checks.Head is its live head, whatever other evidence was
+	// unavailable (V5 r3 N1).
+	headRead bool
 }
 
 // runPoll polls the checks of the Work Item's active github_checks
@@ -202,7 +206,7 @@ func (coordinator *Coordinator) readChecks(ctx context.Context, item repository.
 	window := githubchecks.Window{Started: checks.Started, Deadline: checks.Deadline}
 	return checksRead{
 		checks: checks, evaluation: githubchecks.Evaluate(selection, evidence, window, coordinator.config.Now()),
-		unavailable: unavailableEvidence(selection, association.BaseRef, evidence),
+		unavailable: unavailableEvidence(selection, association.BaseRef, evidence), headRead: true,
 	}, nil
 }
 
@@ -366,9 +370,11 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 		checks.ClaimedUntil = time.Time{}
 		// The poll's own read of the Pull Request is the live head against
 		// which an outcome that dequeues checks a queued request's revision
-		// (Q15, V5 r1 D1, V5 r2 E3); a poll whose reads failed checks none.
+		// (Q15, V5 r1 D1, V5 r2 E3): whenever that read succeeded, also when
+		// other evidence was unavailable; a poll whose read of the Pull
+		// Request failed checks none (V5 r3 N1).
 		head := ""
-		if len(read.unavailable) == 0 {
+		if read.headRead {
 			head = checks.Head
 		}
 		engine := &engine{item: &item, attempt: attempt.Number - 1, definition: restored, stepBudget: coordinator.config.StepBudget, now: now, head: head}
