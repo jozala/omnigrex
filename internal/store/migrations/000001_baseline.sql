@@ -226,10 +226,12 @@ CREATE TABLE public.agent_turn_requests (
     digest text NOT NULL,
     accepted_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     cancellation_requested_at timestamp with time zone,
+    retry_of text,
     CONSTRAINT agent_turn_requests_capabilities_check CHECK ((jsonb_typeof(capabilities) = 'array'::text)),
     CONSTRAINT agent_turn_requests_digest_check CHECK ((digest ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT agent_turn_requests_id_check CHECK (((id <> ''::text) AND (octet_length(id) <= 256))),
     CONSTRAINT agent_turn_requests_intent_check CHECK ((jsonb_typeof(intent) = 'object'::text)),
+    CONSTRAINT agent_turn_requests_retry_of_check CHECK ((retry_of <> id)),
     CONSTRAINT agent_turn_requests_route_check CHECK ((route <> ''::text))
 );
 
@@ -327,9 +329,11 @@ CREATE TABLE public.agent_turns (
     prompt_error_class text,
     prompt_recorded_at timestamp with time zone,
     result_route text NOT NULL,
+    lineage_root_turn_id uuid,
     CONSTRAINT agent_turns_active_check CHECK (((NOT active) OR (completed_at IS NULL))),
     CONSTRAINT agent_turns_control_revision_check CHECK ((control_revision > 0)),
     CONSTRAINT agent_turns_execution_epoch_check CHECK ((execution_epoch > 0)),
+    CONSTRAINT agent_turns_lineage_root_turn_id_check CHECK ((lineage_root_turn_id <> id)),
     CONSTRAINT agent_turns_next_invocation_number_check CHECK ((next_invocation_number > 0)),
     CONSTRAINT agent_turns_owner_check CHECK ((((owner_id IS NULL) AND (owner_token IS NULL) AND (leased_at IS NULL) AND (lease_expires_at IS NULL)) OR ((owner_id IS NOT NULL) AND (owner_token IS NOT NULL) AND (leased_at IS NOT NULL) AND (lease_expires_at IS NOT NULL)))),
     CONSTRAINT agent_turns_prompt_error_class_check CHECK ((prompt_error_class = ANY (ARRAY['FAILURE'::text, 'DEADLINE'::text, 'CANCELLATION'::text, 'INVALID_RESPONSE'::text, 'SUBSCRIPTION_QUOTA'::text, 'SUBSCRIPTION_AUTH'::text, 'SUBSCRIPTION_CONFIGURATION'::text]))),
@@ -610,6 +614,9 @@ ALTER TABLE ONLY public.agent_turn_requests
     ADD CONSTRAINT agent_turn_requests_agent_turn_id_key UNIQUE (agent_turn_id);
 
 ALTER TABLE ONLY public.agent_turn_requests
+    ADD CONSTRAINT agent_turn_requests_id_agent_session_id_key UNIQUE (id, agent_session_id);
+
+ALTER TABLE ONLY public.agent_turn_requests
     ADD CONSTRAINT agent_turn_requests_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY public.agent_turn_result_receipts
@@ -711,6 +718,8 @@ CREATE INDEX agent_turns_expired_lease_idx ON public.agent_turns USING btree (le
 
 CREATE UNIQUE INDEX agent_turns_id_session_epoch_idx ON public.agent_turns USING btree (id, agent_session_id, execution_epoch);
 
+CREATE INDEX agent_turns_lineage_root_idx ON public.agent_turns USING btree (lineage_root_turn_id) WHERE (lineage_root_turn_id IS NOT NULL);
+
 CREATE UNIQUE INDEX agent_turns_one_active_idx ON public.agent_turns USING btree (agent_session_id) WHERE active;
 
 CREATE INDEX agent_turns_unsettled_recovery_idx ON public.agent_turns USING btree (agent_session_id, recovery_started_at) WHERE ((recovery_started_at IS NOT NULL) AND (recovery_settled_at IS NULL));
@@ -778,6 +787,9 @@ ALTER TABLE ONLY public.agent_turn_requests
 ALTER TABLE ONLY public.agent_turn_requests
     ADD CONSTRAINT agent_turn_requests_agent_turn_id_fkey FOREIGN KEY (agent_turn_id) REFERENCES public.agent_turns(id);
 
+ALTER TABLE ONLY public.agent_turn_requests
+    ADD CONSTRAINT agent_turn_requests_retry_of_session_fkey FOREIGN KEY (retry_of, agent_session_id) REFERENCES public.agent_turn_requests(id, agent_session_id);
+
 ALTER TABLE ONLY public.agent_turn_result_receipts
     ADD CONSTRAINT agent_turn_result_receipts_agent_turn_id_execution_epoch_r_fkey FOREIGN KEY (agent_turn_id, execution_epoch, result_job_id) REFERENCES public.agent_turn_results(agent_turn_id, execution_epoch, result_job_id);
 
@@ -804,6 +816,9 @@ ALTER TABLE ONLY public.agent_turn_slots
 
 ALTER TABLE ONLY public.agent_turns
     ADD CONSTRAINT agent_turns_agent_session_id_fkey FOREIGN KEY (agent_session_id) REFERENCES public.agent_sessions(id);
+
+ALTER TABLE ONLY public.agent_turns
+    ADD CONSTRAINT agent_turns_lineage_root_turn_id_fkey FOREIGN KEY (lineage_root_turn_id) REFERENCES public.agent_turns(id);
 
 ALTER TABLE ONLY public.agent_turns
     ADD CONSTRAINT agent_turns_reconcile_mutations_job_id_fkey FOREIGN KEY (reconcile_mutations_job_id) REFERENCES public.jobs(id);
