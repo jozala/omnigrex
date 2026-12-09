@@ -69,7 +69,9 @@ func (items *recordedWorkItems) SaveFenced(ctx context.Context, item repository.
 }
 
 // declares reports whether item records a declaration that the stored Work
-// Item lacks.
+// Item lacks. The outcome of a github_checks activation is no declaration:
+// the coordinator decides it from its own read of the checks, with no Turn
+// whose execution could fence the write (V4, Q10).
 func (items *recordedWorkItems) declares(ctx context.Context, item repository.WorkItem) bool {
 	stored, err := items.WorkItems.Get(ctx, item.ID)
 	if err != nil {
@@ -83,7 +85,7 @@ func (items *recordedWorkItems) declares(ctx context.Context, item repository.Wo
 	}
 	for _, attempt := range item.Attempts {
 		for _, activation := range attempt.Activations {
-			if activation.Outcome != "" && !recorded[activation.ID] {
+			if activation.Outcome != "" && activation.Checks == nil && !recorded[activation.ID] {
 				return true
 			}
 		}

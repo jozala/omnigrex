@@ -89,6 +89,7 @@ func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution
 		item := state.item.Clone()
 		(&engine{
 			item: &item, attempt: state.attempt.Number - 1, definition: state.definition, stepBudget: coordinator.config.StepBudget,
+			now: coordinator.config.Now(),
 		}).end(index, declaration, classifyEnding(result.Technical))
 		_, err = coordinator.config.Repositories.WorkItems.Save(ctx, item)
 		if errors.Is(err, repository.ErrStale) {
