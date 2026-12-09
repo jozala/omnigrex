@@ -99,8 +99,12 @@ A command on a Work Item without one, by an actor below repository write permiss
 An answer addresses the agent that asked its round, an amendment the agent of the input it amends, and steering the agent of the active Stage.
 Input for the agent of the active Stage is queued only while that Stage can pause for human input, has declared no other outcome, and is not finishing; otherwise it is not queued, and the acknowledgment says why.
 Input for any other agent is queued and delivered when that agent next runs on the Work Item.
-There are no planning commands; any other `/omnigrex` command receives feedback that names the supported ones.
-These commands do not recover Human Handoff.
+There are no planning commands.
+These commands do not recover Human Handoff; adding `omnigrex:run` does, as [resume](repository-configuration.md#resume-and-reactivation) describes.
+
+A first nonblank line that is exactly `/omnigrex <name>`, with a lowercase name of letters, digits, and inner hyphens of at most 32 characters other than `answer`, `amend`, and `steer`, is a trigger command instead.
+It activates the Stage whose `github_command` trigger names it, when the author's repository role meets the trigger's actor policy, and is otherwise ignored without an acknowledgment; see [Workflow triggers](repository-configuration.md#workflow-triggers).
+Any other `/omnigrex` command line receives feedback that names the supported collaboration commands.
 See [clarification and steering](../users/clarification.md) for partial answers, immutable history, acknowledgment identifiers, rejections, and waiting behavior.
 
 ## Agent collaboration history

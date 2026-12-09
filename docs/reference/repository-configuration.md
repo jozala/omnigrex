@@ -7,8 +7,8 @@
 | Path | Source revision | Purpose |
 | --- | --- | --- |
 | `.omnigrex/team/*.md` | One pinned latest default-branch commit before each Turn | Required Agent Profiles |
-| `.omnigrex/workflows/<name>.yaml` | The default-branch commit that binds the Issue | Workflow Definitions, validated against [`omnigrex workflow-schema`](commands.md#workflow-schema) |
-| `.omnigrex/github.yaml` | Same commit as the Workflow Definition | Optional [GitHub settings](#github-settings) |
+| `.omnigrex/workflows/<name>.yaml` | The default-branch commit that binds the Issue, and the latest one again for each later Attempt | Workflow Definitions, validated against [`omnigrex workflow-schema`](commands.md#workflow-schema) |
+| `.omnigrex/github.yaml` | Same commit as the Workflow Definition of the Attempt | Optional [GitHub settings](#github-settings) |
 | `.omnigrex/environment.yaml` | Same commit as Profiles | Optional image/platform/capability request for new Participants |
 | `.omnigrex/review-policy.yaml` | One trusted default-branch revision per logical admission request | Optional Reviewer scheduling policy; only doctor validates it, because review admission is not available on this branch |
 | `.omnigrex/turn-configuration.yaml` | Same commit as Profiles | Optional disk-backed tool-path requests for configured Roles |
@@ -66,6 +66,68 @@ No Workflow Definition names a label that Omnigrex owns as a Stage `status_label
 Two Stages never share a status label, no label action names a Stage status label, which the coordinator projects, and no `omnigrex_event` action emits the built-in `workflow.started`.
 The hooks of a Human Handoff, a Stage's `on_limit_exhausted` and the Workflow's `on_handoff`, emit no `omnigrex_event`, since an Attempt in Human Handoff activates no Stage.
 Label names are compared without regard to case, as GitHub compares them, and a Definition that breaks one of these rules rejects the binding like any invalid Definition.
+When a later Attempt renames a label, Omnigrex removes the label that an earlier Attempt projected under its old name, unless the latest Definition names it.
+
+## Workflow triggers
+
+Each Stage lists its `triggers`.
+A trigger has exactly one kind member and, for a human trigger, the optional modifiers `actor` and `reactivates`.
+
+| Kind | Value | Fires when |
+| --- | --- | --- |
+| `omnigrex_event` | An event name | An outcome or `on_start` action emits the event, or the Attempt starts for `workflow.started` |
+| `github_label` | A label name | An actor adds the label to the Work Item's Issue |
+| `github_command` | A command name | An actor posts a new Issue comment whose first nonblank line is exactly `/omnigrex <name>` |
+| `github_pull_request_review` | `approved` or `changes_requested` | An actor submits a native review in that state on the Work Item's Change Proposal |
+| `github_push` | `change_proposal` | An actor pushes to the head branch of the Work Item's Change Proposal |
+
+```yaml
+triggers:
+  - omnigrex_event: fix.requested
+  - github_label: work:redo
+  - github_command: polish
+    actor: maintain
+  - github_pull_request_review: changes_requested
+  - github_push: change_proposal
+    reactivates: true
+```
+
+`actor` is the lowest repository role that may fire the trigger: `write`, the default, `maintain`, or `admin`.
+Omnigrex reads the actor's repository `role_name`, and a custom repository role counts only as the legacy permission GitHub reports for it, `read`, `write`, or `admin`.
+An event that an actor below the policy causes is ignored, and so is every event that a GitHub App, a bot, or Omnigrex itself causes, whatever the policy.
+`omnigrex_event` triggers take no modifier.
+
+A `github_label` trigger is edge-triggered: the addition fires it, never the label's presence, and Omnigrex removes the label once it consumed the addition.
+Its label is never a label that Omnigrex owns or a Stage status label.
+A command name is a lowercase word of letters, digits, and inner hyphens of at most 32 characters, and never `answer`, `amend`, or `steer`, which the [collaboration commands](commands.md#work-item-collaboration-commands) keep.
+The rest of the comment after the command line is free text.
+Commands on a Pull Request are ignored.
+One occurrence activates at most one Stage, so no two triggers of a Definition name the same label, command, review state, or push target.
+
+A review or push trigger carries the Change Proposal revision it saw, the review's commit or the pushed head, so its Stage may take the `change_proposal` input.
+A label or command trigger carries no revision and never provides `change_proposal`, and no human trigger provides `event`.
+Every Turn still works on the Work Item's Change Proposal, at the revision of its request or else at the head when the activation's first Turn was submitted.
+
+### The activation queue
+
+One activation runs at a time per Work Item.
+A trigger that fires while another activation is active or waiting for human input queues its request behind it, in arrival order, and a queued request uses its Stage's budget like any activation.
+A newer request for a Stage replaces that Stage's queued one, which ends dropped as `SUPERSEDED` without using the budget, and the newer request takes the last position.
+A queued request whose revision is no longer the Change Proposal's head when it reaches the front ends dropped as `STALE_REVISION`, without running.
+A human trigger over its Stage's budget moves the Work Item to Human Handoff with the cause `LIMIT_EXHAUSTED`, naming the refused Stage.
+A trigger that arrives while the Attempt is completing starts nothing.
+
+### Resume and reactivation
+
+Adding `omnigrex:run` to the Issue of a Work Item in Human Handoff resumes it, when the actor has at least repository write permission.
+The resume starts a new Attempt on the latest default-branch Definition snapshot and GitHub settings, with fresh budgets and no `workflow.started`.
+Its first activation restarts the Stage of the interrupted activation, or the refused Stage of an exhausted budget, and continues the Agent Session of that Stage's Agent Participant.
+A new Attempt also adopts the Change Proposal that the earlier work opened but no outcome verified yet.
+Anywhere else `omnigrex:run` from such an actor is removed without effect, and from any other actor it is ignored.
+After the latest Attempt completed or moved to Human Handoff, only a trigger marked `reactivates: true` fires, and it starts a new Attempt at its own Stage in the same way; without the modifier it is ignored.
+A new Attempt first cancels the Work Item's scheduled Participant retention.
+When retention already collected a Participant's state, the new Attempt runs that Agent Profile as a new Agent Participant with a fresh Agent Session.
+The first Turn of a resume on a new Agent Participant receives the Handoff record of the interrupted Attempt, since its Session holds no memory of it.
 
 ## Environment
 

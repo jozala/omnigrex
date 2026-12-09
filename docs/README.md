@@ -35,7 +35,10 @@ Each Stage activates at most `max_activations_per_attempt` times per Attempt, on
 An exhausted budget, an effect that fails for good, or a Turn that ends without a declared outcome moves the Work Item to Human Handoff: no Stage runs any more, the Issue gets the label `omnigrex:human-handoff` or the one the settings file names, and the Workflow's `on_handoff` actions run once.
 A label that does not bind is removed with one explanatory comment.
 A Developer or Reviewer Stage that defines a `needs_human_input` outcome can ask the humans of the Issue a question and wait for the answer in the same Stage; see [clarification and steering](users/clarification.md).
-Resuming a Work Item after Human Handoff, CI gates, and human triggers are not available on this branch.
+A Stage can also subscribe to human triggers: an Issue label a person adds, an `/omnigrex <name>` Issue comment, a native review of the Change Proposal, or a push to it, each fired only by an actor whose repository role meets the trigger's policy; see [Workflow triggers](reference/repository-configuration.md#workflow-triggers).
+One activation runs at a time per Work Item, and later requests queue behind it in order.
+Adding `omnigrex:run` to an Issue in Human Handoff resumes it in a new Attempt on the current Definition snapshot, and a trigger marked `reactivates: true` starts a new Attempt after the latest one ended.
+CI gates are not available on this branch.
 The execution platform, the generic MCP gateway with its GitHub capabilities and `complete_stage`, Agent Profiles, Role Policies, execution backends, and doctor remain.
 The database starts from one clean schema baseline, and startup refuses a database that holds legacy migration history.
 The cutover is a fresh installation with no migration path from legacy Workflows; its procedure is documented with the release.

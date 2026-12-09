@@ -2,8 +2,18 @@
 
 [User guide](README.md) · [Documentation hub](../README.md)
 
-> **Legacy Workflow.** This guide describes the legacy code-defined Workflow, which this revision does not provide.
+> **Legacy Workflow.** Apart from [Resume in the configurable coordinator](#resume-in-the-configurable-coordinator), this guide describes the legacy code-defined Workflow, which this revision does not provide.
 > See the [current status](../README.md#current-status).
+
+## Resume in the configurable coordinator
+
+A Work Item in Human Handoff has the label `omnigrex:human-handoff`, or the one the repository's [GitHub settings](../reference/repository-configuration.md#github-settings) name, and runs no Stage.
+After you resolved the cause, add `omnigrex:run` to the Issue; you need at least repository write permission.
+Omnigrex removes `omnigrex:run` and starts a new Attempt on the Workflow Definition currently on the default branch, with fresh budgets, so a corrected Definition takes effect.
+The new Attempt restarts the Stage that stopped, or the Stage whose budget ran out, and continues its agent's Agent Session.
+If retention already deleted that Session, a new agent identity with a fresh Session receives the Handoff explanation instead.
+`omnigrex:run` on a Work Item that is not in Human Handoff is removed and does nothing.
+Labels, `/omnigrex` commands, reviews, and pushes that the Workflow subscribes to start nothing after a handoff unless the Workflow marks them `reactivates: true`; see [Workflow triggers](../reference/repository-configuration.md#workflow-triggers).
 
 For ordinary agent questions, use [clarification](clarification.md), which preserves the current Workflow Attempt without `omnigrex:run`.
 A Human Handoff means autonomous progress has stopped and a person must resolve the reported condition.

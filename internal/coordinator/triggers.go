@@ -269,7 +269,9 @@ func (coordinator *Coordinator) fire(ctx context.Context, credential string, eve
 	if latest.State != repository.AttemptActive {
 		return coordinator.newAttempt(ctx, credential, event, item, stage.Name())
 	}
-	head, err := coordinator.queueHead(ctx, item, event.revision != "")
+	head, err := coordinator.queueHead(ctx, item, event.revision != "" || slices.ContainsFunc(latest.Activations, func(activation repository.Activation) bool {
+		return activation.State == repository.ActivationPending && activation.Revision != ""
+	}))
 	if err != nil {
 		return ignored, err
 	}
