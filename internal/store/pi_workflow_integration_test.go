@@ -305,8 +305,15 @@ func TestPiControlledWorkflow(t *testing.T) {
 	// Reviewer's own Participant and Session, and the Reviewer's native
 	// approval of the published head, declared as approved through
 	// complete_stage, completes the Attempt.
+	//
+	// Phase-two V4 (carry-over 5): the chain runs behind the CI gate. While
+	// the build is pending, the github_checks Stage ci polls without
+	// admitting the Reviewer or allocating runtime work; once the build
+	// passes, ci's passed outcome starts review, whose prompt carries the
+	// CI result (turn.mjs checks the ci.passed event input).
 	f := newPiWorkflowFixture(t, "")
-	f.github.workflow = piGateReviewWorkflow
+	f.github.workflow = piGateCIWorkflow
+	f.github.setCI("pending")
 	reviewerCIReads := 0
 	for _, agentProfile := range []string{"developer", "reviewer"} {
 		turn := f.submit(t, agentProfile, "INITIAL_DEVELOPMENT")
@@ -315,6 +322,12 @@ func TestPiControlledWorkflow(t *testing.T) {
 		f.requireCompleted(t, turn)
 		if agentProfile == "developer" {
 			f.requireStageOutcome(t, turn, "published", false)
+			for range 3 {
+				f.pollCI(t)
+				f.requireCIWaitAdmitsNothing(t, 1)
+			}
+			f.github.setCI("success")
+			f.pollCI(t)
 		}
 		if agentProfile == "reviewer" {
 			if head := f.requireStageOutcome(t, turn, "approved", true); head == "" || head != f.github.review.CommitID {
@@ -369,6 +382,60 @@ func TestPiControlledWorkflow(t *testing.T) {
 		t.Fatalf("publication/review counts: opened=%d submitted=%d %+v", f.github.openCalls, f.github.reviewCalls, f.github.review)
 	}
 	t.Log("PASS: production Pi launch, fenced MCP publication, native Reviewer review, retained long Sessions")
+	// Phase-two V4 (carry-over 5): the legacy W ci-repair gate on the
+	// configurable coordinator. The failed build ends ci with failed, which
+	// starts ci_fix in the Developer's own Participant and Session, without
+	// a Reviewer or another Turn; real Pi gets the failing check as the
+	// ci.failed event input (turn.mjs checks it), repairs, and publishes to
+	// the same Change Proposal; ci passes on the repaired head and review
+	// completes the Attempt.
+	t.Run("ci-repair", func(t *testing.T) {
+		r := newPiWorkflowFixture(t, "")
+		r.github.workflow = piGateCIWorkflow
+		r.github.setCI("failure")
+		developer := r.submit(t, "developer", "INITIAL_DEVELOPMENT")
+		r.runTurn(t)
+		r.requireCompleted(t, developer)
+		r.requireStageOutcome(t, developer, "published", false)
+		r.pollCI(t)
+		turns := r.coordinatorTurns(t)
+		if len(turns) != 2 || turns[1].participant.Role != role.Developer {
+			t.Fatalf("Turn requests after the failed build = %+v, want the Developer's CI repair after its development Turn", turns)
+		}
+		repair := turns[1]
+		if repair.participant != developer.participant {
+			t.Fatalf("CI repair Participant %+v, want the Developer's Participant and Session %+v", repair.participant, developer.participant)
+		}
+		item, err := r.database.CoordinatorRepositories().WorkItems.Get(r.ctx, repair.workItem)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, found := item.Participant("reviewer"); found {
+			t.Fatalf("Participants = %+v after the failed build, want no Reviewer", item.Participants)
+		}
+		r.runTurn(t)
+		r.requireCompleted(t, repair)
+		r.requireStageOutcome(t, repair, "published", false)
+		if next, err := r.worker.ProcessNext(r.ctx); err != nil || next {
+			t.Fatalf("the execution worker ran work before CI read the repaired head: %t %v", next, err)
+		}
+		r.github.setCI("success")
+		r.pollCI(t)
+		turns = r.coordinatorTurns(t)
+		if len(turns) != 3 || turns[2].participant.Role != role.Reviewer {
+			t.Fatalf("Turn requests after the repaired build passed = %+v, want the Reviewer's last", turns)
+		}
+		reviewer := turns[2]
+		r.runTurn(t)
+		r.requireCompleted(t, reviewer)
+		if head := r.requireStageOutcome(t, reviewer, "approved", true); head == "" || head != r.github.review.CommitID {
+			t.Fatalf("the approved declaration verified head %q, want the native review's commit %q", head, r.github.review.CommitID)
+		}
+		if r.github.openCalls != 1 || r.github.reviewCalls != 1 {
+			t.Fatalf("publication/review counts: opened=%d submitted=%d, want the repair published to the one Change Proposal", r.github.openCalls, r.github.reviewCalls)
+		}
+		t.Log("PASS: failed CI repaired in the Developer's Session with the failing check as input, then reviewed to COMPLETED")
+	})
 	// These subtests are deliberately part of the existing both-backend CI
 	// selection, not a new test name omitted by qualification regex filters.
 	for _, value := range []string{"1", "3", "5"} {
@@ -608,7 +675,7 @@ func (f *piWorkflowFixture) submitTurn(t *testing.T, agentProfile, purpose strin
 		}
 		return f.bind(t)
 	}
-	if f.coordinated && agentProfile == "reviewer" && f.github.workflow == piGateReviewWorkflow {
+	if f.coordinated && agentProfile == "reviewer" && (f.github.workflow == piGateReviewWorkflow || f.github.workflow == piGateCIWorkflow) {
 		return f.chained(t)
 	}
 	participant := f.participant(t, agentProfile)
@@ -1109,14 +1176,18 @@ func (e workflowFixtureEngine) Create(ctx context.Context, _ execution.Request, 
 // it.
 //
 // workflow is the one Workflow Definition the repository holds: empty for
-// the walking skeleton piGateWorkflow, or piGateReviewWorkflow for the V2
-// development and review chain that the main loop runs on the configurable
+// the walking skeleton piGateWorkflow, piGateReviewWorkflow for the V2
+// development and review chain, or piGateCIWorkflow for the V4 change loop
+// behind the CI gate that the main loop runs on the configurable
 // coordinator.
 type workflowQualificationProfiles struct{ head, maxSteps, workflow string }
 
 func (p workflowQualificationProfiles) workflowFile() (path, content string) {
 	if p.workflow == piGateReviewWorkflow {
 		return piGateReviewWorkflowPath, piGateReviewDefinition
+	}
+	if p.workflow == piGateCIWorkflow {
+		return piGateCIWorkflowPath, piGateCIDefinition
 	}
 	return piGateWorkflowPath, piGateDefinition
 }
@@ -1195,6 +1266,9 @@ type workflowQualificationGitHub struct {
 	openCalls           int
 	reviewCalls         int
 	ciReads             int
+	// ciState is the state of the build status that ObserveCI reports on
+	// every head: success when empty, or pending or failure (V4).
+	ciState             string
 	loseReviewResponse  bool
 	advanceDefault      bool
 	refreshObservations int
@@ -1323,7 +1397,18 @@ func (g *workflowQualificationGitHub) ObserveCI(_ context.Context, token, _, _, 
 		return githubapi.CIObservation{Availability: githubapi.CIUnavailable}
 	}
 	g.ciReads++
-	return githubapi.CIObservation{Availability: githubapi.CIAvailable, RepositoryID: repo, HeadSHA: head, Statuses: []githubapi.CommitStatus{{ID: 1, Context: "build", State: "success"}}}
+	state := g.ciState
+	if state == "" {
+		state = "success"
+	}
+	return githubapi.CIObservation{Availability: githubapi.CIAvailable, RepositoryID: repo, HeadSHA: head, Statuses: []githubapi.CommitStatus{{ID: 1, Context: "build", State: state, TargetURL: "https://ci.example.test/build/1"}}}
+}
+
+// setCI sets the state of the build status that ObserveCI reports.
+func (g *workflowQualificationGitHub) setCI(state string) {
+	g.mutex.Lock()
+	defer g.mutex.Unlock()
+	g.ciState = state
 }
 
 func (g *workflowQualificationGitHub) VerifyCITarget(_ context.Context, _, _, _ string, repo, pr int64, number int, head, _, _ string) githubapi.CITargetMapping {
