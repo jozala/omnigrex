@@ -462,6 +462,7 @@ func RunWorkItems(t *testing.T, binding Binding) {
 	runWaits(t, binding)
 	runClosedWaits(t, binding)
 	runWorkItemInvariants(t, binding)
+	runSettling(t, binding)
 	runHandoff(t, binding)
 	runFailedEffectsAfterHandoff(t, binding)
 }

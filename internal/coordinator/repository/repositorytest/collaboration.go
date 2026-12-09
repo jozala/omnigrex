@@ -456,4 +456,5 @@ func RunCollaboration(t *testing.T, binding Binding) {
 	runCollaborationRound2(t, binding)
 	runCollaborationRound3(t, binding)
 	runCollaborationIntegrityRound3(t, binding)
+	runCollaborationIntegrityRound4(t, binding)
 }
