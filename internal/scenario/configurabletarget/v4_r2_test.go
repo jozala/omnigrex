@@ -246,7 +246,7 @@ func TestATimeoutOfAFailingReadNamesTheUnavailableRead(t *testing.T) {
 		}, "Pull Request #2"},
 		"the check runs read": {func(_ *scenario.Run, head string) fakegithub.Fault {
 			return fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/commits/" + head + "/check-runs", Status: http.StatusBadGateway, Times: -1}
-		}, ""},
+		}, "the check runs of HEAD"}, // Round-3 integrity nit 3: the read is named with its commit.
 	} {
 		t.Run(name, func(t *testing.T) {
 			onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -254,7 +254,9 @@ func TestATimeoutOfAFailingReadNamesTheUnavailableRead(t *testing.T) {
 				scriptProposal(run)
 				run.AddLabel(maintainer, issue, bindingLabelX)
 				run.Step()
-				hits := run.GitHub().InjectFault(tc.fault(run, proposalHead(t, run)))
+				head := proposalHead(t, run)
+				naming := strings.ReplaceAll(tc.naming, "HEAD", head)
+				hits := run.GitHub().InjectFault(tc.fault(run, head))
 				run.AdvanceClock(baseline.CIDeadline + baseline.CIPollInterval)
 				run.Step()
 				if hits() == 0 {
@@ -262,8 +264,8 @@ func TestATimeoutOfAFailingReadNamesTheUnavailableRead(t *testing.T) {
 				}
 
 				detail := wantHandoff(t, mustRead(t, read), repository.HandoffChecksTimedOut).Handoff.Detail
-				if detail == pending || !strings.Contains(detail, tc.naming) {
-					t.Errorf("the timeout detail = %q, want it to name %s (%q), unlike pending checks' %q", detail, name, tc.naming, pending)
+				if detail == pending || !strings.Contains(detail, naming) {
+					t.Errorf("the timeout detail = %q, want it to name %s (%q), unlike pending checks' %q", detail, name, naming, pending)
 				}
 			})
 		})
@@ -274,14 +276,15 @@ func TestATimeoutOfAFailingReadNamesTheUnavailableRead(t *testing.T) {
 				run.AddLabel(maintainer, issue, bindingLabelX)
 				run.Step()
 				head := proposalHead(t, run)
+				naming := strings.ReplaceAll(tc.naming, "HEAD", head)
 				run.GitHub().InjectFault(tc.fault(run, head))
 				run.AdvanceClock(baseline.CIDeadline + baseline.CIPollInterval)
 				run.Step()
 
 				ci := activationsOf(mustRead(t, read).Attempts[0], "ci")
 				pendingSummary := "The selected checks did not finish within 1h0m0s on " + head + "."
-				if len(ci) != 1 || ci[0].Outcome != "timed_out" || ci[0].OutcomeSummary == pendingSummary || !strings.Contains(ci[0].OutcomeSummary, tc.naming) {
-					t.Errorf("ci activations = %+v, want timed_out with a summary naming %s (%q), unlike pending checks' %q", ci, name, tc.naming, pendingSummary)
+				if len(ci) != 1 || ci[0].Outcome != "timed_out" || ci[0].OutcomeSummary == pendingSummary || !strings.Contains(ci[0].OutcomeSummary, naming) {
+					t.Errorf("ci activations = %+v, want timed_out with a summary naming %s (%q), unlike pending checks' %q", ci, name, naming, pendingSummary)
 				}
 			})
 		})

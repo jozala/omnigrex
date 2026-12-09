@@ -208,6 +208,8 @@ type TargetFactory func(Environment) (Target, error)
 type Config struct {
 	Target TargetFactory
 	Files  map[string]string
+	// DefaultBranch is the repository's default branch, main when empty.
+	DefaultBranch string
 }
 
 // Scenario is a portable scenario: initial repository files and the play.
@@ -246,8 +248,12 @@ func New(t testing.TB, config Config) *Run {
 		t.Fatal("scenario: a Run needs a target")
 	}
 	clock := &Clock{now: start}
+	defaultBranch := config.DefaultBranch
+	if defaultBranch == "" {
+		defaultBranch = "main"
+	}
 	github, err := fakegithub.New(fakegithub.Config{
-		Owner: Owner, Repository: Repository, RepositoryID: repositoryID, DefaultBranch: "main",
+		Owner: Owner, Repository: Repository, RepositoryID: repositoryID, DefaultBranch: defaultBranch,
 		Files: maps.Clone(config.Files), Apps: apps, WebhookSecret: webhookSecret, Now: clock.Now,
 	})
 	if err != nil {

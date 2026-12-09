@@ -95,6 +95,13 @@ func onSharedTargets(t *testing.T, test func(t *testing.T, target sharedTarget))
 // its current time.
 func sharedRun(t *testing.T, target sharedTarget, files map[string]string) (*scenario.Run, fakegithub.User, int, repository.Repositories, workItemReader, func() time.Time) {
 	t.Helper()
+	return sharedRunOn(t, target, files, "")
+}
+
+// sharedRunOn is sharedRun on a repository whose default branch is
+// defaultBranch, main when empty.
+func sharedRunOn(t *testing.T, target sharedTarget, files map[string]string, defaultBranch string) (*scenario.Run, fakegithub.User, int, repository.Repositories, workItemReader, func() time.Time) {
+	t.Helper()
 	intake := &configurabletarget.Intake{}
 	t.Cleanup(func() {
 		for _, failure := range intake.PermanentFailures() {
@@ -111,7 +118,7 @@ func sharedRun(t *testing.T, target sharedTarget, files map[string]string) (*sce
 	for path, content := range files {
 		all[path] = content
 	}
-	run := scenario.New(t, scenario.Config{Target: factory, Files: all})
+	run := scenario.New(t, scenario.Config{Target: factory, Files: all, DefaultBranch: defaultBranch})
 	maintainer := run.User(baseline.Maintainer, fakegithub.Write)
 	now := func() time.Time { return sharing.now(run) }
 	return run, maintainer, run.OpenIssue(maintainer, "Add a greeting", "Add a file with a friendly greeting for new contributors."), sharing.repositories(), sharing.read, now
@@ -195,6 +202,11 @@ func TestAChangedChangeProposalHandsTheGateOff(t *testing.T) {
 				run.AdvanceClock(baseline.CIPollInterval)
 				run.Step()
 				wantChangeProposalChanged(t, run, read)
+				// Round-3 integrity nit 7: a merged Pull Request, which GitHub
+				// also reports closed, is named merged.
+				if detail := mustRead(t, read).Attempts[0].Handoff.Detail; name == "merged" && detail != "Pull Request #2 was merged." {
+					t.Errorf("the handoff detail = %q, want %q", detail, "Pull Request #2 was merged.")
+				}
 				if labels := issueLabelsOf(run); slices.Contains(labels, "omnigrex:pr-ready") {
 					t.Errorf("Issue labels = %q, want no COMPLETED projection", labels)
 				}

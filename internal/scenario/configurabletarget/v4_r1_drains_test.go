@@ -44,6 +44,22 @@ type drainGitHub struct {
 	mutex    sync.Mutex
 	verified [][2]string
 	observed int
+	// discovered are the branches whose required checks the drain read.
+	discovered []string
+}
+
+func (github *drainGitHub) DiscoverRequiredCI(ctx context.Context, credential, owner, repository, branch string) githubapi.CIInventory {
+	github.mutex.Lock()
+	github.discovered = append(github.discovered, branch)
+	github.mutex.Unlock()
+	return github.APIClient.DiscoverRequiredCI(ctx, credential, owner, repository, branch)
+}
+
+// discoveries returns the branches whose required checks the drain read.
+func (github *drainGitHub) discoveries() []string {
+	github.mutex.Lock()
+	defer github.mutex.Unlock()
+	return slices.Clone(github.discovered)
 }
 
 func (github *drainGitHub) VerifyCITarget(ctx context.Context, credential, owner, repository string, repositoryID, pullRequestID int64, number int, head, headRef, baseRef string) githubapi.CITargetMapping {
