@@ -9,10 +9,11 @@ package coordinator_test
 // Reviewer Turn reconciles against that exact head. A Turn whose intent
 // names no Change Proposal recovers none.
 //
-// The base branch is read at launch and not persisted, and the Reviewer
-// App's actor ID is not known to the coordinator, so the scope carries
-// neither yet (recovery.go; the V4 merge takes the head and base refs from
-// the association). This pins the current scope, not those.
+// The intent of this Turn froze no refs: Recovery then takes the head
+// branch as Omnigrex's branch of the Issue and carries no base branch. An
+// intent that froze its head and base branches recovers those (V7 r2 M9,
+// v7_r2_recovery_test.go). The Reviewer App's actor ID is not known to the
+// coordinator, so the scope does not carry it.
 
 import (
 	"context"

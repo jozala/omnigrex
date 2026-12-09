@@ -479,11 +479,12 @@ func askThenEndWithoutOutcome(run *scenario.Run) {
 // wantEarlierRoundRetired plays a new Attempt whose Turn, while it is live,
 // gets an answer to round, a round of the earlier Attempt, and checks that
 // the answer is refused: it gets no receipt and reaches no Turn of the new
-// Attempt.
+// Attempt. The earlier Attempt opened no Change Proposal, so the new
+// Attempt's Turn opens one, whose evidence its published outcome needs.
 func wantEarlierRoundRetired(t *testing.T, run *scenario.Run, maintainer fakegithub.User, issue int, read workItemReader, round string, start func()) {
 	t.Helper()
 	var before, during int
-	scriptPublication(run, "Published the greeting.",
+	scriptProposal(run,
 		scriptedagent.Hook(func(context.Context) error {
 			before = len(omnigrexCommentBodies(t, run))
 			return nil
