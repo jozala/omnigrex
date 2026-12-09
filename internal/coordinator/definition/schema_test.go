@@ -158,15 +158,26 @@ func TestSchemaAndValidatorAgreeOnTheCorpus(t *testing.T) {
 
 // Every registered outcome kind is accepted by both the schema and Parse,
 // and a kind outside the registry by neither, so registering a kind in a
-// later slice changes both at once.
+// later slice changes both at once. A kind that waits (V6,
+// definition.KindWaits) keeps its activation, so its outcome is written
+// without ends_attempt; with ends_attempt Parse rejects it, a semantic rule
+// whose schema verdict is free, like the corpus entry "needs_human_input
+// ending the Attempt".
 func TestSchemaAndValidatorFollowTheOutcomeKindRegistry(t *testing.T) {
 	schema := generatedSchema(t)
 	registered := definition.Registered().OutcomeKinds
 	if len(registered) == 0 {
 		t.Fatal("no outcome kind is registered")
 	}
+	const endsAttempt = "        ends_attempt: true\n"
 	for _, kind := range append(slices.Clone(registered), "not_registered") {
 		content := strings.Replace(walkingSkeleton, "kind: change_proposal_published", "kind: "+kind, 1)
+		if definition.KindWaits(kind) {
+			if _, err := definition.Parse(definitionX, []byte(content)); err == nil {
+				t.Errorf("waiting outcome kind %s with ends_attempt: Parse() accepted it, want it rejected", kind)
+			}
+			content = strings.Replace(content, endsAttempt, "", 1)
+		}
 		want := slices.Contains(registered, kind)
 		if err := validateDocument(t, schema, content); (err == nil) != want {
 			t.Errorf("outcome kind %s: schema verdict %v, want valid %t", kind, err, want)
