@@ -182,6 +182,16 @@ func (platform *Platform) Submit(_ context.Context, submitted turnexecution.Turn
 	if owner == nil {
 		return turnexecution.TurnAcceptance{}, fmt.Errorf("%w: unknown Session", turnexecution.ErrTurnRequestInvalid)
 	}
+	// A retry names a request of its own Session. That request has ended
+	// once the Session is no longer busy, which the check below requires.
+	var retried *turnState
+	if canonical.RetryOf != "" {
+		previous := platform.requests[canonical.RetryOf]
+		if previous == nil || previous.turn.session != owner {
+			return turnexecution.TurnAcceptance{}, fmt.Errorf("%w: a retry names a request of its own Session", turnexecution.ErrTurnRequestInvalid)
+		}
+		retried = previous.turn
+	}
 	for _, turn := range platform.turns {
 		if turn.session == owner && turn.unfinished() {
 			return turnexecution.TurnAcceptance{}, turnexecution.ErrSessionBusy
@@ -191,7 +201,7 @@ func (platform *Platform) Submit(_ context.Context, submitted turnexecution.Turn
 	epoch := owner.record.NextExecutionEpoch
 	owner.record.NextExecutionEpoch++
 	turn := &turnState{
-		id: uuid.NewString(), request: request, session: owner, phase: phaseQueued,
+		id: uuid.NewString(), request: request, session: owner, phase: phaseQueued, retryOf: retried,
 		key: execution.Key{
 			AssignmentID: owner.record.ParticipantID, AgentSessionID: owner.record.ID, ExecutionEpoch: epoch,
 			RuntimeProfileName: owner.binding.Name, RuntimeProfileVersion: owner.binding.Version,
@@ -222,7 +232,9 @@ func (platform *Platform) Cancel(_ context.Context, requestID string) (turnexecu
 		if err != nil {
 			return turnexecution.TurnCancellation{}, err
 		}
-		platform.publishLocked(turn, published, 0)
+		if err := platform.publishLocked(turn, published, 0); err != nil {
+			return turnexecution.TurnCancellation{}, err
+		}
 	}
 	request.cancelled = true
 	return turnexecution.TurnCancellation{RequestID: requestID, AgentTurnID: request.turn.id}, nil

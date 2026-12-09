@@ -60,6 +60,9 @@ type turnState struct {
 	// transition that revokes the execution's authority.
 	fence sync.RWMutex
 
+	// retryOf is the ended Turn whose request this Turn's request retries,
+	// or nil. The Turn continues that Turn's operation lineage.
+	retryOf         *turnState
 	ledger          mcp.Ledger
 	admissionOpen   bool
 	admissionClosed bool
@@ -72,6 +75,19 @@ type turnState struct {
 	unprompted       bool
 	neverStarted     bool
 	result           *resultState
+}
+
+// lineageParent is the nearest retried Turn that the mutation ledger
+// admitted, whose operation lineage this Turn continues, or "" for a Turn
+// that starts its own lineage. A retried Turn that never opened mutation
+// admission admitted nothing, so the lineage continues past it.
+func (turn *turnState) lineageParent() string {
+	for retried := turn.retryOf; retried != nil; retried = retried.retryOf {
+		if retried.ledger != nil {
+			return retried.id
+		}
+	}
+	return ""
 }
 
 // unfinished reports whether the Turn keeps its Session busy.
@@ -279,7 +295,7 @@ func (claimed *claimedTurn) OpenMutationAdmission(context.Context) error {
 			return mcp.ErrMutationAdmissionClosed
 		}
 		if turn.ledger == nil {
-			ledger, err := claimed.platform.ledgers.Admit(memoryledger.Turn{Authority: turn.authority()})
+			ledger, err := claimed.platform.ledgers.Admit(memoryledger.Turn{Authority: turn.authority(), RetryOfTurnID: turn.lineageParent()})
 			if err != nil {
 				return err
 			}
@@ -419,8 +435,7 @@ func (claimed *claimedTurn) PublishResult(_ context.Context, technical turnexecu
 	if len(platform.ledgers.Unsettled(turn.key)) != 0 {
 		return turnexecution.ErrMutationsUnsettled
 	}
-	platform.publishLocked(turn, published, claimed.claim)
-	return nil
+	return platform.publishLocked(turn, published, claimed.claim)
 }
 
 // turnSession is durable Session coordination bound to one execution claim.

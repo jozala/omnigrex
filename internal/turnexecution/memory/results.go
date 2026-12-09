@@ -73,10 +73,18 @@ func publication(turn *turnState, technical turnexecution.TechnicalResult) (turn
 
 // publishLocked records the checkpoint and its result-ready delivery, and
 // transfers the Turn out of execution. Callers hold the mutex.
-func (platform *Platform) publishLocked(turn *turnState, published turnexecution.PublishedResult, claim uint64) {
+func (platform *Platform) publishLocked(turn *turnState, published turnexecution.PublishedResult, claim uint64) error {
+	// The published result ends the execution's authority, so a retry of
+	// its request may continue its operation lineage.
+	if turn.ledger != nil {
+		if err := platform.ledgers.Revoke(turn.key); err != nil {
+			return err
+		}
+	}
 	turn.result = &resultState{published: published, claim: claim}
 	turn.phase = phasePublished
 	platform.deliveries = append(platform.deliveries, &deliveryState{turn: turn, availableAt: platform.now()})
+	return nil
 }
 
 // ClaimResult implements turnexecution.ResultDeliveries.
@@ -347,8 +355,7 @@ func (claimed *stopJob) AcknowledgeStopped(context.Context) error {
 		if err != nil {
 			return err
 		}
-		claimed.platform.publishLocked(turn, published, 0)
-		return nil
+		return claimed.platform.publishLocked(turn, published, 0)
 	})
 }
 
