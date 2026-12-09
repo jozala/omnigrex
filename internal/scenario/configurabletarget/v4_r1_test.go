@@ -399,8 +399,9 @@ func TestAPermanentReadErrorHandsTheGateOffAtOnce(t *testing.T) {
 		if attempt.State != repository.AttemptHumanHandoff || attempt.Handoff == nil || len(ci) != 1 || attempt.Handoff.Activation != ci[0].ID {
 			t.Fatalf("Attempt = %+v, want ci handed off at the read that cannot succeed", attempt)
 		}
-		if attempt.Handoff.Cause == repository.HandoffChecksTimedOut {
-			t.Errorf("Handoff = %+v, want a cause that names the failed read, not a timeout", attempt.Handoff)
+		// Round-2 pin: exactly CHECKS_UNREADABLE.
+		if attempt.Handoff.Cause != handoffChecksUnreadable {
+			t.Errorf("Handoff = %+v, want cause %s", attempt.Handoff, handoffChecksUnreadable)
 		}
 	})
 }

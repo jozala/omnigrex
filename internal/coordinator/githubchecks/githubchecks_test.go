@@ -511,3 +511,34 @@ func TestEvaluateReportsOnlyHTTPSLinks(t *testing.T) {
 		t.Errorf("Failing = %+v, want the http link dropped and the https link kept", got.Failing)
 	}
 }
+
+// V4 round-2 nit: failing checks are counted per check, not per result: a
+// check that failed on the head and on the test merge counts once toward
+// MaxFailingChecks and toward Omitted.
+func TestEvaluateCountsAFailingCheckOncePerCheck(t *testing.T) {
+	var selectors []definition.CheckSelector
+	var headChecks, mergeChecks []githubapi.CheckRun
+	for id := int64(1); id <= 9; id++ {
+		name := fmt.Sprintf("check-%02d", id)
+		selectors = append(selectors, definition.CheckSelector{Name: name})
+		headChecks = append(headChecks, check(id, name, 7, "completed", "failure"))
+		mergeChecks = append(mergeChecks, check(100+id, name, 7, "completed", "failure"))
+	}
+	mapping := githubapi.CITargetMapping{State: "verified", ReviewedHead: "head", TestMergeSHA: "merge", BaseSHA: "base"}
+	head := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "head", Checks: headChecks}
+	merge := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "merge", Checks: mergeChecks}
+	got := githubchecks.Evaluate(definition.CheckSelection{Checks: selectors}, evidence(githubapi.CIInventory{}, mapping, head, merge), window(time.Hour), epoch)
+	names := map[string]bool{}
+	for _, failing := range got.Failing {
+		names[failing.Name] = true
+	}
+	if got.Verdict != githubchecks.Failed || len(names) != githubchecks.MaxFailingChecks || got.Omitted != 1 {
+		t.Fatalf("Evaluate() of 9 checks failing on the head and the test merge = %+v (%d checks), want 8 failing checks reported and 1 omitted", got, len(names))
+	}
+
+	one := definition.CheckSelection{Checks: selectors[:1]}
+	got = githubchecks.Evaluate(one, evidence(githubapi.CIInventory{}, mapping, head, merge), window(time.Hour), epoch)
+	if got.Verdict != githubchecks.Failed || len(got.Failing) == 0 || got.Omitted != 0 {
+		t.Errorf("Evaluate() of one check failing on the head and the test merge = %+v, want it reported and none omitted", got)
+	}
+}

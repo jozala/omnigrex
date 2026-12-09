@@ -106,9 +106,21 @@ func (ports unusedPorts) RecordProposedPublicationTip(context.Context, execution
 	return errUnusedPort
 }
 
+// drainOption changes the configuration of a drain.
+type drainOption func(*coordinator.Config)
+
+// failingCredential makes the drain fail to acquire the Developer App
+// credential.
+func failingCredential(config *coordinator.Config) {
+	config.Credential = func(context.Context, string, string) (string, error) {
+		return "", errors.New("the installation token could not be minted")
+	}
+}
+
 // newDrain composes a configurable coordinator over the Run's repositories
-// that reads the fake GitHub through a drainGitHub, at the time at.
-func newDrain(t *testing.T, run *scenario.Run, repositories repository.Repositories, at time.Time) (*coordinator.Coordinator, *drainGitHub) {
+// that reads the fake GitHub through a drainGitHub, at the time at, with
+// options applied.
+func newDrain(t *testing.T, run *scenario.Run, repositories repository.Repositories, at time.Time, options ...drainOption) (*coordinator.Coordinator, *drainGitHub) {
 	t.Helper()
 	client, err := githubapi.NewAPIClient(nil, run.GitHub().URL())
 	if err != nil {
@@ -132,7 +144,7 @@ func newDrain(t *testing.T, run *scenario.Run, repositories repository.Repositor
 		t.Fatal(err)
 	}
 	ports := unusedPorts{t: t}
-	drain, err := coordinator.New(coordinator.Config{
+	config := coordinator.Config{
 		Repositories: repositories, Policies: catalog, Roles: role.BuiltinCatalog(), GitHub: github,
 		Credential: func(ctx context.Context, _, _ string) (string, error) { return credential(ctx, scenario.DeveloperApp) },
 		ReviewerCredential: func(ctx context.Context, _, _ string) (string, error) {
@@ -145,7 +157,11 @@ func newDrain(t *testing.T, run *scenario.Run, repositories repository.Repositor
 		ReviewerLogin:  func(context.Context) (string, error) { return scenario.ReviewerApp + "[bot]", nil },
 		Deliveries:     ports, Sessions: ports, Turns: ports, Results: ports, Route: coordinator.ResultRoute,
 		Gateway: &mcp.Gateway{}, Publications: ports, RemoteBase: remote, Now: func() time.Time { return at },
-	})
+	}
+	for _, option := range options {
+		option(&config)
+	}
+	drain, err := coordinator.New(config)
 	if err != nil {
 		t.Fatal(err)
 	}
