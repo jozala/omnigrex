@@ -248,10 +248,13 @@ try {
         if (!stage) args.head_sha = result(1).head_sha;
       }
     } else if (role === 'REVIEWER') {
-      // V4: a review Stage behind the CI gate gets the CI result as its
-      // triggering event input (carry-over 3): the ci.passed event of the
-      // head it reviews.
-      if (stage && prompt.includes('\n- Event ') && !/- Event ci\.passed from Stage ci at head [0-9a-f]{40}, after outcome passed/.test(prompt)) throw new Error('missing successful CI admission context');
+      // V4: the review Stage of the CI gate's Workflow, ci, gets the CI
+      // result as its triggering event input (carry-over 3): the ci.passed
+      // event line of the head it reviews is required, and any other review
+      // Stage's event line must not claim another CI result.
+      const ciPassed = /^- Event ci\.passed from Stage ci at head [0-9a-f]{40}, after outcome passed with the summary /m;
+      if (stage && / of Workflow ci for Issue #\d+ /.test(prompt) && !ciPassed.test(prompt)) throw new Error('missing successful CI admission context');
+      if (stage && prompt.includes('\n- Event ') && !ciPassed.test(prompt)) throw new Error('missing successful CI admission context');
       if (step === 0) { name = 'omnigrex_get_check_runs'; args = {}; }
       const ci = head => {
         const evidence = result(0);
