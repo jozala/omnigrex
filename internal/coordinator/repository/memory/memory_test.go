@@ -26,4 +26,5 @@ func TestMemoryRepositoriesConform(t *testing.T) {
 	}
 	repositorytest.Run(t, binding)
 	t.Run("ProjectionAndGrants", func(t *testing.T) { repositorytest.RunProjectionAndGrants(t, binding) })
+	t.Run("ChecksEvaluation", func(t *testing.T) { repositorytest.RunChecksEvaluation(t, binding) })
 }
