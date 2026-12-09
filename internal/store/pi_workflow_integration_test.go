@@ -503,8 +503,48 @@ func requireClarificationRejectionRound(t *testing.T, state collaboration.State,
 	if governing == nil || len(governing.ResponseIDs) != 1 || governing.ResponseIDs[0] != second {
 		t.Fatalf("%s first-round interpretation = %+v, want the explicit reinterpretation with the correcting answer %s", participant.Role, governing, second)
 	}
-	if state.Unresolved(participant.ID) || state.AssessmentBlocked(participant.ID) {
-		t.Fatalf("%s left clarification unresolved or unassessed after the rejection round", participant.Role)
+	// Nothing is left unassessed: every input of the Participant is fully
+	// delivered, and its latest stored assessment is not uncertain.
+	for _, input := range state.Inputs {
+		if input.ParticipantID != participant.ID {
+			continue
+		}
+		var latest *collaboration.Assessment
+		for i := range state.Assessments {
+			if state.Assessments[i].InputID == input.ID {
+				latest = &state.Assessments[i]
+			}
+		}
+		if input.DeliveredTo == "" || input.DeliveryPending || latest == nil || latest.Disposition == "uncertain" {
+			t.Fatalf("%s left input %s unassessed after the rejection round: input %+v, latest assessment %+v", participant.Role, input.ID, input, latest)
+		}
+	}
+	// Nothing is left unresolved: every question of both rounds has a latest
+	// stored resolution, and no input that an assessment records as
+	// correcting a cited answer is left neither cited nor considered.
+	for _, round := range rounds {
+		for _, question := range round.Questions {
+			var latest *collaboration.Resolution
+			for i := range round.Resolutions {
+				if round.Resolutions[i].QuestionID == question.ID {
+					latest = &round.Resolutions[i]
+				}
+			}
+			if latest == nil {
+				t.Fatalf("%s left question %s of round %s unresolved after the rejection round", participant.Role, question.ID, round.ID)
+			}
+			if latest.Obsolete {
+				continue
+			}
+			for _, assessment := range state.Assessments {
+				if assessment.Disposition != "changed" || slices.Contains(latest.ResponseIDs, assessment.InputID) || slices.Contains(latest.ConsideredResponseIDs, assessment.InputID) {
+					continue
+				}
+				if slices.ContainsFunc(latest.ResponseIDs, func(cited string) bool { return slices.Contains(assessment.Corrects, cited) }) {
+					t.Fatalf("%s interpretation %+v of question %s ignores correction %s after the rejection round", participant.Role, latest, question.ID, assessment.InputID)
+				}
+			}
+		}
 	}
 }
 
