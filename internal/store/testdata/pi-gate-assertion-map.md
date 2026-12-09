@@ -142,7 +142,7 @@ The configurable coordinator and the test-only coordinator share one PostgreSQL 
 | S `TestPiProtectedStateRecovery` | Configurable (its Developer Turn) |
 | W `step-budget-*` | Configurable, with the limit as the Developer Profile's `max_steps`, from which the coordinator resolves the Turn's budget |
 | W `clarification`, `clarification-large-history` | Configurable since V6 (see "V6: the clarification paths on the configurable coordinator") |
-| W `default-branch-refresh` (both Developer Turns and the Reviewer) | Test-only, until V3 and V6 |
+| W `default-branch-refresh` (both Developer Turns and the Reviewer) | Test-only, until V5 or V7 |
 | R `interrupted-publication-capture` | Configurable (its one Developer Turn), recovered and reconciled through the production recovery binding `store.CoordinatorExecutions` |
 | R `clarification-restart` | Configurable since V6, for the Developer and the Reviewer (see below) |
 | R, every other mode | Test-only, until V3 and V7 (see below) |

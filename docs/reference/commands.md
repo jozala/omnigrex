@@ -96,7 +96,9 @@ On the first nonblank line of a new Work Item Issue comment, use `/omnigrex answ
 Use the actual permanent short reference from the conversation; missing targets are never inferred from the current round.
 The configurable coordinator admits these commands only while the Work Item has an active Attempt.
 A command on a Work Item without one, by an actor below repository write permission, or by a bot or GitHub App is ignored without an acknowledgment.
-An answer is queued for the agent that asked its round, an amendment for the agent of the input it amends, and steering for the agent of the active Stage.
+An answer addresses the agent that asked its round, an amendment the agent of the input it amends, and steering the agent of the active Stage.
+Input for the agent of the active Stage is queued only while that Stage can pause for human input, has declared no other outcome, and is not finishing; otherwise it is not queued, and the acknowledgment says why.
+Input for any other agent is queued and delivered when that agent next runs on the Work Item.
 There are no planning commands; any other `/omnigrex` command receives feedback that names the supported ones.
 These commands do not recover Human Handoff.
 See [clarification and steering](../users/clarification.md) for partial answers, immutable history, acknowledgment identifiers, rejections, and waiting behavior.

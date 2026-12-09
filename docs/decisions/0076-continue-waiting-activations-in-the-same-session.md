@@ -14,8 +14,9 @@ A Developer or Reviewer Turn waits by declaring its Stage's `needs_human_input` 
 The declaration ends the Turn, not the activation: it stays ACTIVE with an append-only wait.
 Only human input admitted for its Participant ends the wait, and the activation continues in a new Turn of the same Session with that input delivered, consuming no activation budget.
 Human input is admitted only during an active Attempt and only from a `User` with write, maintain or admin permission.
-An answer goes to the Participant that asked its round, and an amendment to the Participant of the input it amends.
-A steer is queued for the active activation's Participant only while its Stage defines a `needs_human_input` outcome and the activation has declared no other outcome.
+An answer addresses the Participant that asked its round, an amendment the Participant of the input it amends, and a steer the active activation's Participant.
+One rule queues all three: input for the active activation's Participant is queued only while its Stage defines a `needs_human_input` outcome, it declared no other outcome, and its Turn did not end unsettled; input for another Participant is queued until that agent next runs.
+A Stage without a `needs_human_input` outcome cannot ask: `request_clarification` there is rejected without a round.
 A non-waiting outcome and a native review are refused, in the same order and words, while delivered input is unassessed, input is pending, or an assessment is uncertain.
 
 ## Rationale
@@ -23,10 +24,10 @@ Keeping the activation and Session preserves the agent's context, so a wait is n
 A receipt that says "queued" must be a promise that the agent reads the input.
 
 ## Consequences
-- A steer to a Stage that cannot pause, to an activation that already declared its outcome but is not yet settled, or between activations is not queued, and the human gets a receipt saying why.
-  We refuse rather than deliver late input to the next Stage, so no input changes a Stage that never saw it.
-- `submit_review` is fenced by the coordinator through the capability hooks on every platform, and the Store no longer guards review tools.
-  An open or unresolved round alone fences nothing.
+- Input the running agent will not read is not queued, and the receipt says why: the Stage cannot pause, it declared its outcome, it is finishing, or no Stage runs.
+  We refuse rather than deliver it to a later Stage that never asked.
+- A receipt for another agent promises only delivery when that agent next runs.
+- `submit_review` is fenced by the coordinator through the capability hooks on every platform; an exact retry returns its recorded result, and an unresolved round alone fences nothing.
 - `request_clarification` without questions is always rejected and names `complete_stage(needs_human_input)` as the yield.
 - A Human Handoff closes an open wait, so no later answer continues it.
 

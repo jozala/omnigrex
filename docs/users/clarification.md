@@ -3,6 +3,7 @@
 [User guide](README.md) · [Human Handoffs](human-handoffs.md)
 
 A Developer or Reviewer Turn can publish a clarification round on the Work Item Issue and wait for the answer by declaring its Stage's `needs_human_input` outcome.
+Only a Stage that defines such an outcome can ask; elsewhere the agent goes on without asking.
 The Stage then waits without a running Turn and continues in a new Turn of the same Agent Session, with the answer delivered, as soon as an answer is accepted.
 A round identifies individual questions and shows the exact round identifier to answer, for example `R7`.
 These short references are permanent within the Work Item; they are not shortened UUIDs or GitHub comment numbers.
@@ -59,8 +60,9 @@ Materially changed questions or recommendations receive a new round identity; un
 The deployment target has changed. Reconsider the compatibility assumptions before continuing.
 ```
 
-Steering is queued for the agent of the active Stage only while that Stage can wait for human input, that is, it defines a `needs_human_input` outcome, and only until the agent declares another outcome.
-Otherwise the steer is not queued, and the acknowledgment says why: the Stage cannot pause, it already declared its outcome, or no Stage is running right now; send it again once the next Stage starts.
+Steering, like an answer or amendment for the agent of the active Stage, is queued only while that Stage can wait for human input, that is, it defines a `needs_human_input` outcome, and only until the agent declares another outcome or ends its Turn.
+Otherwise the input is not queued, and the acknowledgment says why: the Stage cannot pause, it already declared its outcome, it is finishing, or no Stage is running right now; send it again once the next Stage starts.
+An answer or amendment for an agent that is not running is queued, and the acknowledgment says it is delivered when that agent next runs on the Work Item.
 A queued steer reaches the agent at its next safe Turn boundary; it is not an immediate stop command.
 Use the existing closing/cancellation procedure when work must stop immediately.
 
@@ -78,9 +80,9 @@ An accepted partial answer is enough to continue discussion.
 All input pending at next-Turn preparation is delivered together, preserving its content, identity, author, and order, without an artificial collection delay.
 Later input waits for another Turn; an active Turn is not automatically interrupted.
 Pending input fences successful Stage handoff and native review submission until delivery and explicit agent assessment, but does not undo already-published commits or native reviews.
-An agent whose Turn receives input it was not delivered yields by declaring `needs_human_input`, and continues at once in a new Turn with that input.
+When input for an agent arrives while its Turn runs, the agent yields to it by declaring `needs_human_input`, and continues at once in a new Turn with that input.
 An assessment that records material uncertainty also fences handoff and review submission until the agent asks again or assesses the input anew.
-An answer reaches the agent that asked its round when that agent runs again.
+An answer or amendment for an agent that is not running is queued and reaches that agent when it next runs on the Work Item.
 
 The agent must reconsider old questions and answers against relevant default-branch and Change Proposal changes.
 An earlier answer is not approval of code that was never reviewed.
