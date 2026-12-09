@@ -1253,21 +1253,40 @@ type workflowQualificationGitHub struct {
 	reviewCalls         int
 	ciReads             int
 	loseReviewResponse  bool
-	advanceDefault      bool
-	refreshObservations int
+	// advanceDefault arms one advance of the default branch, at the next
+	// acquisition through the refresh_default_branch tool: after the
+	// Turn's Prerequisites resolved the default branch and its workspace
+	// was prepared from it, however often it was resolved before.
+	advanceDefault bool
+	advanced       bool
 }
 
 func (g *workflowQualificationGitHub) GetRepository(_ context.Context, _ string, owner, repo string) (githubapi.InstallationRepository, error) {
 	return githubapi.InstallationRepository{ID: piGateRepository, Owner: owner, Name: repo}, nil
 }
 
+// ResolveDefaultBranch is the refresh_default_branch tool's acquisition of
+// the default branch, which advances it once when armed.
 func (g *workflowQualificationGitHub) ResolveDefaultBranch(ctx context.Context, credential, owner, repo string) (githubapi.DefaultBranch, error) {
+	return g.resolveDefaultBranch(ctx, credential, true)
+}
+
+// prerequisiteResolutions is the fake as the configurable coordinator's
+// GitHub port: its resolution of the default branch for a Turn's
+// Prerequisites, before the workspace is prepared, never advances it.
+type prerequisiteResolutions struct{ *workflowQualificationGitHub }
+
+func (g prerequisiteResolutions) ResolveDefaultBranch(ctx context.Context, credential, _, _ string) (githubapi.DefaultBranch, error) {
+	return g.resolveDefaultBranch(ctx, credential, false)
+}
+
+func (g *workflowQualificationGitHub) resolveDefaultBranch(ctx context.Context, credential string, acquisition bool) (githubapi.DefaultBranch, error) {
 	g.mutex.Lock()
 	defer g.mutex.Unlock()
 	if credential != "developer-token" {
 		return githubapi.DefaultBranch{}, errors.New("wrong acquisition authority")
 	}
-	if g.advanceDefault && g.refreshObservations == 0 {
+	if acquisition && g.advanceDefault && !g.advanced {
 		run := func(args ...string) (string, error) {
 			cmd := exec.CommandContext(ctx, "/usr/bin/git", append([]string{"--git-dir", g.bare}, args...)...)
 			b, err := cmd.CombinedOutput()
@@ -1285,8 +1304,8 @@ func (g *workflowQualificationGitHub) ResolveDefaultBranch(ctx context.Context, 
 			return githubapi.DefaultBranch{}, err
 		}
 		g.base = b
+		g.advanced = true
 	}
-	g.refreshObservations++
 	return githubapi.DefaultBranch{Name: "main", CommitSHA: g.base}, nil
 }
 

@@ -137,7 +137,7 @@ func (f *piWorkflowFixture) composeConfigurable(t *testing.T, allowedPaths []str
 	inbox := f.database.WebhookInbox()
 	f.configurable, err = coordinator.New(coordinator.Config{
 		Repositories: f.database.CoordinatorRepositories(), Policies: role.BuiltinPolicyCatalog(), Roles: role.BuiltinCatalog(),
-		GitHub: f.github,
+		GitHub: prerequisiteResolutions{f.github},
 		Credential: func(context.Context, string, string) (string, error) {
 			return "developer-token", nil
 		},

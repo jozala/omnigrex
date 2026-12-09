@@ -553,7 +553,18 @@ func TestReopenDormant(t *testing.T) {
 		if stages := admittedStages(run); !slices.Equal(stages, []string{"development", "development", "development"}) {
 			t.Errorf("admitted Stages = %q, want the cancelled Turn, the asking Turn, and its continuation", stages)
 		}
-		wantIssue(t, run, []string{completedLabel, bindingLabelX}, 4)
+		// The Developer App's R1 question, the maintainer's answer to the
+		// closed round, which gets no receipt, R2's question, the
+		// maintainer's answer to R2, and its receipt.
+		developer := fakegithub.ProjectedComment{Author: developerBot, Class: fakegithub.CommentOmnigrex}
+		answer := fakegithub.ProjectedComment{Author: baseline.Maintainer, Class: fakegithub.CommentUnmarked}
+		projected := projectedIssue(t, run.Effects())
+		if want := []fakegithub.ProjectedComment{developer, answer, developer, answer, developer}; !slices.Equal(projected.Comments, want) {
+			t.Errorf("Issue comments = %+v, want %+v", projected.Comments, want)
+		}
+		if want := []string{completedLabel, bindingLabelX}; !slices.Equal(projected.Labels, want) {
+			t.Errorf("Issue labels = %q, want %q", projected.Labels, want)
+		}
 	})
 }
 

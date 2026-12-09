@@ -159,9 +159,16 @@ func (f *piWorkflowFixture) requireRetry(t *testing.T, recovered piGateTurn) piG
 	if attempt.State != repository.AttemptActive || attempt.Handoff != nil {
 		t.Fatalf("Attempt %d = %s with Handoff %+v after the infrastructure retry, want ACTIVE without a Handoff", attempt.Number, attempt.State, attempt.Handoff)
 	}
+	// The activation names its current Turn by the coordinator's Turn
+	// request ID, which the platform's request row links to the retry's
+	// Agent Turn.
+	var retryRequest string
+	if err := f.pool(t).QueryRow(f.ctx, `SELECT id FROM agent_turn_requests WHERE agent_turn_id=$1`, retry.turnID).Scan(&retryRequest); err != nil {
+		t.Fatalf("read the Turn request of the retry %s: %v", retry.turnID, err)
+	}
 	activation := slices.IndexFunc(attempt.Activations, func(activation repository.Activation) bool { return activation.ID == requested.Activation })
-	if activation < 0 || attempt.Activations[activation].State == repository.ActivationEnded || attempt.Activations[activation].TurnRequestID != retry.turnID {
-		t.Fatalf("activations %+v, want activation %s still open with the retry %s as its current Turn request", attempt.Activations, requested.Activation, retry.turnID)
+	if activation < 0 || attempt.Activations[activation].State == repository.ActivationEnded || attempt.Activations[activation].TurnRequestID != retryRequest {
+		t.Fatalf("activations %+v, want activation %s still open with the retry's request %s (Agent Turn %s) as its current Turn request", attempt.Activations, requested.Activation, retryRequest, retry.turnID)
 	}
 	stages := 0
 	for _, other := range attempt.Activations {
