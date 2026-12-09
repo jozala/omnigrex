@@ -399,10 +399,11 @@ func (server *Server) newID(kind sequence) int64 {
 	return sequenceBase[kind] + server.sequences[kind]
 }
 
-// human resolves a human account. Callers hold the mutex.
+// human resolves the account of a human collaborator: a User, or an
+// Organization that AddOrganization added. Callers hold the mutex.
 func (server *Server) human(user User) (*account, error) {
 	found := server.accounts[user.Login]
-	if found == nil || found.kind != "User" || found.id != user.ID {
+	if found == nil || found.kind != "User" && found.kind != "Organization" || found.id != user.ID {
 		return nil, fmt.Errorf("fakegithub: unknown user %+v", user)
 	}
 	return found, nil
