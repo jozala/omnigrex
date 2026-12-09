@@ -67,6 +67,56 @@ Two Stages never share a status label, no label action names a Stage status labe
 The hooks of a Human Handoff, a Stage's `on_limit_exhausted` and the Workflow's `on_handoff`, emit no `omnigrex_event`, since an Attempt in Human Handoff activates no Stage.
 Label names are compared without regard to case, as GitHub compares them, and a Definition that breaks one of these rules rejects the binding like any invalid Definition.
 
+## CI gate (`github_checks` Stages)
+
+A Stage of `kind: github_checks` gates the Workflow on the checks of the Work Item's Change Proposal.
+It runs no Turn and holds no Participant: while it waits, it is the Attempt's one active activation, shows its optional `status_label`, and admits no Turn.
+
+```yaml
+ci:
+  kind: github_checks
+  status_label: omnigrex:waiting-for-ci
+  checks: required
+  deadline: 60m
+  triggers:
+    - omnigrex_event: proposal.published
+    - omnigrex_event: fix.published
+  outcomes:
+    passed:
+      actions:
+        - omnigrex_event: ci.passed
+    failed:
+      actions:
+        - omnigrex_event: ci.failed
+```
+
+| Member | Contract |
+| --- | --- |
+| `checks` | Either `required`, the checks that the Change Proposal's base branch requires through branch protection and rulesets, read at every poll, or a non-empty list of unique selectors |
+| `checks[].name` | A check run name or commit status context of at most 256 characters, on one line and without leading or trailing white space |
+| `checks[].source` | Optional `check` or `status`; without it, both a check run and a commit status of the name count |
+| `checks[].app_id` | Optional ID, of at least 1, of the GitHub App that must produce the check run |
+| `deadline` | How long after its activation starts the Stage waits, a duration of whole seconds from `1s` to `2h`, such as `60m` or `1h30m` |
+| `outcomes` | `passed` and `failed`, and optionally `timed_out`, each with optional `actions` and `ends_attempt` and no `kind` |
+
+A `github_checks` Stage also takes `on_start`, but no `profile`, `instructions`, `inputs`, `max_activations_per_attempt`, or `on_limit_exhausted`.
+Every trigger of the Stage must carry a Change Proposal head, so `workflow.started` and the events of hooks cannot activate it.
+The Stage has no activation budget, and only the events of agent Stages may activate it, so the budgets of the agent Stages that re-trigger it, such as a CI repair Stage, bound the loop.
+Budgets are per Attempt: a passing CI run does not reset the budget of a repair Stage.
+
+The coordinator decides the outcome from its own read of GitHub with the Developer App, never from an agent.
+It polls every 15 seconds the Pull Request head, the verified test merge of that head, and the check runs and commit statuses of both.
+`passed` needs every selected check to conclude `success`, `neutral`, or `skipped`, or a commit status to be `success`.
+`failed` follows as soon as one selected check concludes `failure`, `cancelled`, `timed_out`, `action_required`, `stale`, or `startup_failure`, or one selected commit status is `failure` or `error`, even while others are still running.
+A newer pending rerun of the same producer supersedes an older result.
+Checks that the selection does not name never decide the Stage, and missing results, pending checks, unknown conclusions, and evidence that cannot be read wait.
+With `checks: required` and a base branch that requires no check, every observed check is selected, and the Stage passes once one minute has passed since its evaluation started.
+When the Change Proposal head moves while the Stage waits, the evaluation restarts on the new head, and results of the old head no longer count; the deadline is not extended.
+When the deadline passes first, the Stage ends with `timed_out` and runs its actions, or, without a `timed_out` outcome, moves the Work Item to Human Handoff with cause `CHECKS_TIMED_OUT`.
+
+The events of the outcome carry the evaluated head, so a Stage they activate may take the `change_proposal` and `event` inputs.
+Its event input names the source Stage, the head, the outcome, and a summary: for `failed`, at most eight failing selected checks with their source, ID, commit, conclusion, and https link, each value bounded and with markup characters replaced; for `passed`, no check names.
+
 ## Environment
 
 | Field | Contract |
