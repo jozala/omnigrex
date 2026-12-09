@@ -640,6 +640,14 @@ func (ports executionPorts) HasPriorSuccessfulReview(context.Context) (bool, err
 	return submitted, err
 }
 
+// ReplayReservation implements mcp.ReplayReservationPorts, the replay
+// source that the PostgreSQL binding's ledger keeps too: a reservation that
+// the execution's ledger returned, from which a replay of a mutation that an
+// earlier Turn of its retry lineage settled restores its result.
+func (ports executionPorts) ReplayReservation(id string) (mcp.MutationReservation, bool) {
+	return ports.turn.platform.ledgers.Returned(ports.turn.Authority().Key, id)
+}
+
 // mutationLedger is the registration-bound mutation ledger of one execution
 // claim. It re-checks the claim's live authority under the platform lock
 // before every ledger operation. Before mutation admission first opened the

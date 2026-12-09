@@ -823,13 +823,18 @@ func (ports turnPorts) HasPriorSuccessfulReview(ctx context.Context) (bool, erro
 }
 
 // ReplaySource returns the publication record of a reservation that the
-// platform's ledger returned to this registration.
+// platform's ledger returned to this registration. A platform that keeps no
+// publication evidence beyond its reservations (mcp.ReplayReservationPorts),
+// such as the memory platform, supplies the reservation alone.
 func (ports turnPorts) ReplaySource(id string) (mcpgithub.PublicationRecord, bool) {
-	sources, ok := ports.platform.(mcpgithub.ReplaySourcePorts)
-	if !ok {
-		return mcpgithub.PublicationRecord{}, false
+	switch sources := ports.platform.(type) {
+	case mcpgithub.ReplaySourcePorts:
+		return sources.ReplaySource(id)
+	case mcp.ReplayReservationPorts:
+		reservation, found := sources.ReplayReservation(id)
+		return mcpgithub.PublicationRecord{MutationReservation: reservation}, found
 	}
-	return sources.ReplaySource(id)
+	return mcpgithub.PublicationRecord{}, false
 }
 
 // The clarification group's ports record and read the Work Item's
