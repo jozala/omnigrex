@@ -996,6 +996,23 @@ CREATE TABLE public.coordinator_waits (
 
 CREATE INDEX coordinator_waits_open_idx ON public.coordinator_waits USING btree (work_item_id) WHERE (continuation_turn_request_id IS NULL);
 
+-- A wait is append-only: its declaration never changes, it is never deleted, and it changes
+-- once, when its continuation starts with the answers delivered to it.
+CREATE FUNCTION public.reject_coordinator_wait_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'DELETE' OR OLD.continuation_turn_request_id IS NOT NULL
+        OR (NEW.work_item_id, NEW."position", NEW.activation_id, NEW.turn_request_id, NEW.agent_turn_id, NEW.outcome, NEW.outcome_summary, NEW.outcome_operation)
+            IS DISTINCT FROM (OLD.work_item_id, OLD."position", OLD.activation_id, OLD.turn_request_id, OLD.agent_turn_id, OLD.outcome, OLD.outcome_summary, OLD.outcome_operation) THEN
+        RAISE EXCEPTION 'coordinator_waits records change only once, when their continuation starts';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER coordinator_waits_append_only BEFORE DELETE OR UPDATE ON public.coordinator_waits FOR EACH ROW EXECUTE FUNCTION public.reject_coordinator_wait_change();
+
 -- The ordered effect queue of each Work Item (phase-two V2, Q14): durable effect jobs with
 -- deterministic idempotency keys and bounded retries, written atomically with the Work Item
 -- change that queued them. A FAILED effect is the durable record of exhausted retries.
