@@ -67,16 +67,23 @@ func (coordinator *Coordinator) Recovery(ctx context.Context, recovered Recovere
 		Issue:      mcpgithub.IssueScope{ID: turn.Issue.ID, Number: turn.Issue.Number},
 	}
 	if proposal := turn.ChangeProposal; proposal != nil {
-		// The Turn's intent pins the Change Proposal's identity and head;
-		// its head branch is Omnigrex's branch of the Issue. The base
-		// branch is read at launch and not persisted, so a recovered Turn
-		// that already worked on a Change Proposal reconciles no open_pr.
-		// The Reviewer App's actor ID is not known to the coordinator: the
-		// review's operation marker, which names the Work Item, the
-		// Participant, and the operation, binds it to the Turn.
+		// The Turn's intent pins the Change Proposal's identity and head
+		// with the head and base branches its request froze, those of the
+		// association or of the read that adopted the Pull Request (V7 r2
+		// M9), so a recovered mutation reconciles against the branches the
+		// Turn worked on. A Change Proposal whose refs were never read heads
+		// Omnigrex's branch of the Issue, as concernsChangeProposal reads
+		// it, and has no base to reconcile an open_pr against. The Reviewer
+		// App's actor ID is not known to the coordinator: the review's
+		// operation marker, which names the Work Item, the Participant, and
+		// the operation, binds it to the Turn.
 		id := strconv.FormatInt(proposal.ID, 10)
+		head := proposal.HeadRef
+		if head == "" {
+			head = turn.branch()
+		}
 		github.ChangeProposal = &mcpgithub.RecoveredChangeProposal{
-			ID: id, HeadRef: turn.branch(), PullRequestID: proposal.ID, PullRequestNumber: proposal.Number,
+			ID: id, HeadRef: head, BaseRef: proposal.BaseRef, PullRequestID: proposal.ID, PullRequestNumber: proposal.Number,
 		}
 		github.TurnChangeProposalID, github.ExpectedHeadSHA = id, proposal.Head
 	}
