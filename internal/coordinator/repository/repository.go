@@ -593,6 +593,10 @@ type WorkItems interface {
 // their own lane, ahead of the queue (Effect).
 const EffectKindStopTurn = "stop_turn"
 
+// EffectKindSubmitTurn is the kind of the effect that submits the Turn
+// request of an activation.
+const EffectKindSubmitTurn = "submit_turn"
+
 // NextEffect returns the index of the first effect of the queue that has
 // not ended, if any: the first PENDING effect, or a FAILED one that blocks
 // the queue (Blocking). DONE and SKIPPED effects have ended, and so has a
@@ -603,6 +607,16 @@ func (item WorkItem) NextEffect() (int, bool) {
 		return effect.Kind != EffectKindStopTurn && (effect.State == EffectPending || item.Blocking(effect))
 	})
 	return index, index >= 0
+}
+
+// SubmissionInFlight reports whether a submission of the Turn of stop's
+// activation is PENDING under a claim that holds at now, so the platform may
+// still accept it (V5 r3 F1).
+func (item WorkItem) SubmissionInFlight(stop Effect, now time.Time) bool {
+	return slices.ContainsFunc(item.Effects, func(effect Effect) bool {
+		return effect.Kind == EffectKindSubmitTurn && effect.Attempt == stop.Attempt && effect.Activation == stop.Activation &&
+			effect.State == EffectPending && effect.ClaimedUntil.After(now)
+	})
 }
 
 // NextStop returns the index of the first PENDING stop of the stop lane,
@@ -617,7 +631,11 @@ func (item WorkItem) NextStop() (int, bool) {
 // NextDueEffect returns the index of the effect to run at now, if one is
 // due: the next stop when it is due, and otherwise the queue's next effect
 // when it is due. An effect is due when it is PENDING, its retry is due, and
-// no claim holds it.
+// no claim holds it. A stop is also not due while a submission of its
+// activation's Turn holds an unexpired claim, since the platform may accept
+// that submission after the stop found nothing to cancel; it is due again
+// once the claim ends, and before a submission that only backs off, whose
+// retry checks that the activation is still ACTIVE (V5 r3 F1).
 func (item WorkItem) NextDueEffect(now time.Time) (int, bool) {
 	due := func(index int, found bool) bool {
 		if !found {
@@ -626,7 +644,7 @@ func (item WorkItem) NextDueEffect(now time.Time) (int, bool) {
 		effect := item.Effects[index]
 		return effect.State == EffectPending && !effect.NotBefore.After(now) && !effect.ClaimedUntil.After(now)
 	}
-	if index, found := item.NextStop(); due(index, found) {
+	if index, found := item.NextStop(); due(index, found) && !item.SubmissionInFlight(item.Effects[index], now) {
 		return index, true
 	}
 	if index, found := item.NextEffect(); due(index, found) {

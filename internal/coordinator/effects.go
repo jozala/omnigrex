@@ -490,16 +490,33 @@ func (issue issueOf) comment(ctx context.Context, workItem, operation, text stri
 // that a Human Handoff ended (V5 r1 D5). The platform stops it, or publishes
 // its cancelled result at once when its execution was never claimed; its
 // result, when consumed, finishes the activation's stopping. A request the
-// platform never accepted runs no Turn, so the activation stops at once.
+// platform does not know runs no Turn, so the activation stops at once,
+// unless a submission of it is still in flight, which the platform may yet
+// accept: the stop then tries again (V5 r3 F1).
 func (coordinator *Coordinator) stopTurn(ctx context.Context, workItem string, effect repository.Effect) error {
 	_, err := coordinator.config.Turns.Cancel(ctx, effect.Value)
 	if errors.Is(err, turnexecution.ErrTurnRequestInvalid) {
-		return coordinator.finishStopping(ctx, workItem, effect.Value)
+		return coordinator.finishUnsubmittedStopping(ctx, workItem, effect)
 	}
 	if err != nil {
 		return fmt.Errorf("stop Turn request %s: %w", effect.Value, err)
 	}
 	return nil
+}
+
+// finishUnsubmittedStopping clears the stopping mark of the activation of
+// stop, whose Turn request the platform does not know, once no submission
+// of it can still be accepted: none is PENDING under a claim that holds
+// (V5 r3 F1).
+func (coordinator *Coordinator) finishUnsubmittedStopping(ctx context.Context, workItem string, stop repository.Effect) error {
+	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
+	if err != nil {
+		return fmt.Errorf("read Work Item %s: %w", workItem, err)
+	}
+	if item.SubmissionInFlight(stop, coordinator.config.Now()) {
+		return fmt.Errorf("stop Turn request %s: its submission is still in flight", stop.Value)
+	}
+	return coordinator.finishStopping(ctx, workItem, stop.Value)
 }
 
 // finishStopping clears the stopping mark of the ended activation whose

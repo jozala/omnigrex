@@ -20,7 +20,7 @@ const (
 	// request of an active activation. Its value is the operator's step
 	// budget fallback when the activation started, so that every try
 	// requests the budget resolved then (decision 0045).
-	effectSubmitTurn = "submit_turn"
+	effectSubmitTurn = repository.EffectKindSubmitTurn
 	// effectCompleteAttempt completes the Attempt of an outcome with
 	// ends_attempt. It is queued after the outcome's actions, so the
 	// Attempt completes only once every one of them took effect (Q28).
