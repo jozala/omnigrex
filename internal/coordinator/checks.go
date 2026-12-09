@@ -24,11 +24,15 @@ const stageKindChecks = "github_checks"
 func checksOperation(activation string) string { return "checks-" + activation }
 
 // checksRead is one read of the checks of a github_checks activation: the
-// Change Proposal head it found, or the activation's head when the head could
-// not be read, and the evaluation of that head's checks.
+// evaluation state it leaves, which records what the read learned and
+// restarts the evaluation when its head or the head's base or test merge
+// commit moved, and the evaluation of the head's checks. A read that can
+// never succeed, or that found the Change Proposal changed, instead hands
+// the activation off with handoff, whose activation finishPoll names.
 type checksRead struct {
-	head       string
+	checks     repository.ChecksEvaluation
 	evaluation githubchecks.Evaluation
+	handoff    *repository.Handoff
 }
 
 // runPoll polls the checks of the Work Item's active github_checks
@@ -52,7 +56,7 @@ func (coordinator *Coordinator) runPoll(ctx context.Context, workItem string) (b
 	if failure != nil {
 		coordinator.config.Logger.WarnContext(ctx, "a read of the checks of a Work Item failed; the next poll reads them again",
 			"work_item", workItem, "activation", claimed.ID, "error", failure.Error())
-		read = unread(claimed.Checks, coordinator.config.Now())
+		read = unread(*claimed.Checks, coordinator.config.Now())
 	}
 	return true, coordinator.finishPoll(ctx, workItem, claimed, read)
 }
@@ -91,17 +95,28 @@ func (coordinator *Coordinator) claimPoll(ctx context.Context, workItem string) 
 
 // readChecks reads the checks of the Work Item's Change Proposal at its
 // current head with the Developer App and evaluates them for the
-// activation's Stage: the base branch's required checks for a required
-// selection, the verified test merge of the head, and the checks of the
-// head and of that test merge. A head that moved since the activation's
-// evaluation started restarts the evaluation on the new head, with the
-// registration grace anchored now and the deadline kept (Q10). A
-// Change Proposal that is no longer the Work Item's, or that cannot be read,
-// leaves the evaluation waiting.
+// activation's Stage (Q10).
+//
+// It first verifies the Change Proposal as the legacy
+// VerifyObservedChangeProposal did: the same Pull Request, open, not merged,
+// in the Work Item's repository, with the head and base branches its first
+// read recorded. One that changed hands the activation off with cause
+// CHANGE_PROPOSAL_CHANGED (decision D1). It then reads the base branch's
+// required checks for a required selection, frozen at their first fully
+// available read, the test merge of the head verified against the recorded
+// branches, and the checks of the head and of that test merge. A head that
+// moved restarts the evaluation on the new head, and so does a moved base
+// or test merge commit of the head: the registration grace is anchored now
+// and the deadline kept.
+//
+// A read that can never succeed, of a Stage missing from the Definition
+// snapshot or of a Subject or Change Proposal reference that does not
+// decode, hands the activation off at once with cause CHECKS_UNREADABLE. A
+// GitHub read that fails returns its error, so the evaluation waits for the
+// next poll.
 func (coordinator *Coordinator) readChecks(ctx context.Context, item repository.WorkItem, activation repository.Activation) (checksRead, error) {
 	checks := *activation.Checks
 	now := coordinator.config.Now()
-	waiting := unread(&checks, now)
 	attempt, _ := item.ActiveAttempt()
 	restored, err := coordinator.restore(ctx, attempt.Definition)
 	if err != nil {
@@ -109,58 +124,133 @@ func (coordinator *Coordinator) readChecks(ctx context.Context, item repository.
 	}
 	stage, found := restored.Stage(activation.Stage)
 	if !found || stage.Kind() != stageKindChecks {
-		return checksRead{}, fmt.Errorf("the Definition snapshot of Work Item %s has no github_checks Stage %s", item.ID, activation.Stage)
+		return handedOff(checks, repository.HandoffChecksUnreadable,
+			fmt.Sprintf("The Definition snapshot of the Attempt has no github_checks Stage %s.", activation.Stage)), nil
 	}
 	reference, err := decodeSubject(item.Subject)
 	if err != nil {
-		return checksRead{}, err
+		return handedOff(checks, repository.HandoffChecksUnreadable, "The Subject of the Work Item is not a GitHub Issue."), nil
 	}
 	if len(item.ChangeProposal) == 0 {
-		return waiting, nil
+		return handedOff(checks, repository.HandoffChecksUnreadable, "The Work Item has no Change Proposal whose checks to read."), nil
 	}
 	association, err := completestage.DecodePullRequest(item.ChangeProposal)
 	if err != nil {
-		return checksRead{}, err
+		return handedOff(checks, repository.HandoffChecksUnreadable, "The Change Proposal of the Work Item is not a GitHub Pull Request."), nil
 	}
 	credential, err := coordinator.credential(ctx, reference.Repository)
 	if err != nil {
 		return checksRead{}, err
 	}
-	repository, github := reference.Repository, coordinator.config.GitHub
-	pullRequest, err := coordinator.changeProposal(ctx, credential, repository, association.ID, association.Number)
+	target, github := reference.Repository, coordinator.config.GitHub
+	pullRequest, err := coordinator.changeProposal(ctx, credential, target, association.ID, association.Number)
 	if errors.Is(err, errChangeProposalReplaced) {
-		return waiting, nil
+		return handedOff(checks, repository.HandoffChangeProposalChanged, fmt.Sprintf("Pull Request #%d was replaced by another Pull Request.", association.Number)), nil
 	}
 	if err != nil {
 		return checksRead{}, err
 	}
-	head := pullRequest.Head.SHA
-	if head == "" {
-		return waiting, nil
+	if changed := changedProposal(checks, target, pullRequest); changed != "" {
+		return handedOff(checks, repository.HandoffChangeProposalChanged, changed), nil
 	}
-	window := githubchecks.Window{Started: checks.Started, Deadline: checks.Deadline}
-	if head != checks.Head {
-		window.Started = restartedAt(now, checks.Deadline)
+	if pullRequest.Head.SHA == "" || pullRequest.Head.Ref == "" || pullRequest.Base.Ref == "" {
+		return checksRead{}, fmt.Errorf("the read of Pull Request #%d lacks its head or base", association.Number)
+	}
+	if checks.HeadRef == "" {
+		checks.HeadRef, checks.BaseRef = pullRequest.Head.Ref, pullRequest.Base.Ref
+	}
+	if head := pullRequest.Head.SHA; head != checks.Head {
+		checks.Head, checks.Started = head, restartedAt(now, checks.Deadline)
+		checks.BaseSHA, checks.TestMerge = "", ""
 	}
 	selection := stage.Checks()
 	var evidence githubchecks.Evidence
 	if selection.Required {
-		evidence.Inventory = github.DiscoverRequiredCI(ctx, credential, repository.Owner, repository.Name, pullRequest.Base.Ref)
+		if checks.RequiredFrozen {
+			evidence.Inventory = frozenInventory(checks.Required)
+		} else {
+			evidence.Inventory = github.DiscoverRequiredCI(ctx, credential, target.Owner, target.Name, checks.BaseRef)
+			if inventory := evidence.Inventory; inventory.Availability == githubapi.CIAvailable && len(inventory.Failures) == 0 && len(inventory.Unresolved) == 0 {
+				checks.RequiredFrozen, checks.Required = true, requiredChecks(inventory)
+			}
+		}
 	}
-	evidence.Mapping = github.VerifyCITarget(ctx, credential, repository.Owner, repository.Name, repository.ID, association.ID,
-		int(association.Number), head, pullRequest.Head.Ref, pullRequest.Base.Ref)
-	evidence.Observations = append(evidence.Observations, github.ObserveCI(ctx, credential, repository.Owner, repository.Name, head, repository.ID))
+	evidence.Mapping = github.VerifyCITarget(ctx, credential, target.Owner, target.Name, target.ID, association.ID,
+		int(association.Number), checks.Head, checks.HeadRef, checks.BaseRef)
+	if mapping := evidence.Mapping; len(mapping.Failures) == 0 && (mapping.State == "verified" || mapping.State == "head_only") {
+		if checks.BaseSHA != "" && (mapping.BaseSHA != checks.BaseSHA || mapping.TestMergeSHA != checks.TestMerge) {
+			checks.Started = restartedAt(now, checks.Deadline)
+		}
+		checks.BaseSHA, checks.TestMerge = mapping.BaseSHA, mapping.TestMergeSHA
+	}
+	evidence.Observations = append(evidence.Observations, github.ObserveCI(ctx, credential, target.Owner, target.Name, checks.Head, target.ID))
 	if evidence.Mapping.State == "verified" && evidence.Mapping.TestMergeSHA != "" {
 		evidence.Observations = append(evidence.Observations,
-			github.ObserveCI(ctx, credential, repository.Owner, repository.Name, evidence.Mapping.TestMergeSHA, repository.ID))
+			github.ObserveCI(ctx, credential, target.Owner, target.Name, evidence.Mapping.TestMergeSHA, target.ID))
 	}
-	return checksRead{head: head, evaluation: githubchecks.Evaluate(selection, evidence, window, coordinator.config.Now())}, nil
+	window := githubchecks.Window{Started: checks.Started, Deadline: checks.Deadline}
+	return checksRead{checks: checks, evaluation: githubchecks.Evaluate(selection, evidence, window, coordinator.config.Now())}, nil
+}
+
+// changedProposal describes how a read Pull Request is no longer the open
+// Change Proposal of the evaluation in the Work Item's repository with the
+// branches its first read recorded, or returns "" when it still is (legacy
+// VerifyObservedChangeProposal). The branch names, which an author chose,
+// are sanitized.
+func changedProposal(checks repository.ChecksEvaluation, target Repository, pullRequest githubapi.PullRequest) string {
+	base := pullRequest.Base.Repository
+	switch {
+	case base == nil || base.ID != target.ID:
+		return fmt.Sprintf("Pull Request #%d no longer targets the repository of the Work Item.", pullRequest.Number)
+	case pullRequest.Merged:
+		return fmt.Sprintf("Pull Request #%d was merged.", pullRequest.Number)
+	case pullRequest.State != "open":
+		return fmt.Sprintf("Pull Request #%d was closed.", pullRequest.Number)
+	case checks.HeadRef != "" && pullRequest.Head.Ref != checks.HeadRef:
+		return fmt.Sprintf("The head branch of Pull Request #%d changed from %s to %s.",
+			pullRequest.Number, githubchecks.Sanitize(checks.HeadRef), githubchecks.Sanitize(pullRequest.Head.Ref))
+	case checks.BaseRef != "" && pullRequest.Base.Ref != checks.BaseRef:
+		return fmt.Sprintf("Pull Request #%d was retargeted from %s to %s.",
+			pullRequest.Number, githubchecks.Sanitize(checks.BaseRef), githubchecks.Sanitize(pullRequest.Base.Ref))
+	}
+	return ""
+}
+
+// handedOff is a read that hands the activation off with cause and detail,
+// leaving its evaluation state as it was.
+func handedOff(checks repository.ChecksEvaluation, cause repository.HandoffCause, detail string) checksRead {
+	return checksRead{checks: checks, handoff: &repository.Handoff{Cause: cause, Detail: detail}}
+}
+
+// frozenInventory is the inventory of the required checks an evaluation
+// froze.
+func frozenInventory(required []repository.RequiredCheck) githubapi.CIInventory {
+	inventory := githubapi.CIInventory{Availability: githubapi.CIAvailable}
+	for _, check := range required {
+		inventory.Requirements = append(inventory.Requirements, githubapi.CIRequirement{
+			Context: check.Context, AppID: check.AppID, Source: check.Source, RulesetID: check.RulesetID, SourceType: check.SourceType,
+		})
+	}
+	return inventory
+}
+
+// requiredChecks are the required checks of a fully available inventory, as
+// an evaluation freezes them: never nil, so none required is frozen too.
+func requiredChecks(inventory githubapi.CIInventory) []repository.RequiredCheck {
+	required := make([]repository.RequiredCheck, 0, len(inventory.Requirements))
+	for _, requirement := range inventory.Requirements {
+		required = append(required, repository.RequiredCheck{
+			Context: requirement.Context, Source: requirement.Source, SourceType: requirement.SourceType,
+			AppID: requirement.AppID, RulesetID: requirement.RulesetID,
+		})
+	}
+	return required
 }
 
 // unread is the read of checks whose evidence could not be read at now: it
 // waits for the next poll, or times out once the deadline has passed.
-func unread(checks *repository.ChecksEvaluation, now time.Time) checksRead {
-	read := checksRead{head: checks.Head, evaluation: githubchecks.Evaluation{Verdict: githubchecks.Waiting}}
+func unread(checks repository.ChecksEvaluation, now time.Time) checksRead {
+	read := checksRead{checks: checks, evaluation: githubchecks.Evaluation{Verdict: githubchecks.Waiting}}
 	if !now.Before(checks.Deadline) {
 		read.evaluation.Verdict = githubchecks.TimedOut
 	}
@@ -176,9 +266,10 @@ func restartedAt(now, deadline time.Time) time.Time {
 	return now
 }
 
-// finishPoll records a read of the checks under the poll's claim: the head
-// it evaluated, restarted when the head moved, and the next poll while the
-// evaluation waits. A decided evaluation ends the activation with its
+// finishPoll records a read of the checks under the poll's claim: the
+// evaluation state it leaves, and the next poll while the evaluation waits.
+// A read that hands the activation off moves the Attempt to Human Handoff
+// with its cause (Q12). A decided evaluation ends the activation with its
 // outcome, whose actions run and whose events carry the evaluated head and
 // a payload with the bounded, sanitized summary of the checks (Q17, Q18). A
 // deadline that passes ends it with timed_out, or, when its Stage defines
@@ -205,14 +296,17 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 		stage, _ := restored.Stage(activation.Stage)
 		now := coordinator.config.Now()
 		checks := activation.Checks
+		*checks = read.checks
+		checks.Required = slices.Clone(read.checks.Required)
 		checks.ClaimedUntil = time.Time{}
-		if read.head != checks.Head {
-			checks.Head, checks.Started = read.head, restartedAt(now, checks.Deadline)
-		}
 		engine := &engine{item: &item, attempt: attempt.Number - 1, definition: restored, stepBudget: coordinator.config.StepBudget, now: now}
 		verdict := read.evaluation.Verdict
 		outcome, defined := checksOutcome(stage, verdict)
 		switch {
+		case read.handoff != nil:
+			handoff := *read.handoff
+			handoff.Activation = activation.ID
+			engine.handOff(handoff, nil)
 		case verdict == githubchecks.Waiting:
 			checks.NextPoll = githubchecks.NextPoll(now, checks.Deadline)
 		case !defined:
@@ -222,7 +316,7 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			}, nil)
 		default:
 			activation.Outcome, activation.OutcomeHead = outcome.Name, checks.Head
-			activation.OutcomeSummary = bounded(checksSummary(stage, checks.Head, read.evaluation), completestage.MaxSummaryLength)
+			activation.OutcomeSummary = checksSummary(stage, checks.Head, read.evaluation)
 			activation.OutcomeOperation = checksOperation(activation.ID)
 			engine.end(index, &definition.Declaration{Outcome: outcome.Name, Head: checks.Head, EndsAttempt: outcome.EndsAttempt}, handoffEnding{})
 		}
@@ -233,10 +327,15 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 		if err != nil {
 			return fmt.Errorf("record the checks poll of activation %s: %w", claimed.ID, err)
 		}
-		if verdict != githubchecks.Waiting {
+		switch {
+		case read.handoff != nil:
+			coordinator.config.Logger.WarnContext(ctx, "the coordinator stopped reading the checks of a Work Item",
+				"work_item", workItem, "attempt", attempt.Number, "activation", claimed.ID, "stage", activation.Stage,
+				"cause", string(read.handoff.Cause))
+		case verdict != githubchecks.Waiting:
 			coordinator.config.Logger.InfoContext(ctx, "the coordinator decided the checks of a Work Item",
 				"work_item", workItem, "attempt", attempt.Number, "activation", claimed.ID, "stage", activation.Stage,
-				"verdict", string(verdict), "head", checks.Head, "failing_checks", len(read.evaluation.Failing))
+				"verdict", string(verdict), "head", checks.Head, "failing_checks", len(read.evaluation.Failing)+read.evaluation.Omitted)
 		}
 		coordinator.logChange(ctx, stored, item)
 		return nil
@@ -255,10 +354,11 @@ func checksOutcome(stage definition.Stage, verdict githubchecks.Verdict) (defini
 }
 
 // checksSummary is the summary of a decided evaluation that the events of
-// the outcome carry: reported text, never parsed as a command or trigger
-// (Q18). A failure lists the failing selected checks only, at most
-// githubchecks.MaxFailingChecks, each value sanitized; a pass names no
-// check.
+// the outcome carry, at most completestage.MaxSummaryLength bytes: reported
+// text, never parsed as a command or trigger (Q18). A failure lists the
+// failing selected checks only, each value sanitized, as many whole entries
+// as the bound allows, never cutting a link, and says how many failing
+// checks it omitted; a pass names no check.
 func checksSummary(stage definition.Stage, head string, evaluation githubchecks.Evaluation) string {
 	switch evaluation.Verdict {
 	case githubchecks.Passed:
@@ -271,13 +371,34 @@ func checksSummary(stage definition.Stage, head string, evaluation githubchecks.
 	}
 	var summary strings.Builder
 	fmt.Fprintf(&summary, "Selected checks failed on %s.", head)
-	for _, failing := range evaluation.Failing {
-		fmt.Fprintf(&summary, " Selected %s %s #%d on %s: %s.", failing.Name, failing.Source, failing.ID, failing.Commit, failing.Conclusion)
+	omitted, total := evaluation.Omitted, len(evaluation.Failing)+evaluation.Omitted
+	for position, failing := range evaluation.Failing {
+		entry := fmt.Sprintf(" Selected %s %s #%d on %s: %s.", failing.Name, failing.Source, failing.ID, failing.Commit, failing.Conclusion)
 		if failing.URL != "" {
-			fmt.Fprintf(&summary, " Details: %s", failing.URL)
+			entry += " Details: " + failing.URL
 		}
+		// Room is kept for the sentence that counts the omitted checks
+		// unless this is the last entry and none is omitted.
+		reserved := 0
+		if position < len(evaluation.Failing)-1 || omitted > 0 {
+			reserved = len(omittedChecks(total))
+		}
+		if summary.Len()+len(entry)+reserved > completestage.MaxSummaryLength {
+			omitted += len(evaluation.Failing) - position
+			break
+		}
+		summary.WriteString(entry)
+	}
+	if omitted > 0 {
+		summary.WriteString(omittedChecks(omitted))
 	}
 	return summary.String()
+}
+
+// omittedChecks is the sentence of a failure summary that counts the failing
+// checks it omitted.
+func omittedChecks(omitted int) string {
+	return fmt.Sprintf(" %d more failing selected checks omitted; read them with the CI tools.", omitted)
 }
 
 // CIObserver reads the checks of a Change Proposal for a github_checks
