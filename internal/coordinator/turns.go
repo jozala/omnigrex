@@ -87,12 +87,19 @@ type TurnHandoff struct {
 }
 
 // TurnChangeProposal is the Pull Request of the Work Item's Change Proposal
-// a Turn works on: its identity and the verified head the Turn checks out
-// and reviews.
+// a Turn works on: its identity, the verified head the Turn checks out and
+// reviews, and the head and base branches and the base repository of its
+// reference: the association's, or, for a Change Proposal the Turn adopted
+// because the Work Item associated none, those of the GitHub read that
+// adopted it, which a declaration that publishes it associates (decision
+// D2, V5 r4 K1).
 type TurnChangeProposal struct {
-	ID     int64  `json:"id"`
-	Number int64  `json:"number"`
-	Head   string `json:"head"`
+	ID               int64  `json:"id"`
+	Number           int64  `json:"number"`
+	Head             string `json:"head"`
+	HeadRef          string `json:"head_ref,omitempty"`
+	BaseRef          string `json:"base_ref,omitempty"`
+	BaseRepositoryID int64  `json:"base_repository_id,omitempty"`
 }
 
 // TurnEvent is the event that triggered a Turn's activation: its name, its
@@ -309,10 +316,12 @@ type frozenRequest struct {
 // A request of a Work Item without an association adopts the one open Pull
 // Request that the Developer App opened from the Work Item's branch with
 // its marker (branchProposals), at its head then, which it freezes as any
-// head, so its scope, its prompt, and open_pr agree (V5 r3 N3, r4 K2). A
-// retried submission reads the adoption's identity again with the frozen
-// head; if it changed in between, the retry is not the accepted request,
-// and the platform refuses it as a conflict, which hands the Attempt off.
+// head, so its scope, its prompt, and open_pr agree (V5 r3 N3, r4 K2). The
+// adopted reference carries the refs of that read, which a declaration that
+// publishes it associates (V5 r4 K1). A retried submission reads the
+// adoption's identity and refs again with the frozen head; if they changed
+// in between, the retry is not the accepted request, and the platform
+// refuses it as a conflict, which hands the Attempt off.
 func (coordinator *Coordinator) freezeGrant(ctx context.Context, credential, workItem, requestID string, turn Turn, tools []string) (frozenRequest, error) {
 	for range staleRetries {
 		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
@@ -413,7 +422,9 @@ func findActivation(item *repository.WorkItem, id string) *repository.Activation
 // frozen with the request (frozenRequest): the Work Item's association,
 // which must still be the Pull Request of its identity, since a replaced
 // Change Proposal fails the submission for good (Q20), or else the Change
-// Proposal the request adopted. A Stage input that the activation cannot provide fails the submission,
+// Proposal the request adopted. Either carries its refs, so a declaration
+// that publishes an adopted one associates it with them (V5 r4 K1). A
+// Stage input that the activation cannot provide fails the submission,
 // except the Change Proposal of a resumed activation, which then works on
 // none (V5 r2 E5). The first Turn of a resumed activation on a new
 // Participant identity receives the Human Handoff record of the interrupted
@@ -460,7 +471,10 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, credential strin
 // turnChangeProposal is the Change Proposal of reference that a Turn works
 // on at head.
 func turnChangeProposal(reference completestage.PullRequest, head string) *TurnChangeProposal {
-	return &TurnChangeProposal{ID: reference.ID, Number: reference.Number, Head: head}
+	return &TurnChangeProposal{
+		ID: reference.ID, Number: reference.Number, Head: head,
+		HeadRef: reference.HeadRef, BaseRef: reference.BaseRef, BaseRepositoryID: reference.BaseRepositoryID,
+	}
 }
 
 // changedProposalError is a permanent failure of a Turn submission whose
@@ -976,6 +990,7 @@ var (
 	_ mcpgithub.TurnMutationAdmissionPorts = turnPorts{}
 	_ completestage.ReviewPorts            = turnPorts{}
 	_ completestage.ClarificationPorts     = turnPorts{}
+	_ completestage.BoundPorts             = turnPorts{}
 	_ clarification.RequestPorts           = turnPorts{}
 	_ clarification.TurnAdmissionPorts     = turnPorts{}
 	_ clarification.ResolutionPorts        = turnPorts{}
@@ -1126,6 +1141,20 @@ func (ports turnPorts) AdmitReview(ctx context.Context) error {
 		return fenced
 	}
 	return &mcp.CallRejection{Message: message}
+}
+
+// BoundChangeProposal is the reference of the Change Proposal the Turn is
+// bound to, with the refs its Turn request carries: the association's, or
+// those of the GitHub read that adopted it (V5 r4 K1).
+func (ports turnPorts) BoundChangeProposal() (completestage.PullRequest, bool) {
+	proposal := ports.turn.ChangeProposal
+	if proposal == nil {
+		return completestage.PullRequest{}, false
+	}
+	return completestage.PullRequest{
+		ID: proposal.ID, Number: proposal.Number,
+		HeadRef: proposal.HeadRef, BaseRef: proposal.BaseRef, BaseRepositoryID: proposal.BaseRepositoryID,
+	}, true
 }
 
 // AdmitTurnMutation refuses every new GitHub mutation and clarification
