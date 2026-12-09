@@ -175,9 +175,13 @@ type Admission struct {
 	ParticipantID  string
 	Refusal        string
 	Routed         bool
-	Actor          Actor
-	Source         Source
-	At             time.Time
+	// RoundsRetired treats every existing round as retired (Round.Retired)
+	// while the Work Item's new Attempt has not retired its earlier
+	// Attempts' rounds yet: an answer to any of them is refused.
+	RoundsRetired bool
+	Actor         Actor
+	Source        Source
+	At            time.Time
 }
 
 var ErrInvalid = errors.New("invalid collaboration operation")
@@ -365,8 +369,11 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 		if found.SupersededBy != "" {
 			return reject("That round has been replaced. Please use the short reference in the latest questions.")
 		}
-		if found.Retired {
-			return reject("That round belongs to an earlier run of this Work Item, which ended. Please use the short reference in the latest questions.")
+		if found.Retired || a.RoundsRetired {
+			// The round's Attempt ended with its Issue's closure, and an
+			// answer to a closed Attempt is ignored silently (Q12): it is
+			// not admitted and gets no receipt.
+			return Receipt{}
 		}
 		roundID, participant = found.ID, found.ParticipantID
 	case "amend":
@@ -392,7 +399,7 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 		return reject("Please include a short target: `/omnigrex answer R3` or `/omnigrex amend A7`. To change direction, use `/omnigrex steer`.")
 	}
 	if a.Refusal != "" && participant == a.ParticipantID {
-		if a.Routed && s.answerableElsewhere(a.ParticipantID) {
+		if a.Routed && !a.RoundsRetired && s.answerableElsewhere(a.ParticipantID) {
 			return reject(a.Refusal + " You can still answer another agent's open question with the short reference that its questions show.")
 		}
 		return reject(a.Refusal)

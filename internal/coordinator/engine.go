@@ -39,8 +39,9 @@ const (
 	effectReleaseParticipants = "release_participants"
 	// effectRetireRounds retires the clarification rounds of the Work
 	// Item's earlier Attempts before the first Turn of its next Attempt
-	// (collaboration.State.Retire).
-	effectRetireRounds = "retire_rounds"
+	// (collaboration.State.Retire); human input admission refuses answers
+	// to any round while it is pending (repository.HumanInputRoute).
+	effectRetireRounds = repository.EffectRetireRounds
 )
 
 // The effect lists of an activation, which name its effects' idempotency

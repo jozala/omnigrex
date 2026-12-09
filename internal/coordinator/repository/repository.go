@@ -524,10 +524,26 @@ func (item WorkItem) ActiveAttempt() (*Attempt, bool) {
 // promised to a Turn that will not deliver it. Input for any other
 // Participant is queued until that agent next runs on the Work Item
 // (collaboration.Admission.Routed).
+//
+// RoundsRetired reports that the ACTIVE Attempt still has to retire the
+// clarification rounds of the Work Item's earlier Attempts (an effect of
+// kind EffectRetireRounds that has not taken effect): every round that
+// exists then belongs to an earlier Attempt, because the Attempt's first
+// Turn, which alone could ask a round of its own, is submitted only after
+// the retirement in the ordered effect queue. An answer to any round is
+// then refused as if the round were retired already
+// (collaboration.Admission.RoundsRetired).
 type HumanInputRoute struct {
-	Running string
-	Refusal string
+	Running       string
+	Refusal       string
+	RoundsRetired bool
 }
+
+// EffectRetireRounds is the kind of the effect that retires the
+// clarification rounds of a Work Item's earlier Attempts before the first
+// Turn of its next Attempt (collaboration.State.Retire); human input
+// admission reads whether it is still pending (HumanInputRoute).
+const EffectRetireRounds = "retire_rounds"
 
 // The refusals of human input that no running agent will read.
 const (
@@ -542,14 +558,18 @@ const (
 // activation, nothing runs.
 func (item WorkItem) HumanInputRoute(restored definition.Definition) HumanInputRoute {
 	var activations []Activation
+	retiring := false
 	if attempt, active := item.ActiveAttempt(); active {
 		activations = attempt.Activations
+		retiring = slices.ContainsFunc(item.Effects, func(effect Effect) bool {
+			return effect.Attempt == attempt.Number && effect.Kind == EffectRetireRounds && effect.State == EffectPending
+		})
 	}
 	for _, activation := range activations {
 		if activation.State != ActivationActive {
 			continue
 		}
-		route := HumanInputRoute{Running: activation.Participant}
+		route := HumanInputRoute{Running: activation.Participant, RoundsRetired: retiring}
 		if _, waiting := item.Waiting(activation.ID); waiting {
 			return route
 		}
@@ -566,7 +586,7 @@ func (item WorkItem) HumanInputRoute(restored definition.Definition) HumanInputR
 		}
 		return route
 	}
-	return HumanInputRoute{Refusal: refusalBetweenActivations}
+	return HumanInputRoute{Refusal: refusalBetweenActivations, RoundsRetired: retiring}
 }
 
 // CannotPause reports whether the ACTIVE activation of participant runs a
