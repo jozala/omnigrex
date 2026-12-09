@@ -335,7 +335,7 @@ The scenario driver is built in F0a and used by every slice.
   Each of these Developer Turns that is not stopped by its budget ends with `complete_stage`.
   The paths that need Stages or tools V1 does not compose stay on the test-only coordinator, unchanged and not narrowed.
   V2 moves the main-loop Reviewer.
-  The `default-branch-refresh` Reviewer stays on the test-only coordinator with the gate's second Developer Turn: that Turn is a successor Turn after review, which only the changes-requested loop of V3 expresses, so the gate stays there until V3 and V6, as the assertion map records.
+  The `default-branch-refresh` Reviewer stays on the test-only coordinator with the gate's second Developer Turn, until V5 or V7 as explained below.
   V6 moves the clarification gates `clarification` and `clarification-large-history` and the recovery mode `clarification-restart`: each waiting activation continues in a new Turn of the same Participant and Agent Session once the maintainer's answer arrives as an Issue comment webhook.
   V3 moves the paths whose expected end is a Human Handoff: the step-budget gates require the Human Handoff of limits 1 and 3 and the completion of limit 5, and `interrupted-publication-capture` requires the Human Handoff of its unreconciled mutations.
   `default-branch-refresh` needs neither V3 nor V6 alone: its source Developer Turn declares no outcome, so its second Developer Turn is a successor after a Human Handoff, which V5's resumption or V7's `done` outcome expresses, and it stays on the test-only coordinator until then.

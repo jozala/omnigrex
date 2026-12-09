@@ -33,8 +33,9 @@ var advertisementOrder = []string{
 // Capabilities composes the clarification and GitHub capability groups of
 // provider, whose collaboration channel publishes clarification rounds, in
 // advertisement order: the tool set of the test-only coordinator's gateway
-// and of the gateway fixtures. Production serves no clarification tool until
-// V6 composes the clarification group with its coordinator ports.
+// and of the gateway fixtures. Production composes the clarification group
+// through the configurable coordinator's own tools (coordinator.Tools)
+// instead, with the coordinator's Turn ports.
 func Capabilities(provider *mcpgithub.Provider) ([]mcp.Capability, error) {
 	if provider == nil {
 		return nil, fmt.Errorf("%w: GitHub provider is nil", mcp.ErrInvalidConfiguration)

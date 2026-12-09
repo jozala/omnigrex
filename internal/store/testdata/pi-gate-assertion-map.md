@@ -239,6 +239,7 @@ The other R modes end in a successor Turn of the recovered Session (`assertSucce
 On the configurable coordinator, a Turn that fenced recovery stopped, after its worker died or lost its lease, with or without an out-of-memory kill, hands off with cause `TURN_FAILED`, unless recovery could not reconcile its mutations, which is `MUTATIONS_UNRECONCILED` as in `interrupted-publication-capture`; a recovered Turn is never `NO_OUTCOME`.
 The scenario `TestARecoveredTurnHandsOffTurnFailed` (`internal/scenario/configurabletarget`) pins that rule on the memory and PostgreSQL targets.
 `post-publication-cleanup` and `lost-terminal-mutation-response` do not end in a Human Handoff, so V3 does not move them either; they stay with the rest of the recovery matrix until V7.
+
 ## V6: the clarification paths on the configurable coordinator
 
 Phase-two plan section 6.6: V6 moves the W `clarification` and `clarification-large-history` gates and the R mode `clarification-restart` from the test-only coordinator to the configurable coordinator (`pi_gate_clarification_integration_test.go`).
