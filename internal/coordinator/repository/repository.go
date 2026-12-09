@@ -159,11 +159,14 @@ const (
 	// HandoffMutationsUnreconciled is a Turn whose recovery could not
 	// reconcile its mutations.
 	HandoffMutationsUnreconciled HandoffCause = "MUTATIONS_UNRECONCILED"
+	// HandoffChecksTimedOut hands off a github_checks activation whose
+	// deadline passed when its Stage defines no timed_out outcome (Q10, Q12).
+	HandoffChecksTimedOut HandoffCause = "CHECKS_TIMED_OUT"
 )
 
 var handoffCauses = []HandoffCause{
 	HandoffLimitExhausted, HandoffEffectFailed, HandoffNoOutcome, HandoffStepBudgetExhausted,
-	HandoffPromptFailed, HandoffTurnFailed, HandoffMutationsUnreconciled,
+	HandoffPromptFailed, HandoffTurnFailed, HandoffMutationsUnreconciled, HandoffChecksTimedOut,
 }
 
 // MaxHandoffDetail bounds a Handoff's Detail, in characters.
@@ -233,6 +236,28 @@ type Activation struct {
 	Capabilities            []string
 	ReviewWatermark         int64
 	ReviewWatermarkProposal int64
+	// Checks is the evaluation state of a github_checks activation, nil for
+	// an activation of an agent Stage. Such an activation runs no Turn: it
+	// has no Participant, no Turn request, and no Turn grant (Q15, Q22).
+	Checks *ChecksEvaluation
+}
+
+// ChecksEvaluation is the state of a github_checks activation (Q10): the
+// Change Proposal head it evaluates; when the evaluation of that head
+// started, which anchors the registration grace and restarts when the head
+// moves; the activation's absolute deadline, kept when the head moves; when
+// the next read of the checks is due; and until when a poll in progress
+// holds its claim. Started is never after Deadline, and the evaluation of
+// an ended activation never changes.
+type ChecksEvaluation struct {
+	Head                                      string
+	Started, Deadline, NextPoll, ClaimedUntil time.Time
+}
+
+// PollDue reports whether the checks of an evaluation are due for a read at
+// now: its next poll is due and no poll holds its claim.
+func (checks ChecksEvaluation) PollDue(now time.Time) bool {
+	return !checks.NextPoll.After(now) && !checks.ClaimedUntil.After(now)
 }
 
 // Participant is the one Participant of the Work Item's Workflow for an
@@ -440,9 +465,9 @@ func (item WorkItem) HandedOff(effect Effect) bool {
 	return handoff != nil && handoff.Effect == effect.ID
 }
 
-// DueAt returns when the Work Item is due at now, the earlier of when its
-// next effect and its projection job are due, if either is (EffectDue,
-// Projection.Due).
+// DueAt returns when the Work Item is due at now, the earliest of when its
+// next effect, its projection job, and the next checks poll of its active
+// activation are due, if any is (EffectDue, Projection.Due, ChecksDue).
 func (item WorkItem) DueAt(now time.Time) (time.Time, bool) {
 	var due []time.Time
 	if item.EffectDue(now) {
@@ -452,10 +477,38 @@ func (item WorkItem) DueAt(now time.Time) (time.Time, bool) {
 	if item.Projection.Due(now) {
 		due = append(due, item.Projection.NotBefore)
 	}
+	if checks, found := item.ChecksDue(now); found {
+		due = append(due, checks.NextPoll)
+	}
 	if len(due) == 0 {
 		return time.Time{}, false
 	}
 	return slices.MinFunc(due, time.Time.Compare), true
+}
+
+// ActiveChecks returns the active github_checks activation of the Work
+// Item's active Attempt, if any.
+func (item WorkItem) ActiveChecks() (*Activation, bool) {
+	attempt, found := item.ActiveAttempt()
+	if !found {
+		return nil, false
+	}
+	for index := range attempt.Activations {
+		if activation := &attempt.Activations[index]; activation.State == ActivationActive && activation.Checks != nil {
+			return activation, true
+		}
+	}
+	return nil, false
+}
+
+// ChecksDue returns the evaluation of the active github_checks activation of
+// the Work Item's active Attempt when its poll is due at now.
+func (item WorkItem) ChecksDue(now time.Time) (ChecksEvaluation, bool) {
+	activation, found := item.ActiveChecks()
+	if !found || !activation.Checks.PollDue(now) {
+		return ChecksEvaluation{}, false
+	}
+	return *activation.Checks, true
 }
 
 // Clone returns a deep copy of item.
@@ -472,7 +525,12 @@ func (item WorkItem) Clone() WorkItem {
 		attempt := &item.Attempts[index]
 		attempt.Activations = slices.Clone(attempt.Activations)
 		for position := range attempt.Activations {
-			attempt.Activations[position].Capabilities = slices.Clone(attempt.Activations[position].Capabilities)
+			activation := &attempt.Activations[position]
+			activation.Capabilities = slices.Clone(activation.Capabilities)
+			if activation.Checks != nil {
+				checks := *activation.Checks
+				activation.Checks = &checks
+			}
 		}
 		if attempt.Handoff != nil {
 			handoff := *attempt.Handoff
@@ -581,6 +639,9 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 			if err := validateDeclaration(activation); err != nil {
 				return err
 			}
+			if err := validateChecks(activation); err != nil {
+				return err
+			}
 			if activation.Capabilities == nil && (activation.ReviewWatermark != 0 || activation.ReviewWatermarkProposal != 0) ||
 				activation.ReviewWatermark < 0 || activation.ReviewWatermarkProposal < 0 {
 				return invalid("an activation records its review watermark with its Turn grant")
@@ -640,6 +701,9 @@ func validateAttemptChange(before, after Attempt) error {
 			current.Participant != previous.Participant || current.TurnRequestID != previous.TurnRequestID {
 			return invalid("an activation's identity never changes")
 		}
+		if (current.Checks == nil) != (previous.Checks == nil) {
+			return invalid("an activation's kind never changes")
+		}
 		if previous.State == ActivationEnded && !sameActivation(current, previous) {
 			return invalid("an ended activation never changes")
 		}
@@ -662,7 +726,33 @@ func sameActivation(left, right Activation) bool {
 	return left.ID == right.ID && left.Stage == right.Stage && left.Trigger == right.Trigger && left.State == right.State &&
 		left.Participant == right.Participant && left.TurnRequestID == right.TurnRequestID && declaration(left) == declaration(right) &&
 		(left.Capabilities == nil) == (right.Capabilities == nil) && slices.Equal(left.Capabilities, right.Capabilities) &&
-		left.ReviewWatermark == right.ReviewWatermark && left.ReviewWatermarkProposal == right.ReviewWatermarkProposal
+		left.ReviewWatermark == right.ReviewWatermark && left.ReviewWatermarkProposal == right.ReviewWatermarkProposal &&
+		sameChecks(left.Checks, right.Checks)
+}
+
+func sameChecks(left, right *ChecksEvaluation) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	return left.Head == right.Head && left.Started.Equal(right.Started) && left.Deadline.Equal(right.Deadline) &&
+		left.NextPoll.Equal(right.NextPoll) && left.ClaimedUntil.Equal(right.ClaimedUntil)
+}
+
+// validateChecks checks the evaluation state of a github_checks activation:
+// it runs no Turn, and it evaluates a head from a start not after its
+// deadline.
+func validateChecks(activation Activation) error {
+	checks := activation.Checks
+	if checks == nil {
+		return nil
+	}
+	if activation.Participant != "" || activation.TurnRequestID != "" || activation.Capabilities != nil {
+		return invalid("a github_checks activation has no Participant, no Turn request, and no Turn grant")
+	}
+	if checks.Head == "" || checks.Started.IsZero() || checks.Deadline.IsZero() || checks.Started.After(checks.Deadline) {
+		return invalid("a checks evaluation needs a head and a start not after its deadline")
+	}
+	return nil
 }
 
 // validateHandoffs checks the Handoff of every Attempt in Human Handoff: a

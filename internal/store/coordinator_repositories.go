@@ -274,8 +274,8 @@ func snapshotsStoredTx(ctx context.Context, tx pgx.Tx, item repository.WorkItem)
 	return func(hash string) bool { return found[hash] }, nil
 }
 
-// storedPrecision returns a copy of item with its effect and projection
-// times at the microsecond precision PostgreSQL stores, so an aggregate the
+// storedPrecision returns a copy of item with its effect, projection, and
+// checks evaluation times at the microsecond precision PostgreSQL stores, so an aggregate the
 // binding returns compares equal with the one it reads back.
 func storedPrecision(item repository.WorkItem) repository.WorkItem {
 	item = item.Clone()
@@ -286,6 +286,14 @@ func storedPrecision(item repository.WorkItem) repository.WorkItem {
 		effect.NotBefore = effect.NotBefore.Truncate(time.Microsecond)
 		effect.ClaimedUntil = effect.ClaimedUntil.Truncate(time.Microsecond)
 		effect.FinishedAt = effect.FinishedAt.Truncate(time.Microsecond)
+	}
+	for index := range item.Attempts {
+		for position := range item.Attempts[index].Activations {
+			if checks := item.Attempts[index].Activations[position].Checks; checks != nil {
+				checks.Started, checks.Deadline = checks.Started.Truncate(time.Microsecond), checks.Deadline.Truncate(time.Microsecond)
+				checks.NextPoll, checks.ClaimedUntil = checks.NextPoll.Truncate(time.Microsecond), checks.ClaimedUntil.Truncate(time.Microsecond)
+			}
+		}
 	}
 	return item
 }
@@ -345,26 +353,38 @@ WHERE coordinator_attempts.state IS DISTINCT FROM EXCLUDED.state`,
 		// Activations are written in order, so an activation that ends is
 		// written before one that starts in the same save.
 		for position, activation := range attempt.Activations {
+			var checks repository.ChecksEvaluation
+			if activation.Checks != nil {
+				checks = *activation.Checks
+			}
 			if _, err := tx.Exec(ctx, `
 INSERT INTO coordinator_activations (
     work_item_id, attempt_number, "position", id, stage, trigger, state, participant_id, turn_request_id,
-    outcome, outcome_head, outcome_summary, outcome_operation, capabilities, review_watermark, review_watermark_proposal
+    outcome, outcome_head, outcome_summary, outcome_operation, capabilities, review_watermark, review_watermark_proposal,
+    checks_head, checks_started, checks_deadline, checks_next_poll, checks_claimed_until
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16)
+VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16,
+        NULLIF($17, ''), $18, $19, $20, $21)
 ON CONFLICT (work_item_id, attempt_number, "position") DO UPDATE SET
     state = EXCLUDED.state, outcome = EXCLUDED.outcome, outcome_head = EXCLUDED.outcome_head,
     outcome_summary = EXCLUDED.outcome_summary, outcome_operation = EXCLUDED.outcome_operation,
     capabilities = EXCLUDED.capabilities, review_watermark = EXCLUDED.review_watermark,
-    review_watermark_proposal = EXCLUDED.review_watermark_proposal
+    review_watermark_proposal = EXCLUDED.review_watermark_proposal,
+    checks_head = EXCLUDED.checks_head, checks_started = EXCLUDED.checks_started, checks_deadline = EXCLUDED.checks_deadline,
+    checks_next_poll = EXCLUDED.checks_next_poll, checks_claimed_until = EXCLUDED.checks_claimed_until
 WHERE (coordinator_activations.state, coordinator_activations.outcome, coordinator_activations.outcome_head,
        coordinator_activations.outcome_summary, coordinator_activations.outcome_operation,
-       coordinator_activations.capabilities, coordinator_activations.review_watermark, coordinator_activations.review_watermark_proposal)
+       coordinator_activations.capabilities, coordinator_activations.review_watermark, coordinator_activations.review_watermark_proposal,
+       coordinator_activations.checks_head, coordinator_activations.checks_started, coordinator_activations.checks_deadline,
+       coordinator_activations.checks_next_poll, coordinator_activations.checks_claimed_until)
       IS DISTINCT FROM (EXCLUDED.state, EXCLUDED.outcome, EXCLUDED.outcome_head, EXCLUDED.outcome_summary, EXCLUDED.outcome_operation,
-       EXCLUDED.capabilities, EXCLUDED.review_watermark, EXCLUDED.review_watermark_proposal)`,
+       EXCLUDED.capabilities, EXCLUDED.review_watermark, EXCLUDED.review_watermark_proposal,
+       EXCLUDED.checks_head, EXCLUDED.checks_started, EXCLUDED.checks_deadline, EXCLUDED.checks_next_poll, EXCLUDED.checks_claimed_until)`,
 				next.ID, attempt.Number, position, activation.ID, activation.Stage, activation.Trigger, string(activation.State),
 				activation.Participant, activation.TurnRequestID, activation.Outcome, activation.OutcomeHead,
 				activation.OutcomeSummary, activation.OutcomeOperation, activation.Capabilities, activation.ReviewWatermark,
-				activation.ReviewWatermarkProposal); err != nil {
+				activation.ReviewWatermarkProposal, checks.Head, optionalTime(checks.Started), optionalTime(checks.Deadline),
+				optionalTime(checks.NextPoll), optionalTime(checks.ClaimedUntil)); err != nil {
 				return fmt.Errorf("store activation %s of Work Item %s: %w", activation.ID, next.ID, err)
 			}
 		}
@@ -469,7 +489,8 @@ FROM coordinator_attempts WHERE work_item_id = $1 ORDER BY number`, id)
 	rows, err = tx.Query(ctx, `
 SELECT attempt_number, id, stage, trigger, state, COALESCE(participant_id, ''), COALESCE(turn_request_id, ''),
        COALESCE(outcome, ''), COALESCE(outcome_head, ''), COALESCE(outcome_summary, ''), COALESCE(outcome_operation, ''),
-       capabilities, review_watermark, review_watermark_proposal
+       capabilities, review_watermark, review_watermark_proposal,
+       checks_head, checks_started, checks_deadline, checks_next_poll, checks_claimed_until
 FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "position"`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
@@ -478,10 +499,19 @@ FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "p
 	for rows.Next() {
 		var number int
 		var activation repository.Activation
+		var checksHead *string
+		var started, deadline, nextPoll, claimedUntil *time.Time
 		if err := rows.Scan(&number, &activation.ID, &activation.Stage, &activation.Trigger, &activation.State, &activation.Participant,
 			&activation.TurnRequestID, &activation.Outcome, &activation.OutcomeHead, &activation.OutcomeSummary, &activation.OutcomeOperation,
-			&activation.Capabilities, &activation.ReviewWatermark, &activation.ReviewWatermarkProposal); err != nil {
+			&activation.Capabilities, &activation.ReviewWatermark, &activation.ReviewWatermarkProposal,
+			&checksHead, &started, &deadline, &nextPoll, &claimedUntil); err != nil {
 			return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
+		}
+		if checksHead != nil {
+			activation.Checks = &repository.ChecksEvaluation{
+				Head: *checksHead, Started: timeOrZero(started), Deadline: timeOrZero(deadline),
+				NextPoll: timeOrZero(nextPoll), ClaimedUntil: timeOrZero(claimedUntil),
+			}
 		}
 		if number < 1 || number > len(item.Attempts) || item.Attempts[number-1].Number != number {
 			return repository.WorkItem{}, false, fmt.Errorf("Work Item %s has an activation of the unknown Attempt %d", id, number)
@@ -564,7 +594,9 @@ func (items coordinatorWorkItems) DueEffects(ctx context.Context, now time.Time,
 	// A Work Item is due when its next effect is: a PENDING effect, due
 	// and unclaimed, with no earlier effect that is PENDING or FAILED in an
 	// Attempt that is still active (Q14, WorkItem.Blocking); or when its
-	// projection job is wanted, due, and unclaimed (Q19).
+	// projection job is wanted, due, and unclaimed (Q19); or when the
+	// active github_checks activation of its active Attempt is due for its
+	// next poll and unclaimed (Q10).
 	rows, err := items.store.pool.Query(ctx, `
 SELECT due.work_item_id
 FROM (
@@ -587,6 +619,14 @@ FROM (
     WHERE item.projection_requested > item.projection_projected AND NOT item.projection_failed
       AND (item.projection_not_before IS NULL OR item.projection_not_before <= $1)
       AND (item.projection_claimed_until IS NULL OR item.projection_claimed_until <= $1)
+    UNION ALL
+    SELECT activation.work_item_id, activation.checks_next_poll
+    FROM coordinator_activations AS activation
+    JOIN coordinator_attempts AS attempt
+      ON attempt.work_item_id = activation.work_item_id AND attempt.number = activation.attempt_number
+    WHERE activation.state = 'ACTIVE' AND activation.checks_head IS NOT NULL AND attempt.state = 'ACTIVE'
+      AND (activation.checks_next_poll IS NULL OR activation.checks_next_poll <= $1)
+      AND (activation.checks_claimed_until IS NULL OR activation.checks_claimed_until <= $1)
 ) AS due
 GROUP BY due.work_item_id
 ORDER BY MIN(COALESCE(due.due_at, '-infinity'::timestamptz)), due.work_item_id
