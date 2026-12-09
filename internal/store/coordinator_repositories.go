@@ -344,16 +344,19 @@ INSERT INTO coordinator_participants (work_item_id, "position", id, profile, ses
 		if _, err := tx.Exec(ctx, `
 INSERT INTO coordinator_attempts (
     work_item_id, number, definition_hash, source_commit, state,
-    handoff_cause, handoff_activation_id, handoff_event_id, handoff_effect_id, handoff_detail, handoff_stage
+    handoff_cause, handoff_activation_id, handoff_event_id, handoff_effect_id, handoff_detail, handoff_stage,
+    handoff_interrupted, handoff_occurrence, completed_label, handoff_label
 )
-VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, ''), CASE WHEN $6 = '' THEN NULL ELSE $10 END, NULLIF($11, ''))
+VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, ''), CASE WHEN $6 = '' THEN NULL ELSE $10 END, NULLIF($11, ''),
+        NULLIF($12, ''), NULLIF($13, ''), NULLIF($14, ''), NULLIF($15, ''))
 ON CONFLICT (work_item_id, number) DO UPDATE SET
     state = EXCLUDED.state, handoff_cause = EXCLUDED.handoff_cause, handoff_activation_id = EXCLUDED.handoff_activation_id,
     handoff_event_id = EXCLUDED.handoff_event_id, handoff_effect_id = EXCLUDED.handoff_effect_id, handoff_detail = EXCLUDED.handoff_detail,
-    handoff_stage = EXCLUDED.handoff_stage
+    handoff_stage = EXCLUDED.handoff_stage, handoff_interrupted = EXCLUDED.handoff_interrupted, handoff_occurrence = EXCLUDED.handoff_occurrence
 WHERE coordinator_attempts.state IS DISTINCT FROM EXCLUDED.state`,
 			next.ID, attempt.Number, attempt.Definition, attempt.SourceCommit, string(attempt.State),
-			string(handoff.Cause), handoff.Activation, handoff.Event, handoff.Effect, handoff.Detail, handoff.Stage); err != nil {
+			string(handoff.Cause), handoff.Activation, handoff.Event, handoff.Effect, handoff.Detail, handoff.Stage,
+			handoff.Interrupted, handoff.Occurrence, attempt.CompletedLabel, attempt.HandoffLabel); err != nil {
 			return fmt.Errorf("store Attempt %d of Work Item %s: %w", attempt.Number, next.ID, err)
 		}
 		// Activations are written in order, so an activation that ends is
@@ -363,25 +366,27 @@ WHERE coordinator_attempts.state IS DISTINCT FROM EXCLUDED.state`,
 INSERT INTO coordinator_activations (
     work_item_id, attempt_number, "position", id, stage, trigger, state, participant_id, turn_request_id,
     outcome, outcome_head, outcome_summary, outcome_operation, capabilities, review_watermark, review_watermark_proposal, settling,
-    revision, head, occurrence, dropped
+    revision, head, head_request, stopping, occurrence, dropped
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16, $17,
-        NULLIF($18, ''), NULLIF($19, ''), NULLIF($20, ''), NULLIF($21, ''))
+        NULLIF($18, ''), NULLIF($19, ''), NULLIF($20, ''), $21, NULLIF($22, ''), NULLIF($23, ''))
 ON CONFLICT (work_item_id, attempt_number, "position") DO UPDATE SET
-    state = EXCLUDED.state, turn_request_id = EXCLUDED.turn_request_id, outcome = EXCLUDED.outcome, outcome_head = EXCLUDED.outcome_head,
+    state = EXCLUDED.state, participant_id = EXCLUDED.participant_id, turn_request_id = EXCLUDED.turn_request_id, outcome = EXCLUDED.outcome, outcome_head = EXCLUDED.outcome_head,
     outcome_summary = EXCLUDED.outcome_summary, outcome_operation = EXCLUDED.outcome_operation,
     capabilities = EXCLUDED.capabilities, review_watermark = EXCLUDED.review_watermark,
-    review_watermark_proposal = EXCLUDED.review_watermark_proposal, settling = EXCLUDED.settling, head = EXCLUDED.head, dropped = EXCLUDED.dropped
-WHERE (coordinator_activations.state, coordinator_activations.turn_request_id, coordinator_activations.outcome, coordinator_activations.outcome_head,
+    review_watermark_proposal = EXCLUDED.review_watermark_proposal, settling = EXCLUDED.settling, head = EXCLUDED.head,
+    head_request = EXCLUDED.head_request, stopping = EXCLUDED.stopping, dropped = EXCLUDED.dropped
+WHERE (coordinator_activations.state, coordinator_activations.participant_id, coordinator_activations.turn_request_id, coordinator_activations.outcome, coordinator_activations.outcome_head,
        coordinator_activations.outcome_summary, coordinator_activations.outcome_operation,
        coordinator_activations.capabilities, coordinator_activations.review_watermark, coordinator_activations.review_watermark_proposal,
-       coordinator_activations.settling, coordinator_activations.head, coordinator_activations.dropped)
-      IS DISTINCT FROM (EXCLUDED.state, EXCLUDED.turn_request_id, EXCLUDED.outcome, EXCLUDED.outcome_head, EXCLUDED.outcome_summary, EXCLUDED.outcome_operation,
-       EXCLUDED.capabilities, EXCLUDED.review_watermark, EXCLUDED.review_watermark_proposal, EXCLUDED.settling, EXCLUDED.head, EXCLUDED.dropped)`,
+       coordinator_activations.settling, coordinator_activations.head, coordinator_activations.head_request, coordinator_activations.stopping,
+       coordinator_activations.dropped)
+      IS DISTINCT FROM (EXCLUDED.state, EXCLUDED.participant_id, EXCLUDED.turn_request_id, EXCLUDED.outcome, EXCLUDED.outcome_head, EXCLUDED.outcome_summary, EXCLUDED.outcome_operation,
+       EXCLUDED.capabilities, EXCLUDED.review_watermark, EXCLUDED.review_watermark_proposal, EXCLUDED.settling, EXCLUDED.head, EXCLUDED.head_request, EXCLUDED.stopping, EXCLUDED.dropped)`,
 				next.ID, attempt.Number, position, activation.ID, activation.Stage, activation.Trigger, string(activation.State),
 				activation.Participant, activation.TurnRequestID, activation.Outcome, activation.OutcomeHead,
 				activation.OutcomeSummary, activation.OutcomeOperation, activation.Capabilities, activation.ReviewWatermark,
-				activation.ReviewWatermarkProposal, activation.Settling, activation.Revision, activation.Head, activation.Occurrence, string(activation.Dropped)); err != nil {
+				activation.ReviewWatermarkProposal, activation.Settling, activation.Revision, activation.Head, activation.HeadRequest, activation.Stopping, activation.Occurrence, string(activation.Dropped)); err != nil {
 				return fmt.Errorf("store activation %s of Work Item %s: %w", activation.ID, next.ID, err)
 			}
 		}
@@ -490,7 +495,8 @@ FROM coordinator_work_items WHERE id = $1`+lock, id).
 	}
 	rows, err = tx.Query(ctx, `
 SELECT number, definition_hash, source_commit, state, COALESCE(handoff_cause, ''), COALESCE(handoff_activation_id, ''),
-       COALESCE(handoff_event_id, ''), COALESCE(handoff_effect_id, ''), COALESCE(handoff_detail, ''), COALESCE(handoff_stage, '')
+       COALESCE(handoff_event_id, ''), COALESCE(handoff_effect_id, ''), COALESCE(handoff_detail, ''), COALESCE(handoff_stage, ''),
+       COALESCE(handoff_interrupted, ''), COALESCE(handoff_occurrence, ''), COALESCE(completed_label, ''), COALESCE(handoff_label, '')
 FROM coordinator_attempts WHERE work_item_id = $1 ORDER BY number`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the Attempts of Work Item %s: %w", id, err)
@@ -499,7 +505,8 @@ FROM coordinator_attempts WHERE work_item_id = $1 ORDER BY number`, id)
 		var attempt repository.Attempt
 		var handoff repository.Handoff
 		err := row.Scan(&attempt.Number, &attempt.Definition, &attempt.SourceCommit, &attempt.State,
-			&handoff.Cause, &handoff.Activation, &handoff.Event, &handoff.Effect, &handoff.Detail, &handoff.Stage)
+			&handoff.Cause, &handoff.Activation, &handoff.Event, &handoff.Effect, &handoff.Detail, &handoff.Stage,
+			&handoff.Interrupted, &handoff.Occurrence, &attempt.CompletedLabel, &attempt.HandoffLabel)
 		if handoff.Cause != "" {
 			attempt.Handoff = &handoff
 		}
@@ -512,7 +519,7 @@ FROM coordinator_attempts WHERE work_item_id = $1 ORDER BY number`, id)
 SELECT attempt_number, id, stage, trigger, state, COALESCE(participant_id, ''), COALESCE(turn_request_id, ''),
        COALESCE(outcome, ''), COALESCE(outcome_head, ''), COALESCE(outcome_summary, ''), COALESCE(outcome_operation, ''),
        capabilities, review_watermark, review_watermark_proposal, settling,
-       COALESCE(revision, ''), COALESCE(head, ''), COALESCE(occurrence, ''), COALESCE(dropped, '')
+       COALESCE(revision, ''), COALESCE(head, ''), COALESCE(head_request, ''), stopping, COALESCE(occurrence, ''), COALESCE(dropped, '')
 FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "position"`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
@@ -524,7 +531,7 @@ FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "p
 		if err := rows.Scan(&number, &activation.ID, &activation.Stage, &activation.Trigger, &activation.State, &activation.Participant,
 			&activation.TurnRequestID, &activation.Outcome, &activation.OutcomeHead, &activation.OutcomeSummary, &activation.OutcomeOperation,
 			&activation.Capabilities, &activation.ReviewWatermark, &activation.ReviewWatermarkProposal, &activation.Settling,
-			&activation.Revision, &activation.Head, &activation.Occurrence, &activation.Dropped); err != nil {
+			&activation.Revision, &activation.Head, &activation.HeadRequest, &activation.Stopping, &activation.Occurrence, &activation.Dropped); err != nil {
 			return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
 		}
 		if number < 1 || number > len(item.Attempts) || item.Attempts[number-1].Number != number {

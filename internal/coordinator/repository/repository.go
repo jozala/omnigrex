@@ -132,6 +132,11 @@ type Attempt struct {
 	// Handoff is why the Attempt moved to Human Handoff: set exactly when
 	// State is HUMAN_HANDOFF, and never changed once recorded.
 	Handoff *Handoff
+	// CompletedLabel and HandoffLabel are the COMPLETED and Human Handoff
+	// labels of the GitHub settings that the Attempt was started with, so
+	// the projection manages them without reading the settings again; ""
+	// when they were not recorded. They never change.
+	CompletedLabel, HandoffLabel string
 }
 
 // final reports whether the Attempt reached a final state.
@@ -184,11 +189,20 @@ const MaxHandoffDetail = 4000
 // Stage, for LIMIT_EXHAUSTED only, is the Stage whose activation the budget
 // refused, which a resume restarts (V5); a resume of any other cause
 // restarts the Stage of the named activation.
+//
+// Interrupted is the activation the handoff interrupted: the one ACTIVE, or
+// else the first PENDING, when the Attempt handed off, or the activation
+// whose Turn ended without an outcome; "" when none was (V5 r1 D4).
+// Occurrence is the trigger occurrence whose request the budget refused,
+// for a LIMIT_EXHAUSTED handoff that a human trigger caused, so that the
+// occurrence is known to be processed (V5 r1 D3).
 type Handoff struct {
 	Cause                     HandoffCause
 	Activation, Event, Effect string
 	Detail                    string
 	Stage                     string
+	Interrupted               string
+	Occurrence                string
 }
 
 // ActivationState is the lifecycle state of an activation.
@@ -257,11 +271,17 @@ const (
 // emitted event; it is unique in the Work Item, so an occurrence delivered
 // again requests nothing more, and it never changes.
 //
-// Head is the Change Proposal head the activation's Turns work on, frozen
-// with the Turn grant from the Work Item's associated Change Proposal: the
-// activation's Revision when its request carries one, and otherwise the
-// Change Proposal's head then; "" when the Work Item had no Change Proposal
-// (V5). It never changes once recorded.
+// Head is the Change Proposal head the activation's current Turn request
+// works on, frozen with the request's first submission (HeadRequest) from
+// the Work Item's associated Change Proposal: the activation's Revision for
+// its first request when the request carries one, and otherwise the Change
+// Proposal's head then; "" when the Work Item had no Change Proposal (V5).
+// It changes only with HeadRequest, to the activation's current request (V5
+// r1 D6).
+//
+// Stopping marks an activation that a Human Handoff ended while its Turn
+// was unfinished: the Turn is being stopped, and the mark is cleared once
+// its result is consumed (V5 r1 D5). Only an ENDED activation stops.
 //
 // Dropped records why a queued activation ended without having been
 // active, or "" when it was not dropped: an older queued request of its
@@ -284,6 +304,8 @@ type Activation struct {
 	Settling                bool
 	Revision                string
 	Head                    string
+	HeadRequest             string
+	Stopping                bool
 	Occurrence              string
 	Dropped                 DropReason
 }
@@ -847,7 +869,10 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 			if err := validateDeclaration(activation); err != nil {
 				return err
 			}
-			if activation.Capabilities == nil && (activation.ReviewWatermark != 0 || activation.ReviewWatermarkProposal != 0 || activation.Head != "") ||
+			if activation.Stopping && (activation.State != ActivationEnded || activation.Capabilities == nil) {
+				return invalid("only an ended activation with a Turn grant stops")
+			}
+			if activation.Capabilities == nil && (activation.ReviewWatermark != 0 || activation.ReviewWatermarkProposal != 0 || activation.Head != "" || activation.HeadRequest != "") ||
 				activation.ReviewWatermark < 0 || activation.ReviewWatermarkProposal < 0 {
 				return invalid("an activation records its review watermark with its Turn grant")
 			}
@@ -888,8 +913,9 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 }
 
 func validateAttemptChange(before, after Attempt, waits []Wait) error {
-	if after.Definition != before.Definition || after.SourceCommit != before.SourceCommit {
-		return invalid("an Attempt never changes its Definition snapshot")
+	if after.Definition != before.Definition || after.SourceCommit != before.SourceCommit ||
+		after.CompletedLabel != before.CompletedLabel || after.HandoffLabel != before.HandoffLabel {
+		return invalid("an Attempt never changes its Definition snapshot or its projected labels")
 	}
 	if before.final() && after.State != before.State {
 		return invalid("a completed or handed-off Attempt keeps its state")
@@ -905,9 +931,15 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 	}
 	for index, previous := range before.Activations {
 		current := after.Activations[index]
-		if current.ID != previous.ID || current.Stage != previous.Stage || current.Trigger != previous.Trigger || current.Participant != previous.Participant ||
+		if current.ID != previous.ID || current.Stage != previous.Stage || current.Trigger != previous.Trigger ||
 			current.Revision != previous.Revision || current.Occurrence != previous.Occurrence {
 			return invalid("an activation's identity, revision, and trigger occurrence never change")
+		}
+		// An activation moves off a Participant that retired before any
+		// of its Turns was submitted (V5 r1 D7), and on no other change.
+		if current.Participant != previous.Participant &&
+			(previous.State == ActivationEnded || previous.Capabilities != nil || current.Capabilities != nil) {
+			return invalid("an activation's Participant changes only before its first Turn submission")
 		}
 		if current.Dropped != "" && previous.State != ActivationPending && current.Dropped != previous.Dropped {
 			return invalid("only a pending activation, which was never active, is dropped")
@@ -925,8 +957,8 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 		if current.TurnRequestID != previous.TurnRequestID && !continued {
 			return invalid("an activation's Turn request changes only to the continuation of its wait")
 		}
-		if previous.State == ActivationEnded && !sameActivation(current, previous) {
-			return invalid("an ended activation never changes")
+		if previous.State == ActivationEnded && (!sameActivation(current, previous) || current.Stopping && !previous.Stopping) {
+			return invalid("an ended activation never changes but by finishing to stop")
 		}
 		if previous.Settling && !current.Settling {
 			return invalid("a settling activation stays settling")
@@ -938,8 +970,15 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 			return invalid("a recorded declaration never changes but by moving to the wait it began")
 		}
 		if previous.Capabilities != nil && (!slices.Equal(current.Capabilities, previous.Capabilities) ||
-			current.ReviewWatermark != previous.ReviewWatermark || current.ReviewWatermarkProposal != previous.ReviewWatermarkProposal || current.Head != previous.Head) {
+			current.ReviewWatermark != previous.ReviewWatermark || current.ReviewWatermarkProposal != previous.ReviewWatermarkProposal) {
 			return invalid("a recorded Turn grant and review watermark never change")
+		}
+		if (current.Head != previous.Head || current.HeadRequest != previous.HeadRequest) &&
+			(previous.HeadRequest != "" && (current.HeadRequest == previous.HeadRequest || current.HeadRequest != current.TurnRequestID)) {
+			return invalid("an activation's frozen head changes only with its Turn request")
+		}
+		if current.Stopping && !previous.Stopping && (previous.State != ActivationActive || current.State != ActivationEnded) {
+			return invalid("only an active activation that ends starts stopping")
 		}
 	}
 	return nil
@@ -951,7 +990,7 @@ func sameActivation(left, right Activation) bool {
 		left.Participant == right.Participant && left.TurnRequestID == right.TurnRequestID && declaration(left) == declaration(right) &&
 		(left.Capabilities == nil) == (right.Capabilities == nil) && slices.Equal(left.Capabilities, right.Capabilities) &&
 		left.ReviewWatermark == right.ReviewWatermark && left.ReviewWatermarkProposal == right.ReviewWatermarkProposal &&
-		left.Settling == right.Settling && left.Revision == right.Revision && left.Head == right.Head && left.Occurrence == right.Occurrence && left.Dropped == right.Dropped
+		left.Settling == right.Settling && left.Revision == right.Revision && left.Head == right.Head && left.HeadRequest == right.HeadRequest && left.Occurrence == right.Occurrence && left.Dropped == right.Dropped
 }
 
 // validateHandoffs checks the Handoff of every Attempt in Human Handoff: a
@@ -983,6 +1022,12 @@ func validateHandoffs(next WorkItem) error {
 		}
 		if handoff.Stage != "" && handoff.Cause != HandoffLimitExhausted {
 			return invalid("only the Handoff of an exhausted limit names the refused Stage")
+		}
+		if handoff.Occurrence != "" && handoff.Cause != HandoffLimitExhausted {
+			return invalid("only the Handoff of an exhausted limit records a refused trigger occurrence")
+		}
+		if handoff.Interrupted != "" && !slices.ContainsFunc(attempt.Activations, func(activation Activation) bool { return activation.ID == handoff.Interrupted }) {
+			return invalid("a Handoff interrupts an activation of its Attempt")
 		}
 		if !utf8.ValidString(handoff.Detail) || utf8.RuneCountInString(handoff.Detail) > MaxHandoffDetail {
 			return invalid("a Handoff detail is bounded UTF-8 text")

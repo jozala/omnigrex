@@ -110,28 +110,40 @@ func (coordinator *Coordinator) applyHuman(ctx context.Context, event humanEvent
 	if event.actor.Type != "User" {
 		return nil
 	}
-	apps, err := coordinator.apps(ctx)
-	if err != nil {
-		return err
+	// The credential and the App list are read only for an event that
+	// concerns a Work Item (V5 r1 nit).
+	var credential string
+	resolve := func() (string, error) {
+		if credential != "" {
+			return credential, nil
+		}
+		resolved, err := coordinator.credential(ctx, event.repository)
+		credential = resolved
+		return resolved, err
 	}
-	if slices.ContainsFunc(apps, func(app string) bool { return strings.EqualFold(app, event.actor.Login) }) {
-		return nil
-	}
-	credential, err := coordinator.credential(ctx, event.repository)
-	if err != nil {
-		return err
-	}
-	id, found, err := coordinator.humanWorkItem(ctx, credential, event)
+	id, found, err := coordinator.humanWorkItem(ctx, resolve, event)
 	if err != nil || !found {
 		return err
 	}
-	for range staleRetries {
+	for attempt := range staleRetries {
 		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, id)
 		if errors.Is(err, repository.ErrNotFound) {
 			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("read Work Item %s: %w", id, err)
+		}
+		if attempt == 0 {
+			apps, err := coordinator.apps(ctx)
+			if err != nil {
+				return err
+			}
+			if slices.ContainsFunc(apps, func(app string) bool { return strings.EqualFold(app, event.actor.Login) }) {
+				return nil
+			}
+			if _, err := resolve(); err != nil {
+				return err
+			}
 		}
 		if event.issue.ID == 0 {
 			reference, err := decodeSubject(item.Subject)
@@ -150,13 +162,13 @@ func (coordinator *Coordinator) applyHuman(ctx context.Context, event humanEvent
 		if outcome == ignored {
 			return nil
 		}
-		if event.label != "" {
+		if event.label != "" && (outcome != changed || event.kind == triggerResume) {
 			issue := issueOf{coordinator: coordinator, credential: credential, reference: subject{Repository: event.repository, Issue: event.issue}}
 			if err := issue.remove(ctx, event.label); err != nil {
 				return fmt.Errorf("consume the label %s: %w", event.label, err)
 			}
 		}
-		if outcome == changed {
+		if outcome == changed || outcome == refused {
 			return coordinator.drain(ctx, id)
 		}
 		return nil
@@ -172,8 +184,13 @@ const (
 	ignored fired = iota
 	// consumed is no effect but the consumption of the event's label.
 	consumed
-	// changed is a change of the Work Item, whose label is consumed.
+	// changed is a change of the Work Item. The resume label is consumed
+	// with it; a trigger label is consumed by the effect that starts or
+	// drops its activation (V5 r1 D9).
 	changed
+	// refused is a change that the budget refused, whose label is
+	// consumed with it (V5 r1 D3).
+	refused
 )
 
 // humanWorkItem finds the Work Item a human event concerns: the one of its
@@ -181,7 +198,7 @@ const (
 // marker the Change Proposal carries, if the Pull Request is that Work
 // Item's Change Proposal; for a push, the one of the Issue whose Change
 // Proposal branch it updated.
-func (coordinator *Coordinator) humanWorkItem(ctx context.Context, credential string, event humanEvent) (string, bool, error) {
+func (coordinator *Coordinator) humanWorkItem(ctx context.Context, credential func() (string, error), event humanEvent) (string, bool, error) {
 	switch event.kind {
 	case definition.TriggerReview:
 		marker := event.pullRequest.WorkflowMarkerID
@@ -211,7 +228,11 @@ func (coordinator *Coordinator) humanWorkItem(ctx context.Context, credential st
 		if !strings.HasPrefix(event.branch, branchPrefix) || err != nil || number <= 0 || strconv.Itoa(number) != strings.TrimPrefix(event.branch, branchPrefix) {
 			return "", false, nil
 		}
-		issue, err := coordinator.config.GitHub.GetIssue(ctx, credential, event.repository.Owner, event.repository.Name, number)
+		token, err := credential()
+		if err != nil {
+			return "", false, err
+		}
+		issue, err := coordinator.config.GitHub.GetIssue(ctx, token, event.repository.Owner, event.repository.Name, number)
 		if notFound(err) {
 			return "", false, nil
 		}
@@ -241,24 +262,24 @@ func (coordinator *Coordinator) fire(ctx context.Context, credential string, eve
 		if latest.State != repository.AttemptHumanHandoff || requested(item, event.delivery) {
 			return consumed, nil
 		}
-		return coordinator.newAttempt(ctx, credential, event, item, resumedStage(*latest))
+		// A Turn that the handoff stops may still mutate GitHub until it
+		// finishes: no new Attempt starts beside it (V5 r1 D5).
+		if unfinishedTurn(*latest) {
+			return coordinator.refuseAttempt(ctx, credential, event, item, fmt.Sprintf(
+				"the Turn that the Human Handoff of Attempt %d stopped is still finishing. Add `%s` again once it has finished.", latest.Number, githubsettings.ResumeLabel))
+		}
+		return coordinator.newAttempt(ctx, credential, event, item, resumedStage(*latest), nil)
 	}
-	restored, err := coordinator.restore(ctx, latest.Definition)
-	if err != nil {
-		return ignored, err
-	}
-	stage, trigger, subscribed := restored.Triggered(event.kind, event.value)
-	if !subscribed {
-		return ignored, nil
-	}
-	switch {
-	case latest.State == repository.AttemptActive && completing(item, latest.Number):
+	if latest.State == repository.AttemptActive && completing(item, latest.Number) {
 		// The Attempt completes once its ending outcome's actions took
 		// effect (Q28): a trigger then starts nothing (V3 carry-over 2).
 		return ignored, nil
-	case latest.State != repository.AttemptActive && !trigger.Reactivates:
-		return ignored, nil
 	}
+	subscription, found, err := coordinator.subscription(ctx, credential, item, event.kind, event.value)
+	if err != nil || !found {
+		return ignored, err
+	}
+	stage, trigger := subscription.stage, subscription.trigger
 	allowed, err := coordinator.actorHas(ctx, credential, event, trigger.Actor)
 	if err != nil || !allowed {
 		return ignored, err
@@ -267,7 +288,7 @@ func (coordinator *Coordinator) fire(ctx context.Context, credential string, eve
 		return consumed, nil
 	}
 	if latest.State != repository.AttemptActive {
-		return coordinator.newAttempt(ctx, credential, event, item, stage.Name())
+		return coordinator.newAttempt(ctx, credential, event, item, stage.Name(), subscription.set)
 	}
 	head, err := coordinator.queueHead(ctx, item, event.revision != "" || slices.ContainsFunc(latest.Activations, func(activation repository.Activation) bool {
 		return activation.State == repository.ActivationPending && activation.Revision != ""
@@ -276,11 +297,16 @@ func (coordinator *Coordinator) fire(ctx context.Context, credential string, eve
 		return ignored, err
 	}
 	next := item.Clone()
-	changing := &engine{item: &next, attempt: len(next.Attempts) - 1, definition: restored, stepBudget: coordinator.config.StepBudget, head: head}
+	changing := &engine{item: &next, attempt: len(next.Attempts) - 1, definition: subscription.definition, stepBudget: coordinator.config.StepBudget, head: head}
+	outcome := changed
 	if _, admitted := changing.request(stage, event.trigger(), event.revision, event.delivery); admitted {
 		changing.startNext()
 	} else {
-		changing.refuse(stage, event.trigger())
+		// The refusal records the occurrence in the save that hands off, so
+		// a retried or redelivered occurrence changes nothing more but the
+		// consumption of its label, which is retried now (V5 r1 D3).
+		changing.refuse(stage, event.trigger(), event.delivery)
+		outcome = refused
 	}
 	if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, next); err != nil {
 		if errors.Is(err, repository.ErrStale) {
@@ -289,7 +315,87 @@ func (coordinator *Coordinator) fire(ctx context.Context, credential string, eve
 		return ignored, fmt.Errorf("request Stage %s of Work Item %s: %w", stage.Name(), item.ID, err)
 	}
 	coordinator.logChange(ctx, item, next)
-	return changed, nil
+	return outcome, nil
+}
+
+// SubscribesTriggerCommand reports whether the Work Item's Workflow
+// subscribes the trigger command name on the Definition that a command
+// would be matched on now (V5 r1 D10), so that the collaboration intake
+// answers any other /omnigrex command as an invalid one (V5 r1 D11). An
+// Attempt that is completing subscribes the commands of its snapshot,
+// though they start nothing.
+func (coordinator *Coordinator) SubscribesTriggerCommand(ctx context.Context, workItemID, name string) (bool, error) {
+	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItemID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read Work Item %s: %w", workItemID, err)
+	}
+	reference, err := decodeSubject(item.Subject)
+	if err != nil {
+		return false, err
+	}
+	credential, err := coordinator.credential(ctx, reference.Repository)
+	if err != nil {
+		return false, err
+	}
+	_, found, err := coordinator.subscription(ctx, credential, item, definition.TriggerCommand, name)
+	return found, err
+}
+
+var _ webhook.TriggerCommands = (*Coordinator)(nil)
+
+// subscribed is the Stage and trigger that a human trigger occurrence
+// activates, of the Definition it is matched on.
+type subscribed struct {
+	definition definition.Definition
+	stage      definition.Stage
+	trigger    definition.Trigger
+	// set is the default branch's Definition set that a finished Attempt's
+	// subscription was matched on, which the new Attempt snapshots.
+	set *definition.Set
+}
+
+// subscription matches a human trigger occurrence of kind with value on the
+// Work Item's Definition (V5 r1 D10): an ACTIVE Attempt's own snapshot; for
+// a finished Attempt, in Human Handoff or COMPLETED, the Definition of the
+// Work Item's Workflow at the current default branch, the one a new Attempt
+// would snapshot, whose trigger must reactivate. A default branch whose
+// Definitions do not load, or that no longer defines the Workflow,
+// subscribes nothing.
+func (coordinator *Coordinator) subscription(ctx context.Context, credential string, item repository.WorkItem, kind, value string) (subscribed, bool, error) {
+	latest := item.Attempts[len(item.Attempts)-1]
+	if latest.State == repository.AttemptActive {
+		restored, err := coordinator.restore(ctx, latest.Definition)
+		if err != nil {
+			return subscribed{}, false, err
+		}
+		stage, trigger, found := restored.Triggered(kind, value)
+		return subscribed{definition: restored, stage: stage, trigger: trigger}, found, nil
+	}
+	reference, err := decodeSubject(item.Subject)
+	if err != nil {
+		return subscribed{}, false, err
+	}
+	set, err := coordinator.definitions.Load(ctx, credential, reference.Repository.Owner, reference.Repository.Name)
+	if errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA) {
+		coordinator.config.Logger.DebugContext(ctx, "a human trigger of a finished Attempt matched nothing: the default branch's Workflow Definitions do not load",
+			"work_item", item.ID, "kind", kind, "error", err)
+		return subscribed{}, false, nil
+	}
+	if err != nil {
+		return subscribed{}, false, fmt.Errorf("load the Workflow Definitions: %w", err)
+	}
+	loaded, found := set.Definition(item.Workflow)
+	if !found {
+		return subscribed{}, false, nil
+	}
+	stage, trigger, found := loaded.Triggered(kind, value)
+	if !found || !trigger.Reactivates {
+		return subscribed{}, false, nil
+	}
+	return subscribed{definition: loaded, stage: stage, trigger: trigger, set: &set}, true, nil
 }
 
 // actorHas reports whether the event's actor has at least the repository
@@ -306,6 +412,9 @@ func (coordinator *Coordinator) actorHas(ctx context.Context, credential string,
 // activation of the Work Item.
 func requested(item repository.WorkItem, occurrence string) bool {
 	for _, attempt := range item.Attempts {
+		if attempt.Handoff != nil && attempt.Handoff.Occurrence == occurrence {
+			return true
+		}
 		if slices.ContainsFunc(attempt.Activations, func(activation repository.Activation) bool { return activation.Occurrence == occurrence }) {
 			return true
 		}
@@ -323,12 +432,19 @@ func completing(item repository.WorkItem, attempt int) bool {
 
 // resumedStage is the Stage a resume of an Attempt in Human Handoff
 // restarts: the refused Stage of an exhausted budget (decision 6 of the V5
-// tests), and otherwise the Stage of the activation the Handoff names.
+// tests); otherwise the Stage of the activation the handoff interrupted
+// (V5 r1 D4); and, when none was active or queued, such as after the
+// Attempt's ending outcome, the Stage of the activation the Handoff names,
+// which owned the failed effect.
 func resumedStage(attempt repository.Attempt) string {
 	if attempt.Handoff.Stage != "" {
 		return attempt.Handoff.Stage
 	}
-	index := slices.IndexFunc(attempt.Activations, func(activation repository.Activation) bool { return activation.ID == attempt.Handoff.Activation })
+	named := attempt.Handoff.Interrupted
+	if named == "" {
+		named = attempt.Handoff.Activation
+	}
+	index := slices.IndexFunc(attempt.Activations, func(activation repository.Activation) bool { return activation.ID == named })
 	return attempt.Activations[index].Stage
 }
 
@@ -375,19 +491,24 @@ func (coordinator *Coordinator) queueHead(ctx context.Context, item repository.W
 // tests), and runs no workflow.started: its one activation of the Stage
 // starts at once, with a fresh budget (Q11), on the Change Proposal that
 // the Work Item's earlier work opened, which it adopts when no outcome
-// verified it yet. The Work Item's Participant
-// retention is cancelled first (V1p r2), and a Participant whose retained
-// state the platform collected retires, so its Agent Profile runs on a new
-// Participant with a fresh Agent Session (decision 8 of the V5 tests). A
+// verified it yet. Its first effect cancels the Work Item's Participant
+// retention (V1p r2, V5 r1 D7), so the cancellation takes effect only with
+// the Attempt that commits. A
 // default branch that cannot run the Stage consumes the label and reports
 // why on the Issue, as a binding that does not bind does.
-func (coordinator *Coordinator) newAttempt(ctx context.Context, credential string, event humanEvent, item repository.WorkItem, stageName string) (fired, error) {
-	set, err := coordinator.definitions.Load(ctx, credential, event.repository.Owner, event.repository.Name)
-	if errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA) {
-		return coordinator.refuseAttempt(ctx, credential, event, item, "the Workflow Definitions of the default branch do not load: "+err.Error())
-	}
-	if err != nil {
-		return ignored, fmt.Errorf("load the Workflow Definitions: %w", err)
+func (coordinator *Coordinator) newAttempt(ctx context.Context, credential string, event humanEvent, item repository.WorkItem, stageName string, matched *definition.Set) (fired, error) {
+	var set definition.Set
+	if matched != nil {
+		set = *matched
+	} else {
+		loaded, err := coordinator.definitions.Load(ctx, credential, event.repository.Owner, event.repository.Name)
+		if errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA) {
+			return coordinator.refuseAttempt(ctx, credential, event, item, "the Workflow Definitions of the default branch do not load: "+err.Error())
+		}
+		if err != nil {
+			return ignored, fmt.Errorf("load the Workflow Definitions: %w", err)
+		}
+		set = loaded
 	}
 	loaded, found := set.Definition(item.Workflow)
 	if !found {
@@ -414,20 +535,23 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, credential strin
 		return ignored, fmt.Errorf("store the Definition snapshot: %w", err)
 	}
 	next := item.Clone()
-	if coordinator.config.Retention != nil {
-		collected, err := coordinator.config.Retention.Reactivate(ctx, item.ID)
-		if err != nil {
-			return ignored, fmt.Errorf("reactivate the Participants of Work Item %s: %w", item.ID, err)
-		}
-		for index := range next.Participants {
-			if slices.Contains(collected, next.Participants[index].ID) {
-				next.Participants[index].Retired = true
-			}
-		}
-	}
 	if len(next.ChangeProposal) == 0 {
 		if next.ChangeProposal, err = coordinator.adoptChangeProposal(ctx, credential, next); err != nil {
 			return ignored, err
+		}
+	}
+	// A reactivation by a request whose revision is no longer the Change
+	// Proposal's head starts nothing, as a queued one is dropped at dequeue
+	// (Q15, V5 r1 D1).
+	if event.revision != "" {
+		head, err := coordinator.queueHead(ctx, next, true)
+		if err != nil {
+			return ignored, err
+		}
+		if head != "" && head != event.revision {
+			coordinator.config.Logger.InfoContext(ctx, "a reactivation by a stale revision started no Attempt",
+				"work_item", item.ID, "stage", stage.Name(), "revision", event.revision, "head", head)
+			return consumed, nil
 		}
 	}
 	number := len(next.Attempts) + 1
@@ -435,12 +559,17 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, credential strin
 	participant := participantFor(&next, stage.Profile())
 	next.Attempts = append(next.Attempts, repository.Attempt{
 		Number: number, Definition: snapshot.Hash, SourceCommit: snapshot.SourceCommit, State: repository.AttemptActive,
+		CompletedLabel: settings.CompletedLabel, HandoffLabel: settings.HumanHandoffLabel,
 		Activations: []repository.Activation{{
 			ID: id, Stage: stage.Name(), Trigger: event.trigger(), State: repository.ActivationPending,
 			Participant: participant.ID, TurnRequestID: id, Revision: event.revision, Occurrence: event.delivery,
 		}},
 	})
-	(&engine{item: &next, attempt: number - 1, definition: loaded, stepBudget: coordinator.config.StepBudget}).start(0)
+	starting := &engine{item: &next, attempt: number - 1, definition: loaded, stepBudget: coordinator.config.StepBudget}
+	if coordinator.config.Retention != nil {
+		starting.enqueue(id, listRetention, 0, effectReleaseRetention, "")
+	}
+	starting.start(0)
 	if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, next); err != nil {
 		if errors.Is(err, repository.ErrStale) {
 			return ignored, err

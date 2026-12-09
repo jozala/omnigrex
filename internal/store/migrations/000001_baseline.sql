@@ -932,6 +932,12 @@ CREATE TABLE public.coordinator_attempts (
     handoff_detail text,
     -- The Stage whose activation an exhausted budget refused, which a resume restarts (phase-two V5).
     handoff_stage text,
+    -- The activation the handoff interrupted, and the trigger occurrence a refused budget recorded (phase-two V5 r1).
+    handoff_interrupted text,
+    handoff_occurrence text,
+    -- The COMPLETED and Human Handoff labels of the settings the Attempt started with (phase-two V5 r1).
+    completed_label text,
+    handoff_label text,
     CONSTRAINT coordinator_attempts_pkey PRIMARY KEY (work_item_id, number),
     CONSTRAINT coordinator_attempts_work_item_fkey FOREIGN KEY (work_item_id) REFERENCES public.coordinator_work_items(id),
     CONSTRAINT coordinator_attempts_definition_fkey FOREIGN KEY (definition_hash) REFERENCES public.coordinator_definition_snapshots(hash),
@@ -940,6 +946,8 @@ CREATE TABLE public.coordinator_attempts (
     CONSTRAINT coordinator_attempts_state_check CHECK ((state = ANY (ARRAY['ACTIVE'::text, 'COMPLETED'::text, 'HUMAN_HANDOFF'::text]))),
     CONSTRAINT coordinator_attempts_handoff_check CHECK ((((state = 'HUMAN_HANDOFF'::text) = (handoff_cause IS NOT NULL)) AND ((handoff_cause IS NULL) = (handoff_activation_id IS NULL)) AND ((handoff_cause IS NULL) = (handoff_detail IS NULL)) AND ((handoff_cause IS NOT NULL) OR ((handoff_event_id IS NULL) AND (handoff_effect_id IS NULL))))),
     CONSTRAINT coordinator_attempts_handoff_stage_check CHECK (((handoff_stage IS NULL) OR ((handoff_stage <> ''::text) AND (handoff_cause = 'LIMIT_EXHAUSTED'::text)))),
+    CONSTRAINT coordinator_attempts_handoff_occurrence_check CHECK (((handoff_occurrence IS NULL) OR (handoff_cause = 'LIMIT_EXHAUSTED'::text))),
+    CONSTRAINT coordinator_attempts_handoff_interrupted_check CHECK (((handoff_interrupted IS NULL) OR (handoff_cause IS NOT NULL))),
     CONSTRAINT coordinator_attempts_handoff_cause_check CHECK (((handoff_cause IS NULL) OR (handoff_cause = ANY (ARRAY['LIMIT_EXHAUSTED'::text, 'EFFECT_FAILED'::text, 'NO_OUTCOME'::text, 'STEP_BUDGET_EXHAUSTED'::text, 'PROMPT_FAILED'::text, 'TURN_FAILED'::text, 'MUTATIONS_UNRECONCILED'::text]))))
 );
 
@@ -968,6 +976,10 @@ CREATE TABLE public.coordinator_activations (
     revision text,
     -- The Change Proposal head the activation's Turns work on, frozen with the Turn grant (phase-two V5).
     head text,
+    -- The Turn request whose first submission froze head (phase-two V5 r1).
+    head_request text,
+    -- An activation a handoff ended while its Turn was unfinished, until its result is consumed (phase-two V5 r1).
+    stopping boolean DEFAULT false NOT NULL,
     occurrence text,
     dropped text,
     CONSTRAINT coordinator_activations_pkey PRIMARY KEY (work_item_id, attempt_number, "position"),
@@ -981,7 +993,7 @@ CREATE TABLE public.coordinator_activations (
     CONSTRAINT coordinator_activations_state_check CHECK ((state = ANY (ARRAY['PENDING'::text, 'ACTIVE'::text, 'ENDED'::text]))),
     CONSTRAINT coordinator_activations_declaration_check CHECK ((((outcome IS NULL) AND (outcome_head IS NULL) AND (outcome_summary IS NULL) AND (outcome_operation IS NULL)) OR ((outcome <> ''::text) AND (outcome_summary <> ''::text) AND (outcome_operation <> ''::text)))),
     CONSTRAINT coordinator_activations_dropped_check CHECK (((dropped IS NULL) OR ((dropped = ANY (ARRAY['SUPERSEDED'::text, 'STALE_REVISION'::text])) AND (state = 'ENDED'::text) AND (capabilities IS NULL) AND (outcome IS NULL) AND (NOT settling)))),
-    CONSTRAINT coordinator_activations_grant_check CHECK (((review_watermark >= 0) AND (review_watermark_proposal >= 0) AND ((capabilities IS NOT NULL) OR ((review_watermark = 0) AND (review_watermark_proposal = 0) AND (head IS NULL)))))
+    CONSTRAINT coordinator_activations_grant_check CHECK (((review_watermark >= 0) AND (review_watermark_proposal >= 0) AND ((capabilities IS NOT NULL) OR ((review_watermark = 0) AND (review_watermark_proposal = 0) AND (head IS NULL) AND (head_request IS NULL)))))
 );
 
 -- One active activation per Work Item (Q15).

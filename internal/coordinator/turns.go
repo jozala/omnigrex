@@ -247,7 +247,7 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 			}
 		}
 	}
-	grant, head, err := coordinator.freezeGrant(ctx, credential, state.item.ID, turn, policy.MCPTools)
+	grant, head, err := coordinator.freezeGrant(ctx, credential, state.item.ID, state.activation.TurnRequestID, turn, policy.MCPTools)
 	if err != nil {
 		return err
 	}
@@ -284,11 +284,15 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 // Proposal, if it has one, whatever triggered the activation: the Change
 // Proposal and the greatest ID of a native review of it, so that only a
 // review submitted after the activation started is evidence of its
-// declaration (Q5). With them it records the Change Proposal head the
-// activation's Turns work on (V5): the revision its request carries, or
-// else the associated Change Proposal's head then, so that a Stage whose
-// trigger carries no revision still works on the Change Proposal.
-func (coordinator *Coordinator) freezeGrant(ctx context.Context, credential, workItem string, turn Turn, tools []string) ([]string, string, error) {
+// declaration (Q5). With every Turn request's first submission it records
+// the Change Proposal head the request works on (V5 r1 D6): for the
+// activation's first request the revision its request carries, and
+// otherwise the associated Change Proposal's head then, so a continuation
+// works on the head an earlier Turn of the activation pushed; a retried
+// submission of the same request reuses it. A Change Proposal that is no
+// longer open is worked on by no Turn: the submission fails for good,
+// which hands the Attempt off.
+func (coordinator *Coordinator) freezeGrant(ctx context.Context, credential, workItem, requestID string, turn Turn, tools []string) ([]string, string, error) {
 	for range staleRetries {
 		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
 		if err != nil {
@@ -298,14 +302,16 @@ func (coordinator *Coordinator) freezeGrant(ctx context.Context, credential, wor
 		if recorded == nil {
 			return nil, "", fmt.Errorf("work Item %s has no activation %s: %w", workItem, turn.Activation, repository.ErrNotFound)
 		}
-		if recorded.Capabilities != nil {
+		if recorded.Capabilities != nil && recorded.HeadRequest == requestID {
 			return slices.Clone(recorded.Capabilities), recorded.Head, nil
 		}
+		var association completestage.PullRequest
 		if len(item.ChangeProposal) != 0 {
-			association, err := completestage.DecodePullRequest(item.ChangeProposal)
-			if err != nil {
+			if association, err = completestage.DecodePullRequest(item.ChangeProposal); err != nil {
 				return nil, "", err
 			}
+		}
+		if recorded.Capabilities == nil && association.ID != 0 {
 			reviews, err := coordinator.config.GitHub.ListPullRequestReviews(ctx, credential, turn.Repository.Owner, turn.Repository.Name, int(association.Number))
 			if err != nil {
 				return nil, "", fmt.Errorf("read the Change Proposal's reviews: %w", err)
@@ -314,18 +320,27 @@ func (coordinator *Coordinator) freezeGrant(ctx context.Context, credential, wor
 			for _, review := range reviews {
 				recorded.ReviewWatermark = max(recorded.ReviewWatermark, review.ID)
 			}
-			recorded.Head = recorded.Revision
-			if recorded.Head == "" {
-				pullRequest, err := coordinator.changeProposal(ctx, credential, turn.Repository, association.ID, association.Number)
-				if errors.Is(err, errChangeProposalReplaced) {
-					return nil, "", fmt.Errorf("%w: %w", errPermanent, err)
-				} else if err != nil {
-					return nil, "", err
-				}
-				recorded.Head = pullRequest.Head.SHA
+		}
+		head := ""
+		if association.ID != 0 {
+			pullRequest, err := coordinator.changeProposal(ctx, credential, turn.Repository, association.ID, association.Number)
+			if errors.Is(err, errChangeProposalReplaced) {
+				return nil, "", fmt.Errorf("%w: %w", errPermanent, err)
+			} else if err != nil {
+				return nil, "", err
+			}
+			if pullRequest.State != "open" {
+				return nil, "", fmt.Errorf("%w: the Change Proposal, Pull Request #%d, is %s, so no Turn works on it", errPermanent, association.Number, pullRequest.State)
+			}
+			head = pullRequest.Head.SHA
+			if recorded.Capabilities == nil && recorded.Revision != "" {
+				head = recorded.Revision
 			}
 		}
-		recorded.Capabilities = append([]string{}, tools...)
+		if recorded.Capabilities == nil {
+			recorded.Capabilities = append([]string{}, tools...)
+		}
+		recorded.Head, recorded.HeadRequest = head, requestID
 		if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, item); errors.Is(err, repository.ErrStale) {
 			continue
 		} else if err != nil {
@@ -637,7 +652,11 @@ func (prompt prompt) renderHandoff(text *strings.Builder) {
 	if turn.Handoff == nil {
 		return
 	}
-	fmt.Fprintf(text, "\nThis Stage resumes Attempt %d of the Work Item, which moved to Human Handoff (%s): %s\n", turn.Handoff.Attempt, turn.Handoff.Cause, turn.Handoff.Detail)
+	// The detail is diagnostic text, which may quote what a person or a
+	// service wrote: it is quoted as reported text, as an event summary is,
+	// so none of it becomes a line or a control sequence of the prompt (V5
+	// r1 D8).
+	fmt.Fprintf(text, "\nThis Stage resumes Attempt %d of the Work Item, which moved to Human Handoff (%s) with the reported detail %q.\n", turn.Handoff.Attempt, turn.Handoff.Cause, turn.Handoff.Detail)
 	text.WriteString("Your Agent Session is new and holds none of that work; read the Issue and its comments to pick it up.\n")
 	if turn.ChangeProposal != nil && !slices.Contains(turn.Inputs, definition.InputChangeProposal) {
 		fmt.Fprintf(text, "The interrupted work left the Change Proposal: Pull Request #%d at head %s.\n", turn.ChangeProposal.Number, turn.ChangeProposal.Head)
@@ -808,17 +827,18 @@ type turnPorts struct {
 }
 
 var (
-	_ mcpgithub.PublicationReadPorts      = turnPorts{}
-	_ mcpgithub.SnapshotInstallationPorts = turnPorts{}
-	_ mcpgithub.ReviewHistoryPorts        = turnPorts{}
-	_ mcpgithub.ReplaySourcePorts         = turnPorts{}
-	_ completestage.ReviewPorts           = turnPorts{}
-	_ completestage.ClarificationPorts    = turnPorts{}
-	_ clarification.RequestPorts          = turnPorts{}
-	_ clarification.ResolutionPorts       = turnPorts{}
-	_ clarification.AssessmentPorts       = turnPorts{}
-	_ clarification.RecordPorts           = turnPorts{}
-	_ clarification.ArtifactPorts         = turnPorts{}
+	_ mcpgithub.PublicationReadPorts       = turnPorts{}
+	_ mcpgithub.SnapshotInstallationPorts  = turnPorts{}
+	_ mcpgithub.ReviewHistoryPorts         = turnPorts{}
+	_ mcpgithub.ReplaySourcePorts          = turnPorts{}
+	_ mcpgithub.TurnMutationAdmissionPorts = turnPorts{}
+	_ completestage.ReviewPorts            = turnPorts{}
+	_ completestage.ClarificationPorts     = turnPorts{}
+	_ clarification.RequestPorts           = turnPorts{}
+	_ clarification.ResolutionPorts        = turnPorts{}
+	_ clarification.AssessmentPorts        = turnPorts{}
+	_ clarification.RecordPorts            = turnPorts{}
+	_ clarification.ArtifactPorts          = turnPorts{}
 )
 
 func (ports turnPorts) Authority() execution.TurnAuthority { return ports.fence.Authority() }
@@ -963,6 +983,21 @@ func (ports turnPorts) AdmitReview(ctx context.Context) error {
 		return fenced
 	}
 	return &mcp.CallRejection{Message: message}
+}
+
+// AdmitTurnMutation refuses every new GitHub mutation of a Turn whose
+// activation no longer runs it: one that a Human Handoff or the Attempt's
+// completion ended, or that moved on to a later Turn request (V5 r1 D5).
+func (ports turnPorts) AdmitTurnMutation(ctx context.Context) error {
+	state, err := ports.activation(ctx)
+	if err != nil {
+		return err
+	}
+	if state.activation.State == repository.ActivationActive && state.activation.TurnRequestID == ports.requestID {
+		return nil
+	}
+	return &mcp.CallRejection{Message: "This Turn's activation has ended, so Omnigrex admits no further GitHub mutation of it: " +
+		"the Work Item moved to Human Handoff or its Attempt ended. Stop working and end the Turn."}
 }
 
 func (ports turnPorts) RecordProposedPublicationTip(ctx context.Context, mutationID, tip string) error {

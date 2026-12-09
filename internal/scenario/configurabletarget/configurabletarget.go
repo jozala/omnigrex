@@ -165,7 +165,7 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 		return nil, err
 	}
 	processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
-		Coordinator: built, Collaboration: Collaboration(platform.Repositories.Collaboration, platform.GitHub, platform.Credential),
+		Coordinator: built, Collaboration: collaborationOf(platform, built),
 		ClaimOwner:    "scenario-webhook-processor",
 		LeaseDuration: 10 * time.Minute, IdlePollInterval: time.Second, RetryDelay: time.Second,
 	})
@@ -181,6 +181,14 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 // Developer App's credential that credential mints.
 func Collaboration(store webhook.CollaborationStore, github *githubapi.APIClient, credential func(ctx context.Context, app string) (string, error)) *webhook.IssueCollaboration {
 	return &webhook.IssueCollaboration{Store: store, API: github, Credentials: developerCredentials(credential)}
+}
+
+// collaborationOf is the target's Collaboration with the coordinator's
+// trigger command subscriptions.
+func collaborationOf(platform Platform, built *coordinator.Coordinator) *webhook.IssueCollaboration {
+	collaboration := Collaboration(platform.Repositories.Collaboration, platform.GitHub, platform.Credential)
+	collaboration.Triggers = built
+	return collaboration
 }
 
 // developerCredentials mints the Developer App's credential of every

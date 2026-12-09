@@ -206,6 +206,7 @@ func (coordinator *Coordinator) bind(ctx context.Context, credential string, eve
 		ID: id, Subject: reference, Workflow: event.workflow,
 		Attempts: []repository.Attempt{{
 			Number: 1, Definition: snapshot.Hash, SourceCommit: snapshot.SourceCommit, State: repository.AttemptActive,
+			CompletedLabel: settings.CompletedLabel, HandoffLabel: settings.HumanHandoffLabel,
 			Activations: []repository.Activation{{
 				ID: activationID, Stage: stage.Name(), Trigger: definition.EventWorkflowStarted, State: repository.ActivationPending,
 				Participant: participant.ID, TurnRequestID: activationID,

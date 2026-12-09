@@ -92,6 +92,10 @@ func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution
 		if err != nil {
 			return "", err
 		}
+		if state.activation.Stopping && state.activation.TurnRequestID == requestID {
+			// The stopped Turn of a handed-off activation finished (V5 r1 D5).
+			return state.item.ID, coordinator.finishStopping(ctx, state.item.ID, requestID)
+		}
 		_, waiting := state.item.Waiting(state.activation.ID)
 		if state.activation.State != repository.ActivationActive || state.activation.TurnRequestID != requestID || waiting {
 			return state.item.ID, nil
@@ -120,14 +124,15 @@ func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution
 			}
 			continue
 		}
-		// A declaration's verified head is the Change Proposal's head when
-		// the next queued request is dequeued (Q15).
+		// A queued request's revision is checked against the live Change
+		// Proposal head when it is dequeued (Q15, V5 r1 D1), never against
+		// the head the declaration verified, which a human push may have
+		// replaced since: the declaration's own events carry that head.
+		// Only an outcome that neither waits nor ends the Attempt dequeues
+		// a request, so only it reads the head.
 		var head string
-		if declaration != nil {
-			head = declaration.Head
-		}
-		if head == "" {
-			if head, err = coordinator.queueHead(ctx, state.item, false); err != nil {
+		if declaration != nil && !declaration.Waits() && !declaration.EndsAttempt {
+			if head, err = coordinator.queueHead(ctx, state.item, declaration.Head != ""); err != nil {
 				return "", err
 			}
 		}
@@ -158,6 +163,11 @@ func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution
 // acknowledged, when the Session was still busy with it
 // (turnexecution.ErrSessionBusy), so a chained Turn of the same Participant
 // starts without waiting for its retry (V3 carry-over 4).
+//
+// A residual race remains: a worker that claimed the submission before this
+// runs and is told the Session is busy schedules its retry after
+// expedite read the effect, so that one retry still waits its delay. It
+// costs time, never correctness: the retry submits the same request.
 func (coordinator *Coordinator) expedite(ctx context.Context, workItem string) error {
 	for range staleRetries {
 		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)

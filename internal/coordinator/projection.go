@@ -147,15 +147,12 @@ func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item reposi
 		return err
 	}
 	issue := issueOf{coordinator: coordinator, credential: credential, reference: reference}
-	settings, err := coordinator.settings(ctx, credential, reference.Repository, attempt.SourceCommit)
+	completed, handoff, err := coordinator.attemptLabels(ctx, credential, reference.Repository, attempt)
 	if err != nil {
 		return err
 	}
-	managed := append(labelNames(restored.StatusLabels()), githubsettings.WaitingLabel, settings.CompletedLabel, settings.HumanHandoffLabel)
-	earlier, err := coordinator.earlierProjectedLabels(ctx, credential, reference.Repository, item.Attempts[:len(item.Attempts)-1])
-	if err != nil {
-		return err
-	}
+	managed := append(labelNames(restored.StatusLabels()), githubsettings.WaitingLabel, completed, handoff)
+	earlier := coordinator.earlierProjectedLabels(ctx, credential, reference.Repository, item.Attempts[:len(item.Attempts)-1])
 	named := labelNames(restored.Labels())
 	for _, label := range earlier {
 		_, current := managed.find(label)
@@ -166,9 +163,9 @@ func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item reposi
 	}
 	switch attempt.State {
 	case repository.AttemptCompleted:
-		desired = append(desired, settings.CompletedLabel)
+		desired = append(desired, completed)
 	case repository.AttemptHumanHandoff:
-		desired = append(desired, settings.HumanHandoffLabel)
+		desired = append(desired, handoff)
 	}
 	present, err := issue.labels(ctx)
 	if err != nil {
@@ -194,32 +191,49 @@ func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item reposi
 	return nil
 }
 
+// attemptLabels returns the COMPLETED and Human Handoff labels of an
+// Attempt: those recorded with it, or, for an Attempt that recorded none,
+// those of the GitHub settings at its commit.
+func (coordinator *Coordinator) attemptLabels(ctx context.Context, credential string, repository Repository, attempt repository.Attempt) (string, string, error) {
+	if attempt.CompletedLabel != "" && attempt.HandoffLabel != "" {
+		return attempt.CompletedLabel, attempt.HandoffLabel, nil
+	}
+	settings, err := coordinator.settings(ctx, credential, repository, attempt.SourceCommit)
+	if err != nil {
+		return "", "", err
+	}
+	return settings.CompletedLabel, settings.HumanHandoffLabel, nil
+}
+
 // earlierProjectedLabels returns the labels that earlier Attempts may have
-// projected, under the names of each Attempt's own snapshot and settings:
-// its Stage status labels and its COMPLETED and Human Handoff labels.
-func (coordinator *Coordinator) earlierProjectedLabels(ctx context.Context, credential string, repository Repository, attempts []repository.Attempt) (labelNames, error) {
+// projected, under the names of each Attempt's own snapshot and recorded
+// labels: its Stage status labels and its COMPLETED and Human Handoff
+// labels. An earlier Attempt whose labels cannot be read is skipped, so it
+// never blocks the projection of the latest one.
+func (coordinator *Coordinator) earlierProjectedLabels(ctx context.Context, credential string, repository Repository, attempts []repository.Attempt) labelNames {
 	var labels labelNames
 	add := func(label string) {
 		if _, found := labels.find(label); !found {
 			labels = append(labels, label)
 		}
 	}
-	seen := map[[2]string]bool{}
 	for _, attempt := range attempts {
-		if key := [2]string{attempt.Definition, attempt.SourceCommit}; !seen[key] {
-			seen[key] = true
-			restored, err := coordinator.restore(ctx, attempt.Definition)
-			if err != nil {
-				return nil, err
-			}
-			settings, err := coordinator.settings(ctx, credential, repository, attempt.SourceCommit)
-			if err != nil {
-				return nil, err
-			}
-			for _, label := range append(restored.StatusLabels(), settings.CompletedLabel, settings.HumanHandoffLabel) {
+		restored, err := coordinator.restore(ctx, attempt.Definition)
+		if err == nil {
+			for _, label := range restored.StatusLabels() {
 				add(label)
 			}
 		}
+		completed, handoff, labelsErr := coordinator.attemptLabels(ctx, credential, repository, attempt)
+		if err != nil || labelsErr != nil {
+			coordinator.config.Logger.WarnContext(ctx, "the labels an earlier Attempt projected were not read; the projection leaves them alone",
+				"attempt", attempt.Number, "error", errors.Join(err, labelsErr))
+			if labelsErr != nil {
+				continue
+			}
+		}
+		add(completed)
+		add(handoff)
 	}
-	return labels, nil
+	return labels
 }
