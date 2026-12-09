@@ -766,11 +766,14 @@ func (ports turnPorts) GetCollaborationRecord(ctx context.Context, workflowID, p
 }
 
 // ObserveClarification observes the clarification evidence of the Turn's
-// declaration in the Work Item's collaboration (Q18, decision 0062): the
-// requests of the Turn's activation, the rounds that its Participant asked
-// in this Turn or in an earlier Turn of the activation, each published or
-// not and answered or not by an accepted answer; and the human inputs
-// delivered to the Participant that it has not assessed, in delivery order.
+// declaration in the Work Item's collaboration (Q18, decisions 0055 and
+// 0062): the requests of the Turn's activation, the rounds that its
+// Participant asked in this Turn or in an earlier Turn of the activation,
+// each published or not and answered or not by an answer delivered to the
+// Participant; the human inputs accepted for the Participant and not yet
+// delivered to it, in acceptance order; and the inputs delivered to it that
+// it has not assessed, or whose latest assessment is uncertain, in delivery
+// order.
 func (ports turnPorts) ObserveClarification(ctx context.Context) (definition.ClarificationEvidence, error) {
 	coordinator, key := ports.coordinator, ports.fence.Authority().Key
 	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, ports.turn.WorkItem)
@@ -792,15 +795,24 @@ func (ports turnPorts) ObserveClarification(ctx context.Context) (definition.Cla
 		if round.ParticipantID != key.AssignmentID || !slices.Contains(turns, round.TurnID) {
 			continue
 		}
-		answered := slices.ContainsFunc(state.Inputs, func(input collaboration.Input) bool { return input.Kind == "answer" && input.RoundID == round.ID })
+		answered := slices.ContainsFunc(state.Inputs, func(input collaboration.Input) bool {
+			return input.Kind == "answer" && input.RoundID == round.ID && input.DeliveredTo != ""
+		})
 		evidence.Requests = append(evidence.Requests, definition.ClarificationRequest{Reference: round.Reference, Published: round.Published, Answered: answered})
 	}
 	for _, input := range state.Inputs {
-		if input.ParticipantID != key.AssignmentID || input.DeliveredTo == "" {
+		if input.ParticipantID != key.AssignmentID {
 			continue
 		}
-		if !slices.ContainsFunc(state.Assessments, func(assessment collaboration.Assessment) bool { return assessment.InputID == input.ID }) {
+		if input.DeliveredTo == "" {
+			evidence.Pending = append(evidence.Pending, input.Reference)
+			continue
+		}
+		switch assessment, assessed := state.LatestAssessment(input.ID); {
+		case !assessed:
 			evidence.Unassessed = append(evidence.Unassessed, input.Reference)
+		case assessment.Disposition == "uncertain":
+			evidence.Uncertain = append(evidence.Uncertain, input.Reference)
 		}
 	}
 	return evidence, nil

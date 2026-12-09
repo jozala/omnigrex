@@ -29,32 +29,44 @@ const (
 	firstEffectRetry = time.Minute
 	// maxDrainedEffects bounds the effects one drain runs.
 	maxDrainedEffects = 64
+	// maxResumed bounds the answered Work Items one run of the effect
+	// worker continues.
+	maxResumed = 16
 	// maxRecordedError bounds the cause an effect records.
 	maxRecordedError = 2000
 )
 
-// ProcessEffects continues at most one Work Item whose waiting activation
-// was answered, or else runs the effects of at most one Work Item whose next
-// effect is due, in queue order, and reports whether it found one. An
-// effect that fails is recorded with its retry, or FAILED once its retries
-// are exhausted, and is no error of the worker; only a repository failure
-// is.
+// ProcessEffects runs the effects of at most one Work Item whose next effect
+// is due, in queue order, and then continues at most maxResumed Work Items
+// whose waiting activation was answered, and reports whether it found any.
+// Every call makes progress on both, and a Work Item whose continuation
+// fails never holds up another's effects or continuation: the failure is
+// reported after the others ran. An effect that fails is recorded with its
+// retry, or FAILED once its retries are exhausted, and is no error of the
+// worker; only a repository failure is.
 func (coordinator *Coordinator) ProcessEffects(ctx context.Context) (bool, error) {
-	answered, err := coordinator.config.Repositories.WorkItems.Answered(ctx, 1)
-	if err != nil {
-		return false, err
-	}
-	if len(answered) != 0 {
-		if err := coordinator.resume(ctx, answered[0]); err != nil {
-			return true, err
-		}
-		return true, coordinator.drain(ctx, answered[0])
-	}
+	found := false
+	var failures []error
 	due, err := coordinator.config.Repositories.WorkItems.DueEffects(ctx, coordinator.config.Now(), 1)
-	if err != nil || len(due) == 0 {
-		return false, err
+	if err != nil {
+		failures = append(failures, err)
+	} else if len(due) != 0 {
+		found = true
+		failures = append(failures, coordinator.drain(ctx, due[0]))
 	}
-	return true, coordinator.drain(ctx, due[0])
+	answered, err := coordinator.config.Repositories.WorkItems.Answered(ctx, maxResumed)
+	if err != nil {
+		return found, errors.Join(append(failures, err)...)
+	}
+	for _, workItem := range answered {
+		found = true
+		if err := coordinator.resume(ctx, workItem); err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		failures = append(failures, coordinator.drain(ctx, workItem))
+	}
+	return found, errors.Join(failures...)
 }
 
 // drain runs the Work Item's due effects in queue order until one fails,

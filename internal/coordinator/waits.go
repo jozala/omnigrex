@@ -16,15 +16,18 @@ import (
 // whose submission queues after the projection that removes the waiting
 // label. The webhook intake admits the input; the effect worker and the
 // result consumption resume the activation, so an answer accepted while the
-// asking Turn still ran continues it as soon as the Turn settles. Resuming
-// an activation that waits for no admitted input changes nothing.
+// asking Turn still ran continues it as soon as the Turn settles. Only an
+// ACTIVE activation of the ACTIVE Attempt resumes (repository.WorkItem
+// Resumable); resuming a Work Item without one, or whose waiting activation
+// has no admitted input, changes nothing.
 func (coordinator *Coordinator) resume(ctx context.Context, workItem string) error {
 	for range staleRetries {
 		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
 		if err != nil {
 			return fmt.Errorf("read Work Item %s: %w", workItem, err)
 		}
-		if !slices.ContainsFunc(item.Waits, repository.Wait.Open) {
+		attempt, active := item.ActiveAttempt()
+		if !active || !slices.ContainsFunc(attempt.Activations, item.Resumable) {
 			return nil
 		}
 		state, err := coordinator.config.Repositories.Collaboration.Get(ctx, workItem)
@@ -32,28 +35,27 @@ func (coordinator *Coordinator) resume(ctx context.Context, workItem string) err
 			return fmt.Errorf("read the collaboration of Work Item %s: %w", workItem, err)
 		}
 		next := item.Clone()
+		attemptIndex := len(next.Attempts) - 1
 		resumed := false
-		for attemptIndex, attempt := range next.Attempts {
-			for index, activation := range attempt.Activations {
-				if _, waiting := next.Waiting(activation.ID); !waiting || activation.State != repository.ActivationActive {
-					continue
-				}
-				var answers []repository.Answer
-				for _, input := range state.Inputs {
-					if input.ParticipantID == activation.Participant && (input.DeliveredTo == "" || input.DeliveryPending) {
-						answers = append(answers, repository.Answer{Reference: input.Reference, Source: input.Source.ID})
-					}
-				}
-				if len(answers) == 0 {
-					continue
-				}
-				restored, err := coordinator.restore(ctx, attempt.Definition)
-				if err != nil {
-					return err
-				}
-				engine{item: &next, attempt: attemptIndex, definition: restored, stepBudget: coordinator.config.StepBudget}.resume(index, answers)
-				resumed = true
+		for index, activation := range attempt.Activations {
+			if !item.Resumable(activation) {
+				continue
 			}
+			var answers []repository.Answer
+			for _, input := range state.Inputs {
+				if input.ParticipantID == activation.Participant && (input.DeliveredTo == "" || input.DeliveryPending) {
+					answers = append(answers, repository.Answer{Reference: input.Reference, Source: input.Source.ID})
+				}
+			}
+			if len(answers) == 0 {
+				continue
+			}
+			restored, err := coordinator.restore(ctx, attempt.Definition)
+			if err != nil {
+				return err
+			}
+			engine{item: &next, attempt: attemptIndex, definition: restored, stepBudget: coordinator.config.StepBudget}.resume(index, answers)
+			resumed = true
 		}
 		if !resumed {
 			return nil

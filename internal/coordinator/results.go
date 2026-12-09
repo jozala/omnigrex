@@ -22,6 +22,13 @@ const resultConsumer = "configurable-coordinator"
 // the queued effects, which submit the next Stage's Turn, and only then
 // acknowledges the result. A consumption that fails releases the result,
 // with its cause, for a later retry; that is no error of the worker.
+//
+// The Turn's Agent Session has an unfinished Turn until its result is
+// consumed (turnexecution.ErrSessionBusy), so a continuation in the same
+// Session can only be submitted after the acknowledgment: human input
+// accepted while the Turn ran then continues the activation that began to
+// wait at once (decision 0055). The effect worker continues it as well if
+// this consumption stops after the acknowledgment.
 func (coordinator *Coordinator) ConsumeResult(ctx context.Context) (bool, error) {
 	delivery, claimed, err := coordinator.config.Results.ClaimResult(ctx, coordinator.config.Route, resultConsumer, resultLease)
 	if err != nil || !claimed {
@@ -41,14 +48,18 @@ func (coordinator *Coordinator) ConsumeResult(ctx context.Context) (bool, error)
 	if err := delivery.Acknowledge(ctx, turnexecution.ConsumptionReceipt{ID: "settled-" + requestID}); err != nil {
 		return true, fmt.Errorf("acknowledge the result of Turn request %s: %w", requestID, err)
 	}
-	return true, nil
+	workItem := workItemOfRequest(requestID)
+	if err := coordinator.resume(ctx, workItem); err != nil {
+		return true, err
+	}
+	return true, coordinator.drain(ctx, workItem)
 }
 
 // settle ends the activation of a published Turn result's request, or, when
 // the Turn declared an outcome that waits for a human answer, keeps the
-// activation waiting (decision 0055) and continues it at once if an answer
-// was already accepted; then it runs the Work Item's due effects. It is
-// idempotent: a settled request only runs the due effects again.
+// activation waiting (decision 0055); then it runs the Work Item's due
+// effects. It is idempotent: a settled request only runs the due effects
+// again.
 //
 // An activation can end without an outcome that ends the Attempt: its Turn
 // failed or declared nothing, or it declared an outcome without
@@ -99,9 +110,6 @@ func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution
 				coordinator.config.Logger.WarnContext(ctx, "an activation ended with no outcome; its Attempt runs no further Stage",
 					"work_item", item.ID, "activation", state.activation.ID, "turn_request", requestID, "cause", noOutcomeCause(result.Technical))
 			}
-		}
-		if err := coordinator.resume(ctx, state.item.ID); err != nil {
-			return err
 		}
 		return coordinator.drain(ctx, state.item.ID)
 	}
