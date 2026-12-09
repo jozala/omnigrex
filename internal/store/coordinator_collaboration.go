@@ -82,16 +82,23 @@ func (collaborations coordinatorCollaboration) Assess(ctx context.Context, fence
 
 // AdmitHumanInput admits one human input into the Work Item's collaboration
 // by its HumanInputRoute (repository.Collaboration), in one transaction that
-// first locks the Work Item, so no write of the Work Item interleaves: a Work
-// Item without an ACTIVE Attempt, or that does not exist, records nothing
-// and returns the zero Receipt. An accepted input advances the Work Item's
-// revision.
+// locks the collaboration and then the Work Item, so no write of either
+// interleaves: a Work Item without an ACTIVE Attempt, or that does not
+// exist, records nothing and returns the zero Receipt. An accepted input
+// advances the Work Item's revision. Every other writer that locks both
+// locks its Turn's rows first and never holds the Work Item while it waits
+// for the collaboration, so this order cannot deadlock with a fenced
+// declaration or a clarification record.
 func (collaborations coordinatorCollaboration) AdmitHumanInput(ctx context.Context, input webhook.HumanInput) (collaboration.Receipt, error) {
 	tx, err := collaborations.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return collaboration.Receipt{}, fmt.Errorf("begin human input admission: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	state, err := readCollaborationTx(ctx, tx, input.WorkItemID)
+	if err != nil {
+		return collaboration.Receipt{}, err
+	}
 	item, found, err := loadWorkItemTx(ctx, tx, input.WorkItemID, " FOR UPDATE")
 	if err != nil || !found {
 		return collaboration.Receipt{}, err
@@ -99,10 +106,6 @@ func (collaborations coordinatorCollaboration) AdmitHumanInput(ctx context.Conte
 	steering, admits := item.HumanInputRoute()
 	if !admits {
 		return collaboration.Receipt{}, nil
-	}
-	state, err := readCollaborationTx(ctx, tx, input.WorkItemID)
-	if err != nil {
-		return collaboration.Receipt{}, err
 	}
 	receipt, err := acceptHumanInputTx(ctx, tx, &state, input, collaboration.Admission{Active: true, ParticipantID: steering})
 	if err != nil {
