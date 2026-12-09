@@ -162,11 +162,22 @@ const (
 	// HandoffChecksTimedOut hands off a github_checks activation whose
 	// deadline passed when its Stage defines no timed_out outcome (Q10, Q12).
 	HandoffChecksTimedOut HandoffCause = "CHECKS_TIMED_OUT"
+	// HandoffChangeProposalChanged hands off a github_checks activation
+	// whose Change Proposal is no longer the one it started evaluating: it
+	// was replaced, closed, merged, or moved to another base repository, or
+	// its head or base branch changed (Q10, decision D1).
+	HandoffChangeProposalChanged HandoffCause = "CHANGE_PROPOSAL_CHANGED"
+	// HandoffChecksUnreadable hands off a github_checks activation whose
+	// checks the coordinator can never read: its Stage is missing from the
+	// Attempt's Definition snapshot, or the Work Item's Subject or Change
+	// Proposal reference does not decode (Q10).
+	HandoffChecksUnreadable HandoffCause = "CHECKS_UNREADABLE"
 )
 
 var handoffCauses = []HandoffCause{
 	HandoffLimitExhausted, HandoffEffectFailed, HandoffNoOutcome, HandoffStepBudgetExhausted,
 	HandoffPromptFailed, HandoffTurnFailed, HandoffMutationsUnreconciled, HandoffChecksTimedOut,
+	HandoffChangeProposalChanged, HandoffChecksUnreadable,
 }
 
 // MaxHandoffDetail bounds a Handoff's Detail, in characters.
@@ -244,14 +255,36 @@ type Activation struct {
 
 // ChecksEvaluation is the state of a github_checks activation (Q10): the
 // Change Proposal head it evaluates; when the evaluation of that head
-// started, which anchors the registration grace and restarts when the head
-// moves; the activation's absolute deadline, kept when the head moves; when
-// the next read of the checks is due; and until when a poll in progress
-// holds its claim. Started is never after Deadline, and the evaluation of
-// an ended activation never changes.
+// started, which anchors the registration grace and restarts when the head,
+// its base commit, or its test merge commit moves; the activation's absolute
+// deadline, kept when the head moves; when the next read of the checks is
+// due; and until when a poll in progress holds its claim. Started is never
+// after Deadline, and the evaluation of an ended activation never changes.
+//
+// The first read of the Change Proposal records its head and base branches,
+// HeadRef and BaseRef, which never change afterwards: every later read
+// verifies the Change Proposal against them. BaseSHA and TestMerge are the
+// base and test merge commits of the head's last verified mapping, "" before
+// one. RequiredFrozen reports that the evaluation froze the checks its base
+// branch requires, Required, at its first fully available read of them;
+// once frozen they never change.
 type ChecksEvaluation struct {
 	Head                                      string
+	HeadRef, BaseRef                          string
+	BaseSHA, TestMerge                        string
+	RequiredFrozen                            bool
+	Required                                  []RequiredCheck
 	Started, Deadline, NextPoll, ClaimedUntil time.Time
+}
+
+// RequiredCheck is one check that the Change Proposal's base branch required
+// when a checks evaluation froze them: the check run name or commit status
+// context, the GitHub App that must produce it, or 0 for any, the rule that
+// requires it, branch protection or a ruleset with its ID, and the source,
+// check run or commit status, the rule restricts it to, if any.
+type RequiredCheck struct {
+	Context, Source, SourceType string
+	AppID, RulesetID            int64
 }
 
 // PollDue reports whether the checks of an evaluation are due for a read at
@@ -704,6 +737,9 @@ func validateAttemptChange(before, after Attempt) error {
 		if (current.Checks == nil) != (previous.Checks == nil) {
 			return invalid("an activation's kind never changes")
 		}
+		if previous.Checks != nil && !keepsChecksRecord(*current.Checks, *previous.Checks) {
+			return invalid("a checks evaluation's recorded refs and frozen required checks never change")
+		}
 		if previous.State == ActivationEnded && !sameActivation(current, previous) {
 			return invalid("an ended activation never changes")
 		}
@@ -730,17 +766,30 @@ func sameActivation(left, right Activation) bool {
 		sameChecks(left.Checks, right.Checks)
 }
 
+// keepsChecksRecord reports whether current keeps what previous recorded once
+// for good: the refs of the Change Proposal and the frozen required checks.
+func keepsChecksRecord(current, previous ChecksEvaluation) bool {
+	if previous.HeadRef != "" && (current.HeadRef != previous.HeadRef || current.BaseRef != previous.BaseRef) {
+		return false
+	}
+	return !previous.RequiredFrozen || current.RequiredFrozen && slices.Equal(current.Required, previous.Required)
+}
+
 func sameChecks(left, right *ChecksEvaluation) bool {
 	if left == nil || right == nil {
 		return left == right
 	}
-	return left.Head == right.Head && left.Started.Equal(right.Started) && left.Deadline.Equal(right.Deadline) &&
+	return left.Head == right.Head && left.HeadRef == right.HeadRef && left.BaseRef == right.BaseRef &&
+		left.BaseSHA == right.BaseSHA && left.TestMerge == right.TestMerge &&
+		left.RequiredFrozen == right.RequiredFrozen && slices.Equal(left.Required, right.Required) &&
+		left.Started.Equal(right.Started) && left.Deadline.Equal(right.Deadline) &&
 		left.NextPoll.Equal(right.NextPoll) && left.ClaimedUntil.Equal(right.ClaimedUntil)
 }
 
 // validateChecks checks the evaluation state of a github_checks activation:
-// it runs no Turn, and it evaluates a head from a start not after its
-// deadline.
+// it runs no Turn, it evaluates a head from a start not after its deadline,
+// it records both refs of its Change Proposal or neither, and it holds
+// required checks only once it froze them.
 func validateChecks(activation Activation) error {
 	checks := activation.Checks
 	if checks == nil {
@@ -751,6 +800,12 @@ func validateChecks(activation Activation) error {
 	}
 	if checks.Head == "" || checks.Started.IsZero() || checks.Deadline.IsZero() || checks.Started.After(checks.Deadline) {
 		return invalid("a checks evaluation needs a head and a start not after its deadline")
+	}
+	if (checks.HeadRef == "") != (checks.BaseRef == "") {
+		return invalid("a checks evaluation records both refs of its Change Proposal or neither")
+	}
+	if !checks.RequiredFrozen && len(checks.Required) > 0 {
+		return invalid("a checks evaluation holds required checks only once it froze them")
 	}
 	return nil
 }
