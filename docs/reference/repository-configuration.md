@@ -112,7 +112,8 @@ A review or push trigger carries the Change Proposal revision it saw, the review
 A label or command trigger carries no revision and never provides `change_proposal`, and no human trigger provides `event`.
 Every Turn still works on the Work Item's Change Proposal: an activation's first Turn at the revision of its request, if any, and every other Turn at the head when the Turn was first submitted, so a continuation works on what an earlier Turn of the activation pushed.
 A Change Proposal that was closed or merged is worked on by no Turn: the Turn's submission moves the Work Item to Human Handoff with the cause `CHANGE_PROPOSAL_CHANGED`, as a CI gate does, and so does the submission of a Stage that takes `change_proposal` when the Work Item has none, except on a resume.
-A Turn of a Work Item whose Change Proposal no outcome recorded yet works on the one open Pull Request that the Developer App opened from the Work Item's branch with its marker, if there is one.
+A Turn of a Work Item whose Change Proposal no outcome recorded yet works on the one open Pull Request that the Developer App opened from the Work Item's branch with its marker, if there is one, at its head when the Turn was first submitted, and its prompt names that Pull Request.
+When such a Turn declares that it published the Pull Request, the Pull Request becomes the Work Item's Change Proposal with the head branch, base branch, and base repository that Omnigrex read when the Turn first adopted it, so a CI gate verifies it as it verifies one that `open_pr` opened, and a Pull Request retargeted after that read hands the gate off with the cause `CHANGE_PROPOSAL_CHANGED`.
 
 ### The activation queue
 
@@ -140,6 +141,7 @@ While the Turn that the handoff stopped is still finishing, `omnigrex:run` and a
 A new Attempt carries the Work Item's Change Proposal only while its Pull Request is open.
 When that Pull Request, or a Pull Request that the Developer App opened from the Work Item's branch with its marker, was merged, neither a resume nor a reactivating trigger starts an Attempt, whether the latest Attempt completed or moved to Human Handoff: Omnigrex consumes the label and explains on the Issue that the merged work needs a new Issue.
 When it was closed without being merged, the new Attempt works as when the Work Item has no Change Proposal, except that a reactivating review or push of that closed Pull Request starts nothing and Omnigrex explains on the Issue that it was closed.
+That explanation is posted once per closed Pull Request for its pushes and once for its reviews, however many of them arrive.
 A new Attempt also adopts the Change Proposal that the earlier work opened but no outcome verified yet, with the head branch, base branch, and base repository that a CI gate verifies it against.
 A Turn of a Work Item without a Change Proposal whose branch `omnigrex/issue-<number>` already exists, such as after its Pull Request was closed, works on that branch's head, and its prompt names the Pull Requests from it that were closed without being merged, so the agent can revert what should not be kept before it opens a new Change Proposal from the same branch.
 A resumed or reactivated Stage that takes the `change_proposal` input runs without it when the Work Item has no open Change Proposal and the Stage's Role can open one with `open_pr`; when the Role cannot, as a Reviewer cannot, the trigger starts nothing and Omnigrex explains on the Issue that no Change Proposal is open.

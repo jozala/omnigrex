@@ -75,6 +75,8 @@ A Human Handoff records the activation it interrupted, which a resume restarts, 
 A stop is not claimable while a submission of its activation holds an unexpired claim, on memory and PostgreSQL alike, and a cancellation that finds no request clears the stopping mark only once no submission can still be accepted.
 A new Attempt carries the association only while its Pull Request is open, refuses a resume or reactivation on merged work, an associated or a branch Pull Request whose list entry reports `merged_at`, and refuses a reactivating review or push of a closed association.
 A Turn without an association adopts the open marked Pull Request of the Work Item's branch, or else works on the branch head that it reads live at each launch.
+The adoption is frozen with the Turn request's head, and the adopted reference in the Turn intent carries the refs of the read that adopted it; the bound Pull Request's `complete_stage` evidence takes them through the coordinator's `BoundPorts`, so the association it records carries them as `open_pr`'s does.
+A refused reactivating review or push of a closed association is reported once per Pull Request and trigger kind, not once per delivery.
 Review and push triggers match only the Work Item's Change Proposal, the recorded association or else the Pull Request a resume would adopt, and a new Attempt's adopted association records the branches and base repository the CI gate verifies.
 A new Attempt that starts at a `github_checks` Stage holds no Participant and submits no Turn: its activation starts a fresh evaluation of the trigger's revision, or for a resume the live Change Proposal head.
 A Turn submission on a closed or merged Change Proposal hands the Attempt off with cause `CHANGE_PROPOSAL_CHANGED`.
