@@ -163,10 +163,14 @@ func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution
 // deployment's retry limit of the request it retries. A launch prerequisite
 // conflict, which a frozen-grant mismatch at launch is too, is TURN_FAILED
 // but never retried: the conflict is with existing state, so a retry would
-// fail the same way. Every other cause, PROMPT_FAILED included, is no
-// infrastructure failure.
+// fail the same way. So is a prompt that failed for a subscription
+// prerequisite (turnexecution.SubscriptionPromptFailure: an exhausted
+// quota, rejected credentials, or a configuration the subscription does
+// not allow), which nothing about the Turn changes. Every other cause,
+// PROMPT_FAILED included, is no infrastructure failure.
 func (coordinator *Coordinator) retries(technical turnexecution.TechnicalResult, requestID string) bool {
 	return classifyEnding(technical).cause == repository.HandoffTurnFailed && !technical.PrerequisiteConflict &&
+		!turnexecution.SubscriptionPromptFailure(technical.PromptError) &&
 		repository.Retries(requestID) < coordinator.config.InfrastructureRetryLimit
 }
 

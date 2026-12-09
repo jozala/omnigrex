@@ -51,7 +51,7 @@ Do not make Turn IDs, attempt UUIDs, fingerprints, or other correlation values s
 Recovery-owned interruptions may have no provider request observation, so follow their Turn and recovery logs instead of expecting a provider ID.
 A Turn that fails for an infrastructure cause is retried in the same Stage activation up to `OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT` times, 1 by default and at most 10, before its Work Item moves to Human Handoff with cause `TURN_FAILED`; a retry uses no Stage activation budget.
 Each retry logs the [coordinator warning](../observability/application.md) that names the retried Turn request, and its new Turn request records the one it retries, so the retried Turn's admitted mutations stay one operation lineage.
-Set the limit to 0 to hand off at the first infrastructure failure; prompt failures, prerequisite conflicts, and exhausted step budgets are never retried.
+Set the limit to 0 to hand off at the first infrastructure failure; prompt failures, subscription quota, authentication, and configuration failures, prerequisite conflicts, and exhausted step budgets are never retried.
 Use the existing [authentication recovery procedure](provider-authentication.md#recover-access) for credential problems.
 
 Raw response bodies, arbitrary exception text/stacks, prompts, completions, tool payloads, credentials, cookie/authorization headers, and URLs/query strings are never part of this schema.
