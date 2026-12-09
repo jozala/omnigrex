@@ -68,9 +68,10 @@ type Window struct{ Started, Deadline time.Time }
 
 // Evaluation is the verdict of one evaluation. AllSuccessful reports that
 // every selected result concluded success, not merely neutral or skipped.
-// Failing are the selected results that failed, in selection order, at most
-// MaxFailingChecks, each value sanitized, and Omitted counts the failed
-// selected results beyond them.
+// Failing are the selected checks that failed, in selection order, at most
+// MaxFailingChecks, each with its first failed result and each value
+// sanitized, and Omitted counts the failed selected checks beyond them. A
+// check counts once, however many of its results failed.
 type Evaluation struct {
 	Verdict       Verdict
 	AllSuccessful bool
@@ -160,7 +161,7 @@ func Evaluate(selection definition.CheckSelection, evidence Evidence, window Win
 	evaluation := Evaluation{Verdict: Waiting}
 	allSuccessful := len(inventory.Requirements) > 0
 	for _, required := range inventory.Requirements {
-		found := false
+		found, reported := false, false
 		for _, current := range targets {
 			for _, result := range current.results {
 				if result.Requirement != required {
@@ -194,11 +195,16 @@ func Evaluate(selection definition.CheckSelection, evidence Evidence, window Win
 				selectorKnown := available || required.Source != "" && required.Source != requirementObserved
 				if failure && selectorKnown && mappingKnown {
 					evaluation.Verdict = Failed
-					if len(evaluation.Failing) < MaxFailingChecks {
+					// A check counts once, however many of its results
+					// failed, on the head and on the test merge.
+					switch {
+					case reported:
+					case len(evaluation.Failing) < MaxFailingChecks:
 						evaluation.Failing = append(evaluation.Failing, failing(required, result, current.observation))
-					} else {
+					default:
 						evaluation.Omitted++
 					}
+					reported = true
 				}
 				if result.State != githubapi.CIMissing && result.State != githubapi.CITerminalSuccess {
 					allSuccessful = false
