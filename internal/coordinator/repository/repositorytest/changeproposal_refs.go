@@ -85,3 +85,37 @@ func runChangeProposalRefs(t *testing.T, binding Binding) {
 		})
 	}
 }
+
+// runChangeProposalReplacement is V4's nit N-a: the refs are immutable for
+// one Change Proposal only. A Save that associates another Change Proposal,
+// a different pull_request_id, records that one's own refs, as a resumed
+// Work Item does (V5); the same Pull Request with changed refs still fails.
+func runChangeProposalReplacement(t *testing.T, binding Binding) {
+	t.Run("SaveStoresAnotherChangeProposalWithItsOwnRefs", func(t *testing.T) {
+		repositories := binding.Open(t)
+		item := withAttempt(repositories, t, create(t, repositories, "work-item-1"), repository.AttemptActive)
+		item.ChangeProposal = changeProposalWithRefs(2, nil)
+		item = saved(t, repositories, item)
+		replaced := item.Clone()
+		another := changeProposalWithRefs(3, func(association map[string]any) {
+			association["head_ref"], association["base_ref"] = "omnigrex/issue-1-resumed", "release"
+		})
+		replaced.ChangeProposal = another
+		if _, err := repositories.WorkItems.Save(t.Context(), replaced); err != nil {
+			t.Fatalf("Save() of another Change Proposal with its own refs error = %v", err)
+		}
+		got, err := repositories.WorkItems.Get(t.Context(), item.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantChangeProposal(t, "Get()", got, another)
+
+		changed := got.Clone()
+		changed.ChangeProposal = changeProposalWithRefs(3, func(association map[string]any) {
+			association["head_ref"], association["base_ref"] = "omnigrex/issue-1-resumed", "main"
+		})
+		if _, err := repositories.WorkItems.Save(t.Context(), changed); !errors.Is(err, repository.ErrInvalid) {
+			t.Fatalf("Save() of the new Change Proposal with a changed base ref error = %v, want ErrInvalid", err)
+		}
+	})
+}
