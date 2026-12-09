@@ -413,6 +413,10 @@ func TestPiControlledWorkflow(t *testing.T) {
 		if _, found := item.Participant("reviewer"); found {
 			t.Fatalf("Participants = %+v after the failed build, want no Reviewer", item.Participants)
 		}
+		// The fake reports one build state for every head, and ci reads the
+		// repaired head as soon as the repair's published outcome activates
+		// it: the repaired head's build is pending until it passes below.
+		r.github.setCI("pending")
 		r.runTurn(t)
 		r.requireCompleted(t, repair)
 		r.requireStageOutcome(t, repair, "published", false)
@@ -514,10 +518,15 @@ type piWorkflowFixture struct {
 	// coordinator drives; developer is the Developer Turn it bound.
 	coordinated  bool
 	configurable *coordinator.Coordinator
-	webhooks     http.Handler
-	processor    *webhook.Processor
-	results      *observedResults
-	developer    *piGateTurn
+	// checksClock is how far the configurable coordinator's clock runs
+	// ahead of the fault clock: pollCI moves it past each checks poll
+	// without moving the clock of the MCP gateway, which must stay within
+	// the database-timed Turn lease it registers capabilities for.
+	checksClock atomic.Int64
+	webhooks    http.Handler
+	processor   *webhook.Processor
+	results     *observedResults
+	developer   *piGateTurn
 	// reviewer is the Reviewer Turn that the configurable coordinator
 	// requested when the development Stage's published outcome activated
 	// the review Stage (V2), in the main loop.

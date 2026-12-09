@@ -173,11 +173,12 @@ stages:
 `
 
 // pollCI lets the configurable coordinator read the checks again: it moves
-// the coordinator's clock past the next poll and runs its effect worker
-// until nothing is due.
+// the coordinator's own clock past the next poll and runs its effect worker
+// until nothing is due. The fault clock, which the MCP gateway shares,
+// stays put, or the next Turn's capabilities would outlive its lease.
 func (f *piWorkflowFixture) pollCI(t *testing.T) {
 	t.Helper()
-	f.fault.clockOffset.Add(int64(time.Minute))
+	f.checksClock.Add(int64(time.Minute))
 	for range 100 {
 		processed, err := f.configurable.ProcessEffects(f.ctx)
 		if err != nil {
@@ -298,7 +299,8 @@ func (f *piWorkflowFixture) composeConfigurable(t *testing.T, allowedPaths []str
 		Deliveries:     inbox, Sessions: f.database.CoordinatorSessions(f.runtime),
 		Turns: f.database.TurnRequests(), Results: f.results, Route: coordinator.ResultRoute,
 		Gateway: f.coordinator.Gateway(), Publications: f.database.PublicationTips(),
-		PathEnvironmentAllowlist: allowedPaths, RemoteBase: remote, Now: f.fault.now,
+		PathEnvironmentAllowlist: allowedPaths, RemoteBase: remote,
+		Now: func() time.Time { return f.fault.now().Add(time.Duration(f.checksClock.Load())) },
 	})
 	if err != nil {
 		t.Fatal(err)
