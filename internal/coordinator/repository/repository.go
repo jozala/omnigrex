@@ -253,14 +253,17 @@ type Activation struct {
 // request, and the declaration, as the activation recorded it. Continuation
 // is the activation's next Turn request, which an accepted answer started
 // with Answers, the human inputs delivered to it; "" while the activation
-// still waits. A Wait is append-only: it changes only once, when its
-// continuation starts.
+// still waits. Closed records that the wait ended without a continuation,
+// because its activation ended when its Attempt moved to Human Handoff
+// (Q12). A Wait is append-only: it changes only once, when its continuation
+// starts or it is closed.
 type Wait struct {
 	Activation                  string
 	TurnRequestID, AgentTurn    string
 	Outcome, Summary, Operation string
 	Continuation                string
 	Answers                     []Answer
+	Closed                      bool
 }
 
 // Answer is one accepted human input that ended a wait: its short reference
@@ -269,7 +272,7 @@ type Wait struct {
 type Answer struct{ Reference, Source string }
 
 // Open reports whether the activation still waits for the answer.
-func (wait Wait) Open() bool { return wait.Continuation == "" }
+func (wait Wait) Open() bool { return wait.Continuation == "" && !wait.Closed }
 
 // Waiting returns the open wait of an activation, if it waits.
 func (item WorkItem) Waiting(activation string) (Wait, bool) {
@@ -674,8 +677,11 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 			if wait, waiting := next.Waiting(activation.ID); waiting && (activation.State != ActivationActive || activation.Outcome != "" || activation.TurnRequestID != wait.TurnRequestID) {
 				return invalid("a waiting activation is active with the Turn request that began the wait and no declaration")
 			}
-			if latest, waited := next.latestWait(activation.ID); waited && !latest.Open() && activation.TurnRequestID != latest.Continuation {
+			if latest, waited := next.latestWait(activation.ID); waited && latest.Continuation != "" && activation.TurnRequestID != latest.Continuation {
 				return invalid("an activation whose wait ended runs the Turn request that continued it")
+			}
+			if latest, waited := next.latestWait(activation.ID); waited && latest.Closed && (activation.State != ActivationEnded || activation.TurnRequestID != latest.TurnRequestID) {
+				return invalid("an activation whose wait was closed ended with the Turn request that began the wait")
 			}
 			activationIDs[activation.ID] = true
 			if activation.TurnRequestID != "" {
@@ -868,9 +874,10 @@ func validateEvents(stored *WorkItem, next WorkItem) error {
 // began it with the declaration, whole; no two waits began in one Turn
 // request, no two continued with one, and no wait continues with the
 // request that began it, while a continuation may begin the activation's
-// next wait; an activation waits once at a time; and
-// waits are append-only, each changing only when its continuation starts
-// with the answers delivered to it.
+// next wait; an activation waits once at a time; a closed wait has neither
+// a continuation nor answers; and waits are append-only, each changing only
+// once: when its continuation starts with the answers delivered to it, or
+// when it is closed.
 func validateWaits(stored *WorkItem, next WorkItem) error {
 	activations := map[string]bool{}
 	for _, attempt := range next.Attempts {
@@ -887,6 +894,12 @@ func validateWaits(stored *WorkItem, next WorkItem) error {
 			return invalid("no two waits begin or continue in one Turn request, and no wait continues in the request that began it")
 		}
 		began[wait.TurnRequestID] = true
+		if wait.Closed {
+			if wait.Continuation != "" || len(wait.Answers) != 0 {
+				return invalid("a closed wait has neither a continuation nor answers")
+			}
+			continue
+		}
 		if wait.Open() {
 			if len(wait.Answers) != 0 || open[wait.Activation] {
 				return invalid("an activation waits once at a time, and an open wait has no answers")
@@ -911,8 +924,8 @@ func validateWaits(stored *WorkItem, next WorkItem) error {
 			after.Outcome != before.Outcome || after.Summary != before.Summary || after.Operation != before.Operation {
 			return invalid("a wait's Turn request and declaration never change")
 		}
-		if !before.Open() && (after.Continuation != before.Continuation || !slices.Equal(after.Answers, before.Answers)) {
-			return invalid("a continued wait never changes")
+		if !before.Open() && (after.Continuation != before.Continuation || !slices.Equal(after.Answers, before.Answers) || after.Closed != before.Closed) {
+			return invalid("a continued or closed wait never changes")
 		}
 	}
 	return nil

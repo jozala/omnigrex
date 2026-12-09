@@ -294,7 +294,8 @@ func (engine *engine) handOffExhausted() bool {
 }
 
 // handOff moves the active Attempt to Human Handoff with its record (Q12):
-// its pending and active activations end, so no Stage runs any more; the
+// its pending and active activations end, so no Stage runs any more, and
+// the open wait of a waiting one is closed, so no answer continues it; the
 // effects queued after the FAILED effect it names, if any, end SKIPPED;
 // the refused Stage's on_limit_exhausted hook, if any, then the Workflow's
 // on_handoff hook queue once, in order, on the activation it names (Q19);
@@ -305,6 +306,11 @@ func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition
 	attempt.State, attempt.Handoff = repository.AttemptHumanHandoff, &handoff
 	for position := range attempt.Activations {
 		attempt.Activations[position].State = repository.ActivationEnded
+		for index := range engine.item.Waits {
+			if wait := &engine.item.Waits[index]; wait.Activation == attempt.Activations[position].ID && wait.Open() {
+				wait.Closed = true
+			}
+		}
 	}
 	if failed := slices.IndexFunc(engine.item.Effects, func(effect repository.Effect) bool { return effect.ID == handoff.Effect }); handoff.Effect != "" && failed >= 0 {
 		for position := failed + 1; position < len(engine.item.Effects); position++ {

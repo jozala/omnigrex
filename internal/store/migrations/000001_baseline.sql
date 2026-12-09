@@ -1011,26 +1011,29 @@ CREATE TABLE public.coordinator_waits (
     outcome_operation text NOT NULL,
     continuation_turn_request_id text,
     answers jsonb,
+    closed boolean NOT NULL,
     CONSTRAINT coordinator_waits_pkey PRIMARY KEY (work_item_id, "position"),
     CONSTRAINT coordinator_waits_turn_request_key UNIQUE (work_item_id, turn_request_id),
     CONSTRAINT coordinator_waits_activation_fkey FOREIGN KEY (work_item_id, activation_id) REFERENCES public.coordinator_activations(work_item_id, id),
     CONSTRAINT coordinator_waits_position_check CHECK (("position" >= 0)),
     CONSTRAINT coordinator_waits_declaration_check CHECK (((turn_request_id <> ''::text) AND (agent_turn_id <> ''::text) AND (outcome <> ''::text) AND (outcome_summary <> ''::text) AND (outcome_operation <> ''::text))),
-    CONSTRAINT coordinator_waits_continuation_check CHECK ((((continuation_turn_request_id IS NULL) AND (answers IS NULL)) OR ((continuation_turn_request_id <> ''::text) AND (jsonb_typeof(answers) = 'array'::text))))
+    CONSTRAINT coordinator_waits_continuation_check CHECK ((((continuation_turn_request_id IS NULL) AND (answers IS NULL)) OR ((continuation_turn_request_id <> ''::text) AND (jsonb_typeof(answers) = 'array'::text)))),
+    CONSTRAINT coordinator_waits_closed_check CHECK (((NOT closed) OR (continuation_turn_request_id IS NULL)))
 );
 
-CREATE INDEX coordinator_waits_open_idx ON public.coordinator_waits USING btree (work_item_id) WHERE (continuation_turn_request_id IS NULL);
+CREATE INDEX coordinator_waits_open_idx ON public.coordinator_waits USING btree (work_item_id) WHERE ((continuation_turn_request_id IS NULL) AND (NOT closed));
 
 -- A wait is append-only: its declaration never changes, it is never deleted, and it changes
--- once, when its continuation starts with the answers delivered to it.
+-- once, when its continuation starts with the answers delivered to it or when a Human Handoff
+-- closes it.
 CREATE FUNCTION public.reject_coordinator_wait_change() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
-    IF TG_OP = 'DELETE' OR OLD.continuation_turn_request_id IS NOT NULL
+    IF TG_OP = 'DELETE' OR OLD.continuation_turn_request_id IS NOT NULL OR OLD.closed
         OR (NEW.work_item_id, NEW."position", NEW.activation_id, NEW.turn_request_id, NEW.agent_turn_id, NEW.outcome, NEW.outcome_summary, NEW.outcome_operation)
             IS DISTINCT FROM (OLD.work_item_id, OLD."position", OLD.activation_id, OLD.turn_request_id, OLD.agent_turn_id, OLD.outcome, OLD.outcome_summary, OLD.outcome_operation) THEN
-        RAISE EXCEPTION 'coordinator_waits records change only once, when their continuation starts';
+        RAISE EXCEPTION 'coordinator_waits records change only once, when their continuation starts or they are closed';
     END IF;
     RETURN NEW;
 END;

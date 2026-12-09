@@ -388,11 +388,11 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), $9, NULLIF($10, ''), NULLIF(
 		}
 	}
 	for position, wait := range next.Waits {
-		if position < knownWaits && stored.Waits[position].Continuation == wait.Continuation {
+		if position < knownWaits && stored.Waits[position].Continuation == wait.Continuation && stored.Waits[position].Closed == wait.Closed {
 			continue
 		}
 		var answers any
-		if !wait.Open() {
+		if wait.Continuation != "" {
 			encoded, err := json.Marshal(storedAnswers(wait.Answers))
 			if err != nil {
 				return err
@@ -402,13 +402,13 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), $9, NULLIF($10, ''), NULLIF(
 		if _, err := tx.Exec(ctx, `
 INSERT INTO coordinator_waits (
     work_item_id, "position", activation_id, turn_request_id, agent_turn_id, outcome, outcome_summary, outcome_operation,
-    continuation_turn_request_id, answers
+    continuation_turn_request_id, answers, closed
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), $10)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), $10, $11)
 ON CONFLICT (work_item_id, "position") DO UPDATE SET
-    continuation_turn_request_id = EXCLUDED.continuation_turn_request_id, answers = EXCLUDED.answers`,
+    continuation_turn_request_id = EXCLUDED.continuation_turn_request_id, answers = EXCLUDED.answers, closed = EXCLUDED.closed`,
 			next.ID, position, wait.Activation, wait.TurnRequestID, wait.AgentTurn, wait.Outcome, wait.Summary, wait.Operation,
-			wait.Continuation, answers); err != nil {
+			wait.Continuation, answers, wait.Closed); err != nil {
 			return fmt.Errorf("store wait %s of Work Item %s: %w", wait.TurnRequestID, next.ID, err)
 		}
 	}
@@ -573,7 +573,7 @@ func storedAnswers(answers []repository.Answer) []storedAnswer {
 
 func loadWaitsTx(ctx context.Context, tx pgx.Tx, id string) ([]repository.Wait, error) {
 	rows, err := tx.Query(ctx, `
-SELECT activation_id, turn_request_id, agent_turn_id, outcome, outcome_summary, outcome_operation, COALESCE(continuation_turn_request_id, ''), answers
+SELECT activation_id, turn_request_id, agent_turn_id, outcome, outcome_summary, outcome_operation, COALESCE(continuation_turn_request_id, ''), answers, closed
 FROM coordinator_waits WHERE work_item_id = $1 ORDER BY "position"`, id)
 	if err != nil {
 		return nil, fmt.Errorf("read the waits of Work Item %s: %w", id, err)
@@ -581,7 +581,7 @@ FROM coordinator_waits WHERE work_item_id = $1 ORDER BY "position"`, id)
 	waits, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (repository.Wait, error) {
 		var wait repository.Wait
 		var answers []byte
-		if err := row.Scan(&wait.Activation, &wait.TurnRequestID, &wait.AgentTurn, &wait.Outcome, &wait.Summary, &wait.Operation, &wait.Continuation, &answers); err != nil {
+		if err := row.Scan(&wait.Activation, &wait.TurnRequestID, &wait.AgentTurn, &wait.Outcome, &wait.Summary, &wait.Operation, &wait.Continuation, &answers, &wait.Closed); err != nil {
 			return repository.Wait{}, err
 		}
 		if answers != nil {
@@ -693,7 +693,7 @@ FROM coordinator_waits AS wait
 JOIN coordinator_activations AS activation ON activation.work_item_id = wait.work_item_id AND activation.id = wait.activation_id
 JOIN coordinator_attempts AS attempt ON attempt.work_item_id = activation.work_item_id AND attempt.number = activation.attempt_number
 JOIN work_item_collaboration AS collaboration ON collaboration.owner_kind = $1 AND collaboration.owner_id = wait.work_item_id
-WHERE wait.continuation_turn_request_id IS NULL
+WHERE wait.continuation_turn_request_id IS NULL AND NOT wait.closed
   AND activation.state = 'ACTIVE' AND attempt.state = 'ACTIVE'
   AND NOT EXISTS (SELECT 1 FROM coordinator_attempts AS later WHERE later.work_item_id = attempt.work_item_id AND later.number > attempt.number)
   AND jsonb_typeof(collaboration.state->'inputs') = 'array'
