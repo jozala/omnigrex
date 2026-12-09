@@ -636,23 +636,10 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, credential strin
 		return ignored, fmt.Errorf("store the Definition snapshot: %w", err)
 	}
 	next := item.Clone()
-	if len(next.ChangeProposal) != 0 {
-		carried, merged, err := coordinator.carriedChangeProposal(ctx, credential, next)
-		if err != nil {
-			return ignored, err
-		}
-		if merged != 0 {
-			return coordinator.refuseAttempt(ctx, credential, event, item, fmt.Sprintf(
-				"its Change Proposal, Pull Request #%d, was merged, so no Stage works on it again. Open a new Issue for further work.", merged))
-		}
-		if !carried {
-			next.ChangeProposal = nil
-		}
-	}
-	if len(next.ChangeProposal) == 0 {
-		if next.ChangeProposal, err = coordinator.adoptChangeProposal(ctx, credential, next); err != nil {
-			return ignored, err
-		}
+	if reason, err := coordinator.newAttemptChangeProposal(ctx, credential, event, &next, stage, set.CommitSHA()); err != nil {
+		return ignored, err
+	} else if reason != "" {
+		return coordinator.refuseAttempt(ctx, credential, event, item, reason)
 	}
 	// A reactivation by a request whose revision is no longer the Change
 	// Proposal's head starts nothing, as a queued one is dropped at dequeue
@@ -703,73 +690,135 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, credential strin
 	return changed, nil
 }
 
-// carriedChangeProposal reports whether a new Attempt carries the Work
-// Item's association (V5 r2 E5): it does while the Pull Request is open.
-// One that was closed without being merged, or replaced by another Pull
-// Request, is not carried, so the new Attempt adopts or opens a Change
-// Proposal as when the Work Item has none; one that was merged is returned
-// by number, and no new Attempt starts on it.
-func (coordinator *Coordinator) carriedChangeProposal(ctx context.Context, credential string, item repository.WorkItem) (bool, int64, error) {
+// carriedState is what became of the Pull Request of a Work Item's
+// association when a new Attempt starts (V5 r2 E5).
+type carriedState int
+
+const (
+	// carriedOpen is an open Pull Request, which the new Attempt carries.
+	carriedOpen carriedState = iota
+	// carriedClosed was closed without being merged.
+	carriedClosed
+	// carriedMerged was merged.
+	carriedMerged
+	// carriedReplaced no longer has the association's identity.
+	carriedReplaced
+)
+
+// carriedChangeProposal returns what became of the Pull Request of the Work
+// Item's association, and its number (V5 r2 E5): a new Attempt carries it
+// only while it is open.
+func (coordinator *Coordinator) carriedChangeProposal(ctx context.Context, credential string, item repository.WorkItem) (carriedState, int64, error) {
 	reference, err := decodeSubject(item.Subject)
 	if err != nil {
-		return false, 0, err
+		return 0, 0, err
 	}
 	association, err := completestage.DecodePullRequest(item.ChangeProposal)
 	if err != nil {
-		return false, 0, err
+		return 0, 0, err
 	}
 	pullRequest, err := coordinator.changeProposal(ctx, credential, reference.Repository, association.ID, association.Number)
 	switch {
 	case errors.Is(err, errChangeProposalReplaced):
-		return false, 0, nil
+		return carriedReplaced, association.Number, nil
 	case err != nil:
-		return false, 0, err
+		return 0, 0, err
 	case pullRequest.Merged:
-		return false, association.Number, nil
+		return carriedMerged, association.Number, nil
+	case pullRequest.State != "open":
+		return carriedClosed, association.Number, nil
 	}
-	return pullRequest.State == "open", 0, nil
+	return carriedOpen, association.Number, nil
+}
+
+// newAttemptChangeProposal settles the Change Proposal of a new Attempt
+// whose first activation runs stage (V5 r2 E5, r3 F2, F3, N2), on next, and
+// returns why the Attempt cannot start, if it cannot. The Attempt carries
+// the association while its Pull Request is open; without one it adopts the
+// one open Pull Request of the Work Item's branch that the Developer App
+// opened with the Work Item's marker. No Attempt starts on merged work: an
+// associated Pull Request, or one of the branch, that was merged. A review
+// or push that concerns an associated Pull Request that was closed starts
+// none either, and neither does a Stage that takes change_proposal and
+// whose Role cannot open a Pull Request, when none is open.
+func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, credential string, event humanEvent, next *repository.WorkItem, stage definition.Stage, commit string) (string, error) {
+	if len(next.ChangeProposal) != 0 {
+		state, number, err := coordinator.carriedChangeProposal(ctx, credential, *next)
+		if err != nil {
+			return "", err
+		}
+		switch state {
+		case carriedMerged:
+			return mergedRefusal(number), nil
+		case carriedClosed:
+			if event.revision != "" {
+				what := "push"
+				if event.kind == definition.TriggerReview {
+					what = "review"
+				}
+				return fmt.Sprintf("its Change Proposal, Pull Request #%d, was closed without being merged, so the %s starts no Stage on it. "+
+					"Reopen the Pull Request to work on it again.", number, what), nil
+			}
+			next.ChangeProposal = nil
+		case carriedReplaced:
+			next.ChangeProposal = nil
+		}
+	}
+	if len(next.ChangeProposal) == 0 {
+		reference, err := decodeSubject(next.Subject)
+		if err != nil {
+			return "", err
+		}
+		proposals, err := coordinator.branchProposals(ctx, credential, reference.Repository, reference.Issue.Number, next.ID)
+		if err != nil {
+			return "", err
+		}
+		switch {
+		case proposals.adoptable != nil:
+			if next.ChangeProposal, err = completestage.EncodePullRequest(*proposals.adoptable); err != nil {
+				return "", err
+			}
+		case len(proposals.merged) != 0:
+			return mergedRefusal(proposals.merged[len(proposals.merged)-1]), nil
+		}
+	}
+	if len(next.ChangeProposal) != 0 || stage.Kind() == stageKindChecks || !slices.Contains(stage.Inputs(), definition.InputChangeProposal) {
+		return "", nil
+	}
+	reference, err := decodeSubject(next.Subject)
+	if err != nil {
+		return "", err
+	}
+	_, policy, err := coordinator.profile(ctx, credential, reference.Repository, commit, stage.Profile())
+	if err != nil {
+		return "", err
+	}
+	if slices.Contains(policy.MCPTools, "open_pr") {
+		return "", nil
+	}
+	return fmt.Sprintf("the Work Item has no open Change Proposal for the Stage `%s`, whose Role `%s` cannot open one.", stage.Name(), policy.Role), nil
+}
+
+// mergedRefusal is why no new Attempt starts on merged work.
+func mergedRefusal(number int64) string {
+	return fmt.Sprintf("its Change Proposal, Pull Request #%d, was merged, so no Stage works on it again. Open a new Issue for further work.", number)
 }
 
 // adoptChangeProposal returns the association of the Change Proposal that
 // the Work Item's interrupted work opened without declaring an outcome that
-// verified it (Q20), so that the new Attempt works on it: the one open Pull
-// Request of the Work Item's branch that the Developer App opened with the
-// Work Item's Omnigrex marker. It is nil when there is none.
+// verified it (Q20): the one open Pull Request of the Work Item's branch
+// that the Developer App opened with the Work Item's Omnigrex marker
+// (branchProposals). It is nil when there is none.
 func (coordinator *Coordinator) adoptChangeProposal(ctx context.Context, credential string, item repository.WorkItem) (json.RawMessage, error) {
 	reference, err := decodeSubject(item.Subject)
 	if err != nil {
 		return nil, err
 	}
-	developer, err := coordinator.developerLogin(ctx)
-	if err != nil {
+	proposals, err := coordinator.branchProposals(ctx, credential, reference.Repository, reference.Issue.Number, item.ID)
+	if err != nil || proposals.adoptable == nil {
 		return nil, err
 	}
-	branch := branchPrefix + strconv.FormatInt(reference.Issue.Number, 10)
-	pullRequests, err := coordinator.config.GitHub.ListPullRequests(ctx, credential, reference.Repository.Owner, reference.Repository.Name, githubapi.ListPullRequestsRequest{Head: branch})
-	if err != nil {
-		return nil, fmt.Errorf("read the Pull Requests of the branch %s: %w", branch, err)
-	}
-	var adopted []completestage.PullRequest
-	for _, pullRequest := range pullRequests {
-		if pullRequest.State != "open" || !strings.EqualFold(pullRequest.User.Login, developer) || !slices.ContainsFunc(githubapi.ParseMarkers(pullRequest.Body), func(marker githubapi.Marker) bool {
-			return marker.WorkflowID == item.ID
-		}) {
-			continue
-		}
-		// The association records the branches and the base repository the
-		// CI gate verifies the Pull Request against, as open_pr's does (V4).
-		if base := pullRequest.Base.Repository; base == nil || base.ID != reference.Repository.ID || pullRequest.Head.Ref != branch || pullRequest.Base.Ref == "" {
-			continue
-		}
-		adopted = append(adopted, completestage.PullRequest{
-			ID: pullRequest.ID, Number: int64(pullRequest.Number),
-			HeadRef: pullRequest.Head.Ref, BaseRef: pullRequest.Base.Ref, BaseRepositoryID: pullRequest.Base.Repository.ID,
-		})
-	}
-	if len(adopted) != 1 {
-		return nil, nil
-	}
-	return completestage.EncodePullRequest(adopted[0])
+	return completestage.EncodePullRequest(*proposals.adoptable)
 }
 
 // participantFor returns the Participant of an Agent Profile that is not

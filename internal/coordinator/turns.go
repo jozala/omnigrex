@@ -396,14 +396,28 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, credential strin
 			return err
 		}
 		turn.ChangeProposal = &TurnChangeProposal{ID: association.ID, Number: association.Number, Head: revision}
+	} else if len(state.item.ChangeProposal) == 0 {
+		// A Turn of a Work Item without an association adopts the one open
+		// Pull Request that the Developer App opened from the Work Item's
+		// branch with its marker, at its head, so its scope and its prompt
+		// agree with what open_pr finds (V5 r3 N3).
+		proposals, err := coordinator.branchProposals(ctx, credential, turn.Repository, turn.Issue.Number, turn.WorkItem)
+		if err != nil {
+			return err
+		}
+		if adopted := proposals.adoptable; adopted != nil {
+			turn.ChangeProposal = &TurnChangeProposal{ID: adopted.ID, Number: adopted.Number, Head: proposals.head}
+		}
 	}
 	for _, input := range turn.Inputs {
 		switch {
 		case input == definition.InputChangeProposal && turn.ChangeProposal == nil && state.activation.Trigger != triggerResume:
 			// A resume, which no trigger of the Stage carries, restarts the
 			// Stage on the Work Item as it is: with no open Change Proposal,
-			// the Turn opens one (V5 r2 E5).
-			return fmt.Errorf("activation %s has no Change Proposal for its %s input", state.activation.ID, input)
+			// the Turn opens one (V5 r2 E5). Otherwise no retry provides
+			// the input, so the submission fails for good and the Attempt
+			// moves to Human Handoff (V5 r3 F3).
+			return changedProposalError{fmt.Sprintf("Activation %s has no open Change Proposal for its %s input.", state.activation.ID, input)}
 		case input == definition.InputEvent && turn.Event == nil:
 			return fmt.Errorf("activation %s has no triggering event for its %s input", state.activation.ID, input)
 		}
@@ -776,7 +790,9 @@ func (prompt prompt) renderInput(text *strings.Builder, input string) error {
 // without a Change Proposal works on when it exists (V5 r2 E5), and the
 // numbers of the Work Item's Pull Requests from it that the Developer App
 // opened and that were closed without being merged. It returns "" when the
-// branch does not exist.
+// branch does not exist. The head is read live at each Launch, so a Turn
+// works on the branch as it is when it starts, whoever pushed to it last;
+// a branch that was renamed is reported as such (V5 r3 N5).
 func (coordinator *Coordinator) existingBranch(ctx context.Context, credential string, turn Turn) (string, []int64, error) {
 	branch := turn.branch()
 	head, err := coordinator.config.GitHub.ResolveBranchHead(ctx, credential, turn.Repository.Owner, turn.Repository.Name, branch)
@@ -786,24 +802,11 @@ func (coordinator *Coordinator) existingBranch(ctx context.Context, credential s
 	if err != nil {
 		return "", nil, fmt.Errorf("read the branch %s: %w", branch, err)
 	}
-	developer, err := coordinator.developerLogin(ctx)
+	proposals, err := coordinator.branchProposals(ctx, credential, turn.Repository, turn.Issue.Number, turn.WorkItem)
 	if err != nil {
 		return "", nil, err
 	}
-	pullRequests, err := coordinator.config.GitHub.ListPullRequests(ctx, credential, turn.Repository.Owner, turn.Repository.Name, githubapi.ListPullRequestsRequest{Head: branch})
-	if err != nil {
-		return "", nil, fmt.Errorf("read the Pull Requests of the branch %s: %w", branch, err)
-	}
-	var closed []int64
-	for _, pullRequest := range pullRequests {
-		if pullRequest.State == "open" || pullRequest.Merged || !strings.EqualFold(pullRequest.User.Login, developer) ||
-			!slices.ContainsFunc(githubapi.ParseMarkers(pullRequest.Body), func(marker githubapi.Marker) bool { return marker.WorkflowID == turn.WorkItem }) {
-			continue
-		}
-		closed = append(closed, int64(pullRequest.Number))
-	}
-	slices.Sort(closed)
-	return head, closed, nil
+	return head, proposals.closed, nil
 }
 
 // hooks are the trusted hooks of one launch.
