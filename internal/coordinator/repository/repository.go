@@ -89,7 +89,8 @@ func ValidateSnapshot(snapshot DefinitionSnapshot) error {
 // interpreting, like Subject; nil before the Work Item has one. Only its
 // members head_ref, base_ref, and base_repository_id, the refs the
 // Change Proposal was published with (decision D2), are checked: once
-// recorded, they never change and are never dropped. Events are
+// recorded, they never change and are never dropped while the association
+// keeps its pull_request_id; another Change Proposal records its own. Events are
 // the events its Stages emitted, in emission order (plan section 3.4),
 // Effects its ordered effect queue (Q14), and Projection the job that
 // projects its state on the integration (Q19).
@@ -994,7 +995,9 @@ func jsonObject(content []byte) bool {
 var changeProposalRefs = []string{"head_ref", "base_ref", "base_repository_id"}
 
 // keepsChangeProposalRefs reports whether the association next keeps every
-// ref that the stored association recorded.
+// ref that the stored association recorded, when it names the same Change
+// Proposal, the same pull_request_id; an association of another Change
+// Proposal records its own refs.
 func keepsChangeProposalRefs(stored, next []byte) bool {
 	var recorded, kept map[string]json.RawMessage
 	if len(stored) == 0 || json.Unmarshal(stored, &recorded) != nil {
@@ -1002,6 +1005,9 @@ func keepsChangeProposalRefs(stored, next []byte) bool {
 	}
 	if len(next) != 0 && json.Unmarshal(next, &kept) != nil {
 		return false
+	}
+	if !sameOptionalJSON(recorded["pull_request_id"], kept["pull_request_id"]) {
+		return true
 	}
 	for _, member := range changeProposalRefs {
 		if value, found := recorded[member]; found && !sameOptionalJSON(value, kept[member]) {
