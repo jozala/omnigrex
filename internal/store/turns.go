@@ -992,8 +992,9 @@ type MutationReservationRejection struct{ Cause error }
 func (err *MutationReservationRejection) Error() string { return err.Cause.Error() }
 func (err *MutationReservationRejection) Unwrap() error { return err.Cause }
 
-// FindMutation returns the Turn's existing reservation of an operation, which
-// ReserveMutation would return, without admitting one.
+// FindMutation returns the existing reservation of an operation in the
+// Turn's operation lineage, which ReserveMutation would return, without
+// admitting one.
 func (store *Store) FindMutation(ctx context.Context, lease AgentTurnLease, toolName, operationID string) (MutationReservation, bool, error) {
 	var reservation MutationReservation
 	found := false
@@ -1009,6 +1010,36 @@ func (store *Store) FindMutation(ctx context.Context, lease AgentTurnLease, tool
 		return nil
 	})
 	return reservation, found, err
+}
+
+// AcknowledgeMutationReplay accepts the replay of a settled reservation that
+// a retried Turn of the lease's operation lineage made for the same
+// operation and request. Any other source is ErrMutationOperationConflict.
+// The acknowledgment records nothing: the replay returns the source's
+// recorded outcome and admits no effect.
+func (store *Store) AcknowledgeMutationReplay(ctx context.Context, lease AgentTurnLease, mutationID string, spec MutationSpec) error {
+	request, err := validateMutationSpec(spec)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrMutationOperationConflict, err)
+	}
+	spec.Request = request
+	return store.withLockedAgentTurnLease(ctx, lease, "acknowledge mutation replay", func(tx pgx.Tx, turn lockedTurn) error {
+		if !validUUID(mutationID) {
+			return ErrMutationOperationConflict
+		}
+		source, err := getMutationByOperation(ctx, tx, turn.ID, spec.ToolName, spec.OperationID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrMutationOperationConflict
+		}
+		if err != nil {
+			return err
+		}
+		if source.ID != mutationID || source.AgentTurnID == turn.ID || !sameMutationRequest(source, spec) ||
+			source.State != MutationSucceeded && source.State != MutationFailed {
+			return ErrMutationOperationConflict
+		}
+		return nil
+	})
 }
 
 // ReserveMutation allocates a stable operation and monotonic invocation before a side effect.
@@ -1027,7 +1058,14 @@ func (store *Store) ReserveMutation(ctx context.Context, lease AgentTurnLease, s
 	err = store.withLockedAgentTurnLease(ctx, lease, "reserve mutation", func(tx pgx.Tx, turn lockedTurn) error {
 		existing, err := getMutationByOperation(ctx, tx, turn.ID, spec.ToolName, spec.OperationID)
 		if err == nil {
-			if !sameMutationDefinition(existing, spec) {
+			// The Turn's own reservation replays under its exact definition;
+			// a retried Turn's reservation replays under the same request,
+			// whose metadata may observe a later head.
+			same := sameMutationRequest(existing, spec)
+			if existing.AgentTurnID == turn.ID {
+				same = sameMutationDefinition(existing, spec)
+			}
+			if !same {
 				return &MutationReservationRejection{Cause: ErrMutationOperationConflict}
 			}
 			reservation = existing
@@ -1801,10 +1839,22 @@ COALESCE(external_service, ''), COALESCE(external_resource_id, ''), COALESCE(exp
 result, COALESCE(last_error, ''), admitted_at, started_at, finished_at
 FROM tool_invocations`
 
+// getMutationByOperation returns the reservation of an operation in the
+// operation lineage of a Turn: the Turn itself and every Turn of the retries
+// it continues or that continue it. A lineage's Turns run one at a time and
+// each reserves an operation only after finding none, so an operation
+// identity has at most one reservation in a lineage.
 func getMutationByOperation(ctx context.Context, tx pgx.Tx, turnID, toolName, operationID string) (MutationReservation, error) {
 	return scanMutation(tx.QueryRow(ctx, mutationSelect+`
-WHERE agent_turn_id = $1 AND tool_name = $2 AND operation_id = $3 AND kind = 'MUTATION'`, turnID, toolName, operationID))
+WHERE agent_turn_id IN (`+operationLineageSQL+`) AND tool_name = $2 AND operation_id = $3 AND kind = 'MUTATION'`, turnID, toolName, operationID))
 }
+
+// operationLineageSQL selects the Turns of the operation lineage of Turn $1.
+const operationLineageSQL = `
+SELECT lineage.id FROM agent_turns AS self
+JOIN agent_turns AS lineage ON lineage.id = COALESCE(self.lineage_root_turn_id, self.id)
+    OR lineage.lineage_root_turn_id = COALESCE(self.lineage_root_turn_id, self.id)
+WHERE self.id = $1`
 
 func getMutationByID(ctx context.Context, tx pgx.Tx, mutationID string) (MutationReservation, error) {
 	return scanMutation(tx.QueryRow(ctx, mutationSelect+` WHERE id = $1`, mutationID))
@@ -1831,10 +1881,16 @@ func scanMutation(row rowScanner) (MutationReservation, error) {
 }
 
 func sameMutationDefinition(existing MutationReservation, spec MutationSpec) bool {
-	return existing.OperationID == spec.OperationID && existing.ToolName == spec.ToolName &&
-		bytes.Equal(mcpgithub.WithoutReservationSignature(existing.ToolName, existing.Request), mcpgithub.WithoutReservationSignature(spec.ToolName, spec.Request)) &&
+	return sameMutationRequest(existing, spec) &&
 		existing.ExternalService == spec.ExternalService && existing.ExternalResourceID == spec.ExternalResourceID &&
 		existing.ExpectedSHA == spec.ExpectedSHA
+}
+
+// sameMutationRequest reports whether spec requests the operation of
+// existing with the same canonical request.
+func sameMutationRequest(existing MutationReservation, spec MutationSpec) bool {
+	return existing.OperationID == spec.OperationID && existing.ToolName == spec.ToolName &&
+		bytes.Equal(mcpgithub.WithoutReservationSignature(existing.ToolName, existing.Request), mcpgithub.WithoutReservationSignature(spec.ToolName, spec.Request))
 }
 
 func validateMutationSpec(spec MutationSpec) (json.RawMessage, error) {
