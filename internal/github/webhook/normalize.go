@@ -71,17 +71,15 @@ type NormalizedEvent struct {
 	Push *Push `json:"push,omitempty"`
 }
 
-// Command is a trigger command and the comment that carries it; the
-// comment's author is the event's Sender.
+// Command is a trigger command; the author of the comment that carries it
+// is the event's Sender.
 type Command struct {
-	Name      string `json:"name"`
-	CommentID int64  `json:"comment_id"`
+	Name string `json:"name"`
 }
 
-// Push is the branch a push updated, with its previous and new heads.
+// Push is the branch a push updated, with its new head.
 type Push struct {
 	Branch string `json:"branch"`
-	Before string `json:"before"`
 	After  string `json:"after"`
 }
 
@@ -282,7 +280,7 @@ func Normalize(delivery Delivery) (Normalization, error) {
 		}
 		// The comment's author is the actor of its command.
 		payload.Sender = payload.Comment.User
-		command = &Command{Name: name, CommentID: payload.Comment.ID}
+		command = &Command{Name: name}
 	case "push":
 		if payload.Ref == nil || strings.TrimSpace(*payload.Ref) == "" {
 			return Normalization{}, malformed("push has no ref")
@@ -294,7 +292,7 @@ func Normalize(delivery Delivery) (Normalization, error) {
 		if strings.TrimSpace(branch) == "" || strings.TrimSpace(payload.After) == "" || payload.Sender == nil {
 			return Normalization{}, malformed("push to a branch has no branch, head, or sender identity")
 		}
-		push = &Push{Branch: branch, Before: payload.Before, After: payload.After}
+		push = &Push{Branch: branch, After: payload.After}
 	default:
 		return Normalization{Outcome: NormalizationIgnored}, nil
 	}
