@@ -244,8 +244,6 @@ func TestParseRejectsInvalidV3Constructs(t *testing.T) {
 			"  - omnigrex_event: work.handed-off\n"),
 		"an on_limit_exhausted event": v3Replace(t, reviewLoop, "      - github_comment: The review loop reached its limit.\n",
 			"      - omnigrex_event: review.limited\n"),
-		"an ignore_failure hook action (V7)": v3Replace(t, reviewLoop, "  - github_comment: A human needs to take over.\n",
-			"  - { github_comment: A human needs to take over., ignore_failure: true }\n"),
 	} {
 		_, err := definition.Parse(definitionX, []byte(content))
 		wantInvalid(t, name, err)

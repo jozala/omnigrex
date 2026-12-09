@@ -17,7 +17,7 @@ package definition_test
 //     omnigrex_event: <event name>, github_label_add: <label>,
 //     github_label_remove: <label>, or github_comment: <comment body>. The
 //     label and comment actions act on the Work Item's Issue. ignore_failure
-//     is V7's and rejected.
+//     is V7's (v7_test.go).
 //   - An outcome may have actions: a non-empty list of actions, run in order
 //     after the outcome's declaration is consumed (Q14).
 //   - An agent Stage may have on_start: a non-empty list of actions, run in
