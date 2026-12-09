@@ -457,7 +457,7 @@ func (coordinator *Coordinator) close(ctx context.Context, item *repository.Work
 	if _, active := item.ActiveAttempt(); active {
 		changed.cancel()
 	}
-	if _, live := liveRetention(*item); live || coordinator.config.Retention == nil || !provisioned(*item) {
+	if liveRetention(*item) || coordinator.config.Retention == nil || !provisioned(*item) {
 		return nil
 	}
 	closures := 0
@@ -482,19 +482,21 @@ func provisioned(item repository.WorkItem) bool {
 	})
 }
 
-// liveRetention returns the token of the Work Item's Participant retention
-// that a closure scheduled and no later Attempt cancelled, if any: the ID of
-// its retain_participants effect.
-func liveRetention(item repository.WorkItem) (string, bool) {
+// liveRetention reports whether a closure scheduled a Participant retention
+// of the Work Item that no later Attempt released. A release that the
+// closure of its Attempt skipped never took effect, so the retention it
+// would have released is still live (V7 r2 M14): a further closure
+// schedules no other retention beside it.
+func liveRetention(item repository.WorkItem) bool {
 	for index := len(item.Effects) - 1; index >= 0; index-- {
-		switch effect := item.Effects[index]; effect.Kind {
-		case effectReleaseRetention:
-			return "", false
-		case effectRetainParticipants:
-			return effect.ID, true
+		switch effect := item.Effects[index]; {
+		case effect.Kind == effectReleaseRetention && effect.State != repository.EffectSkipped:
+			return false
+		case effect.Kind == effectRetainParticipants:
+			return true
 		}
 	}
-	return "", false
+	return false
 }
 
 // participantOf is the Participant of a Work Item's Workflow for an Agent
