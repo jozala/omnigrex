@@ -93,6 +93,11 @@ func (adapter *IssueCollaboration) HandleCollaboration(ctx context.Context, clai
 	if json.Unmarshal(claim.Payload, &payload) != nil || payload.Action != claim.Action {
 		return true, ErrMalformedPayload
 	}
+	// A trigger command is the coordinator's (plan section 3.5), so it
+	// passes on to Normalize without a receipt or a reply.
+	if _, trigger := TriggerCommand(payload.Comment.Body); trigger {
+		return false, nil
+	}
 	command, recognized := ParseCollaborationCommand(claim.EventName, claim.Action, payload.Comment.Body)
 	if !recognized {
 		return true, nil

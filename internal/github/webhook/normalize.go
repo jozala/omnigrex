@@ -64,6 +64,25 @@ type NormalizedEvent struct {
 	// WorkflowBinding is set only for an issues.labeled delivery of a
 	// binding label.
 	WorkflowBinding *WorkflowBinding `json:"workflow_binding,omitempty"`
+	// Command is set for an issue_comment.created delivery whose first
+	// nonblank line is "/omnigrex <name>" with a trigger command name.
+	Command *Command `json:"command,omitempty"`
+	// Push is set for a push delivery to a branch.
+	Push *Push `json:"push,omitempty"`
+}
+
+// Command is a trigger command and the comment that carries it; the
+// comment's author is the event's Sender.
+type Command struct {
+	Name      string `json:"name"`
+	CommentID int64  `json:"comment_id"`
+}
+
+// Push is the branch a push updated, with its previous and new heads.
+type Push struct {
+	Branch string `json:"branch"`
+	Before string `json:"before"`
+	After  string `json:"after"`
 }
 
 // WorkflowBinding is the Workflow that a binding label names, verbatim; the
@@ -84,11 +103,28 @@ type Installation struct {
 	ID int64 `json:"id"`
 }
 
-// Actor is a GitHub user or App identity.
+// Actor is a GitHub user or App identity with its account type (User, Bot,
+// or Organization), so the coordinator ignores events that no User caused
+// (Q16).
 type Actor struct {
 	ID    int64  `json:"id"`
 	Login string `json:"login"`
+	Type  string `json:"type,omitempty"`
 }
+
+// account is the payload of a GitHub account.
+type account struct {
+	ID    int64  `json:"id"`
+	Login string `json:"login"`
+	Type  string `json:"type"`
+}
+
+func (payload account) actor() *Actor {
+	return &Actor{ID: payload.ID, Login: payload.Login, Type: payload.Type}
+}
+
+// deletedHead is the head GitHub reports for a deleted branch.
+const deletedHead = "0000000000000000000000000000000000000000"
 
 // Issue is a durable GitHub Issue identity.
 type Issue struct {
@@ -128,8 +164,11 @@ func Normalize(delivery Delivery) (Normalization, error) {
 		return Normalization{Outcome: NormalizationIgnored}, nil
 	}
 	var payload struct {
-		Before     string `json:"before"`
-		Action     string `json:"action"`
+		Before     string  `json:"before"`
+		After      string  `json:"after"`
+		Ref        *string `json:"ref"`
+		Deleted    bool    `json:"deleted"`
+		Action     string  `json:"action"`
 		Repository struct {
 			ID    int64  `json:"id"`
 			Name  string `json:"name"`
@@ -140,14 +179,17 @@ func Normalize(delivery Delivery) (Normalization, error) {
 		Installation *struct {
 			ID int64 `json:"id"`
 		} `json:"installation"`
-		Sender *struct {
-			ID    int64  `json:"id"`
-			Login string `json:"login"`
-		} `json:"sender"`
-		Issue *struct {
-			ID     int64 `json:"id"`
-			Number int64 `json:"number"`
+		Sender *account `json:"sender"`
+		Issue  *struct {
+			ID          int64           `json:"id"`
+			Number      int64           `json:"number"`
+			PullRequest json.RawMessage `json:"pull_request"`
 		} `json:"issue"`
+		Comment *struct {
+			ID   int64    `json:"id"`
+			Body string   `json:"body"`
+			User *account `json:"user"`
+		} `json:"comment"`
 		Label *struct {
 			Name string `json:"name"`
 		} `json:"label"`
@@ -166,14 +208,11 @@ func Normalize(delivery Delivery) (Normalization, error) {
 			} `json:"head"`
 		} `json:"pull_request"`
 		Review *struct {
-			ID       int64  `json:"id"`
-			NodeID   string `json:"node_id"`
-			State    string `json:"state"`
-			CommitID string `json:"commit_id"`
-			User     *struct {
-				ID    int64  `json:"id"`
-				Login string `json:"login"`
-			} `json:"user"`
+			ID       int64    `json:"id"`
+			NodeID   string   `json:"node_id"`
+			State    string   `json:"state"`
+			CommitID string   `json:"commit_id"`
+			User     *account `json:"user"`
 		} `json:"review"`
 	}
 	if err := json.Unmarshal(delivery.Payload, &payload); err != nil {
@@ -185,6 +224,8 @@ func Normalize(delivery Delivery) (Normalization, error) {
 	if (delivery.EventName == "issues" || delivery.EventName == "pull_request" || delivery.EventName == "pull_request_review") && strings.TrimSpace(delivery.Action) == "" {
 		return Normalization{}, malformed("%s event has no action", delivery.EventName)
 	}
+	var command *Command
+	var push *Push
 	switch delivery.EventName {
 	case "issues":
 		switch delivery.Action {
@@ -192,9 +233,8 @@ func Normalize(delivery Delivery) (Normalization, error) {
 			if payload.Label == nil || strings.TrimSpace(payload.Label.Name) == "" {
 				return Normalization{}, malformed("issues.labeled has no label identity")
 			}
-			if payload.Label.Name != "omnigrex:run" && payload.Label.Name != "omnigrex:plan" && !strings.HasPrefix(payload.Label.Name, WorkflowBindingLabelPrefix) {
-				return Normalization{Outcome: NormalizationIgnored}, nil
-			}
+			// Every added label may be a github_label trigger, which only
+			// the Work Item's Definition tells (plan section 3.5).
 		case "closed", "reopened":
 		default:
 			return Normalization{Outcome: NormalizationIgnored}, nil
@@ -223,6 +263,38 @@ func Normalize(delivery Delivery) (Normalization, error) {
 		if payload.Review.State != "approved" && payload.Review.State != "changes_requested" {
 			return Normalization{Outcome: NormalizationIgnored}, nil
 		}
+	case "issue_comment":
+		// A trigger command is a new comment on an Issue, not on a Pull
+		// Request (plan section 3.5).
+		if payload.Issue != nil && len(payload.Issue.PullRequest) != 0 && string(payload.Issue.PullRequest) != "null" {
+			return Normalization{Outcome: NormalizationIgnored}, nil
+		}
+		if payload.Comment == nil {
+			return Normalization{}, malformed("issue_comment.created has no comment")
+		}
+		name, isCommand := TriggerCommand(payload.Comment.Body)
+		if !isCommand {
+			return Normalization{Outcome: NormalizationIgnored}, nil
+		}
+		if payload.Issue == nil || payload.Issue.ID <= 0 || payload.Issue.Number <= 0 || payload.Comment.ID <= 0 ||
+			payload.Comment.User == nil || payload.Comment.User.ID <= 0 || strings.TrimSpace(payload.Comment.User.Login) == "" {
+			return Normalization{}, malformed("issue_comment.created trigger command has no complete Issue, comment, or author identity")
+		}
+		// The comment's author is the actor of its command.
+		payload.Sender = payload.Comment.User
+		command = &Command{Name: name, CommentID: payload.Comment.ID}
+	case "push":
+		if payload.Ref == nil || strings.TrimSpace(*payload.Ref) == "" {
+			return Normalization{}, malformed("push has no ref")
+		}
+		branch, isBranch := strings.CutPrefix(*payload.Ref, "refs/heads/")
+		if !isBranch || payload.Deleted || payload.After == deletedHead {
+			return Normalization{Outcome: NormalizationIgnored}, nil
+		}
+		if strings.TrimSpace(branch) == "" || strings.TrimSpace(payload.After) == "" || payload.Sender == nil {
+			return Normalization{}, malformed("push to a branch has no branch, head, or sender identity")
+		}
+		push = &Push{Branch: branch, Before: payload.Before, After: payload.After}
 	default:
 		return Normalization{Outcome: NormalizationIgnored}, nil
 	}
@@ -238,6 +310,8 @@ func Normalize(delivery Delivery) (Normalization, error) {
 		EventName:  delivery.EventName,
 		Action:     delivery.Action,
 		Repository: Repository{ID: payload.Repository.ID, Owner: payload.Repository.Owner.Login, Name: payload.Repository.Name},
+		Command:    command,
+		Push:       push,
 	}
 	if payload.Installation != nil {
 		if payload.Installation.ID <= 0 {
@@ -249,11 +323,11 @@ func Normalize(delivery Delivery) (Normalization, error) {
 		if payload.Sender.ID <= 0 || strings.TrimSpace(payload.Sender.Login) == "" {
 			return Normalization{}, malformed("invalid sender identity")
 		}
-		event.Sender = &Actor{ID: payload.Sender.ID, Login: payload.Sender.Login}
+		event.Sender = payload.Sender.actor()
 	}
 
 	switch delivery.EventName {
-	case "issues":
+	case "issues", "issue_comment":
 		if payload.Issue == nil || payload.Issue.ID <= 0 || payload.Issue.Number <= 0 {
 			return Normalization{}, malformed("issues.%s has no Issue identity", delivery.Action)
 		}
@@ -323,7 +397,7 @@ func Normalize(delivery Delivery) (Normalization, error) {
 			if payload.Review.User.ID <= 0 || strings.TrimSpace(payload.Review.User.Login) == "" {
 				return Normalization{}, malformed("invalid review user identity")
 			}
-			event.Review.User = &Actor{ID: payload.Review.User.ID, Login: payload.Review.User.Login}
+			event.Review.User = payload.Review.User.actor()
 		}
 	}
 	return Normalization{Outcome: NormalizationSupported, Event: event}, nil
@@ -337,6 +411,10 @@ func supportedEventAction(eventName, action string) bool {
 		return action == "opened" || action == "synchronize" || action == "labeled"
 	case "pull_request_review":
 		return action == "submitted"
+	case "issue_comment":
+		return action == "created"
+	case "push":
+		return action == ""
 	default:
 		return false
 	}

@@ -25,7 +25,7 @@ import (
 const (
 	intakeClaimToken = "323e4567-e89b-12d3-a456-426614174000"
 	runLabelPayload  = `{"action":"labeled","repository":{"id":9123,"name":"omnigrex","owner":{"login":"jozala"}},"issue":{"id":456,"number":12},"label":{"name":"omnigrex:run"}}`
-	pushPayload      = `{"repository":{"id":9123,"name":"omnigrex","owner":{"login":"jozala"}}}`
+	pushPayload      = `{"ref":"refs/tags/v1.0.0","repository":{"id":9123,"name":"omnigrex","owner":{"login":"jozala"}}}`
 )
 
 func TestProcessorHandsASupportedEventToTheCoordinatorWithItsCanonicalPayload(t *testing.T) {
