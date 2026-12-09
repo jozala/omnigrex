@@ -42,6 +42,8 @@ const (
 	KindCrash              Kind = "crash"
 	KindWorkerLost         Kind = "worker_lost"
 	KindExhaustStepBudget  Kind = "exhaust_step_budget"
+	KindReview             Kind = "review"
+	KindRetry              Kind = "retry"
 )
 
 // Intent is one portable step of a scripted Turn. Action is the action of
@@ -107,6 +109,17 @@ const DispositionChangedUnresolved = "changed-unresolved"
 func Declare(outcome, summary string) Intent {
 	return Intent{Kind: KindDeclare, Outcome: outcome, Summary: summary}
 }
+
+// Review submits the native review of the portable verdict outcome, such
+// as approved, with body, and goes on with the intents after it without
+// declaring the outcome.
+func Review(outcome, body string) Intent {
+	return Intent{Kind: KindReview, Outcome: outcome, Body: body}
+}
+
+// Retry sends the Turn's previous tool call again, with the same arguments
+// and operation identity, as an agent does after it lost the response.
+func Retry() Intent { return Intent{Kind: KindRetry} }
 
 // Hook runs action while the Turn is live, between the intents around it,
 // such as a human closing the Issue in the middle of a Turn. It binds to no
@@ -247,7 +260,7 @@ func (agent *Agent) Queue(profile string, intents []Intent) error {
 	for index, intent := range intents {
 		terminal := false
 		switch intent.Kind {
-		case KindComment, KindOpenChangeProposal, KindPublishChanges, KindAsk, KindAssessInput, KindDeclare:
+		case KindComment, KindOpenChangeProposal, KindPublishChanges, KindAsk, KindAssessInput, KindDeclare, KindReview, KindRetry:
 		case KindHook:
 			if intent.Action == nil {
 				return errors.New("scriptedagent: a hook needs an action")

@@ -118,6 +118,8 @@ type Adapter struct {
 
 	mutex      sync.Mutex
 	operations int
+	// last is the latest call bound, which Retry sends again.
+	last scriptedagent.ToolCall
 }
 
 // NewAdapter composes the configurable coordinator over platform with the
@@ -307,6 +309,19 @@ func (adapter *Adapter) Intents() scriptedagent.Binding {
 			return []scriptedagent.ToolCall{adapter.call(mcp.ToolRequestClarification, map[string]any{"questions": questions})}, nil
 		case scriptedagent.KindAssessInput:
 			return adapter.assess(turn.Prompt, intent.Body, intent.Disposition)
+		case scriptedagent.KindReview:
+			event, verdict := reviewEvents[intent.Outcome]
+			if !verdict {
+				return nil, fmt.Errorf("no review verdict for outcome %q", intent.Outcome)
+			}
+			return []scriptedagent.ToolCall{adapter.call(mcp.ToolSubmitReview, map[string]any{"event": event, "body": intent.Body})}, nil
+		case scriptedagent.KindRetry:
+			adapter.mutex.Lock()
+			defer adapter.mutex.Unlock()
+			if adapter.last.Name == "" {
+				return nil, errors.New("no previous call to retry")
+			}
+			return []scriptedagent.ToolCall{adapter.last}, nil
 		case scriptedagent.KindDeclare:
 			return []scriptedagent.ToolCall{adapter.call(completestage.ToolName, map[string]any{"outcome": intent.Outcome, "summary": intent.Summary})}, nil
 		default:
@@ -366,7 +381,11 @@ func (adapter *Adapter) call(tool string, arguments map[string]any) scriptedagen
 	operation := fmt.Sprintf("scenario-operation-%d", adapter.operations)
 	adapter.mutex.Unlock()
 	arguments["operation_id"] = operation
-	return scriptedagent.ToolCall{Name: tool, Arguments: arguments}
+	call := scriptedagent.ToolCall{Name: tool, Arguments: arguments}
+	adapter.mutex.Lock()
+	adapter.last = call
+	adapter.mutex.Unlock()
+	return call
 }
 
 // sessions provisions each Agent Session once on the memory platform with
