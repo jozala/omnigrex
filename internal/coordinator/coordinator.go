@@ -63,6 +63,7 @@ const (
 // GitHub is the GitHub API the coordinator reads and mutates through.
 type GitHub interface {
 	definition.Source
+	CIObserver
 	ResolveDefaultBranch(ctx context.Context, credential, owner, repository string) (githubapi.DefaultBranch, error)
 	CanDecideWorkItem(ctx context.Context, credential, owner, repository, login string, actorID int64) (bool, error)
 	// RepositoryRole is the current repository role of the exact actor, from

@@ -190,10 +190,11 @@ var reviewCalls = []scriptedagent.Call{
 	{Profile: baseline.Reviewer, Tool: "complete_stage", Status: scriptedagent.Succeeded},
 }
 
-// TestV2Baseline plays review-approve on every target: V2's specified
-// transcript, with the order of label changes within a run of label changes
-// free (DIVERGENCES entry 6), and the legacy golden under the reviewed V2
-// scope rules of v2_parity_test.go.
+// TestV2Baseline plays review-approve with V2's Workflow on every target:
+// V2's specified transcript, with the order of label changes within a run
+// of label changes free (DIVERGENCES entry 6). Its comparison with the
+// legacy golden is V4's (TestV4Baseline), whose CI gate reproduces the
+// legacy CI ordering.
 func TestV2Baseline(t *testing.T) {
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run := scenario.Play(t, v2BaselineScenario(t, "review-approve"), observedOn(t, target))
@@ -201,7 +202,6 @@ func TestV2Baseline(t *testing.T) {
 			t.Errorf("transcript, label changes canonical:\n%s\nwant:\n%s", got, want)
 		}
 		wantCalls(t, run, append(slices.Clone(proposalCalls), reviewCalls...)...)
-		compareReviewApproveWithLegacyGolden(t, run.Transcript())
 	})
 }
 

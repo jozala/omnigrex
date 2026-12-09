@@ -948,7 +948,7 @@ CREATE TABLE public.coordinator_attempts (
     CONSTRAINT coordinator_attempts_handoff_stage_check CHECK (((handoff_stage IS NULL) OR ((handoff_stage <> ''::text) AND (handoff_cause = 'LIMIT_EXHAUSTED'::text)))),
     CONSTRAINT coordinator_attempts_handoff_occurrence_check CHECK (((handoff_occurrence IS NULL) OR (handoff_cause = 'LIMIT_EXHAUSTED'::text))),
     CONSTRAINT coordinator_attempts_handoff_interrupted_check CHECK (((handoff_interrupted IS NULL) OR (handoff_cause IS NOT NULL))),
-    CONSTRAINT coordinator_attempts_handoff_cause_check CHECK (((handoff_cause IS NULL) OR (handoff_cause = ANY (ARRAY['LIMIT_EXHAUSTED'::text, 'EFFECT_FAILED'::text, 'NO_OUTCOME'::text, 'STEP_BUDGET_EXHAUSTED'::text, 'PROMPT_FAILED'::text, 'TURN_FAILED'::text, 'MUTATIONS_UNRECONCILED'::text]))))
+    CONSTRAINT coordinator_attempts_handoff_cause_check CHECK (((handoff_cause IS NULL) OR (handoff_cause = ANY (ARRAY['LIMIT_EXHAUSTED'::text, 'EFFECT_FAILED'::text, 'NO_OUTCOME'::text, 'STEP_BUDGET_EXHAUSTED'::text, 'PROMPT_FAILED'::text, 'TURN_FAILED'::text, 'MUTATIONS_UNRECONCILED'::text, 'CHECKS_TIMED_OUT'::text, 'CHANGE_PROPOSAL_CHANGED'::text, 'CHECKS_UNREADABLE'::text]))))
 );
 
 CREATE TABLE public.coordinator_activations (
@@ -982,6 +982,19 @@ CREATE TABLE public.coordinator_activations (
     stopping boolean DEFAULT false NOT NULL,
     occurrence text,
     dropped text,
+    -- The evaluation state of a github_checks activation, which runs no Turn (phase-two V4, Q10): the
+    -- head it evaluates, when that evaluation started, its kept deadline, its next poll, and the claim of
+    -- a poll in progress, NULL when none is set; such an activation never settles. The base and test merge commits of the head's last verified
+    -- mapping, and the required checks it froze as a JSON array, NULL until recorded. All are NULL for an activation of an
+    -- agent Stage.
+    checks_head text,
+    checks_started timestamp with time zone,
+    checks_deadline timestamp with time zone,
+    checks_next_poll timestamp with time zone,
+    checks_claimed_until timestamp with time zone,
+    checks_base_sha text,
+    checks_test_merge text,
+    checks_required jsonb,
     CONSTRAINT coordinator_activations_pkey PRIMARY KEY (work_item_id, attempt_number, "position"),
     CONSTRAINT coordinator_activations_id_key UNIQUE (work_item_id, id),
     CONSTRAINT coordinator_activations_turn_request_key UNIQUE (work_item_id, turn_request_id),
@@ -993,8 +1006,13 @@ CREATE TABLE public.coordinator_activations (
     CONSTRAINT coordinator_activations_state_check CHECK ((state = ANY (ARRAY['PENDING'::text, 'ACTIVE'::text, 'ENDED'::text]))),
     CONSTRAINT coordinator_activations_declaration_check CHECK ((((outcome IS NULL) AND (outcome_head IS NULL) AND (outcome_summary IS NULL) AND (outcome_operation IS NULL)) OR ((outcome <> ''::text) AND (outcome_summary <> ''::text) AND (outcome_operation <> ''::text)))),
     CONSTRAINT coordinator_activations_dropped_check CHECK (((dropped IS NULL) OR ((dropped = ANY (ARRAY['SUPERSEDED'::text, 'STALE_REVISION'::text])) AND (state = 'ENDED'::text) AND (capabilities IS NULL) AND (outcome IS NULL) AND (NOT settling)))),
-    CONSTRAINT coordinator_activations_grant_check CHECK (((review_watermark >= 0) AND (review_watermark_proposal >= 0) AND ((capabilities IS NOT NULL) OR ((review_watermark = 0) AND (review_watermark_proposal = 0) AND (head IS NULL) AND (head_request IS NULL)))))
+    CONSTRAINT coordinator_activations_grant_check CHECK (((review_watermark >= 0) AND (review_watermark_proposal >= 0) AND ((capabilities IS NOT NULL) OR ((review_watermark = 0) AND (review_watermark_proposal = 0) AND (head IS NULL) AND (head_request IS NULL))))),
+    CONSTRAINT coordinator_activations_checks_check CHECK ((((checks_head IS NULL) AND (checks_started IS NULL) AND (checks_deadline IS NULL) AND (checks_next_poll IS NULL) AND (checks_claimed_until IS NULL) AND (checks_base_sha IS NULL) AND (checks_test_merge IS NULL) AND (checks_required IS NULL)) OR ((checks_head <> ''::text) AND (checks_started IS NOT NULL) AND (checks_deadline IS NOT NULL) AND (checks_started <= checks_deadline) AND (participant_id IS NULL) AND (turn_request_id IS NULL) AND (capabilities IS NULL) AND (NOT settling)))),
+    CONSTRAINT coordinator_activations_checks_required_check CHECK (((checks_required IS NULL) OR (jsonb_typeof(checks_required) = 'array'::text)))
 );
+
+-- The due checks polls of active github_checks activations (phase-two V4).
+CREATE INDEX coordinator_activations_checks_poll_idx ON public.coordinator_activations USING btree (checks_next_poll) WHERE ((state = 'ACTIVE'::text) AND (checks_head IS NOT NULL));
 
 -- One active activation per Work Item (Q15).
 CREATE UNIQUE INDEX coordinator_activations_one_active_idx ON public.coordinator_activations USING btree (work_item_id) WHERE (state = 'ACTIVE'::text);

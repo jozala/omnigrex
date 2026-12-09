@@ -63,6 +63,9 @@ type engine struct {
 	// stepBudget is the operator's step budget fallback of the Turns that
 	// the change requests.
 	stepBudget stepbudget.Limit
+	// now is the time of the change, which anchors the evaluation of the
+	// github_checks activations it starts (Q10).
+	now time.Time
 
 	// completing is set while the outcome that ends the Attempt emits its
 	// events, which activate nothing (Q28).
@@ -107,11 +110,19 @@ func (engine *engine) project() { requestProjection(engine.item) }
 // projected, its on_start hook queues in order, with its events emitted
 // now, and its Turn submission follows with the operator's step budget
 // fallback of now (Q19). An event of the hook that the budget refuses
-// hands the Attempt off instead of submitting the Turn (Q11).
+// hands the Attempt off instead of submitting the Turn (Q11). A
+// github_checks activation submits no Turn: its evaluation starts now, with
+// its deadline from now and its first poll of the checks due at once (Q10).
 func (engine *engine) start(index int) {
 	activation := &engine.current().Activations[index]
 	activation.State = repository.ActivationActive
 	id, stageName := activation.ID, activation.Stage
+	if checks := activation.Checks; checks != nil {
+		stage, _ := engine.definition.Stage(stageName)
+		checks.Started, checks.Deadline = engine.now, engine.now.Add(stage.Deadline())
+		checks.NextPoll, checks.ClaimedUntil = engine.now, time.Time{}
+	}
+	runsTurn := activation.Checks == nil
 	stage, _ := engine.definition.Stage(stageName)
 	engine.project()
 	engine.consumeLabel(*activation)
@@ -122,7 +133,7 @@ func (engine *engine) start(index int) {
 		}
 		engine.enqueue(id, listOnStart, position, action.Kind, action.Value)
 	}
-	if engine.handOffExhausted() {
+	if engine.handOffExhausted() || !runsTurn {
 		return
 	}
 	engine.enqueue(id, listStart, 0, effectSubmitTurn, engine.stepBudget.String())
@@ -196,7 +207,9 @@ func (engine *engine) emit(source, sourceStage, list string, position int, name,
 
 // budgetUsed counts the activations of a Stage in the Attempt that use its
 // budget (Q11): the pending and active ones, and the ended ones with an
-// agent-declared outcome.
+// agent-declared outcome. A Stage of an unbudgeted kind, such as
+// github_checks, has no budget to use: the budgets of the Stages whose
+// events activate it bound it.
 func (engine *engine) budgetUsed(stage string) int {
 	used := 0
 	for _, activation := range engine.current().Activations {
@@ -222,10 +235,10 @@ func (engine *engine) request(stage definition.Stage, trigger, revision, occurre
 			engine.consumeLabel(*activation)
 		}
 	}
-	if engine.budgetUsed(stage.Name()) >= stage.MaxActivationsPerAttempt() {
+	if stage.MaxActivationsPerAttempt() > 0 && engine.budgetUsed(stage.Name()) >= stage.MaxActivationsPerAttempt() {
 		return "", false
 	}
-	id := engine.activate(stage, trigger)
+	id := engine.activate(stage, trigger, revision)
 	activation := &attempt.Activations[len(attempt.Activations)-1]
 	activation.Revision, activation.Occurrence = revision, occurrence
 	return id, true
@@ -249,18 +262,30 @@ func (engine *engine) refuse(stage definition.Stage, trigger, occurrence string)
 }
 
 // activate appends a pending activation of stage by trigger, with the
-// Participant of the Stage's Agent Profile (Q22), and returns its ID.
-func (engine *engine) activate(stage definition.Stage, trigger string) string {
+// Participant of the Stage's Agent Profile (Q22), and returns its ID. A
+// github_checks activation runs no Turn and holds no Participant: it
+// evaluates the checks of revision, the Change Proposal head that the
+// triggering event carries (Q10, Q15).
+func (engine *engine) activate(stage definition.Stage, trigger, revision string) string {
 	attempt := engine.current()
-	participant := participantFor(engine.item, stage.Profile())
 	id := activationIdentity(engine.item.ID, attempt.Number, len(attempt.Activations)+1)
+	if stage.Kind() == stageKindChecks {
+		attempt.Activations = append(attempt.Activations, repository.Activation{
+			ID: id, Stage: stage.Name(), Trigger: trigger, State: repository.ActivationPending,
+			Checks: &repository.ChecksEvaluation{Head: revision, Started: engine.now, Deadline: engine.now},
+		})
+		return id
+	}
+	participant := participantFor(engine.item, stage.Profile())
 	attempt.Activations = append(attempt.Activations, repository.Activation{
 		ID: id, Stage: stage.Name(), Trigger: trigger, State: repository.ActivationPending, Participant: participant.ID, TurnRequestID: id,
 	})
 	return id
 }
 
-// end ends an active activation after its Turn, and projects the change.
+// end ends an active activation after its Turn, or after the coordinator
+// decided the outcome of a github_checks activation, and projects the
+// change.
 // Without a recorded declaration the Attempt moves to Human Handoff for
 // ending, the classified cause of the Turn's ending (Q12). With one, the
 // outcome's actions queue in order, with their events emitted now with the

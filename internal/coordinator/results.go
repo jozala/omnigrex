@@ -137,7 +137,10 @@ func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution
 			}
 		}
 		item := state.item.Clone()
-		changed := &engine{item: &item, attempt: state.attempt.Number - 1, definition: state.definition, stepBudget: coordinator.config.StepBudget, head: head}
+		changed := &engine{
+			item: &item, attempt: state.attempt.Number - 1, definition: state.definition, stepBudget: coordinator.config.StepBudget,
+			now: coordinator.config.Now(), head: head,
+		}
 		if declaration != nil && declaration.Waits() {
 			changed.wait(index, result.AgentTurnID)
 		} else {

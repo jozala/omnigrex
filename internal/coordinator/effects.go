@@ -162,7 +162,8 @@ func (backoff *resumptionBackoff) succeed(workItem string) {
 }
 
 // drain runs the Work Item's due projection job and its due effects in
-// queue order until nothing is due. The projection runs first whenever it
+// queue order, and then the due poll of its github_checks activation (Q10),
+// until nothing is due. The projection runs first whenever it
 // is due, so the Issue shows a change before the effects that follow it,
 // such as the next Turn's submission, take effect. The binding and the
 // result consumption drain what they queued at once, so the next Turn is
@@ -174,7 +175,14 @@ func (coordinator *Coordinator) drain(ctx context.Context, workItem string) erro
 			return err
 		}
 		ran, err := coordinator.runNextEffect(ctx, workItem)
-		if err != nil || !ran && !projected {
+		if err != nil {
+			return err
+		}
+		if ran || projected {
+			continue
+		}
+		polled, err := coordinator.runPoll(ctx, workItem)
+		if err != nil || !polled {
 			return err
 		}
 	}
@@ -280,7 +288,7 @@ func (coordinator *Coordinator) finishEffect(ctx context.Context, workItem strin
 					return err
 				}
 				failed := *effect
-				(&engine{item: &item, attempt: failed.Attempt - 1, definition: restored, stepBudget: coordinator.config.StepBudget}).handOff(effectFailure(failed), nil)
+				(&engine{item: &item, attempt: failed.Attempt - 1, definition: restored, stepBudget: coordinator.config.StepBudget, now: now}).handOff(effectFailure(failed), nil)
 			}
 		default:
 			effect.NotBefore, effect.LastError = now.Add(firstEffectRetry<<(effect.Tries-1)), recordedError(failure)

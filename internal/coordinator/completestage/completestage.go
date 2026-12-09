@@ -91,10 +91,17 @@ const integration = "github"
 
 // PullRequest is the GitHub reference of a Work Item's Change Proposal,
 // which a change_proposal_published declaration associates with the Work
-// Item (Q20).
+// Item (Q20). HeadRef, BaseRef, and BaseRepositoryID are the head and base
+// branches and the base repository the Pull Request was opened with
+// (open_pr), the durable values every read of its checks verifies it
+// against (decision D2); a reference of a Pull Request that the Turn did
+// not open leaves them empty.
 type PullRequest struct {
-	ID     int64 `json:"pull_request_id"`
-	Number int64 `json:"number"`
+	ID               int64  `json:"pull_request_id"`
+	Number           int64  `json:"number"`
+	HeadRef          string `json:"head_ref,omitempty"`
+	BaseRef          string `json:"base_ref,omitempty"`
+	BaseRepositoryID int64  `json:"base_repository_id,omitempty"`
 }
 
 type pullRequestReference struct {
@@ -312,6 +319,13 @@ type evidence struct {
 func (evidence evidence) ChangeProposal(ctx context.Context) (definition.ChangeProposalEvidence, error) {
 	scope := evidence.invocation.Scope
 	published := evidence.github.PublishedPullRequest(scope)
+	reference := PullRequest{}
+	if published != nil {
+		// open_pr opened it from the Turn's branch onto the default branch
+		// of the Turn's repository, and verified both.
+		turn := mcpgithub.TurnScopeOf(scope)
+		reference.HeadRef, reference.BaseRef, reference.BaseRepositoryID = turn.Branch, turn.DefaultBranch, turn.Repository.ID
+	}
 	if bound := mcpgithub.TurnScopeOf(scope); published == nil && bound.PullRequest != nil && evidence.github.PublishedHead(scope) != bound.HeadSHA {
 		pullRequest := *bound.PullRequest
 		published = &pullRequest
@@ -330,13 +344,14 @@ func (evidence evidence) ChangeProposal(ctx context.Context) (definition.ChangeP
 	if pullRequest.ID != published.ID {
 		return definition.ChangeProposalEvidence{}, nil
 	}
-	reference, err := EncodePullRequest(PullRequest{ID: published.ID, Number: published.Number})
+	reference.ID, reference.Number = published.ID, published.Number
+	encoded, err := EncodePullRequest(reference)
 	if err != nil {
 		return definition.ChangeProposalEvidence{}, err
 	}
 	return definition.ChangeProposalEvidence{
 		Associated: true, Open: pullRequest.State == "open" && !pullRequest.Merged,
-		Head: pullRequest.Head.SHA, PublishedHead: evidence.github.PublishedHead(evidence.invocation.Scope), Reference: reference,
+		Head: pullRequest.Head.SHA, PublishedHead: evidence.github.PublishedHead(evidence.invocation.Scope), Reference: encoded,
 	}, nil
 }
 

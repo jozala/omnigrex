@@ -137,6 +137,64 @@ The first effect of a new Attempt cancels the Work Item's scheduled Participant 
 When retention already collected a Participant's state, the new Attempt runs that Agent Profile as a new Agent Participant with a fresh Agent Session.
 The first Turn of a resume on a new Agent Participant receives the Handoff record of the interrupted Attempt, since its Session holds no memory of it.
 
+## CI gate (`github_checks` Stages)
+
+A Stage of `kind: github_checks` gates the Workflow on the checks of the Work Item's Change Proposal.
+It runs no Turn and holds no Participant: while it waits, it is the Attempt's one active activation, shows its optional `status_label`, and admits no Turn.
+
+```yaml
+ci:
+  kind: github_checks
+  status_label: omnigrex:waiting-for-ci
+  checks: required
+  deadline: 60m
+  triggers:
+    - omnigrex_event: proposal.published
+    - omnigrex_event: fix.published
+  outcomes:
+    passed:
+      actions:
+        - omnigrex_event: ci.passed
+    failed:
+      actions:
+        - omnigrex_event: ci.failed
+```
+
+| Member | Contract |
+| --- | --- |
+| `checks` | Either `required`, the checks that the Change Proposal's base branch requires through branch protection and rulesets, read once per activation at the first poll that reads them all, or a non-empty list of unique selectors |
+| `checks[].name` | A check run name or commit status context of at most 256 characters, on one line and without leading or trailing white space |
+| `checks[].source` | Optional `check` or `status`; without it, both a check run and a commit status of the name count |
+| `checks[].app_id` | Optional ID, of at least 1, of the GitHub App that must produce the check run; a selector with it matches check runs only, because a commit status has no App, so it cannot have `source: status` |
+| `deadline` | How long after its activation starts the Stage waits, a duration of whole seconds from `1s` to `2h`, such as `60m` or `1h30m` |
+| `outcomes` | `passed` and `failed`, and optionally `timed_out`, each with optional `actions` and `ends_attempt` and no `kind` |
+
+A `github_checks` Stage also takes `on_start`, but no `profile`, `instructions`, `inputs`, `max_activations_per_attempt`, or `on_limit_exhausted`.
+Every trigger of the Stage must carry a Change Proposal head, so `workflow.started` and the events of hooks cannot activate it.
+The Stage has no activation budget, and only the events of agent Stages may activate it, so the budgets of the agent Stages that re-trigger it, such as a CI repair Stage, bound the loop.
+Budgets are per Attempt: a passing CI run does not reset the budget of a repair Stage.
+
+The coordinator decides the outcome from its own read of GitHub with the Developer App, never from an agent.
+It polls every 15 seconds the Pull Request head, the verified test merge of that head, and the check runs and commit statuses of both.
+`passed` needs every selected check to conclude `success`, `neutral`, or `skipped`, or a commit status to be `success`.
+`failed` follows as soon as one selected check concludes `failure`, `cancelled`, `timed_out`, `action_required`, `stale`, or `startup_failure`, or one selected commit status is `failure` or `error`, even while others are still running.
+A newer pending rerun of the same producer supersedes an older result.
+Checks that the selection does not name never decide the Stage, and missing results, pending checks, unknown conclusions, and evidence that cannot be read wait.
+A selector without `source` waits while either the check runs or the commit statuses of the commit cannot be read.
+With `checks: required` and a base branch that requires no check, every observed check is selected, and the Stage passes once one minute has passed since its evaluation started.
+When the Change Proposal head moves while the Stage waits, the evaluation restarts on the new head, and results of the old head no longer count; the deadline is not extended.
+A move of the base branch that changes the head's base or test merge commit restarts the one-minute wait of a base branch that requires no check in the same way.
+The required checks of `checks: required` do not change during an activation: a check that branch protection starts or stops requiring later counts only for the next activation.
+The Work Item's Change Proposal records the head branch, the base branch, and the repository that the Developer opened the Pull Request with, and they never change afterwards.
+When a poll finds the Pull Request closed, merged, replaced, moved to another repository, retargeted to another base branch, or with another head branch, the Stage decides no outcome and moves the Work Item to Human Handoff with cause `CHANGE_PROPOSAL_CHANGED`, even when that happened before the Stage's first poll or during an earlier repair.
+When the checks can never be read, because the Stage is missing from the Attempt's Definition snapshot, the Work Item has no Change Proposal, or the Work Item's Issue or Change Proposal reference cannot be decoded, the Stage moves the Work Item to Human Handoff at once with cause `CHECKS_UNREADABLE`.
+A GitHub read that fails, such as a server error, only delays the decision to a later poll.
+When the deadline passes first, the Stage ends with `timed_out` and runs its actions, or, without a `timed_out` outcome, moves the Work Item to Human Handoff with cause `CHECKS_TIMED_OUT`.
+When a read was unavailable at the deadline, the summary of `timed_out` or the handoff detail names it instead of reporting checks that did not finish.
+
+The events of the outcome carry the evaluated head, so a Stage they activate may take the `change_proposal` and `event` inputs.
+Its event input names the source Stage, the head, the outcome, and a summary of at most 4000 characters: for `failed`, at most eight failing selected checks, each counted once even when it failed on the head and on the test merge, with their source, ID, commit, conclusion, and https link, each value bounded and with markup characters replaced, as many whole entries as the bound holds, followed by the number of failing checks the summary omitted; for `passed`, no check names.
+
 ## Environment
 
 | Field | Contract |

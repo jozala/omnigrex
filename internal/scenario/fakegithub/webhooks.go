@@ -168,7 +168,7 @@ func (server *Server) pullRequestPayload(target *item) map[string]any {
 	return map[string]any{
 		"id": target.id, "node_id": fmt.Sprintf("PR_%d", target.id), "number": target.number, "title": target.title, "body": target.body,
 		"state": target.state, "user": accountPayload(target.author), "labels": server.labelsPayload(target), "created_at": target.createdAt,
-		"draft": false, "merged": false, "head": branch(target.pull.headRef, target.pull.headSHA), "base": branch(target.pull.baseRef, target.pull.baseSHA),
+		"draft": false, "merged": target.pull.merged, "head": branch(target.pull.headRef, target.pull.headSHA), "base": branch(target.pull.baseRef, target.pull.baseSHA),
 		"url": server.apiURL(fmt.Sprintf("/pulls/%d", target.number)), "html_url": server.htmlURL(fmt.Sprintf("/pull/%d", target.number)),
 	}
 }
@@ -205,7 +205,10 @@ func (server *Server) checkRunPayload(run *checkRun) map[string]any {
 		"id": run.id, "node_id": fmt.Sprintf("CR_%d", run.id), "name": run.name, "head_sha": run.headSHA,
 		"status": run.status, "conclusion": nil, "started_at": run.startedAt, "completed_at": nil,
 		"html_url": server.htmlURL(fmt.Sprintf("/runs/%d", run.id)),
-		"app":      map[string]any{"id": 15368, "slug": "github-actions", "name": "GitHub Actions"},
+		"app":      map[string]any{"id": ActionsAppID, "slug": "github-actions", "name": "GitHub Actions"},
+	}
+	if run.app != ActionsAppID {
+		payload["app"] = map[string]any{"id": run.app, "slug": fmt.Sprintf("ci-app-%d", run.app), "name": fmt.Sprintf("CI App %d", run.app)}
 	}
 	if run.completedAt != nil {
 		payload["conclusion"], payload["completed_at"] = run.conclusion, *run.completedAt

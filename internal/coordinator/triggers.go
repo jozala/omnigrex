@@ -297,7 +297,7 @@ func (coordinator *Coordinator) fire(ctx context.Context, credential string, eve
 		return ignored, err
 	}
 	next := item.Clone()
-	changing := &engine{item: &next, attempt: len(next.Attempts) - 1, definition: subscription.definition, stepBudget: coordinator.config.StepBudget, head: head}
+	changing := &engine{item: &next, attempt: len(next.Attempts) - 1, definition: subscription.definition, stepBudget: coordinator.config.StepBudget, head: head, now: coordinator.config.Now()}
 	outcome := changed
 	if _, admitted := changing.request(stage, event.trigger(), event.revision, event.delivery); admitted {
 		changing.startNext()
@@ -565,7 +565,7 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, credential strin
 			Participant: participant.ID, TurnRequestID: id, Revision: event.revision, Occurrence: event.delivery,
 		}},
 	})
-	starting := &engine{item: &next, attempt: number - 1, definition: loaded, stepBudget: coordinator.config.StepBudget}
+	starting := &engine{item: &next, attempt: number - 1, definition: loaded, stepBudget: coordinator.config.StepBudget, now: coordinator.config.Now()}
 	if coordinator.config.Retention != nil {
 		starting.enqueue(id, listRetention, 0, effectReleaseRetention, "")
 	}

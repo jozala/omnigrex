@@ -216,11 +216,7 @@ func (server *Server) route(call *request, rest []string) (int, any, *apiError) 
 	case len(rest) == 3 && rest[0] == "commits" && rest[2] == "check-runs" && get:
 		return server.listCheckRuns(rest[1])
 	case len(rest) == 3 && rest[0] == "commits" && rest[2] == "statuses" && get:
-		// The repository's CI reports check runs only, never commit statuses.
-		if server.resolveRef(rest[1]) == "" {
-			return 0, nil, failure(http.StatusNotFound, "No commit found for SHA: %s", rest[1])
-		}
-		return ok([]any{})
+		return server.listStatuses(rest[1])
 	case len(rest) == 3 && rest[0] == "git" && rest[1] == "commits" && get:
 		object, found := server.gitCommit(rest[2])
 		if !found {
@@ -232,7 +228,12 @@ func (server *Server) route(call *request, rest []string) (int, any, *apiError) 
 		if !found {
 			return 0, nil, failure(http.StatusNotFound, "Branch not found")
 		}
-		return ok(map[string]any{"name": rest[1], "commit": map[string]any{"sha": head, "url": server.apiURL("/commits/" + head)}, "protected": false})
+		_, protected := server.protections[rest[1]]
+		return ok(map[string]any{"name": rest[1], "commit": map[string]any{"sha": head, "url": server.apiURL("/commits/" + head)}, "protected": protected})
+	case len(rest) == 3 && rest[0] == "branches" && rest[2] == "protection" && get:
+		return server.branchProtection(rest[1])
+	case len(rest) == 3 && rest[0] == "rules" && rest[1] == "branches" && get:
+		return ok(server.branchRules(rest[2]))
 	case len(rest) >= 2 && rest[0] == "contents" && get:
 		return server.serveContents(strings.Join(rest[1:], "/"), call.query.Get("ref"))
 	case len(rest) == 1 && rest[0] == "labels" && get:

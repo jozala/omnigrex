@@ -54,9 +54,25 @@ type stageKind struct {
 	// kind, triggers, and outcomes, and required the members it needs.
 	properties func() map[string]any
 	required   []string
+	// outcomes is the JSON Schema of the kind's outcomes member, or nil for
+	// named outcomes that each map to a registered outcome kind, which a
+	// Turn of the Stage declares (Q5).
+	outcomes func() map[string]any
+	// outcomesVerifyHead marks a kind whose outcomes always verify the
+	// Change Proposal head they decided on, so the events their actions emit
+	// provide the change_proposal input (Q17), whatever their outcome kind.
+	outcomesVerifyHead bool
+	// budgeted marks a kind whose activations an activation budget bounds,
+	// with the members max_activations_per_attempt and on_limit_exhausted
+	// (Q11). A Stage of an unbudgeted kind is activated only by events that
+	// Stages of budgeted kinds emit, so their budgets bound its loop.
+	budgeted bool
+	// triggerInputs are the input sources that every trigger of a Stage of
+	// the kind must provide, beside the Stage's own inputs (Q17).
+	triggerInputs []string
 	// configure reads the kind's own members of a structurally valid Stage
 	// into stage.
-	configure func(stage *Stage, members map[string]any)
+	configure func(stage *Stage, members map[string]any) error
 	// validate applies the kind's semantic rules to a decoded Stage.
 	validate func(stage Stage) error
 	// canonical returns the kind's own members of stage in canonical form.
