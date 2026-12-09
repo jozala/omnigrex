@@ -59,25 +59,3 @@ func (server *Server) OpenPullRequest(user User, head, base, title, body string)
 	server.logMutation(author, http.MethodPost, server.repositoryPath("/pulls"), map[string]string{"head": head, "base": base})
 	return opened.number, nil
 }
-
-// ClosePullRequest closes the open Pull Request number as user, without
-// merging it, as PATCH /repos/{owner}/{repo}/pulls/{number} with state
-// closed does.
-func (server *Server) ClosePullRequest(user User, number int) error {
-	server.mutex.Lock()
-	defer server.mutex.Unlock()
-	actor, err := server.human(user)
-	if err != nil {
-		return err
-	}
-	target := server.items[number]
-	if target == nil || target.pull == nil {
-		return fmt.Errorf("fakegithub: no Pull Request #%d", number)
-	}
-	if target.state != "open" {
-		return fmt.Errorf("fakegithub: Pull Request #%d is already %s", number, target.state)
-	}
-	server.setState(actor, target, "closed")
-	server.logMutation(actor, http.MethodPatch, server.repositoryPath(fmt.Sprintf("/pulls/%d", number)), map[string]string{"state": "closed"})
-	return nil
-}

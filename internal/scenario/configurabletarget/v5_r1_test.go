@@ -70,17 +70,6 @@ func stepTolerating(t *testing.T, run *scenario.Run) {
 	}
 }
 
-// activationsOf returns the activations of the Attempt's Stage.
-func activationsOf(attempt repository.Attempt, stage string) []repository.Activation {
-	var found []repository.Activation
-	for _, activation := range attempt.Activations {
-		if activation.Stage == stage {
-			found = append(found, activation)
-		}
-	}
-	return found
-}
-
 // labelDeliveries returns the issues.labeled deliveries of label, in order.
 func labelDeliveries(t *testing.T, run *scenario.Run, label string) []fakegithub.Delivery {
 	t.Helper()

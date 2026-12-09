@@ -229,23 +229,43 @@ func v5BaselineScenario(t *testing.T, name, definition string) scenario.Scenario
 
 // TestV5Baseline plays stale-review-on-push and handoff-and-resume on every
 // target: V5's specified transcripts, with the order of Omnigrex label
-// changes and comments within a run of them free (DIVERGENCES entry 6), and
-// the legacy goldens under the reviewed V5 scope rules of v5_parity_test.go.
+// changes and comments within a run of them free (DIVERGENCES entry 6).
+// handoff-and-resume is also compared with its legacy golden under the
+// reviewed V5 scope rules of v5_parity_test.go; stale-review-on-push is
+// compared with its legacy golden on the CI-gated Workflow
+// (TestV5StaleReviewOnPushWithTheCIGate), as V4 moved review-approve's.
 func TestV5Baseline(t *testing.T) {
-	for name, definition := range map[string]string{
-		"stale-review-on-push": v5Workflow,
-		"handoff-and-resume":   v5ResumeWorkflow,
+	for name, tc := range map[string]struct{ definition, specified string }{
+		"stale-review-on-push": {v5Workflow, v5StaleReviewOnPush},
+		"handoff-and-resume":   {v5ResumeWorkflow, v5HandoffAndResume},
 	} {
 		t.Run(name, func(t *testing.T) {
 			onTargets(t, func(t *testing.T, target newTarget) {
-				run := scenario.Play(t, v5BaselineScenario(t, name, definition), observedOn(t, target))
-				if got, want := v3Scoped(t, "V5 replay", run.Transcript(), nil), v3Scoped(t, "V5 transcript", []byte(v5Baselines[name].specified), nil); string(got) != string(want) {
+				run := scenario.Play(t, v5BaselineScenario(t, name, tc.definition), observedOn(t, target))
+				if got, want := v3Scoped(t, "V5 replay", run.Transcript(), nil), v3Scoped(t, "V5 transcript", []byte(tc.specified), nil); string(got) != string(want) {
 					t.Errorf("transcript, Omnigrex label changes and comments canonical within each run:\n%s\nwant:\n%s", got, want)
 				}
-				compareV5WithLegacyGolden(t, name, run.Transcript())
+				if name == "handoff-and-resume" {
+					compareV5WithLegacyGolden(t, name, run.Transcript())
+				}
 			})
 		})
 	}
+}
+
+// TestV5StaleReviewOnPushWithTheCIGate plays stale-review-on-push on
+// v5GatedOnPush, whose CI gate reproduces the legacy CI ordering: V5's
+// specified transcript, and the legacy golden under V4's scope rules, with
+// the check runs compared in place. The push starts Attempt 2 at the CI
+// gate, a github_checks Stage, which has no Participant.
+func TestV5StaleReviewOnPushWithTheCIGate(t *testing.T) {
+	onTargets(t, func(t *testing.T, target newTarget) {
+		run := scenario.Play(t, v5BaselineScenario(t, "stale-review-on-push", v5GatedOnPush), observedOn(t, target))
+		if got, want := v3Scoped(t, "V5 replay", run.Transcript(), nil), v3Scoped(t, "V5 transcript", []byte(v5GatedStaleReviewOnPush), nil); string(got) != string(want) {
+			t.Errorf("transcript, Omnigrex label changes and comments canonical within each run:\n%s\nwant:\n%s", got, want)
+		}
+		compareV5WithLegacyGolden(t, "stale-review-on-push", run.Transcript())
+	})
 }
 
 // v5Run starts a readable Run of definition with the default settings.
