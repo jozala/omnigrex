@@ -905,13 +905,18 @@ CREATE TABLE public.coordinator_participants (
     id text NOT NULL,
     profile text NOT NULL,
     session_id text NOT NULL,
+    -- The platform collected the Participant's retained state, so a resume gives its Agent Profile a new Participant (phase-two V5).
+    retired boolean DEFAULT false NOT NULL,
     CONSTRAINT coordinator_participants_pkey PRIMARY KEY (work_item_id, "position"),
     CONSTRAINT coordinator_participants_id_key UNIQUE (work_item_id, id),
-    CONSTRAINT coordinator_participants_profile_key UNIQUE (work_item_id, profile),
+    CONSTRAINT coordinator_participants_session_key UNIQUE (work_item_id, session_id),
     CONSTRAINT coordinator_participants_work_item_fkey FOREIGN KEY (work_item_id) REFERENCES public.coordinator_work_items(id),
     CONSTRAINT coordinator_participants_position_check CHECK (("position" >= 0)),
     CONSTRAINT coordinator_participants_identity_check CHECK (((id <> ''::text) AND (profile <> ''::text) AND (session_id <> ''::text)))
 );
+
+-- One Participant per Agent Profile that is not retired (Q22, phase-two V5).
+CREATE UNIQUE INDEX coordinator_participants_profile_idx ON public.coordinator_participants USING btree (work_item_id, profile) WHERE (NOT retired);
 
 CREATE TABLE public.coordinator_attempts (
     work_item_id text NOT NULL,
@@ -925,6 +930,8 @@ CREATE TABLE public.coordinator_attempts (
     handoff_event_id text,
     handoff_effect_id text,
     handoff_detail text,
+    -- The Stage whose activation an exhausted budget refused, which a resume restarts (phase-two V5).
+    handoff_stage text,
     CONSTRAINT coordinator_attempts_pkey PRIMARY KEY (work_item_id, number),
     CONSTRAINT coordinator_attempts_work_item_fkey FOREIGN KEY (work_item_id) REFERENCES public.coordinator_work_items(id),
     CONSTRAINT coordinator_attempts_definition_fkey FOREIGN KEY (definition_hash) REFERENCES public.coordinator_definition_snapshots(hash),
@@ -932,6 +939,7 @@ CREATE TABLE public.coordinator_attempts (
     CONSTRAINT coordinator_attempts_source_commit_check CHECK ((source_commit <> ''::text)),
     CONSTRAINT coordinator_attempts_state_check CHECK ((state = ANY (ARRAY['ACTIVE'::text, 'COMPLETED'::text, 'HUMAN_HANDOFF'::text]))),
     CONSTRAINT coordinator_attempts_handoff_check CHECK ((((state = 'HUMAN_HANDOFF'::text) = (handoff_cause IS NOT NULL)) AND ((handoff_cause IS NULL) = (handoff_activation_id IS NULL)) AND ((handoff_cause IS NULL) = (handoff_detail IS NULL)) AND ((handoff_cause IS NOT NULL) OR ((handoff_event_id IS NULL) AND (handoff_effect_id IS NULL))))),
+    CONSTRAINT coordinator_attempts_handoff_stage_check CHECK (((handoff_stage IS NULL) OR ((handoff_stage <> ''::text) AND (handoff_cause = 'LIMIT_EXHAUSTED'::text)))),
     CONSTRAINT coordinator_attempts_handoff_cause_check CHECK (((handoff_cause IS NULL) OR (handoff_cause = ANY (ARRAY['LIMIT_EXHAUSTED'::text, 'EFFECT_FAILED'::text, 'NO_OUTCOME'::text, 'STEP_BUDGET_EXHAUSTED'::text, 'PROMPT_FAILED'::text, 'TURN_FAILED'::text, 'MUTATIONS_UNRECONCILED'::text]))))
 );
 
@@ -955,15 +963,22 @@ CREATE TABLE public.coordinator_activations (
     review_watermark_proposal bigint DEFAULT 0 NOT NULL,
     -- The activation's Turn ended without an outcome and its result is being settled, so no human input is queued for it (phase-two V6, decision 0076).
     settling boolean DEFAULT false NOT NULL,
+    -- The activation queue (phase-two V5, Q15): the revision the trigger carried, the human trigger occurrence that
+    -- requested the activation, and why a queued activation ended without having been active.
+    revision text,
+    occurrence text,
+    dropped text,
     CONSTRAINT coordinator_activations_pkey PRIMARY KEY (work_item_id, attempt_number, "position"),
     CONSTRAINT coordinator_activations_id_key UNIQUE (work_item_id, id),
     CONSTRAINT coordinator_activations_turn_request_key UNIQUE (work_item_id, turn_request_id),
+    CONSTRAINT coordinator_activations_occurrence_key UNIQUE (work_item_id, occurrence),
     CONSTRAINT coordinator_activations_attempt_fkey FOREIGN KEY (work_item_id, attempt_number) REFERENCES public.coordinator_attempts(work_item_id, number),
     CONSTRAINT coordinator_activations_participant_fkey FOREIGN KEY (work_item_id, participant_id) REFERENCES public.coordinator_participants(work_item_id, id),
     CONSTRAINT coordinator_activations_position_check CHECK (("position" >= 0)),
     CONSTRAINT coordinator_activations_identity_check CHECK (((id <> ''::text) AND (stage <> ''::text) AND (trigger <> ''::text))),
     CONSTRAINT coordinator_activations_state_check CHECK ((state = ANY (ARRAY['PENDING'::text, 'ACTIVE'::text, 'ENDED'::text]))),
     CONSTRAINT coordinator_activations_declaration_check CHECK ((((outcome IS NULL) AND (outcome_head IS NULL) AND (outcome_summary IS NULL) AND (outcome_operation IS NULL)) OR ((outcome <> ''::text) AND (outcome_summary <> ''::text) AND (outcome_operation <> ''::text)))),
+    CONSTRAINT coordinator_activations_dropped_check CHECK (((dropped IS NULL) OR ((dropped = ANY (ARRAY['SUPERSEDED'::text, 'STALE_REVISION'::text])) AND (state = 'ENDED'::text) AND (capabilities IS NULL) AND (outcome IS NULL) AND (NOT settling)))),
     CONSTRAINT coordinator_activations_grant_check CHECK (((review_watermark >= 0) AND (review_watermark_proposal >= 0) AND ((capabilities IS NOT NULL) OR ((review_watermark = 0) AND (review_watermark_proposal = 0)))))
 );
 
@@ -1076,4 +1091,17 @@ CREATE INDEX coordinator_effects_pending_idx ON public.coordinator_effects USING
 
 CREATE TRIGGER coordinator_definition_snapshots_immutable BEFORE DELETE OR UPDATE ON public.coordinator_definition_snapshots FOR EACH ROW EXECUTE FUNCTION public.reject_coordinator_record_change();
 
-CREATE TRIGGER coordinator_participants_immutable BEFORE DELETE OR UPDATE ON public.coordinator_participants FOR EACH ROW EXECUTE FUNCTION public.reject_coordinator_record_change();
+-- A Participant changes only once, when it retires (phase-two V5).
+CREATE FUNCTION public.reject_coordinator_participant_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'DELETE' OR OLD.retired OR NOT NEW.retired
+        OR (NEW.work_item_id, NEW."position", NEW.id, NEW.profile, NEW.session_id) IS DISTINCT FROM (OLD.work_item_id, OLD."position", OLD.id, OLD.profile, OLD.session_id) THEN
+        RAISE EXCEPTION 'coordinator_participants records change only once, when they retire';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER coordinator_participants_retire_only BEFORE DELETE OR UPDATE ON public.coordinator_participants FOR EACH ROW EXECUTE FUNCTION public.reject_coordinator_participant_change();

@@ -180,10 +180,15 @@ const MaxHandoffDetail = 4000
 // for LIMIT_EXHAUSTED only, the event whose activation the budget refused;
 // and Effect, for EFFECT_FAILED only, the FAILED effect. Detail is a
 // bounded, human-readable explanation.
+//
+// Stage, for LIMIT_EXHAUSTED only, is the Stage whose activation the budget
+// refused, which a resume restarts (V5); a resume of any other cause
+// restarts the Stage of the named activation.
 type Handoff struct {
 	Cause                     HandoffCause
 	Activation, Event, Effect string
 	Detail                    string
+	Stage                     string
 }
 
 // ActivationState is the lifecycle state of an activation.
@@ -241,6 +246,23 @@ const (
 // evidence, and submit_review creates and submits each of them in one
 // request: none is ever pending, so a review counts exactly when it was
 // created, and so submitted, after the watermark was captured.
+//
+// Revision is the revision reference the activation's trigger carried, such
+// as the Change Proposal head a review was submitted on, a push updated, or
+// an emitting outcome verified, or "" when it carried none. It is recorded
+// when the activation is requested and never changes; at dequeue, an
+// activation whose revision is no longer the Change Proposal's head is
+// dropped (Q15). Occurrence is the identity of the human trigger occurrence
+// that requested the activation, such as its webhook delivery, or "" for an
+// emitted event; it is unique in the Work Item, so an occurrence delivered
+// again requests nothing more, and it never changes.
+//
+// Dropped records why a queued activation ended without having been
+// active, or "" when it was not dropped: an older queued request of its
+// Stage superseded it, or its revision was stale at dequeue (Q15). Only an
+// ENDED activation that was never active, with no Turn grant, no
+// declaration, and not settling, is dropped, and Dropped never changes once
+// recorded.
 type Activation struct {
 	ID, Stage, Trigger      string
 	State                   ActivationState
@@ -254,7 +276,22 @@ type Activation struct {
 	ReviewWatermark         int64
 	ReviewWatermarkProposal int64
 	Settling                bool
+	Revision                string
+	Occurrence              string
+	Dropped                 DropReason
 }
+
+// DropReason is why a queued activation ended without having been active.
+type DropReason string
+
+const (
+	// DropSuperseded drops a queued activation for which a newer request
+	// of the same Stage was queued (Q15).
+	DropSuperseded DropReason = "SUPERSEDED"
+	// DropStaleRevision drops a queued activation whose revision was no
+	// longer the Change Proposal's head when it was dequeued (Q15).
+	DropStaleRevision DropReason = "STALE_REVISION"
+)
 
 // Wait is one wait of an activation for a human answer (decision 0055): the
 // Turn request whose declaration began it, the Agent Turn that executed that
@@ -301,9 +338,17 @@ func (item WorkItem) latestWait(activation string) (Wait, bool) {
 	return Wait{}, false
 }
 
-// Participant is the one Participant of the Work Item's Workflow for an
-// Agent Profile, with its Agent Session (Q22).
-type Participant struct{ ID, Profile, SessionID string }
+// Participant is a Participant of the Work Item's Workflow for an Agent
+// Profile, with its Agent Session (Q22). A Profile has one Participant that
+// is not Retired. Retired records that the platform collected the
+// Participant's retained state while the Work Item was in Human Handoff or
+// COMPLETED, so its Agent Session can never run again; a resume gives the
+// Profile a new Participant with a fresh Agent Session (V5). Retired is the
+// only change a Participant ever has.
+type Participant struct {
+	ID, Profile, SessionID string
+	Retired                bool
+}
 
 // Refusal is why an emitted event activated no Stage although a Stage
 // subscribes to it.
@@ -583,7 +628,7 @@ func (item WorkItem) Resumable(activation Activation) bool {
 
 // Participant returns the Participant of an Agent Profile, if any.
 func (item WorkItem) Participant(profile string) (Participant, bool) {
-	index := slices.IndexFunc(item.Participants, func(participant Participant) bool { return participant.Profile == profile })
+	index := slices.IndexFunc(item.Participants, func(participant Participant) bool { return participant.Profile == profile && !participant.Retired })
 	if index < 0 {
 		return Participant{}, false
 	}
@@ -697,31 +742,40 @@ func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) 
 }
 
 func validateParticipants(stored *WorkItem, next WorkItem) error {
-	ids, profiles := map[string]bool{}, map[string]bool{}
+	ids, sessions, profiles := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, participant := range next.Participants {
 		if participant.ID == "" || participant.Profile == "" || participant.SessionID == "" {
 			return invalid("a Participant needs an ID, an Agent Profile, and an Agent Session")
 		}
-		if ids[participant.ID] || profiles[participant.Profile] {
-			return invalid("Participant IDs are unique and each Agent Profile has one Participant")
+		if ids[participant.ID] || sessions[participant.SessionID] || !participant.Retired && profiles[participant.Profile] {
+			return invalid("Participant IDs and Agent Sessions are unique and each Agent Profile has one Participant that is not retired")
 		}
-		ids[participant.ID], profiles[participant.Profile] = true, true
+		ids[participant.ID], sessions[participant.SessionID] = true, true
+		if !participant.Retired {
+			profiles[participant.Profile] = true
+		}
 	}
 	if stored == nil {
 		return nil
 	}
-	if len(next.Participants) < len(stored.Participants) || !slices.Equal(next.Participants[:len(stored.Participants)], stored.Participants) {
-		return invalid("Participants and their Agent Sessions are never removed or changed")
+	if len(next.Participants) < len(stored.Participants) {
+		return invalid("Participants are never removed")
+	}
+	for index, before := range stored.Participants {
+		after := next.Participants[index]
+		if after.ID != before.ID || after.Profile != before.Profile || after.SessionID != before.SessionID || before.Retired && !after.Retired {
+			return invalid("Participants and their Agent Sessions never change but by retiring")
+		}
 	}
 	return nil
 }
 
 func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash string) bool) error {
-	participants := map[string]bool{}
+	participants, retired := map[string]bool{}, map[string]bool{}
 	for _, participant := range next.Participants {
-		participants[participant.ID] = true
+		participants[participant.ID], retired[participant.ID] = true, participant.Retired
 	}
-	activationIDs, turnRequests := map[string]bool{}, map[string]bool{}
+	activationIDs, turnRequests, occurrences := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	activeActivations := 0
 	for index, attempt := range next.Attempts {
 		if attempt.Number != index+1 {
@@ -762,8 +816,26 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 			if activation.TurnRequestID != "" {
 				turnRequests[activation.TurnRequestID] = true
 			}
+			if activation.Occurrence != "" {
+				if occurrences[activation.Occurrence] {
+					return invalid("a trigger occurrence requests at most one activation")
+				}
+				occurrences[activation.Occurrence] = true
+			}
 			if activation.Participant != "" && !participants[activation.Participant] {
 				return invalid("an activation names a Participant of the Work Item")
+			}
+			if activation.State != ActivationEnded && retired[activation.Participant] {
+				return invalid("a pending or active activation names a Participant that is not retired")
+			}
+			switch activation.Dropped {
+			case "":
+			case DropSuperseded, DropStaleRevision:
+				if activation.State != ActivationEnded || activation.Capabilities != nil || activation.Outcome != "" || activation.Settling {
+					return invalid("only an ended activation with no Turn grant, no declaration, and not settling is dropped")
+				}
+			default:
+				return invalid("unknown drop reason")
 			}
 			if err := validateDeclaration(activation); err != nil {
 				return err
@@ -826,8 +898,12 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 	}
 	for index, previous := range before.Activations {
 		current := after.Activations[index]
-		if current.ID != previous.ID || current.Stage != previous.Stage || current.Trigger != previous.Trigger || current.Participant != previous.Participant {
-			return invalid("an activation's identity never changes")
+		if current.ID != previous.ID || current.Stage != previous.Stage || current.Trigger != previous.Trigger || current.Participant != previous.Participant ||
+			current.Revision != previous.Revision || current.Occurrence != previous.Occurrence {
+			return invalid("an activation's identity, revision, and trigger occurrence never change")
+		}
+		if current.Dropped != "" && previous.State != ActivationPending && current.Dropped != previous.Dropped {
+			return invalid("only a pending activation, which was never active, is dropped")
 		}
 		// Of the Turn that began it, a wait records the request and the
 		// declaration, and its continuation the next request: only these
@@ -868,7 +944,7 @@ func sameActivation(left, right Activation) bool {
 		left.Participant == right.Participant && left.TurnRequestID == right.TurnRequestID && declaration(left) == declaration(right) &&
 		(left.Capabilities == nil) == (right.Capabilities == nil) && slices.Equal(left.Capabilities, right.Capabilities) &&
 		left.ReviewWatermark == right.ReviewWatermark && left.ReviewWatermarkProposal == right.ReviewWatermarkProposal &&
-		left.Settling == right.Settling
+		left.Settling == right.Settling && left.Revision == right.Revision && left.Occurrence == right.Occurrence && left.Dropped == right.Dropped
 }
 
 // validateHandoffs checks the Handoff of every Attempt in Human Handoff: a
@@ -897,6 +973,9 @@ func validateHandoffs(next WorkItem) error {
 			return effect.ID == handoff.Effect && effect.Attempt == attempt.Number && effect.State == EffectFailed
 		})) {
 			return invalid("only the Handoff of a failed effect names an effect: a FAILED one of its Attempt")
+		}
+		if handoff.Stage != "" && handoff.Cause != HandoffLimitExhausted {
+			return invalid("only the Handoff of an exhausted limit names the refused Stage")
 		}
 		if !utf8.ValidString(handoff.Detail) || utf8.RuneCountInString(handoff.Detail) > MaxHandoffDetail {
 			return invalid("a Handoff detail is bounded UTF-8 text")
