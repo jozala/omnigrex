@@ -37,6 +37,14 @@ type RuntimeConfig struct {
 	Intents Binding
 	// Profile resolves the Agent Profile of a launched Turn.
 	Profile func(execution.Key) (string, error)
+	// Cancelled, if set, reports whether the platform holds a cancellation
+	// request for the Turn of key: the state that a real backend's
+	// execution worker observes at its next lease heartbeat, which then
+	// cancels the prompt's context. The heartbeat ticks in real time, so
+	// the scripted runtime observes the same state before each intent
+	// instead: in stepped time a stop reaches the live prompt
+	// deterministically, at its next step.
+	Cancelled func(context.Context, execution.Key) (bool, error)
 }
 
 // Runtime is the scripted Runtime Process backend below the real Launcher:
@@ -360,8 +368,14 @@ func (connection *connection) Replay(_ context.Context, cursor agent.HistoryCurs
 }
 
 func (connection *connection) SetAgentEventContext(agentevent.Context) {}
-func (connection *connection) Cancel(context.Context) error            { return nil }
-func (connection *connection) Close() error                            { return nil }
+
+// Cancel stops the live prompt, as a real backend aborts it: it performs
+// none of its remaining intents.
+func (connection *connection) Cancel(context.Context) error {
+	connection.runtime.stop(connection.key, false)
+	return nil
+}
+func (connection *connection) Close() error { return nil }
 
 // Prompt performs the next script of the Turn's Agent Profile and completes,
 // unless the Turn's Runtime Process is stopped while it is live.
@@ -385,6 +399,12 @@ func (connection *connection) Prompt(ctx context.Context, prompt string, _ agent
 	for _, intent := range intents {
 		if connection.runtime.isStopped(connection.key) {
 			return agent.Outcome{Admitted: true, Status: agent.Unknown}, ErrStopped
+		}
+		if err := connection.cancellation(ctx); err != nil {
+			// A real backend whose prompt context is cancelled aborts the
+			// prompt and issues no further call.
+			connection.runtime.stop(connection.key, false)
+			return agent.Outcome{Admitted: true, Status: agent.Aborted}, err
 		}
 		if ending, found := endings[intent.Kind]; found {
 			return agent.Outcome{Admitted: true, Status: agent.Unknown}, ending
@@ -415,6 +435,27 @@ func (connection *connection) Prompt(ctx context.Context, prompt string, _ agent
 		}
 	}
 	return agent.Outcome{Admitted: true, Status: agent.Completed}, nil
+}
+
+// cancellation is the reason the live prompt must abort before its next
+// intent: its context is done, or the platform holds a cancellation
+// request for its Turn (RuntimeConfig.Cancelled).
+func (connection *connection) cancellation(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return ErrCancelled
+	}
+	probe := connection.runtime.config.Cancelled
+	if probe == nil {
+		return nil
+	}
+	cancelled, err := probe(ctx, connection.key)
+	if err != nil {
+		return connection.runtime.agent.fail(fmt.Errorf("scriptedagent: read the cancellation of Turn %s: %w", connection.key.AgentTurnID, err))
+	}
+	if cancelled {
+		return ErrCancelled
+	}
+	return nil
 }
 
 func (connection *connection) initialize(ctx context.Context) error {

@@ -107,7 +107,10 @@ type target struct {
 
 	mutex      sync.Mutex
 	admissions []scenario.Admission
-	profiles   map[string]string
+	// cancelled are the Agent Turns whose cancellation the platform
+	// accepted.
+	cancelled map[string]bool
+	profiles  map[string]string
 }
 
 func newTarget(config Config, environment scenario.Environment) (*target, error) {
@@ -146,12 +149,12 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 		return nil, fmt.Errorf("memorytarget: MCP gateway: %w", err)
 	}
 
-	built := &target{inbox: &inbox{seen: map[string]bool{}}, profiles: map[string]string{}}
+	built := &target{inbox: &inbox{seen: map[string]bool{}}, profiles: map[string]string{}, cancelled: map[string]bool{}}
 	built.platform, err = memory.New(memory.Config{Routes: config.Routes, Applications: applications{target: built}, Now: environment.Clock.Now})
 	if err != nil {
 		return nil, fmt.Errorf("memorytarget: execution platform: %w", err)
 	}
-	runtime, err := environment.Agent.Runtime(scriptedagent.RuntimeConfig{Gateway: gateway, Intents: built.bindIntent, Profile: built.profileOf})
+	runtime, err := environment.Agent.Runtime(scriptedagent.RuntimeConfig{Gateway: gateway, Intents: built.bindIntent, Profile: built.profileOf, Cancelled: built.cancelledTurn})
 	if err != nil {
 		return nil, err
 	}
@@ -277,8 +280,26 @@ func (requests admittingRequests) Submit(ctx context.Context, request turnexecut
 	return acceptance, nil
 }
 
+// Cancel requests the cancellation of a Turn request from the platform and
+// records the Agent Turn it names, whose live prompt then observes it
+// (cancelledTurn).
 func (requests admittingRequests) Cancel(ctx context.Context, requestID string) (turnexecution.TurnCancellation, error) {
-	return requests.target.platform.Cancel(ctx, requestID)
+	cancellation, err := requests.target.platform.Cancel(ctx, requestID)
+	if err == nil && cancellation.AgentTurnID != "" {
+		requests.target.mutex.Lock()
+		requests.target.cancelled[cancellation.AgentTurnID] = true
+		requests.target.mutex.Unlock()
+	}
+	return cancellation, err
+}
+
+// cancelledTurn reports whether the platform accepted a cancellation
+// request for the Agent Turn of key: what the execution worker's lease
+// heartbeat observes (scriptedagent.RuntimeConfig.Cancelled).
+func (target *target) cancelledTurn(_ context.Context, key execution.Key) (bool, error) {
+	target.mutex.Lock()
+	defer target.mutex.Unlock()
+	return target.cancelled[key.AgentTurnID], nil
 }
 
 // maintenanceWorkers are the platform's expired-execution recovery and stale

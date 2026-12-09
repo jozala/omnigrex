@@ -18,3 +18,17 @@ func TestInfrastructureRetryLimitIsCanonical(t *testing.T) {
 		}
 	}
 }
+
+// V7 fix round 1 decision (pin): an empty OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT
+// means unset, as for the other OMNIGREX_ settings and as the Compose
+// files' `${OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT:-1}` default does: the
+// legacy default of one retry, with no error.
+func TestAnEmptyInfrastructureRetryLimitIsTheDefault(t *testing.T) {
+	got, err := config.Load(environment(map[string]string{infrastructureRetryLimit: ""}))
+	if err != nil {
+		t.Fatalf("%s=\"\": error = %v, want the default", infrastructureRetryLimit, err)
+	}
+	if got.InfrastructureRetryLimit != 1 {
+		t.Errorf("%s=\"\": InfrastructureRetryLimit = %d, want the default 1", infrastructureRetryLimit, got.InfrastructureRetryLimit)
+	}
+}

@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -172,6 +173,11 @@ var (
 	// failure, but neither is it a scripted ending on its own: only the
 	// target knows whether it caused the stop (see Runtime.StoppedByTarget).
 	ErrStopped = fmt.Errorf("scriptedagent: the Runtime Process was stopped: %w", agent.ErrTransport)
+	// ErrCancelled ends a live prompt whose Turn the platform cancelled
+	// (RuntimeConfig.Cancelled) or whose context was cancelled, as a real
+	// backend aborts it: it performs none of its remaining intents. It is
+	// a scripted ending (OnlyScriptedEnding).
+	ErrCancelled = fmt.Errorf("scriptedagent: the prompt was cancelled: %w", context.Canceled)
 )
 
 // endings maps each terminal intent but Finish to its prompt error.
@@ -187,7 +193,7 @@ func OnlyScriptedEnding(err error) bool {
 		return false
 	}
 	message := err.Error()
-	for _, ending := range endings {
+	for _, ending := range append(slices.Collect(maps.Values(endings)), ErrCancelled) {
 		if errors.Is(err, ending) && !strings.Contains(message, "\n") && strings.HasSuffix(message, ending.Error()) {
 			return true
 		}
