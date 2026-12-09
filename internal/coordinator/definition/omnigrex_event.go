@@ -31,10 +31,6 @@ func init() {
 		value: func() map[string]any {
 			return eventSchema("The event that activates the Stage, such as the built-in workflow.started.")
 		},
-		decode: func(value any) stageTrigger {
-			return stageTrigger{kind: ActionEvent, event: value.(string)}
-		},
-		encode: func(trigger stageTrigger) any { return trigger.event },
 	})
 	registerActionKind(actionKind{
 		name: ActionEvent,

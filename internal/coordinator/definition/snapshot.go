@@ -42,7 +42,7 @@ func (definition Definition) canonical() ([]byte, error) {
 		members["kind"] = stage.kind
 		triggers := make([]any, 0, len(stage.triggers))
 		for _, trigger := range stage.triggers {
-			triggers = append(triggers, map[string]any{trigger.kind: triggerKinds[trigger.kind].encode(trigger)})
+			triggers = append(triggers, trigger.encode())
 		}
 		members["triggers"] = triggers
 		outcomes := map[string]any{}

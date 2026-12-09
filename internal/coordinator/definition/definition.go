@@ -129,13 +129,6 @@ type Stage struct {
 	inputs       []string
 }
 
-// stageTrigger is one trigger of a Stage: its kind and, for omnigrex_event, the
-// event it subscribes to.
-type stageTrigger struct {
-	kind  string
-	event string
-}
-
 // Outcome is one named outcome of a Stage and the outcome kind it maps to
 // (Q5).
 type Outcome struct {
@@ -209,9 +202,7 @@ func decodeStage(name string, members map[string]any) Stage {
 		stage.kind = kind.(string)
 	}
 	for _, value := range members["triggers"].([]any) {
-		for kind, member := range value.(map[string]any) {
-			stage.triggers = append(stage.triggers, triggerKinds[kind].decode(member))
-		}
+		stage.triggers = append(stage.triggers, decodeTrigger(value.(map[string]any)))
 	}
 	for outcomeName, value := range members["outcomes"].(map[string]any) {
 		outcome := value.(map[string]any)
@@ -255,6 +246,9 @@ func (definition Definition) validate() error {
 	if err := definition.validateLabels(); err != nil {
 		return err
 	}
+	if err := definition.validateTriggers(); err != nil {
+		return err
+	}
 	emitters := definition.emitters()
 	subscribers := map[string][]string{}
 	for _, stageName := range definition.stageNames() {
@@ -263,9 +257,9 @@ func (definition Definition) validate() error {
 			if trigger.kind != ActionEvent {
 				continue
 			}
-			subscribers[trigger.event] = append(subscribers[trigger.event], stageName)
-			if !builtinEvents[trigger.event] && len(emitters[trigger.event]) == 0 {
-				return fmt.Errorf("Stage %s: no Stage or built-in emits the event %s", stageName, trigger.event)
+			subscribers[trigger.value] = append(subscribers[trigger.value], stageName)
+			if !builtinEvents[trigger.value] && len(emitters[trigger.value]) == 0 {
+				return fmt.Errorf("Stage %s: no Stage or built-in emits the event %s", stageName, trigger.value)
 			}
 		}
 		if err := definition.validateInputs(stage, emitters); err != nil {
@@ -392,13 +386,14 @@ func actionLabels(actions []Action) []string {
 	return labels
 }
 
-// labels returns the labels the Stage names: its status label and the
-// labels of its label actions.
+// labels returns the labels the Stage names: its status label, its trigger
+// labels, and the labels of its label actions.
 func (stage Stage) labels() []string {
 	var labels []string
 	if stage.statusLabel != "" {
 		labels = append(labels, stage.statusLabel)
 	}
+	labels = append(labels, stage.triggerLabels()...)
 	for _, actions := range stage.actionLists() {
 		labels = append(labels, actionLabels(actions)...)
 	}
@@ -406,8 +401,8 @@ func (stage Stage) labels() []string {
 }
 
 // Labels returns every label the Definition names, sorted and without
-// duplicates: the Stage status labels and the labels of the label actions,
-// hooks included. The binding checks them against the COMPLETED and Human
+// duplicates: the Stage status labels, the trigger labels, and the labels of
+// the label actions, hooks included. The binding checks them against the COMPLETED and Human
 // Handoff labels of the repository's GitHub settings file, which the
 // Definition alone does not know.
 func (definition Definition) Labels() []string {
@@ -451,19 +446,26 @@ func (definition Definition) emitters() map[string][]emitter {
 
 // validateInputs checks that every trigger of stage provides each of its
 // input sources (Q17): the Issue every activation has; the Change Proposal
-// only an event whose every emitter is an outcome that verified its head;
-// and the triggering event only an event that a Stage emits.
+// only an event whose every emitter is an outcome that verified its head, or
+// a human trigger that carries a revision; and the triggering event only an
+// event that a Stage emits, which no human trigger is.
 func (definition Definition) validateInputs(stage Stage, emitters map[string][]emitter) error {
 	for _, input := range stage.inputs {
 		for _, trigger := range stage.triggers {
-			switch input {
-			case InputChangeProposal:
-				if builtinEvents[trigger.event] || slices.ContainsFunc(emitters[trigger.event], func(source emitter) bool { return !source.verifiesHead }) {
-					return fmt.Errorf("the trigger %s cannot provide the %s input: only an event that outcomes verifying a Change Proposal head emit provides it", trigger.event, input)
+			kind := triggerKinds[trigger.kind]
+			switch {
+			case kind.human && input == InputChangeProposal && !kind.providesChangeProposal:
+				return fmt.Errorf("the %s trigger %s cannot provide the %s input: only a trigger that carries a Change Proposal revision provides it", trigger.kind, trigger.value, input)
+			case kind.human && input == InputEvent:
+				return fmt.Errorf("the %s trigger %s cannot provide the %s input, which only an emitted event provides", trigger.kind, trigger.value, input)
+			case kind.human:
+			case input == InputChangeProposal:
+				if builtinEvents[trigger.value] || slices.ContainsFunc(emitters[trigger.value], func(source emitter) bool { return !source.verifiesHead }) {
+					return fmt.Errorf("the trigger %s cannot provide the %s input: only an event that outcomes verifying a Change Proposal head emit provides it", trigger.value, input)
 				}
-			case InputEvent:
-				if builtinEvents[trigger.event] {
-					return fmt.Errorf("the built-in trigger %s cannot provide the %s input", trigger.event, input)
+			case input == InputEvent:
+				if builtinEvents[trigger.value] {
+					return fmt.Errorf("the built-in trigger %s cannot provide the %s input", trigger.value, input)
 				}
 			}
 		}
@@ -490,7 +492,7 @@ func (definition Definition) Activated(event string) (Stage, bool) {
 	for _, name := range definition.stageNames() {
 		stage := definition.stages[name]
 		if slices.ContainsFunc(stage.triggers, func(trigger stageTrigger) bool {
-			return trigger.kind == "omnigrex_event" && trigger.event == event
+			return trigger.kind == ActionEvent && trigger.value == event
 		}) {
 			return stage.clone(), true
 		}
