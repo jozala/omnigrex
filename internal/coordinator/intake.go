@@ -154,7 +154,9 @@ func (coordinator *Coordinator) applyBinding(ctx context.Context, event bindingE
 // bind binds the Issue's Work Item to the label's Workflow and starts its
 // first Attempt, or rejects the label. A binding of a closed Issue starts
 // nothing (Q12): the Issue's state is read when the binding applies, so a
-// binding label added while the Issue is closed never starts a Work Item. The Workflow's Definitions and the
+// binding label added while the Issue is closed never starts a Work Item;
+// the label is removed with a comment that explains why. The Workflow's
+// Definitions and the
 // repository's GitHub settings file must both load at the default branch
 // (Q7). The Attempt starts with the activation of the Stage of
 // workflow.started, whose start effects run at once. A Work Item bound to
@@ -169,8 +171,13 @@ func (coordinator *Coordinator) bind(ctx context.Context, credential string, eve
 	case !errors.Is(err, repository.ErrNotFound):
 		return fmt.Errorf("read Work Item %s: %w", id, err)
 	}
-	if open, err := coordinator.issueOpen(ctx, credential, event.repository, event.issue); err != nil || !open {
+	if open, err := coordinator.issueOpen(ctx, credential, event.repository, event.issue); err != nil {
 		return err
+	} else if !open {
+		// A closed Issue starts no work (Q12), and reopening it starts
+		// none either, so the label is rejected like any binding that
+		// does not bind.
+		return coordinator.reject(ctx, credential, event, id, "the Issue is closed, and a closed Issue starts no work. Reopen it, then add the label again.")
 	}
 	started, rejection, err := coordinator.startAttempt(ctx, credential, event, id)
 	if err != nil || rejection != "" {
