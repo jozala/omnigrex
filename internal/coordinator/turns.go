@@ -744,6 +744,7 @@ func (prompt prompt) Render() (string, error) {
 		}
 	}
 	prompt.renderHandoff(&text)
+	prompt.renderChangeProposal(&text)
 	prompt.renderBranch(&text)
 	prompt.renderDelivered(&text)
 	text.WriteString("\nWhen the Stage is done, call complete_stage with one of these outcomes:\n")
@@ -754,8 +755,7 @@ func (prompt prompt) Render() (string, error) {
 }
 
 // renderHandoff renders the Human Handoff record that a Turn resumed on a
-// new Participant identity receives (decision 8 of the V5 tests), with the
-// Change Proposal the interrupted work left, so the agent can pick it up.
+// new Participant identity receives (decision 8 of the V5 tests).
 func (prompt prompt) renderHandoff(text *strings.Builder) {
 	turn := prompt.turn
 	if turn.Handoff == nil {
@@ -767,9 +767,24 @@ func (prompt prompt) renderHandoff(text *strings.Builder) {
 	// r1 D8).
 	fmt.Fprintf(text, "\nThis Stage resumes Attempt %d of the Work Item, which moved to Human Handoff (%s) with the reported detail %q.\n", turn.Handoff.Attempt, turn.Handoff.Cause, turn.Handoff.Detail)
 	text.WriteString("Your Agent Session is new and holds none of that work; read the Issue and its comments to pick it up.\n")
-	if turn.ChangeProposal != nil && !slices.Contains(turn.Inputs, definition.InputChangeProposal) {
-		fmt.Fprintf(text, "The interrupted work left the Change Proposal: Pull Request #%d at head %s.\n", turn.ChangeProposal.Number, turn.ChangeProposal.Head)
+}
+
+// renderChangeProposal renders the Change Proposal that a Turn whose Stage
+// does not take change_proposal works on, so the agent knows what it
+// continues: the one the interrupted work left, for a resumed Turn that
+// received the Human Handoff record, or else the Work Item's open one, such
+// as the one that a continuation of a Work Item without an association
+// adopted (V5 r3 N3, r4 K4).
+func (prompt prompt) renderChangeProposal(text *strings.Builder) {
+	turn := prompt.turn
+	if turn.ChangeProposal == nil || slices.Contains(turn.Inputs, definition.InputChangeProposal) {
+		return
 	}
+	if turn.Handoff != nil {
+		fmt.Fprintf(text, "The interrupted work left the Change Proposal: Pull Request #%d at head %s.\n", turn.ChangeProposal.Number, turn.ChangeProposal.Head)
+		return
+	}
+	fmt.Fprintf(text, "\nThis Turn works on the Work Item's open Change Proposal: Pull Request #%d at head %s.\n", turn.ChangeProposal.Number, turn.ChangeProposal.Head)
 }
 
 // renderBranch renders the existing branch a Turn without a Change
