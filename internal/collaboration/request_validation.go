@@ -47,8 +47,12 @@ type RequestRejectedResult struct {
 
 func requestRejectionAction(code string) string {
 	switch code {
-	case "question_identity_content_changed", "duplicate_question", "unresolved_question_dropped", "question_limit_exceeded", "empty_questions_without_wait":
+	case "question_identity_content_changed", "duplicate_question", "unresolved_question_dropped", "question_limit_exceeded":
 		return "correct_arguments_new_operation"
+	case "empty_questions_without_wait":
+		// A request without questions asks nothing and never waits: the
+		// only yield to human input is the Stage's waiting outcome.
+		return "yield_with_complete_stage_needs_human_input"
 	case "earlier_publication_unsettled":
 		return "reconcile_prior_operation"
 	}

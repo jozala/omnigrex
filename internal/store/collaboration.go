@@ -288,9 +288,6 @@ func (s *Store) RequestClarification(ctx context.Context, lease AgentTurnLease, 
 				unsettled = true
 			}
 		}
-		if !unsettled && len(questions) == 0 && state.Pending(turn.AgentParticipantID) {
-			return nil
-		}
 		var args struct {
 			Introduction string `json:"introduction"`
 		}

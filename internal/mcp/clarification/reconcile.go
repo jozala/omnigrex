@@ -107,14 +107,6 @@ func (tool requestTool) ReconcileMutation(ctx context.Context, invocation mcp.In
 			return found(raw), nil
 		}
 	}
-	if len(args.Questions) == 0 {
-		pending, err := ledger.HasPendingHumanInput(ctx, workflowID, participant)
-		if err != nil || !pending {
-			return unresolved(), err
-		}
-		raw, _ := json.Marshal(map[string]any{"outcome": "CLARIFICATION_WAIT", "round_id": ""})
-		return found(raw), nil
-	}
 	if evidence, ok := ledger.(NonPublicationLedger); ok {
 		absent, err := evidence.ReconcileClarificationNonPublication(ctx, workflowID, turn, reservation.ID)
 		if err != nil {

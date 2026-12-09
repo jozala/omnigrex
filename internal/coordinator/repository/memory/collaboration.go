@@ -171,9 +171,6 @@ func (collaborations collaborations) Request(ctx context.Context, fence executio
 			return nil
 		}
 		unsettled := slices.ContainsFunc(state.Rounds, func(prior collaboration.Round) bool { return !prior.Published && !prior.PublicationFailed })
-		if !unsettled && len(questions) == 0 && state.Pending(key.AssignmentID) {
-			return nil
-		}
 		var err error
 		switch {
 		case unsettled:
