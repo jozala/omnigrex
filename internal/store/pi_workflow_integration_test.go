@@ -520,8 +520,62 @@ func requireClarificationRejectionRound(t *testing.T, state collaboration.State,
 		}
 	}
 	// Nothing is left unresolved: every question of both rounds has a latest
-	// stored resolution, and no input that an assessment records as
-	// correcting a cited answer is left neither cited nor considered.
+	// stored resolution, and no input outside its citations supersedes a
+	// cited answer, by amending its evidence or by an assessment that records
+	// it correcting a cited answer, unless the resolution considered it.
+	amended := func(id string) string {
+		for _, input := range state.Inputs {
+			if input.ID == id {
+				return input.Amends
+			}
+		}
+		return ""
+	}
+	// amends reports whether id is an amendment, directly or through other
+	// amendments, of prior.
+	amends := func(id, prior string) bool {
+		for parent := amended(id); parent != ""; parent = amended(parent) {
+			if parent == prior {
+				return true
+			}
+		}
+		return false
+	}
+	// lineage is the evidence id stands on: what it amends and what its
+	// changed assessments correct, transitively.
+	lineage := func(id string) map[string]bool {
+		seen := map[string]bool{}
+		var visit func(string)
+		visit = func(id string) {
+			if id == "" || seen[id] {
+				return
+			}
+			seen[id] = true
+			visit(amended(id))
+			for _, assessment := range state.Assessments {
+				if assessment.InputID == id && assessment.Disposition == "changed" {
+					for _, prior := range assessment.Corrects {
+						visit(prior)
+					}
+				}
+			}
+		}
+		visit(id)
+		return seen
+	}
+	supersedes := func(id, cited string) bool {
+		if amended(id) != "" {
+			own := lineage(id)
+			for ancestor := range lineage(cited) {
+				if own[ancestor] {
+					return true
+				}
+			}
+		}
+		return slices.ContainsFunc(state.Assessments, func(assessment collaboration.Assessment) bool {
+			return assessment.InputID == id && assessment.Disposition == "changed" && slices.Contains(assessment.Corrects, cited)
+		})
+	}
 	for _, round := range rounds {
 		for _, question := range round.Questions {
 			var latest *collaboration.Resolution
@@ -536,12 +590,13 @@ func requireClarificationRejectionRound(t *testing.T, state collaboration.State,
 			if latest.Obsolete {
 				continue
 			}
-			for _, assessment := range state.Assessments {
-				if assessment.Disposition != "changed" || slices.Contains(latest.ResponseIDs, assessment.InputID) || slices.Contains(latest.ConsideredResponseIDs, assessment.InputID) {
+			for _, input := range state.Inputs {
+				if slices.Contains(latest.ResponseIDs, input.ID) || slices.Contains(latest.ConsideredResponseIDs, input.ID) ||
+					slices.ContainsFunc(latest.ResponseIDs, func(cited string) bool { return amends(cited, input.ID) }) {
 					continue
 				}
-				if slices.ContainsFunc(latest.ResponseIDs, func(cited string) bool { return slices.Contains(assessment.Corrects, cited) }) {
-					t.Fatalf("%s interpretation %+v of question %s ignores correction %s after the rejection round", participant.Role, latest, question.ID, assessment.InputID)
+				if slices.ContainsFunc(latest.ResponseIDs, func(cited string) bool { return supersedes(input.ID, cited) }) {
+					t.Fatalf("%s interpretation %+v of question %s ignores %s, which supersedes a cited answer, after the rejection round", participant.Role, latest, question.ID, input.ID)
 				}
 			}
 		}
