@@ -146,9 +146,16 @@ func (items coordinatorWorkItems) Create(ctx context.Context, item repository.Wo
 	}
 	created := storedPrecision(item)
 	created.Revision = 1
+	projection := created.Projection
 	if _, err := tx.Exec(ctx, `
-INSERT INTO coordinator_work_items (id, subject, workflow, revision, change_proposal) VALUES ($1, $2, $3, $4, $5)`,
-		created.ID, []byte(created.Subject), created.Workflow, created.Revision, optionalJSON(created.ChangeProposal)); err != nil {
+INSERT INTO coordinator_work_items (
+    id, subject, workflow, revision, change_proposal, projection_requested, projection_projected, projection_tries,
+    projection_not_before, projection_claimed_until, projection_last_error, projection_failed
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''), $12)`,
+		created.ID, []byte(created.Subject), created.Workflow, created.Revision, optionalJSON(created.ChangeProposal),
+		projection.Requested, projection.Projected, projection.Tries, optionalTime(projection.NotBefore), optionalTime(projection.ClaimedUntil),
+		projection.LastError, projection.Failed); err != nil {
 		return repository.WorkItem{}, fmt.Errorf("create Work Item %s: %w", created.ID, err)
 	}
 	if err := writeWorkItemTx(ctx, tx, nil, created); err != nil {
@@ -225,8 +232,15 @@ func (items coordinatorWorkItems) save(ctx context.Context, item repository.Work
 	}
 	saved := item.Clone()
 	saved.Revision = stored.Revision + 1
-	if _, err := tx.Exec(ctx, `UPDATE coordinator_work_items SET revision = $2, change_proposal = $3, updated_at = clock_timestamp() WHERE id = $1`,
-		saved.ID, saved.Revision, optionalJSON(saved.ChangeProposal)); err != nil {
+	projection := saved.Projection
+	if _, err := tx.Exec(ctx, `
+UPDATE coordinator_work_items SET
+    revision = $2, change_proposal = $3, projection_requested = $4, projection_projected = $5, projection_tries = $6,
+    projection_not_before = $7, projection_claimed_until = $8, projection_last_error = NULLIF($9, ''), projection_failed = $10,
+    updated_at = clock_timestamp()
+WHERE id = $1`,
+		saved.ID, saved.Revision, optionalJSON(saved.ChangeProposal), projection.Requested, projection.Projected, projection.Tries,
+		optionalTime(projection.NotBefore), optionalTime(projection.ClaimedUntil), projection.LastError, projection.Failed); err != nil {
 		return repository.WorkItem{}, fmt.Errorf("save Work Item %s: %w", saved.ID, err)
 	}
 	if err := writeWorkItemTx(ctx, tx, &stored, saved); err != nil {
@@ -260,11 +274,13 @@ func snapshotsStoredTx(ctx context.Context, tx pgx.Tx, item repository.WorkItem)
 	return func(hash string) bool { return found[hash] }, nil
 }
 
-// storedPrecision returns a copy of item with its effect times at the
-// microsecond precision PostgreSQL stores, so an aggregate the binding
-// returns compares equal with the one it reads back.
+// storedPrecision returns a copy of item with its effect and projection
+// times at the microsecond precision PostgreSQL stores, so an aggregate the
+// binding returns compares equal with the one it reads back.
 func storedPrecision(item repository.WorkItem) repository.WorkItem {
 	item = item.Clone()
+	item.Projection.NotBefore = item.Projection.NotBefore.Truncate(time.Microsecond)
+	item.Projection.ClaimedUntil = item.Projection.ClaimedUntil.Truncate(time.Microsecond)
 	for index := range item.Effects {
 		effect := &item.Effects[index]
 		effect.NotBefore = effect.NotBefore.Truncate(time.Microsecond)
@@ -292,8 +308,9 @@ func optionalTime(value time.Time) any {
 
 // writeWorkItemTx writes the rows of next that differ from stored, which
 // repository.Validate accepted as a change of stored (nil when next is
-// new): new Participants, every Attempt and activation with its current
-// state and declaration, new events, and new or changed effects.
+// new): new Participants, every Attempt with its current state and Human
+// Handoff record, every activation with its current state, declaration,
+// and Turn grant, new events, and new or changed effects.
 func writeWorkItemTx(ctx context.Context, tx pgx.Tx, stored *repository.WorkItem, next repository.WorkItem) error {
 	known := 0
 	if stored != nil {
@@ -307,11 +324,22 @@ INSERT INTO coordinator_participants (work_item_id, "position", id, profile, ses
 		}
 	}
 	for _, attempt := range next.Attempts {
+		var handoff repository.Handoff
+		if attempt.Handoff != nil {
+			handoff = *attempt.Handoff
+		}
 		if _, err := tx.Exec(ctx, `
-INSERT INTO coordinator_attempts (work_item_id, number, definition_hash, source_commit, state) VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT (work_item_id, number) DO UPDATE SET state = EXCLUDED.state
+INSERT INTO coordinator_attempts (
+    work_item_id, number, definition_hash, source_commit, state,
+    handoff_cause, handoff_activation_id, handoff_event_id, handoff_effect_id, handoff_detail
+)
+VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, ''), CASE WHEN $6 = '' THEN NULL ELSE $10 END)
+ON CONFLICT (work_item_id, number) DO UPDATE SET
+    state = EXCLUDED.state, handoff_cause = EXCLUDED.handoff_cause, handoff_activation_id = EXCLUDED.handoff_activation_id,
+    handoff_event_id = EXCLUDED.handoff_event_id, handoff_effect_id = EXCLUDED.handoff_effect_id, handoff_detail = EXCLUDED.handoff_detail
 WHERE coordinator_attempts.state IS DISTINCT FROM EXCLUDED.state`,
-			next.ID, attempt.Number, attempt.Definition, attempt.SourceCommit, string(attempt.State)); err != nil {
+			next.ID, attempt.Number, attempt.Definition, attempt.SourceCommit, string(attempt.State),
+			string(handoff.Cause), handoff.Activation, handoff.Event, handoff.Effect, handoff.Detail); err != nil {
 			return fmt.Errorf("store Attempt %d of Work Item %s: %w", attempt.Number, next.ID, err)
 		}
 		// Activations are written in order, so an activation that ends is
@@ -320,18 +348,23 @@ WHERE coordinator_attempts.state IS DISTINCT FROM EXCLUDED.state`,
 			if _, err := tx.Exec(ctx, `
 INSERT INTO coordinator_activations (
     work_item_id, attempt_number, "position", id, stage, trigger, state, participant_id, turn_request_id,
-    outcome, outcome_head, outcome_summary, outcome_operation
+    outcome, outcome_head, outcome_summary, outcome_operation, capabilities, review_watermark, review_watermark_proposal
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''), NULLIF($13, ''))
+VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16)
 ON CONFLICT (work_item_id, attempt_number, "position") DO UPDATE SET
     state = EXCLUDED.state, outcome = EXCLUDED.outcome, outcome_head = EXCLUDED.outcome_head,
-    outcome_summary = EXCLUDED.outcome_summary, outcome_operation = EXCLUDED.outcome_operation
+    outcome_summary = EXCLUDED.outcome_summary, outcome_operation = EXCLUDED.outcome_operation,
+    capabilities = EXCLUDED.capabilities, review_watermark = EXCLUDED.review_watermark,
+    review_watermark_proposal = EXCLUDED.review_watermark_proposal
 WHERE (coordinator_activations.state, coordinator_activations.outcome, coordinator_activations.outcome_head,
-       coordinator_activations.outcome_summary, coordinator_activations.outcome_operation)
-      IS DISTINCT FROM (EXCLUDED.state, EXCLUDED.outcome, EXCLUDED.outcome_head, EXCLUDED.outcome_summary, EXCLUDED.outcome_operation)`,
+       coordinator_activations.outcome_summary, coordinator_activations.outcome_operation,
+       coordinator_activations.capabilities, coordinator_activations.review_watermark, coordinator_activations.review_watermark_proposal)
+      IS DISTINCT FROM (EXCLUDED.state, EXCLUDED.outcome, EXCLUDED.outcome_head, EXCLUDED.outcome_summary, EXCLUDED.outcome_operation,
+       EXCLUDED.capabilities, EXCLUDED.review_watermark, EXCLUDED.review_watermark_proposal)`,
 				next.ID, attempt.Number, position, activation.ID, activation.Stage, activation.Trigger, string(activation.State),
 				activation.Participant, activation.TurnRequestID, activation.Outcome, activation.OutcomeHead,
-				activation.OutcomeSummary, activation.OutcomeOperation); err != nil {
+				activation.OutcomeSummary, activation.OutcomeOperation, activation.Capabilities, activation.ReviewWatermark,
+				activation.ReviewWatermarkProposal); err != nil {
 				return fmt.Errorf("store activation %s of Work Item %s: %w", activation.ID, next.ID, err)
 			}
 		}
@@ -382,8 +415,15 @@ func sameStoredEffect(stored, next repository.Effect) bool {
 func loadWorkItemTx(ctx context.Context, tx pgx.Tx, id, lock string) (repository.WorkItem, bool, error) {
 	var item repository.WorkItem
 	var subject, changeProposal []byte
-	err := tx.QueryRow(ctx, `SELECT id, subject, workflow, revision, change_proposal FROM coordinator_work_items WHERE id = $1`+lock, id).
-		Scan(&item.ID, &subject, &item.Workflow, &item.Revision, &changeProposal)
+	var notBefore, claimedUntil *time.Time
+	projection := &item.Projection
+	err := tx.QueryRow(ctx, `
+SELECT id, subject, workflow, revision, change_proposal, projection_requested, projection_projected, projection_tries,
+       projection_not_before, projection_claimed_until, COALESCE(projection_last_error, ''), projection_failed
+FROM coordinator_work_items WHERE id = $1`+lock, id).
+		Scan(&item.ID, &subject, &item.Workflow, &item.Revision, &changeProposal, &projection.Requested, &projection.Projected, &projection.Tries,
+			&notBefore, &claimedUntil, &projection.LastError, &projection.Failed)
+	projection.NotBefore, projection.ClaimedUntil = timeOrZero(notBefore), timeOrZero(claimedUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return repository.WorkItem{}, false, nil
 	}
@@ -406,13 +446,21 @@ func loadWorkItemTx(ctx context.Context, tx pgx.Tx, id, lock string) (repository
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the Participants of Work Item %s: %w", id, err)
 	}
-	rows, err = tx.Query(ctx, `SELECT number, definition_hash, source_commit, state FROM coordinator_attempts WHERE work_item_id = $1 ORDER BY number`, id)
+	rows, err = tx.Query(ctx, `
+SELECT number, definition_hash, source_commit, state, COALESCE(handoff_cause, ''), COALESCE(handoff_activation_id, ''),
+       COALESCE(handoff_event_id, ''), COALESCE(handoff_effect_id, ''), COALESCE(handoff_detail, '')
+FROM coordinator_attempts WHERE work_item_id = $1 ORDER BY number`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the Attempts of Work Item %s: %w", id, err)
 	}
 	item.Attempts, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (repository.Attempt, error) {
 		var attempt repository.Attempt
-		err := row.Scan(&attempt.Number, &attempt.Definition, &attempt.SourceCommit, &attempt.State)
+		var handoff repository.Handoff
+		err := row.Scan(&attempt.Number, &attempt.Definition, &attempt.SourceCommit, &attempt.State,
+			&handoff.Cause, &handoff.Activation, &handoff.Event, &handoff.Effect, &handoff.Detail)
+		if handoff.Cause != "" {
+			attempt.Handoff = &handoff
+		}
 		return attempt, err
 	})
 	if err != nil {
@@ -420,7 +468,8 @@ func loadWorkItemTx(ctx context.Context, tx pgx.Tx, id, lock string) (repository
 	}
 	rows, err = tx.Query(ctx, `
 SELECT attempt_number, id, stage, trigger, state, COALESCE(participant_id, ''), COALESCE(turn_request_id, ''),
-       COALESCE(outcome, ''), COALESCE(outcome_head, ''), COALESCE(outcome_summary, ''), COALESCE(outcome_operation, '')
+       COALESCE(outcome, ''), COALESCE(outcome_head, ''), COALESCE(outcome_summary, ''), COALESCE(outcome_operation, ''),
+       capabilities, review_watermark, review_watermark_proposal
 FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "position"`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
@@ -430,7 +479,8 @@ FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "p
 		var number int
 		var activation repository.Activation
 		if err := rows.Scan(&number, &activation.ID, &activation.Stage, &activation.Trigger, &activation.State, &activation.Participant,
-			&activation.TurnRequestID, &activation.Outcome, &activation.OutcomeHead, &activation.OutcomeSummary, &activation.OutcomeOperation); err != nil {
+			&activation.TurnRequestID, &activation.Outcome, &activation.OutcomeHead, &activation.OutcomeSummary, &activation.OutcomeOperation,
+			&activation.Capabilities, &activation.ReviewWatermark, &activation.ReviewWatermarkProposal); err != nil {
 			return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
 		}
 		if number < 1 || number > len(item.Attempts) || item.Attempts[number-1].Number != number {
@@ -511,17 +561,35 @@ func (items coordinatorWorkItems) DueEffects(ctx context.Context, now time.Time,
 	if limit <= 0 {
 		return nil, fmt.Errorf("%w: the limit of due effects must be positive", repository.ErrInvalid)
 	}
+	// A Work Item is due when its next effect is: a PENDING effect, due
+	// and unclaimed, with no earlier effect that is PENDING or FAILED in an
+	// Attempt that is still active (Q14, WorkItem.Blocking); or when its
+	// projection job is wanted, due, and unclaimed (Q19).
 	rows, err := items.store.pool.Query(ctx, `
-SELECT effect.work_item_id
-FROM coordinator_effects AS effect
-WHERE effect.state = 'PENDING'
-  AND (effect.not_before IS NULL OR effect.not_before <= $1)
-  AND (effect.claimed_until IS NULL OR effect.claimed_until <= $1)
-  AND NOT EXISTS (
-      SELECT 1 FROM coordinator_effects AS earlier
-      WHERE earlier.work_item_id = effect.work_item_id AND earlier."position" < effect."position" AND earlier.state <> 'DONE'
-  )
-ORDER BY effect.not_before NULLS FIRST, effect.work_item_id
+SELECT due.work_item_id
+FROM (
+    SELECT effect.work_item_id, effect.not_before AS due_at
+    FROM coordinator_effects AS effect
+    WHERE effect.state = 'PENDING'
+      AND (effect.not_before IS NULL OR effect.not_before <= $1)
+      AND (effect.claimed_until IS NULL OR effect.claimed_until <= $1)
+      AND NOT EXISTS (
+          SELECT 1 FROM coordinator_effects AS earlier
+          WHERE earlier.work_item_id = effect.work_item_id AND earlier."position" < effect."position"
+            AND (earlier.state = 'PENDING' OR earlier.state = 'FAILED' AND EXISTS (
+                SELECT 1 FROM coordinator_attempts AS attempt
+                WHERE attempt.work_item_id = earlier.work_item_id AND attempt.number = earlier.attempt_number AND attempt.state = 'ACTIVE'
+            ))
+      )
+    UNION ALL
+    SELECT item.id, item.projection_not_before
+    FROM coordinator_work_items AS item
+    WHERE item.projection_requested > item.projection_projected AND NOT item.projection_failed
+      AND (item.projection_not_before IS NULL OR item.projection_not_before <= $1)
+      AND (item.projection_claimed_until IS NULL OR item.projection_claimed_until <= $1)
+) AS due
+GROUP BY due.work_item_id
+ORDER BY MIN(COALESCE(due.due_at, '-infinity'::timestamptz)), due.work_item_id
 LIMIT $2`, now, limit)
 	if err != nil {
 		return nil, fmt.Errorf("read the Work Items with due effects: %w", err)

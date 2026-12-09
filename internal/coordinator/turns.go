@@ -156,10 +156,11 @@ func (coordinator *Coordinator) profile(ctx context.Context, credential string, 
 
 // submit provisions the Session and submits the Turn request of the active
 // activation of a submit_turn effect, with the step budget fallback the
-// effect recorded; an activation that is no longer active submits nothing.
-// Both are idempotent, and the request derives only from durable state, so
-// a submission retried after a lost response or a restart submits the Turn
-// once.
+// effect recorded and the tool grant frozen on the activation; an
+// activation that is no longer active submits nothing. Both are idempotent,
+// and the request derives only from durable state, so a submission retried
+// after a lost response or a restart submits the Turn once, even when a
+// binary upgrade changed the Role Policy in between.
 func (coordinator *Coordinator) submit(ctx context.Context, credential string, item repository.WorkItem, effect repository.Effect) error {
 	fallback, err := stepbudget.Parse(effect.Value)
 	if err != nil {
@@ -201,9 +202,13 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 	if err != nil {
 		return err
 	}
+	grant, err := coordinator.freezeGrant(ctx, credential, state.item.ID, turn, policy.MCPTools)
+	if err != nil {
+		return err
+	}
 	_, err = coordinator.config.Turns.Submit(ctx, turnexecution.TurnRequest{
 		ID: state.activation.TurnRequestID, SessionID: participant.SessionID, Intent: intent,
-		Capabilities: slices.Clone(policy.MCPTools), Route: coordinator.config.Route,
+		Capabilities: grant, Route: coordinator.config.Route,
 	})
 	if err != nil {
 		return fmt.Errorf("submit the Turn of activation %s: %w", state.activation.ID, err)
@@ -211,11 +216,72 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 	return nil
 }
 
+// freezeGrant returns the tool grant of an activation's Turn request: the
+// grant recorded on the activation, or, before its first submission, the
+// Role Policy's tools, which it records first, so that every submission of
+// the Turn requests the grant of its first. With the grant it records the
+// activation's review watermark from the Work Item's associated Change
+// Proposal, if it has one, whatever triggered the activation: the Change
+// Proposal and the greatest ID of a native review of it, so that only a
+// review submitted after the activation started is evidence of its
+// declaration (Q5).
+func (coordinator *Coordinator) freezeGrant(ctx context.Context, credential, workItem string, turn Turn, tools []string) ([]string, error) {
+	for range staleRetries {
+		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
+		if err != nil {
+			return nil, fmt.Errorf("read Work Item %s: %w", workItem, err)
+		}
+		recorded := findActivation(&item, turn.Activation)
+		if recorded == nil {
+			return nil, fmt.Errorf("work Item %s has no activation %s: %w", workItem, turn.Activation, repository.ErrNotFound)
+		}
+		if recorded.Capabilities != nil {
+			return slices.Clone(recorded.Capabilities), nil
+		}
+		if len(item.ChangeProposal) != 0 {
+			association, err := completestage.DecodePullRequest(item.ChangeProposal)
+			if err != nil {
+				return nil, err
+			}
+			reviews, err := coordinator.config.GitHub.ListPullRequestReviews(ctx, credential, turn.Repository.Owner, turn.Repository.Name, int(association.Number))
+			if err != nil {
+				return nil, fmt.Errorf("read the Change Proposal's reviews: %w", err)
+			}
+			recorded.ReviewWatermarkProposal = association.ID
+			for _, review := range reviews {
+				recorded.ReviewWatermark = max(recorded.ReviewWatermark, review.ID)
+			}
+		}
+		recorded.Capabilities = append([]string{}, tools...)
+		if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, item); errors.Is(err, repository.ErrStale) {
+			continue
+		} else if err != nil {
+			return nil, fmt.Errorf("record the tool grant of activation %s: %w", turn.Activation, err)
+		}
+		return slices.Clone(recorded.Capabilities), nil
+	}
+	return nil, fmt.Errorf("record the tool grant of activation %s: %w", turn.Activation, repository.ErrStale)
+}
+
+// findActivation returns the activation of any Attempt of item with id, or
+// nil.
+func findActivation(item *repository.WorkItem, id string) *repository.Activation {
+	for attempt := range item.Attempts {
+		for index := range item.Attempts[attempt].Activations {
+			if activation := &item.Attempts[attempt].Activations[index]; activation.ID == id {
+				return activation
+			}
+		}
+	}
+	return nil
+}
+
 // turnInputs resolves the triggering event and the Change Proposal of a
 // Turn: the event an action emitted, and the Work Item's Change Proposal at
 // the head that event carries, which must still be the Pull Request of the
-// association's identity. A Stage input that the activation cannot provide
-// fails the submission.
+// association's identity: a replaced Change Proposal fails the submission
+// for good (Q20). A Stage input that the activation cannot provide fails
+// the submission.
 func (coordinator *Coordinator) turnInputs(ctx context.Context, credential string, state activationState, turn *Turn) error {
 	event, triggered := triggeringEvent(state.item, state.activation.ID)
 	if triggered {
@@ -226,7 +292,9 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, credential strin
 		if err != nil {
 			return err
 		}
-		if _, err := coordinator.changeProposal(ctx, credential, turn.Repository, association.ID, association.Number); err != nil {
+		if _, err := coordinator.changeProposal(ctx, credential, turn.Repository, association.ID, association.Number); errors.Is(err, errChangeProposalReplaced) {
+			return fmt.Errorf("%w: %w", errPermanent, err)
+		} else if err != nil {
 			return err
 		}
 		turn.ChangeProposal = &TurnChangeProposal{ID: association.ID, Number: association.Number, Head: event.Revision}
@@ -683,6 +751,12 @@ func (evidence *observedEvidence) ChangeProposal(ctx context.Context) (definitio
 // on GitHub through the Reviewer App's credential: the Work Item's
 // associated Change Proposal, whether it is open, its current head, and
 // the native reviews whose author is the Reviewer App, in submission order.
+// Only a review submitted after the activation started, one whose ID is
+// greater than the activation's review watermark, is evidence of its
+// declaration: a review of an earlier Turn never stands in for this one's.
+// An activation without a watermark of the associated Change Proposal,
+// because the Work Item had no Change Proposal or another one when its Turn
+// was first submitted, has no review evidence at all.
 func (ports turnPorts) ObserveReview(ctx context.Context) (definition.ReviewEvidence, error) {
 	coordinator, repository := ports.coordinator, ports.turn.Repository
 	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, ports.turn.WorkItem)
@@ -695,6 +769,14 @@ func (ports turnPorts) ObserveReview(ctx context.Context) (definition.ReviewEvid
 	association, err := completestage.DecodePullRequest(item.ChangeProposal)
 	if err != nil {
 		return definition.ReviewEvidence{}, err
+	}
+	activation := findActivation(&item, ports.turn.Activation)
+	if activation == nil {
+		return definition.ReviewEvidence{}, fmt.Errorf("work Item %s has no activation %s", item.ID, ports.turn.Activation)
+	}
+	if activation.ReviewWatermarkProposal != association.ID {
+		return definition.ReviewEvidence{}, fmt.Errorf("%w: the activation recorded no review watermark of the Work Item's associated Change Proposal, so no review of it is evidence of this activation",
+			definition.ErrOutcomeEvidence)
 	}
 	reviewer, err := coordinator.reviewerLogin(ctx)
 	if err != nil {
@@ -712,13 +794,13 @@ func (ports turnPorts) ObserveReview(ctx context.Context) (definition.ReviewEvid
 	if pullRequest.ID != association.ID {
 		return definition.ReviewEvidence{}, nil
 	}
+	evidence := definition.ReviewEvidence{Associated: true, Open: pullRequest.State == "open" && !pullRequest.Merged, Head: pullRequest.Head.SHA}
 	reviews, err := github.ListPullRequestReviews(ctx, credential, repository.Owner, repository.Name, int(association.Number))
 	if err != nil {
 		return definition.ReviewEvidence{}, fmt.Errorf("read the Change Proposal's reviews: %w", err)
 	}
-	evidence := definition.ReviewEvidence{Associated: true, Open: pullRequest.State == "open" && !pullRequest.Merged, Head: pullRequest.Head.SHA}
 	for _, review := range reviews {
-		if strings.EqualFold(review.User.Login, reviewer) {
+		if strings.EqualFold(review.User.Login, reviewer) && review.ID > activation.ReviewWatermark {
 			evidence.Reviews = append(evidence.Reviews, definition.NativeReview{State: review.State, Commit: review.CommitID})
 		}
 	}

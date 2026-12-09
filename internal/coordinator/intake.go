@@ -178,7 +178,7 @@ func (coordinator *Coordinator) bind(ctx context.Context, credential string, eve
 	} else if err != nil {
 		return err
 	}
-	if reason, conflict := completedLabelConflict(set, settings); conflict {
+	if reason, conflict := projectedLabelConflict(set, settings); conflict {
 		return coordinator.reject(ctx, credential, event, id, "the Workflow Definitions of the default branch do not load: "+reason)
 	}
 	profile, _ := set.Profile(stage.Profile())
@@ -206,7 +206,7 @@ func (coordinator *Coordinator) bind(ctx context.Context, credential string, eve
 		}},
 		Participants: []repository.Participant{participant},
 	}
-	engine{item: &item, attempt: 0, definition: loaded, stepBudget: coordinator.config.StepBudget}.start(0)
+	(&engine{item: &item, attempt: 0, definition: loaded, stepBudget: coordinator.config.StepBudget}).start(0)
 	created, err := coordinator.config.Repositories.WorkItems.Create(ctx, item)
 	if errors.Is(err, repository.ErrExists) {
 		return coordinator.rebind(ctx, credential, event, created)
@@ -214,21 +214,25 @@ func (coordinator *Coordinator) bind(ctx context.Context, credential string, eve
 	if err != nil {
 		return fmt.Errorf("create Work Item %s: %w", id, err)
 	}
-	coordinator.logRefusals(ctx, repository.WorkItem{}, created)
+	coordinator.logChange(ctx, repository.WorkItem{}, created)
 	return coordinator.drain(ctx, created.ID)
 }
 
-// completedLabelConflict reports a Definition of the set that names the
-// COMPLETED label of the repository's GitHub settings, in any case, as a
-// status label or in a label action: that label is Omnigrex's own label of
-// the repository (Q19, Q28), so such a Definition is invalid there, as any
-// invalid Definition fails the whole load (Q7).
-func completedLabelConflict(set definition.Set, settings githubsettings.Settings) (string, bool) {
+// projectedLabelConflict reports a Definition of the set that names the
+// COMPLETED or the Human Handoff label of the repository's GitHub settings,
+// in any case, as a status label or in a label action, hooks included:
+// those labels are Omnigrex's own labels of the repository (Q12, Q19, Q28),
+// so such a Definition is invalid there, as any invalid Definition fails
+// the whole load (Q7).
+func projectedLabelConflict(set definition.Set, settings githubsettings.Settings) (string, bool) {
+	projected := map[string]string{settings.CompletedLabel: "COMPLETED", settings.HumanHandoffLabel: "Human Handoff"}
 	for _, name := range set.Names() {
 		loaded, _ := set.Definition(name)
 		for _, label := range loaded.Labels() {
-			if githubsettings.SameLabel(label, settings.CompletedLabel) {
-				return fmt.Sprintf("the Workflow `%s` names the label `%s`, which is the COMPLETED label `%s` of %s.", name, label, settings.CompletedLabel, githubsettings.Path), true
+			for _, own := range settings.Labels() {
+				if githubsettings.SameLabel(label, own) {
+					return fmt.Sprintf("the Workflow `%s` names the label `%s`, which is the %s label `%s` of %s.", name, label, projected[own], own, githubsettings.Path), true
+				}
 			}
 		}
 	}

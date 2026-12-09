@@ -60,9 +60,17 @@ func (definition Definition) canonical() ([]byte, error) {
 		if stage.statusLabel != "" {
 			members["status_label"] = stage.statusLabel
 		}
+		members["max_activations_per_attempt"] = stage.maxActivations
+		if len(stage.onLimitExhausted) != 0 {
+			members["on_limit_exhausted"] = encodeActions(stage.onLimitExhausted)
+		}
 		stages[name] = members
 	}
-	encoded, err := json.Marshal(map[string]any{"name": definition.name, "version": Version, "stages": stages})
+	document := map[string]any{"name": definition.name, "version": Version, "stages": stages}
+	if len(definition.onHandoff) != 0 {
+		document["on_handoff"] = encodeActions(definition.onHandoff)
+	}
+	encoded, err := json.Marshal(document)
 	if err != nil {
 		return nil, fmt.Errorf("encode the Workflow Definition snapshot: %w", err)
 	}

@@ -22,9 +22,14 @@ Execution, runtime-originated MCP requests, and later recovery can belong to sep
 Sampling or delivery loss can leave a log's trace link without a stored trace.
 Long execution spans are exported only when they end.
 
-The Workflow coordinator logs two decisions that it also records durably on the Work Item.
-An effect that exhausts its retries logs an error `an effect of a Work Item exhausted its retries; the Work Item fails closed` with `work_item`, `effect`, `kind`, `tries`, and `error`, and its `coordinator_effects` row stays `FAILED` with its last error and finish time.
-An emitted event that would activate a Stage again in the same Attempt, or that an outcome completing the Attempt emits, logs a warning `an emitted event activated no Stage` with `work_item`, `event`, `name`, and `refusal`, and its `coordinator_events` row records the refusal.
+The Workflow coordinator logs the decisions that it also records durably on the Work Item.
+An effect that fails for good, after its bounded retries or at once for a permanent failure, logs an error `an effect of a Work Item failed for good` with `work_item`, `attempt`, `effect`, `kind`, `tries`, `error`, and `attempt_state`, and its `coordinator_effects` row stays `FAILED` with its last error and finish time.
+In an active Attempt it moves the Attempt to Human Handoff; in an Attempt that is already final it causes no second handoff, and the effects queued after it still run.
+An emitted event whose Stage used up its activation budget in the Attempt, or that an outcome completing the Attempt emits, logs a warning `an emitted event activated no Stage` with `work_item`, `event`, `name`, and `refusal` (`BUDGET_EXHAUSTED` or `ATTEMPT_COMPLETED`), and its `coordinator_events` row records the refusal.
+An Attempt that moves to Human Handoff logs a warning `a Work Item moved to Human Handoff; no Stage runs until a human resumes it` with `work_item`, `attempt`, `cause`, `activation`, `event`, `effect`, and `detail`, and its `coordinator_attempts` row records the same Handoff.
+The cause is `LIMIT_EXHAUSTED`, `EFFECT_FAILED`, `NO_OUTCOME`, `STEP_BUDGET_EXHAUSTED`, `PROMPT_FAILED`, `TURN_FAILED`, or `MUTATIONS_UNRECONCILED`; for a Turn that ended without a declared outcome it is classified from the Turn's technical result, which replaces the earlier no-outcome warning.
+A projection of the Work Item on its Issue that exhausts its retries logs an error `the projection of a Work Item on its Issue exhausted its retries; the next change of the Work Item projects it again` with `work_item`, `tries`, and `error`, and the `coordinator_work_items` row records it in its `projection_*` columns.
+When the effects of a consumed Turn result fail to run after the result was acknowledged, a warning `the effects of a consumed Turn result did not run; the effect worker runs them` names `turn_request`, `work_item`, and `error`.
 
 ## Metrics
 

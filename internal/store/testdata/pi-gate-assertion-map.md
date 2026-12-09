@@ -97,8 +97,8 @@ None is dropped silently.
 | Assertion | Legacy | Re-established by |
 | --- | --- | --- |
 | Planner Workflow: planning Turns, `complete_planning`, `publish_plan_checkpoint`, plan checkpoints, their non-publication reasons (`late_input`, `historical_decisions_unresolved`), and the five-question Planner limit | P, and the `planning` subtest of W | Legacy-only, removed by design: the Planner Stage was deleted (phase-two plan, Q26); the clarification-tool assertions of P (`question_limit_exceeded` at the Store's admission, `question_identity_content_changed`, `response_not_valid_for_question`, no invented interpretation origin, `corrects` provenance) are kept in W `clarification`, listed above |
-| Mutation reconciliation exhaustion leads to NeedsHuman with exactly one `PUBLISH_HUMAN_HANDOFF` job whose reason is `agent_turn_mutation_reconciliation_exhausted` | R `interrupted-publication-capture` | V3 `effect-failure-exhausted-handoff` scenario and its Human Handoff; the platform evidence (`MutationReconciliationExhausted`) stays in R |
-| Step-budget exhaustion (limits 1 and 3) settles with `step_budget_exhausted`, moves the Workflow to NeedsHuman, and is not retried, while limit 5 reaches Reviewing | W `step-budget-*` | V7 `infra-retry-limit` scenario and step budget; the budget evidence and the absence of an unrequested Turn stay in W |
+| Mutation reconciliation exhaustion leads to NeedsHuman with exactly one `PUBLISH_HUMAN_HANDOFF` job whose reason is `agent_turn_mutation_reconciliation_exhausted` | R `interrupted-publication-capture` | V3: R `interrupted-publication-capture` requires the Human Handoff itself (`requireStageHandoff` with cause `MUTATIONS_UNRECONCILED`, see "V3: Human Handoff in the gates"); the platform evidence (`MutationReconciliationExhausted`) stays in R |
+| Step-budget exhaustion (limits 1 and 3) settles with `step_budget_exhausted`, moves the Workflow to NeedsHuman, and is not retried, while limit 5 reaches Reviewing | W `step-budget-*` | V3: W `step-budget-*` requires the Human Handoff of limits 1 and 3 (`requireStageHandoff` with cause `STEP_BUDGET_EXHAUSTED`) and the completed walking skeleton of limit 5 (`requireStageCompleted`); the budget evidence and the absence of an unrequested Turn stay in W |
 | CI repair usage is 1 during repair and resets to 0 after a successful repair | W `ci-repair` | V4 `ci-fail-repair-limit` scenario |
 | The Reviewer prompt carries the actual successful admission context (`review_start`, `completed_ci`, `terminal_success`) | W main | V2 and V4 admission inputs |
 | The CI repair prompt carries the scoped repair context (`ci_repair.repair_usage`, `release_reason=failed_ci`, available PR context) | W `ci-repair`, the `CI_REPAIR` branch of `agent/pi/qualification/turn.mjs` | V2 and V4 admission inputs |
@@ -125,7 +125,8 @@ V1 adds the coordinator's own completion to every Developer path that the config
 | The coordinator records the declaration on its activation and completes the Attempt in its PostgreSQL repositories | W `no-pr-target`, main loop (Developer), `TestPiSlowRepositoryBootstrap` |
 | The binding label reaches the coordinator through the real webhook Handler, the durable inbox, and the webhook Processor, and its delivery is `PROCESSED` | Every path the configurable coordinator drives (`bind` in `pi_gate_coordinator_integration_test.go`) |
 
-The step-budget gates keep their platform assertions unchanged: a Turn that the budget stops is not required to declare, so its Attempt may stay active.
+The step-budget gates keep their platform assertions unchanged: a Turn that the budget stops is not required to declare.
+Since V3 such a Turn moves the Work Item to Human Handoff instead of leaving its Attempt active (see "V3: Human Handoff in the gates").
 
 ### Which coordinator drives each path
 
@@ -213,3 +214,27 @@ V2 drops `get_handoff` and `request_review` from the built-in Role Policy, becau
 So the read no longer applies, and `no-pr-target` asserts 3 absences and 3 reads.
 That the built-in Role Policy grants neither tool is asserted by `TestBuiltinRolePolicyGrantsNoHandoffToolsWithoutAConsumer` (`internal/role/handoff_tools_test.go`).
 The next Stage's context comes from its inputs instead: the review Stage's `change_proposal` input, which the main loop's Reviewer Turn uses.
+
+## V3: Human Handoff in the gates
+
+Phase-two plan section 6.6: V3 makes the Human Handoff of an activation without an agent-declared outcome expressible on the configurable coordinator, so the gates whose expected end is a Human Handoff now require it.
+Every platform assertion above stays where it is listed; V3 removes none.
+`requireStageHandoff` in W requires that the Turn was admitted on `coordinator.ResultRoute`, that no `complete_stage` declaration succeeded, that its Attempt is `HUMAN_HANDOFF` with a Handoff of the expected cause naming the Turn's activation, which recorded no outcome, and that the Developer App projected the default Human Handoff label `omnigrex:human-handoff` on the gate Issue without the COMPLETED label.
+
+| Assertion | Where it is asserted |
+| --- | --- |
+| A Developer Turn stopped by its step budget (limits 1 and 3) declares nothing, and the coordinator moves the Work Item to Human Handoff with cause `STEP_BUDGET_EXHAUSTED` and requests no further Turn | W `step-budget-1`, `step-budget-3`, `requireStageHandoff` after the unchanged platform assertions |
+| A Developer Turn with a budget of 5 declares `published`, which completes the walking skeleton's Attempt | W `step-budget-5`, `requireStageCompleted` |
+| A Turn whose mutations recovery could not reconcile moves the Work Item to Human Handoff with cause `MUTATIONS_UNRECONCILED`, the equivalent of the legacy `PUBLISH_HUMAN_HANDOFF`, and the coordinator requests no successor Turn | R `interrupted-publication-capture`, `requireStageHandoff` after the bounded reconciliation, then no Turn for the execution worker |
+
+### Gates that stay on the test-only coordinator after V3
+
+`default-branch-refresh` stays.
+Its source Developer Turn runs the `long-idle` mode, a long transcript without any tool, so on the configurable coordinator it declares no outcome and its Attempt moves to Human Handoff.
+Its second Developer Turn is then a successor in the same Session after that Human Handoff, which only the resumption of V5 (`omnigrex:run`) or an outcome kind that needs no Change Proposal (V7's `done`) expresses; its Reviewer Turn follows the second Developer Turn.
+So the gate does not need only V3, and it stays until V5, V6, or V7, which the V3 tests leave as an open question.
+`clarification` and `clarification-large-history` stay until V6.
+The other R modes end in a successor Turn of the recovered Session (`assertSuccessorAllowed`), which the configurable coordinator expresses only with V7's infrastructure retry; V3 hands such a Turn's Work Item to a human instead, so they stay until V7.
+On the configurable coordinator, a Turn that fenced recovery stopped, after its worker died or lost its lease, with or without an out-of-memory kill, hands off with cause `TURN_FAILED`, unless recovery could not reconcile its mutations, which is `MUTATIONS_UNRECONCILED` as in `interrupted-publication-capture`; a recovered Turn is never `NO_OUTCOME`.
+The scenario `TestARecoveredTurnHandsOffTurnFailed` (`internal/scenario/configurabletarget`) pins that rule on the memory and PostgreSQL targets.
+`post-publication-cleanup` and `lost-terminal-mutation-response` do not end in a Human Handoff, so V3 does not move them either; they stay with the rest of the recovery matrix until V7.

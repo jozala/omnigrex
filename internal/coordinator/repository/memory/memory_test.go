@@ -20,8 +20,10 @@ import (
 // The memory binding validates the fence under its own lock, the same lock
 // as the write, so the suite controls its fences.
 func TestMemoryRepositoriesConform(t *testing.T) {
-	repositorytest.Run(t, repositorytest.Binding{
+	binding := repositorytest.Binding{
 		Open:      func(*testing.T) repository.Repositories { return memory.New() },
 		Execution: repositorytest.ControlledExecution,
-	})
+	}
+	repositorytest.Run(t, binding)
+	t.Run("ProjectionAndGrants", func(t *testing.T) { repositorytest.RunProjectionAndGrants(t, binding) })
 }

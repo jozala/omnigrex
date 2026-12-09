@@ -64,9 +64,12 @@ func TestParseRejectsBuiltinLabels(t *testing.T) {
 	}
 }
 
-// T-C2: labels that only resemble Omnigrex's own are the repository's.
+// T-C2: labels that only resemble Omnigrex's own are the repository's. The
+// review chain's own status label omnigrex:reviewing is not among them:
+// since V3 a label action never names a Stage status label
+// (v3_test.go).
 func TestParseAcceptsLabelsThatOnlyResembleBuiltinLabels(t *testing.T) {
-	for _, label := range []string{"omnigrex:reviewing", "omnigrex:completed-review", "work:completed", "omnigrex:runner", "omnigrex:planning"} {
+	for _, label := range []string{"omnigrex:reviewer", "omnigrex:completed-review", "work:completed", "omnigrex:runner", "omnigrex:planning"} {
 		for name, content := range map[string]string{
 			"a Stage status label": withLabel(t, "status_label: omnigrex:reviewing", "status_label: "+label),
 			"an outcome label addition": withLabel(t, "          - github_label_remove: work:started\n",

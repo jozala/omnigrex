@@ -202,8 +202,10 @@ func TestAnEffectClaimThatEndedBeforeItsTryIsNotTried(t *testing.T) {
 	}
 }
 
-// timedGitHub records the coordinator's clock at every Issue label
-// addition.
+// timedGitHub records the coordinator's clock at every addition of the
+// on_start label startedLabel to the Issue. Since V3 the effect's failure
+// hands the Work Item off, which projects the Human Handoff label: an
+// addition of another label is no try of the effect.
 type timedGitHub struct {
 	coordinator.GitHub
 	now func() time.Time
@@ -213,9 +215,11 @@ type timedGitHub struct {
 }
 
 func (github *timedGitHub) AddIssueLabels(ctx context.Context, credential, owner, repository string, issue int, labels []string) ([]githubapi.Label, error) {
-	github.mutex.Lock()
-	github.at = append(github.at, github.now())
-	github.mutex.Unlock()
+	if slices.Contains(labels, startedLabel) {
+		github.mutex.Lock()
+		github.at = append(github.at, github.now())
+		github.mutex.Unlock()
+	}
 	return github.GitHub.AddIssueLabels(ctx, credential, owner, repository, issue, labels)
 }
 

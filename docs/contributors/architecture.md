@@ -40,12 +40,20 @@ The Workflow coordinator decides which Agent Turn should run, interprets its out
 The legacy code-defined Workflow coordinator has been removed; production composes the configurable coordinator in `internal/coordinator`.
 It receives normalized webhook events from the webhook Processor, binds an Issue to a repository Workflow by the label `omnigrex:workflow:<name>`, starts an Attempt on the Workflow's Definition snapshot, requests the Turn of the Stage that `workflow.started` activates, records the outcome that the Turn declares through `complete_stage`, and labels the Issue `omnigrex:completed` when the Attempt completes.
 Ending an activation, emitting the events of its outcome's `omnigrex_event` actions, creating the activations they trigger, and queuing its GitHub actions commit in one write of the Work Item aggregate.
-The aggregate holds an ordered queue of effects (projections, label and comment actions, and Turn submissions), each with a deterministic idempotency key, which run strictly in order with bounded retries; an exhausted effect stays recorded as `FAILED` and fails the Work Item closed until V3 hands it to a human.
-The binding and the result consumption run the effects they queue at once, and the effect worker runs due retries.
-A Stage activates at most once per Attempt until V3; an event that would activate it again records its refusal.
-The Reviewer is a second Participant of the Work Item, works on the Work Item's persisted Change Proposal at the head its triggering event carries, and its `review_approved` evidence is observed through the Reviewer App's credential.
+The aggregate holds an ordered queue of effects (label and comment actions, Turn submissions, and Attempt completions), each with a deterministic idempotency key, which run strictly in order with bounded retries.
+An outcome with `ends_attempt` completes its Attempt only after its actions took effect.
+Its projection job, apart from the queue, projects the latest Attempt on the Issue level-based: the active Stage's status label, and the COMPLETED or Human Handoff label of the GitHub settings.
+The binding and the result consumption run the projection and the effects they queue at once, and the effect worker runs due retries.
+Each Stage has an activation budget per Attempt, `max_activations_per_attempt`, 1 by default; an event that would activate a Stage past it records its refusal and moves the Attempt to Human Handoff.
+Human Handoff is a final Attempt state with an immutable record of its cause: an exhausted limit, an effect that failed for good, or an activation that ended without a declared outcome, classified from the Turn's technical result.
+A failed effect skips the effects queued after it, and the Stage's `on_limit_exhausted` hook and the Workflow's `on_handoff` hook then run once each.
+An effect that fails once its Attempt is already in Human Handoff stays recorded and logged but blocks nothing, so the hooks and any later Attempt's effects still run in order.
+The Reviewer is a second Participant of the Work Item, works on the Work Item's persisted Change Proposal at the head its triggering event carries, and its `review_approved` or `review_changes_requested` evidence is observed through the Reviewer App's credential, counting only reviews submitted after the activation started.
+The activation records a review watermark of the Work Item's associated Change Proposal when its Turn is first submitted, whatever triggered it; an activation without a watermark of the associated Change Proposal declares no review outcome.
+A Stage that reuses the Developer Profile, such as `review_fix`, continues in the Developer's Agent Session, and the result consumption acknowledges a result before it submits the next Turn, so the Session is never busy with it.
+A Turn submission freezes the Role Policy grant on its activation, so a retry requests the same grant.
 Each Work Item is the platform owner (kind `coordinator`) of all its Participants, and its Work Items, Attempts, activations, Participants, and Definition snapshots are stored in coordinator tables of the clean baseline.
-Review fix loops, Human Handoff, CI gates, human triggers, and clarification are not available on this branch.
+Resuming a Human Handoff, CI gates, human triggers, and clarification are not available on this branch.
 A test-only coordinator in `internal/store/testcoordinator` admits Turns under a non-Workflow owner and drives the Pi gate paths that need those capabilities, until the slices that compose them land.
 The execution platform in `internal/turnexecution` runs an already-authorized Agent Turn and reports technical facts; it never selects a Stage, reduces a Workflow, or starts another Turn because a result was unsuccessful.
 The platform, `internal/runtime/session`, the Pi adapter, and the generic MCP gateway do not import a coordinator, the concrete Store, GitHub clients, Role Policy, or application Profile and instruction composition; dependency tests in `internal/runtime/execution` enforce this.
