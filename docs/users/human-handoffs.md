@@ -11,6 +11,7 @@ A Work Item in Human Handoff has the label `omnigrex:human-handoff`, or the one 
 After you resolved the cause, add `omnigrex:run` to the Issue; you need at least repository write permission.
 Omnigrex removes `omnigrex:run` and starts a new Attempt on the Workflow Definition currently on the default branch, with fresh budgets, so a corrected Definition takes effect.
 The new Attempt restarts the Stage that was running or queued when the work stopped, or the Stage whose budget ran out, and continues its agent's Agent Session.
+A restarted CI gate evaluates the checks of the pull request's current head anew.
 A handoff stops the Turn that is running; until it has finished, Omnigrex removes `omnigrex:run` with a comment asking you to add it again.
 If retention already deleted that Session, a new agent identity with a fresh Session receives the Handoff explanation instead.
 `omnigrex:run` on a Work Item that is not in Human Handoff is removed and does nothing.
