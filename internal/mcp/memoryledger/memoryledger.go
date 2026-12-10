@@ -36,6 +36,9 @@ type turnState struct {
 	admission bool
 	reads     []mcp.ReadEvidence
 	replays   map[string]bool
+	// returned are the reservations this Turn's ledger returned, its own
+	// and those of its retry lineage, which its replays restore from.
+	returned map[string]bool
 }
 
 // Ledgers owns every Turn and mutation of one in-memory ledger.
@@ -72,7 +75,8 @@ func (ledgers *Ledgers) Admit(turn Turn) (mcp.Ledger, error) {
 		lineage = parent.lineage
 	}
 	ledgers.turns[key.AgentTurnID] = &turnState{
-		authority: turn.Authority, retryOf: turn.RetryOfTurnID, lineage: lineage, live: true, admission: true, replays: map[string]bool{},
+		authority: turn.Authority, retryOf: turn.RetryOfTurnID, lineage: lineage, live: true, admission: true,
+		replays: map[string]bool{}, returned: map[string]bool{},
 	}
 	return &bound{ledgers: ledgers, turnID: key.AgentTurnID}, nil
 }
@@ -151,6 +155,20 @@ func (ledgers *Ledgers) Succeeded(key execution.Key, tool string) bool {
 	return false
 }
 
+// Returned returns a reservation that the ledger of the Turn execution of
+// key returned to it, by ReserveMutation or FindMutation, as the PostgreSQL
+// binding's ledger keeps the records it returned: the source a replay of an
+// earlier Turn's mutation restores from.
+func (ledgers *Ledgers) Returned(key execution.Key, id string) (mcp.MutationReservation, bool) {
+	ledgers.mutex.Lock()
+	defer ledgers.mutex.Unlock()
+	turn, err := ledgers.exact(key)
+	if err != nil || !turn.returned[id] {
+		return mcp.MutationReservation{}, false
+	}
+	return clone(*ledgers.mutations[id]), true
+}
+
 func (ledgers *Ledgers) exact(key execution.Key) (*turnState, error) {
 	turn := ledgers.turns[key.AgentTurnID]
 	if turn == nil || turn.authority.Key != key {
@@ -219,6 +237,7 @@ func (ledger *bound) ReserveMutation(ctx context.Context, request mcp.MutationRe
 		if !same {
 			return mcp.MutationReservation{}, &mcp.MutationRejection{Cause: mcp.ErrMutationOperationConflict}
 		}
+		turn.returned[id] = true
 		return clone(*existing), nil
 	}
 	if !turn.admission {
@@ -233,6 +252,7 @@ func (ledger *bound) ReserveMutation(ctx context.Context, request mcp.MutationRe
 	}
 	ledger.ledgers.mutations[reservation.ID] = reservation
 	ledger.ledgers.byOp[key] = reservation.ID
+	turn.returned[reservation.ID] = true
 	return clone(*reservation), nil
 }
 
@@ -248,6 +268,7 @@ func (ledger *bound) FindMutation(ctx context.Context, request mcp.MutationReque
 	if !found {
 		return mcp.MutationReservation{}, false, nil
 	}
+	turn.returned[id] = true
 	return clone(*ledger.ledgers.mutations[id]), true, nil
 }
 

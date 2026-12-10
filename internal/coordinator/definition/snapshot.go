@@ -75,6 +75,9 @@ func (definition Definition) canonical() ([]byte, error) {
 	if len(definition.onHandoff) != 0 {
 		document["on_handoff"] = encodeActions(definition.onHandoff)
 	}
+	if len(definition.onCancel) != 0 {
+		document["on_cancel"] = encodeActions(definition.onCancel)
+	}
 	encoded, err := json.Marshal(document)
 	if err != nil {
 		return nil, fmt.Errorf("encode the Workflow Definition snapshot: %w", err)

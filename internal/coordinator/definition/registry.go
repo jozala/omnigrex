@@ -122,6 +122,11 @@ type outcomeKind struct {
 	// activation, which waits in its Stage (decision 0055). Its outcome
 	// never ends the Attempt and runs no action.
 	waits bool
+	// handsOff marks a kind whose declaration ends its activation and moves
+	// the Attempt to Human Handoff (Q12). Its outcome never ends the Attempt
+	// and emits no event, since an Attempt in Human Handoff activates no
+	// Stage.
+	handsOff bool
 }
 
 // actionKind is one registered action kind: a one-member object whose
@@ -131,6 +136,10 @@ type actionKind struct {
 	name string
 	// value is the JSON Schema of the member's value, a string.
 	value func() map[string]any
+	// ignorable marks a kind whose effect may fail, so that an action of
+	// it may set ignore_failure (Q14). An action that cannot fail, such as
+	// omnigrex_event, which commits with the change that emits it, may not.
+	ignorable bool
 }
 
 func (kind outcomeKind) declarableBy(actor role.ID) bool {

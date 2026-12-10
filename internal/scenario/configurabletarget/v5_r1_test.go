@@ -362,7 +362,10 @@ func TestAHandoffStopsTheRunningTurnAndRefusesItsMutationsAndTheResume(t *testin
 			meanwhile(run, func() { run.Comment(maintainer, issue, "/omnigrex notes") }),
 			meanwhile(run, func() { run.Comment(maintainer, issue, "/omnigrex polish") }))
 		scriptPublication(run, "Added the release notes.")
+		// The handed-off polish Turn outlasts its stop, which has not landed
+		// when it publishes and comments.
 		run.Script(baseline.Developer,
+			scriptedagent.OutlastStop(),
 			scriptedagent.Hook(func(context.Context) error {
 				head = pullRequestHead(run)
 				return nil

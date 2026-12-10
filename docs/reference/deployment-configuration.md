@@ -56,6 +56,8 @@ See [provider authentication](../operators/provider-authentication.md) for login
 | --- | --- |
 | `OMNIGREX_AGENT_MAX_STEPS` | Unset: unlimited; positive decimal integer (1..2147483647) or `unlimited`; explicitly empty is invalid; the step budget of a Turn whose Agent Profile omits `max_steps`; [step budgets](agent-step-budgets.md) |
 | `OMNIGREX_AGENT_TURN_CONCURRENCY_LIMIT` | 2 |
+| `OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT` | 1; decimal integer 0..10; how many times the coordinator retries a Turn that failed for an infrastructure cause before the `TURN_FAILED` Human Handoff, 0 retries nothing; a prompt failure, including a subscription quota, authentication, or configuration failure, a prerequisite conflict, and an exhausted step budget are never retried; [observability](../observability/application.md) |
+| `OMNIGREX_PARTICIPANT_RETENTION_DURATION` | `720h`; how long the Participants of a Work Item whose Issue was closed are retained before their collection; [retention](../operators/retention.md) |
 | `OMNIGREX_AGENT_TURN_MEMORY_MIB` | Compose 1024 MiB; unset binary 512 MiB |
 | `OMNIGREX_AGENT_TURN_EXECUTION_TURN_TIMEOUT` | `2h` |
 | `OMNIGREX_PI_STARTUP_TIMEOUT` | `10m` |

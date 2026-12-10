@@ -198,7 +198,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	var gateway *mcp.Gateway
 	runtime, err := environment.Agent.Runtime(scriptedagent.RuntimeConfig{
 		Gateway: http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) { gateway.ServeHTTP(response, request) }),
-		Intents: built.bindIntent, Profile: built.profileOf,
+		Intents: built.bindIntent, Profile: built.profileOf, Cancelled: built.cancelledTurn,
 	})
 	if err != nil {
 		return nil, err
@@ -244,10 +244,11 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	repositories.WorkItems = faultyWorkItems{WorkItems: repositories.WorkItems, probe: probe}
 	built.adapter, err = configurabletarget.NewAdapter(configurabletarget.Platform{
 		Repositories: repositories, Inbox: inbox,
-		Sessions: database.CoordinatorSessions(scriptedProfile), Retention: database.CoordinatorRetention(),
+		Sessions: database.CoordinatorSessions(scriptedProfile), Retention: faultyRetention{Retention: database.CoordinatorRetention(), probe: probe},
 		Turns: admittingRequests{TurnRequests: database.TurnRequests(), target: built}, Results: database.ResultDeliveries(),
 		Route: coordinator.ResultRoute, Gateway: gateway, GitHub: api, Credential: apps.token,
 		Publications: database.PublicationTips(), Now: time.Now,
+		Deployment: environment.Deployment,
 	}, observed)
 	if err != nil {
 		return nil, fmt.Errorf("postgrestarget: coordinator: %w", err)
@@ -373,6 +374,15 @@ func (inbox receivingInbox) InsertWebhookDelivery(ctx context.Context, delivery 
 type admittingRequests struct {
 	turnexecution.TurnRequests
 	target *target
+}
+
+// cancelledTurn reports whether the platform recorded a cancellation request
+// for the Agent Turn of key, as the execution worker's lease heartbeat reads
+// it (scriptedagent.RuntimeConfig.Cancelled).
+func (target *target) cancelledTurn(ctx context.Context, key execution.Key) (bool, error) {
+	var cancelled bool
+	err := target.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_turn_requests WHERE agent_turn_id = $1 AND cancellation_requested_at IS NOT NULL)`, key.AgentTurnID).Scan(&cancelled)
+	return cancelled, err
 }
 
 func (requests admittingRequests) Submit(ctx context.Context, request turnexecution.TurnRequest) (turnexecution.TurnAcceptance, error) {

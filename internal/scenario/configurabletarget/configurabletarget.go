@@ -111,7 +111,14 @@ type Platform struct {
 	Credential   func(ctx context.Context, app string) (string, error)
 	Publications coordinator.PublicationTips
 	Now          func() time.Time
+	// Deployment is the Run's deployment configuration, which the
+	// coordinator is configured with as cmd/omnigrex configures it.
+	Deployment scenario.Deployment
 }
+
+// participantRetention is the targets' retention duration of an ended Work
+// Item's Participants: the deployment default.
+const participantRetention = 30 * 24 * time.Hour
 
 // Adapter is the configurable coordinator as a scenario target composes it:
 // the coordinator, the real webhook Processor over the target's inbox, the
@@ -160,6 +167,8 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 		Retention:      platform.Retention,
 		Turns:          platform.Turns, Results: platform.Results, Route: platform.Route, Gateway: platform.Gateway,
 		Publications: platform.Publications, RemoteBase: remote, Now: platform.Now,
+		InfrastructureRetryLimit: platform.Deployment.InfrastructureRetryLimit,
+		ParticipantRetention:     participantRetention,
 	})
 	if err != nil {
 		return nil, err
@@ -228,6 +237,7 @@ func newTarget(ports memorytarget.Ports, repositories repository.Repositories, o
 		Sessions: &sessions{ports: ports, provisioned: map[string]string{}},
 		Turns:    ports.Turns, Results: ports.Results, Route: route, Gateway: ports.Gateway,
 		GitHub: ports.GitHub, Credential: ports.Credential, Publications: publicationTips{}, Now: ports.Now,
+		Deployment: ports.Deployment,
 	}, observed)
 	if err != nil {
 		return nil, err

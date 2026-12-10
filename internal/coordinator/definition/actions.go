@@ -1,10 +1,23 @@
 package definition
 
-import "slices"
+import (
+	"fmt"
+	"slices"
+)
 
 // Action is one action of an outcome or a hook (Q14): its registered kind
-// and its value, such as the label of github_label_add.
-type Action struct{ Kind, Value string }
+// and its value, such as the label of github_label_add. IgnoreFailure
+// records ignore_failure: the exhaustion of the action's effect is recorded
+// and never moves the Work Item to Human Handoff; only an action of an
+// ignorable kind sets it.
+type Action struct {
+	Kind, Value   string
+	IgnoreFailure bool
+}
+
+// ignoreFailure is the optional member of an action of an ignorable kind
+// (Q14).
+const ignoreFailure = "ignore_failure"
 
 // MaxLabelLength is GitHub's limit of a label name, in characters.
 const MaxLabelLength = 50
@@ -18,36 +31,56 @@ func actionsSchema(description string) map[string]any {
 	}
 }
 
-// actionSchema is an object with exactly one member, named after a
-// registered action kind.
+// actionSchema is an object with exactly one member named after a
+// registered action kind and, for an ignorable kind, the optional
+// ignore_failure member (Q14).
 func actionSchema() map[string]any {
-	properties := map[string]any{}
+	var alternatives []any
 	for _, name := range Registered().Actions {
-		properties[name] = actionKinds[name].value()
+		kind := actionKinds[name]
+		properties := map[string]any{name: kind.value()}
+		if kind.ignorable {
+			properties[ignoreFailure] = map[string]any{
+				"description": "Whether the exhaustion of the action's retries is only recorded, without moving the Work Item to Human Handoff (Q14).",
+				"type":        "boolean",
+			}
+		}
+		alternative := closedObject(properties, name)
+		alternative["description"] = fmt.Sprintf("A %s action.", name)
+		alternatives = append(alternatives, alternative)
 	}
-	schema := closedObject(properties)
-	schema["description"] = "One action: a single member named after its action kind."
-	schema["minProperties"] = 1
-	schema["maxProperties"] = 1
-	return schema
+	return map[string]any{
+		"description": "One action: a single member named after its action kind, with ignore_failure where the kind's effect may fail.",
+		"oneOf":       alternatives,
+	}
 }
 
 // decodeActions reads a structurally valid list of actions.
 func decodeActions(value any) []Action {
 	var actions []Action
 	for _, item := range value.([]any) {
-		for kind, member := range item.(map[string]any) {
-			actions = append(actions, Action{Kind: kind, Value: member.(string)})
+		members := item.(map[string]any)
+		ignored, _ := members[ignoreFailure].(bool)
+		for kind, member := range members {
+			if kind != ignoreFailure {
+				actions = append(actions, Action{Kind: kind, Value: member.(string), IgnoreFailure: ignored})
+			}
 		}
 	}
 	return actions
 }
 
-// encodeActions returns the canonical form of a list of actions.
+// encodeActions returns the canonical form of a list of actions:
+// ignore_failure only when it is set, so ignore_failure: false is the same
+// action as one without the member.
 func encodeActions(actions []Action) []any {
 	encoded := make([]any, 0, len(actions))
 	for _, action := range actions {
-		encoded = append(encoded, map[string]any{action.Kind: action.Value})
+		members := map[string]any{action.Kind: action.Value}
+		if action.IgnoreFailure {
+			members[ignoreFailure] = true
+		}
+		encoded = append(encoded, members)
 	}
 	return encoded
 }

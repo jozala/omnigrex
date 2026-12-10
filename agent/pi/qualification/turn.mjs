@@ -31,7 +31,14 @@ try {
     // A development Stage offers the published outcome and a review Stage
     // (V2) the approved outcome; which one names the Stage's Role.
     const reviewStage = stage && prompt.includes('\n- approved (review_approved)\n');
-    if (stage && !reviewStage && !prompt.includes('\n- published (change_proposal_published)\n')) throw new Error('missing Stage outcomes');
+    // V7: the source Stage of the refresh gate (long-idle) offers a done
+    // outcome instead, which needs no Change Proposal.
+    const doneOutcome = stage ? /\n- (\S+) \(done\)\n/.exec(prompt)?.[1] : undefined;
+    if (stage && !reviewStage && !doneOutcome && !prompt.includes('\n- published (change_proposal_published)\n')) throw new Error('missing Stage outcomes');
+    // A Stage prompt names its Issue, which the envelope's issue_number names
+    // for a test coordinator Turn.
+    const issueNumber = stage ? Number(/ for Issue #(\d+) of /.exec(prompt)?.[1]) : envelope.issue_number;
+    if (!issueNumber) throw new Error('missing Issue');
     if (!stage && (!envelope.agent_turn_id || !envelope.agent_session_id)) throw new Error('missing production envelope');
     if (!stage && named !== undefined && envelope.agent_turn_id !== named) throw new Error('Turn identity mismatch');
     const tools = '/home/omnigrex/.local/share/omnigrex-tool-data';
@@ -67,14 +74,20 @@ try {
     const names = (data.tools ?? []).map(t => t.function.name);
     if (role === 'REVIEWER' && (names.includes('write') || names.includes('edit') || names.includes('omnigrex_publish_changes'))) throw new Error('Reviewer authority expanded');
     const result = index => JSON.parse(text(results[index].content));
+    const failedResult = results.some(m => text(m.content).includes('"isError":true') || text(m.content).includes('Omnigrex MCP operation failed or was rejected'));
+    const paddingCalls = data.messages.slice(userIndex + 1).filter(m => m.role === 'assistant')
+      .flatMap(m => m.tool_calls ?? []).filter(t => t.function.name === 'read' && JSON.parse(t.function.arguments).path === longFile);
     let name, args;
     if (names.length === 0) {
       const system = data.messages.filter(m => m.role === 'system').map(m => text(m.content)).join('\n');
       if (!system.includes('An incomplete outcome is permitted')) throw new Error('missing reserved summary instruction');
     } else if (fault === 'concurrent-turns') {
-      const notify = phase => fetch(`${process.env.OMNIGREX_PI_WORKFLOW_CONTROL_URL}?turn=${envelope.agent_turn_id}&phase=${phase}&issue=${envelope.issue_number}`);
+      // V7: two Stage Turns of two Work Items on the configurable
+      // coordinator; each names its Turn through the gate and its Issue in
+      // its Stage prompt.
+      const notify = phase => fetch(`${process.env.OMNIGREX_PI_WORKFLOW_CONTROL_URL}?turn=${turnID}&phase=${phase}&issue=${issueNumber}`);
       if (step > 0) {
-        if (result(step - 1).number !== envelope.issue_number) throw new Error('cross-Turn MCP authority');
+        if (result(step - 1).number !== issueNumber) throw new Error('cross-Turn MCP authority');
         await notify(step === 1 ? 'first' : 'second');
       }
       if (step > 1) return;
@@ -245,7 +258,15 @@ try {
         [name, args] = complete('controlled-handoff', 'Validated explicit absence and post-open scoped reads.');
       }
     } else if (fault === 'long-idle') {
-      // A long retained transcript without any tool: the source Session of the refresh gate.
+      // A long retained transcript without any other tool: the source
+      // Session of the refresh gate. V7: a Stage Turn then ends its Stage
+      // with the done outcome, which needs no Change Proposal and emits the
+      // event of the refresh Stage.
+      if (stage) {
+        if (!doneOutcome) throw new Error('missing done outcome');
+        const declared = data.messages.slice(userIndex + 1).filter(m => m.role === 'assistant').flatMap(m => m.tool_calls ?? []).some(t => t.function.name === 'omnigrex_complete_stage');
+        if (paddingCalls.length >= 6 && !declared) { name = 'omnigrex_complete_stage'; args = { operation_id: `studied-${turnID}`, outcome: doneOutcome, summary: 'Studied the controlled Work Item at length; no change is needed in this Stage.' }; }
+      }
     } else if (fault === 'default-branch-refresh') {
       if (!names.includes('omnigrex_refresh_default_branch')) throw new Error('refresh missing from production MCP discovery');
       const check = index => {
@@ -261,11 +282,18 @@ try {
         if (step === 4) { name = 'omnigrex_open_pr'; args = { operation_id: 'controlled-open', title: 'Controlled refresh', body: 'Verified current default branch.' }; }
         if (step === 5) { name = 'omnigrex_refresh_default_branch'; args = { operation_id: 'final-base' }; }
         if (step === 6) { name = 'bash'; args = { command: `${check(5)} && printf SNAPSHOT_VERIFIED` }; }
-        if (step === 7) { if (!text(results[6].content).includes('SNAPSHOT_VERIFIED')) throw new Error('final local verification failed'); name = 'omnigrex_request_review'; args = { operation_id: 'controlled-handoff', summary: 'Acquired and locally checked current default snapshot.' }; }
+        if (step === 7) { if (!text(results[6].content).includes('SNAPSHOT_VERIFIED')) throw new Error('final local verification failed'); [name, args] = complete('controlled-handoff', 'Acquired and locally checked current default snapshot.'); }
       } else {
+        // V7: a review Stage prompt has no envelope head, so the Reviewer
+        // reads the Change Proposal head first, and ends its Stage by
+        // declaring approved on its native approval.
+        const offset = stage ? 1 : 0;
         if (step === 0) { name = 'omnigrex_refresh_default_branch'; args = { operation_id: 'review-base' }; }
-        if (step === 1) { name = 'bash'; args = { command: `test "$(git rev-parse HEAD)" = "${envelope.current_head_sha}" && ${check(0)} && test -z "$(git status --porcelain)" && printf SNAPSHOT_VERIFIED` }; }
-        if (step === 2) { if (!text(results[1].content).includes('SNAPSHOT_VERIFIED')) throw new Error('Reviewer local verification failed'); name = 'omnigrex_submit_review'; args = { operation_id: 'controlled-review', event: 'APPROVE', body: 'Current default snapshot verified locally.', comments: [] }; }
+        if (stage && step === 1) { name = 'omnigrex_get_pull_request'; args = {}; }
+        const head = stage ? (step > 1 ? result(1).head?.sha : undefined) : envelope.current_head_sha;
+        if (step === 1 + offset) { if (!head) throw new Error('missing Change Proposal head'); name = 'bash'; args = { command: `test "$(git rev-parse HEAD)" = "${head}" && ${check(0)} && test -z "$(git status --porcelain)" && printf SNAPSHOT_VERIFIED` }; }
+        if (step === 2 + offset) { if (!text(results[1 + offset].content).includes('SNAPSHOT_VERIFIED')) throw new Error('Reviewer local verification failed'); name = 'omnigrex_submit_review'; args = { operation_id: 'controlled-review', event: 'APPROVE', body: 'Current default snapshot verified locally.', comments: [] }; }
+        if (stage && step === 4) { if (result(3).state !== 'APPROVED') throw new Error('native approval failed'); [name, args] = complete('controlled-approval', 'Current default snapshot verified locally.'); }
       }
     } else if (role === 'DEVELOPER' && prompt.startsWith('Work on Stage ci_fix ')) {
       // V4: the CI repair Stage continues the Developer's Session with the
@@ -310,23 +338,31 @@ try {
         if (!stage) ci(envelope.current_head_sha);
         name = 'omnigrex_get_pull_request'; args = {};
       }
+      // V7: in lost-terminal-mutation-response a review Stage Turn reads the
+      // native reviews before it reviews. The first Turn finds none and
+      // loses its submit_review response; the coordinator's infrastructure
+      // retry of the recovered Turn finds the reconciled approval of the
+      // current head and declares approved on it without reviewing again.
+      const reconciling = stage && fault === 'lost-terminal-mutation-response';
+      const submitStep = reconciling ? 3 : 2;
       if (step === 2) {
         if (stage) ci(result(1).head?.sha);
-        name = 'omnigrex_submit_review'; args = { operation_id: 'controlled-review', event: 'APPROVE', body: 'The controlled changes are correct.', comments: [] };
+        if (reconciling) { name = 'omnigrex_list_pull_request_reviews'; args = {}; }
       }
+      const approved = reconciling && step >= 3 && !failedResult && (result(2).reviews ?? []).some(r => r.state === 'APPROVED' && r.commit_id === result(1).head?.sha && r.user?.login === 'omnigrex-reviewer[bot]');
+      if (step === submitStep && !approved) { name = 'omnigrex_submit_review'; args = { operation_id: 'controlled-review', event: 'APPROVE', body: 'The controlled changes are correct.', comments: [] }; }
       // The review Stage ends by declaring approved, whose evidence is the
-      // native approval just submitted on the current head (Q5).
-      if (step === 3 && stage) {
-        if (result(2).state !== 'APPROVED') throw new Error('native approval failed');
+      // native approval of the current head (Q5).
+      if (stage && step === submitStep && approved) [name, args] = complete('controlled-approval', 'The reconciled approval covers the current head and CI passed.');
+      if (stage && step === submitStep + 1 && !approved && !failedResult) {
+        if (result(submitStep).state !== 'APPROVED') throw new Error('native approval failed');
         [name, args] = complete('controlled-approval', 'The controlled changes are correct and CI passed.');
       }
     } else throw new Error('unexpected Workflow Role');
-    if (results.some(m => text(m.content).includes('"isError":true') || text(m.content).includes('Omnigrex MCP operation failed or was rejected'))) {
+    if (failedResult) {
       if (!fault) throw new Error('controlled capability failed');
       name = undefined; args = undefined;
     }
-    const paddingCalls = data.messages.slice(userIndex + 1).filter(m => m.role === 'assistant')
-      .flatMap(m => m.tool_calls ?? []).filter(t => t.function.name === 'read' && JSON.parse(t.function.arguments).path === longFile);
     const longMessage = ['', 'long-idle'].includes(fault) && !name && paddingCalls.length < 6;
     if (longMessage) { name = 'read'; args = { path: longFile }; }
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });

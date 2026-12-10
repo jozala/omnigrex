@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
 // ErrAgentTurnPromptEvidenceConflict means prompt evidence is invalid or
@@ -94,6 +95,9 @@ func validAgentTurnPromptEvidence(stopReason, errorClass string) bool {
 	}
 }
 
+// subscriptionPrerequisiteClass is the platform's early-prerequisite
+// subscription classification; agentTurnPromptActivitySQL lists the same
+// classes, which TestSubscriptionPrerequisiteClassesAgreeAcrossSQLAndGo pins.
 func subscriptionPrerequisiteClass(class string) bool {
-	return class == "SUBSCRIPTION_QUOTA" || class == "SUBSCRIPTION_AUTH" || class == "SUBSCRIPTION_CONFIGURATION"
+	return turnexecution.SubscriptionPromptFailure(turnexecution.PromptErrorClassification(class))
 }

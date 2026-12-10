@@ -99,16 +99,6 @@ type Sessions interface {
 	ProvisionSession(ctx context.Context, session ParticipantSession) error
 }
 
-// Retention is the execution platform's retention of a Work Item's
-// Participants after the Work Item ended (V1p r2, decision 8 of the V5
-// tests). Reactivate cancels the Work Item's live retention before a new
-// Attempt provisions an Agent Session, and returns the Participants whose
-// retained state the platform already collected, which can never run
-// again; a collection already in progress is an error to retry.
-type Retention interface {
-	Reactivate(ctx context.Context, workItem string) (collected []string, err error)
-}
-
 // ParticipantSession is the Agent Session of one Participant of a Work
 // Item. The Work Item is the Session's platform owner.
 type ParticipantSession struct {
@@ -123,6 +113,33 @@ type ParticipantSession struct {
 type PublicationTips interface {
 	RecordProposedPublicationTip(ctx context.Context, key execution.Key, mutationID, tip string) error
 }
+
+// Retention is the execution platform's retention of a Work Item's
+// Participants after the Work Item ended (V1p r2, Q12, decision 8 of the V5
+// tests).
+//
+// ScheduleRetention schedules the retention of every live Participant of
+// the Work Item, the platform owner of kind OwnerKind whose ID is the Work
+// Item's ID, and of their Agent Sessions, which then admit no Turn, and the
+// collection of their state at a deadline. Scheduling the same token again
+// with the same deadline changes nothing; while a Turn of the Work Item is
+// unfinished, scheduling is ErrRetentionBusy.
+//
+// Reactivate cancels the Work Item's live retention before a new Attempt
+// provisions an Agent Session, and returns the Participants whose retained
+// state the platform already collected, which can never run again; a
+// collection already in progress is an error to retry.
+type Retention interface {
+	ScheduleRetention(ctx context.Context, workItem, token string, deadline time.Time) error
+	Reactivate(ctx context.Context, workItem string) (collected []string, err error)
+}
+
+// ErrRetentionBusy reports a Work Item whose Participant retention cannot
+// be scheduled yet because one of its Turns is unfinished.
+var ErrRetentionBusy = errors.New("the Work Item has an unfinished Turn")
+
+// maxInfrastructureRetryLimit bounds Config.InfrastructureRetryLimit.
+const maxInfrastructureRetryLimit = 10
 
 // Config holds the coordinator's ports and policies.
 type Config struct {
@@ -157,20 +174,33 @@ type Config struct {
 	ReviewerLogin  func(ctx context.Context) (string, error)
 	Deliveries     Deliveries
 	Sessions       Sessions
-	// Retention is the platform's Participant retention, or nil on a
-	// platform that retains no Participant after its Work Item ended.
-	Retention    Retention
-	Turns        turnexecution.TurnRequests
-	Results      turnexecution.ResultDeliveries
-	Route        turnexecution.ResultRoute
-	Gateway      *mcp.Gateway
-	Publications PublicationTips
-	Operator     agentinstructions.Operator
+	Turns          turnexecution.TurnRequests
+	Results        turnexecution.ResultDeliveries
+	Route          turnexecution.ResultRoute
+	Gateway        *mcp.Gateway
+	Publications   PublicationTips
+	Operator       agentinstructions.Operator
 	// StepBudget is the operator's step budget of a Turn whose Agent
 	// Profile omits max_steps; its zero value is unlimited. The Work Item
 	// records the fallback when it requests a Turn, so a changed fallback
 	// never changes a requested Turn (decision 0045).
 	StepBudget stepbudget.Limit
+	// InfrastructureRetryLimit is how many times the coordinator retries a
+	// Turn request whose Turn ended for an infrastructure cause, such as a
+	// crashed Runtime Process or a failed launch, before the Work Item moves
+	// to Human Handoff with cause TURN_FAILED (Q11): from 0, the zero value,
+	// which retries nothing, to 10. An ending that would fail the same way
+	// again is never retried.
+	InfrastructureRetryLimit int
+	// Retention is the platform's Participant retention: it schedules the
+	// retention of a Work Item whose Issue was closed, and every new Attempt
+	// after the first cancels it (Q12, V5 r1 D7), with ParticipantRetention
+	// the time the Participants are retained before their collection. A
+	// platform that retains no Participant after its Work Item ended, such
+	// as the in-memory one, has no Retention, and the coordinator then
+	// schedules and cancels none.
+	Retention            Retention
+	ParticipantRetention time.Duration
 	// PathEnvironmentAllowlist names the path environment variables that a
 	// repository Turn configuration may bind to its directories.
 	PathEnvironmentAllowlist []string
@@ -212,6 +242,10 @@ func New(config Config) (*Coordinator, error) {
 		return nil, errors.New("coordinator: the MCP gateway and publication tips are required")
 	case config.RemoteBase.String() == "" || config.Now == nil:
 		return nil, errors.New("coordinator: the Git remote base and clock are required")
+	case config.InfrastructureRetryLimit < 0 || config.InfrastructureRetryLimit > maxInfrastructureRetryLimit:
+		return nil, fmt.Errorf("coordinator: the infrastructure retry limit must be from 0 to %d", maxInfrastructureRetryLimit)
+	case config.Retention != nil && config.ParticipantRetention <= 0:
+		return nil, errors.New("coordinator: the Participant retention needs a positive retention duration")
 	}
 	if config.Logger == nil {
 		config.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))

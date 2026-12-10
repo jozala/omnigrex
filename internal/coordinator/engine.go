@@ -26,11 +26,22 @@ const (
 	// Attempt completes only once every one of them took effect (Q28).
 	effectCompleteAttempt = "complete_attempt"
 	// effectStopTurn stops the unfinished Turn of an activation that a
-	// Human Handoff ended (V5 r1 D5); its value is the Turn request.
+	// Human Handoff or the closure of its Issue ended (V5 r1 D5, Q12); its
+	// value is the Turn request.
 	effectStopTurn = repository.EffectKindStopTurn
 	// effectReleaseRetention cancels the Work Item's scheduled Participant
 	// retention, the first effect of an Attempt after the first (V5 r1 D7).
 	effectReleaseRetention = "release_retention"
+	// effectRetainParticipants schedules the Participant retention of the
+	// Work Item whose Issue was closed, with the collection deadline its
+	// value records (RFC 3339), under its own ID as the retention token
+	// (Q12).
+	effectRetainParticipants = "retain_participants"
+	// effectRetireRounds retires the clarification rounds of the Work
+	// Item's earlier Attempts before the first Turn of its next Attempt
+	// (collaboration.State.Retire); human input admission refuses answers
+	// to any round while it is pending (repository.HumanInputRoute).
+	effectRetireRounds = repository.EffectRetireRounds
 )
 
 // The effect lists of an activation, which name its effects' idempotency
@@ -46,6 +57,18 @@ const (
 	listOutcome          = "outcome"
 	listOnLimitExhausted = "on_limit_exhausted"
 	listOnHandoff        = "on_handoff"
+	// listOnCancel names the Workflow's on_cancel hook that the closure of
+	// an Issue queues on its cancelled Attempt's latest activation.
+	listOnCancel = "on_cancel"
+	// listRetain names the Participant retention of a closure, with the
+	// closure's ordinal among the Work Item's closures from 1, and
+	// listRetire the retirement of the earlier Attempts' clarification
+	// rounds by a binding's next Attempt.
+	listRetain = "retain.%d"
+	listRetire = "retire"
+	// listRetry names the Turn submission of a retry, with the retry
+	// request's suffix after the activation's ID.
+	listRetry = "retry%s"
 	// listContinue names the effects of the continuation of an activation's
 	// nth wait, with the wait's ordinal from 1: its Turn submission.
 	listContinue = "continue.%d"
@@ -91,6 +114,13 @@ func (engine *engine) enqueue(activation, list string, index int, kind, value st
 	})
 }
 
+// enqueueAction appends the effect of a Definition action, which records
+// whether the action ignores its failure (Q14).
+func (engine *engine) enqueueAction(activation, list string, index int, action definition.Action) {
+	engine.enqueue(activation, list, index, action.Kind, action.Value)
+	engine.item.Effects[len(engine.item.Effects)-1].IgnoreFailure = action.IgnoreFailure
+}
+
 // consumeLabel queues the removal of the trigger label whose addition
 // requested the activation, once the activation starts or is dropped (plan
 // section 3.5, V5 r1 D9): a label stays on the Issue while its request is
@@ -100,6 +130,12 @@ func (engine *engine) consumeLabel(activation repository.Activation) {
 	if label, found := strings.CutPrefix(activation.Trigger, definition.TriggerLabel+":"); found {
 		engine.enqueue(activation.ID, listConsume, 0, definition.ActionLabelRemove, label)
 	}
+}
+
+// consumption reports whether effect consumes the trigger label of its
+// activation (consumeLabel).
+func consumption(effect repository.Effect) bool {
+	return effect.Kind == definition.ActionLabelRemove && effect.ID == fmt.Sprintf("%s:%s:%d", effect.Activation, listConsume, 0)
 }
 
 // project requests the projection of the changed state on the Issue
@@ -131,7 +167,7 @@ func (engine *engine) start(index int) {
 			engine.emit(id, stageName, listOnStart, position, action.Value, "", nil)
 			continue
 		}
-		engine.enqueue(id, listOnStart, position, action.Kind, action.Value)
+		engine.enqueueAction(id, listOnStart, position, action)
 	}
 	if engine.handOffExhausted() || !runsTurn {
 		return
@@ -297,8 +333,13 @@ func (engine *engine) activate(stage definition.Stage, trigger, revision string)
 // declaration's verified head (Q4, Q14). An outcome with ends_attempt ends
 // the Attempt's pending activations and queues the Attempt's completion
 // after its actions, so the Attempt completes only once they took effect
-// (Q28). An event that the budget refused hands the Attempt off (Q11);
-// otherwise the next pending activation starts.
+// (Q28). An outcome of a kind that hands off, blocked, moves the Attempt to
+// Human Handoff with cause BLOCKED once its actions queued, naming the
+// activation, whose declaration records the reason (Q5, Q12), as the one
+// the Handoff interrupted, as an ending without an outcome does: a resume
+// redoes the blocked Stage, never a request queued behind it (V7 r3 P3).
+// An event that the budget refused hands the Attempt off (Q11); otherwise
+// the next pending activation starts.
 func (engine *engine) end(index int, declaration *definition.Declaration, ending handoffEnding) {
 	attempt := engine.current()
 	activation := attempt.Activations[index]
@@ -324,7 +365,14 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 			engine.emit(activation.ID, activation.Stage, listOutcome, position, action.Value, declaration.Head, payload)
 			continue
 		}
-		engine.enqueue(activation.ID, listOutcome, position, action.Kind, action.Value)
+		engine.enqueueAction(activation.ID, listOutcome, position, action)
+	}
+	if declaration.HandsOff() {
+		engine.handOff(repository.Handoff{
+			Cause: repository.HandoffBlocked, Activation: activation.ID, Interrupted: activation.ID,
+			Detail: fmt.Sprintf("Stage %s declared %s: %s", activation.Stage, declaration.Outcome, activation.OutcomeSummary),
+		}, nil)
+		return
 	}
 	if declaration.EndsAttempt {
 		engine.enqueue(activation.ID, listEnd, 0, effectCompleteAttempt, "")
@@ -461,12 +509,97 @@ func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition
 		engine.consumeLabel(activation)
 	}
 	for position, action := range limitHook {
-		engine.enqueue(handoff.Activation, listOnLimitExhausted, position, action.Kind, action.Value)
+		engine.enqueueAction(handoff.Activation, listOnLimitExhausted, position, action)
 	}
 	for position, action := range engine.definition.OnHandoff() {
-		engine.enqueue(handoff.Activation, listOnHandoff, position, action.Kind, action.Value)
+		engine.enqueueAction(handoff.Activation, listOnHandoff, position, action)
 	}
 	engine.project()
+}
+
+// retry retries the current Turn request of an active activation whose Turn
+// ended for an infrastructure cause (Q11): the activation continues with
+// the request that retries it, in the same Participant and Agent Session,
+// and its submission queues with the step budget fallback of the
+// submission it retries, so the retry requests the same Turn. A retry is no
+// new activation, so it uses no Stage budget, and nothing is projected: the
+// Stage is still running.
+func (engine *engine) retry(index int, fallback string) {
+	activation := &engine.current().Activations[index]
+	activation.TurnRequestID = repository.RetryRequest(activation.TurnRequestID)
+	list := fmt.Sprintf(listRetry, strings.TrimPrefix(activation.TurnRequestID, activation.ID))
+	engine.enqueue(activation.ID, list, 0, effectSubmitTurn, fallback)
+}
+
+// cancel cancels the active Attempt because its Issue was closed (Q12): it
+// becomes CANCELLED with no Handoff, its pending and active activations end,
+// so no Stage runs any more, the open wait of a waiting one is closed, so no
+// answer continues it, and every effect of the Attempt that has not taken
+// effect ends SKIPPED, so it never runs (cancelSkips). As a Human Handoff
+// does (V5 r1 D5, r3 F1), an activation whose Turn the platform may have
+// accepted is marked stopping, and its Turn is stopped by a stop_turn
+// effect of the stop lane on that activation, which waits for a claimed
+// submission. The trigger labels of the queued requests it ends are
+// consumed after the skip, as a Human Handoff consumes them (V7 r2 M13).
+// The Workflow's on_cancel hook queues once, in order, on the Attempt's
+// latest activation (Q19), and the change is projected.
+func (engine *engine) cancel() {
+	attempt := engine.current()
+	attempt.State = repository.AttemptCancelled
+	var stopping, queued []repository.Activation
+	for position := range attempt.Activations {
+		activation := &attempt.Activations[position]
+		if activation.State == repository.ActivationPending {
+			queued = append(queued, *activation)
+		}
+		if _, waiting := engine.item.Waiting(activation.ID); activation.State == repository.ActivationActive && activation.Capabilities != nil && !waiting && engine.submitted(*activation) {
+			activation.Stopping = true
+			stopping = append(stopping, *activation)
+		}
+		activation.State = repository.ActivationEnded
+		for index := range engine.item.Waits {
+			if wait := &engine.item.Waits[index]; wait.Activation == activation.ID && wait.Open() {
+				wait.Closed = true
+			}
+		}
+	}
+	for position := range engine.item.Effects {
+		if effect := &engine.item.Effects[position]; effect.Attempt == attempt.Number && engine.cancelSkips(*effect) {
+			effect.State, effect.ClaimedUntil = repository.EffectSkipped, time.Time{}
+		}
+	}
+	for _, activation := range stopping {
+		engine.enqueue(activation.ID, listStop, 0, effectStopTurn, activation.TurnRequestID)
+	}
+	for _, activation := range queued {
+		engine.consumeLabel(activation)
+	}
+	latest := attempt.Activations[len(attempt.Activations)-1].ID
+	for position, action := range engine.definition.OnCancel() {
+		engine.enqueueAction(latest, listOnCancel, position, action)
+	}
+	engine.project()
+}
+
+// cancelSkips reports whether the closure of its Issue skips a PENDING
+// effect of the cancelled Attempt: one that has not taken effect and never
+// will. A stop is never skipped, and neither is the consumption of a
+// trigger label, such as that of the ACTIVE activation, so a label that
+// requested an activation never stays on the Issue (V7 r3 P4). Nor is an
+// effect that may already have taken effect, which runs to its end: a Turn
+// submission whose claim still holds, which the platform may yet accept, and
+// a release of the Participant retention that is claimed or was tried,
+// which may have cancelled the retention on the platform (V7 r3 P1).
+func (engine *engine) cancelSkips(effect repository.Effect) bool {
+	switch {
+	case effect.State != repository.EffectPending || effect.Kind == effectStopTurn || consumption(effect):
+		return false
+	case effect.Kind == effectSubmitTurn:
+		return !effect.ClaimedUntil.After(engine.now)
+	case effect.Kind == effectReleaseRetention:
+		return effect.Tries == 0
+	}
+	return true
 }
 
 // submitted reports whether the platform may have accepted the current Turn

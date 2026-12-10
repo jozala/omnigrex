@@ -129,7 +129,7 @@ func schemaCorpus() map[string]schemaCase {
 		"empty label action":      {content: walkingSkeleton + "        actions: [{ github_label_add: \"\" }]\n"},
 		"empty comment action":    {content: walkingSkeleton + "        actions: [{ github_comment: \"\" }]\n"},
 		"invalid emitted event":   {content: walkingSkeleton + "        actions: [{ omnigrex_event: Done }]\n"},
-		"ignore_failure":          {content: walkingSkeleton + "        actions: [{ github_comment: Done., ignore_failure: true }]\n"},
+		"ignore_failure":          {content: walkingSkeleton + "        actions: [{ github_comment: Done., ignore_failure: true }]\n", valid: true},
 		"non-string status label": {content: replace("    profile: developer\n", "    profile: developer\n    status_label: [omnigrex:developing]\n")},
 		"Stage on_handoff hook":   {content: replace("    profile: developer\n", "    profile: developer\n    on_handoff: [{ github_comment: Handed off. }]\n")},
 		// V3 (v3_test.go): budgets, the hooks, and the change loop.
@@ -172,6 +172,19 @@ func schemaCorpus() map[string]schemaCase {
 		"needs_human_input outcome":             {content: clarifyingSkeleton, valid: true},
 		"needs_human_input ending the Attempt":  {content: clarifyingSkeleton + "        ends_attempt: true\n", semantic: true},
 		"action on a needs_human_input outcome": {content: clarifyingSkeleton + "        actions: [{ github_comment: Waiting for an answer. }]\n", semantic: true},
+		// V7 (v7_test.go): the blocked and done outcome kinds, ignore_failure,
+		// and the Workflow's on_cancel hook.
+		"lifecycle constructs":          {content: lifecycle, valid: true},
+		"done outcome":                  {content: replace("kind: change_proposal_published", "kind: done"), valid: true},
+		"blocked outcome":               {content: replace("kind: change_proposal_published\n        ends_attempt: true\n", "kind: blocked\n"), valid: true},
+		"blocked ending the Attempt":    {content: replace("kind: change_proposal_published", "kind: blocked"), semantic: true},
+		"non-boolean ignore_failure":    {content: walkingSkeleton + "        actions: [{ github_comment: Done., ignore_failure: yes please }]\n"},
+		"ignore_failure alone":          {content: walkingSkeleton + "        actions: [{ ignore_failure: true }]\n"},
+		"ignore_failure on an event":    {content: walkingSkeleton + "        actions: [{ omnigrex_event: work.done, ignore_failure: true }]\n", semantic: true},
+		"Workflow on_cancel hook":       {content: replace("version: 1\n", "version: 1\non_cancel: [{ github_comment: Cancelled. }]\n"), valid: true},
+		"empty Workflow on_cancel hook": {content: replace("version: 1\n", "version: 1\non_cancel: []\n")},
+		"Stage on_cancel hook":          {content: replace("    profile: developer\n", "    profile: developer\n    on_cancel: [{ github_comment: Cancelled. }]\n")},
+		"on_cancel event":               {content: replace("version: 1\n", "version: 1\non_cancel: [{ omnigrex_event: work.cancelled }]\n"), semantic: true},
 	}
 }
 
@@ -192,10 +205,11 @@ func TestSchemaAndValidatorAgreeOnTheCorpus(t *testing.T) {
 // Every registered outcome kind is accepted by both the schema and Parse,
 // and a kind outside the registry by neither, so registering a kind in a
 // later slice changes both at once. A kind that waits (V6,
-// definition.KindWaits) keeps its activation, so its outcome is written
-// without ends_attempt; with ends_attempt Parse rejects it, a semantic rule
-// whose schema verdict is free, like the corpus entry "needs_human_input
-// ending the Attempt".
+// definition.KindWaits) keeps its activation, and V7's blocked hands the
+// Work Item to a human, so neither ends the Attempt: their outcome is
+// written without ends_attempt; with ends_attempt Parse rejects it, a
+// semantic rule whose schema verdict is free, like the corpus entries
+// "needs_human_input ending the Attempt" and "blocked ending the Attempt".
 func TestSchemaAndValidatorFollowTheOutcomeKindRegistry(t *testing.T) {
 	schema := generatedSchema(t)
 	registered := definition.Registered().OutcomeKinds
@@ -205,9 +219,9 @@ func TestSchemaAndValidatorFollowTheOutcomeKindRegistry(t *testing.T) {
 	const endsAttempt = "        ends_attempt: true\n"
 	for _, kind := range append(slices.Clone(registered), "not_registered") {
 		content := strings.Replace(walkingSkeleton, "kind: change_proposal_published", "kind: "+kind, 1)
-		if definition.KindWaits(kind) {
+		if definition.KindWaits(kind) || kind == "blocked" {
 			if _, err := definition.Parse(definitionX, []byte(content)); err == nil {
-				t.Errorf("waiting outcome kind %s with ends_attempt: Parse() accepted it, want it rejected", kind)
+				t.Errorf("outcome kind %s with ends_attempt: Parse() accepted it, want it rejected", kind)
 			}
 			content = strings.Replace(content, endsAttempt, "", 1)
 		}
@@ -247,14 +261,9 @@ func TestSchemaNamesExactlyTheRegisteredTriggersAndActions(t *testing.T) {
 			t.Errorf("the schema names %s, which no registry holds", name)
 		}
 	}
-	for _, name := range []string{"actions", "on_start", "status_label", "max_activations_per_attempt", "on_limit_exhausted", "on_handoff", "actor", "reactivates"} {
+	for _, name := range []string{"actions", "on_start", "status_label", "max_activations_per_attempt", "on_limit_exhausted", "on_handoff", "actor", "reactivates", "ignore_failure", "on_cancel"} {
 		if !members[name] {
-			t.Errorf("the schema has no %s member, which V2, V3, or V5 implements", name)
-		}
-	}
-	for _, name := range []string{"ignore_failure", "on_cancel"} {
-		if members[name] {
-			t.Errorf("the schema names %s, which no merged slice implements", name)
+			t.Errorf("the schema has no %s member, which V2, V3, V5, or V7 implements", name)
 		}
 	}
 }

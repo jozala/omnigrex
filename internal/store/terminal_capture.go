@@ -16,6 +16,8 @@ import (
 // opening is durable. Other recorded prompt evidence counts too. Only
 // early-prerequisite evidence does not: a subscription failure found before
 // launch, recorded without a stop reason while admission never opened.
+// Its subscription classes are subscriptionPrerequisiteClass's, as
+// TestSubscriptionPrerequisiteClassesAgreeAcrossSQLAndGo pins.
 const agentTurnPromptActivitySQL = `(turn.mutation_admission_open
     OR turn.mutation_admission_opened_at IS NOT NULL
     OR turn.prompt_recorded_at IS NOT NULL

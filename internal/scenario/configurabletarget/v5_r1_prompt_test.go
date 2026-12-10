@@ -42,6 +42,10 @@ func (retention collectedRetention) Reactivate(ctx context.Context, workItem str
 	return collected, nil
 }
 
+func (collectedRetention) ScheduleRetention(context.Context, string, string, time.Time) error {
+	return nil
+}
+
 // failingLabel is GitHub whose addition of label fails with err for the
 // first tries calls.
 type failingLabel struct {

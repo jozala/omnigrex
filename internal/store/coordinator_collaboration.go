@@ -31,12 +31,16 @@ func (collaborations coordinatorCollaboration) Open(ctx context.Context, workIte
 	return collaborations.OpenWorkItemCollaboration(ctx, workItemOwner(workItem), WorkItemIssue(issue))
 }
 
+func (collaborations coordinatorCollaboration) Retire(ctx context.Context, workItem string) error {
+	return portError(collaborations.RetireCollaborationRounds(ctx, workItem))
+}
+
 func (collaborations coordinatorCollaboration) Get(ctx context.Context, workItem string) (collaboration.State, error) {
 	return collaborations.GetCollaboration(ctx, workItem)
 }
 
-func (collaborations coordinatorCollaboration) Prepare(ctx context.Context, workItem, participant, turn string) (map[string]json.RawMessage, error) {
-	return collaborations.PrepareCollaboration(ctx, workItemOwner(workItem), participant, turn)
+func (collaborations coordinatorCollaboration) Prepare(ctx context.Context, workItem, participant, turn string, lineage ...string) (map[string]json.RawMessage, error) {
+	return collaborations.PrepareCollaboration(ctx, workItemOwner(workItem), participant, turn, lineage...)
 }
 
 func (collaborations coordinatorCollaboration) Record(ctx context.Context, workItem, participant, turn, collection string, index, offset int) (collaboration.RecordPage, error) {
@@ -125,7 +129,7 @@ func (collaborations coordinatorCollaboration) AdmitHumanInput(ctx context.Conte
 		return collaboration.Receipt{}, err
 	}
 	route := item.HumanInputRoute(restored)
-	receipt, err := acceptHumanInputTx(ctx, tx, &state, input, collaboration.Admission{Active: true, ParticipantID: route.Running, Refusal: route.Refusal, Routed: true})
+	receipt, err := acceptHumanInputTx(ctx, tx, &state, input, collaboration.Admission{Active: true, ParticipantID: route.Running, Refusal: route.Refusal, RoundsRetired: route.RoundsRetired, Routed: true})
 	if err != nil {
 		return collaboration.Receipt{}, err
 	}

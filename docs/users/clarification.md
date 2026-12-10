@@ -5,6 +5,7 @@
 A Developer or Reviewer Turn can publish a clarification round on the Work Item Issue and wait for the answer by declaring its Stage's `needs_human_input` outcome.
 Only a Stage that defines such an outcome can ask; elsewhere the agent goes on without asking.
 The Stage then waits without a running Turn and continues in a new Turn of the same Agent Session, with the answer delivered, as soon as an answer is accepted.
+If that Turn fails for an infrastructure cause and is retried, the retry receives the same answer.
 A round identifies individual questions and shows the exact round identifier to answer, for example `R7`.
 These short references are permanent within the Work Item; they are not shortened UUIDs or GitHub comment numbers.
 A required answer target is never inferred from the round current when the comment is processed.

@@ -131,8 +131,10 @@ func DecodeTurn(intent json.RawMessage) (Turn, error) {
 
 // requests reports whether requestID is a Turn request of the activation:
 // its first, named by the activation's own ID, or a continuation, the
-// activation's ID followed by "." and the continuation's ordinal.
+// activation's ID followed by "." and the continuation's ordinal, or a
+// retry of either (repository.RetryRequest).
 func (turn Turn) requests(requestID string) bool {
+	requestID = repository.RetriedRequest(requestID)
 	if requestID == turn.Activation {
 		return true
 	}
@@ -250,7 +252,7 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 		StepBudget: stepbudget.Resolve(profile.MaxSteps(), fallback),
 	}
 	for _, wait := range state.item.Waits {
-		if wait.Activation == state.activation.ID && wait.Continuation == state.activation.TurnRequestID {
+		if wait.Activation == state.activation.ID && wait.Continuation == repository.RetriedRequest(state.activation.TurnRequestID) {
 			for _, answer := range wait.Answers {
 				turn.Answers = append(turn.Answers, TurnAnswer(answer))
 			}
@@ -274,9 +276,11 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 	if err != nil {
 		return err
 	}
+	// A retry names the request it retries directly, so its Turn
+	// continues the operation lineage of the failed Turn (Q11).
 	_, err = coordinator.config.Turns.Submit(ctx, turnexecution.TurnRequest{
 		ID: state.activation.TurnRequestID, SessionID: participant.SessionID, Intent: intent,
-		Capabilities: frozen.grant, Route: coordinator.config.Route,
+		Capabilities: frozen.grant, Route: coordinator.config.Route, RetryOf: repository.PreviousRequest(state.activation.TurnRequestID),
 	})
 	if err != nil {
 		return fmt.Errorf("submit the Turn of activation %s: %w", state.activation.ID, err)
@@ -338,7 +342,7 @@ func (coordinator *Coordinator) freezeGrant(ctx context.Context, credential, wor
 				return frozenRequest{}, err
 			}
 		}
-		if recorded.Capabilities != nil && recorded.HeadRequest == requestID {
+		if recorded.Capabilities != nil && recorded.HeadRequest == repository.RetriedRequest(requestID) {
 			frozen := frozenRequest{grant: slices.Clone(recorded.Capabilities), head: recorded.Head}
 			if association.ID == 0 && recorded.Head != "" {
 				proposals, err := coordinator.branchProposals(ctx, credential, turn.Repository, turn.Issue.Number, workItem)
@@ -434,7 +438,7 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, credential strin
 	if triggered {
 		turn.Event = &TurnEvent{Name: event.Name, SourceStage: event.SourceStage, Revision: event.Revision, Payload: event.Payload}
 	}
-	if handoff, fresh := resumedHandoff(state.item, *state.attempt, *state.activation); fresh && state.activation.TurnRequestID == state.activation.ID {
+	if handoff, fresh := resumedHandoff(state.item, *state.attempt, *state.activation); fresh && repository.RetriedRequest(state.activation.TurnRequestID) == state.activation.ID {
 		turn.Handoff = &TurnHandoff{Attempt: state.attempt.Number - 1, Cause: string(handoff.Cause), Detail: handoff.Detail}
 	}
 	switch {
@@ -565,8 +569,18 @@ func (application *application) Describe(context.Context) (turnexecution.Descrip
 	return turnexecution.Description{Role: string(application.turn.Role)}, nil
 }
 
+// Prerequisites resolves the repository of the launch. The request's grant,
+// frozen on its activation, must still be exactly the Role's tools in the
+// current Role Policy: a grant that a changed Role Policy no longer matches
+// is a launch prerequisite conflict, which a retry would meet again, so it is
+// never retried (Q11).
 func (application *application) Prerequisites(ctx context.Context, redact func(string)) (turnexecution.Repository, error) {
 	turn := application.turn
+	policy, found := application.coordinator.config.Policies.Lookup(turn.Role)
+	if grant := application.claimed.Request.Capabilities; !found ||
+		!slices.Equal(slices.Sorted(slices.Values(grant)), slices.Sorted(slices.Values(policy.MCPTools))) {
+		return turnexecution.Repository{}, fmt.Errorf("%w: the frozen grant of the Turn is not the current Role Policy of %s", turnexecution.ErrPrerequisiteConflict, turn.Role)
+	}
 	credential, err := application.coordinator.credential(ctx, turn.Repository)
 	if err != nil {
 		return turnexecution.Repository{}, err
@@ -659,9 +673,11 @@ func (application *application) CurrentSession(ctx context.Context) (session.Rec
 // Refresh freezes the batch of human input delivered to the Turn before its
 // prompt is rendered (decision 0062): the input that the Work Item's
 // collaboration accepted for the Turn's Participant and delivered to no
-// earlier Turn. Preparing the Turn again returns the same batch. The
-// prompt's Stage is the activation's in the Attempt's Definition snapshot,
-// so a claimed Turn's prompt renders whether or not it launched.
+// earlier Turn, and, for an infrastructure retry, the batch delivered to
+// the Turns of the requests it retries. Preparing the Turn again returns
+// the same batch. The prompt's Stage is the activation's in the Attempt's
+// Definition snapshot, so a claimed Turn's prompt renders whether or not it
+// launched.
 func (application *application) Refresh(ctx context.Context, _ turnexecution.PromptRefresh) (turnexecution.PromptRenderer, error) {
 	turn := application.turn
 	state, err := application.coordinator.activation(ctx, turn.WorkItem, func(activation repository.Activation) bool { return activation.ID == turn.Activation })
@@ -669,7 +685,13 @@ func (application *application) Refresh(ctx context.Context, _ turnexecution.Pro
 		return nil, err
 	}
 	key := application.claimed.Key
-	projection, err := application.coordinator.config.Repositories.Collaboration.Prepare(ctx, turn.WorkItem, key.AssignmentID, key.AgentTurnID)
+	// An infrastructure retry is given the batch delivered to the Turns of
+	// the requests it retries, along its RetryOf chain (V7 r4 Q1).
+	lineage := []string{application.claimed.Request.ID}
+	for request := repository.PreviousRequest(lineage[0]); request != ""; request = repository.PreviousRequest(request) {
+		lineage = append(lineage, request)
+	}
+	projection, err := application.coordinator.config.Repositories.Collaboration.Prepare(ctx, turn.WorkItem, key.AssignmentID, key.AgentTurnID, lineage...)
 	if err != nil {
 		return nil, fmt.Errorf("prepare the human input of Turn %s: %w", key.AgentTurnID, err)
 	}
@@ -903,8 +925,8 @@ func (hooks hooks) Checkout(repository turnexecution.Repository) (string, error)
 	return proposal.Head, nil
 }
 
-// RegisterCapabilities registers the request's grant, which must still be
-// exactly the Role's tools in the current Role Policy (fail-closed), under
+// RegisterCapabilities registers the request's grant, which the launch
+// prerequisites checked against the current Role Policy (fail-closed), under
 // the execution's ledger and the GitHub capability context of the Issue.
 func (hooks hooks) RegisterCapabilities(expiresAt time.Time) (turnexecution.CapabilityRegistration, error) {
 	application := hooks.application
@@ -912,12 +934,9 @@ func (hooks hooks) RegisterCapabilities(expiresAt time.Time) (turnexecution.Capa
 	revision, defaultBranch, launch := application.revision, application.branch, application.launch
 	application.mutex.Unlock()
 	if revision == "" || launch == nil {
-		return turnexecution.CapabilityRegistration{}, errors.New("capabilities registered before the launch prerequisites")
+		return turnexecution.CapabilityRegistration{}, fmt.Errorf("%w: capabilities registered before the launch prerequisites", turnexecution.ErrRuntimeBinding)
 	}
 	grant := slices.Clone(application.claimed.Request.Capabilities)
-	if !slices.Equal(slices.Sorted(slices.Values(grant)), slices.Sorted(slices.Values(launch.policy.MCPTools))) {
-		return turnexecution.CapabilityRegistration{}, fmt.Errorf("%w: the requested grant is not the current Role Policy of %s", turnexecution.ErrRuntimeBinding, launch.policy.Role)
-	}
 	turn, coordinator := application.turn, application.coordinator
 	metadata, _ := coordinator.config.Roles.Lookup(turn.Role)
 	scope := mcpgithub.Scope{
@@ -1047,13 +1066,18 @@ func (ports turnPorts) HasPriorSuccessfulReview(ctx context.Context) (bool, erro
 }
 
 // ReplaySource returns the publication record of a reservation that the
-// platform's ledger returned to this registration.
+// platform's ledger returned to this registration. A platform that keeps no
+// publication evidence beyond its reservations (mcp.ReplayReservationPorts),
+// such as the memory platform, supplies the reservation alone.
 func (ports turnPorts) ReplaySource(id string) (mcpgithub.PublicationRecord, bool) {
-	sources, ok := ports.platform.(mcpgithub.ReplaySourcePorts)
-	if !ok {
-		return mcpgithub.PublicationRecord{}, false
+	switch sources := ports.platform.(type) {
+	case mcpgithub.ReplaySourcePorts:
+		return sources.ReplaySource(id)
+	case mcp.ReplayReservationPorts:
+		reservation, found := sources.ReplayReservation(id)
+		return mcpgithub.PublicationRecord{MutationReservation: reservation}, found
 	}
-	return sources.ReplaySource(id)
+	return mcpgithub.PublicationRecord{}, false
 }
 
 // The clarification group's ports record and read the Work Item's
@@ -1091,7 +1115,7 @@ func (ports turnPorts) GetCollaborationRecord(ctx context.Context, workflowID, p
 // Participant; the human inputs accepted for the Participant and not yet
 // delivered to it, in acceptance order; and the inputs delivered to it that
 // it has not assessed, or whose latest assessment is uncertain, in delivery
-// order.
+// order. A retired input is neither.
 func (ports turnPorts) ObserveClarification(ctx context.Context) (definition.ClarificationEvidence, error) {
 	coordinator, key := ports.coordinator, ports.fence.Authority().Key
 	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, ports.turn.WorkItem)
@@ -1119,7 +1143,9 @@ func (ports turnPorts) ObserveClarification(ctx context.Context) (definition.Cla
 		evidence.Requests = append(evidence.Requests, definition.ClarificationRequest{Reference: round.Reference, Published: round.Published, Answered: answered})
 	}
 	for _, input := range state.Inputs {
-		if input.ParticipantID != key.AssignmentID {
+		// A retired input never reaches a Turn (collaboration.State.Retire),
+		// so it waits for no delivery or assessment (V7 r3 P6).
+		if input.ParticipantID != key.AssignmentID || input.Retired {
 			continue
 		}
 		if input.DeliveredTo == "" {

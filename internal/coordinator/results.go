@@ -109,6 +109,27 @@ func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution
 			declaration = &recorded
 		}
 		index := slices.IndexFunc(state.attempt.Activations, func(activation repository.Activation) bool { return activation.ID == state.activation.ID })
+		if declaration == nil && !state.activation.Settling && coordinator.retries(result.Technical, requestID) {
+			// The Turn failed for an infrastructure cause within the
+			// deployment's retry limit (Q11): the activation goes on with
+			// the retry, so it is not settling, and human input is still
+			// queued for it.
+			item := state.item.Clone()
+			(&engine{item: &item, attempt: state.attempt.Number - 1, definition: state.definition}).retry(index, submittedFallback(item, state.activation.ID))
+			_, err := coordinator.config.Repositories.WorkItems.Save(ctx, item)
+			if errors.Is(err, repository.ErrStale) {
+				stale++
+				continue
+			}
+			if err != nil {
+				return "", fmt.Errorf("retry Turn request %s: %w", requestID, err)
+			}
+			coordinator.config.Logger.WarnContext(ctx, "a Turn failed for an infrastructure cause; its Turn request is retried",
+				"work_item", item.ID, "activation", state.activation.ID, "turn_request", requestID,
+				"retry", repository.RetryRequest(requestID), "limit", coordinator.config.InfrastructureRetryLimit,
+				"cause", classifyEnding(result.Technical).detail)
+			return item.ID, nil
+		}
 		if declaration == nil && !state.activation.Settling {
 			// The Turn ended without an outcome: no input is queued for the
 			// activation from now on, before it ends (D8).
@@ -158,6 +179,34 @@ func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution
 		return item.ID, nil
 	}
 	return "", fmt.Errorf("end the activation of Turn request %s: %w", requestID, repository.ErrStale)
+}
+
+// retries reports whether the Turn request requestID, whose Turn ended
+// without a declaration with technical, is retried (Q11): its ending is
+// TURN_FAILED, an infrastructure cause, and the request is within the
+// deployment's retry limit of the request it retries. A launch prerequisite
+// conflict, which a frozen-grant mismatch at launch is too, is TURN_FAILED
+// but never retried: the conflict is with existing state, so a retry would
+// fail the same way. So is a prompt that failed for a subscription
+// prerequisite (turnexecution.SubscriptionPromptFailure: an exhausted
+// quota, rejected credentials, or a configuration the subscription does
+// not allow), which nothing about the Turn changes. Every other cause,
+// PROMPT_FAILED included, is no infrastructure failure.
+func (coordinator *Coordinator) retries(technical turnexecution.TechnicalResult, requestID string) bool {
+	return classifyEnding(technical).cause == repository.HandoffTurnFailed && !technical.PrerequisiteConflict &&
+		!turnexecution.SubscriptionPromptFailure(technical.PromptError) &&
+		repository.Retries(requestID) < coordinator.config.InfrastructureRetryLimit
+}
+
+// submittedFallback is the step budget fallback that the latest Turn
+// submission of an activation recorded, which its retry requests again.
+func submittedFallback(item repository.WorkItem, activation string) string {
+	for index := len(item.Effects) - 1; index >= 0; index-- {
+		if effect := item.Effects[index]; effect.Activation == activation && effect.Kind == effectSubmitTurn {
+			return effect.Value
+		}
+	}
+	return ""
 }
 
 // expedite makes the Work Item's pending Turn submissions that wait for a

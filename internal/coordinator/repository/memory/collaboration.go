@@ -80,6 +80,21 @@ func (collaborations collaborations) read(workItem string) (collaboration.State,
 	return cloneState(stored.state), true
 }
 
+func (collaborations collaborations) Retire(_ context.Context, workItem string) error {
+	collaborations.store.mutex.Lock()
+	defer collaborations.store.mutex.Unlock()
+	stored, found := collaborations.store.collaborations[workItem]
+	if !found {
+		return nil
+	}
+	next := *stored
+	next.state = cloneState(stored.state)
+	if next.state.Retire() {
+		collaborations.store.collaborations[workItem] = &next
+	}
+	return nil
+}
+
 func (collaborations collaborations) Open(_ context.Context, workItem string, issue repository.CollaborationIssue) error {
 	if workItem == "" || issue.RepositoryID <= 0 || issue.IssueID <= 0 || issue.IssueNumber <= 0 {
 		return collaboration.ErrInvalid
@@ -106,14 +121,14 @@ func (collaborations collaborations) Get(_ context.Context, workItem string) (co
 	return state, nil
 }
 
-func (collaborations collaborations) Prepare(_ context.Context, workItem, participant, turn string) (map[string]json.RawMessage, error) {
+func (collaborations collaborations) Prepare(_ context.Context, workItem, participant, turn string, lineage ...string) (map[string]json.RawMessage, error) {
 	if participant == "" || turn == "" {
 		return nil, collaboration.ErrInvalid
 	}
 	var projection map[string]json.RawMessage
 	err := collaborations.change(workItem, func(stored *workItemCollaboration) error {
 		state := &stored.state
-		state.Prepare(participant, turn)
+		state.Prepare(participant, turn, lineage...)
 		projection = state.Project(participant, turn)
 		var manifest collaboration.Projection
 		if err := json.Unmarshal(projection["collaboration_projection"], &manifest); err != nil {
@@ -389,7 +404,7 @@ func (collaborations collaborations) AdmitHumanInput(_ context.Context, input we
 		id := uuid.NewSHA1(uuid.NameSpaceURL, fmt.Appendf(nil, "omnigrex:work-item:%s:input:%d", input.WorkItemID, stored.inputs))
 		receipt = stored.state.Accept("A"+id.String(), input.Command, collaboration.Admission{
 			SourceSequence: input.SourceSequence, Active: true, Authorized: input.Authorized,
-			ParticipantID: route.Running, Refusal: route.Refusal, Routed: true, Actor: input.Actor, Source: input.Source, At: input.At,
+			ParticipantID: route.Running, Refusal: route.Refusal, RoundsRetired: route.RoundsRetired, Routed: true, Actor: input.Actor, Source: input.Source, At: input.At,
 		})
 		if receipt.ResponseID != "" {
 			item.Revision++

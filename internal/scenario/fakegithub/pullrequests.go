@@ -39,6 +39,27 @@ func (server *Server) ClosePullRequest(user User, number int) error {
 	return nil
 }
 
+// ReopenPullRequest reopens the Pull Request number as user, which was
+// closed without being merged.
+func (server *Server) ReopenPullRequest(user User, number int) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	actor, err := server.human(user)
+	if err != nil {
+		return err
+	}
+	target := server.items[number]
+	if target == nil || target.pull == nil {
+		return fmt.Errorf("fakegithub: no Pull Request #%d", number)
+	}
+	if target.state != "closed" || target.pull.merged {
+		return fmt.Errorf("fakegithub: Pull Request #%d is not closed without being merged", number)
+	}
+	server.setState(actor, target, "open")
+	server.logMutation(actor, http.MethodPatch, server.repositoryPath(fmt.Sprintf("/pulls/%d", number)), map[string]string{"state": "open"})
+	return nil
+}
+
 // MergePullRequest squash-merges the open Pull Request number as user: its
 // base branch advances to one commit with the files of its head, and the
 // Pull Request is closed as merged.

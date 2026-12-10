@@ -44,11 +44,19 @@ type Collaboration interface {
 	// Get reads the Work Item's collaboration; a Work Item without one has
 	// the empty state.
 	Get(ctx context.Context, workItem string) (collaboration.State, error)
+	// Retire retires every clarification round of the Work Item's
+	// collaboration (collaboration.State.Retire) before a new Attempt of the
+	// Work Item starts, so that its Participants ask afresh. A Work Item
+	// without collaboration, or whose rounds are all retired, changes
+	// nothing.
+	Retire(ctx context.Context, workItem string) error
 	// Prepare freezes the human input batch of one Turn of the Participant
-	// before its prompt is rendered and returns the Turn's bounded
+	// before its prompt is rendered, with the batch delivered to the Turns
+	// of the requests that the Turn's request lineage retries
+	// (collaboration.State.Prepare), and returns the Turn's bounded
 	// collaboration projection (collaboration.State.Project), with the
 	// counts frozen by the first preparation of the Turn.
-	Prepare(ctx context.Context, workItem, participant, turn string) (map[string]json.RawMessage, error)
+	Prepare(ctx context.Context, workItem, participant, turn string, lineage ...string) (map[string]json.RawMessage, error)
 	// Record pages one record of a collaboration collection as the Turn's
 	// preparation froze it (collaboration.PageRecord).
 	Record(ctx context.Context, workItem, participant, turn, collection string, index, offset int) (collaboration.RecordPage, error)

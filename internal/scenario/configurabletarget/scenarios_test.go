@@ -127,8 +127,8 @@ func TestInvalidDefinitionNoActivation(t *testing.T) {
 			definitions: map[string]string{"x": strings.Replace(walkingSkeleton, "    profile: developer\n", "    profle: developer\n", 1)},
 			fix:         map[string]string{"x": walkingSkeleton},
 		},
-		"unimplemented construct": {
-			definitions: map[string]string{"x": strings.Replace(walkingSkeleton, "kind: change_proposal_published", "kind: blocked", 1)},
+		"reactivates on an omnigrex_event trigger": {
+			definitions: map[string]string{"x": strings.Replace(walkingSkeleton, "      - omnigrex_event: workflow.started\n", "      - omnigrex_event: workflow.started\n        reactivates: true\n", 1)},
 			fix:         map[string]string{"x": walkingSkeleton},
 		},
 		"Profile whose Role may not declare the outcome kind (C4)": {

@@ -198,16 +198,25 @@ func TestPiControlledWorkflow(t *testing.T) {
 		})
 	}
 
+	// V7 (plan section 6.6): the configurable coordinator drives every Turn
+	// of the refresh gate on piGateRefreshDefinition. The long-idle source
+	// Developer Turn ends its Stage with the done outcome, which needs no
+	// Change Proposal and emits the event of the refresh Stage; that second
+	// Developer Turn is a new activation in the same retained Participant
+	// and Session, publishes, and declares published, which activates the
+	// review Stage, whose approved outcome completes the Attempt.
 	t.Run("default-branch-refresh", func(t *testing.T) {
 		f := newPiWorkflowFixture(t, "long-idle")
+		f.github.workflow = piGateRefreshWorkflow
 		source := f.submit(t, "developer", "INITIAL_DEVELOPMENT")
 		f.runTurn(t)
 		f.requireCompleted(t, source)
+		f.requireStageOutcome(t, source, "studied", false)
 		retained := f.session(t, source.participant)
 		f.fault.mode = "default-branch-refresh"
 		f.github.advanceDefault = true
 		for _, agentProfile := range []string{"developer", "reviewer"} {
-			turn := f.submit(t, agentProfile, "INITIAL_DEVELOPMENT")
+			turn := f.requestedTurn(t, agentProfile)
 			if agentProfile == "developer" {
 				if turn.participant != source.participant {
 					t.Fatal("refresh replaced retained Participant")
@@ -215,9 +224,15 @@ func TestPiControlledWorkflow(t *testing.T) {
 				if current := f.session(t, turn.participant); current.ID != retained.ID || current.RuntimeSessionID != retained.RuntimeSessionID {
 					t.Fatal("refresh replaced retained Session")
 				}
+				f.requireNewActivation(t, source, turn, "refresh")
 			}
 			f.runTurn(t)
 			f.requireCompleted(t, turn)
+			if agentProfile == "developer" {
+				f.requireStageOutcome(t, turn, "published", false)
+			} else {
+				f.requireStageOutcome(t, turn, "approved", true)
+			}
 			var count int
 			if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name='refresh_default_branch' AND state='SUCCEEDED' AND result->>'status'='current'`, turn.turnID).Scan(&count); err != nil || count < 1 {
 				t.Fatalf("refresh not reached through Pi MCP discovery: %d %v", count, err)
@@ -238,7 +253,7 @@ func TestPiControlledWorkflow(t *testing.T) {
 		if f.github.base == f.head {
 			t.Fatal("default branch did not advance after preparation")
 		}
-		t.Log("PASS: Developer acquisition before PR and after publication, Developer merge and Reviewer read-only verification of acquired ancestry in retained Sessions")
+		t.Log("PASS: on the configurable coordinator, the long-idle Developer Stage declared done and chained a new refresh activation in the same retained Participant and Session; it acquired the advanced default branch before its PR and after publication and merged it, and the review Stage verified the acquired ancestry read-only and declared approved")
 	})
 
 	// Phase-two V2 (plan 6.6): the main Reviewer path runs on the
@@ -1222,8 +1237,9 @@ func (e workflowFixtureEngine) Create(ctx context.Context, _ execution.Request, 
 // the walking skeleton piGateWorkflow, piGateReviewWorkflow for the V2
 // development and review chain, piGateCIWorkflow for the V4 change loop
 // behind the CI gate that the main loop runs on the configurable
-// coordinator, or piGateClarificationWorkflow for the V6 chain whose Stages
-// may wait for a human answer.
+// coordinator, piGateClarificationWorkflow for the V6 chain whose Stages
+// may wait for a human answer, or piGateRefreshWorkflow for the V7 chain of
+// the refresh gate.
 type workflowQualificationProfiles struct{ head, maxSteps, workflow string }
 
 func (p workflowQualificationProfiles) workflowFile() (path, content string) {
@@ -1235,6 +1251,9 @@ func (p workflowQualificationProfiles) workflowFile() (path, content string) {
 	}
 	if p.workflow == piGateClarificationWorkflow {
 		return piGateClarificationWorkflowPath, piGateClarificationDefinition
+	}
+	if p.workflow == piGateRefreshWorkflow {
+		return piGateRefreshWorkflowPath, piGateRefreshDefinition
 	}
 	return piGateWorkflowPath, piGateDefinition
 }
@@ -1315,23 +1334,42 @@ type workflowQualificationGitHub struct {
 	ciReads             int
 	// ciState is the state of the build status that ObserveCI reports on
 	// every head: success when empty, or pending or failure (V4).
-	ciState             string
-	loseReviewResponse  bool
-	advanceDefault      bool
-	refreshObservations int
+	ciState            string
+	loseReviewResponse bool
+	// advanceDefault arms one advance of the default branch, at the next
+	// acquisition through the refresh_default_branch tool: after the
+	// Turn's Prerequisites resolved the default branch and its workspace
+	// was prepared from it, however often it was resolved before.
+	advanceDefault bool
+	advanced       bool
 }
 
 func (g *workflowQualificationGitHub) GetRepository(_ context.Context, _ string, owner, repo string) (githubapi.InstallationRepository, error) {
 	return githubapi.InstallationRepository{ID: piGateRepository, Owner: owner, Name: repo}, nil
 }
 
+// ResolveDefaultBranch is the refresh_default_branch tool's acquisition of
+// the default branch, which advances it once when armed.
 func (g *workflowQualificationGitHub) ResolveDefaultBranch(ctx context.Context, credential, owner, repo string) (githubapi.DefaultBranch, error) {
+	return g.resolveDefaultBranch(ctx, credential, true)
+}
+
+// prerequisiteResolutions is the fake as the configurable coordinator's
+// GitHub port: its resolution of the default branch for a Turn's
+// Prerequisites, before the workspace is prepared, never advances it.
+type prerequisiteResolutions struct{ *workflowQualificationGitHub }
+
+func (g prerequisiteResolutions) ResolveDefaultBranch(ctx context.Context, credential, _, _ string) (githubapi.DefaultBranch, error) {
+	return g.resolveDefaultBranch(ctx, credential, false)
+}
+
+func (g *workflowQualificationGitHub) resolveDefaultBranch(ctx context.Context, credential string, acquisition bool) (githubapi.DefaultBranch, error) {
 	g.mutex.Lock()
 	defer g.mutex.Unlock()
 	if credential != "developer-token" {
 		return githubapi.DefaultBranch{}, errors.New("wrong acquisition authority")
 	}
-	if g.advanceDefault && g.refreshObservations == 0 {
+	if acquisition && g.advanceDefault && !g.advanced {
 		run := func(args ...string) (string, error) {
 			cmd := exec.CommandContext(ctx, "/usr/bin/git", append([]string{"--git-dir", g.bare}, args...)...)
 			b, err := cmd.CombinedOutput()
@@ -1349,8 +1387,8 @@ func (g *workflowQualificationGitHub) ResolveDefaultBranch(ctx context.Context, 
 			return githubapi.DefaultBranch{}, err
 		}
 		g.base = b
+		g.advanced = true
 	}
-	g.refreshObservations++
 	return githubapi.DefaultBranch{Name: "main", CommitSHA: g.base}, nil
 }
 

@@ -186,6 +186,10 @@ func (retention *recordingRetention) Reactivate(context.Context, string) ([]stri
 	return nil, nil
 }
 
+func (*recordingRetention) ScheduleRetention(context.Context, string, string, time.Time) error {
+	return nil
+}
+
 func (retention *recordingRetention) count() int {
 	retention.mutex.Lock()
 	defer retention.mutex.Unlock()

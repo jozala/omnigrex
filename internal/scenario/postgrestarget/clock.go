@@ -8,6 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jozala/omnigrex/internal/store"
 )
 
 // databaseClock advances the PostgreSQL platform's clock for the scenario
@@ -21,7 +23,10 @@ import (
 // what d passing is to a coordinator that only ever compares times. No
 // worker sleeps or waits for real time to pass. Times recorded inside JSON
 // documents, such as CI evidence, are not shifted: they are evidence that
-// the coordinator reports, not times it schedules by.
+// the coordinator reports, not times it schedules by. The one exception is
+// the retention deadline that a Participant collection job's payload
+// names, which the collector checks against its retention generation's
+// deadline: it moves with that deadline.
 //
 // The shift is test-only and runs with session_replication_role set to
 // replica for its transaction, so the immutability triggers of append-only
@@ -88,6 +93,12 @@ ORDER BY column_info.table_name, column_info.column_name`)
 			if _, err := tx.Exec(ctx, statement, d.Microseconds()); err != nil {
 				return fmt.Errorf("postgrestarget: shift the persisted times of %s: %w", table, err)
 			}
+		}
+		if _, err := tx.Exec(ctx, `
+UPDATE jobs
+SET payload = jsonb_set(payload, '{retain_until}', to_jsonb((payload->>'retain_until')::timestamptz - $1 * interval '1 microsecond'))
+WHERE kind = $2 AND payload ? 'retain_until'`, d.Microseconds(), store.CollectParticipantsJobKind); err != nil {
+			return fmt.Errorf("postgrestarget: shift the retention deadlines of the Participant collection jobs: %w", err)
 		}
 		return nil
 	})

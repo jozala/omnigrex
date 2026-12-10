@@ -235,18 +235,14 @@ func TestParseRejectsOversizeFiles(t *testing.T) {
 // and the change_proposal and event inputs), and V3 those of v3_test.go
 // (max_activations_per_attempt, on_limit_exhausted, the Workflow's
 // on_handoff, and review_changes_requested), V6 the needs_human_input
-// outcome kind of v6_test.go, and V5 the human triggers with their actor
-// policy and reactivates flag of v5_test.go, so they left this list.
+// outcome kind of v6_test.go, V5 the human triggers with their actor
+// policy and reactivates flag of v5_test.go, and V7 the blocked and done
+// outcome kinds, ignore_failure, and the Workflow's on_cancel of v7_test.go,
+// so they left this list. A Stage on_cancel stays invalid (v7_test.go).
 func TestParseRejectsConstructsNoMergedSliceImplements(t *testing.T) {
 	stage := func(old, replacement string) string { return strings.Replace(walkingSkeleton, old, replacement, 1) }
-	const outcome = "        kind: change_proposal_published\n        ends_attempt: true\n"
 	for name, content := range map[string]string{
 		"github_checks Stage kind":             stage("    profile: developer\n", "    kind: github_checks\n    checks: required\n    deadline: 60m\n"),
-		"on_cancel hook":                       stage("    profile: developer\n", "    profile: developer\n    on_cancel: [{ github_label_remove: omnigrex:developing }]\n"),
-		"ignore_failure outcome action (V7)":   stage(outcome, outcome+"        actions: [{ github_comment: Done., ignore_failure: true }]\n"),
-		"ignore_failure on_start action (V7)":  stage("    profile: developer\n", "    profile: developer\n    on_start: [{ github_label_add: omnigrex:developing, ignore_failure: true }]\n"),
-		"blocked outcome kind":                 stage("kind: change_proposal_published", "kind: blocked"),
-		"done outcome kind":                    stage("kind: change_proposal_published", "kind: done"),
 		"event that nothing emits":             stage("omnigrex_event: workflow.started", "omnigrex_event: proposal.published"),
 		"input that no trigger provides (Q17)": stage("inputs: [issue]", "inputs: [issue, change_proposal]"),
 		"change_proposal input (C8)":           stage("inputs: [issue]", "inputs: [change_proposal]"),
@@ -269,17 +265,17 @@ func TestParseAcceptsOptionalStageFields(t *testing.T) {
 	}
 }
 
-// V3 to V6 register only what V1 to V6 implement (plan section 6.5): the
+// V3 to V7 register only what V1 to V7 implement (plan section 6.5): the
 // first actions, the review kinds review_approved and
 // review_changes_requested, the Stage kind github_checks, V6's
-// needs_human_input outcome kind (v6_test.go), and V5's human triggers
-// (v5_test.go).
-func TestRegistriesHoldOnlyWhatV4V5AndV6Implement(t *testing.T) {
+// needs_human_input outcome kind (v6_test.go), V5's human triggers
+// (v5_test.go), and V7's blocked and done outcome kinds (v7_test.go).
+func TestRegistriesHoldOnlyWhatV4ToV7Implement(t *testing.T) {
 	got := definition.Registered()
 	want := definition.Registries{
 		StageKinds:   []string{"agent", "github_checks"},
 		Triggers:     []string{"github_command", "github_label", "github_pull_request_review", "github_push", "omnigrex_event"},
-		OutcomeKinds: []string{"change_proposal_published", "needs_human_input", "review_approved", "review_changes_requested"},
+		OutcomeKinds: []string{"blocked", "change_proposal_published", "done", "needs_human_input", "review_approved", "review_changes_requested"},
 		Actions:      []string{"github_comment", "github_label_add", "github_label_remove", "omnigrex_event"},
 	}
 	if !equalNames(got.StageKinds, want.StageKinds) || !equalNames(got.Triggers, want.Triggers) ||

@@ -96,14 +96,12 @@ func (ledger *turnLedger) FindMutation(ctx context.Context, request mcp.Mutation
 	return publicationRecord(record).MutationReservation, true, nil
 }
 
-// AcknowledgeReplay implements mcp.Ledger. An operation identity belongs to
-// one Turn execution and a Turn has no terminal ancestor, so a replay
-// acknowledgement under live authority is always an operation conflict.
-func (ledger *turnLedger) AcknowledgeReplay(ctx context.Context, _ string, _ mcp.MutationRequest) error {
-	if err := ledger.Validate(ctx); err != nil {
-		return err
-	}
-	return fmt.Errorf("%w: a Turn execution has no replay ancestor", mcp.ErrMutationOperationConflict)
+// AcknowledgeReplay implements mcp.Ledger: only a settled reservation of a
+// retried Turn of this Turn's operation lineage replays.
+func (ledger *turnLedger) AcknowledgeReplay(ctx context.Context, id string, request mcp.MutationRequest) error {
+	return ledgerError(ledger.store.AcknowledgeMutationReplay(ctx, ledger.lease, id, MutationSpec{
+		OperationID: request.OperationID, ToolName: request.ToolName, Request: request.Arguments,
+	}))
 }
 
 func (ledger *turnLedger) StartMutation(ctx context.Context, id string) error {
@@ -218,10 +216,14 @@ func (ports turnPorts) RecordProposedPublicationTip(ctx context.Context, mutatio
 }
 
 // ListPublicationReads returns the execution's successful publication
-// evidence. An execution has no replays, so includeReplays selects the same
-// records.
-func (ports turnPorts) ListPublicationReads(ctx context.Context, _ bool) ([]mcpgithub.PublicationRecord, error) {
-	mutations, err := ports.ledger.store.ListAgentTurnPublicationReads(ctx, ports.ledger.lease)
+// evidence, with includeReplays also that of the retried Turns of its
+// operation lineage, whose reservations it replays.
+func (ports turnPorts) ListPublicationReads(ctx context.Context, includeReplays bool) ([]mcpgithub.PublicationRecord, error) {
+	list := ports.ledger.store.ListAgentTurnPublicationReads
+	if includeReplays {
+		list = ports.ledger.store.ListAgentTurnLineagePublicationReads
+	}
+	mutations, err := list(ctx, ports.ledger.lease)
 	if err != nil {
 		return nil, portError(err)
 	}

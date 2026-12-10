@@ -60,6 +60,9 @@ type turnState struct {
 	// transition that revokes the execution's authority.
 	fence sync.RWMutex
 
+	// retryOf is the ended Turn whose request this Turn's request retries,
+	// or nil. The Turn continues that Turn's operation lineage.
+	retryOf         *turnState
 	ledger          mcp.Ledger
 	admissionOpen   bool
 	admissionClosed bool
@@ -72,6 +75,19 @@ type turnState struct {
 	unprompted       bool
 	neverStarted     bool
 	result           *resultState
+}
+
+// lineageParent is the nearest retried Turn that the mutation ledger
+// admitted, whose operation lineage this Turn continues, or "" for a Turn
+// that starts its own lineage. A retried Turn that never opened mutation
+// admission admitted nothing, so the lineage continues past it.
+func (turn *turnState) lineageParent() string {
+	for retried := turn.retryOf; retried != nil; retried = retried.retryOf {
+		if retried.ledger != nil {
+			return retried.id
+		}
+	}
+	return ""
 }
 
 // unfinished reports whether the Turn keeps its Session busy.
@@ -279,7 +295,7 @@ func (claimed *claimedTurn) OpenMutationAdmission(context.Context) error {
 			return mcp.ErrMutationAdmissionClosed
 		}
 		if turn.ledger == nil {
-			ledger, err := claimed.platform.ledgers.Admit(memoryledger.Turn{Authority: turn.authority()})
+			ledger, err := claimed.platform.ledgers.Admit(memoryledger.Turn{Authority: turn.authority(), RetryOfTurnID: turn.lineageParent()})
 			if err != nil {
 				return err
 			}
@@ -308,15 +324,19 @@ func (claimed *claimedTurn) CloseMutationAdmissionWithPromptEvidence(_ context.C
 		if turn.prompt != nil && *turn.prompt != evidence {
 			return errors.New("close memory mutation admission: prompt evidence conflicts with the recorded evidence")
 		}
-		// Only a subscription failure found before launch closes a Session
-		// still CREATING: admission never opened, so no prompt ran. After a
-		// plain close the ending is already decided.
-		if earlyPrerequisite && turn.ledger == nil && !turn.admissionOpen {
-			if turn.prompt == nil && turn.admissionClosed {
-				return fmt.Errorf("%w: mutation admission already closed without prompt evidence", execution.ErrAuthorityLost)
+		// A prompt runs only while mutation admission is open, so new
+		// evidence needs an open admission. Only a subscription failure found
+		// before launch closes an admission that never opened, and only while
+		// admission was not closed plainly: after a plain close the ending is
+		// already decided. A refusal records nothing.
+		if turn.prompt == nil && !turn.admissionOpen && (!earlyPrerequisite || turn.admissionClosed) {
+			return fmt.Errorf("%w: prompt evidence needs open mutation admission", execution.ErrAuthorityLost)
+		}
+		// Only that early failure closes a Session still CREATING.
+		if !earlyPrerequisite || turn.ledger != nil || turn.admissionOpen {
+			if err := requireBoundRuntime(turn); err != nil {
+				return err
 			}
-		} else if err := requireBoundRuntime(turn); err != nil {
-			return err
 		}
 		if err := claimed.platform.closeAdmissionLocked(turn); err != nil {
 			return err
@@ -419,8 +439,7 @@ func (claimed *claimedTurn) PublishResult(_ context.Context, technical turnexecu
 	if len(platform.ledgers.Unsettled(turn.key)) != 0 {
 		return turnexecution.ErrMutationsUnsettled
 	}
-	platform.publishLocked(turn, published, claimed.claim)
-	return nil
+	return platform.publishLocked(turn, published, claimed.claim)
 }
 
 // turnSession is durable Session coordination bound to one execution claim.
@@ -619,6 +638,14 @@ func (ports executionPorts) HasPriorSuccessfulReview(context.Context) (bool, err
 		return nil
 	})
 	return submitted, err
+}
+
+// ReplayReservation implements mcp.ReplayReservationPorts, the replay
+// source that the PostgreSQL binding's ledger keeps too: a reservation that
+// the execution's ledger returned, from which a replay of a mutation that an
+// earlier Turn of its retry lineage settled restores its result.
+func (ports executionPorts) ReplayReservation(id string) (mcp.MutationReservation, bool) {
+	return ports.turn.platform.ledgers.Returned(ports.turn.Authority().Key, id)
 }
 
 // mutationLedger is the registration-bound mutation ledger of one execution

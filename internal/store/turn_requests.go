@@ -70,6 +70,26 @@ func (requests *turnRequests) Submit(ctx context.Context, submitted turnexecutio
 	if err != nil {
 		return turnexecution.TurnAcceptance{}, err
 	}
+	// A retry names a request of its own Session, and its Turn continues the
+	// operation lineage of that request's Turn. The retried request has
+	// ended once the Session is no longer busy, which the check below
+	// requires.
+	var lineageRoot *string
+	if canonical.RetryOf != "" {
+		var root string
+		err := tx.QueryRow(ctx, `
+SELECT COALESCE(turn.lineage_root_turn_id, turn.id)::text
+FROM agent_turn_requests AS request
+JOIN agent_turns AS turn ON turn.id = request.agent_turn_id
+WHERE request.id = $1 AND request.agent_session_id = $2`, canonical.RetryOf, identity.sessionID).Scan(&root)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return turnexecution.TurnAcceptance{}, fmt.Errorf("%w: a retry names a request of its own Session", turnexecution.ErrTurnRequestInvalid)
+		}
+		if err != nil {
+			return turnexecution.TurnAcceptance{}, fmt.Errorf("read retried Turn request: %w", err)
+		}
+		lineageRoot = &root
+	}
 	busy, err := sessionHasUnfinishedTurnTx(ctx, tx, identity)
 	if err != nil {
 		return turnexecution.TurnAcceptance{}, err
@@ -77,14 +97,14 @@ func (requests *turnRequests) Submit(ctx context.Context, submitted turnexecutio
 	if busy {
 		return turnexecution.TurnAcceptance{}, turnexecution.ErrSessionBusy
 	}
-	turnID, err := requests.store.admitTurnRequestTx(ctx, tx, identity, hierarchy, route)
+	turnID, err := requests.store.admitTurnRequestTx(ctx, tx, identity, hierarchy, route, lineageRoot)
 	if err != nil {
 		return turnexecution.TurnAcceptance{}, err
 	}
 	if _, err := tx.Exec(ctx, `
-INSERT INTO agent_turn_requests (id, agent_turn_id, agent_session_id, route, intent, capabilities, digest)
-VALUES ($1, $2, $3, $4, $5, $6, $7)`, canonical.ID, turnID, identity.sessionID, route,
-		[]byte(canonical.Intent), capabilities, canonical.Digest); err != nil {
+INSERT INTO agent_turn_requests (id, agent_turn_id, agent_session_id, route, intent, capabilities, digest, retry_of)
+VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''))`, canonical.ID, turnID, identity.sessionID, route,
+		[]byte(canonical.Intent), capabilities, canonical.Digest, canonical.RetryOf); err != nil {
 		return turnexecution.TurnAcceptance{}, fmt.Errorf("record Turn request: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -148,8 +168,9 @@ func sessionHasUnfinishedTurnTx(ctx context.Context, tx pgx.Tx, identity hierarc
 }
 
 // admitTurnRequestTx inserts the admitted Agent Turn of a neutral request
-// with its execution job.
-func (store *Store) admitTurnRequestTx(ctx context.Context, tx pgx.Tx, identity hierarchyIdentity, hierarchy lockedHierarchy, route AgentTurnResultRoute) (string, error) {
+// with its execution job. lineageRoot is the first Turn of the operation
+// lineage that a retry continues, or nil for a Turn that starts its own.
+func (store *Store) admitTurnRequestTx(ctx context.Context, tx pgx.Tx, identity hierarchyIdentity, hierarchy lockedHierarchy, route AgentTurnResultRoute, lineageRoot *string) (string, error) {
 	var turnNumber, executionEpoch int64
 	if err := tx.QueryRow(ctx, `SELECT next_turn_number, next_execution_epoch FROM agent_sessions WHERE id = $1`,
 		identity.sessionID).Scan(&turnNumber, &executionEpoch); err != nil {
@@ -163,9 +184,9 @@ func (store *Store) admitTurnRequestTx(ctx context.Context, tx pgx.Tx, identity 
 		return "", err
 	}
 	if _, err := tx.Exec(ctx, `
-INSERT INTO agent_turns (id, agent_session_id, turn_number, execution_epoch, status, active, control_revision, result_route)
-VALUES ($1, $2, $3, $4, 'QUEUED', TRUE, $5, $6)`,
-		turnID, identity.sessionID, turnNumber, executionEpoch, hierarchy.controlRevision, route); err != nil {
+INSERT INTO agent_turns (id, agent_session_id, turn_number, execution_epoch, status, active, control_revision, result_route, lineage_root_turn_id)
+VALUES ($1, $2, $3, $4, 'QUEUED', TRUE, $5, $6, $7)`,
+		turnID, identity.sessionID, turnNumber, executionEpoch, hierarchy.controlRevision, route, lineageRoot); err != nil {
 		return "", fmt.Errorf("insert admitted Agent Turn: %w", err)
 	}
 	advanced, err := tx.Exec(ctx, `
@@ -317,9 +338,9 @@ func readTurnRequestTx(ctx context.Context, tx pgx.Tx, turnID string) (turnexecu
 	var intent, capabilities []byte
 	var digest string
 	err := tx.QueryRow(ctx, `
-SELECT id, agent_session_id::text, route, intent, capabilities, digest
+SELECT id, agent_session_id::text, route, intent, capabilities, digest, COALESCE(retry_of, '')
 FROM agent_turn_requests WHERE agent_turn_id = $1`, turnID).Scan(
-		&request.ID, &request.SessionID, &request.Route, &intent, &capabilities, &digest)
+		&request.ID, &request.SessionID, &request.Route, &intent, &capabilities, &digest, &request.RetryOf)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return turnexecution.TurnRequest{}, ErrAgentTurnFenceLost
 	}

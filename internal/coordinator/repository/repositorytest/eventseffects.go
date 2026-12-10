@@ -89,6 +89,7 @@ func runEventsAndEffects(t *testing.T, binding Binding) {
 	})
 	runEventAndEffectInvariants(t, binding)
 	runDueEffects(t, binding)
+	runDueEffectsAfterAnIgnoredFailure(t, binding)
 }
 
 // runEventAndEffectInvariants checks that Save rejects every change that

@@ -40,17 +40,6 @@ func (sessions coordinatorSessions) ProvisionSession(ctx context.Context, sessio
 	})
 }
 
-// CoordinatorRetention binds the Participant retention of the configurable
-// coordinator's Work Items (V1p r2): a new Attempt of a Work Item first
-// cancels the retention its owner has scheduled, so the collector never
-// removes a Session the Attempt uses, and learns which Participants the
-// platform already collected, whose Agent Sessions can never run again.
-func (store *Store) CoordinatorRetention() coordinator.Retention {
-	return coordinatorRetention{store: store}
-}
-
-type coordinatorRetention struct{ store *Store }
-
 // Reactivate cancels every scheduled retention generation of the Work
 // Item's owner and returns the Participants of the owner whose retained
 // state was collected. A collection that is already authorized is

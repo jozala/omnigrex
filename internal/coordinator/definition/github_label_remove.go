@@ -8,7 +8,8 @@ const ActionLabelRemove = "github_label_remove"
 // changes nothing.
 func init() {
 	registerActionKind(actionKind{
-		name:  ActionLabelRemove,
-		value: func() map[string]any { return labelSchema("The label to remove from the Work Item's Issue.") },
+		name:      ActionLabelRemove,
+		ignorable: true,
+		value:     func() map[string]any { return labelSchema("The label to remove from the Work Item's Issue.") },
 	})
 }

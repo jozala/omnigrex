@@ -105,7 +105,9 @@ func TestAHandoffStopDoesNotWaitBehindABackingOffEffect(t *testing.T) {
 		var handedOff repository.WorkItem
 		var at time.Time
 		scriptProposal(run, meanwhile(run, func() { run.Comment(maintainer, issue, "/omnigrex notes") }))
-		intents := supersedingPolish(run, maintainer, issue, 3)
+		// The handed-off notes Turn outlasts its stop, so that the test reads
+		// the Work Item after the stop ran.
+		intents := append([]scriptedagent.Intent{scriptedagent.OutlastStop()}, supersedingPolish(run, maintainer, issue, 3)...)
 		intents = append(intents,
 			meanwhile(run, func() { run.Comment(maintainer, issue, "/omnigrex notes") }),
 			reading(read, &handedOff),
@@ -466,7 +468,10 @@ func TestAReactivationWaitsForTheStoppedTurn(t *testing.T) {
 		var whileLive repository.WorkItem
 		var receipts []string
 		scriptProposal(run, meanwhile(run, func() { run.Comment(maintainer, issue, "/omnigrex notes") }))
+		// The handed-off notes Turn outlasts its stop, which has not landed
+		// when work:redo is added.
 		run.Script(baseline.Developer,
+			scriptedagent.OutlastStop(),
 			meanwhile(run, func() { run.Comment(maintainer, issue, "/omnigrex notes") }),
 			meanwhile(run, func() { run.AddLabel(maintainer, issue, redoLabel) }),
 			scriptedagent.Hook(func(ctx context.Context) error {

@@ -87,6 +87,15 @@ type TurnPorts interface {
 	Authority() execution.TurnAuthority
 }
 
+// ReplayReservationPorts are the TurnPorts of a platform whose ledger keeps
+// no publication evidence beyond its reservations: ReplayReservation returns
+// a reservation that the registration's ledger returned, its own or one of
+// its retry lineage, from which a replay of a settled mutation restores its
+// result. A capability group that needs richer replay sources adapts it.
+type ReplayReservationPorts interface {
+	ReplayReservation(id string) (MutationReservation, bool)
+}
+
 // CallRejection rejects a call before admission with a safe, agent-visible message.
 type CallRejection struct{ Message string }
 

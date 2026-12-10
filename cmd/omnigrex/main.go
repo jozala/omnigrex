@@ -315,10 +315,11 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		ReviewerCredential: reviewerRepositoryCredentials.RepositoryCredential,
 		Deliveries:         githubServices.inbox,
 		Sessions:           database.CoordinatorSessions(profiles[0]),
-		Retention:          database.CoordinatorRetention(),
 		Turns:              database.TurnRequests(), Results: database.ResultDeliveries(), Route: coordinator.ResultRoute,
 		Gateway: toolGateway, Publications: database.PublicationTips(), Operator: operatorInstructions,
 		StepBudget: settings.AgentMaxSteps, PathEnvironmentAllowlist: settings.AgentPathEnvironmentAllowlist,
+		InfrastructureRetryLimit: settings.InfrastructureRetryLimit,
+		Retention:                database.CoordinatorRetention(), ParticipantRetention: settings.ParticipantRetentionDuration,
 		RemoteBase: remoteBase, Now: time.Now, Logger: logger,
 	}))
 	if err != nil {

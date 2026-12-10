@@ -105,6 +105,9 @@ type Definition struct {
 	// onHandoff is the Workflow's hook run once whenever an Attempt moves
 	// to Human Handoff, whatever its cause (Q12, Q19).
 	onHandoff []Action
+	// onCancel is the Workflow's hook run once when the Issue's closure
+	// cancels an ACTIVE Attempt (Q12, Q19).
+	onCancel []Action
 }
 
 // Stage is one validated Stage of a Definition.
@@ -201,6 +204,9 @@ func decode(name string, document any) (Definition, error) {
 	if actions, present := members["on_handoff"]; present {
 		definition.onHandoff = decodeActions(actions)
 	}
+	if actions, present := members["on_cancel"]; present {
+		definition.onCancel = decodeActions(actions)
+	}
 	return definition, nil
 }
 
@@ -282,7 +288,7 @@ func (definition Definition) validate() error {
 		if err := validateUnbudgetedTriggers(stage, emitters); err != nil {
 			return fmt.Errorf("Stage %s: %w", stageName, err)
 		}
-		if err := stage.validateWaitingOutcomes(); err != nil {
+		if err := stage.validateOutcomes(); err != nil {
 			return fmt.Errorf("Stage %s: %w", stageName, err)
 		}
 		if err := stageKinds[stage.kind].validate(stage); err != nil {
@@ -306,8 +312,10 @@ func (definition Definition) validate() error {
 // status label, which the coordinator projects level-based (Q19). No action
 // emits a built-in event, which only the coordinator emits (Q11), and no
 // hook of a Human Handoff emits an event at all: an Attempt in Human Handoff
-// activates no Stage, so the event could only be lost. GitHub compares
-// label names without regard to case, and so do these rules.
+// activates no Stage, so the event could only be lost; nor does the
+// on_cancel hook of a cancelled Attempt, which activates no Stage either.
+// GitHub compares label names without regard to case, and so do these
+// rules.
 func (definition Definition) validateLabels() error {
 	var statusLabels []string
 	for _, stageName := range definition.stageNames() {
@@ -325,6 +333,12 @@ func (definition Definition) validateLabels() error {
 	}
 	if events := emittedEvents(definition.onHandoff); len(events) != 0 {
 		return fmt.Errorf("on_handoff emits the event %s, but an Attempt in Human Handoff activates no Stage", events[0])
+	}
+	if err := validateActionLabels("on_cancel", definition.onCancel, statusLabels); err != nil {
+		return err
+	}
+	if events := emittedEvents(definition.onCancel); len(events) != 0 {
+		return fmt.Errorf("on_cancel emits the event %s, but a cancelled Attempt activates no Stage", events[0])
 	}
 	for _, stageName := range definition.stageNames() {
 		stage := definition.stages[stageName]
@@ -348,21 +362,25 @@ func (definition Definition) validateLabels() error {
 	return nil
 }
 
-// validateWaitingOutcomes checks that no outcome whose kind keeps its
-// activation waiting in the Stage (decision 0055) ends the Attempt or runs an
-// action: waiting is a Turn settlement inside the activation, not an end of
-// the Stage, and no slice defines when such actions would run.
-func (stage Stage) validateWaitingOutcomes() error {
+// validateOutcomes checks that no outcome whose kind keeps its activation
+// waiting in the Stage (decision 0055) ends the Attempt or runs an action:
+// waiting is a Turn settlement inside the activation, not an end of the
+// Stage, and no slice defines when such actions would run. An outcome whose
+// kind hands the Work Item to a human (Q12) neither ends the Attempt nor
+// emits an event, because an Attempt in Human Handoff activates no Stage.
+func (stage Stage) validateOutcomes() error {
 	for _, name := range slices.Sorted(maps.Keys(stage.outcomes)) {
 		outcome := stage.outcomes[name]
-		if !KindWaits(outcome.Kind) {
-			continue
-		}
-		if outcome.EndsAttempt {
+		kind := outcomeKinds[outcome.Kind]
+		switch {
+		case kind.waits && outcome.EndsAttempt:
 			return fmt.Errorf("the %s outcome %s keeps the activation waiting and cannot end the Attempt", outcome.Kind, name)
-		}
-		if len(stage.actions[name]) > 0 {
+		case kind.waits && len(stage.actions[name]) > 0:
 			return fmt.Errorf("the %s outcome %s keeps the activation waiting and runs no action", outcome.Kind, name)
+		case kind.handsOff && outcome.EndsAttempt:
+			return fmt.Errorf("the %s outcome %s hands the Work Item to a human and cannot end the Attempt", outcome.Kind, name)
+		case kind.handsOff && len(emittedEvents(stage.actions[name])) > 0:
+			return fmt.Errorf("the %s outcome %s emits the event %s, but an Attempt in Human Handoff activates no Stage", outcome.Kind, name, emittedEvents(stage.actions[name])[0])
 		}
 	}
 	return nil
@@ -423,7 +441,12 @@ func (stage Stage) labels() []string {
 // Handoff labels of the repository's GitHub settings file, which the
 // Definition alone does not know.
 func (definition Definition) Labels() []string {
-	labels := actionLabels(definition.onHandoff)
+	var labels []string
+	for _, label := range append(actionLabels(definition.onHandoff), actionLabels(definition.onCancel)...) {
+		if !slices.Contains(labels, label) {
+			labels = append(labels, label)
+		}
+	}
 	for _, stage := range definition.stages {
 		for _, label := range stage.labels() {
 			if !slices.Contains(labels, label) {
@@ -564,6 +587,11 @@ func (stage Stage) clone() Stage {
 // the Workflow moves to Human Handoff (Q12, Q19), or nil.
 func (definition Definition) OnHandoff() []Action { return slices.Clone(definition.onHandoff) }
 
+// OnCancel returns the actions run, in order, once when the closure of the
+// Work Item's Issue cancels an ACTIVE Attempt of the Workflow (Q12, Q19), or
+// nil.
+func (definition Definition) OnCancel() []Action { return slices.Clone(definition.onCancel) }
+
 // StatusLabels returns the status labels of the Definition's Stages, sorted
 // and without duplicates (Q19).
 func (definition Definition) StatusLabels() []string {
@@ -643,6 +671,10 @@ type Declaration struct {
 // activation, which then waits in its Stage for a human answer (decision
 // 0055).
 func (declaration Declaration) Waits() bool { return KindWaits(declaration.Kind) }
+
+// HandsOff reports whether the declaration ends its activation and moves the
+// Attempt to Human Handoff (Q12), after its outcome's actions.
+func (declaration Declaration) HandsOff() bool { return outcomeKinds[declaration.Kind].handsOff }
 
 // KindWaits reports whether a declaration of the outcome kind keeps its
 // activation waiting in its Stage (decision 0055).

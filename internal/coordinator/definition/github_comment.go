@@ -11,7 +11,8 @@ const MaxCommentLength = 4096
 // Issue through the Developer App, with the Omnigrex marker, once.
 func init() {
 	registerActionKind(actionKind{
-		name: ActionComment,
+		name:      ActionComment,
+		ignorable: true,
 		value: func() map[string]any {
 			return map[string]any{
 				"description": "The text of the comment on the Work Item's Issue.",

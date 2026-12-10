@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -44,6 +45,7 @@ const (
 	KindExhaustStepBudget  Kind = "exhaust_step_budget"
 	KindReview             Kind = "review"
 	KindRetry              Kind = "retry"
+	KindOutlastStop        Kind = "outlast_stop"
 )
 
 // Intent is one portable step of a scripted Turn. Action is the action of
@@ -127,6 +129,17 @@ func Retry() Intent { return Intent{Kind: KindRetry} }
 // the prompt as a script failure, and the intents after it do not run.
 func Hook(action func(context.Context) error) Intent { return Intent{Kind: KindHook, Action: action} }
 
+// OutlastStop, as the first intent of a script, is a Turn whose stop has
+// not landed yet: the platform's cancellation of its Turn (Cancel and
+// RuntimeConfig.Cancelled) does not reach its prompt, which goes on with
+// every intent after it, as a real Turn goes on until its worker observes
+// the stop. Without it, a script honours the cancellation before its next
+// intent. Only a scenario that proves the coordinator refuses the
+// mutations of a Turn whose activation already ended uses it; a stop of
+// the Runtime Process itself (Runtime.EnsureKeyStopped, StopLiveTurn)
+// still ends the prompt.
+func OutlastStop() Intent { return Intent{Kind: KindOutlastStop} }
+
 // Finish completes the prompt; the Turn's result is its response.
 func Finish(outcome, summary string) Intent {
 	return Intent{Kind: KindFinish, Outcome: outcome, Summary: summary}
@@ -172,6 +185,11 @@ var (
 	// failure, but neither is it a scripted ending on its own: only the
 	// target knows whether it caused the stop (see Runtime.StoppedByTarget).
 	ErrStopped = fmt.Errorf("scriptedagent: the Runtime Process was stopped: %w", agent.ErrTransport)
+	// ErrCancelled ends a live prompt whose Turn the platform cancelled
+	// (RuntimeConfig.Cancelled) or whose context was cancelled, as a real
+	// backend aborts it: it performs none of its remaining intents. It is
+	// a scripted ending (OnlyScriptedEnding).
+	ErrCancelled = fmt.Errorf("scriptedagent: the prompt was cancelled: %w", context.Canceled)
 )
 
 // endings maps each terminal intent but Finish to its prompt error.
@@ -187,7 +205,7 @@ func OnlyScriptedEnding(err error) bool {
 		return false
 	}
 	message := err.Error()
-	for _, ending := range endings {
+	for _, ending := range append(slices.Collect(maps.Values(endings)), ErrCancelled) {
 		if errors.Is(err, ending) && !strings.Contains(message, "\n") && strings.HasSuffix(message, ending.Error()) {
 			return true
 		}
@@ -263,6 +281,10 @@ func (agent *Agent) Queue(profile string, intents []Intent) error {
 		terminal := false
 		switch intent.Kind {
 		case KindComment, KindOpenChangeProposal, KindPublishChanges, KindAsk, KindAssessInput, KindDeclare, KindReview, KindRetry:
+		case KindOutlastStop:
+			if index != 0 {
+				return errors.New("scriptedagent: OutlastStop is a script's first intent")
+			}
 		case KindHook:
 			if intent.Action == nil {
 				return errors.New("scriptedagent: a hook needs an action")

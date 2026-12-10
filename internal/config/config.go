@@ -55,8 +55,15 @@ const (
 	defaultAgentTurnMemoryMiB          = 512
 	defaultToolCacheWarningMiB         = 1024
 	defaultToolCachePollInterval       = 5 * time.Minute
-	minimumWebhookLeaseDuration        = 5 * time.Second
-	maximumWorkerDuration              = 365 * 24 * time.Hour
+	// defaultInfrastructureRetryLimit is the legacy coordinator's one retry
+	// of a Turn that failed for an infrastructure cause.
+	defaultInfrastructureRetryLimit = 1
+	maximumInfrastructureRetryLimit = 10
+	// defaultParticipantRetention is how long the Participants of an ended
+	// Work Item are retained before their collection.
+	defaultParticipantRetention = 30 * 24 * time.Hour
+	minimumWebhookLeaseDuration = 5 * time.Second
+	maximumWorkerDuration       = 365 * 24 * time.Hour
 )
 
 // Config is the validated orchestrator configuration.
@@ -111,11 +118,18 @@ type Config struct {
 	WorkflowEffectPollInterval             time.Duration
 	WorkflowEffectRetryDelay               time.Duration
 	AgentTurnConcurrencyLimit              int
-	AgentTurnMemoryBytes                   int64
-	AssignmentToolCacheWarningBytes        int64
-	AssignmentToolCachePollInterval        time.Duration
-	AgentPathEnvironmentAllowlist          []string
-	AgentInstructionsDir                   string
+	// InfrastructureRetryLimit is how many times the coordinator retries a
+	// Turn that failed for an infrastructure cause before it hands the Work
+	// Item to a human (Q11); 0 retries nothing.
+	InfrastructureRetryLimit int
+	// ParticipantRetentionDuration is how long the Participants of a Work
+	// Item whose Issue was closed are retained before their collection.
+	ParticipantRetentionDuration    time.Duration
+	AgentTurnMemoryBytes            int64
+	AssignmentToolCacheWarningBytes int64
+	AssignmentToolCachePollInterval time.Duration
+	AgentPathEnvironmentAllowlist   []string
+	AgentInstructionsDir            string
 	// AgentMaxSteps is the step budget of a Turn whose Agent Profile omits
 	// max_steps; its zero value is unlimited.
 	AgentMaxSteps    stepbudget.Limit
@@ -197,6 +211,8 @@ func Load(getenv func(string) string, lookup ...func(string) (string, bool)) (Co
 		WorkflowEffectPollInterval:             defaultWorkflowEffectPollInterval,
 		WorkflowEffectRetryDelay:               defaultWorkflowEffectRetryDelay,
 		AgentTurnConcurrencyLimit:              defaultAgentTurnConcurrencyLimit,
+		InfrastructureRetryLimit:               defaultInfrastructureRetryLimit,
+		ParticipantRetentionDuration:           defaultParticipantRetention,
 		AgentTurnMemoryBytes:                   defaultAgentTurnMemoryMiB << 20,
 		AssignmentToolCacheWarningBytes:        defaultToolCacheWarningMiB << 20,
 		AssignmentToolCachePollInterval:        defaultToolCachePollInterval,
@@ -429,6 +445,7 @@ func Load(getenv func(string) string, lookup ...func(string) (string, bool)) (Co
 		{name: "OMNIGREX_WORKFLOW_EFFECT_HEARTBEAT_INTERVAL", destination: &config.WorkflowEffectHeartbeatInterval},
 		{name: "OMNIGREX_WORKFLOW_EFFECT_POLL_INTERVAL", destination: &config.WorkflowEffectPollInterval},
 		{name: "OMNIGREX_WORKFLOW_EFFECT_RETRY_DELAY", destination: &config.WorkflowEffectRetryDelay},
+		{name: "OMNIGREX_PARTICIPANT_RETENTION_DURATION", destination: &config.ParticipantRetentionDuration},
 	}
 	validDuration := make(map[string]bool, len(durationSettings))
 	for _, setting := range durationSettings {
@@ -469,6 +486,14 @@ func Load(getenv func(string) string, lookup ...func(string) (string, bool)) (Co
 			problems = append(problems, fmt.Errorf("OMNIGREX_AGENT_TURN_CONCURRENCY_LIMIT must be a positive integer"))
 		} else {
 			config.AgentTurnConcurrencyLimit = limit
+		}
+	}
+	if value := getenv("OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT"); value != "" {
+		limit, err := strconv.Atoi(value)
+		if err != nil || limit < 0 || limit > maximumInfrastructureRetryLimit || strconv.Itoa(limit) != value {
+			problems = append(problems, fmt.Errorf("OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT must be an integer from 0 to %d", maximumInfrastructureRetryLimit))
+		} else {
+			config.InfrastructureRetryLimit = limit
 		}
 	}
 	if value := getenv("OMNIGREX_AGENT_TURN_MEMORY_MIB"); value != "" {

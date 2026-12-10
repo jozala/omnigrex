@@ -340,6 +340,9 @@ The scenario driver is built in F0a and used by every slice.
   V3 moves the paths whose expected end is a Human Handoff: the step-budget gates require the Human Handoff of limits 1 and 3 and the completion of limit 5, and `interrupted-publication-capture` requires the Human Handoff of its unreconciled mutations.
   `default-branch-refresh` needs neither V3 nor V6 alone: its source Developer Turn declares no outcome, so its second Developer Turn is a successor after a Human Handoff, which V5's resumption or V7's `done` outcome expresses, and it stays on the test-only coordinator until then.
   V7 moves the rest of the recovery matrix, including `post-publication-cleanup` and `lost-terminal-mutation-response`, whose recovered Turns end in a successor Turn or need no Human Handoff.
+  The successor Turn of the execution faults and `startup-timeout` is the coordinator's infrastructure retry of the recovered Turn, in the same activation, Participant, and Agent Session; `concurrent-turns` binds two Issues, so two Work Items; `lost-terminal-mutation-response` reconciles the Reviewer's lost `submit_review` because the recovered Turn's scope carries its Change Proposal at the pinned head (decision 0077).
+  V7 also moves `default-branch-refresh`: its `long-idle` source Stage ends with an outcome of kind `done`, whose event activates the refresh Stage in the same Developer Participant and Session, and the review Stage follows.
+  After V7 the configurable coordinator drives every Pi gate path; the test-only coordinator remains only as fixture plumbing of the gates (the MCP gateway composition, execution expiry, and the owner restart of the restart modes) until F2 deletes it.
   `internal/store/testdata/pi-gate-assertion-map.md` records which coordinator drives each path.
   F2 deletes `internal/store/testcoordinator`.
 - V5 extends webhook normalization in `internal/github/webhook/normalize.go` with `issue_comment` and `push`.

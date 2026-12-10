@@ -57,8 +57,12 @@ type Round struct {
 	Questions           []Question           `json:"questions"`
 	Resolutions         []Resolution         `json:"resolutions,omitempty"`
 	SupersededBy        string               `json:"superseded_by,omitempty"`
-	Published           bool                 `json:"published"`
-	Source              *Source              `json:"source,omitempty"`
+	// Retired records that the round was asked in an earlier Attempt of
+	// the Work Item: it is never current or answerable again, and its
+	// question identities bind no later round (Retire).
+	Retired   bool    `json:"retired,omitempty"`
+	Published bool    `json:"published"`
+	Source    *Source `json:"source,omitempty"`
 }
 
 // HasResolutionEffect proves this operation's complete requested interpretation,
@@ -109,7 +113,20 @@ type Input struct {
 	// assignment from successful delivery when contents are omitted from the envelope.
 	DeliveredTo     string `json:"delivered_to,omitempty"`
 	DeliveryPending bool   `json:"delivery_pending,omitempty"`
+	// Retired records that the input was admitted for a round that retired
+	// before any Turn received it (Retire), or amends an input of a retired
+	// round (Accept): it is never delivered, so an answer to an earlier
+	// Attempt's question never reaches a Turn of a later Attempt.
+	Retired bool `json:"retired,omitempty"`
 }
+
+// Undelivered reports whether the input waits for delivery to the next Turn
+// of its Participant: no Turn received it, or its frozen Turn has not read
+// it yet, and it did not retire.
+func (in Input) Undelivered() bool {
+	return !in.Retired && (in.DeliveredTo == "" || in.DeliveryPending)
+}
+
 type Receipt struct {
 	// Attempt ownership is separate from the immutable artifact. Only a proven
 	// rejection releases that attempt; uncertainty never permits another POST.
@@ -124,6 +141,10 @@ type Receipt struct {
 type Preparation struct {
 	ParticipantID string `json:"participant_id"`
 	TurnID        string `json:"turn_id"`
+	// RequestID is the Turn request that the prepared Turn runs, when its
+	// preparation named one, so that an infrastructure retry of the request
+	// finds the batch delivered to the Turn (Prepare).
+	RequestID string `json:"request_id,omitempty"`
 	// Counts are the record counts of the Turn's projection, frozen when it
 	// was prepared; bounded retrieval never exceeds them.
 	Counts map[string]int `json:"counts,omitempty"`
@@ -171,9 +192,13 @@ type Admission struct {
 	ParticipantID  string
 	Refusal        string
 	Routed         bool
-	Actor          Actor
-	Source         Source
-	At             time.Time
+	// RoundsRetired treats every existing round as retired (Round.Retired)
+	// while the Work Item's new Attempt has not retired its earlier
+	// Attempts' rounds yet: an answer to any of them is refused.
+	RoundsRetired bool
+	Actor         Actor
+	Source        Source
+	At            time.Time
 }
 
 var ErrInvalid = errors.New("invalid collaboration operation")
@@ -209,9 +234,10 @@ func (s *State) Request(id, participant, turn, head string, questions []Question
 		seen[q.ID] = true
 		// A stable question identity of the Participant must never acquire
 		// materially different content. Each Participant names its own
-		// questions, so another Participant's identity is no constraint.
+		// questions, so another Participant's identity is no constraint,
+		// and neither is a retired round's.
 		for _, r := range s.Rounds {
-			if r.ParticipantID != participant {
+			if r.ParticipantID != participant || r.Retired {
 				continue
 			}
 			for _, old := range r.Questions {
@@ -266,7 +292,7 @@ func (s *State) Request(id, participant, turn, head string, questions []Question
 // supersedes another's.
 func (s *State) current(participant string) string {
 	for i := len(s.Rounds) - 1; i >= 0; i-- {
-		if r := s.Rounds[i]; r.ParticipantID == participant && r.Published && r.SupersededBy == "" {
+		if r := s.Rounds[i]; r.ParticipantID == participant && r.Published && r.SupersededBy == "" && !r.Retired {
 			return r.ID
 		}
 	}
@@ -335,6 +361,7 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 	}
 	roundID := ""
 	target := ""
+	retired := false
 	participant := a.ParticipantID
 	switch c.Kind {
 	case "answer":
@@ -360,6 +387,12 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 		if found.SupersededBy != "" {
 			return reject("That round has been replaced. Please use the short reference in the latest questions.")
 		}
+		if found.Retired || a.RoundsRetired {
+			// The round's Attempt ended with its Issue's closure, and an
+			// answer to a closed Attempt is ignored silently (Q12): it is
+			// not admitted and gets no receipt.
+			return Receipt{}
+		}
 		roundID, participant = found.ID, found.ParticipantID
 	case "amend":
 		var found *Input
@@ -373,6 +406,10 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 			return reject("Which earlier input? Use its short reference, for example `/omnigrex amend A7`, or `/omnigrex steer` to explain the change.")
 		}
 		roundID, participant = found.RoundID, found.ParticipantID
+		// An amendment of an input whose round retired with an earlier
+		// Attempt is admitted retired with it, so it never reaches a Turn
+		// of a later Attempt (V7 r4 Q4).
+		retired = roundID != "" && (a.RoundsRetired || slices.ContainsFunc(s.Rounds, func(round Round) bool { return round.ID == roundID && round.Retired }))
 	case "steer":
 		if c.Target != "" {
 			return reject("Rejected: /omnigrex steer does not take a target.")
@@ -384,7 +421,7 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 		return reject("Please include a short target: `/omnigrex answer R3` or `/omnigrex amend A7`. To change direction, use `/omnigrex steer`.")
 	}
 	if a.Refusal != "" && participant == a.ParticipantID {
-		if a.Routed && s.answerableElsewhere(a.ParticipantID) {
+		if a.Routed && !a.RoundsRetired && s.answerableElsewhere(a.ParticipantID) {
 			return reject(a.Refusal + " You can still answer another agent's open question with the short reference that its questions show.")
 		}
 		return reject(a.Refusal)
@@ -392,7 +429,7 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 	if strings.TrimSpace(c.Body) == "" {
 		return reject("Please add nonempty content after the command.")
 	}
-	input := Input{Reference: s.reference("A", id), Target: target, ID: id, Kind: c.Kind, RoundID: roundID, Body: c.Body, Actor: a.Actor, Source: a.Source, AcceptedAt: a.At, ParticipantID: participant, Route: a.Route}
+	input := Input{Reference: s.reference("A", id), Target: target, ID: id, Kind: c.Kind, RoundID: roundID, Body: c.Body, Actor: a.Actor, Source: a.Source, AcceptedAt: a.At, ParticipantID: participant, Route: a.Route, Retired: retired}
 	if c.Kind == "amend" {
 		input.Amends = target
 	}
@@ -410,13 +447,36 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 // other than running is current, so an answer to it would be queued.
 func (s *State) answerableElsewhere(running string) bool {
 	return slices.ContainsFunc(s.Rounds, func(round Round) bool {
-		return round.ParticipantID != running && round.Published && !round.PublicationFailed && round.SupersededBy == ""
+		return round.ParticipantID != running && round.Published && !round.PublicationFailed && round.SupersededBy == "" && !round.Retired
 	})
+}
+
+// Retire retires every round of the collaboration when the Work Item starts
+// a new Attempt after an earlier one ended: the earlier Attempt's questions
+// end with it, so no round of it is current or answerable any more, and a
+// Participant of the new Attempt asks afresh, with question identities of
+// its own. The input admitted for a round, an answer or an amendment of
+// one, that no Turn received yet retires with it, so it never reaches a
+// Turn of the new Attempt (V7 r3 P6). The rounds and inputs keep their
+// history. It reports whether it retired any round or input.
+func (s *State) Retire() bool {
+	retired := false
+	for index := range s.Rounds {
+		if !s.Rounds[index].Retired {
+			s.Rounds[index].Retired, retired = true, true
+		}
+	}
+	for index := range s.Inputs {
+		if input := &s.Inputs[index]; input.RoundID != "" && input.Undelivered() {
+			input.Retired, retired = true, true
+		}
+	}
+	return retired
 }
 
 func (s *State) Pending(participant string) bool {
 	for _, input := range s.Inputs {
-		if input.ParticipantID == participant && (input.DeliveredTo == "" || input.DeliveryPending) {
+		if input.ParticipantID == participant && input.Undelivered() {
 			return true
 		}
 	}
@@ -425,7 +485,15 @@ func (s *State) Pending(participant string) bool {
 
 // Prepare freezes all pending input at the next Turn boundary. Replays for the
 // same Turn return the same batch; input arriving later is left for another Turn.
-func (s *State) Prepare(participant, turn string) []Input {
+//
+// lineage names the Turn request that the Turn runs, followed by the requests
+// it retries along its RetryOf chain, nearest first. The batch of an
+// infrastructure retry also holds the whole batch delivered to the Turns of
+// the requests it retries, which ended before they could act on it: the
+// answers that continued a wait, a routed steering message, and input
+// admitted between a continuation and its Turn's first preparation (V7 r4
+// Q1). A retired input is never delivered.
+func (s *State) Prepare(participant, turn string, lineage ...string) []Input {
 	var batch []Input
 	for _, input := range s.Inputs {
 		if input.DeliveredTo == turn {
@@ -437,16 +505,34 @@ func (s *State) Prepare(participant, turn string) []Input {
 			return batch
 		}
 	}
-	s.Preparations = append(s.Preparations, Preparation{ParticipantID: participant, TurnID: turn})
+	preparation := Preparation{ParticipantID: participant, TurnID: turn}
+	var retried []string
+	if len(lineage) != 0 {
+		preparation.RequestID = lineage[0]
+		retried = s.preparedTurns(participant, lineage[1:])
+	}
+	s.Preparations = append(s.Preparations, preparation)
 	for i := range s.Inputs {
 		input := &s.Inputs[i]
-		if input.ParticipantID == participant && (input.DeliveredTo == "" || input.DeliveryPending) {
+		if input.ParticipantID == participant && (input.Undelivered() || !input.Retired && slices.Contains(retried, input.DeliveredTo)) {
 			input.DeliveredTo = turn
 			input.DeliveryPending = false
 			batch = append(batch, *input)
 		}
 	}
 	return batch
+}
+
+// preparedTurns returns the Turns of the Participant prepared for any of the
+// requests.
+func (s *State) preparedTurns(participant string, requests []string) []string {
+	var turns []string
+	for _, prepared := range s.Preparations {
+		if prepared.ParticipantID == participant && prepared.RequestID != "" && slices.Contains(requests, prepared.RequestID) {
+			turns = append(turns, prepared.TurnID)
+		}
+	}
+	return turns
 }
 
 // Resolve is an explicit agent interpretation backed by delivered response

@@ -54,7 +54,7 @@ func (coordinator *Coordinator) continueWaits(ctx context.Context, workItem stri
 			}
 			var answers []repository.Answer
 			for _, input := range state.Inputs {
-				if input.ParticipantID == activation.Participant && (input.DeliveredTo == "" || input.DeliveryPending) {
+				if input.ParticipantID == activation.Participant && input.Undelivered() {
 					answers = append(answers, repository.Answer{Reference: input.Reference, Source: input.Source.ID})
 				}
 			}

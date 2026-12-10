@@ -226,10 +226,12 @@ CREATE TABLE public.agent_turn_requests (
     digest text NOT NULL,
     accepted_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     cancellation_requested_at timestamp with time zone,
+    retry_of text,
     CONSTRAINT agent_turn_requests_capabilities_check CHECK ((jsonb_typeof(capabilities) = 'array'::text)),
     CONSTRAINT agent_turn_requests_digest_check CHECK ((digest ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT agent_turn_requests_id_check CHECK (((id <> ''::text) AND (octet_length(id) <= 256))),
     CONSTRAINT agent_turn_requests_intent_check CHECK ((jsonb_typeof(intent) = 'object'::text)),
+    CONSTRAINT agent_turn_requests_retry_of_check CHECK ((retry_of <> id)),
     CONSTRAINT agent_turn_requests_route_check CHECK ((route <> ''::text))
 );
 
@@ -327,9 +329,11 @@ CREATE TABLE public.agent_turns (
     prompt_error_class text,
     prompt_recorded_at timestamp with time zone,
     result_route text NOT NULL,
+    lineage_root_turn_id uuid,
     CONSTRAINT agent_turns_active_check CHECK (((NOT active) OR (completed_at IS NULL))),
     CONSTRAINT agent_turns_control_revision_check CHECK ((control_revision > 0)),
     CONSTRAINT agent_turns_execution_epoch_check CHECK ((execution_epoch > 0)),
+    CONSTRAINT agent_turns_lineage_root_turn_id_check CHECK ((lineage_root_turn_id <> id)),
     CONSTRAINT agent_turns_next_invocation_number_check CHECK ((next_invocation_number > 0)),
     CONSTRAINT agent_turns_owner_check CHECK ((((owner_id IS NULL) AND (owner_token IS NULL) AND (leased_at IS NULL) AND (lease_expires_at IS NULL)) OR ((owner_id IS NOT NULL) AND (owner_token IS NOT NULL) AND (leased_at IS NOT NULL) AND (lease_expires_at IS NOT NULL)))),
     CONSTRAINT agent_turns_prompt_error_class_check CHECK ((prompt_error_class = ANY (ARRAY['FAILURE'::text, 'DEADLINE'::text, 'CANCELLATION'::text, 'INVALID_RESPONSE'::text, 'SUBSCRIPTION_QUOTA'::text, 'SUBSCRIPTION_AUTH'::text, 'SUBSCRIPTION_CONFIGURATION'::text]))),
@@ -610,6 +614,9 @@ ALTER TABLE ONLY public.agent_turn_requests
     ADD CONSTRAINT agent_turn_requests_agent_turn_id_key UNIQUE (agent_turn_id);
 
 ALTER TABLE ONLY public.agent_turn_requests
+    ADD CONSTRAINT agent_turn_requests_id_agent_session_id_key UNIQUE (id, agent_session_id);
+
+ALTER TABLE ONLY public.agent_turn_requests
     ADD CONSTRAINT agent_turn_requests_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY public.agent_turn_result_receipts
@@ -638,6 +645,9 @@ ALTER TABLE ONLY public.agent_turns
 
 ALTER TABLE ONLY public.agent_turns
     ADD CONSTRAINT agent_turns_agent_session_id_turn_number_key UNIQUE (agent_session_id, turn_number);
+
+ALTER TABLE ONLY public.agent_turns
+    ADD CONSTRAINT agent_turns_id_agent_session_id_key UNIQUE (id, agent_session_id);
 
 ALTER TABLE ONLY public.agent_turns
     ADD CONSTRAINT agent_turns_id_execution_epoch_key UNIQUE (id, execution_epoch);
@@ -711,6 +721,8 @@ CREATE INDEX agent_turns_expired_lease_idx ON public.agent_turns USING btree (le
 
 CREATE UNIQUE INDEX agent_turns_id_session_epoch_idx ON public.agent_turns USING btree (id, agent_session_id, execution_epoch);
 
+CREATE INDEX agent_turns_lineage_root_idx ON public.agent_turns USING btree (lineage_root_turn_id) WHERE (lineage_root_turn_id IS NOT NULL);
+
 CREATE UNIQUE INDEX agent_turns_one_active_idx ON public.agent_turns USING btree (agent_session_id) WHERE active;
 
 CREATE INDEX agent_turns_unsettled_recovery_idx ON public.agent_turns USING btree (agent_session_id, recovery_started_at) WHERE ((recovery_started_at IS NOT NULL) AND (recovery_settled_at IS NULL));
@@ -778,6 +790,9 @@ ALTER TABLE ONLY public.agent_turn_requests
 ALTER TABLE ONLY public.agent_turn_requests
     ADD CONSTRAINT agent_turn_requests_agent_turn_id_fkey FOREIGN KEY (agent_turn_id) REFERENCES public.agent_turns(id);
 
+ALTER TABLE ONLY public.agent_turn_requests
+    ADD CONSTRAINT agent_turn_requests_retry_of_session_fkey FOREIGN KEY (retry_of, agent_session_id) REFERENCES public.agent_turn_requests(id, agent_session_id);
+
 ALTER TABLE ONLY public.agent_turn_result_receipts
     ADD CONSTRAINT agent_turn_result_receipts_agent_turn_id_execution_epoch_r_fkey FOREIGN KEY (agent_turn_id, execution_epoch, result_job_id) REFERENCES public.agent_turn_results(agent_turn_id, execution_epoch, result_job_id);
 
@@ -804,6 +819,9 @@ ALTER TABLE ONLY public.agent_turn_slots
 
 ALTER TABLE ONLY public.agent_turns
     ADD CONSTRAINT agent_turns_agent_session_id_fkey FOREIGN KEY (agent_session_id) REFERENCES public.agent_sessions(id);
+
+ALTER TABLE ONLY public.agent_turns
+    ADD CONSTRAINT agent_turns_lineage_root_turn_id_fkey FOREIGN KEY (lineage_root_turn_id, agent_session_id) REFERENCES public.agent_turns(id, agent_session_id);
 
 ALTER TABLE ONLY public.agent_turns
     ADD CONSTRAINT agent_turns_reconcile_mutations_job_id_fkey FOREIGN KEY (reconcile_mutations_job_id) REFERENCES public.jobs(id);
@@ -894,6 +912,12 @@ CREATE TABLE public.coordinator_work_items (
     projection_claimed_until timestamp with time zone,
     projection_last_error text,
     projection_failed boolean DEFAULT false NOT NULL,
+    -- The Work Item's lifecycle by its Issue (phase-two V7, Q12): closed when the Issue is closed,
+    -- which ended the Work Item, and dormant once it is reopened, until its binding label, omnigrex:run,
+    -- or a reactivating human trigger starts its next Attempt (phase-two V5, V7 r2 M6).
+    closed boolean DEFAULT false NOT NULL,
+    dormant boolean DEFAULT false NOT NULL,
+    CONSTRAINT coordinator_work_items_lifecycle_check CHECK ((NOT (closed AND dormant))),
     CONSTRAINT coordinator_work_items_projection_check CHECK (((projection_projected >= 0) AND (projection_requested >= projection_projected) AND (projection_tries >= 0)))
 );
 
@@ -944,12 +968,12 @@ CREATE TABLE public.coordinator_attempts (
     CONSTRAINT coordinator_attempts_number_check CHECK ((number > 0)),
     CONSTRAINT coordinator_attempts_source_commit_check CHECK ((source_commit <> ''::text)),
     CONSTRAINT coordinator_attempts_labels_check CHECK (((completed_label <> ''::text) AND (handoff_label <> ''::text))),
-    CONSTRAINT coordinator_attempts_state_check CHECK ((state = ANY (ARRAY['ACTIVE'::text, 'COMPLETED'::text, 'HUMAN_HANDOFF'::text]))),
+    CONSTRAINT coordinator_attempts_state_check CHECK ((state = ANY (ARRAY['ACTIVE'::text, 'COMPLETED'::text, 'HUMAN_HANDOFF'::text, 'CANCELLED'::text]))),
     CONSTRAINT coordinator_attempts_handoff_check CHECK ((((state = 'HUMAN_HANDOFF'::text) = (handoff_cause IS NOT NULL)) AND ((handoff_cause IS NULL) = (handoff_activation_id IS NULL)) AND ((handoff_cause IS NULL) = (handoff_detail IS NULL)) AND ((handoff_cause IS NOT NULL) OR ((handoff_event_id IS NULL) AND (handoff_effect_id IS NULL))))),
     CONSTRAINT coordinator_attempts_handoff_stage_check CHECK (((handoff_stage IS NULL) OR ((handoff_stage <> ''::text) AND (handoff_cause = 'LIMIT_EXHAUSTED'::text)))),
     CONSTRAINT coordinator_attempts_handoff_occurrence_check CHECK (((handoff_occurrence IS NULL) OR (handoff_cause = 'LIMIT_EXHAUSTED'::text))),
     CONSTRAINT coordinator_attempts_handoff_interrupted_check CHECK (((handoff_interrupted IS NULL) OR (handoff_cause IS NOT NULL))),
-    CONSTRAINT coordinator_attempts_handoff_cause_check CHECK (((handoff_cause IS NULL) OR (handoff_cause = ANY (ARRAY['LIMIT_EXHAUSTED'::text, 'EFFECT_FAILED'::text, 'NO_OUTCOME'::text, 'STEP_BUDGET_EXHAUSTED'::text, 'PROMPT_FAILED'::text, 'TURN_FAILED'::text, 'MUTATIONS_UNRECONCILED'::text, 'CHECKS_TIMED_OUT'::text, 'CHANGE_PROPOSAL_CHANGED'::text, 'CHECKS_UNREADABLE'::text]))))
+    CONSTRAINT coordinator_attempts_handoff_cause_check CHECK (((handoff_cause IS NULL) OR (handoff_cause = ANY (ARRAY['LIMIT_EXHAUSTED'::text, 'EFFECT_FAILED'::text, 'NO_OUTCOME'::text, 'STEP_BUDGET_EXHAUSTED'::text, 'PROMPT_FAILED'::text, 'TURN_FAILED'::text, 'MUTATIONS_UNRECONCILED'::text, 'BLOCKED'::text, 'CHECKS_TIMED_OUT'::text, 'CHANGE_PROPOSAL_CHANGED'::text, 'CHECKS_UNREADABLE'::text]))))
 );
 
 CREATE TABLE public.coordinator_activations (
@@ -1095,7 +1119,9 @@ CREATE TRIGGER coordinator_waits_append_only BEFORE DELETE OR UPDATE ON public.c
 -- The ordered effect queue of each Work Item (phase-two V2, Q14): durable effect jobs with
 -- deterministic idempotency keys and bounded retries, written atomically with the Work Item
 -- change that queued them. A FAILED effect is the durable record of exhausted retries; a SKIPPED
--- effect never ran because its Attempt moved to Human Handoff for the FAILED effect before it.
+-- effect never ran because its Attempt moved to Human Handoff for the FAILED effect before it, or
+-- because the closure of its Issue cancelled its Attempt (phase-two V7). The FAILED effect of an
+-- action with ignore_failure blocks nothing (phase-two V7, Q14).
 CREATE TABLE public.coordinator_effects (
     work_item_id text NOT NULL,
     "position" integer NOT NULL,
@@ -1110,6 +1136,7 @@ CREATE TABLE public.coordinator_effects (
     claimed_until timestamp with time zone,
     last_error text,
     finished_at timestamp with time zone,
+    ignore_failure boolean DEFAULT false NOT NULL,
     CONSTRAINT coordinator_effects_pkey PRIMARY KEY (work_item_id, "position"),
     CONSTRAINT coordinator_effects_id_key UNIQUE (work_item_id, id),
     CONSTRAINT coordinator_effects_attempt_fkey FOREIGN KEY (work_item_id, attempt_number) REFERENCES public.coordinator_attempts(work_item_id, number),

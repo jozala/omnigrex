@@ -130,6 +130,28 @@ func (s *Store) readCollaboration(ctx context.Context, ownerID string) (collabor
 	return state, err
 }
 
+// RetireCollaborationRounds retires every clarification round of the
+// owner's collaboration (collaboration.State.Retire). An owner without
+// collaboration, or whose rounds are all retired, changes nothing.
+func (s *Store) RetireCollaborationRounds(ctx context.Context, ownerID string) error {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	state, err := readCollaborationTx(ctx, tx, ownerID)
+	if err != nil {
+		return err
+	}
+	if !state.Retire() {
+		return tx.Commit(ctx)
+	}
+	if err := saveCollaborationTx(ctx, tx, ownerID, state); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 // updateCollaboration applies one change to the owner's open collaboration
 // in its own transaction.
 func (s *Store) updateCollaboration(ctx context.Context, ownerID string, change func(*collaboration.State) error) error {
@@ -154,10 +176,12 @@ func (s *Store) updateCollaboration(ctx context.Context, ownerID string, change 
 // PrepareCollaboration freezes the human input batch of one Turn of the
 // owner's Participant, before its prompt is rendered, and returns the
 // bounded collaboration projection for the prompt. Input admitted for the
-// owner without a Participant is delivered to the first Turn that prepares.
-// Preparing the same Turn again returns its projection with the counts
-// frozen by the first preparation.
-func (s *Store) PrepareCollaboration(ctx context.Context, owner Owner, participantID, turnID string) (map[string]json.RawMessage, error) {
+// owner without a Participant is delivered to the first Turn that prepares,
+// and an infrastructure retry named by lineage is given the batch delivered
+// to the Turns of the requests it retries (collaboration.State.Prepare).
+// Preparing the same Turn again returns
+// its projection with the counts frozen by the first preparation.
+func (s *Store) PrepareCollaboration(ctx context.Context, owner Owner, participantID, turnID string, lineage ...string) (map[string]json.RawMessage, error) {
 	if !owner.Valid() || !validUUID(participantID) || !validUUID(turnID) {
 		return nil, collaboration.ErrInvalid
 	}
@@ -188,7 +212,7 @@ SELECT EXISTS (
 			state.Inputs[i].ParticipantID = participantID
 		}
 	}
-	state.Prepare(participantID, turnID)
+	state.Prepare(participantID, turnID, lineage...)
 	projection := state.Project(participantID, turnID)
 	var manifest collaboration.Projection
 	if err := json.Unmarshal(projection["collaboration_projection"], &manifest); err != nil {

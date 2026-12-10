@@ -8,7 +8,8 @@ const ActionLabelAdd = "github_label_add"
 // nothing.
 func init() {
 	registerActionKind(actionKind{
-		name:  ActionLabelAdd,
-		value: func() map[string]any { return labelSchema("The label to add to the Work Item's Issue.") },
+		name:      ActionLabelAdd,
+		ignorable: true,
+		value:     func() map[string]any { return labelSchema("The label to add to the Work Item's Issue.") },
 	})
 }
