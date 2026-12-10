@@ -69,7 +69,7 @@ A completed Attempt, or one in Human Handoff, stays as it is, and `on_cancel` do
 Reopening the Issue leaves the Work Item dormant: nothing runs, and answers to an earlier question round are ignored.
 To start work again, remove and add the Workflow's binding label `omnigrex:workflow:<name>`: the new Attempt starts with the Stage of `workflow.started`, cancels the scheduled deletion, and continues the same Agent Sessions.
 `omnigrex:run` also starts work again: it resumes an Attempt that was in Human Handoff where it stopped, and restarts a cancelled one with the Stage of `workflow.started`.
-A label, command, review, or push that the Workflow marks `reactivates: true` starts its own Stage.
+A label, command, review, or push that the Workflow marks with `reactivates`, whatever states it names, starts its own Stage.
 The new Attempt continues an open pull request, adopts the one the agent opened but never reported, or works on the branch `omnigrex/issue-<number>` when its pull request was closed, as a [resume](human-handoffs.md#resume-in-the-configurable-coordinator) does.
 If that pull request was merged, nothing starts, and a comment asks for a new Issue.
 While the Turn that the closure stopped is still finishing, nothing starts either, and a comment asks you to try again once it has finished: the binding label stays on the Issue, so remove it and add it again.

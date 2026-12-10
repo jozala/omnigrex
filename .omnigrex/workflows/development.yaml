@@ -66,10 +66,11 @@ stages:
       - omnigrex_event: proposal.published
       - omnigrex_event: fix.published
       # A human push to the Change Proposal evaluates CI on the new head, and
-      # starts a new Attempt here after the latest one completed or moved to
-      # Human Handoff, so an approval never stands for a head it did not see.
+      # after the Attempt completed it starts a new Attempt here, so an
+      # approval never stands for a head it did not see. During a Human
+      # Handoff a push only moves the head; omnigrex:run resumes the work.
       - github_push: change_proposal
-        reactivates: true
+        reactivates: [completed]
     outcomes:
       passed:
         actions:

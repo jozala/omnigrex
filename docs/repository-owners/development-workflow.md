@@ -58,8 +58,9 @@ Every Human Handoff posts the comment of the Workflow's `on_handoff` hook on the
 
 A human push to the Change Proposal starts `ci` on the new head, and then `review` again, so an approval never stands for a head it did not see.
 Omnigrex sees pushes only when the Developer App subscribes to the [Push event](../operators/github-apps.md).
-Because the push trigger has `reactivates: true`, a push also starts a new Attempt after the Work Item completed or moved to Human Handoff.
-Remove `reactivates: true` if a push should start nothing once an Attempt ended; a human then restarts the work with `omnigrex:run` or the binding label.
+Because the push trigger has `reactivates: [completed]`, a push also starts a new Attempt after the Work Item completed.
+During a Human Handoff a push only moves the head, as in the legacy Workflow: the work stays stopped until a human adds `omnigrex:run`, which resumes it on the pushed head.
+Write `reactivates: true` to let a push also resume a Work Item in Human Handoff, or remove `reactivates` so that a push starts nothing once an Attempt ended; see [Workflow triggers](../reference/repository-configuration.md#workflow-triggers).
 
 ## Change budgets
 
