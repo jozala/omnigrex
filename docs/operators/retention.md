@@ -11,8 +11,15 @@ Reopening the Issue leaves the Work Item dormant and keeps the retention schedul
 Binding the reopened Issue again, `omnigrex:run`, or a reactivating trigger starts its next Attempt, whose first effect cancels the retention before any Turn, so the Attempt continues in the same Participants and Sessions.
 Closing the Issue again before that cancellation was tried schedules no second retention: the first one stays scheduled.
 Once the cancellation was tried, it may have taken effect, so it runs to its end, and the closure's retention is scheduled after it.
-A retention is scheduled only while the Work Item has a Participant that was not collected and no retention is live: after a cancellation that failed for good, the first retention stays in place, and after collection removed every Participant, nothing is left to retain.
+A retention is scheduled only while the Work Item has a live Participant and no retention is live: after a cancellation that failed for good, the first retention stays in place, and after collection removed every Participant, nothing is left to retain.
+A live Participant is one that the platform holds: a Turn of it was submitted, and collection has not removed it.
+A Participant that the next Attempt starts in place of a collected one is not live until its first Turn is submitted, so closing the Issue before then schedules no retention.
 The `OMNIGREX_ASSIGNMENT_RETENTION_DURATION` setting is removed and ignored if still set.
+
+A cancellation that failed for good is taken to have left the first retention in place, because the coordinator cannot read the platform's retention state.
+If that cancellation in fact took effect and only its response was lost, the Work Item has no retention: its Participants and Sessions are never collected, and their storage leaks, though nothing is ever collected early.
+Only the Work Item's next Attempt, whose own cancellation succeeds, lets a later closure schedule the retention again; reopening and closing the Issue without starting an Attempt schedules none.
+You can see the case in the orchestrator log as `an effect of a Work Item failed for good` with `kind=release_retention`, and, unless the Issue had been closed again, as the Attempt's Human Handoff with cause `EFFECT_FAILED`; resume it with `omnigrex:run` to start the next Attempt.
 
 Physical collection is irrevocable once started.
 Once collection has been authorized, the cancellation is retried with backoff until the collection finished, and the next Attempt then runs each collected Participant's Agent Profile as a new Participant with a fresh Agent Session.

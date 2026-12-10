@@ -162,8 +162,9 @@ A Work Item whose Issue was closed and then reopened is dormant, and three trigg
 - a `reactivates: true` trigger starts its own Stage.
 
 While the Issue is closed, `omnigrex:run`, reactivating triggers, and the binding label start nothing: Omnigrex explains on the Issue that it is closed and removes `omnigrex:run` or the trigger label, and explains it once for the pushes and once for the reviews, however many of them arrive.
+The binding label stays on the Issue, so its comment says to reopen the Issue, then remove the label and add it again.
 The first effect of a new Attempt cancels the Work Item's scheduled Participant retention, so the retention is cancelled only once the Attempt is recorded.
-The next retires the question rounds of the earlier Attempts, so an answer to an earlier question reaches no Turn of the new Attempt.
+The next retires the question rounds of the earlier Attempts, so an answer to an earlier question, or an `/omnigrex amend` of such an answer, reaches no Turn of the new Attempt.
 When retention already collected a Participant's state, the new Attempt runs that Agent Profile as a new Agent Participant with a fresh Agent Session.
 The first Turn of a resume on a new Agent Participant receives the Handoff record of the interrupted Attempt, since its Session holds no memory of it.
 
