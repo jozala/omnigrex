@@ -273,7 +273,7 @@ func (coordinator *Coordinator) fire(ctx context.Context, credential string, eve
 			return consumed, nil
 		}
 		if item.Closed {
-			return coordinator.refuseClosed(ctx, credential, event, item)
+			return coordinator.refuseClosed(ctx, credential, event, item, "Reopen it, then trigger it again.")
 		}
 		// A Turn that the handoff or the closure stops may still mutate
 		// GitHub until it finishes: no new Attempt starts beside it (V5 r1
@@ -322,7 +322,7 @@ func (coordinator *Coordinator) fire(ctx context.Context, credential string, eve
 	if latest.State != repository.AttemptActive {
 		// A closed Issue starts no work (Q12, V7 r2 M6).
 		if item.Closed {
-			return coordinator.refuseClosed(ctx, credential, event, item)
+			return coordinator.refuseClosed(ctx, credential, event, item, "Reopen it, then trigger it again.")
 		}
 		if subscription.refused != "" {
 			return coordinator.refuseAttempt(ctx, credential, event, item, subscription.refused)
@@ -862,9 +862,10 @@ func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, cr
 // Work Item whose Issue is closed (Q12, V7 r2 M6), with a comment: once per
 // refused label or command, and, as for a closed Change Proposal, once per
 // kind of trigger and Attempt for the reviews and pushes, however many of
-// them arrive (V5 r4 K3).
-func (coordinator *Coordinator) refuseClosed(ctx context.Context, credential string, event humanEvent, item repository.WorkItem) (fired, error) {
-	refusal := attemptRefusal{reason: "the Issue is closed, and a closed Issue starts no work. Reopen it, then trigger it again."}
+// them arrive (V5 r4 K3). again says how to trigger the work once the Issue
+// is reopened.
+func (coordinator *Coordinator) refuseClosed(ctx context.Context, credential string, event humanEvent, item repository.WorkItem, again string) (fired, error) {
+	refusal := attemptRefusal{reason: "the Issue is closed, and a closed Issue starts no work. " + again}
 	if event.kind == definition.TriggerReview || event.kind == definition.TriggerPush {
 		refusal.once = fmt.Sprintf("issue-closed-%d-%s", len(item.Attempts), event.kind)
 	}

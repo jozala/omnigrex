@@ -344,8 +344,10 @@ func (coordinator *Coordinator) rebind(ctx context.Context, credential string, e
 	}
 	if !open {
 		// A closed Issue starts no work (Q12), as for every other human
-		// trigger (V7 r3 P2).
-		_, err := coordinator.refuseClosed(ctx, credential, restart, item)
+		// trigger (V7 r3 P2). The refused label stays on the Issue, so it
+		// starts work only when it is added again (V7 r4 Q3).
+		again := fmt.Sprintf("Reopen the Issue, then remove the label `%s` and add it again.", event.label)
+		_, err := coordinator.refuseClosed(ctx, credential, restart, item, again)
 		return err
 	}
 	if item.Closed {
