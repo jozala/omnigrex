@@ -150,7 +150,7 @@ Since F2 the configurable coordinator drives every path through the production c
 In R `interrupted-publication-capture` every platform assertion stays: the configurable coordinator's recovery barrier is checked on its own route (no result to consume) and through the platform's `TurnRequests`, which refuses another Turn in the recovered Session with `ErrSessionBusy`, as it refuses the test-only coordinator's `Submit`.
 Its bounded unresolved reconciliation runs through `store.CoordinatorExecutions`, so a real Pi gate exercises the production recovery binding.
 
-`turn.mjs` checks that the Stage prompt names the `published` outcome, and ends the Stage with `complete_stage` where a test-only coordinator Turn calls `request_review`.
+`turn.mjs` checks that the Stage prompt names the `published` outcome, and ends the Stage with `complete_stage`, where a test-only coordinator Turn called `request_review` until F2.
 A gate Turn without a fault mode (the main loop and the step-budget gates) runs with exactly the environment, and the `OMNIGREX_RUNTIME_ENV_KEYS`, that production binds; only a fault mode rebinds it, adding the mode, its control endpoint, and `OMNIGREX_PI_WORKFLOW_TURN`.
 
 ### `turn.mjs` prompt cross-checks that do not apply to Stage Turns
@@ -317,4 +317,5 @@ No gate is paused, skipped, or narrowed, and no assertion is removed.
 
 Branches that only a test-only coordinator Turn could take are gone from the gate helpers: `submitTurn`, `deliver`, `participant`, `assertRecoveryBarrier`, `requireRecovered`, and `assertSuccessorAllowed` now fail the gate if they meet a Turn that is not the configurable coordinator's, where they previously routed it to the test-only coordinator.
 `requireSecretFreeHistory` checks the bearer token of every registration issued to a launched Turn, which `applications` observes, and of every request that reached the gateway (`observedBearers`), and fails if no registration was issued; this replaces the test-only coordinator's own registration list, which held no registration since V7 because that coordinator no longer submitted any Turn.
-The non-Stage branches of `agent/pi/qualification/turn.mjs` (the JSON envelope, `request_review`, and the envelope cross-checks in the table above) are unreachable since F2 and are left for a follow-up fixture cleanup.
+F2 also deleted the non-Stage branches of `agent/pi/qualification/turn.mjs`: the JSON envelope, `request_review`, the envelope cross-checks in the table above, and the envelope's inline collaboration projection retrieval.
+Every gate prompt is now required to be a Stage prompt (`not a Stage prompt` fails the Turn), so no gate Turn can silently take a removed branch.
