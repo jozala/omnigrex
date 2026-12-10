@@ -27,17 +27,17 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/composition"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/store/testcoordinator"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
 // Phase-two plan section 6.6: the recovery gate drives the selected real
 // backend, the production Pi adapter, Store, Launcher, MCP gateway,
-// capture/publication service, and recovery workers through the test-only
-// coordinator (see pi_workflow_integration_test.go for its assumed API).
-// Recovery is proven on platform evidence only: the recovery barrier (no
-// result, ErrSessionBusy, no claim), the exact stop, the recovered result
-// that ResultDeliveries hands to the owner, the successor's greater epoch
+// capture/publication service, and recovery workers through the
+// configurable coordinator, composed as cmd/omnigrex composes it (see
+// pi_workflow_integration_test.go). Recovery is proven on platform evidence
+// only: the recovery barrier (no result, ErrSessionBusy, no claim), the
+// exact stop, the recovered result that ResultDeliveries hands to the
+// owner, the successor's greater epoch
 // in the same Session, the fenced stale ledger, and mutation reconciliation
 // without repeated external effects. testdata/pi-gate-assertion-map.md maps
 // the removed Workflow assertions to the goldens that cover them.
@@ -194,7 +194,7 @@ func (f *piWorkflowFixture) testExecutionFault(t *testing.T) {
 	}
 	// Expire every element of the durable authority chain, then detach the old
 	// control plane. The fresh Store/backend must recover only persisted facts.
-	if err := testcoordinator.ExpireExecution(f.ctx, f.pool(t), turn.key()); err != nil {
+	if err := expireCoordinatorExecution(f.ctx, f.pool(t), turn.key()); err != nil {
 		t.Fatal(err)
 	}
 	if f.fault.mode == "lease-expiry" {
@@ -225,12 +225,17 @@ func (f *piWorkflowFixture) testExecutionFault(t *testing.T) {
 }
 
 // restart detaches the whole control plane and composes a fresh Store,
-// backend, workspaces, coordinator of the same owner, launcher, and worker
-// from persisted facts only, then runs startup reconciliation.
+// backend, workspaces, MCP gateway, configurable coordinator, launcher, and
+// worker from persisted facts only, then runs startup reconciliation. The
+// detached gateway, with every registration it issued, is no longer served,
+// as a stopped process loses them, and the restarted coordinator serves the
+// same Work Item owner, Participant, and Agent Session from the persisted
+// repositories.
 func (f *piWorkflowFixture) restart(t *testing.T) {
 	t.Helper()
-	owner := f.coordinator.Owner()
-	f.coordinator.RevokeAll()
+	if f.developer == nil {
+		t.Fatal("restart before the configurable coordinator bound the gate's Issue")
+	}
 	f.database.Close()
 	if err := f.backend.Close(); err != nil {
 		t.Fatal(err)
@@ -246,9 +251,19 @@ func (f *piWorkflowFixture) restart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.attach(t, owner)
-	if f.coordinator.Owner() != owner {
-		t.Fatalf("restarted coordinator owner = %+v, want %+v", f.coordinator.Owner(), owner)
+	f.attach(t)
+	item, err := f.database.CoordinatorRepositories().WorkItems.Get(f.ctx, f.developer.workItem)
+	if err != nil {
+		t.Fatalf("restarted coordinator lost Work Item %s: %v", f.developer.workItem, err)
+	}
+	for _, turn := range []*piGateTurn{f.developer, f.reviewer} {
+		if turn == nil {
+			continue
+		}
+		if participant, found := item.Participant(turn.participant.Profile); !found ||
+			participant.ID != turn.participant.ID || participant.SessionID != turn.participant.SessionID {
+			t.Fatalf("restarted coordinator Participants = %+v, want the owner's %+v", item.Participants, turn.participant)
+		}
 	}
 	reconciler, err := turnexecution.NewReconciler(f.database.ExecutionRecovery(), f.backend.Recovery, f.backend.Recovery, f.backend.Recovery, turnexecution.ReconcilerOptions{MaxPasses: 10, MaxRuntimeProcesses: 100, MaxRecoveries: 100})
 	if err != nil {
@@ -263,17 +278,12 @@ func (f *piWorkflowFixture) restart(t *testing.T) {
 // the same Participant and Session admit and claim a successor Turn with a
 // greater epoch, and that the recovered execution's ledger stays fenced.
 //
-// On the configurable coordinator the successor is the coordinator's own
-// infrastructure retry of the recovered Turn (V7, Q11): the gate requests
-// nothing, and requireRetry requires the retry's Turn request.
+// The successor is the configurable coordinator's own infrastructure retry
+// of the recovered Turn (V7, Q11): the gate requests nothing, and
+// requireRetry requires the retry's Turn request.
 func (f *piWorkflowFixture) assertSuccessorAllowed(t *testing.T, recovered piGateTurn, stale execution.Key) {
 	t.Helper()
-	var successor piGateTurn
-	if recovered.route == coordinator.ResultRoute {
-		successor = f.requireRetry(t, recovered)
-	} else {
-		successor = f.submit(t, recovered.participant.Profile, "INITIAL_DEVELOPMENT")
-	}
+	successor := f.requireRetry(t, recovered)
 	if successor.participant != recovered.participant {
 		t.Fatal("successor changed retained ownership")
 	}
@@ -409,14 +419,12 @@ func (f *piWorkflowFixture) reconcileMutations(t *testing.T) *turnexecution.Muta
 
 // mutationWorker composes mutation recovery after a restart as production
 // does: the production recovery Worker over the Store's reconciliation jobs,
-// whose recovery scope the coordinator of the recovered execution's owner
-// supplies (the configurable coordinator through the production binding
-// store.CoordinatorExecutions), dispatched through the shared real gateway
-// and its GitHub and clarification groups.
+// whose recovery scope the configurable coordinator supplies through the
+// production binding store.CoordinatorExecutions, dispatched through the
+// fixture's real gateway and its GitHub and clarification groups.
 func (f *piWorkflowFixture) mutationWorker(t *testing.T) *turnexecution.MutationRecoveryWorker {
 	t.Helper()
-	recoveries := piGateApplications{test: f.coordinator, configurable: store.CoordinatorExecutions{Coordinator: f.configurable}}
-	worker, err := turnexecution.NewMutationRecoveryWorker(f.database.MutationReconciliationJobs(recoveries), f.coordinator.Gateway(), turnexecution.MutationRecoveryWorkerConfig{ClaimOwner: "mutation-recovery", LeaseDuration: time.Minute, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
+	worker, err := turnexecution.NewMutationRecoveryWorker(f.database.MutationReconciliationJobs(f.applications()), f.gateway, turnexecution.MutationRecoveryWorkerConfig{ClaimOwner: "mutation-recovery", LeaseDuration: time.Minute, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,8 +439,8 @@ func (f *piWorkflowFixture) testConcurrentTurns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	neighborIssue := f.repository.IssueNumber + 1
-	second, err := f.launchClaimed(t, f.bindNeighbor(t, f.repository.IssueID+1, neighborIssue))
+	neighborIssue := f.issue.Number + 1
+	second, err := f.launchClaimed(t, f.bindNeighbor(t, f.issue.ID+1, neighborIssue))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,7 +469,7 @@ func (f *piWorkflowFixture) testConcurrentTurns(t *testing.T) {
 			t.Fatal("concurrent prompt admission timed out")
 		}
 	}
-	issues := map[string]int64{first.turnID: f.repository.IssueNumber, second.turnID: neighborIssue}
+	issues := map[string]int64{first.turnID: f.issue.Number, second.turnID: neighborIssue}
 	f.expectScopedReads(t, "first", issues, first.turnID, second.turnID)
 	// Both processes read through the gateway by now, each with the bearer
 	// of its own registration.
@@ -518,35 +526,26 @@ func (f *piWorkflowFixture) testConcurrentTurns(t *testing.T) {
 }
 
 // assertRecoveryBarrier requires that an execution whose stop is not
-// confirmed blocks everything after it: no result reaches the owner, the
-// Session refuses another Turn, and no replacement can be claimed.
-//
-// For a Turn of the configurable coordinator, which never requests a second
-// Turn in the Session of its one V1 Stage, the gate asks the platform's
-// TurnRequests directly for another Turn in that Session on the
-// coordinator's route, and the platform refuses it as the test coordinator's
-// Submit is refused.
+// confirmed blocks everything after it: no result reaches the configurable
+// coordinator, the Session refuses another Turn, and no replacement can be
+// claimed. The gate asks the platform's TurnRequests directly for another
+// Turn in the recovered Session on the coordinator's route, and the
+// platform refuses it.
 func (f *piWorkflowFixture) assertRecoveryBarrier(t *testing.T, turn piGateTurn) {
 	t.Helper()
-	if turn.route == coordinator.ResultRoute {
-		if consumed, err := f.configurable.ConsumeResult(f.ctx); err != nil || consumed {
-			t.Fatalf("recovery delivered %#v before a confirmed stop: %t %v", f.results.last(), consumed, err)
-		}
-		if acceptance, err := f.database.TurnRequests().Submit(f.ctx, turnexecution.TurnRequest{
-			ID: uuid.NewString(), SessionID: turn.participant.SessionID, Intent: json.RawMessage(`{"gate":"recovery-barrier"}`),
-			Capabilities: []string{"get_issue"}, Route: coordinator.ResultRoute,
-		}); !errors.Is(err, turnexecution.ErrSessionBusy) {
-			t.Fatalf("Session admitted %#v beside an unresolved execution: %v", acceptance, err)
-		}
-	} else {
-		if result, delivered, err := f.coordinator.Deliver(f.ctx); err != nil || delivered {
-			t.Fatalf("recovery delivered %#v before a confirmed stop: %v", result, err)
-		}
-		if acceptance, err := f.coordinator.Submit(f.ctx, testcoordinator.Turn{Participant: turn.participant, Purpose: "INITIAL_DEVELOPMENT"}); !errors.Is(err, turnexecution.ErrSessionBusy) {
-			t.Fatalf("Session admitted %#v beside an unresolved execution: %v", acceptance, err)
-		}
+	if turn.route != coordinator.ResultRoute {
+		t.Fatalf("Turn %s is on route %s, want the configurable coordinator's %s", turn.turnID, turn.route, coordinator.ResultRoute)
 	}
-	if replacement, claimed, err := f.database.TurnSource(f.coordinator).Claim(f.ctx, "replacement", time.Minute, 2); err != nil || claimed {
+	if consumed, err := f.configurable.ConsumeResult(f.ctx); err != nil || consumed {
+		t.Fatalf("recovery delivered %#v before a confirmed stop: %t %v", f.results.last(), consumed, err)
+	}
+	if acceptance, err := f.database.TurnRequests().Submit(f.ctx, turnexecution.TurnRequest{
+		ID: uuid.NewString(), SessionID: turn.participant.SessionID, Intent: json.RawMessage(`{"gate":"recovery-barrier"}`),
+		Capabilities: []string{"get_issue"}, Route: coordinator.ResultRoute,
+	}); !errors.Is(err, turnexecution.ErrSessionBusy) {
+		t.Fatalf("Session admitted %#v beside an unresolved execution: %v", acceptance, err)
+	}
+	if replacement, claimed, err := f.database.TurnSource(f.applications()).Claim(f.ctx, "replacement", time.Minute, 2); err != nil || claimed {
 		t.Fatalf("replacement %#v overlapped unresolved execution: %t %v", replacement, claimed, err)
 	}
 }
@@ -577,21 +576,16 @@ func (f *piWorkflowFixture) recover(t *testing.T, turn piGateTurn, failStop bool
 	}
 }
 
-// requireRecovered delivers the Turn's recovered result to its owner.
+// requireRecovered delivers the Turn's recovered result to the configurable
+// coordinator, exactly once.
 func (f *piWorkflowFixture) requireRecovered(t *testing.T, turn piGateTurn) turnexecution.PublishedResult {
 	t.Helper()
 	result := f.deliver(t, turn)
 	if result.Technical.Recovery == nil || result.Technical.PromptResponse != nil {
 		t.Fatalf("Turn %s result = %#v, want a recovered ending", turn.turnID, result.Technical)
 	}
-	if turn.route == coordinator.ResultRoute {
-		if consumed, err := f.configurable.ConsumeResult(f.ctx); err != nil || consumed {
-			t.Fatalf("recovery delivered a second result %#v: %t %v", f.results.last(), consumed, err)
-		}
-		return result
-	}
-	if next, delivered, err := f.coordinator.Deliver(f.ctx); err != nil || delivered {
-		t.Fatalf("recovery delivered a second result %#v: %v", next, err)
+	if consumed, err := f.configurable.ConsumeResult(f.ctx); err != nil || consumed {
+		t.Fatalf("recovery delivered a second result %#v: %t %v", f.results.last(), consumed, err)
 	}
 	return result
 }

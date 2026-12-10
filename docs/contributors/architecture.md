@@ -95,7 +95,6 @@ A new Attempt that starts at a `github_checks` Stage holds no Participant and su
 A Turn submission on a closed or merged Change Proposal hands the Attempt off with cause `CHANGE_PROPOSAL_CHANGED`.
 Triggers of a finished Attempt are matched on the default branch's Definition, and the collaboration intake asks the coordinator which `/omnigrex <name>` commands are subscribed.
 The Change Proposal head a Turn request works on is frozen at the request's first submission, and a consumed result makes the Work Item's pending Turn submissions due at once, so a chained Turn does not wait out a busy-Session retry.
-A test-only coordinator in `internal/store/testcoordinator` admits Turns under a non-Workflow owner and drives the Pi gate paths that need those capabilities, until the slices that compose them land.
 The execution platform in `internal/turnexecution` runs an already-authorized Agent Turn and reports technical facts; it never selects a Stage, reduces a Workflow, or starts another Turn because a result was unsuccessful.
 The platform, `internal/runtime/session`, the Pi adapter, and the generic MCP gateway do not import a coordinator, the concrete Store, GitHub clients, Role Policy, or application Profile and instruction composition; dependency tests in `internal/runtime/execution` enforce this.
 Composition in `cmd/omnigrex` binds their neutral ports to PostgreSQL adapters in `internal/store`, and tests bind them to the memory bindings.

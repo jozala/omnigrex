@@ -39,7 +39,7 @@ func TestClarificationDurableWaitAndInputFences(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			input := webhook.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "answer", Target: round.Reference, Body: "1. Preserve compatibility. Cannot decide 2."}, Actor: collaboration.Actor{ID: "maintainer", Name: "M"}, Source: collaboration.Source{Channel: "fixture", ID: "reply-during-publication"}, Authorized: true, At: time.Now()}
+			input := webhook.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "answer", Target: round.Reference, Body: "1. Preserve compatibility. Cannot decide 2."}, Actor: collaboration.Actor{ID: "maintainer", Name: "M"}, Source: collaboration.Source{Channel: "fixture", ID: "reply-during-publication"}, At: time.Now()}
 			receipt, err := database.AdmitHumanInput(ctx, input)
 			if err != nil || receipt.ResponseID == "" {
 				t.Fatalf("admit = %+v %v", receipt, err)
@@ -144,7 +144,7 @@ func TestHumanInputBeforeFirstTurnReachesFirstPreparedTurn(t *testing.T) {
 	if err := database.OpenWorkItemCollaboration(ctx, fixture.owner, fixtureWorkItemIssue(965)); err != nil {
 		t.Fatal(err)
 	}
-	receipt, err := database.AdmitHumanInput(ctx, webhook.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Review the compatibility edge case."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "before-first-turn"}, Authorized: true, At: time.Now()})
+	receipt, err := database.AdmitHumanInput(ctx, webhook.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Review the compatibility edge case."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "before-first-turn"}, At: time.Now()})
 	if err != nil || receipt.ResponseID == "" {
 		t.Fatal(receipt, err)
 	}
@@ -168,7 +168,7 @@ func TestHumanInputDuringTurnFencesHandoffAndReachesNextTurn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, 966, role.Developer, "")
-	receipt, err := database.AdmitHumanInput(ctx, webhook.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Consider compatibility before review."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "during-turn"}, Authorized: true, At: time.Now()})
+	receipt, err := database.AdmitHumanInput(ctx, webhook.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Consider compatibility before review."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "during-turn"}, At: time.Now()})
 	if err != nil || receipt.ResponseID == "" {
 		t.Fatal(receipt, err)
 	}
@@ -230,7 +230,7 @@ func TestCollaborationRecordRetrievalPreservesOversizedPreparedBatchAndScope(t *
 	var state collaboration.State
 	for i := 0; i < 20; i++ {
 		id := fmt.Sprint(i)
-		receipt := state.Accept("A"+id, collaboration.Command{Kind: "steer", Body: strings.Repeat("\"\\\n<界", 12000)}, collaboration.Admission{Active: true, Authorized: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: id}, At: time.Now()})
+		receipt := state.Accept("A"+id, collaboration.Command{Kind: "steer", Body: strings.Repeat("\"\\\n<界", 12000)}, collaboration.Admission{Active: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: id}, At: time.Now()})
 		if receipt.ResponseID == "" {
 			t.Fatal(receipt)
 		}
@@ -286,7 +286,7 @@ func TestRetrievalOnlyInputFencesHandoffUntilEveryChunkIsRecorded(t *testing.T) 
 			fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, 9930+n, roleID, "head")
 			var state collaboration.State
 			for _, id := range []string{"A1", "A2"} {
-				receipt := state.Accept(id, collaboration.Command{Kind: "steer", Body: strings.Repeat("\\\"界", 12000)}, collaboration.Admission{Active: true, Authorized: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: id}, At: time.Now()})
+				receipt := state.Accept(id, collaboration.Command{Kind: "steer", Body: strings.Repeat("\\\"界", 12000)}, collaboration.Admission{Active: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: id}, At: time.Now()})
 				if receipt.ResponseID == "" {
 					t.Fatal(receipt)
 				}
@@ -402,7 +402,7 @@ func TestRetrievalOnlyInputReachesNextTurnOfRetainedSession(t *testing.T) {
 	defer cancel()
 	fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, 9932, role.Developer, "")
 	var state collaboration.State
-	state.Accept("A1", collaboration.Command{Kind: "steer", Body: strings.Repeat("large direction ", 8000)}, collaboration.Admission{Active: true, Authorized: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "input"}, At: time.Now()})
+	state.Accept("A1", collaboration.Command{Kind: "steer", Body: strings.Repeat("large direction ", 8000)}, collaboration.Admission{Active: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "input"}, At: time.Now()})
 	saveCollaborationState(t, pool, ctx, fixture.owner, state)
 	if _, err := database.PrepareCollaboration(ctx, fixture.owner, lease.AgentParticipantID, lease.ID); err != nil {
 		t.Fatal(err)
@@ -455,7 +455,7 @@ func TestObsoleteQuestionRenewalPersistsAfterRequiredEvidenceDelivery(t *testing
 			if err := state.Publish("R1", collaboration.Source{Channel: "fixture", ID: "pub1"}); err != nil {
 				t.Fatal(err)
 			}
-			admission := collaboration.Admission{Active: true, Authorized: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "answer"}, At: time.Now()}
+			admission := collaboration.Admission{Active: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "answer"}, At: time.Now()}
 			if receipt := state.Accept("A1", collaboration.Command{Kind: "answer", Target: "R1", Body: "Seven days"}, admission); receipt.ResponseID != "A1" {
 				t.Fatal(receipt)
 			}

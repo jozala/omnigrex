@@ -20,14 +20,13 @@ roots='./cmd/omnigrex ./cmd/omnigrex-environment ./scripts/pi-bundle ./scripts/r
 # the MCP gateway fixture binary of the Pi diagnostic image, the scenario
 # tree is the phase-two scenario driver with its fake GitHub, scripted
 # agent, and targets, store/postgrestest is the PostgreSQL integration
-# harness of the store, store/testcoordinator is the test-only coordinator
-# that drives the Pi gates on PostgreSQL, and the coordinator's
-# repositorytest and repository/memory are the repository conformance suite
-# and the memory repositories of the configurable scenario target. No
+# harness of the store, and the coordinator's repositorytest and
+# repository/memory are the repository conformance suite and the memory
+# repositories of the configurable scenario target. No
 # production root imports them, so the analysis never loads them, but only
 # while no production (non-test) source imports them; test-support packages
 # may import each other.
-test_support='github.com/jozala/omnigrex/internal/mcp/mcptest github.com/jozala/omnigrex/internal/turnexecution/memory github.com/jozala/omnigrex/internal/mcp/memoryledger github.com/jozala/omnigrex/internal/runtime/pi/fixture github.com/jozala/omnigrex/internal/scenario github.com/jozala/omnigrex/internal/store/postgrestest github.com/jozala/omnigrex/internal/store/testcoordinator github.com/jozala/omnigrex/internal/coordinator/repository/repositorytest github.com/jozala/omnigrex/internal/coordinator/repository/memory'
+test_support='github.com/jozala/omnigrex/internal/mcp/mcptest github.com/jozala/omnigrex/internal/turnexecution/memory github.com/jozala/omnigrex/internal/mcp/memoryledger github.com/jozala/omnigrex/internal/runtime/pi/fixture github.com/jozala/omnigrex/internal/scenario github.com/jozala/omnigrex/internal/store/postgrestest github.com/jozala/omnigrex/internal/coordinator/repository/repositorytest github.com/jozala/omnigrex/internal/coordinator/repository/memory'
 importers="$(go list -f '{{.ImportPath}}{{range .Imports}} {{.}}{{end}}' ./... | awk -v roots="$test_support" '
   BEGIN { count = split(roots, root, " ") }
   function supporting(path,    r) { for (r = 1; r <= count; r++) if (path == root[r] || index(path, root[r] "/") == 1) return 1; return 0 }

@@ -53,7 +53,7 @@ func TestRequestRejectionGatewayConversationAndCorrection(t *testing.T) {
 				if err := state.Publish("R1", collaboration.Source{Channel: "fixture", ID: "r1"}); err != nil {
 					t.Fatal(err)
 				}
-				receipt := state.Accept("A1", collaboration.Command{Kind: "answer", Target: "R1", Body: "Explain Q1 with simple examples. Q2: yes."}, collaboration.Admission{Active: true, Authorized: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: "a1"}, At: time.Now()})
+				receipt := state.Accept("A1", collaboration.Command{Kind: "answer", Target: "R1", Body: "Explain Q1 with simple examples. Q2: yes."}, collaboration.Admission{Active: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: "a1"}, At: time.Now()})
 				if receipt.ResponseID != "A1" {
 					t.Fatal(receipt)
 				}
@@ -124,7 +124,7 @@ func TestRequestRejectionGatewayConversationAndCorrection(t *testing.T) {
 				if err = json.Unmarshal(raw, &state); err != nil {
 					t.Fatal(err)
 				}
-				if len(state.Rounds) != 1 || len(state.References) != 2 || len(state.Assessments) != 1 || len(state.Rounds[0].Resolutions) != 1 || len(state.RequestRejections) != 4 || len(state.RequestAdmissionRejections) != 1 || api.posts != 0 || state.Waiting || state.Rounds[0].Artifact != nil || state.Rounds[0].Questions[0] != original[0] {
+				if len(state.Rounds) != 1 || len(state.References) != 2 || len(state.Assessments) != 1 || len(state.Rounds[0].Resolutions) != 1 || len(state.RequestRejections) != 4 || len(state.RequestAdmissionRejections) != 1 || api.posts != 0 || state.Rounds[0].Artifact != nil || state.Rounds[0].Questions[0] != original[0] {
 					t.Fatal("rejection changed conversation", state, api.posts)
 				}
 				corrected := []collaboration.Question{original[0]}
@@ -232,8 +232,8 @@ func TestClarificationRenderPreflightDoesNotClaimQuestionIdentities(t *testing.T
 		return state
 	}
 	state := readState()
-	if len(state.Rounds) != 0 || len(state.References) != 0 || state.Waiting || api.posts != 0 {
-		t.Fatalf("failed preflight claimed domain state: rounds=%d references=%d waiting=%t posts=%d", len(state.Rounds), len(state.References), state.Waiting, api.posts)
+	if len(state.Rounds) != 0 || len(state.References) != 0 || api.posts != 0 {
+		t.Fatalf("failed preflight claimed domain state: rounds=%d references=%d posts=%d", len(state.Rounds), len(state.References), api.posts)
 	}
 	// Authoritative question validation must still win over render limits.
 	duplicate := append([]collaboration.Question(nil), questions...)

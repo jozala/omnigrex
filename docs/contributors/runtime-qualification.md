@@ -106,7 +106,7 @@ The both-backend Session gate performs a multi-megabyte normal completion follow
 Long-Turn fixtures accumulate several individually bounded assistant messages through read-tool calls, so only the redundant aggregate exceeds 1 MiB.
 The separate durable Session limits remain unchanged: 1 MiB per entry and 256 MiB per file; projection does not make an oversized individual durable entry reopenable.
 The SDK continuation test uses the owned durable Session opener as well, rather than bypassing its validation with the permissive Pi loader.
-The controlled Workflow gate exercises long `request_review`, `submit_review`, and blocked completion through production launch, MCP, and reconciliation.
+The controlled Workflow gate exercises long Turns that end with `complete_stage`, `submit_review`, and step-budget Human Handoff through production launch, MCP, and reconciliation.
 
 ## Native compaction qualification
 

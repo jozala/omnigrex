@@ -176,7 +176,7 @@ func (items *admissionAtSettlement) Save(ctx context.Context, item repository.Wo
 	if admit {
 		if stored, err := items.WorkItems.Get(ctx, item.ID); err == nil && endsAnActivation(stored, item) {
 			receipt, err := items.collaboration.AdmitHumanInput(ctx, webhook.HumanInput{
-				WorkItemID: item.ID, Command: items.command, Authorized: true, At: time.Now(),
+				WorkItemID: item.ID, Command: items.command, At: time.Now(),
 				Actor:  collaboration.Actor{ID: "maintainer", Name: baseline.Maintainer},
 				Source: collaboration.Source{Channel: "github", ID: "at-settlement"},
 			})

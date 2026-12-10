@@ -266,12 +266,8 @@ See [tool-path examples and lifecycle](../repository-owners/tool-paths-and-cache
 Workspace preparation sets repository-local `user.name=Omnigrex` and `user.email=agent@omnigrex.invalid` without changing global configuration or existing commits.
 New Participant comments, reviews, and inline findings receive the visible Profile/Role signature; the hidden idempotency marker follows it.
 
-`request_review` publishes a signed PR summary identifying the exact head before its terminal handoff succeeds.
-This applies to initial and requested-changes Turns; agents should not duplicate the summary or reopen an existing PR.
-Uncertain responses reconcile exact marker/summary/signature rather than blindly post again; holding a successor Stage until publication is confirmed is coordinator behavior that is not available on this branch.
-`get_handoff` returns the latest successful scoped handoff for the PR/head or `null`, including ID, head, summary, time, and `publication_confirmed`.
-Historical internal-only handoffs remain readable with `publication_confirmed=false` and are not retroactively described as published.
-Reviewer summaries are claims to verify; inline findings use `submit_review.comments` and bodies hold findings without valid diff locations.
+A Turn ends its Stage by declaring an outcome through `complete_stage`; the built-in Role Policy grants no `request_review` or `get_handoff`, so agents should not duplicate a summary or reopen an existing PR.
+Inline findings use `submit_review.comments`, and review bodies hold findings without valid diff locations.
 
 ## Review scheduling
 

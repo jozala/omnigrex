@@ -8,8 +8,20 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
+
+// UpdateCollaboration rewrites the owner's open collaboration in one
+// transaction. It is fixture setup for the Pi clarification gate, which
+// seeds already-delivered history; production keeps no such rewrite. It
+// exists only in test builds.
+func (store *Store) UpdateCollaboration(ctx context.Context, owner Owner, change func(*collaboration.State) error) error {
+	if !owner.Valid() {
+		return ErrInvalidOwner
+	}
+	return store.updateCollaboration(ctx, owner.ID, change)
+}
 
 // StaleRuntimeStopForTest binds the stop platform to an already claimed
 // stale-runtime stop job lease, exactly as ClaimStaleRuntimeStop does.

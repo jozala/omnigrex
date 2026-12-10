@@ -23,21 +23,18 @@ import (
 	"github.com/jozala/omnigrex/internal/gitremote"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/role"
-	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/store/testcoordinator"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
-// Phase-two plan section 6.6 (V1): the configurable coordinator drives the
-// Developer paths of the Pi workflow gate that V1 can express. It binds the
-// gate's Issue to the walking-skeleton Workflow through the real webhook
-// Handler, the durable webhook inbox, and the webhook Processor, submits the
-// Developer Turn on its own result route, and consumes its result. Its
-// Turns register on the test coordinator's gateway, so one MCP endpoint
-// serves both coordinators, and the production execution worker claims the
-// Turns of both through one TurnSource that routes by owner kind.
-// testdata/pi-gate-assertion-map.md records which coordinator drives each
-// path.
+// Phase-two plan section 6.6: the configurable coordinator drives every
+// path of the Pi workflow and recovery gates. It binds the gate's Issue to
+// the gate repository's Workflow through the real webhook Handler, the
+// durable webhook inbox, and the webhook Processor, submits its Turns on its
+// own result route, and consumes their results. Its Turns register on the
+// MCP gateway that the fixture composes as cmd/omnigrex does, and the
+// production execution worker claims them through the production binding
+// store.CoordinatorExecutions. testdata/pi-gate-assertion-map.md records
+// where each assertion lives.
 
 const (
 	piGateWorkflow      = "x"
@@ -55,33 +52,6 @@ const (
 	piGateCIWorkflow     = "ci"
 	piGateCIWorkflowPath = ".omnigrex/workflows/" + piGateCIWorkflow + ".yaml"
 )
-
-// coordinatedModes are the fixture modes whose Developer path the
-// configurable coordinator drives: the main loop and the step-budget gates
-// (and the protected-state gate on its Developer Turn), no-pr-target, slow
-// bootstrap, and the recovery mode interrupted-publication-capture, whose
-// one Developer Turn is recovered and reconciled through the production
-// recovery binding and never succeeded. The other modes need Stages or
-// tools that the coordinator does not compose yet (clarification, the
-// second refresh Turn, a review in the step-budget or recovery modes) or a
-// successor Turn in the recovered Session or a restarted owner (the rest of
-// the recovery matrix), so they stay on the test coordinator. Since V2 the
-// main loop's Reviewer Turn is the configurable coordinator's too: its
-// Issue is bound to piGateReviewWorkflow. Since V6 the clarification paths
-// are the configurable coordinator's: their Issue is bound to
-// piGateClarificationWorkflow (pi_gate_clarification_integration_test.go).
-// Since V7 every other mode is the configurable coordinator's too
-// (pi_gate_recovery_integration_test.go): the recovery modes whose
-// successor is the coordinator's infrastructure retry, concurrent-turns on
-// two Work Items, post-publication-cleanup and
-// lost-terminal-mutation-response on the review chain, and the refresh gate,
-// whose long-idle source Stage ends with the done outcome.
-var coordinatedModes = []string{
-	"", "no-pr-target", "slow-bootstrap", "interrupted-publication-capture", "clarification", "clarification-restart",
-	"restart-during-creation", "restart-during-prompt", "lost-transport", "runtime-exit-137", "resource-exhaustion",
-	"lease-expiry", "mcp-expiry", "cleanup-failure", "startup-timeout", "concurrent-turns",
-	"post-publication-cleanup", "lost-terminal-mutation-response", "long-idle",
-}
 
 // piGateDefinition is the walking-skeleton Workflow of the gate repository.
 const piGateDefinition = `version: 1
@@ -234,7 +204,7 @@ func (f *piWorkflowFixture) coordinatorTurnsInOrder(t *testing.T) []piGateTurn {
 			t.Fatalf("Work Item %s has no Participant of %s: %+v", item.ID, requested.Profile, item.Participants)
 		}
 		turns = append(turns, piGateTurn{
-			participant: testcoordinator.Participant{ID: participant.ID, SessionID: participant.SessionID, Profile: participant.Profile, Role: requested.Role},
+			participant: piGateParticipant{ID: participant.ID, SessionID: participant.SessionID, Profile: participant.Profile, Role: requested.Role},
 			turnID:      turnID, route: coordinator.ResultRoute, workItem: item.ID,
 		})
 	}
@@ -284,8 +254,8 @@ func (f *piWorkflowFixture) requireCIWaitAdmitsNothing(t *testing.T, ran int) {
 }
 
 // composeConfigurable composes the configurable coordinator over the
-// fixture's Store, the test coordinator's gateway, and the gate's GitHub,
-// with the real webhook Handler and Processor over the durable inbox. The
+// fixture's Store, its MCP gateway, and the gate's GitHub, with the real
+// webhook Handler and Processor over the durable inbox. The
 // Processor's collaboration handler is the production one (V6):
 // webhook.IssueCollaboration over the Store, the gate's GitHub, and the
 // Developer App's credential, as cmd/omnigrex composes it.
@@ -315,8 +285,7 @@ func (f *piWorkflowFixture) composeConfigurable(t *testing.T, allowedPaths []str
 		ReviewerLogin:  func(context.Context) (string, error) { return "omnigrex-reviewer[bot]", nil },
 		Deliveries:     inbox, Sessions: f.database.CoordinatorSessions(f.runtime),
 		Turns: f.database.TurnRequests(), Results: f.results, Route: coordinator.ResultRoute,
-		Gateway: f.coordinator.Gateway(), Publications: f.database.PublicationTips(),
-		PathEnvironmentAllowlist: allowedPaths, RemoteBase: remote,
+		Gateway: f.gateway, PathEnvironmentAllowlist: allowedPaths, RemoteBase: remote,
 		Now: func() time.Time { return f.fault.now().Add(time.Duration(f.checksClock.Load())) },
 		// V7: the deployment-owned infrastructure retry limit (Q11). One
 		// retry is the legacy limit and the recovery matrix's successor
@@ -352,7 +321,7 @@ func (f *piWorkflowFixture) bind(t *testing.T) piGateTurn {
 	if f.developer != nil {
 		t.Fatal("the configurable coordinator already bound the gate's Issue")
 	}
-	f.postBinding(t, f.repository.IssueID, f.repository.IssueNumber)
+	f.postBinding(t, f.issue.ID, f.issue.Number)
 	var turnID string
 	var intent json.RawMessage
 	if err := f.pool(t).QueryRow(f.ctx, `SELECT agent_turn_id, intent FROM agent_turn_requests WHERE route=$1`, string(coordinator.ResultRoute)).Scan(&turnID, &intent); err != nil {
@@ -371,7 +340,7 @@ func (f *piWorkflowFixture) bind(t *testing.T) piGateTurn {
 		t.Fatalf("Work Item %s has no Developer Participant %s: %+v", item.ID, requested.Profile, item.Participants)
 	}
 	turn := piGateTurn{
-		participant: testcoordinator.Participant{ID: participant.ID, SessionID: participant.SessionID, Profile: participant.Profile, Role: requested.Role},
+		participant: piGateParticipant{ID: participant.ID, SessionID: participant.SessionID, Profile: participant.Profile, Role: requested.Role},
 		turnID:      turnID, route: coordinator.ResultRoute, workItem: item.ID,
 	}
 	f.developer = &turn
@@ -447,7 +416,7 @@ func (f *piWorkflowFixture) chained(t *testing.T) piGateTurn {
 		t.Fatalf("Work Item %s Participants = %+v, want a reviewer Participant with its own Session", item.ID, item.Participants)
 	}
 	turn := piGateTurn{
-		participant: testcoordinator.Participant{ID: participant.ID, SessionID: participant.SessionID, Profile: participant.Profile, Role: requested.Role},
+		participant: piGateParticipant{ID: participant.ID, SessionID: participant.SessionID, Profile: participant.Profile, Role: requested.Role},
 		turnID:      turnID, route: coordinator.ResultRoute, workItem: item.ID,
 	}
 	f.reviewer = &turn
@@ -491,32 +460,13 @@ func (results *observedResults) last() turnexecution.PublishedResult {
 	return results.observed
 }
 
-// piGateApplications routes each claimed execution, and each mutation
-// recovery, to the coordinator of its owner's kind.
-type piGateApplications struct {
-	test         *testcoordinator.Coordinator
-	configurable store.CoordinatorExecutions
-}
-
-func (applications piGateApplications) Bind(claimed store.TurnExecution) (turnexecution.TurnApplication, error) {
-	if claimed.Owner.Kind == coordinator.OwnerKind {
-		return applications.configurable.Bind(claimed)
-	}
-	return applications.test.Bind(claimed)
-}
-
-func (applications piGateApplications) Recovery(ctx context.Context, recovered store.RecoveredExecution, reservation mcp.MutationReservation) (mcp.MutationRecovery, error) {
-	if recovered.Owner.Kind == coordinator.OwnerKind {
-		return applications.configurable.Recovery(ctx, recovered, reservation)
-	}
-	return applications.test.Recovery(ctx, recovered, reservation)
-}
-
-// observedBearers records the MCP bearer token of every gateway request, so
-// the gate requires that no token of either coordinator entered a Session.
+// observedBearers records the MCP bearer token of every gateway request and
+// of every registration issued to a launched Turn, whether or not its agent
+// ever presented it, so the gate requires that none entered a Session.
 type observedBearers struct {
 	mutex  sync.Mutex
 	tokens []string
+	issued []string
 }
 
 func (bearers *observedBearers) record(request *http.Request) {
@@ -535,6 +485,26 @@ func (bearers *observedBearers) list() []string {
 	bearers.mutex.Lock()
 	defer bearers.mutex.Unlock()
 	return slices.Clone(bearers.tokens)
+}
+
+// issue records the bearer token of a registration the configurable
+// coordinator issued to a launched Turn.
+func (bearers *observedBearers) issue(registration mcp.Registration) {
+	bearers.mutex.Lock()
+	defer bearers.mutex.Unlock()
+	for _, header := range registration.Server.Headers {
+		if token, ok := strings.CutPrefix(header.Value, "Bearer "); ok && token != "" && !slices.Contains(bearers.issued, token) {
+			bearers.issued = append(bearers.issued, token)
+		}
+	}
+}
+
+// issuedTokens are the bearer tokens of every registration issued to a
+// launched Turn, in issue order.
+func (bearers *observedBearers) issuedTokens() []string {
+	bearers.mutex.Lock()
+	defer bearers.mutex.Unlock()
+	return slices.Clone(bearers.issued)
 }
 
 // The configurable coordinator's GitHub reads of the gate repository: the

@@ -3,7 +3,7 @@ package collaboration
 import "fmt"
 
 // References are permanent Work Item names, not shortened internal identities.
-// Allocation is persisted with reservations under the existing Workflow lock.
+// Allocation is persisted with reservations under the Work Item collaboration's lock.
 // Failed reservations remain in history and consume their reference.
 type Reference struct {
 	Name string `json:"name"`

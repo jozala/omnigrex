@@ -135,7 +135,7 @@ func runCollaborationAfterHandoff(t *testing.T, binding Binding) {
 		before := c.state(t)
 		for _, command := range []collaboration.Command{answer(round, "Use English."), steer("Please make the greeting English.")} {
 			receipt, err := c.repositories.Collaboration.AdmitHumanInput(t.Context(), webhook.HumanInput{
-				WorkItemID: collaborationWorkItem, Command: command, Authorized: true, At: time.Now(),
+				WorkItemID: collaborationWorkItem, Command: command, At: time.Now(),
 				Actor:  collaboration.Actor{ID: "alice", Name: "alice"},
 				Source: collaboration.Source{Channel: "github_issue_comment", ID: fmt.Sprint(4000 + humanSources.Add(1))},
 			})

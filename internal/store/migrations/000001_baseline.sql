@@ -1,6 +1,6 @@
 -- Clean phase-two baseline: platform tables keyed by an opaque owner (owner kind and owner id),
--- and the provider-neutral tables of the configurable coordinator (V1) at the end.
--- Later phase-two slices add their tables in their own migration ranges until F2 squashes them.
+-- and the provider-neutral tables of the configurable coordinator at the end.
+-- It is the only migration: every phase-two slice extended it in place (F2 squash).
 
 CREATE FUNCTION public.initialize_participant_state_binding() RETURNS trigger
     LANGUAGE plpgsql

@@ -33,7 +33,7 @@ func TestPermanentReferencesSurviveFailureReplacementAndRestart(t *testing.T) {
 	if err = s.Publish(second.ID, collaboration.Source{Channel: "fixture", ID: "questions"}); err != nil {
 		t.Fatal(err)
 	}
-	a := collaboration.Admission{Active: true, Authorized: true, ParticipantID: "developer", Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: "answer"}, At: time.Now()}
+	a := collaboration.Admission{Active: true, ParticipantID: "developer", Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: "answer"}, At: time.Now()}
 	for _, target := range []string{"", first.Reference, second.ID, "R02", "R999"} {
 		if receipt := s.Accept("rejected-"+target, collaboration.Command{Kind: "answer", Target: target, Body: "yes"}, a); receipt.ResponseID != "" {
 			t.Fatal("bad target accepted", target)
@@ -74,7 +74,7 @@ func TestNaturalCorrectionsAndHistoricalConflictFenceEveryRole(t *testing.T) {
 			if err = s.Publish(round.ID, collaboration.Source{Channel: "fixture", ID: "questions"}); err != nil {
 				t.Fatal(err)
 			}
-			a := collaboration.Admission{Active: true, Authorized: true, ParticipantID: participant, Actor: collaboration.Actor{ID: "one", Name: "One"}, Source: collaboration.Source{Channel: "fixture", ID: "original"}, At: time.Now()}
+			a := collaboration.Admission{Active: true, ParticipantID: participant, Actor: collaboration.Actor{ID: "one", Name: "One"}, Source: collaboration.Source{Channel: "fixture", ID: "original"}, At: time.Now()}
 			s.Accept("original", collaboration.Command{Kind: "answer", Target: "R1", Body: "yes to both"}, a)
 			s.Prepare(participant, "turn-two")
 			if !s.AssessmentBlocked(participant) {
@@ -158,7 +158,7 @@ func TestNaturalCorrectionsAndHistoricalConflictFenceEveryRole(t *testing.T) {
 
 func TestAssessmentBatchIsAtomicAndEvidenceBound(t *testing.T) {
 	var s collaboration.State
-	a := collaboration.Admission{Active: true, Authorized: true, ParticipantID: "developer", Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: "one"}, At: time.Now()}
+	a := collaboration.Admission{Active: true, ParticipantID: "developer", Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: "one"}, At: time.Now()}
 	s.Accept("one", collaboration.Command{Kind: "steer", Body: "Keep scope small."}, a)
 	s.Prepare("developer", "turn")
 	good := collaboration.Assessment{InputID: "one", EvidenceIDs: []string{"one"}, Disposition: "unchanged", Explanation: "No change."}
@@ -174,7 +174,7 @@ func TestAssessmentBatchIsAtomicAndEvidenceBound(t *testing.T) {
 
 func TestMissingTargetsGiveUsableExamplesEvenWithoutAnswerContent(t *testing.T) {
 	var s collaboration.State
-	a := collaboration.Admission{Active: true, Authorized: true, ParticipantID: "developer", Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: "source"}, At: time.Now()}
+	a := collaboration.Admission{Active: true, ParticipantID: "developer", Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: "source"}, At: time.Now()}
 	for _, kind := range []string{"answer", "amend", "confirm-plan", "invalid"} {
 		a.Source.ID = kind
 		r := s.Accept(kind, collaboration.Command{Kind: kind}, a)
@@ -195,7 +195,7 @@ func TestAmendmentAfterNaturalCorrectionRetainsLineage(t *testing.T) {
 			if err = s.Publish(r.ID, collaboration.Source{Channel: "fixture", ID: "round"}); err != nil {
 				t.Fatal(err)
 			}
-			a := collaboration.Admission{Active: true, Authorized: true, ParticipantID: role, Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: "original"}, At: time.Now()}
+			a := collaboration.Admission{Active: true, ParticipantID: role, Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: "original"}, At: time.Now()}
 			accept := func(id string, c collaboration.Command) {
 				t.Helper()
 				a.Source.ID = id
@@ -244,7 +244,7 @@ func TestAmendmentAfterNaturalCorrectionRetainsLineage(t *testing.T) {
 
 func TestEmptyCorrectionsRetainAssessmentProofAfterPersistence(t *testing.T) {
 	var s collaboration.State
-	a := collaboration.Admission{Active: true, Authorized: true, ParticipantID: "developer", Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: "input"}, At: time.Now()}
+	a := collaboration.Admission{Active: true, ParticipantID: "developer", Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: "input"}, At: time.Now()}
 	s.Accept("input", collaboration.Command{Kind: "steer", Body: "Keep scope."}, a)
 	s.Prepare("developer", "turn")
 	batch := []collaboration.Assessment{{InputID: "input", EvidenceIDs: []string{"input"}, Corrects: []string{}, Disposition: "unchanged", Explanation: "No correction."}}
@@ -278,7 +278,7 @@ func TestAmendmentOfLaterRoundAnswerCanReviseHistoricalCorrection(t *testing.T) 
 			}
 			accept := func(id, participant string, command collaboration.Command) {
 				t.Helper()
-				receipt := s.Accept(id, command, collaboration.Admission{Active: true, Authorized: true, ParticipantID: participant, Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: id}, At: time.Now()})
+				receipt := s.Accept(id, command, collaboration.Admission{Active: true, ParticipantID: participant, Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: id}, At: time.Now()})
 				if receipt.ResponseID != id {
 					t.Fatal(receipt)
 				}

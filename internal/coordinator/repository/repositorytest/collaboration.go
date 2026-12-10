@@ -239,7 +239,7 @@ func (c collaborating) admit(t *testing.T, command collaboration.Command) collab
 	t.Helper()
 	source := fmt.Sprint(4000 + humanSources.Add(1))
 	receipt, err := c.repositories.Collaboration.AdmitHumanInput(t.Context(), webhook.HumanInput{
-		WorkItemID: collaborationWorkItem, Command: command, Authorized: true, At: time.Now(),
+		WorkItemID: collaborationWorkItem, Command: command, At: time.Now(),
 		Actor:  collaboration.Actor{ID: "alice", Name: "alice"},
 		Source: collaboration.Source{Channel: "github_issue_comment", ID: source},
 	})
@@ -306,7 +306,7 @@ func RunCollaboration(t *testing.T, binding Binding) {
 		c := collaborate(t, binding, repository.AttemptCompleted, "", true)
 		for _, command := range []collaboration.Command{steer("Also add a Polish greeting."), {Kind: "answer", Target: "R1", Body: "Use Polish."}} {
 			receipt, err := c.repositories.Collaboration.AdmitHumanInput(t.Context(), webhook.HumanInput{
-				WorkItemID: collaborationWorkItem, Command: command, Authorized: true, At: time.Now(),
+				WorkItemID: collaborationWorkItem, Command: command, At: time.Now(),
 				Actor:  collaboration.Actor{ID: "alice", Name: "alice"},
 				Source: collaboration.Source{Channel: "github_issue_comment", ID: fmt.Sprint(4000 + humanSources.Add(1))},
 			})

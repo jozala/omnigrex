@@ -219,7 +219,7 @@ func waitingWithInput(t *testing.T, binding Binding, repositories repository.Rep
 // permission.
 func humanInput(workItem string, command collaboration.Command) webhook.HumanInput {
 	return webhook.HumanInput{
-		WorkItemID: workItem, Command: command, Authorized: true, At: time.Now(),
+		WorkItemID: workItem, Command: command, At: time.Now(),
 		Actor:  collaboration.Actor{ID: "alice", Name: "alice"},
 		Source: collaboration.Source{Channel: "github_issue_comment", ID: fmt.Sprint(4000 + humanSources.Add(1))},
 	}

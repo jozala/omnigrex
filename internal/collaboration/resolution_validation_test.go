@@ -20,7 +20,7 @@ func TestRevisedQuestionsRejectMixedEvidenceAtomically(t *testing.T) {
 	}
 	admit := func(id, target, body string) {
 		t.Helper()
-		receipt := state.Accept(id, collaboration.Command{Kind: "answer", Target: target, Body: body}, collaboration.Admission{Active: true, Authorized: true, ParticipantID: "planner", Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: id}, At: time.Now()})
+		receipt := state.Accept(id, collaboration.Command{Kind: "answer", Target: target, Body: body}, collaboration.Admission{Active: true, ParticipantID: "planner", Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: id}, At: time.Now()})
 		if receipt.ResponseID != id {
 			t.Fatal(receipt)
 		}

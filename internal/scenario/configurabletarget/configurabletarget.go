@@ -39,7 +39,6 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/role"
-	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/memorytarget"
@@ -108,9 +107,8 @@ type Platform struct {
 	// GitHub is the API client of the fake GitHub.
 	GitHub *githubapi.APIClient
 	// Credential mints an installation token of the App slug.
-	Credential   func(ctx context.Context, app string) (string, error)
-	Publications coordinator.PublicationTips
-	Now          func() time.Time
+	Credential func(ctx context.Context, app string) (string, error)
+	Now        func() time.Time
 	// Deployment is the Run's deployment configuration, which the
 	// coordinator is configured with as cmd/omnigrex configures it.
 	Deployment scenario.Deployment
@@ -166,7 +164,7 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 		Sessions:       platform.Sessions,
 		Retention:      platform.Retention,
 		Turns:          platform.Turns, Results: platform.Results, Route: platform.Route, Gateway: platform.Gateway,
-		Publications: platform.Publications, RemoteBase: remote, Now: platform.Now,
+		RemoteBase: remote, Now: platform.Now,
 		InfrastructureRetryLimit: platform.Deployment.InfrastructureRetryLimit,
 		ParticipantRetention:     participantRetention,
 	})
@@ -236,7 +234,7 @@ func newTarget(ports memorytarget.Ports, repositories repository.Repositories, o
 		Repositories: repositories, Inbox: deliveries,
 		Sessions: &sessions{ports: ports, provisioned: map[string]string{}},
 		Turns:    ports.Turns, Results: ports.Results, Route: route, Gateway: ports.Gateway,
-		GitHub: ports.GitHub, Credential: ports.Credential, Publications: publicationTips{}, Now: ports.Now,
+		GitHub: ports.GitHub, Credential: ports.Credential, Now: ports.Now,
 		Deployment: ports.Deployment,
 	}, observed)
 	if err != nil {
@@ -447,13 +445,5 @@ func (sessions *sessions) ProvisionSession(_ context.Context, session coordinato
 		return err
 	}
 	sessions.provisioned[session.Session] = session.Participant
-	return nil
-}
-
-// publicationTips accepts every proposed publication tip: the memory target
-// keeps no publication recovery state.
-type publicationTips struct{}
-
-func (publicationTips) RecordProposedPublicationTip(context.Context, execution.Key, string, string) error {
 	return nil
 }

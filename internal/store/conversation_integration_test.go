@@ -27,7 +27,7 @@ func TestConversationAssessmentFencesAllRoleTerminalAdmissionAndRecoversExactly(
 		t.Run(string(roleID), func(t *testing.T) {
 			fixture, lease, _ := openCollaborationTurn(t, databases[0], pool, ctx, 1900+i, roleID, strings.Repeat("a", 40))
 			state := collaboration.State{}
-			admitted := state.Accept("internal-input", collaboration.Command{Kind: "steer", Body: "Reconsider the historical retention decision."}, collaboration.Admission{Active: true, Authorized: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: "source"}, At: time.Now()})
+			admitted := state.Accept("internal-input", collaboration.Command{Kind: "steer", Body: "Reconsider the historical retention decision."}, collaboration.Admission{Active: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: "source"}, At: time.Now()})
 			if admitted.ResponseID == "" {
 				t.Fatal(admitted)
 			}
@@ -104,7 +104,7 @@ func TestConcurrentInputReferencesAndReceiptPublicationReservation(t *testing.T)
 	defer cancel()
 	fixture, _, _ := openCollaborationTurn(t, databases[0], pool, ctx, 1910, role.Developer, "")
 	submission := func(source string) webhook.HumanInput {
-		return webhook.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Keep the agreed scope."}, Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: source}, Authorized: true, At: time.Now()}
+		return webhook.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Keep the agreed scope."}, Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: source}, At: time.Now()}
 	}
 	const count = 8
 	receipts := make(chan collaboration.Receipt, count)
