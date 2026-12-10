@@ -2,7 +2,7 @@
 
 ## Document status
 
-**Status: implemented on the `omnigrex-2.0` integration branch through slice F2; pending the M5 pull request to main with its final gates (section 8).**
+**Status: implemented on the `omnigrex-2.0` integration branch through slices V1-V7 and F2; slices V8-V11 and F2d remain before the M5 pull request to main with its final gates (section 8).**
 Execution was authorized slice by slice under the delivery process in section 7.
 The decisions of section 9 are recorded as decisions 0078 to 0085 in the [decision log](../decisions/README.md), and operators follow the [Omnigrex 2.0 cutover](../operators/omnigrex-2-cutover.md).
 It does not authorize production deployment, release tags, or deletion of existing deployment state; those stay with Mariusz.
