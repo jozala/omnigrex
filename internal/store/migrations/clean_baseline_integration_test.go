@@ -156,8 +156,8 @@ SELECT concat_ws(' | ',
 
 // requireNoLegacyCoordinatorSchema requires that the clean baseline holds no
 // legacy coordinator table and that no platform table is keyed by Workflow
-// (Q21: platform tables are keyed by an opaque owner). Coordinator tables
-// are created by the coordinator's own migration range, not here.
+// (Q21: platform tables are keyed by an opaque owner). The configurable
+// coordinator's tables are in the same baseline under their own names.
 func requireNoLegacyCoordinatorSchema(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	t.Helper()
 	legacyTables := []string{
