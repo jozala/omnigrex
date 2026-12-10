@@ -13,16 +13,17 @@ GitHub Issue -> Developer -> Pull Request -> Reviewer -> Human review
 
 ## What works today
 
-Omnigrex is midway through the Omnigrex 2.0 cutover from its legacy code-defined Workflow to a configurable Workflow coordinator.
-The legacy coordinator, including `omnigrex:run` activation, label management, and planning, has been removed.
-The first configurable coordinator runs one agent Stage: committing a Workflow Definition `.omnigrex/workflows/<name>.yaml` and adding the label `omnigrex:workflow:<name>` to an Issue starts a Developer Turn that opens a Pull Request and declares its outcome through `complete_stage`.
-Review Stages, Human Handoff, clarification, and the other legacy Workflow behavior are not available yet.
+Omnigrex 2.0 replaces the legacy code-defined Workflow with configurable Workflows that each repository defines.
+A repository commits a Workflow Definition `.omnigrex/workflows/<name>.yaml`, and adding the label `omnigrex:workflow:<name>` to an Issue starts it.
+The [development Workflow](docs/repository-owners/development-workflow.md) reproduces the legacy behavior: a Developer opens a Pull Request, a CI gate waits for its checks with a repair loop, a Reviewer approves it or requests changes, agents can ask questions on the Issue, and a stuck Work Item moves to Human Handoff until `omnigrex:run` resumes it.
+Planning is not part of this release; the Planner is a later milestone.
+Moving from a legacy installation is a [fresh installation](docs/operators/omnigrex-2-cutover.md).
 See the [current status](docs/README.md#current-status) for details.
 
-What remains in place:
+The platform underneath:
 
 - A durable execution platform that runs authorized Agent Turns in persistent Agent Sessions across disposable execution environments.
-- A generic MCP gateway with explicit grants, reusable GitHub capabilities, and `complete_stage`; the clarification capabilities are kept for the slice that composes them.
+- A generic MCP gateway with explicit grants, reusable GitHub and clarification capabilities, and `complete_stage`.
 - Repository-owned Agent Profiles, model selection, skills, and development environments.
 - Separate GitHub Apps for development and independent native reviews.
 - Docker or Linux/KVM Microsandbox execution, with a Docker Compose control plane and a PostgreSQL ledger built from one clean schema baseline.
@@ -47,7 +48,7 @@ It is not a list of shipped features.
 If you are self-hosting for your own project, first deploy an installation, then connect the repository, then create your first Work Item.
 There is no separate end-user application to install: GitHub is the everyday interface.
 
-Work Item activation by Workflow binding label is the only activation on this revision; the user guides describe the removed legacy Workflow until the configurable coordinator replaces the rest of it.
+Work starts when a maintainer adds a Workflow's binding label to an Issue; `omnigrex:run` only resumes a Work Item in Human Handoff.
 
 ## Documentation
 

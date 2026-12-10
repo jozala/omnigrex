@@ -99,11 +99,11 @@ A repeated limit blocks access again.
 Login clears an authentication block but does not clear an independent quota block.
 Both blocks survive orchestrator recreation.
 
-Confirmed quota and authentication failures prevent new subscription-backed execution; putting affected work into Human Handoff without consuming infrastructure retries is coordinator behavior that is not available on this branch.
+Confirmed quota and authentication failures prevent new subscription-backed execution; the affected Work Item moves to Human Handoff with cause `TURN_FAILED` at once, without an infrastructure retry.
 Other providers remain usable.
 Temporary provider/network failures use the ordinary bounded retry policy.
 Unsupported models or request capabilities require correcting configuration rather than changing billing automatically.
-After correcting the prerequisite, run repository doctor; resuming affected Work Items is not available on this branch.
+After correcting the prerequisite, run repository doctor, then ask the users of affected Work Items to add `omnigrex:run` to resume them.
 Authentication commands never resume work automatically.
 
 ## Sign out
