@@ -934,7 +934,7 @@ func (hooks hooks) RegisterCapabilities(expiresAt time.Time) (turnexecution.Capa
 	revision, defaultBranch, launch := application.revision, application.branch, application.launch
 	application.mutex.Unlock()
 	if revision == "" || launch == nil {
-		return turnexecution.CapabilityRegistration{}, errors.New("capabilities registered before the launch prerequisites")
+		return turnexecution.CapabilityRegistration{}, fmt.Errorf("%w: capabilities registered before the launch prerequisites", turnexecution.ErrRuntimeBinding)
 	}
 	grant := slices.Clone(application.claimed.Request.Capabilities)
 	turn, coordinator := application.turn, application.coordinator
