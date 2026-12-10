@@ -53,6 +53,6 @@ Consult each document and linked Work Item for its own delivery/evidence status.
 - [ChatGPT subscription authentication](2026-10-20-chatgpt-subscription.md).
 - [Omnigrex 2.0 phase one: execution-platform extraction](omnigrex-2.0-phase-1-execution-platform.md): plan, implemented on main through slice S11; pending final qualification, with the phase-two debt list in section 13.
 - [Omnigrex 2.0 phase one: coverage map and lifecycle inventory](omnigrex-2.0-phase-1-inventory.md): S1 coverage evidence, slice progress, and the S11 lifecycle acknowledgment audit.
-- [Omnigrex 2.0 phase two: configurable Workflow coordinator](omnigrex-2.0-phase-2-configurable-coordinator.md): plan, implemented on the `omnigrex-2.0` integration branch through slices V1-V7 and F2; slices V8-V11 and F2d remain before the M5 pull request to main.
+- [Omnigrex 2.0 phase two: configurable Workflow coordinator](omnigrex-2.0-phase-2-configurable-coordinator.md): plan, implemented on the `omnigrex-2.0` integration branch through slices V1-V7 and F2; slices V8-V12, F2d, and F2e remain before the M5 pull request to main.
 
 [Documentation hub](../README.md)
