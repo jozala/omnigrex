@@ -51,7 +51,7 @@ A lost create response is recovered by the stable workflow marker, and meaningfu
 
 Closing the Issue, superseding an Attempt, Human Handoff, or transfer to human Session control invalidates the pending gate.
 Later CI observations cannot resume stopped automation.
-Use the existing [human reactivation procedure](../users/workflow-and-labels.md#start-or-reactivate-work) when autonomous work should resume, creating a fresh policy snapshot and deadline.
+Use the existing [human reactivation procedure](../users/workflow-and-labels.md#start-or-resume-work) when autonomous work should resume, creating a fresh policy snapshot and deadline.
 Do not merge or rebase a published branch to manufacture CI as part of scheduling recovery.
 
 ## Instruction defaults
