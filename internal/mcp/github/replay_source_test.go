@@ -52,8 +52,8 @@ func TestReplayRestorationRejectsLedgerRecordThatDiffersFromTheSource(t *testing
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-				Policies: mcptest.HandoffPolicies(),
-				GitHub:   &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Developer: "developer-secret"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+				Policies: role.BuiltinPolicyCatalog(),
+				GitHub:   &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Developer: "developer-secret"}, Publisher: &mcptest.Publisher{},
 				Publications: &mcptest.ReconciliationPublications{},
 			})
 			if err != nil {

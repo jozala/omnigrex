@@ -125,7 +125,7 @@ func capability(t *testing.T) mcp.Capability {
 	}
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: client, Credentials: noCredentials{}, Publisher: publisher, Publications: publisher,
-		Workflow: mcpgithub.LedgerWorkflowMutations{}, Policies: catalog,
+		Policies: catalog,
 	})
 	if err != nil {
 		t.Fatal(err)

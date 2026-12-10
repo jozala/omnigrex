@@ -83,9 +83,9 @@ func TestReviewThreadReadFailureLogsSafeDiagnosticWithoutDisclosingGitHubError(t
 			now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 			api := &mcptest.GitHub{ReadErr: test.err}
 			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-				Policies: mcptest.HandoffPolicies(),
+				Policies: role.BuiltinPolicyCatalog(),
 				GitHub:   api, Credentials: &mcptest.Credentials{Developer: "developer-secret", Err: test.credentialErr},
-				Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+				Publisher:    &mcptest.Publisher{},
 				Publications: &mcptest.ReconciliationPublications{},
 			})
 			if err != nil {
@@ -137,10 +137,10 @@ func TestReviewThreadReadFailureLogsSafeDiagnosticWithoutDisclosingGitHubError(t
 func TestScopedPullRequestMismatchLogsReadPreconditionFailure(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		Policies:    mcptest.HandoffPolicies(),
-		GitHub:      &mcptest.GitHub{CurrentHead: mcptest.AdvancedHeadSHA},
-		Credentials: &mcptest.Credentials{Developer: "developer-secret"},
-		Publisher:   &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Policies:     role.BuiltinPolicyCatalog(),
+		GitHub:       &mcptest.GitHub{CurrentHead: mcptest.AdvancedHeadSHA},
+		Credentials:  &mcptest.Credentials{Developer: "developer-secret"},
+		Publisher:    &mcptest.Publisher{},
 		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
@@ -181,11 +181,10 @@ func TestSameTurnMutationsCanShareCallerOperationIDAndUseLatestPublishedHead(t *
 		{Head: secondHead, Changed: true},
 	}}
 	production, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		Policies:     mcptest.HandoffPolicies(),
+		Policies:     role.BuiltinPolicyCatalog(),
 		GitHub:       api,
 		Credentials:  &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher:    publisher,
-		Workflow:     &mcptest.Workflow{},
 		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
@@ -287,12 +286,11 @@ func TestPublicationHeadConflictHasDurableAndSafeDiagnosis(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	durable := &mcptest.Store{}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		Policies: mcptest.HandoffPolicies(),
+		Policies: role.BuiltinPolicyCatalog(),
 		GitHub:   &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: &mcptest.Publisher{Err: fmt.Errorf("%w: credential-bearing git output", &workspace.UnexpectedHeadError{
 			Expected: mcptest.HeadSHA, Actual: mcptest.AdvancedHeadSHA, Branch: "refs/heads/omnigrex/issue-12",
 		})},
-		Workflow:     &mcptest.Workflow{},
 		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
@@ -345,10 +343,10 @@ func TestGitHubRejectionExposesOnlySafeStatusAndRequestID(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	durable := &mcptest.Store{}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		Policies:    mcptest.HandoffPolicies(),
-		GitHub:      &mcptest.GitHub{MutationErr: &githubapi.APIError{StatusCode: 422, RequestID: "GH-123", Message: "credential-bearing GitHub detail"}},
-		Credentials: &mcptest.Credentials{Developer: "developer-secret"},
-		Publisher:   &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Policies:     role.BuiltinPolicyCatalog(),
+		GitHub:       &mcptest.GitHub{MutationErr: &githubapi.APIError{StatusCode: 422, RequestID: "GH-123", Message: "credential-bearing GitHub detail"}},
+		Credentials:  &mcptest.Credentials{Developer: "developer-secret"},
+		Publisher:    &mcptest.Publisher{},
 		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
@@ -410,9 +408,9 @@ func TestPullRequestObservationFailureRetainsSafeGitHubDiagnostics(t *testing.T)
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-				Policies: mcptest.HandoffPolicies(),
+				Policies: role.BuiltinPolicyCatalog(),
 				GitHub:   &mcptest.GitHub{ReadErr: test.err}, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
-				Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+				Publisher:    &mcptest.Publisher{},
 				Publications: &mcptest.ReconciliationPublications{},
 			})
 			if err != nil {
@@ -444,7 +442,7 @@ func TestPRAbsenceIsRecordedAndRecordingFailureFailsClosed(t *testing.T) {
 			now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 			api := &mcptest.GitHub{}
 			credentials := &mcptest.Credentials{}
-			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{Policies: mcptest.HandoffPolicies(), GitHub: api, Credentials: credentials, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}, Publications: &mcptest.ReconciliationPublications{}})
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{Policies: role.BuiltinPolicyCatalog(), GitHub: api, Credentials: credentials, Publisher: &mcptest.Publisher{}, Publications: &mcptest.ReconciliationPublications{}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -488,7 +486,7 @@ func TestPRAbsenceIsRecordedAndRecordingFailureFailsClosed(t *testing.T) {
 
 func TestMissingPublicationEvidenceNeverBecomesAbsence(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{Policies: mcptest.HandoffPolicies(), GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}, Publications: &mcptest.ReconciliationPublications{}})
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{Policies: role.BuiltinPolicyCatalog(), GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Publications: &mcptest.ReconciliationPublications{}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -24,9 +24,9 @@ import (
 var advertisementOrder = []string{
 	mcp.ToolGetCollaborationRecord, mcp.ToolRequestClarification, mcp.ToolAssessHumanInput, mcp.ToolResolveClarification,
 	mcp.ToolRefreshDefaultBranch, mcp.ToolGetIssue, mcp.ToolListIssueComments, mcp.ToolGetPullRequest,
-	mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads, mcp.ToolGetCheckRuns, mcp.ToolGetHandoff,
+	mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads, mcp.ToolGetCheckRuns,
 	mcp.ToolGetCheckRunDiagnostics, mcp.ToolListCIRuns, mcp.ToolGetCIRun, mcp.ToolGetCIJobLogs, mcp.ToolSearchCIJobLogs,
-	mcp.ToolPublishChanges, mcp.ToolOpenPR, mcp.ToolRequestReview, mcp.ToolSubmitReview, mcp.ToolCommentOnIssue,
+	mcp.ToolPublishChanges, mcp.ToolOpenPR, mcp.ToolSubmitReview, mcp.ToolCommentOnIssue,
 	mcp.ToolCommentOnPullRequest,
 }
 
@@ -377,7 +377,7 @@ func composedCapabilities(configured any) ([]mcp.Capability, error) {
 // a fake backend executes every tool in its place.
 func definitionProvider() (*mcpgithub.Provider, error) {
 	return mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: unusedGitHub{}, Credentials: unusedCredentials{}, Publisher: unusedPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
+		GitHub: unusedGitHub{}, Credentials: unusedCredentials{}, Publisher: unusedPublisher{},
 		Publications: &ReconciliationPublications{}, Policies: Policies(),
 	})
 }

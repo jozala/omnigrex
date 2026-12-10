@@ -267,5 +267,5 @@ See [tool-path examples and lifecycle](../repository-owners/tool-paths-and-cache
 Workspace preparation sets repository-local `user.name=Omnigrex` and `user.email=agent@omnigrex.invalid` without changing global configuration or existing commits.
 New Participant comments, reviews, and inline findings receive the visible Profile/Role signature; the hidden idempotency marker follows it.
 
-A Turn ends its Stage by declaring an outcome through `complete_stage` with a summary; the built-in Role Policy grants no `request_review` or `get_handoff`, and Omnigrex posts no handoff summary on the Pull Request.
+A Turn ends its Stage by declaring an outcome through `complete_stage` with a summary; Omnigrex offers no separate handoff tool and posts no handoff summary on the Pull Request unless an outcome action of the Workflow does ([decision 0086](../decisions/0086-hand-off-between-stages-only-through-stage-outcomes.md)).
 Inline findings use `submit_review.comments`, and review bodies hold findings without valid diff locations.

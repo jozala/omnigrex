@@ -12,6 +12,7 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
 
@@ -29,7 +30,7 @@ func TestGatewayReadsDurablePublishedHeadWithoutRebindingAuthority(t *testing.T)
 			publisher := &gatewayPublisher{results: []workspace.PublicationResult{{Head: first, Changed: true}, {Head: final, Changed: true}}}
 			api := &publicationReadGitHub{gatewayGitHub: &gatewayGitHub{head: base, branch: "omnigrex/issue-12", base: "main"}}
 			newBackend := func() *mcpgithub.Provider {
-				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{Policies: mcptest.HandoffPolicies(), GitHub: api, Credentials: gatewayCredentials{}, Publisher: publisher, Workflow: &gatewayWorkflow{}, Publications: &mcptest.ReconciliationPublications{}})
+				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{Policies: role.BuiltinPolicyCatalog(), GitHub: api, Credentials: gatewayCredentials{}, Publisher: publisher, Publications: &mcptest.ReconciliationPublications{}})
 				if err != nil {
 					t.Fatal(err)
 				}

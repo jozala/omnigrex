@@ -150,7 +150,7 @@ func newHarness(t *testing.T) *harness {
 	}
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: h.reads, Credentials: credentials, Publisher: publisher, Publications: publisher,
-		Workflow: mcpgithub.LedgerWorkflowMutations{}, Policies: role.BuiltinPolicyCatalog(),
+		Policies: role.BuiltinPolicyCatalog(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -163,7 +163,7 @@ func newHarness(t *testing.T) *harness {
 	h.policies = currentPolicies(t, capabilities)
 	provider, err = mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: h.reads, Credentials: credentials, Publisher: publisher, Publications: publisher,
-		Workflow: mcpgithub.LedgerWorkflowMutations{}, Policies: h.policies,
+		Policies: h.policies,
 	})
 	if err != nil {
 		t.Fatal(err)

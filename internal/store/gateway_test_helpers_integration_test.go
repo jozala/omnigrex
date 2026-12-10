@@ -206,26 +206,6 @@ func (publisher *gatewayPublisher) callCount() int {
 	return len(publisher.calls)
 }
 
-type gatewayWorkflow struct {
-	mutex sync.Mutex
-	calls int
-	last  mcpgithub.RequestReviewMutation
-}
-
-func (workflowBackend *gatewayWorkflow) RequestReview(ctx context.Context, request mcpgithub.RequestReviewMutation) (json.RawMessage, error) {
-	workflowBackend.mutex.Lock()
-	defer workflowBackend.mutex.Unlock()
-	workflowBackend.calls++
-	workflowBackend.last = request
-	return mcpgithub.LedgerWorkflowMutations{}.RequestReview(ctx, request)
-}
-
-func (workflowBackend *gatewayWorkflow) callCount() int {
-	workflowBackend.mutex.Lock()
-	defer workflowBackend.mutex.Unlock()
-	return workflowBackend.calls
-}
-
 type gatewayGitHub struct {
 	mutex      sync.Mutex
 	head       string

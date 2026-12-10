@@ -5,13 +5,14 @@ import (
 
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/telemetry"
 )
 
 func TestTelemetryToolVocabularyMatchesCatalog(t *testing.T) {
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		Policies: mcptest.HandoffPolicies(),
-		GitHub:   &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Policies: role.BuiltinPolicyCatalog(),
+		GitHub:   &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{},
 		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {

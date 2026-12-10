@@ -202,7 +202,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	built.runtime = runtime
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: api, Credentials: apps, Publisher: runtime.Publishing(publisher), Publications: remotePublications{Publisher: publisher, github: environment.GitHub},
-		Workflow: mcpgithub.LedgerWorkflowMutations{}, Policies: policies, RoleCatalog: role.BuiltinCatalog(),
+		Policies: policies, RoleCatalog: role.BuiltinCatalog(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("postgrestarget: GitHub capability provider: %w", err)

@@ -29,8 +29,8 @@ func TestProductionReadDiagnosticsAcrossSanitization(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			api := &diagnosticGitHub{issueID: 999}
-			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{Policies: mcptest.HandoffPolicies(), GitHub: api,
-				Credentials: &mcptest.Credentials{Developer: "credential-sentinel", Err: test.credentialError}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}, Publications: &mcptest.ReconciliationPublications{}})
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{Policies: role.BuiltinPolicyCatalog(), GitHub: api,
+				Credentials: &mcptest.Credentials{Developer: "credential-sentinel", Err: test.credentialError}, Publisher: &mcptest.Publisher{}, Publications: &mcptest.ReconciliationPublications{}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -70,8 +70,8 @@ func TestSuccessfulGitHubResponseFailureReachesGateway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{Policies: mcptest.HandoffPolicies(), GitHub: api,
-		Credentials: &mcptest.Credentials{Developer: "credential-sentinel"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}, Publications: &mcptest.ReconciliationPublications{}})
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{Policies: role.BuiltinPolicyCatalog(), GitHub: api,
+		Credentials: &mcptest.Credentials{Developer: "credential-sentinel"}, Publisher: &mcptest.Publisher{}, Publications: &mcptest.ReconciliationPublications{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,8 +91,8 @@ func TestSuccessfulGitHubResponseFailureReachesGateway(t *testing.T) {
 	}
 	// A canceled request context is not evidence that this backend validation error was cancellation.
 	logs.Reset()
-	stub, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{Policies: mcptest.HandoffPolicies(), GitHub: &diagnosticGitHub{issueError: failure},
-		Credentials: &mcptest.Credentials{Developer: "credential-sentinel"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}, Publications: &mcptest.ReconciliationPublications{}})
+	stub, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{Policies: role.BuiltinPolicyCatalog(), GitHub: &diagnosticGitHub{issueError: failure},
+		Credentials: &mcptest.Credentials{Developer: "credential-sentinel"}, Publisher: &mcptest.Publisher{}, Publications: &mcptest.ReconciliationPublications{}})
 	if err != nil {
 		t.Fatal(err)
 	}

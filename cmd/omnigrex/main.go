@@ -279,8 +279,6 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		},
 		Publisher:        workspaces,
 		Publications:     workspaces,
-		Workflow:         mcpgithub.LedgerWorkflowMutations{},
-		Handoffs:         database,
 		GitRemoteBaseURL: settings.GitRemoteBaseURL,
 		Policies:         rolePolicies,
 		RoleCatalog:      roleCatalog,
