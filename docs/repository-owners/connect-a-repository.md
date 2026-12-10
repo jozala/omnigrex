@@ -22,10 +22,11 @@ No personal access token belongs in the repository.
 ## Prepare the default branch
 
 1. Add one [Agent Profile](configure-agents.md) for each Workflow Role under `.omnigrex/team/`.
-2. Publish every [skill](repository-skills.md) required by those Profiles.
-3. Ensure the working checkout declares its toolchain and verification commands, for example through `mise.toml`.
-4. If needed, publish a digest-pinned [development environment](development-environments.md) and request operator provisioning.
-5. If builds need disk-backed scratch or caches, agree on the operator allowlist and add [tool-path configuration](tool-paths-and-caches.md).
+2. Add a Workflow Definition under `.omnigrex/workflows/`, such as the [development Workflow](development-workflow.md) with its GitHub settings file.
+3. Publish every [skill](repository-skills.md) required by those Profiles.
+4. Ensure the working checkout declares its toolchain and verification commands, for example through `mise.toml`.
+5. If needed, publish a digest-pinned [development environment](development-environments.md) and request operator provisioning.
+6. If builds need disk-backed scratch or caches, agree on the operator allowlist and add [tool-path configuration](tool-paths-and-caches.md).
 
 Agent Profiles and environment/path configuration are selected from one exact default-branch snapshot before each Agent Turn.
 Skills and repository tool installation come from the actual working checkout, which may be the Change Proposal.
@@ -37,8 +38,8 @@ Ask the operator to run `doctor --repository OWNER/REPOSITORY` and verify a real
 All preflight checks must pass before starting work.
 Doctor validates configuration and prerequisites but does not prove that the project's complete build or tests pass.
 
-Granting App access no longer provisions repository labels, and Work Item activation is not available on this revision.
-See the [current status](../README.md#current-status).
+Granting App access no longer provisions repository labels.
+A Work Item starts when a maintainer adds the binding label of a Workflow Definition on the default branch; see the [current status](../README.md#current-status).
 
 Configure GitHub branch protection if CI checks must be mandatory before merge.
 Omnigrex does not enforce required CI checks.

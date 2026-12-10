@@ -18,6 +18,8 @@
 Default-branch configuration authority does not imply default-branch skills or tool installation during Change Proposal review.
 Unknown configuration is rejected rather than silently ignored.
 
+The legacy-equivalent template is this repository's [`.omnigrex/workflows/development.yaml`](../../.omnigrex/workflows/development.yaml) with its [`.omnigrex/github.yaml`](../../.omnigrex/github.yaml); [Adopt the development Workflow](../repository-owners/development-workflow.md) explains how to copy and change it.
+
 ## Agent Profiles
 
 | Field | Contract |

@@ -8,7 +8,8 @@ You may perform both responsibilities yourself.
 
 1. [Connect a repository](connect-a-repository.md).
 2. [Configure its agents](configure-agents.md).
-3. Coordinate operator preflight, then follow [Your first Work Item](../users/first-work-item.md).
+3. [Adopt the development Workflow](development-workflow.md), the template that reproduces the legacy Workflow.
+4. Coordinate operator preflight, then follow [Your first Work Item](../users/first-work-item.md).
 
 ## Customize the project
 
