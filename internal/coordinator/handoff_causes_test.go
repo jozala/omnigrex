@@ -210,6 +210,25 @@ func TestATurnWithoutAnOutcomeHandsOffForItsClassifiedCause(t *testing.T) {
 			},
 			cause: repository.HandoffPromptFailed,
 		},
+		// F2b (audit 39c): a stopping step budget observation decides only
+		// for a completed prompt; a prompt that failed or was aborted is
+		// PROMPT_FAILED whatever its budget observation says.
+		"a failed prompt with a stopping step budget": {
+			technical: func(t *testing.T) turnexecution.TechnicalResult {
+				return turnexecution.TechnicalResult{PromptResponse: &agent.Outcome{
+					Admitted: true, Status: agent.Failed, FailureClass: "provider_error", StepBudget: observation(t, 3, 3, true, true),
+				}}
+			},
+			cause: repository.HandoffPromptFailed,
+		},
+		"an aborted prompt with a stopping step budget": {
+			technical: func(t *testing.T) turnexecution.TechnicalResult {
+				return turnexecution.TechnicalResult{PromptResponse: &agent.Outcome{
+					Admitted: true, Status: agent.Aborted, StepBudget: observation(t, 3, 3, true, true),
+				}}
+			},
+			cause: repository.HandoffPromptFailed,
+		},
 		"a prompt error": {
 			technical: func(*testing.T) turnexecution.TechnicalResult {
 				return turnexecution.TechnicalResult{PromptError: turnexecution.PromptErrorFailure, PromptDiagnostic: "the Runtime Process exited"}

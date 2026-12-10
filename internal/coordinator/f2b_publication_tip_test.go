@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
@@ -61,12 +62,18 @@ func hexObjectID(value string) bool {
 	return true
 }
 
-func TestPublishChangesRecordsItsProposedTipThroughTheClaimedExecutionsPorts(t *testing.T) {
-	h := newHarness(t)
+// launchLive launches the development Turn of a newly bound Issue on h
+// with a recording ledger, the claimed execution's platform ports that
+// ports returns for the claim's authority (the harness's own when nil), and
+// its MCP session initialized.
+func launchLive(t *testing.T, h *harness, ports func(execution.TurnAuthority) mcp.TurnPorts) *liveTurn {
+	t.Helper()
 	claimed := h.claimed(h.bind(h.openIssue()))
 	ledger := newRecordingLedger(claimed.Ledger.Authority())
-	platform := &platformTips{authority: claimed.Ledger.Authority()}
-	claimed.Ledger, claimed.Ports = ledger, platform
+	claimed.Ledger = ledger
+	if ports != nil {
+		claimed.Ports = ports(ledger.Authority())
+	}
 	hooks, err := h.launch(claimed)
 	if err != nil {
 		t.Fatal(err)
@@ -79,6 +86,21 @@ func TestPublishChangesRecordsItsProposedTipThroughTheClaimedExecutionsPorts(t *
 	turn := &liveTurn{h: h, ledger: ledger, registration: registered.Registration, grant: registered.Grant, claimed: claimed}
 	turn.post(t, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"`+mcp.ProtocolVersion+`","capabilities":{},"clientInfo":{"name":"coordinator-test","version":"1.0.0"}}}`, http.StatusOK)
 	turn.post(t, mcp.ProtocolVersion, `{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}`, http.StatusAccepted)
+	decoded, err := coordinator.DecodeTurn(claimed.Request.Intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn.workItem = decoded.WorkItem
+	return turn
+}
+
+func TestPublishChangesRecordsItsProposedTipThroughTheClaimedExecutionsPorts(t *testing.T) {
+	var platform *platformTips
+	turn := launchLive(t, newHarness(t), func(authority execution.TurnAuthority) mcp.TurnPorts {
+		platform = &platformTips{authority: authority}
+		return platform
+	})
+	ledger := turn.ledger
 
 	turn.succeed(t, mcp.ToolPublishChanges, "publish-1", map[string]any{"message": "Add the greeting"})
 
