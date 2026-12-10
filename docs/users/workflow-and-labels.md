@@ -9,7 +9,7 @@ The labels and loops below are those of the [development Workflow](../repository
 | Label | Meaning |
 | --- | --- |
 | `omnigrex:workflow:development` | Binding label: a human adds it to start the Workflow on the Issue |
-| `omnigrex:run` | Human command that resumes a Work Item in Human Handoff |
+| `omnigrex:run` | Human command that resumes a Work Item in Human Handoff or restarts a dormant one |
 | `omnigrex:developing` | A Developer Stage (`development`, `ci_fix`, or `review_fix`) is working |
 | `omnigrex:waiting-for-ci` | The `ci` Stage waits for the Pull Request's checks; no agent runs |
 | `omnigrex:reviewing` | The Reviewer is working |
@@ -18,7 +18,8 @@ The labels and loops below are those of the [development Workflow](../repository
 | `omnigrex:needs-human` | Autonomous progress stopped in a Human Handoff |
 
 Omnigrex shows every label on the Issue only, not on the Pull Request.
-The state labels are observations maintained by Omnigrex, not commands to force a transition: it removes a state label that does not match the Work Item's state, whoever added it.
+The state labels are observations maintained by Omnigrex, not commands to force a transition: it removes a Stage status label, `omnigrex:waiting-for-input`, `omnigrex:pr-ready`, or `omnigrex:needs-human` that does not match the Work Item's state, whoever added it.
+`omnigrex:developing` is added and removed by the Workflow's actions instead, so a copy that a person adds stays until they remove it.
 GitHub is the human-facing interface; PostgreSQL is the operational ledger.
 
 ## Start or resume work

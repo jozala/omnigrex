@@ -35,7 +35,7 @@ Never point Omnigrex 2.0 at the legacy database.
 
 ## 4. Update the GitHub Apps
 
-Add the **Push** event to the Developer App's subscriptions, as [Configure GitHub Apps](github-apps.md#developer-app) lists; a `github_push` Workflow trigger, such as the one in the development Workflow, needs it.
+Add the **Push** event to the Developer App's subscriptions, as [Configure GitHub Apps](github-apps.md#developer-app) lists; repository doctor requires it in every installation, and a `github_push` Workflow trigger, such as the one in the development Workflow, depends on it.
 The permissions of both Apps and their installations are unchanged, and the App identities, private keys, and webhook secret stay the same.
 
 ## 5. Update the deployment configuration
@@ -66,12 +66,12 @@ A Planner Profile is not used; the Planner is a later milestone.
 
 The new installation has no record of legacy Workflows.
 Labels, commands, reviews, and pushes on a legacy Issue or Pull Request start nothing, and the legacy labels stay until a person removes them.
-Users now start work by adding the binding label `omnigrex:workflow:<name>`; `omnigrex:run` only resumes a Work Item in Human Handoff.
-To continue unfinished legacy work, merge or close its legacy Pull Request first, because the new Work Item never adopts it, then add the binding label to the Issue.
+Users now start work by adding the binding label `omnigrex:workflow:<name>`; `omnigrex:run` resumes a Work Item in Human Handoff or restarts a dormant one.
+To continue unfinished legacy work, close its legacy Pull Request without merging it, because the new Work Item never adopts it, then add the binding label to the Issue.
 The new Work Item works on the head of the existing branch `omnigrex/issue-<number>` and opens a new Pull Request from it.
-For further work on a merged change, open a new Issue.
+For further work on a legacy change that was already merged, open a new Issue instead of binding the old one.
 
 ## Roll back
 
 To return to the legacy release, stop Omnigrex 2.0, then [restore](restore.md) the legacy recovery set with the previous release and its configuration.
-Remove the **Push** subscription again if the legacy release should not receive it.
+Remove the **Push** subscription from the Developer App, because the legacy release's repository doctor requires the exact legacy event set.
