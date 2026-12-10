@@ -97,7 +97,8 @@ func GrantScope(now time.Time, roleID role.ID) Scope {
 // complete_stage, which only the configurable coordinator's Turn ports serve
 // and its own tests cover. The built-in Role Policy grants the clarification
 // group to the Developer and the Reviewer only, and no handoff tool, which
-// only the test coordinator consumes.
+// the configurable coordinator does not consume; the gateway fixtures grant
+// them so their own tests can exercise the GitHub provider's handoff tools.
 func Policies() role.PolicyCatalog {
 	builtin := role.BuiltinPolicyCatalog()
 	policies := make([]role.Policy, 0, len(builtin.Roles()))

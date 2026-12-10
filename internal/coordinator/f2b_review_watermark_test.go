@@ -25,6 +25,8 @@ func TestReviewEvidenceIsRefusedForAnActivationWithoutTheAssociatedProposalsWate
 	// The coordinator holds the Reviewer App's credential, so nothing but
 	// the refusal keeps ObserveReview from reading the Change Proposal.
 	h := newHarness(t)
+	reads := &countedChangeProposalReads{permissionGitHub: h.permissions}
+	h.config.GitHub = reads
 	h.config.ReviewerCredential = func(ctx context.Context, _, _ string) (string, error) {
 		return appCredentials{harness: h}.token(ctx, scenario.ReviewerApp)
 	}
@@ -57,13 +59,29 @@ func TestReviewEvidenceIsRefusedForAnActivationWithoutTheAssociatedProposalsWate
 	if !ok {
 		t.Fatalf("the registered ports %T observe no review", ports)
 	}
-	var reads atomic.Int32
-	turn.h.reads.set(func(*githubapi.PullRequest) { reads.Add(1) })
+	before := reads.count.Load()
 	evidence, err := review.ObserveReview(context.Background())
 	if !errors.Is(err, definition.ErrOutcomeEvidence) {
 		t.Fatalf("ObserveReview() = %+v, %v, want the refusal %v", evidence, err, definition.ErrOutcomeEvidence)
 	}
-	if got := reads.Load(); got != 0 {
+	if got := reads.count.Load() - before; got != 0 {
 		t.Errorf("ObserveReview() read the Change Proposal %d times before refusing, want the refusal before any GitHub read", got)
 	}
+}
+
+// countedChangeProposalReads counts the Change Proposal and review reads of
+// the coordinator's own GitHub, which ObserveReview reads through.
+type countedChangeProposalReads struct {
+	*permissionGitHub
+	count atomic.Int32
+}
+
+func (github *countedChangeProposalReads) GetPullRequest(ctx context.Context, credential, owner, repository string, pullRequest int) (githubapi.PullRequest, error) {
+	github.count.Add(1)
+	return github.permissionGitHub.GetPullRequest(ctx, credential, owner, repository, pullRequest)
+}
+
+func (github *countedChangeProposalReads) ListPullRequestReviews(ctx context.Context, credential, owner, repository string, pullRequest int) ([]githubapi.Review, error) {
+	github.count.Add(1)
+	return github.permissionGitHub.ListPullRequestReviews(ctx, credential, owner, repository, pullRequest)
 }
