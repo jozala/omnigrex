@@ -161,7 +161,6 @@ type State struct {
 	Rounds                     []Round                     `json:"rounds"`
 	Inputs                     []Input                     `json:"inputs"`
 	Receipts                   []Receipt                   `json:"receipts"`
-	Waiting                    bool                        `json:"waiting"`
 }
 type Command struct {
 	Kind   string
@@ -188,7 +187,6 @@ type Admission struct {
 	SourceSequence uint64
 	Route          string
 	Active         bool
-	Authorized     bool
 	ParticipantID  string
 	Refusal        string
 	Routed         bool
@@ -331,7 +329,8 @@ func (s *State) Publish(id string, source Source) error {
 	return ErrInvalid
 }
 
-// Accept validates authority, lifecycle and explicit target only. Free-form
+// Accept validates lifecycle and explicit target only: the intake admits
+// only input from an actor allowed to decide the Work Item (Q16). Free-form
 // content is not interpreted as agreement or as an answer to every question.
 func (s *State) Accept(id string, c Command, a Admission) Receipt {
 	for _, receipt := range s.Receipts {
@@ -344,9 +343,6 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 		receipt.Feedback = message
 		s.Receipts = append(s.Receipts, receipt)
 		return receipt
-	}
-	if !a.Authorized {
-		return reject("Rejected: repository write, maintain or admin permission is required.")
 	}
 	if !a.Active {
 		return reject("Rejected: this Work Item is not accepting input; resolve Human Handoff or lifecycle state explicitly before retrying.")
