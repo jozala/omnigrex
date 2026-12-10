@@ -78,6 +78,7 @@ type modelledRetention struct {
 	during        func(context.Context)
 	refused       []string
 	reactivations int
+	schedulings   int
 }
 
 func (retention *modelledRetention) ScheduleRetention(ctx context.Context, workItem, token string, _ time.Time) error {
@@ -87,6 +88,7 @@ func (retention *modelledRetention) ScheduleRetention(ctx context.Context, workI
 	}
 	retention.mutex.Lock()
 	defer retention.mutex.Unlock()
+	retention.schedulings++
 	if retention.busy > 0 {
 		retention.busy--
 		return fmt.Errorf("work item %s: %w", workItem, coordinator.ErrRetentionBusy)
@@ -197,6 +199,13 @@ func (retention *modelledRetention) state() (refused []string, reactivations int
 	retention.mutex.Lock()
 	defer retention.mutex.Unlock()
 	return slices.Clone(retention.refused), retention.reactivations
+}
+
+// scheduled counts the schedulings the platform was asked for.
+func (retention *modelledRetention) scheduled() int {
+	retention.mutex.Lock()
+	defer retention.mutex.Unlock()
+	return retention.schedulings
 }
 
 func (retention *modelledRetention) set(change func(*modelledRetention)) {
