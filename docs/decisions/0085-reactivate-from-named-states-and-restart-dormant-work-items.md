@@ -12,7 +12,8 @@ The legacy-equivalent template needs a push to the Change Proposal to restart CI
 
 ## Decision
 `reactivates` accepts `true`, `false`, or a non-empty list of unique finished states, `completed` and `human_handoff`; `true` names both, and `false`, the default, names neither.
-After the latest Attempt completed, only a trigger whose `reactivates` names `completed` starts a new Attempt, and after a Human Handoff only one that names `human_handoff`.
+Among a Definition's triggers, after the latest Attempt completed only one whose `reactivates` names `completed` starts a new Attempt, and after a Human Handoff only one that names `human_handoff`.
+This decision does not limit the built-in `omnigrex:run`: it resumes the interrupted activation after a Human Handoff (Q12), and on a COMPLETED Attempt it starts a new Attempt (Q28), which slice V11 of the [phase-two plan](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#310-human-interaction) implements.
 The canonical Definition snapshot writes a boolean when both or no states are named and a one-item list otherwise, so `true` and a list of both states are the same Definition and existing snapshot hashes do not change.
 A dormant Work Item, whose latest Attempt the closure of its Issue cancelled, is restarted by any trigger whose `reactivates` names at least one state, beside its binding label and `omnigrex:run`.
 Mariusz decided the list form; the phase-two delivery orchestrator decided the dormant restart while delivering the template.

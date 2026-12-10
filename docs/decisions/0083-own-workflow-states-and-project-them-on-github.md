@@ -32,7 +32,8 @@ Keeping status labels one per Stage keeps the projection unambiguous; a label sh
 
 ## Consequences
 Omnigrex removes a managed label that a human adds or keeps at the wrong time, and removes a label an earlier Attempt projected under a name the latest Definition no longer uses.
-The projection and the label and comment actions act only on the Issue, so the Change Proposal carries no Omnigrex state labels.
+The projection acts only on the Issue, so the Change Proposal carries no Omnigrex state labels.
+Label and comment actions act on the Issue or on its Change Proposal, as the action selects ([plan section 3.8](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#38-actions)); slice V10 of the phase-two plan implements the Change Proposal target.
 The legacy-equivalent template needs `.omnigrex/github.yaml` to keep the legacy names `omnigrex:pr-ready` and `omnigrex:needs-human`.
 
 ## Links

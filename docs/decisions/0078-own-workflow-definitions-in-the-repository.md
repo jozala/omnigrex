@@ -14,10 +14,12 @@ Omnigrex 2.0 phase two replaces the legacy coordinator with a configurable one, 
 ## Decision
 Workflow Definitions are repository-owned only; a deployment defines none.
 Each Workflow is one strict YAML file `.omnigrex/workflows/<name>.yaml` with `version: 1` on the default branch, and the file name is the Workflow name.
-Loading follows the Agent Profile loader: one exact default-branch commit, strict decoding that rejects unknown keys, a size limit of 64 KiB per file, and failure of the whole load when any Definition, or any Agent Profile a Stage names, is invalid.
+Loading follows the Agent Profile loader: one exact default-branch commit, strict decoding that rejects unknown keys, a size limit of 64 KiB per file, and failure of the whole load when any Definition or any Agent Profile at that commit is invalid.
 The JSON Schema that `omnigrex workflow-schema` writes is generated from the same code registries as the validator, and the validator rejects every construct that is not implemented.
 When an Attempt starts, the coordinator stores the Definition as canonical JSON with its SHA-256 content hash and source commit in a content-addressed table, and every activation of that Attempt uses this snapshot.
-An Issue is bound to a Workflow by the label `omnigrex:workflow:<name>` from an actor with write or higher permission; a second, different binding label is rejected and reported, never used to switch Workflows.
+An Issue is bound to a Workflow by the label `omnigrex:workflow:<name>` from an actor with write or higher permission, and the binding lasts until the Workflow ends (Q9).
+A second, different binding label while the Workflow runs is rejected and reported, never used to switch Workflows.
+Closing the Issue ends the Workflow, and once the Issue is reopened a binding label from a write-or-above actor binds the Work Item again, to the same or a different Workflow (Q9, Q12); slice V11 of the phase-two plan implements this new binding.
 This supersedes ADR 0007 as a whole.
 
 ## Rationale
