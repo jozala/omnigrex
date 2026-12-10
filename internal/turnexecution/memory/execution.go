@@ -640,6 +640,20 @@ func (ports executionPorts) HasPriorSuccessfulReview(context.Context) (bool, err
 	return submitted, err
 }
 
+// RecordProposedPublicationTip accepts the proposed Git tip of a
+// publish_changes reservation under the claim's live authority and open
+// mutation admission, as the PostgreSQL binding records it under the
+// claim's lease. The memory platform keeps no publication recovery
+// evidence, so it records nothing.
+func (ports executionPorts) RecordProposedPublicationTip(context.Context, string, string) error {
+	return ports.turn.locked(func(turn *turnState) error {
+		if turn.ledger == nil || !turn.admissionOpen || turn.admissionClosed {
+			return mcp.ErrMutationAdmissionClosed
+		}
+		return nil
+	})
+}
+
 // ReplayReservation implements mcp.ReplayReservationPorts, the replay
 // source that the PostgreSQL binding's ledger keeps too: a reservation that
 // the execution's ledger returned, from which a replay of a mutation that an

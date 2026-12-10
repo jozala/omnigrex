@@ -39,10 +39,6 @@
 //	// coordinator.Deliveries.
 //	CompleteDelivery(ctx context.Context, deliveryID, claimToken string) error
 //
-//	// PublicationTips records the proposed Git tip of a publish_changes
-//	// reservation of a live execution, by its execution key.
-//	func (*store.Store) PublicationTips() coordinator.PublicationTips
-//
 //	// The coordinator's result route and its recovery scopes.
 //	const coordinator.ResultRoute turnexecution.ResultRoute
 //	func (*coordinator.Coordinator) Recovery(ctx context.Context, recovered coordinator.RecoveredTurn, reservation mcp.MutationReservation) (mcp.MutationRecovery, error)
@@ -247,8 +243,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 		Sessions: database.CoordinatorSessions(scriptedProfile), Retention: faultyRetention{Retention: database.CoordinatorRetention(), probe: probe},
 		Turns: admittingRequests{TurnRequests: database.TurnRequests(), target: built}, Results: database.ResultDeliveries(),
 		Route: coordinator.ResultRoute, Gateway: gateway, GitHub: api, Credential: apps.token,
-		Publications: database.PublicationTips(), Now: time.Now,
-		Deployment: environment.Deployment,
+		Now: time.Now, Deployment: environment.Deployment,
 	}, observed)
 	if err != nil {
 		return nil, fmt.Errorf("postgrestarget: coordinator: %w", err)
