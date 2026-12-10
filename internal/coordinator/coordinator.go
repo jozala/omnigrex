@@ -37,7 +37,6 @@ import (
 	"github.com/jozala/omnigrex/internal/gitremote"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/role"
-	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
@@ -107,13 +106,6 @@ type ParticipantSession struct {
 	Session     string
 }
 
-// PublicationTips records the proposed Git tip of a publish_changes
-// reservation before it is pushed, so recovery can reconcile the push. The
-// execution platform binding that owns the mutation ledger provides it.
-type PublicationTips interface {
-	RecordProposedPublicationTip(ctx context.Context, key execution.Key, mutationID, tip string) error
-}
-
 // Retention is the execution platform's retention of a Work Item's
 // Participants after the Work Item ended (V1p r2, Q12, decision 8 of the V5
 // tests).
@@ -178,7 +170,6 @@ type Config struct {
 	Results        turnexecution.ResultDeliveries
 	Route          turnexecution.ResultRoute
 	Gateway        *mcp.Gateway
-	Publications   PublicationTips
 	Operator       agentinstructions.Operator
 	// StepBudget is the operator's step budget of a Turn whose Agent
 	// Profile omits max_steps; its zero value is unlimited. The Work Item
@@ -238,8 +229,8 @@ func New(config Config) (*Coordinator, error) {
 		return nil, errors.New("coordinator: the webhook deliveries are required")
 	case config.Sessions == nil || config.Turns == nil || config.Results == nil || config.Route == "":
 		return nil, errors.New("coordinator: the execution platform ports and result route are required")
-	case config.Gateway == nil || config.Publications == nil:
-		return nil, errors.New("coordinator: the MCP gateway and publication tips are required")
+	case config.Gateway == nil:
+		return nil, errors.New("coordinator: the MCP gateway is required")
 	case config.RemoteBase.String() == "" || config.Now == nil:
 		return nil, errors.New("coordinator: the Git remote base and clock are required")
 	case config.InfrastructureRetryLimit < 0 || config.InfrastructureRetryLimit > maxInfrastructureRetryLimit:

@@ -1018,6 +1018,7 @@ type turnPorts struct {
 
 var (
 	_ mcpgithub.PublicationReadPorts       = turnPorts{}
+	_ mcpgithub.PublicationTipPorts        = turnPorts{}
 	_ mcpgithub.SnapshotInstallationPorts  = turnPorts{}
 	_ mcpgithub.ReviewHistoryPorts         = turnPorts{}
 	_ mcpgithub.ReplaySourcePorts          = turnPorts{}
@@ -1214,8 +1215,17 @@ func (ports turnPorts) AdmitTurnMutation(ctx context.Context) error {
 		"the Work Item moved to Human Handoff or its Attempt ended. Stop working and end the Turn."}
 }
 
+// RecordProposedPublicationTip records the proposed Git tip of a
+// publish_changes reservation through the platform, which binds it to the
+// claimed execution's own lease before the push, so recovery can reconcile
+// the push; a platform that keeps no publication evidence serves no
+// publication.
 func (ports turnPorts) RecordProposedPublicationTip(ctx context.Context, mutationID, tip string) error {
-	return ports.coordinator.config.Publications.RecordProposedPublicationTip(ctx, ports.fence.Authority().Key, mutationID, tip)
+	tips, ok := ports.platform.(mcpgithub.PublicationTipPorts)
+	if !ok {
+		return mcp.ErrToolDependency
+	}
+	return tips.RecordProposedPublicationTip(ctx, mutationID, tip)
 }
 
 // CompleteStage resolves the outcome the Turn declares against the Stage of
