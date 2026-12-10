@@ -484,30 +484,34 @@ func (coordinator *Coordinator) close(ctx context.Context, item *repository.Work
 	return nil
 }
 
-// provisioned reports whether the platform may hold a Participant of the
-// Work Item: a Turn submission, which provisions its Participant's Agent
-// Session first, was tried. A Work Item whose every Attempt ended before
-// its first Turn submission has nothing to retain.
-func provisioned(item repository.WorkItem) bool {
-	return slices.ContainsFunc(item.Effects, func(effect repository.Effect) bool {
-		return effect.Kind == effectSubmitTurn && (effect.State == repository.EffectDone || effect.Tries > 0)
+// live reports whether the platform holds the Participant (V7 r4 Q2): it is
+// not retired because the platform collected it, and a Turn submission of
+// an activation running it, which provisions its Agent Session first, was
+// tried. A Participant that an Attempt appended, or re-pointed an
+// activation to, whose first Turn submission was never tried, is not live.
+func live(item repository.WorkItem, participant repository.Participant) bool {
+	return !participant.Retired && slices.ContainsFunc(item.Effects, func(effect repository.Effect) bool {
+		if effect.Kind != effectSubmitTurn || effect.State != repository.EffectDone && effect.Tries == 0 {
+			return false
+		}
+		activation := findActivation(&item, effect.Activation)
+		return activation != nil && activation.Participant == participant.ID
 	})
 }
 
 // retainable reports whether a Participant retention of the Work Item,
-// queued after effects, can succeed (V7 r3 P5): the platform may hold a
-// Participant of it (provisioned), one of its Participants is live, not
-// retired because the platform collected it, and no retention is live
-// after effects (liveRetention), since the platform refuses to schedule a
-// retention beside a live one, or for a Work Item without a live
-// Participant. A closure queues the retention only when it is retainable,
-// and the retention schedules nothing when it is no longer retainable once
-// the effects before it ended (runEffect): a release that was still running
+// queued after effects, can succeed (V7 r3 P5): one of its Participants is
+// live on the platform (live), and no retention is live after effects
+// (liveRetention), since the platform refuses to schedule a retention
+// beside a live one, or for a Work Item without a live Participant. A
+// closure queues the retention only when it is retainable, and the
+// retention schedules nothing when it is no longer retainable once the
+// effects before it ended (runEffect): a release that was still running
 // when the closure queued it may have failed for good, or retired every
 // Participant as collected, since.
 func retainable(item repository.WorkItem, effects []repository.Effect) bool {
-	return provisioned(item) && !liveRetention(effects) &&
-		slices.ContainsFunc(item.Participants, func(participant repository.Participant) bool { return !participant.Retired })
+	return !liveRetention(effects) &&
+		slices.ContainsFunc(item.Participants, func(participant repository.Participant) bool { return live(item, participant) })
 }
 
 // liveRetention reports whether effects leave a Participant retention of the
