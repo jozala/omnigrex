@@ -22,6 +22,10 @@ func triggersOf(t *testing.T, parsed definition.Definition, stage string) []defi
 	return found.Triggers()
 }
 
+// bothStates is the Reactivation of reactivates: true: both finished
+// Attempt states (decision E4 of F2a).
+var bothStates = definition.Reactivation{Completed: true, HumanHandoff: true}
+
 func TestParseReadsHumanTriggers(t *testing.T) {
 	parsed := mustParse(t, definitionX, humanTriggers)
 	for stage, want := range map[string][]definition.Trigger{
@@ -31,10 +35,10 @@ func TestParseReadsHumanTriggers(t *testing.T) {
 		},
 		"review": {
 			{Kind: "omnigrex_event", Value: "proposal.published"},
-			{Kind: "github_push", Value: "change_proposal", Actor: "write", Reactivates: true},
+			{Kind: "github_push", Value: "change_proposal", Actor: "write", Reactivates: bothStates},
 		},
 		"review_fix": {{Kind: "github_pull_request_review", Value: "changes_requested", Actor: "write"}},
-		"notes":      {{Kind: "github_command", Value: "release-notes", Actor: "maintain", Reactivates: true}},
+		"notes":      {{Kind: "github_command", Value: "release-notes", Actor: "maintain", Reactivates: bothStates}},
 	} {
 		if got := triggersOf(t, parsed, stage); !slices.Equal(got, want) {
 			t.Errorf("Stage %s Triggers() = %+v, want %+v", stage, got, want)
