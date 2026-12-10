@@ -28,7 +28,7 @@ func (f *collaborationFixture) FindCollaborationWorkItem(context.Context, int64,
 func (f *collaborationFixture) AdmitHumanInput(_ context.Context, in HumanInput) (collaboration.Receipt, error) {
 	f.calls++
 	id := fmt.Sprintf("A00000000-0000-4000-8000-%012d", f.calls)
-	return f.state.Accept(id, in.Command, collaboration.Admission{Active: f.active, Authorized: in.Authorized, ParticipantID: "developer", Actor: in.Actor, Source: in.Source, At: in.At}), nil
+	return f.state.Accept(id, in.Command, collaboration.Admission{Active: f.active, ParticipantID: "developer", Actor: in.Actor, Source: in.Source, At: in.At}), nil
 }
 func (f *collaborationFixture) RepositoryCredential(context.Context, string, string) (string, error) {
 	return "fixture", nil

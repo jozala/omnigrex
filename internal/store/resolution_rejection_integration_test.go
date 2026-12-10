@@ -32,7 +32,7 @@ func TestResolutionRejectionDurableReceiptAndFreshCorrection(t *testing.T) {
 			if err = state.Publish("R1", collaboration.Source{ID: "published", Channel: "fixture"}); err != nil {
 				t.Fatal(err)
 			}
-			receipt := state.Accept("A1", collaboration.Command{Kind: "answer", Target: "R1", Body: "private-human-text"}, collaboration.Admission{Active: true, Authorized: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: "answer"}, At: time.Now()})
+			receipt := state.Accept("A1", collaboration.Command{Kind: "answer", Target: "R1", Body: "private-human-text"}, collaboration.Admission{Active: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: "answer"}, At: time.Now()})
 			if receipt.ResponseID != "A1" {
 				t.Fatal(receipt)
 			}

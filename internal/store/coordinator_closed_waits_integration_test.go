@@ -147,7 +147,7 @@ func TestCoordinatorAnsweredExcludesAClosedWait(t *testing.T) {
 		t.Fatalf("Open() error = %v", err)
 	}
 	receipt, err := repositories.Collaboration.AdmitHumanInput(ctx, webhook.HumanInput{
-		WorkItemID: waiting.ID, Command: collaboration.Command{Kind: "steer", Body: "Use English."}, Authorized: true, At: time.Now(),
+		WorkItemID: waiting.ID, Command: collaboration.Command{Kind: "steer", Body: "Use English."}, At: time.Now(),
 		Actor: collaboration.Actor{ID: "alice", Name: "alice"}, Source: collaboration.Source{Channel: "github_issue_comment", ID: "4001"},
 	})
 	if err != nil || receipt.ResponseID == "" {
