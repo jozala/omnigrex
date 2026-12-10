@@ -167,7 +167,7 @@ Recovery proves runtime stop and reconciles mutations before pending verificatio
 ## Pending Agent Turn results
 
 A finished or recovered Agent Turn publishes a technical result on its registered result route, and the coordinator of that route consumes it; until then the Turn keeps its Agent Session excluded from other work.
-If delivery of that result keeps failing, the result stays pending and delivery keeps retrying; no Human Handoff reports the exhaustion yet; the safety Human Handoff of [decision 0074](../decisions/0074-publish-live-turn-results-for-a-registered-consumer.md) is planned.
+If delivery of that result keeps failing, the result stays pending and delivery keeps retrying; nothing reports the exhaustion on GitHub yet; the safety report of [decision 0074](../decisions/0074-publish-live-turn-results-for-a-registered-consumer.md), published on the Issue without changing the Work Item's state, is planned.
 Correct the cause shown in the orchestrator logs, such as PostgreSQL, GitHub, or credential availability; a later delivery attempt consumes the result without another prompt.
 Startup refuses a database holding admitted Turns or pending results on a result route that no registered coordinator consumes.
 Do not edit Jobs, Turns, or result records to force progress.

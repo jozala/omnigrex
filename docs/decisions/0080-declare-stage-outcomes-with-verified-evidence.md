@@ -22,10 +22,11 @@ Each named outcome maps to one built-in outcome kind, and Omnigrex verifies the 
 
 A `github_checks` Stage's outcomes `passed`, `failed`, and `timed_out` are decided by the coordinator from its own reads, never by an agent.
 A Definition whose Stage binds a Profile whose Role may not declare one of the Stage's outcome kinds fails to load.
-The summary is at most 4000 characters, is sanitized so that a summary published on GitHub cannot mention people or teams or form an `/omnigrex` command line, and is never parsed as a command or trigger.
+At acceptance the summary is bounded to 4000 characters, stripped of control characters, and stored as written, so the next Stage's prompt receives what the agent wrote; it is never parsed as a command or trigger.
+An integration adapter neutralizes the summary when it publishes it: on GitHub it cannot mention people or teams, cannot form an `/omnigrex` command line, and renders as quoted text.
 A Definition may give each outcome kind several named outcomes with their own descriptions, and the prompt lists every outcome of the Stage with its description (Q5, Q18).
-A `github_comment` action may follow its template with the outcome summary (Q14).
-Slice V8 of the [phase-two plan](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#37-outcomes) implements the outcome descriptions, the sanitizing, and the published summary.
+A `github_comment` action in an agent Stage's outcome actions may follow its template with that outcome's summary (Q14).
+Slice V8 of the [phase-two plan](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#37-outcomes) implements the outcome descriptions, the control-character stripping, the adapter's neutralization, and the published summary.
 An outcome with `ends_attempt: true` moves the Attempt to COMPLETED.
 Outcome kinds live in a registry with one file per kind.
 
