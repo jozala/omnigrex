@@ -114,9 +114,9 @@ type Input struct {
 	DeliveredTo     string `json:"delivered_to,omitempty"`
 	DeliveryPending bool   `json:"delivery_pending,omitempty"`
 	// Retired records that the input was admitted for a round that retired
-	// before any Turn received it (Retire): it is never delivered, so an
-	// answer to an earlier Attempt's question never reaches a Turn of a
-	// later Attempt.
+	// before any Turn received it (Retire), or amends an input of a retired
+	// round (Accept): it is never delivered, so an answer to an earlier
+	// Attempt's question never reaches a Turn of a later Attempt.
 	Retired bool `json:"retired,omitempty"`
 }
 
@@ -361,6 +361,7 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 	}
 	roundID := ""
 	target := ""
+	retired := false
 	participant := a.ParticipantID
 	switch c.Kind {
 	case "answer":
@@ -405,6 +406,10 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 			return reject("Which earlier input? Use its short reference, for example `/omnigrex amend A7`, or `/omnigrex steer` to explain the change.")
 		}
 		roundID, participant = found.RoundID, found.ParticipantID
+		// An amendment of an input whose round retired with an earlier
+		// Attempt is admitted retired with it, so it never reaches a Turn
+		// of a later Attempt (V7 r4 Q4).
+		retired = roundID != "" && (a.RoundsRetired || slices.ContainsFunc(s.Rounds, func(round Round) bool { return round.ID == roundID && round.Retired }))
 	case "steer":
 		if c.Target != "" {
 			return reject("Rejected: /omnigrex steer does not take a target.")
@@ -424,7 +429,7 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 	if strings.TrimSpace(c.Body) == "" {
 		return reject("Please add nonempty content after the command.")
 	}
-	input := Input{Reference: s.reference("A", id), Target: target, ID: id, Kind: c.Kind, RoundID: roundID, Body: c.Body, Actor: a.Actor, Source: a.Source, AcceptedAt: a.At, ParticipantID: participant, Route: a.Route}
+	input := Input{Reference: s.reference("A", id), Target: target, ID: id, Kind: c.Kind, RoundID: roundID, Body: c.Body, Actor: a.Actor, Source: a.Source, AcceptedAt: a.At, ParticipantID: participant, Route: a.Route, Retired: retired}
 	if c.Kind == "amend" {
 		input.Amends = target
 	}
