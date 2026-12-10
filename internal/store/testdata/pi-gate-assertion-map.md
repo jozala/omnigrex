@@ -1,7 +1,7 @@
 # Pi gate assertion map (F1b)
 
 This map accounts for every assertion of the legacy Pi workflow and recovery gates at tag `phase2-legacy-baseline`.
-Phase-two plan section 6.6 re-points these gates to the test-only coordinator (`internal/store/testcoordinator`), whose owner is not a Workflow.
+Phase-two plan section 6.6 re-pointed these gates to a test-only coordinator (`internal/store/testcoordinator`), whose owner was not a Workflow; V1 to V7 moved every path to the configurable coordinator, and F2 deleted the test-only coordinator (see "F2: the test-only coordinator deleted").
 Platform assertions stay in the rewritten gates.
 Legacy business assertions (Workflow state, admission, settlement, corroboration, Human Handoff jobs) leave the gates and are covered by the F0b goldens in `internal/scenario/testdata/baseline/`.
 The goldens pin externally observable GitHub behavior only, so a business assertion about internal state or prompt content counts as covered only where its observable consequence is in a golden.
@@ -110,7 +110,7 @@ The `long-blocked` mode of `agent/pi/qualification/turn.mjs` called the removed 
 F1b deleted the `planning` and `CI_REPAIR` branches of `turn.mjs`, which no gate reaches; their assertions are mapped above.
 F1b also deleted the `implementation_handoff` check of `turn.mjs`, which required the accepted plan pair and its original request in a Developer envelope; no producer of that handoff remains, so it is legacy-only planning, removed by design.
 The `clarification` mode of `turn.mjs` gained a rejection round in each Session, which carries the clarification-tool assertions of the deleted `planning` branch: in the second Turn a 51-question request and a reworded stable question identity, each sent twice, and in the third Turn an assessment correcting the first answer, an invalid resolution sent twice, and the explicit reinterpretation of the first round; `clarification-restart` is unchanged.
-`turn.mjs` still reads the prompt envelope fields the test coordinator must render (see the API header of `pi_workflow_integration_test.go`).
+Until F2, `turn.mjs` read the prompt envelope fields that the test coordinator rendered; since F2 no gate Turn renders that envelope (see "F2: the test-only coordinator deleted").
 
 ## V1: the gates on the configurable coordinator
 
@@ -130,8 +130,8 @@ Since V3 such a Turn moves the Work Item to Human Handoff instead of leaving its
 
 ### Which coordinator drives each path
 
-The configurable coordinator and the test-only coordinator share one PostgreSQL Store, one MCP gateway, and one execution worker, whose TurnSource routes each claimed Turn by its owner kind.
-`coordinatedModes` in `pi_gate_coordinator_integration_test.go` names the fixture modes whose Developer the configurable coordinator drives.
+Until F2 the configurable coordinator and the test-only coordinator shared one PostgreSQL Store, one MCP gateway, and one execution worker, whose TurnSource routed each claimed Turn by its owner kind, and `coordinatedModes` in `pi_gate_coordinator_integration_test.go` named the fixture modes whose Developer the configurable coordinator drove.
+Since F2 the configurable coordinator drives every path through the production composition (see "F2: the test-only coordinator deleted").
 
 | Path | Coordinator |
 | --- | --- |
@@ -156,7 +156,7 @@ A gate Turn without a fault mode (the main loop and the step-budget gates) runs 
 ### `turn.mjs` prompt cross-checks that do not apply to Stage Turns
 
 The configurable coordinator's prompt is the Stage's plain text (Q17: larger context comes through MCP tools), so the cross-checks of the test-only coordinator's JSON envelope have no counterpart in a Stage Turn.
-None is dropped silently: each lives where the table says, or stays with the Turns of the test-only coordinator, which still render the envelope.
+None is dropped silently: each lives where the table says; the test-only coordinator column records where they lived until F2 deleted it.
 
 | Cross-check | Stage Turns | Test-only coordinator Turns |
 | --- | --- | --- |
@@ -300,3 +300,21 @@ Every platform assertion of those paths listed above stays; V7 removes none.
 | The long-idle source Developer Turn ends its Stage with the `done` outcome, which needs no Change Proposal and emits the event of the refresh Stage: a second activation in the same Developer Participant and Session, followed by the review Stage | W `default-branch-refresh` (`long-idle`), `requireNewActivation` |
 
 The successor Turn that the test-only coordinator submitted directly is now the coordinator's infrastructure retry: its Turn request is `<request>.r1`, whose `RetryOf` names the recovered request, so the platform continues the recovered Turn's mutation lineage.
+
+## F2: the test-only coordinator deleted
+
+Phase-two plan section 6.6: after V7 the test-only coordinator drove no gate path and remained only as fixture plumbing; F2 deletes `internal/store/testcoordinator` and the integration-only store reads that served it (`internal/store/testcoordinator_integration.go`), and re-homes that plumbing onto the production composition of the configurable coordinator.
+No gate is paused, skipped, or narrowed, and no assertion is removed.
+
+| Plumbing | Before F2 | Since F2 |
+| --- | --- | --- |
+| MCP gateway composition | `testcoordinator.New` composed the GitHub group with test handoff grants (`mcptest.HandoffTools`), the clarification group, and `complete_stage` | `attach` in `pi_workflow_integration_test.go` composes the gateway from `coordinator.Capabilities`, the tool set `cmd/omnigrex` serves, over the GitHub capability group with the built-in Role Policy |
+| Execution and recovery binding | `piGateApplications` routed claims and mutation recoveries by owner kind between the two coordinators | `applications` returns the production binding `store.CoordinatorExecutions`, used by the execution worker, every direct claim, and mutation recovery; it only observes the MCP registration issued to each launched Turn |
+| Result routes | `testcoordinator.Route` and `coordinator.ResultRoute` | `coordinator.ResultRoute` alone, as `cmd/omnigrex` registers it |
+| Execution expiry | `testcoordinator.ExpireExecution` | `expireCoordinatorExecution` of the store integration suite, the same statements over the execution's authority chain |
+| Owner restart of the restart modes | `restart` reattached the test coordinator of the same owner, revoked every registration it issued, and required the reattached owner to be the same | `restart` composes a fresh gateway, coordinator, launcher, and worker over the reopened Store; the detached gateway with every registration it issued is no longer served, as a stopped process loses them; and the restarted composition must read the bound Work Item with the same Developer Participant and Agent Session, and the same Reviewer ones once the review Stage ran, from the persisted repositories |
+| Collaboration seeding of `clarification-large-history` | `Store.UpdateCollaboration` in the integration-only `testcoordinator_integration.go` | The same method in `internal/store/export_test.go`, compiled only into test binaries |
+
+Branches that only a test-only coordinator Turn could take are gone from the gate helpers: `submitTurn`, `deliver`, `participant`, `assertRecoveryBarrier`, `requireRecovered`, and `assertSuccessorAllowed` now fail the gate if they meet a Turn that is not the configurable coordinator's, where they previously routed it to the test-only coordinator.
+`requireSecretFreeHistory` checks the bearer token of every registration issued to a launched Turn, which `applications` observes, and of every request that reached the gateway (`observedBearers`), and fails if no registration was issued; this replaces the test-only coordinator's own registration list, which held no registration since V7 because that coordinator no longer submitted any Turn.
+The non-Stage branches of `agent/pi/qualification/turn.mjs` (the JSON envelope, `request_review`, and the envelope cross-checks in the table above) are unreachable since F2 and are left for a follow-up fixture cleanup.

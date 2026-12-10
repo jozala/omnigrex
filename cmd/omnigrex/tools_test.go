@@ -6,12 +6,10 @@ package main
 // composed capability serves, and complete_stage, through which every Turn
 // declares its Stage outcome (Q5), is served.
 //
-// Expected API of the composition root, written before it exists:
-//
-//	// productionCapabilities is the production MCP tool set over the
-//	// GitHub capability provider: every capability the MCP gateway of the
-//	// composition serves, including complete_stage.
-//	func productionCapabilities(github *mcpgithub.Provider) ([]mcp.Capability, error)
+// The composition root serves coordinator.Capabilities, the MCP tool set
+// over the GitHub capability provider that the Pi gates compose too: every
+// capability the MCP gateway of the composition serves, including
+// complete_stage.
 
 import (
 	"context"
@@ -20,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/coordinator"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
@@ -94,9 +93,9 @@ func productionTools(t *testing.T, policies role.PolicyCatalog) []mcp.Capability
 	if err != nil {
 		t.Fatal(err)
 	}
-	capabilities, err := productionCapabilities(provider)
+	capabilities, err := coordinator.Capabilities(provider)
 	if err != nil {
-		t.Fatalf("productionCapabilities() error = %v", err)
+		t.Fatalf("coordinator.Capabilities() error = %v", err)
 	}
 	return capabilities
 }
