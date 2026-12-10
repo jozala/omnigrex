@@ -16,7 +16,7 @@ The Omnigrex 2.0 configurable-coordinator cutover replaces every earlier Postgre
 There is no migration path from legacy Workflows or their ledger: the cutover is a fresh installation on an empty database.
 Startup and migration refuse a database that holds the legacy migration history, without converting or deleting it.
 The earlier publication-association and execution-platform upgrade preconditions applied only to databases on that legacy history.
-The cutover procedure is documented with the release that ships it; until then, do not point this revision at an existing installation's database.
+Follow [Cut over to Omnigrex 2.0](omnigrex-2-cutover.md), and never point this release at a legacy installation's database.
 
 ## Orchestrator-only upgrade
 

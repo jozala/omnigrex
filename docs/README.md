@@ -41,7 +41,7 @@ One activation runs at a time per Work Item, and later requests queue behind it 
 Adding `omnigrex:run` to an Issue in Human Handoff resumes it in a new Attempt on the current Definition snapshot, and a trigger marked `reactivates` starts a new Attempt after the latest one completed or moved to Human Handoff, as the states it names allow.
 The execution platform, the generic MCP gateway with its GitHub capabilities and `complete_stage`, Agent Profiles, Role Policies, execution backends, and doctor remain.
 The database starts from one clean schema baseline, and startup refuses a database that holds legacy migration history.
-The cutover is a fresh installation with no migration path from legacy Workflows; its procedure is documented with the release.
+The cutover is a fresh installation with no migration path from legacy Workflows; follow the [Omnigrex 2.0 cutover](operators/omnigrex-2-cutover.md).
 Guides marked as describing the legacy Workflow record behavior that this revision does not provide; they are rewritten as the configurable coordinator delivers it.
 
 ## Look up a contract
