@@ -1,5 +1,5 @@
 // Package collaboration defines Work Item human interaction independently of its transport.
-// It records human implementation intent but never grants Session control or admits Agent Turns.
+// It records human input and clarification but never grants Session control or admits Agent Turns.
 package collaboration
 
 import (

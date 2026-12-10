@@ -92,6 +92,6 @@ No restore, downgrade, live volume replacement, or running-installation mutation
 Its output reports actual elapsed time and process participation, rather than presenting a test timeout as measured soak duration.
 `TestNativeCatalogUpgradeAndBackupRecovery` uses only disposable copies and reports migration/recovery assertions.
 `TestNativeCoordinatedReleasePayload` checks the actual CLI, firmware, loaded FFI hashes, local backend, explicit runtime paths, and patched-agent provenance.
-The Pi failure-recovery matrix also exercises acknowledged `publish_changes` and `request_review`, an injected unknown cleanup effect, recovery that delivers the recovered result once, and a later Turn without replaying publication; Reviewer admission and terminal-intent corroboration belonged to the legacy Workflow and are not available on this branch.
+The Pi failure-recovery matrix also exercises acknowledged `publish_changes` and `complete_stage`, an injected unknown cleanup effect, recovery that delivers the recovered result once, and the Reviewer Turn that the recorded outcome starts without replaying publication.
 These are bounded regressions, not a guarantee that every production concurrency schedule or outage is covered.
 Omnigrex agents run non-KVM checks locally and obtain native evidence from PR CI; guest `/dev/kvm` presence is not permission or proof of nested virtualization.
