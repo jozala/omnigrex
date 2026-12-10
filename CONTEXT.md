@@ -10,24 +10,54 @@ A unit of software-development work supervised by a human and represented by a d
 _Avoid_: Task, ticket
 
 **Workflow**:
-The complete coordination process associated with one Work Item.
+The complete coordination process associated with one Work Item, following the Workflow Definition that its binding label `omnigrex:workflow:<name>` names.
 _Avoid_: Pipeline, job
 
 **Workflow Definition**:
-The immutable code-defined Stage graph, Role bindings, accepted purposes, outcomes, and review limits used by every Workflow in one deployment.
-_Avoid_: Persisted workflow template, user-authored workflow
+A repository-owned YAML file `.omnigrex/workflows/<name>.yaml` on the default branch that declares the Stages of one named Workflow with their triggers, outcomes, actions, and budgets.
+Each Workflow Attempt runs on an immutable snapshot of it.
+_Avoid_: Code-defined Stage graph, deployment workflow, pipeline
 
 **Workflow Attempt**:
-A bounded period of autonomous work started or resumed by a human, with its own retry and review budgets.
+A bounded period of autonomous work in a Workflow, started by a binding, a resume, or a reactivation, pinned to one Workflow Definition snapshot and with its own Stage activation budgets.
+An Attempt is ACTIVE until it becomes COMPLETED, moves to Human Handoff, or is cancelled by the closure of its Issue.
 _Avoid_: Run, execution
 
-**Review Cycle**:
-One Reviewer evaluation of the current Change Proposal within a Workflow Attempt.
-_Avoid_: Review iteration, feedback loop
-
 **Stage**:
-A stable named position in a Workflow Definition that selects one Role and defines accepted purposes and outcome transitions.
-_Avoid_: Status, step number
+A named step of a Workflow Definition that its triggers activate.
+An agent Stage runs Agent Turns of the Agent Profile it names; a `github_checks` Stage evaluates the Change Proposal's checks without an agent.
+_Avoid_: Status, step number, successor
+
+**Stage activation**:
+One activation of a Stage by one trigger within a Workflow Attempt: it waits in the Work Item's queue, runs, and normally ends with an Outcome.
+One activation is active per Work Item at a time, and each Stage's activations are bounded per Attempt.
+_Avoid_: Stage Assignment, purpose, run
+
+**Outcome**:
+The named result with which a Stage activation ends: an agent declares it through `complete_stage`, and the coordinator decides it for a `github_checks` Stage.
+Each named outcome maps to a built-in outcome kind whose evidence Omnigrex verifies, and it runs its configured actions.
+_Avoid_: Settlement, Turn result, summary
+
+**`omnigrex_event`**:
+A named Workflow event that an outcome or hook action emits, or the built-in `workflow.started`, and that activates the one Stage subscribing to it.
+It carries its source activation and Stage as provenance.
+_Avoid_: Transition, successor, webhook event
+
+**COMPLETED**:
+The built-in final state of a Workflow Attempt that an outcome with `ends_attempt: true` reached.
+_Avoid_: Merged, done
+
+**Closed Work Item**:
+A Work Item whose Issue is closed: closing ended it, no Attempt is active, and nothing starts one.
+_Avoid_: Cancelled Workflow, archived
+
+**Dormant Work Item**:
+A Work Item whose Issue was reopened after it was closed: nothing runs until its binding label, `omnigrex:run`, or a reactivating trigger starts its next Attempt.
+_Avoid_: Paused, waiting
+
+**Review Cycle**:
+One activation of a Reviewer Stage that evaluates the current Change Proposal within a Workflow Attempt.
+_Avoid_: Review iteration, feedback loop
 
 **Change Proposal**:
 The reviewable set of repository changes produced for a Work Item.
@@ -51,20 +81,13 @@ _Avoid_: Job title, prompt
 A repository-owned named, versioned set of instructions and configuration that declares the Role performed by an agent.
 _Avoid_: Persona, agent definition
 
-**Assignment Generation**:
-A durable epoch that groups the Agent Participants and Stage Assignments selected for one period of Workflow responsibility.
-_Avoid_: Attempt, session generation
-
 **Agent Participant**:
-The durable identity of one Agent Profile participating in a Work Item during one Assignment Generation, including its immutable Runtime Profile binding.
-_Avoid_: Role, Agent Session, worker
-
-**Stage Assignment**:
-The immutable binding from one Stage in an Assignment Generation to an Agent Participant whose Agent Profile belongs to the Stage's Role.
-_Avoid_: Mutable assignment status, Agent Participant
+The durable identity of one Agent Profile participating in one Workflow, including its immutable Runtime Profile binding and its Agent Session.
+Every Stage and Attempt of the Workflow that runs the Profile reuses it, until retention collects it and the Profile gets a new Participant.
+_Avoid_: Role, Agent Session, worker, Stage Assignment, Assignment Generation
 
 **Agent Session**:
-The persistent conversational context owned by one Agent Participant and reusable across multiple Agent Turns and Stage Assignments that select that Participant.
+The persistent conversational context owned by one Agent Participant and reusable across multiple Agent Turns, Stages, and Attempts that run that Participant.
 _Avoid_: Chat, run
 
 **Agent Turn**:
@@ -137,7 +160,7 @@ The immutable deployment policy that maps a Role to capabilities, credential aut
 _Avoid_: Agent Profile, Workflow transition
 
 **Human Handoff**:
-A Workflow state in which autonomous progress stops and responsibility is explicitly returned to a human.
+A built-in Workflow Attempt state in which autonomous progress stops and responsibility is explicitly returned to a human, until a human resumes or reactivates the work in a new Attempt.
 _Avoid_: Failure, cancellation
 
 **Durable Artifact**:

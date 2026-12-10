@@ -4,6 +4,9 @@ status: accepted
 
 # Separate Stage Assignments from Agent Participants
 
+The Stage Assignment and Assignment Generation parts are superseded by [decision 0082](../decisions/0082-keep-one-participant-per-workflow-and-agent-profile.md), which keeps one Agent Participant per Workflow and Agent Profile across Stages and Attempts.
+The Participant's ownership of its Runtime Profile binding and Agent Session lineage, and its reuse by every Stage that selects its Profile, remain.
+
 A Stage Assignment identifies which Agent Participant performs one Stage in one Assignment Generation.
 An Agent Participant identifies one Agent Profile participating in one Workflow and Assignment Generation and owns the immutable Runtime Profile binding and Agent Session lineage.
 Conflating these concepts would create duplicate Sessions when multiple Stages select the same Profile and would require mutable assignment lifecycle states.

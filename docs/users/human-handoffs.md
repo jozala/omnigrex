@@ -2,9 +2,6 @@
 
 [User guide](README.md) · [Documentation hub](../README.md)
 
-> **Legacy Workflow.** Apart from [Resume in the configurable coordinator](#resume-in-the-configurable-coordinator), this guide describes the legacy code-defined Workflow, which this revision does not provide.
-> See the [current status](../README.md#current-status).
-
 ## Resume in the configurable coordinator
 
 A Work Item in Human Handoff has the label `omnigrex:human-handoff`, or the one the repository's [GitHub settings](../reference/repository-configuration.md#github-settings) name, and runs no Stage.
@@ -27,23 +24,16 @@ Labels, `/omnigrex` commands, reviews, and pushes that the Workflow subscribes t
 A push that starts nothing still moves the pull request's head, and `omnigrex:run` resumes the work on that head.
 In the [development Workflow](../repository-owners/development-workflow.md), a push reactivates only a completed Work Item, so a push during a handoff waits for `omnigrex:run`.
 
-For ordinary agent questions, use [clarification](clarification.md), which preserves the current Workflow Attempt without `omnigrex:run`.
+For ordinary agent questions, use [clarification](clarification.md), which keeps the current Workflow Attempt without `omnigrex:run`.
 A Human Handoff means autonomous progress has stopped and a person must resolve the reported condition.
-Start with the `omnigrex:needs-human` explanation on the Issue rather than repeatedly adding the command label.
+In the [development Workflow](../repository-owners/development-workflow.md) the Issue shows `omnigrex:needs-human` and gets a comment from the Workflow's `on_handoff` hook.
 
 ## Read the explanation
 
-The main comment leads with the stopping condition, proposed human intervention, and supported continuation.
-When available, agent-reported explanation, observations, completed work and material uncertainty are labeled separately.
-Required actions and risks stay visible; supporting evidence and technical diagnostics are expandable.
-Reported diagnoses are not independent proof that other failures cannot exist.
-The Orchestrator supplies the Work Item/current Change Proposal association and tracked head.
-When the tracked head has moved, the source observation head remains separate: earlier test claims do not qualify the newer revision.
-
-Older persisted handoffs and infrastructure/budget failures may have no contextual report.
-Their comments use the known stopping condition and troubleshooting guides without inventing an owner, completed work or root cause.
-A bounded legacy diagnostic excerpt is explicitly labeled when the entire diagnostic cannot be published.
-Operational safety reports do not establish that a Workflow is stopped or eligible for reactivation; follow the linked operator procedure instead.
+The Handoff comment is the text that the Workflow Definition configures, so it does not name the cause.
+The operator finds the cause in the orchestrator log `a Work Item moved to Human Handoff` and in the Work Item's ledger; see [application observability](../observability/application.md).
+The causes are an exhausted Stage budget, a declared `blocked` outcome with the agent's reason, a Turn that ended without an outcome or failed, an action that failed for good, a CI gate that timed out or could not read its checks, and a Pull Request that was closed, merged, or changed under the Workflow.
+Treat an agent's reason as a claim to check, not as proof that nothing else failed.
 
 ## Find the responsible person
 
@@ -56,26 +46,15 @@ Operational safety reports do not establish that a Workflow is stopped or eligib
 
 ## Reactivate after resolving the cause
 
-1. Read the diagnostic and correct the reported prerequisite or ambiguity.
+1. Find the cause and correct the reported prerequisite or ambiguity.
 2. If repository configuration changed, publish it to the default branch and ensure required skills are also present in the Change Proposal checkout.
 3. Ask the operator to rerun preflight when installation prerequisites or repository configuration were involved.
 4. Confirm that the Issue is open.
-5. Add `omnigrex:run` again to the Issue or current Change Proposal.
+5. Add `omnigrex:run` to the Issue, as [Resume in the configurable coordinator](#resume-in-the-configurable-coordinator) describes.
 
-This creates a fresh Workflow Attempt and resets retry, review, and CI-repair budgets without erasing history.
-Successful CI, comments and pushes alone do not reactivate a handed-off Workflow.
+This starts a fresh Workflow Attempt with fresh budgets without erasing history.
+Successful CI, comments, and pushes alone do not reactivate a handed-off Workflow unless the Workflow lets a trigger reactivate from `human_handoff`.
 Do not edit state labels to simulate progress.
-
-## When publication succeeded but verification did not
-
-Omnigrex distinguishes a successful GitHub mutation from acceptance of its Workflow outcome.
-If review submission or a Developer handoff succeeded but verification could not complete, the diagnostic explains that distinction.
-During the verification window, Omnigrex retries reads without prompting the agent or repeating the mutation.
-
-After the resulting Human Handoff, an explicit `omnigrex:run` can first revalidate the recorded intent when the Stage, Role, Assignment Generation, and automation-controlled Session still match.
-Otherwise normal reactivation applies.
-A remembered conversation or final model response alone is not proof of a successful terminal intent.
-Let Omnigrex reconcile its own recorded operations rather than manually recreating reviews or publications.
 
 ## What to include when asking for help
 
@@ -85,10 +64,10 @@ Keep provider keys, private keys, raw prompts, and private repository content ou
 
 Next: [Repository troubleshooting](../repository-owners/troubleshooting.md) or [operator troubleshooting](../operators/troubleshooting.md).
 
-## CI admission handoffs
+## CI gate handoffs
 
-A waiting deadline means required evidence is missing, pending, or unavailable, not that the code failed.
-Check the selected contexts, head, deadline, and permission diagnostics in the progress comment; repair CI registration or access before reactivation.
-A repair-budget handoff means three automatic returns to the Developer have occurred since the last fully successful selected-CI admission.
-Inspect the reported failures and scoped diagnostics before deciding whether to repair manually or explicitly start another Attempt.
-Late CI completion alone cannot resume either handoff.
+A CI gate deadline means the selected checks had not all finished, or could not be read, not that the code failed.
+Check the checks of the Pull Request's head and the repository's required checks; repair CI registration or access before you resume.
+A budget handoff after CI repairs means the Developer repaired failing checks as often as the Workflow allows in one Attempt.
+Inspect the failures before deciding whether to repair manually or resume with a fresh budget.
+Late CI completion alone does not resume the work.

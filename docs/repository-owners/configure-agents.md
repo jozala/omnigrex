@@ -6,7 +6,7 @@
 
 Publish one Profile for each invoked Workflow Role as a direct lowercase `*.md` child of `.omnigrex/team/` on the default branch.
 Development uses `DEVELOPER` and `REVIEWER`.
-[Planning](../users/planning.md) was removed with the legacy coordinator, so a `PLANNER` Profile is not used on this revision.
+The [Planner](../users/planning.md) is a later milestone, so a `PLANNER` Profile is not used.
 The filename is arbitrary; front matter defines Profile identity and Role.
 A Workflow Stage names the Profile of its Turns, and the coordinator reads that Profile at the commit of the Attempt's Definition snapshot.
 Doctor validates the configured Profiles and requires Developer/Reviewer Profiles, but permits an absent optional Planner Profile.

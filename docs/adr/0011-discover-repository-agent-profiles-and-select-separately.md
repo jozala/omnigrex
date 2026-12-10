@@ -4,6 +4,9 @@ status: accepted
 
 # Discover repository Agent Profiles and select separately
 
+The singleton selector is superseded by [decision 0081](../decisions/0081-bind-agent-stages-to-named-agent-profiles.md): each agent Stage names its Agent Profile, and several Profiles may share a Role.
+The discovery rules below remain.
+
 Roles and Role Policies are deployment-owned, while Agent Profile identities and mutable configuration are repository-owned.
 Every Agent Profile is a direct Markdown file under `.omnigrex/team` whose strict front matter declares a stable `name` and one Role.
 The filename is not part of Agent Profile identity, so a file may move or be renamed while preserving its front matter name.

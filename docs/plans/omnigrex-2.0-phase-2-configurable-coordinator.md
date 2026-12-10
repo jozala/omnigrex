@@ -2,7 +2,9 @@
 
 ## Document status
 
-This is a proposed plan; execution is authorized slice by slice under the delivery process in section 7.
+**Status: implemented on the `omnigrex-2.0` integration branch through slices V1-V7 and F2; slices V8-V11 and F2d remain before the M5 pull request to main with its final gates (section 8).**
+Execution was authorized slice by slice under the delivery process in section 7.
+The decisions of section 9 are recorded as decisions 0078 to 0085 in the [decision log](../decisions/README.md), and operators follow the [Omnigrex 2.0 cutover](../operators/omnigrex-2-cutover.md).
 It does not authorize production deployment, release tags, or deletion of existing deployment state; those stay with Mariusz.
 It builds on the [phase-one execution-platform plan](omnigrex-2.0-phase-1-execution-platform.md), which explains the overall Omnigrex 2.0 direction.
 Design decisions Q1-Q28 were settled with Mariusz in a design review before phase-one implementation started; this document cites them as "(Q7)".
@@ -158,6 +160,7 @@ Phase one already provides the pieces this phase builds on:
 - Human Handoff and COMPLETED are built-in coordinator states (Q12, Q28).
 - `omnigrex:run` from Human Handoff resumes the interrupted activation in a new Attempt (Q12).
 - A trigger marked `reactivates: true` may start a new Attempt at its own Stage while the Work Item is in Human Handoff or COMPLETED; other triggers are ignored outside an active Attempt (Q12).
+  `reactivates` may also name one of the two states, and any trigger that names a state restarts a dormant Work Item ([decision 0085](../decisions/0085-reactivate-from-named-states-and-restart-dormant-work-items.md)).
 - Closing the Issue ends the Workflow and stops active work; reopening it leaves the Workflow dormant until a human starts it (Q12).
 - Clarification uses the integration-neutral clarification domain from decision 0055, with only a GitHub adapter in this phase (Q13).
 - A Turn that declares a `needs_human_input` outcome ends, but its activation does not: the activation stays active while it waits, so the Work Item keeps at most one active activation, and no Turn runs (Q13, Q15).

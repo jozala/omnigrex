@@ -89,7 +89,7 @@ Expected domain results, such as an ignored webhook delivery or a Turn's own rep
 
 This release observes the following explicit allowlist, not every internal job kind.
 Participant retention and collection jobs are outside these pending gauges; use their existing diagnostics when investigating those actions.
-The legacy Workflow state gauge and the `preparation`, `corroboration`, `historical_events`, and `label_provisioning` categories were removed with the legacy coordinator; they are not available on this branch.
+The legacy Workflow state gauge and the `preparation`, `corroboration`, `historical_events`, and `label_provisioning` categories were removed with the legacy coordinator and have no replacement.
 
 | Category | Source and eligibility | Age origin | Threshold guidance |
 | --- | --- | --- | --- |

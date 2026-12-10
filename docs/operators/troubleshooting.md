@@ -2,10 +2,10 @@
 
 [Operator guide](README.md) · [Health and diagnostics](health-and-diagnostics.md)
 
-> **Legacy Workflow.** Sections about Workflow recovery, labels, Human Handoffs, and terminal verification describe the legacy code-defined Workflow, which this revision does not provide.
+> **Legacy Workflow.** The section [Publication and terminal verification](#publication-and-terminal-verification) describes the legacy code-defined Workflow; Omnigrex 2.0 has no terminal verification.
 > See the [current status](../README.md#current-status).
 
-Read the `omnigrex:needs-human` explanation and identify the failed prerequisite or uncertain mutation first.
+Read the Human Handoff's cause in the orchestrator log `a Work Item moved to Human Handoff` ([application observability](../observability/application.md)) and identify the failed prerequisite or uncertain mutation first.
 Omnigrex has no supported administrative command for editing Workflow records, requeueing internal jobs, or taking direct Session control.
 Do not manually edit PostgreSQL or retained Session files.
 
@@ -43,7 +43,7 @@ Only exact managed identities authorize adoption or cleanup; do not add labels t
 | Missing Runtime Profile image | Provision the exact digest in the selected backend; do not substitute a mutable tag |
 | Pi startup timeout | Turn/Session startup observations, working-revision tool installation, startup budget, and overall Turn timeout |
 | Repository configuration rejected | Repository owner's [configuration checks](../repository-owners/troubleshooting.md) and operator instruction validation |
-| `subscription_auth` or `subscription_quota` | [Inspect and restore subscription access](provider-authentication.md#recover-access); resuming Work Items is not available on this branch |
+| `subscription_auth` or `subscription_quota` | [Inspect and restore subscription access](provider-authentication.md#recover-access), then resume affected Work Items with `omnigrex:run` |
 | `subscription_configuration` | Selected model/account entitlement, supported direct Responses capabilities, and matching qualified orchestrator/Pi images |
 
 INFO-level `Pi startup readiness started` and `Pi startup readiness completed` include Turn/Session identity, budget, duration, and safe outcome after RPC and durable Session preparation.
@@ -163,20 +163,19 @@ If a unique terminal intent succeeded before a lost response or eligible deadlin
 Explicit cancellation and ineligible terminal endings do not qualify.
 Fresh-read failure can defer verification under the durable window without repeating the prompt or mutation.
 Recovery proves runtime stop and reconciles mutations before pending verification.
-See [user handoff behavior](../users/human-handoffs.md#when-publication-succeeded-but-verification-did-not).
 
 ## Pending Agent Turn results
 
 A finished or recovered Agent Turn publishes a technical result on its registered result route, and the coordinator of that route consumes it; until then the Turn keeps its Agent Session excluded from other work.
-If delivery of that result keeps failing, the result stays pending and delivery keeps retrying; reporting the exhaustion in a Human Handoff is coordinator behavior that is not available on this branch.
+If delivery of that result keeps failing, the result stays pending and delivery keeps retrying; nothing reports the exhaustion on GitHub yet; the safety report of [decision 0074](../decisions/0074-publish-live-turn-results-for-a-registered-consumer.md), published on the Issue without changing the Work Item's state, is planned.
 Correct the cause shown in the orchestrator logs, such as PostgreSQL, GitHub, or credential availability; a later delivery attempt consumes the result without another prompt.
-No result route is registered on this branch, so startup refuses a database holding admitted Turns or pending results.
+Startup refuses a database holding admitted Turns or pending results on a result route that no registered coordinator consumes.
 Do not edit Jobs, Turns, or result records to force progress.
 
 ## Out-of-memory evidence
 
 `runtime_oom_killed` means Docker confirmed OOM before container removal.
-The Turn's technical result carries the OOM evidence; retrying the Turn is coordinator policy that is not available on this branch.
+The Turn's technical result carries the OOM evidence, and the coordinator retries the Turn as an infrastructure failure up to `OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT` times before the Human Handoff with cause `TURN_FAILED`.
 Inspect the original Turn and retry separately, including bindings, tool calls, and available logs.
 EOF or exit 137 alone does not establish OOM, and removal before inspection can leave the cause unknown.
 Do not mutate an immutable Runtime Profile to change memory allocation; use the supported [memory setting](retention.md#agent-turn-memory).

@@ -10,7 +10,7 @@
 | `.omnigrex/workflows/<name>.yaml` | The default-branch commit that binds the Issue, and the latest one again for each later Attempt | Workflow Definitions, validated against [`omnigrex workflow-schema`](commands.md#workflow-schema) |
 | `.omnigrex/github.yaml` | Same commit as the Workflow Definition of the Attempt | Optional [GitHub settings](#github-settings) |
 | `.omnigrex/environment.yaml` | Same commit as Profiles | Optional image/platform/capability request for new Participants |
-| `.omnigrex/review-policy.yaml` | One trusted default-branch revision per logical admission request | Optional Reviewer scheduling policy; only doctor validates it, because review admission is not available on this branch |
+| `.omnigrex/review-policy.yaml` | One trusted default-branch revision per logical admission request | Legacy Reviewer scheduling policy; doctor still validates it, but the configurable coordinator does not read it: a [`github_checks` Stage](#ci-gate-github_checks-stages) gates review on CI |
 | `.omnigrex/turn-configuration.yaml` | Same commit as Profiles | Optional disk-backed tool-path requests for configured Roles |
 | `.agents/skills/<name>/SKILL.md` | Prepared working checkout | Explicitly authorized engineering procedures |
 | `mise.toml` and its scripts/hooks | Actual working checkout | Repository tool installation and activation |
@@ -38,7 +38,7 @@ MCP capabilities are authorized independently.
 Delegation, unknown Profile fields, and unknown permissions are unsupported.
 Every direct lowercase Markdown child of `.omnigrex/team/` is treated as configuration.
 A Workflow Stage names the Profile of its Turns; the coordinator reads it at the commit of the Attempt's Definition snapshot.
-Development requires Developer/Reviewer Profiles; [planning](../users/planning.md) was removed with the legacy coordinator, so a Planner Profile is not used on this revision.
+Development requires Developer/Reviewer Profiles; the [Planner](../users/planning.md) is a later milestone, so a Planner Profile is not used.
 Doctor validates configured Profiles but does not require the optional Planner Profile.
 
 `max` is Pi's native maximum reasoning level and is distinct from `xhigh`; neither is substituted for the other.
@@ -266,12 +266,12 @@ See [tool-path examples and lifecycle](../repository-owners/tool-paths-and-cache
 Workspace preparation sets repository-local `user.name=Omnigrex` and `user.email=agent@omnigrex.invalid` without changing global configuration or existing commits.
 New Participant comments, reviews, and inline findings receive the visible Profile/Role signature; the hidden idempotency marker follows it.
 
-A Turn ends its Stage by declaring an outcome through `complete_stage`; the built-in Role Policy grants no `request_review` or `get_handoff`, so agents should not duplicate a summary or reopen an existing PR.
+A Turn ends its Stage by declaring an outcome through `complete_stage` with a summary; the built-in Role Policy grants no `request_review` or `get_handoff`, and Omnigrex posts no handoff summary on the Pull Request.
 Inline findings use `submit_review.comments`, and review bodies hold findings without valid diff locations.
 
 ## Review scheduling
 
-> **Legacy Workflow.** Orchestrator-side CI-qualified review admission was removed with the legacy coordinator, so on this revision only doctor validates `.omnigrex/review-policy.yaml`; the scheduling contract below records the legacy behavior.
+> **Legacy Workflow.** Orchestrator-side CI-qualified review admission was removed with the legacy coordinator, and a [`github_checks` Stage](#ci-gate-github_checks-stages) replaces it; only doctor still validates `.omnigrex/review-policy.yaml`, and the scheduling contract below records the legacy behavior.
 > See the [current status](../README.md#current-status).
 
 `.omnigrex/review-policy.yaml` is optional and is read from one trusted default-branch revision for each new logical review-admission request, never from the PR head.

@@ -16,7 +16,7 @@ You may perform both responsibilities yourself.
 - [Repository skills](repository-skills.md): engineering procedures loaded from the working checkout.
 - [Development environments](development-environments.md): prebuilt images, required capabilities, and tool installation.
 - [Tool paths and caches](tool-paths-and-caches.md): disk-backed scratch and reusable caches.
-- [Review scheduling](../reference/repository-configuration.md#review-scheduling): orchestrator-side CI waits or immediate concurrent review (legacy Workflow, not available on this branch).
+- [CI gate](../reference/repository-configuration.md#ci-gate-github_checks-stages): a `github_checks` Stage that waits for the Change Proposal's checks before review.
 - [Repository configuration reference](../reference/repository-configuration.md): supported files, schemas, and provenance.
 - [Troubleshooting](troubleshooting.md): configuration and onboarding failures.
 
@@ -27,5 +27,4 @@ Creating another Profile does not add a new Role.
 
 ## Planning and implementation consent
 
-[Planning and exact-pair authorization](../users/planning.md) were removed with the legacy coordinator; the Planner returns in a later, separately designed milestone.
-A Planner Profile is not used on this revision.
+The [Planner](../users/planning.md) is a later, separately designed milestone, so a Planner Profile is not used.

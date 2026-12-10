@@ -3,11 +3,12 @@
 [Repository-owner guide](README.md) · [Documentation hub](../README.md)
 
 Start with the operator's repository preflight output.
-Publish fixes to the authoritative revision, then coordinate preflight; Human Handoffs and reactivating work are not available on this branch.
+Publish fixes to the authoritative revision, then coordinate preflight; a Work Item in Human Handoff then resumes with `omnigrex:run`.
 
 | Symptom | What to check |
 | --- | --- |
-| Profile discovery fails | Every direct `.omnigrex/team/*.md` file, strict front matter, unique names, known Roles, and exactly one Profile per required Role |
+| Profile discovery fails | Every direct `.omnigrex/team/*.md` file, strict front matter, unique names, known Roles, and, for doctor, exactly one Profile per required Role |
+| A binding label is removed with a comment | The comment's reason: an invalid Workflow Definition or GitHub settings file, a Stage naming a missing Agent Profile, or no Workflow of that name on the default branch; validate the Definition against [`omnigrex workflow-schema`](../reference/commands.md#workflow-schema) |
 | Model or thinking is rejected | Exact provider/model support in the selected image, supported thinking level, and matching operator credentials |
 | A required skill is missing | Physical skill file, `read` and `skill` permissions, and the actual Change Proposal checkout as well as the default branch |
 | Environment configuration fails | Exact registry digest, supported platform/capabilities, schema, and operator provisioning into the selected backend |
@@ -26,4 +27,4 @@ Do not add installation credentials to a repository configuration file to bypass
 The operator should obtain all-pass preflight and verify delivery when ingress or App settings changed.
 For an environment change, qualify the project's actual build/tests in an isolated Work Item before promotion.
 Keep existing image digests available for retained Participants.
-Reactivating an open Work Item to inspect a new attempt's outcome is not available on this branch.
+To inspect a new Attempt's outcome on an open Work Item, resume it with `omnigrex:run` after a Human Handoff, or use a trigger that the Workflow lets reactivate it.

@@ -52,3 +52,4 @@ One path for every later Attempt keeps a restart after a reopen from diverging f
 - [Phase-two plan, sections 3.9 and 3.10](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md)
 - [0075: Deliver every Turn result through one consumption path](0075-deliver-every-turn-result-through-one-consumption-path.md)
 - [0076: Continue a waiting activation in the same Session, fenced by pending input](0076-continue-waiting-activations-in-the-same-session.md)
+- [0085: Reactivate from named finished states and restart dormant Work Items with any reactivating trigger](0085-reactivate-from-named-states-and-restart-dormant-work-items.md), which extends the dormant restart to every trigger whose `reactivates` names a state
