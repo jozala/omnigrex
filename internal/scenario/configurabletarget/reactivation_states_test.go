@@ -18,6 +18,8 @@ package configurabletarget_test
 // and a push after COMPLETED starts nothing.
 
 import (
+	"context"
+	"regexp"
 	"slices"
 	"testing"
 
@@ -194,4 +196,88 @@ func TestReactivatesFromHumanHandoffOnly(t *testing.T) {
 			}
 		})
 	})
+}
+
+// Decision E5: a dormant Work Item, whose Issue was closed and reopened so
+// that its latest Attempt is CANCELLED, is restarted by any human trigger
+// whose reactivates names at least one state, whichever states it names, as
+// V7 lets a human trigger clear Dormant; a trigger with reactivates: false
+// leaves it dormant. With the template, whose push trigger on its ci Stage
+// says [completed], and with the template's push trigger rewritten to
+// [human_handoff] and to false: the maintainer closes the Issue while the
+// Developer's Turn is live after it opened the Change Proposal, reopens it,
+// and pushes to the Change Proposal.
+func TestAPushRestartsADormantWorkItemWhenItReactivatesAtAll(t *testing.T) {
+	template := repositoryFile(t, templateWorkflow)
+	pushReactivates := regexp.MustCompile(`(- github_push: change_proposal\n\s+reactivates: )[^\n]*`)
+	if !pushReactivates.MatchString(template) {
+		t.Fatal("the template has no block-style github_push: change_proposal trigger with reactivates")
+	}
+	for name, tc := range map[string]struct {
+		definition string
+		restarts   bool
+	}{
+		"the template, [completed]": {template, true},
+		"[human_handoff]":           {pushReactivates.ReplaceAllString(template, "${1}[human_handoff]"), true},
+		"false":                     {pushReactivates.ReplaceAllString(template, "${1}false"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onReadableTargets(t, func(t *testing.T, target readableTarget) {
+				run, maintainer, issue, read := readableRun(t, target, map[string]string{
+					templateWorkflow: tc.definition,
+					settingsFile:     repositoryFile(t, settingsFile),
+				})
+				run.Script(baseline.Developer,
+					scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting requested in the Issue."),
+					scriptedagent.Hook(func(ctx context.Context) error {
+						if err := run.GitHub().CloseIssue(maintainer, issue); err != nil {
+							return err
+						}
+						return run.StepOthers(ctx)
+					}),
+					scriptedagent.Finish(baseline.OutcomePublished, "Added the greeting."))
+				run.AddLabel(maintainer, issue, templateBindingLabel)
+				run.Step()
+				settle(run)
+				run.ReopenIssue(maintainer, issue)
+				run.Step()
+				settle(run)
+				wantAttempts(t, mustRead(t, read), attemptCancelled)
+				if admissions := run.Effects().Admissions; len(admissions) != 1 {
+					t.Fatalf("admissions = %+v, want only the stopped development Turn", admissions)
+				}
+
+				before := len(run.Effects().Mutations)
+				pushed := run.PushBranch(maintainer, branch, map[string]string{"greeting.txt": "Hello, and welcome!\n"})
+				run.Step()
+				if !tc.restarts {
+					settle(run)
+					wantAttempts(t, mustRead(t, read), attemptCancelled)
+					if admissions := run.Effects().Admissions; len(admissions) != 1 {
+						t.Errorf("admissions after the push = %+v, want none: the Work Item stays dormant", admissions)
+					}
+					if written := omnigrexMutationsSince(run, before); len(written) != 0 {
+						t.Errorf("Omnigrex wrote %q after the push, want nothing: the Work Item stays dormant", written)
+					}
+					return
+				}
+
+				item := mustRead(t, read)
+				wantAttempts(t, item, attemptCancelled, repository.AttemptActive)
+				if activations := item.Attempts[1].Activations; len(activations) != 1 || activations[0].Stage != "ci" {
+					t.Fatalf("Attempt 2 activations = %+v, want the push trigger's ci Stage", activations)
+				}
+				if labels := issueLabelsOf(run); !slices.Contains(labels, waitingForCILabel) {
+					t.Errorf("Issue labels = %q, want the CI wait %s", labels, waitingForCILabel)
+				}
+				run.Script(baseline.Reviewer, scriptedagent.Finish(baseline.OutcomeApproved, "The maintainer's greeting is right."))
+				reportCheck(t, run, baseline.CheckName, "completed", "success")
+				admissions := run.Effects().Admissions
+				if len(admissions) != 2 || admissions[1].Stage != "review" || !scopedTo(admissions[1], pushed) {
+					t.Errorf("admissions = %+v, want the review Turn on the pushed head %s after CI passed", admissions, pushed)
+				}
+				wantAttempts(t, mustRead(t, read), attemptCancelled, repository.AttemptCompleted)
+			})
+		})
+	}
 }
