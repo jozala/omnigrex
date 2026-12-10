@@ -104,7 +104,7 @@ func repositoryFiles(definitions map[string]string) map[string]string {
 }
 
 func load(source definition.Source) (definition.Set, error) {
-	return definition.NewLoader(source, role.BuiltinPolicyCatalog()).Load(context.Background(), "token", "acme", "widgets")
+	return definition.NewLoader(source, role.BuiltinPolicyCatalog(), everyEvidence()).Load(context.Background(), "token", "acme", "widgets")
 }
 
 func TestLoaderReadsEveryFileAtOneResolvedCommit(t *testing.T) {
@@ -167,7 +167,7 @@ func TestLoaderRejectsAnInvalidCommit(t *testing.T) {
 }
 
 func TestLoaderNeedsASource(t *testing.T) {
-	if _, err := definition.NewLoader(nil, role.BuiltinPolicyCatalog()).Load(context.Background(), "token", "acme", "widgets"); !errors.Is(err, definition.ErrMissingSource) {
+	if _, err := definition.NewLoader(nil, role.BuiltinPolicyCatalog(), everyEvidence()).Load(context.Background(), "token", "acme", "widgets"); !errors.Is(err, definition.ErrMissingSource) {
 		t.Fatalf("Load() without a source error = %v, want ErrMissingSource", err)
 	}
 }

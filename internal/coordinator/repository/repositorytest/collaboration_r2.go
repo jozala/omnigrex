@@ -34,7 +34,6 @@ import (
 
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
-	"github.com/jozala/omnigrex/internal/github/webhook"
 )
 
 // unpausableDefinition is collaborationDefinition whose development Stage
@@ -179,7 +178,7 @@ func waitingWithInput(t *testing.T, binding Binding, repositories repository.Rep
 	}}}
 	item.Participants = []repository.Participant{{ID: turn.Participant, Profile: "developer", SessionID: "session-developer"}}
 	saved(t, repositories, item)
-	if err := repositories.Collaboration.Open(ctx, id, repository.CollaborationIssue{RepositoryID: 9123, IssueID: int64(1000 + number), IssueNumber: int64(number)}); err != nil {
+	if err := repositories.Collaboration.Open(ctx, id, channelOf(number)); err != nil {
 		t.Fatalf("Open(%s) error = %v", id, err)
 	}
 	admit := func() {
@@ -217,8 +216,8 @@ func waitingWithInput(t *testing.T, binding Binding, repositories repository.Rep
 
 // humanInput is command on Work Item workItem by a maintainer with write
 // permission.
-func humanInput(workItem string, command collaboration.Command) webhook.HumanInput {
-	return webhook.HumanInput{
+func humanInput(workItem string, command collaboration.Command) collaboration.HumanInput {
+	return collaboration.HumanInput{
 		WorkItemID: workItem, Command: command, At: time.Now(),
 		Actor:  collaboration.Actor{ID: "alice", Name: "alice"},
 		Source: collaboration.Source{Channel: "github_issue_comment", ID: fmt.Sprint(4000 + humanSources.Add(1))},

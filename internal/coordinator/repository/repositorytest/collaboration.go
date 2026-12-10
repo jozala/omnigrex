@@ -45,7 +45,6 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
-	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
@@ -209,7 +208,7 @@ func collaborateOn(t *testing.T, binding Binding, snapshot repository.Definition
 		{ID: c.reviewer.Participant, Profile: "reviewer", SessionID: "session-reviewer"},
 	}
 	c.item = saved(t, repositories, item)
-	if err := repositories.Collaboration.Open(ctx, collaborationWorkItem, repository.CollaborationIssue{RepositoryID: 9123, IssueID: 1001, IssueNumber: 1}); err != nil {
+	if err := repositories.Collaboration.Open(ctx, collaborationWorkItem, channelOf(1)); err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
 	if !prepared {
@@ -238,7 +237,7 @@ var humanSources atomic.Int64
 func (c collaborating) admit(t *testing.T, command collaboration.Command) collaboration.Receipt {
 	t.Helper()
 	source := fmt.Sprint(4000 + humanSources.Add(1))
-	receipt, err := c.repositories.Collaboration.AdmitHumanInput(t.Context(), webhook.HumanInput{
+	receipt, err := c.repositories.Collaboration.AdmitHumanInput(t.Context(), collaboration.HumanInput{
 		WorkItemID: collaborationWorkItem, Command: command, At: time.Now(),
 		Actor:  collaboration.Actor{ID: "alice", Name: "alice"},
 		Source: collaboration.Source{Channel: "github_issue_comment", ID: source},
@@ -305,7 +304,7 @@ func RunCollaboration(t *testing.T, binding Binding) {
 	t.Run("InputWithoutAnActiveAttemptIsIgnoredSilently", func(t *testing.T) {
 		c := collaborate(t, binding, repository.AttemptCompleted, "", true)
 		for _, command := range []collaboration.Command{steer("Also add a Polish greeting."), {Kind: "answer", Target: "R1", Body: "Use Polish."}} {
-			receipt, err := c.repositories.Collaboration.AdmitHumanInput(t.Context(), webhook.HumanInput{
+			receipt, err := c.repositories.Collaboration.AdmitHumanInput(t.Context(), collaboration.HumanInput{
 				WorkItemID: collaborationWorkItem, Command: command, At: time.Now(),
 				Actor:  collaboration.Actor{ID: "alice", Name: "alice"},
 				Source: collaboration.Source{Channel: "github_issue_comment", ID: fmt.Sprint(4000 + humanSources.Add(1))},
@@ -457,4 +456,5 @@ func RunCollaboration(t *testing.T, binding Binding) {
 	runCollaborationRound3(t, binding)
 	runCollaborationIntegrityRound3(t, binding)
 	runCollaborationIntegrityRound4(t, binding)
+	runCollaborationChannels(t, binding)
 }

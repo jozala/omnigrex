@@ -18,7 +18,6 @@ import (
 
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
-	"github.com/jozala/omnigrex/internal/github/webhook"
 )
 
 // closedWait is item, whose activation-1 waits, handed off for cause with
@@ -134,7 +133,7 @@ func runCollaborationAfterHandoff(t *testing.T, binding Binding) {
 		saved(t, c.repositories, item)
 		before := c.state(t)
 		for _, command := range []collaboration.Command{answer(round, "Use English."), steer("Please make the greeting English.")} {
-			receipt, err := c.repositories.Collaboration.AdmitHumanInput(t.Context(), webhook.HumanInput{
+			receipt, err := c.repositories.Collaboration.AdmitHumanInput(t.Context(), collaboration.HumanInput{
 				WorkItemID: collaborationWorkItem, Command: command, At: time.Now(),
 				Actor:  collaboration.Actor{ID: "alice", Name: "alice"},
 				Source: collaboration.Source{Channel: "github_issue_comment", ID: fmt.Sprint(4000 + humanSources.Add(1))},
