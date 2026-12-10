@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"testing"
 
-	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
@@ -61,43 +59,21 @@ func TestRetiredRoleRecoveryGrantKeepsOnlySurvivingGitHubTools(t *testing.T) {
 	grant := mcpgithub.RecoveryGrant(role.BuiltinPolicyCatalog(), role.ID("RETIRED_DEVELOPER"))
 	for _, tool := range []string{
 		mcp.ToolSubmitReview, mcp.ToolRefreshDefaultBranch, mcp.ToolPublishChanges, mcp.ToolOpenPR,
-		mcp.ToolCommentOnIssue, mcp.ToolCommentOnPullRequest, mcp.ToolRequestReview,
+		mcp.ToolCommentOnIssue, mcp.ToolCommentOnPullRequest,
 	} {
 		if !slices.Contains(grant, tool) {
 			t.Errorf("retired-Role recovery grant %v lacks %s", grant, tool)
 		}
 	}
-	for _, tool := range legacyOnlyTools {
+	// F2d removed request_review and get_handoff with the Handoffs port: no
+	// recovery grant may name a tool that no capability group offers.
+	for _, tool := range append([]string{"request_review", "get_handoff"}, legacyOnlyTools...) {
 		if slices.Contains(grant, tool) {
-			t.Errorf("retired-Role recovery grant %v keeps legacy-only %s", grant, tool)
+			t.Errorf("retired-Role recovery grant %v keeps the removed %s", grant, tool)
 		}
 	}
 	if invalid := mcpgithub.RecoveryGrant(role.BuiltinPolicyCatalog(), role.ID("not a role")); len(invalid) != 0 {
 		t.Errorf("recovery grant of an invalid Role = %v, want none", invalid)
-	}
-}
-
-// A retired Role's handoff must still recover through the real gateway, or
-// the review it requested would be lost.
-func TestRetiredRoleRecoveryGrantStillReconcilesRequestReview(t *testing.T) {
-	reconciliation := mcptest.ReconciliationContext()
-	reconciliation.Role = role.ID("RETIRED_DEVELOPER")
-	reconciliation.ChangeProposal = nil
-	reconciliation.Turn.ChangeProposalID = ""
-	reconciliation.Turn.ExpectedHeadSHA = ""
-	marker := mcptest.ReconciliationMarker(t, mcptest.ReconciliationMutationID)
-	api := &mcptest.ReconciliationGitHub{PullRequests: []githubapi.PullRequest{{
-		ID: 654, NodeID: "PR_654", Number: 23, Title: "Implement", Body: "Closes #12\n\n" + marker,
-		HTMLURL: "https://github.test/acme/widgets/pull/23", Head: githubapi.PullRequestBranch{Ref: "omnigrex/issue-12", SHA: mcptest.HeadSHA},
-		Base: githubapi.PullRequestBranch{Ref: "main", SHA: mcptest.HeadSHA},
-	}}}
-	mutation := mcptest.ReconciliationMutation(mcp.ToolRequestReview, `{"operation_id":"retired-review-request","summary":"Ready"}`)
-	mutation.Metadata.ExternalService = "omnigrex"
-	mutation.Metadata.ExternalResourceID = "9123:omnigrex/issue-12"
-
-	result, err := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{}).Reconcile(context.Background(), reconciliation, mutation)
-	if err != nil || result.Disposition != mcp.ReconciliationFound || !strings.Contains(string(result.Result), `"pull_request_id":654`) {
-		t.Fatalf("Reconcile(retired request_review) = (%#v, %v), want FOUND", result, err)
 	}
 }
 

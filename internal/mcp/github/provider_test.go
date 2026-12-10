@@ -203,27 +203,6 @@ func TestRecoveredPublicationReplayDoesNotRewindVerifiedHead(t *testing.T) {
 	}
 }
 
-func TestRequestReviewRejectsPRHeadChangedAfterTurnBegan(t *testing.T) {
-	api := &mcptest.GitHub{CurrentHead: mcptest.AdvancedHeadSHA}
-	workflowMutations := &mcptest.Workflow{RequestReviewResult: json.RawMessage(`{"outcome":"REVIEW_REQUESTED"}`)}
-	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		Policies: mcptest.HandoffPolicies(),
-		GitHub:   api, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
-		Publisher: &mcptest.Publisher{}, Workflow: workflowMutations,
-		Publications: &mcptest.ReconciliationPublications{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{
-		Name: mcp.ToolRequestReview, Arguments: json.RawMessage(`{"operation_id":"review-1","summary":"Ready"}`),
-		Scope: mcptest.Bind(mcptest.ToolScope(role.Developer)), Class: mcp.MutationTool, OperationID: "review-1", Ports: &mcptest.ReviewHistory{},
-	})
-	if err == nil || err.Error() != "pull_request_head_mismatch" || workflowMutations.Requested.OperationID != "" {
-		t.Fatalf("stale PR review request = %v, mutation %#v", err, workflowMutations.Requested)
-	}
-}
-
 func TestProductionPublicationAndReconciliationUseExactConfiguredRemoteURL(t *testing.T) {
 	const remoteBase = "https://github.enterprise.test/source/"
 	const wantRepositoryURL = "https://github.enterprise.test/source/acme/widgets.git"
@@ -363,11 +342,10 @@ func TestProductionBackendRestoresOrderedPublicationReplayAndContinues(t *testin
 	head1 := "1123456789abcdef0123456789abcdef01234567"
 	head2 := "2123456789abcdef0123456789abcdef01234567"
 	publisher := &mcptest.Publisher{Results: []workspace.PublicationResult{{Head: head2, Changed: true}}}
-	workflowBackend := &mcptest.Workflow{RequestReviewResult: json.RawMessage(`{"outcome":"REVIEW_REQUESTED","pull_request_id":654,"pull_request_number":23,"head_sha":"` + head2 + `"}`)}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		Policies: mcptest.HandoffPolicies(),
 		GitHub:   &mcptest.GitHub{CurrentHead: head2}, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
-		Publisher: publisher, Workflow: workflowBackend,
+		Publisher: publisher, Workflow: &mcptest.Workflow{},
 		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
@@ -382,10 +360,7 @@ func TestProductionBackendRestoresOrderedPublicationReplayAndContinues(t *testin
 	open := mcptest.ReplayMutation("51000000-0000-4000-8000-000000000002", mcp.ToolOpenPR,
 		`{"operation_id":"open-1","title":"Changes","body":"Ready"}`, "github", "9123:"+scope.Branch+":"+scope.DefaultBranch, head1,
 		`{"version":1,"repository_id":9123,"repository_owner":"acme","repository_name":"widgets","base_ref":"main","base_sha":"0123456789abcdef0123456789abcdef01234567","head_ref":"omnigrex/issue-12","status":"OPEN","pull_request_id":654,"node_id":"PR_654","number":23,"html_url":"https://github.com/acme/widgets/pull/23","head_sha":"`+head1+`"}`)
-	review := mcptest.ReplayMutation("51000000-0000-4000-8000-000000000003", mcp.ToolRequestReview,
-		`{"operation_id":"review-1","summary":"Ready"}`, "omnigrex", "9123:"+scope.Branch, head1,
-		`{"outcome":"REVIEW_REQUESTED","pull_request_id":654,"pull_request_number":23,"head_sha":"`+head1+`"}`)
-	for _, replay := range []mcpgithub.PublicationRecord{publish, open, review} {
+	for _, replay := range []mcpgithub.PublicationRecord{publish, open} {
 		if err := mcptest.Direct(t, backend).RestoreMutationReplay(context.Background(), mcptest.ReplayInvocation(mcptest.Bind(scope), replay), replay); err != nil {
 			t.Fatalf("RestoreMutationReplay(%s) error = %v", replay.ToolName, err)
 		}
@@ -398,30 +373,18 @@ func TestProductionBackendRestoresOrderedPublicationReplayAndContinues(t *testin
 	if err != nil {
 		t.Fatalf("publish after replay error = %v", err)
 	}
-	_, err = mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{
-		Name: mcp.ToolRequestReview, Arguments: json.RawMessage(`{"operation_id":"review-2","summary":"Updated"}`),
-		Scope: mcptest.Bind(scope), Class: mcp.MutationTool, OperationID: "review-2",
-	})
-	if err != nil {
-		t.Fatalf("request_review after replay error = %v", err)
-	}
 	if len(publisher.Publications) != 1 || publisher.Publications[0].BaseRevision != head1 || publisher.Publications[0].ExpectedOldHead != head1 {
 		t.Fatalf("publication after replay = %#v", publisher.Publications)
 	}
-	if workflowBackend.Requested.HeadSHA != head2 || workflowBackend.Requested.Scope.PullRequest == nil ||
-		workflowBackend.Requested.Scope.PullRequest.ID != 654 || workflowBackend.Requested.Scope.PullRequest.Number != 23 {
-		t.Fatalf("review after replay = %#v", workflowBackend.Requested)
-	}
 }
 
-func TestProductionBackendRestoresRequestReviewOnlyAndNoChangePublicationInference(t *testing.T) {
+func TestProductionBackendRestoresNoChangePublicationInference(t *testing.T) {
 	head1 := "3123456789abcdef0123456789abcdef01234567"
 	head2 := "4123456789abcdef0123456789abcdef01234567"
 	publisher := &mcptest.Publisher{Results: []workspace.PublicationResult{{Head: head2, Changed: true}}}
-	workflowBackend := &mcptest.Workflow{RequestReviewResult: json.RawMessage(`{"outcome":"REVIEW_REQUESTED","pull_request_id":654,"pull_request_number":23,"head_sha":"` + head1 + `"}`)}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		Policies: mcptest.HandoffPolicies(),
-		GitHub:   &mcptest.GitHub{CurrentHead: head1}, Credentials: &mcptest.Credentials{Developer: "developer-secret"}, Publisher: publisher, Workflow: workflowBackend,
+		GitHub:   &mcptest.GitHub{CurrentHead: head1}, Credentials: &mcptest.Credentials{Developer: "developer-secret"}, Publisher: publisher, Workflow: &mcptest.Workflow{},
 		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
@@ -429,24 +392,6 @@ func TestProductionBackendRestoresRequestReviewOnlyAndNoChangePublicationInferen
 	}
 	scope := mcptest.ToolScope(role.Developer)
 	scope.PullRequest = nil
-	review := mcptest.ReplayMutation("52000000-0000-4000-8000-000000000001", mcp.ToolRequestReview,
-		`{"operation_id":"review-only","summary":"Ready"}`, "omnigrex", "9123:"+scope.Branch, head1,
-		`{"outcome":"REVIEW_REQUESTED","pull_request_id":654,"pull_request_number":23,"head_sha":"`+head1+`"}`)
-	if err := mcptest.Direct(t, backend).RestoreMutationReplay(context.Background(), mcptest.ReplayInvocation(mcptest.Bind(scope), review), review); err != nil {
-		t.Fatalf("request_review-only restoration error = %v", err)
-	}
-	if _, err := mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{
-		Name: mcp.ToolRequestReview, Arguments: json.RawMessage(`{"operation_id":"review-again","summary":"Again"}`),
-		Scope: mcptest.Bind(scope), Class: mcp.MutationTool, OperationID: "review-again",
-	}); err != nil {
-		t.Fatalf("request_review after review-only restoration error = %v", err)
-	}
-	if workflowBackend.Requested.HeadSHA != head1 || workflowBackend.Requested.Scope.PullRequest == nil {
-		t.Fatalf("request_review restored state = %#v", workflowBackend.Requested)
-	}
-
-	backend.ReleaseTurn(mcptest.Bind(scope))
-	assertProductionBackendStateSizes(t, backend, 0, 0, 0, 0)
 	noChange := mcptest.ReplayMutation("52000000-0000-4000-8000-000000000002", mcp.ToolPublishChanges,
 		`{"operation_id":"publish-no-change","message":"No change"}`, "git", "9123:"+scope.Branch, head1,
 		`{"head":"`+head1+`","branch":"`+scope.Branch+`","changed":false}`)
@@ -526,13 +471,6 @@ func TestProductionBackendRejectsMalformedBackwardAndConflictingReplay(t *testin
 	wrongRepository.Result = mcptest.CanonicalJSON(json.RawMessage(`{"head":"7123456789abcdef0123456789abcdef01234567","branch":"` + scope.Branch + `","changed":true}`))
 	if err := mcptest.Direct(t, backend).RestoreMutationReplay(context.Background(), mcptest.ReplayInvocation(mcptest.Bind(scope), wrongRepository), wrongRepository); !errors.Is(err, mcp.ErrToolPrecondition) {
 		t.Fatalf("cross-repository replay error = %v", err)
-	}
-	conflictingReview := mcptest.ReplayMutation("53000000-0000-4000-8000-000000000005", mcp.ToolRequestReview,
-		`{"operation_id":"review-conflict","summary":"Ready"}`, "omnigrex", "9123:"+scope.Branch, head2,
-		`{"outcome":"REVIEW_REQUESTED","pull_request_id":999,"pull_request_number":99,"head_sha":"`+head2+`"}`)
-	scope.PullRequest = &mcpgithub.PullRequestScope{ID: 654, Number: 23}
-	if err := mcptest.Direct(t, backend).RestoreMutationReplay(context.Background(), mcptest.ReplayInvocation(mcptest.Bind(scope), conflictingReview), conflictingReview); !errors.Is(err, mcp.ErrToolPrecondition) {
-		t.Fatalf("conflicting Pull Request replay error = %v", err)
 	}
 }
 
@@ -832,44 +770,6 @@ func TestProductionBackendRejectsReviewCommentsOutsideScopedDiffHunksWithoutSubm
 	}
 }
 
-func TestProductionBackendPerformsInternalWorkflowMutationsWithDurableJSON(t *testing.T) {
-	publishedHead := "3123456789abcdef0123456789abcdef01234567"
-	publisher := &mcptest.Publisher{Results: []workspace.PublicationResult{{Head: publishedHead, Changed: true}}}
-	workflowBackend := &mcptest.Workflow{
-		RequestReviewResult: json.RawMessage(" { \"handoff_id\" : \"review-handoff-1\" } "),
-	}
-	credentials := &mcptest.Credentials{Developer: "developer-secret", Reviewer: "reviewer-secret"}
-	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		Policies: mcptest.HandoffPolicies(),
-		GitHub:   &mcptest.GitHub{CurrentHead: publishedHead}, Credentials: credentials, Publisher: publisher, Workflow: workflowBackend,
-		Publications: &mcptest.ReconciliationPublications{},
-	})
-	if err != nil {
-		t.Fatalf("NewProvider() error = %v", err)
-	}
-	developer := mcptest.ToolScope(role.Developer)
-	_, err = mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{
-		Name: mcp.ToolPublishChanges, Arguments: json.RawMessage(`{"operation_id":"publish-before-review","message":"Publish"}`),
-		Scope: mcptest.Bind(developer), Class: mcp.MutationTool, OperationID: "publish-before-review",
-	})
-	if err != nil {
-		t.Fatalf("publish before review error = %v", err)
-	}
-	requestResult, err := mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{
-		Name: mcp.ToolRequestReview, Arguments: json.RawMessage(`{"operation_id":"request-review-1","summary":"Ready"}`),
-		Scope: mcptest.Bind(developer), Class: mcp.MutationTool, OperationID: "request-review-1",
-	})
-	if err != nil || string(requestResult) != `{"handoff_id":"review-handoff-1"}` {
-		t.Fatalf("request_review = %s, %v", requestResult, err)
-	}
-	if workflowBackend.Requested.OperationID != "request-review-1" || workflowBackend.Requested.HeadSHA != publishedHead || workflowBackend.Requested.Summary != "Ready" {
-		t.Fatalf("RequestReview mutation = %#v", workflowBackend.Requested)
-	}
-	if credentials.DeveloperCalls != 2 || credentials.ReviewerCalls != 0 {
-		t.Fatalf("workflow mutation credential calls = developer %d, reviewer %d", credentials.DeveloperCalls, credentials.ReviewerCalls)
-	}
-}
-
 func TestProductionBackendScopesSharedCallerOperationIDByTool(t *testing.T) {
 	publishedHead := "4123456789abcdef0123456789abcdef01234567"
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
@@ -905,60 +805,16 @@ func TestProductionBackendScopesSharedCallerOperationIDByTool(t *testing.T) {
 	}
 }
 
-func TestLedgerWorkflowMutationsReturnTurnSettlementIntents(t *testing.T) {
-	workflowMutations := mcpgithub.LedgerWorkflowMutations{}
-	scope := mcptest.ToolScope(role.Developer)
-	scope.PullRequest = &mcpgithub.PullRequestScope{ID: 654, Number: 23}
-	result, err := workflowMutations.RequestReview(context.Background(), mcpgithub.RequestReviewMutation{
-		Scope: scope, OperationID: "request-review-1", HeadSHA: scope.HeadSHA, Summary: "Ready for review",
-	})
-	if err != nil || !strings.Contains(string(result), `"outcome":"REVIEW_REQUESTED"`) || !strings.Contains(string(result), `"pull_request_number":23`) {
-		t.Fatalf("RequestReview() = %s, %v", result, err)
-	}
-}
-
-func TestProductionBackendCarriesNewPullRequestIntoSameTurnReviewRequest(t *testing.T) {
-	workflowBackend := &mcptest.Workflow{RequestReviewResult: json.RawMessage(`{"handoff_id":"review-handoff-2"}`)}
-	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		Policies: mcptest.HandoffPolicies(),
-		GitHub:   &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
-		Publisher: &mcptest.Publisher{}, Workflow: workflowBackend,
-		Publications: &mcptest.ReconciliationPublications{},
-	})
-	if err != nil {
-		t.Fatalf("NewProvider() error = %v", err)
-	}
-	scope := mcptest.ToolScope(role.Developer)
-	scope.PullRequest = nil
-	_, err = mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{
-		Name: mcp.ToolOpenPR, Arguments: json.RawMessage(`{"operation_id":"open-then-review","title":"Open","body":"Body"}`),
-		Scope: mcptest.Bind(scope), Class: mcp.MutationTool, OperationID: "open-then-review",
-	})
-	if err != nil {
-		t.Fatalf("open_pr error = %v", err)
-	}
-	_, err = mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{
-		Name: mcp.ToolRequestReview, Arguments: json.RawMessage(`{"operation_id":"review-after-open","summary":"Ready"}`),
-		Scope: mcptest.Bind(scope), Class: mcp.MutationTool, OperationID: "review-after-open",
-	})
-	if err != nil {
-		t.Fatalf("request_review after open_pr error = %v", err)
-	}
-	if workflowBackend.Requested.Scope.PullRequest == nil || workflowBackend.Requested.Scope.PullRequest.ID != 654 || workflowBackend.Requested.Scope.PullRequest.Number != 23 {
-		t.Fatalf("request_review Pull Request scope = %#v", workflowBackend.Requested.Scope.PullRequest)
-	}
-}
-
 func TestProductionBackendClassifiesSideEffectFailuresWithoutCredentialLeakage(t *testing.T) {
 	scope := mcptest.ToolScope(role.Developer)
 	comment := mcp.Invocation{
 		Name: mcp.ToolCommentOnIssue, Arguments: json.RawMessage(`{"operation_id":"comment-1","body":"Update"}`),
 		Scope: mcptest.Bind(scope), Class: mcp.MutationTool, OperationID: "comment-1",
 	}
-	newBackend := func(api *mcptest.GitHub, publisher *mcptest.Publisher, workflowBackend *mcptest.Workflow) *mcpgithub.Provider {
+	newBackend := func(api *mcptest.GitHub, publisher *mcptest.Publisher) *mcpgithub.Provider {
 		backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 			Policies: mcptest.HandoffPolicies(),
-			GitHub:   api, Credentials: &mcptest.Credentials{Developer: "credential-super-secret"}, Publisher: publisher, Workflow: workflowBackend,
+			GitHub:   api, Credentials: &mcptest.Credentials{Developer: "credential-super-secret"}, Publisher: publisher, Workflow: &mcptest.Workflow{},
 			Publications: &mcptest.ReconciliationPublications{},
 		})
 		if err != nil {
@@ -967,12 +823,12 @@ func TestProductionBackendClassifiesSideEffectFailuresWithoutCredentialLeakage(t
 		return backend
 	}
 
-	transport := newBackend(&mcptest.GitHub{MutationErr: &githubapi.TransientError{Cause: errors.New("credential-super-secret transport")}}, &mcptest.Publisher{}, &mcptest.Workflow{})
+	transport := newBackend(&mcptest.GitHub{MutationErr: &githubapi.TransientError{Cause: errors.New("credential-super-secret transport")}}, &mcptest.Publisher{})
 	if _, err := mcptest.Direct(t, transport).Execute(context.Background(), comment); err == nil || !mcp.IsOutcomeUnknown(err) || strings.Contains(err.Error(), "super-secret") {
 		t.Fatalf("transport error = %v, unknown = %t", err, mcp.IsOutcomeUnknown(err))
 	}
 
-	known := newBackend(&mcptest.GitHub{MutationErr: &githubapi.APIError{StatusCode: 422, Message: "credential-super-secret validation"}}, &mcptest.Publisher{}, &mcptest.Workflow{})
+	known := newBackend(&mcptest.GitHub{MutationErr: &githubapi.APIError{StatusCode: 422, Message: "credential-super-secret validation"}}, &mcptest.Publisher{})
 	if _, err := mcptest.Direct(t, known).Execute(context.Background(), comment); err == nil || mcp.IsOutcomeUnknown(err) || strings.Contains(err.Error(), "super-secret") {
 		t.Fatalf("known API error = %v, unknown = %t", err, mcp.IsOutcomeUnknown(err))
 	}
@@ -981,12 +837,12 @@ func TestProductionBackendClassifiesSideEffectFailuresWithoutCredentialLeakage(t
 		Name: mcp.ToolPublishChanges, Arguments: json.RawMessage(`{"operation_id":"publish-failure","message":"Publish"}`),
 		Scope: mcptest.Bind(scope), Class: mcp.MutationTool, OperationID: "publish-failure",
 	}
-	push := newBackend(&mcptest.GitHub{}, &mcptest.Publisher{Err: fmt.Errorf("%w: credential-super-secret", workspace.ErrPushRejected)}, &mcptest.Workflow{})
+	push := newBackend(&mcptest.GitHub{}, &mcptest.Publisher{Err: fmt.Errorf("%w: credential-super-secret", workspace.ErrPushRejected)})
 	if _, err := mcptest.Direct(t, push).Execute(context.Background(), publish); err == nil || !mcp.IsOutcomeUnknown(err) || strings.Contains(err.Error(), "super-secret") {
 		t.Fatalf("push error = %v, unknown = %t", err, mcp.IsOutcomeUnknown(err))
 	}
 
-	precondition := newBackend(&mcptest.GitHub{}, &mcptest.Publisher{Err: workspace.ErrUnexpectedHead}, &mcptest.Workflow{})
+	precondition := newBackend(&mcptest.GitHub{}, &mcptest.Publisher{Err: workspace.ErrUnexpectedHead})
 	if _, err := mcptest.Direct(t, precondition).Execute(context.Background(), publish); err == nil || mcp.IsOutcomeUnknown(err) {
 		t.Fatalf("precondition error = %v, unknown = %t", err, mcp.IsOutcomeUnknown(err))
 	}
@@ -1005,21 +861,6 @@ func TestProductionBackendClassifiesSideEffectFailuresWithoutCredentialLeakage(t
 		t.Fatalf("credential resolution error = %v", err)
 	}
 
-	// An ambiguous Workflow transport failure may have applied the review
-	// request, so it must stay unknown for reconciliation and never leak the
-	// cause.
-	workflowFailure := newBackend(&mcptest.GitHub{}, &mcptest.Publisher{}, &mcptest.Workflow{Err: mcp.OutcomeUnknown(errors.New("credential-super-secret workflow transport"))})
-	requestReview := mcp.Invocation{
-		Name: mcp.ToolRequestReview, Arguments: json.RawMessage(`{"operation_id":"review-transport","summary":"Ready"}`),
-		Scope: mcptest.Bind(scope), Class: mcp.MutationTool, OperationID: "review-transport",
-	}
-	if _, err := mcptest.Direct(t, workflowFailure).Execute(context.Background(), requestReview); err == nil || !mcp.IsOutcomeUnknown(err) || strings.Contains(err.Error(), "super-secret") {
-		t.Fatalf("workflow transport error = %v, unknown = %t", err, mcp.IsOutcomeUnknown(err))
-	}
-	workflowRejection := newBackend(&mcptest.GitHub{}, &mcptest.Publisher{}, &mcptest.Workflow{Err: errors.New("credential-super-secret workflow rejection")})
-	if _, err := mcptest.Direct(t, workflowRejection).Execute(context.Background(), requestReview); err == nil || mcp.IsOutcomeUnknown(err) || strings.Contains(err.Error(), "super-secret") {
-		t.Fatalf("definite workflow error = %v, unknown = %t", err, mcp.IsOutcomeUnknown(err))
-	}
 }
 
 func TestProductionBackendRejectsCrossRoleMutationsBeforeResolvingCredentials(t *testing.T) {
@@ -1087,7 +928,7 @@ func TestPRReadAbsenceIsNotAReadFailure(t *testing.T) {
 	}
 	scope := mcptest.ToolScope(role.Developer)
 	scope.PullRequest = nil
-	for _, name := range []string{mcp.ToolGetPullRequest, mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads, mcp.ToolGetHandoff} {
+	for _, name := range []string{mcp.ToolGetPullRequest, mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads} {
 		invocation := mcp.Invocation{Name: name, Class: mcp.ReadTool, Scope: mcptest.Bind(scope), Arguments: json.RawMessage(`{}`)}
 		result, err := mcptest.Direct(t, backend).Execute(context.Background(), invocation)
 		if err != nil || string(result) != `{"status":"no_pr_target"}` {

@@ -26,7 +26,7 @@ func TestTelemetryToolVocabularyMatchesCatalog(t *testing.T) {
 			t.Errorf("missing telemetry tool %s", name)
 		}
 	}
-	for _, removed := range []string{"report_blocked", "confirm_prior_terminal_intent", "complete_planning", "publish_plan_checkpoint", "sentinel-secret"} {
+	for _, removed := range []string{"report_blocked", "confirm_prior_terminal_intent", "complete_planning", "publish_plan_checkpoint", "request_review", "get_handoff", "sentinel-secret"} {
 		if telemetry.KnownMCPToolName(removed) {
 			t.Errorf("accepted unknown tool %s", removed)
 		}

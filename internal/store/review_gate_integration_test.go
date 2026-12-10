@@ -2,8 +2,8 @@
 
 package store_test
 
-// Decision 0076 D4: the owner-neutral Store no longer gates request_review
-// or submit_review on human input. The one rule is the coordinator's,
+// Decision 0076 D4: the owner-neutral Store no longer gates submit_review on
+// human input (request_review was removed in F2d). The one rule is the coordinator's,
 // applied identically on both platforms through the capability hook
 // contract: submit_review is refused while the Reviewer has unassessed,
 // pending, or uncertain input (conformance: configurabletarget
@@ -25,15 +25,14 @@ import (
 	"github.com/jozala/omnigrex/internal/store"
 )
 
-func TestTheStoreReservesReviewToolsWhateverTheHumanInput(t *testing.T) {
+func TestTheStoreReservesSubmitReviewWhateverTheHumanInput(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	tools := map[role.ID]string{role.Developer: "request_review", role.Reviewer: "submit_review"}
+	const tool = "submit_review"
 	number := 9940
-	for _, roleID := range []role.ID{role.Developer, role.Reviewer} {
-		tool := tools[roleID]
+	for _, roleID := range []role.ID{role.Reviewer} {
 		t.Run(string(roleID)+"/pending", func(t *testing.T) {
 			number++
 			fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, number, roleID, "head")
@@ -42,7 +41,7 @@ func TestTheStoreReservesReviewToolsWhateverTheHumanInput(t *testing.T) {
 				t.Fatal(receipt, err)
 			}
 			if _, err := database.ReserveMutation(ctx, lease, store.MutationSpec{ToolName: tool, OperationID: "review", Request: json.RawMessage(`{"operation_id":"review"}`), ExternalService: "fixture", ExternalResourceID: "resource"}); err != nil {
-				t.Errorf("ReserveMutation(%s) with pending input = %v, want it reserved: the Store no longer gates review tools", tool, err)
+				t.Errorf("ReserveMutation(%s) with pending input = %v, want it reserved: the Store no longer gates submit_review", tool, err)
 			}
 		})
 		t.Run(string(roleID)+"/unassessed", func(t *testing.T) {
@@ -55,7 +54,7 @@ func TestTheStoreReservesReviewToolsWhateverTheHumanInput(t *testing.T) {
 			state.Prepare(lease.AgentParticipantID, lease.ID)
 			saveCollaborationState(t, pool, ctx, fixture.owner, state)
 			if _, err := database.ReserveMutation(ctx, lease, store.MutationSpec{ToolName: tool, OperationID: "review", Request: json.RawMessage(`{"operation_id":"review"}`), ExternalService: "fixture", ExternalResourceID: "resource"}); err != nil {
-				t.Errorf("ReserveMutation(%s) with delivered, unassessed input = %v, want it reserved: the Store no longer gates review tools", tool, err)
+				t.Errorf("ReserveMutation(%s) with delivered, unassessed input = %v, want it reserved: the Store no longer gates submit_review", tool, err)
 			}
 		})
 	}
