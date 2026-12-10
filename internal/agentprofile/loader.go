@@ -38,7 +38,6 @@ func NewLoader(source Source, policies role.PolicyCatalog, allowed ...string) *L
 type Snapshot struct {
 	commitSHA         string
 	catalog           Catalog
-	policies          role.PolicyCatalog
 	profiles          map[Name]Profile
 	turnConfiguration turnconfig.Configuration
 	environment       *repoenvironment.Definition
@@ -92,7 +91,7 @@ func (loader *Loader) Load(ctx context.Context, credential, owner, repository st
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return Snapshot{commitSHA: commitSHA, catalog: catalog, policies: loader.policies, profiles: profiles, turnConfiguration: turnConfiguration, environment: environment}, nil
+	return Snapshot{commitSHA: commitSHA, catalog: catalog, profiles: profiles, turnConfiguration: turnConfiguration, environment: environment}, nil
 }
 
 // TurnConfiguration strictly loads the repository Turn configuration at the
@@ -184,42 +183,15 @@ func (snapshot Snapshot) Profile(name Name) (Profile, bool) {
 	return profile, ok
 }
 
-// Select applies a selection policy to the complete discovered catalog.
-func (snapshot Snapshot) Select(selector Selector) (Selection, error) {
-	if selector == nil {
-		return Selection{}, ErrInvalidSelection
+// Profiles returns every Agent Profile of the snapshot in repository path
+// order.
+func (snapshot Snapshot) Profiles() []Profile {
+	identities := snapshot.catalog.Identities()
+	profiles := make([]Profile, 0, len(identities))
+	for _, identity := range identities {
+		profiles = append(profiles, snapshot.profiles[identity.Name])
 	}
-	return selector.Select(snapshot.catalog, snapshot.policies)
-}
-
-// SelectRole applies selection only to the Stage being prepared. Optional planning
-// configuration must not become a prerequisite for direct development.
-func (snapshot Snapshot) SelectRole(selector Selector, roleID role.ID) (Selection, error) {
-	if selector == nil {
-		return Selection{}, ErrInvalidSelection
-	}
-	policy, ok := snapshot.policies.Lookup(roleID)
-	if !ok {
-		return Selection{}, fmt.Errorf("%w: no policy for Role %s", ErrInvalidSelection, roleID)
-	}
-	identities := []Identity{}
-	for _, identity := range snapshot.catalog.Identities() {
-		if identity.Role == roleID {
-			identities = append(identities, identity)
-		}
-	}
-	if len(identities) == 0 {
-		return Selection{}, fmt.Errorf("%w: add a %s Agent Profile under .omnigrex/team/ before invoking this Role", ErrInvalidSelection, roleID)
-	}
-	catalog, err := NewCatalog(identities)
-	if err != nil {
-		return Selection{}, err
-	}
-	policies, err := role.NewPolicyCatalog([]role.ID{roleID}, []role.Policy{policy})
-	if err != nil {
-		return Selection{}, err
-	}
-	return selector.Select(catalog, policies)
+	return profiles
 }
 
 func validObjectID(value string) bool {
