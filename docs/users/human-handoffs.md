@@ -23,7 +23,9 @@ After you closed and reopened the Issue, `omnigrex:run` resumes a Work Item in H
 While the Issue is closed, `omnigrex:run` is removed with a comment that says the Issue is closed.
 The new Attempt does not accept answers to the questions of earlier Attempts, and an answer to them that no agent received yet is not delivered to it.
 `omnigrex:run` on any other Work Item that is not in Human Handoff is removed and does nothing.
-Labels, `/omnigrex` commands, reviews, and pushes that the Workflow subscribes to start nothing after a handoff unless the Workflow marks them `reactivates: true`; see [Workflow triggers](../reference/repository-configuration.md#workflow-triggers).
+Labels, `/omnigrex` commands, reviews, and pushes that the Workflow subscribes to start nothing after a handoff unless the Workflow lets them reactivate from `human_handoff`, with `reactivates: true` or `reactivates: [human_handoff]`; see [Workflow triggers](../reference/repository-configuration.md#workflow-triggers).
+A push that starts nothing still moves the pull request's head, and `omnigrex:run` resumes the work on that head.
+In the [development Workflow](../repository-owners/development-workflow.md), a push reactivates only a completed Work Item, so a push during a handoff waits for `omnigrex:run`.
 
 For ordinary agent questions, use [clarification](clarification.md), which preserves the current Workflow Attempt without `omnigrex:run`.
 A Human Handoff means autonomous progress has stopped and a person must resolve the reported condition.

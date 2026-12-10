@@ -18,6 +18,8 @@
 Default-branch configuration authority does not imply default-branch skills or tool installation during Change Proposal review.
 Unknown configuration is rejected rather than silently ignored.
 
+The legacy-equivalent template is this repository's [`.omnigrex/workflows/development.yaml`](../../.omnigrex/workflows/development.yaml) with its [`.omnigrex/github.yaml`](../../.omnigrex/github.yaml); [Adopt the development Workflow](../repository-owners/development-workflow.md) explains how to copy and change it.
+
 ## Agent Profiles
 
 | Field | Contract |
@@ -93,12 +95,14 @@ triggers:
     actor: maintain
   - github_pull_request_review: changes_requested
   - github_push: change_proposal
-    reactivates: true
+    reactivates: [completed]
 ```
 
 `actor` is the lowest repository role that may fire the trigger: `write`, the default, `maintain`, or `admin`.
 Omnigrex reads the actor's repository `role_name`, and a custom repository role counts only as the legacy permission GitHub reports for it, `read`, `write`, or `admin`.
 An event that an actor below the policy causes is ignored, and so is every event that a GitHub App, a bot, or Omnigrex itself causes, whatever the policy.
+`reactivates` names the finished Attempt states from which the trigger starts a new Attempt at its Stage, as [Resume and reactivation](#resume-and-reactivation) describes: a non-empty list of unique states, `completed` and `human_handoff`, or `true` for both.
+`false`, the default, reactivates from neither.
 `omnigrex_event` triggers take no modifier.
 
 A `github_label` trigger is edge-triggered: the addition fires it, never the label's presence.
@@ -151,15 +155,18 @@ A new Attempt also adopts the Change Proposal that the earlier work opened but n
 A Turn of a Work Item without a Change Proposal whose branch `omnigrex/issue-<number>` already exists, such as after its Pull Request was closed, works on that branch's head, and its prompt names the Pull Requests from it that were closed without being merged, so the agent can revert what should not be kept before it opens a new Change Proposal from the same branch.
 A resumed or reactivated Stage that takes the `change_proposal` input runs without it when the Work Item has no open Change Proposal and the Stage's Role can open one with `open_pr`; when the Role cannot, as a Reviewer cannot, the trigger starts nothing and Omnigrex explains on the Issue that no Change Proposal is open.
 Anywhere else `omnigrex:run` from such an actor is removed without effect, and from any other actor it is ignored.
-After the latest Attempt completed, moved to Human Handoff, or was cancelled by the Issue's closure, only a trigger marked `reactivates: true` fires, and it starts a new Attempt at its own Stage in the same way, a `github_checks` Stage on the trigger's revision; without the modifier it is ignored.
+After the latest Attempt completed, only a trigger whose `reactivates` names `completed` fires, and after it moved to Human Handoff, only a trigger whose `reactivates` names `human_handoff`.
+Such a trigger starts a new Attempt at its own Stage in the same way, a `github_checks` Stage on the trigger's revision; any other trigger is ignored.
+A push to a Work Item in Human Handoff that no trigger reactivates from `human_handoff` only moves the Change Proposal's head, and the resume with `omnigrex:run` works on the new head.
+After the Issue's closure cancelled the latest Attempt, a trigger that reactivates from either state fires.
 Such a trigger is matched on the Workflow Definition of the current default branch, the one the new Attempt would use, not on the ended Attempt's snapshot.
-When the default branch has no valid Definition of the Work Item's Workflow, a trigger that the ended Attempt's snapshot marks `reactivates: true` starts nothing: Omnigrex consumes its label and explains on the Issue why.
+When the default branch has no valid Definition of the Work Item's Workflow, a trigger that reactivates from the ended Attempt's state in that Attempt's snapshot starts nothing: Omnigrex consumes its label and explains on the Issue why.
 A review or push whose revision is no longer the Change Proposal's head starts no Attempt.
 A Work Item whose Issue was closed and then reopened is dormant, and three triggers start its next Attempt in the same way, each of which ends the dormancy:
 
 - adding the Workflow's binding label `omnigrex:workflow:<name>` again starts the Stage of `workflow.started`;
 - `omnigrex:run` resumes an Attempt in Human Handoff as above, and restarts an Attempt that the closure cancelled, which has no Handoff to resume, at the Stage of `workflow.started`;
-- a `reactivates: true` trigger starts its own Stage.
+- a trigger with `reactivates` starts its own Stage.
 
 While the Issue is closed, `omnigrex:run`, reactivating triggers, and the binding label start nothing: Omnigrex explains on the Issue that it is closed and removes `omnigrex:run` or the trigger label, and explains it once for the pushes and once for the reviews, however many of them arrive.
 The binding label stays on the Issue, so its comment says to reopen the Issue, then remove the label and add it again.

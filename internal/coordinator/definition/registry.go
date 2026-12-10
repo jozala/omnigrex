@@ -87,7 +87,7 @@ type triggerKind struct {
 	// value is the JSON Schema of the member's value, a string.
 	value func() map[string]any
 	// human marks a kind that a human's action on GitHub fires (V5): it
-	// takes the actor policy and the reactivates flag, and it never
+	// takes the actor policy and the reactivates states, and it never
 	// provides the event input, which only an emitted event is (Q17).
 	human bool
 	// providesChangeProposal marks a human kind whose occurrence carries
