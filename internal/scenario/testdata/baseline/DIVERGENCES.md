@@ -116,7 +116,8 @@ It affects `infra-retry-limit`.
 
 The legacy coordinator hands the Work Item to a human on the third changes-requested review, after the Developer addressed two, so `review-limit-exhausted-handoff` shows three review admissions and two fix admissions.
 The illustrative template of plan section 4 sets `max_activations_per_attempt: 3` on `review_fix`, which would admit a third fix instead of handing off.
-Parity therefore needs `review_fix` limited to 2 activations per attempt in the legacy-equivalent template, which F2 must set or justify.
+The legacy-equivalent template `.omnigrex/workflows/development.yaml` therefore sets `max_activations_per_attempt: 2` on `review_fix`, so it hands off on the third changes-requested review as the legacy coordinator does.
+A Definition with another `review_fix` budget differs from the legacy coordinator here.
 This is expected, because the budget is part of each Definition, while the Human Handoff and its admissions stay compared.
 It affects `review-limit-exhausted-handoff` and, in principle, `changes-requested-loop`.
 
