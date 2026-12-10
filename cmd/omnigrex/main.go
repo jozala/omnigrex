@@ -295,7 +295,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		defer subscription.Close()
 		runtimeCredentials, subscriptionAccess = subscription, subscription
 	}
-	toolCapabilities, err := productionCapabilities(githubProvider)
+	toolCapabilities, err := coordinator.Capabilities(githubProvider)
 	if err != nil {
 		return fmt.Errorf("compose MCP tools: %w", err)
 	}

@@ -87,7 +87,7 @@ No restore, downgrade, live volume replacement, or running-installation mutation
 
 ## CI evidence boundary
 
-`mise run test-microsandbox` runs the KVM-backed native integration, Pi protocol, Pi workflow (through a test-only coordinator), failure recovery, upgrade, and deployment gates.
+`mise run test-microsandbox` runs the KVM-backed native integration, Pi protocol, Pi workflow (through the configurable coordinator), failure recovery, upgrade, and deployment gates.
 `TestNativeCatalogLongevity` adds 16 VM creation/exec/completion/capture/flush/stop/removal cycles, 16 three-second idle gaps, 32 independent SDK processes sharing the catalog, durable cleanup replay and fencing, cross-process acknowledged-volume checks, live `PRAGMA integrity_check`, and deleted WAL/SHM mapping checks in the long-lived SDK process.
 Its output reports actual elapsed time and process participation, rather than presenting a test timeout as measured soak duration.
 `TestNativeCatalogUpgradeAndBackupRecovery` uses only disposable copies and reports migration/recovery assertions.
