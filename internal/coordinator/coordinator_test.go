@@ -868,8 +868,8 @@ func TestRegisterCapabilitiesFailsClosedOnAGrantThatIsNotTheRolePolicy(t *testin
 				t.Fatalf("Launch error = %v", err)
 			}
 			registration, err := intent.Hooks.RegisterCapabilities(time.Now().Add(time.Hour))
-			if err == nil {
-				t.Error("RegisterCapabilities() after the prerequisite conflict succeeded, want an error")
+			if !errors.Is(err, turnexecution.ErrRuntimeBinding) {
+				t.Errorf("RegisterCapabilities() after the prerequisite conflict error = %v, want ErrRuntimeBinding", err)
 			}
 			if h.gateway.Revoke(registration.Registration) {
 				t.Error("RegisterCapabilities() registered a grant that is not the Role Policy")

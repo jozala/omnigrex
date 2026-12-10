@@ -141,12 +141,13 @@ func answerInputs(admission scenario.Admission) int {
 // continued the wait. Development asks and waits; the maintainer answers
 // and steers before the continued Turn starts, so the continued Turn is
 // given both, and crashes before it assessed them. Its retry's prompt
-// delivers both, and the retry assesses them and declares published. A
-// target that admits the steering message before the wait continues, so
-// that the continuation's request carries it, does not reach the case.
+// delivers both, and the retry assesses them and declares published. It
+// runs on the memory target alone: the PostgreSQL target admits the
+// steering message before the wait continues, so the continuation's
+// request carries it and the case is not reached there.
 func TestARetryDeliversInputAdmittedBeforeItsContinuationPrepared(t *testing.T) {
-	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := deployedRun(t, target, workflowFile(clarifyingWorkflow), 1)
+	t.Run("memory", func(t *testing.T) {
+		run, maintainer, issue, read := deployedRun(t, readableTargets["memory"], workflowFile(clarifyingWorkflow), 1)
 		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, baseline.Question))
 		run.Script(baseline.Developer, scriptedagent.Crash())
 		run.Script(baseline.Developer,
@@ -164,11 +165,11 @@ func TestARetryDeliversInputAdmittedBeforeItsContinuationPrepared(t *testing.T) 
 		if len(turns) != 3 {
 			t.Fatalf("agent Turns = %d, want the asking Turn, the continued one, and its retry", len(turns))
 		}
-		if admissions := run.Effects().Admissions; len(admissions) > 1 && answerInputs(admissions[1]) != 1 {
-			// The steering message continued the wait with the answer, so
-			// the continuation's request carries it: the input is not
-			// admitted between the continuation and its Turn's Prepare.
-			t.Skipf("the continuation's request carries %d human inputs: this target admits the steering message before the wait continues", answerInputs(admissions[1]))
+		if admissions := run.Effects().Admissions; len(admissions) < 2 || answerInputs(admissions[1]) != 1 {
+			// The steering message must not continue the wait with the
+			// answer: it is admitted between the continuation and its
+			// Turn's Prepare.
+			t.Fatalf("admissions = %+v, want the continuation's request to carry the answer alone", admissions)
 		}
 		// The continued Turn is given the answer and the steering message.
 		wantRetryGivenTheRetriedTurnsInput(t, turns[1], turns[2], 2)
