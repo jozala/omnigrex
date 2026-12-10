@@ -74,6 +74,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -311,11 +312,18 @@ func TestTemplateGoldenRulesAreLive(t *testing.T) {
 	}
 }
 
-// The golden rules keep everything outside their classes: every mutation
-// other than an Omnigrex label change or Omnigrex comment, in order, with
-// the legacy start label as the binding label; every admission's Profile and
-// Role, in order; the Issue and Change Proposal headers without labels,
-// their reviews and non-Omnigrex comments; and the check runs.
+// The golden rules keep everything outside their classes. They may change
+// only: the legacy start label's consumption (entries 1 and 5, applied to
+// both sides here); the Stage names and the resumed Turn's Change Proposal
+// input of the admissions (entries 4 and 18); the state and wait labels on
+// the Change Proposal (entry 6); omnigrex:reviewing on the Issue (entry 9);
+// every Omnigrex comment but the Human Handoff comment on the Issue (entry
+// 11); and the order within each run of Omnigrex label changes and comments
+// (entry 6). So every other mutation stays, the Issue's other state and wait
+// labels and the Human Handoff comment among them; every admission's Profile
+// and Role; the Issue and Change Proposal headers with their labels but the
+// waived ones, their reviews and non-Omnigrex comments, and as many Omnigrex
+// comments on the Issue as it has Human Handoff comments; and the check runs.
 func TestTemplateGoldenRulesKeepEverythingOutsideTheirClasses(t *testing.T) {
 	for _, name := range baseline.Names {
 		raw := parseTranscript(t, baseline.Normalize(readGolden(t, name)))
@@ -324,34 +332,120 @@ func TestTemplateGoldenRulesKeepEverythingOutsideTheirClasses(t *testing.T) {
 		if got, want := outsideTheWaivedClasses(scoped), outsideTheWaivedClasses(raw); got != want {
 			t.Errorf("%s: the golden rules change lines outside their classes:\n%s\nwant:\n%s", name, got, want)
 		}
+		want := map[int]int{}
+		if handoffs := len(handoffComments(raw.mutations)); handoffs > 0 {
+			want[workItem] = handoffs
+		}
+		if got := projectedOmnigrexComments(scoped); !maps.Equal(got, want) {
+			t.Errorf("%s: the scoped golden projects Omnigrex comments %v, want only the Human Handoff comment on the Issue %v", name, got, want)
+		}
 	}
 }
 
 var (
 	admittedActor = regexp.MustCompile(`^(profile=\S+ role=\S+) stage=`)
-	headerLabels  = regexp.MustCompile(` labels=\[[^\]]*\]$`)
+	itemHeader    = regexp.MustCompile(`^  #(\d+) `)
 )
 
-func outsideTheWaivedClasses(parts transcriptParts) string {
-	var view strings.Builder
-	for _, entry := range parts.mutations {
-		if !isOmnigrexLabelChange(entry) && !isOmnigrexComment(entry) {
-			view.WriteString("mutation " + entry + "\n")
+// waivedLabelChange reports whether entry is an Omnigrex label change that a
+// golden rule may drop or move: a state or wait label on the Change Proposal
+// (entry 6) or omnigrex:reviewing on the Issue (entry 9).
+func waivedLabelChange(entry string) bool {
+	actor, _, path, _ := mutation(entry)
+	if !omnigrexApp.MatchString(actor) {
+		return false
+	}
+	if onItems(path, []int{pullRequest}) && slices.ContainsFunc(changeProposalStateLabels, func(label string) bool { return isLabelChange(entry, label) }) {
+		return true
+	}
+	return onItems(path, []int{workItem}) && isLabelChange(entry, reviewingLabel)
+}
+
+// handoffComments returns the indexes of the Human Handoff comments among
+// mutations: the first Omnigrex comment on the Issue at or after the start of
+// the run of Omnigrex label changes and comments in which an Omnigrex App
+// adds the Human Handoff label to the Issue, for each such addition. Within
+// a run the order is free (entry 6), so the comment may precede the label.
+func handoffComments(mutations []string) []int {
+	inRun := func(entry string) bool { return isOmnigrexLabelChange(entry) || isOmnigrexComment(entry) }
+	var comments []int
+	for index, entry := range mutations {
+		if !issueLabelChange(entry, "POST", needsHumanLabel) {
+			continue
+		}
+		start := index
+		for start > 0 && inRun(mutations[start-1]) {
+			start--
+		}
+		for next := start; next < len(mutations); next++ {
+			if _, _, path, _ := mutation(mutations[next]); isOmnigrexComment(mutations[next]) && onItems(path, []int{workItem}) {
+				if !slices.Contains(comments, next) {
+					comments = append(comments, next)
+				}
+				break
+			}
 		}
 	}
-	for _, entry := range parts.admissions {
-		view.WriteString("admission " + admittedActor.FindStringSubmatch(entry)[1] + "\n")
+	return comments
+}
+
+func outsideTheWaivedClasses(parts transcriptParts) string {
+	handoffs := handoffComments(parts.mutations)
+	var kept transcriptParts
+	for index, entry := range parts.mutations {
+		if waivedLabelChange(entry) || isOmnigrexComment(entry) && !slices.Contains(handoffs, index) {
+			continue
+		}
+		kept.mutations = append(kept.mutations, entry)
 	}
-	for _, line := range slices.Concat(parts.issues, parts.pulls) {
+	kept.issues, kept.pulls = slices.Clone(parts.issues), slices.Clone(parts.pulls)
+	dropProjectedLabels(&kept, []int{pullRequest}, changeProposalStateLabels...)
+	dropProjectedLabels(&kept, []int{workItem}, reviewingLabel)
+	view := parseTranscriptLines(canonicalRuns(kept))
+	for _, entry := range parts.admissions {
+		view = append(view, "admission "+admittedActor.FindStringSubmatch(entry)[1])
+	}
+	for _, line := range slices.Concat(kept.issues, kept.pulls) {
 		if match := projectedNote.FindStringSubmatch(line); match != nil && omnigrexApp.MatchString(match[1]) && match[2] == "omnigrex" {
 			continue
 		}
-		view.WriteString("projection " + headerLabels.ReplaceAllString(line, "") + "\n")
+		view = append(view, "projection "+line)
 	}
 	for _, line := range parts.checks {
-		view.WriteString("check " + line + "\n")
+		view = append(view, "check "+line)
 	}
-	return view.String()
+	return strings.Join(view, "\n") + "\n"
+}
+
+// parseTranscriptLines returns the numbered mutation entries of a rendered
+// transcript, without their numbers.
+func parseTranscriptLines(rendered []byte) []string {
+	var mutations []string
+	for _, line := range strings.Split(string(rendered), "\n") {
+		if line == "admissions:" {
+			break
+		}
+		if match := numberedEntry.FindStringSubmatch(line); match != nil {
+			mutations = append(mutations, "mutation "+match[1])
+		}
+	}
+	return mutations
+}
+
+// projectedOmnigrexComments counts the Omnigrex comments of each projected
+// Issue and Pull Request that has any.
+func projectedOmnigrexComments(parts transcriptParts) map[int]int {
+	counts := map[int]int{}
+	number := 0
+	for _, line := range slices.Concat(parts.issues, parts.pulls) {
+		if match := itemHeader.FindStringSubmatch(line); match != nil {
+			number, _ = strconv.Atoi(match[1])
+		}
+		if match := projectedNote.FindStringSubmatch(line); match != nil && omnigrexApp.MatchString(match[1]) && match[2] == "omnigrex" {
+			counts[number]++
+		}
+	}
+	return counts
 }
 
 // The Stage names of the scoped goldens: the template's Stages for each

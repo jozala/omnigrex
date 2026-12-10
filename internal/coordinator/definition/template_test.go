@@ -48,8 +48,8 @@ func TestLegacyEquivalentTemplateValidatesStrictlyAndAgainstThePublishedSchema(t
 
 // The template's Stages are the ones DIVERGENCES entry 4 names, bound to
 // this repository's Agent Profiles with the Roles their outcomes need, with
-// the legacy CI repair budget of three and the review-loop budget of two
-// fixes (DIVERGENCES entry 14).
+// the legacy CI repair budget of three, plan section 4's review budget of
+// three, and the review-loop budget of two fixes (DIVERGENCES entry 14).
 func TestLegacyEquivalentTemplateStagesProfilesAndBudgets(t *testing.T) {
 	parsed, err := definition.Parse(templatePath, repositoryFile(t, templatePath))
 	if err != nil {
@@ -63,7 +63,7 @@ func TestLegacyEquivalentTemplateStagesProfilesAndBudgets(t *testing.T) {
 		"development": {kind: "agent", profile: "developer", role: role.Developer},
 		"ci":          {kind: "github_checks"},
 		"ci_fix":      {kind: "agent", profile: "developer", role: role.Developer, budget: 3},
-		"review":      {kind: "agent", profile: "reviewer", role: role.Reviewer},
+		"review":      {kind: "agent", profile: "reviewer", role: role.Reviewer, budget: 3},
 		"review_fix":  {kind: "agent", profile: "developer", role: role.Developer, budget: 2},
 	} {
 		stage, ok := parsed.Stage(name)
