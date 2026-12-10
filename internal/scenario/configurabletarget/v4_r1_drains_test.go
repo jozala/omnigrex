@@ -21,7 +21,6 @@ import (
 	"github.com/jozala/omnigrex/internal/gitremote"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/role"
-	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
@@ -129,11 +128,6 @@ func (ports unusedPorts) ClaimResult(context.Context, turnexecution.ResultRoute,
 	return nil, false, errUnusedPort
 }
 
-func (ports unusedPorts) RecordProposedPublicationTip(context.Context, execution.Key, string, string) error {
-	ports.t.Error(errUnusedPort)
-	return errUnusedPort
-}
-
 // drainOption changes the configuration of a drain.
 type drainOption func(*coordinator.Config)
 
@@ -184,7 +178,7 @@ func newDrain(t *testing.T, run *scenario.Run, repositories repository.Repositor
 		DeveloperLogin: func(context.Context) (string, error) { return scenario.DeveloperApp + "[bot]", nil },
 		ReviewerLogin:  func(context.Context) (string, error) { return scenario.ReviewerApp + "[bot]", nil },
 		Deliveries:     ports, Sessions: ports, Turns: ports, Results: ports, Route: coordinator.ResultRoute,
-		Gateway: &mcp.Gateway{}, Publications: ports, RemoteBase: remote, Now: func() time.Time { return at },
+		Gateway: &mcp.Gateway{}, RemoteBase: remote, Now: func() time.Time { return at },
 	}
 	for _, option := range options {
 		option(&config)

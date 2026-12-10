@@ -7,6 +7,18 @@ import (
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 )
 
+// Capabilities is the MCP tool set that the gateway of the configurable
+// coordinator's Turns serves: the GitHub group of github and the
+// coordinator's own Tools. The built-in Role Policy grants no tool outside
+// it.
+func Capabilities(github *mcpgithub.Provider) ([]mcp.Capability, error) {
+	own, err := Tools(github)
+	if err != nil {
+		return nil, err
+	}
+	return append(github.Capabilities(), own...), nil
+}
+
 // Tools are the coordinator's own MCP tools beside the GitHub group of
 // github: complete_stage, through which every Turn declares its Stage
 // outcome (Q5), and the clarification group, through which a Stage asks a

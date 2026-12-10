@@ -344,7 +344,7 @@ The scenario driver is built in F0a and used by every slice.
   V7 also moves `default-branch-refresh`: its `long-idle` source Stage ends with an outcome of kind `done`, whose event activates the refresh Stage in the same Developer Participant and Session, and the review Stage follows.
   After V7 the configurable coordinator drives every Pi gate path; the test-only coordinator remains only as fixture plumbing of the gates (the MCP gateway composition, execution expiry, and the owner restart of the restart modes) until F2 deletes it.
   `internal/store/testdata/pi-gate-assertion-map.md` records which coordinator drives each path.
-  F2 deletes `internal/store/testcoordinator`.
+  F2 deletes `internal/store/testcoordinator` and re-homes that plumbing onto the production composition: the gates compose the MCP gateway from `coordinator.Capabilities`, which `cmd/omnigrex` serves, bind executions and mutation recoveries through `store.CoordinatorExecutions`, register only the coordinator's result route, expire an execution's leases with the store suite's own fixture, and restart by composing a fresh process that serves the same Work Item owner from the persisted repositories.
 - V5 extends webhook normalization in `internal/github/webhook/normalize.go` with `issue_comment` and `push`.
 - V1's Definition loader follows `internal/agentprofile/loader.go`.
 

@@ -87,11 +87,11 @@ No restore, downgrade, live volume replacement, or running-installation mutation
 
 ## CI evidence boundary
 
-`mise run test-microsandbox` runs the KVM-backed native integration, Pi protocol, Pi workflow (through a test-only coordinator), failure recovery, upgrade, and deployment gates.
+`mise run test-microsandbox` runs the KVM-backed native integration, Pi protocol, Pi workflow (through the configurable coordinator), failure recovery, upgrade, and deployment gates.
 `TestNativeCatalogLongevity` adds 16 VM creation/exec/completion/capture/flush/stop/removal cycles, 16 three-second idle gaps, 32 independent SDK processes sharing the catalog, durable cleanup replay and fencing, cross-process acknowledged-volume checks, live `PRAGMA integrity_check`, and deleted WAL/SHM mapping checks in the long-lived SDK process.
 Its output reports actual elapsed time and process participation, rather than presenting a test timeout as measured soak duration.
 `TestNativeCatalogUpgradeAndBackupRecovery` uses only disposable copies and reports migration/recovery assertions.
 `TestNativeCoordinatedReleasePayload` checks the actual CLI, firmware, loaded FFI hashes, local backend, explicit runtime paths, and patched-agent provenance.
-The Pi failure-recovery matrix also exercises acknowledged `publish_changes` and `request_review`, an injected unknown cleanup effect, recovery that delivers the recovered result once, and a later Turn without replaying publication; Reviewer admission and terminal-intent corroboration belonged to the legacy Workflow and are not available on this branch.
+The Pi failure-recovery matrix also exercises acknowledged `publish_changes` and `complete_stage`, an injected unknown cleanup effect, recovery that delivers the recovered result once, and the Reviewer Turn that the recorded outcome starts without replaying publication.
 These are bounded regressions, not a guarantee that every production concurrency schedule or outage is covered.
 Omnigrex agents run non-KVM checks locally and obtain native evidence from PR CI; guest `/dev/kvm` presence is not permission or proof of nested virtualization.

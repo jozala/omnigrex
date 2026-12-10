@@ -199,7 +199,7 @@ func newHarness(t *testing.T) *harness {
 		DeveloperLogin: login(developerBot), ReviewerLogin: login(reviewerBot),
 		Deliveries: h.deliveries,
 		Sessions:   h.sessions, Turns: h.turns, Results: noResults{}, Route: route, Gateway: h.gateway,
-		Publications: noPublications{}, RemoteBase: remote, Now: time.Now,
+		RemoteBase: remote, Now: time.Now,
 	}
 	h.coordinator, err = coordinator.New(h.config)
 	if err != nil {
@@ -500,11 +500,13 @@ func (noResults) ClaimResult(context.Context, turnexecution.ResultRoute, string,
 	return nil, false, nil
 }
 
-type noPublications struct{}
+// fakePorts are a live execution's platform ports, which accept every
+// proposed publication tip.
+type fakePorts struct{ authority execution.TurnAuthority }
 
-func (noPublications) RecordProposedPublicationTip(context.Context, execution.Key, string, string) error {
-	return nil
-}
+func (ports fakePorts) Authority() execution.TurnAuthority { return ports.authority }
+
+func (fakePorts) RecordProposedPublicationTip(context.Context, string, string) error { return nil }
 
 // fakeLedger is a live execution's ledger whose authority always validates.
 type fakeLedger struct{ authority execution.TurnAuthority }
@@ -531,8 +533,9 @@ func (h *harness) claimed(request turnexecution.TurnRequest) coordinator.Claimed
 		AssignmentID: participant, AgentSessionID: request.SessionID, AgentTurnID: "turn-" + request.ID,
 		ExecutionEpoch: 1, RuntimeProfileName: "scripted", RuntimeProfileVersion: "1",
 	}
+	authority := execution.TurnAuthority{Key: key, ControlRevision: 1}
 	return coordinator.ClaimedTurn{
-		Request: request, Key: key, Ledger: fakeLedger{authority: execution.TurnAuthority{Key: key, ControlRevision: 1}},
+		Request: request, Key: key, Ledger: fakeLedger{authority: authority}, Ports: fakePorts{authority: authority},
 		Session: func(context.Context) (session.Record, error) {
 			return session.Record{ID: request.SessionID, ParticipantID: participant}, nil
 		},

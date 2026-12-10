@@ -9,7 +9,7 @@ import (
 )
 
 func admission(source string) collaboration.Admission {
-	return collaboration.Admission{Active: true, Authorized: true, ParticipantID: "developer", Actor: collaboration.Actor{ID: "maintainer", Name: "M"}, Source: collaboration.Source{Channel: "fixture", ID: source}, At: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
+	return collaboration.Admission{Active: true, ParticipantID: "developer", Actor: collaboration.Actor{ID: "maintainer", Name: "M"}, Source: collaboration.Source{Channel: "fixture", ID: source}, At: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
 }
 func TestTwoRoundsRetainPartialConflictingAndAmendedInput(t *testing.T) {
 	for _, participant := range []string{"developer", "reviewer"} {
@@ -70,13 +70,13 @@ func TestTwoRoundsRetainPartialConflictingAndAmendedInput(t *testing.T) {
 func TestAdmissionFencesAndDuplicateSources(t *testing.T) {
 	var s collaboration.State
 	a := admission("ordinary")
-	a.Authorized = false
+	a.Active = false
 	if r := s.Accept("A1", collaboration.Command{Kind: "steer", Body: "Direction"}, a); r.ResponseID != "" {
-		t.Fatal("unauthorized accepted")
+		t.Fatal("input accepted while the Work Item admits none")
 	}
-	a.Authorized = true
+	a.Active = true
 	if r := s.Accept("A2", collaboration.Command{Kind: "steer", Body: "Changed edited text"}, a); r.ResponseID != "" || len(s.Inputs) != 0 {
-		t.Fatal("source replay gained authority")
+		t.Fatal("source replay gained admission")
 	}
 	for _, active := range []bool{false, true} {
 		a.Source.ID = "new"

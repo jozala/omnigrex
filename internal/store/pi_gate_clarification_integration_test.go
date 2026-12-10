@@ -50,7 +50,6 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/store/testcoordinator"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
@@ -215,7 +214,7 @@ func (f *piWorkflowFixture) testClarificationRestart(t *testing.T, agentProfile 
 	if err = launched.claim.Turn.CloseMutationAdmissionWithPromptEvidence(f.ctx, "completed", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := testcoordinator.ExpireExecution(f.ctx, f.pool(t), launched.key()); err != nil {
+	if err := expireCoordinatorExecution(f.ctx, f.pool(t), launched.key()); err != nil {
 		t.Fatal(err)
 	}
 	_ = launched.handle.AgentConnection().Close()
@@ -276,10 +275,53 @@ func (f *piWorkflowFixture) testClarificationRestart(t *testing.T, agentProfile 
 	t.Logf("%s: recovered published clarification waits without retry or Runtime Process; only the human reply schedules retained-Session continuation", agentProfile)
 }
 
-// applications routes claimed executions to the coordinator of their owner,
-// as the execution worker's TurnSource does.
-func (f *piWorkflowFixture) applications() piGateApplications {
-	return piGateApplications{test: f.coordinator, configurable: store.CoordinatorExecutions{Coordinator: f.configurable}}
+// applications binds claimed executions and their mutation recoveries to
+// the configurable coordinator through the production binding
+// store.CoordinatorExecutions, as cmd/omnigrex composes it. It only
+// observes, without changing, the MCP registration issued to each launched
+// Turn, so that requireSecretFreeHistory checks every issued bearer token,
+// including one its agent never presented.
+func (f *piWorkflowFixture) applications() observedExecutions {
+	return observedExecutions{CoordinatorExecutions: store.CoordinatorExecutions{Coordinator: f.configurable}, bearers: &f.bearers}
+}
+
+// observedExecutions is the production binding with its launched Turns'
+// registrations observed.
+type observedExecutions struct {
+	store.CoordinatorExecutions
+	bearers *observedBearers
+}
+
+func (executions observedExecutions) Bind(claimed store.TurnExecution) (turnexecution.TurnApplication, error) {
+	application, err := executions.CoordinatorExecutions.Bind(claimed)
+	if err != nil || application == nil {
+		return application, err
+	}
+	return observedApplication{TurnApplication: application, bearers: executions.bearers}, nil
+}
+
+type observedApplication struct {
+	turnexecution.TurnApplication
+	bearers *observedBearers
+}
+
+func (application observedApplication) Launch(ctx context.Context) (turnexecution.LaunchIntent, error) {
+	intent, err := application.TurnApplication.Launch(ctx)
+	if intent.Hooks != nil {
+		intent.Hooks = observedHooks{LaunchHooks: intent.Hooks, bearers: application.bearers}
+	}
+	return intent, err
+}
+
+type observedHooks struct {
+	turnexecution.LaunchHooks
+	bearers *observedBearers
+}
+
+func (hooks observedHooks) RegisterCapabilities(expiresAt time.Time) (turnexecution.CapabilityRegistration, error) {
+	registration, err := hooks.LaunchHooks.RegisterCapabilities(expiresAt)
+	hooks.bearers.issue(registration.Registration)
+	return registration, err
 }
 
 // launchRequested claims the configurable coordinator's requested Turn
@@ -377,7 +419,7 @@ func (f *piWorkflowFixture) requestedTurn(t *testing.T, agentProfile string) piG
 		t.Fatalf("Work Item %s has no %s Participant: %+v", item.ID, requested.Profile, item.Participants)
 	}
 	turn := piGateTurn{
-		participant: testcoordinator.Participant{ID: participant.ID, SessionID: participant.SessionID, Profile: participant.Profile, Role: requested.Role},
+		participant: piGateParticipant{ID: participant.ID, SessionID: participant.SessionID, Profile: participant.Profile, Role: requested.Role},
 		turnID:      turnID, route: coordinator.ResultRoute, workItem: item.ID,
 	}
 	f.taken = append(f.taken, turnID)
@@ -494,10 +536,10 @@ func (f *piWorkflowFixture) answer(t *testing.T, reference, body string) int64 {
 		"installation": map[string]any{"id": 77},
 		"sender":       map[string]any{"id": piGateMaintainerID, "login": piGateMaintainer},
 		"repository":   map[string]any{"id": piGateRepository, "name": "repo", "owner": map[string]any{"login": "owner"}},
-		"issue":        map[string]any{"id": f.repository.IssueID, "number": f.repository.IssueNumber, "state": "open", "title": "Scoped controlled Work Item"},
+		"issue":        map[string]any{"id": f.issue.ID, "number": f.issue.Number, "state": "open", "title": "Scoped controlled Work Item"},
 		"comment": map[string]any{
 			"id": comment, "body": "/omnigrex answer " + reference + "\n" + body,
-			"html_url":   fmt.Sprintf("https://github.com/owner/repo/issues/%d#issuecomment-%d", f.repository.IssueNumber, comment),
+			"html_url":   fmt.Sprintf("https://github.com/owner/repo/issues/%d#issuecomment-%d", f.issue.Number, comment),
 			"created_at": time.Now().UTC().Format(time.RFC3339),
 			"user":       map[string]any{"id": piGateMaintainerID, "login": piGateMaintainer, "type": "User"},
 		},

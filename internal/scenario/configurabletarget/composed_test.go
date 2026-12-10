@@ -25,7 +25,6 @@ import (
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/gitremote"
 	"github.com/jozala/omnigrex/internal/role"
-	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
@@ -103,8 +102,7 @@ func (composed *composition) compose(ports memorytarget.Ports, catalog role.Poli
 	sessions := &composedSessions{ports: ports, provisioned: map[string]string{}}
 	adapter, err := configurabletarget.NewAdapter(configurabletarget.Platform{
 		Repositories: composed.repositories, Inbox: inbox, Sessions: sessions, Turns: turns, Results: ports.Results,
-		Route: coordinator.ResultRoute, Gateway: ports.Gateway, GitHub: ports.GitHub, Credential: ports.Credential,
-		Publications: publicationTips{}, Now: ports.Now,
+		Route: coordinator.ResultRoute, Gateway: ports.Gateway, GitHub: ports.GitHub, Credential: ports.Credential, Now: ports.Now,
 	}, &configurabletarget.Intake{})
 	if err != nil {
 		return nil, err
@@ -121,7 +119,7 @@ func (composed *composition) compose(ports memorytarget.Ports, catalog role.Poli
 		DeveloperLogin: func(context.Context) (string, error) { return developerBot, nil },
 		ReviewerLogin:  func(context.Context) (string, error) { return reviewerBot, nil },
 		Deliveries:     inbox, Sessions: sessions, Turns: turns, Results: ports.Results, Route: coordinator.ResultRoute,
-		Gateway: ports.Gateway, Publications: publicationTips{}, RemoteBase: remote, Now: ports.Now,
+		Gateway: ports.Gateway, RemoteBase: remote, Now: ports.Now,
 		// The retention duration of a Retention that a test configures.
 		ParticipantRetention: 7 * 24 * time.Hour,
 	}
@@ -312,13 +310,5 @@ func (sessions *composedSessions) ProvisionSession(_ context.Context, session co
 		return err
 	}
 	sessions.provisioned[session.Session] = session.Participant
-	return nil
-}
-
-// publicationTips accepts every proposed publication tip: the memory target
-// keeps no publication recovery state.
-type publicationTips struct{}
-
-func (publicationTips) RecordProposedPublicationTip(context.Context, execution.Key, string, string) error {
 	return nil
 }

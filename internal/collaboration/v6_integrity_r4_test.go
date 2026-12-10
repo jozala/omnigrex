@@ -34,7 +34,7 @@ var queuedUntilNextRun = regexp.MustCompile(`queued as A\d+ for the agent it add
 // whose input is refused, as the bindings route it.
 func refusedAdmission(running, refused string, source int) collaboration.Admission {
 	return collaboration.Admission{
-		Active: true, Authorized: true, ParticipantID: running, Refusal: refused, Routed: true,
+		Active: true, ParticipantID: running, Refusal: refused, Routed: true,
 		Actor: collaboration.Actor{ID: "alice"}, Source: collaboration.Source{Channel: "github_issue_comment", ID: fmt.Sprint(source)}, At: time.Now(),
 	}
 }

@@ -32,7 +32,7 @@ const storeBoundaryModule = "github.com/jozala/omnigrex/"
 // storeBoundaryBindings are the package trees, relative to the module path,
 // that may reach internal/store, with the reason each one may.
 var storeBoundaryBindings = map[string]string{
-	"internal/store": "the PostgreSQL bindings themselves, their migrations, PostgreSQL test support, and the test-only coordinator of the Pi gates",
+	"internal/store": "the PostgreSQL bindings themselves, their migrations, and PostgreSQL test support",
 	"cmd/omnigrex":   "the composition root wires the PostgreSQL bindings to the surviving ports",
 	"internal/scenario/postgrestarget": "scenario test support: the configurable coordinator composed on the PostgreSQL bindings as cmd/omnigrex composes it, " +
 		"so V1's scenarios run on PostgreSQL",
@@ -133,7 +133,6 @@ func TestStoreBoundaryClassifiesBindingsAndSurvivors(t *testing.T) {
 	}{
 		{"internal/store", true},
 		{"internal/store/migrations", true},
-		{"internal/store/testcoordinator", true},
 		{"cmd/omnigrex", true},
 		{"internal/scenario/postgrestarget", true},
 		{"internal/scenario/configurabletarget", false},

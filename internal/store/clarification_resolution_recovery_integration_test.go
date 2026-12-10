@@ -54,7 +54,7 @@ func TestClarificationResolutionRecoveryRequiresThisOperationsEffect(t *testing.
 				if err := state.Publish("R1", collaboration.Source{Channel: "fixture", ID: "publication"}); err != nil {
 					t.Fatal(err)
 				}
-				a := collaboration.Admission{Active: true, Authorized: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "answer"}, At: time.Now()}
+				a := collaboration.Admission{Active: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "answer"}, At: time.Now()}
 				if receipt := state.Accept("A1", collaboration.Command{Kind: "answer", Target: "R1", Body: "Keep"}, a); receipt.ResponseID != "A1" {
 					t.Fatal(receipt)
 				}

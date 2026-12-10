@@ -86,7 +86,7 @@ func TestAHandoffClosesTheOpenWaitOfItsActivation(t *testing.T) {
 	}
 
 	receipt, err := h.config.Repositories.Collaboration.AdmitHumanInput(ctx, webhook.HumanInput{
-		WorkItemID: item.ID, Command: collaboration.Command{Kind: "answer", Target: "R1", Body: "Use English."}, Authorized: true, At: time.Now(),
+		WorkItemID: item.ID, Command: collaboration.Command{Kind: "answer", Target: "R1", Body: "Use English."}, At: time.Now(),
 		Actor: collaboration.Actor{ID: "alice", Name: "alice"}, Source: collaboration.Source{Channel: "github_issue_comment", ID: "4101"},
 	})
 	if err != nil || receipt.ResponseID != "" || receipt.ID != "" {

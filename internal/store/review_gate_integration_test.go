@@ -37,7 +37,7 @@ func TestTheStoreReservesReviewToolsWhateverTheHumanInput(t *testing.T) {
 		t.Run(string(roleID)+"/pending", func(t *testing.T) {
 			number++
 			fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, number, roleID, "head")
-			receipt, err := database.AdmitHumanInput(ctx, webhook.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Consider compatibility first."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "during-turn"}, Authorized: true, At: time.Now()})
+			receipt, err := database.AdmitHumanInput(ctx, webhook.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Consider compatibility first."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "during-turn"}, At: time.Now()})
 			if err != nil || receipt.ResponseID == "" {
 				t.Fatal(receipt, err)
 			}
@@ -49,7 +49,7 @@ func TestTheStoreReservesReviewToolsWhateverTheHumanInput(t *testing.T) {
 			number++
 			fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, number, roleID, "head")
 			state := collaboration.State{}
-			if admitted := state.Accept("delivered-input", collaboration.Command{Kind: "steer", Body: "Reconsider the retention decision."}, collaboration.Admission{Active: true, Authorized: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "delivered"}, At: time.Now()}); admitted.ResponseID == "" {
+			if admitted := state.Accept("delivered-input", collaboration.Command{Kind: "steer", Body: "Reconsider the retention decision."}, collaboration.Admission{Active: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "delivered"}, At: time.Now()}); admitted.ResponseID == "" {
 				t.Fatal(admitted)
 			}
 			state.Prepare(lease.AgentParticipantID, lease.ID)
