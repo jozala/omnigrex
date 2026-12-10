@@ -8,9 +8,7 @@ package coordinator_test
 //
 // The core is every package under internal/coordinator. The check parses
 // every production (non-test) Go file of the tree, whatever its build
-// constraints, so no build tag or platform variant hides an import. The
-// agents' MCP tool groups are outside this boundary (plan section 3.14) and
-// are not checked here.
+// constraints, so no build tag or platform variant hides an import.
 
 import (
 	"go/parser"
@@ -25,8 +23,11 @@ import (
 const module = "github.com/jozala/omnigrex/"
 
 // providerFamilies are the package families the core never imports: the
-// GitHub integration and every integration provider.
-var providerFamilies = []string{module + "internal/github", module + "internal/provider"}
+// GitHub integration, the GitHub MCP capability provider, and every
+// integration provider. The agents' GitHub MCP tools keep their GitHub
+// vocabulary (plan section 3.14), but the core does not depend on them: their
+// composition lives behind the provider or neutral MCP contracts.
+var providerFamilies = []string{module + "internal/github", module + "internal/mcp/github", module + "internal/provider"}
 
 func inFamily(path, family string) bool {
 	return path == family || strings.HasPrefix(path, family+"/")
