@@ -24,15 +24,69 @@ const (
 	memberReactivates = "reactivates"
 )
 
+// The finished Attempt states that a human trigger's reactivates may name
+// (Q12, decision E4 of F2a).
+const (
+	ReactivationCompleted    = "completed"
+	ReactivationHumanHandoff = "human_handoff"
+)
+
+// Reactivation is the set of finished Attempt states from which a human
+// trigger starts a new Attempt at its Stage (Q12): reactivates: true is
+// both, a list names some, and false or no member names none. A push during
+// Human Handoff that should only track the head (decision 0022) belongs to a
+// trigger whose Reactivation is Completed alone.
+type Reactivation struct {
+	Completed    bool
+	HumanHandoff bool
+}
+
+// Any reports whether the trigger reactivates from some finished state.
+func (reactivation Reactivation) Any() bool {
+	return reactivation.Completed || reactivation.HumanHandoff
+}
+
+// decodeReactivation reads a structurally valid reactivates member: a
+// boolean, or a non-empty list of unique states.
+func decodeReactivation(member any) Reactivation {
+	if all, ok := member.(bool); ok {
+		return Reactivation{Completed: all, HumanHandoff: all}
+	}
+	var reactivation Reactivation
+	for _, state := range member.([]any) {
+		switch state {
+		case ReactivationCompleted:
+			reactivation.Completed = true
+		case ReactivationHumanHandoff:
+			reactivation.HumanHandoff = true
+		}
+	}
+	return reactivation
+}
+
+// encode returns the canonical reactivates member (Q8): a boolean when it
+// names both states or none, and otherwise the list of its one state, so
+// reactivates: true and a list of both states are one Definition.
+func (reactivation Reactivation) encode() any {
+	switch {
+	case reactivation.Completed == reactivation.HumanHandoff:
+		return reactivation.Completed
+	case reactivation.Completed:
+		return []any{ReactivationCompleted}
+	default:
+		return []any{ReactivationHumanHandoff}
+	}
+}
+
 // Trigger is one trigger of a Stage, in Definition order: its kind, its
 // value (the event, label, command name, review state, or push target), its
-// actor policy (write, maintain, or admin; "" for omnigrex_event), and
-// whether it reactivates (Q12, Q16).
+// actor policy (write, maintain, or admin; "" for omnigrex_event), and the
+// finished Attempt states it reactivates from (Q12, Q16).
 type Trigger struct {
 	Kind        string
 	Value       string
 	Actor       string
-	Reactivates bool
+	Reactivates Reactivation
 }
 
 // stageTrigger is one decoded trigger of a Stage. modified marks a trigger
@@ -41,7 +95,7 @@ type stageTrigger struct {
 	kind        string
 	value       string
 	actor       string
-	reactivates bool
+	reactivates Reactivation
 	modified    bool
 }
 
@@ -55,7 +109,7 @@ func decodeTrigger(members map[string]any) stageTrigger {
 		case memberActor:
 			trigger.actor, trigger.modified = member.(string), true
 		case memberReactivates:
-			trigger.reactivates, trigger.modified = member.(bool), true
+			trigger.reactivates, trigger.modified = decodeReactivation(member), true
 		default:
 			trigger.kind, trigger.value = name, member.(string)
 		}
@@ -71,7 +125,7 @@ func decodeTrigger(members map[string]any) stageTrigger {
 func (trigger stageTrigger) encode() map[string]any {
 	encoded := map[string]any{trigger.kind: trigger.value}
 	if triggerKinds[trigger.kind].human {
-		encoded[memberActor], encoded[memberReactivates] = trigger.actor, trigger.reactivates
+		encoded[memberActor], encoded[memberReactivates] = trigger.actor, trigger.reactivates.encode()
 	}
 	return encoded
 }
@@ -98,8 +152,15 @@ func triggerSchema() map[string]any {
 			"type":        "string", "enum": []any{ActorWrite, ActorMaintain, ActorAdmin},
 		},
 		memberReactivates: map[string]any{
-			"description": "Whether the human trigger starts a new Attempt at its Stage while the Work Item is in Human Handoff or COMPLETED (Q12); false without it.",
-			"type":        "boolean",
+			"description": "The finished Attempt states from which the human trigger starts a new Attempt at its Stage (Q12): true for both, a list of some, false without it.",
+			"oneOf": []any{
+				map[string]any{"description": "Whether the trigger reactivates from both completed and human_handoff.", "type": "boolean"},
+				map[string]any{
+					"description": "The states the trigger reactivates from.",
+					"type":        "array", "minItems": 1, "uniqueItems": true,
+					"items": map[string]any{"type": "string", "enum": []any{ReactivationCompleted, ReactivationHumanHandoff}},
+				},
+			},
 		},
 	}
 	var alternatives []any

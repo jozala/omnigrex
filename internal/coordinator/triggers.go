@@ -445,9 +445,10 @@ type subscribed struct {
 
 // subscription matches a human trigger occurrence of kind with value on the
 // Work Item's Definition (V5 r1 D10): an ACTIVE Attempt's own snapshot; for
-// a finished Attempt, in Human Handoff or COMPLETED, the Definition of the
-// Work Item's Workflow at the current default branch, the one a new Attempt
-// would snapshot, whose trigger must reactivate. When the default branch's
+// a finished Attempt, in Human Handoff, COMPLETED, or CANCELLED, the
+// Definition of the Work Item's Workflow at the current default branch, the
+// one a new Attempt would snapshot, whose trigger must reactivate from the
+// Attempt's state. When the default branch's
 // Definitions do not load, or no longer define the Workflow, the
 // occurrence is matched on the finished Attempt's snapshot instead: a
 // reactivating trigger there is refused with the reason (V5 r2, D10 nit),
@@ -479,7 +480,7 @@ func (coordinator *Coordinator) subscription(ctx context.Context, credential str
 			fmt.Sprintf("the default branch at %s defines no Workflow `%s` under %s.", set.CommitSHA(), item.Workflow, definition.Directory))
 	}
 	stage, trigger, found := loaded.Triggered(kind, value)
-	if !found || !trigger.Reactivates {
+	if !found || !reactivatesFrom(trigger, latest.State) {
 		return subscribed{}, false, nil
 	}
 	return subscribed{definition: loaded, stage: stage, trigger: trigger, set: &set}, true, nil
@@ -495,10 +496,27 @@ func (coordinator *Coordinator) refusedSubscription(ctx context.Context, latest 
 		return subscribed{}, false, err
 	}
 	stage, trigger, found := restored.Triggered(kind, value)
-	if !found || !trigger.Reactivates {
+	if !found || !reactivatesFrom(trigger, latest.State) {
 		return subscribed{}, false, nil
 	}
 	return subscribed{definition: restored, stage: stage, trigger: trigger, refused: reason}, true, nil
+}
+
+// reactivatesFrom reports whether trigger starts a new Attempt after an
+// Attempt that ended in state (Q12, decision E4 of F2a): after COMPLETED or
+// Human Handoff when it names that state, and after the closure of the
+// Issue cancelled the Attempt when it names any, since the dormant Work
+// Item waits for a human to start it in any of these ways (V7 r2 M6).
+func reactivatesFrom(trigger definition.Trigger, state repository.AttemptState) bool {
+	switch state {
+	case repository.AttemptCompleted:
+		return trigger.Reactivates.Completed
+	case repository.AttemptHumanHandoff:
+		return trigger.Reactivates.HumanHandoff
+	case repository.AttemptCancelled:
+		return trigger.Reactivates.Any()
+	}
+	return false
 }
 
 // actorHas reports whether the event's actor has at least the repository

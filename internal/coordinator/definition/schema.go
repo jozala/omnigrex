@@ -2,6 +2,7 @@ package definition
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math/big"
@@ -145,43 +146,59 @@ func evaluateKeyword(root, schema map[string]any, keyword string, value any, at 
 		name, local := strings.CutPrefix(reference, "#/$defs/")
 		target, found := root["$defs"].(map[string]any)[name].(map[string]any)
 		if !local || !found {
-			return fmt.Errorf("%s: unresolvable schema reference %s", location(at), reference)
+			return violated(at, "unresolvable schema reference %s", reference)
 		}
 		return evaluate(root, target, value, at)
 	case "type":
 		if !hasType(value, schema["type"].(string)) {
-			return fmt.Errorf("%s: must be of type %s", location(at), schema["type"])
+			return violated(at, "must be of type %s", schema["type"])
 		}
 	case "const":
 		if !sameJSON(schema["const"], value) {
-			return fmt.Errorf("%s: must be %v", location(at), schema["const"])
+			return violated(at, "must be %v", schema["const"])
 		}
 	case "enum":
 		if !slices.ContainsFunc(schema["enum"].([]any), func(member any) bool { return sameJSON(member, value) }) {
-			return fmt.Errorf("%s: must be one of %v", location(at), schema["enum"])
+			return violated(at, "must be one of %v", schema["enum"])
 		}
 	case "oneOf":
+		alternatives := schema["oneOf"].([]any)
 		matched := 0
-		var first error
-		for _, alternative := range schema["oneOf"].([]any) {
-			err := evaluate(root, alternative.(map[string]any), value, at)
+		var closest error
+		closestAgreement := 0
+		var types []string
+		for _, alternative := range alternatives {
+			resolved := resolve(root, alternative.(map[string]any))
+			err := evaluate(root, resolved, value, at)
 			if err == nil {
 				matched++
-			} else if first == nil {
-				first = err
+				continue
+			}
+			if kind, typed := resolved["type"].(string); typed && !hasType(value, kind) && !slices.Contains(types, kind) {
+				types = append(types, kind)
+			}
+			// The alternative that matched the deepest part of the value,
+			// and then the one that agrees with more of it, explains the
+			// failure best: the github_checks alternative of a Stage with
+			// kind: github_checks, or the list alternative of a list.
+			if agreement := agreement(resolved, value); closest == nil || depth(err) > depth(closest) || depth(err) == depth(closest) && agreement > closestAgreement {
+				closest, closestAgreement = err, agreement
 			}
 		}
-		if matched == 0 && first != nil {
-			return first
+		if matched == 0 && len(types) == len(alternatives) {
+			return violated(at, "must be of type %s", strings.Join(types, " or "))
+		}
+		if matched == 0 && closest != nil {
+			return closest
 		}
 		if matched != 1 {
-			return fmt.Errorf("%s: matches %d alternatives, want exactly one", location(at), matched)
+			return violated(at, "matches %d alternatives, want exactly one", matched)
 		}
 	case "required":
 		if object, ok := value.(map[string]any); ok {
 			for _, name := range schema["required"].([]any) {
 				if _, present := object[name.(string)]; !present {
-					return fmt.Errorf("%s: missing required member %s", location(at), name)
+					return violated(at, "missing required member %s", name)
 				}
 			}
 		}
@@ -189,14 +206,14 @@ func evaluateKeyword(root, schema map[string]any, keyword string, value any, at 
 		if object, ok := value.(map[string]any); ok {
 			for _, name := range slices.Sorted(maps.Keys(object)) {
 				if err := evaluate(root, schema["propertyNames"].(map[string]any), name, at); err != nil {
-					return fmt.Errorf("%s: invalid name %q: %w", location(at), name, err)
+					return violated(at, "invalid name %q: %w", name, err)
 				}
 			}
 		}
 	case "minProperties", "maxProperties":
 		if object, ok := value.(map[string]any); ok {
 			if limit := schema[keyword].(int); keyword == "minProperties" && len(object) < limit || keyword == "maxProperties" && len(object) > limit {
-				return fmt.Errorf("%s: must have %s %d members", location(at), strings.TrimSuffix(keyword, "Properties"), limit)
+				return violated(at, "must have %s %d members", strings.TrimSuffix(keyword, "Properties"), limit)
 			}
 		}
 	case "items":
@@ -210,7 +227,7 @@ func evaluateKeyword(root, schema map[string]any, keyword string, value any, at 
 	case "minItems", "maxItems":
 		if array, ok := value.([]any); ok {
 			if limit := schema[keyword].(int); keyword == "minItems" && len(array) < limit || keyword == "maxItems" && len(array) > limit {
-				return fmt.Errorf("%s: must have %s %d items", location(at), strings.TrimSuffix(keyword, "Items"), limit)
+				return violated(at, "must have %s %d items", strings.TrimSuffix(keyword, "Items"), limit)
 			}
 		}
 	case "uniqueItems":
@@ -218,7 +235,7 @@ func evaluateKeyword(root, schema map[string]any, keyword string, value any, at 
 			for i := range array {
 				for j := i + 1; j < len(array); j++ {
 					if sameJSON(array[i], array[j]) {
-						return fmt.Errorf("%s: duplicate item %v", location(at), array[i])
+						return violated(at, "duplicate item %v", array[i])
 					}
 				}
 			}
@@ -227,7 +244,7 @@ func evaluateKeyword(root, schema map[string]any, keyword string, value any, at 
 		if text, ok := value.(string); ok {
 			length := utf8.RuneCountInString(text)
 			if limit := schema[keyword].(int); keyword == "minLength" && length < limit || keyword == "maxLength" && length > limit {
-				return fmt.Errorf("%s: must be at %s %d characters", location(at), map[string]string{"minLength": "least", "maxLength": "most"}[keyword], limit)
+				return violated(at, "must be at %s %d characters", map[string]string{"minLength": "least", "maxLength": "most"}[keyword], limit)
 			}
 		}
 	case "minimum", "maximum":
@@ -235,15 +252,15 @@ func evaluateKeyword(root, schema map[string]any, keyword string, value any, at 
 			rational, valid := new(big.Rat).SetString(number.String())
 			limit := big.NewRat(int64(schema[keyword].(int)), 1)
 			if !valid || keyword == "minimum" && rational.Cmp(limit) < 0 || keyword == "maximum" && rational.Cmp(limit) > 0 {
-				return fmt.Errorf("%s: must be at %s %d", location(at), map[string]string{"minimum": "least", "maximum": "most"}[keyword], schema[keyword])
+				return violated(at, "must be at %s %d", map[string]string{"minimum": "least", "maximum": "most"}[keyword], schema[keyword])
 			}
 		}
 	case "pattern":
 		if text, ok := value.(string); ok && !regexp.MustCompile(schema["pattern"].(string)).MatchString(text) {
-			return fmt.Errorf("%s: %q does not match %s", location(at), text, schema["pattern"])
+			return violated(at, "%q does not match %s", text, schema["pattern"])
 		}
 	default:
-		return fmt.Errorf("%s: unsupported schema keyword %s", location(at), keyword)
+		return violated(at, "unsupported schema keyword %s", keyword)
 	}
 	return nil
 }
@@ -266,7 +283,7 @@ func evaluateMembers(root, schema map[string]any, value any, at string) error {
 		switch additional := schema["additionalProperties"].(type) {
 		case bool:
 			if !additional {
-				return fmt.Errorf("%s: unknown member %s", location(at), name)
+				return violated(at, "unknown member %s", name)
 			}
 		case map[string]any:
 			if err := evaluate(root, additional, object[name], member); err != nil {
@@ -275,6 +292,75 @@ func evaluateMembers(root, schema map[string]any, value any, at string) error {
 		}
 	}
 	return nil
+}
+
+// resolve returns the schema that a local $ref names, or schema itself.
+func resolve(root, schema map[string]any) map[string]any {
+	reference, ok := schema["$ref"].(string)
+	if !ok {
+		return schema
+	}
+	name, _ := strings.CutPrefix(reference, "#/$defs/")
+	if target, found := root["$defs"].(map[string]any)[name].(map[string]any); found {
+		return target
+	}
+	return schema
+}
+
+// agreement counts how much of value the alternative schema recognizes:
+// its type, and each member of an object value that the schema declares
+// with an enum or const that the member satisfies, such as a Stage's kind.
+func agreement(schema map[string]any, value any) int {
+	count := 0
+	if kind, typed := schema["type"].(string); typed && hasType(value, kind) {
+		count++
+	}
+	object, isObject := value.(map[string]any)
+	properties, declared := schema["properties"].(map[string]any)
+	if !isObject || !declared {
+		return count
+	}
+	for name, member := range object {
+		property, found := properties[name].(map[string]any)
+		if !found {
+			continue
+		}
+		if values, enumerated := property["enum"].([]any); enumerated && slices.ContainsFunc(values, func(allowed any) bool { return sameJSON(allowed, member) }) {
+			count++
+		}
+		if constant, fixed := property["const"]; fixed && sameJSON(constant, member) {
+			count++
+		}
+	}
+	return count
+}
+
+// violation is a schema violation at the member path at of the document.
+type violation struct {
+	at  string
+	err error
+}
+
+func violated(at, format string, args ...any) error {
+	return &violation{at: at, err: fmt.Errorf(format, args...)}
+}
+
+func (violation *violation) Error() string {
+	return location(violation.at) + ": " + violation.err.Error()
+}
+
+func (violation *violation) Unwrap() error {
+	return violation.err
+}
+
+// depth is how many members and items deep into the document the
+// violation err is.
+func depth(err error) int {
+	var found *violation
+	if !errors.As(err, &found) {
+		return 0
+	}
+	return strings.Count(found.at, ".") + strings.Count(found.at, "[")
 }
 
 func location(at string) string {
