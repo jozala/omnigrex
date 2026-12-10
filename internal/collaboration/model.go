@@ -141,6 +141,10 @@ type Receipt struct {
 type Preparation struct {
 	ParticipantID string `json:"participant_id"`
 	TurnID        string `json:"turn_id"`
+	// RequestID is the Turn request that the prepared Turn runs, when its
+	// preparation named one, so that an infrastructure retry of the request
+	// finds the batch delivered to the Turn (Prepare).
+	RequestID string `json:"request_id,omitempty"`
 	// Counts are the record counts of the Turn's projection, frozen when it
 	// was prepared; bounded retrieval never exceeds them.
 	Counts map[string]int `json:"counts,omitempty"`
@@ -476,12 +480,15 @@ func (s *State) Pending(participant string) bool {
 
 // Prepare freezes all pending input at the next Turn boundary. Replays for the
 // same Turn return the same batch; input arriving later is left for another Turn.
-// The batch also holds the carried inputs, by reference, that the Turn's
-// request carries though an earlier Turn of the Participant received them,
-// such as the answers that continued a wait, for the infrastructure retry of
-// the Turn that received them and ended before it could act on them (V7 r3
-// P9); a retired input is never carried.
-func (s *State) Prepare(participant, turn string, carried ...string) []Input {
+//
+// lineage names the Turn request that the Turn runs, followed by the requests
+// it retries along its RetryOf chain, nearest first. The batch of an
+// infrastructure retry also holds the whole batch delivered to the Turns of
+// the requests it retries, which ended before they could act on it: the
+// answers that continued a wait, a routed steering message, and input
+// admitted between a continuation and its Turn's first preparation (V7 r4
+// Q1). A retired input is never delivered.
+func (s *State) Prepare(participant, turn string, lineage ...string) []Input {
 	var batch []Input
 	for _, input := range s.Inputs {
 		if input.DeliveredTo == turn {
@@ -493,16 +500,34 @@ func (s *State) Prepare(participant, turn string, carried ...string) []Input {
 			return batch
 		}
 	}
-	s.Preparations = append(s.Preparations, Preparation{ParticipantID: participant, TurnID: turn})
+	preparation := Preparation{ParticipantID: participant, TurnID: turn}
+	var retried []string
+	if len(lineage) != 0 {
+		preparation.RequestID = lineage[0]
+		retried = s.preparedTurns(participant, lineage[1:])
+	}
+	s.Preparations = append(s.Preparations, preparation)
 	for i := range s.Inputs {
 		input := &s.Inputs[i]
-		if input.ParticipantID == participant && (input.Undelivered() || !input.Retired && slices.Contains(carried, input.Reference)) {
+		if input.ParticipantID == participant && (input.Undelivered() || !input.Retired && slices.Contains(retried, input.DeliveredTo)) {
 			input.DeliveredTo = turn
 			input.DeliveryPending = false
 			batch = append(batch, *input)
 		}
 	}
 	return batch
+}
+
+// preparedTurns returns the Turns of the Participant prepared for any of the
+// requests.
+func (s *State) preparedTurns(participant string, requests []string) []string {
+	var turns []string
+	for _, prepared := range s.Preparations {
+		if prepared.ParticipantID == participant && prepared.RequestID != "" && slices.Contains(requests, prepared.RequestID) {
+			turns = append(turns, prepared.TurnID)
+		}
+	}
+	return turns
 }
 
 // Resolve is an explicit agent interpretation backed by delivered response

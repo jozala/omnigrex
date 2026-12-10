@@ -673,9 +673,11 @@ func (application *application) CurrentSession(ctx context.Context) (session.Rec
 // Refresh freezes the batch of human input delivered to the Turn before its
 // prompt is rendered (decision 0062): the input that the Work Item's
 // collaboration accepted for the Turn's Participant and delivered to no
-// earlier Turn. Preparing the Turn again returns the same batch. The
-// prompt's Stage is the activation's in the Attempt's Definition snapshot,
-// so a claimed Turn's prompt renders whether or not it launched.
+// earlier Turn, and, for an infrastructure retry, the batch delivered to
+// the Turns of the requests it retries. Preparing the Turn again returns
+// the same batch. The prompt's Stage is the activation's in the Attempt's
+// Definition snapshot, so a claimed Turn's prompt renders whether or not it
+// launched.
 func (application *application) Refresh(ctx context.Context, _ turnexecution.PromptRefresh) (turnexecution.PromptRenderer, error) {
 	turn := application.turn
 	state, err := application.coordinator.activation(ctx, turn.WorkItem, func(activation repository.Activation) bool { return activation.ID == turn.Activation })
@@ -683,14 +685,13 @@ func (application *application) Refresh(ctx context.Context, _ turnexecution.Pro
 		return nil, err
 	}
 	key := application.claimed.Key
-	// The answers that continued the activation's wait are frozen with the
-	// Turn request, so the infrastructure retry of a continuation is given
-	// them again, though the Turn it retries received them (V7 r3 P9).
-	carried := make([]string, 0, len(turn.Answers))
-	for _, answer := range turn.Answers {
-		carried = append(carried, answer.Reference)
+	// An infrastructure retry is given the batch delivered to the Turns of
+	// the requests it retries, along its RetryOf chain (V7 r4 Q1).
+	lineage := []string{application.claimed.Request.ID}
+	for request := repository.PreviousRequest(lineage[0]); request != ""; request = repository.PreviousRequest(request) {
+		lineage = append(lineage, request)
 	}
-	projection, err := application.coordinator.config.Repositories.Collaboration.Prepare(ctx, turn.WorkItem, key.AssignmentID, key.AgentTurnID, carried...)
+	projection, err := application.coordinator.config.Repositories.Collaboration.Prepare(ctx, turn.WorkItem, key.AssignmentID, key.AgentTurnID, lineage...)
 	if err != nil {
 		return nil, fmt.Errorf("prepare the human input of Turn %s: %w", key.AgentTurnID, err)
 	}

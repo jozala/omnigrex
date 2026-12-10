@@ -39,8 +39,8 @@ func (collaborations coordinatorCollaboration) Get(ctx context.Context, workItem
 	return collaborations.GetCollaboration(ctx, workItem)
 }
 
-func (collaborations coordinatorCollaboration) Prepare(ctx context.Context, workItem, participant, turn string, carried ...string) (map[string]json.RawMessage, error) {
-	return collaborations.PrepareCollaboration(ctx, workItemOwner(workItem), participant, turn, carried...)
+func (collaborations coordinatorCollaboration) Prepare(ctx context.Context, workItem, participant, turn string, lineage ...string) (map[string]json.RawMessage, error) {
+	return collaborations.PrepareCollaboration(ctx, workItemOwner(workItem), participant, turn, lineage...)
 }
 
 func (collaborations coordinatorCollaboration) Record(ctx context.Context, workItem, participant, turn, collection string, index, offset int) (collaboration.RecordPage, error) {

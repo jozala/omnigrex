@@ -121,14 +121,14 @@ func (collaborations collaborations) Get(_ context.Context, workItem string) (co
 	return state, nil
 }
 
-func (collaborations collaborations) Prepare(_ context.Context, workItem, participant, turn string, carried ...string) (map[string]json.RawMessage, error) {
+func (collaborations collaborations) Prepare(_ context.Context, workItem, participant, turn string, lineage ...string) (map[string]json.RawMessage, error) {
 	if participant == "" || turn == "" {
 		return nil, collaboration.ErrInvalid
 	}
 	var projection map[string]json.RawMessage
 	err := collaborations.change(workItem, func(stored *workItemCollaboration) error {
 		state := &stored.state
-		state.Prepare(participant, turn, carried...)
+		state.Prepare(participant, turn, lineage...)
 		projection = state.Project(participant, turn)
 		var manifest collaboration.Projection
 		if err := json.Unmarshal(projection["collaboration_projection"], &manifest); err != nil {
