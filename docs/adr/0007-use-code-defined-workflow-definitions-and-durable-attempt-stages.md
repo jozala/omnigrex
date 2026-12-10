@@ -1,8 +1,11 @@
 ---
-status: accepted
+status: superseded
 ---
 
 # Use code-defined Workflow Definitions and durable Attempt Stages
+
+Superseded by [decision 0078](../decisions/0078-own-workflow-definitions-in-the-repository.md): Workflow Definitions are repository-owned, and every Attempt runs on its own Definition snapshot.
+The record below preserves the rationale of the removed legacy coordinator.
 
 Every deployment constructs one immutable Workflow Definition in code.
 The Definition owns stable Stage IDs, Stage-to-Role bindings, accepted Agent Turn purposes, outcome transitions, and per-Stage review limits.

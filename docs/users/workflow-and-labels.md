@@ -2,67 +2,56 @@
 
 [User guide](README.md) · [Documentation hub](../README.md)
 
-> **Legacy Workflow.** This guide describes the legacy code-defined Workflow, which this revision does not provide.
-> See the [current status](../README.md#current-status).
+The labels and loops below are those of the [development Workflow](../repository-owners/development-workflow.md) with its legacy label names; a repository that defines its own Workflow chooses its own Stages, status labels, and budgets.
 
 ## Read the labels
 
 | Label | Meaning |
 | --- | --- |
-| `omnigrex:run` | Human command to create or reactivate a direct-development Workflow Attempt |
-| `omnigrex:plan` | Authorized human command to start planning on an open, unstarted Work Item |
-| `omnigrex:planning` | Planner work is active, pending, or waiting for discussion/confirmation |
-| `omnigrex:plan-ready` | Confirmed planning completed; implementation is not authorized |
-| `omnigrex:developing` | Developer work is active or pending |
-| `omnigrex:reviewing` | Reviewer work is active or pending |
-| `omnigrex:pr-ready` | The current Change Proposal head is approved and ready for human review |
-| `omnigrex:waiting-for-input` | Work Item Issue is awaiting a human clarification response or exact-plan confirmation |
+| `omnigrex:workflow:development` | Binding label: a human adds it to start the Workflow on the Issue |
+| `omnigrex:run` | Human command that resumes a Work Item in Human Handoff or restarts a dormant one |
+| `omnigrex:developing` | A Developer Stage (`development`, `ci_fix`, or `review_fix`) is working |
+| `omnigrex:waiting-for-ci` | The `ci` Stage waits for the Pull Request's checks; no agent runs |
+| `omnigrex:reviewing` | The Reviewer is working |
+| `omnigrex:waiting-for-input` | An agent waits for your answer to its question |
+| `omnigrex:pr-ready` | The Attempt completed: the Reviewer approved the current head |
 | `omnigrex:needs-human` | Autonomous progress stopped in a Human Handoff |
 
-The state labels are observations maintained by Omnigrex, not commands to force a transition.
+Omnigrex shows every label on the Issue only, not on the Pull Request.
+The state labels are observations maintained by Omnigrex, not commands to force a transition: it removes a Stage status label, `omnigrex:waiting-for-input`, `omnigrex:pr-ready`, or `omnigrex:needs-human` that does not match the Work Item's state, whoever added it.
+`omnigrex:developing` is added and removed by the Workflow's actions instead, so a copy that a person adds stays until they remove it.
 GitHub is the human-facing interface; PostgreSQL is the operational ledger.
 
-## Start or reactivate work
+## Start or resume work
 
-Add `omnigrex:run` to the Work Item Issue or its **current** Omnigrex Change Proposal.
-A Pull Request command requires an existing durable association to that Work Item in the same repository.
-It cannot adopt an unrelated Pull Request, activate a historical or replaced Change Proposal, create a Work Item, or reopen a closed Issue.
-A Workflow marker in a Pull Request alone is insufficient.
+Add the binding label to the Work Item Issue to start the Workflow; you need repository write permission or higher.
+The binding starts an Attempt with the Workflow Definition on the default branch at that time, and the Attempt keeps that Definition even if the default branch changes.
+A second, different binding label on the same Issue is rejected with a comment.
+After a Human Handoff, add `omnigrex:run` to the Issue; see [Human handoffs](human-handoffs.md#resume-in-the-configurable-coordinator).
+Each new Attempt has fresh budgets, and every agent continues its own Agent Session.
 
-An accepted activation creates a new Workflow Attempt and resets retry and review budgets.
-Retained Agent Sessions are reused when their configuration and state remain compatible.
-Rejected Pull Request commands leave labels unchanged.
+## Budgets and retries
 
-For [planning-only work](planning.md), use `omnigrex:plan` on an open, unstarted Issue with current write-or-higher repository authority.
-`omnigrex:run` cannot convert planning into development, including after planning-ready; that transition remains follow-up #165.
-
-## Review and retry budgets
-
-Each Workflow Attempt permits at most three accepted Review Cycles.
-A review counts only when the Reviewer App publishes it for the expected head and that head remains current.
-A stale review does not consume the budget.
-The third accepted changes-requesting review produces a Human Handoff.
-
-Infrastructure failures allow one retry as a new Agent Turn in the same Agent Session.
-They do not consume the review budget.
-After a second failure, Omnigrex publishes diagnostics and hands control back to a human.
+Each Attempt allows three CI repairs and two rounds of requested changes; the next CI failure or changes-requested review moves the Work Item to Human Handoff.
+A passing CI run does not reset the CI repair budget.
+A Turn that fails for an infrastructure cause, such as a crashed runtime, is retried in the same Agent Session under the installation's retry limit, one retry by default, without using a budget.
 Default deployment settings allow two concurrent Agent Turns with a two-hour timeout per Turn.
-
-Sometimes the GitHub mutation succeeded but a fresh verification read is unavailable.
-The state label can remain developing or reviewing while Omnigrex verifies the result without another model prompt or duplicate mutation.
-The default verification window is 30 minutes.
-See [terminal verification](human-handoffs.md#when-publication-succeeded-but-verification-did-not) for what happens next.
 
 ## Changed Pull Request heads
 
 Approval belongs to a particular head, not every later revision.
-Head synchronization follows the current Workflow state and remaining review budget.
-During a Human Handoff, pushes only update the tracked head; they do not resume automation.
-After you explicitly reactivate work, Omnigrex verifies the current Pull Request identity, open status, head, and base before the first Agent Turn.
+A push to the Pull Request while the Workflow runs, or after it completed, makes the `ci` Stage evaluate the new head and the Reviewer review it again.
+During a Human Handoff, a push only moves the tracked head; `omnigrex:run` resumes the work on it.
+
+## Waiting for CI before review
+
+After the Developer publishes the Pull Request, the `ci` Stage waits for the checks that branch protection or rulesets require on the base branch, or for every observed check when none is required.
+While it waits, the Issue shows `omnigrex:waiting-for-ci`, and no agent runs.
+Passing checks start the review, failing checks start a CI repair, and checks that have not finished after 60 minutes move the Work Item to Human Handoff.
+See the [CI gate reference](../reference/repository-configuration.md#ci-gate-github_checks-stages) for which conclusions pass or fail.
 
 ## Close and reopen an Issue
 
-This section describes the configurable coordinator of this revision.
 Closing the Issue ends its Work Item from any state: Omnigrex stops a running Agent Turn, stops waiting for answers to an open question, so a later answer continues nothing, removes its Stage and waiting labels, runs the Workflow's `on_cancel` actions, and schedules the Work Item's Agent Sessions for deletion.
 The default retention period is 30 days.
 A completed Attempt, or one in Human Handoff, stays as it is, and `on_cancel` does not run for it.
@@ -84,40 +73,17 @@ Ask the operator about installation-specific [retention settings](../operators/r
 
 Next: [Human handoffs](human-handoffs.md).
 
-## Waiting for CI before review
-
-By default, the orchestrator queues each new Reviewer Turn until relevant CI finishes.
-The separate `omnigrex:waiting-for-ci` label appears alongside the review-stage label on both the Work Item Issue and current Change Proposal.
-It is a scheduling observation, not a command or an approval state.
-No Reviewer Agent Turn or Runtime Process is running for this wait.
-
-One editable progress comment per location shows the reviewed head, CI state, deadline, and release reason.
-Selected successful checks admit review; neutral and skipped checks also admit without being called successful.
-Current selected failures return directly to the Developer without spending a Review Cycle.
-Three automatic repairs are allowed between fully successful selected-CI admissions; the fourth needed repair produces Human Handoff.
-Neutral/skipped, no CI, immediate bypass, and head changes do not reset this separate repair budget.
-When no CI is observed after confirmed-empty discovery and registration grace, review can begin as no CI.
-Incomplete evidence at the absolute deadline (two hours by default) instead produces Human Handoff.
-Missing required checks do not become optional just because registration grace expires.
-
-Repository owners can select [immediate concurrent review or an explicit expected-check set](../reference/repository-configuration.md#review-scheduling).
-This does not change GitHub branch protection, review approval requirements, or local verification responsibilities.
-The waiting label is removed when review is admitted or the wait is cancelled; review queued is distinct from actual Turn allocation.
-New heads replace one pending target without extending its deadline.
-CI completion never resumes a closed Workflow or existing Human Handoff without explicit human reactivation.
-
 ## Waiting for human input
 
 `omnigrex:waiting-for-input` appears alongside the Stage label on the Work Item Issue only, not its Change Proposal.
-It covers [clarification](clarification.md) from Planner, Developer or Reviewer and [exact-plan confirmation](planning.md), including a proposed pair with no open questions.
-The latest published question round or proposed pair explains which response is needed; no separate progress comment is added.
-This is an observation, not an activation command, implementation consent or Human Handoff.
+It covers [clarification](clarification.md) from a Developer or Reviewer.
+The latest published question round explains which response is needed; no separate progress comment is added.
+This is an observation, not an activation command or Human Handoff.
 
 An admitted response, including a partial answer, clears the indication when continuation queues, before the next Agent Turn starts.
 A subsequent genuine request for input restores it.
 Rejected commands, unrelated comments, edits, deletions and replayed earlier responses do not clear a newer wait.
-Active execution, pending preparation or terminal-input revalidation, completed planning, PR-ready, Human Handoff and closed/closing or dormant Work Items are not human-input waits.
+Active execution, queued work, a completed Attempt, Human Handoff, and closed or dormant Work Items are not human-input waits.
 
 Updates reconcile durably and eventually after GitHub calls, retries and restarts; a label is not an atomic execution-state guarantee.
-Upgrading an existing installation schedules label-only reconciliation for persisted collaboration records without asking humans to repeat answers or starting new Agent Turns.
 This differs from the [CI wait](#waiting-for-ci-before-review), which requires no human response, and from [Human Handoff](human-handoffs.md), which stops autonomous progress for recovery.

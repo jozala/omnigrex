@@ -50,7 +50,7 @@ Configured tools are restored after activity settles; summary transcript project
 Summary-only entry does not prove failure.
 The summary's wording cannot establish completion.
 The Turn's technical result carries the step-budget observation, with the effective limit and usage, and the bounded/redacted agent summary when available.
-Deciding whether exhaustion left required work incomplete, and then stopping automation in a Human Handoff without an infrastructure retry, belongs to the coordinator that consumes the result; the configurable coordinator is not available on this branch.
+When the budget stopped a Turn before it declared an outcome, the coordinator moves the Work Item to Human Handoff with cause `STEP_BUDGET_EXHAUSTED` and never retries the Turn.
 A new Turn has a fresh allowance, not proof that prior work was complete.
 
 Provider errors, explicit cancellation, transport loss, and token-length limits are not positive step exhaustion.
@@ -87,7 +87,7 @@ The orchestrator redacts full accepted text before control-character normalizati
 No metric export or provider/tool payload is required for enforcement or settlement.
 For an admitted terminal response the existing Turn outcome retains the minimal budget observation alongside admission/status evidence.
 Failed or uncertain transport outcomes report the last observation through correlated usage diagnostics, without inventing complete durable prompt evidence.
-Nothing on this branch records `step_budget_exhausted: true`: that flag belongs to the incomplete-work Human Handoff of the coordinator that consumes the result, which is not available on this branch.
+Nothing records `step_budget_exhausted: true`: that flag belonged to the legacy coordinator's incomplete-work Human Handoff, and the configurable coordinator records the Handoff cause `STEP_BUDGET_EXHAUSTED` instead.
 No new usage-history database, in-Pi exporter, or backend credentials are introduced.
 
 ## Per-Turn diagnostics

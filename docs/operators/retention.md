@@ -104,7 +104,7 @@ Look for `Participant storage collection` records with `agent_participant_id`, `
 Allocated bytes are observations of deleted directory blocks and last file links, not apparent sparse sizes or a guarantee of physical release.
 Shared extents, external hardlinks and open handles can delay or prevent physical reclamation; retained-state byte measurement is explicitly unavailable.
 A partial result is never proof of full collection.
-Transient failures use existing collection retries; an authorized collection continues after its retries are exhausted, and reporting that in a Human Handoff is not available on this branch.
+Transient failures use existing collection retries; an authorized collection continues after its retries are exhausted without a Human Handoff of its own, and only a new Attempt that waits for it moves to Human Handoff, as described above.
 After interruption, resolve permission/ownership/mount problems through the normal operator recovery procedure and let collection continue, rather than editing SQL or marking the generation collected.
 Deep owned trees make restart-safe progress by atomically moving a validated subtree to a collision-protected `.collection-<random ID>` name inside the same authorized category before returning a retryable incomplete result.
 These checkpoints need no special operator action or in-memory cursor; retries validate and remove them as ordinary category contents.

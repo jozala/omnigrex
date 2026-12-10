@@ -75,7 +75,7 @@ An ordinary comment is not implicit authorization or recovery.
 ## What happens while waiting
 
 Expected clarification waiting is not a failure or Human Handoff.
-The Runtime Process and disposable execution resources are released while the Agent Participant, Agent Session, Assignment Generation, Workflow Attempt, and retry/review budgets remain unchanged.
+The Runtime Process and disposable execution resources are released while the Agent Participant, Agent Session, Workflow Attempt, and Stage activation budgets remain unchanged.
 No `omnigrex:run` is needed and no timeout or inactivity period decides an unanswered question.
 An accepted partial answer is enough to continue discussion.
 All input pending at next-Turn preparation is delivered together, preserving its content, identity, author, and order, without an artificial collection delay.

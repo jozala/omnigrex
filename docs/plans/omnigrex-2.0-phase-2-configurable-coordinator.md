@@ -2,7 +2,9 @@
 
 ## Document status
 
-This is a proposed plan; execution is authorized slice by slice under the delivery process in section 7.
+**Status: implemented on the `omnigrex-2.0` integration branch through slices V1-V7 and F2; slices V8-V12, F2d, and F2e remain before the M5 pull request to main with its final gates (section 8).**
+Execution was authorized slice by slice under the delivery process in section 7.
+The decisions of section 9 are recorded as decisions 0078 to 0085 in the [decision log](../decisions/README.md), and operators follow the [Omnigrex 2.0 cutover](../operators/omnigrex-2-cutover.md).
 It does not authorize production deployment, release tags, or deletion of existing deployment state; those stay with Mariusz.
 It builds on the [phase-one execution-platform plan](omnigrex-2.0-phase-1-execution-platform.md), which explains the overall Omnigrex 2.0 direction.
 Design decisions Q1-Q28 were settled with Mariusz in a design review before phase-one implementation started; this document cites them as "(Q7)".
@@ -200,6 +202,7 @@ Phase one already provides the pieces this phase builds on:
 - In COMPLETED, no new Stage activations start except through `omnigrex:run` and triggers marked `reactivates` (Q28).
 - `omnigrex:run` on a COMPLETED Attempt starts a new Attempt with fresh budgets and the built-in `workflow.started` event, from the snapshot of the default branch's Definition at that time (Q12, Q28).
 - A trigger marked `reactivates: true` may start a new Attempt at its own Stage while the Work Item is in Human Handoff or COMPLETED; other triggers are ignored outside an active Attempt (Q12).
+  `reactivates` may also name one of the two states, and any trigger that names a state restarts a dormant Work Item ([decision 0085](../decisions/0085-reactivate-from-named-states-and-restart-dormant-work-items.md)).
 - Closing the Issue ends the Workflow and stops active work; reopening it leaves the Work Item dormant until `omnigrex:run`, a reactivating trigger, or a binding label starts its next Attempt (Q12, decision 0085).
 - When delivery of a Turn's result, or a stop or recovery Job, exhausts its attempts, Omnigrex publishes one safety report on the Issue per exhausted Job and keeps retrying with backoff up to about 15 minutes (decided 2026-12-11); the report neither stops nor changes the Attempt, and nothing is reported while Issue closure owns the Turn (decision 0074).
 - Clarification uses the integration-neutral clarification domain from decision 0055, with only a GitHub adapter in this phase (Q13).
