@@ -15,7 +15,7 @@ docker compose exec orchestrator /usr/local/bin/omnigrex doctor --repository OWN
 
 `--repository` is required; positional arguments are rejected.
 Exit codes are 0 for all-pass, 1 for prerequisite failure, and 2 for invalid arguments.
-Independent checks report `PASS`/`FAIL` lines.
+Independent checks report `PASS`/`FAIL` lines; a check that passes with a notice prints `PASS <check>: <notice>`.
 See [preflight effects and limits](../operators/health-and-diagnostics.md#repository-preflight).
 
 ## healthcheck

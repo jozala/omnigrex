@@ -10,7 +10,7 @@ The [Planner](../users/planning.md) is a later milestone, so a `PLANNER` Profile
 The filename is arbitrary; front matter defines Profile identity and Role.
 A Workflow Stage names the Profile of its Turns, and the coordinator reads that Profile at the commit of the Attempt's Definition snapshot.
 Several Profiles may share a Role, for example a quick and a thorough Reviewer named by different Stages.
-Doctor validates every Profile, whether or not a Stage names it, and reports a Stage that names a missing Profile.
+Doctor validates every Profile, whether or not a Stage names it, and reports a Stage that names a missing Profile; it does not yet apply every check that binding applies, as the [reference](../reference/repository-configuration.md#agent-profiles) lists.
 
 A Developer Profile can start with:
 

@@ -25,7 +25,7 @@ Stage-level tool grants were rejected because the code-defined Role Policy remai
 
 ## Consequences
 The coordinator resolves Profiles by name and accepts several Profiles of one Role.
-Repository preflight in `omnigrex doctor` still applies the singleton selector and requires exactly one Developer and one Reviewer Profile; slice F2d of the phase-two plan aligns it with the Profiles that Workflow Definitions name.
+Slice F2d of the phase-two plan aligned repository preflight in `omnigrex doctor`: it resolves Profiles by name, accepts several Profiles of one Role, and validates every Profile and Workflow Definition at one commit.
 
 ## Links
 - [Phase-two plan, sections 3.3 and 3.12](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#33-stages)

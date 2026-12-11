@@ -19,7 +19,7 @@ The next Stage does not wait for that comment.
 This supersedes decision 0004.
 
 ## Rationale
-One way to end a Stage keeps the Definition the complete description of the process; a second, Role-specific handoff tool beside `complete_stage` is what decision 0080 rejected.
+One way to end a Stage keeps the Definition the complete description of the process; decision 0080 replaced the Role-specific terminal tools with one generic `complete_stage`, and a second handoff tool beside it would bring them back.
 Unused tools kept a reachable mutation path with its own reservation, publication, replay, and recovery code that had to stay correct and secure without any consumer.
 Keeping them for a later consumer was rejected: a future need is a new outcome kind or action, which the registries already support.
 Holding the next Stage for a confirmed comment was not carried over, because the summary is already durable with the accepted outcome and the next Stage reads it from there, so the comment is a visible effect rather than the handoff itself.
