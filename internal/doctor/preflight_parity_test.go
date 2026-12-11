@@ -98,6 +98,10 @@ func TestPreflightFailsWhatBindingRejects(t *testing.T) {
 			files: map[string]string{preflightWorkflow: withStates("  completed: {github_label: work:idle}\n  waiting_for_input: {github_label: Work:Idle}\n", "")},
 			names: []string{"Work:Idle", preflightWorkflow},
 		},
+		"a state sharing the Stage status": {
+			files: map[string]string{preflightWorkflow: withStates("  waiting_for_input: {github_label: work:busy}\n", "    status: {github_label: WORK:BUSY}\n")},
+			names: []string{"WORK:BUSY", preflightWorkflow},
+		},
 		"a binding label as an indicator": {
 			files: map[string]string{preflightWorkflow: withStates("  completed: {github_label: omnigrex:workflow:done}\n", "")},
 			names: []string{"omnigrex:workflow:done", preflightWorkflow},
@@ -153,6 +157,13 @@ func TestPreflightPassesWhatBindingAccepts(t *testing.T) {
 		"indicators of the repository's own labels": {
 			preflightWorkflow: withStates("  completed: {github_label: done:shipped}\n  human_handoff: {github_label: work:stuck}\n",
 				"    status: {github_label: done:building}\n    on_start:\n      - github_label_add: work:started\n"),
+		},
+		// V12 fix round 1: Stages may share a status indicator, in any case.
+		"two Stages sharing a status": {
+			preflightWorkflow: strings.NewReplacer(
+				"    profile: quick-reviewer\n", "    profile: quick-reviewer\n    status: {github_label: work:reviewing}\n",
+				"    profile: thorough-reviewer\n", "    profile: thorough-reviewer\n    status: {github_label: Work:Reviewing}\n",
+			).Replace(twoReviewerDefinition),
 		},
 		// The labels that were Omnigrex's defaults before V12 are ordinary
 		// labels when no indicator declares them (Q32).

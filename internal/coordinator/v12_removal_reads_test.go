@@ -5,10 +5,11 @@ package coordinator_test
 // read parity of TestEveryOccurrenceCostsTheBaseReads holds for every other
 // removal. At the base a removed label cost nothing: the webhook ignored
 // it. So a removal by an Omnigrex App or another bot, a removal on an Issue
-// without a Work Item, and a user's removal of a label that presents none
-// of the Work Item's states still cost no GitHub request and no lookup; only
-// the restoration of a removed indicator costs the projection's reads and
-// its one addition.
+// without a Work Item, a user's removal of a label that presents none of the
+// Work Item's states, and a user's removal of a declared indicator that the
+// latest Attempt does not show still cost no GitHub request and no lookup;
+// only the restoration of a shown indicator costs the projection's reads
+// and its one addition.
 
 import (
 	"context"
@@ -73,6 +74,20 @@ func TestARemovedLabelCostsNothingUnlessItRestoresAnIndicator(t *testing.T) {
 				return issue
 			},
 			occur: removeAsUser("bug"),
+		},
+		// V12 fix round 1: only an indicator that the latest Attempt shows is
+		// restored, so the removal of a declared indicator it does not show,
+		// such as COMPLETED while the Attempt is ACTIVE, costs nothing.
+		"a user's removal of a declared indicator that is not shown": {
+			setup: func(h *harness) int {
+				issue := h.openIssue()
+				h.bind(issue)
+				if err := h.github.AddLabel(h.maintainer, issue, "omnigrex:completed"); err != nil {
+					h.t.Fatal(err)
+				}
+				return issue
+			},
+			occur: removeAsUser("omnigrex:completed"),
 		},
 		"a user's removal of the status indicator of an active Stage": {
 			setup: func(h *harness) int {

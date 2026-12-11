@@ -94,9 +94,10 @@ const (
 	// event; the published fix activates review again. review_fix may run
 	// twice per Attempt (DIVERGENCES entry 14), review three times. Its
 	// on_handoff comment is the legacy Human Handoff comment on the Issue
-	// (DIVERGENCES entry 11). review_fix has no status label: V2 rejects a
-	// status label of two Stages (Q19), so the legacy omnigrex:developing
-	// during a fix is out of V3's scope (v3_parity_test.go).
+	// (DIVERGENCES entry 11). review_fix has no status label: V2 rejected a
+	// status label of two Stages, so the legacy omnigrex:developing during
+	// a fix is out of V3's scope (v3_parity_test.go); since V12 fix round 1
+	// Stages may share one, as the template's Developer Stages do.
 	v3Workflow = "version: 1\n" + formerDefaultStates + `on_handoff:
   - github_comment: A human needs to take over.
 stages:

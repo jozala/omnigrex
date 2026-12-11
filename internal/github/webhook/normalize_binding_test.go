@@ -160,9 +160,10 @@ func TestWorkflowBindingLabelPrefix(t *testing.T) {
 	}
 }
 
-// V12: a removal without the removed label cannot be fixed by retrying it,
-// so it is malformed, like an incomplete binding.
-func TestNormalizeRejectsARemovalWithoutItsLabel(t *testing.T) {
+// V12 fix round 1: GitHub may deliver issues.unlabeled without a label,
+// when a repository label is deleted. Such a removal restores nothing, so it
+// is ignored at no cost, not failed.
+func TestNormalizeIgnoresARemovalWithoutItsLabel(t *testing.T) {
 	for name, label := range map[string]string{
 		"no label":         "",
 		"label of no name": `,"label":{"name":" "}`,
@@ -171,8 +172,8 @@ func TestNormalizeRejectsARemovalWithoutItsLabel(t *testing.T) {
 			DeliveryID: validDeliveryID(), EventName: "issues", Action: "unlabeled",
 			Payload: []byte(`{"action":"unlabeled",` + bindingRepository + `,"sender":{"id":77,"login":"alice"},"issue":{"id":456,"number":12}` + label + `}`),
 		})
-		if !errors.Is(err, webhook.ErrMalformedPayload) || result.Event != nil {
-			t.Errorf("%s: Normalize() = %#v, %v, want ErrMalformedPayload", name, result, err)
+		if err != nil || result.Outcome != webhook.NormalizationIgnored || result.Event != nil {
+			t.Errorf("%s: Normalize() = %#v, %v, want ignored", name, result, err)
 		}
 	}
 }

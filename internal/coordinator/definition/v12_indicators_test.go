@@ -67,6 +67,8 @@ package definition_test
 import (
 	"context"
 	"errors"
+	"maps"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -183,18 +185,24 @@ func TestIndicatorsAreValidatedStructurally(t *testing.T) {
 	}
 }
 
-// The conflict rules of the declared indicators (Q19, decision 0083): an
-// indicator is no label that Omnigrex owns and belongs to one state or Stage
-// only, and neither a label action nor a github_label trigger names one,
-// since the provider presents them level-based. Each rejection names the
-// label it rejects.
+// The conflict rules of the declared indicators (Q19, Q31): an indicator is
+// no label that Omnigrex owns, a state's indicator belongs to that state
+// only, shared with no other state and no Stage status, and neither a label
+// action nor a github_label trigger names one, since the provider presents
+// them level-based. Stages may share a status (V12 fix round 1,
+// TestStagesMayShareAStatusIndicator). Each rejection names the label it
+// rejects.
 func TestIndicatorConflictsInvalidateTheDefinition(t *testing.T) {
 	type conflict struct{ content, label string }
 	cases := map[string]conflict{
-		"two states":                    {withPresented(t, "  human_handoff:\n    github_label: work:stuck\n", "  human_handoff:\n    github_label: Work:Done\n"), "work:done"},
-		"a state and the waiting state": {withPresented(t, "  waiting_for_input: {github_label: work:asking}\n", "  waiting_for_input: {github_label: WORK:STUCK}\n"), "work:stuck"},
-		"a state and a Stage status":    {withPresented(t, "    status: {github_label: omnigrex:reviewing}\n", "    status: {github_label: Work:Asking}\n"), "work:asking"},
-		"two Stage statuses":            {withPresented(t, "    status: {github_label: omnigrex:reviewing}\n", "    status: {github_label: OMNIGREX:Developing}\n"), "omnigrex:developing"},
+		"two states":                           {withPresented(t, "  human_handoff:\n    github_label: work:stuck\n", "  human_handoff:\n    github_label: Work:Done\n"), "work:done"},
+		"a state and the waiting state":        {withPresented(t, "  waiting_for_input: {github_label: work:asking}\n", "  waiting_for_input: {github_label: WORK:STUCK}\n"), "work:stuck"},
+		"a state and a Stage status":           {withPresented(t, "    status: {github_label: omnigrex:reviewing}\n", "    status: {github_label: Work:Asking}\n"), "work:asking"},
+		"a state and the first Stage's status": {withPresented(t, "    status: {github_label: omnigrex:developing}\n", "    status: {github_label: WORK:DONE}\n"), "work:done"},
+		"a state and two Stages' shared status": {strings.NewReplacer(
+			"status: {github_label: omnigrex:developing}", "status: {github_label: work:stuck}",
+			"status: {github_label: omnigrex:reviewing}", "status: {github_label: Work:Stuck}",
+		).Replace(presentedChain), "work:stuck"},
 	}
 	for _, owned := range []string{"omnigrex:workflow:x", "Omnigrex:Workflow:y", "omnigrex:run", "OMNIGREX:PLAN"} {
 		cases["the Omnigrex label "+owned+" as a state indicator"] = conflict{withPresented(t, "  completed: {github_label: work:done}\n", "  completed: {github_label: "+owned+"}\n"), owned}
@@ -215,6 +223,27 @@ func TestIndicatorConflictsInvalidateTheDefinition(t *testing.T) {
 				t.Errorf("Parse() error = %v, want it to name the label %s", err, tc.label)
 			}
 		})
+	}
+}
+
+// V12 fix round 1 (Q19, Q31): Stages may share one status indicator, in any
+// case: a Work Item has at most one active activation, so the statuses of
+// two Stages never show together.
+func TestStagesMayShareAStatusIndicator(t *testing.T) {
+	shared := withPresented(t, "    status: {github_label: omnigrex:reviewing}\n", "    status: {github_label: OMNIGREX:Developing}\n")
+	parsed, err := definition.Parse(definitionX, []byte(shared))
+	if err != nil {
+		t.Fatalf("Parse() error = %v, want two Stages sharing a status accepted", err)
+	}
+	for stage, want := range map[string]string{"development": "omnigrex:developing", "review": "OMNIGREX:Developing"} {
+		parsedStage, _ := parsed.Stage(stage)
+		if status, declared := parsedStage.Status(); !declared || status != githubLabel(want) {
+			t.Errorf("%s Status() = %+v, %t, want %s", stage, status, declared, want)
+		}
+	}
+	source := newFakeSource(map[string]map[string]string{commitA: repositoryFiles(map[string]string{definitionX: shared})}, commitA)
+	if _, err := definition.NewLoader(role.BuiltinPolicyCatalog(), githubprovider.Provider()).Load(context.Background(), bound{source}); err != nil {
+		t.Errorf("Load() for the GitHub provider error = %v, want two Stages sharing a status accepted", err)
 	}
 }
 
@@ -307,9 +336,13 @@ func TestADefinitionWithoutIndicatorsKeepsItsCanonicalForm(t *testing.T) {
 // Q32: the legacy-equivalent template declares every indicator with today's
 // label names, so it presents exactly what the legacy Workflow did: the
 // COMPLETED, Human Handoff, and waiting labels of the legacy coordinator,
-// and the CI gate's and the review's status labels. omnigrex:developing,
-// which three Developer Stages share, stays a pair of hook actions: a
-// status indicator belongs to one Stage only (decision 0083).
+// the CI gate's and the review's status labels, and omnigrex:developing as
+// the shared status of its three Developer Stages (V12 fix round 1), which
+// therefore need no omnigrex:developing label actions (plan section 3.11).
+// developingActions matches a label action of omnigrex:developing, in any
+// case.
+var developingActions = regexp.MustCompile(`(?i)github_label_(add|remove):\s*["']?omnigrex:developing`)
+
 func TestTheTemplateDeclaresEveryIndicatorWithTodaysLabels(t *testing.T) {
 	parsed, err := definition.Parse(templatePath, repositoryFile(t, templatePath))
 	if err != nil {
@@ -329,7 +362,14 @@ func TestTheTemplateDeclaresEveryIndicatorWithTodaysLabels(t *testing.T) {
 			statuses[name] = status
 		}
 	}
-	if want := map[string]definition.Indicator{"ci": githubLabel("omnigrex:waiting-for-ci"), "review": githubLabel("omnigrex:reviewing")}; len(statuses) != len(want) || statuses["ci"] != want["ci"] || statuses["review"] != want["review"] {
+	want := map[string]definition.Indicator{
+		"development": githubLabel("omnigrex:developing"), "ci_fix": githubLabel("omnigrex:developing"), "review_fix": githubLabel("omnigrex:developing"),
+		"ci": githubLabel("omnigrex:waiting-for-ci"), "review": githubLabel("omnigrex:reviewing"),
+	}
+	if !maps.Equal(statuses, want) {
 		t.Errorf("template Stage statuses = %+v, want exactly %+v", statuses, want)
+	}
+	if action := developingActions.Find(repositoryFile(t, templatePath)); action != nil {
+		t.Errorf("the template has the label action %q, want omnigrex:developing presented as a Stage status only", action)
 	}
 }

@@ -218,7 +218,7 @@
         },
         "status": {
           "$ref": "#/$defs/indicator",
-          "description": "The indicator shown while the Stage's activation is active, which no other Stage or state uses (Q19, Q31)."
+          "description": "The indicator shown while the Stage's activation is active, which no state uses (Q19, Q31)."
         },
         "triggers": {
           "$ref": "#/$defs/triggers"
@@ -377,7 +377,7 @@
         },
         "status": {
           "$ref": "#/$defs/indicator",
-          "description": "The indicator shown while the Stage's activation is active, which no other Stage or state uses (Q19, Q31)."
+          "description": "The indicator shown while the Stage's activation is active, which no state uses (Q19, Q31)."
         },
         "triggers": {
           "$ref": "#/$defs/triggers"

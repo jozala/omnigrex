@@ -11,8 +11,9 @@ package definition_test
 // github_label_add or github_label_remove action of an outcome or an
 // on_start hook, that names one of them is invalid. GitHub compares label
 // names without regard to case, so a name that differs from a built-in
-// label only in case is that label and equally invalid. Two Stages never
-// share a status label, since status labels are mutually exclusive (Q19).
+// label only in case is that label and equally invalid. V12 fix round 1:
+// Stages may share a status indicator, since a Work Item has one active
+// activation at a time, so two Stages' statuses never show together (Q19).
 // Since V12 the Definition declares its state indicators itself, so their
 // conflicts are Definition validation too (v12_indicators_test.go).
 //
@@ -81,12 +82,20 @@ func TestParseAcceptsLabelsThatOnlyResembleBuiltinLabels(t *testing.T) {
 	}
 }
 
-// T-C2: two Stages never share a status label, in any case.
-func TestParseRejectsAStatusLabelOfTwoStages(t *testing.T) {
+// V12 fix round 1 (replaces T-C2's rejection of a status label of two
+// Stages): Stages may share one status indicator, in any case.
+func TestParseAcceptsAStatusLabelOfTwoStages(t *testing.T) {
 	for _, label := range []string{"omnigrex:developing", "Omnigrex:Developing"} {
 		content := withLabel(t, "status: {github_label: omnigrex:reviewing}", "status: {github_label: "+label+"}")
-		_, err := definition.Parse(definitionX, []byte(content))
-		wantInvalid(t, "the review Stage's status label "+label, err)
+		parsed, err := definition.Parse(definitionX, []byte(content))
+		if err != nil {
+			t.Errorf("the review Stage's status %s: Parse() error = %v, want the shared status accepted", label, err)
+			continue
+		}
+		review, _ := parsed.Stage("review")
+		if status, declared := review.Status(); !declared || status.Value != label {
+			t.Errorf("review Status() = %+v, %t, want %s", status, declared, label)
+		}
 	}
 }
 

@@ -109,6 +109,13 @@ func TestARepositoryDoctorPassesBinds(t *testing.T) {
 		"the former default labels in label actions": {
 			".omnigrex/workflows/x.yaml": formerDefaults,
 		},
+		// V12 fix round 1: Stages may share a status indicator, in any case.
+		"two Stages sharing a status": {
+			".omnigrex/workflows/x.yaml": strings.NewReplacer(
+				"    profile: developer\n    instructions: Implement", "    profile: developer\n    status: {github_label: omnigrex:developing}\n    instructions: Implement",
+				"    profile: developer\n    instructions: Add release", "    profile: developer\n    status: {github_label: Omnigrex:Developing}\n    instructions: Add release",
+			).Replace(notes),
+		},
 		"another Definition a label continues": {
 			".omnigrex/workflows/x.yaml":     walkingSkeleton,
 			".omnigrex/workflows/notes.yaml": notes,
@@ -138,6 +145,10 @@ func TestAnIndicatorConflictRejectsTheBinding(t *testing.T) {
 		"a Stage status that is a state indicator": {
 			withStates(strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status: {github_label: Done:Shipped}\n", 1), "states:\n  completed: {github_label: done:shipped}\n"),
 			"Done:Shipped",
+		},
+		"a state sharing a Stage status": {
+			withStates(strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status: {github_label: WORK:BUSY}\n", 1), "states:\n  waiting_for_input: {github_label: work:busy}\n"),
+			"WORK:BUSY",
 		},
 		"two states sharing an indicator": {
 			withStates(walkingSkeleton, "states:\n  completed: {github_label: work:idle}\n  waiting_for_input: {github_label: Work:Idle}\n"),

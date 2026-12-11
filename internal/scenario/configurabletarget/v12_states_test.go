@@ -323,7 +323,8 @@ func TestAStageStatusIndicatorIsExclusive(t *testing.T) {
 // presents the indicators of its own Definition snapshot. A Definition
 // change while the Attempt waits changes none of its indicators; the next
 // Attempt, which a reactivating trigger starts on the changed Definition,
-// shows the new indicators and removes the previous Attempt's.
+// shows the new indicators and removes the previous Attempt's, and restores
+// its own when a human removes them.
 func TestTheIndicatorsFollowTheAttemptsDefinition(t *testing.T) {
 	renamed := strings.NewReplacer(
 		doneIndicator, "work:finished",
@@ -361,6 +362,14 @@ func TestTheIndicatorsFollowTheAttemptsDefinition(t *testing.T) {
 			t.Fatalf("Attempts = %+v, want a second COMPLETED Attempt", item.Attempts)
 		}
 		wantLabels(t, "once the second Attempt is COMPLETED", issueLabelsOf(run), bindingLabelX, "work:finished")
+
+		// V12 fix round 1: the restoration follows the latest Attempt, whose
+		// Definition declares work:finished, not the first Attempt's
+		// work:done.
+		run.RemoveLabel(maintainer, issue, "work:finished")
+		run.Step()
+		settle(run)
+		wantLabels(t, "after a human removed the second Attempt's COMPLETED indicator", issueLabelsOf(run), bindingLabelX, "work:finished")
 	})
 }
 
@@ -391,4 +400,103 @@ func TestTheRemovedSettingsFileIsIgnored(t *testing.T) {
 			})
 		})
 	}
+}
+
+// V12 fix round 1 (Q19, Q31): Stages may share a status indicator. While
+// development and then review run, the Issue shows their shared status, which
+// the Developer App adds once and removes once, when the Attempt is
+// COMPLETED.
+func TestASharedStageStatusIsAddedOnce(t *testing.T) {
+	shared := strings.Replace(reviewWorkflow, "status: {github_label: omnigrex:reviewing}", "status: {github_label: omnigrex:developing}", 1)
+	if shared == reviewWorkflow {
+		t.Fatal("the fixture changes nothing")
+	}
+	onTargets(t, func(t *testing.T, target newTarget) {
+		run, maintainer, issue := v2Run(t, target, workflowFile(shared))
+		var duringReview []string
+		scriptProposal(run)
+		scriptApproval(run, scriptedagent.Hook(func(context.Context) error {
+			duringReview = issueLabelsOf(run)
+			return nil
+		}))
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+		settle(run)
+
+		wantLabels(t, "during review", duringReview, bindingLabelX, developingLabel)
+		wantIssue(t, run, []string{completedLabel, bindingLabelX}, 0)
+		mutations := omnigrexMutations(run.Effects())
+		if added, removed := countLines(mutations, addition(developingLabel)), countLines(mutations, removal(developingLabel)); added != 1 || removed != 1 {
+			t.Errorf("Omnigrex App additions and removals of the shared status %s = %d and %d, want one each:\n  %s", developingLabel, added, removed, strings.Join(mutations, "\n  "))
+		}
+	})
+}
+
+// templateRun runs the template, bound by its binding label, to COMPLETED:
+// development publishes, its CI check passes, and review approves. scripts
+// gives the hooks of the development and review Turns.
+func templateRun(t *testing.T, target readableTarget, scripts func(run *scenario.Run, maintainer fakegithub.User, issue int) (development, review []scriptedagent.Intent)) *scenario.Run {
+	t.Helper()
+	run, maintainer, issue, read := readableRun(t, target, map[string]string{
+		templateWorkflow: repositoryFile(t, templateWorkflow),
+	})
+	development, review := scripts(run, maintainer, issue)
+	run.Script(baseline.Developer, append(slices.Clone(development),
+		scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting requested in the Issue."),
+		scriptedagent.Finish(baseline.OutcomePublished, "Added the greeting."))...)
+	run.Script(baseline.Reviewer, append(slices.Clone(review), scriptedagent.Finish(baseline.OutcomeApproved, "The greeting matches the Issue."))...)
+	run.AddLabel(maintainer, issue, templateBindingLabel)
+	run.Step()
+	reportCheck(t, run, baseline.CheckName, "completed", "success")
+	settle(run)
+	if item := mustRead(t, read); len(item.Attempts) != 1 || item.Attempts[0].State != repository.AttemptCompleted {
+		t.Fatalf("Attempts = %+v, want one COMPLETED Attempt", item.Attempts)
+	}
+	return run
+}
+
+// V12 fix round 1: the template shows omnigrex:developing as the status of
+// its Developer Stages, so a maintainer who removes it while development
+// runs sees it restored (plan section 3.11).
+func TestTheTemplateRestoresDevelopingDuringDevelopment(t *testing.T) {
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		var restored []string
+		templateRun(t, target, func(run *scenario.Run, maintainer fakegithub.User, issue int) ([]scriptedagent.Intent, []scriptedagent.Intent) {
+			return []scriptedagent.Intent{
+				meanwhile(run, func() { run.RemoveLabel(maintainer, issue, developingLabel) }),
+				scriptedagent.Hook(func(context.Context) error {
+					restored = issueLabelsOf(run)
+					return nil
+				}),
+			}, nil
+		})
+		wantLabels(t, "after the maintainer removed omnigrex:developing during development", restored, templateBindingLabel, developingLabel)
+	})
+}
+
+// V12 fix round 1: omnigrex:developing that a maintainer adds by hand while
+// the template's review runs is not review's status, so the next projection,
+// when review's approval completes the Attempt, removes it.
+func TestTheTemplateRemovesDevelopingAddedDuringReview(t *testing.T) {
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		var duringReview []string
+		run := templateRun(t, target, func(run *scenario.Run, maintainer fakegithub.User, issue int) ([]scriptedagent.Intent, []scriptedagent.Intent) {
+			return nil, []scriptedagent.Intent{
+				scriptedagent.Hook(func(context.Context) error {
+					if err := run.GitHub().AddLabel(maintainer, issue, developingLabel); err != nil {
+						return err
+					}
+					duringReview = issueLabelsOf(run)
+					return nil
+				}),
+			}
+		})
+		if !slices.Contains(duringReview, developingLabel) || !slices.Contains(duringReview, reviewingLabel) {
+			t.Fatalf("Issue labels during review = %q, want review's status and the maintainer's %s", duringReview, developingLabel)
+		}
+		wantLabels(t, "once COMPLETED", issueLabelsOf(run), templateBindingLabel, "omnigrex:pr-ready")
+		if mutations := omnigrexMutations(run.Effects()); countLines(mutations, removal(developingLabel)) != 2 {
+			t.Errorf("Omnigrex App mutations:\n  %s\nwant %s removed twice: when development ended and after the maintainer added it during review", strings.Join(mutations, "\n  "), developingLabel)
+		}
+	})
 }

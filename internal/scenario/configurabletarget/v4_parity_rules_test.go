@@ -136,9 +136,9 @@ func reviewingDuringTheCIWait(parts *transcriptParts) int {
 
 // developingAfterTheFirstCheckRun drops the Omnigrex App's changes of
 // omnigrex:developing on the Issue after CI's first check run: the legacy
-// coordinator shows it while a Developer Turn repairs CI, and V2 rejects a
-// status label of two Stages (Q19), so ci_fix has none, as review_fix has
-// none in V3.
+// coordinator shows it while a Developer Turn repairs CI, and V4's fixture
+// gives ci_fix no status label, as review_fix has none in V3 (V2 rejected a
+// status label of two Stages; since V12 fix round 1 Stages may share one).
 func developingAfterTheFirstCheckRun(parts *transcriptParts) int {
 	changed, checked := 0, false
 	var kept []string
