@@ -100,6 +100,9 @@ func (platform *Platform) ClaimResult(_ context.Context, route turnexecution.Res
 	platform.mutex.Lock()
 	defer platform.mutex.Unlock()
 	now := platform.now()
+	// The delivery available longest is claimed first, as the PostgreSQL
+	// binding claims it, so a delivery retried at once never starves another.
+	var next *deliveryState
 	for _, delivery := range platform.deliveries {
 		if delivery.consumed || delivery.turn.result.published.Route != route ||
 			delivery.lease != 0 && now.Before(delivery.expiresAt) {
@@ -108,14 +111,16 @@ func (platform *Platform) ClaimResult(_ context.Context, route turnexecution.Res
 		if delivery.lease != 0 {
 			delivery.lease, delivery.availableAt = 0, now.Add(platform.expiredLocked(&delivery.jobState, turnexecution.ExhaustedResultDelivery, delivery.turn))
 		}
-		if now.Before(delivery.availableAt) {
-			continue
+		if !now.Before(delivery.availableAt) && (next == nil || delivery.availableAt.Before(next.availableAt)) {
+			next = delivery
 		}
-		delivery.attempts++
-		delivery.lease, delivery.expiresAt = platform.next(), now.Add(leaseDuration)
-		return &resultDelivery{platform: platform, delivery: delivery, lease: delivery.lease}, true, nil
 	}
-	return nil, false, nil
+	if next == nil {
+		return nil, false, nil
+	}
+	next.attempts++
+	next.lease, next.expiresAt = platform.next(), now.Add(leaseDuration)
+	return &resultDelivery{platform: platform, delivery: next, lease: next.lease}, true, nil
 }
 
 // resultDelivery is one claimed delivery attempt.

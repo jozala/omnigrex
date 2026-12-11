@@ -2,7 +2,9 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -32,6 +34,23 @@ import (
 // safety report (integration.ActionSafetyReport) is one Omnigrex comment
 // under the report's key.
 func (provider *Integration) Act(ctx context.Context, request integration.ActionRequest) error {
+	return permanent(provider.act(ctx, request))
+}
+
+// permanent marks a failure that no retry can cure as
+// integration.ErrPermanent: the App is no longer installed or lacks the
+// permission, or the Issue or repository is gone.
+func permanent(err error) error {
+	var lasting interface{ Permanent() bool }
+	var apiError *githubapi.APIError
+	if err == nil || !(errors.As(err, &lasting) && lasting.Permanent() ||
+		errors.As(err, &apiError) && (apiError.StatusCode == http.StatusNotFound || apiError.StatusCode == http.StatusGone)) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", integration.ErrPermanent, err)
+}
+
+func (provider *Integration) act(ctx context.Context, request integration.ActionRequest) error {
 	label := ""
 	if request.Kind == integration.ActionConsume {
 		if label = deliveredLabel(ctx, request.Delivery); label == "" {

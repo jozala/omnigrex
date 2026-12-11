@@ -125,6 +125,11 @@ func PermissionAtLeast(level, minimum string) bool {
 // as one without the Work Item it concerns; its delivery fails for good.
 var ErrInvalidTrigger = errors.New("invalid trigger")
 
+// ErrPermanent marks a failure of a provider request that no retry can
+// cure, such as a subject that no longer exists or that the provider may no
+// longer act on. Act reports such a failure as ErrPermanent.
+var ErrPermanent = errors.New("the provider failure is permanent")
+
 // ActionConsume is the kind of the consumption request (ActionRequest): the
 // core asks its provider to consume the trigger of the request's delivery,
 // which the core accepted, so that the occurrence fires again when it
@@ -397,7 +402,8 @@ type Provider interface {
 	// DefinitionProvider is the provider as the Definition loader
 	// validates Definitions for it (Q29, Q33).
 	DefinitionProvider() definition.Provider
-	// Act runs one action request idempotently under its key (Q14).
+	// Act runs one action request idempotently under its key (Q14). A
+	// failure that no retry can cure is ErrPermanent.
 	Act(ctx context.Context, request ActionRequest) error
 	// Refuse reports a refused trigger on the Work Item's subject, once
 	// under its key.

@@ -26,10 +26,12 @@ type jobState struct {
 	attempts int
 }
 
-// exhaustionState is one exhaustion notice and its acknowledgment.
+// exhaustionState is one exhaustion notice, the time before which it waits
+// for its consumer's retry, and its acknowledgment.
 type exhaustionState struct {
 	job          turnexecution.ExhaustedJob
 	route        turnexecution.ResultRoute
+	notBefore    time.Time
 	acknowledged bool
 }
 
@@ -70,19 +72,38 @@ func (platform *Platform) expiredLocked(job *jobState, kind turnexecution.Exhaus
 	return platform.failedLocked(job, kind, turn, "lease expired", expiredLeaseRetryDelay)
 }
 
-// NextExhaustion implements turnexecution.Exhaustions.
-func (platform *Platform) NextExhaustion(_ context.Context, route turnexecution.ResultRoute) (turnexecution.ExhaustedJob, bool, error) {
+// NextExhaustion implements turnexecution.Exhaustions: the oldest notice
+// that waits for no retry after now.
+func (platform *Platform) NextExhaustion(_ context.Context, route turnexecution.ResultRoute, now time.Time) (turnexecution.ExhaustedJob, bool, error) {
 	if !platform.routes[route] {
 		return turnexecution.ExhaustedJob{}, false, fmt.Errorf("%w: %s", turnexecution.ErrResultRouteUnregistered, route)
 	}
 	platform.mutex.Lock()
 	defer platform.mutex.Unlock()
 	for _, exhaustion := range platform.exhaustions {
-		if !exhaustion.acknowledged && exhaustion.route == route {
+		if !exhaustion.acknowledged && exhaustion.route == route && !exhaustion.notBefore.After(now) {
 			return exhaustion.job, true, nil
 		}
 	}
 	return turnexecution.ExhaustedJob{}, false, nil
+}
+
+// RetryExhaustion implements turnexecution.Exhaustions.
+func (platform *Platform) RetryExhaustion(_ context.Context, route turnexecution.ResultRoute, jobID string, tries int, notBefore time.Time) error {
+	if !platform.routes[route] {
+		return fmt.Errorf("%w: %s", turnexecution.ErrResultRouteUnregistered, route)
+	}
+	if tries < 1 {
+		return fmt.Errorf("retry the exhaustion of job %s: tries must be positive", jobID)
+	}
+	platform.mutex.Lock()
+	defer platform.mutex.Unlock()
+	for _, exhaustion := range platform.exhaustions {
+		if exhaustion.job.ID == jobID && exhaustion.route == route && !exhaustion.acknowledged && exhaustion.job.Tries == tries-1 {
+			exhaustion.job.Tries, exhaustion.notBefore = tries, notBefore
+		}
+	}
+	return nil
 }
 
 // AcknowledgeExhaustion implements turnexecution.Exhaustions.

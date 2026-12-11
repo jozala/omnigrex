@@ -27,22 +27,29 @@ const (
 // (ExhaustedRetryDelay), since abandoning it would lose a barrier that only
 // it closes. ID identifies the Job, so a consumer reports each exhaustion
 // once however often the Job exhausts again. Diagnostic is the Job's latest
-// failure.
+// failure. Tries counts the consumer's failed tries to report the notice
+// (RetryExhaustion).
 type ExhaustedJob struct {
 	ID         string
 	Kind       ExhaustedJobKind
 	RequestID  string
 	Diagnostic string
+	Tries      int
 }
 
 // Exhaustions are the exhaustion notices of the Turn requests of a result
 // route, which the platform records durably when a Job first exhausts its
-// attempts. NextExhaustion returns the oldest notice of route that is not
-// acknowledged, false when there is none; AcknowledgeExhaustion
-// acknowledges one, idempotently. A notice that is never acknowledged is
-// returned again.
+// attempts. NextExhaustion returns the oldest notice of route that is
+// neither acknowledged nor waiting for a retry after now, false when there
+// is none, so a notice waiting for its retry never holds up a later one.
+// RetryExhaustion records the consumer's failed try to report a notice,
+// its tries-th, and returns it from NextExhaustion again from notBefore on;
+// a notice whose tries changed meanwhile, or that was acknowledged, stays
+// as it is. AcknowledgeExhaustion acknowledges a notice, idempotently. A
+// notice that is never acknowledged is returned again.
 type Exhaustions interface {
-	NextExhaustion(ctx context.Context, route ResultRoute) (ExhaustedJob, bool, error)
+	NextExhaustion(ctx context.Context, route ResultRoute, now time.Time) (ExhaustedJob, bool, error)
+	RetryExhaustion(ctx context.Context, route ResultRoute, jobID string, tries int, notBefore time.Time) error
 	AcknowledgeExhaustion(ctx context.Context, route ResultRoute, jobID string) error
 }
 
