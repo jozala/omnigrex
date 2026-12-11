@@ -6,6 +6,7 @@ status: accepted
 
 The singleton selector is superseded by [decision 0081](../decisions/0081-bind-agent-stages-to-named-agent-profiles.md): each agent Stage names its Agent Profile, and several Profiles may share a Role.
 The discovery rules below remain.
+The Turn provenance consequence is amended by [decision 0089](../decisions/0089-record-the-agent-profile-content-hash-per-turn.md): a Turn records the Profile's content hash, and the canonical Profile configuration is no longer stored.
 
 Roles and Role Policies are deployment-owned, while Agent Profile identities and mutable configuration are repository-owned.
 Every Agent Profile is a direct Markdown file under `.omnigrex/team` whose strict front matter declares a stable `name` and one Role.

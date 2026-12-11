@@ -210,7 +210,8 @@ const (
 	// closed: a closed subject starts no work (Q12).
 	RefusedSubjectClosed RefusalCause = "subject_closed"
 	// RefusedBound is a binding of a subject that is bound to another
-	// Workflow, Bound: a binding never changes (Q9).
+	// Workflow, Bound: a binding lasts until the closure of the subject
+	// ends its Workflow, so only a reopened subject binds again (Q9, Q12).
 	RefusedBound RefusalCause = "bound"
 	// RefusedFinishing is a new Attempt that would start beside the Turn
 	// that the end of Attempt is still stopping (V5 r1 D5): its Human

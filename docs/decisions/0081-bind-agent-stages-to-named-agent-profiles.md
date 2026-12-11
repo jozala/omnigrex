@@ -17,6 +17,7 @@ A Definition fails to load when a Stage names a Profile that the commit does not
 Several Profiles may share a Role, and each Stage selects one by name.
 This supersedes the singleton selector of ADR 0011.
 ADR 0011's discovery rules stay: strict front matter with a stable `name` and one Role validated against the deployment Role Policy catalog, whole-load failure on an invalid Profile, and Profile provenance on every Agent Turn.
+[Decision 0089](0089-record-the-agent-profile-content-hash-per-turn.md) amends that provenance: a Turn records the Profile's content hash instead of its canonical configuration.
 
 ## Rationale
 Naming the Profile in the Stage lets one Workflow run, for example, a fast and a thorough Reviewer Profile in different Stages, which the singleton selector forbade.
