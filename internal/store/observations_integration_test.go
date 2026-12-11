@@ -287,13 +287,12 @@ INSERT INTO coordinator_definition_snapshots (hash, canonical) VALUES (encode(sh
 INSERT INTO coordinator_work_items (id, subject, workflow, revision, closed)
 SELECT 'retained-' || item, '{}'::jsonb, 'retained', 3, true FROM generate_series(1, 20000) item;
 INSERT INTO coordinator_attempts (work_item_id, number, definition_hash, source_commit, state,
-    handoff_cause, handoff_activation_id, handoff_detail, completed_label, handoff_label)
+    handoff_cause, handoff_activation_id, handoff_detail)
 SELECT 'retained-' || item, attempt, encode(sha256('{}'::bytea), 'hex'), 'retained-commit',
        CASE attempt WHEN 1 THEN 'HUMAN_HANDOFF' ELSE 'COMPLETED' END,
        CASE attempt WHEN 1 THEN 'NO_OUTCOME' END,
        CASE attempt WHEN 1 THEN 'retained-' || item || '.1.1' END,
-       CASE attempt WHEN 1 THEN 'retained' END,
-       'omnigrex:done', 'omnigrex:human-handoff'
+       CASE attempt WHEN 1 THEN 'retained' END
 FROM generate_series(1, 20000) item CROSS JOIN generate_series(1, 2) attempt;
 INSERT INTO coordinator_activations (work_item_id, attempt_number, "position", id, stage, trigger, state)
 SELECT 'retained-' || item, attempt, 0, 'retained-' || item || '.' || attempt || '.1', 'development', 'workflow.started', 'ENDED'
@@ -304,8 +303,8 @@ SELECT 'retained-' || item, (attempt - 1) * 3 + effect - 1, 'retained-' || item 
        CASE WHEN attempt = 1 AND effect = 3 THEN 'FAILED' ELSE 'DONE' END, 1, clock_timestamp()
 FROM generate_series(1, 20000) item CROSS JOIN generate_series(1, 2) attempt CROSS JOIN generate_series(1, 3) effect;
 INSERT INTO coordinator_work_items (id, subject, workflow, revision) VALUES ('live', '{}'::jsonb, 'retained', 1);
-INSERT INTO coordinator_attempts (work_item_id, number, definition_hash, source_commit, state, completed_label, handoff_label)
-VALUES ('live', 1, encode(sha256('{}'::bytea), 'hex'), 'retained-commit', 'ACTIVE', 'omnigrex:done', 'omnigrex:human-handoff');
+INSERT INTO coordinator_attempts (work_item_id, number, definition_hash, source_commit, state)
+VALUES ('live', 1, encode(sha256('{}'::bytea), 'hex'), 'retained-commit', 'ACTIVE');
 INSERT INTO coordinator_activations (work_item_id, attempt_number, "position", id, stage, trigger, state)
 VALUES ('live', 1, 0, 'live.1.1', 'development', 'workflow.started', 'ACTIVE');
 INSERT INTO coordinator_effects (work_item_id, "position", id, attempt_number, activation_id, kind, value, state, tries, finished_at)
