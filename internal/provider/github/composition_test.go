@@ -103,6 +103,9 @@ func TestNewRequiresWhatTheProviderOwns(t *testing.T) {
 		"DeveloperLogin": func(config *githubprovider.Config) { config.DeveloperLogin = nil },
 		"ReviewerLogin":  func(config *githubprovider.Config) { config.ReviewerLogin = nil },
 		"the deliveries": func(config *githubprovider.Config) { config.Deliveries = nil },
+		"the Git remote base": func(config *githubprovider.Config) {
+			config.RemoteBase = gitremote.BaseURL{}
+		},
 	} {
 		config := completeConfig(t)
 		remove(&config)
