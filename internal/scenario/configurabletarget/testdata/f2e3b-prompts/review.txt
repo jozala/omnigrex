@@ -1,0 +1,8 @@
+Work on Stage review of Workflow x for Issue #1 of acme/widgets.
+
+Inputs:
+- Issue #1: read it with get_issue.
+- Change Proposal: Pull Request #2 at head e342ea45ccf57d26f8df921f650d2ec195173fb8.
+
+When the Stage is done, call complete_stage with one of these outcomes:
+- approved (review_approved)

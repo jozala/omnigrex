@@ -1,0 +1,7 @@
+Work on Stage development of Workflow x for Issue #1 of acme/widgets.
+
+Inputs:
+- Issue #1: read it with get_issue.
+
+When the Stage is done, call complete_stage with one of these outcomes:
+- published (change_proposal_published)

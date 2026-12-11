@@ -289,6 +289,7 @@ func (f *piWorkflowFixture) composeConfigurable(t *testing.T, allowedPaths []str
 		DeveloperLogin: func(context.Context) (string, error) { return "omnigrex-developer[bot]", nil },
 		ReviewerLogin:  func(context.Context) (string, error) { return "omnigrex-reviewer[bot]", nil },
 		Deliveries:     inbox,
+		RemoteBase:     remote,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -298,7 +299,7 @@ func (f *piWorkflowFixture) composeConfigurable(t *testing.T, allowedPaths []str
 		Provider: provider,
 		Sessions: f.database.CoordinatorSessions(f.runtime),
 		Turns:    f.database.TurnRequests(), Results: f.results, Route: coordinator.ResultRoute,
-		Gateway: f.gateway, PathEnvironmentAllowlist: allowedPaths, RemoteBase: remote,
+		Gateway: f.gateway, PathEnvironmentAllowlist: allowedPaths,
 		Now: func() time.Time { return f.fault.now().Add(time.Duration(f.checksClock.Load())) },
 		// V7: the deployment-owned infrastructure retry limit (Q11). One
 		// retry is the legacy limit and the recovery matrix's successor

@@ -1,0 +1,12 @@
+Work on Stage human_fix of Workflow x for Issue #1 of acme/widgets.
+
+Inputs:
+- Issue #1: read it with get_issue.
+- Change Proposal: the Work Item has no open Change Proposal; open one with open_pr if the Stage calls for one.
+
+The Work Item's branch omnigrex/issue-1 already exists at head c65efa0bae27e68cab3462e4128023fd17b05fa2, from earlier work; this Turn works on it, and the Work Item has no open Change Proposal.
+Pull Request #2 from it was closed without being merged; review that history and revert what should not be kept before you open a new Change Proposal.
+
+When the Stage is done, call complete_stage with one of these outcomes:
+- needs_input (needs_human_input)
+- published (change_proposal_published)

@@ -21,6 +21,7 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/provider/github/githubsettings"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
@@ -43,7 +44,11 @@ func TestAHandoffClosesTheOpenWaitOfItsActivation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	number := int(turn.Issue.Number)
+	subject, err := githubprovider.DecodeSubject(turn.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	number := int(subject.Issue.Number)
 	h.labelAsApp(scenario.DeveloperApp, number, githubsettings.WaitingLabel)
 	ctx := context.Background()
 	activation := item.Attempts[0].Activations[0]

@@ -18,7 +18,6 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
-	"github.com/jozala/omnigrex/internal/gitremote"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/scenario"
@@ -161,17 +160,13 @@ func newDrain(t *testing.T, run *scenario.Run, repositories repository.Repositor
 	if err != nil {
 		t.Fatal(err)
 	}
-	remote, err := gitremote.ParseBaseURL("https://github.test")
-	if err != nil {
-		t.Fatal(err)
-	}
 	ports := unusedPorts{t: t}
 	config := configurabletarget.Composition{
 		Provider: configurabletarget.ProviderConfig(github, credential, ports),
 		Core: coordinator.Config{
 			Repositories: repositories, Policies: catalog, Roles: role.BuiltinCatalog(),
 			Sessions: ports, Turns: ports, Results: ports, Route: coordinator.ResultRoute,
-			Gateway: &mcp.Gateway{}, RemoteBase: remote, Now: func() time.Time { return at },
+			Gateway: &mcp.Gateway{}, Now: func() time.Time { return at },
 		},
 	}
 	for _, option := range options {

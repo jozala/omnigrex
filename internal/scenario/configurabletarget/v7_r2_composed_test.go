@@ -21,6 +21,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
@@ -341,8 +342,15 @@ func TestARevisionLessTurnKeepsTheHeadItsRequestFroze(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if turn.ChangeProposal == nil || turn.ChangeProposal.Number != pullRequest || turn.ChangeProposal.Head != frozen || frozen == pushed {
-		t.Errorf("notes' Change Proposal = %+v, want #%d at the head %s it froze before the push to %s", turn.ChangeProposal, pullRequest, frozen, pushed)
+	if turn.ChangeProposal == nil {
+		t.Fatalf("notes' Change Proposal = nil, want #%d at the head %s it froze before the push to %s", pullRequest, frozen, pushed)
+	}
+	proposal, err := githubprovider.DecodePullRequest(turn.ChangeProposal.Reference)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proposal.Number != pullRequest || turn.ChangeProposal.Head != frozen || frozen == pushed {
+		t.Errorf("notes' Change Proposal = %+v %+v, want #%d at the head %s it froze before the push to %s", proposal, turn.ChangeProposal, pullRequest, frozen, pushed)
 	}
 	if stages := admittedStages(run); countLines(stages, "notes") != 1 {
 		t.Errorf("admitted Stages = %q, want notes once", stages)

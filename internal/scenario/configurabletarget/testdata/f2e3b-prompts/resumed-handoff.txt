@@ -1,0 +1,11 @@
+Work on Stage development of Workflow x for Issue #1 of acme/widgets.
+
+Inputs:
+- Issue #1: read it with get_issue.
+
+This Stage resumes Attempt 1 of the Work Item, which moved to Human Handoff (NO_OUTCOME) with the reported detail "The Turn completed without an accepted outcome declaration.".
+Your Agent Session is new and holds none of that work; read the Issue and its comments to pick it up.
+The interrupted work left the Change Proposal: Pull Request #2 at head 4eae582529d5662d88ccdd8c81aed68ed00f2663.
+
+When the Stage is done, call complete_stage with one of these outcomes:
+- published (change_proposal_published)
