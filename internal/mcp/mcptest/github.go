@@ -336,21 +336,3 @@ func (publisher *Publisher) Publish(ctx context.Context, publication workspace.P
 	}
 	return result, nil
 }
-
-// Workflow records Workflow mutations.
-type Workflow struct {
-	Requested           mcpgithub.RequestReviewMutation
-	RequestReviewResult json.RawMessage
-	Err                 error
-}
-
-func (workflow *Workflow) RequestReview(_ context.Context, mutation mcpgithub.RequestReviewMutation) (json.RawMessage, error) {
-	workflow.Requested = mutation
-	if workflow.Err != nil {
-		return nil, workflow.Err
-	}
-	if workflow.RequestReviewResult == nil {
-		return nil, errors.New("unexpected RequestReview")
-	}
-	return workflow.RequestReviewResult, nil
-}

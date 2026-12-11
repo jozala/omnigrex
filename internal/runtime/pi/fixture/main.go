@@ -137,7 +137,7 @@ func main() {
 	f := &fixture{invocations: []string{}}
 	catalog := role.BuiltinPolicyCatalog()
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: unusedGitHub{}, Credentials: unusedCredentials{}, Publisher: unusedPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
+		GitHub: unusedGitHub{}, Credentials: unusedCredentials{}, Publisher: unusedPublisher{},
 		Publications: unusedPublications{}, Policies: catalog,
 	})
 	if err != nil {

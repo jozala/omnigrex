@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/mcptest"
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
 
@@ -23,7 +23,7 @@ func TestNewProviderRequiresThePublicationReconciler(t *testing.T) {
 	}
 	complete := mcpgithub.ProviderConfig{
 		GitHub: providerGitHub{}, Credentials: providerCredentials{}, Publisher: providerPublisher{},
-		Publications: providerPublications{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Policies: mcptest.HandoffPolicies(),
+		Publications: providerPublications{}, Policies: role.BuiltinPolicyCatalog(),
 	}
 	if provider, err := mcpgithub.NewProvider(complete); err != nil || provider == nil {
 		t.Fatalf("NewProvider() with a complete composition = (%v, %v)", provider, err)
@@ -58,7 +58,7 @@ func TestNewProviderRequiresTheRolePolicy(t *testing.T) {
 	}
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: providerGitHub{}, Credentials: providerCredentials{}, Publisher: providerPublisher{},
-		Publications: providerPublications{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
+		Publications: providerPublications{},
 	})
 	if provider != nil || !errors.Is(err, mcpgithub.ErrInvalidProviderConfiguration) {
 		t.Fatalf("NewProvider() without Policies = (%v, %v), want ErrInvalidProviderConfiguration", provider, err)

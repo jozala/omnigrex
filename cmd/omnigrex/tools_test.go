@@ -88,7 +88,7 @@ func productionTools(t *testing.T, policies role.PolicyCatalog) []mcp.Capability
 	}
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: client, Credentials: unusedCredentials{}, Publisher: publisher, Publications: publisher,
-		Workflow: mcpgithub.LedgerWorkflowMutations{}, Policies: policies, RoleCatalog: role.BuiltinCatalog(),
+		Policies: policies, RoleCatalog: role.BuiltinCatalog(),
 	})
 	if err != nil {
 		t.Fatal(err)

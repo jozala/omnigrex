@@ -1,9 +1,11 @@
 ---
-status: accepted
+status: superseded
 date: 2026-10-04
 decision-makers: [Mariusz]
 ---
 # Publish handoff summaries before continuing
+
+Superseded by [decision 0086](0086-hand-off-between-stages-only-through-stage-outcomes.md).
 
 ## Context
 

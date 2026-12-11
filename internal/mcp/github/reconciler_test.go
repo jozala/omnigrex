@@ -339,17 +339,6 @@ func TestProductionReconcilerFindsTurnScopedArtifactsAfterProposalHeadAdvances(t
 		}
 	})
 
-	t.Run("review request", func(t *testing.T) {
-		mutation := mcptest.ReconciliationMutation(mcp.ToolRequestReview, `{"operation_id":"caller-request-review","summary":"Ready"}`)
-		mutation.Metadata.ExternalService = "omnigrex"
-		mutation.Metadata.ExternalResourceID = "9123:omnigrex/issue-12"
-
-		result, err := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{}, &mcptest.ReconciliationPublications{}).Reconcile(context.Background(), reconciliation, mutation)
-		if err != nil || result.Disposition != mcp.ReconciliationFound ||
-			!strings.Contains(string(result.Result), `"head_sha":"`+mcptest.HeadSHA+`"`) {
-			t.Fatalf("Reconcile(request_review) = (%#v, %v)", result, err)
-		}
-	})
 }
 
 func TestProductionReconcilerOpenPullRequestRequiresPersistedExactBase(t *testing.T) {
@@ -495,7 +484,7 @@ func TestProductionReconcilerLeavesReviewUnresolvedForDifferentReviewerActor(t *
 	}
 }
 
-func TestProductionReconcilerReconcilesPublicationAndInternalMutations(t *testing.T) {
+func TestProductionReconcilerReconcilesPublications(t *testing.T) {
 	reconciliation := mcptest.ReconciliationContext()
 	t.Run("publication", func(t *testing.T) {
 		publications := &mcptest.ReconciliationPublications{Result: workspace.PublicationReconciliationResult{
@@ -544,19 +533,6 @@ func TestProductionReconcilerReconcilesPublicationAndInternalMutations(t *testin
 		}
 	})
 
-	t.Run("request review from Change Proposal", func(t *testing.T) {
-		reconciler := mcptest.NewReconciler(t, &mcptest.ReconciliationGitHub{}, &mcptest.ReconciliationPublications{})
-		mutation := mcptest.ReconciliationMutation(mcp.ToolRequestReview, `{"operation_id":"caller-request-review","summary":"Ready"}`)
-		mutation.Metadata.ExternalService = "omnigrex"
-		mutation.Metadata.ExternalResourceID = "9123:omnigrex/issue-12"
-		mutation.State = mcp.MutationSucceeded
-
-		result, err := reconciler.Reconcile(context.Background(), reconciliation, mutation)
-		if err != nil || result.Disposition != mcp.ReconciliationFound ||
-			string(result.Result) != `{"outcome":"REVIEW_REQUESTED","pull_request_id":654,"pull_request_number":23,"head_sha":"0123456789abcdef0123456789abcdef01234567"}` {
-			t.Fatalf("Reconcile(request_review) = (%#v, %v)", result, err)
-		}
-	})
 }
 
 func TestProductionReconcilerTreatsAbsentExternalArtifactAsUnresolved(t *testing.T) {
@@ -593,31 +569,6 @@ func TestProductionReconcilerTreatsAbsentExternalArtifactAsUnresolved(t *testing
 			t.Fatalf("Reconcile(dependency) error = %v", err)
 		}
 	})
-}
-
-func TestProductionReconcilerDiscoversRequestReviewPullRequestWithoutChangeProposal(t *testing.T) {
-	reconciliation := mcptest.ReconciliationContext()
-	reconciliation.ChangeProposal = nil
-	reconciliation.Turn.ChangeProposalID = ""
-	reconciliation.Turn.ExpectedHeadSHA = ""
-	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: "workflow-1", AgentParticipantID: "assignment-1", OperationID: "10000000-0000-4000-8000-000000000099"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	api := &mcptest.ReconciliationGitHub{PullRequests: []githubapi.PullRequest{{
-		ID: 654, NodeID: "PR_654", Number: 23, Title: "Implement", Body: "Closes #12\n\n" + marker,
-		HTMLURL: "https://github.test/acme/widgets/pull/23", Head: githubapi.PullRequestBranch{Ref: "omnigrex/issue-12", SHA: mcptest.HeadSHA},
-		Base: githubapi.PullRequestBranch{Ref: "main", SHA: mcptest.HeadSHA},
-	}}}
-	reconciler := mcptest.NewReconciler(t, api, &mcptest.ReconciliationPublications{})
-	mutation := mcptest.ReconciliationMutation(mcp.ToolRequestReview, `{"operation_id":"caller-review","summary":"Ready"}`)
-	mutation.Metadata.ExternalService = "omnigrex"
-	mutation.Metadata.ExternalResourceID = "9123:omnigrex/issue-12"
-
-	result, err := reconciler.Reconcile(context.Background(), reconciliation, mutation)
-	if err != nil || result.Disposition != mcp.ReconciliationFound || !strings.Contains(string(result.Result), `"pull_request_id":654`) {
-		t.Fatalf("Reconcile(discovered request_review) = (%#v, %v)", result, err)
-	}
 }
 
 func TestInterruptedDefaultSnapshotRecoveryDoesNotReobserveOrInferSuccess(t *testing.T) {

@@ -2,7 +2,6 @@ package github
 
 import (
 	"encoding/json"
-	"time"
 
 	"github.com/jozala/omnigrex/internal/mcp"
 )
@@ -18,15 +17,6 @@ type PublicationRecord struct {
 	HistoryPublication bool
 }
 
-// ReviewHandoff is the durable review handoff of one Change Proposal head.
-type ReviewHandoff struct {
-	ID                   string    `json:"id"`
-	HeadSHA              string    `json:"head_sha"`
-	Summary              string    `json:"summary"`
-	PublicationConfirmed bool      `json:"publication_confirmed"`
-	CreatedAt            time.Time `json:"created_at"`
-}
-
 // WithoutReservationSignature removes the persisted rendered signature
 // footer from comment and review requests before comparing mutation
 // identity. The footer depends on the deployment-configured Role display
@@ -37,7 +27,7 @@ type ReviewHandoff struct {
 // by admission, replay, and backend validation.
 func WithoutReservationSignature(toolName string, request json.RawMessage) json.RawMessage {
 	switch toolName {
-	case mcp.ToolRequestClarification, mcp.ToolCommentOnIssue, mcp.ToolCommentOnPullRequest, mcp.ToolSubmitReview, mcp.ToolRequestReview:
+	case mcp.ToolRequestClarification, mcp.ToolCommentOnIssue, mcp.ToolCommentOnPullRequest, mcp.ToolSubmitReview:
 	default:
 		return request
 	}

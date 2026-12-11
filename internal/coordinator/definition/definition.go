@@ -301,8 +301,9 @@ func (definition Definition) validate() error {
 			return err
 		}
 	}
-	// Two Stages activated by one event need the activation queue (Q15),
-	// which no merged slice implements yet.
+	// At most one Stage subscribes to an event: one event starting several
+	// Stages one after another is out of scope for phase two (plan section
+	// 10), and chained events express the same order.
 	for event, stages := range subscribers {
 		if len(stages) > 1 {
 			return fmt.Errorf("the Stages %s all subscribe to the event %s; at most one Stage may", strings.Join(stages, ", "), event)

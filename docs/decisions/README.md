@@ -11,7 +11,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0001: Keep a project-wide decision log](0001-keep-a-project-wide-decision-log.md) | Accepted | 2026-10-04 |
 | [0002: Use current-deployment agent instructions](0002-use-current-deployment-agent-instructions.md) | Accepted | 2026-10-04 |
 | [0003: Separate personality from platform and Workflow guidance](0003-separate-personality-from-platform-and-workflow-guidance.md) | Accepted | 2026-10-04 |
-| [0004: Publish handoff summaries before continuing](0004-publish-handoff-summaries-before-continuing.md) | Accepted | 2026-10-04 |
+| [0004: Publish handoff summaries before continuing](0004-publish-handoff-summaries-before-continuing.md) | Superseded by [0086](0086-hand-off-between-stages-only-through-stage-outcomes.md) | 2026-10-04 |
 | [0005: Separate execution backends from coordination](0005-separate-execution-backends-from-coordination.md) | Accepted | 2026-10-07 |
 | [0006: Use Pi through an agent-specific adapter](0006-use-pi-through-an-agent-specific-adapter.md) | Accepted | 2026-10-07 |
 | [0007: Supply provider API keys through disposable files](0007-supply-provider-api-keys-through-disposable-files.md) | Accepted | 2026-10-07 |
@@ -144,3 +144,5 @@ Do not copy an existing ADR into a second record.
 - [0084: Cut over to the configurable coordinator by fresh installation on a clean baseline](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) - Accepted, 2026-12-10.
 
 - [0085: Reactivate from named finished states and restart dormant Work Items with any reactivating trigger](0085-reactivate-from-named-states-and-restart-dormant-work-items.md) - Accepted, 2026-12-10.
+
+- [0086: Hand off between Stages only through Stage outcomes](0086-hand-off-between-stages-only-through-stage-outcomes.md) - Accepted, 2026-12-11; supersedes 0004.

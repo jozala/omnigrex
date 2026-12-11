@@ -22,7 +22,7 @@ func TestSignedClarificationPublishesBeforeReturningWaiting(t *testing.T) {
 		t.Run(string(role), func(t *testing.T) {
 			ledger := &mcptest.ClarificationLedger{}
 			api := &mcptest.GitHub{}
-			backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
+			backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"}, Publisher: &mcptest.Publisher{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -41,7 +41,7 @@ func TestClarificationLostPublicationResponseReconcilesWithoutAnotherPost(t *tes
 	ledger := &mcptest.ClarificationLedger{}
 	api := &mcptest.ClarificationLostGitHub{GitHub: &mcptest.GitHub{}}
 	credentials := &mcptest.Credentials{Developer: "developer-secret"}
-	backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: credentials, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
+	backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: credentials, Publisher: &mcptest.Publisher{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestClarificationMCPUsesAlternatePublisherForExecutionAndRecovery(t *testin
 	publisher := &alternateClarificationPublisher{}
 	// These are required by other backend tools, but must not be used by clarification.
 	api := &mcptest.GitHub{}
-	backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, ClarificationPublisher: publisher, Publications: &mcptest.ReconciliationPublications{}}, ledger)
+	backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, ClarificationPublisher: publisher, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestClarificationMCPUsesAlternatePublisherForExecutionAndRecovery(t *testin
 }
 
 func TestCollaborationReadAdmitsNonzeroRecordAndChunkOffsets(t *testing.T) {
-	backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, &mcptest.ClarificationLedger{})
+	backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Publications: &mcptest.ReconciliationPublications{}}, &mcptest.ClarificationLedger{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestCollaborationReadAdmitsNonzeroRecordAndChunkOffsets(t *testing.T) {
 
 func TestResolveClarificationForwardsOrchestratorReservationIdentity(t *testing.T) {
 	ledger := &mcptest.ClarificationLedger{}
-	backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
+	backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestPlannerQuestionRoundsAreBoundedBeforePublication(t *testing.T) {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			ledger := &mcptest.ClarificationLedger{Limit: 5}
 			api := &mcptest.GitHub{}
-			backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Policies: policies, Publications: &mcptest.ReconciliationPublications{}}, ledger)
+			backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: api, Credentials: &mcptest.Credentials{Developer: "developer-secret"}, Publisher: &mcptest.Publisher{}, Policies: policies, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -189,7 +189,7 @@ func (f *rejectingResolutionLedger) ResolveClarification(_ context.Context, _, _
 func TestResolutionGatewayRejectionReplayAndCorrectedRequest(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	ledger := &rejectingResolutionLedger{}
-	backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
+	backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func (f *rejectingRequestLedger) RequestClarification(context.Context, string, [
 func TestRequestGatewayKeepsUnknownErrorsMasked(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	ledger := &rejectingRequestLedger{}
-	backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
+	backend, err := mcptest.NewProviderBackend(mcpgithub.ProviderConfig{GitHub: &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Publications: &mcptest.ReconciliationPublications{}}, ledger)
 	if err != nil {
 		t.Fatal(err)
 	}

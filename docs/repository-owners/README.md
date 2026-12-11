@@ -20,7 +20,7 @@ You may perform both responsibilities yourself.
 - [Repository configuration reference](../reference/repository-configuration.md): supported files, schemas, and provenance.
 - [Troubleshooting](troubleshooting.md): configuration and onboarding failures.
 
-Doctor requires one Developer and one Reviewer Profile.
+Several Profiles may share a Role, and each agent Stage names the one it runs.
 Creating another Profile does not add a new Role.
 
 [Documentation hub](../README.md)

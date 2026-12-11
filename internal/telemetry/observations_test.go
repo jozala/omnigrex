@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,9 +12,13 @@ import (
 )
 
 var expectedMCPTools = []string{
-	"assess_human_input", "get_collaboration_record", "get_issue", "list_issue_comments", "get_pull_request", "list_pull_request_reviews", "list_review_threads", "get_check_runs", "get_handoff", "get_check_run_diagnostics", "list_ci_runs", "get_ci_run", "get_ci_job_logs", "search_ci_job_logs", "refresh_default_branch", "publish_changes", "open_pr", "request_review", "submit_review", "comment_on_issue", "comment_on_pull_request", "complete_stage", "request_clarification", "resolve_clarification",
+	"assess_human_input", "get_collaboration_record", "get_issue", "list_issue_comments", "get_pull_request", "list_pull_request_reviews", "list_review_threads", "get_check_runs", "get_check_run_diagnostics", "list_ci_runs", "get_ci_run", "get_ci_job_logs", "search_ci_job_logs", "refresh_default_branch", "publish_changes", "open_pr", "submit_review", "comment_on_issue", "comment_on_pull_request", "complete_stage", "request_clarification", "resolve_clarification",
 }
 var expectedNativeTools = []string{"read", "edit", "write", "bash", "grep", "find", "ls"}
+
+// removedMCPTools left the vocabulary with the Handoffs port (F2d): no
+// capability group offers them, so their observations are discarded.
+var removedMCPTools = []string{"request_review", "get_handoff"}
 
 func TestObservationSeriesBudget(t *testing.T) {
 	reader := budgetReader(t)
@@ -23,6 +28,9 @@ func TestObservationSeriesBudget(t *testing.T) {
 		names := expectedMCPTools
 		if layer == "native" {
 			names = expectedNativeTools
+		}
+		if layer != "native" {
+			names = append(slices.Clone(names), removedMCPTools...)
 		}
 		for _, name := range names {
 			for _, outcome := range []Outcome{Success, DomainOutcome, Failure, Cancelled, Timeout} {
@@ -61,12 +69,13 @@ func TestObservationSeriesBudget(t *testing.T) {
 			}
 		}
 	}
-	// The current tool vocabulary contributes 55 layer/tool pairs (24 MCP
-	// tools on two layers and 7 native tools), 990 series; prompt boundaries,
-	// storage statuses, storage allocations, and filesystem histograms add
-	// 26 + 24 + 132 + 66. The other application series are the 120-series
-	// baseline and the 476-series step-budget extension: 120 + 476 = 596.
-	if series != 1238 || series+596 > 2050 {
+	// The current tool vocabulary contributes 51 layer/tool pairs (22 MCP
+	// tools on two layers and 7 native tools), 918 series; the removed tools
+	// contribute none. Prompt boundaries, storage statuses, storage
+	// allocations, and filesystem histograms add 26 + 24 + 132 + 66. The
+	// other application series are the 120-series baseline and the 476-series
+	// step-budget extension: 120 + 476 = 596.
+	if series != 1166 || series+596 > 2050 {
 		t.Fatalf("extension=%d total=%d target=2050", series, series+596)
 	}
 }

@@ -382,7 +382,7 @@ func TestRetrievalOnlyInputFencesHandoffUntilEveryChunkIsRecorded(t *testing.T) 
 			}
 			// Complete durable coverage delivers every input.
 			wantDelivery(t, storedCollaboration(t, pool, ctx, fixture.owner.ID), lease.AgentParticipantID, lease.ID, false, "completely retrieved input", "A1", "A2")
-			tool := "request_review"
+			tool := "complete_stage"
 			if roleID == role.Reviewer {
 				tool = "submit_review"
 			}
@@ -519,7 +519,7 @@ func TestObsoleteQuestionRenewalPersistsAfterRequiredEvidenceDelivery(t *testing
 			if len(first.Resolutions) != 2 || first.Resolutions[0].ResponseIDs[0] != "A1" || !first.Resolutions[1].Obsolete || len(renewed.Resolutions) != 2 || !renewed.Resolutions[0].Obsolete || renewed.Resolutions[1].Obsolete || renewed.Resolutions[1].ResponseIDs[0] != "A2" || renewed.Resolutions[1].OriginOperationID != appliedOperation.ID {
 				t.Fatal("renewal lost append-only history", first, renewed)
 			}
-			tool := "request_review"
+			tool := "complete_stage"
 			if roleID == role.Reviewer {
 				tool = "submit_review"
 			}

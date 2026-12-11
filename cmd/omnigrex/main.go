@@ -145,6 +145,10 @@ func runDoctorCommand(ctx context.Context, args []string, getenv func(string) st
 			_, _ = fmt.Fprintf(stdout, "FAIL %s: %v\n", result.Name, result.Err)
 			continue
 		}
+		if result.Notice != "" {
+			_, _ = fmt.Fprintf(stdout, "PASS %s: %s\n", result.Name, result.Notice)
+			continue
+		}
 		_, _ = fmt.Fprintf(stdout, "PASS %s\n", result.Name)
 	}
 	if failed {
@@ -275,8 +279,6 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		},
 		Publisher:        workspaces,
 		Publications:     workspaces,
-		Workflow:         mcpgithub.LedgerWorkflowMutations{},
-		Handoffs:         database,
 		GitRemoteBaseURL: settings.GitRemoteBaseURL,
 		Policies:         rolePolicies,
 		RoleCatalog:      roleCatalog,

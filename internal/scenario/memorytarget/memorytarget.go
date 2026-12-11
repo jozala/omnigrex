@@ -127,7 +127,7 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 		return nil, fmt.Errorf("memorytarget: workspace publisher: %w", err)
 	}
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: client, Credentials: apps, Publisher: publisher, Workflow: mcpgithub.LedgerWorkflowMutations{},
+		GitHub: client, Credentials: apps, Publisher: publisher,
 		Publications: publisher, Policies: config.Policies,
 	})
 	if err != nil {
