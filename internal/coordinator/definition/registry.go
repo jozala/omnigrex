@@ -72,10 +72,11 @@ type Provider struct {
 // kind must provide (Q17). Configure reads the kind's own members of a
 // structurally valid Stage into the kind's settings of the Stage, Validate
 // applies the kind's semantic rules to a decoded Stage, and Canonical returns
-// the kind's own members of a Stage in canonical form (Q8). Deadline, set
-// for a kind that its provider evaluates instead of a Turn (Stage.Evaluated,
-// plan section 3.14), returns the deadline of an activation of a Stage of
-// the kind from its start.
+// the kind's own members of a Stage in canonical form (Q8). Evaluated marks
+// a kind that its provider evaluates instead of a Turn (Stage.Evaluated,
+// plan section 3.14), and Deadline, which such a kind must set and no other
+// kind may, returns the deadline of an activation of a Stage of the kind
+// from its start.
 type StageKind struct {
 	Name               string
 	Properties         func() map[string]any
@@ -87,6 +88,7 @@ type StageKind struct {
 	Configure          func(members map[string]any) (any, error)
 	Validate           func(stage Stage) error
 	Canonical          func(stage Stage) map[string]any
+	Evaluated          bool
 	Deadline           func(stage Stage) time.Duration
 }
 
@@ -133,7 +135,7 @@ type ActionKind struct {
 func RegisterStageKind(kind StageKind) {
 	registerStageKind(stageKind{
 		name: kind.Name, properties: kind.Properties, required: kind.Required, outcomes: kind.Outcomes,
-		outcomesVerifyHead: kind.OutcomesVerifyHead, budgeted: kind.Budgeted, triggerInputs: kind.TriggerInputs, deadline: kind.Deadline,
+		outcomesVerifyHead: kind.OutcomesVerifyHead, budgeted: kind.Budgeted, triggerInputs: kind.TriggerInputs, evaluated: kind.Evaluated, deadline: kind.Deadline,
 		configure: func(stage *Stage, members map[string]any) error {
 			settings, err := kind.Configure(members)
 			stage.settings = settings
@@ -238,10 +240,11 @@ type stageKind struct {
 	validate func(stage Stage) error
 	// canonical returns the kind's own members of stage in canonical form.
 	canonical func(stage Stage) map[string]any
-	// deadline is the deadline of an activation of a Stage of a kind its
-	// provider evaluates, from its start, or nil for a kind whose Stages
-	// run Turns.
-	deadline func(stage Stage) time.Duration
+	// evaluated marks a kind that its provider evaluates instead of a
+	// Turn, and deadline is the deadline of an activation of a Stage of
+	// it, from its start; nil for a kind whose Stages run Turns.
+	evaluated bool
+	deadline  func(stage Stage) time.Duration
 }
 
 // triggerKind is one registered trigger kind: an object with one member
@@ -316,6 +319,9 @@ func (kind outcomeKind) declarableBy(actor role.ID) bool {
 }
 
 func registerStageKind(kind stageKind) {
+	if kind.evaluated != (kind.deadline != nil) {
+		panic(fmt.Sprintf("definition: Stage kind %s must set a deadline exactly when its provider evaluates it", kind.name))
+	}
 	if kind.implicit {
 		for _, registered := range stageKinds {
 			if registered.implicit {

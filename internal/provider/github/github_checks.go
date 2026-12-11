@@ -147,6 +147,7 @@ func init() {
 		},
 		OutcomesVerifyHead: true,
 		TriggerInputs:      []string{definition.InputChangeProposal},
+		Evaluated:          true,
 		Deadline:           Deadline,
 		Configure: func(members map[string]any) (any, error) {
 			var settings ChecksSettings

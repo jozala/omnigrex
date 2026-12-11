@@ -21,7 +21,8 @@ func checksOperation(activation string) string { return "checks-" + activation }
 // reports whether it did. The poll is a durable, leased job of the Work
 // Item like an effect: a claim holds it while the provider reads outside
 // any repository write (Provider.Evaluate), and only the claim's holder
-// records the result. A failed read leaves the evaluation waiting until its
+// records the result. A failed read, the core's own read of the Attempt's
+// Definition snapshot included, leaves the evaluation waiting until its
 // deadline; a deadline that passes decides it.
 func (coordinator *Coordinator) runPoll(ctx context.Context, workItem string) (bool, error) {
 	item, claimed, found, err := coordinator.claimPoll(ctx, workItem)
@@ -29,32 +30,33 @@ func (coordinator *Coordinator) runPoll(ctx context.Context, workItem string) (b
 		return false, err
 	}
 	attempt, _ := item.ActiveAttempt()
-	restored, err := coordinator.restore(ctx, attempt.Definition)
-	if err != nil {
-		return true, err
-	}
 	checks := claimed.Checks
 	request := integration.EvaluationRequest{
-		WorkItem: referenceOf(item), ChangeProposal: item.ChangeProposal, Definition: restored, Stage: claimed.Stage,
+		WorkItem: referenceOf(item), ChangeProposal: item.ChangeProposal, Stage: claimed.Stage,
 		Head: checks.Head, Started: checks.Started, Deadline: checks.Deadline, State: checks.State, Now: coordinator.config.Now,
 	}
 	var evaluation integration.Evaluation
-	tried := false
+	request.Unread = "the checks"
 	failure := coordinator.tryClaimed(ctx, "the checks poll of "+claimed.ID, checks.ClaimedUntil, func(ctx context.Context) error {
-		tried = true
+		restored, err := coordinator.restore(ctx, attempt.Definition)
+		if err != nil {
+			request.Unread = snapshotRead
+			return fmt.Errorf("read %s: %w", snapshotRead, err)
+		}
+		request.Unread, request.Definition = "", restored
 		evaluation = coordinator.config.Provider.Evaluate(ctx, request)
 		return evaluation.Failure
 	})
-	if !tried {
-		request.Unread = true
-		evaluation = coordinator.config.Provider.Evaluate(ctx, request)
-	}
 	if failure != nil {
 		coordinator.config.Logger.WarnContext(ctx, "a read of the checks of a Work Item failed; the next poll reads them again",
 			"work_item", workItem, "activation", claimed.ID, "error", failure.Error())
 	}
-	return true, coordinator.finishPoll(ctx, workItem, claimed, restored, evaluation)
+	return true, coordinator.finishPoll(ctx, workItem, claimed, request, evaluation)
 }
+
+// snapshotRead names the core's read of the Attempt's Definition snapshot
+// when it fails.
+const snapshotRead = "the Definition snapshot of the Attempt"
 
 // claimPoll claims the due poll of the Work Item's active github_checks
 // activation: a lease holds it, so a concurrent drain never polls it at the
@@ -93,9 +95,11 @@ func (coordinator *Coordinator) claimPoll(ctx context.Context, workItem string) 
 // evaluation that hands the activation off moves the Attempt to Human
 // Handoff with its cause (Q12). A decided evaluation ends the activation
 // with its outcome, whose actions run and whose events carry the evaluated
-// head and a payload with the provider's bounded summary (Q17, Q18). A
-// claim that another drain took over after its lease records nothing.
-func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string, claimed repository.Activation, restored definition.Definition, evaluation integration.Evaluation) error {
+// head and a payload with the provider's bounded summary (Q17, Q18). A poll
+// that read nothing (EvaluationRequest.Unread) is evaluated now, on the
+// Attempt's Definition snapshot, which it reads again. A claim that another
+// drain took over after its lease records nothing.
+func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string, claimed repository.Activation, request integration.EvaluationRequest, evaluation integration.Evaluation) error {
 	for range staleRetries {
 		stored, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
 		if err != nil {
@@ -109,6 +113,14 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 		attempt, _ := item.ActiveAttempt()
 		index := slices.IndexFunc(attempt.Activations, func(activation repository.Activation) bool { return activation.ID == claimed.ID })
 		activation := &attempt.Activations[index]
+		restored, err := coordinator.restore(ctx, attempt.Definition)
+		if err != nil {
+			return err
+		}
+		if request.Unread != "" {
+			request.Definition = restored
+			evaluation = coordinator.config.Provider.Evaluate(ctx, request)
+		}
 		stage, _ := restored.Stage(activation.Stage)
 		checks := activation.Checks
 		checks.Head, checks.Started, checks.State = evaluation.Head, evaluation.Started, slices.Clone(evaluation.State)

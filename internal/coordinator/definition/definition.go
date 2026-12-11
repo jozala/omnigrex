@@ -536,13 +536,13 @@ func (stage Stage) Kind() string { return stage.kind }
 // of a Turn, such as github_checks (plan section 3.14): its activation runs
 // no Turn and holds no Participant, and the provider decides its outcome
 // (integration.Provider.Evaluate).
-func (stage Stage) Evaluated() bool { return stageKinds[stage.kind].deadline != nil }
+func (stage Stage) Evaluated() bool { return stageKinds[stage.kind].evaluated }
 
 // Deadline is the deadline of an evaluated Stage's activation from its
 // start, and 0 for an agent Stage.
 func (stage Stage) Deadline() time.Duration {
-	if deadline := stageKinds[stage.kind].deadline; deadline != nil {
-		return deadline(stage)
+	if kind := stageKinds[stage.kind]; kind.evaluated {
+		return kind.deadline(stage)
 	}
 	return 0
 }

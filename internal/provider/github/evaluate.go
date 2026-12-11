@@ -70,8 +70,8 @@ func (provider *Integration) Evaluate(ctx context.Context, request integration.E
 			Cause: repository.HandoffChecksUnreadable, Detail: fmt.Sprintf("The Definition snapshot of the Attempt has no github_checks Stage %s.", request.Stage),
 		}}
 	}
-	if request.Unread {
-		return decide(stage, request, unread(request, "the checks"), request.State)
+	if request.Unread != "" {
+		return decide(stage, request, unread(request, request.Unread), request.State)
 	}
 	read, failure := provider.readChecks(ctx, request, stage)
 	state := request.State

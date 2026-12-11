@@ -308,10 +308,12 @@ type EvaluationRequest struct {
 	Head              string
 	Started, Deadline time.Time
 	State             json.RawMessage
-	// Unread reports that the evaluation reads nothing this time, because
-	// the poll's claim ended before it could: the activation waits for its
-	// next poll, or times out at its deadline.
-	Unread bool
+	// Unread, if set, names what the core could not read for this poll,
+	// such as the Attempt's Definition snapshot, or the checks when the
+	// poll's claim ended before it could read them: the provider reads
+	// nothing, and the activation waits for its next poll, or times out at
+	// its deadline, naming it.
+	Unread string
 	Now    func() time.Time
 }
 

@@ -16,7 +16,7 @@ import (
 
 var (
 	ErrInvalidCommitSHA = errors.New("invalid Agent Profile commit SHA")
-	ErrMissingSource    = errors.New("Agent Profile Source is required")
+	ErrMissingSource    = errors.New("the repository content of the Agent Profiles is required")
 )
 
 // Content is one repository's content as its integration provider serves
