@@ -6,16 +6,19 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
 // fakeExhaustions are exhaustion notices of the harness's route, which
-// return a notice until it is acknowledged.
+// return a notice until it is acknowledged, except while it waits for a
+// retry.
 type fakeExhaustions struct {
 	mutex        sync.Mutex
 	pending      []turnexecution.ExhaustedJob
+	notBefore    map[string]time.Time
 	acknowledged []string
 }
 
@@ -25,13 +28,33 @@ func (exhaustions *fakeExhaustions) notify(job turnexecution.ExhaustedJob) {
 	exhaustions.pending = append(exhaustions.pending, job)
 }
 
-func (exhaustions *fakeExhaustions) NextExhaustion(_ context.Context, got turnexecution.ResultRoute) (turnexecution.ExhaustedJob, bool, error) {
+func (exhaustions *fakeExhaustions) NextExhaustion(_ context.Context, got turnexecution.ResultRoute, now time.Time) (turnexecution.ExhaustedJob, bool, error) {
 	exhaustions.mutex.Lock()
 	defer exhaustions.mutex.Unlock()
-	if got != route || len(exhaustions.pending) == 0 {
+	if got != route {
 		return turnexecution.ExhaustedJob{}, false, nil
 	}
-	return exhaustions.pending[0], true, nil
+	for _, job := range exhaustions.pending {
+		if !exhaustions.notBefore[job.ID].After(now) {
+			return job, true, nil
+		}
+	}
+	return turnexecution.ExhaustedJob{}, false, nil
+}
+
+func (exhaustions *fakeExhaustions) RetryExhaustion(_ context.Context, _ turnexecution.ResultRoute, jobID string, tries int, notBefore time.Time) error {
+	exhaustions.mutex.Lock()
+	defer exhaustions.mutex.Unlock()
+	for index, job := range exhaustions.pending {
+		if job.ID == jobID && job.Tries == tries-1 {
+			exhaustions.pending[index].Tries = tries
+			if exhaustions.notBefore == nil {
+				exhaustions.notBefore = map[string]time.Time{}
+			}
+			exhaustions.notBefore[jobID] = notBefore
+		}
+	}
+	return nil
 }
 
 func (exhaustions *fakeExhaustions) AcknowledgeExhaustion(_ context.Context, _ turnexecution.ResultRoute, jobID string) error {

@@ -32,7 +32,7 @@ func exhaustionsOf(t *testing.T, harness platformHarness) turnexecution.Exhausti
 
 func requireNoExhaustion(t *testing.T, exhaustions turnexecution.Exhaustions, route turnexecution.ResultRoute, reason string) {
 	t.Helper()
-	if exhausted, found, err := exhaustions.NextExhaustion(context.Background(), route); err != nil || found {
+	if exhausted, found, err := exhaustions.NextExhaustion(context.Background(), route, time.Now()); err != nil || found {
 		t.Fatalf("NextExhaustion(%s) = (%#v, %t, %v), want none: %s", route, exhausted, found, err, reason)
 	}
 }
@@ -44,7 +44,7 @@ func runExhaustionConformance(t *testing.T, newHarness platformHarnessFactory) {
 	t.Run("routes", func(t *testing.T) {
 		exhaustions := exhaustionsOf(t, newHarness(t))
 		requireNoExhaustion(t, exhaustions, conformanceRoute, "no Job exhausted")
-		if _, _, err := exhaustions.NextExhaustion(ctx, conformanceUnknown); !errors.Is(err, turnexecution.ErrResultRouteUnregistered) {
+		if _, _, err := exhaustions.NextExhaustion(ctx, conformanceUnknown, time.Now()); !errors.Is(err, turnexecution.ErrResultRouteUnregistered) {
 			t.Fatalf("NextExhaustion() of an unregistered route error = %v, want ErrResultRouteUnregistered", err)
 		}
 		if err := exhaustions.AcknowledgeExhaustion(ctx, conformanceUnknown, uuid.NewString()); !errors.Is(err, turnexecution.ErrResultRouteUnregistered) {
@@ -75,7 +75,7 @@ func runExhaustionConformance(t *testing.T, newHarness platformHarnessFactory) {
 			fail()
 			var found bool
 			var err error
-			if exhausted, found, err = exhaustions.NextExhaustion(ctx, conformanceRoute); err != nil {
+			if exhausted, found, err = exhaustions.NextExhaustion(ctx, conformanceRoute, time.Now()); err != nil {
 				t.Fatalf("NextExhaustion() error = %v", err)
 			}
 			if found {
@@ -87,14 +87,14 @@ func runExhaustionConformance(t *testing.T, newHarness platformHarnessFactory) {
 			t.Fatalf("exhaustion notice = %#v, want the result delivery of %s with its failure", exhausted, request.ID)
 		}
 		requireNoExhaustion(t, exhaustions, conformanceOtherRoute, "the exhausted Job is of another route")
-		if again, found, err := exhaustions.NextExhaustion(ctx, conformanceRoute); err != nil || !found || again.ID != exhausted.ID {
+		if again, found, err := exhaustions.NextExhaustion(ctx, conformanceRoute, time.Now()); err != nil || !found || again.ID != exhausted.ID {
 			t.Fatalf("NextExhaustion() before the acknowledgment = (%#v, %t, %v), want the notice again", again, found, err)
 		}
 
 		if err := exhaustions.AcknowledgeExhaustion(ctx, conformanceOtherRoute, exhausted.ID); err != nil {
 			t.Fatalf("AcknowledgeExhaustion() of another route error = %v", err)
 		}
-		if again, found, err := exhaustions.NextExhaustion(ctx, conformanceRoute); err != nil || !found || again.ID != exhausted.ID {
+		if again, found, err := exhaustions.NextExhaustion(ctx, conformanceRoute, time.Now()); err != nil || !found || again.ID != exhausted.ID {
 			t.Fatalf("NextExhaustion() after another route's acknowledgment = (%#v, %t, %v), want the notice", again, found, err)
 		}
 		for range 2 {
@@ -124,7 +124,7 @@ func runExhaustionConformance(t *testing.T, newHarness platformHarnessFactory) {
 			if time.Now().After(deadline) {
 				t.Fatal("the result delivery whose leases expire never exhausted its attempts")
 			}
-			if exhausted, found, err := exhaustions.NextExhaustion(ctx, conformanceRoute); err != nil {
+			if exhausted, found, err := exhaustions.NextExhaustion(ctx, conformanceRoute, time.Now()); err != nil {
 				t.Fatalf("NextExhaustion() error = %v", err)
 			} else if found {
 				if exhausted.Kind != turnexecution.ExhaustedResultDelivery || exhausted.RequestID != request.ID {
