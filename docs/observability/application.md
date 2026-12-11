@@ -83,7 +83,9 @@ Each instrument exports its declared unit, such as `s` or `{attempt}`, which bac
 | `omnigrex.coordinator.handoffs` | Counter / handoffs | `cause`, `role` | Human Handoffs the coordinator recorded, counted once each after the write that recorded it is durable. |
 
 The Human Handoff `cause` is one of the causes the coordinator records on the Attempt, listed in the [application contract](#application-contract); the step budget is `STEP_BUDGET_EXHAUSTED`.
-The `role` is the Role of the Stage of the activation the Handoff names, read from its Agent Profile at the Attempt's commit: `DEVELOPER`, `REVIEWER`, or `PLANNER`, `none` for an activation that runs no Turn, such as a `github_checks` activation, and `unknown` for any other Role or a Profile that could not be read.
+The `role` is the Role bound to the Handoff's Stage: the Stage whose activation budget a `LIMIT_EXHAUSTED` Handoff names, and otherwise the Stage of the activation the Handoff names.
+An Attempt records the Role of each agent Stage's Agent Profile at its commit when it starts, so counting a Handoff reads nothing from GitHub.
+The value is `DEVELOPER`, `REVIEWER`, or `PLANNER`, `none` for a Stage that runs no Turn, such as a `github_checks` Stage, and `unknown` for any other Role.
 A duplicate delivery of a Turn result never counts a Handoff again, a write that failed counts nothing until its retry, and a write whose commit outcome is unknown may lose its count but never counts it twice.
 Workflow and Stage names, repositories, Issues, and Work Items are never metric attributes; the Human Handoff warning log names the Work Item and its activation.
 
@@ -136,6 +138,25 @@ The configurable coordinator replaced the legacy coordinator without backward co
 | `historical_events` | none | Webhook deliveries are processed directly from the inbox; their backlog is the `webhooks` category. |
 | `corroboration` | none | The configurable coordinator corroborates nothing in the background. |
 | `label_provisioning` | none | The coordinator provisions no labels in the background; the projection of a Work Item on its Issue is a retried job that logs its exhaustion. |
+
+Every instrument now exports its declared unit; earlier releases exported none.
+A backend that adds unit suffixes when it translates OTLP into Prometheus-style names, as the Prometheus and Mimir OTLP receivers do by default, renames these series, including their `_bucket`, `_sum`, and `_count` series:
+
+| Earlier exported name | Exported name with its unit |
+| --- | --- |
+| `omnigrex_operation_duration` | `omnigrex_operation_duration_seconds` |
+| `omnigrex_work_oldest_pending_age` | `omnigrex_work_oldest_pending_age_seconds` |
+| `omnigrex_mutation_oldest_unresolved_age` | `omnigrex_mutation_oldest_unresolved_age_seconds` |
+| `omnigrex_agent_turn_prompt_duration` | `omnigrex_agent_turn_prompt_duration_seconds` |
+| `omnigrex_tool_duration` | `omnigrex_tool_duration_seconds` |
+| `omnigrex_agent_turn_budget_utilization` | `omnigrex_agent_turn_budget_utilization_ratio` |
+| `omnigrex_storage_allocated` | `omnigrex_storage_allocated_bytes` |
+| `omnigrex_storage_filesystem_capacity` | `omnigrex_storage_filesystem_capacity_bytes` |
+| `omnigrex_storage_filesystem_used` | `omnigrex_storage_filesystem_used_bytes` |
+| `omnigrex_storage_filesystem_free` | `omnigrex_storage_filesystem_free_bytes` |
+| `omnigrex_storage_filesystem_available` | `omnigrex_storage_filesystem_available_bytes` |
+
+Annotation units such as `{turn}` or `{inode}` add no suffix, so the other series keep their names; counters keep their `_total` suffix.
 
 ### Series Budget
 
