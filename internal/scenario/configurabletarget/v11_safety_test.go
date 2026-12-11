@@ -449,7 +449,8 @@ const safetyReportPrefix = "safety-report-"
 // backoff; a notice waiting for its next try never blocks a later one, and
 // a notice whose budget is spent, or whose publication fails permanently
 // (the Issue is gone: 404), is acknowledged at once, never commented on
-// afterwards. A notice whose publication fails only transiently is
+// afterwards. The retries back off, so the budget lasts beyond the first
+// hour of failures. A notice whose publication fails only transiently is
 // published once.
 func TestASafetyReportThatCannotBePublishedBlocksNoOther(t *testing.T) {
 	t.Run("permanent failure", func(t *testing.T) {
@@ -476,10 +477,17 @@ func TestASafetyReportThatCannotBePublishedBlocksNoOther(t *testing.T) {
 			if reports := safetyReportsOn(run, second); reports != 1 {
 				t.Errorf("safety reports on the second Issue = %d, want its one report while the first Issue's waits for its retry", reports)
 			}
+			early := hits()
 			advance(t, run, 8*time.Hour, 15*time.Minute)
 			spent := hits()
 			if spent < 2 {
 				t.Errorf("publications of the first Issue's safety report = %d, want it retried", spent)
+			}
+			// Backing off (integrity N4), the report is still being tried
+			// past its first hour of failures, rather than burning its
+			// whole budget at once or a minute apart.
+			if spent <= early {
+				t.Errorf("publications of the first Issue's safety report = %d in its first hour and %d after eight more, want later tries: the retries back off", early, spent)
 			}
 			advance(t, run, 4*time.Hour, 15*time.Minute)
 			if tries := hits(); tries != spent {
