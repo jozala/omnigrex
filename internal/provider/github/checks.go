@@ -1,13 +1,13 @@
-// Package githubchecks evaluates the checks of a github_checks Stage (phase-two
-// plan section 3.3, Q10): from the coordinator's own read of the GitHub check
-// runs and commit statuses of the Change Proposal head and its verified test
-// merge, it decides whether the selected checks passed, failed, are still
-// running, or ran out of time. It is the legacy CI admission evaluation
-// (internal/agentturn/review_admission.go at tag phase2-legacy-baseline)
-// re-homed under the coordinator, with the legacy review policy replaced by
-// the Stage's check selection. It reads nothing itself: the coordinator reads
-// the evidence and owns the polling.
-package githubchecks
+// The evaluation of the checks of a github_checks Stage (phase-two plan
+// section 3.3, Q10): from the provider's own read of the GitHub check runs
+// and commit statuses of the Change Proposal head and its verified test
+// merge (Integration.Evaluate), it decides whether the selected checks
+// passed, failed, are still running, or ran out of time. It is the legacy
+// CI admission evaluation (internal/agentturn/review_admission.go at tag
+// phase2-legacy-baseline), with the legacy review policy replaced by the
+// Stage's check selection, and it reads nothing itself.
+
+package github
 
 import (
 	"net/url"
@@ -18,7 +18,6 @@ import (
 	"unicode/utf8"
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
-	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 )
 
 // Verdict is the result of one evaluation of the selected checks.
@@ -103,7 +102,7 @@ const (
 // that requires no check passes on every observed check once the
 // registration grace since window.Started has passed; an explicit selection
 // has no grace. Waiting at window.Deadline or later times out.
-func Evaluate(selection githubprovider.CheckSelection, evidence Evidence, window Window, now time.Time) Evaluation {
+func Evaluate(selection CheckSelection, evidence Evidence, window Window, now time.Time) Evaluation {
 	inventory, mapping, observations := evidence.Inventory, evidence.Mapping, evidence.Observations
 	explicit := !selection.Required
 	if explicit {
@@ -245,9 +244,9 @@ func NextPoll(now, deadline time.Time) time.Time {
 // SelectedSource is the source a selector matches: its own, check runs for
 // a selector of an App, since a commit status has no App identity, and ""
 // for both otherwise.
-func SelectedSource(selector githubprovider.CheckSelector) string {
+func SelectedSource(selector CheckSelector) string {
 	if selector.Source == "" && selector.AppID != 0 {
-		return githubprovider.CheckSourceRun
+		return CheckSourceRun
 	}
 	return selector.Source
 }
@@ -261,9 +260,9 @@ func narrow(observed githubapi.CIObservation, source string) githubapi.CIObserva
 	selected := observed
 	operations := []string{"checks", "statuses"}
 	switch source {
-	case githubprovider.CheckSourceRun:
+	case CheckSourceRun:
 		selected.Statuses, operations = nil, []string{"checks"}
-	case githubprovider.CheckSourceStatus:
+	case CheckSourceStatus:
 		selected.Checks, operations = nil, []string{"statuses"}
 	}
 	selected.Failures = nil

@@ -500,21 +500,21 @@ func (state *productionState) checkAgentProfiles(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	source := repositorySource{api: api}
+	content := githubprovider.RepositoryContent(api, state.developerToken, state.repo.Owner, state.repo.Name)
 	// The validation of the repository configuration that binding applies
 	// (definition.Loader.Load and Configured).
-	loader := definition.NewLoader(source, role.BuiltinPolicyCatalog(), githubprovider.Provider())
-	definitions, err := loader.Load(ctx, state.developerToken, state.repo.Owner, state.repo.Name)
+	loader := definition.NewLoader(role.BuiltinPolicyCatalog(), githubprovider.Provider())
+	definitions, err := loader.Load(ctx, content)
 	if err != nil {
 		return err
 	}
-	if definitions, err = loader.Configured(ctx, state.developerToken, state.repo.Owner, state.repo.Name, definitions); err != nil {
+	if definitions, err = loader.Configured(ctx, content, definitions); err != nil {
 		return err
 	}
-	profileLoader := agentprofile.NewLoader(source, role.BuiltinPolicyCatalog(), state.settings.AgentPathEnvironmentAllowlist...)
+	profileLoader := agentprofile.NewLoader(role.BuiltinPolicyCatalog(), state.settings.AgentPathEnvironmentAllowlist...)
 	noDefinitions := Notice("the repository has no Workflow Definitions in " + definition.Directory + ", so its binding labels will be rejected")
 	if len(definitions.Names()) == 0 {
-		profiles, err := profileLoader.Profiles(ctx, state.developerToken, state.repo.Owner, state.repo.Name, definitions.CommitSHA())
+		profiles, err := profileLoader.Profiles(ctx, content, definitions.CommitSHA())
 		if err != nil {
 			return err
 		}
@@ -523,7 +523,7 @@ func (state *productionState) checkAgentProfiles(ctx context.Context) error {
 			return noDefinitions
 		}
 	}
-	snapshot, err := profileLoader.Load(ctx, state.developerToken, state.repo.Owner, state.repo.Name)
+	snapshot, err := profileLoader.Load(ctx, content)
 	if err != nil {
 		return err
 	}
@@ -550,28 +550,6 @@ func (state *productionState) checkAgentProfiles(ctx context.Context) error {
 		return noDefinitions
 	}
 	return nil
-}
-
-// repositorySource reads repository configuration for the Definition and
-// Agent Profile loaders: a directory the commit does not hold is an empty
-// listing, as for the coordinator.
-type repositorySource struct{ api *githubapi.APIClient }
-
-func (source repositorySource) ResolveDefaultBranchCommit(ctx context.Context, credential, owner, repository string) (string, error) {
-	return source.api.ResolveDefaultBranchCommit(ctx, credential, owner, repository)
-}
-
-func (source repositorySource) ListRepositoryDirectoryFiles(ctx context.Context, credential, owner, repository, directory, commitSHA string) ([]string, error) {
-	files, err := source.api.ListRepositoryDirectoryFiles(ctx, credential, owner, repository, directory, commitSHA)
-	var apiError *githubapi.APIError
-	if errors.As(err, &apiError) && apiError.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	return files, err
-}
-
-func (source repositorySource) FetchRepositoryFile(ctx context.Context, credential, owner, repository, path, commitSHA string) ([]byte, error) {
-	return source.api.FetchRepositoryFile(ctx, credential, owner, repository, path, commitSHA)
 }
 
 func (state *productionState) repositoryRuntime(p agentprofile.Profile) (runtimeprofile.Profile, error) {

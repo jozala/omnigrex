@@ -6,25 +6,31 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/provider/github/githubsettings"
 )
-
-// ActionLabelConsume removes the label that a trigger added, by the name the
-// trigger reported, with one request: the core consumes a trigger's label
-// with it (Q4). It is no Definition action.
-const ActionLabelConsume = "github_label_consume"
 
 // Act implements integration.Provider: it runs a label or comment action on
 // the Work Item's Issue with the Developer App's credential, the delivery's
-// one for an action of a delivery (Reads.DeliveryCredential). Every action
-// is idempotent, so a try whose result was lost runs again safely (Q14): a
+// one for an action of a delivery (deliveryCredential). Every action is
+// idempotent, so a try whose result was lost runs again safely (Q14): a
 // label is added or removed only when the Issue needs it, in any case, a
 // consumed label that is already gone is removed, and a comment carries the
 // Omnigrex marker of the Work Item and the request's key and is never
 // posted twice.
+//
+// The consumption of a trigger (integration.ActionConsume) removes the
+// label that its delivery added, by the name the event reported, with one
+// request (Q4); a trigger that added no label, such as a command, a review,
+// or a push, needs no consumption, so it reads nothing.
 func (provider *Integration) Act(ctx context.Context, request integration.ActionRequest) error {
+	label := ""
+	if request.Kind == integration.ActionConsume {
+		if label = deliveredLabel(ctx, request.Delivery); label == "" {
+			return nil
+		}
+	}
 	issue, err := provider.issue(ctx, request.Delivery, request.WorkItem)
 	if err != nil {
 		return err
@@ -34,8 +40,8 @@ func (provider *Integration) Act(ctx context.Context, request integration.Action
 		return issue.addLabel(ctx, request.Value)
 	case ActionLabelRemove:
 		return issue.removeLabel(ctx, request.Value)
-	case ActionLabelConsume:
-		return issue.remove(ctx, request.Value)
+	case integration.ActionConsume:
+		return issue.remove(ctx, label)
 	case ActionComment:
 		return issue.comment(ctx, request.WorkItem.ID, request.Key, request.Value)
 	}
@@ -48,7 +54,7 @@ func (provider *Integration) issue(ctx context.Context, delivery string, workIte
 	if err != nil {
 		return issueOf{}, err
 	}
-	credential, err := provider.reads.DeliveryCredential(ctx, delivery, subject.Repository)
+	credential, err := provider.deliveryCredential(ctx, delivery, subject.Repository)
 	if err != nil {
 		return issueOf{}, err
 	}
@@ -140,7 +146,7 @@ func (issue issueOf) removeLabel(ctx context.Context, label string) error {
 func (issue issueOf) comment(ctx context.Context, workItem, operation, text string) error {
 	repository := issue.subject.Repository
 	github, number := issue.provider.config.GitHub, int(issue.subject.Issue.Number)
-	developer, err := issue.provider.reads.DeveloperLogin(ctx)
+	developer, err := issue.provider.developerLogin(ctx)
 	if err != nil {
 		return err
 	}

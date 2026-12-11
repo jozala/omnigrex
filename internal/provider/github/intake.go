@@ -10,10 +10,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
+	"github.com/jozala/omnigrex/internal/provider/github/githubsettings"
 )
 
 // BranchPrefix starts the head branch of a Work Item's Change Proposal,
@@ -54,13 +54,17 @@ func (intake *Intake) ApplyPending(context.Context) (bool, error) { return false
 // core (Q16), and the core receives the actor's repository role as the
 // trigger's permission, which it resolves only when it needs it. The
 // Developer App's credential is resolved once for the whole delivery
-// (Reads.DeliveryCredential). Every effect of a trigger is idempotent, so a
+// (deliveryCredential). Every effect of a trigger is idempotent, so a
 // delivery that is delivered again after an effect, because a failure was
 // returned before its completion, applies once. An event that lacks its
 // sender, repository, or Issue identity can never be applied and fails
 // permanently.
 func (intake *Intake) Complete(ctx context.Context, claim webhook.Claim, event webhook.NormalizedEvent, _ json.RawMessage) error {
-	ctx = withDelivery(ctx, event.DeliveryID, event.Repository.ID)
+	label := ""
+	if event.EventName == "issues" && event.Action == "labeled" {
+		label = event.Label
+	}
+	ctx = withDelivery(ctx, event.DeliveryID, repositoryOf(event), label)
 	trigger, found, err := intake.trigger(ctx, event)
 	if err == nil && found {
 		err = intake.core.Receive(ctx, trigger)
@@ -92,7 +96,7 @@ func (intake *Intake) trigger(ctx context.Context, event webhook.NormalizedEvent
 			!identified(event) || event.Issue == nil || event.Issue.ID <= 0 || event.Issue.Number <= 0 {
 			return integration.Trigger{}, false, webhook.Permanent(fmt.Errorf("the binding event of delivery %s lacks its sender, repository, or Issue identity", event.DeliveryID))
 		}
-		trigger := integration.Trigger{Delivery: event.DeliveryID, Kind: integration.TriggerBinding, Value: event.WorkflowBinding.Workflow, Label: event.Label}
+		trigger := integration.Trigger{Delivery: event.DeliveryID, Kind: integration.TriggerBinding, Value: event.WorkflowBinding.Workflow}
 		return intake.human(ctx, trigger, *event.Sender, repositoryOf(event), func(context.Context, func() (string, error)) (integration.WorkItemReference, bool, error) {
 			reference, err := NewSubject(repositoryOf(event), Issue{ID: event.Issue.ID, Number: event.Issue.Number}).Reference()
 			return reference, err == nil, err
@@ -133,7 +137,7 @@ func (intake *Intake) humanTrigger(ctx context.Context, event webhook.Normalized
 	var proposal *ChangeProposalReference
 	switch {
 	case event.EventName == "issues" && event.Action == "labeled" && event.Label != "":
-		trigger.Kind, trigger.Value, trigger.Label, byIssue = TriggerLabel, event.Label, event.Label, true
+		trigger.Kind, trigger.Value, byIssue = TriggerLabel, event.Label, true
 		if githubsettings.SameLabel(event.Label, githubsettings.ResumeLabel) {
 			trigger.Kind, trigger.Value = integration.TriggerResume, ""
 		}
@@ -242,7 +246,7 @@ func (intake *Intake) human(ctx context.Context, trigger integration.Trigger, ac
 		}
 	}
 	resolve := func() (string, error) {
-		return intake.provider.reads.DeliveryCredential(ctx, trigger.Delivery, repository)
+		return intake.provider.deliveryCredential(ctx, trigger.Delivery, repository)
 	}
 	reference, found, err := workItem(ctx, resolve)
 	if err != nil || !found {
@@ -285,7 +289,7 @@ func (permission *permission) Resolve(ctx context.Context) (string, error) {
 	if permission.level != "" {
 		return permission.level, nil
 	}
-	credential, err := permission.provider.reads.DeliveryCredential(ctx, permission.delivery, permission.repository)
+	credential, err := permission.provider.deliveryCredential(ctx, permission.delivery, permission.repository)
 	if err != nil {
 		return "", err
 	}

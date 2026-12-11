@@ -22,7 +22,8 @@ func init() {
 		Value: func() map[string]any {
 			return definition.LabelSchema("The label whose addition to the Issue activates the Stage.")
 		},
-		Human: true,
-		Key:   strings.ToLower,
+		Human:   true,
+		Key:     strings.ToLower,
+		Consume: ActionLabelRemove,
 	})
 }

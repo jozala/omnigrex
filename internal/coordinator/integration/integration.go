@@ -2,8 +2,12 @@
 // core and an integration provider, such as the GitHub provider of
 // internal/provider/github (plan section 3.14, Q29). The provider delivers
 // the occurrences of its integration to the core as triggers (Core), and
-// the core asks its provider to run actions and to present the Work Items'
-// states (Provider). No contract carries a type of a provider.
+// the core asks its provider to run actions, to report the triggers it
+// refuses, and to present the Work Items' states, reads a Work Item's
+// subject, content, Change Proposal, and branch through it, has it evaluate
+// the Stages it evaluates, and has it observe the evidence it verifies
+// (Provider). No contract carries a type of a provider: a provider's
+// references and states are opaque to the core.
 //
 // The contracts live in this core package, which both the core and a
 // provider import, so that a provider never imports the core's root
@@ -14,10 +18,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
 // Identities is the namespace of the coordinator's name-based identities,
@@ -84,10 +91,6 @@ type Trigger struct {
 	// Proposal the occurrence concerns, if any, such as the one a review is
 	// on or the branch a push updated.
 	ChangeProposal json.RawMessage
-	// Label is the label the occurrence added, which a firing consumes so
-	// that adding it again fires again (Q4): a trigger label, the resume
-	// label, or the binding label; "" for any other occurrence.
-	Label string
 }
 
 // Permission resolves an actor's permission level in today's
@@ -97,9 +100,32 @@ type Permission interface {
 	Resolve(ctx context.Context) (string, error)
 }
 
+// permissionLevels are the permission levels in the core's order, the
+// lowest first.
+var permissionLevels = []string{"none", "read", "triage", "write", "maintain", "admin"}
+
+// PermissionAtLeast reports whether the permission level is at least
+// minimum in the core's order, none, read, triage, write, maintain, admin,
+// by which the core applies its actor policy (Q16). An unknown level or
+// minimum permits nothing.
+func PermissionAtLeast(level, minimum string) bool {
+	levelIndex, minimumIndex := slices.Index(permissionLevels, level), slices.Index(permissionLevels, minimum)
+	return levelIndex >= 0 && minimumIndex >= 0 && levelIndex >= minimumIndex
+}
+
 // ErrInvalidTrigger reports a trigger that the core can never apply, such
 // as one without the Work Item it concerns; its delivery fails for good.
 var ErrInvalidTrigger = errors.New("invalid trigger")
+
+// ActionConsume is the kind of the consumption request (ActionRequest): the
+// core asks its provider to consume the trigger of the request's delivery,
+// which the core accepted, so that the occurrence fires again when it
+// recurs (Q4); the provider, which delivered the trigger, knows what
+// consuming it takes, such as the removal of the label whose addition it
+// was. The core requests it only for a resume, a binding, or a trigger of a
+// kind whose occurrences need consumption
+// (definition.TriggerConsumption).
+const ActionConsume = "consume"
 
 // ActionRequest is one action that the core asks its provider to run,
 // idempotently under Key, the core's deterministic key, which every retry
@@ -107,8 +133,8 @@ var ErrInvalidTrigger = errors.New("invalid trigger")
 type ActionRequest struct {
 	Key      string
 	WorkItem WorkItemReference
-	// Kind is a provider action kind, such as github_label_add, and Value
-	// its value.
+	// Kind is a provider action kind, such as github_label_add, or
+	// ActionConsume, and Value its value.
 	Kind, Value string
 	// Delivery is the delivery of the trigger that the core answers with
 	// the action while it applies the trigger, or "" for any other action,
@@ -147,6 +173,187 @@ type PresentedAttempt struct {
 	CompletedLabel, HandoffLabel string
 }
 
+// RefusalCause is why the core refused a trigger, in the terms its provider
+// renders the report in (Refusal).
+type RefusalCause string
+
+const (
+	// RefusedWithReason is a refusal for the core's own Reason, such as
+	// Definitions that do not load at the default branch.
+	RefusedWithReason RefusalCause = ""
+	// RefusedSubjectClosed is a trigger of a Work Item whose subject is
+	// closed: a closed subject starts no work (Q12).
+	RefusedSubjectClosed RefusalCause = "subject_closed"
+	// RefusedBound is a binding of a subject that is bound to another
+	// Workflow, Bound: a binding never changes (Q9).
+	RefusedBound RefusalCause = "bound"
+	// RefusedFinishing is a new Attempt that would start beside the Turn
+	// that the end of Attempt is still stopping (V5 r1 D5): its Human
+	// Handoff, or, with Closure, the closure of the subject.
+	RefusedFinishing RefusalCause = "finishing"
+	// RefusedMerged is a new Attempt on merged work: the Change Proposal
+	// of number ChangeProposal was merged.
+	RefusedMerged RefusalCause = "merged"
+	// RefusedAbandoned is an occurrence on the Change Proposal of number
+	// ChangeProposal, which was closed without being merged.
+	RefusedAbandoned RefusalCause = "abandoned"
+)
+
+// Refusal is a trigger that the core accepted but that starts nothing,
+// which the core reports on the Work Item's subject through its provider:
+// a binding that does not bind (Binding), whose trigger the core consumes
+// with its own request, or a new Attempt that cannot start. The provider
+// renders the report in its own words and posts it once under Key, the
+// core's deterministic key (Provider.Refuse).
+type Refusal struct {
+	Key      string
+	WorkItem WorkItemReference
+	// Delivery is the delivery of the refused trigger, as for an
+	// ActionRequest.
+	Delivery string
+	// Workflow is the Workflow of the binding, or of the Work Item.
+	Workflow string
+	// Trigger is the refused trigger's kind: TriggerBinding,
+	// TriggerResume, or a Definition trigger kind.
+	Trigger string
+	Binding bool
+	Cause   RefusalCause
+	// Reason is the core's reason for RefusedWithReason.
+	Reason string
+	// Bound is the Workflow the subject is bound to, for RefusedBound.
+	Bound string
+	// Attempt and Closure name the end of the Attempt whose stopped Turn
+	// is still finishing, for RefusedFinishing.
+	Attempt int
+	Closure bool
+	// ChangeProposal is the number of the Change Proposal, for
+	// RefusedMerged and RefusedAbandoned.
+	ChangeProposal int64
+}
+
+// Reads are a provider's reads of one Work Item's subject (Provider.Reads),
+// with what it resolved for them, such as a credential. The core opens them
+// once for each trigger it applies and each effect it runs, and reads
+// through them while it does.
+type Reads interface {
+	// Content is the content of the Work Item's repository, from which
+	// the core loads its Definitions and Agent Profiles (Q7, Q19).
+	definition.Content
+	// Open reports whether the Work Item's subject is open now (Q12).
+	Open(ctx context.Context) (bool, error)
+	// ChangeProposal reads the Change Proposal of the provider's
+	// reference now, such as the Work Item's association (Q20).
+	ChangeProposal(ctx context.Context, reference json.RawMessage) (ChangeProposal, error)
+	// Branch reads the Change Proposals of the Work Item's branch (Q20).
+	Branch(ctx context.Context) (Branch, error)
+	// BranchHead reads the head of the Work Item's branch, or "" when the
+	// branch does not exist (V5 r2 E5).
+	BranchHead(ctx context.Context) (string, error)
+	// EvidenceState captures the provider's evidence state of an
+	// activation whose first Turn request is first submitted on the Change
+	// Proposal of reference (Q5), such as the watermark of its reviews then,
+	// which the core records with the activation's Turn grant
+	// (repository.Activation.EvidenceState).
+	EvidenceState(ctx context.Context, reference json.RawMessage) (json.RawMessage, error)
+}
+
+// ChangeProposalState is what became of a Change Proposal.
+type ChangeProposalState string
+
+const (
+	ChangeProposalOpen   ChangeProposalState = "open"
+	ChangeProposalClosed ChangeProposalState = "closed"
+	ChangeProposalMerged ChangeProposalState = "merged"
+	// ChangeProposalReplaced is a reference whose Change Proposal no
+	// longer has its identity, such as a number that names another one.
+	ChangeProposalReplaced ChangeProposalState = "replaced"
+)
+
+// ChangeProposal is a Change Proposal as the provider read it now: what
+// became of it, its number, which names it in the core's reports and keys,
+// its head, and its head and base branches. A replaced one has only its
+// state and number.
+type ChangeProposal struct {
+	State                  ChangeProposalState
+	Number                 int64
+	Head                   string
+	HeadBranch, BaseBranch string
+}
+
+// Branch is what the Work Item's branch holds of the Change Proposals that
+// the Work Item's work opened from it (Q20): the reference of the one open
+// Change Proposal a Work Item without an association adopts, if there is
+// exactly one, and its head, and the numbers of those that were merged and
+// of those closed without being merged, in ascending order.
+type Branch struct {
+	Adoptable json.RawMessage
+	Head      string
+	Merged    []int64
+	Closed    []int64
+}
+
+// EvaluationRequest is one evaluation of an activation of a Stage that its
+// provider evaluates (definition.Stage.Evaluated), such as a read of the
+// checks of a Change Proposal head: the Work Item, its associated Change
+// Proposal, the Attempt's Definition snapshot and the activation's Stage,
+// the evaluation as the activation recorded it, and the core's clock.
+type EvaluationRequest struct {
+	WorkItem       WorkItemReference
+	ChangeProposal json.RawMessage
+	Definition     definition.Definition
+	Stage          string
+	// Head is the Change Proposal head the evaluation is on, Started when
+	// the evaluation of that head started, Deadline the activation's
+	// absolute deadline, and State the provider's opaque state of it.
+	Head              string
+	Started, Deadline time.Time
+	State             json.RawMessage
+	// Unread, if set, names what the core could not read for this poll,
+	// such as the Attempt's Definition snapshot, or the checks when the
+	// poll's claim ended before it could read them: the provider reads
+	// nothing, and the activation waits for its next poll, or times out at
+	// its deadline, naming it.
+	Unread string
+	Now    func() time.Time
+}
+
+// Evaluation is the provider's evaluation of an activation, which is not
+// yet decided, decides one of the Stage's outcomes, or hands the Attempt
+// off (Q12).
+//
+// Head, Started, and State are the evaluation the activation records, which
+// restarts on a moved head; HeadRead reports that Head is the head the
+// provider read now, against which an outcome that dequeues checks a queued
+// request's revision (Q15). Verdict is what decided the evaluation, such as
+// passed, failed, or timed_out, and "" while it waits, polled again at
+// NextPoll. Outcome is the Stage's outcome of the verdict, with its bounded
+// Summary (definition.MaxSummaryLength); a verdict whose outcome the Stage
+// does not define, or a read that can never succeed or that found the
+// Change Proposal changed, hands the Attempt off instead (Handoff). Failing
+// counts the failing checks of a decided evaluation, for the core's log.
+// Failure is a read that failed this time, which leaves the evaluation as
+// it was, waiting until its deadline, for the core to log.
+type Evaluation struct {
+	Head     string
+	Started  time.Time
+	State    json.RawMessage
+	HeadRead bool
+	Verdict  string
+	Outcome  string
+	Summary  string
+	NextPoll time.Time
+	Handoff  *Handoff
+	Failing  int
+	Failure  error
+}
+
+// Handoff is an evaluation that hands the Attempt off, with its cause and
+// detail.
+type Handoff struct {
+	Cause  repository.HandoffCause
+	Detail string
+}
+
 // Provider is the integration provider of the core's Work Items.
 type Provider interface {
 	// DefinitionProvider is the provider as the Definition loader
@@ -154,13 +361,35 @@ type Provider interface {
 	DefinitionProvider() definition.Provider
 	// Act runs one action request idempotently under its key (Q14).
 	Act(ctx context.Context, request ActionRequest) error
+	// Refuse reports a refused trigger on the Work Item's subject, once
+	// under its key.
+	Refuse(ctx context.Context, refusal Refusal) error
 	// Present presents a Work Item's current states.
 	Present(ctx context.Context, presentation Presentation) error
-	// Interim is what the core still reads from its provider itself until
-	// phase-two slice F2e-3 moves those reads behind these contracts: the
-	// Definitions' content, the checks, the review evidence, and the Turn
-	// preparation's Change Proposal and branch reads. Its type is the
-	// provider's own.
+	// Reads opens the reads of a Work Item's subject, while the core
+	// applies the trigger of delivery, or for any other work if delivery
+	// is "": a provider may reuse what it resolved for that delivery.
+	Reads(ctx context.Context, delivery string, workItem WorkItemReference) (Reads, error)
+	// Claims reports whether the Change Proposal of a trigger that names
+	// its Work Item only through that Change Proposal, such as a review,
+	// may be the Work Item's, from the Work Item's subject and its
+	// association, if any, alone.
+	Claims(workItem WorkItemReference, association, changeProposal json.RawMessage) bool
+	// Associated reports whether a trigger's Change Proposal is the Work
+	// Item's associated one, association, such as a review of it or a push
+	// to its head branch (V5 r1 D12).
+	Associated(workItem WorkItemReference, association, changeProposal json.RawMessage) bool
+	// Evaluate evaluates an activation of a Stage the provider evaluates
+	// (plan section 3.14): it decides an outcome or not yet.
+	Evaluate(ctx context.Context, request EvaluationRequest) Evaluation
+	// ObserveReview observes the review evidence of a declaration on the
+	// Work Item's associated Change Proposal (Q5), from the evidence state
+	// its activation recorded (Reads.EvidenceState).
+	ObserveReview(ctx context.Context, workItem WorkItemReference, association, evidenceState json.RawMessage) (definition.ReviewEvidence, error)
+	// Interim is what the core's Turn launch still reads from its
+	// provider itself until phase-two slice F2e-3b moves the Turn
+	// preparation behind these contracts. Its type is the provider's own,
+	// and nil for a provider without it.
 	Interim() any
 }
 

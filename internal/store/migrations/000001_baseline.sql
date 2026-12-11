@@ -988,10 +988,10 @@ CREATE TABLE public.coordinator_activations (
     outcome_head text,
     outcome_summary text,
     outcome_operation text,
-    -- The tool grant and review watermark, with the Change Proposal it was captured from, frozen before the Turn's first submission (phase-two V3).
+    -- The tool grant and the provider's opaque evidence state, frozen before the Turn's first submission (phase-two V3, F2e-3a).
+    -- The evidence state is stored byte for byte as the provider wrote it, NULL when the provider recorded none.
     capabilities text[],
-    review_watermark bigint DEFAULT 0 NOT NULL,
-    review_watermark_proposal bigint DEFAULT 0 NOT NULL,
+    evidence_state bytea,
     -- The activation's Turn ended without an outcome and its result is being settled, so no human input is queued for it (phase-two V6, decision 0076).
     settling boolean DEFAULT false NOT NULL,
     -- The activation queue (phase-two V5, Q15): the revision the trigger carried, the human trigger occurrence that
@@ -1007,17 +1007,15 @@ CREATE TABLE public.coordinator_activations (
     dropped text,
     -- The evaluation state of a github_checks activation, which runs no Turn (phase-two V4, Q10): the
     -- head it evaluates, when that evaluation started, its kept deadline, its next poll, and the claim of
-    -- a poll in progress, NULL when none is set; such an activation never settles. The base and test merge commits of the head's last verified
-    -- mapping, and the required checks it froze as a JSON array, NULL until recorded. All are NULL for an activation of an
-    -- agent Stage.
+    -- a poll in progress, NULL when none is set; such an activation never settles. The provider's opaque evaluation state,
+    -- stored byte for byte as the provider wrote it, NULL until the provider records one (F2e-3a). All are NULL for an
+    -- activation of an agent Stage.
     checks_head text,
     checks_started timestamp with time zone,
     checks_deadline timestamp with time zone,
     checks_next_poll timestamp with time zone,
     checks_claimed_until timestamp with time zone,
-    checks_base_sha text,
-    checks_test_merge text,
-    checks_required jsonb,
+    checks_state bytea,
     CONSTRAINT coordinator_activations_pkey PRIMARY KEY (work_item_id, attempt_number, "position"),
     CONSTRAINT coordinator_activations_id_key UNIQUE (work_item_id, id),
     CONSTRAINT coordinator_activations_turn_request_key UNIQUE (work_item_id, turn_request_id),
@@ -1030,9 +1028,8 @@ CREATE TABLE public.coordinator_activations (
     CONSTRAINT coordinator_activations_declaration_check CHECK ((((outcome IS NULL) AND (outcome_head IS NULL) AND (outcome_summary IS NULL) AND (outcome_operation IS NULL)) OR ((outcome <> ''::text) AND (outcome_summary <> ''::text) AND (outcome_operation <> ''::text)))),
     CONSTRAINT coordinator_activations_stopping_check CHECK (((NOT stopping) OR ((state = 'ENDED'::text) AND (capabilities IS NOT NULL)))),
     CONSTRAINT coordinator_activations_dropped_check CHECK (((dropped IS NULL) OR ((dropped = ANY (ARRAY['SUPERSEDED'::text, 'STALE_REVISION'::text])) AND (state = 'ENDED'::text) AND (capabilities IS NULL) AND (outcome IS NULL) AND (NOT settling)))),
-    CONSTRAINT coordinator_activations_grant_check CHECK (((review_watermark >= 0) AND (review_watermark_proposal >= 0) AND ((capabilities IS NOT NULL) OR ((review_watermark = 0) AND (review_watermark_proposal = 0) AND (head IS NULL) AND (head_request IS NULL))))),
-    CONSTRAINT coordinator_activations_checks_check CHECK ((((checks_head IS NULL) AND (checks_started IS NULL) AND (checks_deadline IS NULL) AND (checks_next_poll IS NULL) AND (checks_claimed_until IS NULL) AND (checks_base_sha IS NULL) AND (checks_test_merge IS NULL) AND (checks_required IS NULL)) OR ((checks_head <> ''::text) AND (checks_started IS NOT NULL) AND (checks_deadline IS NOT NULL) AND (checks_started <= checks_deadline) AND (participant_id IS NULL) AND (turn_request_id IS NULL) AND (capabilities IS NULL) AND (NOT settling)))),
-    CONSTRAINT coordinator_activations_checks_required_check CHECK (((checks_required IS NULL) OR (jsonb_typeof(checks_required) = 'array'::text)))
+    CONSTRAINT coordinator_activations_grant_check CHECK (((capabilities IS NOT NULL) OR ((evidence_state IS NULL) AND (head IS NULL) AND (head_request IS NULL)))),
+    CONSTRAINT coordinator_activations_checks_check CHECK ((((checks_head IS NULL) AND (checks_started IS NULL) AND (checks_deadline IS NULL) AND (checks_next_poll IS NULL) AND (checks_claimed_until IS NULL) AND (checks_state IS NULL)) OR ((checks_head <> ''::text) AND (checks_started IS NOT NULL) AND (checks_deadline IS NOT NULL) AND (checks_started <= checks_deadline) AND (participant_id IS NULL) AND (turn_request_id IS NULL) AND (capabilities IS NULL) AND (NOT settling))))
 );
 
 -- The due checks polls of active github_checks activations (phase-two V4).

@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/role"
 )
@@ -37,7 +38,11 @@ const (
 	// MaxWorkflowNameLength keeps the binding label omnigrex:workflow:<name>
 	// within GitHub's 50-character label limit.
 	MaxWorkflowNameLength = 32
-	fileExtension         = ".yaml"
+	// MaxSummaryLength bounds the summary of an outcome, in bytes, whether
+	// a Turn declares it or a provider decides it: reported text, never
+	// parsed as a command or trigger (Q18).
+	MaxSummaryLength = 4000
+	fileExtension    = ".yaml"
 )
 
 var (
@@ -47,8 +52,8 @@ var (
 	// ErrInvalidCommitSHA reports a default-branch commit that is not an
 	// exact lowercase commit SHA.
 	ErrInvalidCommitSHA = errors.New("invalid Workflow Definition commit SHA")
-	// ErrMissingSource reports a loader without a repository source.
-	ErrMissingSource = errors.New("Workflow Definition source is required")
+	// ErrMissingSource reports a load without the repository's content.
+	ErrMissingSource = errors.New("the repository content of the Workflow Definitions is required")
 	// ErrUnknownOutcome reports a declared outcome that the Stage does not
 	// define.
 	ErrUnknownOutcome = errors.New("the Stage defines no such outcome")
@@ -526,6 +531,21 @@ func (stage Stage) Name() string { return stage.name }
 // Kind is the Stage kind (section 6.5): agent, or a provider's kind such as
 // github_checks.
 func (stage Stage) Kind() string { return stage.kind }
+
+// Evaluated reports a Stage of a kind that its provider evaluates instead
+// of a Turn, such as github_checks (plan section 3.14): its activation runs
+// no Turn and holds no Participant, and the provider decides its outcome
+// (integration.Provider.Evaluate).
+func (stage Stage) Evaluated() bool { return stageKinds[stage.kind].evaluated }
+
+// Deadline is the deadline of an evaluated Stage's activation from its
+// start, and 0 for an agent Stage.
+func (stage Stage) Deadline() time.Duration {
+	if kind := stageKinds[stage.kind]; kind.evaluated {
+		return kind.deadline(stage)
+	}
+	return 0
+}
 
 // Settings are the settings that the Stage's kind configured from its own
 // members (StageKind.Configure), which the kind reads back in its Validate

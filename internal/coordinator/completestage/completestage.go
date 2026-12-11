@@ -24,6 +24,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 )
 
 // ToolName is the tool's name in Role Policies and grants.
@@ -31,7 +32,7 @@ const ToolName = "complete_stage"
 
 // MaxSummaryLength bounds the summary, which is reported text and never
 // parsed as a command or trigger (Q18).
-const MaxSummaryLength = 4000
+const MaxSummaryLength = definition.MaxSummaryLength
 
 // ErrAlreadyDeclared reports a second declaration in one activation.
 var ErrAlreadyDeclared = errors.New("the activation already declared its outcome")
@@ -87,7 +88,7 @@ type ReviewPorts interface {
 // D2, V5 r4 K1). Ports without them leave the refs of a bound Pull Request
 // empty.
 type BoundPorts interface {
-	BoundChangeProposal() (reference PullRequest, bound bool)
+	BoundChangeProposal() (reference githubprovider.PullRequest, bound bool)
 }
 
 // ClarificationPorts are the optional Ports that observe the clarification
@@ -96,45 +97,6 @@ type BoundPorts interface {
 // input was assessed, so every declaration fails closed.
 type ClarificationPorts interface {
 	ObserveClarification(ctx context.Context) (definition.ClarificationEvidence, error)
-}
-
-// integration names the GitHub integration in a Change Proposal reference.
-const integration = "github"
-
-// PullRequest is the GitHub reference of a Work Item's Change Proposal,
-// which a change_proposal_published declaration associates with the Work
-// Item (Q20). HeadRef, BaseRef, and BaseRepositoryID are the head and base
-// branches and the base repository the Pull Request was opened with
-// (open_pr), the durable values every read of its checks verifies it
-// against (decision D2); a reference of a Pull Request that the Turn did
-// not open carries those of the reference it was bound to (BoundPorts),
-// and leaves them empty without one.
-type PullRequest struct {
-	ID               int64  `json:"pull_request_id"`
-	Number           int64  `json:"number"`
-	HeadRef          string `json:"head_ref,omitempty"`
-	BaseRef          string `json:"base_ref,omitempty"`
-	BaseRepositoryID int64  `json:"base_repository_id,omitempty"`
-}
-
-type pullRequestReference struct {
-	Integration string `json:"integration"`
-	PullRequest
-}
-
-// EncodePullRequest returns the Change Proposal reference of a Pull Request.
-func EncodePullRequest(pullRequest PullRequest) ([]byte, error) {
-	return json.Marshal(pullRequestReference{Integration: integration, PullRequest: pullRequest})
-}
-
-// DecodePullRequest reads a Change Proposal reference of the GitHub
-// integration.
-func DecodePullRequest(reference []byte) (PullRequest, error) {
-	var decoded pullRequestReference
-	if err := json.Unmarshal(reference, &decoded); err != nil || decoded.Integration != integration || decoded.ID <= 0 || decoded.Number <= 0 {
-		return PullRequest{}, fmt.Errorf("the Change Proposal reference %s is not a GitHub Pull Request", reference)
-	}
-	return decoded.PullRequest, nil
 }
 
 // New returns the complete_stage capability, which observes Change Proposal
@@ -333,7 +295,7 @@ type evidence struct {
 func (evidence evidence) ChangeProposal(ctx context.Context) (definition.ChangeProposalEvidence, error) {
 	scope := evidence.invocation.Scope
 	published := evidence.github.PublishedPullRequest(scope)
-	reference := PullRequest{}
+	reference := githubprovider.PullRequest{}
 	if published != nil {
 		// open_pr opened it from the Turn's branch onto the default branch
 		// of the Turn's repository, and verified both.
@@ -364,7 +326,7 @@ func (evidence evidence) ChangeProposal(ctx context.Context) (definition.ChangeP
 		return definition.ChangeProposalEvidence{}, nil
 	}
 	reference.ID, reference.Number = published.ID, published.Number
-	encoded, err := EncodePullRequest(reference)
+	encoded, err := githubprovider.EncodePullRequest(reference)
 	if err != nil {
 		return definition.ChangeProposalEvidence{}, err
 	}

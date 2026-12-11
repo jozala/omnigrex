@@ -9,13 +9,11 @@ import (
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
-	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/stepbudget"
 )
 
-// The coordinator's own effect kinds, beside the GitHub action kinds of the
-// Definition (githubprovider.ActionLabelAdd, ActionLabelRemove, and
-// ActionComment).
+// The coordinator's own effect kinds, beside the provider's action kinds of
+// the Definition, such as the GitHub provider's label and comment actions.
 const (
 	// effectSubmitTurn provisions the Session and submits the Turn
 	// request of an active activation. Its value is the operator's step
@@ -122,21 +120,24 @@ func (engine *engine) enqueueAction(activation, list string, index int, action d
 	engine.item.Effects[len(engine.item.Effects)-1].IgnoreFailure = action.IgnoreFailure
 }
 
-// consumeLabel queues the removal of the trigger label whose addition
+// consumeTrigger queues the consumption of the trigger occurrence that
 // requested the activation, once the activation starts or is dropped (plan
-// section 3.5, V5 r1 D9): a label stays on the Issue while its request is
-// queued. The removal is idempotent, so a label already removed is no
+// section 3.5, V5 r1 D9), with the action that the trigger's kind names
+// (definition.TriggerConsumption), such as the removal of a trigger label:
+// an occurrence stays unconsumed while its request is queued. The
+// consumption is idempotent, so an occurrence already consumed is no
 // failure.
-func (engine *engine) consumeLabel(activation repository.Activation) {
-	if label, found := strings.CutPrefix(activation.Trigger, githubprovider.TriggerLabel+":"); found {
-		engine.enqueue(activation.ID, listConsume, 0, githubprovider.ActionLabelRemove, label)
+func (engine *engine) consumeTrigger(activation repository.Activation) {
+	kind, value, found := strings.Cut(activation.Trigger, ":")
+	if action := definition.TriggerConsumption(kind); found && action != "" {
+		engine.enqueue(activation.ID, listConsume, 0, action, value)
 	}
 }
 
-// consumption reports whether effect consumes the trigger label of its
-// activation (consumeLabel).
+// consumption reports whether effect consumes the trigger occurrence of its
+// activation (consumeTrigger).
 func consumption(effect repository.Effect) bool {
-	return effect.Kind == githubprovider.ActionLabelRemove && effect.ID == fmt.Sprintf("%s:%s:%d", effect.Activation, listConsume, 0)
+	return effect.ID == fmt.Sprintf("%s:%s:%d", effect.Activation, listConsume, 0)
 }
 
 // project requests the projection of the changed state on the Issue
@@ -147,22 +148,23 @@ func (engine *engine) project() { requestProjection(engine.item) }
 // projected, its on_start hook queues in order, with its events emitted
 // now, and its Turn submission follows with the operator's step budget
 // fallback of now (Q19). An event of the hook that the budget refuses
-// hands the Attempt off instead of submitting the Turn (Q11). A
-// github_checks activation submits no Turn: its evaluation starts now, with
-// its deadline from now and its first poll of the checks due at once (Q10).
+// hands the Attempt off instead of submitting the Turn (Q11). An activation
+// of an evaluated Stage, such as github_checks, submits no Turn: its
+// evaluation starts now, with its deadline from now and its first poll due
+// at once (Q10).
 func (engine *engine) start(index int) {
 	activation := &engine.current().Activations[index]
 	activation.State = repository.ActivationActive
 	id, stageName := activation.ID, activation.Stage
 	if checks := activation.Checks; checks != nil {
 		stage, _ := engine.definition.Stage(stageName)
-		checks.Started, checks.Deadline = engine.now, engine.now.Add(githubprovider.Deadline(stage))
+		checks.Started, checks.Deadline = engine.now, engine.now.Add(stage.Deadline())
 		checks.NextPoll, checks.ClaimedUntil = engine.now, time.Time{}
 	}
 	runsTurn := activation.Checks == nil
 	stage, _ := engine.definition.Stage(stageName)
 	engine.project()
-	engine.consumeLabel(*activation)
+	engine.consumeTrigger(*activation)
 	for position, action := range stage.OnStart() {
 		if action.Kind == definition.ActionEvent {
 			engine.emit(id, stageName, listOnStart, position, action.Value, "", nil)
@@ -194,7 +196,7 @@ func (engine *engine) startNext() {
 		}
 		if activation.Revision != "" && engine.head != "" && activation.Revision != engine.head {
 			activation.State, activation.Dropped = repository.ActivationEnded, repository.DropStaleRevision
-			engine.consumeLabel(*activation)
+			engine.consumeTrigger(*activation)
 			continue
 		}
 		engine.start(index)
@@ -269,7 +271,7 @@ func (engine *engine) request(stage definition.Stage, trigger, revision, occurre
 	for index := range attempt.Activations {
 		if activation := &attempt.Activations[index]; activation.State == repository.ActivationPending && activation.Stage == stage.Name() {
 			activation.State, activation.Dropped = repository.ActivationEnded, repository.DropSuperseded
-			engine.consumeLabel(*activation)
+			engine.consumeTrigger(*activation)
 		}
 	}
 	if stage.MaxActivationsPerAttempt() > 0 && engine.budgetUsed(stage.Name()) >= stage.MaxActivationsPerAttempt() {
@@ -304,14 +306,14 @@ func (engine *engine) refuse(stage definition.Stage, trigger, occurrence string)
 }
 
 // activate appends a pending activation of stage by trigger, with the
-// Participant of the Stage's Agent Profile (Q22), and returns its ID. A
-// github_checks activation runs no Turn and holds no Participant: it
-// evaluates the checks of revision, the Change Proposal head that the
-// triggering event carries (Q10, Q15).
+// Participant of the Stage's Agent Profile (Q22), and returns its ID. An
+// activation of an evaluated Stage, such as github_checks, runs no Turn and
+// holds no Participant: it evaluates revision, the Change Proposal head that
+// the triggering event carries (Q10, Q15).
 func (engine *engine) activate(stage definition.Stage, trigger, revision string) string {
 	attempt := engine.current()
 	id := activationIdentity(engine.item.ID, attempt.Number, len(attempt.Activations)+1)
-	if stage.Kind() == githubprovider.StageKindChecks {
+	if stage.Evaluated() {
 		attempt.Activations = append(attempt.Activations, repository.Activation{
 			ID: id, Stage: stage.Name(), Trigger: trigger, State: repository.ActivationPending,
 			Checks: &repository.ChecksEvaluation{Head: revision, Started: engine.now, Deadline: engine.now},
@@ -355,7 +357,7 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 		for position := range attempt.Activations {
 			if attempt.Activations[position].State == repository.ActivationPending {
 				attempt.Activations[position].State = repository.ActivationEnded
-				engine.consumeLabel(attempt.Activations[position])
+				engine.consumeTrigger(attempt.Activations[position])
 			}
 		}
 	}
@@ -507,7 +509,7 @@ func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition
 		engine.enqueue(activation.ID, listStop, 0, effectStopTurn, activation.TurnRequestID)
 	}
 	for _, activation := range queued {
-		engine.consumeLabel(activation)
+		engine.consumeTrigger(activation)
 	}
 	for position, action := range limitHook {
 		engine.enqueueAction(handoff.Activation, listOnLimitExhausted, position, action)
@@ -573,7 +575,7 @@ func (engine *engine) cancel() {
 		engine.enqueue(activation.ID, listStop, 0, effectStopTurn, activation.TurnRequestID)
 	}
 	for _, activation := range queued {
-		engine.consumeLabel(activation)
+		engine.consumeTrigger(activation)
 	}
 	latest := attempt.Activations[len(attempt.Activations)-1].ID
 	for position, action := range engine.definition.OnCancel() {

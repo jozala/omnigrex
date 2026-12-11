@@ -2,12 +2,14 @@
 
 package store_test
 
-// Phase-two slice V4, review fix round 2 (integrity review round 2 nits):
-// the PostgreSQL CHECKs of a github_checks activation's evaluation state
-// hold whatever writes the row, beside the repository's own validation:
-// frozen required checks only as a JSON array (checks_required_check), and
-// no evaluation state at all on an activation of an agent Stage (the
-// agent-NULL clause of checks_check).
+// Phase-two slice V4, review fix round 2 (integrity review round 2 nits),
+// made provider-neutral by F2e-3a (approved F2e-3 split, decisions 2 and
+// 3): the PostgreSQL CHECKs of an activation's provider state hold whatever
+// writes the row, beside the repository's own validation: no evaluation
+// state at all on an activation of an agent Stage (the agent-NULL clause of
+// checks_check), and no evidence state on an activation without a Turn
+// grant (grant_check). The provider's state is opaque, so its shape is no
+// CHECK's.
 
 import (
 	"errors"
@@ -25,12 +27,9 @@ const checksActivationID, developmentActivationID = "activation-2", "activation-
 
 func TestPostgresChecksEvaluationConstraints(t *testing.T) {
 	wantViolations(t, []constraintCase{
-		{"required checks as an object", checksActivationID, `checks_required = '{"context":"ci"}'::jsonb`, "coordinator_activations_checks_required_check"},
-		{"required checks as a string", checksActivationID, `checks_required = '"ci"'::jsonb`, "coordinator_activations_checks_required_check"},
-		{"a base commit on an agent activation", developmentActivationID, `checks_base_sha = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'`, "coordinator_activations_checks_check"},
-		{"a test merge on an agent activation", developmentActivationID, `checks_test_merge = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'`, "coordinator_activations_checks_check"},
-		{"required checks on an agent activation", developmentActivationID, `checks_required = '[]'::jsonb`, "coordinator_activations_checks_check"},
-	}, `checks_required = '[]'::jsonb`)
+		{"a provider evaluation state on an agent activation", developmentActivationID, `checks_state = '{}'`, "coordinator_activations_checks_check"},
+		{"a provider evidence state without a Turn grant", checksActivationID, `evidence_state = '{}'`, "coordinator_activations_grant_check"},
+	}, `checks_state = '{"required":[]}'`)
 }
 
 // wantViolations stores repositorytest.StoreChecksActivation and requires

@@ -29,13 +29,15 @@ type GitHub interface {
 	CreateIssueComment(ctx context.Context, credential, owner, repository string, issue int, comment githubapi.CommentRequest) (githubapi.IssueComment, error)
 }
 
-// Reader is the part of GitHub that the core still reads through itself
-// until phase-two slice F2e-3 (Interim): the repository content of the
-// Definitions, the checks, the Issue state, and the Change Proposal, branch,
-// and review reads of the Turn preparation and the review evidence.
+// Reader is the part of GitHub that the provider reads for the core
+// (Reads, Evaluate, ObserveReview, and TurnLaunch): the repository content
+// of the Definitions and Agent Profiles, the checks, the Issue state, and
+// the Change Proposal, branch, and review reads.
 type Reader interface {
-	definition.Source
 	CIObserver
+	ResolveDefaultBranchCommit(ctx context.Context, credential, owner, repository string) (string, error)
+	ListRepositoryDirectoryFiles(ctx context.Context, credential, owner, repository, directory, commitSHA string) ([]string, error)
+	FetchRepositoryFile(ctx context.Context, credential, owner, repository, path, commitSHA string) ([]byte, error)
 	ResolveDefaultBranch(ctx context.Context, credential, owner, repository string) (githubapi.DefaultBranch, error)
 	// ResolveBranchHead is the head commit of a branch; a branch that does
 	// not exist is a 404 APIError.
@@ -95,7 +97,6 @@ type Config struct {
 // core.
 type Integration struct {
 	config Config
-	reads  *Reads
 }
 
 var _ integration.Provider = (*Integration)(nil)
@@ -112,47 +113,58 @@ func New(config Config) (*Integration, error) {
 	case config.Deliveries == nil:
 		return nil, errors.New("github provider: the webhook deliveries are required")
 	}
-	return &Integration{config: config, reads: &Reads{GitHub: config.GitHub, config: config}}, nil
+	return &Integration{config: config}, nil
 }
 
 // DefinitionProvider implements integration.Provider: the provider as the
 // Definition loader validates Definitions for it (Provider).
 func (provider *Integration) DefinitionProvider() definition.Provider { return Provider() }
 
-// Interim implements integration.Provider: the provider's *Reads.
-func (provider *Integration) Interim() any { return provider.reads }
+// Interim implements integration.Provider: the provider's *TurnLaunch.
+func (provider *Integration) Interim() any { return &TurnLaunch{provider: provider} }
 
-// Reads is what the core reads from GitHub itself until phase-two slice
-// F2e-3 moves those reads into the provider: GitHub's reads with the Apps'
-// credentials and bot logins.
-type Reads struct {
-	GitHub Reader
-	config Config
+// TurnLaunch is what the core's Turn launch still reads from GitHub itself
+// until phase-two slice F2e-3b moves the Turn preparation into the
+// provider: the Developer App's credential of the repository it clones, and
+// that repository's default branch.
+type TurnLaunch struct {
+	provider *Integration
 }
 
 // Credential returns the Developer App's credential of a repository.
-func (reads *Reads) Credential(ctx context.Context, repository Repository) (string, error) {
-	credential, err := reads.config.Credential(ctx, repository.Owner, repository.Name)
+func (launch *TurnLaunch) Credential(ctx context.Context, repository Repository) (string, error) {
+	return launch.provider.credential(ctx, repository)
+}
+
+// ResolveDefaultBranch resolves the default branch of a repository and its
+// commit with credential.
+func (launch *TurnLaunch) ResolveDefaultBranch(ctx context.Context, credential string, repository Repository) (githubapi.DefaultBranch, error) {
+	return launch.provider.config.GitHub.ResolveDefaultBranch(ctx, credential, repository.Owner, repository.Name)
+}
+
+// credential returns the Developer App's credential of a repository.
+func (provider *Integration) credential(ctx context.Context, repository Repository) (string, error) {
+	credential, err := provider.config.Credential(ctx, repository.Owner, repository.Name)
 	if err != nil {
 		return "", fmt.Errorf("acquire the Developer App credential of %s/%s: %w", repository.Owner, repository.Name, err)
 	}
 	return credential, nil
 }
 
-// DeliveryCredential returns the Developer App's credential of a repository
+// deliveryCredential returns the Developer App's credential of a repository
 // for the trigger of a delivery while the core applies it: one credential,
 // resolved when it is first needed, serves the whole delivery, as one did
 // before the provider boundary. Outside its delivery, such as for an effect,
-// a credential is resolved as Credential does.
-func (reads *Reads) DeliveryCredential(ctx context.Context, delivery string, repository Repository) (string, error) {
-	scoped, _ := ctx.Value(deliveryKey{}).(*deliveryScope)
-	if scoped == nil || delivery == "" || scoped.delivery != delivery || scoped.repository != repository.ID {
-		return reads.Credential(ctx, repository)
+// a credential is resolved as credential does.
+func (provider *Integration) deliveryCredential(ctx context.Context, delivery string, repository Repository) (string, error) {
+	scoped := scopeOf(ctx, delivery)
+	if scoped == nil || scoped.repository.ID != repository.ID {
+		return provider.credential(ctx, repository)
 	}
 	scoped.mutex.Lock()
 	defer scoped.mutex.Unlock()
 	if scoped.credential == "" {
-		credential, err := reads.Credential(ctx, repository)
+		credential, err := provider.credential(ctx, repository)
 		if err != nil {
 			return "", err
 		}
@@ -161,11 +173,14 @@ func (reads *Reads) DeliveryCredential(ctx context.Context, delivery string, rep
 	return scoped.credential, nil
 }
 
-// deliveryScope is what the provider resolved for the delivery whose event
-// the intake applies: the Developer App's credential of the repository.
+// deliveryScope is what the provider knows of the delivery whose event the
+// intake applies: the event's repository, as GitHub names it now, the label
+// the event added, if any, and the Developer App's credential of the
+// repository once it is resolved.
 type deliveryScope struct {
 	delivery   string
-	repository int64
+	repository Repository
+	label      string
 
 	mutex      sync.Mutex
 	credential string
@@ -173,31 +188,49 @@ type deliveryScope struct {
 
 type deliveryKey struct{}
 
-// withDelivery scopes ctx to the delivery of an event on a repository.
-func withDelivery(ctx context.Context, delivery string, repository int64) context.Context {
-	return context.WithValue(ctx, deliveryKey{}, &deliveryScope{delivery: delivery, repository: repository})
+// withDelivery scopes ctx to the delivery of an event on a repository that
+// added label, or "".
+func withDelivery(ctx context.Context, delivery string, repository Repository, label string) context.Context {
+	return context.WithValue(ctx, deliveryKey{}, &deliveryScope{delivery: delivery, repository: repository, label: label})
 }
 
-// ReviewerCredential returns the Reviewer App's credential of a repository.
-func (reads *Reads) ReviewerCredential(ctx context.Context, repository Repository) (string, error) {
-	if reads.config.ReviewerCredential == nil {
+// scopeOf returns the scope of delivery in ctx, or nil outside it.
+func scopeOf(ctx context.Context, delivery string) *deliveryScope {
+	scoped, _ := ctx.Value(deliveryKey{}).(*deliveryScope)
+	if scoped == nil || delivery == "" || scoped.delivery != delivery {
+		return nil
+	}
+	return scoped
+}
+
+// deliveredLabel is the label that the event of delivery added, or "".
+func deliveredLabel(ctx context.Context, delivery string) string {
+	if scoped := scopeOf(ctx, delivery); scoped != nil {
+		return scoped.label
+	}
+	return ""
+}
+
+// reviewerCredential returns the Reviewer App's credential of a repository.
+func (provider *Integration) reviewerCredential(ctx context.Context, repository Repository) (string, error) {
+	if provider.config.ReviewerCredential == nil {
 		return "", errors.New("no Reviewer App credential is configured")
 	}
-	credential, err := reads.config.ReviewerCredential(ctx, repository.Owner, repository.Name)
+	credential, err := provider.config.ReviewerCredential(ctx, repository.Owner, repository.Name)
 	if err != nil {
 		return "", fmt.Errorf("acquire the Reviewer App credential of %s/%s: %w", repository.Owner, repository.Name, err)
 	}
 	return credential, nil
 }
 
-// DeveloperLogin resolves the Developer App's bot login.
-func (reads *Reads) DeveloperLogin(ctx context.Context) (string, error) {
-	return appLogin(ctx, "Developer", reads.config.DeveloperLogin)
+// developerLogin resolves the Developer App's bot login.
+func (provider *Integration) developerLogin(ctx context.Context) (string, error) {
+	return appLogin(ctx, "Developer", provider.config.DeveloperLogin)
 }
 
-// ReviewerLogin resolves the Reviewer App's bot login.
-func (reads *Reads) ReviewerLogin(ctx context.Context) (string, error) {
-	return appLogin(ctx, "Reviewer", reads.config.ReviewerLogin)
+// reviewerLogin resolves the Reviewer App's bot login.
+func (provider *Integration) reviewerLogin(ctx context.Context) (string, error) {
+	return appLogin(ctx, "Reviewer", provider.config.ReviewerLogin)
 }
 
 // apps resolves the bot logins of the Omnigrex Apps. No login, or a blank

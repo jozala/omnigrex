@@ -13,23 +13,16 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
-	githubapi "github.com/jozala/omnigrex/internal/github"
-	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/stepbudget"
 )
 
-// maxReportedReason bounds the reason a rejection report quotes.
-const maxReportedReason = 2000
-
-// bindingEvent is a binding trigger: the binding label added to an Issue.
+// bindingEvent is a binding trigger of the Work Item's subject to a
+// Workflow.
 type bindingEvent struct {
 	deliveryID string
-	label      string
 	workflow   string
 	permission integration.Permission
 	workItem   integration.WorkItemReference
-	repository githubprovider.Repository
-	issue      githubprovider.Issue
 }
 
 var _ integration.Core = (*Coordinator)(nil)
@@ -46,23 +39,20 @@ var _ integration.Core = (*Coordinator)(nil)
 func (coordinator *Coordinator) Receive(ctx context.Context, trigger integration.Trigger) error {
 	switch trigger.Kind {
 	case integration.TriggerBinding:
-		reference, err := subjectOf(trigger)
-		if err != nil {
+		if err := namesSubject(trigger); err != nil {
 			return err
 		}
 		if trigger.Permission == nil {
 			return fmt.Errorf("%w: the binding of delivery %s carries no permission", integration.ErrInvalidTrigger, trigger.Delivery)
 		}
 		return coordinator.applyBinding(ctx, bindingEvent{
-			deliveryID: trigger.Delivery, label: trigger.Label, workflow: trigger.Value, permission: trigger.Permission,
-			workItem: trigger.WorkItem, repository: reference.Repository, issue: reference.Issue,
+			deliveryID: trigger.Delivery, workflow: trigger.Value, permission: trigger.Permission, workItem: trigger.WorkItem,
 		})
 	case integration.TriggerLifecycle:
-		reference, err := subjectOf(trigger)
-		if err != nil {
+		if err := namesSubject(trigger); err != nil {
 			return err
 		}
-		return coordinator.applyIssueState(ctx, trigger.WorkItem.ID, reference.Repository, reference.Issue)
+		return coordinator.applyIssueState(ctx, trigger.WorkItem)
 	}
 	human, err := humanOf(trigger)
 	if err != nil {
@@ -74,13 +64,13 @@ func (coordinator *Coordinator) Receive(ctx context.Context, trigger integration
 	return coordinator.applyHuman(ctx, human)
 }
 
-// subjectOf decodes the subject of the Work Item a trigger concerns.
-func subjectOf(trigger integration.Trigger) (githubprovider.Subject, error) {
-	reference, err := githubprovider.DecodeSubject(trigger.WorkItem.Subject)
-	if err != nil || trigger.WorkItem.ID == "" {
-		return githubprovider.Subject{}, fmt.Errorf("%w: the %s trigger of delivery %s concerns no Work Item: %w", integration.ErrInvalidTrigger, trigger.Kind, trigger.Delivery, err)
+// namesSubject checks that a trigger names the Work Item it concerns with
+// its subject.
+func namesSubject(trigger integration.Trigger) error {
+	if trigger.WorkItem.ID == "" || len(trigger.WorkItem.Subject) == 0 {
+		return fmt.Errorf("%w: the %s trigger of delivery %s concerns no Work Item", integration.ErrInvalidTrigger, trigger.Kind, trigger.Delivery)
 	}
-	return reference, nil
+	return nil
 }
 
 // applyBinding applies the binding label of a human with write permission or
@@ -90,48 +80,47 @@ func (coordinator *Coordinator) applyBinding(ctx context.Context, event bindingE
 	if err != nil {
 		return fmt.Errorf("check the binding actor's permission: %w", err)
 	}
-	if !githubapi.RoleAtLeast(level, githubapi.RoleWrite) {
+	if !integration.PermissionAtLeast(level, permissionWrite) {
 		return nil
 	}
-	credential, err := coordinator.reads.DeliveryCredential(ctx, event.deliveryID, event.repository)
+	reads, err := coordinator.reads(ctx, event.deliveryID, event.workItem)
 	if err != nil {
 		return err
 	}
-	return coordinator.bind(ctx, credential, event)
+	return coordinator.bind(ctx, reads, event)
 }
 
-// bind binds the Issue's Work Item to the label's Workflow and starts its
-// first Attempt, or rejects the label. A binding of a closed Issue starts
-// nothing (Q12): the Issue's state is read when the binding applies, so a
-// binding label added while the Issue is closed never starts a Work Item;
-// the label is removed with a comment that explains why. The Workflow's
-// Definitions and the
-// repository's GitHub settings file must both load at the default branch
-// (Q7). The Attempt starts with the activation of the Stage of
+// bind binds the subject's Work Item to the binding's Workflow and starts
+// its first Attempt, or rejects the binding. A binding of a closed subject
+// starts nothing (Q12): the subject's state is read when the binding
+// applies, so a binding made while the subject is closed never starts a
+// Work Item; the binding is consumed and its rejection reported. The
+// Workflow's Definitions and the provider's configuration of the
+// repository must both load at the default branch (Q7). The Attempt starts with the activation of the Stage of
 // workflow.started, whose start effects run at once. A Work Item bound to
 // the same Workflow resumes its due effects, so a repeated binding is
 // idempotent; one bound to another Workflow keeps its binding.
-func (coordinator *Coordinator) bind(ctx context.Context, credential string, event bindingEvent) error {
+func (coordinator *Coordinator) bind(ctx context.Context, reads integration.Reads, event bindingEvent) error {
 	id := event.workItem.ID
 	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, id)
 	switch {
 	case err == nil:
-		return coordinator.rebind(ctx, credential, event, item)
+		return coordinator.rebind(ctx, reads, event, item)
 	case !errors.Is(err, repository.ErrNotFound):
 		return fmt.Errorf("read Work Item %s: %w", id, err)
 	}
-	if open, err := coordinator.issueOpen(ctx, credential, event.repository, event.issue); err != nil {
+	if open, err := reads.Open(ctx); err != nil {
 		return err
 	} else if !open {
-		// A closed Issue starts no work (Q12), and reopening it starts
-		// none either, so the label is rejected like any binding that
+		// A closed subject starts no work (Q12), and reopening it starts
+		// none either, so the binding is rejected like any binding that
 		// does not bind.
-		return coordinator.reject(ctx, event, "the Issue is closed, and a closed Issue starts no work. Reopen it, then add the label again.")
+		return coordinator.reject(ctx, event, integration.Refusal{Cause: integration.RefusedSubjectClosed})
 	}
-	started, rejection, err := coordinator.startAttempt(ctx, credential, event, id)
+	started, rejection, err := coordinator.startAttempt(ctx, reads, event, id)
 	if err != nil || rejection != "" {
 		if rejection != "" {
-			return coordinator.reject(ctx, event, rejection)
+			return coordinator.reject(ctx, event, integration.Refusal{Reason: rejection})
 		}
 		return err
 	}
@@ -139,7 +128,7 @@ func (coordinator *Coordinator) bind(ctx context.Context, credential string, eve
 	started.begin(&item, coordinator.config.Now())
 	created, err := coordinator.config.Repositories.WorkItems.Create(ctx, item)
 	if errors.Is(err, repository.ErrExists) {
-		return coordinator.rebind(ctx, credential, event, created)
+		return coordinator.rebind(ctx, reads, event, created)
 	}
 	if err != nil {
 		return fmt.Errorf("create Work Item %s: %w", id, err)
@@ -158,7 +147,8 @@ type attemptStart struct {
 	profile    string
 	stepBudget stepbudget.Limit
 	// completedLabel and handoffLabel are the COMPLETED and Human Handoff
-	// labels of the GitHub settings the Attempt starts with (V5 r1).
+	// labels of the provider's configuration the Attempt starts with (V5
+	// r1).
 	completedLabel, handoffLabel string
 }
 
@@ -183,13 +173,13 @@ func (start attemptStart) begin(item *repository.WorkItem, now time.Time) {
 // id: the Workflow's Definitions must load at the default branch for the
 // provider, its configuration of the repository there included (Q7), and
 // every Definition has a Stage that workflow.started activates. It stores
-// the Definition snapshot. A rejection is the reason the binding label is
+// the Definition snapshot. A rejection is the reason the binding is
 // rejected for.
-func (coordinator *Coordinator) startAttempt(ctx context.Context, credential string, event bindingEvent, id string) (attemptStart, string, error) {
+func (coordinator *Coordinator) startAttempt(ctx context.Context, reads integration.Reads, event bindingEvent, id string) (attemptStart, string, error) {
 	if !definition.ValidWorkflowName(event.workflow) {
 		return attemptStart{}, fmt.Sprintf("`%s` is not a Workflow name.", event.workflow), nil
 	}
-	set, err := coordinator.definitions.Load(ctx, credential, event.repository.Owner, event.repository.Name)
+	set, err := coordinator.definitions.Load(ctx, reads)
 	if errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA) {
 		return attemptStart{}, definition.LoadFailure(err), nil
 	}
@@ -204,14 +194,14 @@ func (coordinator *Coordinator) startAttempt(ctx context.Context, credential str
 	if !found {
 		return attemptStart{}, "", fmt.Errorf("the loaded Workflow `%s` has no Stage that %s activates", event.workflow, definition.EventWorkflowStarted)
 	}
-	set, err = coordinator.definitions.Configured(ctx, credential, event.repository.Owner, event.repository.Name, set)
+	set, err = coordinator.definitions.Configured(ctx, reads, set)
 	if errors.Is(err, definition.ErrInvalidDefinition) {
 		return attemptStart{}, definition.LoadFailure(err), nil
 	}
 	if err != nil {
 		return attemptStart{}, "", fmt.Errorf("read the repository configuration: %w", err)
 	}
-	completedLabel, handoffLabel, err := githubprovider.PresentationLabels(set)
+	completedLabel, handoffLabel, err := coordinator.definitions.PresentationLabels(set)
 	if err != nil {
 		return attemptStart{}, "", err
 	}
@@ -229,47 +219,46 @@ func (coordinator *Coordinator) startAttempt(ctx context.Context, credential str
 	}, "", nil
 }
 
-// rebind handles a binding label of an already bound Work Item. A dormant
-// Work Item, whose Issue was reopened after it was closed, starts its next
+// rebind handles a binding of an already bound Work Item. A dormant Work
+// Item, whose subject was reopened after it was closed, starts its next
 // Attempt at the Stage of workflow.started through the one path of every
 // new Attempt (newAttempt, Q12): on the Change Proposal its earlier work
 // opened, carried or adopted, in its own Participants and collaboration
 // (Q22), once the Participant retention of the closure is released and the
-// clarification rounds of its earlier Attempts are retired. A closed Issue
-// (V7 r3 P2), merged work, or a Turn that the closure stopped and that is
-// still finishing refuses the rebind with a comment, and the refused label
-// stays on the Issue: the finishing refusal says to remove it and add it
-// again (V7 r3 P7). A Work Item whose Issue was reopened after the closure,
-// before the reopening applied, first applies it. Any other Work Item bound
-// to the same Workflow resumes its due effects, so a repeated binding is
+// clarification rounds of its earlier Attempts are retired. A closed
+// subject (V7 r3 P2), merged work, or a Turn that the closure stopped and
+// that is still finishing refuses the rebind with a report, and the refused
+// binding is not consumed: the finishing refusal says to make it again (V7
+// r3 P7). A Work Item whose subject was reopened after the closure, before
+// the reopening applied, first applies it. Any other Work Item bound to the
+// same Workflow resumes its due effects, so a repeated binding is
 // idempotent; one bound to another Workflow keeps its binding.
-func (coordinator *Coordinator) rebind(ctx context.Context, credential string, event bindingEvent, item repository.WorkItem) error {
+func (coordinator *Coordinator) rebind(ctx context.Context, reads integration.Reads, event bindingEvent, item repository.WorkItem) error {
 	if item.Workflow != event.workflow {
-		return coordinator.reject(ctx, event, fmt.Sprintf("this Issue is already bound to Workflow `%s`, and a binding never changes.", item.Workflow))
+		return coordinator.reject(ctx, event, integration.Refusal{Cause: integration.RefusedBound, Bound: item.Workflow})
 	}
 	restart := humanEvent{
-		delivery: event.deliveryID, repository: event.repository, kind: triggerBinding, value: event.workflow, issue: event.issue,
-		workItem: event.workItem.ID, permission: event.permission,
+		delivery: event.deliveryID, kind: triggerBinding, value: event.workflow,
+		workItem: event.workItem.ID, subject: event.workItem.Subject, permission: event.permission,
 	}
 	if !item.Closed && !item.Dormant {
 		return coordinator.drain(ctx, item.ID)
 	}
-	open, err := coordinator.issueOpen(ctx, credential, event.repository, event.issue)
+	open, err := reads.Open(ctx)
 	if err != nil {
 		return err
 	}
 	if !open {
-		// A closed Issue starts no work (Q12), as for every other human
-		// trigger (V7 r3 P2). The refused label stays on the Issue, so it
-		// starts work only when it is added again (V7 r4 Q3).
-		again := fmt.Sprintf("Reopen the Issue, then remove the label `%s` and add it again.", event.label)
-		_, err := coordinator.refuseClosed(ctx, restart, item, again)
+		// A closed subject starts no work (Q12), as for every other human
+		// trigger (V7 r3 P2). The refused binding is not consumed, so it
+		// starts work only when it is made again (V7 r4 Q3).
+		_, err := coordinator.refuseClosed(ctx, restart, item)
 		return err
 	}
 	if item.Closed {
-		// The Issue's reopening has not applied yet: it applies now, as its
-		// own delivery would, since the Issue state is level-based.
-		if err := coordinator.applyIssueState(ctx, item.ID, event.repository, event.issue); err != nil {
+		// The subject's reopening has not applied yet: it applies now, as
+		// its own delivery would, since the subject state is level-based.
+		if err := coordinator.applyIssueState(ctx, event.workItem); err != nil {
 			return err
 		}
 		if item, err = coordinator.config.Repositories.WorkItems.Get(ctx, item.ID); err != nil {
@@ -283,10 +272,9 @@ func (coordinator *Coordinator) rebind(ctx context.Context, credential string, e
 		latest := item.Attempts[len(item.Attempts)-1]
 		var outcome fired
 		if unfinishedTurn(latest) {
-			again := fmt.Sprintf("Remove the label `%s` and add it again once it has finished.", event.label)
-			outcome, err = coordinator.refuseAttempt(ctx, restart, item, finishingRefusal(latest, again))
+			outcome, err = coordinator.refuse(ctx, restart, item, finishingRefusal(latest))
 		} else {
-			outcome, err = coordinator.newAttempt(ctx, credential, restart, item, "", nil)
+			outcome, err = coordinator.newAttempt(ctx, reads, restart, item, "", nil)
 		}
 		if errors.Is(err, repository.ErrStale) {
 			if item, err = coordinator.config.Repositories.WorkItems.Get(ctx, item.ID); err != nil {
@@ -302,22 +290,10 @@ func (coordinator *Coordinator) rebind(ctx context.Context, credential string, e
 	return fmt.Errorf("start the next Attempt of Work Item %s: %w", item.ID, repository.ErrStale)
 }
 
-// issueOpen reads whether the Issue is open now.
-func (coordinator *Coordinator) issueOpen(ctx context.Context, credential string, repository githubprovider.Repository, issue githubprovider.Issue) (bool, error) {
-	read, err := coordinator.reads.GitHub.GetIssue(ctx, credential, repository.Owner, repository.Name, int(issue.Number))
-	if err != nil {
-		return false, fmt.Errorf("read the state of Issue #%d: %w", issue.Number, err)
-	}
-	if read.ID != issue.ID {
-		return false, fmt.Errorf("issue #%d is no longer the Issue %d", issue.Number, issue.ID)
-	}
-	return read.State == "open", nil
-}
-
-// applyIssueState brings the Work Item of an Issue that was closed or
-// reopened to the Issue's state when the event applies, read from GitHub,
-// so that a replayed or reordered delivery applies the current state (Q12).
-// An Issue without a Work Item, id, changes nothing.
+// applyIssueState brings the Work Item of a subject that was closed or
+// reopened to the subject's state when the trigger applies, read through
+// the provider, so that a replayed or reordered delivery applies the
+// current state (Q12). A subject without a Work Item changes nothing.
 //
 // The closure ends the Work Item: its ACTIVE Attempt, if any, is cancelled
 // (engine.cancel), and the retention of its Participants is scheduled once
@@ -325,17 +301,18 @@ func (coordinator *Coordinator) issueOpen(ctx context.Context, credential string
 // succeed (retainable); a COMPLETED or handed-off Attempt stays as it is.
 // The reopening leaves the closed Work Item dormant: nothing runs until a
 // binding (rebind) or a human trigger (fire) starts its next Attempt.
-func (coordinator *Coordinator) applyIssueState(ctx context.Context, id string, where githubprovider.Repository, issue githubprovider.Issue) error {
+func (coordinator *Coordinator) applyIssueState(ctx context.Context, workItem integration.WorkItemReference) error {
+	id := workItem.ID
 	if _, err := coordinator.config.Repositories.WorkItems.Get(ctx, id); errors.Is(err, repository.ErrNotFound) {
 		return nil
 	} else if err != nil {
 		return fmt.Errorf("read Work Item %s: %w", id, err)
 	}
-	credential, err := coordinator.credential(ctx, where)
+	reads, err := coordinator.reads(ctx, "", workItem)
 	if err != nil {
 		return err
 	}
-	open, err := coordinator.issueOpen(ctx, credential, where, issue)
+	open, err := reads.Open(ctx)
 	if err != nil {
 		return err
 	}
@@ -481,19 +458,17 @@ func workItemOfRequest(requestID string) string {
 	return id
 }
 
-// reject asks the provider to remove a binding label that does not bind
-// and to report why in one Omnigrex comment on the Issue. Both actions are
-// idempotent under their keys, so a retried delivery repeats neither.
-func (coordinator *Coordinator) reject(ctx context.Context, event bindingEvent, reason string) error {
+// reject asks the provider to consume a binding that does not bind and to
+// report why, its refusal, on the subject. Both are idempotent under their
+// keys, so a retried delivery repeats neither.
+func (coordinator *Coordinator) reject(ctx context.Context, event bindingEvent, refusal integration.Refusal) error {
 	operation := "binding-rejected-" + event.deliveryID
-	if err := coordinator.act(ctx, event.deliveryID, event.workItem, operation+"-label", githubprovider.ActionLabelConsume, event.label); err != nil {
-		return fmt.Errorf("remove the rejected binding label: %w", err)
+	if err := coordinator.act(ctx, event.deliveryID, event.workItem, operation+"-label", integration.ActionConsume, ""); err != nil {
+		return fmt.Errorf("consume the rejected binding: %w", err)
 	}
-	if runes := []rune(reason); len(runes) > maxReportedReason {
-		reason = string(runes[:maxReportedReason]) + "..."
-	}
-	body := fmt.Sprintf("Omnigrex did not bind this Issue to Workflow `%s` and removed the label `%s`: %s", event.workflow, event.label, reason)
-	if err := coordinator.act(ctx, event.deliveryID, event.workItem, operation, githubprovider.ActionComment, body); err != nil {
+	refusal.Key, refusal.WorkItem, refusal.Delivery = operation, event.workItem, event.deliveryID
+	refusal.Workflow, refusal.Trigger, refusal.Binding = event.workflow, integration.TriggerBinding, true
+	if err := coordinator.config.Provider.Refuse(ctx, refusal); err != nil {
 		return fmt.Errorf("report the rejected binding: %w", err)
 	}
 	return nil

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"sync/atomic"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/role"
 )
@@ -41,14 +42,21 @@ var (
 // Configure, if set, validates the provider's own configuration of the
 // repository at the commit of a loaded Set, and the Set against it, such as
 // the GitHub provider's settings file and the labels it reserves
-// (Loader.Configured). It returns the configuration the Set keeps
-// (Set.Configuration). A configuration that is invalid at that commit is a
-// *ConfigurationError, which fails like an invalid Definition (Q7); any
-// other error is a read that a later attempt may get past.
+// (Loader.Configured), reading the repository's content. It returns the
+// configuration the Set keeps (Set.Configuration). A configuration that is
+// invalid at that commit is a *ConfigurationError, which fails like an
+// invalid Definition (Q7); any other error is a read that a later attempt
+// may get past.
+//
+// PresentationLabels, if set, returns the labels that present a configured
+// Set's Attempt as COMPLETED and in Human Handoff, which an Attempt that
+// starts on the Set records until V12 replaces them with the Definition's
+// indicators (V5 r1); without it an Attempt records none.
 type Provider struct {
-	Name      string
-	Evidence  []string
-	Configure func(ctx context.Context, source Source, credential, owner, repository string, set Set) (any, error)
+	Name               string
+	Evidence           []string
+	Configure          func(ctx context.Context, content Content, set Set) (any, error)
+	PresentationLabels func(set Set) (completed, handoff string, err error)
 }
 
 // StageKind is a Stage kind that a provider registers (RegisterStageKind).
@@ -64,7 +72,11 @@ type Provider struct {
 // kind must provide (Q17). Configure reads the kind's own members of a
 // structurally valid Stage into the kind's settings of the Stage, Validate
 // applies the kind's semantic rules to a decoded Stage, and Canonical returns
-// the kind's own members of a Stage in canonical form (Q8).
+// the kind's own members of a Stage in canonical form (Q8). Evaluated marks
+// a kind that its provider evaluates instead of a Turn (Stage.Evaluated,
+// plan section 3.14), and Deadline, which such a kind must set and no other
+// kind may, returns the deadline of an activation of a Stage of the kind
+// from its start.
 type StageKind struct {
 	Name               string
 	Properties         func() map[string]any
@@ -76,6 +88,8 @@ type StageKind struct {
 	Configure          func(members map[string]any) (any, error)
 	Validate           func(stage Stage) error
 	Canonical          func(stage Stage) map[string]any
+	Evaluated          bool
+	Deadline           func(stage Stage) time.Duration
 }
 
 // TriggerKind is a trigger kind that a provider registers
@@ -88,7 +102,12 @@ type StageKind struct {
 // change_proposal input at that revision (Q17). Validate applies the kind's
 // semantic rules to a structurally valid value, or is nil; Key identifies the
 // occurrences the trigger subscribes to, so that two Stages never subscribe
-// to the same one, or is nil to key by the value.
+// to the same one, or is nil to key by the value. Consume, if set, is the
+// action kind that consumes an occurrence of a human kind once the
+// activation it requested starts or is dropped, with the trigger's value as
+// the action's value, so that the occurrence fires again when it recurs,
+// such as the removal of a label whose addition fired (Q4). Noun names one
+// occurrence of the kind in what the coordinator reports, such as review.
 type TriggerKind struct {
 	Name                   string
 	Value                  func() map[string]any
@@ -96,6 +115,8 @@ type TriggerKind struct {
 	ProvidesChangeProposal bool
 	Validate               func(value string) error
 	Key                    func(value string) string
+	Consume                string
+	Noun                   string
 }
 
 // ActionKind is an action kind that a provider registers
@@ -114,7 +135,7 @@ type ActionKind struct {
 func RegisterStageKind(kind StageKind) {
 	registerStageKind(stageKind{
 		name: kind.Name, properties: kind.Properties, required: kind.Required, outcomes: kind.Outcomes,
-		outcomesVerifyHead: kind.OutcomesVerifyHead, budgeted: kind.Budgeted, triggerInputs: kind.TriggerInputs,
+		outcomesVerifyHead: kind.OutcomesVerifyHead, budgeted: kind.Budgeted, triggerInputs: kind.TriggerInputs, evaluated: kind.Evaluated, deadline: kind.Deadline,
 		configure: func(stage *Stage, members map[string]any) error {
 			settings, err := kind.Configure(members)
 			stage.settings = settings
@@ -128,8 +149,24 @@ func RegisterStageKind(kind StageKind) {
 func RegisterTriggerKind(kind TriggerKind) {
 	registerTriggerKind(triggerKind{
 		name: kind.Name, value: kind.Value, human: kind.Human, providesChangeProposal: kind.ProvidesChangeProposal,
-		validate: kind.Validate, key: kind.Key,
+		validate: kind.Validate, key: kind.Key, consume: kind.Consume, noun: kind.Noun,
 	})
+}
+
+// TriggerConsumption returns the action kind that consumes an occurrence of
+// the trigger kind (TriggerKind.Consume), or "" for a kind whose
+// occurrences need no consumption.
+func TriggerConsumption(kind string) string { return triggerKinds[kind].consume }
+
+// TriggerNoun names one occurrence of the trigger kind in what the
+// coordinator reports (TriggerKind.Noun).
+func TriggerNoun(kind string) string { return triggerKinds[kind].noun }
+
+// TriggerProvidesChangeProposal reports whether an occurrence of the trigger
+// kind carries the Change Proposal revision it was made on
+// (TriggerKind.ProvidesChangeProposal).
+func TriggerProvidesChangeProposal(kind string) bool {
+	return triggerKinds[kind].providesChangeProposal
 }
 
 // RegisterActionKind registers a provider's action kind.
@@ -203,6 +240,11 @@ type stageKind struct {
 	validate func(stage Stage) error
 	// canonical returns the kind's own members of stage in canonical form.
 	canonical func(stage Stage) map[string]any
+	// evaluated marks a kind that its provider evaluates instead of a
+	// Turn, and deadline is the deadline of an activation of a Stage of
+	// it, from its start; nil for a kind whose Stages run Turns.
+	evaluated bool
+	deadline  func(stage Stage) time.Duration
 }
 
 // triggerKind is one registered trigger kind: an object with one member
@@ -226,6 +268,10 @@ type triggerKind struct {
 	// key identifies the occurrences the trigger subscribes to, so that two
 	// Stages never subscribe to the same one; nil keys by the value.
 	key func(value string) string
+	// consume is the action kind that consumes an occurrence, or "".
+	consume string
+	// noun names one occurrence of the kind in the coordinator's reports.
+	noun string
 }
 
 // outcomeKind is one registered outcome kind: the Roles whose Turns may
@@ -273,6 +319,9 @@ func (kind outcomeKind) declarableBy(actor role.ID) bool {
 }
 
 func registerStageKind(kind stageKind) {
+	if kind.evaluated != (kind.deadline != nil) {
+		panic(fmt.Sprintf("definition: Stage kind %s must set a deadline exactly when its provider evaluates it", kind.name))
+	}
 	if kind.implicit {
 		for _, registered := range stageKinds {
 			if registered.implicit {

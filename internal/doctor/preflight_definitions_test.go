@@ -216,14 +216,17 @@ func repositoryPreflight(t *testing.T, files map[string]string) (*productionStat
 }
 
 // loaderError is the coordinator Definition loader's own result for the
-// fake repository, read through the same GitHub API client as preflight.
+// fake repository, read through the same GitHub API client as preflight,
+// as the GitHub provider serves a repository's content (F2e-3a:
+// githubprovider.RepositoryContent, a definition.Content of one repository
+// read with its credential, whose missing directory is an empty listing).
 func loaderError(t *testing.T, state *productionState) error {
 	t.Helper()
 	api, err := githubapi.NewAPIClient(&http.Client{Timeout: 5 * time.Second}, state.settings.GitHubAPIURL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = definition.NewLoader(api, role.BuiltinPolicyCatalog(), githubprovider.Provider()).Load(context.Background(), preflightToken, preflightOwner, preflightRepository)
+	_, err = definition.NewLoader(role.BuiltinPolicyCatalog(), githubprovider.Provider()).Load(context.Background(), githubprovider.RepositoryContent(api, preflightToken, preflightOwner, preflightRepository))
 	return err
 }
 

@@ -35,6 +35,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
@@ -417,8 +418,8 @@ func TestRequiredChecksFreezeOnlyFromAFullRead(t *testing.T) {
 				t.Fatalf("admitted Stages = %q, want none while the required ci is missing", stages)
 			}
 			ci := activeChecks(t, mustRead(t, read))
-			if ci.State != repository.ActivationActive || ci.Checks == nil || !ci.Checks.RequiredFrozen ||
-				!slices.Equal(ci.Checks.Required, []repository.RequiredCheck{{Context: baseline.CheckName, Source: "classic"}}) {
+			if ci.State != repository.ActivationActive || ci.Checks == nil || !checksState(t, ci).RequiredFrozen ||
+				!slices.Equal(checksState(t, ci).Required, []githubprovider.RequiredCheck{{Context: baseline.CheckName, Source: "classic"}}) {
 				t.Fatalf("ci activation = %+v, want ci active with the required ci frozen from the read that succeeded", ci)
 			}
 			reportCheck(t, run, baseline.CheckName, "completed", "success")
@@ -444,7 +445,7 @@ func TestRequiredChecksFreezeOnlyFromAFullRead(t *testing.T) {
 			if stages := admittedStages(run); !slices.Equal(stages, []string{"development"}) {
 				t.Fatalf("admitted Stages = %q, want none while a rule of the base branch is unresolved", stages)
 			}
-			if ci := activeChecks(t, mustRead(t, read)); ci.Checks == nil || ci.Checks.RequiredFrozen || len(ci.Checks.Required) != 0 {
+			if ci := activeChecks(t, mustRead(t, read)); ci.Checks == nil || checksState(t, ci).RequiredFrozen || len(checksState(t, ci).Required) != 0 {
 				t.Fatalf("ci activation = %+v, want nothing frozen while a rule is unresolved", ci)
 			}
 			if err := run.GitHub().SetBranchRules("main"); err != nil {
@@ -484,8 +485,8 @@ func TestAFrozenRequiredCheckKeepsItsApp(t *testing.T) {
 				run.Script(baseline.Reviewer, scriptedagent.Finish(baseline.OutcomeApproved, "CI passed and the greeting is right."))
 				run.AddLabel(maintainer, issue, bindingLabelX)
 				run.Step()
-				frozen := []repository.RequiredCheck{{Context: baseline.CheckName, Source: "classic", AppID: 7}}
-				if ci := activeChecks(t, mustRead(t, read)); ci.Checks == nil || !ci.Checks.RequiredFrozen || !slices.Equal(ci.Checks.Required, frozen) {
+				frozen := []githubprovider.RequiredCheck{{Context: baseline.CheckName, Source: "classic", AppID: 7}}
+				if ci := activeChecks(t, mustRead(t, read)); ci.Checks == nil || !checksState(t, ci).RequiredFrozen || !slices.Equal(checksState(t, ci).Required, frozen) {
 					t.Fatalf("ci activation = %+v, want the required checks %+v frozen", ci, frozen)
 				}
 
@@ -498,6 +499,13 @@ func TestAFrozenRequiredCheckKeepsItsApp(t *testing.T) {
 				}
 				if ci := activeChecks(t, mustRead(t, read)); ci.State != repository.ActivationActive || ci.Outcome != "" {
 					t.Fatalf("ci activation = %+v, want it still waiting for App 7", ci)
+				}
+				// F2e-3a: required checks freeze once; the protection's
+				// change, read by every poll since, never refreezes them
+				// (the rule left the repository conformance suite for the
+				// provider).
+				if ci := activeChecks(t, mustRead(t, read)); !checksState(t, ci).RequiredFrozen || !slices.Equal(checksState(t, ci).Required, frozen) {
+					t.Fatalf("ci activation = %+v, want the required checks %+v still frozen after the protection changed", ci, frozen)
 				}
 				if !tc.passes {
 					return

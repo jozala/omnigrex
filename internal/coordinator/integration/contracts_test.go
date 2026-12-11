@@ -129,17 +129,62 @@ func TestTheNeutralContractsCarryNoProviderTypes(t *testing.T) {
 		owner   reflect.Type
 		methods []string
 	}{
-		{reflect.TypeFor[integration.Provider](), []string{"DefinitionProvider", "Act", "Present"}},
+		// F2e-3a: Evaluate is the neutral non-agent Stage contract (plan
+		// section 3.14): the provider evaluates an activation of a Stage it
+		// evaluates (definition.Stage.Evaluated), such as github_checks, to
+		// an outcome or not yet decided, with its opaque state.
+		{reflect.TypeFor[integration.Provider](), []string{"DefinitionProvider", "Act", "Present", "Evaluate"}},
 		{reflect.TypeFor[integration.Core](), []string{"Receive", "Concerns"}},
 		{reflect.TypeFor[integration.Permission](), []string{"Resolve"}},
 	} {
 		for _, name := range contract.methods {
-			method, found := contract.owner.MethodByName(name)
-			if !found {
+			if _, found := contract.owner.MethodByName(name); !found {
 				t.Errorf("integration.%s has no method %s", contract.owner.Name(), name)
-				continue
 			}
-			neutral(t, "integration."+contract.owner.Name()+"."+name, method.Type, map[reflect.Type]bool{})
+		}
+		// F2e-3a: every method of a contract, the pinned ones and those
+		// the Work Item reads, the checks, and the evidence add, is
+		// neutral, with every type it reaches.
+		for index := range contract.owner.NumMethod() {
+			method := contract.owner.Method(index)
+			neutral(t, "integration."+contract.owner.Name()+"."+method.Name, method.Type, map[reflect.Type]bool{})
+		}
+	}
+}
+
+// F2e-3a (orchestrator, from F2e-2 r1 correctness nit 3): a trigger carries
+// no label. The core asks its provider to consume an accepted trigger
+// through a neutral consumption request, and the provider, which delivered
+// the trigger, knows that it was a label and by which name.
+func TestATriggerCarriesNoLabel(t *testing.T) {
+	trigger := reflect.TypeFor[integration.Trigger]()
+	for index := range trigger.NumField() {
+		if field := trigger.Field(index); strings.Contains(strings.ToLower(field.Name), "label") {
+			t.Errorf("integration.Trigger has the field %s; the provider consumes a trigger it delivered without the core naming its label", field.Name)
+		}
+	}
+}
+
+// F2e-3a: the core's actor policy compares permission levels of the
+// trigger's Permission (today's repository-role vocabulary) in the core's
+// own order, none, read, triage, write, maintain, admin, as the GitHub
+// API's role order did. An unknown level or minimum permits nothing.
+//
+//	func PermissionAtLeast(level, minimum string) bool
+func TestPermissionLevelsAreOrderedByTheCore(t *testing.T) {
+	order := []string{"none", "read", "triage", "write", "maintain", "admin"}
+	for levelIndex, level := range order {
+		for minimumIndex, minimum := range order {
+			if got, want := integration.PermissionAtLeast(level, minimum), levelIndex >= minimumIndex; got != want {
+				t.Errorf("PermissionAtLeast(%q, %q) = %t, want %t", level, minimum, got, want)
+			}
+		}
+	}
+	for _, tc := range []struct{ level, minimum string }{
+		{"", "none"}, {"owner", "read"}, {"Admin", "write"}, {"write", ""}, {"write", "owner"}, {"admin", "Write"},
+	} {
+		if integration.PermissionAtLeast(tc.level, tc.minimum) {
+			t.Errorf("PermissionAtLeast(%q, %q) = true, want an unknown level or minimum to permit nothing", tc.level, tc.minimum)
 		}
 	}
 }

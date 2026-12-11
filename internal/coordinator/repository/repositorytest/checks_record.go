@@ -1,45 +1,41 @@
 package repositorytest
 
 // Phase-two slice V4, review fix round 2: what a checks evaluation records
-// once for good, on every binding (integrity review round 2 nits).
+// once for good, on every binding (integrity review round 2 nits), made
+// provider-neutral by F2e-3a (approved F2e-3 split, decision 2): what the
+// provider records of an evaluation, for GitHub the base and test merge
+// commits of the head's last verified mapping and the frozen required
+// checks, is the provider's opaque State, and its rules for it, such as
+// that frozen required checks never change, are the provider's.
 //
 //   - The activation's deadline is absolute: once the checks activation is
 //     ACTIVE, its Deadline never changes (repository.go, round-2 nit).
-//   - The base and test merge commits of the head's last verified mapping and
-//     the frozen required checks are stored and read back whole: every
-//     field of every required check, its App and source type included
-//     (integrity gap G6), and a frozen empty list stays frozen.
-//   - Required checks are held only once frozen, and frozen checks never
-//     change nor unfreeze.
-//   - An ended activation never changes, its recorded commits and required
-//     checks included (sameChecks).
+//   - The provider's State is stored and read back byte for byte, an empty
+//     state apart from none, and changes while the activation is active.
+//   - A State is JSON.
+//   - An ended activation never changes, its State included (sameChecks).
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
-	"slices"
 	"testing"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
-// recordedRequired are the frozen required checks of recordedEvaluation:
-// one of classic branch protection bound to App 7, one of a ruleset bound
-// to check runs, and one of any producer.
-var recordedRequired = []repository.RequiredCheck{
-	{Context: "ci", Source: "classic", AppID: 7},
-	{Context: "lint", Source: "acme/widgets", SourceType: "Repository", AppID: 15368, RulesetID: 41},
-	{Context: "e2e", Source: "classic"},
-}
+// recordedState is a provider's opaque evaluation state, written in a form
+// that no JSON normalization keeps: the repository returns it byte for
+// byte.
+var recordedState = json.RawMessage(`{"base_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","test_merge":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",` +
+	`"required_frozen":true,"required":[{"context":"ci","source":"classic","app_id":7},` +
+	`{"context":"lint","source":"acme/widgets","source_type":"Repository","app_id":15368,"ruleset_id":41},{"context":"e2e","source":"classic"}]}`)
 
-// recordedEvaluation is checksEvaluation with the head's verified mapping
-// and frozen required checks recorded.
+// recordedEvaluation is checksEvaluation with the provider's recordedState.
 func recordedEvaluation() repository.ChecksEvaluation {
 	evaluation := checksEvaluation()
-	evaluation.BaseSHA = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	evaluation.TestMerge = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
-	evaluation.RequiredFrozen = true
-	evaluation.Required = slices.Clone(recordedRequired)
+	evaluation.State = bytes.Clone(recordedState)
 	return evaluation
 }
 
@@ -57,7 +53,8 @@ func StoreChecksActivation(t *testing.T, repositories repository.Repositories) r
 
 func runChecksRecord(t *testing.T, binding Binding) {
 	open := binding.Open
-	t.Run("SaveStoresTheRecordedCommitsAndRequiredChecks", func(t *testing.T) {
+	runChecksStateWrites(t, open)
+	t.Run("SaveStoresTheProvidersStateByteForByte", func(t *testing.T) {
 		repositories := open(t)
 		item := StoreChecksActivation(t, repositories)
 		got, err := repositories.WorkItems.Get(t.Context(), item.ID)
@@ -67,31 +64,32 @@ func runChecksRecord(t *testing.T, binding Binding) {
 		want := recordedEvaluation()
 		wantRecorded(t, "Get()", got.Attempts[0].Activations[1], want)
 
-		// The head's base moved: the mapping is recorded anew, the frozen
-		// checks are kept.
+		// The provider's state moved while the activation is active, such
+		// as for a moved base: it is recorded anew.
 		moved := got.Clone()
-		moved.Attempts[0].Activations[1].Checks.BaseSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-		moved.Attempts[0].Activations[1].Checks.TestMerge = "ffffffffffffffffffffffffffffffffffffffff"
+		moved.Attempts[0].Activations[1].Checks.State = json.RawMessage(`{"base_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","required_frozen":true,"required":[]}`)
 		saved(t, repositories, moved)
 		again, err := repositories.WorkItems.Get(t.Context(), item.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		wantRecorded(t, "Get() after the base moved", again.Attempts[0].Activations[1], *moved.Attempts[0].Activations[1].Checks)
+		wantRecorded(t, "Get() after the state moved", again.Attempts[0].Activations[1], *moved.Attempts[0].Activations[1].Checks)
 	})
-	t.Run("SaveStoresAFrozenEmptyRequiredList", func(t *testing.T) {
+	t.Run("SaveKeepsAnEmptyStateApartFromNone", func(t *testing.T) {
 		repositories := open(t)
 		item := checksActivation(repositories, t, create(t, repositories, "work-item-1"))
-		frozen := item.Clone()
-		frozen.Attempts[0].Activations[1].Checks.RequiredFrozen = true
-		frozen.Attempts[0].Activations[1].Checks.Required = []repository.RequiredCheck{}
-		saved(t, repositories, frozen)
+		if got, err := repositories.WorkItems.Get(t.Context(), item.ID); err != nil || got.Attempts[0].Activations[1].Checks == nil || got.Attempts[0].Activations[1].Checks.State != nil {
+			t.Fatalf("Get() before the provider recorded a state = (%+v, %v), want no state", got.Attempts, err)
+		}
+		empty := item.Clone()
+		empty.Attempts[0].Activations[1].Checks.State = json.RawMessage(`[]`)
+		saved(t, repositories, empty)
 		got, err := repositories.WorkItems.Get(t.Context(), item.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if checks := got.Attempts[0].Activations[1].Checks; checks == nil || !checks.RequiredFrozen || len(checks.Required) != 0 {
-			t.Errorf("Get() checks evaluation = %+v, want none required, frozen", checks)
+		if checks := got.Attempts[0].Activations[1].Checks; checks == nil || string(checks.State) != `[]` {
+			t.Errorf("Get() checks evaluation = %+v, want the empty state [] kept", checks)
 		}
 	})
 	for _, tc := range []struct {
@@ -107,28 +105,17 @@ func runChecksRecord(t *testing.T, binding Binding) {
 		{"AnActiveChecksDeadlineShortened", checksActivation, func(item *repository.WorkItem) {
 			item.Attempts[0].Activations[1].Checks.Deadline = item.Attempts[0].Activations[1].Checks.Deadline.Add(-time.Minute)
 		}},
-		{"RequiredChecksNotFrozen", checksActivation, func(item *repository.WorkItem) {
-			item.Attempts[0].Activations[1].Checks.Required = slices.Clone(recordedRequired)
+		{"AChecksStateThatIsNotJSON", checksActivation, func(item *repository.WorkItem) {
+			item.Attempts[0].Activations[1].Checks.State = json.RawMessage(`{"required":`)
 		}},
-		{"FrozenRequiredChecksChanged", recordedActivation, func(item *repository.WorkItem) {
-			item.Attempts[0].Activations[1].Checks.Required[0].AppID = 0
+		{"AnEndedChecksStateChanged", endedChecksActivation, func(item *repository.WorkItem) {
+			item.Attempts[0].Activations[1].Checks.State = json.RawMessage(`{"base_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`)
 		}},
-		{"FrozenRequiredChecksDropped", recordedActivation, func(item *repository.WorkItem) {
-			item.Attempts[0].Activations[1].Checks.Required = item.Attempts[0].Activations[1].Checks.Required[:2]
+		{"AnEndedChecksStateRemoved", endedChecksActivation, func(item *repository.WorkItem) {
+			item.Attempts[0].Activations[1].Checks.State = nil
 		}},
-		{"FrozenRequiredChecksUnfrozen", recordedActivation, func(item *repository.WorkItem) {
-			item.Attempts[0].Activations[1].Checks.RequiredFrozen = false
-			item.Attempts[0].Activations[1].Checks.Required = nil
-		}},
-		{"AnEndedChecksBaseChanged", endedChecksActivation, func(item *repository.WorkItem) {
-			item.Attempts[0].Activations[1].Checks.BaseSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-		}},
-		{"AnEndedChecksTestMergeChanged", endedChecksActivation, func(item *repository.WorkItem) {
-			item.Attempts[0].Activations[1].Checks.TestMerge = "ffffffffffffffffffffffffffffffffffffffff"
-		}},
-		{"AnEndedChecksFrozenLater", endedUnfrozenActivation, func(item *repository.WorkItem) {
-			item.Attempts[0].Activations[1].Checks.RequiredFrozen = true
-			item.Attempts[0].Activations[1].Checks.Required = slices.Clone(recordedRequired)
+		{"AnEndedChecksStateRecordedLater", endedUnrecordedActivation, func(item *repository.WorkItem) {
+			item.Attempts[0].Activations[1].Checks.State = bytes.Clone(recordedState)
 		}},
 	} {
 		t.Run("SaveRejects"+tc.name, func(t *testing.T) {
@@ -165,9 +152,9 @@ func endedChecksActivation(repositories repository.Repositories, t *testing.T, i
 	return saved(t, repositories, endChecks(recordedActivation(repositories, t, item)))
 }
 
-// endedUnfrozenActivation stores Attempt 1, active, whose ci activation
-// ended with its outcome failed before it froze any required checks.
-func endedUnfrozenActivation(repositories repository.Repositories, t *testing.T, item repository.WorkItem) repository.WorkItem {
+// endedUnrecordedActivation stores Attempt 1, active, whose ci activation
+// ended with its outcome failed before the provider recorded any state.
+func endedUnrecordedActivation(repositories repository.Repositories, t *testing.T, item repository.WorkItem) repository.WorkItem {
 	return saved(t, repositories, endChecks(checksActivation(repositories, t, item)))
 }
 
@@ -186,7 +173,7 @@ func endChecks(item repository.WorkItem) repository.WorkItem {
 }
 
 // wantRecorded requires that activation's checks evaluation is want,
-// field by field, the frozen required checks whole.
+// field by field, the provider's state byte for byte.
 func wantRecorded(t *testing.T, what string, activation repository.Activation, want repository.ChecksEvaluation) {
 	t.Helper()
 	wantChecks(t, what, activation, &want)
@@ -194,8 +181,7 @@ func wantRecorded(t *testing.T, what string, activation repository.Activation, w
 	if got == nil {
 		return
 	}
-	if got.BaseSHA != want.BaseSHA || got.TestMerge != want.TestMerge || got.RequiredFrozen != want.RequiredFrozen || !slices.Equal(got.Required, want.Required) {
-		t.Errorf("%s: recorded commits and required checks = %s %s %t %+v, want %s %s %t %+v", what,
-			got.BaseSHA, got.TestMerge, got.RequiredFrozen, got.Required, want.BaseSHA, want.TestMerge, want.RequiredFrozen, want.Required)
+	if !bytes.Equal(got.State, want.State) {
+		t.Errorf("%s: provider state = %s, want %s byte for byte", what, got.State, want.State)
 	}
 }

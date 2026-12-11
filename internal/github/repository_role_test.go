@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 )
 
@@ -72,7 +73,7 @@ func TestRepositoryRoleOfACustomRoleIsItsLegacyPermission(t *testing.T) {
 			if err != nil || role != custom.want {
 				t.Fatalf("RepositoryRole() = %q, %v, want %q", role, err, custom.want)
 			}
-			if custom.permission != "admin" && githubapi.RoleAtLeast(role, githubapi.RoleMaintain) {
+			if custom.permission != "admin" && integration.PermissionAtLeast(role, githubapi.RoleMaintain) {
 				t.Errorf("custom role %s with permission %s reaches maintain, want never above its legacy permission", custom.roleName, custom.permission)
 			}
 		})

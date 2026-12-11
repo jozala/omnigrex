@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/coordinator/completestage"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
@@ -83,12 +83,12 @@ func labelDeliveries(t *testing.T, run *scenario.Run, label string) []fakegithub
 }
 
 // association returns the Work Item's Change Proposal association, if any.
-func association(t *testing.T, item repository.WorkItem) (completestage.PullRequest, bool) {
+func association(t *testing.T, item repository.WorkItem) (githubprovider.PullRequest, bool) {
 	t.Helper()
 	if len(item.ChangeProposal) == 0 {
-		return completestage.PullRequest{}, false
+		return githubprovider.PullRequest{}, false
 	}
-	pull, err := completestage.DecodePullRequest(item.ChangeProposal)
+	pull, err := githubprovider.DecodePullRequest(item.ChangeProposal)
 	if err != nil {
 		t.Fatalf("decode the Change Proposal association: %v", err)
 	}

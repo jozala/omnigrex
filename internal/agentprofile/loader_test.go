@@ -47,6 +47,31 @@ func (source *fakeSource) FetchRepositoryFile(_ context.Context, credential, own
 	return source.contents[path], source.fetchErr[path]
 }
 
+// bound is a fakeSource bound to one repository, as a provider serves the
+// content of a Work Item's repository (agentprofile.Content, F2e-3a): the
+// loader reads paths at commits, and the provider holds the credential,
+// owner, and repository it reads them with.
+type bound struct {
+	source                        *fakeSource
+	credential, owner, repository string
+}
+
+func content(source *fakeSource, credential, owner, repository string) bound {
+	return bound{source: source, credential: credential, owner: owner, repository: repository}
+}
+
+func (content bound) DefaultBranchCommit(ctx context.Context) (string, error) {
+	return content.source.ResolveDefaultBranchCommit(ctx, content.credential, content.owner, content.repository)
+}
+
+func (content bound) ListDirectoryFiles(ctx context.Context, directory, commitSHA string) ([]string, error) {
+	return content.source.ListRepositoryDirectoryFiles(ctx, content.credential, content.owner, content.repository, directory, commitSHA)
+}
+
+func (content bound) FetchFile(ctx context.Context, path, commitSHA string) ([]byte, error) {
+	return content.source.FetchRepositoryFile(ctx, content.credential, content.owner, content.repository, path, commitSHA)
+}
+
 func TestLoaderDiscoversAllProfilesAtOneCommit(t *testing.T) {
 	const commitSHA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	source := &fakeSource{
@@ -65,7 +90,7 @@ func TestLoaderDiscoversAllProfilesAtOneCommit(t *testing.T) {
 		fetchErr: make(map[string]error),
 	}
 
-	snapshot, err := agentprofile.NewLoader(source, role.BuiltinPolicyCatalog()).Load(context.Background(), "installation-secret", "acme", "widgets")
+	snapshot, err := agentprofile.NewLoader(role.BuiltinPolicyCatalog()).Load(context.Background(), content(source, "installation-secret", "acme", "widgets"))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
@@ -133,7 +158,7 @@ func TestLoaderRejectsInvalidDiscoveredProfileSets(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			source := &fakeSource{commitSHA: commitSHA, paths: test.paths, contents: test.contents, fetchErr: map[string]error{}}
-			if _, err := agentprofile.NewLoader(source, role.BuiltinPolicyCatalog()).Load(context.Background(), "token", "acme", "widgets"); err == nil {
+			if _, err := agentprofile.NewLoader(role.BuiltinPolicyCatalog()).Load(context.Background(), content(source, "token", "acme", "widgets")); err == nil {
 				t.Fatal("Load() error = nil, want rejection")
 			}
 		})
@@ -160,7 +185,7 @@ func TestLoaderAcceptsSeveralProfilesPerRoleAndUncoveredRoles(t *testing.T) {
 				paths = append(paths, path)
 			}
 			source := &fakeSource{commitSHA: commitSHA, paths: paths, contents: contents, fetchErr: map[string]error{}}
-			snapshot, err := agentprofile.NewLoader(source, role.BuiltinPolicyCatalog()).Load(context.Background(), "token", "acme", "widgets")
+			snapshot, err := agentprofile.NewLoader(role.BuiltinPolicyCatalog()).Load(context.Background(), content(source, "token", "acme", "widgets"))
 			if err != nil {
 				t.Fatalf("Load() error = %v", err)
 			}
@@ -181,7 +206,7 @@ func TestLoaderPinsTurnConfigurationToProfileCommit(t *testing.T) {
 		".omnigrex/team/developer.md": validProfileContent("developer", role.Developer, "openai/gpt-5.2", "Develop.\n"),
 		".omnigrex/team/reviewer.md":  validProfileContent("reviewer", role.Reviewer, "openai/gpt-5.2", "Review.\n"),
 	}}
-	snapshot, err := agentprofile.NewLoader(source, role.BuiltinPolicyCatalog(), "GOTMPDIR").Load(context.Background(), "token", "acme", "widgets")
+	snapshot, err := agentprofile.NewLoader(role.BuiltinPolicyCatalog(), "GOTMPDIR").Load(context.Background(), content(source, "token", "acme", "widgets"))
 	if err != nil || snapshot.TurnConfiguration().Environment["GOTMPDIR"] != "build" || len(source.fetchCalls) != 3 || source.fetchCalls[0].commitSHA != commit {
 		t.Fatalf("pinned turn configuration = (%#v, %v); fetches %#v", snapshot.TurnConfiguration(), err, source.fetchCalls)
 	}
@@ -211,12 +236,12 @@ func TestLoaderStopsOnSourceFailures(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			var source agentprofile.Source
+			var source agentprofile.Content
 			if test.source != nil {
-				source = test.source
+				source = content(test.source, "token", "acme", "widgets")
 			}
-			loader := agentprofile.NewLoader(source, role.BuiltinPolicyCatalog())
-			if _, err := loader.Load(context.Background(), "token", "acme", "widgets"); err == nil {
+			loader := agentprofile.NewLoader(role.BuiltinPolicyCatalog())
+			if _, err := loader.Load(context.Background(), source); err == nil {
 				t.Fatal("Load() error = nil, want failure")
 			}
 			if test.source != nil && (len(test.source.listCalls) != test.wantListCalls || len(test.source.fetchCalls) != test.wantFetchCall) {

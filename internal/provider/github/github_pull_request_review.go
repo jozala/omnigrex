@@ -27,5 +27,6 @@ func init() {
 		},
 		Human:                  true,
 		ProvidesChangeProposal: true,
+		Noun:                   "review",
 	})
 }

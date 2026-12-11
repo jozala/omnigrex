@@ -11,11 +11,20 @@ package coordinator_test
 // The core evaluates whether an occurrence matches once, and asks for the
 // actor's permission only after a subscription matched, or for the resume
 // label or a binding; a label is consumed with one DELETE.
+//
+// F2e-3a (F2e-2 r3 integrity nit 2): read parity covers the provider's
+// lookups too, which F2e-3a moves with the reads: every occurrence resolves
+// the Omnigrex Apps' bot logins, the Developer and Reviewer Apps' logins,
+// and the Reviewer App's credential exactly as often as at b06c474, measured
+// there with the same harness and recorded here.
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/jozala/omnigrex/internal/scenario"
 )
 
 // baseReadsWorkflow is the walking skeleton whose development Stage a
@@ -113,11 +122,13 @@ func TestEveryOccurrenceCostsTheBaseReads(t *testing.T) {
 		setup    func(h *harness) int
 		occur    func(h *harness, issue int) (string, string)
 		want     []string
+		lookups  []string
 	}{
 		"an Issue without a Work Item": {setup: open, occur: label("work:notes")},
 		"a trigger that matches nothing": {
 			workflow: baseReadsWorkflow, setup: bound, occur: label("work:unsubscribed"),
-			want: []string{credential},
+			want:    []string{credential},
+			lookups: []string{"apps"},
 		},
 		"an active Work Item and a matching label": {
 			workflow: baseReadsWorkflow, setup: bound, occur: label("work:notes"),
@@ -126,6 +137,7 @@ func TestEveryOccurrenceCostsTheBaseReads(t *testing.T) {
 				// The effect of the activation, under its own credential.
 				credential, "GET /repos/acme/widgets/issues/1/labels", "POST /repos/acme/widgets/issues/1/labels",
 			}),
+			lookups: []string{"apps"},
 		},
 		"a dormant Work Item and a reactivating label": {
 			workflow: baseReadsWorkflow, setup: dormant, occur: label("work:notes"),
@@ -134,6 +146,7 @@ func TestEveryOccurrenceCostsTheBaseReads(t *testing.T) {
 				"GET /repos/acme/widgets/issues/1/comments", "POST /repos/acme/widgets/issues/1/comments",
 				"DELETE /repos/acme/widgets/issues/1/labels/work:notes",
 			}),
+			lookups: []string{"apps", "developer login"},
 		},
 		"a binding that binds": {
 			setup: open, occur: label("omnigrex:workflow:x"),
@@ -148,6 +161,7 @@ func TestEveryOccurrenceCostsTheBaseReads(t *testing.T) {
 				"GET /repos/acme/widgets/collaborators/alice/permission",
 				credential, credential, credential,
 			}),
+			lookups: []string{"apps", "developer login"},
 		},
 		"a rejected binding": {
 			setup: open, occur: label("omnigrex:workflow:missing"),
@@ -156,14 +170,21 @@ func TestEveryOccurrenceCostsTheBaseReads(t *testing.T) {
 				"GET /repos/acme/widgets/issues/1/comments", "POST /repos/acme/widgets/issues/1/comments",
 				"DELETE /repos/acme/widgets/issues/1/labels/omnigrex:workflow:missing",
 			}),
+			lookups: []string{"apps", "developer login"},
 		},
 		"a push without a Change Proposal": {
 			workflow: baseReadsPush, setup: bound, occur: push,
-			want: reads([]string{credential, "GET /repos/acme/widgets/issues/1", "GET /repos/acme/widgets/pulls"}),
+			want:    reads([]string{credential, "GET /repos/acme/widgets/issues/1", "GET /repos/acme/widgets/pulls"}),
+			lookups: []string{"apps", "developer login"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
+			// The Reviewer App's credential is configured, so a lookup of it
+			// is counted.
+			h.config.Provider.ReviewerCredential = func(ctx context.Context, _, _ string) (string, error) {
+				return appCredentials{harness: h}.token(ctx, scenario.ReviewerApp)
+			}
 			if tc.workflow != "" {
 				h.commitWorkflow(tc.workflow)
 			}
@@ -179,6 +200,11 @@ func TestEveryOccurrenceCostsTheBaseReads(t *testing.T) {
 			slices.Sort(got)
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("GitHub requests and credential resolutions:\n  %s\nwant exactly the base's:\n  %s", strings.Join(got, "\n  "), strings.Join(tc.want, "\n  "))
+			}
+			lookups := counted.allLookups()
+			slices.Sort(lookups)
+			if !slices.Equal(lookups, tc.lookups) {
+				t.Errorf("App login and Reviewer credential lookups:\n  %s\nwant exactly the base's:\n  %s", strings.Join(lookups, "\n  "), strings.Join(tc.lookups, "\n  "))
 			}
 		})
 	}

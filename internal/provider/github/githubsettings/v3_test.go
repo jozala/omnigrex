@@ -7,7 +7,7 @@ package githubsettings_test
 // omnigrex:human-handoff is reserved like omnigrex:completed. Written from
 // the plan before the implementation.
 //
-// Expected API of package internal/coordinator/githubsettings, beside V2's:
+// Expected API of package internal/provider/github/githubsettings, beside V2's:
 //
 //	// DefaultHumanHandoffLabel projects an Attempt in Human Handoff on the
 //	// Issue unless the settings file renames it (Q12).
@@ -27,7 +27,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
+	"github.com/jozala/omnigrex/internal/provider/github/githubsettings"
 )
 
 func TestTheDefaultHumanHandoffLabel(t *testing.T) {

@@ -12,31 +12,24 @@ import (
 	"github.com/jozala/omnigrex/internal/role"
 )
 
-// Source reads repository files at exact commits. A missing directory is an
-// empty listing, not an error.
-type Source interface {
-	ResolveDefaultBranchCommit(ctx context.Context, credential, owner, repository string) (string, error)
-	ListRepositoryDirectoryFiles(ctx context.Context, credential, owner, repository, directory, commitSHA string) ([]string, error)
-	FetchRepositoryFile(ctx context.Context, credential, owner, repository, path, commitSHA string) ([]byte, error)
-}
+// Content is one repository's content as its integration provider serves
+// it, the Agent Profile loader's (agentprofile.Content): the provider holds
+// the credential and the repository it reads with, and a directory that the
+// commit does not hold is an empty listing, not an error.
+type Content = agentprofile.Content
 
 // Loader loads every Definition of a repository's default branch, following
 // the Agent Profile loader (Q7, plan section 6.6).
 type Loader struct {
-	source   Source
 	profiles *agentprofile.Loader
 	provider Provider
 }
 
-// NewLoader returns a Loader that reads through source, validates Agent
-// Profiles against policies, and validates every Definition for provider,
-// the provider of the Work Items whose Definitions it loads (Q29, Q33).
-func NewLoader(source Source, policies role.PolicyCatalog, provider Provider) *Loader {
-	loader := &Loader{source: source, provider: provider}
-	if source != nil {
-		loader.profiles = agentprofile.NewLoader(source, policies)
-	}
-	return loader
+// NewLoader returns a Loader that validates Agent Profiles against policies
+// and every Definition for provider, the provider of the Work Items whose
+// Definitions it loads (Q29, Q33).
+func NewLoader(policies role.PolicyCatalog, provider Provider) *Loader {
+	return &Loader{profiles: agentprofile.NewLoader(policies), provider: provider}
 }
 
 // Set is every Definition of one exact default-branch commit, with the Agent
@@ -60,18 +53,18 @@ type Set struct {
 // Definition of the commit is usable then (Q7, Q18, Q19, Q33).
 // Other failures are reads that a later attempt may get past. A Set that
 // starts an Attempt is configured too (Configured).
-func (loader *Loader) Load(ctx context.Context, credential, owner, repository string) (Set, error) {
-	if loader == nil || loader.source == nil {
+func (loader *Loader) Load(ctx context.Context, content Content) (Set, error) {
+	if loader == nil || content == nil {
 		return Set{}, ErrMissingSource
 	}
-	commitSHA, err := loader.source.ResolveDefaultBranchCommit(ctx, credential, owner, repository)
+	commitSHA, err := content.DefaultBranchCommit(ctx)
 	if err != nil {
 		return Set{}, fmt.Errorf("resolve the Workflow Definition default-branch commit: %w", err)
 	}
 	if !validCommitSHA(commitSHA) {
 		return Set{}, ErrInvalidCommitSHA
 	}
-	paths, err := loader.source.ListRepositoryDirectoryFiles(ctx, credential, owner, repository, Directory, commitSHA)
+	paths, err := content.ListDirectoryFiles(ctx, Directory, commitSHA)
 	if err != nil {
 		return Set{}, fmt.Errorf("list the Workflow Definition directory: %w", err)
 	}
@@ -81,11 +74,11 @@ func (loader *Loader) Load(ctx context.Context, credential, owner, repository st
 	}
 	files := map[string]string{}
 	for _, path := range slices.Sorted(slices.Values(paths)) {
-		content, err := loader.source.FetchRepositoryFile(ctx, credential, owner, repository, path, commitSHA)
+		file, err := content.FetchFile(ctx, path, commitSHA)
 		if err != nil {
 			return Set{}, fmt.Errorf("fetch the Workflow Definition %s: %w", path, err)
 		}
-		definition, err := Parse(path, content)
+		definition, err := Parse(path, file)
 		if err != nil {
 			return Set{}, err
 		}
@@ -100,7 +93,7 @@ func (loader *Loader) Load(ctx context.Context, credential, owner, repository st
 		set.definitions[definition.Name()] = definition
 		files[definition.Name()] = path
 	}
-	profiles, err := loader.profiles.Profiles(ctx, credential, owner, repository, commitSHA)
+	profiles, err := loader.profiles.Profiles(ctx, content, commitSHA)
 	if err != nil {
 		if errors.Is(err, agentprofile.ErrInvalidProfile) || errors.Is(err, agentprofile.ErrProfileTooLarge) || errors.Is(err, agentprofile.ErrInvalidCatalog) {
 			return Set{}, fmt.Errorf("%w: the Agent Profiles at %s: %w", ErrInvalidDefinition, commitSHA, err)
@@ -133,11 +126,11 @@ func (loader *Loader) Load(ctx context.Context, credential, owner, repository st
 // configuration is read only once a Workflow is about to start, as the
 // settings were read before the provider boundary. A configuration that is
 // invalid there is a *ConfigurationError, which fails like an invalid load.
-func (loader *Loader) Configured(ctx context.Context, credential, owner, repository string, set Set) (Set, error) {
+func (loader *Loader) Configured(ctx context.Context, content Content, set Set) (Set, error) {
 	if loader.provider.Configure == nil {
 		return set, nil
 	}
-	configuration, err := loader.provider.Configure(ctx, loader.source, credential, owner, repository, set)
+	configuration, err := loader.provider.Configure(ctx, content, set)
 	if err != nil {
 		return Set{}, err
 	}
@@ -165,4 +158,14 @@ func (set Set) Definition(name string) (Definition, bool) {
 func (set Set) Profile(name string) (agentprofile.Profile, bool) {
 	profile, found := set.profiles[agentprofile.Name(name)]
 	return profile, found
+}
+
+// PresentationLabels are the labels that present an Attempt that starts on
+// a configured Set as COMPLETED and in Human Handoff
+// (Provider.PresentationLabels), or none for a provider without them.
+func (loader *Loader) PresentationLabels(set Set) (completed, handoff string, err error) {
+	if loader.provider.PresentationLabels == nil {
+		return "", "", nil
+	}
+	return loader.provider.PresentationLabels(set)
 }

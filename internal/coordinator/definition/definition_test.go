@@ -53,18 +53,22 @@ package definition_test
 //		Head, PublishedHead string
 //	}
 //
-//	type Source interface { // the same reads as agentprofile.Source
-//		ResolveDefaultBranchCommit(ctx, credential, owner, repository string) (string, error)
-//		ListRepositoryDirectoryFiles(ctx, credential, owner, repository, directory, commitSHA string) ([]string, error)
-//		FetchRepositoryFile(ctx, credential, owner, repository, path, commitSHA string) ([]byte, error)
+//	// Content is one repository's content as its provider serves it
+//	// (F2e-3a, approved F2e-3 split decision 4): the provider holds the
+//	// credential and the repository; a missing directory is an empty
+//	// listing. It is agentprofile.Content.
+//	type Content interface {
+//		DefaultBranchCommit(ctx context.Context) (string, error)
+//		ListDirectoryFiles(ctx context.Context, directory, commitSHA string) ([]string, error)
+//		FetchFile(ctx context.Context, path, commitSHA string) ([]byte, error)
 //	}
-//	func NewLoader(source Source, policies role.PolicyCatalog, provider Provider) *Loader // F2e, provider_evidence_test.go
+//	func NewLoader(policies role.PolicyCatalog, provider Provider) *Loader // F2e, provider_evidence_test.go
 //	// Load resolves the default branch once and reads every Definition and
 //	// every Agent Profile at that exact commit; any invalid file fails the
 //	// whole load (Q7), and an agent Stage must name an Agent Profile of the
 //	// same commit (Q19) whose Role may declare every outcome kind of the
 //	// Stage (review fix C4).
-//	func (*Loader) Load(ctx context.Context, credential, owner, repository string) (Set, error)
+//	func (*Loader) Load(ctx context.Context, content Content) (Set, error) // ErrMissingSource without content
 //	func (Set) CommitSHA() string
 //	func (Set) Names() []string // sorted
 //	func (Set) Definition(name string) (Definition, bool)

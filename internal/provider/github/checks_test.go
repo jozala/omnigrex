@@ -1,4 +1,4 @@
-package githubchecks_test
+package github_test
 
 // Phase-two slice V4 (plan section 3.3, Q10): the evaluation of a
 // github_checks Stage. V4 extracts it from the legacy CI admission
@@ -16,7 +16,7 @@ package githubchecks_test
 // The legacy start policy immediate has no successor: a Workflow without a
 // CI gate has no github_checks Stage.
 //
-// Expected API of package internal/coordinator/githubchecks:
+// Expected API of package internal/provider/github:
 //
 //	type Verdict string
 //	const (Waiting Verdict = "waiting"; Passed = "passed"; Failed = "failed"; TimedOut = "timed_out")
@@ -68,7 +68,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jozala/omnigrex/internal/coordinator/githubchecks"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 )
@@ -78,12 +77,12 @@ var (
 	required = githubprovider.CheckSelection{Required: true}
 )
 
-func window(deadline time.Duration) githubchecks.Window {
-	return githubchecks.Window{Started: epoch, Deadline: epoch.Add(deadline)}
+func window(deadline time.Duration) githubprovider.Window {
+	return githubprovider.Window{Started: epoch, Deadline: epoch.Add(deadline)}
 }
 
-func evidence(inventory githubapi.CIInventory, mapping githubapi.CITargetMapping, observations ...githubapi.CIObservation) githubchecks.Evidence {
-	return githubchecks.Evidence{Inventory: inventory, Mapping: mapping, Observations: observations}
+func evidence(inventory githubapi.CIInventory, mapping githubapi.CITargetMapping, observations ...githubapi.CIObservation) githubprovider.Evidence {
+	return githubprovider.Evidence{Inventory: inventory, Mapping: mapping, Observations: observations}
 }
 
 func check(id int64, name string, app int64, status, conclusion string) githubapi.CheckRun {
@@ -99,13 +98,13 @@ func TestEvaluateQualifiesEveryConclusion(t *testing.T) {
 	for _, conclusion := range []string{"success", "failure", "cancelled", "timed_out", "skipped", "neutral", "action_required", "stale", "startup_failure", "unknown"} {
 		t.Run(conclusion, func(t *testing.T) {
 			observed := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "head", Checks: []githubapi.CheckRun{check(1, "build", 7, "completed", conclusion)}}
-			got := githubchecks.Evaluate(required, evidence(inventory, mapping, observed), window(30*time.Minute), epoch)
-			want := githubchecks.Failed
+			got := githubprovider.Evaluate(required, evidence(inventory, mapping, observed), window(30*time.Minute), epoch)
+			want := githubprovider.Failed
 			switch conclusion {
 			case "success", "neutral", "skipped":
-				want = githubchecks.Passed
+				want = githubprovider.Passed
 			case "unknown":
-				want = githubchecks.Waiting
+				want = githubprovider.Waiting
 			}
 			if got.Verdict != want {
 				t.Fatalf("Evaluate() = %+v, want %s", got, want)
@@ -113,14 +112,14 @@ func TestEvaluateQualifiesEveryConclusion(t *testing.T) {
 			if got.AllSuccessful != (conclusion == "success") {
 				t.Errorf("AllSuccessful = %t for %s", got.AllSuccessful, conclusion)
 			}
-			if want == githubchecks.Failed && (len(got.Failing) != 1 || got.Failing[0].Name != "build" || got.Failing[0].Conclusion != conclusion || got.Failing[0].Commit != "head") {
+			if want == githubprovider.Failed && (len(got.Failing) != 1 || got.Failing[0].Name != "build" || got.Failing[0].Conclusion != conclusion || got.Failing[0].Commit != "head") {
 				t.Errorf("Failing = %+v, want the build check's %s on head", got.Failing, conclusion)
 			}
-			if want != githubchecks.Failed && len(got.Failing) != 0 {
+			if want != githubprovider.Failed && len(got.Failing) != 0 {
 				t.Errorf("Failing = %+v, want none", got.Failing)
 			}
 			observed.Checks = append(observed.Checks, check(2, "build", 7, "queued", ""))
-			if got := githubchecks.Evaluate(required, evidence(inventory, mapping, observed), window(30*time.Minute), epoch); got.Verdict != githubchecks.Waiting {
+			if got := githubprovider.Evaluate(required, evidence(inventory, mapping, observed), window(30*time.Minute), epoch); got.Verdict != githubprovider.Waiting {
 				t.Fatalf("Evaluate() with a newer queued rerun = %+v, want Waiting", got)
 			}
 		})
@@ -138,47 +137,47 @@ func TestEvaluateGraceIncompleteEvidenceAndAbsoluteDeadline(t *testing.T) {
 	for _, test := range []struct {
 		name    string
 		elapsed time.Duration
-		want    githubchecks.Verdict
+		want    githubprovider.Verdict
 		mutate  func(*githubapi.CIInventory, *githubapi.CIObservation, *githubapi.CITargetMapping)
 	}{
-		{name: "no CI before grace", elapsed: githubchecks.RegistrationGrace - time.Second, want: githubchecks.Waiting},
-		{name: "no CI after grace", elapsed: githubchecks.RegistrationGrace, want: githubchecks.Passed},
-		{name: "fast check before grace", elapsed: githubchecks.RegistrationGrace - time.Second, want: githubchecks.Waiting, mutate: func(_ *githubapi.CIInventory, o *githubapi.CIObservation, _ *githubapi.CITargetMapping) {
+		{name: "no CI before grace", elapsed: githubprovider.RegistrationGrace - time.Second, want: githubprovider.Waiting},
+		{name: "no CI after grace", elapsed: githubprovider.RegistrationGrace, want: githubprovider.Passed},
+		{name: "fast check before grace", elapsed: githubprovider.RegistrationGrace - time.Second, want: githubprovider.Waiting, mutate: func(_ *githubapi.CIInventory, o *githubapi.CIObservation, _ *githubapi.CITargetMapping) {
 			o.Checks = []githubapi.CheckRun{check(1, "fast", 7, "completed", "success")}
 		}},
-		{name: "required missing after grace", elapsed: githubchecks.RegistrationGrace, want: githubchecks.Waiting, mutate: func(i *githubapi.CIInventory, _ *githubapi.CIObservation, _ *githubapi.CITargetMapping) {
+		{name: "required missing after grace", elapsed: githubprovider.RegistrationGrace, want: githubprovider.Waiting, mutate: func(i *githubapi.CIInventory, _ *githubapi.CIObservation, _ *githubapi.CITargetMapping) {
 			i.Requirements = []githubapi.CIRequirement{{Context: "missing"}}
 		}},
-		{name: "missing at deadline", elapsed: 30 * time.Minute, want: githubchecks.TimedOut, mutate: func(i *githubapi.CIInventory, _ *githubapi.CIObservation, _ *githubapi.CITargetMapping) {
+		{name: "missing at deadline", elapsed: 30 * time.Minute, want: githubprovider.TimedOut, mutate: func(i *githubapi.CIInventory, _ *githubapi.CIObservation, _ *githubapi.CITargetMapping) {
 			i.Requirements = []githubapi.CIRequirement{{Context: "missing"}}
 		}},
-		{name: "inaccessible inventory is not empty", elapsed: githubchecks.RegistrationGrace, want: githubchecks.Waiting, mutate: func(i *githubapi.CIInventory, _ *githubapi.CIObservation, _ *githubapi.CITargetMapping) {
+		{name: "inaccessible inventory is not empty", elapsed: githubprovider.RegistrationGrace, want: githubprovider.Waiting, mutate: func(i *githubapi.CIInventory, _ *githubapi.CIObservation, _ *githubapi.CITargetMapping) {
 			i.Availability = githubapi.CIUnavailable
 		}},
-		{name: "unresolved rule", elapsed: githubchecks.RegistrationGrace, want: githubchecks.Waiting, mutate: func(i *githubapi.CIInventory, _ *githubapi.CIObservation, _ *githubapi.CITargetMapping) {
+		{name: "unresolved rule", elapsed: githubprovider.RegistrationGrace, want: githubprovider.Waiting, mutate: func(i *githubapi.CIInventory, _ *githubapi.CIObservation, _ *githubapi.CITargetMapping) {
 			i.Unresolved = []githubapi.CIUnresolvedRule{{Type: "workflows"}}
 		}},
-		{name: "partial pagination", elapsed: githubchecks.RegistrationGrace, want: githubchecks.Waiting, mutate: func(_ *githubapi.CIInventory, o *githubapi.CIObservation, _ *githubapi.CITargetMapping) {
+		{name: "partial pagination", elapsed: githubprovider.RegistrationGrace, want: githubprovider.Waiting, mutate: func(_ *githubapi.CIInventory, o *githubapi.CIObservation, _ *githubapi.CITargetMapping) {
 			o.Availability = githubapi.CIPartial
 		}},
-		{name: "unknown mergeability is not no CI", elapsed: githubchecks.RegistrationGrace, want: githubchecks.Waiting, mutate: func(_ *githubapi.CIInventory, _ *githubapi.CIObservation, m *githubapi.CITargetMapping) {
+		{name: "unknown mergeability is not no CI", elapsed: githubprovider.RegistrationGrace, want: githubprovider.Waiting, mutate: func(_ *githubapi.CIInventory, _ *githubapi.CIObservation, m *githubapi.CITargetMapping) {
 			m.Failures = []githubapi.CIEvidenceFailure{{Operation: "test_merge_mapping", Code: "mergeability_pending"}}
 		}},
-		{name: "missing merge mapping", elapsed: githubchecks.RegistrationGrace, want: githubchecks.Waiting, mutate: func(_ *githubapi.CIInventory, _ *githubapi.CIObservation, m *githubapi.CITargetMapping) {
+		{name: "missing merge mapping", elapsed: githubprovider.RegistrationGrace, want: githubprovider.Waiting, mutate: func(_ *githubapi.CIInventory, _ *githubapi.CIObservation, m *githubapi.CITargetMapping) {
 			m.State = "unavailable"
 		}},
-		{name: "failed discovery deadline", elapsed: 30 * time.Minute, want: githubchecks.TimedOut, mutate: func(i *githubapi.CIInventory, _ *githubapi.CIObservation, _ *githubapi.CITargetMapping) {
+		{name: "failed discovery deadline", elapsed: 30 * time.Minute, want: githubprovider.TimedOut, mutate: func(i *githubapi.CIInventory, _ *githubapi.CIObservation, _ *githubapi.CITargetMapping) {
 			i.Availability = githubapi.CIUnavailable
 		}},
-		{name: "pending past the deadline", elapsed: 31 * time.Minute, want: githubchecks.TimedOut, mutate: func(i *githubapi.CIInventory, o *githubapi.CIObservation, _ *githubapi.CITargetMapping) {
+		{name: "pending past the deadline", elapsed: 31 * time.Minute, want: githubprovider.TimedOut, mutate: func(i *githubapi.CIInventory, o *githubapi.CIObservation, _ *githubapi.CITargetMapping) {
 			i.Requirements = []githubapi.CIRequirement{{Context: "build"}}
 			o.Checks = []githubapi.CheckRun{check(1, "build", 7, "in_progress", "")}
 		}},
-		{name: "failure at the deadline", elapsed: 30 * time.Minute, want: githubchecks.Failed, mutate: func(i *githubapi.CIInventory, o *githubapi.CIObservation, _ *githubapi.CITargetMapping) {
+		{name: "failure at the deadline", elapsed: 30 * time.Minute, want: githubprovider.Failed, mutate: func(i *githubapi.CIInventory, o *githubapi.CIObservation, _ *githubapi.CITargetMapping) {
 			i.Requirements = []githubapi.CIRequirement{{Context: "build"}}
 			o.Checks = []githubapi.CheckRun{check(1, "build", 7, "completed", "failure")}
 		}},
-		{name: "success at the deadline", elapsed: 30 * time.Minute, want: githubchecks.Passed, mutate: func(i *githubapi.CIInventory, o *githubapi.CIObservation, _ *githubapi.CITargetMapping) {
+		{name: "success at the deadline", elapsed: 30 * time.Minute, want: githubprovider.Passed, mutate: func(i *githubapi.CIInventory, o *githubapi.CIObservation, _ *githubapi.CITargetMapping) {
 			i.Requirements = []githubapi.CIRequirement{{Context: "build"}}
 			o.Checks = []githubapi.CheckRun{check(1, "build", 7, "completed", "success")}
 		}},
@@ -188,7 +187,7 @@ func TestEvaluateGraceIncompleteEvidenceAndAbsoluteDeadline(t *testing.T) {
 			if test.mutate != nil {
 				test.mutate(&i, &o, &m)
 			}
-			if got := githubchecks.Evaluate(required, evidence(i, m, o), window(30*time.Minute), epoch.Add(test.elapsed)); got.Verdict != test.want {
+			if got := githubprovider.Evaluate(required, evidence(i, m, o), window(30*time.Minute), epoch.Add(test.elapsed)); got.Verdict != test.want {
 				t.Fatalf("Evaluate() = %+v, want %s", got, test.want)
 			}
 		})
@@ -202,11 +201,11 @@ func TestEvaluateAnchorsTheGraceOnTheEvaluatedHead(t *testing.T) {
 	empty := githubapi.CIInventory{Availability: githubapi.CIAvailable}
 	mapping := githubapi.CITargetMapping{ReviewedHead: "moved", State: "head_only"}
 	observation := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "moved"}
-	moved := githubchecks.Window{Started: epoch.Add(10 * time.Minute), Deadline: epoch.Add(30 * time.Minute)}
-	if got := githubchecks.Evaluate(required, evidence(empty, mapping, observation), moved, epoch.Add(10*time.Minute+30*time.Second)); got.Verdict != githubchecks.Waiting {
+	moved := githubprovider.Window{Started: epoch.Add(10 * time.Minute), Deadline: epoch.Add(30 * time.Minute)}
+	if got := githubprovider.Evaluate(required, evidence(empty, mapping, observation), moved, epoch.Add(10*time.Minute+30*time.Second)); got.Verdict != githubprovider.Waiting {
 		t.Errorf("Evaluate() within the grace of the moved head = %+v, want Waiting", got)
 	}
-	if got := githubchecks.Evaluate(required, evidence(empty, mapping, observation), moved, epoch.Add(11*time.Minute)); got.Verdict != githubchecks.Passed {
+	if got := githubprovider.Evaluate(required, evidence(empty, mapping, observation), moved, epoch.Add(11*time.Minute)); got.Verdict != githubprovider.Passed {
 		t.Errorf("Evaluate() after the grace of the moved head = %+v, want Passed", got)
 	}
 }
@@ -221,12 +220,12 @@ func TestEvaluateExplicitSourcesAndTestMerge(t *testing.T) {
 	mapping := githubapi.CITargetMapping{State: "verified", ReviewedHead: "head", TestMergeSHA: "merge", BaseSHA: "base"}
 	head := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "head", Statuses: []githubapi.CommitStatus{{ID: 2, Context: "build", State: "pending"}}}
 	merge := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "merge", Checks: []githubapi.CheckRun{check(3, "build", 7, "completed", "failure")}}
-	got := githubchecks.Evaluate(explicit, evidence(inventory, mapping, head, merge), window(time.Hour), epoch)
-	if got.Verdict != githubchecks.Failed || len(got.Failing) != 1 || got.Failing[0].Commit != "merge" || got.Failing[0].Source != "check" || got.Failing[0].ID != 3 {
+	got := githubprovider.Evaluate(explicit, evidence(inventory, mapping, head, merge), window(time.Hour), epoch)
+	if got.Verdict != githubprovider.Failed || len(got.Failing) != 1 || got.Failing[0].Commit != "merge" || got.Failing[0].Source != "check" || got.Failing[0].ID != 3 {
 		t.Fatalf("Evaluate() of a failing test merge = %+v, want Failed naming the merge's check run", got)
 	}
 	head.Checks = []githubapi.CheckRun{check(4, "build", 7, "in_progress", "")}
-	if got := githubchecks.Evaluate(explicit, evidence(inventory, mapping, head, merge), window(time.Hour), epoch); got.Verdict != githubchecks.Waiting {
+	if got := githubprovider.Evaluate(explicit, evidence(inventory, mapping, head, merge), window(time.Hour), epoch); got.Verdict != githubprovider.Waiting {
 		t.Fatalf("Evaluate() with the head's selected check pending = %+v, want Waiting", got)
 	}
 }
@@ -246,8 +245,8 @@ func TestEvaluateIgnoresChecksNotSelected(t *testing.T) {
 				Checks:   []githubapi.CheckRun{check(1, "build", 7, "completed", "success"), check(2, "lint", 7, "completed", "failure"), check(3, "docs", 7, "in_progress", "")},
 				Statuses: []githubapi.CommitStatus{{ID: 4, Context: "deploy", State: "error"}},
 			}
-			got := githubchecks.Evaluate(selection, evidence(inventory, mapping, observed), window(time.Hour), epoch.Add(2*time.Minute))
-			if got.Verdict != githubchecks.Passed || !got.AllSuccessful || len(got.Failing) != 0 {
+			got := githubprovider.Evaluate(selection, evidence(inventory, mapping, observed), window(time.Hour), epoch.Add(2*time.Minute))
+			if got.Verdict != githubprovider.Passed || !got.AllSuccessful || len(got.Failing) != 0 {
 				t.Fatalf("Evaluate() = %+v, want Passed on the selected build check alone", got)
 			}
 		})
@@ -262,10 +261,10 @@ func TestEvaluateIgnoresChecksNotSelected(t *testing.T) {
 		"another App's check": {Name: "build", Source: "check", AppID: 7},
 	} {
 		selection := githubprovider.CheckSelection{Checks: []githubprovider.CheckSelector{selector}}
-		got := githubchecks.Evaluate(selection, evidence(githubapi.CIInventory{}, mapping, observed), window(time.Hour), epoch)
-		want := githubchecks.Passed
+		got := githubprovider.Evaluate(selection, evidence(githubapi.CIInventory{}, mapping, observed), window(time.Hour), epoch)
+		want := githubprovider.Passed
 		if selector.AppID == 7 {
-			want = githubchecks.Waiting
+			want = githubprovider.Waiting
 		}
 		if got.Verdict != want {
 			t.Errorf("%s: Evaluate() = %+v, want %s", name, got, want)
@@ -280,10 +279,10 @@ func TestEvaluateWaitsForAnExplicitCheckUntilTheDeadline(t *testing.T) {
 	explicit := githubprovider.CheckSelection{Checks: []githubprovider.CheckSelector{{Name: "build"}}}
 	mapping := githubapi.CITargetMapping{State: "head_only", ReviewedHead: "head"}
 	observed := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "head"}
-	if got := githubchecks.Evaluate(explicit, evidence(githubapi.CIInventory{}, mapping, observed), window(time.Hour), epoch.Add(59*time.Minute)); got.Verdict != githubchecks.Waiting {
+	if got := githubprovider.Evaluate(explicit, evidence(githubapi.CIInventory{}, mapping, observed), window(time.Hour), epoch.Add(59*time.Minute)); got.Verdict != githubprovider.Waiting {
 		t.Errorf("Evaluate() before the deadline = %+v, want Waiting", got)
 	}
-	if got := githubchecks.Evaluate(explicit, evidence(githubapi.CIInventory{}, mapping, observed), window(time.Hour), epoch.Add(time.Hour)); got.Verdict != githubchecks.TimedOut {
+	if got := githubprovider.Evaluate(explicit, evidence(githubapi.CIInventory{}, mapping, observed), window(time.Hour), epoch.Add(time.Hour)); got.Verdict != githubprovider.TimedOut {
 		t.Errorf("Evaluate() at the deadline = %+v, want TimedOut", got)
 	}
 }
@@ -297,10 +296,10 @@ func TestEvaluateFailurePrecedesUnrelatedIncompleteEvidence(t *testing.T) {
 	for _, state := range []string{"failure", "error", "unknown", "pending", "success"} {
 		t.Run(state, func(t *testing.T) {
 			observed := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "head", Statuses: []githubapi.CommitStatus{{ID: 1, Context: "build", State: state}, {ID: 2, Context: "tests", State: "pending"}}}
-			got := githubchecks.Evaluate(required, evidence(inventory, mapping, observed), window(2*time.Hour), epoch)
-			want := githubchecks.Waiting
+			got := githubprovider.Evaluate(required, evidence(inventory, mapping, observed), window(2*time.Hour), epoch)
+			want := githubprovider.Waiting
 			if state == "failure" || state == "error" {
-				want = githubchecks.Failed
+				want = githubprovider.Failed
 			}
 			if got.Verdict != want || got.AllSuccessful {
 				t.Fatalf("Evaluate() = %+v, want %s", got, want)
@@ -316,26 +315,26 @@ func TestEvaluateFailurePrecedesUnrelatedIncompleteEvidence(t *testing.T) {
 func TestEvaluateSuccessExclusionsAndCollisions(t *testing.T) {
 	inventory := githubapi.CIInventory{Availability: githubapi.CIAvailable, Requirements: []githubapi.CIRequirement{{Context: "build"}}}
 	mapping := githubapi.CITargetMapping{State: "verified", ReviewedHead: "head", TestMergeSHA: "merge"}
-	started := githubchecks.Window{Started: epoch.Add(-time.Minute), Deadline: epoch.Add(2 * time.Hour)}
+	started := githubprovider.Window{Started: epoch.Add(-time.Minute), Deadline: epoch.Add(2 * time.Hour)}
 	for _, conclusion := range []string{"success", "neutral", "skipped"} {
 		t.Run(conclusion, func(t *testing.T) {
 			observed := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "head", Checks: []githubapi.CheckRun{check(1, "build", 7, "completed", conclusion)}}
-			got := githubchecks.Evaluate(required, evidence(inventory, mapping, observed), started, epoch)
-			if got.Verdict != githubchecks.Passed || got.AllSuccessful != (conclusion == "success") {
+			got := githubprovider.Evaluate(required, evidence(inventory, mapping, observed), started, epoch)
+			if got.Verdict != githubprovider.Passed || got.AllSuccessful != (conclusion == "success") {
 				t.Fatalf("Evaluate() = %+v, want Passed, all successful only for success", got)
 			}
 			other := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "merge", Checks: []githubapi.CheckRun{check(2, "build", 8, "completed", "failure")}}
-			if got := githubchecks.Evaluate(required, evidence(inventory, mapping, observed, other), started, epoch); got.Verdict != githubchecks.Failed {
+			if got := githubprovider.Evaluate(required, evidence(inventory, mapping, observed, other), started, epoch); got.Verdict != githubprovider.Failed {
 				t.Fatalf("Evaluate() with another producer's failure = %+v, want Failed", got)
 			}
 			other.Checks = append(other.Checks, check(3, "build", 8, "queued", ""))
-			if got := githubchecks.Evaluate(required, evidence(inventory, mapping, observed, other), started, epoch); got.Verdict != githubchecks.Waiting {
+			if got := githubprovider.Evaluate(required, evidence(inventory, mapping, observed, other), started, epoch); got.Verdict != githubprovider.Waiting {
 				t.Fatalf("Evaluate() with the failure superseded by a rerun = %+v, want Waiting", got)
 			}
 		})
 	}
 	empty := githubapi.CIInventory{Availability: githubapi.CIAvailable}
-	if got := githubchecks.Evaluate(required, evidence(empty, mapping, githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "head"}), started, epoch); got.Verdict != githubchecks.Passed || got.AllSuccessful {
+	if got := githubprovider.Evaluate(required, evidence(empty, mapping, githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "head"}), started, epoch); got.Verdict != githubprovider.Passed || got.AllSuccessful {
 		t.Fatalf("Evaluate() without required checks after the grace = %+v, want Passed, not all successful", got)
 	}
 }
@@ -347,11 +346,11 @@ func TestEvaluateEstablishedFailureWithPartialDiscovery(t *testing.T) {
 	inventory := githubapi.CIInventory{Availability: githubapi.CIPartial, Requirements: []githubapi.CIRequirement{{Context: "build", Source: "classic"}}, Failures: []githubapi.CIEvidenceFailure{{Operation: "effective_rules", Code: "unavailable"}}}
 	mapping := githubapi.CITargetMapping{State: "head_only", ReviewedHead: "head"}
 	observed := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "head", Statuses: []githubapi.CommitStatus{{ID: 1, Context: "build", State: "failure"}}}
-	if got := githubchecks.Evaluate(required, evidence(inventory, mapping, observed), window(time.Hour), epoch); got.Verdict != githubchecks.Failed {
+	if got := githubprovider.Evaluate(required, evidence(inventory, mapping, observed), window(time.Hour), epoch); got.Verdict != githubprovider.Failed {
 		t.Fatalf("Evaluate() = %+v, want the known requirement's failure", got)
 	}
 	inventory.Requirements = nil
-	if got := githubchecks.Evaluate(required, evidence(inventory, mapping, observed), window(time.Hour), epoch); got.Verdict != githubchecks.Waiting {
+	if got := githubprovider.Evaluate(required, evidence(inventory, mapping, observed), window(time.Hour), epoch); got.Verdict != githubprovider.Waiting {
 		t.Fatalf("Evaluate() with unknown discovery = %+v, want Waiting", got)
 	}
 }
@@ -377,17 +376,17 @@ func TestEvaluateBoundsAndSanitizesTheFailingChecks(t *testing.T) {
 	selectors = append([]githubprovider.CheckSelector{{Name: hostile}}, selectors...)
 	observed := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "head", Checks: checks}
 	mapping := githubapi.CITargetMapping{State: "head_only", ReviewedHead: "head"}
-	got := githubchecks.Evaluate(githubprovider.CheckSelection{Checks: selectors}, evidence(githubapi.CIInventory{}, mapping, observed), window(time.Hour), epoch)
-	if got.Verdict != githubchecks.Failed {
+	got := githubprovider.Evaluate(githubprovider.CheckSelection{Checks: selectors}, evidence(githubapi.CIInventory{}, mapping, observed), window(time.Hour), epoch)
+	if got.Verdict != githubprovider.Failed {
 		t.Fatalf("Evaluate() = %+v, want Failed", got)
 	}
-	if len(got.Failing) != githubchecks.MaxFailingChecks || githubchecks.MaxFailingChecks != 8 {
+	if len(got.Failing) != githubprovider.MaxFailingChecks || githubprovider.MaxFailingChecks != 8 {
 		t.Fatalf("Failing has %d entries, want the bound of 8", len(got.Failing))
 	}
 	sawHostile := false
 	for _, failing := range got.Failing {
 		for _, value := range []string{failing.Name, failing.Conclusion, failing.Source, failing.Commit} {
-			if utf8.RuneCountInString(value) > githubchecks.MaxValueRunes || strings.ContainsAny(value, "`<>@[]\x00\x1b") {
+			if utf8.RuneCountInString(value) > githubprovider.MaxValueRunes || strings.ContainsAny(value, "`<>@[]\x00\x1b") {
 				t.Errorf("failing check value %q is not sanitized", value)
 			}
 		}
@@ -411,18 +410,18 @@ func TestEvaluateBoundsAndSanitizesTheFailingChecks(t *testing.T) {
 // Legacy polling: the gate re-reads the checks every 15 seconds and never
 // waits past the absolute deadline, so a deadline is observed on time.
 func TestNextPollFollowsThePollIntervalUntilTheDeadline(t *testing.T) {
-	if githubchecks.PollInterval <= 0 || githubchecks.PollInterval > time.Minute {
-		t.Fatalf("PollInterval = %v, want a positive interval of at most a minute", githubchecks.PollInterval)
+	if githubprovider.PollInterval <= 0 || githubprovider.PollInterval > time.Minute {
+		t.Fatalf("PollInterval = %v, want a positive interval of at most a minute", githubprovider.PollInterval)
 	}
 	deadline := epoch.Add(time.Hour)
-	if got := githubchecks.NextPoll(epoch, deadline); !got.Equal(epoch.Add(githubchecks.PollInterval)) {
+	if got := githubprovider.NextPoll(epoch, deadline); !got.Equal(epoch.Add(githubprovider.PollInterval)) {
 		t.Errorf("NextPoll() far from the deadline = %v, want one interval later", got)
 	}
-	near := deadline.Add(-githubchecks.PollInterval / 2)
-	if got := githubchecks.NextPoll(near, deadline); !got.Equal(deadline) {
+	near := deadline.Add(-githubprovider.PollInterval / 2)
+	if got := githubprovider.NextPoll(near, deadline); !got.Equal(deadline) {
 		t.Errorf("NextPoll() near the deadline = %v, want the deadline %v", got, deadline)
 	}
-	if got := githubchecks.NextPoll(deadline.Add(time.Minute), deadline); got.After(deadline.Add(time.Minute)) {
+	if got := githubprovider.NextPoll(deadline.Add(time.Minute), deadline); got.After(deadline.Add(time.Minute)) {
 		t.Errorf("NextPoll() past the deadline = %v, want no later than now", got)
 	}
 }
@@ -449,20 +448,20 @@ func TestEvaluateASelectorWithoutASourceWaitsForBothSources(t *testing.T) {
 		name      string
 		selection githubprovider.CheckSelection
 		observed  githubapi.CIObservation
-		want      githubchecks.Verdict
+		want      githubprovider.Verdict
 	}{
-		{"any source with its statuses unread", anySource, unreadStatuses, githubchecks.Waiting},
-		{"any source with its check runs unread", anySource, unreadCheckRuns, githubchecks.Waiting},
-		{"check runs with the statuses unread", checkRuns, unreadStatuses, githubchecks.Passed},
-		{"statuses with the check runs unread", statuses, unreadCheckRuns, githubchecks.Passed},
+		{"any source with its statuses unread", anySource, unreadStatuses, githubprovider.Waiting},
+		{"any source with its check runs unread", anySource, unreadCheckRuns, githubprovider.Waiting},
+		{"check runs with the statuses unread", checkRuns, unreadStatuses, githubprovider.Passed},
+		{"statuses with the check runs unread", statuses, unreadCheckRuns, githubprovider.Passed},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := githubchecks.Evaluate(test.selection, evidence(githubapi.CIInventory{}, mapping, test.observed), window(time.Hour), epoch); got.Verdict != test.want {
+			if got := githubprovider.Evaluate(test.selection, evidence(githubapi.CIInventory{}, mapping, test.observed), window(time.Hour), epoch); got.Verdict != test.want {
 				t.Fatalf("Evaluate() = %+v, want %s", got, test.want)
 			}
 		})
 	}
-	if got := githubchecks.Evaluate(anySource, evidence(githubapi.CIInventory{}, mapping, unreadStatuses), window(time.Hour), epoch.Add(time.Hour)); got.Verdict != githubchecks.TimedOut {
+	if got := githubprovider.Evaluate(anySource, evidence(githubapi.CIInventory{}, mapping, unreadStatuses), window(time.Hour), epoch.Add(time.Hour)); got.Verdict != githubprovider.TimedOut {
 		t.Errorf("Evaluate() of any source with its statuses unread at the deadline = %+v, want TimedOut", got)
 	}
 }
@@ -478,17 +477,17 @@ func TestEvaluateASelectorOfAnAppIgnoresCommitStatuses(t *testing.T) {
 	passingStatus := githubapi.CommitStatus{ID: 3, Context: "build", State: "success"}
 	withRun := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "head",
 		Checks: []githubapi.CheckRun{check(1, "build", 7, "completed", "success")}, Statuses: []githubapi.CommitStatus{failingStatus}}
-	if got := githubchecks.Evaluate(app, evidence(githubapi.CIInventory{}, mapping, withRun), window(time.Hour), epoch); got.Verdict != githubchecks.Passed {
+	if got := githubprovider.Evaluate(app, evidence(githubapi.CIInventory{}, mapping, withRun), window(time.Hour), epoch); got.Verdict != githubprovider.Passed {
 		t.Errorf("Evaluate() with the App's check run passed and a failing status = %+v, want Passed", got)
 	}
 	onlyStatus := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "head", Statuses: []githubapi.CommitStatus{passingStatus}}
-	if got := githubchecks.Evaluate(app, evidence(githubapi.CIInventory{}, mapping, onlyStatus), window(time.Hour), epoch); got.Verdict != githubchecks.Waiting {
+	if got := githubprovider.Evaluate(app, evidence(githubapi.CIInventory{}, mapping, onlyStatus), window(time.Hour), epoch); got.Verdict != githubprovider.Waiting {
 		t.Errorf("Evaluate() with only a passing status = %+v, want Waiting for the App's check run", got)
 	}
 	unreadStatuses := withRun
 	unreadStatuses.Statuses, unreadStatuses.Availability = nil, githubapi.CIPartial
 	unreadStatuses.Failures = []githubapi.CIEvidenceFailure{{Operation: "statuses", Code: "transient"}}
-	if got := githubchecks.Evaluate(app, evidence(githubapi.CIInventory{}, mapping, unreadStatuses), window(time.Hour), epoch); got.Verdict != githubchecks.Passed {
+	if got := githubprovider.Evaluate(app, evidence(githubapi.CIInventory{}, mapping, unreadStatuses), window(time.Hour), epoch); got.Verdict != githubprovider.Passed {
 		t.Errorf("Evaluate() with the App's check run passed and the statuses unread = %+v, want Passed", got)
 	}
 }
@@ -503,8 +502,8 @@ func TestEvaluateReportsOnlyHTTPSLinks(t *testing.T) {
 	secure := check(2, "lint", 7, "completed", "failure")
 	secure.HTMLURL = "https://ci.example/runs/2"
 	observed := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "head", Checks: []githubapi.CheckRun{plain, secure}}
-	got := githubchecks.Evaluate(explicit, evidence(githubapi.CIInventory{}, mapping, observed), window(time.Hour), epoch)
-	if got.Verdict != githubchecks.Failed || len(got.Failing) != 2 {
+	got := githubprovider.Evaluate(explicit, evidence(githubapi.CIInventory{}, mapping, observed), window(time.Hour), epoch)
+	if got.Verdict != githubprovider.Failed || len(got.Failing) != 2 {
 		t.Fatalf("Evaluate() = %+v, want both checks failing", got)
 	}
 	if got.Failing[0].URL != "" || got.Failing[1].URL != secure.HTMLURL {
@@ -527,18 +526,18 @@ func TestEvaluateCountsAFailingCheckOncePerCheck(t *testing.T) {
 	mapping := githubapi.CITargetMapping{State: "verified", ReviewedHead: "head", TestMergeSHA: "merge", BaseSHA: "base"}
 	head := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "head", Checks: headChecks}
 	merge := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "merge", Checks: mergeChecks}
-	got := githubchecks.Evaluate(githubprovider.CheckSelection{Checks: selectors}, evidence(githubapi.CIInventory{}, mapping, head, merge), window(time.Hour), epoch)
+	got := githubprovider.Evaluate(githubprovider.CheckSelection{Checks: selectors}, evidence(githubapi.CIInventory{}, mapping, head, merge), window(time.Hour), epoch)
 	names := map[string]bool{}
 	for _, failing := range got.Failing {
 		names[failing.Name] = true
 	}
-	if got.Verdict != githubchecks.Failed || len(names) != githubchecks.MaxFailingChecks || got.Omitted != 1 {
+	if got.Verdict != githubprovider.Failed || len(names) != githubprovider.MaxFailingChecks || got.Omitted != 1 {
 		t.Fatalf("Evaluate() of 9 checks failing on the head and the test merge = %+v (%d checks), want 8 failing checks reported and 1 omitted", got, len(names))
 	}
 
 	one := githubprovider.CheckSelection{Checks: selectors[:1]}
-	got = githubchecks.Evaluate(one, evidence(githubapi.CIInventory{}, mapping, head, merge), window(time.Hour), epoch)
-	if got.Verdict != githubchecks.Failed || len(got.Failing) == 0 || got.Omitted != 0 {
+	got = githubprovider.Evaluate(one, evidence(githubapi.CIInventory{}, mapping, head, merge), window(time.Hour), epoch)
+	if got.Verdict != githubprovider.Failed || len(got.Failing) == 0 || got.Omitted != 0 {
 		t.Errorf("Evaluate() of one check failing on the head and the test merge = %+v, want it reported and none omitted", got)
 	}
 }
