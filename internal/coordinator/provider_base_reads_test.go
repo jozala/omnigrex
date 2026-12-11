@@ -149,8 +149,12 @@ func TestEveryOccurrenceCostsTheBaseReads(t *testing.T) {
 			lookups: []string{"apps", "developer login"},
 		},
 		"a binding that binds": {
+			// The first Turn submission also lists .omnigrex at the
+			// Attempt's commit for the repository environment (slice
+			// V11, LL1, decision 0012).
 			setup: open, occur: label("omnigrex:workflow:x"),
 			want: reads(definitionLoad, []string{
+				"GET /repos/acme/widgets/contents/.omnigrex",
 				"GET /repos/acme/widgets/contents/.omnigrex",
 				"GET /repos/acme/widgets/contents/.omnigrex/team",
 				"GET /repos/acme/widgets/contents/.omnigrex/team/developer.md",

@@ -278,6 +278,11 @@ func TestCustomTwoStageChainViaEvent(t *testing.T) {
 				scenario.IssueInput(workItem), scenario.PullRequestInput(pullRequest, head), scenario.EventInput("build.done", "build", head),
 			}},
 		}
+		// The Profile provenance (V11, LL7) is asserted by
+		// TestTurnRecordsProfileHash.
+		for index := range admissions {
+			admissions[index].ProfileSHA256 = ""
+		}
 		if fmt.Sprint(admissions) != fmt.Sprint(want) {
 			t.Errorf("admissions = %+v, want %+v", admissions, want)
 		}
