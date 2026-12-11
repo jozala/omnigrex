@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
@@ -134,5 +135,36 @@ func TestTheRebindFinishingRefusalTextIsTodays(t *testing.T) {
 		wantRefusals(t, "rebind", live.finishing, []string{refusal(
 			"the Turn that the closure of the Issue stopped in Attempt 1 is still finishing. Remove the label `omnigrex:workflow:x` and add it again once it has finished.",
 			"attempt-refused-d0000000-0000-4000-8000-000000000008")})
+	})
+}
+
+// r1 integrity nit: a refusal of a new Attempt whose reason is longer than
+// 2000 runes is cut, never inside a rune, so that with its "..." marker the
+// reason is 2000 runes, as at b06c474. The
+// reason is a Definition load failure that quotes an Agent Profile name of
+// 2500 two-byte runes; the coordinator harness pins the binding's cut
+// (TestALongRefusalReasonIsCutAsTodays).
+func TestALongReactivationRefusalIsCutAsTodays(t *testing.T) {
+	longProfile := strings.Repeat("ż", 2500)
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := v5Run(t, target, v5Redo(true))
+		scriptProposal(run)
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+		settle(run)
+		if item := mustRead(t, read); item.Attempts[0].State != repository.AttemptCompleted {
+			t.Fatalf("Attempt = %+v, want COMPLETED", item.Attempts[0])
+		}
+		broken := strings.Replace(v5Redo(true), "    profile: developer\n", "    profile: "+longProfile+"\n", 1)
+		run.CommitDefaultBranch(maintainer, map[string]string{".omnigrex/workflows/x.yaml": broken})
+		run.Step()
+		run.AddLabel(maintainer, issue, redoLabel)
+		run.Step()
+		settle(run)
+		// The reason's 145 runes before the name, and 1852 of its runes:
+		// with "..." the reason is 2000 runes.
+		want := refusal("the Workflow Definitions of the default branch do not load: invalid Workflow Definition .omnigrex/workflows/x.yaml: stages.development.profile: \""+
+			strings.Repeat("ż", 1852)+"...", "attempt-refused-d0000000-0000-4000-8000-000000000007")
+		wantRefusals(t, "reactivation", developerComments(t, run, refusedAttempt), []string{want})
 	})
 }
