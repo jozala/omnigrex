@@ -43,6 +43,13 @@ func TestARegistrationGraceIsCanonicalOnlyWhenSet(t *testing.T) {
 	}
 }
 
+// A registration grace is a positive duration (0s and negative values are
+// rejected), valid only beside the required selection, and strictly shorter
+// than the Stage's deadline; there is no other upper bound. Each rejection
+// fails validation with a message naming the Stage and the setting, as the
+// other Stage validation messages do: "stages.ci.registration_grace: ..."
+// for a structural rejection, "Stage ci: the registration grace ..." for a
+// semantic one (orchestrator decision 11 of F2e-3b).
 func TestARegistrationGraceIsValidOnlyWithTheRequiredSelectionWithinTheDeadline(t *testing.T) {
 	explicit := strings.Replace(withGrace(t, "3m"), "    checks: required\n", "    checks:\n      - { name: build }\n", 1)
 	schema := generatedSchema(t)
@@ -57,10 +64,14 @@ func TestARegistrationGraceIsValidOnlyWithTheRequiredSelectionWithinTheDeadline(
 		"grace equal to the deadline":      {content: withGrace(t, "60m"), semantic: true},
 		"grace equal to the deadline in h": {content: withGrace(t, "1h"), semantic: true},
 		"grace longer than the deadline":   {content: withGrace(t, "2h"), semantic: true},
+		"a zero grace":                     {content: withGrace(t, "0s"), semantic: true},
+		"a zero grace in minutes":          {content: withGrace(t, "0m"), semantic: true},
+		"a zero compound grace":            {content: withGrace(t, "0h0m0s"), semantic: true},
+		"a negative grace":                 {content: withGrace(t, "-1m")},
+		"the shortest grace":               {content: withGrace(t, "1s"), valid: true},
 		"grace that is no duration":        {content: withGrace(t, "a minute")},
 		"grace of milliseconds":            {content: withGrace(t, "1500ms")},
 		"grace that is a number":           {content: withGrace(t, "60")},
-		"grace on an agent Stage":          {content: strings.Replace(ciGate, "    inputs: [issue]\n", "    inputs: [issue]\n    registration_grace: 1m\n", 1)},
 	} {
 		_, err := definition.Parse(definitionX, []byte(tc.content))
 		if (err == nil) != tc.valid {
@@ -71,10 +82,25 @@ func TestARegistrationGraceIsValidOnlyWithTheRequiredSelectionWithinTheDeadline(
 		if schemaErr := validateDocument(t, schema, tc.content); !tc.semantic && (schemaErr == nil) != tc.valid {
 			t.Errorf("%s: schema verdict %v, want valid %t", name, schemaErr, tc.valid)
 		}
-		if !tc.valid && err != nil && tc.semantic && !strings.Contains(err.Error(), "registration") {
-			t.Errorf("%s: Parse() error = %v, want it to name the registration grace", name, err)
+		if !tc.valid && err != nil && !namesTheStagesGrace(err.Error(), "ci") {
+			t.Errorf("%s: Parse() error = %v, want it to name Stage ci and its registration grace", name, err)
 		}
 	}
+	// The setting belongs to a github_checks Stage only.
+	agent := strings.Replace(ciGate, "    inputs: [issue]\n", "    inputs: [issue]\n    registration_grace: 1m\n", 1)
+	if _, err := definition.Parse(definitionX, []byte(agent)); err == nil || !strings.Contains(err.Error(), "development") || !strings.Contains(err.Error(), "registration_grace") {
+		t.Errorf("Parse() of an agent Stage with a registration grace error = %v, want it to name Stage development and registration_grace", err)
+	}
+	if validateDocument(t, schema, agent) == nil {
+		t.Error("the schema accepts a registration grace on an agent Stage")
+	}
+}
+
+// namesTheStagesGrace reports whether a validation message names the Stage
+// and its registration grace, in the structural form or the semantic one.
+func namesTheStagesGrace(message, stage string) bool {
+	return strings.Contains(message, "stages."+stage+".registration_grace") ||
+		strings.Contains(message, "Stage "+stage+":") && (strings.Contains(message, "registration_grace") || strings.Contains(message, "registration grace"))
 }
 
 // The schema describes registration_grace as an optional member of a
