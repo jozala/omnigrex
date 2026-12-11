@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
@@ -136,6 +137,45 @@ func (reads *Reads) Credential(ctx context.Context, repository Repository) (stri
 		return "", fmt.Errorf("acquire the Developer App credential of %s/%s: %w", repository.Owner, repository.Name, err)
 	}
 	return credential, nil
+}
+
+// DeliveryCredential returns the Developer App's credential of a repository
+// for the trigger of a delivery while the core applies it: one credential,
+// resolved when it is first needed, serves the whole delivery, as one did
+// before the provider boundary. Outside its delivery, such as for an effect,
+// a credential is resolved as Credential does.
+func (reads *Reads) DeliveryCredential(ctx context.Context, delivery string, repository Repository) (string, error) {
+	scoped, _ := ctx.Value(deliveryKey{}).(*deliveryScope)
+	if scoped == nil || delivery == "" || scoped.delivery != delivery || scoped.repository != repository.ID {
+		return reads.Credential(ctx, repository)
+	}
+	scoped.mutex.Lock()
+	defer scoped.mutex.Unlock()
+	if scoped.credential == "" {
+		credential, err := reads.Credential(ctx, repository)
+		if err != nil {
+			return "", err
+		}
+		scoped.credential = credential
+	}
+	return scoped.credential, nil
+}
+
+// deliveryScope is what the provider resolved for the delivery whose event
+// the intake applies: the Developer App's credential of the repository.
+type deliveryScope struct {
+	delivery   string
+	repository int64
+
+	mutex      sync.Mutex
+	credential string
+}
+
+type deliveryKey struct{}
+
+// withDelivery scopes ctx to the delivery of an event on a repository.
+func withDelivery(ctx context.Context, delivery string, repository int64) context.Context {
+	return context.WithValue(ctx, deliveryKey{}, &deliveryScope{delivery: delivery, repository: repository})
 }
 
 // ReviewerCredential returns the Reviewer App's credential of a repository.

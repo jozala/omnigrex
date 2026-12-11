@@ -59,8 +59,9 @@ Then reopen ingress and ask each repository's users to start one small Work Item
 Each repository owner adds at least one Workflow Definition `.omnigrex/workflows/<name>.yaml` to the default branch.
 The [development Workflow](../repository-owners/development-workflow.md) reproduces the legacy Workflow; copy it together with its `.omnigrex/github.yaml`, which keeps the legacy labels `omnigrex:pr-ready` and `omnigrex:needs-human`.
 Every agent Stage names an Agent Profile of `.omnigrex/team/`, and several Profiles may share a Role.
-Repository doctor and binding share one validation at one default-branch commit: every Workflow Definition and Agent Profile, `.omnigrex/github.yaml`, and the projected state labels.
-Every Definition needs a Stage on `workflow.started`: one without it makes the whole set invalid, so the binding of every Workflow of the repository is rejected and doctor fails.
+Repository doctor and binding share the validation of the repository configuration at one default-branch commit: every Workflow Definition and Agent Profile, `.omnigrex/github.yaml`, and the projected state labels.
+Binding also rejects labels for reasons doctor cannot see (no Definitions, an unknown Workflow name, a closed Issue), and doctor also qualifies runtimes and environments.
+Every Definition needs a Stage on `workflow.started`: one without it makes the whole set invalid, so doctor fails, the binding of every Workflow of the repository is rejected, and resumes and reactivations of its Work Items are refused.
 `.omnigrex/review-policy.yaml` no longer controls review scheduling and nothing reads it: a `github_checks` Stage of the Workflow gates review on CI instead, so the file can be deleted.
 A Planner Profile is not used; the Planner is a later milestone.
 

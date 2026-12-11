@@ -11,14 +11,21 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 )
 
+// ActionLabelConsume removes the label that a trigger added, by the name the
+// trigger reported, with one request: the core consumes a trigger's label
+// with it (Q4). It is no Definition action.
+const ActionLabelConsume = "github_label_consume"
+
 // Act implements integration.Provider: it runs a label or comment action on
-// the Work Item's Issue with the Developer App's credential. Every action is
-// idempotent, so a try whose result was lost runs again safely (Q14): a
-// label is added or removed only when the Issue needs it, in any case, and
-// a comment carries the Omnigrex marker of the Work Item and the request's
-// key and is never posted twice.
+// the Work Item's Issue with the Developer App's credential, the delivery's
+// one for an action of a delivery (Reads.DeliveryCredential). Every action
+// is idempotent, so a try whose result was lost runs again safely (Q14): a
+// label is added or removed only when the Issue needs it, in any case, a
+// consumed label that is already gone is removed, and a comment carries the
+// Omnigrex marker of the Work Item and the request's key and is never
+// posted twice.
 func (provider *Integration) Act(ctx context.Context, request integration.ActionRequest) error {
-	issue, err := provider.issue(ctx, request.WorkItem)
+	issue, err := provider.issue(ctx, request.Delivery, request.WorkItem)
 	if err != nil {
 		return err
 	}
@@ -27,6 +34,8 @@ func (provider *Integration) Act(ctx context.Context, request integration.Action
 		return issue.addLabel(ctx, request.Value)
 	case ActionLabelRemove:
 		return issue.removeLabel(ctx, request.Value)
+	case ActionLabelConsume:
+		return issue.remove(ctx, request.Value)
 	case ActionComment:
 		return issue.comment(ctx, request.WorkItem.ID, request.Key, request.Value)
 	}
@@ -34,12 +43,12 @@ func (provider *Integration) Act(ctx context.Context, request integration.Action
 }
 
 // issue is the Issue of a Work Item, as the Developer App changes it.
-func (provider *Integration) issue(ctx context.Context, workItem integration.WorkItemReference) (issueOf, error) {
+func (provider *Integration) issue(ctx context.Context, delivery string, workItem integration.WorkItemReference) (issueOf, error) {
 	subject, err := DecodeSubject(workItem.Subject)
 	if err != nil {
 		return issueOf{}, err
 	}
-	credential, err := provider.reads.Credential(ctx, subject.Repository)
+	credential, err := provider.reads.DeliveryCredential(ctx, delivery, subject.Repository)
 	if err != nil {
 		return issueOf{}, err
 	}

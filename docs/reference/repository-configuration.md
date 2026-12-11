@@ -38,11 +38,13 @@ Delegation, unknown Profile fields, and unknown permissions are unsupported.
 Every direct lowercase Markdown child of `.omnigrex/team/` is treated as configuration.
 A Workflow Stage names the Profile of its Turns; the coordinator reads it at the commit of the Attempt's Definition snapshot.
 Several Profiles may share a Role, and each Stage names one of them; the [Planner](../users/planning.md) is a later milestone, so a Planner Profile is not used.
-Doctor and binding share one validation of the repository configuration: the coordinator's Definition loader with the GitHub provider's rules, at one default-branch commit.
+Doctor and binding share the validation of the repository configuration: the coordinator's Definition loader with the GitHub provider's rules, at one default-branch commit.
 It covers every Workflow Definition, every Agent Profile, whether or not a Stage names it, `.omnigrex/github.yaml`, and the labels a Definition names against the COMPLETED and Human Handoff labels the settings project.
-Doctor fails exactly the repositories whose binding labels are rejected, with the same reason.
+A configuration that fails this validation fails doctor and makes binding reject the label with the same reason.
+Binding also rejects a label for reasons doctor cannot see, since they depend on the label or the Issue: a repository without Workflow Definitions, a label that names no Workflow of the default branch, and a closed Issue.
+Doctor also qualifies each Profile's runtime and the repository's development environment, which binding does not check.
 Every Definition must have a Stage that `workflow.started` activates, since it could never start otherwise.
-A Definition without one makes the whole set of Definitions invalid, so the binding of every Workflow of the repository is rejected and doctor fails, as for any invalid Definition.
+A Definition without one makes the whole set of Definitions invalid, as any invalid Definition does: doctor fails, the binding of every Workflow of the repository is rejected, and a resume or reactivating trigger of any Work Item of the repository is refused.
 A repository without Workflow Definitions passes the check with a notice, since its binding labels will be rejected.
 
 `max` is Pi's native maximum reasoning level and is distinct from `xhigh`; neither is substituted for the other.

@@ -26,7 +26,7 @@ type bindingEvent struct {
 	deliveryID string
 	label      string
 	workflow   string
-	permission string
+	permission integration.Permission
 	workItem   integration.WorkItemReference
 	repository githubprovider.Repository
 	issue      githubprovider.Issue
@@ -50,6 +50,9 @@ func (coordinator *Coordinator) Receive(ctx context.Context, trigger integration
 		if err != nil {
 			return err
 		}
+		if trigger.Permission == nil {
+			return fmt.Errorf("%w: the binding of delivery %s carries no permission", integration.ErrInvalidTrigger, trigger.Delivery)
+		}
 		return coordinator.applyBinding(ctx, bindingEvent{
 			deliveryID: trigger.Delivery, label: trigger.Label, workflow: trigger.Value, permission: trigger.Permission,
 			workItem: trigger.WorkItem, repository: reference.Repository, issue: reference.Issue,
@@ -64,6 +67,9 @@ func (coordinator *Coordinator) Receive(ctx context.Context, trigger integration
 	human, err := humanOf(trigger)
 	if err != nil {
 		return err
+	}
+	if human.permission == nil {
+		return fmt.Errorf("%w: the %s trigger of delivery %s carries no permission", integration.ErrInvalidTrigger, trigger.Kind, trigger.Delivery)
 	}
 	return coordinator.applyHuman(ctx, human)
 }
@@ -80,10 +86,17 @@ func subjectOf(trigger integration.Trigger) (githubprovider.Subject, error) {
 // applyBinding applies the binding label of a human with write permission or
 // above (Q9, Q16); any other actor's label has no effect at all.
 func (coordinator *Coordinator) applyBinding(ctx context.Context, event bindingEvent) error {
-	if !githubapi.RoleAtLeast(event.permission, githubapi.RoleWrite) {
+	level, err := event.permission.Resolve(ctx)
+	if err != nil {
+		return fmt.Errorf("check the binding actor's permission: %w", err)
+	}
+	if !githubapi.RoleAtLeast(level, githubapi.RoleWrite) {
 		return nil
 	}
-	credential, err := coordinator.credential(ctx, event.repository)
+	// The rest of the binding, such as the restart of a dormant Work Item
+	// (rebind), holds the actor to the level resolved here.
+	event.permission = integration.FixedPermission(level)
+	credential, err := coordinator.reads.DeliveryCredential(ctx, event.deliveryID, event.repository)
 	if err != nil {
 		return err
 	}
@@ -193,6 +206,13 @@ func (coordinator *Coordinator) startAttempt(ctx context.Context, credential str
 	stage, found := loaded.Activated(definition.EventWorkflowStarted)
 	if !found {
 		return attemptStart{}, "", fmt.Errorf("the loaded Workflow `%s` has no Stage that %s activates", event.workflow, definition.EventWorkflowStarted)
+	}
+	set, err = coordinator.definitions.Configured(ctx, credential, event.repository.Owner, event.repository.Name, set)
+	if errors.Is(err, definition.ErrInvalidDefinition) {
+		return attemptStart{}, definition.LoadFailure(err), nil
+	}
+	if err != nil {
+		return attemptStart{}, "", fmt.Errorf("read the repository configuration: %w", err)
 	}
 	completedLabel, handoffLabel, err := githubprovider.PresentationLabels(set)
 	if err != nil {
@@ -469,20 +489,22 @@ func workItemOfRequest(requestID string) string {
 // idempotent under their keys, so a retried delivery repeats neither.
 func (coordinator *Coordinator) reject(ctx context.Context, event bindingEvent, reason string) error {
 	operation := "binding-rejected-" + event.deliveryID
-	if err := coordinator.act(ctx, event.workItem, operation+"-label", githubprovider.ActionLabelRemove, event.label); err != nil {
+	if err := coordinator.act(ctx, event.deliveryID, event.workItem, operation+"-label", githubprovider.ActionLabelConsume, event.label); err != nil {
 		return fmt.Errorf("remove the rejected binding label: %w", err)
 	}
 	if runes := []rune(reason); len(runes) > maxReportedReason {
 		reason = string(runes[:maxReportedReason]) + "..."
 	}
 	body := fmt.Sprintf("Omnigrex did not bind this Issue to Workflow `%s` and removed the label `%s`: %s", event.workflow, event.label, reason)
-	if err := coordinator.act(ctx, event.workItem, operation, githubprovider.ActionComment, body); err != nil {
+	if err := coordinator.act(ctx, event.deliveryID, event.workItem, operation, githubprovider.ActionComment, body); err != nil {
 		return fmt.Errorf("report the rejected binding: %w", err)
 	}
 	return nil
 }
 
-// act asks the provider to run one action on a Work Item under key.
-func (coordinator *Coordinator) act(ctx context.Context, workItem integration.WorkItemReference, key, kind, value string) error {
-	return coordinator.config.Provider.Act(ctx, integration.ActionRequest{Key: key, WorkItem: workItem, Kind: kind, Value: value})
+// act asks the provider to run one action on a Work Item under key, while
+// the core applies the trigger of delivery, or as an effect if delivery is
+// "".
+func (coordinator *Coordinator) act(ctx context.Context, delivery string, workItem integration.WorkItemReference, key, kind, value string) error {
+	return coordinator.config.Provider.Act(ctx, integration.ActionRequest{Key: key, WorkItem: workItem, Kind: kind, Value: value, Delivery: delivery})
 }

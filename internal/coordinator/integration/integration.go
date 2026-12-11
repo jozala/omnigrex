@@ -56,11 +56,10 @@ const (
 )
 
 // Trigger is one occurrence that a provider delivers to the core. The
-// provider filters out its own events (Q16) and resolves the actor's
-// permission level before it delivers one; the actor policy is the core's.
-// A provider asks the core whether a human trigger concerns a Work Item and
-// whether the permission decides it (Core.Concerns, Core.Matches) before
-// it reads anything more for it.
+// provider filters out its own events (Q16); the actor policy is the core's.
+// A provider asks the core whether a human trigger concerns a Work Item
+// (Core.Concerns) before it reads anything more for it, and the core
+// resolves the actor's permission only once the trigger matched.
 type Trigger struct {
 	// Delivery is the identity of the delivery that brought the
 	// occurrence, which deduplicates it.
@@ -73,9 +72,10 @@ type Trigger struct {
 	// Revision is the revision the occurrence is bound to, such as a
 	// reviewed commit or a pushed head (Q15), or "".
 	Revision string
-	// Permission is the actor's permission level in the provider's
-	// repository-role vocabulary, from "none" and "read" to "admin".
-	Permission string
+	// Permission is the actor's permission, which the core resolves only
+	// after a subscription matched the trigger, or for a resume or a
+	// binding, so that an occurrence that matches nothing reads none.
+	Permission Permission
 	// WorkItem is the Work Item the occurrence concerns. A provider that
 	// knows only the Work Item's identity, such as the one a Change
 	// Proposal claims, leaves its Subject empty.
@@ -90,6 +90,20 @@ type Trigger struct {
 	Label string
 }
 
+// Permission resolves an actor's permission level in today's
+// repository-role vocabulary, from "none" and "read" to "admin", when the
+// core asks for it.
+type Permission interface {
+	Resolve(ctx context.Context) (string, error)
+}
+
+// FixedPermission is the permission of a level that is known up front.
+func FixedPermission(level string) Permission { return fixedPermission(level) }
+
+type fixedPermission string
+
+func (level fixedPermission) Resolve(context.Context) (string, error) { return string(level), nil }
+
 // ErrInvalidTrigger reports a trigger that the core can never apply, such
 // as one without the Work Item it concerns; its delivery fails for good.
 var ErrInvalidTrigger = errors.New("invalid trigger")
@@ -103,6 +117,11 @@ type ActionRequest struct {
 	// Kind is a provider action kind, such as github_label_add, and Value
 	// its value.
 	Kind, Value string
+	// Delivery is the delivery of the trigger that the core answers with
+	// the action while it applies the trigger, or "" for any other action,
+	// such as an effect: a provider may reuse what it resolved for that
+	// delivery, such as a credential.
+	Delivery string
 }
 
 // Presentation is the current states of a Work Item, which its provider
@@ -158,17 +177,12 @@ type Core interface {
 	// wraps ErrInvalidTrigger; any other error is retried with the
 	// delivery.
 	Receive(ctx context.Context, trigger Trigger) error
-	// Concerns reports whether a human trigger concerns one of the core's
-	// Work Items; the core decides it from its own records alone. A
-	// provider reads nothing more for a trigger that concerns none, such
-	// as the actor's permission, and never delivers it.
+	// Concerns is the cheap Work Item gate: whether a human trigger
+	// concerns one of the core's Work Items, which the core decides from
+	// its own records alone. A provider reads nothing more for a trigger
+	// that concerns none, and never delivers it. Whether the trigger
+	// matches, the core evaluates once, in Receive.
 	Concerns(ctx context.Context, trigger Trigger) (bool, error)
-	// Matches reports whether the actor's permission decides a human
-	// trigger that concerns a Work Item, so that a provider resolves
-	// Trigger.Permission and delivers the trigger only then: the resume
-	// trigger's always does, and any other trigger's when it matches a
-	// trigger of the Work Item's Workflow that could start now.
-	Matches(ctx context.Context, trigger Trigger) (bool, error)
 	// Subscribes reports whether the Work Item's Workflow subscribes a
 	// human trigger of kind with value on the Definition that an occurrence
 	// would be matched on now, such as a trigger command a provider's

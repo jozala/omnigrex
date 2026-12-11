@@ -45,7 +45,7 @@ func (provider *Integration) Present(ctx context.Context, presentation integrati
 	if attempt.Waiting {
 		desired = append(desired, githubsettings.WaitingLabel)
 	}
-	issue, err := provider.issue(ctx, presentation.WorkItem)
+	issue, err := provider.issue(ctx, "", presentation.WorkItem)
 	if err != nil {
 		return err
 	}

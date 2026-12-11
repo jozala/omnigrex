@@ -342,7 +342,7 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 		return coordinator.config.Repositories.Collaboration.Retire(ctx, item.ID)
 	}
 	if effect.Kind != effectSubmitTurn {
-		return coordinator.act(ctx, integration.WorkItemReference{ID: item.ID, Subject: item.Subject}, effect.ID, effect.Kind, effect.Value)
+		return coordinator.act(ctx, "", integration.WorkItemReference{ID: item.ID, Subject: item.Subject}, effect.ID, effect.Kind, effect.Value)
 	}
 	reference, err := githubprovider.DecodeSubject(item.Subject)
 	if err != nil {

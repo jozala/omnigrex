@@ -501,8 +501,14 @@ func (state *productionState) checkAgentProfiles(ctx context.Context) error {
 		return err
 	}
 	source := repositorySource{api: api}
-	definitions, err := definition.NewLoader(source, role.BuiltinPolicyCatalog(), githubprovider.Provider()).Load(ctx, state.developerToken, state.repo.Owner, state.repo.Name)
+	// The validation of the repository configuration that binding applies
+	// (definition.Loader.Load and Configured).
+	loader := definition.NewLoader(source, role.BuiltinPolicyCatalog(), githubprovider.Provider())
+	definitions, err := loader.Load(ctx, state.developerToken, state.repo.Owner, state.repo.Name)
 	if err != nil {
+		return err
+	}
+	if definitions, err = loader.Configured(ctx, state.developerToken, state.repo.Owner, state.repo.Name, definitions); err != nil {
 		return err
 	}
 	profileLoader := agentprofile.NewLoader(source, role.BuiltinPolicyCatalog(), state.settings.AgentPathEnvironmentAllowlist...)

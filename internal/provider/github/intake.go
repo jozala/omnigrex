@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
@@ -51,12 +52,15 @@ func (intake *Intake) ApplyPending(context.Context) (bool, error) { return false
 // Work Item's Definition or resume it; every other event completes its
 // delivery with no trigger. Events of Omnigrex's own Apps never reach the
 // core (Q16), and the core receives the actor's repository role as the
-// trigger's permission. Every effect of a trigger is idempotent, so a
+// trigger's permission, which it resolves only when it needs it. The
+// Developer App's credential is resolved once for the whole delivery
+// (Reads.DeliveryCredential). Every effect of a trigger is idempotent, so a
 // delivery that is delivered again after an effect, because a failure was
 // returned before its completion, applies once. An event that lacks its
 // sender, repository, or Issue identity can never be applied and fails
 // permanently.
 func (intake *Intake) Complete(ctx context.Context, claim webhook.Claim, event webhook.NormalizedEvent, _ json.RawMessage) error {
+	ctx = withDelivery(ctx, event.DeliveryID, event.Repository.ID)
 	trigger, found, err := intake.trigger(ctx, event)
 	if err == nil && found {
 		err = intake.core.Receive(ctx, trigger)
@@ -224,13 +228,12 @@ func (intake *Intake) own(ctx context.Context, actor webhook.Actor) (bool, error
 
 // human completes the trigger of a human's occurrence: the occurrence of an
 // Omnigrex App is no trigger (own), nor is one that concerns no Work Item
-// (workItem, Core.Concerns) or one that the actor's permission does not
-// decide (Core.Matches). The trigger carries the Work Item reference and the
-// actor's current repository role, which for a binding is write if the
-// actor may decide the Work Item and none otherwise. As before the provider
-// boundary, a binding filters the Apps first, and any other occurrence
-// after the core found its Work Item.
-// The Developer App's credential is acquired once, when it is first needed.
+// (workItem, Core.Concerns). The trigger carries the Work Item reference and
+// the actor's repository role as a permission that the core resolves only
+// once the occurrence matched; for a binding it is write if the actor may
+// decide the Work Item and none otherwise. As before the provider boundary,
+// a binding filters the Apps first, and any other occurrence after the core
+// found its Work Item.
 func (intake *Intake) human(ctx context.Context, trigger integration.Trigger, actor webhook.Actor, repository Repository, workItem func(context.Context, func() (string, error)) (integration.WorkItemReference, bool, error)) (integration.Trigger, bool, error) {
 	binding := trigger.Kind == integration.TriggerBinding
 	if binding {
@@ -238,55 +241,70 @@ func (intake *Intake) human(ctx context.Context, trigger integration.Trigger, ac
 			return integration.Trigger{}, false, err
 		}
 	}
-	var credential string
 	resolve := func() (string, error) {
-		if credential != "" {
-			return credential, nil
-		}
-		resolved, err := intake.provider.reads.Credential(ctx, repository)
-		credential = resolved
-		return resolved, err
+		return intake.provider.reads.DeliveryCredential(ctx, trigger.Delivery, repository)
 	}
 	reference, found, err := workItem(ctx, resolve)
 	if err != nil || !found {
 		return integration.Trigger{}, false, err
 	}
 	trigger.WorkItem = reference
+	trigger.Permission = &permission{provider: intake.provider, delivery: trigger.Delivery, repository: repository, actor: actor, binding: binding}
 	if !binding {
 		// Nothing more is read for an occurrence that concerns no Work
-		// Item, and the actor's role only when it decides the occurrence
-		// (V5 r1 nit).
+		// Item (V5 r1 nit).
 		if concerns, err := intake.core.Concerns(ctx, trigger); err != nil || !concerns {
 			return integration.Trigger{}, false, err
 		}
 		if own, err := intake.own(ctx, actor); err != nil || own {
 			return integration.Trigger{}, false, err
 		}
-		if matches, err := intake.core.Matches(ctx, trigger); err != nil || !matches {
-			return integration.Trigger{}, false, err
-		}
 	}
-	token, err := resolve()
-	if err != nil {
-		return integration.Trigger{}, false, err
-	}
-	if binding {
-		// Only an actor who may decide the Work Item binds it (Q9): one
-		// whose permission is write or above.
-		allowed, err := intake.provider.config.GitHub.CanDecideWorkItem(ctx, token, repository.Owner, repository.Name, actor.Login, actor.ID)
-		if err != nil {
-			return integration.Trigger{}, false, fmt.Errorf("check the binding actor's permission: %w", err)
-		}
-		trigger.Permission = githubapi.RoleNone
-		if allowed {
-			trigger.Permission = githubapi.RoleWrite
-		}
-		return trigger, true, nil
-	}
-	role, err := intake.provider.config.GitHub.RepositoryRole(ctx, token, repository.Owner, repository.Name, actor.Login, actor.ID)
-	if err != nil {
-		return integration.Trigger{}, false, fmt.Errorf("check the repository role of %s: %w", actor.Login, err)
-	}
-	trigger.Permission = role
 	return trigger, true, nil
+}
+
+// permission is the repository role of a trigger's actor, which it reads
+// once, when the core first resolves it, with the delivery's credential. A
+// binding's is write if the actor may decide the Work Item (Q9) and none
+// otherwise.
+type permission struct {
+	provider   *Integration
+	delivery   string
+	repository Repository
+	actor      webhook.Actor
+	binding    bool
+
+	mutex sync.Mutex
+	level string
+}
+
+// Resolve implements integration.Permission.
+func (permission *permission) Resolve(ctx context.Context) (string, error) {
+	permission.mutex.Lock()
+	defer permission.mutex.Unlock()
+	if permission.level != "" {
+		return permission.level, nil
+	}
+	credential, err := permission.provider.reads.DeliveryCredential(ctx, permission.delivery, permission.repository)
+	if err != nil {
+		return "", err
+	}
+	github, repository, actor := permission.provider.config.GitHub, permission.repository, permission.actor
+	if permission.binding {
+		allowed, err := github.CanDecideWorkItem(ctx, credential, repository.Owner, repository.Name, actor.Login, actor.ID)
+		if err != nil {
+			return "", fmt.Errorf("check the binding actor's permission: %w", err)
+		}
+		permission.level = githubapi.RoleNone
+		if allowed {
+			permission.level = githubapi.RoleWrite
+		}
+		return permission.level, nil
+	}
+	role, err := github.RepositoryRole(ctx, credential, repository.Owner, repository.Name, actor.Login, actor.ID)
+	if err != nil {
+		return "", fmt.Errorf("check the repository role of %s: %w", actor.Login, err)
+	}
+	permission.level = role
+	return role, nil
 }
