@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/repoenvironment"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
@@ -76,6 +77,9 @@ type Runtime struct {
 	// built is the Runtime Profile contract of the latest Runtime Process
 	// built for each Agent Turn, which its scripted Turn records.
 	built map[string]runtimeprofile.Contract
+	// environments are the Runtime Profiles derived from the runtime's
+	// profile for repository environments (WithEnvironment), by binding.
+	environments map[runtimeprofile.Binding]runtimeprofile.Profile
 }
 
 // Runtime returns the scripted Runtime backend of this agent for one target.
@@ -91,6 +95,7 @@ func (agent *Agent) Runtime(config RuntimeConfig) (*Runtime, error) {
 		agent: agent, config: config, profile: profile, captures: map[execution.Key]execution.CaptureRef{},
 		heads: map[execution.Key]string{}, sealed: map[execution.CaptureRequest]string{}, live: map[execution.Key]bool{}, stopped: map[execution.Key]bool{}, stoppedByTarget: map[execution.Key]bool{},
 		outlasting: map[execution.Key]bool{}, built: map[string]runtimeprofile.Contract{},
+		environments: map[runtimeprofile.Binding]runtimeprofile.Profile{},
 	}, nil
 }
 
@@ -103,11 +108,31 @@ func (runtime *Runtime) AdapterReference() string {
 	return contract.Name + "/" + contract.Version
 }
 
-func (runtime *Runtime) ResolveBinding(binding runtimeprofile.Binding) (runtimeprofile.Profile, error) {
-	if binding != runtime.Binding() {
-		return runtimeprofile.Profile{}, fmt.Errorf("scriptedagent: unknown Runtime Profile binding %#v", binding)
+// WithEnvironment returns the binding of the runtime's profile with a
+// repository environment folded in (decision 0012), which ResolveBinding
+// resolves from then on, as the platform records the contract of an
+// environment's Runtime Profile.
+func (runtime *Runtime) WithEnvironment(environment repoenvironment.Definition) (runtimeprofile.Binding, error) {
+	derived, err := environment.Apply(runtime.profile)
+	if err != nil {
+		return runtimeprofile.Binding{}, fmt.Errorf("scriptedagent: repository environment Runtime Profile: %w", err)
 	}
-	return runtime.profile, nil
+	runtime.mutex.Lock()
+	defer runtime.mutex.Unlock()
+	runtime.environments[derived.Binding()] = derived
+	return derived.Binding(), nil
+}
+
+func (runtime *Runtime) ResolveBinding(binding runtimeprofile.Binding) (runtimeprofile.Profile, error) {
+	if binding == runtime.Binding() {
+		return runtime.profile, nil
+	}
+	runtime.mutex.Lock()
+	defer runtime.mutex.Unlock()
+	if derived, found := runtime.environments[binding]; found {
+		return derived, nil
+	}
+	return runtimeprofile.Profile{}, fmt.Errorf("scriptedagent: unknown Runtime Profile binding %#v", binding)
 }
 
 func (runtime *Runtime) CheckRequirements([]execution.Requirement) error { return nil }

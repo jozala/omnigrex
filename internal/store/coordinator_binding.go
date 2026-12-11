@@ -14,13 +14,16 @@ import (
 
 // CoordinatorSessions provisions the Agent Sessions of the configurable
 // coordinator's Participants on runtime, the Runtime Profile that the
-// coordinator binds them to. The owner of each Session is the
-// Participant's Work Item: an owner of kind coordinator.OwnerKind whose ID
-// is the Work Item's ID (decision D-OWN). Provisioning first records
-// runtime's canonical contract, so the Participant's protected state stays
-// resolvable after the configured Catalog no longer holds that profile;
-// both steps are idempotent, so provisioning an already provisioned Session
-// of the same Participant and Work Item succeeds without change.
+// coordinator binds them to, with the repository environment of the
+// Session request folded in when it has one (decision 0012): its image,
+// platform, and requirements, which the launch qualifies. The owner of
+// each Session is the Participant's Work Item: an owner of kind
+// coordinator.OwnerKind whose ID is the Work Item's ID (decision D-OWN).
+// Provisioning first records the Runtime Profile's canonical contract, so
+// the Participant's protected state stays resolvable after the configured
+// Catalog no longer holds that profile; both steps are idempotent, so
+// provisioning an already provisioned Session of the same Participant and
+// Work Item with the same binding succeeds without change.
 func (store *Store) CoordinatorSessions(runtime runtimeprofile.Profile) coordinator.Sessions {
 	return coordinatorSessions{store: store, runtime: runtime}
 }
@@ -31,12 +34,19 @@ type coordinatorSessions struct {
 }
 
 func (sessions coordinatorSessions) ProvisionSession(ctx context.Context, session coordinator.ParticipantSession) error {
-	if err := sessions.store.RecordRuntimeProfileContract(ctx, sessions.runtime); err != nil {
+	runtime := sessions.runtime
+	if session.Environment != nil {
+		var err error
+		if runtime, err = session.Environment.Apply(runtime); err != nil {
+			return fmt.Errorf("fold the repository environment into Runtime Profile %s/%s: %w", runtime.Contract().Name, runtime.Contract().Version, err)
+		}
+	}
+	if err := sessions.store.RecordRuntimeProfileContract(ctx, runtime); err != nil {
 		return err
 	}
 	return sessions.store.ProvisionAgentSession(ctx, AgentSessionProvision{
 		Owner:         workItemOwner(session.WorkItem),
-		ParticipantID: session.Participant, SessionID: session.Session, Runtime: sessions.runtime.Binding(),
+		ParticipantID: session.Participant, SessionID: session.Session, Runtime: runtime.Binding(),
 	})
 }
 

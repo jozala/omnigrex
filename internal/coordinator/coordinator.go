@@ -38,6 +38,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/repoenvironment"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/turnexecution"
@@ -70,11 +71,18 @@ type Sessions interface {
 }
 
 // ParticipantSession is the Agent Session of one Participant of a Work
-// Item. The Work Item is the Session's platform owner.
+// Item. The Work Item is the Session's platform owner. Environment is the
+// repository environment at the commit of the Attempt whose Turn first
+// runs the Participant, nil when the repository declares none: the
+// platform folds it into the Runtime Profile that it binds a new Session
+// to, qualifies it, and records the contract, while a provisioned
+// Session keeps its binding (decision 0012, LL1). The platform reads no
+// repository file itself.
 type ParticipantSession struct {
 	WorkItem    string
 	Participant string
 	Session     string
+	Environment *repoenvironment.Definition
 }
 
 // Retention is the execution platform's retention of a Work Item's

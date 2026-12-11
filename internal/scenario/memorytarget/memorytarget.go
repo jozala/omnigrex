@@ -28,6 +28,7 @@ import (
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/repoenvironment"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
@@ -51,6 +52,9 @@ type Ports struct {
 	ProvisionSession func(memory.Session) error
 	// Runtime is the scripted runtime's Runtime Profile binding for Sessions.
 	Runtime runtimeprofile.Binding
+	// Environment is the scripted runtime's Runtime Profile binding for
+	// Sessions of a repository environment, which the runtime resolves.
+	Environment func(repoenvironment.Definition) (runtimeprofile.Binding, error)
 	// Gateway is the MCP gateway that registers each Turn's grant.
 	Gateway *mcp.Gateway
 	// GitHub is the API client of the fake GitHub.
@@ -182,7 +186,7 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 
 	coordinator, err := config.Coordinator(Ports{
 		Turns: admittingRequests{target: built}, Results: built.platform, ProvisionSession: built.platform.ProvisionSession,
-		Runtime: runtime.Binding(), Gateway: gateway, GitHub: client, Credential: apps.token, Now: environment.Clock.Now,
+		Runtime: runtime.Binding(), Environment: runtime.WithEnvironment, Gateway: gateway, GitHub: client, Credential: apps.token, Now: environment.Clock.Now,
 		Deployment: environment.Deployment,
 	})
 	if err != nil {

@@ -532,7 +532,8 @@ func (adapter *Adapter) call(tool string, arguments map[string]any) scriptedagen
 }
 
 // sessions provisions each Agent Session once on the memory platform with
-// the scripted runtime's binding.
+// the scripted runtime's binding, with the Session's repository environment
+// folded in when it has one.
 type sessions struct {
 	ports memorytarget.Ports
 
@@ -549,7 +550,14 @@ func (sessions *sessions) ProvisionSession(_ context.Context, session coordinato
 		}
 		return nil
 	}
-	if err := sessions.ports.ProvisionSession(memory.Session{ParticipantID: session.Participant, SessionID: session.Session, Runtime: sessions.ports.Runtime}); err != nil {
+	runtime := sessions.ports.Runtime
+	if session.Environment != nil {
+		var err error
+		if runtime, err = sessions.ports.Environment(*session.Environment); err != nil {
+			return err
+		}
+	}
+	if err := sessions.ports.ProvisionSession(memory.Session{ParticipantID: session.Participant, SessionID: session.Session, Runtime: runtime}); err != nil {
 		return err
 	}
 	sessions.provisioned[session.Session] = session.Participant
