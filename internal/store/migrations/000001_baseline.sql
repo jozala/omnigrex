@@ -1132,6 +1132,8 @@ CREATE TABLE public.coordinator_effects (
     last_error text,
     finished_at timestamp with time zone,
     ignore_failure boolean DEFAULT false NOT NULL,
+    -- When the effect was queued, from which a due effect without a retry time is pending (phase-two V13).
+    queued_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     CONSTRAINT coordinator_effects_pkey PRIMARY KEY (work_item_id, "position"),
     CONSTRAINT coordinator_effects_id_key UNIQUE (work_item_id, id),
     CONSTRAINT coordinator_effects_attempt_fkey FOREIGN KEY (work_item_id, attempt_number) REFERENCES public.coordinator_attempts(work_item_id, number),

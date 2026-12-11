@@ -24,6 +24,11 @@ const (
 	WebhookProcess        OperationName = "webhook.process"
 	MutationRecover       OperationName = "mutation.recover"
 	RuntimeProcessCleanup OperationName = "runtime_process.cleanup"
+	// The configurable coordinator's operations, which it starts through
+	// its telemetry port (Coordinator).
+	CoordinatorSubmitTurn    OperationName = "coordinator.submit_turn"
+	CoordinatorConsumeResult OperationName = "coordinator.consume_result"
+	CoordinatorProcessEffect OperationName = "coordinator.process_effect"
 )
 
 type Outcome string
