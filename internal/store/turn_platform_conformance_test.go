@@ -929,6 +929,24 @@ func runResultDeliveryConformance(t *testing.T, newHarness platformHarnessFactor
 		return acceptance
 	}
 
+	// The delivery that has been available longest is claimed first (V11
+	// nit pass, integrity N5): a delivery released for an immediate retry
+	// goes behind one that waited, so it never starves another.
+	t.Run("oldest available first", func(t *testing.T) {
+		harness := newHarness(t)
+		first := publishOn(t, harness, harness.NewSession(t), conformanceRoute)
+		second := publishOn(t, harness, harness.NewSession(t), conformanceRoute)
+		for round, want := range []turnexecution.TurnAcceptance{first, second, first, second} {
+			delivery := requireDelivery(t, harness, conformanceRoute, "consumer-"+uuid.NewString()[:8], time.Minute)
+			if delivery.Result().AgentTurnID != want.AgentTurnID {
+				t.Fatalf("claim %d = the result of %s, want %s's, available longest", round+1, delivery.Result().AgentTurnID, want.AgentTurnID)
+			}
+			if err := delivery.Release(ctx, errors.New("the consumer's database is unavailable"), 0); err != nil {
+				t.Fatalf("Release() error = %v", err)
+			}
+		}
+	})
+
 	t.Run("route binding", func(t *testing.T) {
 		harness := newHarness(t)
 		first := publishOn(t, harness, harness.NewSession(t), conformanceOtherRoute)
