@@ -36,9 +36,18 @@ var (
 // (Q33): its name and the outcome kinds whose evidence contract it can
 // verify. A Definition with an outcome of a kind whose evidence the Work
 // Item's provider cannot verify fails validation.
+//
+// Configure, if set, validates the provider's own configuration of the
+// repository at the commit of a loaded Set, and the Set against it, such as
+// the GitHub provider's settings file and the labels it reserves. It
+// returns the configuration the Set keeps (Set.Configuration). A
+// configuration that is invalid at that commit fails the whole load with
+// ErrInvalidDefinition, like any invalid Definition (Q7); any other error
+// is a read that a later load may get past.
 type Provider struct {
-	Name     string
-	Evidence []string
+	Name      string
+	Evidence  []string
+	Configure func(ctx context.Context, source Source, credential, owner, repository string, set Set) (any, error)
 }
 
 // StageKind is a Stage kind that a provider registers (RegisterStageKind).

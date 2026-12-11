@@ -4,15 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
-	githubapi "github.com/jozala/omnigrex/internal/github"
 	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
@@ -325,11 +322,11 @@ func recordedError(err error) string {
 	return text
 }
 
-// runEffect runs one try of an effect against GitHub or the execution
-// platform. Every effect is idempotent, so a try whose result was lost is
-// run again safely: a label is added or removed only when the Issue needs
-// it, a comment carries the Omnigrex marker of its idempotency key and is
-// never posted twice, and a Turn request is submitted under its fixed ID.
+// runEffect runs one try of an effect through the provider or on the
+// execution platform. Every effect is idempotent, so a try whose result was
+// lost is run again safely: the provider runs an action idempotently under
+// the effect's ID, its key (Q14), and a Turn request is submitted under its
+// fixed ID.
 func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.WorkItem, effect repository.Effect) error {
 	switch effect.Kind {
 	case effectCompleteAttempt:
@@ -344,7 +341,10 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 	case effectRetireRounds:
 		return coordinator.config.Repositories.Collaboration.Retire(ctx, item.ID)
 	}
-	reference, err := decodeSubject(item.Subject)
+	if effect.Kind != effectSubmitTurn {
+		return coordinator.act(ctx, integration.WorkItemReference{ID: item.ID, Subject: item.Subject}, effect.ID, effect.Kind, effect.Value)
+	}
+	reference, err := githubprovider.DecodeSubject(item.Subject)
 	if err != nil {
 		return err
 	}
@@ -352,148 +352,7 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 	if err != nil {
 		return err
 	}
-	issue := issueOf{coordinator: coordinator, credential: credential, reference: reference}
-	switch effect.Kind {
-	case githubprovider.ActionLabelAdd:
-		return issue.addLabel(ctx, effect.Value)
-	case githubprovider.ActionLabelRemove:
-		return issue.removeLabel(ctx, effect.Value)
-	case githubprovider.ActionComment:
-		return issue.comment(ctx, item.ID, effect.ID, effect.Value)
-	case effectSubmitTurn:
-		return coordinator.submit(ctx, credential, item, effect)
-	}
-	return fmt.Errorf("the effect kind %s is unknown", effect.Kind)
-}
-
-// labelNames are label names, which name GitHub labels in any case.
-type labelNames []string
-
-// find returns the name in names of the label that label names.
-func (names labelNames) find(label string) (string, bool) {
-	index := slices.IndexFunc(names, func(name string) bool { return githubsettings.SameLabel(name, label) })
-	if index < 0 {
-		return "", false
-	}
-	return names[index], true
-}
-
-// settings loads the repository's GitHub settings file at commit; a
-// commit without one has the default settings. As the Agent Profile loader
-// does for its optional files, it reads the file only when the .omnigrex
-// directory of the commit lists it.
-func (coordinator *Coordinator) settings(ctx context.Context, credential string, repository Repository, commit string) (githubsettings.Settings, error) {
-	source := contentSource{github: coordinator.config.GitHub}
-	files, err := source.ListRepositoryDirectoryFiles(ctx, credential, repository.Owner, repository.Name, path.Dir(githubsettings.Path), commit)
-	if err != nil {
-		return githubsettings.Settings{}, fmt.Errorf("list %s at %s: %w", path.Dir(githubsettings.Path), commit, err)
-	}
-	if !slices.Contains(files, githubsettings.Path) {
-		return githubsettings.Default(), nil
-	}
-	content, err := source.FetchRepositoryFile(ctx, credential, repository.Owner, repository.Name, githubsettings.Path, commit)
-	if err != nil {
-		return githubsettings.Settings{}, fmt.Errorf("read %s at %s: %w", githubsettings.Path, commit, err)
-	}
-	return githubsettings.Parse(content)
-}
-
-// issueOf is the Work Item's Issue as the Developer App changes it.
-type issueOf struct {
-	coordinator *Coordinator
-	credential  string
-	reference   subject
-}
-
-// labels returns the Issue's labels, spelt as GitHub reports them.
-func (issue issueOf) labels(ctx context.Context) (labelNames, error) {
-	repository := issue.reference.Repository
-	labels, err := issue.coordinator.config.GitHub.ListIssueLabels(ctx, issue.credential, repository.Owner, repository.Name, int(issue.reference.Issue.Number))
-	if err != nil {
-		return nil, fmt.Errorf("read the Issue labels: %w", err)
-	}
-	present := make(labelNames, 0, len(labels))
-	for _, label := range labels {
-		present = append(present, label.Name)
-	}
-	return present, nil
-}
-
-func (issue issueOf) add(ctx context.Context, label string) error {
-	repository := issue.reference.Repository
-	if _, err := issue.coordinator.config.GitHub.AddIssueLabels(ctx, issue.credential, repository.Owner, repository.Name, int(issue.reference.Issue.Number), []string{label}); err != nil {
-		return fmt.Errorf("add the label %s to the Issue: %w", label, err)
-	}
-	return nil
-}
-
-// remove removes a label; a label the Issue no longer has is removed.
-func (issue issueOf) remove(ctx context.Context, label string) error {
-	repository := issue.reference.Repository
-	err := issue.coordinator.config.GitHub.RemoveIssueLabel(ctx, issue.credential, repository.Owner, repository.Name, int(issue.reference.Issue.Number), label)
-	if err != nil && !notFound(err) {
-		return fmt.Errorf("remove the label %s from the Issue: %w", label, err)
-	}
-	return nil
-}
-
-// addLabel adds a label the Issue does not have in any case.
-func (issue issueOf) addLabel(ctx context.Context, label string) error {
-	present, err := issue.labels(ctx)
-	if err != nil {
-		return err
-	}
-	if _, found := present.find(label); found {
-		return nil
-	}
-	return issue.add(ctx, label)
-}
-
-// removeLabel removes the Issue's label of that name in any case, by the
-// name GitHub reports for it.
-func (issue issueOf) removeLabel(ctx context.Context, label string) error {
-	present, err := issue.labels(ctx)
-	if err != nil {
-		return err
-	}
-	name, found := present.find(label)
-	if !found {
-		return nil
-	}
-	return issue.remove(ctx, name)
-}
-
-// comment posts text on the Issue once, with the Omnigrex marker of the
-// Work Item and the operation: a comment of the Developer App that already
-// carries the marker was posted by an earlier try whose response was lost.
-// Anyone can copy a marker into a comment of their own, so only the
-// Developer App's comments count.
-func (issue issueOf) comment(ctx context.Context, workItem, operation, text string) error {
-	repository := issue.reference.Repository
-	github, number := issue.coordinator.config.GitHub, int(issue.reference.Issue.Number)
-	developer, err := issue.coordinator.developerLogin(ctx)
-	if err != nil {
-		return err
-	}
-	comments, err := github.ListIssueComments(ctx, issue.credential, repository.Owner, repository.Name, number)
-	if err != nil {
-		return fmt.Errorf("read the Issue comments: %w", err)
-	}
-	for _, comment := range comments {
-		if strings.EqualFold(comment.User.Login, developer) && slices.ContainsFunc(githubapi.ParseMarkers(comment.Body), func(marker githubapi.Marker) bool {
-			return marker.WorkflowID == workItem && marker.OperationID == operation
-		}) {
-			return nil
-		}
-	}
-	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: workItem, OperationID: operation})
-	if err != nil {
-		return err
-	}
-	if _, err := github.CreateIssueComment(ctx, issue.credential, repository.Owner, repository.Name, number, githubapi.CommentRequest{Body: text, Marker: marker}); err != nil {
-		return fmt.Errorf("comment on the Issue: %w", err)
-	}
-	return nil
+	return coordinator.submit(ctx, credential, item, effect)
 }
 
 // stopTurn requests the cancellation of the unfinished Turn of an activation

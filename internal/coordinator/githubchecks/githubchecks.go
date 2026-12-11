@@ -243,8 +243,8 @@ func NextPoll(now, deadline time.Time) time.Time {
 }
 
 // SelectedSource is the source a selector matches: its own, check runs for
-// a selector of an App, since a commit status has no App identity (legacy
-// reviewpolicy.Validate), and "" for both otherwise.
+// a selector of an App, since a commit status has no App identity, and ""
+// for both otherwise.
 func SelectedSource(selector githubprovider.CheckSelector) string {
 	if selector.Source == "" && selector.AppID != 0 {
 		return githubprovider.CheckSourceRun

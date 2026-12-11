@@ -45,13 +45,19 @@ type Set struct {
 	commitSHA   string
 	definitions map[string]Definition
 	profiles    map[agentprofile.Name]agentprofile.Profile
+	// configuration is the provider's configuration of the repository at
+	// the commit (Provider.Configure).
+	configuration any
 }
 
 // Load resolves the default branch once and reads every Definition and Agent
-// Profile at that exact commit. Any invalid file, a Stage with an outcome
-// kind whose evidence the Loader's provider cannot verify, a Stage whose
-// Agent Profile the commit does not hold, or a Stage whose Profile's Role may
-// not declare one of its outcome kinds, which could never complete, fails
+// Profile at that exact commit, and the provider's configuration of the
+// repository there. Any invalid file, a Definition with no Stage that
+// workflow.started activates, which could never start (Q11), a Stage with
+// an outcome kind whose evidence the Loader's provider cannot verify, a
+// Stage whose Agent Profile the commit does not hold, a Stage whose
+// Profile's Role may not declare one of its outcome kinds, which could
+// never complete, or a provider configuration that is invalid there fails
 // the whole load with ErrInvalidDefinition: no Definition of the commit is
 // usable then (Q7, Q18, Q19, Q33).
 // Other failures are reads that a later attempt may get past.
@@ -84,6 +90,9 @@ func (loader *Loader) Load(ctx context.Context, credential, owner, repository st
 		if err != nil {
 			return Set{}, err
 		}
+		if _, found := definition.Activated(EventWorkflowStarted); !found {
+			return Set{}, fmt.Errorf("%w %s: no Stage of Workflow `%s` is activated by %s, so it could never start", ErrInvalidDefinition, path, definition.Name(), EventWorkflowStarted)
+		}
 		for _, stageName := range definition.StageNames() {
 			if kinds := definition.stages[stageName].unverifiableKinds(loader.provider); len(kinds) > 0 {
 				return Set{}, fmt.Errorf("%w %s: Stage %s has outcomes of the kinds %s, whose evidence the %s provider cannot verify", ErrInvalidDefinition, path, stageName, strings.Join(kinds, ", "), loader.provider.Name)
@@ -115,8 +124,17 @@ func (loader *Loader) Load(ctx context.Context, credential, owner, repository st
 			set.profiles[profile.Name()] = profile
 		}
 	}
+	if loader.provider.Configure != nil {
+		if set.configuration, err = loader.provider.Configure(ctx, loader.source, credential, owner, repository, set); err != nil {
+			return Set{}, err
+		}
+	}
 	return set, nil
 }
+
+// Configuration is the provider's configuration of the repository at the
+// Set's commit (Provider.Configure), or nil.
+func (set Set) Configuration() any { return set.configuration }
 
 // CommitSHA is the default-branch commit the Set was loaded from.
 func (set Set) CommitSHA() string { return set.commitSHA }

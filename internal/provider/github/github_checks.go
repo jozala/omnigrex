@@ -33,7 +33,7 @@ type CheckSelection struct {
 // Source is CheckSourceRun, CheckSourceStatus, or "" for either, and AppID
 // names the producing GitHub App, or is 0 for any App. A commit status has
 // no App identity, so a selector with an AppID selects check runs only and
-// never names CheckSourceStatus (legacy reviewpolicy.Validate).
+// never names CheckSourceStatus.
 type CheckSelector struct {
 	Name, Source string
 	AppID        int64

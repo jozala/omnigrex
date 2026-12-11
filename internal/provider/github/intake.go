@@ -1,0 +1,269 @@
+package github
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
+	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/github/webhook"
+)
+
+// BranchPrefix starts the head branch of a Work Item's Change Proposal,
+// omnigrex/issue-<number>.
+const BranchPrefix = "omnigrex/issue-"
+
+// Intake is the provider's webhook intake bound to a core: the webhook
+// Processor's webhook.Coordinator, which decodes the normalized events into
+// the core's neutral triggers, and the webhook.TriggerCommands of the Issue
+// collaboration.
+type Intake struct {
+	provider *Integration
+	core     integration.Core
+}
+
+var (
+	_ webhook.Coordinator     = (*Intake)(nil)
+	_ webhook.TriggerCommands = (*Intake)(nil)
+)
+
+// Intake returns the provider's webhook intake bound to core.
+func (provider *Integration) Intake(core integration.Core) *Intake {
+	return &Intake{provider: provider, core: core}
+}
+
+// ApplyPending implements webhook.Coordinator. Complete applies every event
+// before it completes the event's delivery, so the intake never leaves an
+// event pending.
+func (intake *Intake) ApplyPending(context.Context) (bool, error) { return false, nil }
+
+// Complete implements webhook.Coordinator: it delivers the trigger of one
+// normalized event to the core and then completes its claimed delivery. A
+// binding label added to an Issue binds it (Q9); the closure and the
+// reopening of an Issue change its Work Item's lifecycle (Q12); a human's
+// label, trigger command, review, or push may fire a human trigger of the
+// Work Item's Definition or resume it; every other event completes its
+// delivery with no trigger. Events of Omnigrex's own Apps never reach the
+// core (Q16), and the core receives the actor's repository role as the
+// trigger's permission. Every effect of a trigger is idempotent, so a
+// delivery that is delivered again after an effect, because a failure was
+// returned before its completion, applies once. An event that lacks its
+// sender, repository, or Issue identity can never be applied and fails
+// permanently.
+func (intake *Intake) Complete(ctx context.Context, claim webhook.Claim, event webhook.NormalizedEvent, _ json.RawMessage) error {
+	trigger, found, err := intake.trigger(ctx, event)
+	if err != nil {
+		return err
+	}
+	if found {
+		if err := intake.core.Receive(ctx, trigger); err != nil {
+			if errors.Is(err, integration.ErrInvalidTrigger) {
+				return webhook.Permanent(err)
+			}
+			return err
+		}
+	}
+	if err := intake.provider.config.Deliveries.CompleteDelivery(ctx, claim.DeliveryID, claim.ClaimToken); err != nil {
+		return fmt.Errorf("complete webhook delivery %s: %w", claim.DeliveryID, err)
+	}
+	return nil
+}
+
+// SubscribesTriggerCommand implements webhook.TriggerCommands: whether the
+// Work Item's Workflow subscribes the trigger command name now, as the core
+// decides it.
+func (intake *Intake) SubscribesTriggerCommand(ctx context.Context, workItemID, name string) (bool, error) {
+	return intake.core.Subscribes(ctx, workItemID, TriggerCommand, name)
+}
+
+// trigger decodes the trigger of a normalized event, if it has one.
+func (intake *Intake) trigger(ctx context.Context, event webhook.NormalizedEvent) (integration.Trigger, bool, error) {
+	switch {
+	case event.WorkflowBinding != nil:
+		if event.EventName != "issues" || event.Action != "labeled" || event.Sender == nil || event.Sender.ID <= 0 || event.Sender.Login == "" ||
+			!identified(event) || event.Issue == nil || event.Issue.ID <= 0 || event.Issue.Number <= 0 {
+			return integration.Trigger{}, false, webhook.Permanent(fmt.Errorf("the binding event of delivery %s lacks its sender, repository, or Issue identity", event.DeliveryID))
+		}
+		trigger := integration.Trigger{Delivery: event.DeliveryID, Kind: integration.TriggerBinding, Value: event.WorkflowBinding.Workflow, Label: event.Label}
+		return intake.human(ctx, trigger, *event.Sender, repositoryOf(event), func(context.Context, func() (string, error)) (integration.WorkItemReference, bool, error) {
+			reference, err := NewSubject(repositoryOf(event), Issue{ID: event.Issue.ID, Number: event.Issue.Number}).Reference()
+			return reference, err == nil, err
+		})
+	case event.EventName == "issues" && (event.Action == "closed" || event.Action == "reopened"):
+		if !identified(event) || event.Issue == nil || event.Issue.ID <= 0 || event.Issue.Number <= 0 {
+			return integration.Trigger{}, false, webhook.Permanent(fmt.Errorf("the %s event of delivery %s lacks its repository or Issue identity", event.Action, event.DeliveryID))
+		}
+		reference, err := NewSubject(repositoryOf(event), Issue{ID: event.Issue.ID, Number: event.Issue.Number}).Reference()
+		if err != nil {
+			return integration.Trigger{}, false, err
+		}
+		return integration.Trigger{Delivery: event.DeliveryID, Kind: integration.TriggerLifecycle, Value: event.Action, WorkItem: reference}, true, nil
+	}
+	return intake.humanTrigger(ctx, event)
+}
+
+// humanTrigger decodes the human trigger of a normalized event, if it is
+// one: a label added to an Issue, a trigger command, a submitted review in
+// a trigger state, or a push to a Change Proposal branch, by a GitHub User.
+// One that lacks the identities a trigger needs can never be applied and is
+// a permanent error. The Work Item is the one of the Issue for a label or a
+// command; for a review, the one whose Omnigrex marker the Pull Request
+// carries; for a push, the one of the Issue whose Change Proposal branch it
+// updated.
+func (intake *Intake) humanTrigger(ctx context.Context, event webhook.NormalizedEvent) (integration.Trigger, bool, error) {
+	trigger := integration.Trigger{Delivery: event.DeliveryID}
+	var actor webhook.Actor
+	if event.Sender != nil {
+		actor = *event.Sender
+	}
+	var issue Issue
+	if event.Issue != nil {
+		issue = Issue{ID: event.Issue.ID, Number: event.Issue.Number}
+	}
+	repository := repositoryOf(event)
+	byIssue := false
+	var proposal *ChangeProposalReference
+	switch {
+	case event.EventName == "issues" && event.Action == "labeled" && event.Label != "":
+		trigger.Kind, trigger.Value, trigger.Label, byIssue = TriggerLabel, event.Label, event.Label, true
+		if githubsettings.SameLabel(event.Label, githubsettings.ResumeLabel) {
+			trigger.Kind, trigger.Value = integration.TriggerResume, ""
+		}
+	case event.EventName == "issue_comment" && event.Command != nil:
+		trigger.Kind, trigger.Value, byIssue = TriggerCommand, event.Command.Name, true
+	case event.EventName == "pull_request_review" && event.Review != nil && event.PullRequest != nil:
+		if event.Review.State != ReviewStateApproved && event.Review.State != ReviewStateChangesRequested {
+			return integration.Trigger{}, false, nil
+		}
+		trigger.Kind, trigger.Value, trigger.Revision = TriggerReview, event.Review.State, event.Review.CommitID
+		proposal = &ChangeProposalReference{Repository: repository, ID: event.PullRequest.ID, Number: event.PullRequest.Number, HeadRef: event.PullRequest.HeadRef}
+		actor = webhook.Actor{}
+		if event.Review.User != nil {
+			actor = *event.Review.User
+		}
+	case event.EventName == "push" && event.Push != nil:
+		trigger.Kind, trigger.Value, trigger.Revision = TriggerPush, PushChangeProposal, event.Push.After
+		proposal = &ChangeProposalReference{Repository: repository, HeadRef: event.Push.Branch}
+	default:
+		return integration.Trigger{}, false, nil
+	}
+	if actor.ID <= 0 || actor.Login == "" || !identified(event) || byIssue && (issue.ID <= 0 || issue.Number <= 0) {
+		return integration.Trigger{}, false, webhook.Permanent(fmt.Errorf("the human event of delivery %s lacks its actor, repository, or Issue identity", event.DeliveryID))
+	}
+	// Only a GitHub User's events trigger.
+	if actor.Type != "User" {
+		return integration.Trigger{}, false, nil
+	}
+	if proposal != nil {
+		encoded, err := json.Marshal(proposal)
+		if err != nil {
+			return integration.Trigger{}, false, err
+		}
+		trigger.ChangeProposal = encoded
+	}
+	return intake.human(ctx, trigger, actor, repository, func(ctx context.Context, credential func() (string, error)) (integration.WorkItemReference, bool, error) {
+		switch trigger.Kind {
+		case TriggerReview:
+			// The core finds the Work Item by the marker, and checks that
+			// the Pull Request is its Change Proposal.
+			marker := event.PullRequest.WorkflowMarkerID
+			return integration.WorkItemReference{ID: marker}, marker != "", nil
+		case TriggerPush:
+			return intake.pushedIssue(ctx, credential, repository, event.Push.Branch)
+		}
+		reference, err := NewSubject(repository, issue).Reference()
+		return reference, err == nil, err
+	})
+}
+
+// pushedIssue is the Work Item of the Issue whose Change Proposal branch,
+// omnigrex/issue-<number>, a push updated, if the Issue exists.
+func (intake *Intake) pushedIssue(ctx context.Context, credential func() (string, error), repository Repository, branch string) (integration.WorkItemReference, bool, error) {
+	number, err := strconv.Atoi(strings.TrimPrefix(branch, BranchPrefix))
+	if !strings.HasPrefix(branch, BranchPrefix) || err != nil || number <= 0 || strconv.Itoa(number) != strings.TrimPrefix(branch, BranchPrefix) {
+		return integration.WorkItemReference{}, false, nil
+	}
+	token, err := credential()
+	if err != nil {
+		return integration.WorkItemReference{}, false, err
+	}
+	issue, err := intake.provider.config.GitHub.GetIssue(ctx, token, repository.Owner, repository.Name, number)
+	if NotFound(err) {
+		return integration.WorkItemReference{}, false, nil
+	}
+	if err != nil {
+		return integration.WorkItemReference{}, false, fmt.Errorf("read Issue #%d of the pushed branch %s: %w", number, branch, err)
+	}
+	reference, err := NewSubject(repository, Issue{ID: issue.ID, Number: int64(issue.Number)}).Reference()
+	return reference, err == nil, err
+}
+
+// identified reports whether an event names its repository.
+func identified(event webhook.NormalizedEvent) bool {
+	return event.Repository.ID > 0 && event.Repository.Owner != "" && event.Repository.Name != ""
+}
+
+// repositoryOf is the repository of an event.
+func repositoryOf(event webhook.NormalizedEvent) Repository {
+	return Repository{ID: event.Repository.ID, Owner: event.Repository.Owner, Name: event.Repository.Name}
+}
+
+// human completes the trigger of a human's occurrence: the occurrence of an
+// Omnigrex App is no trigger (Q16), whatever permission GitHub reports for
+// the App, nor is one that concerns no Work Item (workItem); the trigger
+// carries the Work Item reference and the actor's current repository role,
+// which for a binding is write if the actor may decide the Work Item and
+// none otherwise.
+// The Developer App's credential is acquired once, when it is first needed.
+func (intake *Intake) human(ctx context.Context, trigger integration.Trigger, actor webhook.Actor, repository Repository, workItem func(context.Context, func() (string, error)) (integration.WorkItemReference, bool, error)) (integration.Trigger, bool, error) {
+	apps, err := intake.provider.apps(ctx)
+	if err != nil {
+		return integration.Trigger{}, false, err
+	}
+	if slices.ContainsFunc(apps, func(app string) bool { return strings.EqualFold(app, actor.Login) }) {
+		return integration.Trigger{}, false, nil
+	}
+	var credential string
+	resolve := func() (string, error) {
+		if credential != "" {
+			return credential, nil
+		}
+		resolved, err := intake.provider.reads.Credential(ctx, repository)
+		credential = resolved
+		return resolved, err
+	}
+	reference, found, err := workItem(ctx, resolve)
+	if err != nil || !found {
+		return integration.Trigger{}, false, err
+	}
+	trigger.WorkItem = reference
+	token, err := resolve()
+	if err != nil {
+		return integration.Trigger{}, false, err
+	}
+	if trigger.Kind == integration.TriggerBinding {
+		// Only an actor who may decide the Work Item binds it (Q9): one
+		// whose permission is write or above.
+		allowed, err := intake.provider.config.GitHub.CanDecideWorkItem(ctx, token, repository.Owner, repository.Name, actor.Login, actor.ID)
+		if err != nil {
+			return integration.Trigger{}, false, fmt.Errorf("check the binding actor's permission: %w", err)
+		}
+		trigger.Permission = githubapi.RoleNone
+		if allowed {
+			trigger.Permission = githubapi.RoleWrite
+		}
+		return trigger, true, nil
+	}
+	role, err := intake.provider.config.GitHub.RepositoryRole(ctx, token, repository.Owner, repository.Name, actor.Login, actor.ID)
+	if err != nil {
+		return integration.Trigger{}, false, fmt.Errorf("check the repository role of %s: %w", actor.Login, err)
+	}
+	trigger.Permission = role
+	return trigger, true, nil
+}

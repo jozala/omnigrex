@@ -21,6 +21,7 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/profilelaunch"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/provider/github/identity"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
@@ -46,16 +47,16 @@ import (
 // Proposal, is read at launch. Only a Change Proposal that the request
 // adopted is read again on a retry, at the frozen head (freezeGrant).
 type Turn struct {
-	WorkItem   string     `json:"work_item"`
-	Workflow   string     `json:"workflow"`
-	Attempt    int        `json:"attempt"`
-	Activation string     `json:"activation"`
-	Stage      string     `json:"stage"`
-	Profile    string     `json:"profile"`
-	Role       role.ID    `json:"role"`
-	Repository Repository `json:"repository"`
-	Issue      Issue      `json:"issue"`
-	Inputs     []string   `json:"inputs"`
+	WorkItem   string                    `json:"work_item"`
+	Workflow   string                    `json:"workflow"`
+	Attempt    int                       `json:"attempt"`
+	Activation string                    `json:"activation"`
+	Stage      string                    `json:"stage"`
+	Profile    string                    `json:"profile"`
+	Role       role.ID                   `json:"role"`
+	Repository githubprovider.Repository `json:"repository"`
+	Issue      githubprovider.Issue      `json:"issue"`
+	Inputs     []string                  `json:"inputs"`
 	// ChangeProposal is the Work Item's Change Proposal at the revision
 	// that the activation's request carries, when it carries one: the head
 	// that the triggering event's outcome verified, the reviewed commit or
@@ -193,7 +194,7 @@ func (coordinator *Coordinator) restore(ctx context.Context, hash string) (defin
 
 // profile reads an Agent Profile at the exact commit of an Attempt's
 // Definition (Q19).
-func (coordinator *Coordinator) profile(ctx context.Context, credential string, repository Repository, commit, name string) (agentprofile.Profile, role.Policy, error) {
+func (coordinator *Coordinator) profile(ctx context.Context, credential string, repository githubprovider.Repository, commit, name string) (agentprofile.Profile, role.Policy, error) {
 	profiles, err := coordinator.profiles.Profiles(ctx, credential, repository.Owner, repository.Name, commit)
 	if err != nil {
 		return agentprofile.Profile{}, role.Policy{}, fmt.Errorf("load the Agent Profiles at %s: %w", commit, err)
@@ -233,7 +234,7 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 	if _, waiting := state.item.Waiting(state.activation.ID); state.activation.State != repository.ActivationActive || waiting {
 		return nil
 	}
-	reference, err := decodeSubject(state.item.Subject)
+	reference, err := githubprovider.DecodeSubject(state.item.Subject)
 	if err != nil {
 		return err
 	}
@@ -361,7 +362,7 @@ func (coordinator *Coordinator) freezeGrant(ctx context.Context, credential, wor
 			return frozen, nil
 		}
 		if recorded.Capabilities == nil && association.ID != 0 {
-			reviews, err := coordinator.config.GitHub.ListPullRequestReviews(ctx, credential, turn.Repository.Owner, turn.Repository.Name, int(association.Number))
+			reviews, err := coordinator.reads.GitHub.ListPullRequestReviews(ctx, credential, turn.Repository.Owner, turn.Repository.Name, int(association.Number))
 			if err != nil {
 				return frozenRequest{}, fmt.Errorf("read the Change Proposal's reviews: %w", err)
 			}
@@ -501,8 +502,8 @@ var errChangeProposalReplaced = errors.New("the Pull Request is no longer the Wo
 
 // changeProposal reads the Pull Request of a Change Proposal, which must
 // still have the association's identity.
-func (coordinator *Coordinator) changeProposal(ctx context.Context, credential string, repository Repository, id, number int64) (githubapi.PullRequest, error) {
-	pullRequest, err := coordinator.config.GitHub.GetPullRequest(ctx, credential, repository.Owner, repository.Name, int(number))
+func (coordinator *Coordinator) changeProposal(ctx context.Context, credential string, repository githubprovider.Repository, id, number int64) (githubapi.PullRequest, error) {
+	pullRequest, err := coordinator.reads.GitHub.GetPullRequest(ctx, credential, repository.Owner, repository.Name, int(number))
 	if err != nil {
 		return githubapi.PullRequest{}, fmt.Errorf("read the Change Proposal: %w", err)
 	}
@@ -590,7 +591,7 @@ func (application *application) Prerequisites(ctx context.Context, redact func(s
 		return turnexecution.Repository{}, err
 	}
 	redact(credential)
-	branch, err := application.coordinator.config.GitHub.ResolveDefaultBranch(ctx, credential, turn.Repository.Owner, turn.Repository.Name)
+	branch, err := application.coordinator.reads.GitHub.ResolveDefaultBranch(ctx, credential, turn.Repository.Owner, turn.Repository.Name)
 	if err != nil {
 		return turnexecution.Repository{}, fmt.Errorf("resolve the default branch: %w", err)
 	}
@@ -888,8 +889,8 @@ func (prompt prompt) renderInput(text *strings.Builder, input string) error {
 // a branch that was renamed is reported as such (V5 r3 N5).
 func (coordinator *Coordinator) existingBranch(ctx context.Context, credential string, turn Turn) (string, []int64, error) {
 	branch := turn.branch()
-	head, err := coordinator.config.GitHub.ResolveBranchHead(ctx, credential, turn.Repository.Owner, turn.Repository.Name, branch)
-	if notFound(err) {
+	head, err := coordinator.reads.GitHub.ResolveBranchHead(ctx, credential, turn.Repository.Owner, turn.Repository.Name, branch)
+	if githubprovider.NotFound(err) {
 		return "", nil, nil
 	}
 	if err != nil {
@@ -1327,15 +1328,15 @@ func (ports turnPorts) ObserveReview(ctx context.Context) (definition.ReviewEvid
 		return definition.ReviewEvidence{}, fmt.Errorf("%w: the activation recorded no review watermark of the Work Item's associated Change Proposal, so no review of it is evidence of this activation",
 			definition.ErrOutcomeEvidence)
 	}
-	reviewer, err := coordinator.reviewerLogin(ctx)
+	reviewer, err := coordinator.reads.ReviewerLogin(ctx)
 	if err != nil {
 		return definition.ReviewEvidence{}, err
 	}
-	credential, err := coordinator.reviewerCredential(ctx, repository)
+	credential, err := coordinator.reads.ReviewerCredential(ctx, repository)
 	if err != nil {
 		return definition.ReviewEvidence{}, err
 	}
-	github := coordinator.config.GitHub
+	github := coordinator.reads.GitHub
 	pullRequest, err := github.GetPullRequest(ctx, credential, repository.Owner, repository.Name, int(association.Number))
 	if err != nil {
 		return definition.ReviewEvidence{}, fmt.Errorf("read the Change Proposal: %w", err)

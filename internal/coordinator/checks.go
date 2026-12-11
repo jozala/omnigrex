@@ -139,7 +139,7 @@ func (coordinator *Coordinator) readChecks(ctx context.Context, item repository.
 		return handedOff(checks, repository.HandoffChecksUnreadable,
 			fmt.Sprintf("The Definition snapshot of the Attempt has no github_checks Stage %s.", activation.Stage)), nil
 	}
-	reference, err := decodeSubject(item.Subject)
+	reference, err := githubprovider.DecodeSubject(item.Subject)
 	if err != nil {
 		return handedOff(checks, repository.HandoffChecksUnreadable, "The Subject of the Work Item is not a GitHub Issue."), nil
 	}
@@ -157,7 +157,7 @@ func (coordinator *Coordinator) readChecks(ctx context.Context, item repository.
 	if err != nil {
 		return checksRead{}, unavailableRead{read: "the credential of the Developer App", err: err}
 	}
-	target, github := reference.Repository, coordinator.config.GitHub
+	target, github := reference.Repository, coordinator.reads.GitHub
 	pullRequest, err := coordinator.changeProposal(ctx, credential, target, association.ID, association.Number)
 	if errors.Is(err, errChangeProposalReplaced) {
 		return handedOff(checks, repository.HandoffChangeProposalChanged, fmt.Sprintf("Pull Request #%d was replaced by another Pull Request.", association.Number)), nil

@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"time"
 
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+
 	"github.com/jozala/omnigrex/internal/agentinstructions"
 	"github.com/jozala/omnigrex/internal/config"
 	"github.com/jozala/omnigrex/internal/coordinator"
@@ -24,6 +26,7 @@ import (
 	"github.com/jozala/omnigrex/internal/gitremote"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/providerauth"
 	"github.com/jozala/omnigrex/internal/retention"
 	"github.com/jozala/omnigrex/internal/role"
@@ -36,7 +39,6 @@ import (
 	"github.com/jozala/omnigrex/internal/telemetry"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 	"github.com/jozala/omnigrex/internal/workspace"
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 var version = "dev"
@@ -311,24 +313,30 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure MCP Tool Gateway: %w", err)
 	}
-	configurable, err := coordinator.New(githubServices.withAppLogins(coordinator.Config{
-		Repositories: database.CoordinatorRepositories(), Policies: rolePolicies, Roles: roleCatalog,
+	integration, err := githubprovider.New(githubServices.withAppLogins(githubprovider.Config{
 		GitHub: githubServices.api, Credential: developerRepositoryCredentials.RepositoryCredential,
 		ReviewerCredential: reviewerRepositoryCredentials.RepositoryCredential,
 		Deliveries:         githubServices.inbox,
-		Sessions:           database.CoordinatorSessions(profiles[0]),
-		Turns:              database.TurnRequests(), Results: database.ResultDeliveries(), Route: coordinator.ResultRoute,
+	}))
+	if err != nil {
+		return fmt.Errorf("configure the GitHub provider: %w", err)
+	}
+	configurable, err := coordinator.New(coordinator.Config{
+		Repositories: database.CoordinatorRepositories(), Policies: rolePolicies, Roles: roleCatalog,
+		Provider: integration,
+		Sessions: database.CoordinatorSessions(profiles[0]),
+		Turns:    database.TurnRequests(), Results: database.ResultDeliveries(), Route: coordinator.ResultRoute,
 		Gateway: toolGateway, Operator: operatorInstructions,
 		StepBudget: settings.AgentMaxSteps, PathEnvironmentAllowlist: settings.AgentPathEnvironmentAllowlist,
 		InfrastructureRetryLimit: settings.InfrastructureRetryLimit,
 		Retention:                database.CoordinatorRetention(), ParticipantRetention: settings.ParticipantRetentionDuration,
 		RemoteBase: remoteBase, Now: time.Now, Logger: logger,
-	}))
+	})
 	if err != nil {
 		return fmt.Errorf("configure the configurable coordinator: %w", err)
 	}
 	executions := store.CoordinatorExecutions{Coordinator: configurable}
-	webhookProcessor, err := githubServices.processor(configurable)
+	webhookProcessor, err := githubServices.processor(integration.Intake(configurable))
 	if err != nil {
 		return err
 	}
@@ -659,9 +667,9 @@ func configureGitHub(settings config.Config, database *store.Store, logger *slog
 	}
 	processor := func(consumer webhook.Coordinator) (*webhook.Processor, error) {
 		collaboration := &webhook.IssueCollaboration{Store: database.CoordinatorRepositories().Collaboration, API: api, Credentials: collaborationCredentials}
-		// The configurable coordinator decides which trigger commands are
-		// its own; any other /omnigrex command gets the collaboration
-		// feedback.
+		// The GitHub provider's intake decides, through the configurable
+		// coordinator, which trigger commands are its own; any other
+		// /omnigrex command gets the collaboration feedback.
 		if triggers, ok := consumer.(webhook.TriggerCommands); ok {
 			collaboration.Triggers = triggers
 		}
@@ -689,11 +697,11 @@ func configureGitHub(settings config.Config, database *store.Store, logger *slog
 }
 
 // withAppLogins returns config with the bot logins of the Omnigrex Apps
-// that the configurable coordinator takes: Apps, the logins of both Apps,
-// whose events never trigger; DeveloperLogin, the Developer App's; and
+// that the GitHub provider takes: Apps, the logins of both Apps, whose
+// events never trigger; DeveloperLogin, the Developer App's; and
 // ReviewerLogin, the Reviewer App's; each resolved from that App's own
 // identity.
-func (github *configuredGitHub) withAppLogins(config coordinator.Config) coordinator.Config {
+func (github *configuredGitHub) withAppLogins(config githubprovider.Config) githubprovider.Config {
 	config.Apps = appLogins{github.developer, github.reviewer}.resolve
 	config.DeveloperLogin = github.developer.resolve
 	config.ReviewerLogin = github.reviewer.resolve
