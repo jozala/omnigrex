@@ -67,6 +67,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/role"
 )
 
@@ -175,8 +176,8 @@ func TestParseReadsTheReviewLoop(t *testing.T) {
 		t.Errorf("Activated(fix.published) = %q, %t, want review", activated.Name(), found)
 	}
 	wantExhausted := []definition.Action{
-		{Kind: definition.ActionLabelAdd, Value: "work:review-limit"},
-		{Kind: definition.ActionComment, Value: "The review loop reached its limit."},
+		{Kind: githubprovider.ActionLabelAdd, Value: "work:review-limit"},
+		{Kind: githubprovider.ActionComment, Value: "The review loop reached its limit."},
 	}
 	if got := fix.OnLimitExhausted(); !slices.Equal(got, wantExhausted) {
 		t.Errorf("review_fix on_limit_exhausted = %+v, want %+v", got, wantExhausted)
@@ -185,8 +186,8 @@ func TestParseReadsTheReviewLoop(t *testing.T) {
 		t.Errorf("review on_limit_exhausted = %+v, want none", got)
 	}
 	wantHandoff := []definition.Action{
-		{Kind: definition.ActionLabelAdd, Value: "work:needs-attention"},
-		{Kind: definition.ActionComment, Value: "A human needs to take over."},
+		{Kind: githubprovider.ActionLabelAdd, Value: "work:needs-attention"},
+		{Kind: githubprovider.ActionComment, Value: "A human needs to take over."},
 	}
 	if got := parsed.OnHandoff(); !slices.Equal(got, wantHandoff) {
 		t.Errorf("on_handoff = %+v, want %+v", got, wantHandoff)
@@ -194,7 +195,7 @@ func TestParseReadsTheReviewLoop(t *testing.T) {
 	if got := mustParse(t, definitionX, walkingSkeleton).OnHandoff(); got != nil {
 		t.Errorf("the walking skeleton's on_handoff = %+v, want none", got)
 	}
-	labels := parsed.Labels()
+	labels := githubprovider.Labels(parsed)
 	for _, label := range []string{"work:needs-attention", "work:review-limit"} {
 		if !slices.Contains(labels, label) {
 			t.Errorf("Labels() = %q, want the hook label %s", labels, label)

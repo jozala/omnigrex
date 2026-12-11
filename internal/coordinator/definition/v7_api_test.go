@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 )
 
 func TestParseReadsTheV7Constructs(t *testing.T) {
@@ -32,35 +33,35 @@ func TestParseReadsTheV7Constructs(t *testing.T) {
 		t.Errorf("review outcomes = %+v, want %+v", got, wantReview)
 	}
 	wantPublished := []definition.Action{
-		{Kind: definition.ActionLabelAdd, Value: "work:published", IgnoreFailure: true},
+		{Kind: githubprovider.ActionLabelAdd, Value: "work:published", IgnoreFailure: true},
 		{Kind: definition.ActionEvent, Value: "proposal.published"},
 	}
 	if got := development.OutcomeActions("published"); !slices.Equal(got, wantPublished) {
 		t.Errorf("published actions = %+v, want %+v", got, wantPublished)
 	}
-	if got := development.OnStart(); !slices.Equal(got, []definition.Action{{Kind: definition.ActionLabelAdd, Value: "work:started"}}) {
+	if got := development.OnStart(); !slices.Equal(got, []definition.Action{{Kind: githubprovider.ActionLabelAdd, Value: "work:started"}}) {
 		t.Errorf("on_start = %+v, want work:started with ignore_failure: false read as not ignored", got)
 	}
-	if got := development.OutcomeActions("blocked"); !slices.Equal(got, []definition.Action{{Kind: definition.ActionLabelAdd, Value: "work:blocked"}}) {
+	if got := development.OutcomeActions("blocked"); !slices.Equal(got, []definition.Action{{Kind: githubprovider.ActionLabelAdd, Value: "work:blocked"}}) {
 		t.Errorf("blocked actions = %+v, want the work:blocked label", got)
 	}
-	if got := review.OutcomeActions("reviewed"); !slices.Equal(got, []definition.Action{{Kind: definition.ActionComment, Value: "The review is done."}}) {
+	if got := review.OutcomeActions("reviewed"); !slices.Equal(got, []definition.Action{{Kind: githubprovider.ActionComment, Value: "The review is done."}}) {
 		t.Errorf("reviewed actions = %+v, want the comment", got)
 	}
 	wantCancel := []definition.Action{
-		{Kind: definition.ActionLabelAdd, Value: "work:cancelled"},
-		{Kind: definition.ActionComment, Value: "The Issue was closed; Omnigrex stopped its work.", IgnoreFailure: true},
+		{Kind: githubprovider.ActionLabelAdd, Value: "work:cancelled"},
+		{Kind: githubprovider.ActionComment, Value: "The Issue was closed; Omnigrex stopped its work.", IgnoreFailure: true},
 	}
 	if got := parsed.OnCancel(); !slices.Equal(got, wantCancel) {
 		t.Errorf("on_cancel = %+v, want %+v", got, wantCancel)
 	}
-	if got := parsed.OnHandoff(); !slices.Equal(got, []definition.Action{{Kind: definition.ActionComment, Value: "A human needs to take over.", IgnoreFailure: true}}) {
+	if got := parsed.OnHandoff(); !slices.Equal(got, []definition.Action{{Kind: githubprovider.ActionComment, Value: "A human needs to take over.", IgnoreFailure: true}}) {
 		t.Errorf("on_handoff = %+v, want its comment with ignore_failure", got)
 	}
 	if got := mustParse(t, definitionX, walkingSkeleton).OnCancel(); got != nil {
 		t.Errorf("the walking skeleton's on_cancel = %+v, want none", got)
 	}
-	labels := parsed.Labels()
+	labels := githubprovider.Labels(parsed)
 	for _, label := range []string{"work:cancelled", "work:blocked", "work:published", "work:started"} {
 		if !slices.Contains(labels, label) {
 			t.Errorf("Labels() = %q, want the action label %s", labels, label)

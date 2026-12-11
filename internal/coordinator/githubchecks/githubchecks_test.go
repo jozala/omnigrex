@@ -54,7 +54,7 @@ package githubchecks_test
 //	}
 //	const MaxFailingChecks = 8
 //	const MaxValueRunes = 120
-//	func Evaluate(selection definition.CheckSelection, evidence Evidence, window Window, now time.Time) Evaluation
+//	func Evaluate(selection githubprovider.CheckSelection, evidence Evidence, window Window, now time.Time) Evaluation
 //
 //	// PollInterval is the delay between two reads of the checks (legacy
 //	// 15s); NextPoll is when the next read is due, never after deadline.
@@ -68,14 +68,14 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/githubchecks"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 )
 
 var (
 	epoch    = time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
-	required = definition.CheckSelection{Required: true}
+	required = githubprovider.CheckSelection{Required: true}
 )
 
 func window(deadline time.Duration) githubchecks.Window {
@@ -215,7 +215,7 @@ func TestEvaluateAnchorsTheGraceOnTheEvaluatedHead(t *testing.T) {
 // selector narrows the result to its source and App, and the verified test
 // merge is observed too.
 func TestEvaluateExplicitSourcesAndTestMerge(t *testing.T) {
-	explicit := definition.CheckSelection{Checks: []definition.CheckSelector{{Name: "build", Source: "check", AppID: 7}}}
+	explicit := githubprovider.CheckSelection{Checks: []githubprovider.CheckSelector{{Name: "build", Source: "check", AppID: 7}}}
 	// An explicit selection needs no discovery of the required checks.
 	inventory := githubapi.CIInventory{Availability: githubapi.CIUnavailable}
 	mapping := githubapi.CITargetMapping{State: "verified", ReviewedHead: "head", TestMergeSHA: "merge", BaseSHA: "base"}
@@ -236,8 +236,8 @@ func TestEvaluateExplicitSourcesAndTestMerge(t *testing.T) {
 // selected are ignored).
 func TestEvaluateIgnoresChecksNotSelected(t *testing.T) {
 	mapping := githubapi.CITargetMapping{State: "head_only", ReviewedHead: "head"}
-	for name, selection := range map[string]definition.CheckSelection{
-		"explicit": {Checks: []definition.CheckSelector{{Name: "build"}}},
+	for name, selection := range map[string]githubprovider.CheckSelection{
+		"explicit": {Checks: []githubprovider.CheckSelector{{Name: "build"}}},
 		"required": required,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -257,11 +257,11 @@ func TestEvaluateIgnoresChecksNotSelected(t *testing.T) {
 		Checks:   []githubapi.CheckRun{check(1, "build", 8, "completed", "failure")},
 		Statuses: []githubapi.CommitStatus{{ID: 2, Context: "build", State: "success"}},
 	}
-	for name, selector := range map[string]definition.CheckSelector{
+	for name, selector := range map[string]githubprovider.CheckSelector{
 		"a status selector":   {Name: "build", Source: "status"},
 		"another App's check": {Name: "build", Source: "check", AppID: 7},
 	} {
-		selection := definition.CheckSelection{Checks: []definition.CheckSelector{selector}}
+		selection := githubprovider.CheckSelection{Checks: []githubprovider.CheckSelector{selector}}
 		got := githubchecks.Evaluate(selection, evidence(githubapi.CIInventory{}, mapping, observed), window(time.Hour), epoch)
 		want := githubchecks.Passed
 		if selector.AppID == 7 {
@@ -277,7 +277,7 @@ func TestEvaluateIgnoresChecksNotSelected(t *testing.T) {
 // which times the evaluation out: an explicit selection has no
 // registration grace.
 func TestEvaluateWaitsForAnExplicitCheckUntilTheDeadline(t *testing.T) {
-	explicit := definition.CheckSelection{Checks: []definition.CheckSelector{{Name: "build"}}}
+	explicit := githubprovider.CheckSelection{Checks: []githubprovider.CheckSelector{{Name: "build"}}}
 	mapping := githubapi.CITargetMapping{State: "head_only", ReviewedHead: "head"}
 	observed := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "head"}
 	if got := githubchecks.Evaluate(explicit, evidence(githubapi.CIInventory{}, mapping, observed), window(time.Hour), epoch.Add(59*time.Minute)); got.Verdict != githubchecks.Waiting {
@@ -362,22 +362,22 @@ func TestEvaluateEstablishedFailureWithPartialDiscovery(t *testing.T) {
 // and cut to 120 runes. Links are kept only as https URLs.
 func TestEvaluateBoundsAndSanitizesTheFailingChecks(t *testing.T) {
 	var checks []githubapi.CheckRun
-	var selectors []definition.CheckSelector
+	var selectors []githubprovider.CheckSelector
 	for id := int64(1); id <= 12; id++ {
 		name := fmt.Sprintf("check-%02d", id)
 		run := check(id, name, 7, "completed", "failure")
 		run.HTMLURL = fmt.Sprintf("https://github.test/acme/widgets/runs/%d", id)
 		checks = append(checks, run)
-		selectors = append(selectors, definition.CheckSelector{Name: name})
+		selectors = append(selectors, githubprovider.CheckSelector{Name: name})
 	}
 	hostile := "build `rm -rf` <script>@here [x]\x00\x1b" + strings.Repeat("é", 200)
 	hostileRun := check(13, hostile, 7, "completed", "action_required")
 	hostileRun.HTMLURL = "javascript:alert(1)"
 	checks = append([]githubapi.CheckRun{hostileRun}, checks...)
-	selectors = append([]definition.CheckSelector{{Name: hostile}}, selectors...)
+	selectors = append([]githubprovider.CheckSelector{{Name: hostile}}, selectors...)
 	observed := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "head", Checks: checks}
 	mapping := githubapi.CITargetMapping{State: "head_only", ReviewedHead: "head"}
-	got := githubchecks.Evaluate(definition.CheckSelection{Checks: selectors}, evidence(githubapi.CIInventory{}, mapping, observed), window(time.Hour), epoch)
+	got := githubchecks.Evaluate(githubprovider.CheckSelection{Checks: selectors}, evidence(githubapi.CIInventory{}, mapping, observed), window(time.Hour), epoch)
 	if got.Verdict != githubchecks.Failed {
 		t.Fatalf("Evaluate() = %+v, want Failed", got)
 	}
@@ -434,9 +434,9 @@ func TestNextPollFollowsThePollIntervalUntilTheDeadline(t *testing.T) {
 // Unavailable evidence never passes.
 func TestEvaluateASelectorWithoutASourceWaitsForBothSources(t *testing.T) {
 	mapping := githubapi.CITargetMapping{State: "head_only", ReviewedHead: "head"}
-	anySource := definition.CheckSelection{Checks: []definition.CheckSelector{{Name: "build"}}}
-	checkRuns := definition.CheckSelection{Checks: []definition.CheckSelector{{Name: "build", Source: definition.CheckSourceRun}}}
-	statuses := definition.CheckSelection{Checks: []definition.CheckSelector{{Name: "build", Source: definition.CheckSourceStatus}}}
+	anySource := githubprovider.CheckSelection{Checks: []githubprovider.CheckSelector{{Name: "build"}}}
+	checkRuns := githubprovider.CheckSelection{Checks: []githubprovider.CheckSelector{{Name: "build", Source: githubprovider.CheckSourceRun}}}
+	statuses := githubprovider.CheckSelection{Checks: []githubprovider.CheckSelector{{Name: "build", Source: githubprovider.CheckSourceStatus}}}
 	unreadStatuses := githubapi.CIObservation{
 		Availability: githubapi.CIPartial, HeadSHA: "head", Checks: []githubapi.CheckRun{check(1, "build", 7, "completed", "success")},
 		Failures: []githubapi.CIEvidenceFailure{{Operation: "statuses", Code: "transient"}},
@@ -447,7 +447,7 @@ func TestEvaluateASelectorWithoutASourceWaitsForBothSources(t *testing.T) {
 	}
 	for _, test := range []struct {
 		name      string
-		selection definition.CheckSelection
+		selection githubprovider.CheckSelection
 		observed  githubapi.CIObservation
 		want      githubchecks.Verdict
 	}{
@@ -473,7 +473,7 @@ func TestEvaluateASelectorWithoutASourceWaitsForBothSources(t *testing.T) {
 // nor pass it.
 func TestEvaluateASelectorOfAnAppIgnoresCommitStatuses(t *testing.T) {
 	mapping := githubapi.CITargetMapping{State: "head_only", ReviewedHead: "head"}
-	app := definition.CheckSelection{Checks: []definition.CheckSelector{{Name: "build", AppID: 7}}}
+	app := githubprovider.CheckSelection{Checks: []githubprovider.CheckSelector{{Name: "build", AppID: 7}}}
 	failingStatus := githubapi.CommitStatus{ID: 2, Context: "build", State: "failure"}
 	passingStatus := githubapi.CommitStatus{ID: 3, Context: "build", State: "success"}
 	withRun := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "head",
@@ -497,7 +497,7 @@ func TestEvaluateASelectorOfAnAppIgnoresCommitStatuses(t *testing.T) {
 // an http link, which a check producer controls, is dropped.
 func TestEvaluateReportsOnlyHTTPSLinks(t *testing.T) {
 	mapping := githubapi.CITargetMapping{State: "head_only", ReviewedHead: "head"}
-	explicit := definition.CheckSelection{Checks: []definition.CheckSelector{{Name: "build"}, {Name: "lint"}}}
+	explicit := githubprovider.CheckSelection{Checks: []githubprovider.CheckSelector{{Name: "build"}, {Name: "lint"}}}
 	plain := check(1, "build", 7, "completed", "failure")
 	plain.HTMLURL = "http://ci.example/runs/1"
 	secure := check(2, "lint", 7, "completed", "failure")
@@ -516,18 +516,18 @@ func TestEvaluateReportsOnlyHTTPSLinks(t *testing.T) {
 // check that failed on the head and on the test merge counts once toward
 // MaxFailingChecks and toward Omitted.
 func TestEvaluateCountsAFailingCheckOncePerCheck(t *testing.T) {
-	var selectors []definition.CheckSelector
+	var selectors []githubprovider.CheckSelector
 	var headChecks, mergeChecks []githubapi.CheckRun
 	for id := int64(1); id <= 9; id++ {
 		name := fmt.Sprintf("check-%02d", id)
-		selectors = append(selectors, definition.CheckSelector{Name: name})
+		selectors = append(selectors, githubprovider.CheckSelector{Name: name})
 		headChecks = append(headChecks, check(id, name, 7, "completed", "failure"))
 		mergeChecks = append(mergeChecks, check(100+id, name, 7, "completed", "failure"))
 	}
 	mapping := githubapi.CITargetMapping{State: "verified", ReviewedHead: "head", TestMergeSHA: "merge", BaseSHA: "base"}
 	head := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "head", Checks: headChecks}
 	merge := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "merge", Checks: mergeChecks}
-	got := githubchecks.Evaluate(definition.CheckSelection{Checks: selectors}, evidence(githubapi.CIInventory{}, mapping, head, merge), window(time.Hour), epoch)
+	got := githubchecks.Evaluate(githubprovider.CheckSelection{Checks: selectors}, evidence(githubapi.CIInventory{}, mapping, head, merge), window(time.Hour), epoch)
 	names := map[string]bool{}
 	for _, failing := range got.Failing {
 		names[failing.Name] = true
@@ -536,7 +536,7 @@ func TestEvaluateCountsAFailingCheckOncePerCheck(t *testing.T) {
 		t.Fatalf("Evaluate() of 9 checks failing on the head and the test merge = %+v (%d checks), want 8 failing checks reported and 1 omitted", got, len(names))
 	}
 
-	one := definition.CheckSelection{Checks: selectors[:1]}
+	one := githubprovider.CheckSelection{Checks: selectors[:1]}
 	got = githubchecks.Evaluate(one, evidence(githubapi.CIInventory{}, mapping, head, merge), window(time.Hour), epoch)
 	if got.Verdict != githubchecks.Failed || len(got.Failing) == 0 || got.Omitted != 0 {
 		t.Errorf("Evaluate() of one check failing on the head and the test merge = %+v, want it reported and none omitted", got)
