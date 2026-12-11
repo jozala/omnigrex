@@ -198,6 +198,10 @@ These records do not stop Workflows, change Agent Turn outcomes, or automaticall
 ## Dashboards and alerts
 
 Use the [application observability contract](../observability/application.md) for instrument names, queue eligibility, semantics, series budget, dashboard/alert requirements, and pending live verification.
+The configurable coordinator exports `omnigrex.coordinator.attempts`, the latest Attempt of each Work Item by state, and `omnigrex.coordinator.handoffs`, its Human Handoffs by cause and Role.
+Watch the `HUMAN_HANDOFF` Attempts and the Human Handoff rate for work that waits for a human; the warning `a Work Item moved to Human Handoff; no Stage runs until a human resumes it` names the Work Item, which no metric attribute does.
+The `coordinator_results` and `coordinator_effects` pending categories show the coordinator's backlog of Turn results and effects.
+A dashboard or alert built on the legacy coordinator's series needs the replacements of the [legacy series mapping](../observability/application.md#legacy-coordinator-series).
 Its application series target is bounded; inspect actual backend translation and metadata before accepting a deployment.
 Configure log/trace navigation, no-data behavior, thresholds, and notifications in the deployment's own records.
 Application instrumentation tests do not establish successful live collector delivery or alert behavior.
