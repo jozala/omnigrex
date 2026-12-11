@@ -70,8 +70,8 @@ func (provider *Integration) Evaluate(ctx context.Context, request integration.E
 			Cause: repository.HandoffChecksUnreadable, Detail: fmt.Sprintf("The Definition snapshot of the Attempt has no github_checks Stage %s.", request.Stage),
 		}}
 	}
-	if request.Unread != "" {
-		return decide(stage, request, unread(request, request.Unread), request.State)
+	if request.Unread != 0 {
+		return decide(stage, request, unread(request, unreadRead(request.Unread)), request.State)
 	}
 	read, failure := provider.readChecks(ctx, request, stage)
 	state := request.State
@@ -193,7 +193,7 @@ func (provider *Integration) readChecks(ctx context.Context, request integration
 		evidence.Observations = append(evidence.Observations,
 			github.ObserveCI(ctx, credential, target.Owner, target.Name, evidence.Mapping.TestMergeSHA, target.ID))
 	}
-	window := Window{Started: read.started, Deadline: request.Deadline}
+	window := Window{Started: read.started, Deadline: request.Deadline, Grace: Grace(stage)}
 	read.state, read.headRead = state, true
 	read.evaluation = Evaluate(selection, evidence, window, request.Now())
 	read.unavailable = unavailableEvidence(selection, association.BaseRef, evidence)
@@ -221,6 +221,15 @@ func unread(request integration.EvaluationRequest, what string) checksRead {
 		read.evaluation.Verdict = TimedOut
 	}
 	return read
+}
+
+// unreadRead names, in the provider's words, what the core could not read
+// for a poll (integration.EvaluationRequest.Unread).
+func unreadRead(reason integration.Unread) string {
+	if reason == integration.UnreadDefinitionSnapshot {
+		return "the Definition snapshot of the Attempt"
+	}
+	return "the checks"
 }
 
 // unavailableEvidence names the evidence of a read that GitHub did not

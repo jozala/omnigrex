@@ -308,14 +308,26 @@ type EvaluationRequest struct {
 	Head              string
 	Started, Deadline time.Time
 	State             json.RawMessage
-	// Unread, if set, names what the core could not read for this poll,
-	// such as the Attempt's Definition snapshot, or the checks when the
-	// poll's claim ended before it could read them: the provider reads
-	// nothing, and the activation waits for its next poll, or times out at
-	// its deadline, naming it.
-	Unread string
+	// Unread, if set, is what the core could not read for this poll: the
+	// provider reads nothing, and the activation waits for its next poll,
+	// or times out at its deadline, which the provider reports naming it.
+	Unread Unread
 	Now    func() time.Time
 }
+
+// Unread is what the core could not read for a poll of an evaluated Stage
+// (EvaluationRequest.Unread), which its provider names in its own words;
+// the zero value is a poll that read everything it needed.
+type Unread int
+
+const (
+	// UnreadChecks is a poll whose claim ended before the provider read
+	// the checks.
+	UnreadChecks Unread = iota + 1
+	// UnreadDefinitionSnapshot is a poll that could not read the
+	// Attempt's Definition snapshot.
+	UnreadDefinitionSnapshot
+)
 
 // Evaluation is the provider's evaluation of an activation, which is not
 // yet decided, decides one of the Stage's outcomes, or hands the Attempt

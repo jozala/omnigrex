@@ -225,11 +225,9 @@ These nested/overlapping durations are not additive.
 
 Execution traces and correlated completion logs include the Turn's original Profile source commit and retained source SHA-256, exact Participant Runtime Profile name/version/content hash/image, Role, Stage, and purpose.
 The original source hash is **not** recalculated from decoded snapshot JSON.
-The launch materializer adds `composed_guidance_sha256` for the guidance it composes for each launch, and Pi preparation adds `configured_model` and `configured_thinking`; successful existing model validation adds `effective_model` and allowlisted `effective_thinking` without an extra runtime request.
+Pi preparation adds `configured_model` and `configured_thinking`; successful existing model validation adds `effective_model` and allowlisted `effective_thinking` without an extra runtime request.
 Prompt processing also records the retained configured step-budget value when available, not as a metric label.
 Runtime launch adds backend family, configured memory bytes and PID limit; these are configuration, not observed usage or proof of enforced effective resources.
-The composed fingerprint covers exactly the bytes produced by `agentinstructions.Operator.Compose`: platform/Stage/purpose/operator/Profile guidance.
-It excludes the full Pi-rendered system prompt, repository AGENTS.md files (read explicitly through tools), skill bodies, and later instruction-bearing reads.
 There is no instruction-read manifest, payload inspection, historical instruction authority, or hash of credential-bearing launch configuration.
 These allowlisted fields and identities belong only in correlated traces/logs, never metric or Loki stream labels.
 The existing typed failure diagnostics from decision 0046 remain unchanged.

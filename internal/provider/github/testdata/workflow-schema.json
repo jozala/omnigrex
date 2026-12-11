@@ -350,6 +350,12 @@
           ],
           "type": "object"
         },
+        "registration_grace": {
+          "description": "With checks: required, how long after the evaluation of a Change Proposal head starts the Stage waits for the base branch's required checks to appear before it passes a base branch that requires none, shorter than the deadline in whole seconds, such as 3m; 1m without it.",
+          "minLength": 2,
+          "pattern": "^([0-9]+h)?([0-9]+m)?([0-9]+s)?$",
+          "type": "string"
+        },
         "status_label": {
           "description": "The label that shows the Stage on the Issue while its activation is active (Q19).",
           "maxLength": 50,

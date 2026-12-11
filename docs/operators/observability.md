@@ -214,7 +214,7 @@ Delivery is best-effort live telemetry, not a historical usage ledger.
 
 Use the [extended application contract](../observability/application.md#prompt-tool-and-storage-observations) for prompt-call boundaries, safe provenance, fixed tool layers, units, storage distributions, and the revised 2050-series target.
 `caller_return` prompt samples do not confirm that guest execution stopped; `agent_turn.execute` still includes launch and finalization.
-Search correlated execution/launch completion logs for original Profile source identity, composed-guidance fingerprint, exact Runtime Profile/image, and configured versus effective model fields; do not promote these to stream/metric labels.
+Search correlated execution/launch completion logs for original Profile source identity, exact Runtime Profile/image, and configured versus effective model fields; do not promote these to stream/metric labels.
 
 Mounted-tree samples run in the existing background cache monitor cadence, including idle retained Participants, using configured orchestrator-visible workspace, runtime-state and mise roots on both supported backends.
 No environment is created and no permission repair or cleanup is performed for collection.
