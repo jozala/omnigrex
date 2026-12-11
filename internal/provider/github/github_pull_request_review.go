@@ -1,4 +1,6 @@
-package definition
+package github
+
+import "github.com/jozala/omnigrex/internal/coordinator/definition"
 
 // TriggerReview activates its Stage when an actor submits a native review
 // in the trigger's state on the Work Item's Change Proposal (plan section
@@ -15,15 +17,15 @@ const (
 // The review's commit is the request's revision, so the trigger provides
 // the change_proposal input at it (Q17).
 func init() {
-	registerTriggerKind(triggerKind{
-		name: TriggerReview,
-		value: func() map[string]any {
+	definition.RegisterTriggerKind(definition.TriggerKind{
+		Name: TriggerReview,
+		Value: func() map[string]any {
 			return map[string]any{
 				"description": "The review state whose submission on the Change Proposal activates the Stage.",
 				"type":        "string", "enum": []any{ReviewStateApproved, ReviewStateChangesRequested},
 			}
 		},
-		human:                  true,
-		providesChangeProposal: true,
+		Human:                  true,
+		ProvidesChangeProposal: true,
 	})
 }

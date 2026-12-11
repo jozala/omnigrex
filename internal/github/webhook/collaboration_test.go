@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 )
 
@@ -22,10 +23,10 @@ type collaborationFixture struct {
 	posts                            int
 }
 
-func (f *collaborationFixture) FindCollaborationWorkItem(context.Context, int64, int64, int64) (string, error) {
+func (f *collaborationFixture) FindCollaborationWorkItem(context.Context, repository.CollaborationChannel) (string, error) {
 	return "11111111-1111-4111-8111-111111111111", nil
 }
-func (f *collaborationFixture) AdmitHumanInput(_ context.Context, in HumanInput) (collaboration.Receipt, error) {
+func (f *collaborationFixture) AdmitHumanInput(_ context.Context, in collaboration.HumanInput) (collaboration.Receipt, error) {
 	f.calls++
 	id := fmt.Sprintf("A00000000-0000-4000-8000-%012d", f.calls)
 	return f.state.Accept(id, in.Command, collaboration.Admission{Active: f.active, ParticipantID: "developer", Actor: in.Actor, Source: in.Source, At: in.At}), nil

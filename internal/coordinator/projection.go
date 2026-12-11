@@ -8,6 +8,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 )
 
 // runProjection claims the Work Item's projection job if it is due, runs
@@ -150,7 +151,7 @@ func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item reposi
 	completed, handoff := attempt.CompletedLabel, attempt.HandoffLabel
 	managed := append(labelNames(restored.StatusLabels()), githubsettings.WaitingLabel, completed, handoff)
 	earlier := coordinator.earlierProjectedLabels(ctx, item.Attempts[:len(item.Attempts)-1])
-	named := labelNames(restored.Labels())
+	named := labelNames(githubprovider.Labels(restored))
 	for _, label := range earlier {
 		_, current := managed.find(label)
 		_, other := named.find(label)

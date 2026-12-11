@@ -10,10 +10,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
@@ -354,11 +354,11 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 	}
 	issue := issueOf{coordinator: coordinator, credential: credential, reference: reference}
 	switch effect.Kind {
-	case definition.ActionLabelAdd:
+	case githubprovider.ActionLabelAdd:
 		return issue.addLabel(ctx, effect.Value)
-	case definition.ActionLabelRemove:
+	case githubprovider.ActionLabelRemove:
 		return issue.removeLabel(ctx, effect.Value)
-	case definition.ActionComment:
+	case githubprovider.ActionComment:
 		return issue.comment(ctx, item.ID, effect.ID, effect.Value)
 	case effectSubmitTurn:
 		return coordinator.submit(ctx, credential, item, effect)

@@ -16,7 +16,6 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
-	"github.com/jozala/omnigrex/internal/github/webhook"
 )
 
 // storeWaiting stores the declaration needs_input of the Work Item's one
@@ -143,10 +142,10 @@ func TestCoordinatorAnsweredExcludesAClosedWait(t *testing.T) {
 	repositories := database.CoordinatorRepositories()
 	ctx := t.Context()
 	waiting := storeWaiting(t, repositories, clarifyingWorkItem(t, repositories))
-	if err := repositories.Collaboration.Open(ctx, waiting.ID, repository.CollaborationIssue{RepositoryID: 9123, IssueID: 1001, IssueNumber: 1}); err != nil {
+	if err := repositories.Collaboration.Open(ctx, waiting.ID, repository.CollaborationChannel{Provider: "conformance", ID: "projects/7/threads/1"}); err != nil {
 		t.Fatalf("Open() error = %v", err)
 	}
-	receipt, err := repositories.Collaboration.AdmitHumanInput(ctx, webhook.HumanInput{
+	receipt, err := repositories.Collaboration.AdmitHumanInput(ctx, collaboration.HumanInput{
 		WorkItemID: waiting.ID, Command: collaboration.Command{Kind: "steer", Body: "Use English."}, At: time.Now(),
 		Actor: collaboration.Actor{ID: "alice", Name: "alice"}, Source: collaboration.Source{Channel: "github_issue_comment", ID: "4001"},
 	})

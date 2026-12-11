@@ -15,6 +15,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/github/webhook"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/stepbudget"
 )
 
@@ -302,7 +303,7 @@ func projectedLabelConflict(set definition.Set, settings githubsettings.Settings
 	projected := map[string]string{settings.CompletedLabel: "COMPLETED", settings.HumanHandoffLabel: "Human Handoff"}
 	for _, name := range set.Names() {
 		loaded, _ := set.Definition(name)
-		for _, label := range loaded.Labels() {
+		for _, label := range githubprovider.Labels(loaded) {
 			for _, own := range settings.Labels() {
 				if githubsettings.SameLabel(label, own) {
 					return fmt.Sprintf("the Workflow `%s` names the label `%s`, which is the %s label `%s` of %s.", name, label, projected[own], own, githubsettings.Path), true

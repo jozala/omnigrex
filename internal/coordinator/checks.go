@@ -13,11 +13,8 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/githubchecks"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 )
-
-// stageKindChecks is the Stage kind whose activations the coordinator
-// decides from its own read of the Change Proposal's checks (Q10).
-const stageKindChecks = "github_checks"
 
 // checksOperation is the operation that records the outcome the coordinator
 // decided for a github_checks activation.
@@ -138,7 +135,7 @@ func (coordinator *Coordinator) readChecks(ctx context.Context, item repository.
 		return checksRead{}, unavailableRead{read: "the Definition snapshot of the Attempt", err: err}
 	}
 	stage, found := restored.Stage(activation.Stage)
-	if !found || stage.Kind() != stageKindChecks {
+	if !found || stage.Kind() != githubprovider.StageKindChecks {
 		return handedOff(checks, repository.HandoffChecksUnreadable,
 			fmt.Sprintf("The Definition snapshot of the Attempt has no github_checks Stage %s.", activation.Stage)), nil
 	}
@@ -178,7 +175,7 @@ func (coordinator *Coordinator) readChecks(ctx context.Context, item repository.
 		checks.Head, checks.Started = head, restartedAt(now, checks.Deadline)
 		checks.BaseSHA, checks.TestMerge = "", ""
 	}
-	selection := stage.Checks()
+	selection := githubprovider.Checks(stage)
 	var evidence githubchecks.Evidence
 	if selection.Required {
 		if checks.RequiredFrozen {
@@ -226,13 +223,13 @@ func (failure unavailableRead) Unwrap() error { return failure.err }
 // fully serve: the required checks of the base branch, the test merge
 // mapping, and the check runs or commit statuses of a commit, only of a
 // source that the selection reads.
-func unavailableEvidence(selection definition.CheckSelection, baseRef string, evidence githubchecks.Evidence) []string {
+func unavailableEvidence(selection githubprovider.CheckSelection, baseRef string, evidence githubchecks.Evidence) []string {
 	read := map[string]bool{"repository": true, "checks": selection.Required, "statuses": selection.Required}
 	for _, selector := range selection.Checks {
 		switch githubchecks.SelectedSource(selector) {
-		case definition.CheckSourceRun:
+		case githubprovider.CheckSourceRun:
 			read["checks"] = true
-		case definition.CheckSourceStatus:
+		case githubprovider.CheckSourceStatus:
 			read["statuses"] = true
 		default:
 			read["checks"], read["statuses"] = true, true
@@ -388,9 +385,9 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 		case verdict == githubchecks.Waiting:
 			checks.NextPoll = githubchecks.NextPoll(now, checks.Deadline)
 		case !defined:
-			detail := fmt.Sprintf("The selected checks did not finish within %s.", stage.Deadline())
+			detail := fmt.Sprintf("The selected checks did not finish within %s.", githubprovider.Deadline(stage))
 			if len(read.unavailable) > 0 {
-				detail = fmt.Sprintf("The selected checks could not be read within %s: %s.", stage.Deadline(), unavailableReads(read.unavailable))
+				detail = fmt.Sprintf("The selected checks could not be read within %s: %s.", githubprovider.Deadline(stage), unavailableReads(read.unavailable))
 			}
 			engine.handOff(repository.Handoff{Cause: repository.HandoffChecksTimedOut, Activation: activation.ID, Detail: detail}, nil)
 		default:
@@ -448,10 +445,10 @@ func checksSummary(stage definition.Stage, head string, read checksRead) string 
 		return fmt.Sprintf("The selected checks passed on %s, some as neutral or skipped, or the base branch requires none.", head)
 	case githubchecks.TimedOut:
 		if len(read.unavailable) > 0 {
-			return bounded(fmt.Sprintf("The selected checks could not be read within %s on %s: %s.", stage.Deadline(), head, unavailableReads(read.unavailable)),
+			return bounded(fmt.Sprintf("The selected checks could not be read within %s on %s: %s.", githubprovider.Deadline(stage), head, unavailableReads(read.unavailable)),
 				completestage.MaxSummaryLength)
 		}
-		return fmt.Sprintf("The selected checks did not finish within %s on %s.", stage.Deadline(), head)
+		return fmt.Sprintf("The selected checks did not finish within %s on %s.", githubprovider.Deadline(stage), head)
 	}
 	var summary strings.Builder
 	fmt.Fprintf(&summary, "Selected checks failed on %s.", head)

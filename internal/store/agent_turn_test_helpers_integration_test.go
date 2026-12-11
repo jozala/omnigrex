@@ -13,6 +13,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	"github.com/jozala/omnigrex/internal/provider/github/identity"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
@@ -222,10 +224,26 @@ type fixturePullRequest struct {
 	BaseRef, BaseSHA, HeadRef, HeadSHA             string
 }
 
+// fixtureIssue is the Issue that a fixture owner's collaboration is bound
+// to.
+type fixtureIssue struct {
+	RepositoryID, IssueID, IssueNumber int64
+}
+
+// channel is the Issue's collaboration channel, as the GitHub provider binds
+// it. A fixture Issue always has positive identities.
+func (issue fixtureIssue) channel() repository.CollaborationChannel {
+	channel, err := identity.IssueChannel(issue.RepositoryID, issue.IssueID)
+	if err != nil {
+		panic(err)
+	}
+	return channel
+}
+
 // fixtureWorkItemIssue is the Issue that a fixture owner's collaboration is
 // bound to; identities derive from number so that owners stay distinct.
-func fixtureWorkItemIssue(number int) store.WorkItemIssue {
-	return store.WorkItemIssue{RepositoryID: int64(number), IssueID: int64(number*10 + 1), IssueNumber: int64(number)}
+func fixtureWorkItemIssue(number int) fixtureIssue {
+	return fixtureIssue{RepositoryID: int64(number), IssueID: int64(number*10 + 1), IssueNumber: int64(number)}
 }
 
 // openCollaborationTurn provisions an owner with an open Work Item
@@ -239,7 +257,7 @@ func openCollaborationTurn(t *testing.T, database *store.Store, pool *pgxpool.Po
 			t.Fatal(err)
 		}
 	}
-	if err := database.OpenWorkItemCollaboration(ctx, fixture.owner, fixtureWorkItemIssue(number)); err != nil {
+	if err := database.OpenWorkItemCollaboration(ctx, fixture.owner, fixtureWorkItemIssue(number).channel()); err != nil {
 		t.Fatal(err)
 	}
 	turn, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec())

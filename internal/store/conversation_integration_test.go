@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/jozala/omnigrex/internal/github/webhook"
 	"strings"
 	"sync"
 	"testing"
@@ -103,8 +102,8 @@ func TestConcurrentInputReferencesAndReceiptPublicationReservation(t *testing.T)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	fixture, _, _ := openCollaborationTurn(t, databases[0], pool, ctx, 1910, role.Developer, "")
-	submission := func(source string) webhook.HumanInput {
-		return webhook.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Keep the agreed scope."}, Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: source}, At: time.Now()}
+	submission := func(source string) collaboration.HumanInput {
+		return collaboration.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Keep the agreed scope."}, Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: source}, At: time.Now()}
 	}
 	const count = 8
 	receipts := make(chan collaboration.Receipt, count)

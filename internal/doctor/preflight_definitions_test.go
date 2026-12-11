@@ -32,6 +32,7 @@ import (
 	"github.com/jozala/omnigrex/internal/config"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/role"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 )
@@ -222,7 +223,7 @@ func loaderError(t *testing.T, state *productionState) error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = definition.NewLoader(api, role.BuiltinPolicyCatalog()).Load(context.Background(), preflightToken, preflightOwner, preflightRepository)
+	_, err = definition.NewLoader(api, role.BuiltinPolicyCatalog(), githubprovider.Provider()).Load(context.Background(), preflightToken, preflightOwner, preflightRepository)
 	return err
 }
 

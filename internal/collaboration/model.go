@@ -168,6 +168,18 @@ type Command struct {
 	Body   string
 }
 
+// HumanInput is one human command submitted on a Work Item through any
+// channel: SourceSequence orders the inputs of one source, and Source
+// identifies the channel's record of the command, such as an Issue comment.
+type HumanInput struct {
+	SourceSequence uint64
+	WorkItemID     string
+	Command        Command
+	Actor          Actor
+	Source         Source
+	At             time.Time
+}
+
 // Admission is how the Work Item admits one human input. Active reports
 // whether it accepts input at all. ParticipantID is the Participant that a
 // steering message addresses; Route, when no Participant is known yet, holds

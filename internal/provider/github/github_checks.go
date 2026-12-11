@@ -1,4 +1,4 @@
-package definition
+package github
 
 import (
 	"encoding/json"
@@ -6,30 +6,19 @@ import (
 	"regexp"
 	"strconv"
 	"time"
+
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 )
 
+// StageKindChecks is the Stage kind that gates the Workflow on the checks
+// of the Work Item's Change Proposal head (Q10).
+const StageKindChecks = "github_checks"
+
+// CheckSourceRun selects a check run, and CheckSourceStatus a commit status
+// context.
 const (
-	// ChecksRequired is the check selection of the checks that the Change
-	// Proposal's base branch requires.
-	ChecksRequired = "required"
-	// CheckSourceRun selects a check run, and CheckSourceStatus a commit
-	// status context.
 	CheckSourceRun    = "check"
 	CheckSourceStatus = "status"
-	// MinChecksDeadline and MaxChecksDeadline bound the deadline of a
-	// github_checks Stage, the bounds of the legacy CI timeout.
-	MinChecksDeadline = time.Second
-	MaxChecksDeadline = 2 * time.Hour
-	// MaxCheckNameLength bounds the name of a check selector, in characters.
-	MaxCheckNameLength = 256
-)
-
-var (
-	// checkName is a check run name or commit status context without
-	// leading or trailing white space and on one line.
-	checkName = regexp.MustCompile(`^\S(?:[^\r\n]*\S)?$`)
-	// deadlineDuration is a Go duration of hours, minutes, and seconds.
-	deadlineDuration = regexp.MustCompile(`^([0-9]+h)?([0-9]+m)?([0-9]+s)?$`)
 )
 
 // CheckSelection is the check selection of a github_checks Stage (Q10).
@@ -50,17 +39,49 @@ type CheckSelector struct {
 	AppID        int64
 }
 
+// ChecksSettings are the settings of a github_checks Stage (Q10), which its
+// kind configures and a Stage holds (definition.Stage.Settings): the check
+// selection, and the deadline from the start of its activation.
+type ChecksSettings struct {
+	Selection CheckSelection
+	Deadline  time.Duration
+}
+
 // Checks is the check selection of a github_checks Stage, the zero value for
-// an agent Stage.
-func (stage Stage) Checks() CheckSelection {
-	selection := stage.checks
+// a Stage of another kind.
+func Checks(stage definition.Stage) CheckSelection {
+	settings, _ := stage.Settings().(ChecksSettings)
+	selection := settings.Selection
 	selection.Checks = append([]CheckSelector(nil), selection.Checks...)
 	return selection
 }
 
 // Deadline is the deadline of a github_checks Stage, from the start of its
-// activation, and 0 for an agent Stage.
-func (stage Stage) Deadline() time.Duration { return stage.deadline }
+// activation, and 0 for a Stage of another kind.
+func Deadline(stage definition.Stage) time.Duration {
+	settings, _ := stage.Settings().(ChecksSettings)
+	return settings.Deadline
+}
+
+const (
+	// ChecksRequired is the check selection of the checks that the Change
+	// Proposal's base branch requires.
+	ChecksRequired = "required"
+	// MinChecksDeadline and MaxChecksDeadline bound the deadline of a
+	// github_checks Stage, the bounds of the legacy CI timeout.
+	MinChecksDeadline = time.Second
+	MaxChecksDeadline = 2 * time.Hour
+	// MaxCheckNameLength bounds the name of a check selector, in characters.
+	MaxCheckNameLength = 256
+)
+
+var (
+	// checkName is a check run name or commit status context without
+	// leading or trailing white space and on one line.
+	checkName = regexp.MustCompile(`^\S(?:[^\r\n]*\S)?$`)
+	// deadlineDuration is a Go duration of hours, minutes, and seconds.
+	deadlineDuration = regexp.MustCompile(`^([0-9]+h)?([0-9]+m)?([0-9]+s)?$`)
+)
 
 // The github_checks Stage kind gates the Workflow on the checks of the Work
 // Item's Change Proposal head (Q10). It runs no Turn and holds no
@@ -72,20 +93,20 @@ func (stage Stage) Deadline() time.Duration { return stage.deadline }
 // event inputs (Q17), and every trigger must provide the Change Proposal
 // whose checks the Stage evaluates. The kind has no activation budget: only
 // the events of budgeted Stages activate it, so their budgets bound it
-// (Q11).
+// (Q11). Its settings are ChecksSettings.
 func init() {
 	outcome := func(description string) map[string]any {
-		schema := closedObject(map[string]any{
+		schema := definition.ClosedObject(map[string]any{
 			"ends_attempt": map[string]any{"description": "Whether the outcome moves the Attempt to COMPLETED (Q28).", "type": "boolean"},
-			"actions":      actionsSchema("The actions run in order after the coordinator decides the outcome (Q14)."),
+			"actions":      definition.ActionsSchema("The actions run in order after the coordinator decides the outcome (Q14)."),
 		})
 		schema["description"] = description
 		return schema
 	}
-	registerStageKind(stageKind{
-		name: "github_checks",
-		properties: func() map[string]any {
-			selector := closedObject(map[string]any{
+	definition.RegisterStageKind(definition.StageKind{
+		Name: StageKindChecks,
+		Properties: func() map[string]any {
+			selector := definition.ClosedObject(map[string]any{
 				"name": map[string]any{
 					"description": "The check run name or commit status context.",
 					"type":        "string", "minLength": 1, "maxLength": MaxCheckNameLength, "pattern": checkName.String(),
@@ -114,9 +135,9 @@ func init() {
 				},
 			}
 		},
-		required: []string{"checks", "deadline"},
-		outcomes: func() map[string]any {
-			schema := closedObject(map[string]any{
+		Required: []string{"checks", "deadline"},
+		Outcomes: func() map[string]any {
+			schema := definition.ClosedObject(map[string]any{
 				"passed":    outcome("Every selected check succeeded on the Change Proposal head."),
 				"failed":    outcome("A selected check failed on the Change Proposal head."),
 				"timed_out": outcome("The deadline passed before the selected checks finished; without it the Attempt moves to Human Handoff with cause CHECKS_TIMED_OUT."),
@@ -124,12 +145,13 @@ func init() {
 			schema["description"] = "The outcomes the coordinator decides from its own read of the checks (Q5, Q10)."
 			return schema
 		},
-		outcomesVerifyHead: true,
-		triggerInputs:      []string{InputChangeProposal},
-		configure: func(stage *Stage, members map[string]any) error {
+		OutcomesVerifyHead: true,
+		TriggerInputs:      []string{definition.InputChangeProposal},
+		Configure: func(members map[string]any) (any, error) {
+			var settings ChecksSettings
 			switch selection := members["checks"].(type) {
 			case string:
-				stage.checks.Required = true
+				settings.Selection.Required = true
 			case []any:
 				for _, value := range selection {
 					selector := value.(map[string]any)
@@ -140,36 +162,38 @@ func init() {
 					if app, present := selector["app_id"]; present {
 						id, err := strconv.ParseInt(app.(json.Number).String(), 10, 64)
 						if err != nil {
-							return fmt.Errorf("the App ID %s of check %s is out of range", app, check.Name)
+							return nil, fmt.Errorf("the App ID %s of check %s is out of range", app, check.Name)
 						}
 						check.AppID = id
 					}
-					stage.checks.Checks = append(stage.checks.Checks, check)
+					settings.Selection.Checks = append(settings.Selection.Checks, check)
 				}
 			}
 			deadline, err := time.ParseDuration(members["deadline"].(string))
 			if err != nil {
-				return fmt.Errorf("the deadline %q is not a duration: %w", members["deadline"], err)
+				return nil, fmt.Errorf("the deadline %q is not a duration: %w", members["deadline"], err)
 			}
-			stage.deadline = deadline
-			return nil
+			settings.Deadline = deadline
+			return settings, nil
 		},
-		validate: func(stage Stage) error {
-			if stage.deadline < MinChecksDeadline || stage.deadline > MaxChecksDeadline || stage.deadline%time.Second != 0 {
-				return fmt.Errorf("Stage %s: the deadline %s is not whole seconds from %s to %s", stage.name, stage.deadline, MinChecksDeadline, MaxChecksDeadline)
+		Validate: func(stage definition.Stage) error {
+			deadline := Deadline(stage)
+			if deadline < MinChecksDeadline || deadline > MaxChecksDeadline || deadline%time.Second != 0 {
+				return fmt.Errorf("Stage %s: the deadline %s is not whole seconds from %s to %s", stage.Name(), deadline, MinChecksDeadline, MaxChecksDeadline)
 			}
-			for _, check := range stage.checks.Checks {
+			for _, check := range Checks(stage).Checks {
 				if check.AppID != 0 && check.Source == CheckSourceStatus {
-					return fmt.Errorf("Stage %s: check %s selects a commit status of App %d, but a commit status has no App", stage.name, check.Name, check.AppID)
+					return fmt.Errorf("Stage %s: check %s selects a commit status of App %d, but a commit status has no App", stage.Name(), check.Name, check.AppID)
 				}
 			}
 			return nil
 		},
-		canonical: func(stage Stage) map[string]any {
-			members := map[string]any{"checks": ChecksRequired, "deadline": stage.deadline.String()}
-			if !stage.checks.Required {
-				checks := make([]any, 0, len(stage.checks.Checks))
-				for _, check := range stage.checks.Checks {
+		Canonical: func(stage definition.Stage) map[string]any {
+			selection := Checks(stage)
+			members := map[string]any{"checks": ChecksRequired, "deadline": Deadline(stage).String()}
+			if !selection.Required {
+				checks := make([]any, 0, len(selection.Checks))
+				for _, check := range selection.Checks {
 					encoded := map[string]any{"name": check.Name}
 					if check.Source != "" {
 						encoded["source"] = check.Source

@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
-	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/store"
 )
@@ -36,7 +35,7 @@ func TestTheStoreReservesSubmitReviewWhateverTheHumanInput(t *testing.T) {
 		t.Run(string(roleID)+"/pending", func(t *testing.T) {
 			number++
 			fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, number, roleID, "head")
-			receipt, err := database.AdmitHumanInput(ctx, webhook.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Consider compatibility first."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "during-turn"}, At: time.Now()})
+			receipt, err := database.AdmitHumanInput(ctx, collaboration.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Consider compatibility first."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "during-turn"}, At: time.Now()})
 			if err != nil || receipt.ResponseID == "" {
 				t.Fatal(receipt, err)
 			}

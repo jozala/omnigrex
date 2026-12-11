@@ -12,7 +12,6 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
-	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
@@ -23,11 +22,11 @@ const maximumQuestions = 50
 // errNotOpen reports a Work Item without collaboration.
 var errNotOpen = errors.New("the Work Item collaboration is not open")
 
-// workItemCollaboration is the collaboration of one Work Item: its Issue and
-// its state.
+// workItemCollaboration is the collaboration of one Work Item: its channel
+// and its state.
 type workItemCollaboration struct {
-	issue repository.CollaborationIssue
-	state collaboration.State
+	channel repository.CollaborationChannel
+	state   collaboration.State
 	// inputs counts the admitted human inputs, which derive the input
 	// identities.
 	inputs int
@@ -95,24 +94,24 @@ func (collaborations collaborations) Retire(_ context.Context, workItem string) 
 	return nil
 }
 
-func (collaborations collaborations) Open(_ context.Context, workItem string, issue repository.CollaborationIssue) error {
-	if workItem == "" || issue.RepositoryID <= 0 || issue.IssueID <= 0 || issue.IssueNumber <= 0 {
-		return collaboration.ErrInvalid
+func (collaborations collaborations) Open(_ context.Context, workItem string, channel repository.CollaborationChannel) error {
+	if workItem == "" || !channel.Valid() {
+		return fmt.Errorf("the collaboration channel %+v of Work Item %q lacks its provider or key: %w", channel, workItem, repository.ErrInvalid)
 	}
 	collaborations.store.mutex.Lock()
 	defer collaborations.store.mutex.Unlock()
 	if stored, found := collaborations.store.collaborations[workItem]; found {
-		if stored.issue != issue {
-			return fmt.Errorf("Work Item %s collaboration is bound to another Issue: %w", workItem, repository.ErrInvalid)
+		if stored.channel != channel {
+			return fmt.Errorf("Work Item %s collaboration is bound to another channel: %w", workItem, repository.ErrInvalid)
 		}
 		return nil
 	}
 	for other, stored := range collaborations.store.collaborations {
-		if stored.issue == issue {
-			return fmt.Errorf("the Issue's collaboration belongs to Work Item %s: %w", other, repository.ErrInvalid)
+		if stored.channel == channel {
+			return fmt.Errorf("the channel's collaboration belongs to Work Item %s: %w", other, repository.ErrInvalid)
 		}
 	}
-	collaborations.store.collaborations[workItem] = &workItemCollaboration{issue: issue}
+	collaborations.store.collaborations[workItem] = &workItemCollaboration{channel: channel}
 	return nil
 }
 
@@ -349,12 +348,11 @@ func (collaborations collaborations) HasHumanInputAssessmentEffect(_ context.Con
 	return state.HasAssessmentEffect(operation, assessments), nil
 }
 
-func (collaborations collaborations) FindCollaborationWorkItem(_ context.Context, repositoryID, issueID, issueNumber int64) (string, error) {
+func (collaborations collaborations) FindCollaborationWorkItem(_ context.Context, channel repository.CollaborationChannel) (string, error) {
 	collaborations.store.mutex.Lock()
 	defer collaborations.store.mutex.Unlock()
-	issue := repository.CollaborationIssue{RepositoryID: repositoryID, IssueID: issueID, IssueNumber: issueNumber}
 	for workItem, stored := range collaborations.store.collaborations {
-		if stored.issue == issue {
+		if stored.channel == channel {
 			return workItem, nil
 		}
 	}
@@ -384,7 +382,7 @@ func (collaborations collaborations) cannotPause(workItem, participant string) (
 // by its HumanInputRoute, under the store's lock: without an ACTIVE Attempt
 // it records nothing and returns the zero Receipt. An accepted input
 // advances the Work Item's revision.
-func (collaborations collaborations) AdmitHumanInput(_ context.Context, input webhook.HumanInput) (collaboration.Receipt, error) {
+func (collaborations collaborations) AdmitHumanInput(_ context.Context, input collaboration.HumanInput) (collaboration.Receipt, error) {
 	var receipt collaboration.Receipt
 	err := collaborations.change(input.WorkItemID, func(stored *workItemCollaboration) error {
 		item, found := collaborations.store.workItems[input.WorkItemID]

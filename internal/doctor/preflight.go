@@ -19,6 +19,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/profilelaunch"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/providerauth"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
@@ -500,7 +501,7 @@ func (state *productionState) checkAgentProfiles(ctx context.Context) error {
 		return err
 	}
 	source := repositorySource{api: api}
-	definitions, err := definition.NewLoader(source, role.BuiltinPolicyCatalog()).Load(ctx, state.developerToken, state.repo.Owner, state.repo.Name)
+	definitions, err := definition.NewLoader(source, role.BuiltinPolicyCatalog(), githubprovider.Provider()).Load(ctx, state.developerToken, state.repo.Owner, state.repo.Name)
 	if err != nil {
 		return err
 	}

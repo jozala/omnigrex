@@ -3,13 +3,13 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
-	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
@@ -27,8 +27,15 @@ type coordinatorCollaboration struct{ *Store }
 
 var _ repository.Collaboration = coordinatorCollaboration{}
 
-func (collaborations coordinatorCollaboration) Open(ctx context.Context, workItem string, issue repository.CollaborationIssue) error {
-	return collaborations.OpenWorkItemCollaboration(ctx, workItemOwner(workItem), WorkItemIssue(issue))
+// Open binds the Work Item's collaboration to its channel. A channel
+// without its provider or key, another channel of the Work Item, and a
+// channel of another Work Item are repository.ErrInvalid.
+func (collaborations coordinatorCollaboration) Open(ctx context.Context, workItem string, channel repository.CollaborationChannel) error {
+	err := collaborations.OpenWorkItemCollaboration(ctx, workItemOwner(workItem), channel)
+	if errors.Is(err, collaboration.ErrInvalid) || errors.Is(err, ErrParticipantConfigurationConflict) {
+		return fmt.Errorf("open the collaboration of Work Item %s on channel %+v: %w: %w", workItem, channel, repository.ErrInvalid, err)
+	}
+	return err
 }
 
 func (collaborations coordinatorCollaboration) Retire(ctx context.Context, workItem string) error {
@@ -106,7 +113,7 @@ func (collaborations coordinatorCollaboration) Assess(ctx context.Context, fence
 // locks its Turn's rows first and never holds the Work Item while it waits
 // for the collaboration, so this order cannot deadlock with a fenced
 // declaration or a clarification record.
-func (collaborations coordinatorCollaboration) AdmitHumanInput(ctx context.Context, input webhook.HumanInput) (collaboration.Receipt, error) {
+func (collaborations coordinatorCollaboration) AdmitHumanInput(ctx context.Context, input collaboration.HumanInput) (collaboration.Receipt, error) {
 	tx, err := collaborations.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return collaboration.Receipt{}, fmt.Errorf("begin human input admission: %w", err)

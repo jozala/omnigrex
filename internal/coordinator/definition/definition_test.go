@@ -58,7 +58,7 @@ package definition_test
 //		ListRepositoryDirectoryFiles(ctx, credential, owner, repository, directory, commitSHA string) ([]string, error)
 //		FetchRepositoryFile(ctx, credential, owner, repository, path, commitSHA string) ([]byte, error)
 //	}
-//	func NewLoader(source Source, policies role.PolicyCatalog) *Loader
+//	func NewLoader(source Source, policies role.PolicyCatalog, provider Provider) *Loader // F2e, provider_evidence_test.go
 //	// Load resolves the default branch once and reads every Definition and
 //	// every Agent Profile at that exact commit; any invalid file fails the
 //	// whole load (Q7), and an agent Stage must name an Agent Profile of the

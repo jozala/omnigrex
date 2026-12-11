@@ -25,12 +25,14 @@ type Source interface {
 type Loader struct {
 	source   Source
 	profiles *agentprofile.Loader
+	provider Provider
 }
 
-// NewLoader returns a Loader that reads through source and validates Agent
-// Profiles against policies.
-func NewLoader(source Source, policies role.PolicyCatalog) *Loader {
-	loader := &Loader{source: source}
+// NewLoader returns a Loader that reads through source, validates Agent
+// Profiles against policies, and validates every Definition for provider,
+// the provider of the Work Items whose Definitions it loads (Q29, Q33).
+func NewLoader(source Source, policies role.PolicyCatalog, provider Provider) *Loader {
+	loader := &Loader{source: source, provider: provider}
 	if source != nil {
 		loader.profiles = agentprofile.NewLoader(source, policies)
 	}
@@ -46,11 +48,12 @@ type Set struct {
 }
 
 // Load resolves the default branch once and reads every Definition and Agent
-// Profile at that exact commit. Any invalid file, a Stage whose Agent Profile
-// the commit does not hold, or a Stage whose Profile's Role may not declare
-// one of its outcome kinds, which could never complete, fails the whole load
-// with ErrInvalidDefinition: no Definition of the commit is usable then (Q7,
-// Q18, Q19).
+// Profile at that exact commit. Any invalid file, a Stage with an outcome
+// kind whose evidence the Loader's provider cannot verify, a Stage whose
+// Agent Profile the commit does not hold, or a Stage whose Profile's Role may
+// not declare one of its outcome kinds, which could never complete, fails
+// the whole load with ErrInvalidDefinition: no Definition of the commit is
+// usable then (Q7, Q18, Q19, Q33).
 // Other failures are reads that a later attempt may get past.
 func (loader *Loader) Load(ctx context.Context, credential, owner, repository string) (Set, error) {
 	if loader == nil || loader.source == nil {
@@ -81,6 +84,11 @@ func (loader *Loader) Load(ctx context.Context, credential, owner, repository st
 		if err != nil {
 			return Set{}, err
 		}
+		for _, stageName := range definition.StageNames() {
+			if kinds := definition.stages[stageName].unverifiableKinds(loader.provider); len(kinds) > 0 {
+				return Set{}, fmt.Errorf("%w %s: Stage %s has outcomes of the kinds %s, whose evidence the %s provider cannot verify", ErrInvalidDefinition, path, stageName, strings.Join(kinds, ", "), loader.provider.Name)
+			}
+		}
 		set.definitions[definition.Name()] = definition
 		files[definition.Name()] = path
 	}
@@ -92,7 +100,7 @@ func (loader *Loader) Load(ctx context.Context, credential, owner, repository st
 		return Set{}, fmt.Errorf("load the Agent Profiles at %s: %w", commitSHA, err)
 	}
 	for _, name := range set.Names() {
-		for _, stageName := range set.definitions[name].stageNames() {
+		for _, stageName := range set.definitions[name].StageNames() {
 			stage := set.definitions[name].stages[stageName]
 			if stage.profile == "" {
 				continue

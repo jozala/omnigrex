@@ -74,6 +74,7 @@ import (
 	"testing"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 )
 
 // humanTriggers subscribes Stages to every human trigger kind. development
@@ -252,7 +253,7 @@ func TestAPushTriggerProvidesTheChangeProposal(t *testing.T) {
 // A trigger label is a label the Definition names, so the binding checks it
 // against the repository's COMPLETED and Human Handoff labels.
 func TestLabelsListTheTriggerLabels(t *testing.T) {
-	if labels := mustParse(t, definitionX, humanTriggers).Labels(); !slices.Contains(labels, "work:redo") {
+	if labels := githubprovider.Labels(mustParse(t, definitionX, humanTriggers)); !slices.Contains(labels, "work:redo") {
 		t.Errorf("Labels() = %q, want the trigger label work:redo", labels)
 	}
 }

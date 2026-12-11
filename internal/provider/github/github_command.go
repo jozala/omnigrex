@@ -1,8 +1,9 @@
-package definition
+package github
 
 import (
 	"fmt"
 
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 )
 
@@ -14,16 +15,16 @@ const TriggerCommand = "github_command"
 // its form, and Parse that it is no clarification command of decision
 // 0062, which the collaboration handler keeps.
 func init() {
-	registerTriggerKind(triggerKind{
-		name: TriggerCommand,
-		value: func() map[string]any {
+	definition.RegisterTriggerKind(definition.TriggerKind{
+		Name: TriggerCommand,
+		Value: func() map[string]any {
 			return map[string]any{
 				"description": "The command whose Issue comment /omnigrex <name> activates the Stage: a lowercase word of letters, digits, and inner hyphens.",
 				"type":        "string", "pattern": webhook.TriggerCommandPattern, "maxLength": webhook.MaxTriggerCommandLength,
 			}
 		},
-		human: true,
-		validate: func(value string) error {
+		Human: true,
+		Validate: func(value string) error {
 			if webhook.CollaborationCommand(value) {
 				return fmt.Errorf("the command %s is a collaboration command", value)
 			}

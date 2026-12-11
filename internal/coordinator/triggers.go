@@ -15,6 +15,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 )
 
 // triggerResume is the trigger of an activation that resumes a Work Item in
@@ -79,23 +80,23 @@ func decodeHumanEvent(event webhook.NormalizedEvent) (humanEvent, bool, error) {
 	}
 	switch {
 	case event.EventName == "issues" && event.Action == "labeled" && event.Label != "":
-		human.kind, human.value, human.label = definition.TriggerLabel, event.Label, event.Label
+		human.kind, human.value, human.label = githubprovider.TriggerLabel, event.Label, event.Label
 		if githubsettings.SameLabel(event.Label, githubsettings.ResumeLabel) {
 			human.kind, human.value = triggerResume, ""
 		}
 	case event.EventName == "issue_comment" && event.Command != nil:
-		human.kind, human.value = definition.TriggerCommand, event.Command.Name
+		human.kind, human.value = githubprovider.TriggerCommand, event.Command.Name
 	case event.EventName == "pull_request_review" && event.Review != nil && event.PullRequest != nil:
-		if event.Review.State != definition.ReviewStateApproved && event.Review.State != definition.ReviewStateChangesRequested {
+		if event.Review.State != githubprovider.ReviewStateApproved && event.Review.State != githubprovider.ReviewStateChangesRequested {
 			return humanEvent{}, false, nil
 		}
-		human.kind, human.value, human.revision, human.pullRequest = definition.TriggerReview, event.Review.State, event.Review.CommitID, event.PullRequest
+		human.kind, human.value, human.revision, human.pullRequest = githubprovider.TriggerReview, event.Review.State, event.Review.CommitID, event.PullRequest
 		human.actor = webhook.Actor{}
 		if event.Review.User != nil {
 			human.actor = *event.Review.User
 		}
 	case event.EventName == "push" && event.Push != nil:
-		human.kind, human.value, human.revision, human.branch = definition.TriggerPush, definition.PushChangeProposal, event.Push.After, event.Push.Branch
+		human.kind, human.value, human.revision, human.branch = githubprovider.TriggerPush, githubprovider.PushChangeProposal, event.Push.After, event.Push.Branch
 	default:
 		return humanEvent{}, false, nil
 	}
@@ -103,7 +104,7 @@ func decodeHumanEvent(event webhook.NormalizedEvent) (humanEvent, bool, error) {
 		human.issue = Issue{ID: event.Issue.ID, Number: event.Issue.Number}
 	}
 	if human.actor.ID <= 0 || human.actor.Login == "" || human.repository.ID <= 0 || human.repository.Owner == "" || human.repository.Name == "" ||
-		(human.kind == definition.TriggerLabel || human.kind == triggerResume || human.kind == definition.TriggerCommand) && (human.issue.ID <= 0 || human.issue.Number <= 0) {
+		(human.kind == githubprovider.TriggerLabel || human.kind == triggerResume || human.kind == githubprovider.TriggerCommand) && (human.issue.ID <= 0 || human.issue.Number <= 0) {
 		return humanEvent{}, false, fmt.Errorf("the human event of delivery %s lacks its actor, repository, or Issue identity", event.DeliveryID)
 	}
 	return human, true, nil
@@ -208,7 +209,7 @@ const (
 // Proposal branch it updated.
 func (coordinator *Coordinator) humanWorkItem(ctx context.Context, credential func() (string, error), event humanEvent) (string, bool, error) {
 	switch event.kind {
-	case definition.TriggerReview:
+	case githubprovider.TriggerReview:
 		marker := event.pullRequest.WorkflowMarkerID
 		if marker == "" {
 			return "", false, nil
@@ -231,7 +232,7 @@ func (coordinator *Coordinator) humanWorkItem(ctx context.Context, credential fu
 			}
 		}
 		return item.ID, true, nil
-	case definition.TriggerPush:
+	case githubprovider.TriggerPush:
 		number, err := strconv.Atoi(strings.TrimPrefix(event.branch, branchPrefix))
 		if !strings.HasPrefix(event.branch, branchPrefix) || err != nil || number <= 0 || strconv.Itoa(number) != strings.TrimPrefix(event.branch, branchPrefix) {
 			return "", false, nil
@@ -374,7 +375,7 @@ func (coordinator *Coordinator) fire(ctx context.Context, credential string, eve
 // it. It returns the Work Item's association, the adopted one for a review
 // or push that concerns an adoptable Pull Request.
 func (coordinator *Coordinator) concernsChangeProposal(ctx context.Context, credential string, item repository.WorkItem, event humanEvent) (json.RawMessage, bool, error) {
-	if event.kind != definition.TriggerReview && event.kind != definition.TriggerPush {
+	if event.kind != githubprovider.TriggerReview && event.kind != githubprovider.TriggerPush {
 		return item.ChangeProposal, true, nil
 	}
 	reference, err := decodeSubject(item.Subject)
@@ -391,7 +392,7 @@ func (coordinator *Coordinator) concernsChangeProposal(ctx context.Context, cred
 	if err != nil {
 		return nil, false, nil
 	}
-	if event.kind == definition.TriggerReview {
+	if event.kind == githubprovider.TriggerReview {
 		return associated, event.pullRequest != nil && event.pullRequest.ID == association.ID && event.pullRequest.Number == association.Number, nil
 	}
 	head := association.HeadRef
@@ -423,7 +424,7 @@ func (coordinator *Coordinator) SubscribesTriggerCommand(ctx context.Context, wo
 	if err != nil {
 		return false, err
 	}
-	_, found, err := coordinator.subscription(ctx, credential, item, definition.TriggerCommand, name)
+	_, found, err := coordinator.subscription(ctx, credential, item, githubprovider.TriggerCommand, name)
 	return found, err
 }
 
@@ -709,7 +710,7 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, credential strin
 	// (Q10): the revision of its trigger, or for a resume the live head,
 	// on which a fresh evaluation starts.
 	evaluated := event.revision
-	if stage.Kind() == stageKindChecks && evaluated == "" {
+	if stage.Kind() == githubprovider.StageKindChecks && evaluated == "" {
 		if evaluated, err = coordinator.queueHead(ctx, next, true); err != nil {
 			return ignored, err
 		}
@@ -827,7 +828,7 @@ func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, cr
 		case carriedClosed:
 			if event.revision != "" {
 				what := "push"
-				if event.kind == definition.TriggerReview {
+				if event.kind == githubprovider.TriggerReview {
 					what = "review"
 				}
 				return attemptRefusal{
@@ -859,7 +860,7 @@ func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, cr
 			return attemptRefusal{reason: mergedRefusal(proposals.merged[len(proposals.merged)-1])}, nil
 		}
 	}
-	if len(next.ChangeProposal) != 0 || stage.Kind() == stageKindChecks || !slices.Contains(stage.Inputs(), definition.InputChangeProposal) {
+	if len(next.ChangeProposal) != 0 || stage.Kind() == githubprovider.StageKindChecks || !slices.Contains(stage.Inputs(), definition.InputChangeProposal) {
 		return attemptRefusal{}, nil
 	}
 	reference, err := decodeSubject(next.Subject)
@@ -884,7 +885,7 @@ func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, cr
 // is reopened.
 func (coordinator *Coordinator) refuseClosed(ctx context.Context, credential string, event humanEvent, item repository.WorkItem, again string) (fired, error) {
 	refusal := attemptRefusal{reason: "the Issue is closed, and a closed Issue starts no work. " + again}
-	if event.kind == definition.TriggerReview || event.kind == definition.TriggerPush {
+	if event.kind == githubprovider.TriggerReview || event.kind == githubprovider.TriggerPush {
 		refusal.once = fmt.Sprintf("issue-closed-%d-%s", len(item.Attempts), event.kind)
 	}
 	return coordinator.reportRefusal(ctx, credential, item, refusal.operation(event), refusal.reason)

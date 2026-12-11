@@ -36,6 +36,7 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/gitremote"
 	"github.com/jozala/omnigrex/internal/mcp"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/turnexecution"
@@ -244,7 +245,7 @@ func New(config Config) (*Coordinator, error) {
 	source := contentSource{github: config.GitHub}
 	return &Coordinator{
 		config:      config,
-		definitions: definition.NewLoader(source, config.Policies),
+		definitions: definition.NewLoader(source, config.Policies, githubprovider.Provider()),
 		profiles:    agentprofile.NewLoader(source, config.Policies, config.PathEnvironmentAllowlist...),
 		resumptions: &resumptionBackoff{failed: map[string]resumptionFailure{}},
 	}, nil
