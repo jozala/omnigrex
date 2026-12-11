@@ -153,11 +153,6 @@ type Attempt struct {
 	// Handoff is why the Attempt moved to Human Handoff: set exactly when
 	// State is HUMAN_HANDOFF, and never changed once recorded.
 	Handoff *Handoff
-	// CompletedLabel and HandoffLabel are the COMPLETED and Human Handoff
-	// labels of the GitHub settings that the Attempt was started with, so
-	// the projection manages them without reading the settings again.
-	// They are required and never change.
-	CompletedLabel, HandoffLabel string
 	// StageRoles binds each agent Stage of the Attempt's Definition to the
 	// Role of its Agent Profile at SourceCommit, recorded when the Attempt
 	// starts from the Profiles the start reads anyway, so that a Human
@@ -1022,9 +1017,6 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 		if (attempt.State == AttemptHumanHandoff) != (attempt.Handoff != nil) {
 			return invalid("an Attempt in Human Handoff, and only one, records its Handoff")
 		}
-		if attempt.CompletedLabel == "" || attempt.HandoffLabel == "" {
-			return invalid("an Attempt records its COMPLETED and Human Handoff labels")
-		}
 		for stage, bound := range attempt.StageRoles {
 			if stage == "" || bound == "" {
 				return invalid("an Attempt binds named Stages to named Roles")
@@ -1126,9 +1118,8 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 }
 
 func validateAttemptChange(before, after Attempt, waits []Wait) error {
-	if after.Definition != before.Definition || after.SourceCommit != before.SourceCommit ||
-		after.CompletedLabel != before.CompletedLabel || after.HandoffLabel != before.HandoffLabel {
-		return invalid("an Attempt never changes its Definition snapshot or its projected labels")
+	if after.Definition != before.Definition || after.SourceCommit != before.SourceCommit {
+		return invalid("an Attempt never changes its Definition snapshot")
 	}
 	if !maps.Equal(after.StageRoles, before.StageRoles) {
 		return invalid("an Attempt never changes the Roles of its Stages")

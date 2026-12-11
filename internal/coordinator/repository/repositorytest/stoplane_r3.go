@@ -139,19 +139,4 @@ func runStopLane(t *testing.T, binding Binding) {
 			t.Errorf("Save() of both stops DONE in order error = %v", err)
 		}
 	})
-	// J8: an Attempt records the labels its completion and its Human
-	// Handoff add, and Save rejects one without them.
-	for name, clear := range map[string]func(*repository.Attempt){
-		"Completed": func(attempt *repository.Attempt) { attempt.CompletedLabel = "" },
-		"Handoff":   func(attempt *repository.Attempt) { attempt.HandoffLabel = "" },
-	} {
-		t.Run("SaveRejectsAnAttemptWithout"+name+"Label", func(t *testing.T) {
-			repositories := open(t)
-			item := withAttempt(repositories, t, create(t, repositories, "work-item-1"), repository.AttemptActive)
-			clear(&item.Attempts[0])
-			if _, err := repositories.WorkItems.Save(t.Context(), item); !errors.Is(err, repository.ErrInvalid) {
-				t.Errorf("Save() of an Attempt without its %s label error = %v, want ErrInvalid", name, err)
-			}
-		})
-	}
 }

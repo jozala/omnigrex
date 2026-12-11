@@ -10,8 +10,8 @@ package configurabletarget_test
 //
 // The Definition vocabulary is the one of
 // internal/coordinator/definition/v3_test.go, the repository API the one of
-// internal/coordinator/repository/repositorytest/handoff.go, and the GitHub
-// settings the ones of internal/provider/github/githubsettings/v3_test.go.
+// internal/coordinator/repository/repositorytest/handoff.go. Since V12 a
+// Definition declares the labels of its states (v12_states_test.go).
 //
 // Expected behaviour of the targets, beside V2's (v2_test.go):
 //
@@ -48,8 +48,8 @@ package configurabletarget_test
 //     Attempt moves to Human Handoff instead, so a COMPLETED Attempt has
 //     every effect done and COMPLETED stays final.
 //   - Human Handoff is projected level-based on the Issue by the Developer
-//     App as the label omnigrex:human-handoff, which .omnigrex/github.yaml
-//     may rename with labels.human_handoff. It is exclusive with every Stage
+//     App as the label that the Definition's states.human_handoff declares
+//     (V12; omnigrex:human-handoff here). It is exclusive with every Stage
 //     status label and with the COMPLETED label (Q12, Q19). Comments are
 //     one-off effects owned by hooks: the coordinator posts no comment of
 //     its own at Human Handoff (plan section 3.11), so a Workflow that wants
@@ -83,7 +83,7 @@ import (
 const (
 	humanHandoffLabel = "omnigrex:human-handoff"
 	// needsHumanLabel is the legacy Human Handoff label, which v3Setup's
-	// settings file names Human Handoff.
+	// Definition declares for Human Handoff.
 	needsHumanLabel = "omnigrex:needs-human"
 	// handoffComment is the on_handoff comment of v3Workflow.
 	handoffComment = "A human needs to take over."
@@ -94,18 +94,18 @@ const (
 	// event; the published fix activates review again. review_fix may run
 	// twice per Attempt (DIVERGENCES entry 14), review three times. Its
 	// on_handoff comment is the legacy Human Handoff comment on the Issue
-	// (DIVERGENCES entry 11). review_fix has no status label: V2 rejects a
-	// status label of two Stages (Q19), so the legacy omnigrex:developing
-	// during a fix is out of V3's scope (v3_parity_test.go).
-	v3Workflow = `version: 1
-on_handoff:
+	// (DIVERGENCES entry 11). review_fix has no status label: V2 rejected a
+	// status label of two Stages, so the legacy omnigrex:developing during
+	// a fix is out of V3's scope (v3_parity_test.go); since V12 fix round 1
+	// Stages may share one, as the template's Developer Stages do.
+	v3Workflow = "version: 1\n" + formerDefaultStates + `on_handoff:
   - github_comment: A human needs to take over.
 stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
     inputs: [issue]
-    status_label: omnigrex:developing
+    status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -117,7 +117,7 @@ stages:
     profile: reviewer
     instructions: Review the Change Proposal; approve it or request changes.
     inputs: [issue, change_proposal]
-    status_label: omnigrex:reviewing
+    status: {github_label: omnigrex:reviewing}
     max_activations_per_attempt: 3
     triggers:
       - omnigrex_event: proposal.published
@@ -143,10 +143,6 @@ stages:
         actions:
           - omnigrex_event: fix.published
 `
-
-	// v3Settings names COMPLETED and Human Handoff with the legacy labels,
-	// so the baseline transcripts compare with the legacy goldens exactly.
-	v3Settings = "version: 1\nlabels:\n  completed: omnigrex:pr-ready\n  human_handoff: omnigrex:needs-human\n"
 )
 
 // hooksWorkflow is v3Workflow with labelled hooks: on_handoff also adds a
@@ -164,13 +160,15 @@ var v3Setup = baseline.Setup{
 	Files: map[string]string{
 		".omnigrex/team/developer.md": developerProfile,
 		".omnigrex/team/reviewer.md":  reviewerProfile,
-		".omnigrex/workflows/x.yaml":  v3Workflow,
-		settingsFile:                  v3Settings,
+		// The legacy labels, so the baseline transcripts compare with the
+		// legacy goldens exactly.
+		".omnigrex/workflows/x.yaml": withStates(v3Workflow, legacyStates),
 	},
 }
 
+// v3Files presents definition with the legacy labels.
 func v3Files(definition string) map[string]string {
-	return map[string]string{".omnigrex/workflows/x.yaml": definition, settingsFile: v3Settings}
+	return map[string]string{".omnigrex/workflows/x.yaml": withStates(definition, legacyStates)}
 }
 
 func v3BaselineScenario(t *testing.T, name string) scenario.Scenario {
@@ -323,8 +321,7 @@ func TestReviewFixContinuesTheDeveloperSession(t *testing.T) {
 
 // chainedDevelopment chains two Stages of the developer Profile through
 // proposal.published, with V2 constructs only.
-const chainedDevelopment = `version: 1
-stages:
+const chainedDevelopment = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
@@ -517,7 +514,7 @@ var noOutcomeEndings = map[string]struct {
 // Handoff label alone on the Issue beside the binding. A repeated binding
 // label starts nothing (resumption is V5's omnigrex:run).
 func TestAnActivationWithoutAnOutcomeHandsOff(t *testing.T) {
-	withStatusLabel := strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status_label: omnigrex:developing\n", 1)
+	withStatusLabel := strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status: {github_label: omnigrex:developing}\n", 1)
 	for name, ending := range noOutcomeEndings {
 		t.Run(name, func(t *testing.T) {
 			onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -555,45 +552,25 @@ func TestAnActivationWithoutAnOutcomeHandsOff(t *testing.T) {
 	}
 }
 
-// The repository's settings file renames the Human Handoff label (Q19).
-func TestTheSettingsFileRenamesTheHumanHandoffLabel(t *testing.T) {
-	onTargets(t, func(t *testing.T, target newTarget) {
-		files := workflowFile(walkingSkeleton)
-		files[settingsFile] = "version: 1\nlabels:\n  human_handoff: work:stuck\n"
-		run, maintainer, issue := v2Run(t, target, files)
-		run.Script(baseline.Developer, scriptedagent.Crash())
-		run.AddLabel(maintainer, issue, bindingLabelX)
-		run.Step()
-		settle(run)
-		wantOmnigrexMutations(t, run, labelAddition("work:stuck"))
-		wantIssue(t, run, []string{bindingLabelX, "work:stuck"}, 0)
-	})
-}
-
-// The Human Handoff label is Omnigrex's own label of the repository, the
-// default one or the one the settings file names: a Definition whose Stage
-// status label or label action names it, in any case, is rejected when the
-// Issue is bound (Q7, Q19).
+// The Human Handoff label is Omnigrex's own label of the Work Item, which
+// its Definition declares since V12 (states.human_handoff, Q31): a
+// Definition whose Stage status or label action also names it, in any case,
+// is rejected when the Issue is bound (Q7, Q19).
 func TestTheHumanHandoffLabelRejectsTheBinding(t *testing.T) {
-	const renamed = "version: 1\nlabels:\n  human_handoff: work:stuck\n"
+	const stuck = "states:\n  human_handoff: {github_label: work:stuck}\n"
 	withStatusLabel := func(label string) string {
-		return strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status_label: "+label+"\n", 1)
+		return withStates(strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status: {github_label: "+label+"}\n", 1), stuck)
 	}
-	for name, tc := range map[string]struct{ definition, settings string }{
-		"the renamed label as a status label":         {withStatusLabel("work:stuck"), renamed},
-		"the renamed label in another case":           {withStatusLabel("Work:Stuck"), renamed},
-		"the renamed label in an on_handoff action":   {strings.Replace(walkingSkeleton, "version: 1\n", "version: 1\non_handoff:\n  - github_label_remove: work:stuck\n", 1), renamed},
-		"the default label as a status label":         {withStatusLabel(humanHandoffLabel), ""},
-		"the default label in an on_start action":     {strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    on_start:\n      - github_label_add: Omnigrex:Human-Handoff\n", 1), ""},
-		"the COMPLETED label in an on_handoff action": {strings.Replace(walkingSkeleton, "version: 1\n", "version: 1\non_handoff:\n  - github_label_add: omnigrex:completed\n", 1), ""},
+	for name, definition := range map[string]string{
+		"the label as a status label":          withStatusLabel("work:stuck"),
+		"the label in another case":            withStatusLabel("Work:Stuck"),
+		"the label in an on_handoff action":    withStates(strings.Replace(walkingSkeleton, "version: 1\n", "version: 1\non_handoff:\n  - github_label_remove: work:stuck\n", 1), stuck),
+		"the label in an on_start action":      withStates(strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    on_start:\n      - github_label_add: WORK:STUCK\n", 1), stuck),
+		"the COMPLETED label in an on_handoff": strings.Replace(walkingSkeleton, "version: 1\n", "version: 1\non_handoff:\n  - github_label_add: omnigrex:completed\n", 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			onTargets(t, func(t *testing.T, target newTarget) {
-				files := workflowFile(tc.definition)
-				if tc.settings != "" {
-					files[settingsFile] = tc.settings
-				}
-				run, maintainer, issue := v2Run(t, target, files)
+				run, maintainer, issue := v2Run(t, target, workflowFile(definition))
 				scriptProposal(run)
 				run.AddLabel(maintainer, issue, bindingLabelX)
 				run.Step()

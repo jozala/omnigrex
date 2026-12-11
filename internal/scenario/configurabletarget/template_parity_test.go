@@ -7,11 +7,11 @@ package configurabletarget_test
 //
 // The template is this repository's own Workflow Definition
 // .omnigrex/workflows/development.yaml, bound by omnigrex:workflow:development,
-// with this repository's GitHub settings file .omnigrex/github.yaml, which
-// names the legacy COMPLETED and Human Handoff labels omnigrex:pr-ready and
-// omnigrex:needs-human. The suite reads both from the repository root and
-// never from a copy, so the file a repository owner adopts is the file the
-// suite proves. Its Agent Profiles developer and reviewer are the scripted
+// which declares the legacy COMPLETED and Human Handoff labels
+// omnigrex:pr-ready and omnigrex:needs-human as its state indicators (V12,
+// Q32; before V12 the GitHub settings file .omnigrex/github.yaml named
+// them). The suite reads it from the repository root and never from a
+// copy, so the file a repository owner adopts is the file the suite proves. Its Agent Profiles developer and reviewer are the scripted
 // scenario Profiles of the same names. The deployment configures the legacy
 // infrastructure retry limit, one retry (DIVERGENCES entry 13).
 //
@@ -103,8 +103,7 @@ func repositoryFile(t testing.TB, path string) string {
 }
 
 // templateSetup is the setup of the parity suite: the scripted Agent
-// Profiles and the template's two repository files, read from this
-// repository.
+// Profiles and the template, read from this repository.
 func templateSetup(t testing.TB) baseline.Setup {
 	t.Helper()
 	return baseline.Setup{
@@ -114,7 +113,6 @@ func templateSetup(t testing.TB) baseline.Setup {
 			".omnigrex/team/developer.md": developerProfile,
 			".omnigrex/team/reviewer.md":  reviewerProfile,
 			templateWorkflow:              repositoryFile(t, templateWorkflow),
-			settingsFile:                  repositoryFile(t, settingsFile),
 		},
 	}
 }

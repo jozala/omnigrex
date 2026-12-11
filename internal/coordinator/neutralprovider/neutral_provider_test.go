@@ -22,13 +22,14 @@
 //	// provider delivered it, and carries no repository or Issue of a
 //	// provider (orchestrator decision 2 of the F2e split).
 //
-// Presentation labels (F2e-3a r1 correctness nit 1): an Attempt records its
-// COMPLETED and Human Handoff labels until V12 replaces them with the
-// Definition's indicators, and the repository conformance suite rejects an
-// Attempt without them (repositorytest, J8). So a provider declares them
-// (definition.Provider.PresentationLabels), as this fake does, and
-// coordinator.New refuses a provider whose Definition provider declares none,
-// rather than failing every binding.
+// Presentation (phase-two slice V12, plan section 3.11, Q31): a provider
+// registers its own indicator kinds against the core's neutral presentation
+// contract (definition.RegisterIndicatorKind), as the GitHub provider
+// registers github_label, and a Definition declares its states' and Stages'
+// indicators of those kinds. An Attempt records no presentation labels any
+// more, and a provider declares none (definition.Provider has no
+// PresentationLabels), so the core composes with a provider that knows
+// nothing of labels.
 package neutralprovider_test
 
 import (
@@ -60,13 +61,18 @@ const (
 
 	developerProfile = "---\nname: developer\nrole: DEVELOPER\nruntime: pi-rpc/v2\nmodel: scripted/agent\npermissions:\n  read: allow\n  edit: allow\n  write: allow\n  bash: allow\n---\nAct as the Developer of the repository.\n"
 
-	// workflow uses only core kinds: the workflow.started event and the
-	// done outcome, whose evidence the fake provider declares it verifies.
+	// workflow uses only core kinds, the workflow.started event and the
+	// done outcome, whose evidence the fake provider declares it verifies,
+	// and the fake provider's own indicator kind fake_badge.
 	workflow = `version: 1
+states:
+  completed: {fake_badge: done}
+  human_handoff: {fake_badge: stuck}
 stages:
   development:
     profile: developer
     instructions: Do the work the subject asks for.
+    status: {fake_badge: working}
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -75,6 +81,18 @@ stages:
         ends_attempt: true
 `
 )
+
+// The fake provider registers its indicator kind, a badge of its tracker,
+// against the core's neutral presentation contract, as a provider package
+// registers its kinds when it is imported.
+func init() {
+	definition.RegisterIndicatorKind(definition.IndicatorKind{
+		Name: "fake_badge",
+		Value: func() map[string]any {
+			return map[string]any{"description": "The badge the fake tracker shows.", "type": "string", "minLength": 1}
+		},
+	})
+}
 
 // subject is the fake provider's opaque subject of the Work Item, which is
 // no GitHub Issue.
@@ -95,8 +113,6 @@ func (permission level) Resolve(context.Context) (string, error) { return string
 type fakeProvider struct {
 	integration.Provider
 
-	labels bool
-
 	mutex     sync.Mutex
 	acted     []integration.ActionRequest
 	presented []integration.Presentation
@@ -105,14 +121,10 @@ type fakeProvider struct {
 }
 
 func (provider *fakeProvider) DefinitionProvider() definition.Provider {
-	declared := definition.Provider{
+	return definition.Provider{
 		Name:     "fake",
 		Evidence: []string{"blocked", "change_proposal_published", "done", "needs_human_input", "review_approved", "review_changes_requested"},
 	}
-	if provider.labels {
-		declared.PresentationLabels = func(definition.Set) (string, string, error) { return "fake:completed", "fake:handoff", nil }
-	}
-	return declared
 }
 
 func (provider *fakeProvider) Act(_ context.Context, request integration.ActionRequest) error {
@@ -233,14 +245,14 @@ func compose(provider integration.Provider, repositories repository.Repositories
 }
 
 // A standalone neutral provider binds a Work Item, starts its Attempt on
-// the Workflow's Definition with the presentation labels it declares, and
-// has the Attempt's first Turn requested: the core opens the Work Item's
+// the Workflow's Definition, whose indicators are the provider's own kind,
+// presents it, and has the Attempt's first Turn requested: the core opens the Work Item's
 // collaboration on the channel the provider names, and the Turn's intent
 // carries the provider's subject as it delivered it, and no repository or
 // Issue.
 func TestTheCoreRunsWithAStandaloneNeutralProvider(t *testing.T) {
 	ctx := context.Background()
-	provider := &fakeProvider{labels: true}
+	provider := &fakeProvider{}
 	repositories := repositorymemory.New()
 	ports := &platform{}
 	core, err := compose(provider, repositories, ports)
@@ -270,9 +282,8 @@ func TestTheCoreRunsWithAStandaloneNeutralProvider(t *testing.T) {
 	if string(item.Subject) != string(subject) || item.Workflow != "x" {
 		t.Errorf("Work Item = subject %s, Workflow %q, want the fake subject bound to x", item.Subject, item.Workflow)
 	}
-	if len(item.Attempts) != 1 || item.Attempts[0].State != repository.AttemptActive ||
-		item.Attempts[0].CompletedLabel != "fake:completed" || item.Attempts[0].HandoffLabel != "fake:handoff" {
-		t.Fatalf("Attempts = %+v, want Attempt 1 ACTIVE with the fake provider's presentation labels", item.Attempts)
+	if len(item.Attempts) != 1 || item.Attempts[0].State != repository.AttemptActive {
+		t.Fatalf("Attempts = %+v, want Attempt 1 ACTIVE", item.Attempts)
 	}
 	provider.mutex.Lock()
 	refused, presented := slices.Clone(provider.refused), len(provider.presented)
@@ -313,15 +324,18 @@ func TestTheCoreRunsWithAStandaloneNeutralProvider(t *testing.T) {
 	}
 }
 
-// F2e-3a r1 correctness nit 1, settled: an Attempt records its presentation
-// labels until V12, so the core refuses a provider that declares none when
-// it is composed, instead of failing each binding.
-func TestTheCoreRefusesAProviderWithoutPresentationLabels(t *testing.T) {
-	if _, err := compose(&fakeProvider{labels: true}, repositorymemory.New(), &platform{}); err != nil {
-		t.Fatalf("coordinator.New() with a neutral provider that declares its labels error = %v", err)
+// V12 (Q31): the fake provider's indicator kind is registered beside the
+// core's kinds, and a Definition declares indicators of it.
+func TestAProviderRegistersItsIndicatorKind(t *testing.T) {
+	if indicators := definition.Registered().Indicators; !slices.Equal(indicators, []string{"fake_badge"}) {
+		t.Errorf("Registered().Indicators = %q, want the fake provider's fake_badge only", indicators)
 	}
-	if _, err := compose(&fakeProvider{}, repositorymemory.New(), &platform{}); err == nil {
-		t.Error("coordinator.New() with a provider that declares no presentation labels error = nil, want it refused")
+	parsed, err := definition.Parse(".omnigrex/workflows/x.yaml", []byte(workflow))
+	if err != nil {
+		t.Fatalf("Parse() of a Definition with the fake provider's indicators error = %v", err)
+	}
+	if indicator, declared := parsed.StateIndicator("completed"); !declared || indicator != (definition.Indicator{Kind: "fake_badge", Value: "done"}) {
+		t.Errorf("StateIndicator(completed) = %+v, %t, want the fake_badge done", indicator, declared)
 	}
 }
 

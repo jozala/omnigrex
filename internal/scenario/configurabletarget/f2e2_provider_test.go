@@ -43,8 +43,7 @@ const relabeledDelivery = "d0000000-0000-4000-8000-999999999999"
 // providerTriggers is a development Stage that opens the Change Proposal
 // and leaves the Attempt active, and a followup Stage that every human
 // trigger kind activates and that finishes with a done outcome.
-const providerTriggers = `version: 1
-stages:
+const providerTriggers = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.

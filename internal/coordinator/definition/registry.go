@@ -2,7 +2,6 @@ package definition
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -12,9 +11,9 @@ import (
 	"github.com/jozala/omnigrex/internal/role"
 )
 
-// The registries hold every Stage kind, trigger kind, outcome kind, and
-// action kind of the core and of the registered integration providers (plan
-// sections 3.14 and 6.5). Each kind registers itself from a file of its own,
+// The registries hold every Stage kind, trigger kind, outcome kind, action
+// kind, and indicator kind of the core and of the registered integration
+// providers (plan sections 3.14 and 6.5). Each kind registers itself from a file of its own,
 // named after the kind, so parallel slices add files instead of editing
 // shared switches. The core registers the agent Stage kind, the
 // omnigrex_event trigger and action, and the outcome kinds; a provider
@@ -27,6 +26,9 @@ var (
 	triggerKinds = map[string]triggerKind{}
 	outcomeKinds = map[string]outcomeKind{}
 	actionKinds  = map[string]actionKind{}
+	// indicatorKinds are the kinds of the indicators that present states
+	// (Q31); only providers register them.
+	indicatorKinds = map[string]indicatorKind{}
 	// rules are the providers' own semantic rules of a Definition.
 	rules []func(Definition) error
 	// sealed records that the schema was generated from the registries,
@@ -38,25 +40,9 @@ var (
 // (Q33): its name and the outcome kinds whose evidence contract it can
 // verify. A Definition with an outcome of a kind whose evidence the Work
 // Item's provider cannot verify fails validation.
-//
-// Configure, if set, validates the provider's own configuration of the
-// repository at the commit of a loaded Set, and the Set against it, such as
-// the GitHub provider's settings file and the labels it reserves
-// (Loader.Configured), reading the repository's content. It returns the
-// configuration the Set keeps (Set.Configuration). A configuration that is
-// invalid at that commit is a *ConfigurationError, which fails like an
-// invalid Definition (Q7); any other error is a read that a later attempt
-// may get past.
-//
-// PresentationLabels returns the labels that present a configured Set's
-// Attempt as COMPLETED and in Human Handoff, which every Attempt that starts
-// on the Set records until V12 replaces them with the Definition's
-// indicators (V5 r1); the coordinator refuses a provider without it.
 type Provider struct {
-	Name               string
-	Evidence           []string
-	Configure          func(ctx context.Context, content Content, set Set) (any, error)
-	PresentationLabels func(set Set) (completed, handoff string, err error)
+	Name     string
+	Evidence []string
 }
 
 // StageKind is a Stage kind that a provider registers (RegisterStageKind).
@@ -175,7 +161,7 @@ func RegisterActionKind(kind ActionKind) {
 }
 
 // RegisterRule registers a provider's semantic rule of a Definition, such as
-// the rules of the labels it names. Parse applies it before the core's own
+// the rules of the labels it names and of its indicators. Parse applies it before the core's own
 // semantic rules, and its error names what violates it; Restore applies no
 // semantic rule, as for the core's.
 func RegisterRule(rule func(Definition) error) {
@@ -187,7 +173,7 @@ func RegisterRule(rule func(Definition) error) {
 
 // Registries lists the sorted kind names of each registry.
 type Registries struct {
-	StageKinds, Triggers, OutcomeKinds, Actions []string
+	StageKinds, Triggers, OutcomeKinds, Actions, Indicators []string
 }
 
 // Registered returns the kinds of every registry, each sorted by name.
@@ -197,6 +183,7 @@ func Registered() Registries {
 		Triggers:     sortedNames(triggerKinds),
 		OutcomeKinds: sortedNames(outcomeKinds),
 		Actions:      sortedNames(actionKinds),
+		Indicators:   sortedNames(indicatorKinds),
 	}
 }
 
@@ -351,30 +338,8 @@ func register[T any](registry map[string]T, name string, kind T) {
 	registry[name] = kind
 }
 
-// ConfigurationError is a provider's configuration of the repository that is
-// invalid at the commit of a Set (Loader.Configured), such as a settings
-// file that does not parse, or labels a Definition names that the
-// configuration reserves. Its message is the provider's reason, which
-// names the configuration file or the conflict rather than a Definition. It
-// is ErrInvalidDefinition, since no Workflow of the commit can start (Q7).
-type ConfigurationError struct{ Reason error }
-
-func (invalid *ConfigurationError) Error() string { return invalid.Reason.Error() }
-
-func (invalid *ConfigurationError) Unwrap() error { return invalid.Reason }
-
-// Is makes a ConfigurationError an ErrInvalidDefinition.
-func (invalid *ConfigurationError) Is(target error) bool { return target == ErrInvalidDefinition }
-
-// LoadFailure is the reason a load or configuration that failed with
-// ErrInvalidDefinition or ErrInvalidCommitSHA reports for the default
-// branch: the provider's own
-// reason for an invalid configuration, and that the Workflow Definitions
-// do not load otherwise.
+// LoadFailure is the reason a load that failed with ErrInvalidDefinition or
+// ErrInvalidCommitSHA reports for the default branch.
 func LoadFailure(err error) string {
-	var invalid *ConfigurationError
-	if errors.As(err, &invalid) {
-		return invalid.Error()
-	}
 	return "the Workflow Definitions of the default branch do not load: " + err.Error()
 }

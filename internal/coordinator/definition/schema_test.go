@@ -119,19 +119,19 @@ func schemaCorpus() map[string]schemaCase {
 		"change_proposal input": {content: replace("inputs: [issue]", "inputs: [change_proposal]"), semantic: true},
 		// V2 (v2_test.go): the review chain, hooks, Stage status labels, and
 		// actions, and what V2 still rejects.
-		"review chain":            {content: reviewChain, valid: true},
-		"on_start hook":           {content: replace("    profile: developer\n", "    profile: developer\n    on_start: [{ github_label_add: omnigrex:developing }]\n"), valid: true},
-		"status label":            {content: replace("    profile: developer\n", "    profile: developer\n    status_label: omnigrex:developing\n"), valid: true},
-		"every action kind":       {content: walkingSkeleton + "        actions:\n          - github_label_add: work:done\n          - github_label_remove: work:started\n          - github_comment: The work is done.\n          - omnigrex_event: work.done\n", valid: true},
-		"empty actions":           {content: walkingSkeleton + "        actions: []\n"},
-		"unregistered action":     {content: walkingSkeleton + "        actions: [{ github_close: true }]\n"},
-		"action with two kinds":   {content: walkingSkeleton + "        actions: [{ github_label_add: a, github_label_remove: b }]\n"},
-		"empty label action":      {content: walkingSkeleton + "        actions: [{ github_label_add: \"\" }]\n"},
-		"empty comment action":    {content: walkingSkeleton + "        actions: [{ github_comment: \"\" }]\n"},
-		"invalid emitted event":   {content: walkingSkeleton + "        actions: [{ omnigrex_event: Done }]\n"},
-		"ignore_failure":          {content: walkingSkeleton + "        actions: [{ github_comment: Done., ignore_failure: true }]\n", valid: true},
-		"non-string status label": {content: replace("    profile: developer\n", "    profile: developer\n    status_label: [omnigrex:developing]\n")},
-		"Stage on_handoff hook":   {content: replace("    profile: developer\n", "    profile: developer\n    on_handoff: [{ github_comment: Handed off. }]\n")},
+		"review chain":           {content: reviewChain, valid: true},
+		"on_start hook":          {content: replace("    profile: developer\n", "    profile: developer\n    on_start: [{ github_label_add: omnigrex:developing }]\n"), valid: true},
+		"status indicator":       {content: replace("    profile: developer\n", "    profile: developer\n    status: {github_label: omnigrex:developing}\n"), valid: true},
+		"every action kind":      {content: walkingSkeleton + "        actions:\n          - github_label_add: work:done\n          - github_label_remove: work:started\n          - github_comment: The work is done.\n          - omnigrex_event: work.done\n", valid: true},
+		"empty actions":          {content: walkingSkeleton + "        actions: []\n"},
+		"unregistered action":    {content: walkingSkeleton + "        actions: [{ github_close: true }]\n"},
+		"action with two kinds":  {content: walkingSkeleton + "        actions: [{ github_label_add: a, github_label_remove: b }]\n"},
+		"empty label action":     {content: walkingSkeleton + "        actions: [{ github_label_add: \"\" }]\n"},
+		"empty comment action":   {content: walkingSkeleton + "        actions: [{ github_comment: \"\" }]\n"},
+		"invalid emitted event":  {content: walkingSkeleton + "        actions: [{ omnigrex_event: Done }]\n"},
+		"ignore_failure":         {content: walkingSkeleton + "        actions: [{ github_comment: Done., ignore_failure: true }]\n", valid: true},
+		"status of no indicator": {content: replace("    profile: developer\n", "    profile: developer\n    status: omnigrex:developing\n")},
+		"Stage on_handoff hook":  {content: replace("    profile: developer\n", "    profile: developer\n    on_handoff: [{ github_comment: Handed off. }]\n")},
 		// V3 (v3_test.go): budgets, the hooks, and the change loop.
 		"review loop":                    {content: reviewLoop, valid: true},
 		"Stage budget":                   {content: replace("    profile: developer\n", "    profile: developer\n    max_activations_per_attempt: 2\n"), valid: true},
@@ -261,10 +261,15 @@ func TestSchemaNamesExactlyTheRegisteredTriggersAndActions(t *testing.T) {
 			t.Errorf("the schema names %s, which no registry holds", name)
 		}
 	}
-	for _, name := range []string{"actions", "on_start", "status_label", "max_activations_per_attempt", "on_limit_exhausted", "on_handoff", "actor", "reactivates", "ignore_failure", "on_cancel"} {
+	for _, name := range []string{"actions", "on_start", "status", "states", "max_activations_per_attempt", "on_limit_exhausted", "on_handoff", "actor", "reactivates", "ignore_failure", "on_cancel"} {
 		if !members[name] {
-			t.Errorf("the schema has no %s member, which V2, V3, V5, or V7 implements", name)
+			t.Errorf("the schema has no %s member, which V2, V3, V5, V7, or V12 implements", name)
 		}
+	}
+	// V12 (Q31): the Stage status_label is removed with the GitHub settings
+	// file; a Stage declares its status indicator instead.
+	if members["status_label"] {
+		t.Error("the schema has a status_label member, which V12 removes (Q31)")
 	}
 }
 
@@ -289,6 +294,7 @@ func TestEveryRegisteredKindHasItsOwnFile(t *testing.T) {
 	registered := definition.Registered()
 	for registry, names := range map[string][]string{
 		"Stage kind": registered.StageKinds, "trigger": registered.Triggers, "outcome kind": registered.OutcomeKinds, "action": registered.Actions,
+		"indicator": registered.Indicators,
 	} {
 		for _, name := range names {
 			if len(files[name]) != 1 {

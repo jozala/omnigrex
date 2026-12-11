@@ -25,8 +25,7 @@ import (
 // v5RestartableDevelopment is one development Stage that /omnigrex develop
 // also requests: a request while development runs is refused by its budget
 // of 1 and hands the Attempt off.
-const v5RestartableDevelopment = `version: 1
-on_handoff:
+const v5RestartableDevelopment = "version: 1\n" + formerDefaultStates + `on_handoff:
   - github_comment: A human needs to take over.
 stages:
   development:

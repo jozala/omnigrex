@@ -8,7 +8,7 @@ package configurabletarget_test
 // through request_clarification and declares needs_input; the maintainer's
 // answer ends the wait, and the same activation continues in the same Agent
 // Session with the answer, publishes, and declares published, which ends the
-// Attempt. The development Stage's status_label reproduces the legacy
+// Attempt. The development Stage's status indicator reproduces the legacy
 // omnigrex:developing, the question and the receipt are the clarification
 // adapter's Omnigrex comments, and the waiting projection reproduces the
 // legacy omnigrex:waiting-for-input (decision 0069; DIVERGENCES entry 7

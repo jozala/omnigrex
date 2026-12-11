@@ -60,6 +60,10 @@ const (
 	// same Participant and Agent Session (Q22), which publishes on the
 	// current default branch and hands the Change Proposal to review.
 	piGateRefreshDefinition = `version: 1
+states:
+  completed: {github_label: omnigrex:completed}
+  human_handoff: {github_label: omnigrex:human-handoff}
+  waiting_for_input: {github_label: omnigrex:waiting-for-input}
 stages:
   development:
     profile: developer

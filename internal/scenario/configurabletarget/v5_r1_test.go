@@ -472,8 +472,7 @@ func pullRequestHead(run *scenario.Run) string {
 // Attempt or activating a Stage, so the Attempt stays ACTIVE with nothing
 // active, and whose human_fix runs on a maintainer's changes request, works
 // on the Change Proposal, and may wait for an answer.
-const v5Fixing = `version: 1
-stages:
+const v5Fixing = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
@@ -631,8 +630,7 @@ func v5Redo(reactivating bool) string {
 	if reactivating {
 		trigger += "        reactivates: true\n"
 	}
-	return `version: 1
-stages:
+	return "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
@@ -851,8 +849,7 @@ func deliverAsUser(t *testing.T, run *scenario.Run, label string) {
 
 // v5Polishing is a Workflow in which polish runs on a command and publishes
 // without an event, while development's publication queues review.
-const v5Polishing = `version: 1
-stages:
+const v5Polishing = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.

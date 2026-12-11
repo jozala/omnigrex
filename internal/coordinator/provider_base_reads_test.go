@@ -17,6 +17,12 @@ package coordinator_test
 // the Omnigrex Apps' bot logins, the Developer and Reviewer Apps' logins,
 // and the Reviewer App's credential exactly as often as at b06c474, measured
 // there with the same harness and recorded here.
+//
+// V12 (plan section 3.11, Q31, Q32): the Definitions here declare the
+// indicators of the base's default labels, so every projection presents,
+// and costs, what it did at the base. The one change is sanctioned by the
+// plan's V12 row: a binding no longer lists .omnigrex for the removed
+// settings file .omnigrex/github.yaml, which is one read fewer.
 
 import (
 	"context"
@@ -30,6 +36,10 @@ import (
 // baseReadsWorkflow is the walking skeleton whose development Stage a
 // write actor's work:notes label also activates, or reactivates.
 const baseReadsWorkflow = `version: 1
+states:
+  completed: {github_label: omnigrex:completed}
+  human_handoff: {github_label: omnigrex:human-handoff}
+  waiting_for_input: {github_label: omnigrex:waiting-for-input}
 stages:
   development:
     profile: developer
@@ -49,6 +59,10 @@ stages:
 // baseReadsPush is the walking skeleton whose development Stage a push to
 // the Change Proposal also activates.
 const baseReadsPush = `version: 1
+states:
+  completed: {github_label: omnigrex:completed}
+  human_handoff: {github_label: omnigrex:human-handoff}
+  waiting_for_input: {github_label: omnigrex:waiting-for-input}
 stages:
   development:
     profile: developer
@@ -151,7 +165,6 @@ func TestEveryOccurrenceCostsTheBaseReads(t *testing.T) {
 		"a binding that binds": {
 			setup: open, occur: label("omnigrex:workflow:x"),
 			want: reads(definitionLoad, []string{
-				"GET /repos/acme/widgets/contents/.omnigrex",
 				"GET /repos/acme/widgets/contents/.omnigrex/team",
 				"GET /repos/acme/widgets/contents/.omnigrex/team/developer.md",
 				"GET /repos/acme/widgets/contents/.omnigrex/team/reviewer.md",

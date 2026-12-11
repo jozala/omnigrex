@@ -89,7 +89,7 @@ func v13Attempt(number int) repository.Attempt {
 	suffix := fmt.Sprint(number)
 	return repository.Attempt{
 		Number: number, Definition: v13Definition.Hash, SourceCommit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		State: repository.AttemptActive, CompletedLabel: "omnigrex:completed", HandoffLabel: "omnigrex:human-handoff",
+		State: repository.AttemptActive,
 		Activations: []repository.Activation{{
 			ID: "activation-" + suffix, Stage: "development", Trigger: "workflow.started", State: repository.ActivationActive,
 			Participant: "participant-developer", TurnRequestID: "turn-request-" + suffix,

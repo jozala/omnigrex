@@ -106,10 +106,6 @@ func TestNormalizeLegacyLabelsCarryNoWorkflowBinding(t *testing.T) {
 func TestNormalizeIgnoresLabelsThatBindNothing(t *testing.T) {
 	const pullRequest = `"pull_request":{"id":654,"number":21,"base":{"ref":"main","sha":"base123"},"head":{"ref":"feature","sha":"head456"}}`
 	for name, delivery := range map[string]webhook.Delivery{
-		"binding label removed": {
-			DeliveryID: validDeliveryID(), EventName: "issues", Action: "unlabeled",
-			Payload: []byte(`{"action":"unlabeled",` + bindingRepository + `,"sender":{"id":77,"login":"alice"},"issue":{"id":456,"number":12},"label":{"name":"omnigrex:workflow:x"}}`),
-		},
 		"binding label on a Pull Request": {
 			DeliveryID: validDeliveryID(), EventName: "pull_request", Action: "labeled",
 			Payload: []byte(`{"action":"labeled",` + bindingRepository + `,"sender":{"id":77,"login":"alice"},"label":{"name":"omnigrex:workflow:x"},` + pullRequest + `}`),
@@ -123,6 +119,15 @@ func TestNormalizeIgnoresLabelsThatBindNothing(t *testing.T) {
 		if result.Outcome != webhook.NormalizationIgnored || result.Event != nil {
 			t.Errorf("%s: Normalize() = %#v, want ignored", name, result)
 		}
+	}
+	// V12: a removed Issue label may be an indicator, which Omnigrex restores
+	// (plan section 3.11), so its removal is passed on, but it binds nothing.
+	removed, err := webhook.Normalize(webhook.Delivery{
+		DeliveryID: validDeliveryID(), EventName: "issues", Action: "unlabeled",
+		Payload: []byte(`{"action":"unlabeled",` + bindingRepository + `,"sender":{"id":77,"login":"alice"},"issue":{"id":456,"number":12},"label":{"name":"omnigrex:workflow:x"}}`),
+	})
+	if err != nil || removed.Outcome != webhook.NormalizationSupported || removed.Event == nil || removed.Event.WorkflowBinding != nil {
+		t.Errorf("binding label removed: Normalize() = %#v, %v, want a supported removal without a binding", removed, err)
 	}
 }
 
@@ -152,5 +157,23 @@ func TestNormalizeRejectsIncompleteWorkflowBindings(t *testing.T) {
 func TestWorkflowBindingLabelPrefix(t *testing.T) {
 	if webhook.WorkflowBindingLabelPrefix != "omnigrex:workflow:" {
 		t.Errorf("WorkflowBindingLabelPrefix = %q", webhook.WorkflowBindingLabelPrefix)
+	}
+}
+
+// V12 fix round 1: GitHub may deliver issues.unlabeled without a label,
+// when a repository label is deleted. Such a removal restores nothing, so it
+// is ignored at no cost, not failed.
+func TestNormalizeIgnoresARemovalWithoutItsLabel(t *testing.T) {
+	for name, label := range map[string]string{
+		"no label":         "",
+		"label of no name": `,"label":{"name":" "}`,
+	} {
+		result, err := webhook.Normalize(webhook.Delivery{
+			DeliveryID: validDeliveryID(), EventName: "issues", Action: "unlabeled",
+			Payload: []byte(`{"action":"unlabeled",` + bindingRepository + `,"sender":{"id":77,"login":"alice"},"issue":{"id":456,"number":12}` + label + `}`),
+		})
+		if err != nil || result.Outcome != webhook.NormalizationIgnored || result.Event != nil {
+			t.Errorf("%s: Normalize() = %#v, %v, want ignored", name, result, err)
+		}
 	}
 }

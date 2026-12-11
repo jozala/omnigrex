@@ -21,7 +21,7 @@ package definition_test
 //   - An outcome may have actions: a non-empty list of actions, run in order
 //     after the outcome's declaration is consumed (Q14).
 //   - An agent Stage may have on_start: a non-empty list of actions, run in
-//     order when the Stage's activation starts (Q19), and status_label: the
+//     order when the Stage's activation starts (Q19), and status: {github_label: the}
 //     label that shows the Stage while its activation is active (Q19).
 //   - The input sources are issue, change_proposal (the Work Item's current
 //     Change Proposal at its current head), and event (the triggering
@@ -81,7 +81,7 @@ stages:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
     inputs: [issue]
-    status_label: omnigrex:developing
+    status: {github_label: omnigrex:developing}
     on_start:
       - github_label_add: work:started
     triggers:
@@ -97,7 +97,7 @@ stages:
     profile: reviewer
     instructions: Review the Change Proposal.
     inputs: [issue, change_proposal, event]
-    status_label: omnigrex:reviewing
+    status: {github_label: omnigrex:reviewing}
     triggers:
       - omnigrex_event: proposal.published
     outcomes:
@@ -138,11 +138,11 @@ func TestParseAcceptsV2Constructs(t *testing.T) {
 			"        actions:\n          - github_label_add: work:done\n          - github_label_remove: work:started\n          - github_comment: The work is done.\n          - omnigrex_event: work.done\n"),
 		"every action kind as on_start hook": replace(walkingSkeleton, "    profile: developer\n",
 			"    profile: developer\n    on_start:\n      - github_label_add: work:started\n      - github_label_remove: work:done\n      - github_comment: The work started.\n      - omnigrex_event: work.started\n"),
-		"a Stage status label": replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status_label: omnigrex:developing\n"),
+		"a Stage status label": replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status: {github_label: omnigrex:developing}\n"),
 		"an event emitted by an on_start hook": replace(replace(reviewChain,
 			"    on_start:\n      - github_label_add: work:started\n", "    on_start:\n      - omnigrex_event: development.started\n"),
-			"inputs: [issue, change_proposal, event]\n    status_label: omnigrex:reviewing\n    triggers:\n      - omnigrex_event: proposal.published",
-			"inputs: [issue, event]\n    status_label: omnigrex:reviewing\n    triggers:\n      - omnigrex_event: development.started"),
+			"inputs: [issue, change_proposal, event]\n    status: {github_label: omnigrex:reviewing}\n    triggers:\n      - omnigrex_event: proposal.published",
+			"inputs: [issue, event]\n    status: {github_label: omnigrex:reviewing}\n    triggers:\n      - omnigrex_event: development.started"),
 		"a review Stage without inputs": replace(reviewChain, "    inputs: [issue, change_proposal, event]\n", ""),
 		"custom Stage, outcome, and event names": strings.NewReplacer(
 			"development:", "build:", "review:", "inspect:", "published:", "built:", "approved:", "accepted:", "proposal.published", "build.done",
@@ -173,7 +173,7 @@ func TestParseRejectsUnmetSubscriptionsAndInputs(t *testing.T) {
 }
 
 // A snapshot keeps every V2 construct (Q8): a Definition that differs only
-// in an action, a hook, or a status label has another content hash, and a
+// in an action, a hook, or a status indicator has another content hash, and a
 // restored snapshot snapshots to the same content.
 func TestSnapshotKeepsActionsHooksAndStatusLabels(t *testing.T) {
 	original := snapshotOf(t, reviewChain, commitA)
@@ -181,7 +181,7 @@ func TestSnapshotKeepsActionsHooksAndStatusLabels(t *testing.T) {
 		"another outcome action":   strings.Replace(reviewChain, "github_label_remove: work:started", "github_label_remove: work:begun", 1),
 		"actions in another order": strings.Replace(reviewChain, "          - github_label_remove: work:started\n          - github_comment: The Change Proposal is ready for review.\n", "          - github_comment: The Change Proposal is ready for review.\n          - github_label_remove: work:started\n", 1),
 		"another on_start action":  strings.Replace(reviewChain, "github_label_add: work:started", "github_label_add: work:begun", 1),
-		"another status label":     strings.Replace(reviewChain, "status_label: omnigrex:reviewing", "status_label: omnigrex:in-review", 1),
+		"another status indicator": strings.Replace(reviewChain, "status: {github_label: omnigrex:reviewing}", "status: {github_label: omnigrex:in-review}", 1),
 		"another emitted event":    strings.ReplaceAll(reviewChain, "proposal.published", "proposal.ready"),
 	} {
 		if snapshotOf(t, changed, commitA).Hash == original.Hash {

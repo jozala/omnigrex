@@ -9,6 +9,12 @@ package github_test
 // evidence of every current outcome kind, so no Definition that loads today
 // fails to load (Q33).
 //
+// V12 (plan section 3.11, Q31): the provider registers the github_label
+// indicator kind against the core's neutral presentation contract, and the
+// schema golden is regenerated only for V12's members: the states member,
+// the Stage status member, and the indicator definition, with status_label
+// removed.
+//
 // Expected API of this package, written before it exists. Importing the
 // package registers its kinds with internal/coordinator/definition, as each
 // core kind registers itself today.
@@ -35,6 +41,9 @@ func TestGitHubProviderRegistersExactlyTodaysKinds(t *testing.T) {
 		Triggers:     []string{"github_command", "github_label", "github_pull_request_review", "github_push", "omnigrex_event"},
 		OutcomeKinds: []string{"blocked", "change_proposal_published", "done", "needs_human_input", "review_approved", "review_changes_requested"},
 		Actions:      []string{"github_comment", "github_label_add", "github_label_remove", "omnigrex_event"},
+		// V12 (Q31): the GitHub provider's indicator kind, a label on the
+		// Issue that it presents level-based.
+		Indicators: []string{"github_label"},
 	}
 	if got := definition.Registered(); !reflect.DeepEqual(got, want) {
 		t.Errorf("Registered() with the GitHub provider = %#v, want today's kinds %#v", got, want)

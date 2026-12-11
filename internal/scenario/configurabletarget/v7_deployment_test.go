@@ -98,7 +98,7 @@ func TestV7InfraRetryLimitBaseline(t *testing.T) {
 
 // developing is the walking skeleton with the development Stage's status
 // label, whose budget is the default one activation.
-var developing = strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status_label: omnigrex:developing\n", 1)
+var developing = strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status: {github_label: omnigrex:developing}\n", 1)
 
 // A Turn that ends for an infrastructure reason is retried in the same
 // activation: the retry uses no Stage budget (the Stage may activate only

@@ -34,6 +34,36 @@ func TestTheCoordinatorActivationsHoldOnlyTheProvidersOpaqueState(t *testing.T) 
 	}
 }
 
+// V12 (plan sections 3.11 and 3.13; decision 3 of the F2e split: no
+// GitHub-shaped field may remain in a coordinator table after V12): an
+// Attempt presents its states through its own Definition snapshot's
+// indicators, so it records no presentation labels, and no coordinator
+// table has a column of a GitHub label, Issue, Pull Request, review,
+// installation, or check run, nor a constraint on one.
+func TestNoCoordinatorTableHoldsAGitHubShapedColumn(t *testing.T) {
+	baseline, err := os.ReadFile("migrations/000001_baseline.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables := regexp.MustCompile(`(?m)^CREATE TABLE public\.(coordinator_[a-z_]+) \(`).FindAllStringSubmatch(string(baseline), -1)
+	if len(tables) < 8 {
+		t.Fatalf("the baseline creates %d coordinator tables, want every one of them read", len(tables))
+	}
+	githubShaped := regexp.MustCompile(`label|github|issue|pull_request|review|installation|check_run|ruleset|repository`)
+	for _, table := range tables {
+		for _, column := range tableColumns(t, string(baseline), table[1]) {
+			if githubShaped.MatchString(column) {
+				t.Errorf("%s has the GitHub-shaped column %s", table[1], column)
+			}
+		}
+	}
+	for _, removed := range []string{"completed_label", "handoff_label", "coordinator_attempts_labels_check"} {
+		if strings.Contains(string(baseline), removed) {
+			t.Errorf("the baseline still names %s, which V12 removes with the Attempt's presentation labels", removed)
+		}
+	}
+}
+
 // tableColumns returns the column names of a CREATE TABLE of the baseline.
 func tableColumns(t *testing.T, baseline, table string) []string {
 	t.Helper()

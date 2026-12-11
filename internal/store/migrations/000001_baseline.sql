@@ -957,9 +957,6 @@ CREATE TABLE public.coordinator_attempts (
     -- The activation the handoff interrupted, and the trigger occurrence a refused budget recorded (phase-two V5 r1).
     handoff_interrupted text,
     handoff_occurrence text,
-    -- The COMPLETED and Human Handoff labels of the settings the Attempt started with (phase-two V5 r1).
-    completed_label text NOT NULL,
-    handoff_label text NOT NULL,
     -- The Role of each agent Stage's Agent Profile at the Attempt's commit, by Stage name, which
     -- counts its Human Handoffs by Role (phase-two V13).
     stage_roles jsonb DEFAULT '{}'::jsonb NOT NULL,
@@ -969,7 +966,6 @@ CREATE TABLE public.coordinator_attempts (
     CONSTRAINT coordinator_attempts_definition_fkey FOREIGN KEY (definition_hash) REFERENCES public.coordinator_definition_snapshots(hash),
     CONSTRAINT coordinator_attempts_number_check CHECK ((number > 0)),
     CONSTRAINT coordinator_attempts_source_commit_check CHECK ((source_commit <> ''::text)),
-    CONSTRAINT coordinator_attempts_labels_check CHECK (((completed_label <> ''::text) AND (handoff_label <> ''::text))),
     CONSTRAINT coordinator_attempts_state_check CHECK ((state = ANY (ARRAY['ACTIVE'::text, 'COMPLETED'::text, 'HUMAN_HANDOFF'::text, 'CANCELLED'::text]))),
     CONSTRAINT coordinator_attempts_handoff_check CHECK ((((state = 'HUMAN_HANDOFF'::text) = (handoff_cause IS NOT NULL)) AND ((handoff_cause IS NULL) = (handoff_activation_id IS NULL)) AND ((handoff_cause IS NULL) = (handoff_detail IS NULL)) AND ((handoff_cause IS NOT NULL) OR ((handoff_event_id IS NULL) AND (handoff_effect_id IS NULL))))),
     CONSTRAINT coordinator_attempts_handoff_stage_check CHECK (((handoff_stage IS NULL) OR ((handoff_stage <> ''::text) AND (handoff_cause = 'LIMIT_EXHAUSTED'::text)))),

@@ -68,6 +68,14 @@ const (
 	// reopened; the core reads its current state, since the state is
 	// level-based (Q12).
 	TriggerLifecycle = "lifecycle"
+	// TriggerPresentation reports that someone other than the provider
+	// changed what presents the Work Item's states, such as removed an
+	// indicator; the core has its states presented again, since the
+	// presentation is level-based (plan section 3.11, decision 0069). A
+	// provider delivers it only for a change of an indicator that presents
+	// one of the Work Item's states now (Core.Presents), and never for its
+	// own changes (Q16).
+	TriggerPresentation = "presentation"
 )
 
 // Trigger is one occurrence that a provider delivers to the core. The
@@ -80,7 +88,8 @@ type Trigger struct {
 	// occurrence, which deduplicates it.
 	Delivery string
 	// Kind is a Definition trigger kind, such as github_label, or one of
-	// TriggerBinding, TriggerResume, and TriggerLifecycle; Value is the
+	// TriggerBinding, TriggerResume, TriggerLifecycle, and
+	// TriggerPresentation; Value is the
 	// value a Definition subscribes to, such as the label work:notes, or
 	// the Workflow of a binding.
 	Kind, Value string
@@ -163,9 +172,10 @@ type Presentation struct {
 
 // PresentedAttempt is one Attempt of a Presentation.
 type PresentedAttempt struct {
-	// Definition is the Attempt's restored Definition snapshot; Restored is
-	// false for an earlier Attempt whose snapshot could not be restored,
-	// which never blocks the presentation of the latest one.
+	// Definition is the Attempt's restored Definition snapshot, whose
+	// indicators present the Attempt's states (Q8, Q31); Restored is false
+	// for an earlier Attempt whose snapshot could not be restored, which
+	// never blocks the presentation of the latest one.
 	Definition definition.Definition
 	Restored   bool
 	// Active are the Stages active in the Attempt, in activation order,
@@ -175,10 +185,41 @@ type PresentedAttempt struct {
 	Waiting bool
 	// Completed and HumanHandoff report the Attempt's ending state.
 	Completed, HumanHandoff bool
-	// CompletedLabel and HandoffLabel are the presentation labels the
-	// Attempt recorded when it started, until V12 replaces them with the
-	// Definition's indicators.
-	CompletedLabel, HandoffLabel string
+}
+
+// Shown returns the indicators of the Attempt's own Definition snapshot
+// that present its states now, level-based (plan section 3.11, Q19, Q31,
+// decision 0069): the status of every active Stage, once each, since
+// several Stages may share one; the waiting_for_input indicator while an
+// active activation waits for a human answer; and the completed or
+// human_handoff indicator once the Attempt is COMPLETED or in Human
+// Handoff. A state without a declared indicator shows nothing (Q32), and an
+// Attempt whose snapshot was not restored shows none.
+func (attempt PresentedAttempt) Shown() []definition.Indicator {
+	if !attempt.Restored {
+		return nil
+	}
+	var shown []definition.Indicator
+	add := func(indicator definition.Indicator, declared bool) {
+		if declared && !slices.Contains(shown, indicator) {
+			shown = append(shown, indicator)
+		}
+	}
+	for _, active := range attempt.Active {
+		if stage, found := attempt.Definition.Stage(active); found {
+			add(stage.Status())
+		}
+	}
+	if attempt.Waiting {
+		add(attempt.Definition.StateIndicator(definition.StateWaitingForInput))
+	}
+	switch {
+	case attempt.Completed:
+		add(attempt.Definition.StateIndicator(definition.StateCompleted))
+	case attempt.HumanHandoff:
+		add(attempt.Definition.StateIndicator(definition.StateHumanHandoff))
+	}
+	return shown
 }
 
 // RefusalCause is why the core refused a trigger, in the terms its provider
@@ -578,6 +619,13 @@ type Core interface {
 	// that concerns none, and never delivers it. Whether the trigger
 	// matches, the core evaluates once, in Receive.
 	Concerns(ctx context.Context, trigger Trigger) (bool, error)
+	// Presents is the cheap gate of a presentation trigger: the indicators
+	// that present the states of the Work Item the trigger concerns now,
+	// those its latest Attempt shows (PresentedAttempt.Shown), which the
+	// core computes from its own records alone; none for a trigger that
+	// concerns no Work Item. A provider reads nothing more for a change
+	// that touches none of them, and never delivers it.
+	Presents(ctx context.Context, trigger Trigger) ([]definition.Indicator, error)
 	// Subscribes reports whether the Work Item's Workflow subscribes a
 	// human trigger of kind with value on the Definition that an occurrence
 	// would be matched on now, such as a trigger command a provider's

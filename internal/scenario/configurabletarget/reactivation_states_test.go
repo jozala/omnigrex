@@ -63,7 +63,6 @@ func TestTemplatePushDuringHumanHandoffOnlyTracksTheHead(t *testing.T) {
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, map[string]string{
 			templateWorkflow: repositoryFile(t, templateWorkflow),
-			settingsFile:     repositoryFile(t, settingsFile),
 		})
 		run.Script(baseline.Developer,
 			scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting requested in the Issue."),
@@ -111,8 +110,7 @@ func TestTemplatePushDuringHumanHandoffOnlyTracksTheHead(t *testing.T) {
 
 // reactivatesFromHandoff restarts a rework Stage on a push to the Change
 // Proposal during Human Handoff, and never after COMPLETED.
-const reactivatesFromHandoff = `version: 1
-stages:
+const reactivatesFromHandoff = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
@@ -225,7 +223,6 @@ func TestAPushRestartsADormantWorkItemWhenItReactivatesAtAll(t *testing.T) {
 			onReadableTargets(t, func(t *testing.T, target readableTarget) {
 				run, maintainer, issue, read := readableRun(t, target, map[string]string{
 					templateWorkflow: tc.definition,
-					settingsFile:     repositoryFile(t, settingsFile),
 				})
 				run.Script(baseline.Developer,
 					scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting requested in the Issue."),

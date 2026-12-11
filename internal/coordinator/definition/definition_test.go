@@ -235,7 +235,7 @@ func TestParseRejectsOversizeFiles(t *testing.T) {
 // implements yet (plan section 3.1), so a partial feature is never silently
 // ignored. Each document here is a well-formed use of a construct from the
 // plan that V1, V2, and V3 do not implement; V2 implemented the constructs
-// of v2_test.go (outcome actions, on_start, status_label, review_approved,
+// of v2_test.go (outcome actions, on_start, the Stage status, review_approved,
 // and the change_proposal and event inputs), and V3 those of v3_test.go
 // (max_activations_per_attempt, on_limit_exhausted, the Workflow's
 // on_handoff, and review_changes_requested), V6 the needs_human_input

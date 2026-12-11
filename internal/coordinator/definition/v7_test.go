@@ -64,7 +64,6 @@ import (
 	"testing"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
-	"github.com/jozala/omnigrex/internal/provider/github/githubsettings"
 	"github.com/jozala/omnigrex/internal/role"
 )
 
@@ -83,7 +82,7 @@ stages:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
     inputs: [issue]
-    status_label: omnigrex:developing
+    status: {github_label: omnigrex:developing}
     on_start:
       - { github_label_add: work:started, ignore_failure: false }
     triggers:
@@ -264,7 +263,7 @@ func TestParseRejectsInvalidV7Constructs(t *testing.T) {
 // on_cancel names labels like the other hooks: never a label that Omnigrex
 // owns, in any case (Q19).
 func TestParseRejectsBuiltinLabelsInOnCancel(t *testing.T) {
-	for _, label := range append(slices.Clone(builtinLabels), githubsettings.DefaultHumanHandoffLabel, "Omnigrex:Human-Handoff") {
+	for _, label := range builtinLabels {
 		for name, content := range map[string]string{
 			"an on_cancel label addition": v7Replace(t, lifecycle, "  - github_label_add: work:cancelled\n", "  - github_label_add: "+label+"\n"),
 			"an on_cancel label removal":  v7Replace(t, lifecycle, "  - github_label_add: work:cancelled\n", "  - github_label_remove: "+label+"\n"),

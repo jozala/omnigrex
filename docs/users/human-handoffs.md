@@ -4,7 +4,7 @@
 
 ## Resume in the configurable coordinator
 
-A Work Item in Human Handoff has the label `omnigrex:human-handoff`, or the one the repository's [GitHub settings](../reference/repository-configuration.md#github-settings) name, and runs no Stage.
+A Work Item in Human Handoff has the label that its Workflow Definition declares as its `human_handoff` [state indicator](../reference/repository-configuration.md#state-indicators), such as `omnigrex:needs-human` in the development Workflow, if it declares one, and runs no Stage.
 After you resolved the cause, add `omnigrex:run` to the Issue; you need at least repository write permission.
 Omnigrex removes `omnigrex:run` and starts a new Attempt on the Workflow Definition currently on the default branch, with fresh budgets, so a corrected Definition takes effect.
 The new Attempt restarts the Stage that reported it was blocked, or that was running or queued when the work stopped, or the Stage whose budget ran out, and continues its agent's Agent Session.

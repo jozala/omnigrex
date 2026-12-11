@@ -28,8 +28,9 @@ package configurabletarget_test
 //     current head, and event as scenario.EventInput of the triggering
 //     event, the Stage whose outcome action emitted it, and the Change
 //     Proposal head that outcome verified, if any.
-//   - A status_label is added to the Issue by the Developer App when the
-//     Stage's activation starts and removed when it ends. Stage status
+//   - A Stage status label (status: since V12) is added to the Issue by the
+//     Developer App when the Stage's activation starts and removed when it
+//     ends. Stage status
 //     labels are level-based projections (Q19, decision 0069) and mutually
 //     exclusive: while a Stage is active, the Issue has its status label and
 //     no other Stage's status label of the Workflow, whoever added it.
@@ -43,10 +44,9 @@ package configurabletarget_test
 //     took effect. Retries are bounded: when they are exhausted the Work
 //     Item fails closed, so no later action of the list runs and no further
 //     call is made. Human Handoff of that failure is V3's.
-//   - .omnigrex/github.yaml, the repository's GitHub settings file (version
-//     1), may rename the COMPLETED label with labels.completed. The file is
-//     loaded strictly with the Definitions of the default branch: an
-//     invalid one rejects the binding like an invalid Definition (Q7).
+//   - V12 removed .omnigrex/github.yaml, the repository's GitHub settings
+//     file: a Definition declares the labels of its states (Q31,
+//     v12_states_test.go).
 
 import (
 	"context"
@@ -80,13 +80,12 @@ const (
 	// which activates the review Stage with the Issue and the Change
 	// Proposal, whose approved outcome ends the Attempt. Each Stage shows
 	// its status label.
-	reviewWorkflow = `version: 1
-stages:
+	reviewWorkflow = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
     inputs: [issue]
-    status_label: omnigrex:developing
+    status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -98,7 +97,7 @@ stages:
     profile: reviewer
     instructions: Review the Change Proposal and approve it when it is right.
     inputs: [issue, change_proposal]
-    status_label: omnigrex:reviewing
+    status: {github_label: omnigrex:reviewing}
     triggers:
       - omnigrex_event: proposal.published
     outcomes:
@@ -110,8 +109,7 @@ stages:
 	// customChain is a two-Stage chain whose Stage, outcome, and event
 	// names are the repository's own, with no status labels. The inspect
 	// Stage takes the triggering event as an input.
-	customChain = `version: 1
-stages:
+	customChain = "version: 1\n" + formerDefaultStates + `stages:
   build:
     profile: developer
     instructions: Build the change the Issue asks for.
@@ -137,8 +135,7 @@ stages:
 
 	// labelActions is the walking skeleton with an on_start hook and
 	// ordered outcome actions.
-	labelActions = `version: 1
-stages:
+	labelActions = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
@@ -160,16 +157,15 @@ stages:
 )
 
 // v2Setup is review-approve's setup for the configurable coordinator. Its
-// GitHub settings file names the COMPLETED label omnigrex:pr-ready, the
-// legacy one, so the transcript compares with the legacy golden exactly.
+// Definition declares the COMPLETED label omnigrex:pr-ready, the legacy
+// one, so the transcript compares with the legacy golden exactly.
 var v2Setup = baseline.Setup{
 	StartLabel:  bindingLabelX,
 	ResumeLabel: legacyStartLabel,
 	Files: map[string]string{
 		".omnigrex/team/developer.md": developerProfile,
 		".omnigrex/team/reviewer.md":  reviewerProfile,
-		".omnigrex/workflows/x.yaml":  reviewWorkflow,
-		".omnigrex/github.yaml":       "version: 1\nlabels:\n  completed: omnigrex:pr-ready\n",
+		".omnigrex/workflows/x.yaml":  withStates(reviewWorkflow, strings.Replace(formerDefaultStates, "omnigrex:completed", "omnigrex:pr-ready", 1)),
 	},
 }
 
@@ -547,33 +543,6 @@ func TestStageStatusLabelsAreMutuallyExclusive(t *testing.T) {
 			t.Errorf("Issue labels during review = %q, want reviewing and not developing", duringReview)
 		}
 		wantIssue(t, run, []string{completedLabel, bindingLabelX}, 0)
-	})
-}
-
-// The repository's GitHub settings file renames the COMPLETED label (Q19);
-// an invalid settings file rejects the binding (Q7).
-func TestSettingsFileOverridesTheCompletedLabel(t *testing.T) {
-	const settings = ".omnigrex/github.yaml"
-	onTargets(t, func(t *testing.T, target newTarget) {
-		files := workflowFile(walkingSkeleton)
-		files[settings] = "version: 1\nlabels:\n  completed: done:shipped\n"
-		run, maintainer, issue := v2Run(t, target, files)
-		scriptProposal(run)
-		run.AddLabel(maintainer, issue, bindingLabelX)
-		run.Step()
-		wantOmnigrexMutations(t, run, append(slices.Clone(publication), `POST /repos/acme/widgets/issues/1/labels labels="done:shipped"`)...)
-		wantIssue(t, run, []string{"done:shipped", bindingLabelX}, 0)
-	})
-	onTargets(t, func(t *testing.T, target newTarget) {
-		files := workflowFile(walkingSkeleton)
-		files[settings] = "version: 1\nlabels:\n  complete: done:shipped\n"
-		run, maintainer, issue := v2Run(t, target, files)
-		run.AddLabel(maintainer, issue, bindingLabelX)
-		run.Step()
-		if admissions := run.Effects().Admissions; len(admissions) != 0 {
-			t.Errorf("admissions with an invalid settings file = %+v, want none", admissions)
-		}
-		wantOmnigrexMutations(t, run, removal(bindingLabelX), report)
 	})
 }
 

@@ -108,21 +108,24 @@ func TestATriggerInTheCompletingWindowLeavesTheAttemptCompleting(t *testing.T) {
 }
 
 // Carry-over 3: a new Attempt removes the labels the previous Attempt
-// projected under the previous Attempt's settings, though the settings named
-// them otherwise when the new one started: the Human Handoff label renamed
-// before a resume, and the COMPLETED label renamed before a reactivation.
+// projected under the previous Attempt's indicators, though the Definition
+// named them otherwise when the new one started: the Human Handoff label
+// renamed before a resume, and the COMPLETED label renamed before a
+// reactivation. Since V12 the Definition declares them (Q31); before, the
+// GitHub settings file named them.
 func TestANewAttemptRemovesTheLabelsOfTheLastOneUnderTheirOldNames(t *testing.T) {
-	settings := func(completed, handoff string) string {
-		return "version: 1\nlabels:\n  completed: " + completed + "\n  human_handoff: " + handoff + "\n"
+	presenting := func(definition, completed, handoff string) map[string]string {
+		states := "states:\n  completed: {github_label: " + completed + "}\n  human_handoff: {github_label: " + handoff + "}\n"
+		return map[string]string{".omnigrex/workflows/x.yaml": withStates(definition, states)}
 	}
 	t.Run("renamed Human Handoff label", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
-			run, maintainer, issue, read := readableRun(t, target, map[string]string{".omnigrex/workflows/x.yaml": v5ResumeWorkflow, settingsFile: settings("work:done", "work:stuck")})
+			run, maintainer, issue, read := readableRun(t, target, presenting(v5ResumeWorkflow, "work:done", "work:stuck"))
 			handOffDevelopment(t, run, maintainer, issue, read)
 			if labels := issueLabelsOf(run); !slices.Contains(labels, "work:stuck") {
 				t.Fatalf("Issue labels = %q, want the Human Handoff label work:stuck", labels)
 			}
-			run.CommitDefaultBranch(maintainer, map[string]string{settingsFile: settings("work:done", "work:blocked")})
+			run.CommitDefaultBranch(maintainer, presenting(v5ResumeWorkflow, "work:done", "work:blocked"))
 			scriptPublication(run, "Wrote the greeting in English.")
 			run.AddLabel(maintainer, issue, legacyStartLabel)
 			run.Step()
@@ -134,7 +137,7 @@ func TestANewAttemptRemovesTheLabelsOfTheLastOneUnderTheirOldNames(t *testing.T)
 	})
 	t.Run("renamed COMPLETED label", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
-			run, maintainer, issue, read := readableRun(t, target, map[string]string{".omnigrex/workflows/x.yaml": v5Triggers, settingsFile: settings("work:done", "work:stuck")})
+			run, maintainer, issue, read := readableRun(t, target, presenting(v5Triggers, "work:done", "work:stuck"))
 			scriptProposal(run)
 			scriptApproval(run)
 			run.AddLabel(maintainer, issue, bindingLabelX)
@@ -142,7 +145,7 @@ func TestANewAttemptRemovesTheLabelsOfTheLastOneUnderTheirOldNames(t *testing.T)
 			if item := mustRead(t, read); item.Attempts[0].State != repository.AttemptCompleted {
 				t.Fatalf("Attempt = %+v, want COMPLETED", item.Attempts[0])
 			}
-			run.CommitDefaultBranch(maintainer, map[string]string{settingsFile: settings("work:finished", "work:stuck")})
+			run.CommitDefaultBranch(maintainer, presenting(v5Triggers, "work:finished", "work:stuck"))
 			scriptPublication(run, "Redid the greeting.")
 			run.AddLabel(maintainer, issue, redoLabel)
 			run.Step()
@@ -211,8 +214,7 @@ func TestAChainedTurnStartsDespiteASubmissionRaceOnTheBusySession(t *testing.T) 
 
 // v5ReviewResume is development and review, whose approval ends the
 // Attempt, with the Human Handoff comment.
-const v5ReviewResume = `version: 1
-on_handoff:
+const v5ReviewResume = "version: 1\n" + formerDefaultStates + `on_handoff:
   - github_comment: A human needs to take over.
 stages:
   development:

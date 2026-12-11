@@ -36,7 +36,7 @@ package definition_test
 //     max_activations_per_attempt, or on_limit_exhausted: it runs no Turn
 //     and holds no Participant (Q15, Q22), and it has no budget (Q11),
 //     because its outcomes are not agent-declared. It may have
-//     status_label and on_start (Q19).
+//     status (V12 replaced status_label) and on_start (Q19).
 //   - Every trigger of a github_checks Stage must provide a Change
 //     Proposal, as the change_proposal input source requires since V2: an
 //     event that workflow.started or a hook emits cannot trigger it.
@@ -70,7 +70,7 @@ stages:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
     inputs: [issue]
-    status_label: omnigrex:developing
+    status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -80,7 +80,7 @@ stages:
           - omnigrex_event: proposal.published
   ci:
     kind: github_checks
-    status_label: omnigrex:waiting-for-ci
+    status: {github_label: omnigrex:waiting-for-ci}
     checks: required
     deadline: 60m
     triggers:
@@ -111,7 +111,7 @@ stages:
     profile: reviewer
     instructions: Review the Change Proposal; approve it or request changes.
     inputs: [issue, change_proposal, event]
-    status_label: omnigrex:reviewing
+    status: {github_label: omnigrex:reviewing}
     max_activations_per_attempt: 3
     triggers:
       - omnigrex_event: ci.passed
@@ -158,7 +158,7 @@ const ciFixStage = `  ci_fix:
 // replacements within it.
 const ciStage = `  ci:
     kind: github_checks
-    status_label: omnigrex:waiting-for-ci
+    status: {github_label: omnigrex:waiting-for-ci}
     checks: required
     deadline: 60m
 `
@@ -203,8 +203,8 @@ func TestParseReadsTheCIGate(t *testing.T) {
 	if ci.Profile() != "" || ci.Instructions() != "" || len(ci.Inputs()) != 0 {
 		t.Errorf("ci = profile %q instructions %q inputs %q, want none: a github_checks Stage runs no Turn", ci.Profile(), ci.Instructions(), ci.Inputs())
 	}
-	if ci.StatusLabel() != "omnigrex:waiting-for-ci" {
-		t.Errorf("ci status label = %q, want omnigrex:waiting-for-ci", ci.StatusLabel())
+	if status, declared := ci.Status(); !declared || status != (definition.Indicator{Kind: "github_label", Value: "omnigrex:waiting-for-ci"}) {
+		t.Errorf("ci status = %+v, %t, want the github_label indicator omnigrex:waiting-for-ci", status, declared)
 	}
 	names := map[string]bool{}
 	for _, outcome := range ci.Outcomes() {
@@ -219,8 +219,15 @@ func TestParseReadsTheCIGate(t *testing.T) {
 	if actions := ci.OutcomeActions("failed"); len(actions) != 1 || actions[0] != (definition.Action{Kind: definition.ActionEvent, Value: "ci.failed"}) {
 		t.Errorf("failed actions = %+v, want the ci.failed event", actions)
 	}
-	if labels := parsed.StatusLabels(); !equalNames(sortedCopy(labels), []string{"omnigrex:developing", "omnigrex:reviewing", "omnigrex:waiting-for-ci"}) {
-		t.Errorf("StatusLabels() = %q, want ci's status label among them", labels)
+	var labels []string
+	for _, name := range parsed.StageNames() {
+		stage, _ := parsed.Stage(name)
+		if status, declared := stage.Status(); declared {
+			labels = append(labels, status.Value)
+		}
+	}
+	if !equalNames(sortedCopy(labels), []string{"omnigrex:developing", "omnigrex:reviewing", "omnigrex:waiting-for-ci"}) {
+		t.Errorf("Stage status indicators = %q, want ci's status indicator among them", labels)
 	}
 }
 
@@ -261,9 +268,9 @@ func TestParseAcceptsV4Constructs(t *testing.T) {
 			v3Replace(t, ciGate, "      failed:\n        actions:\n          - omnigrex_event: ci.failed\n",
 				"      failed:\n        actions:\n          - github_comment: CI failed.\n"),
 			ciFixStage, ""),
-		"no status label": v3Replace(t, ciGate, "    status_label: omnigrex:waiting-for-ci\n", ""),
-		"an on_start hook": v3Replace(t, ciGate, "    status_label: omnigrex:waiting-for-ci\n",
-			"    status_label: omnigrex:waiting-for-ci\n    on_start:\n      - github_comment: Waiting for CI.\n"),
+		"no status label": v3Replace(t, ciGate, "    status: {github_label: omnigrex:waiting-for-ci}\n", ""),
+		"an on_start hook": v3Replace(t, ciGate, "    status: {github_label: omnigrex:waiting-for-ci}\n",
+			"    status: {github_label: omnigrex:waiting-for-ci}\n    on_start:\n      - github_comment: Waiting for CI.\n"),
 		"an explicit agent kind": v3Replace(t, ciGate, "  development:\n    profile: developer\n",
 			"  development:\n    kind: agent\n    profile: developer\n"),
 	} {

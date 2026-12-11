@@ -8,7 +8,6 @@
 | --- | --- | --- |
 | `.omnigrex/team/*.md` | One pinned latest default-branch commit before each Turn | Required Agent Profiles |
 | `.omnigrex/workflows/<name>.yaml` | The default-branch commit that binds the Issue, and the latest one again for each later Attempt | Workflow Definitions, validated against [`omnigrex workflow-schema`](commands.md#workflow-schema) |
-| `.omnigrex/github.yaml` | Same commit as the Workflow Definition of the Attempt | Optional [GitHub settings](#github-settings) |
 | `.omnigrex/environment.yaml` | Same commit as Profiles | Optional image/platform/capability request for new Participants |
 | `.omnigrex/turn-configuration.yaml` | Same commit as Profiles | Optional disk-backed tool-path requests for configured Roles |
 | `.agents/skills/<name>/SKILL.md` | Prepared working checkout | Explicitly authorized engineering procedures |
@@ -17,7 +16,7 @@
 Default-branch configuration authority does not imply default-branch skills or tool installation during Change Proposal review.
 Unknown configuration is rejected rather than silently ignored.
 
-The legacy-equivalent template is this repository's [`.omnigrex/workflows/development.yaml`](../../.omnigrex/workflows/development.yaml) with its [`.omnigrex/github.yaml`](../../.omnigrex/github.yaml); [Adopt the development Workflow](../repository-owners/development-workflow.md) explains how to copy and change it.
+The legacy-equivalent template is this repository's [`.omnigrex/workflows/development.yaml`](../../.omnigrex/workflows/development.yaml); [Adopt the development Workflow](../repository-owners/development-workflow.md) explains how to copy and change it.
 
 ## Agent Profiles
 
@@ -39,13 +38,14 @@ Every direct lowercase Markdown child of `.omnigrex/team/` is treated as configu
 A Workflow Stage names the Profile of its Turns; the coordinator reads it at the commit of the Attempt's Definition snapshot.
 Several Profiles may share a Role, and each Stage names one of them; the [Planner](../users/planning.md) is a later milestone, so a Planner Profile is not used.
 Doctor and binding share the validation of the repository configuration: the coordinator's Definition loader with the GitHub provider's rules, at one default-branch commit.
-It covers every Workflow Definition, every Agent Profile, whether or not a Stage names it, `.omnigrex/github.yaml`, and the labels a Definition names against the COMPLETED and Human Handoff labels the settings project.
+It covers every Workflow Definition with the rules of its labels and [state indicators](#state-indicators), and every Agent Profile, whether or not a Stage names it.
 A configuration that fails this validation fails doctor and makes binding reject the label with the same reason.
 Binding also rejects a label for reasons doctor cannot see, since they depend on the label or the Issue: a repository without Workflow Definitions, a label that names no Workflow of the default branch, and a closed Issue.
 Doctor also qualifies each Profile's runtime and the repository's development environment, which binding does not check.
 Every Definition must have a Stage that `workflow.started` activates, since it could never start otherwise.
 A Definition without one makes the whole set of Definitions invalid, as any invalid Definition does: doctor fails, the binding of every Workflow of the repository is rejected, and a resume or reactivating trigger of any Work Item of the repository is refused.
 A repository without Workflow Definitions passes the check with a notice, since its binding labels will be rejected.
+A repository that still holds `.omnigrex/github.yaml`, the GitHub settings file that Omnigrex read before the Definitions declared their state indicators, passes with a notice that the file is ignored; binding ignores it too, whatever it holds.
 
 `max` is Pi's native maximum reasoning level and is distinct from `xhigh`; neither is substituted for the other.
 A valid vocabulary value passes discovery, but the selected model must also advertise it through `get_available_thinking_levels`.
@@ -56,29 +56,54 @@ Filename changes preserve identity when `name` remains unchanged.
 Do not put secrets or a directory README among the Profiles.
 See [configuration examples](../repository-owners/configure-agents.md).
 
-## GitHub settings
+## State indicators
 
-`.omnigrex/github.yaml` is optional strict YAML of at most 16 KiB with exactly one document.
+A Definition declares how the Issue shows the Work Item's states.
+The optional top-level `states` member maps each state to an indicator, and a Stage's optional `status` member declares the indicator shown while its activation is active.
+An indicator is an object with exactly one member named after its kind; the GitHub provider's only kind is `github_label`, whose value is a label name of 1 to 50 characters.
 
-| Field | Contract |
+```yaml
+version: 1
+states:
+  completed: {github_label: omnigrex:pr-ready}
+  human_handoff: {github_label: omnigrex:needs-human}
+  waiting_for_input: {github_label: omnigrex:waiting-for-input}
+stages:
+  review:
+    status: {github_label: omnigrex:reviewing}
+    ...
+```
+
+| State | Shown while |
 | --- | --- |
-| `version` | `1` |
-| `labels.completed` | Optional label name of 1 to 50 characters that marks a completed Attempt on the Issue; the default is `omnigrex:completed` |
-| `labels.human_handoff` | Optional label name of 1 to 50 characters that marks an Attempt in Human Handoff on the Issue; the default is `omnigrex:human-handoff` |
+| `completed` | The latest Attempt is completed |
+| `human_handoff` | The latest Attempt is in Human Handoff |
+| `waiting_for_input` | An active activation of the latest Attempt waits for a human answer |
+| A Stage's `status` | The Stage's activation is active |
 
-An invalid file rejects the binding like an invalid Workflow Definition, and unknown fields are rejected.
-Omnigrex manages both labels in every state of the latest Attempt: the Issue has the completed label only while that Attempt is completed and the Human Handoff label only while it is in Human Handoff, so Omnigrex removes either one, whoever added it, at any other time.
+Every member is optional, and a state without an indicator shows nothing: Omnigrex has no default labels.
+Omnigrex presents the states again whenever they change and whenever a person removes an indicator that the Issue currently shows: it adds each `github_label` indicator whose state holds and removes each one whose state does not, whoever added it.
+So a label that a person removes while its state lasts comes back, one that someone adds at the wrong time leaves with the next change, and the Issue shows at most one Stage status and never the completed and Human Handoff labels together.
+Removing any other label, including an indicator whose state does not hold, presents nothing again.
+An Attempt shows the indicators of its own Definition snapshot, so a Definition change on the default branch changes the labels only from the next Attempt on.
+When a later Attempt's Definition renames an indicator, Omnigrex removes the label that an earlier Attempt showed under its old name, unless the latest Definition names it otherwise.
+The Change Proposal carries no indicator.
 
-`labels.completed` and `labels.human_handoff` never name another label that Omnigrex owns: a binding label `omnigrex:workflow:<name>`, `omnigrex:run`, `omnigrex:plan`, or the other projected label, renamed or by default.
-No Workflow Definition names a label that Omnigrex owns as a Stage `status_label` or in a `github_label_add` or `github_label_remove` action, hooks included: a binding label, `omnigrex:completed`, `omnigrex:human-handoff`, `omnigrex:run`, `omnigrex:plan`, or the COMPLETED or Human Handoff label that this file names.
-Two Stages never share a status label, no label action names a Stage status label, which the coordinator projects, and no `omnigrex_event` action emits the built-in `workflow.started`.
+No Workflow Definition names a label that Omnigrex owns as an indicator, a `github_label` trigger, or in a `github_label_add` or `github_label_remove` action, hooks included: a binding label `omnigrex:workflow:<name>`, `omnigrex:run`, or `omnigrex:plan`.
+A state's indicator belongs to that state only: it is neither another state's indicator nor a Stage status.
+Several Stages may share one status, such as the Developer Stages of the development Workflow, since one Work Item has at most one active Stage.
+No label action or `github_label` trigger names an indicator of its Definition, since Omnigrex maintains indicators itself.
+Any other label, such as `omnigrex:completed`, is the repository's own label, which actions and triggers may use when no indicator declares it.
+
+## Other Definition rules
+
+No `omnigrex_event` action emits the built-in `workflow.started`.
 The hooks of a Human Handoff, a Stage's `on_limit_exhausted` and the Workflow's `on_handoff`, emit no `omnigrex_event`, since an Attempt in Human Handoff activates no Stage.
 The Workflow's `on_cancel` hook runs once when closing the Issue cancels an ACTIVE Attempt, and emits no `omnigrex_event` either, since a cancelled Attempt activates no Stage.
 An outcome of kind `blocked`, which a Developer or a Reviewer may declare, moves the Attempt to Human Handoff with its summary as the reason after its actions run; it neither ends the Attempt nor emits an event, and `omnigrex:run` then restarts the blocked Stage.
 An outcome of kind `done` needs no Change Proposal or review evidence and may end the Attempt or emit an event.
 A GitHub action may set `ignore_failure: true`: when it fails for good, the Attempt does not move to Human Handoff and the effects queued after it still run; an `omnigrex_event` action cannot ignore failure.
-Label names are compared without regard to case, as GitHub compares them, and a Definition that breaks one of these rules rejects the binding like any invalid Definition.
-When a later Attempt renames a label, Omnigrex removes the label that an earlier Attempt projected under its old name, unless the latest Definition names it.
+Label names are compared without regard to case, as GitHub compares them, and a Definition that breaks one of these rules, or a rule of its state indicators, rejects the binding like any invalid Definition.
 
 ## Workflow triggers
 
@@ -113,7 +138,7 @@ An event that an actor below the policy causes is ignored, and so is every event
 
 A `github_label` trigger is edge-triggered: the addition fires it, never the label's presence.
 Omnigrex removes the label when its activation starts or its queued request is dropped or ends with the Attempt, through a Human Handoff or an outcome that ends the Attempt, so the label stays on the Issue while the request waits in the queue, also when GitHub delivers the event again; a request that the budget refuses consumes it at once.
-Its label is never a label that Omnigrex owns or a Stage status label.
+Its label is never a label that Omnigrex owns or an indicator of its Definition.
 A command name is a lowercase word of letters, digits, and inner hyphens of at most 32 characters, and never `answer`, `amend`, or `steer`, which the [collaboration commands](commands.md#work-item-collaboration-commands) keep.
 The rest of the comment after the command line is free text.
 A `/omnigrex <name>` command that no Stage subscribes to gets the feedback of an invalid [collaboration command](commands.md#work-item-collaboration-commands).
@@ -144,7 +169,7 @@ A trigger that arrives while the Attempt is completing starts nothing.
 ### Resume and reactivation
 
 Adding `omnigrex:run` to the Issue of a Work Item in Human Handoff resumes it, when the actor has at least repository write permission.
-The resume starts a new Attempt on the latest default-branch Definition snapshot and GitHub settings, with fresh budgets and no `workflow.started`.
+The resume starts a new Attempt on the latest default-branch Definition snapshot, with fresh budgets and no `workflow.started`.
 Its first activation restarts the Stage of the activation the handoff interrupted: the one that declared `blocked` or ended without an outcome, even when another request was queued behind it, or else the one running, or else the first queued.
 When a human trigger's budget ran out while another activation was running, the resume restarts that activation, and the refused trigger is not replayed: trigger it again in the new Attempt, whose budgets are fresh.
 When an exhausted budget interrupted nothing, the resume restarts the refused Stage.
@@ -184,12 +209,12 @@ The first Turn of a resume on a new Agent Participant receives the Handoff recor
 ## CI gate (`github_checks` Stages)
 
 A Stage of `kind: github_checks` gates the Workflow on the checks of the Work Item's Change Proposal.
-It runs no Turn and holds no Participant: while it waits, it is the Attempt's one active activation, shows its optional `status_label`, and admits no Turn.
+It runs no Turn and holds no Participant: while it waits, it is the Attempt's one active activation, shows its optional `status` indicator, and admits no Turn.
 
 ```yaml
 ci:
   kind: github_checks
-  status_label: omnigrex:waiting-for-ci
+  status: {github_label: omnigrex:waiting-for-ci}
   checks: required
   deadline: 60m
   triggers:

@@ -12,7 +12,7 @@ Distinguish operator-confirmed execution from commands independently rerun by th
 
 ## Omnigrex Repository Gate
 
-This repository runs its own [development Workflow](../.omnigrex/workflows/development.yaml) with the legacy label names of its [GitHub settings](../.omnigrex/github.yaml).
+This repository runs its own [development Workflow](../.omnigrex/workflows/development.yaml), whose state indicators keep the legacy label names.
 
 The live dogfood must run against [`jozala/omnigrex`](https://github.com/jozala/omnigrex) after the supported Agent Profiles in `.omnigrex/team/` and the Workflow Definition in `.omnigrex/workflows/` are merged into its default branch.
 

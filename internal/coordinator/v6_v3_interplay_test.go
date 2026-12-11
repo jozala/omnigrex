@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,7 +23,6 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
-	"github.com/jozala/omnigrex/internal/provider/github/githubsettings"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 )
@@ -37,8 +37,14 @@ import (
 // close the wait (its write is invalid, so the Attempt never leaves ACTIVE),
 // and a resumption of a wait that a handoff closed.
 func TestAHandoffClosesTheOpenWaitOfItsActivation(t *testing.T) {
-	const label = "work:published"
+	const (
+		label = "work:published"
+		// The Definition declares its waiting and Human Handoff indicators
+		// (V12, Q31, Q32).
+		waitingLabel = "omnigrex:waiting-for-input"
+	)
 	h := newHarness(t)
+	h.commitWorkflow(strings.Replace(walkingSkeleton, "version: 1\n", "version: 1\nstates:\n  human_handoff: {github_label: "+humanHandoffLabel+"}\n  waiting_for_input: {github_label: "+waitingLabel+"}\n", 1))
 	item, request := h.waitingWorkItem()
 	turn, err := coordinator.DecodeTurn(request.Intent)
 	if err != nil {
@@ -49,7 +55,7 @@ func TestAHandoffClosesTheOpenWaitOfItsActivation(t *testing.T) {
 		t.Fatal(err)
 	}
 	number := int(subject.Issue.Number)
-	h.labelAsApp(scenario.DeveloperApp, number, githubsettings.WaitingLabel)
+	h.labelAsApp(scenario.DeveloperApp, number, waitingLabel)
 	ctx := context.Background()
 	activation := item.Attempts[0].Activations[0]
 	item.Effects = append(item.Effects, repository.Effect{
@@ -85,8 +91,8 @@ func TestAHandoffClosesTheOpenWaitOfItsActivation(t *testing.T) {
 		t.Errorf("Waits = %+v, want the one wait closed without a continuation", stored.Waits)
 	}
 	labels := issueLabels(t, h, number)
-	if slices.Contains(labels, githubsettings.WaitingLabel) || !slices.Contains(labels, githubsettings.DefaultHumanHandoffLabel) {
-		t.Errorf("Issue labels = %q, want %s and no %s", labels, githubsettings.DefaultHumanHandoffLabel, githubsettings.WaitingLabel)
+	if slices.Contains(labels, waitingLabel) || !slices.Contains(labels, humanHandoffLabel) {
+		t.Errorf("Issue labels = %q, want %s and no %s", labels, humanHandoffLabel, waitingLabel)
 	}
 
 	receipt, err := h.config.Core.Repositories.Collaboration.AdmitHumanInput(ctx, collaboration.HumanInput{

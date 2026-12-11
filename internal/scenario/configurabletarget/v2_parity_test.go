@@ -6,7 +6,7 @@ package configurabletarget_test
 // Stage's published outcome emits proposal.published by its omnigrex_event
 // action, which activates the review Stage, whose approved outcome of kind
 // review_approved ends the Attempt (Q4, Q5). Each Stage shows its
-// status_label while its activation is active (Q19), which reproduces the
+// status indicator while its activation is active (Q19), which reproduces the
 // legacy omnigrex:developing and omnigrex:reviewing labels on the Issue.
 //
 // The legacy flow waits for CI between development and review, and V2's

@@ -174,11 +174,6 @@ func New(config Config) (*Coordinator, error) {
 		return nil, errors.New("coordinator: the Role catalog and Role Policy are required")
 	case config.Provider == nil:
 		return nil, errors.New("coordinator: the integration provider is required")
-	case config.Provider.DefinitionProvider().PresentationLabels == nil:
-		// An Attempt records its presentation labels until V12 replaces
-		// them with the Definition's indicators, so a provider without them
-		// could start none.
-		return nil, errors.New("coordinator: the integration provider declares no presentation labels")
 	case config.Sessions == nil || config.Turns == nil || config.Results == nil || config.Route == "":
 		return nil, errors.New("coordinator: the execution platform ports and result route are required")
 	case config.Gateway == nil:
