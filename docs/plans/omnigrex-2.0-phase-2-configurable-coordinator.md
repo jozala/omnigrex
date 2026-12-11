@@ -2,7 +2,7 @@
 
 ## Document status
 
-**Status: implemented on the `omnigrex-2.0` integration branch through slices V1-V7 and F2; slices V8-V12, F2d, and F2e remain before the M5 pull request to main with its final gates (section 8).**
+**Status: implemented on the `omnigrex-2.0` integration branch through slices V1-V7, F2, F2d, and part of F2e; the rest of F2e and slices V8-V13 remain before the M5 pull request to main with its final gates (section 8).**
 Execution was authorized slice by slice under the delivery process in section 7.
 The decisions of section 9 are recorded as decisions 0078 to 0085 in the [decision log](../decisions/README.md), and operators follow the [Omnigrex 2.0 cutover](../operators/omnigrex-2-cutover.md).
 It does not authorize production deployment, release tags, or deletion of existing deployment state; those stay with Mariusz.
@@ -12,6 +12,7 @@ Decisions Q29-Q34 (the provider boundary and state indicators) were settled with
 It records the chosen options only.
 Section 3 states every clause of the approved answers; the decision index in section 2 is a summary and never the reference for a slice.
 A clause audit on 2026-12-10 found approved clauses that the first version of this plan had condensed away, so they were never built; section 3 restores them, slices V8-V11 implement them, and F2d removes the related debt.
+A legacy-behavior audit on 2026-12-11 found behaviors of `main` that the legacy removal dropped without any decision; Mariusz decided each of them (LL1-LL10), section 3.15 states them, and slices F2e, V8-V11, and V13 implement them.
 The Planner is deliberately not designed here; it is milestone M6 with its own design review.
 This file under `docs/plans/` is the authoritative copy of the phase-two plan.
 
@@ -86,6 +87,7 @@ Phase one already provides the pieces this phase builds on:
 | Q32 | A state without a declared indicator shows nothing; the template declares every indicator. |
 | Q33 | A provider declares the outcome evidence it can verify; a Definition using an outcome kind its provider cannot verify fails validation. |
 | Q34 | F2e moves the GitHub provider behind the boundary without behavior change; V12 introduces state indicators; V8-V11 build on both. |
+| LL1-LL10 | Behaviors of `main` dropped by the legacy removal are restored or replaced as decided on 2026-12-11 (section 3.15). |
 
 ## 3. Decisions
 
@@ -254,6 +256,31 @@ Phase one already provides the pieces this phase builds on:
 - A provider declares the outcome evidence it can verify, and a Definition using an outcome kind its provider cannot verify fails validation (Q33).
 - The agents' MCP tools are outside this boundary and keep their GitHub vocabulary.
 
+### 3.15 Restored legacy behaviors
+
+The legacy removal in F1 dropped these behaviors of `main` without a decision; Mariusz decided each on 2026-12-11.
+
+- LL1: When the coordinator creates a Participant, it reads `.omnigrex/environment.yaml` at the Attempt's commit through the neutral content port and passes it with the Session request.
+  The execution platform resolves it with the deployment Runtime Profile, qualifies it, and records the contract; it reads no repository files itself.
+  Retained Participants keep their binding (decision 0012).
+- LL2: The built-in Role guidance carries the Stage-independent guidance of `main`.
+  The Developer verifies mergeability against a fresh default-branch observation before declaring `change_proposal_published`.
+  The Reviewer re-checks earlier substantive findings, including human ones, requests changes for merge conflicts, distinguishes blocking from non-blocking findings, and uses inline review comments.
+  The template's `ci_fix`, `review`, and `review_fix` instructions carry the fix-loop and CI-repair guidance.
+- LL3: The outcome summary is stored as written (decision 0080), and at acceptance the core also computes a redacted copy without the provider credentials, the subscription redactor's values, and the Turn's installation tokens.
+  Every action that takes agent text receives both copies and redacts by default (`redact: true`, including `omnigrex_event`); `redact: false` beside `include_agent_output` or `include_handoff_cause` passes the text unredacted.
+  Logs always use the redacted copy, and the unredacted summary stays in PostgreSQL and its backups.
+- LL4: Observability follows the 2.0 model without backward compatibility: a gauge of Attempts by state, a counter of Human Handoffs by cause and Role, operations for Turn submission, result consumption, and effect processing, and pending categories for due coordinator results and effects.
+  Workflow and Stage names are not metric attributes.
+  The observability guide maps every removed legacy series to its replacement.
+- LL5: `omnigrex:run` on the Work Item's current Change Proposal resumes like on the Issue, under the same resume actor policy (decision 0021 stays).
+  Every resumed activation receives the Human Handoff cause and detail and every human comment on the Issue and the current Change Proposal since the Handoff as bounded, quoted input that is never parsed as a command, whether or not its Session is new.
+- LL6: The Human Handoff counter of LL4 replaces `omnigrex.agent_turn.budget_handoffs` (decision 0053), with the step budget as one cause.
+- LL7: A Turn re-reads its Agent Profile at the Attempt's commit and records the Profile's content hash; the canonical Profile configuration is no longer stored per Turn (amends ADR 0011 and decision 0081).
+- LL8: The `composed_guidance_sha256` span attribute is removed.
+- LL9: The agent guidance names only what the 2.0 prompt renders.
+- LL10: A `github_checks` Stage accepts an optional `registration_grace`, one minute by default, only with the required selection and shorter than its `deadline`.
+
 ## 4. Illustrative legacy-equivalent Definition
 
 The sketch below is illustrative only and is not the schema; the published JSON Schema is authoritative.
@@ -382,15 +409,17 @@ The scenario driver is built in F0a and used by every slice.
 | V6 Clarification | An agent asks a human on the Issue and continues with the answer | Q13, Q18 (`needs_human_input`), Q26 | V1 (projection from V2) | baseline: `clarification-round-trip`, `non-user-comment-not-an-answer` | M |
 | V7 Lifecycle robustness | Issue close mid-activity stops cleanly; reopen stays dormant; `blocked`, `done`, `ignore_failure`; infrastructure retry limit | Q5, Q11, Q12, Q14 | V2 | baseline: `closure-mid-activity`, `blocked-outcome-handoff`, `infra-retry-limit`; new: `reopen-dormant` | M |
 | F2 Template, cutover, docs | Legacy-equivalent template passes every baseline golden; final JSON Schema; migration squash; fresh-install procedure; decision records; `CONTEXT.md`; live Pi gates | Q1, Q7, Q27 | V1-V7 | parity suite: the template against every golden, with only reviewed divergence-map entries | M |
-| V8 Outcome guidance and published output | Every action receives the action context; outcome descriptions in the prompt; `github_comment` followed by the sanitized outcome summary or the Human Handoff cause; label and comment actions on the waiting state | Q5, Q13, Q14, Q18, decided 2026-12-10 (Handoff cause) | V12 | new: `action-receives-context`, `outcome-descriptions-in-prompt`, `outcome-summary-in-comment`, `blocked-summary-in-handoff-cause`, `limit-exhausted-cause-on-handoff`, `effect-failure-cause-on-handoff`, `published-summary-cannot-mention-or-command`, `waiting-state-actions`, `waiting-state-event-rejected`; replaces the merged assertion that a waiting outcome takes no actions (`definition/schema_test.go`) | M |
-| V9 Complete Stage inputs | Issue body and comments inlined bounded; the triggering comment; the review with its inline comments; literal values; per-input prefix and optional inputs; redirect inputs | Q11, Q17, decided 2026-12-10 (prefix, optional) | V8 | new: `issue-body-and-comments-inlined-bounded`, `command-text-reaches-turn`, `review-with-inline-comments-reaches-turn`, `literal-input`, `input-prefix-rendered`, `optional-input-not-supplied`, `required-input-not-supplied-rejected`, `redirect-trigger-inputs` | M |
-| V10 Change Proposal triggers and actions | `github_label` and `github_command` on the Change Proposal; label and comment actions on the Change Proposal | Q16, decided 2026-12-10 (actions) | V9 | new: `label-on-change-proposal-starts-stage`, `command-on-change-proposal-starts-stage`, `unauthorized-command-on-change-proposal-ignored`, `omnigrex-authored-change-proposal-events-ignored`, `actions-on-change-proposal`, `change-proposal-action-without-proposal-skipped`; replaces the merged assertion that a command on a Pull Request is ignored (`webhook/v5_normalize_test.go`) | M |
-| V11 Lifecycle completeness | `omnigrex:run` on COMPLETED starts a new Attempt; the binding ends with the Workflow and a reopened Issue can bind again; the decision 0074 safety report on the Issue when result delivery or a stop or recovery Job is exhausted, with retry backoff; a changed runtime binding starts a new Participant at the next Attempt | Q9, Q12, Q28, decision 0074, decided 2026-12-10 | F2e | new: `runtime-binding-change-new-participant`, `run-on-completed-starts-new-attempt`, `rebind-after-reopen`, `delivery-exhaustion-safety-report`; replaces the merged assertions that `omnigrex:run` on COMPLETED is only consumed (`configurabletarget/v5_test.go`) and that a binding never changes | M |
+| V8 Outcome guidance and published output | Every action receives the action context; outcome descriptions in the prompt; `github_comment` followed by the sanitized outcome summary or the Human Handoff cause; label and comment actions on the waiting state | Q5, Q13, Q14, Q18, decided 2026-12-10 (Handoff cause), LL3 | V12 | new: `action-receives-context`, `outcome-descriptions-in-prompt`, `outcome-summary-in-comment`, `blocked-summary-in-handoff-cause`, `limit-exhausted-cause-on-handoff`, `effect-failure-cause-on-handoff`, `published-summary-cannot-mention-or-command`, `published-summary-redacts-credentials`, `unredacted-output-by-opt-out` (LL3), `waiting-state-actions`, `waiting-state-event-rejected`; replaces the merged assertion that a waiting outcome takes no actions (`definition/schema_test.go`) | M |
+| V9 Complete Stage inputs | Issue body and comments inlined bounded; the triggering comment; the review with its inline comments; literal values; per-input prefix and optional inputs; redirect inputs; the resume context; the restored Role and template guidance; agent guidance matching the prompt | Q11, Q17, decided 2026-12-10 (prefix, optional), LL2, LL5, LL9 | V8 | new: `resumed-activation-receives-handoff-and-comments`, `role-guidance-requires-mergeability-check`, `issue-body-and-comments-inlined-bounded`, `command-text-reaches-turn`, `review-with-inline-comments-reaches-turn`, `literal-input`, `input-prefix-rendered`, `optional-input-not-supplied`, `required-input-not-supplied-rejected`, `redirect-trigger-inputs` | M |
+| V10 Change Proposal triggers and actions | `github_label` and `github_command` on the Change Proposal; label and comment actions on the Change Proposal; `omnigrex:run` on the current Change Proposal resumes | Q16, decided 2026-12-10 (actions), decision 0021, LL5 | V9 | new: `run-on-change-proposal-resumes`, `label-on-change-proposal-starts-stage`, `command-on-change-proposal-starts-stage`, `unauthorized-command-on-change-proposal-ignored`, `omnigrex-authored-change-proposal-events-ignored`, `actions-on-change-proposal`, `change-proposal-action-without-proposal-skipped`; replaces the merged assertion that a command on a Pull Request is ignored (`webhook/v5_normalize_test.go`) | M |
+| V11 Lifecycle completeness | `omnigrex:run` on COMPLETED starts a new Attempt; the binding ends with the Workflow and a reopened Issue can bind again; the decision 0074 safety report on the Issue when result delivery or a stop or recovery Job is exhausted, with retry backoff; a changed runtime binding starts a new Participant at the next Attempt; new Participants run on the repository environment; Turns record the Profile content hash | Q9, Q12, Q28, decision 0074, decided 2026-12-10, LL1, LL7 | F2e | new: `repository-environment-applied-to-new-participant`, `retained-participant-keeps-environment-binding`, `turn-records-profile-hash`, `runtime-binding-change-new-participant`, `run-on-completed-starts-new-attempt`, `rebind-after-reopen`, `delivery-exhaustion-safety-report`; replaces the merged assertions that `omnigrex:run` on COMPLETED is only consumed (`configurabletarget/v5_test.go`) and that a binding never changes | M |
 | F2d Hygiene | `omnigrex doctor` resolves Agent Profiles by name and validates Definitions, without the `review-policy.yaml` check; `request_review`, `get_handoff`, and the Handoffs port removed with a record superseding decision 0004; dead `StepBudgetExhausted` removed; provider-neutral collaboration persistence moved to F2e (2026-12-11) | Q10, Q19, decision 0004 superseded | F2 | doctor: several Profiles per Role accepted, an invalid Definition reported, no review-policy check; no MCP group offers `request_review` or `get_handoff` | M |
-| F2e Provider boundary | The GitHub intake, trigger decoding, action execution, state projection, CI checks, input sources, evidence verification, and branch reads move out of `internal/coordinator` into a GitHub provider behind the neutral contracts of section 3.14; no behavior changes | Q29, Q30, Q33 | F2 | a dependency test that the coordinator core imports no provider package; a provider registry test; every existing scenario, parity, and conformance test unchanged and green | L |
+| F2e Provider boundary | The GitHub intake, trigger decoding, action execution, state projection, CI checks, input sources, evidence verification, and branch reads move out of `internal/coordinator` into a GitHub provider behind the neutral contracts of section 3.14; no behavior changes except the whole-set `workflow.started` rule; `composed_guidance_sha256` removed and `registration_grace` added (LL8, LL10) | Q29, Q30, Q33, LL8, LL10 | F2 | a dependency test that the coordinator core imports no provider package; a provider registry test; every existing scenario, parity, and conformance test unchanged and green | L |
+| V13 Observability | Metrics, operations, and pending categories of the configurable coordinator; the observability guide maps every removed legacy series to its replacement | LL4, LL6, decision 0053 | F2e | new: `attempt-state-gauge`, `handoff-counter-by-cause-and-role`, `coordinator-operations-recorded`, `coordinator-pending-work-reported`; the series budget test | M |
 | V12 State indicators | `states:` and Stage `status:` indicators declared in the Definition and implemented level-based by the GitHub provider; `.omnigrex/github.yaml` and `status_label` removed; the template declares every indicator | Q19, Q31, Q32 | F2e | new: `state-indicators-projected-from-definition`, `removed-indicator-restored`, `undeclared-indicator-shows-nothing`, `stage-status-indicator-exclusive`, `indicators-follow-rebinding`; parity: the template keeps today's labels | M |
 
 F2 was delivered as F2a (the template and the parity suite), F2b (removal of the test-only coordinator and cleanup), and F2c (decision records, `CONTEXT.md`, and the fresh-install procedure).
+F2e is delivered as F2e-1 (kind registration and neutral collaboration persistence), F2e-2 (intake, triggers, actions, and presentation), F2e-3a (Work Item reads, checks, and evidence), and F2e-3b (Turn preparation and MCP, the dependency test, and the decision record).
 V8-V11 implement the approved clauses that the 2026-12-10 clause audit found missing, F2d removes the related debt, F2e and V12 implement the provider boundary and state indicators of Q29-Q34, and the M5 PR to main follows them.
 Where a slice's ATDD step replaces a merged assertion that contradicts a restored clause, the slice row names it, and the integrity review treats that replacement as sanctioned.
 
@@ -398,7 +427,7 @@ Where a slice's ATDD step replaces a merged assertion that contradicts a restore
 
 - Ordering: F0a, then F0b, then F1a, then F1b; the memory part of V1 runs in parallel with F1a and F1b.
 - Then V1, then V2, then V3, V4, V6, and V7 in parallel; V5 follows V3; F2 follows V1-V7.
-- After F2, F2d and F2e run in parallel; V12 and V11 follow F2e; V8 follows V12, V9 follows V8, and V10 follows V9, because they extend the same Definition, action, trigger, and prompt code; M5 follows all of them.
+- After F2, F2d and F2e run in parallel; V12 and V11 follow F2e; V8 follows V12, V9 follows V8, and V10 follows V9, because they extend the same Definition, action, trigger, and prompt code; V13 follows F2e and runs in parallel with them; M5 follows all of them.
 - Stage kinds, triggers, actions, and outcome kinds live in registries with one file per kind, so parallel slices add files instead of editing shared switches.
 - The JSON Schema is generated from the registries.
 - Each slice uses its own migration number range on the integration branch; F2 squashes them into the baseline.
@@ -478,6 +507,7 @@ Work stops for Mariusz's decision when a settled decision (Q1-Q28) or an accepte
 - The legacy-equivalent template must pass every scenario that the legacy coordinator passes, compared with the golden transcripts and the reviewed divergence map (Q23).
 - New-only behaviors run only against the configurable coordinator.
 - Final gates for the M5 PR are the phase-one gate list, including `mise run test-integration`, the `test-pi-*` tasks, and the Microsandbox gates on the KVM qualification host.
+- Before the M5 PR, every decision accepted on `main` is checked against the behavior of the integration branch; any behavior lost without a decision stops M5 for Mariusz's decision.
 
 ## 9. Decision records to write
 
@@ -491,6 +521,7 @@ Record decisions with the repository decision-record procedure as the slices tha
 - Note self-authored GitHub triggers as a deferred option.
 - Each slice from V8 on updates the records written in F2 whose decisions it completes; F2d supersedes decision 0004 for `request_review` and `get_handoff`.
 - F2e records the provider boundary (Q29, Q30, Q33), and V12 records state indicators and supersedes the settings-file part of decision 0083 (Q31, Q32).
+- V8 updates decision 0080 for redaction (LL3), V9 records the resume context (LL5), V11 amends ADR 0011 and decision 0081 for Profile provenance (LL7), and V13 records the coordinator observability and amends decision 0053 (LL4, LL6).
 - Update `CONTEXT.md` at M5, not before: Workflow Definition, Stage, and the new terms Stage activation, Outcome, and `omnigrex_event`.
 
 ## 10. Out of scope
