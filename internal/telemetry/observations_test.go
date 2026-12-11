@@ -73,10 +73,11 @@ func TestObservationSeriesBudget(t *testing.T) {
 	// tools on two layers and 7 native tools), 918 series; the removed tools
 	// contribute none. Prompt boundaries, storage statuses, storage
 	// allocations, and filesystem histograms add 26 + 24 + 132 + 66. The
-	// other application series are the 120-series baseline and the 476-series
-	// step-budget extension: 120 + 476 = 596.
-	if series != 1166 || series+596 > 2050 {
-		t.Fatalf("extension=%d total=%d target=2050", series, series+596)
+	// other application series are the 237-series baseline, which includes
+	// the configurable coordinator's series (V13), and the 476-series
+	// step-budget extension: 237 + 476 = 713.
+	if series != 1166 || series+713 > 2050 {
+		t.Fatalf("extension=%d total=%d target=2050", series, series+713)
 	}
 }
 
