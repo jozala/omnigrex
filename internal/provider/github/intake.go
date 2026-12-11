@@ -13,7 +13,6 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
-	"github.com/jozala/omnigrex/internal/provider/github/githubsettings"
 )
 
 // BranchPrefix starts the head branch of a Work Item's Change Proposal,
@@ -47,10 +46,11 @@ func (intake *Intake) ApplyPending(context.Context) (bool, error) { return false
 // Complete implements webhook.Coordinator: it delivers the trigger of one
 // normalized event to the core and then completes its claimed delivery. A
 // binding label added to an Issue binds it (Q9); the closure and the
-// reopening of an Issue change its Work Item's lifecycle (Q12); a human's
-// label, trigger command, review, or push may fire a human trigger of the
-// Work Item's Definition or resume it; every other event completes its
-// delivery with no trigger. Events of Omnigrex's own Apps never reach the
+// reopening of an Issue change its Work Item's lifecycle (Q12); a label
+// removed from a Work Item's Issue has its states presented again
+// (presentation); a human's label, trigger command, review, or push may
+// fire a human trigger of the Work Item's Definition or resume it; every
+// other event completes its delivery with no trigger. Events of Omnigrex's own Apps never reach the
 // core (Q16), and the core receives the actor's repository role as the
 // trigger's permission, which it resolves only when it needs it. The
 // Developer App's credential is resolved once for the whole delivery
@@ -110,8 +110,40 @@ func (intake *Intake) trigger(ctx context.Context, event webhook.NormalizedEvent
 			return integration.Trigger{}, false, err
 		}
 		return integration.Trigger{Delivery: event.DeliveryID, Kind: integration.TriggerLifecycle, Value: event.Action, WorkItem: reference}, true, nil
+	case event.EventName == "issues" && event.Action == "unlabeled":
+		return intake.presentation(ctx, event)
 	}
 	return intake.humanTrigger(ctx, event)
+}
+
+// presentation decodes the presentation trigger of a label that a GitHub
+// User removed from an Issue: it may be an indicator, which the core's
+// presentation then restores while its state lasts (plan section 3.11,
+// decision 0069). As for a human trigger, only a GitHub User's removal is
+// one, so the removals of the Omnigrex Apps, such as of a consumed trigger
+// label or of an indicator whose state ended, cost no lookup and never
+// reach the core (Q16); nothing more is read for an Issue without a Work
+// Item (Core.Concerns). One that lacks its sender, repository, or Issue
+// identity can never be applied and fails permanently.
+func (intake *Intake) presentation(ctx context.Context, event webhook.NormalizedEvent) (integration.Trigger, bool, error) {
+	if event.Sender == nil || event.Sender.ID <= 0 || event.Sender.Login == "" || !identified(event) || event.Issue == nil || event.Issue.ID <= 0 || event.Issue.Number <= 0 {
+		return integration.Trigger{}, false, webhook.Permanent(fmt.Errorf("the unlabeled event of delivery %s lacks its sender, repository, or Issue identity", event.DeliveryID))
+	}
+	if event.Sender.Type != "User" {
+		return integration.Trigger{}, false, nil
+	}
+	reference, err := NewSubject(repositoryOf(event), Issue{ID: event.Issue.ID, Number: event.Issue.Number}).Reference()
+	if err != nil {
+		return integration.Trigger{}, false, err
+	}
+	trigger := integration.Trigger{Delivery: event.DeliveryID, Kind: integration.TriggerPresentation, WorkItem: reference}
+	if concerns, err := intake.core.Concerns(ctx, trigger); err != nil || !concerns {
+		return integration.Trigger{}, false, err
+	}
+	if own, err := intake.own(ctx, *event.Sender); err != nil || own {
+		return integration.Trigger{}, false, err
+	}
+	return trigger, true, nil
 }
 
 // humanTrigger decodes the human trigger of a normalized event, if it is
@@ -138,7 +170,7 @@ func (intake *Intake) humanTrigger(ctx context.Context, event webhook.Normalized
 	switch {
 	case event.EventName == "issues" && event.Action == "labeled" && event.Label != "":
 		trigger.Kind, trigger.Value, byIssue = TriggerLabel, event.Label, true
-		if githubsettings.SameLabel(event.Label, githubsettings.ResumeLabel) {
+		if sameLabel(event.Label, resumeLabel) {
 			trigger.Kind, trigger.Value = integration.TriggerResume, ""
 		}
 	case event.EventName == "issue_comment" && event.Command != nil:

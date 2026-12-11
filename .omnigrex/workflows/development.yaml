@@ -8,9 +8,8 @@
 #
 # Adding the label omnigrex:workflow:development to an Issue starts it. The
 # Stages run the Agent Profiles named developer and reviewer of
-# .omnigrex/team/. Copy this file together with .omnigrex/github.yaml, which
-# names the legacy labels; docs/repository-owners/development-workflow.md
-# explains how to adopt and change it.
+# .omnigrex/team/. docs/repository-owners/development-workflow.md explains
+# how to adopt and change it.
 #
 #   development --proposal.published--> ci --ci.passed--> review --approved--> COMPLETED
 #                                       | ^                 |
@@ -18,14 +17,23 @@
 #                                       v |                 v
 #                                     ci_fix          review_fix --fix.published--> ci
 #
-# omnigrex:developing shows that a Developer Stage is working. A status label
-# belongs to one Stage only, so the three Developer Stages add it in on_start
-# and remove it on every way out: in the actions of their published outcomes,
+# The states and the CI gate and review Stages show on the Issue through the
+# legacy labels, which Omnigrex keeps there while each state lasts: it adds a
+# label that someone removed and removes one that the state no longer has.
+#
+# omnigrex:developing shows that a Developer Stage is working. A status
+# indicator belongs to one Stage only, so the three Developer Stages add it
+# in on_start and remove it on every way out: in the actions of their published outcomes,
 # in on_handoff below for every Human Handoff (blocked, an exhausted budget, a
 # failed action, a Turn without an outcome, a CI gate that could not decide),
 # and in on_cancel below when closing the Issue stops the Attempt. While a
 # Stage waits for an answer to its question, the label stays.
 version: 1
+
+states:
+  completed: {github_label: omnigrex:pr-ready}
+  human_handoff: {github_label: omnigrex:needs-human}
+  waiting_for_input: {github_label: omnigrex:waiting-for-input}
 
 on_handoff:
   - github_label_remove: omnigrex:developing
@@ -59,7 +67,7 @@ stages:
   # base branch, or every observed check when none is required.
   ci:
     kind: github_checks
-    status_label: omnigrex:waiting-for-ci
+    status: {github_label: omnigrex:waiting-for-ci}
     checks: required
     deadline: 60m
     triggers:
@@ -105,7 +113,7 @@ stages:
     profile: reviewer
     instructions: Review the Change Proposal; approve it or request changes.
     inputs: [issue, change_proposal, event]
-    status_label: omnigrex:reviewing
+    status: {github_label: omnigrex:reviewing}
     max_activations_per_attempt: 3
     triggers:
       - omnigrex_event: ci.passed

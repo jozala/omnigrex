@@ -68,6 +68,13 @@ const (
 	// reopened; the core reads its current state, since the state is
 	// level-based (Q12).
 	TriggerLifecycle = "lifecycle"
+	// TriggerPresentation reports that someone other than the provider
+	// changed what presents the Work Item's states, such as removed an
+	// indicator; the core has its states presented again, since the
+	// presentation is level-based (plan section 3.11, decision 0069). A
+	// provider delivers it only for a Work Item the core concerns
+	// (Core.Concerns), and never for its own changes (Q16).
+	TriggerPresentation = "presentation"
 )
 
 // Trigger is one occurrence that a provider delivers to the core. The
@@ -80,7 +87,8 @@ type Trigger struct {
 	// occurrence, which deduplicates it.
 	Delivery string
 	// Kind is a Definition trigger kind, such as github_label, or one of
-	// TriggerBinding, TriggerResume, and TriggerLifecycle; Value is the
+	// TriggerBinding, TriggerResume, TriggerLifecycle, and
+	// TriggerPresentation; Value is the
 	// value a Definition subscribes to, such as the label work:notes, or
 	// the Workflow of a binding.
 	Kind, Value string
@@ -163,9 +171,10 @@ type Presentation struct {
 
 // PresentedAttempt is one Attempt of a Presentation.
 type PresentedAttempt struct {
-	// Definition is the Attempt's restored Definition snapshot; Restored is
-	// false for an earlier Attempt whose snapshot could not be restored,
-	// which never blocks the presentation of the latest one.
+	// Definition is the Attempt's restored Definition snapshot, whose
+	// indicators present the Attempt's states (Q8, Q31); Restored is false
+	// for an earlier Attempt whose snapshot could not be restored, which
+	// never blocks the presentation of the latest one.
 	Definition definition.Definition
 	Restored   bool
 	// Active are the Stages active in the Attempt, in activation order,
@@ -175,10 +184,6 @@ type PresentedAttempt struct {
 	Waiting bool
 	// Completed and HumanHandoff report the Attempt's ending state.
 	Completed, HumanHandoff bool
-	// CompletedLabel and HandoffLabel are the presentation labels the
-	// Attempt recorded when it started, until V12 replaces them with the
-	// Definition's indicators.
-	CompletedLabel, HandoffLabel string
 }
 
 // RefusalCause is why the core refused a trigger, in the terms its provider

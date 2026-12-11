@@ -6,7 +6,6 @@ import (
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
-	"github.com/jozala/omnigrex/internal/provider/github/githubsettings"
 )
 
 // maxReportedReason bounds the reason a refusal report quotes.
@@ -66,7 +65,7 @@ func attemptReason(refusal integration.Refusal, label string) string {
 		case integration.TriggerBinding:
 			again = fmt.Sprintf("Remove the label `%s` and add it again once it has finished.", label)
 		case integration.TriggerResume:
-			again = fmt.Sprintf("Add `%s` again once it has finished.", githubsettings.ResumeLabel)
+			again = fmt.Sprintf("Add `%s` again once it has finished.", resumeLabel)
 		}
 		if refusal.Closure {
 			return fmt.Sprintf("the Turn that the closure of the Issue stopped in Attempt %d is still finishing. %s", refusal.Attempt, again)

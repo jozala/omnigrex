@@ -30,8 +30,9 @@ var _ integration.Core = (*Coordinator)(nil)
 // Receive implements integration.Core: it applies one trigger of the
 // provider. A binding binds the Issue's Work Item (applyBinding); the
 // closure and the reopening of an Issue change its Work Item's lifecycle
-// (Q12); a human trigger may fire a human trigger of the Work Item's
-// Definition or resume it (applyHuman). Every effect of a trigger is
+// (Q12); a change of what presents a Work Item's states has them presented
+// again (present); a human trigger may fire a human trigger of the Work
+// Item's Definition or resume it (applyHuman). Every effect of a trigger is
 // idempotent, so a trigger that is delivered again after an effect, because
 // a failure was returned before its delivery completed, applies once. A
 // trigger that lacks the Work Item it concerns can never be applied and is
@@ -53,6 +54,11 @@ func (coordinator *Coordinator) Receive(ctx context.Context, trigger integration
 			return err
 		}
 		return coordinator.applyIssueState(ctx, trigger.WorkItem)
+	case integration.TriggerPresentation:
+		if err := namesSubject(trigger); err != nil {
+			return err
+		}
+		return coordinator.present(ctx, trigger.WorkItem.ID)
 	}
 	human, err := humanOf(trigger)
 	if err != nil {
@@ -95,9 +101,9 @@ func (coordinator *Coordinator) applyBinding(ctx context.Context, event bindingE
 // starts nothing (Q12): the subject's state is read when the binding
 // applies, so a binding made while the subject is closed never starts a
 // Work Item; the binding is consumed and its rejection reported. The
-// Workflow's Definitions and the provider's configuration of the
-// repository must both load at the default branch (Q7). The Attempt starts with the activation of the Stage of
-// workflow.started, whose start effects run at once. A Work Item bound to
+// Workflow's Definitions must load at the default branch (Q7). The Attempt
+// starts with the activation of the Stage of workflow.started, whose start
+// effects run at once. A Work Item bound to
 // the same Workflow resumes its due effects, so a repeated binding is
 // idempotent; one bound to another Workflow keeps its binding.
 func (coordinator *Coordinator) bind(ctx context.Context, reads integration.Reads, event bindingEvent) error {
@@ -146,10 +152,6 @@ type attemptStart struct {
 	stage      definition.Stage
 	profile    string
 	stepBudget stepbudget.Limit
-	// completedLabel and handoffLabel are the COMPLETED and Human Handoff
-	// labels of the provider's configuration the Attempt starts with (V5
-	// r1).
-	completedLabel, handoffLabel string
 }
 
 // begin appends the first Attempt to item, with the activation of the
@@ -160,7 +162,6 @@ func (start attemptStart) begin(item *repository.WorkItem, now time.Time) {
 	activationID := activationIdentity(item.ID, 1, 1)
 	item.Attempts = append(item.Attempts, repository.Attempt{
 		Number: 1, Definition: start.snapshot.Hash, SourceCommit: start.snapshot.SourceCommit, State: repository.AttemptActive,
-		CompletedLabel: start.completedLabel, HandoffLabel: start.handoffLabel,
 		Activations: []repository.Activation{{
 			ID: activationID, Stage: start.stage.Name(), Trigger: definition.EventWorkflowStarted, State: repository.ActivationPending,
 			Participant: participant.ID, TurnRequestID: activationID,
@@ -171,8 +172,8 @@ func (start attemptStart) begin(item *repository.WorkItem, now time.Time) {
 
 // startAttempt loads the first Attempt that a binding starts on Work Item
 // id: the Workflow's Definitions must load at the default branch for the
-// provider, its configuration of the repository there included (Q7), and
-// every Definition has a Stage that workflow.started activates. It stores
+// provider, with the provider's rules of a Definition (Q7), and every
+// Definition has a Stage that workflow.started activates. It stores
 // the Definition snapshot. A rejection is the reason the binding is
 // rejected for.
 func (coordinator *Coordinator) startAttempt(ctx context.Context, reads integration.Reads, event bindingEvent, id string) (attemptStart, string, error) {
@@ -194,17 +195,6 @@ func (coordinator *Coordinator) startAttempt(ctx context.Context, reads integrat
 	if !found {
 		return attemptStart{}, "", fmt.Errorf("the loaded Workflow `%s` has no Stage that %s activates", event.workflow, definition.EventWorkflowStarted)
 	}
-	set, err = coordinator.definitions.Configured(ctx, reads, set)
-	if errors.Is(err, definition.ErrInvalidDefinition) {
-		return attemptStart{}, definition.LoadFailure(err), nil
-	}
-	if err != nil {
-		return attemptStart{}, "", fmt.Errorf("read the repository configuration: %w", err)
-	}
-	completedLabel, handoffLabel, err := coordinator.definitions.PresentationLabels(set)
-	if err != nil {
-		return attemptStart{}, "", err
-	}
 	profile, _ := set.Profile(stage.Profile())
 	snapshot, err := loaded.Snapshot(set.CommitSHA())
 	if err != nil {
@@ -215,7 +205,6 @@ func (coordinator *Coordinator) startAttempt(ctx context.Context, reads integrat
 	}
 	return attemptStart{
 		definition: loaded, snapshot: snapshot, stage: stage, profile: string(profile.Name()), stepBudget: coordinator.config.StepBudget,
-		completedLabel: completedLabel, handoffLabel: handoffLabel,
 	}, "", nil
 }
 

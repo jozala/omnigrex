@@ -2,11 +2,12 @@
 // coordinator (phase-two plan section 3.14, Q29, Q30, Q33): it registers the
 // GitHub kinds of a Workflow Definition, github_label, github_command,
 // github_pull_request_review, and github_push triggers, github_label_add,
-// github_label_remove, and github_comment actions, and the github_checks
-// Stage kind, with the rules of the GitHub labels a Definition names, against
-// the neutral registries of internal/coordinator/definition. Importing the
-// package registers them, as each core kind registers itself, so the
-// published JSON Schema is generated from the core and this provider.
+// github_label_remove, and github_comment actions, the github_checks Stage
+// kind, and the github_label indicator, with the rules of the GitHub labels
+// a Definition names, against the neutral registries of
+// internal/coordinator/definition. Importing the package registers them, as
+// each core kind registers itself, so the published JSON Schema is
+// generated from the core and this provider.
 //
 // Composed for the core (New), it implements the core's neutral contracts
 // of internal/coordinator/integration: its webhook intake (Intake) decodes
@@ -40,16 +41,13 @@ import (
 // Provider is the GitHub provider as the Definition loader sees it
 // (definition.NewLoader): it verifies the evidence of every outcome kind
 // through GitHub's reads of the Work Item's Change Proposal, its reviews, and
-// its Issue's collaboration (Q5, Q33), and it validates the repository's
-// GitHub settings file and the labels the Definitions name against it
-// (configure), for binding and omnigrex doctor alike.
+// its Issue's collaboration (Q5, Q33). The rules of the labels and
+// indicators a Definition names are its registered rule (validateLabels).
 func Provider() definition.Provider {
 	return definition.Provider{
 		Name: identity.Name,
 		Evidence: []string{
 			"blocked", "change_proposal_published", "done", "needs_human_input", "review_approved", "review_changes_requested",
 		},
-		Configure:          configure,
-		PresentationLabels: presentationLabels,
 	}
 }
