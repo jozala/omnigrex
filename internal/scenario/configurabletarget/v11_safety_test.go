@@ -517,3 +517,63 @@ func TestASafetyReportThatCannotBePublishedBlocksNoOther(t *testing.T) {
 		})
 	})
 }
+
+// exhaustedDeliveryReport binds the Run's Issue to Workflow x; the
+// consumption of development's result keeps failing, so its result
+// delivery exhausts, and fault fails the publications of its safety report.
+// It returns the Run two and a half hours after the binding and the
+// fault's failed calls.
+func exhaustedDeliveryReport(t *testing.T, target faultableTarget, fault fakegithub.Fault) (*scenario.Run, func() int) {
+	t.Helper()
+	run, maintainer, issue, _, failSaves := faultableRun(t, target, workflowFile(walkingSkeleton))
+	fault.Method, fault.Path, fault.Body = http.MethodPost, fmt.Sprintf("/repos/acme/widgets/issues/%d/comments", issue), safetyReportPrefix
+	hits := run.GitHub().InjectFault(fault)
+	var mutex sync.Mutex
+	failures := 0
+	failSaves(failingSettlement("development", &mutex, &failures))
+	scriptProposal(run)
+	run.AddLabel(maintainer, issue, bindingLabelX)
+	boundedStep(t, run)
+	advance(t, run, 30*time.Minute, 5*time.Minute)
+	advance(t, run, 2*time.Hour, 15*time.Minute)
+	return run, hits
+}
+
+// safety-report-transient-permission-failures (V11 nit pass, correctness
+// nit 1): GitHub answers a secondary rate limit with a 403 that may carry
+// no rate-limit header, only its message, and an installation token that
+// expired in flight with a 401. Both are transient for a safety report: it
+// is tried again and published once. A 403 that names no rate limit stays
+// permanent: one try, no report.
+func TestASafetyReportSurvivesTransientPermissionFailures(t *testing.T) {
+	for name, tc := range map[string]struct {
+		fault   fakegithub.Fault
+		tries   int
+		reports int
+	}{
+		"expired token (401)": {
+			fault: fakegithub.Fault{Status: http.StatusUnauthorized, Message: "Bad credentials", Times: 2},
+			tries: 2, reports: 1,
+		},
+		"secondary rate limit without headers (403)": {
+			fault: fakegithub.Fault{Status: http.StatusForbidden, Message: "You have exceeded a secondary rate limit. Please wait a few minutes before you try again.", Times: 2},
+			tries: 2, reports: 1,
+		},
+		"missing permission (403)": {
+			fault: fakegithub.Fault{Status: http.StatusForbidden, Message: "Resource not accessible by integration", Times: -1},
+			tries: 1, reports: 0,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onFaultableTargets(t, func(t *testing.T, target faultableTarget) {
+				run, hits := exhaustedDeliveryReport(t, target, tc.fault)
+				if tries := hits(); tries != tc.tries {
+					t.Errorf("failed publications of the safety report = %d, want %d", tries, tc.tries)
+				}
+				if reports := safetyReportsOn(run, workItem); reports != tc.reports {
+					t.Errorf("safety reports = %d, want %d", reports, tc.reports)
+				}
+			})
+		})
+	}
+}
