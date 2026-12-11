@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
-	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
@@ -51,11 +50,11 @@ func TestAResumptionByAnotherPathClearsTheBackoff(t *testing.T) {
 	results := &oneResult{}
 	now := time.Now()
 	config := h.config
-	config.Now = func() time.Time { return now }
-	config.Results = results
-	config.Repositories.WorkItems = answeredInOrder{WorkItems: h.config.Repositories.WorkItems, answered: []string{item.ID}}
-	config.Repositories.Collaboration = toggledResumption{Collaboration: h.config.Repositories.Collaboration, workItem: item.ID, participant: activation.Participant, failing: failing}
-	worker, err := coordinator.New(config)
+	config.Core.Now = func() time.Time { return now }
+	config.Core.Results = results
+	config.Core.Repositories.WorkItems = answeredInOrder{WorkItems: h.config.Core.Repositories.WorkItems, answered: []string{item.ID}}
+	config.Core.Repositories.Collaboration = toggledResumption{Collaboration: h.config.Core.Repositories.Collaboration, workItem: item.ID, participant: activation.Participant, failing: failing}
+	worker, err := compose(config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +71,7 @@ func TestAResumptionByAnotherPathClearsTheBackoff(t *testing.T) {
 		t.Fatalf("ConsumeResult() = %t, %v, want the result consumed", consumed, err)
 	}
 	first := activation.ID + ".1"
-	stored, err := h.config.Repositories.WorkItems.Get(ctx, item.ID)
+	stored, err := h.config.Core.Repositories.WorkItems.Get(ctx, item.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +83,7 @@ func TestAResumptionByAnotherPathClearsTheBackoff(t *testing.T) {
 	waiting := stored.Clone()
 	current := &waiting.Attempts[0].Activations[0]
 	current.Outcome, current.OutcomeSummary, current.OutcomeOperation = "needs_input", "Which variant?", "operation-ask-again"
-	if waiting, err = h.config.Repositories.WorkItems.Save(ctx, waiting); err != nil {
+	if waiting, err = h.config.Core.Repositories.WorkItems.Save(ctx, waiting); err != nil {
 		t.Fatal(err)
 	}
 	current = &waiting.Attempts[0].Activations[0]
@@ -93,7 +92,7 @@ func TestAResumptionByAnotherPathClearsTheBackoff(t *testing.T) {
 		Outcome: current.Outcome, Summary: current.OutcomeSummary, Operation: current.OutcomeOperation,
 	})
 	current.Outcome, current.OutcomeSummary, current.OutcomeOperation = "", "", ""
-	if _, err = h.config.Repositories.WorkItems.Save(ctx, waiting); err != nil {
+	if _, err = h.config.Core.Repositories.WorkItems.Save(ctx, waiting); err != nil {
 		t.Fatal(err)
 	}
 

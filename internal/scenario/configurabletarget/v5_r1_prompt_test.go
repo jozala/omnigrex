@@ -17,11 +17,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
@@ -49,7 +50,7 @@ func (collectedRetention) ScheduleRetention(context.Context, string, string, tim
 // failingLabel is GitHub whose addition of label fails with err for the
 // first tries calls.
 type failingLabel struct {
-	coordinator.GitHub
+	githubprovider.GitHub
 	label string
 	err   error
 
@@ -80,14 +81,14 @@ type scenarioRun struct {
 // handoffPrompt plays a resume after a Human Handoff on a collected
 // Participant and returns the prompts of every Turn: the resumed Turn's is
 // the last. fault, if set, wraps the coordinator's GitHub.
-func handoffPrompt(t *testing.T, definition string, handOff func(run scenarioRun), fault func(coordinator.GitHub) coordinator.GitHub) []string {
+func handoffPrompt(t *testing.T, definition string, handOff func(run scenarioRun), fault func(githubprovider.GitHub) githubprovider.GitHub) []string {
 	t.Helper()
 	rendered := &prompts{}
 	composed := &composition{intents: rendered.bind}
-	composed.configure = func(config *coordinator.Config) {
-		config.Retention = collectedRetention{composed: composed}
+	composed.configure = func(config *configurabletarget.Composition) {
+		config.Core.Retention = collectedRetention{composed: composed}
 		if fault != nil {
-			config.GitHub = fault(config.GitHub)
+			config.Provider.GitHub = fault(config.Provider.GitHub)
 		}
 	}
 	run, maintainer, issue := composedRun(t, composed, workflowFile(definition))
@@ -175,7 +176,7 @@ func TestTheHandoffDetailIsSanitizedBeforeThePrompt(t *testing.T) {
 			played.run.AdvanceClock(10 * time.Minute)
 			played.run.Step()
 		}
-	}, func(github coordinator.GitHub) coordinator.GitHub {
+	}, func(github githubprovider.GitHub) githubprovider.GitHub {
 		return &failingLabel{GitHub: github, label: "work:published", err: crafted, tries: maxTries}
 	})
 	resumed := prompts[len(prompts)-1]

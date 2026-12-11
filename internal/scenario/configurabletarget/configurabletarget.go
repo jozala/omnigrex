@@ -6,12 +6,15 @@
 // (internal/coordinator/repository/memory) behind internal/scenario/memorytarget:
 // the real webhook Handler, the real generic MCP gateway with the GitHub
 // group, the generic complete_stage tool, and the clarification group, and
-// the turnexecution memory bindings. The coordinator receives normalized
-// events as the webhook.Coordinator of the real webhook Processor, which
-// claims the memory target's deliveries from an in-memory inbox (intake.go)
-// and admits human answers on the Issue through the real
-// webhook.IssueCollaboration into the Work Item collaboration. Its Omnigrex
-// Apps are scenario.DeveloperApp and scenario.ReviewerApp.
+// the turnexecution memory bindings. The coordinator is composed with the
+// GitHub provider (Compose), as cmd/omnigrex composes them (F2e-2, plan
+// section 3.14): the provider's webhook intake is the webhook.Coordinator of
+// the real webhook Processor, which claims the memory target's deliveries
+// from an in-memory inbox (intake.go) and admits human answers on the Issue
+// through the real webhook.IssueCollaboration into the Work Item
+// collaboration. The provider decodes the events into the core's neutral
+// triggers, and the core acts on GitHub only through the provider. Its
+// Omnigrex Apps are scenario.DeveloperApp and scenario.ReviewerApp.
 //
 // NewAdapter composes the same coordinator over the ports of any execution
 // platform, so the PostgreSQL target (internal/scenario/postgrestarget) runs
@@ -32,12 +35,14 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/completestage"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/gitremote"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
@@ -83,11 +88,92 @@ func MemoryObserved(repositories repository.Repositories, observed *Intake) scen
 }
 
 // Inbox is the webhook inbox of a target: the real webhook Processor claims
-// its deliveries, and the coordinator completes the deliveries whose events
-// it accepted.
+// its deliveries, and the GitHub provider's intake completes the deliveries
+// whose events the core accepted.
 type Inbox interface {
 	webhook.Inbox
-	coordinator.Deliveries
+	githubprovider.Deliveries
+}
+
+// Composition is the configurable coordinator composed with the GitHub
+// provider, as cmd/omnigrex composes them (F2e-2, plan section 3.14): the
+// provider's configuration, which holds GitHub, the Apps' credentials, their
+// bot logins, and the webhook deliveries, and the core's, whose Provider
+// Compose sets. It is the one switch of every harness that composes the
+// coordinator.
+type Composition struct {
+	Provider githubprovider.Config
+	Core     coordinator.Config
+	// WrapProvider, if set, wraps the provider that the core acts through,
+	// such as a spy of its action requests and projections.
+	WrapProvider func(integration.Provider) integration.Provider
+	// WrapCore, if set, wraps the core that the provider's intake delivers
+	// its triggers to, such as a spy of the triggers.
+	WrapCore func(integration.Core) integration.Core
+}
+
+// Webhooks is the GitHub provider's webhook intake: the webhook Processor's
+// coordinator, which also decides the trigger commands of the Issue
+// collaboration.
+type Webhooks interface {
+	webhook.Coordinator
+	webhook.TriggerCommands
+}
+
+// Composed is a composed coordinator: the core, and the provider's webhook
+// intake bound to it.
+type Composed struct {
+	Coordinator *coordinator.Coordinator
+	Webhooks    Webhooks
+}
+
+// Compose composes the coordinator with the GitHub provider as cmd/omnigrex
+// does: githubprovider.New over the provider's configuration, coordinator.New
+// over the core's with that provider, and the provider's intake bound to
+// the core. The core and the provider meet only through the neutral
+// contracts of internal/coordinator/integration (plan section 3.14).
+func Compose(composition Composition) (Composed, error) {
+	provider, err := githubprovider.New(composition.Provider)
+	if err != nil {
+		return Composed{}, err
+	}
+	var acting integration.Provider = provider
+	if composition.WrapProvider != nil {
+		acting = composition.WrapProvider(acting)
+	}
+	core := composition.Core
+	core.Provider = acting
+	built, err := coordinator.New(core)
+	if err != nil {
+		return Composed{}, err
+	}
+	var receiving integration.Core = built
+	if composition.WrapCore != nil {
+		receiving = composition.WrapCore(receiving)
+	}
+	return Composed{Coordinator: built, Webhooks: provider.Intake(receiving)}, nil
+}
+
+// ProviderConfig is the GitHub provider's configuration of a target: the
+// GitHub API client, the installation credentials that credential mints for
+// the Developer and Reviewer Apps, the Apps' bot logins, and the deliveries
+// the intake completes.
+func ProviderConfig(github githubprovider.GitHub, credential func(ctx context.Context, app string) (string, error), deliveries githubprovider.Deliveries) githubprovider.Config {
+	return githubprovider.Config{
+		GitHub: github,
+		Credential: func(ctx context.Context, _, _ string) (string, error) {
+			return credential(ctx, scenario.DeveloperApp)
+		},
+		ReviewerCredential: func(ctx context.Context, _, _ string) (string, error) {
+			return credential(ctx, scenario.ReviewerApp)
+		},
+		Apps: func(context.Context) ([]string, error) {
+			return []string{scenario.DeveloperApp + "[bot]", scenario.ReviewerApp + "[bot]"}, nil
+		},
+		DeveloperLogin: func(context.Context) (string, error) { return scenario.DeveloperApp + "[bot]", nil },
+		ReviewerLogin:  func(context.Context) (string, error) { return scenario.ReviewerApp + "[bot]", nil },
+		Deliveries:     deliveries,
+	}
 }
 
 // Platform is everything the configurable coordinator of a target acts
@@ -119,10 +205,12 @@ type Platform struct {
 const participantRetention = 30 * 24 * time.Hour
 
 // Adapter is the configurable coordinator as a scenario target composes it:
-// the coordinator, the real webhook Processor over the target's inbox, the
-// description of accepted Turn requests, and the intent binding.
+// the coordinator, the GitHub provider's webhook intake, the real webhook
+// Processor over the target's inbox, the description of accepted Turn
+// requests, and the intent binding.
 type Adapter struct {
 	coordinator *coordinator.Coordinator
+	webhooks    Webhooks
 	processor   *webhook.Processor
 
 	mutex      sync.Mutex
@@ -147,39 +235,31 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 		return nil, err
 	}
 	inbox := &observingInbox{Inbox: platform.Inbox, observed: observed, claims: map[string]webhook.Claim{}}
-	built, err := coordinator.New(coordinator.Config{
-		Repositories: platform.Repositories, Policies: catalog, Roles: role.BuiltinCatalog(), GitHub: platform.GitHub,
-		Credential: func(ctx context.Context, _, _ string) (string, error) {
-			return platform.Credential(ctx, scenario.DeveloperApp)
+	composed, err := Compose(Composition{
+		Provider: ProviderConfig(platform.GitHub, platform.Credential, inbox),
+		Core: coordinator.Config{
+			Repositories: platform.Repositories, Policies: catalog, Roles: role.BuiltinCatalog(),
+			Sessions:  platform.Sessions,
+			Retention: platform.Retention,
+			Turns:     platform.Turns, Results: platform.Results, Route: platform.Route, Gateway: platform.Gateway,
+			RemoteBase: remote, Now: platform.Now,
+			InfrastructureRetryLimit: platform.Deployment.InfrastructureRetryLimit,
+			ParticipantRetention:     participantRetention,
 		},
-		ReviewerCredential: func(ctx context.Context, _, _ string) (string, error) {
-			return platform.Credential(ctx, scenario.ReviewerApp)
-		},
-		Apps: func(context.Context) ([]string, error) {
-			return []string{scenario.DeveloperApp + "[bot]", scenario.ReviewerApp + "[bot]"}, nil
-		},
-		DeveloperLogin: func(context.Context) (string, error) { return scenario.DeveloperApp + "[bot]", nil },
-		ReviewerLogin:  func(context.Context) (string, error) { return scenario.ReviewerApp + "[bot]", nil },
-		Deliveries:     inbox,
-		Sessions:       platform.Sessions,
-		Retention:      platform.Retention,
-		Turns:          platform.Turns, Results: platform.Results, Route: platform.Route, Gateway: platform.Gateway,
-		RemoteBase: remote, Now: platform.Now,
-		InfrastructureRetryLimit: platform.Deployment.InfrastructureRetryLimit,
-		ParticipantRetention:     participantRetention,
 	})
 	if err != nil {
 		return nil, err
 	}
+	built := composed.Coordinator
 	processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
-		Coordinator: built, Collaboration: collaborationOf(platform, built),
+		Coordinator: composed.Webhooks, Collaboration: collaborationOf(platform, composed.Webhooks),
 		ClaimOwner:    "scenario-webhook-processor",
 		LeaseDuration: 10 * time.Minute, IdlePollInterval: time.Second, RetryDelay: time.Second,
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &Adapter{coordinator: built, processor: processor}, nil
+	return &Adapter{coordinator: built, webhooks: composed.Webhooks, processor: processor}, nil
 }
 
 // Collaboration is the human answer intake of a target: the real
@@ -190,11 +270,11 @@ func Collaboration(store webhook.CollaborationStore, github *githubapi.APIClient
 	return &webhook.IssueCollaboration{Store: store, API: github, Credentials: developerCredentials(credential)}
 }
 
-// collaborationOf is the target's Collaboration with the coordinator's
-// trigger command subscriptions.
-func collaborationOf(platform Platform, built *coordinator.Coordinator) *webhook.IssueCollaboration {
+// collaborationOf is the target's Collaboration with the trigger command
+// subscriptions that the provider's intake reads from the core.
+func collaborationOf(platform Platform, webhooks Webhooks) *webhook.IssueCollaboration {
 	collaboration := Collaboration(platform.Repositories.Collaboration, platform.GitHub, platform.Credential)
-	collaboration.Triggers = built
+	collaboration.Triggers = webhooks
 	return collaboration
 }
 
@@ -208,6 +288,9 @@ func (credential developerCredentials) RepositoryCredential(ctx context.Context,
 
 // Coordinator is the composed coordinator.
 func (adapter *Adapter) Coordinator() *coordinator.Coordinator { return adapter.coordinator }
+
+// Webhooks is the composed GitHub provider's webhook intake.
+func (adapter *Adapter) Webhooks() Webhooks { return adapter.webhooks }
 
 // BindTurn binds the trusted hooks of a claimed Turn.
 func (adapter *Adapter) BindTurn(claimed coordinator.ClaimedTurn) (turnexecution.TurnApplication, error) {

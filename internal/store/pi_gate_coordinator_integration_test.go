@@ -22,6 +22,7 @@ import (
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/gitremote"
 	"github.com/jozala/omnigrex/internal/mcp"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
@@ -254,8 +255,9 @@ func (f *piWorkflowFixture) requireCIWaitAdmitsNothing(t *testing.T, ran int) {
 }
 
 // composeConfigurable composes the configurable coordinator over the
-// fixture's Store, its MCP gateway, and the gate's GitHub, with the real
-// webhook Handler and Processor over the durable inbox. The
+// fixture's Store and its MCP gateway, with the GitHub provider over the
+// gate's GitHub, and the real webhook Handler and Processor over the durable
+// inbox. The
 // Processor's collaboration handler is the production one (V6):
 // webhook.IssueCollaboration over the Store, the gate's GitHub, and the
 // Developer App's credential, as cmd/omnigrex composes it.
@@ -267,8 +269,11 @@ func (f *piWorkflowFixture) composeConfigurable(t *testing.T, allowedPaths []str
 	}
 	f.results = &observedResults{ResultDeliveries: f.database.ResultDeliveries()}
 	inbox := f.database.WebhookInbox()
-	f.configurable, err = coordinator.New(coordinator.Config{
-		Repositories: f.database.CoordinatorRepositories(), Policies: role.BuiltinPolicyCatalog(), Roles: role.BuiltinCatalog(),
+	// F2e-2: the coordinator is composed with the GitHub provider as
+	// cmd/omnigrex composes them (plan section 3.14): the provider holds
+	// GitHub, the Apps' credentials and bot logins, and the inbox's
+	// deliveries, and its webhook intake is the Processor's coordinator.
+	provider, err := githubprovider.New(githubprovider.Config{
 		GitHub: prerequisiteResolutions{f.github},
 		Credential: func(context.Context, string, string) (string, error) {
 			return "developer-token", nil
@@ -283,8 +288,16 @@ func (f *piWorkflowFixture) composeConfigurable(t *testing.T, allowedPaths []str
 		},
 		DeveloperLogin: func(context.Context) (string, error) { return "omnigrex-developer[bot]", nil },
 		ReviewerLogin:  func(context.Context) (string, error) { return "omnigrex-reviewer[bot]", nil },
-		Deliveries:     inbox, Sessions: f.database.CoordinatorSessions(f.runtime),
-		Turns: f.database.TurnRequests(), Results: f.results, Route: coordinator.ResultRoute,
+		Deliveries:     inbox,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.configurable, err = coordinator.New(coordinator.Config{
+		Repositories: f.database.CoordinatorRepositories(), Policies: role.BuiltinPolicyCatalog(), Roles: role.BuiltinCatalog(),
+		Provider: provider,
+		Sessions: f.database.CoordinatorSessions(f.runtime),
+		Turns:    f.database.TurnRequests(), Results: f.results, Route: coordinator.ResultRoute,
 		Gateway: f.gateway, PathEnvironmentAllowlist: allowedPaths, RemoteBase: remote,
 		Now: func() time.Time { return f.fault.now().Add(time.Duration(f.checksClock.Load())) },
 		// V7: the deployment-owned infrastructure retry limit (Q11). One
@@ -302,7 +315,7 @@ func (f *piWorkflowFixture) composeConfigurable(t *testing.T, allowedPaths []str
 		t.Fatal(err)
 	}
 	f.processor, err = webhook.NewProcessor(inbox, webhook.ProcessorConfig{
-		Coordinator:   f.configurable,
+		Coordinator:   provider.Intake(f.configurable),
 		Collaboration: &webhook.IssueCollaboration{Store: f.database.CoordinatorRepositories().Collaboration, API: f.github, Credentials: piGateCredentials{}},
 		ClaimOwner:    "pi-gate-webhooks", LeaseDuration: time.Minute,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,

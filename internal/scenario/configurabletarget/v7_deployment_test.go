@@ -225,7 +225,7 @@ func TestATransientGitHubFailureAtLaunchIsRetried(t *testing.T) {
 	submitted := &submittedTurns{}
 	recorded := &launches{}
 	composed := &composition{
-		configure: func(config *coordinator.Config) { config.InfrastructureRetryLimit = 1 },
+		configure: func(config *configurabletarget.Composition) { config.Core.InfrastructureRetryLimit = 1 },
 		turns: func(inner turnexecution.TurnRequests) turnexecution.TurnRequests {
 			submitted.TurnRequests = inner
 			return submitted

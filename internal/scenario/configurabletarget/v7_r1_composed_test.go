@@ -22,6 +22,7 @@ import (
 	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
@@ -63,8 +64,8 @@ func (retention *controlledRetention) tokens() []string {
 
 func retainedRun(t *testing.T, retention *controlledRetention, definition string) (*scenario.Run, fakegithub.User, int, *composition) {
 	t.Helper()
-	composed := &composition{configure: func(config *coordinator.Config) {
-		config.Retention, config.ParticipantRetention = retention, 7*24*time.Hour
+	composed := &composition{configure: func(config *configurabletarget.Composition) {
+		config.Core.Retention, config.Core.ParticipantRetention = retention, 7*24*time.Hour
 	}}
 	run, maintainer, issue := composedRun(t, composed, workflowFile(definition))
 	return run, maintainer, issue, composed

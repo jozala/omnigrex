@@ -23,6 +23,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 	"github.com/jozala/omnigrex/internal/turnexecution"
@@ -95,13 +96,13 @@ func (retention *platformRetention) state() (scheduled []string, reactivated int
 
 // platformRun starts a composed Run of definition whose coordinator has the
 // platformRetention and configure's changes.
-func platformRun(t *testing.T, definition string, configure func(*coordinator.Config)) (*scenario.Run, fakegithub.User, int, *composition, *platformRetention) {
+func platformRun(t *testing.T, definition string, configure func(*configurabletarget.Composition)) (*scenario.Run, fakegithub.User, int, *composition, *platformRetention) {
 	t.Helper()
 	retention := &platformRetention{}
 	composed := &composition{}
 	retention.composed = composed
-	composed.configure = func(config *coordinator.Config) {
-		config.Retention = retention
+	composed.configure = func(config *configurabletarget.Composition) {
+		config.Core.Retention = retention
 		if configure != nil {
 			configure(config)
 		}
@@ -232,8 +233,8 @@ func TestAReleaseThatFailedForGoodIsResumedOnceTheCollectionFinished(t *testing.
 // outcome; the platform collected its Participants, so omnigrex:run resumes
 // development on a new identity, whose Turn crashes and is retried.
 func TestARetryOfAResumedTurnKeepsItsHandoffInput(t *testing.T) {
-	run, maintainer, issue, composed, retention := platformRun(t, v5ResumeWorkflow, func(config *coordinator.Config) {
-		config.InfrastructureRetryLimit = 1
+	run, maintainer, issue, composed, retention := platformRun(t, v5ResumeWorkflow, func(config *configurabletarget.Composition) {
+		config.Core.InfrastructureRetryLimit = 1
 	})
 	handOffDevelopment(t, run, maintainer, issue, composed.items.read)
 	retention.set(0, true)

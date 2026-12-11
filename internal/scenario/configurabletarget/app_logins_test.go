@@ -2,7 +2,7 @@ package configurabletarget_test
 
 // Phase-two V2 review fix round 1, test T-C4 (C4), written before the fix:
 // each Omnigrex App's authority follows its configured bot login
-// (coordinator.Config DeveloperLogin and ReviewerLogin), never the order of
+// (githubprovider.Config DeveloperLogin and ReviewerLogin), never the order of
 // Apps(), which only lists Omnigrex's own Apps, whose events never trigger
 // (Q16). On the composed memory target the Apps are listed Reviewer first:
 // the Reviewer App's native review is still the review authority of
@@ -16,10 +16,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jozala/omnigrex/internal/coordinator"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
@@ -47,10 +47,10 @@ func TestTheAppAuthoritiesFollowTheConfiguredLogins(t *testing.T) {
 		t.Fatalf("the configured comment %q carries no Omnigrex marker", copied)
 	}
 
-	reversed := &composition{configure: func(config *coordinator.Config) {
-		config.Apps = func(context.Context) ([]string, error) { return []string{reviewerBot, developerBot}, nil }
-		config.DeveloperLogin = func(context.Context) (string, error) { return developerBot, nil }
-		config.ReviewerLogin = func(context.Context) (string, error) { return reviewerBot, nil }
+	reversed := &composition{configure: func(config *configurabletarget.Composition) {
+		config.Provider.Apps = func(context.Context) ([]string, error) { return []string{reviewerBot, developerBot}, nil }
+		config.Provider.DeveloperLogin = func(context.Context) (string, error) { return developerBot, nil }
+		config.Provider.ReviewerLogin = func(context.Context) (string, error) { return reviewerBot, nil }
 	}}
 	run, maintainer, issue := composedRun(t, reversed, workflowFile(announcedReview))
 	scriptProposal(run)

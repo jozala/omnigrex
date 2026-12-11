@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
-	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
@@ -65,12 +64,12 @@ func TestAPersistentlyFailingResumptionBacksOffAlone(t *testing.T) {
 	now.Store(time.Now().UnixNano())
 	reads := &atomic.Int64{}
 	config := h.config
-	config.Now = func() time.Time { return time.Unix(0, now.Load()) }
-	config.Repositories.WorkItems = answeredInOrder{WorkItems: h.config.Repositories.WorkItems, answered: []string{failing.ID, answered.ID}}
-	config.Repositories.Collaboration = failingResumption{
-		Collaboration: h.config.Repositories.Collaboration, failing: failing.ID, answered: answered.ID, participant: activation.Participant, reads: reads,
+	config.Core.Now = func() time.Time { return time.Unix(0, now.Load()) }
+	config.Core.Repositories.WorkItems = answeredInOrder{WorkItems: h.config.Core.Repositories.WorkItems, answered: []string{failing.ID, answered.ID}}
+	config.Core.Repositories.Collaboration = failingResumption{
+		Collaboration: h.config.Core.Repositories.Collaboration, failing: failing.ID, answered: answered.ID, participant: activation.Participant, reads: reads,
 	}
-	worker, err := coordinator.New(config)
+	worker, err := compose(config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +104,7 @@ func TestAPersistentlyFailingResumptionBacksOffAlone(t *testing.T) {
 	if reads.Load() == before {
 		t.Errorf("the failing Work Item was never tried again a day later, want it retried once its backoff passed")
 	}
-	stored, err := h.config.Repositories.WorkItems.Get(ctx, failing.ID)
+	stored, err := h.config.Core.Repositories.WorkItems.Get(ctx, failing.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

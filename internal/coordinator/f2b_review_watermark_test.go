@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/completestage"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	githubapi "github.com/jozala/omnigrex/internal/github"
@@ -26,13 +25,13 @@ func TestReviewEvidenceIsRefusedForAnActivationWithoutTheAssociatedProposalsWate
 	// the refusal keeps ObserveReview from reading the Change Proposal.
 	h := newHarness(t)
 	reads := &countedChangeProposalReads{permissionGitHub: h.permissions}
-	h.config.GitHub = reads
-	h.config.ReviewerCredential = func(ctx context.Context, _, _ string) (string, error) {
+	h.config.Provider.GitHub = reads
+	h.config.Provider.ReviewerCredential = func(ctx context.Context, _, _ string) (string, error) {
 		return appCredentials{harness: h}.token(ctx, scenario.ReviewerApp)
 	}
 	var err error
-	if h.coordinator, err = coordinator.New(h.config); err != nil {
-		t.Fatalf("coordinator.New() error = %v", err)
+	if err = h.recompose(h.config); err != nil {
+		t.Fatalf("compose the coordinator: %v", err)
 	}
 	turn := launchLive(t, h, nil)
 	turn.openChangeProposal(t)

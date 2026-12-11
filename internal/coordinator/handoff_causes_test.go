@@ -31,7 +31,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/stepbudget"
@@ -91,11 +90,11 @@ type endedHarness struct {
 func newEndedHarness(t *testing.T) *endedHarness {
 	t.Helper()
 	h := &endedHarness{harness: newHarness(t), results: &oneResult{}}
-	h.items = &createdWorkItems{WorkItems: h.config.Repositories.WorkItems}
+	h.items = &createdWorkItems{WorkItems: h.config.Core.Repositories.WorkItems}
 	config := h.config
-	config.Repositories.WorkItems, config.Results = h.items, h.results
+	config.Core.Repositories.WorkItems, config.Core.Results = h.items, h.results
 	var err error
-	if h.coordinator, err = coordinator.New(config); err != nil {
+	if err = h.recompose(config); err != nil {
 		t.Fatal(err)
 	}
 	return h

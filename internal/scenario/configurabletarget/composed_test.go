@@ -2,13 +2,14 @@ package configurabletarget_test
 
 // V2 review fix round 1: a memory target whose coordinator the test composes
 // itself over the memory target's ports, as cmd/omnigrex composes it over
-// the production ports. The test chooses the coordinator's configuration
-// (its operator step budget, its GitHub port) and may restart it: a restart
-// replaces the coordinator by a new one over the same ports, repositories,
-// and execution platform, as a new process of the same deployment would,
-// so nothing survives it but durable state. Every worker, the webhook
-// intake's coordinator, and every newly claimed Turn use the current
-// coordinator. configurabletarget.Adapter describes the admissions and binds
+// the production ports, with the GitHub provider (configurabletarget.Compose,
+// F2e-2). The test chooses the composition's configuration (the core's
+// operator step budget, the provider's GitHub port) and may restart it: a
+// restart replaces the coordinator and its provider by new ones over the
+// same ports, repositories, and execution platform, as a new process of the
+// same deployment would, so nothing survives it but durable state. Every
+// worker, the webhook intake, and every newly claimed Turn use the current
+// composition. configurabletarget.Adapter describes the admissions and binds
 // the intents, unless the test binds them itself.
 
 import (
@@ -39,8 +40,8 @@ import (
 // target.
 type composition struct {
 	t *testing.T
-	// configure changes the coordinator's configuration before New.
-	configure func(*coordinator.Config)
+	// configure changes the composition's configuration before Compose.
+	configure func(*configurabletarget.Composition)
 	// turns wraps the platform's Turn requests, if set.
 	turns func(turnexecution.TurnRequests) turnexecution.TurnRequests
 	// intents binds the intents, if set, instead of the Adapter.
@@ -53,8 +54,8 @@ type composition struct {
 	items        *recordedWorkItems
 
 	mutex   sync.Mutex
-	base    coordinator.Config
-	current *coordinator.Coordinator
+	base    configurabletarget.Composition
+	current configurabletarget.Composed
 }
 
 // composedRun starts a Run on the composed memory target with the Agent
@@ -107,21 +108,15 @@ func (composed *composition) compose(ports memorytarget.Ports, catalog role.Poli
 	if err != nil {
 		return nil, err
 	}
-	composed.base = coordinator.Config{
-		Repositories: composed.repositories, Policies: catalog, Roles: role.BuiltinCatalog(), GitHub: ports.GitHub,
-		Credential: func(ctx context.Context, _, _ string) (string, error) {
-			return ports.Credential(ctx, scenario.DeveloperApp)
+	composed.base = configurabletarget.Composition{
+		Provider: configurabletarget.ProviderConfig(ports.GitHub, ports.Credential, inbox),
+		Core: coordinator.Config{
+			Repositories: composed.repositories, Policies: catalog, Roles: role.BuiltinCatalog(),
+			Sessions: sessions, Turns: turns, Results: ports.Results, Route: coordinator.ResultRoute,
+			Gateway: ports.Gateway, RemoteBase: remote, Now: ports.Now,
+			// The retention duration of a Retention that a test configures.
+			ParticipantRetention: 7 * 24 * time.Hour,
 		},
-		ReviewerCredential: func(ctx context.Context, _, _ string) (string, error) {
-			return ports.Credential(ctx, scenario.ReviewerApp)
-		},
-		Apps:           func(context.Context) ([]string, error) { return []string{developerBot, reviewerBot}, nil },
-		DeveloperLogin: func(context.Context) (string, error) { return developerBot, nil },
-		ReviewerLogin:  func(context.Context) (string, error) { return reviewerBot, nil },
-		Deliveries:     inbox, Sessions: sessions, Turns: turns, Results: ports.Results, Route: coordinator.ResultRoute,
-		Gateway: ports.Gateway, RemoteBase: remote, Now: ports.Now,
-		// The retention duration of a Retention that a test configures.
-		ParticipantRetention: 7 * 24 * time.Hour,
 	}
 	if err := composed.restart(composed.configure); err != nil {
 		return nil, err
@@ -138,16 +133,16 @@ func (composed *composition) compose(ports memorytarget.Ports, catalog role.Poli
 	return &composedCoordinator{composition: composed, adapter: adapter, inbox: inbox, processor: processor}, nil
 }
 
-// restart replaces the coordinator by a new one, with the base configuration
-// changed by configure.
-func (composed *composition) restart(configure func(*coordinator.Config)) error {
+// restart replaces the coordinator and its provider by new ones, with the
+// base configuration changed by configure.
+func (composed *composition) restart(configure func(*configurabletarget.Composition)) error {
 	composed.mutex.Lock()
 	defer composed.mutex.Unlock()
 	config := composed.base
 	if configure != nil {
 		configure(&config)
 	}
-	restarted, err := coordinator.New(config)
+	restarted, err := configurabletarget.Compose(config)
 	if err != nil {
 		return err
 	}
@@ -158,7 +153,14 @@ func (composed *composition) restart(configure func(*coordinator.Config)) error 
 func (composed *composition) coordinator() *coordinator.Coordinator {
 	composed.mutex.Lock()
 	defer composed.mutex.Unlock()
-	return composed.current
+	return composed.current.Coordinator
+}
+
+// webhooks is the current provider's webhook intake.
+func (composed *composition) webhooks() configurabletarget.Webhooks {
+	composed.mutex.Lock()
+	defer composed.mutex.Unlock()
+	return composed.current.Webhooks
 }
 
 // composedCoordinator is the memory target's coordinator seam.
@@ -204,15 +206,15 @@ func (seam *composedCoordinator) Intents() scriptedagent.Binding {
 }
 
 // composedWebhooks hands the webhook intake's events to the current
-// coordinator.
+// provider's intake.
 type composedWebhooks struct{ composition *composition }
 
 func (webhooks composedWebhooks) ApplyPending(ctx context.Context) (bool, error) {
-	return webhooks.composition.coordinator().ApplyPending(ctx)
+	return webhooks.composition.webhooks().ApplyPending(ctx)
 }
 
 func (webhooks composedWebhooks) Complete(ctx context.Context, claim webhook.Claim, event webhook.NormalizedEvent, payload json.RawMessage) error {
-	return webhooks.composition.coordinator().Complete(ctx, claim, event, payload)
+	return webhooks.composition.webhooks().Complete(ctx, claim, event, payload)
 }
 
 // composedInbox is the in-memory webhook inbox of the composed target. A

@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 )
 
@@ -95,12 +95,12 @@ func newSkewedHarness(t *testing.T, skew time.Duration) *skewedHarness {
 	if _, err := h.harness.github.CommitDefaultBranch(h.maintainer, map[string]string{".omnigrex/workflows/x.yaml": onStartLabel}); err != nil {
 		t.Fatal(err)
 	}
-	h.items = &skewedWorkItems{WorkItems: h.config.Repositories.WorkItems, clock: h.clock, skew: skew}
+	h.items = &skewedWorkItems{WorkItems: h.config.Core.Repositories.WorkItems, clock: h.clock, skew: skew}
 	h.created = &createdWorkItems{WorkItems: h.items}
-	h.github = &deadlineGitHub{GitHub: h.config.GitHub, items: h.created, now: h.clock.now}
+	h.github = &deadlineGitHub{GitHub: h.config.Provider.GitHub, items: h.created, now: h.clock.now}
 	config := h.config
-	credential := config.Credential
-	config.Credential = func(ctx context.Context, owner, repository string) (string, error) {
+	credential := config.Provider.Credential
+	config.Provider.Credential = func(ctx context.Context, owner, repository string) (string, error) {
 		if h.items.inSkewedTry() {
 			h.mutex.Lock()
 			h.credentials++
@@ -108,9 +108,9 @@ func newSkewedHarness(t *testing.T, skew time.Duration) *skewedHarness {
 		}
 		return credential(ctx, owner, repository)
 	}
-	config.Repositories.WorkItems, config.GitHub, config.Now = h.created, h.github, h.clock.now
+	config.Core.Repositories.WorkItems, config.Provider.GitHub, config.Core.Now = h.created, h.github, h.clock.now
 	var err error
-	if h.coordinator, err = coordinator.New(config); err != nil {
+	if err = h.recompose(config); err != nil {
 		t.Fatal(err)
 	}
 	return h
@@ -207,7 +207,7 @@ func TestAnEffectClaimThatEndedBeforeItsTryIsNotTried(t *testing.T) {
 // hands the Work Item off, which projects the Human Handoff label: an
 // addition of another label is no try of the effect.
 type timedGitHub struct {
-	coordinator.GitHub
+	githubprovider.GitHub
 	now func() time.Time
 
 	mutex sync.Mutex
@@ -233,11 +233,11 @@ func TestAFailedEffectIsRetriedAfterAMinuteDoubledForEveryTry(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock := &testClock{at: time.Now()}
-	github := &timedGitHub{GitHub: h.config.GitHub, now: clock.now}
+	github := &timedGitHub{GitHub: h.config.Provider.GitHub, now: clock.now}
 	config := h.config
-	config.GitHub, config.Now = github, clock.now
+	config.Provider.GitHub, config.Core.Now = github, clock.now
 	var err error
-	if h.coordinator, err = coordinator.New(config); err != nil {
+	if err = h.recompose(config); err != nil {
 		t.Fatal(err)
 	}
 	hits := h.github.InjectFault(fakegithub.Fault{Method: http.MethodPost, Path: "/repos/acme/widgets/issues/1/labels", Body: startedLabel, Status: http.StatusBadGateway, Times: -1})
@@ -298,9 +298,9 @@ func TestAnUnresolvedDeveloperLoginPostsNoComment(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
 			config := h.config
-			config.DeveloperLogin = tc.login
+			config.Provider.DeveloperLogin = tc.login
 			var err error
-			if h.coordinator, err = coordinator.New(config); err != nil {
+			if err = h.recompose(config); err != nil {
 				t.Fatal(err)
 			}
 			delivery := h.labelAsUser(h.maintainer, h.openIssue(), "omnigrex:workflow:missing")

@@ -21,6 +21,7 @@ import (
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 	"github.com/jozala/omnigrex/internal/stepbudget"
@@ -305,7 +306,7 @@ func TestARebindAfterABudgetAndPolicyChangeDuringATurnCompletes(t *testing.T) {
 	var once sync.Once
 	composed := &composition{
 		repositories: repositories,
-		configure:    func(config *coordinator.Config) { config.StepBudget = before },
+		configure:    func(config *configurabletarget.Composition) { config.Core.StepBudget = before },
 		turns: func(inner turnexecution.TurnRequests) turnexecution.TurnRequests {
 			return committedTurns{TurnRequests: inner, committed: func(request turnexecution.TurnRequest) {
 				if turn, err := coordinator.DecodeTurn(request.Intent); err == nil && turn.Stage == "review" {
@@ -319,9 +320,9 @@ func TestARebindAfterABudgetAndPolicyChangeDuringATurnCompletes(t *testing.T) {
 	var hookErr error
 	run.Script(baseline.Reviewer,
 		scriptedagent.Hook(func(ctx context.Context) error {
-			if hookErr = composed.restart(func(config *coordinator.Config) {
-				config.StepBudget = after
-				config.Policies = policiesWithout(t, role.Reviewer, "list_ci_runs")
+			if hookErr = composed.restart(func(config *configurabletarget.Composition) {
+				config.Core.StepBudget = after
+				config.Core.Policies = policiesWithout(t, role.Reviewer, "list_ci_runs")
 			}); hookErr != nil {
 				return hookErr
 			}
