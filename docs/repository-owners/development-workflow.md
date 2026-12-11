@@ -10,18 +10,16 @@ The template is this repository's own Workflow Definition, [`.omnigrex/workflows
 Its comments explain each Stage.
 The test suite replays every legacy scenario on exactly that file and compares the result with the legacy coordinator's recording, so a copy of it behaves as the legacy Workflow did, apart from the reviewed differences of the [divergence map](../../internal/scenario/testdata/baseline/DIVERGENCES.md).
 
-## Copy both files
+## Copy the Definition
 
-1. Copy [`.omnigrex/workflows/development.yaml`](../../.omnigrex/workflows/development.yaml) to the same path on your default branch.
-2. Copy [`.omnigrex/github.yaml`](../../.omnigrex/github.yaml) to the same path.
+Copy [`.omnigrex/workflows/development.yaml`](../../.omnigrex/workflows/development.yaml) to the same path on your default branch.
 
-Both files are needed for legacy-equivalent behavior.
-The [GitHub settings file](../reference/repository-configuration.md#github-settings) names the legacy labels `omnigrex:pr-ready` for a completed Attempt and `omnigrex:needs-human` for a Human Handoff.
-Without the settings file, the Workflow runs the same, but the Issue shows `omnigrex:completed` and `omnigrex:human-handoff` instead.
-The settings file applies to every Workflow of the repository.
+The Definition declares the legacy labels as its [state indicators](../reference/repository-configuration.md#state-indicators): `omnigrex:pr-ready` for a completed Attempt, `omnigrex:needs-human` for a Human Handoff, `omnigrex:waiting-for-input` while an agent waits for an answer, and the status labels `omnigrex:waiting-for-ci` of the `ci` Stage and `omnigrex:reviewing` of the `review` Stage.
+Change or remove an indicator to show other labels, or none.
+A repository that still holds the `.omnigrex/github.yaml` file of an earlier version can delete it: Omnigrex ignores it, and doctor says so.
 
 A changed copy must still pass the schema that [`omnigrex workflow-schema`](../reference/commands.md#workflow-schema) writes.
-An invalid Definition or settings file does not bind: Omnigrex removes the binding label and explains why in a comment.
+An invalid Definition does not bind: Omnigrex removes the binding label and explains why in a comment.
 
 ## Provide the Agent Profiles
 
@@ -79,7 +77,7 @@ A Turn that fails for an infrastructure cause is retried under the deployment's 
 ## The `omnigrex:developing` label
 
 The Issue shows `omnigrex:developing` while one of the three Developer Stages works, as in the legacy Workflow.
-A Stage `status_label` cannot show it, because a status label belongs to one Stage only, and a label action may not name a status label.
+A Stage `status` indicator cannot show it, because an indicator belongs to one Stage only, and a label action may not name an indicator.
 The Developer Stages therefore add the label in their `on_start` hook and remove it on every way out of the Stage:
 
 - in the actions of their `published` outcomes, before the event that starts `ci`;

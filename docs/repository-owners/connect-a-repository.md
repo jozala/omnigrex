@@ -22,7 +22,7 @@ No personal access token belongs in the repository.
 ## Prepare the default branch
 
 1. Add one [Agent Profile](configure-agents.md) for each Workflow Role under `.omnigrex/team/`.
-2. Add a Workflow Definition under `.omnigrex/workflows/`, such as the [development Workflow](development-workflow.md) with its GitHub settings file.
+2. Add a Workflow Definition under `.omnigrex/workflows/`, such as the [development Workflow](development-workflow.md).
 3. Publish every [skill](repository-skills.md) required by those Profiles.
 4. Ensure the working checkout declares its toolchain and verification commands, for example through `mise.toml`.
 5. If needed, publish a digest-pinned [development environment](development-environments.md) and request operator provisioning.

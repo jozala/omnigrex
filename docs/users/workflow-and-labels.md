@@ -2,7 +2,7 @@
 
 [User guide](README.md) · [Documentation hub](../README.md)
 
-The labels and loops below are those of the [development Workflow](../repository-owners/development-workflow.md) with its legacy label names; a repository that defines its own Workflow chooses its own Stages, status labels, and budgets.
+The labels and loops below are those of the [development Workflow](../repository-owners/development-workflow.md) with its legacy label names; a repository that defines its own Workflow chooses its own Stages, budgets, and the labels that show its states, or none.
 
 ## Read the labels
 
@@ -18,7 +18,8 @@ The labels and loops below are those of the [development Workflow](../repository
 | `omnigrex:needs-human` | Autonomous progress stopped in a Human Handoff |
 
 Omnigrex shows every label on the Issue only, not on the Pull Request.
-The state labels are observations maintained by Omnigrex, not commands to force a transition: it removes a Stage status label, `omnigrex:waiting-for-input`, `omnigrex:pr-ready`, or `omnigrex:needs-human` that does not match the Work Item's state, whoever added it.
+The state labels are observations maintained by Omnigrex, not commands to force a transition: it removes a Stage status label, `omnigrex:waiting-for-input`, `omnigrex:pr-ready`, or `omnigrex:needs-human` that does not match the Work Item's state, whoever added it, and adds back one that you remove while its state lasts.
+The Workflow Definition declares these labels as its [state indicators](../reference/repository-configuration.md#state-indicators).
 `omnigrex:developing` is added and removed by the Workflow's actions instead, so a copy that a person adds stays until they remove it.
 GitHub is the human-facing interface; PostgreSQL is the operational ledger.
 
