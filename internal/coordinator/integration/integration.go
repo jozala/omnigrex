@@ -58,6 +58,9 @@ const (
 // Trigger is one occurrence that a provider delivers to the core. The
 // provider filters out its own events (Q16) and resolves the actor's
 // permission level before it delivers one; the actor policy is the core's.
+// A provider asks the core whether a human trigger concerns a Work Item and
+// whether the permission decides it (Core.Concerns, Core.Matches) before
+// it reads anything more for it.
 type Trigger struct {
 	// Delivery is the identity of the delivery that brought the
 	// occurrence, which deduplicates it.
@@ -155,6 +158,17 @@ type Core interface {
 	// wraps ErrInvalidTrigger; any other error is retried with the
 	// delivery.
 	Receive(ctx context.Context, trigger Trigger) error
+	// Concerns reports whether a human trigger concerns one of the core's
+	// Work Items; the core decides it from its own records alone. A
+	// provider reads nothing more for a trigger that concerns none, such
+	// as the actor's permission, and never delivers it.
+	Concerns(ctx context.Context, trigger Trigger) (bool, error)
+	// Matches reports whether the actor's permission decides a human
+	// trigger that concerns a Work Item, so that a provider resolves
+	// Trigger.Permission and delivers the trigger only then: the resume
+	// trigger's always does, and any other trigger's when it matches a
+	// trigger of the Work Item's Workflow that could start now.
+	Matches(ctx context.Context, trigger Trigger) (bool, error)
 	// Subscribes reports whether the Work Item's Workflow subscribes a
 	// human trigger of kind with value on the Definition that an occurrence
 	// would be matched on now, such as a trigger command a provider's

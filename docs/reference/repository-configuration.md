@@ -38,9 +38,11 @@ Delegation, unknown Profile fields, and unknown permissions are unsupported.
 Every direct lowercase Markdown child of `.omnigrex/team/` is treated as configuration.
 A Workflow Stage names the Profile of its Turns; the coordinator reads it at the commit of the Attempt's Definition snapshot.
 Several Profiles may share a Role, and each Stage names one of them; the [Planner](../users/planning.md) is a later milestone, so a Planner Profile is not used.
-Doctor loads every Workflow Definition and Agent Profile at one default-branch commit with the coordinator's Definition loader and validates every Profile, whether or not a Stage names it.
-It reports an invalid Definition, or a Stage that names a Profile the commit does not hold, with the loader's error.
-The checks that binding applies on top of the loader, to `.omnigrex/github.yaml`, to labels that name a projected state label, and to a Workflow without a Stage on `workflow.started`, are not yet part of doctor.
+Doctor and binding share one validation of the repository configuration: the coordinator's Definition loader with the GitHub provider's rules, at one default-branch commit.
+It covers every Workflow Definition, every Agent Profile, whether or not a Stage names it, `.omnigrex/github.yaml`, and the labels a Definition names against the COMPLETED and Human Handoff labels the settings project.
+Doctor fails exactly the repositories whose binding labels are rejected, with the same reason.
+Every Definition must have a Stage that `workflow.started` activates, since it could never start otherwise.
+A Definition without one makes the whole set of Definitions invalid, so the binding of every Workflow of the repository is rejected and doctor fails, as for any invalid Definition.
 A repository without Workflow Definitions passes the check with a notice, since its binding labels will be rejected.
 
 `max` is Pi's native maximum reasoning level and is distinct from `xhigh`; neither is substituted for the other.

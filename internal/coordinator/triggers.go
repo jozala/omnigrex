@@ -51,6 +51,9 @@ type humanEvent struct {
 	// is the Work Item's.
 	workItem string
 	issue    githubprovider.Issue
+	// subject is the trigger's own subject of the Work Item, if it named
+	// one.
+	subject json.RawMessage
 	// proposal is the Change Proposal a review is on, or the branch a push
 	// updated.
 	proposal *githubprovider.ChangeProposalReference
@@ -94,7 +97,7 @@ func humanOf(trigger integration.Trigger) (humanEvent, error) {
 		if err != nil {
 			return humanEvent{}, err
 		}
-		human.repository, human.issue = reference.Repository, reference.Issue
+		human.repository, human.issue, human.subject = reference.Repository, reference.Issue, trigger.WorkItem.Subject
 	}
 	if human.workItem == "" || human.repository.ID <= 0 || (human.kind == githubprovider.TriggerReview || human.kind == githubprovider.TriggerPush) && human.proposal == nil {
 		return humanEvent{}, fmt.Errorf("%w: the %s trigger of delivery %s lacks its Work Item, repository, or Change Proposal", integration.ErrInvalidTrigger, trigger.Kind, trigger.Delivery)
@@ -105,14 +108,17 @@ func humanOf(trigger integration.Trigger) (humanEvent, error) {
 // applyHuman applies a human event (plan sections 3.5, 3.9, and 3.10): an
 // event that fires no trigger of the Work Item has no effect at all. A
 // trigger fires only for an actor whose repository role is at least its
-// actor policy, and the resume label only for one with write or above.
+// actor policy, and the resume label only for one with write or above. The
+// provider delivers the event only once the core told it that the event
+// concerns a Work Item and the actor's permission decides it (Concerns,
+// Matches), so that an event on a subject without a Work Item costs no
+// GitHub read, and one that matches no trigger no read of the actor's role
+// (V5 r1 nit).
 func (coordinator *Coordinator) applyHuman(ctx context.Context, event humanEvent) error {
 	id, found, err := coordinator.humanWorkItem(ctx, event)
 	if err != nil || !found {
 		return err
 	}
-	// The credential is read only for an event that concerns a Work Item
-	// (V5 r1 nit).
 	var credential string
 	for attempt := range staleRetries {
 		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, id)
@@ -145,7 +151,13 @@ func (coordinator *Coordinator) applyHuman(ctx context.Context, event humanEvent
 			return nil
 		}
 		if event.label != "" && (outcome != changed || event.kind == triggerResume) {
-			if err := coordinator.act(ctx, integration.WorkItemReference{ID: item.ID, Subject: item.Subject}, "consume-"+event.delivery, githubprovider.ActionLabelRemove, event.label); err != nil {
+			// The label is consumed on the Issue as the trigger names it
+			// now, such as in a renamed repository.
+			subject := event.subject
+			if len(subject) == 0 {
+				subject = item.Subject
+			}
+			if err := coordinator.act(ctx, integration.WorkItemReference{ID: item.ID, Subject: subject}, "consume-"+event.delivery, githubprovider.ActionLabelRemove, event.label); err != nil {
 				return fmt.Errorf("consume the label %s: %w", event.label, err)
 			}
 		}
@@ -155,6 +167,86 @@ func (coordinator *Coordinator) applyHuman(ctx context.Context, event humanEvent
 		return nil
 	}
 	return fmt.Errorf("apply the human event of delivery %s: %w", event.delivery, repository.ErrStale)
+}
+
+// match matches a human event that is no resume on its Work Item as
+// stored, before the actor's permission decides it: a review or a push must
+// concern the Work Item's Change Proposal, whose association it returns; an
+// Attempt that is completing starts nothing (Q28, V3 carry-over 2); and the
+// event must match a trigger of the Work Item's Workflow (subscription).
+func (coordinator *Coordinator) match(ctx context.Context, credential string, event humanEvent, item repository.WorkItem) (json.RawMessage, subscribed, bool, error) {
+	associated, concerns, err := coordinator.concernsChangeProposal(ctx, credential, item, event)
+	if err != nil {
+		return nil, subscribed{}, false, err
+	}
+	if !concerns {
+		coordinator.config.Logger.DebugContext(ctx, "a review or push that does not concern the Work Item's Change Proposal fires no trigger",
+			"work_item", item.ID, "trigger", event.trigger(), "delivery", event.delivery)
+		return nil, subscribed{}, false, nil
+	}
+	item.ChangeProposal = associated
+	if latest := item.Attempts[len(item.Attempts)-1]; latest.State == repository.AttemptActive && completing(item, latest.Number) {
+		return nil, subscribed{}, false, nil
+	}
+	subscription, found, err := coordinator.subscription(ctx, credential, item, event.kind, event.value)
+	if err != nil || !found {
+		return nil, subscribed{}, false, err
+	}
+	return associated, subscription, true, nil
+}
+
+// Concerns implements integration.Core: whether a human trigger concerns
+// one of the core's Work Items, decided from the core's own records alone,
+// so that the provider reads nothing more for an occurrence on a subject
+// without one (V5 r1 nit).
+func (coordinator *Coordinator) Concerns(ctx context.Context, trigger integration.Trigger) (bool, error) {
+	_, found, err := coordinator.concerned(ctx, trigger)
+	return found, err
+}
+
+// Matches implements integration.Core: whether the actor's permission
+// decides a human trigger that concerns a Work Item, so that the provider
+// reads the permission only then: the resume label's always does, and any
+// other trigger's when it matches a trigger of the Work Item's Workflow
+// (match).
+func (coordinator *Coordinator) Matches(ctx context.Context, trigger integration.Trigger) (bool, error) {
+	item, found, err := coordinator.concerned(ctx, trigger)
+	if err != nil || !found {
+		return false, err
+	}
+	event, err := humanOf(trigger)
+	if err != nil {
+		return false, err
+	}
+	if event.kind == triggerResume {
+		return true, nil
+	}
+	credential, err := coordinator.credential(ctx, event.repository)
+	if err != nil {
+		return false, err
+	}
+	_, _, matched, err := coordinator.match(ctx, credential, event, item)
+	return matched, err
+}
+
+// concerned reads the Work Item a human trigger concerns, if it has one.
+func (coordinator *Coordinator) concerned(ctx context.Context, trigger integration.Trigger) (repository.WorkItem, bool, error) {
+	event, err := humanOf(trigger)
+	if err != nil {
+		return repository.WorkItem{}, false, err
+	}
+	id, found, err := coordinator.humanWorkItem(ctx, event)
+	if err != nil || !found {
+		return repository.WorkItem{}, false, err
+	}
+	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, id)
+	if errors.Is(err, repository.ErrNotFound) {
+		return repository.WorkItem{}, false, nil
+	}
+	if err != nil {
+		return repository.WorkItem{}, false, fmt.Errorf("read Work Item %s: %w", id, err)
+	}
+	return item, true, nil
 }
 
 // fired is what a human event did to its Work Item.
@@ -231,28 +323,14 @@ func (coordinator *Coordinator) fire(ctx context.Context, credential string, eve
 		}
 		return coordinator.newAttempt(ctx, credential, event, item, resumedStage(*latest), nil)
 	}
-	associated, concerns, err := coordinator.concernsChangeProposal(ctx, credential, item, event)
-	if err != nil {
+	associated, subscription, found, err := coordinator.match(ctx, credential, event, item)
+	if err != nil || !found {
 		return ignored, err
-	}
-	if !concerns {
-		coordinator.config.Logger.DebugContext(ctx, "a review or push that does not concern the Work Item's Change Proposal fires no trigger",
-			"work_item", item.ID, "trigger", event.trigger(), "delivery", event.delivery)
-		return ignored, nil
 	}
 	// A trigger on the Pull Request a resume would adopt records it as the
 	// association in the save of its request, so a later dequeue checks
 	// the request's revision against its head (V5 r2, D12 extension).
 	item.ChangeProposal = associated
-	if latest.State == repository.AttemptActive && completing(item, latest.Number) {
-		// The Attempt completes once its ending outcome's actions took
-		// effect (Q28): a trigger then starts nothing (V3 carry-over 2).
-		return ignored, nil
-	}
-	subscription, found, err := coordinator.subscription(ctx, credential, item, event.kind, event.value)
-	if err != nil || !found {
-		return ignored, err
-	}
 	stage, trigger := subscription.stage, subscription.trigger
 	if !event.permits(trigger.Actor) {
 		return ignored, nil
@@ -414,7 +492,7 @@ func (coordinator *Coordinator) subscription(ctx context.Context, credential str
 	}
 	set, err := coordinator.definitions.Load(ctx, credential, reference.Repository.Owner, reference.Repository.Name)
 	if errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA) {
-		return coordinator.refusedSubscription(ctx, latest, kind, value, "the Workflow Definitions of the default branch do not load: "+err.Error())
+		return coordinator.refusedSubscription(ctx, latest, kind, value, definition.LoadFailure(err))
 	}
 	if err != nil {
 		return subscribed{}, false, fmt.Errorf("load the Workflow Definitions: %w", err)
@@ -585,7 +663,7 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, credential strin
 	} else {
 		loaded, err := coordinator.definitions.Load(ctx, credential, event.repository.Owner, event.repository.Name)
 		if errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA) {
-			return coordinator.refuseAttempt(ctx, event, item, "the Workflow Definitions of the default branch do not load: "+err.Error())
+			return coordinator.refuseAttempt(ctx, event, item, definition.LoadFailure(err))
 		}
 		if err != nil {
 			return ignored, fmt.Errorf("load the Workflow Definitions: %w", err)

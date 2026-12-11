@@ -181,7 +181,7 @@ func (coordinator *Coordinator) startAttempt(ctx context.Context, credential str
 	}
 	set, err := coordinator.definitions.Load(ctx, credential, event.repository.Owner, event.repository.Name)
 	if errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA) {
-		return attemptStart{}, "the Workflow Definitions of the default branch do not load: " + err.Error(), nil
+		return attemptStart{}, definition.LoadFailure(err), nil
 	}
 	if err != nil {
 		return attemptStart{}, "", fmt.Errorf("load the Workflow Definitions: %w", err)

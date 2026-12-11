@@ -58,16 +58,14 @@ func (intake *Intake) ApplyPending(context.Context) (bool, error) { return false
 // permanently.
 func (intake *Intake) Complete(ctx context.Context, claim webhook.Claim, event webhook.NormalizedEvent, _ json.RawMessage) error {
 	trigger, found, err := intake.trigger(ctx, event)
+	if err == nil && found {
+		err = intake.core.Receive(ctx, trigger)
+	}
+	if errors.Is(err, integration.ErrInvalidTrigger) {
+		return webhook.Permanent(err)
+	}
 	if err != nil {
 		return err
-	}
-	if found {
-		if err := intake.core.Receive(ctx, trigger); err != nil {
-			if errors.Is(err, integration.ErrInvalidTrigger) {
-				return webhook.Permanent(err)
-			}
-			return err
-		}
 	}
 	if err := intake.provider.config.Deliveries.CompleteDelivery(ctx, claim.DeliveryID, claim.ClaimToken); err != nil {
 		return fmt.Errorf("complete webhook delivery %s: %w", claim.DeliveryID, err)
@@ -214,20 +212,31 @@ func repositoryOf(event webhook.NormalizedEvent) Repository {
 	return Repository{ID: event.Repository.ID, Owner: event.Repository.Owner, Name: event.Repository.Name}
 }
 
-// human completes the trigger of a human's occurrence: the occurrence of an
-// Omnigrex App is no trigger (Q16), whatever permission GitHub reports for
-// the App, nor is one that concerns no Work Item (workItem); the trigger
-// carries the Work Item reference and the actor's current repository role,
-// which for a binding is write if the actor may decide the Work Item and
-// none otherwise.
-// The Developer App's credential is acquired once, when it is first needed.
-func (intake *Intake) human(ctx context.Context, trigger integration.Trigger, actor webhook.Actor, repository Repository, workItem func(context.Context, func() (string, error)) (integration.WorkItemReference, bool, error)) (integration.Trigger, bool, error) {
+// own reports whether an Omnigrex App is the actor: its occurrences never
+// trigger (Q16), whatever permission GitHub reports for the App.
+func (intake *Intake) own(ctx context.Context, actor webhook.Actor) (bool, error) {
 	apps, err := intake.provider.apps(ctx)
 	if err != nil {
-		return integration.Trigger{}, false, err
+		return false, err
 	}
-	if slices.ContainsFunc(apps, func(app string) bool { return strings.EqualFold(app, actor.Login) }) {
-		return integration.Trigger{}, false, nil
+	return slices.ContainsFunc(apps, func(app string) bool { return strings.EqualFold(app, actor.Login) }), nil
+}
+
+// human completes the trigger of a human's occurrence: the occurrence of an
+// Omnigrex App is no trigger (own), nor is one that concerns no Work Item
+// (workItem, Core.Concerns) or one that the actor's permission does not
+// decide (Core.Matches). The trigger carries the Work Item reference and the
+// actor's current repository role, which for a binding is write if the
+// actor may decide the Work Item and none otherwise. As before the provider
+// boundary, a binding filters the Apps first, and any other occurrence
+// after the core found its Work Item.
+// The Developer App's credential is acquired once, when it is first needed.
+func (intake *Intake) human(ctx context.Context, trigger integration.Trigger, actor webhook.Actor, repository Repository, workItem func(context.Context, func() (string, error)) (integration.WorkItemReference, bool, error)) (integration.Trigger, bool, error) {
+	binding := trigger.Kind == integration.TriggerBinding
+	if binding {
+		if own, err := intake.own(ctx, actor); err != nil || own {
+			return integration.Trigger{}, false, err
+		}
 	}
 	var credential string
 	resolve := func() (string, error) {
@@ -243,11 +252,25 @@ func (intake *Intake) human(ctx context.Context, trigger integration.Trigger, ac
 		return integration.Trigger{}, false, err
 	}
 	trigger.WorkItem = reference
+	if !binding {
+		// Nothing more is read for an occurrence that concerns no Work
+		// Item, and the actor's role only when it decides the occurrence
+		// (V5 r1 nit).
+		if concerns, err := intake.core.Concerns(ctx, trigger); err != nil || !concerns {
+			return integration.Trigger{}, false, err
+		}
+		if own, err := intake.own(ctx, actor); err != nil || own {
+			return integration.Trigger{}, false, err
+		}
+		if matches, err := intake.core.Matches(ctx, trigger); err != nil || !matches {
+			return integration.Trigger{}, false, err
+		}
+	}
 	token, err := resolve()
 	if err != nil {
 		return integration.Trigger{}, false, err
 	}
-	if trigger.Kind == integration.TriggerBinding {
+	if binding {
 		// Only an actor who may decide the Work Item binds it (Q9): one
 		// whose permission is write or above.
 		allowed, err := intake.provider.config.GitHub.CanDecideWorkItem(ctx, token, repository.Owner, repository.Name, actor.Login, actor.ID)

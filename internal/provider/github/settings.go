@@ -20,13 +20,13 @@ import (
 func configure(ctx context.Context, source definition.Source, credential, owner, repository string, set definition.Set) (any, error) {
 	settings, err := loadSettings(ctx, source, credential, owner, repository, set.CommitSHA())
 	if errors.Is(err, githubsettings.ErrInvalid) {
-		return nil, fmt.Errorf("%w: the GitHub settings file of the default branch does not load: %w", definition.ErrInvalidDefinition, err)
+		return nil, &definition.ConfigurationError{Reason: fmt.Errorf("the GitHub settings file of the default branch does not load: %w", err)}
 	}
 	if err != nil {
 		return nil, err
 	}
 	if reason, conflict := projectedLabelConflict(set, settings); conflict {
-		return nil, fmt.Errorf("%w: %s", definition.ErrInvalidDefinition, reason)
+		return nil, &definition.ConfigurationError{Reason: errors.New("the labels of the default branch conflict: " + reason)}
 	}
 	return settings, nil
 }
