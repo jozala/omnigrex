@@ -439,6 +439,12 @@ func scanJob(row rowScanner) (Job, error) {
 	return job, nil
 }
 
+// canonicalJSON returns the canonical form of a JSON document that a jsonb
+// column stores. PostgreSQL's jsonb cannot hold the NUL character, so the
+// canonical form leaves out every NUL of a string or a member name: a
+// document that a Turn or a service wrote with one, such as a tool request,
+// is still recorded, and every comparison of recorded documents compares
+// canonical forms.
 func canonicalJSON(value json.RawMessage) (json.RawMessage, error) {
 	if !json.Valid(value) {
 		return nil, errors.New("not valid JSON")
@@ -447,8 +453,29 @@ func canonicalJSON(value json.RawMessage) (json.RawMessage, error) {
 	if err := json.Unmarshal(value, &decoded); err != nil {
 		return nil, err
 	}
-	canonical, err := json.Marshal(decoded)
+	canonical, err := json.Marshal(withoutNUL(decoded))
 	return json.RawMessage(canonical), err
+}
+
+// withoutNUL returns a decoded JSON value without the NUL characters of its
+// strings and member names.
+func withoutNUL(value any) any {
+	switch typed := value.(type) {
+	case string:
+		return strings.ReplaceAll(typed, "\x00", "")
+	case []any:
+		for index, item := range typed {
+			typed[index] = withoutNUL(item)
+		}
+		return typed
+	case map[string]any:
+		replaced := make(map[string]any, len(typed))
+		for name, item := range typed {
+			replaced[strings.ReplaceAll(name, "\x00", "")] = withoutNUL(item)
+		}
+		return replaced
+	}
+	return value
 }
 
 func nullableString(value string) any {
