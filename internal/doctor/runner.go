@@ -68,8 +68,9 @@ func (runner *Runner) Run(ctx context.Context) []Result {
 		checkCtx, cancel := context.WithTimeout(ctx, runner.timeout)
 		err := check.Run(checkCtx)
 		cancel()
-		var notice Notice
-		if errors.As(err, &notice) {
+		// Only a Notice the check returns itself passes: a failure that
+		// wraps one is still a failure.
+		if notice, ok := err.(Notice); ok {
 			results = append(results, Result{Name: check.Name, Notice: string(notice)})
 			continue
 		}

@@ -482,14 +482,15 @@ func (state *productionState) repositoryCredential(ctx context.Context, signer *
 	return provider.RepositoryCredential(ctx, state.repo.Owner, state.repo.Name)
 }
 
-// checkAgentProfiles loads every Agent Profile of .omnigrex/team and every
-// Workflow Definition of .omnigrex/workflows at the default-branch commit.
-// Agent Stages bind Profiles by name, so a Role may have several Profiles
-// (decision 0081); the Definition loader reports an invalid Definition, or
-// a Stage whose Profile the commit does not hold, with its own error. Every
+// checkAgentProfiles loads every Workflow Definition of .omnigrex/workflows
+// and every Agent Profile of .omnigrex/team at the default-branch commit,
+// reading a missing directory as empty, as the coordinator does. Agent
+// Stages bind Profiles by name, so a Role may have several Profiles
+// (decision 0081); the Definition loader reports an invalid Definition, or a
+// Stage whose Profile the commit does not hold, with its own error. Every
 // Profile is validated whether or not a Definition names it. A repository
-// without Definitions passes with a Notice, since its binding labels will
-// be rejected.
+// without Definitions passes with a Notice, since its binding labels will be
+// rejected; without Agent Profiles as well, it has nothing else to check.
 func (state *productionState) checkAgentProfiles(ctx context.Context) error {
 	if state.developerToken == "" {
 		return errors.New("Developer GitHub installation check did not pass")
@@ -498,16 +499,29 @@ func (state *productionState) checkAgentProfiles(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	snapshot, err := agentprofile.NewLoader(api, role.BuiltinPolicyCatalog(), state.settings.AgentPathEnvironmentAllowlist...).Load(ctx, state.developerToken, state.repo.Owner, state.repo.Name)
+	source := repositorySource{api: api}
+	definitions, err := definition.NewLoader(source, role.BuiltinPolicyCatalog()).Load(ctx, state.developerToken, state.repo.Owner, state.repo.Name)
 	if err != nil {
 		return err
 	}
-	definitions, err := definition.NewLoader(definitionSource{api: api}, role.BuiltinPolicyCatalog()).Load(ctx, state.developerToken, state.repo.Owner, state.repo.Name)
+	profileLoader := agentprofile.NewLoader(source, role.BuiltinPolicyCatalog(), state.settings.AgentPathEnvironmentAllowlist...)
+	noDefinitions := Notice("the repository has no Workflow Definitions in " + definition.Directory + ", so its binding labels will be rejected")
+	if len(definitions.Names()) == 0 {
+		profiles, err := profileLoader.Profiles(ctx, state.developerToken, state.repo.Owner, state.repo.Name, definitions.CommitSHA())
+		if err != nil {
+			return err
+		}
+		if len(profiles) == 0 {
+			state.profilesLoaded = true
+			return noDefinitions
+		}
+	}
+	snapshot, err := profileLoader.Load(ctx, state.developerToken, state.repo.Owner, state.repo.Name)
 	if err != nil {
 		return err
 	}
-	if definitions.CommitSHA() != snapshot.CommitSHA() {
-		return fmt.Errorf("the default branch moved from %s to %s during the check; run doctor again", snapshot.CommitSHA(), definitions.CommitSHA())
+	if snapshot.CommitSHA() != definitions.CommitSHA() {
+		return fmt.Errorf("the default branch moved from %s to %s during the check; run doctor again", definitions.CommitSHA(), snapshot.CommitSHA())
 	}
 	state.profiles = snapshot
 	qualified := map[string]bool{}
@@ -526,20 +540,21 @@ func (state *productionState) checkAgentProfiles(ctx context.Context) error {
 	}
 	state.profilesLoaded = true
 	if len(definitions.Names()) == 0 {
-		return Notice("the repository has no Workflow Definitions in " + definition.Directory + ", so its binding labels will be rejected")
+		return noDefinitions
 	}
 	return nil
 }
 
-// definitionSource reads repository content for the Definition loader, for
-// which a directory the commit does not hold is an empty listing.
-type definitionSource struct{ api *githubapi.APIClient }
+// repositorySource reads repository configuration for the Definition and
+// Agent Profile loaders: a directory the commit does not hold is an empty
+// listing, as for the coordinator.
+type repositorySource struct{ api *githubapi.APIClient }
 
-func (source definitionSource) ResolveDefaultBranchCommit(ctx context.Context, credential, owner, repository string) (string, error) {
+func (source repositorySource) ResolveDefaultBranchCommit(ctx context.Context, credential, owner, repository string) (string, error) {
 	return source.api.ResolveDefaultBranchCommit(ctx, credential, owner, repository)
 }
 
-func (source definitionSource) ListRepositoryDirectoryFiles(ctx context.Context, credential, owner, repository, directory, commitSHA string) ([]string, error) {
+func (source repositorySource) ListRepositoryDirectoryFiles(ctx context.Context, credential, owner, repository, directory, commitSHA string) ([]string, error) {
 	files, err := source.api.ListRepositoryDirectoryFiles(ctx, credential, owner, repository, directory, commitSHA)
 	var apiError *githubapi.APIError
 	if errors.As(err, &apiError) && apiError.StatusCode == http.StatusNotFound {
@@ -548,7 +563,7 @@ func (source definitionSource) ListRepositoryDirectoryFiles(ctx context.Context,
 	return files, err
 }
 
-func (source definitionSource) FetchRepositoryFile(ctx context.Context, credential, owner, repository, path, commitSHA string) ([]byte, error) {
+func (source repositorySource) FetchRepositoryFile(ctx context.Context, credential, owner, repository, path, commitSHA string) ([]byte, error) {
 	return source.api.FetchRepositoryFile(ctx, credential, owner, repository, path, commitSHA)
 }
 
