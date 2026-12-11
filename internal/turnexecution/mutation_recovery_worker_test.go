@@ -293,7 +293,11 @@ func TestMutationRecoveryHeartbeatsWhileReconciliationIsActive(t *testing.T) {
 // once the stop is durable (TestMutationReconciliationIsClaimableOnlyOnce
 // TheRuntimeStopIsDurable in the store), and an attempt whose Prepare still
 // finds the stop pending ends at once, reconciling nothing, completing
-// nothing, and acknowledging no failed attempt. The heartbeat and its loss
+// nothing, and acknowledging no failed attempt: it releases the job's lease
+// (fix round 1, integrity N2), so the attempt is not spent through the
+// lease's expiry and cannot end in a misleading exhaustion. The job's
+// binding offers the release as Release(context.Context) error. The
+// heartbeat and its loss
 // during reconciliation stay covered by the HeartbeatLoss and
 // HeartbeatsWhileReconciliationIsActive tests.
 func TestMutationRecoveryNeverWaitsInProcessForTheRuntimeStop(t *testing.T) {
@@ -321,6 +325,9 @@ func TestMutationRecoveryNeverWaitsInProcessForTheRuntimeStop(t *testing.T) {
 	if job.acknowledgements != 0 || job.completions != 0 || job.recoveryCompletions != 0 {
 		t.Fatalf("acknowledgements %d, barrier completions %d, recovery completions %d; want none for a stop that is not durable",
 			job.acknowledgements, job.completions, job.recoveryCompletions)
+	}
+	if releases := job.releaseCount(); releases != 1 {
+		t.Fatalf("Release() calls = %d, want the claimed lease released once", releases)
 	}
 }
 
@@ -608,6 +615,7 @@ type recoveryJob struct {
 	completions         int
 	completeErr         error
 	recoveryCompletions int
+	releases            int
 	completeRecoveryErr error
 	heartbeats          int
 	heartbeatExtension  time.Duration
@@ -727,6 +735,21 @@ func (job *recoveryJob) CompleteRecovery(context.Context) error {
 	defer job.mutex.Unlock()
 	job.recoveryCompletions++
 	return job.completeRecoveryErr
+}
+
+// Release records the release of the job's lease without a spent attempt.
+func (job *recoveryJob) Release(context.Context) error {
+	job.step("release")
+	job.mutex.Lock()
+	defer job.mutex.Unlock()
+	job.releases++
+	return nil
+}
+
+func (job *recoveryJob) releaseCount() int {
+	job.mutex.Lock()
+	defer job.mutex.Unlock()
+	return job.releases
 }
 
 func (job *recoveryJob) AcknowledgeFailure(_ context.Context, cause error, delay time.Duration) (turnexecution.MutationReconciliationFailure, error) {
