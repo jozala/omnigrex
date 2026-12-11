@@ -19,13 +19,27 @@ package integration_test
 //	// Trigger is one occurrence a provider delivers to the core: the
 //	// delivery identity that deduplicates it, the trigger kind and value
 //	// a Definition subscribes to (github_label work:notes), the bound
-//	// revision, and the actor's permission level ("read" to "admin"), with
-//	// the provider's own events already filtered out (Q16).
+//	// revision, and the actor's permission, with the provider's own events
+//	// already filtered out (Q16).
 //	type Trigger struct {
-//		Delivery, Kind, Value, Revision, Permission string
+//		Delivery, Kind, Value, Revision string
+//		Permission Permission
 //		// ... the Work Item reference and inputs, as the implementation
 //		// needs them, all neutral.
 //	}
+//
+//	// Permission resolves the actor's permission level, in today's
+//	// repository-role vocabulary ("none", "read" to "admin"), when the core
+//	// asks for it (F2e-2 r2): only after a subscription matched, or for the
+//	// resume label or a binding, so that an occurrence that matches nothing
+//	// reads no role.
+//	type Permission interface {
+//		Resolve(ctx context.Context) (string, error)
+//	}
+//
+//	// FixedPermission is the permission of a known level, for a provider
+//	// that knows it up front and for tests.
+//	func FixedPermission(level string) Permission
 //
 //	// ActionRequest is one action the core asks its provider to run,
 //	// idempotently under Key, the key the coordinator gives (Q14).
@@ -54,6 +68,11 @@ package integration_test
 //	// it; *coordinator.Coordinator implements it.
 //	type Core interface {
 //		Receive(ctx context.Context, trigger Trigger) error
+//		// Concerns is the cheap Work Item gate: whether a human trigger
+//		// concerns one of the core's Work Items, from the core's records
+//		// alone. The core evaluates the match itself, once, in Receive;
+//		// there is no Matches.
+//		Concerns(ctx context.Context, trigger Trigger) (bool, error)
 //	}
 
 import (
@@ -73,11 +92,14 @@ var (
 	_ func(integration.Provider, context.Context, integration.ActionRequest) error = integration.Provider.Act
 	_ func(integration.Provider, context.Context, integration.Presentation) error  = integration.Provider.Present
 	_ func(integration.Core, context.Context, integration.Trigger) error           = integration.Core.Receive
+	_ func(integration.Core, context.Context, integration.Trigger) (bool, error)   = integration.Core.Concerns
+	_ func(integration.Permission, context.Context) (string, error)                = integration.Permission.Resolve
+	_ func(string) integration.Permission                                          = integration.FixedPermission
 )
 
 // The fields the contracts pin; an implementation may add neutral fields.
 var (
-	_ = integration.Trigger{Delivery: "", Kind: "", Value: "", Revision: "", Permission: ""}
+	_ = integration.Trigger{Delivery: "", Kind: "", Value: "", Revision: "", Permission: integration.FixedPermission("write")}
 	_ = integration.ActionRequest{Key: "", WorkItem: integration.WorkItemReference{ID: "", Subject: json.RawMessage(nil)}, Kind: "", Value: ""}
 )
 
@@ -108,7 +130,8 @@ func TestTheNeutralContractsCarryNoProviderTypes(t *testing.T) {
 		methods []string
 	}{
 		{reflect.TypeFor[integration.Provider](), []string{"DefinitionProvider", "Act", "Present"}},
-		{reflect.TypeFor[integration.Core](), []string{"Receive"}},
+		{reflect.TypeFor[integration.Core](), []string{"Receive", "Concerns"}},
+		{reflect.TypeFor[integration.Permission](), []string{"Resolve"}},
 	} {
 		for _, name := range contract.methods {
 			method, found := contract.owner.MethodByName(name)
@@ -117,6 +140,31 @@ func TestTheNeutralContractsCarryNoProviderTypes(t *testing.T) {
 				continue
 			}
 			neutral(t, "integration."+contract.owner.Name()+"."+name, method.Type, map[reflect.Type]bool{})
+		}
+	}
+}
+
+// F2e-2 r2 (orchestrator decision 2): the core evaluates whether a trigger
+// matches once, inside Receive, and resolves the actor's permission lazily,
+// so a provider no longer asks the core whether a trigger matches before it
+// delivers it.
+func TestTheCoreEvaluatesTheMatchOnlyInReceive(t *testing.T) {
+	if _, found := reflect.TypeFor[integration.Core]().MethodByName("Matches"); found {
+		t.Error("integration.Core has Matches; the core evaluates the match once, in Receive")
+	}
+	if field, _ := reflect.TypeFor[integration.Trigger]().FieldByName("Permission"); field.Type != reflect.TypeFor[integration.Permission]() {
+		t.Errorf("integration.Trigger.Permission is %v, want the lazy integration.Permission", field.Type)
+	}
+}
+
+// A fixed permission resolves to its level, every time, without an error.
+func TestAFixedPermissionResolvesToItsLevel(t *testing.T) {
+	for _, level := range []string{"none", "read", "write", "admin"} {
+		permission := integration.FixedPermission(level)
+		for range 2 {
+			if got, err := permission.Resolve(t.Context()); got != level || err != nil {
+				t.Errorf("FixedPermission(%q).Resolve() = %q, %v, want %q, nil", level, got, err, level)
+			}
 		}
 	}
 }

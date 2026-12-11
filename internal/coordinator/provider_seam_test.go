@@ -408,3 +408,78 @@ func jsonEqual(left, right json.RawMessage) bool {
 	}
 	return reflect.DeepEqual(leftValue, rightValue)
 }
+
+// permissionSpy wraps the core the provider delivers its triggers to and
+// records, by trigger value, every permission level the core resolved.
+type permissionSpy struct {
+	integration.Core
+
+	mutex    sync.Mutex
+	resolved map[string][]string
+}
+
+func (spy *permissionSpy) Receive(ctx context.Context, trigger integration.Trigger) error {
+	if trigger.Permission != nil {
+		value := trigger.Value
+		trigger.Permission = resolvedPermission{Permission: trigger.Permission, record: func(level string) {
+			spy.mutex.Lock()
+			spy.resolved[value] = append(spy.resolved[value], level)
+			spy.mutex.Unlock()
+		}}
+	}
+	return spy.Core.Receive(ctx, trigger)
+}
+
+func (spy *permissionSpy) levels(value string) []string {
+	spy.mutex.Lock()
+	defer spy.mutex.Unlock()
+	return slices.Clone(spy.resolved[value])
+}
+
+// resolvedPermission records each level its permission resolves to.
+type resolvedPermission struct {
+	integration.Permission
+	record func(level string)
+}
+
+func (permission resolvedPermission) Resolve(ctx context.Context) (string, error) {
+	level, err := permission.Permission.Resolve(ctx)
+	if err == nil {
+		permission.record(level)
+	}
+	return level, err
+}
+
+// F2e-2 r2 (orchestrator decision 2): the core resolves the actor's
+// permission lazily, after a subscription of the Work Item's Workflow
+// matched, or for a binding: a label that matches no trigger never resolves
+// it, and a maintainer's matching label and binding resolve write.
+func TestTheCoreResolvesThePermissionOnlyOnceATriggerMatches(t *testing.T) {
+	h := newHarness(t)
+	h.commitWorkflow(baseReadsWorkflow)
+	spy := &permissionSpy{resolved: map[string][]string{}}
+	config := h.config
+	config.WrapCore = func(core integration.Core) integration.Core {
+		spy.Core = core
+		return spy
+	}
+	if err := h.recompose(config); err != nil {
+		t.Fatal(err)
+	}
+	issue := h.openIssue()
+	h.bind(issue)
+	for _, label := range []string{"work:unsubscribed", "work:notes"} {
+		delivery := h.labelAsUser(h.maintainer, issue, label)
+		if err := h.complete(h.claim(delivery), h.normalized(delivery), 1); err != nil {
+			t.Fatalf("Complete() of %s error = %v", label, err)
+		}
+	}
+	if levels := spy.levels("work:unsubscribed"); len(levels) != 0 {
+		t.Errorf("a label that matches no trigger resolved the permission %q, want it never resolved", levels)
+	}
+	for _, value := range []string{"x", "work:notes"} {
+		if levels := spy.levels(value); len(levels) == 0 || slices.ContainsFunc(levels, func(level string) bool { return level != "write" }) {
+			t.Errorf("trigger %s resolved the permission %q, want the maintainer's write", value, levels)
+		}
+	}
+}

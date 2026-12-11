@@ -8,7 +8,8 @@ package configurabletarget_test
 //     review, and push deliveries into neutral triggers for the core
 //     (integration.Trigger): the delivery identity, the trigger kind and the
 //     value a Definition subscribes to, the bound revision of a review or a
-//     push, and the actor's permission level. Events of Omnigrex's own Apps
+//     push, and the actor's permission, which the core resolves once the
+//     trigger matched (F2e-2 r2). Events of Omnigrex's own Apps
 //     never reach the core (Q16), and the actor policy stays the core's: a
 //     reader's command reaches it with the permission read, and starts
 //     nothing.
@@ -69,19 +70,51 @@ stages:
 `
 
 // triggerSpy wraps the core that the provider's intake delivers to and
-// records every trigger it receives.
+// records every trigger it receives, and the permission level the core
+// resolved for each delivery, if it resolved one.
 type triggerSpy struct {
 	integration.Core
 
 	mutex    sync.Mutex
 	received []integration.Trigger
+	resolved map[string]string
 }
 
 func (spy *triggerSpy) Receive(ctx context.Context, trigger integration.Trigger) error {
 	spy.mutex.Lock()
 	spy.received = append(spy.received, trigger)
 	spy.mutex.Unlock()
+	if trigger.Permission != nil {
+		trigger.Permission = recordedPermission{Permission: trigger.Permission, spy: spy, delivery: trigger.Delivery}
+	}
 	return spy.Core.Receive(ctx, trigger)
+}
+
+// recordedPermission records the level the core resolved for a delivery.
+type recordedPermission struct {
+	integration.Permission
+	spy      *triggerSpy
+	delivery string
+}
+
+func (permission recordedPermission) Resolve(ctx context.Context) (string, error) {
+	level, err := permission.Permission.Resolve(ctx)
+	if err == nil {
+		permission.spy.mutex.Lock()
+		if permission.spy.resolved == nil {
+			permission.spy.resolved = map[string]string{}
+		}
+		permission.spy.resolved[permission.delivery] = level
+		permission.spy.mutex.Unlock()
+	}
+	return level, err
+}
+
+// permission returns the level the core resolved for a delivery, or "".
+func (spy *triggerSpy) permission(delivery string) string {
+	spy.mutex.Lock()
+	defer spy.mutex.Unlock()
+	return spy.resolved[delivery]
 }
 
 // of returns the triggers received for a delivery.
@@ -131,8 +164,8 @@ func senderOf(t *testing.T, delivery fakegithub.Delivery) string {
 }
 
 // wantTrigger checks that the core received exactly one trigger for a
-// delivery, with kind, value, permission, and, unless revision is empty,
-// the bound revision.
+// delivery, with kind and value, that it resolved the actor's permission to
+// permission, and, unless revision is empty, the bound revision.
 func wantTrigger(t *testing.T, spy *triggerSpy, what, delivery, kind, value, permission, revision string) {
 	t.Helper()
 	triggers := spy.of(delivery)
@@ -140,9 +173,9 @@ func wantTrigger(t *testing.T, spy *triggerSpy, what, delivery, kind, value, per
 		t.Errorf("%s: the core received %+v for delivery %s, want one trigger", what, triggers, delivery)
 		return
 	}
-	trigger := triggers[0]
-	if trigger.Kind != kind || trigger.Value != value || trigger.Permission != permission {
-		t.Errorf("%s: trigger %s %q by permission %q, want %s %q by %q", what, trigger.Kind, trigger.Value, trigger.Permission, kind, value, permission)
+	trigger, resolved := triggers[0], spy.permission(delivery)
+	if trigger.Kind != kind || trigger.Value != value || resolved != permission {
+		t.Errorf("%s: trigger %s %q by the resolved permission %q, want %s %q by %q", what, trigger.Kind, trigger.Value, resolved, kind, value, permission)
 	}
 	if revision != "" && trigger.Revision != revision {
 		t.Errorf("%s: trigger revision %q, want %q", what, trigger.Revision, revision)
