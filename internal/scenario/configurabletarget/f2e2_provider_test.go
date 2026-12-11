@@ -35,6 +35,10 @@ import (
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
+// relabeledDelivery is the delivery ID under which deliverAsUser delivers an
+// App's label again as a User's.
+const relabeledDelivery = "d0000000-0000-4000-8000-999999999999"
+
 // providerTriggers is a development Stage that opens the Change Proposal
 // and leaves the Attempt active, and a followup Stage that every human
 // trigger kind activates and that finishes with a done outcome.
@@ -195,6 +199,10 @@ func TestTheProviderDecodesHumanDeliveriesIntoNeutralTriggers(t *testing.T) {
 	push := lastDelivery(t, run, "push", "")
 
 	addLabelAsApp(t, run, scenario.DeveloperApp, issue, notesLabel)
+	// The fake reports an App's events with the sender type Bot, which no
+	// trigger has; the same label reported with the type User reaches the
+	// provider's filter of the Omnigrex Apps' logins (Q16).
+	deliverAsUser(t, run, notesLabel)
 	if err := reviewAsApp(run, scenario.ReviewerApp, githubapi.ReviewRequestChanges, "Please use English."); err != nil {
 		t.Fatalf("review as the Reviewer App: %v", err)
 	}
@@ -214,6 +222,9 @@ func TestTheProviderDecodesHumanDeliveriesIntoNeutralTriggers(t *testing.T) {
 				t.Errorf("the %s.%s delivery %s of an Omnigrex App reached the core as %+v, want it filtered out (Q16)", delivery.Event, delivery.Action, delivery.ID, triggers)
 			}
 		}
+	}
+	if triggers := spy.of(relabeledDelivery); len(triggers) != 0 {
+		t.Errorf("the Developer App's label reported as a User's reached the core as %+v, want it filtered out by the App's login (Q16)", triggers)
 	}
 	for _, trigger := range spy.all() {
 		if trigger.Kind == githubprovider.TriggerLabel && strings.HasPrefix(trigger.Value, "omnigrex:workflow:") {
