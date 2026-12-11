@@ -82,7 +82,7 @@ stages:
 | A Stage's `status` | The Stage's activation is active |
 
 Every member is optional, and a state without an indicator shows nothing: Omnigrex has no default labels.
-Omnigrex presents the states again whenever they change and whenever a person removes a label from the Issue: it adds each `github_label` indicator whose state holds and removes each one whose state does not, whoever added it.
+Omnigrex presents the states again whenever they change and whenever a person removes an indicator that the Issue currently shows: it adds each `github_label` indicator whose state holds and removes each one whose state does not, whoever added it.
 So a label that a person removes while its state lasts comes back, one that someone adds at the wrong time leaves with the next change, and the Issue shows at most one Stage status and never the completed and Human Handoff labels together.
 Removing any other label, including an indicator whose state does not hold, presents nothing again.
 An Attempt shows the indicators of its own Definition snapshot, so a Definition change on the default branch changes the labels only from the next Attempt on.
