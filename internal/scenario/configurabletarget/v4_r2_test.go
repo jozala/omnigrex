@@ -500,6 +500,13 @@ func TestAFrozenRequiredCheckKeepsItsApp(t *testing.T) {
 				if ci := activeChecks(t, mustRead(t, read)); ci.State != repository.ActivationActive || ci.Outcome != "" {
 					t.Fatalf("ci activation = %+v, want it still waiting for App 7", ci)
 				}
+				// F2e-3a: required checks freeze once; the protection's
+				// change, read by every poll since, never refreezes them
+				// (the rule left the repository conformance suite for the
+				// provider).
+				if ci := activeChecks(t, mustRead(t, read)); !checksState(t, ci).RequiredFrozen || !slices.Equal(checksState(t, ci).Required, frozen) {
+					t.Fatalf("ci activation = %+v, want the required checks %+v still frozen after the protection changed", ci, frozen)
+				}
 				if !tc.passes {
 					return
 				}

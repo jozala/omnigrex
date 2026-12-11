@@ -53,6 +53,7 @@ func StoreChecksActivation(t *testing.T, repositories repository.Repositories) r
 
 func runChecksRecord(t *testing.T, binding Binding) {
 	open := binding.Open
+	runChecksStateWrites(t, open)
 	t.Run("SaveStoresTheProvidersStateByteForByte", func(t *testing.T) {
 		repositories := open(t)
 		item := StoreChecksActivation(t, repositories)

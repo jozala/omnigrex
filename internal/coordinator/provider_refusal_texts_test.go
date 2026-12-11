@@ -5,7 +5,9 @@ package coordinator_test
 // and what it publishes stays byte-identical. Each comment below, its
 // Omnigrex marker and operation key included, is the one the coordinator
 // published at b06c474, measured there with the same harness and recorded
-// here, as is the label it consumed.
+// here, as is whether it consumed the label. The refusals that name the
+// Change Proposal or a stopped Turn are pinned by the scenarios
+// (configurabletarget TestTheChangeProposalAndFinishingRefusalTextsAreTodays).
 
 import (
 	"slices"
@@ -34,6 +36,8 @@ func TestTheRefusalTextsAreTodays(t *testing.T) {
 		bound    bool
 		closed   bool
 		label    string
+		// relabel removes the label first, as a rebind does.
+		relabel  bool
 		want     []string
 		consumed bool
 	}{
@@ -57,6 +61,11 @@ func TestTheRefusalTextsAreTodays(t *testing.T) {
 			want: []string{published("Omnigrex did not start a new Attempt of Workflow `x`: the Issue is closed, and a closed Issue starts no work. Reopen it, then trigger it again.",
 				"attempt-refused-d0000000-0000-4000-8000-000000000005")},
 		},
+		"a rebind of a closed Issue": {
+			bound: true, closed: true, relabel: true, label: "omnigrex:workflow:x", consumed: false,
+			want: []string{published("Omnigrex did not start a new Attempt of Workflow `x`: the Issue is closed, and a closed Issue starts no work. Reopen the Issue, then remove the label `omnigrex:workflow:x` and add it again.",
+				"attempt-refused-d0000000-0000-4000-8000-000000000005")},
+		},
 		"a resume of a closed Issue": {
 			bound: true, closed: true, label: "omnigrex:run", consumed: true,
 			want: []string{published("Omnigrex did not start a new Attempt of Workflow `x`: the Issue is closed, and a closed Issue starts no work. Reopen it, then trigger it again.",
@@ -75,6 +84,11 @@ func TestTheRefusalTextsAreTodays(t *testing.T) {
 			before := len(h.developerComments(issue))
 			if tc.closed {
 				closeIssue(h, issue)
+			}
+			if tc.relabel {
+				if err := h.github.RemoveLabel(h.maintainer, issue, tc.label); err != nil {
+					t.Fatal(err)
+				}
 			}
 			delivery := h.labelAsUser(h.maintainer, issue, tc.label)
 			if err := h.complete(h.claim(delivery), h.normalized(delivery), 1); err != nil {

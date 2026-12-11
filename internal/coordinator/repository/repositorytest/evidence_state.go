@@ -25,6 +25,7 @@ var evidenceState = json.RawMessage(`{"review":7,"proposal":9001,"nested":{"b":[
 
 // RunEvidenceState runs the evidence state checks against open.
 func RunEvidenceState(t *testing.T, open Open) {
+	runEvidenceStateWrites(t, open)
 	t.Run("SaveStoresTheEvidenceStateByteForByte", func(t *testing.T) {
 		repositories := open(t)
 		item := evidencedActivation(repositories, t, create(t, repositories, "work-item-1"))
