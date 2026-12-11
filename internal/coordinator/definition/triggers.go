@@ -3,8 +3,6 @@ package definition
 import (
 	"fmt"
 	"slices"
-
-	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
 )
 
 // The actor policies of a human trigger (Q16): the lowest repository role
@@ -168,20 +166,18 @@ func triggerSchema() map[string]any {
 		properties[name] = triggerKinds[name].value()
 		alternatives = append(alternatives, map[string]any{"required": []any{name}})
 	}
-	schema := closedObject(properties)
+	schema := ClosedObject(properties)
 	schema["description"] = "One trigger: a single member named after its trigger kind and, for a human trigger, its modifiers."
 	schema["oneOf"] = alternatives
 	return schema
 }
 
 // validateTriggers applies the semantic rules of the triggers: only a human
-// trigger takes a modifier, each kind's own rules hold, a trigger label is
-// no label that Omnigrex owns and no Stage status label, and one occurrence
+// trigger takes a modifier, each kind's own rules hold, and one occurrence
 // activates at most one Stage, as one event does.
 func (definition Definition) validateTriggers() error {
-	statusLabels := definition.StatusLabels()
 	subscribers := map[string]string{}
-	for _, stageName := range definition.stageNames() {
+	for _, stageName := range definition.StageNames() {
 		for _, trigger := range definition.stages[stageName].triggers {
 			kind := triggerKinds[trigger.kind]
 			if !kind.human && trigger.modified {
@@ -193,14 +189,6 @@ func (definition Definition) validateTriggers() error {
 			if kind.validate != nil {
 				if err := kind.validate(trigger.value); err != nil {
 					return fmt.Errorf("Stage %s: %w", stageName, err)
-				}
-			}
-			if trigger.kind == TriggerLabel {
-				if githubsettings.Builtin(trigger.value) {
-					return fmt.Errorf("Stage %s: the trigger label %s is one that Omnigrex owns", stageName, trigger.value)
-				}
-				if slices.ContainsFunc(statusLabels, func(status string) bool { return githubsettings.SameLabel(status, trigger.value) }) {
-					return fmt.Errorf("Stage %s: the trigger label %s is a status label, which Omnigrex projects", stageName, trigger.value)
 				}
 			}
 			occurrence := trigger.occurrence()
@@ -227,7 +215,7 @@ func (stage Stage) Triggers() []Trigger {
 // without regard to case, as GitHub compares them.
 func (definition Definition) Triggered(kind, value string) (Stage, Trigger, bool) {
 	wanted := stageTrigger{kind: kind, value: value}.occurrence()
-	for _, name := range definition.stageNames() {
+	for _, name := range definition.StageNames() {
 		stage := definition.stages[name]
 		for _, trigger := range stage.triggers {
 			if triggerKinds[trigger.kind].human && trigger.occurrence() == wanted {

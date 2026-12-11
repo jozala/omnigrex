@@ -3,7 +3,9 @@
 // version 1 YAML files .omnigrex/workflows/<name>.yaml (Q3), their loader
 // (Q7), their per-Attempt snapshot (Q8), and the registries of Stage,
 // trigger, action, and outcome kinds from which both the validator and the
-// published JSON Schema derive (section 6.5).
+// published JSON Schema derive (section 6.5). The core registers its own
+// kinds, and an integration provider registers its provider-prefixed kinds
+// and rules against the same registries (section 3.14, Q29, Q30).
 //
 // Validation is structural, by the generated JSON Schema, and then semantic,
 // by the registered kinds. A construct that no registry holds is rejected,
@@ -21,9 +23,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
-	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
 	"github.com/jozala/omnigrex/internal/role"
 )
 
@@ -131,9 +131,9 @@ type Stage struct {
 	profile      string
 	instructions string
 	inputs       []string
-	// The members of the github_checks Stage kind.
-	checks   CheckSelection
-	deadline time.Duration
+	// settings are the settings that a provider's Stage kind configures
+	// (StageKind.Configure), nil for the agent kind.
+	settings any
 }
 
 // Outcome is one named outcome of a Stage and the outcome kind it maps to
@@ -261,9 +261,15 @@ func implicitStageKind() string {
 	return ""
 }
 
-// validate applies the semantic rules that the schema does not express.
+// validate applies the semantic rules that the schema does not express:
+// the rules the providers registered (RegisterRule), then the core's.
 func (definition Definition) validate() error {
-	if err := definition.validateLabels(); err != nil {
+	for _, rule := range rules {
+		if err := rule(definition); err != nil {
+			return err
+		}
+	}
+	if err := definition.validateEmittedEvents(); err != nil {
 		return err
 	}
 	if err := definition.validateTriggers(); err != nil {
@@ -271,7 +277,7 @@ func (definition Definition) validate() error {
 	}
 	emitters := definition.emitters()
 	subscribers := map[string][]string{}
-	for _, stageName := range definition.stageNames() {
+	for _, stageName := range definition.StageNames() {
 		stage := definition.stages[stageName]
 		for _, trigger := range stage.triggers {
 			if trigger.kind != ActionEvent {
@@ -305,50 +311,21 @@ func (definition Definition) validate() error {
 	return nil
 }
 
-// validateLabels checks the labels the Definition names and the events its
-// actions emit. No label is one that Omnigrex owns in every repository
-// (githubsettings.Builtin), two Stages never share a status label, since
-// status labels are mutually exclusive (Q19), and no label action names a
-// status label, which the coordinator projects level-based (Q19). No action
-// emits a built-in event, which only the coordinator emits (Q11), and no
-// hook of a Human Handoff emits an event at all: an Attempt in Human Handoff
-// activates no Stage, so the event could only be lost; nor does the
+// validateEmittedEvents checks the events the Definition's actions emit.
+// No action emits a built-in event, which only the coordinator emits (Q11),
+// and no hook of a Human Handoff emits an event at all: an Attempt in Human
+// Handoff activates no Stage, so the event could only be lost; nor does the
 // on_cancel hook of a cancelled Attempt, which activates no Stage either.
-// GitHub compares label names without regard to case, and so do these
-// rules.
-func (definition Definition) validateLabels() error {
-	var statusLabels []string
-	for _, stageName := range definition.stageNames() {
-		label := definition.stages[stageName].statusLabel
-		if label == "" {
-			continue
-		}
-		if slices.ContainsFunc(statusLabels, func(other string) bool { return githubsettings.SameLabel(other, label) }) {
-			return fmt.Errorf("Stage %s: the status label %s is another Stage's", stageName, label)
-		}
-		statusLabels = append(statusLabels, label)
-	}
-	if err := validateActionLabels("on_handoff", definition.onHandoff, statusLabels); err != nil {
-		return err
-	}
+func (definition Definition) validateEmittedEvents() error {
 	if events := emittedEvents(definition.onHandoff); len(events) != 0 {
 		return fmt.Errorf("on_handoff emits the event %s, but an Attempt in Human Handoff activates no Stage", events[0])
-	}
-	if err := validateActionLabels("on_cancel", definition.onCancel, statusLabels); err != nil {
-		return err
 	}
 	if events := emittedEvents(definition.onCancel); len(events) != 0 {
 		return fmt.Errorf("on_cancel emits the event %s, but a cancelled Attempt activates no Stage", events[0])
 	}
-	for _, stageName := range definition.stageNames() {
+	for _, stageName := range definition.StageNames() {
 		stage := definition.stages[stageName]
-		if githubsettings.Builtin(stage.statusLabel) {
-			return fmt.Errorf("Stage %s: the status label %s is one that Omnigrex owns", stageName, stage.statusLabel)
-		}
 		for _, actions := range stage.actionLists() {
-			if err := validateActionLabels("Stage "+stageName, actions, statusLabels); err != nil {
-				return err
-			}
 			for _, event := range emittedEvents(actions) {
 				if builtinEvents[event] {
 					return fmt.Errorf("Stage %s: an action emits the built-in event %s, which only Omnigrex emits", stageName, event)
@@ -381,20 +358,6 @@ func (stage Stage) validateOutcomes() error {
 			return fmt.Errorf("the %s outcome %s hands the Work Item to a human and cannot end the Attempt", outcome.Kind, name)
 		case kind.handsOff && len(emittedEvents(stage.actions[name])) > 0:
 			return fmt.Errorf("the %s outcome %s emits the event %s, but an Attempt in Human Handoff activates no Stage", outcome.Kind, name, emittedEvents(stage.actions[name])[0])
-		}
-	}
-	return nil
-}
-
-// validateActionLabels checks the labels of a list of actions: none is a
-// label that Omnigrex owns or a Stage status label, in any case.
-func validateActionLabels(owner string, actions []Action, statusLabels []string) error {
-	for _, label := range actionLabels(actions) {
-		if githubsettings.Builtin(label) {
-			return fmt.Errorf("%s: the label %s is one that Omnigrex owns", owner, label)
-		}
-		if slices.ContainsFunc(statusLabels, func(status string) bool { return githubsettings.SameLabel(status, label) }) {
-			return fmt.Errorf("%s: a label action names the status label %s, which Omnigrex projects", owner, label)
 		}
 	}
 	return nil
@@ -472,7 +435,7 @@ type emitter struct {
 // emitters returns the action lists that emit each event.
 func (definition Definition) emitters() map[string][]emitter {
 	emitters := map[string][]emitter{}
-	for _, stageName := range definition.stageNames() {
+	for _, stageName := range definition.StageNames() {
 		stage := definition.stages[stageName]
 		kind := stageKinds[stage.kind]
 		for _, event := range emittedEvents(stage.onStart) {
@@ -551,14 +514,14 @@ func (definition Definition) Stage(name string) (Stage, bool) {
 	return stage.clone(), found
 }
 
-// stageNames returns the Stage names, sorted.
-func (definition Definition) stageNames() []string {
+// StageNames returns the Stage names, sorted.
+func (definition Definition) StageNames() []string {
 	return slices.Sorted(maps.Keys(definition.stages))
 }
 
 // Activated returns the Stage that an emitted event activates, if any.
 func (definition Definition) Activated(event string) (Stage, bool) {
-	for _, name := range definition.stageNames() {
+	for _, name := range definition.StageNames() {
 		stage := definition.stages[name]
 		if slices.ContainsFunc(stage.triggers, func(trigger stageTrigger) bool {
 			return trigger.kind == ActionEvent && trigger.value == event
@@ -579,7 +542,6 @@ func (stage Stage) clone() Stage {
 	stage.onStart = slices.Clone(stage.onStart)
 	stage.onLimitExhausted = slices.Clone(stage.onLimitExhausted)
 	stage.inputs = slices.Clone(stage.inputs)
-	stage.checks.Checks = slices.Clone(stage.checks.Checks)
 	return stage
 }
 
@@ -608,7 +570,8 @@ func (definition Definition) StatusLabels() []string {
 // Name is the Stage name.
 func (stage Stage) Name() string { return stage.name }
 
-// Kind is the Stage kind (section 6.5): agent, or github_checks.
+// Kind is the Stage kind (section 6.5): agent, or a provider's kind such as
+// github_checks.
 func (stage Stage) Kind() string { return stage.kind }
 
 // Profile is the Agent Profile an agent Stage binds (Q19).
@@ -810,6 +773,20 @@ func (stage Stage) Declare(ctx context.Context, actor role.ID, outcome string, e
 
 // undeclarableKinds returns the sorted outcome kinds of the Stage that a Turn
 // of Role actor may not declare (Q18).
+// unverifiableKinds returns the outcome kinds of the Stage whose evidence
+// provider cannot verify (Q33), sorted. An outcome that the coordinator
+// decides itself has no kind and needs no evidence.
+func (stage Stage) unverifiableKinds(provider Provider) []string {
+	var kinds []string
+	for _, outcome := range stage.outcomes {
+		if outcome.Kind != "" && !slices.Contains(provider.Evidence, outcome.Kind) && !slices.Contains(kinds, outcome.Kind) {
+			kinds = append(kinds, outcome.Kind)
+		}
+	}
+	slices.Sort(kinds)
+	return kinds
+}
+
 func (stage Stage) undeclarableKinds(actor role.ID) []string {
 	var kinds []string
 	for _, outcome := range stage.outcomes {

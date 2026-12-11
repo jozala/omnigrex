@@ -22,8 +22,9 @@ const ignoreFailure = "ignore_failure"
 // MaxLabelLength is GitHub's limit of a label name, in characters.
 const MaxLabelLength = 50
 
-// actionsSchema is a non-empty list of actions, run in order.
-func actionsSchema(description string) map[string]any {
+// ActionsSchema is the JSON Schema of a non-empty list of actions, run in
+// order, with description.
+func ActionsSchema(description string) map[string]any {
 	return map[string]any{
 		"description": description,
 		"type":        "array", "minItems": 1,
@@ -45,7 +46,7 @@ func actionSchema() map[string]any {
 				"type":        "boolean",
 			}
 		}
-		alternative := closedObject(properties, name)
+		alternative := ClosedObject(properties, name)
 		alternative["description"] = fmt.Sprintf("A %s action.", name)
 		alternatives = append(alternatives, alternative)
 	}
@@ -85,8 +86,9 @@ func encodeActions(actions []Action) []any {
 	return encoded
 }
 
-// labelSchema is the schema of a GitHub label name.
-func labelSchema(description string) map[string]any {
+// LabelSchema is the JSON Schema of a label name, such as the Stage status
+// label, with description.
+func LabelSchema(description string) map[string]any {
 	return map[string]any{"description": description, "type": "string", "minLength": 1, "maxLength": MaxLabelLength}
 }
 

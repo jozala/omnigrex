@@ -31,6 +31,7 @@ func Schema() ([]byte, error) {
 var generatedSchema = sync.OnceValue(buildSchema)
 
 func buildSchema() map[string]any {
+	sealed.Store(true)
 	definitions := map[string]any{
 		"triggers": map[string]any{
 			"description": "The triggers that activate the Stage (Q4).",
@@ -39,13 +40,13 @@ func buildSchema() map[string]any {
 		},
 		"trigger":  triggerSchema(),
 		"outcomes": namedObjects("The named outcomes a Turn of the Stage may declare through complete_stage (Q5).", "#/$defs/outcome"),
-		"outcome": closedObject(map[string]any{
+		"outcome": ClosedObject(map[string]any{
 			"kind": map[string]any{
 				"description": "The built-in outcome kind with its Role authority and evidence contract.",
 				"type":        "string", "enum": stringsAsAny(Registered().OutcomeKinds),
 			},
 			"ends_attempt": map[string]any{"description": "Whether the outcome moves the Attempt to COMPLETED (Q28).", "type": "boolean"},
-			"actions":      actionsSchema("The actions run in order after a declaration of the outcome is consumed (Q14)."),
+			"actions":      ActionsSchema("The actions run in order after a declaration of the outcome is consumed (Q14)."),
 		}, "kind"),
 		"action": actionSchema(),
 	}
@@ -59,30 +60,30 @@ func buildSchema() map[string]any {
 		if kind.outcomes != nil {
 			properties["outcomes"] = kind.outcomes()
 		}
-		properties["on_start"] = actionsSchema("The actions run in order when the Stage's activation starts (Q19).")
-		properties["status_label"] = labelSchema("The label that shows the Stage on the Issue while its activation is active (Q19).")
+		properties["on_start"] = ActionsSchema("The actions run in order when the Stage's activation starts (Q19).")
+		properties["status_label"] = LabelSchema("The label that shows the Stage on the Issue while its activation is active (Q19).")
 		if kind.budgeted {
 			properties["max_activations_per_attempt"] = map[string]any{
 				"description": "How many activations of the Stage one Attempt may have pending, active, or ended with an agent-declared outcome (Q11); 1 without it.",
 				"type":        "integer", "minimum": 1, "maximum": MaxActivationBudget,
 			}
-			properties["on_limit_exhausted"] = actionsSchema("The actions run in order once when an activation of the Stage is refused because its budget is used up, before the Work Item moves to Human Handoff (Q11, Q19).")
+			properties["on_limit_exhausted"] = ActionsSchema("The actions run in order once when an activation of the Stage is refused because its budget is used up, before the Work Item moves to Human Handoff (Q11, Q19).")
 		}
 		required := append(slices.Clone(kind.required), "triggers", "outcomes")
 		if !kind.implicit {
 			required = append(required, "kind")
 		}
-		schema := closedObject(properties, required...)
+		schema := ClosedObject(properties, required...)
 		schema["description"] = fmt.Sprintf("A Stage of kind %s.", name)
 		definitions["stage_"+name] = schema
 		alternatives = append(alternatives, map[string]any{"$ref": "#/$defs/stage_" + name})
 	}
 	definitions["stage"] = map[string]any{"oneOf": alternatives}
-	root := closedObject(map[string]any{
+	root := ClosedObject(map[string]any{
 		"version":    map[string]any{"description": "The Definition format version.", "type": "integer", "const": Version},
 		"stages":     namedObjects("The Stages of the Workflow by name.", "#/$defs/stage"),
-		"on_handoff": actionsSchema("The actions run in order once whenever an Attempt of the Workflow moves to Human Handoff, whatever its cause (Q12, Q19)."),
-		"on_cancel":  actionsSchema("The actions run in order once when the closure of the Work Item's Issue cancels an active Attempt of the Workflow (Q12, Q19)."),
+		"on_handoff": ActionsSchema("The actions run in order once whenever an Attempt of the Workflow moves to Human Handoff, whatever its cause (Q12, Q19)."),
+		"on_cancel":  ActionsSchema("The actions run in order once when the closure of the Work Item's Issue cancels an active Attempt of the Workflow (Q12, Q19)."),
 	}, "version", "stages")
 	root["$schema"] = "https://json-schema.org/draft/2020-12/schema"
 	root["title"] = "Omnigrex Workflow Definition, version 1"
@@ -100,7 +101,9 @@ func namedObjects(description, reference string) map[string]any {
 	}
 }
 
-func closedObject(properties map[string]any, required ...string) map[string]any {
+// ClosedObject is the JSON Schema of an object with exactly the members
+// properties declares, of which required are required.
+func ClosedObject(properties map[string]any, required ...string) map[string]any {
 	schema := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
 	if len(required) != 0 {
 		sort.Strings(required)
