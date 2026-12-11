@@ -12,18 +12,8 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/provider/github/identity"
 )
-
-// ChannelProvider names the GitHub provider in the collaboration channels
-// it binds.
-const ChannelProvider = "github"
-
-// IssueChannel is the collaboration channel of an Issue: its repository and
-// Issue identities, which never change while the Issue exists. The Issue
-// number is no part of it, since the identities alone name the Issue.
-func IssueChannel(repositoryID, issueID int64) repository.CollaborationChannel {
-	return repository.CollaborationChannel{Provider: ChannelProvider, ID: fmt.Sprintf("repositories/%d/issues/%d", repositoryID, issueID)}
-}
 
 type CollaborationHandler interface {
 	HandleCollaboration(context.Context, Claim) (bool, error)
@@ -31,7 +21,8 @@ type CollaborationHandler interface {
 
 // CollaborationStore is the Work Item collaboration that Issue comments
 // reach. FindCollaborationWorkItem resolves the Work Item whose
-// collaboration is bound to a channel, such as an Issue's (IssueChannel),
+// collaboration is bound to a channel, such as an Issue's
+// (identity.IssueChannel),
 // or "" when none is.
 type CollaborationStore interface {
 	FindCollaborationWorkItem(context.Context, repository.CollaborationChannel) (string, error)
@@ -133,7 +124,11 @@ func (adapter *IssueCollaboration) HandleCollaboration(ctx context.Context, clai
 	if payload.Comment.User.Type != "User" {
 		return true, nil
 	}
-	workItemID, err := adapter.Store.FindCollaborationWorkItem(ctx, IssueChannel(claim.RepositoryID, claim.IssueID))
+	channel, err := identity.IssueChannel(claim.RepositoryID, claim.IssueID)
+	if err != nil {
+		return true, fmt.Errorf("%w: %w", ErrMalformedPayload, err)
+	}
+	workItemID, err := adapter.Store.FindCollaborationWorkItem(ctx, channel)
 	if err != nil {
 		return true, err
 	}

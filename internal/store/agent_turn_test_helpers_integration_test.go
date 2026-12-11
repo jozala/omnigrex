@@ -14,7 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
-	"github.com/jozala/omnigrex/internal/github/webhook"
+	"github.com/jozala/omnigrex/internal/provider/github/identity"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
@@ -231,9 +231,13 @@ type fixtureIssue struct {
 }
 
 // channel is the Issue's collaboration channel, as the GitHub provider binds
-// it.
+// it. A fixture Issue always has positive identities.
 func (issue fixtureIssue) channel() repository.CollaborationChannel {
-	return webhook.IssueChannel(issue.RepositoryID, issue.IssueID)
+	channel, err := identity.IssueChannel(issue.RepositoryID, issue.IssueID)
+	if err != nil {
+		panic(err)
+	}
+	return channel
 }
 
 // fixtureWorkItemIssue is the Issue that a fixture owner's collaboration is

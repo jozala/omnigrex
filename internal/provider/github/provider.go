@@ -11,10 +11,10 @@
 // The provider imports the core, never the reverse.
 package github
 
-import "github.com/jozala/omnigrex/internal/coordinator/definition"
-
-// Name is the provider's name.
-const Name = "github"
+import (
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/provider/github/identity"
+)
 
 // Provider is the GitHub provider as the Definition loader sees it
 // (definition.NewLoader): it verifies the evidence of every outcome kind
@@ -22,7 +22,7 @@ const Name = "github"
 // its Issue's collaboration (Q5, Q33).
 func Provider() definition.Provider {
 	return definition.Provider{
-		Name: Name,
+		Name: identity.Name,
 		Evidence: []string{
 			"blocked", "change_proposal_published", "done", "needs_human_input", "review_approved", "review_changes_requested",
 		},
