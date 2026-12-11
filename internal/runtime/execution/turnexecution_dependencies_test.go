@@ -10,7 +10,7 @@ package execution_test
 //     clients, application Profile or instruction composition, Role Policy
 //     (internal/role), the GitHub or clarification MCP capability groups, the
 //     application-domain helpers (publication,
-//     reviewpolicy, collaboration), the Pi adapter, or a concrete execution
+//     collaboration), the Pi adapter, or a concrete execution
 //     backend. "Use narrow PostgreSQL-bound authority/resource operations
 //     rather than importing concrete Store into the core": the PostgreSQL
 //     bindings of its ports are concrete adapters supplied by composition
@@ -48,7 +48,7 @@ const turnExecutionPackage = "github.com/jozala/omnigrex/internal/turnexecution"
 var turnExecutionForbiddenFamilies = []string{
 	"store", "github", "agentprofile", "agentinstructions", "role",
 	"mcp/github", "mcp/clarification",
-	"publication", "reviewpolicy", "collaboration",
+	"publication", "collaboration",
 	"runtime/pi",
 }
 
@@ -145,7 +145,6 @@ func TestTurnExecutionRulesRejectApplicationAndPermitNeutralRuntime(t *testing.T
 		{"turnexecution", internal + "mcp/github", true},
 		{"turnexecution", internal + "mcp/clarification", true},
 		{"turnexecution", internal + "publication", true},
-		{"turnexecution", internal + "reviewpolicy", true},
 		{"turnexecution", internal + "collaboration", true},
 		{"turnexecution", internal + "runtime/pi", true},
 		{"turnexecution", internal + "runtime/docker", true},

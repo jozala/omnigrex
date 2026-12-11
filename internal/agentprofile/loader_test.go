@@ -72,22 +72,13 @@ func TestLoaderDiscoversAllProfilesAtOneCommit(t *testing.T) {
 	if snapshot.CommitSHA() != commitSHA {
 		t.Errorf("CommitSHA() = %q, want %q", snapshot.CommitSHA(), commitSHA)
 	}
-	selection, err := snapshot.Select(agentprofile.SingletonSelector{})
-	if err != nil {
-		t.Fatalf("Select() error = %v", err)
+	developer, found := snapshot.Profile("primary-developer")
+	if !found || developer.Role() != role.Developer || developer.Path() != ".omnigrex/team/implementation.md" {
+		t.Errorf("Profile(primary-developer) = (%#v, %t)", developer, found)
 	}
-	developerName, ok := selection.Profile(role.Developer)
-	developer, found := snapshot.Profile(developerName)
-	if !ok || !found || developer.Name() != "primary-developer" || developer.Path() != ".omnigrex/team/implementation.md" {
-		t.Errorf("selected Developer = (%#v, %t, %t)", developer, ok, found)
-	}
-	reviewerName, ok := selection.Profile(role.Reviewer)
-	reviewer, found := snapshot.Profile(reviewerName)
-	if !ok || !found || reviewer.Name() != "strict-reviewer" || reviewer.Model() != "anthropic/claude-sonnet-4" {
-		t.Errorf("selected Reviewer = (%#v, %t, %t)", reviewer, ok, found)
-	}
-	if profile, found := snapshot.Profile("primary-developer"); !found || profile.ContentSHA256() != developer.ContentSHA256() {
-		t.Errorf("Profile(primary-developer) = (%#v, %t)", profile, found)
+	reviewer, found := snapshot.Profile("strict-reviewer")
+	if !found || reviewer.Role() != role.Reviewer || reviewer.Model() != "anthropic/claude-sonnet-4" {
+		t.Errorf("Profile(strict-reviewer) = (%#v, %t)", reviewer, found)
 	}
 	if _, found := snapshot.Profile("implementation"); found {
 		t.Error("Profile path stem was incorrectly used as the Profile name")
@@ -123,12 +114,6 @@ func TestLoaderRejectsInvalidDiscoveredProfileSets(t *testing.T) {
 		contents map[string][]byte
 	}{
 		{name: "no markdown profiles"},
-		{name: "missing policy Role", paths: []string{".omnigrex/team/developer.md"}, contents: baseContents},
-		{name: "multiple profiles for Role", paths: []string{".omnigrex/team/developer.md", ".omnigrex/team/alternate.md", ".omnigrex/team/reviewer.md"}, contents: map[string][]byte{
-			".omnigrex/team/developer.md": validProfileContent("developer", role.Developer, "openai/gpt-5.2", "Develop.\n"),
-			".omnigrex/team/alternate.md": validProfileContent("alternate", role.Developer, "openai/gpt-5.2", "Develop.\n"),
-			".omnigrex/team/reviewer.md":  baseContents[".omnigrex/team/reviewer.md"],
-		}},
 		{name: "duplicate names", paths: []string{".omnigrex/team/developer.md", ".omnigrex/team/reviewer.md"}, contents: map[string][]byte{
 			".omnigrex/team/developer.md": baseContents[".omnigrex/team/developer.md"],
 			".omnigrex/team/reviewer.md":  validProfileContent("developer", role.Reviewer, "anthropic/reviewer", "Review.\n"),
@@ -148,12 +133,42 @@ func TestLoaderRejectsInvalidDiscoveredProfileSets(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			source := &fakeSource{commitSHA: commitSHA, paths: test.paths, contents: test.contents, fetchErr: map[string]error{}}
-			snapshot, err := agentprofile.NewLoader(source, role.BuiltinPolicyCatalog()).Load(context.Background(), "token", "acme", "widgets")
-			if err == nil {
-				_, err = snapshot.Select(agentprofile.SingletonSelector{})
-			}
-			if err == nil {
+			if _, err := agentprofile.NewLoader(source, role.BuiltinPolicyCatalog()).Load(context.Background(), "token", "acme", "widgets"); err == nil {
 				t.Fatal("Load() error = nil, want rejection")
+			}
+		})
+	}
+}
+
+// Agent Stages bind Profiles by name (decision 0081), so discovery neither
+// requires a Profile for every Role nor limits a Role to one Profile.
+func TestLoaderAcceptsSeveralProfilesPerRoleAndUncoveredRoles(t *testing.T) {
+	const commitSHA = "0123456789abcdef0123456789abcdef01234567"
+	for name, contents := range map[string]map[string][]byte{
+		"several Profiles of one Role": {
+			".omnigrex/team/developer.md": validProfileContent("developer", role.Developer, "openai/gpt-5.2", "Develop.\n"),
+			".omnigrex/team/alternate.md": validProfileContent("alternate", role.Developer, "openai/gpt-5.2", "Develop.\n"),
+			".omnigrex/team/reviewer.md":  validProfileContent("reviewer", role.Reviewer, "anthropic/reviewer", "Review.\n"),
+		},
+		"a Role without a Profile": {
+			".omnigrex/team/developer.md": validProfileContent("developer", role.Developer, "openai/gpt-5.2", "Develop.\n"),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var paths []string
+			for path := range contents {
+				paths = append(paths, path)
+			}
+			source := &fakeSource{commitSHA: commitSHA, paths: paths, contents: contents, fetchErr: map[string]error{}}
+			snapshot, err := agentprofile.NewLoader(source, role.BuiltinPolicyCatalog()).Load(context.Background(), "token", "acme", "widgets")
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			for path := range contents {
+				profileName := agentprofile.Name(strings.TrimSuffix(strings.TrimPrefix(path, ".omnigrex/team/"), ".md"))
+				if _, found := snapshot.Profile(profileName); !found {
+					t.Errorf("Profile(%s) not found", profileName)
+				}
 			}
 		})
 	}
@@ -208,58 +223,5 @@ func TestLoaderStopsOnSourceFailures(t *testing.T) {
 				t.Errorf("calls = list %d, fetch %d; want list %d, fetch %d", len(test.source.listCalls), len(test.source.fetchCalls), test.wantListCalls, test.wantFetchCall)
 			}
 		})
-	}
-}
-
-func TestStageSelectionDoesNotRequireOptionalPlanner(t *testing.T) {
-	policies, err := role.NewBuiltinPolicyCatalog([]role.ID{role.Developer, role.Reviewer, role.Planner})
-	if err != nil {
-		t.Fatal(err)
-	}
-	source := &fakeSource{commitSHA: strings.Repeat("a", 40), paths: []string{".omnigrex/team/dev.md", ".omnigrex/team/review.md"}, contents: map[string][]byte{
-		".omnigrex/team/dev.md":    validProfileContent("developer", role.Developer, "provider/model", "Implement."),
-		".omnigrex/team/review.md": validProfileContent("reviewer", role.Reviewer, "provider/model", "Review."),
-	}}
-	load := func() agentprofile.Snapshot {
-		t.Helper()
-		s, err := agentprofile.NewLoader(source, policies).Load(context.Background(), "credential", "owner", "repo")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return s
-	}
-	snapshot := load()
-	for _, roleID := range []role.ID{role.Developer, role.Reviewer} {
-		selection, err := snapshot.SelectRole(agentprofile.SingletonSelector{}, roleID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, ok := selection.Profile(roleID); !ok {
-			t.Fatal("current Role not selected")
-		}
-		if _, ok := selection.Profile(role.Planner); ok {
-			t.Fatal("optional planning selected")
-		}
-	}
-	if _, err := snapshot.SelectRole(agentprofile.SingletonSelector{}, role.Planner); !errors.Is(err, agentprofile.ErrInvalidSelection) || !strings.Contains(err.Error(), ".omnigrex/team/") {
-		t.Fatalf("missing actionable Planner feedback: %v", err)
-	}
-	source.paths = append(source.paths, ".omnigrex/team/planner.md")
-	source.contents[".omnigrex/team/planner.md"] = validProfileContent("planner", role.Planner, "provider/model", "Plan.")
-	selection, err := load().SelectRole(agentprofile.SingletonSelector{}, role.Planner)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if name, ok := selection.Profile(role.Planner); !ok || name != "planner" {
-		t.Fatal(selection)
-	}
-	source.paths = append(source.paths, ".omnigrex/team/alternate.md")
-	source.contents[".omnigrex/team/alternate.md"] = validProfileContent("alternate", role.Planner, "provider/model", "Plan.")
-	snapshot = load()
-	if _, err := snapshot.SelectRole(agentprofile.SingletonSelector{}, role.Planner); !errors.Is(err, agentprofile.ErrInvalidSelection) {
-		t.Fatal("ambiguous Planner accepted", err)
-	}
-	if _, err := snapshot.SelectRole(agentprofile.SingletonSelector{}, role.Developer); err != nil {
-		t.Fatal("ambiguous optional Planner broke development", err)
 	}
 }

@@ -10,7 +10,6 @@
 | `.omnigrex/workflows/<name>.yaml` | The default-branch commit that binds the Issue, and the latest one again for each later Attempt | Workflow Definitions, validated against [`omnigrex workflow-schema`](commands.md#workflow-schema) |
 | `.omnigrex/github.yaml` | Same commit as the Workflow Definition of the Attempt | Optional [GitHub settings](#github-settings) |
 | `.omnigrex/environment.yaml` | Same commit as Profiles | Optional image/platform/capability request for new Participants |
-| `.omnigrex/review-policy.yaml` | One trusted default-branch revision per logical admission request | Legacy Reviewer scheduling policy; doctor still validates it, but the configurable coordinator does not read it: a [`github_checks` Stage](#ci-gate-github_checks-stages) gates review on CI |
 | `.omnigrex/turn-configuration.yaml` | Same commit as Profiles | Optional disk-backed tool-path requests for configured Roles |
 | `.agents/skills/<name>/SKILL.md` | Prepared working checkout | Explicitly authorized engineering procedures |
 | `mise.toml` and its scripts/hooks | Actual working checkout | Repository tool installation and activation |
@@ -38,8 +37,11 @@ MCP capabilities are authorized independently.
 Delegation, unknown Profile fields, and unknown permissions are unsupported.
 Every direct lowercase Markdown child of `.omnigrex/team/` is treated as configuration.
 A Workflow Stage names the Profile of its Turns; the coordinator reads it at the commit of the Attempt's Definition snapshot.
-Development requires Developer/Reviewer Profiles; the [Planner](../users/planning.md) is a later milestone, so a Planner Profile is not used.
-Doctor validates configured Profiles but does not require the optional Planner Profile.
+Several Profiles may share a Role, and each Stage names one of them; the [Planner](../users/planning.md) is a later milestone, so a Planner Profile is not used.
+Doctor loads every Workflow Definition and Agent Profile at one default-branch commit with the coordinator's Definition loader and validates every Profile, whether or not a Stage names it.
+It reports an invalid Definition, or a Stage that names a Profile the commit does not hold, with the loader's error.
+The checks that binding applies on top of the loader, to `.omnigrex/github.yaml`, to labels that name a projected state label, and to a Workflow without a Stage on `workflow.started`, are not yet part of doctor.
+A repository without Workflow Definitions passes the check with a notice, since its binding labels will be rejected.
 
 `max` is Pi's native maximum reasoning level and is distinct from `xhigh`; neither is substituted for the other.
 A valid vocabulary value passes discovery, but the selected model must also advertise it through `get_available_thinking_levels`.
@@ -266,81 +268,5 @@ See [tool-path examples and lifecycle](../repository-owners/tool-paths-and-cache
 Workspace preparation sets repository-local `user.name=Omnigrex` and `user.email=agent@omnigrex.invalid` without changing global configuration or existing commits.
 New Participant comments, reviews, and inline findings receive the visible Profile/Role signature; the hidden idempotency marker follows it.
 
-A Turn ends its Stage by declaring an outcome through `complete_stage` with a summary; the built-in Role Policy grants no `request_review` or `get_handoff`, and Omnigrex posts no handoff summary on the Pull Request.
+A Turn ends its Stage by declaring an outcome through `complete_stage` with a summary; Omnigrex offers no separate handoff tool and posts no handoff summary on the Pull Request unless an outcome action of the Workflow does ([decision 0086](../decisions/0086-hand-off-between-stages-only-through-stage-outcomes.md)).
 Inline findings use `submit_review.comments`, and review bodies hold findings without valid diff locations.
-
-## Review scheduling
-
-> **Legacy Workflow.** Orchestrator-side CI-qualified review admission was removed with the legacy coordinator, and a [`github_checks` Stage](#ci-gate-github_checks-stages) replaces it; only doctor still validates `.omnigrex/review-policy.yaml`, and the scheduling contract below records the legacy behavior.
-> See the [current status](../README.md#current-status).
-
-`.omnigrex/review-policy.yaml` is optional and is read from one trusted default-branch revision for each new logical review-admission request, never from the PR head.
-An accepted Developer handoff, synchronization after a previous Reviewer Turn, or explicit human reactivation creates a new request.
-Infrastructure retries reuse the existing policy, selected inventory, and absolute deadline, with fresh CI observations.
-Configuration edits affect new requests, not a wait already in progress; Profiles, tools, credentials, and Runtime Profiles keep their separate revision rules above.
-
-Default configuration:
-
-```yaml
-version: 1
-review:
-  start: after_ci
-  ci:
-    selection: github_required
-    timeout: 2h
-    registration-grace: 60s
-```
-
-`start: immediate` is the explicit bypass: it skips CI observations, registration grace, and CI waiting.
-`after_ci` admits selected check conclusions `success`, `neutral`, and `skipped`, or legacy status `success`, preserving their literal conclusions.
-A current selected `failure`, `cancelled`, `timed_out`, `action_required`, `stale`, `startup_failure`, or legacy failure/error routes to the Developer without a Reviewer verdict.
-A definitive matched failure can route before unrelated checks finish; newer pending reruns supersede older results from that producer.
-Unknown conclusions, missing results, pending checks, and unavailable evidence wait without an Agent.
-At the absolute deadline, incomplete evidence creates Human Handoff, not Reviewer admission or a claim of code failure.
-
-Each Workflow Attempt permits three automatic CI-repair dispatches since its last fully successful admission; a fourth needed repair hands off to a human.
-Only complete nonempty selected evidence whose results are all literally successful resets usage, atomically with Reviewer allocation.
-Neutral/skipped admission, no CI, bypass, and head changes do not reset usage.
-CI repairs are independent of actual Review Cycles and infrastructure retries; successful resets can allow more than three total repairs in one Attempt.
-
-`selection: github_required` freezes the first complete discovery of current effective classic protection and active/inherited branch rules, retaining source and App constraints.
-Unavailable or incomplete discovery is retried under the original deadline; it cannot establish a frozen empty inventory.
-Only successfully confirmed empty requirements fall back to all relevant observed CI.
-That fallback cannot release before registration grace, even after a fast terminal check; no observed CI after successful grace produces an explicit no-CI reason.
-Missing required checks remain required after grace.
-Unreadable or unsupported requirements are never treated as empty.
-
-To choose an explicit inventory:
-
-```yaml
-version: 1
-review:
-  start: after_ci
-  ci:
-    selection: explicit
-    timeout: 45m
-    registration-grace: 60s
-    checks:
-      - context: build
-        source: check
-        app-id: 15368
-      - context: external-validation
-        source: status
-```
-
-`checks` must contain 1..100 unique selectors for explicit selection and must be absent otherwise.
-`context` is a nonempty exact context name, at most 256 bytes, without surrounding whitespace, line breaks, or NUL.
-`source` is `check` or `status`; optional positive `app-id` restricts check producer identity.
-Statuses do not prove an integration App identity and cannot specify `app-id`.
-Check and status contexts are distinct selectors, not interchangeable names.
-
-Durations use Go duration syntax, resolve to whole seconds, and are not silently clamped.
-Timeout must be 1 second..2 hours; grace must be 0..5 minutes and no longer than timeout.
-These are orchestrator safety ceilings, not repository-granted execution capabilities.
-The file must be one nonempty YAML document of at most 64 KiB with `version: 1`; unknown fields, null/empty scalar values, aliases, invalid selectors, and malformed durations are rejected.
-Invalid configuration produces an actionable preparation failure, not a successful no-CI observation.
-
-A waiting PR-head or verified test-merge change replaces the pending target, discards obsolete evidence, and restarts grace without extending the deadline or creating a second pending review.
-No already-running Reviewer is restarted solely for same-head CI reruns or base movement.
-The orchestrator never merges or rebases the Change Proposal to manufacture a CI run.
-See [review scheduling operations](../operators/review-scheduling.md) and [Workflow visibility](../users/workflow-and-labels.md).

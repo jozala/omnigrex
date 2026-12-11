@@ -38,14 +38,11 @@ type Outcome struct {
 }
 
 // OutcomeEvidence is the minimal durable orchestrator settlement contract.
-// StepBudgetExhausted is set only by reconciliation for incomplete-work Human
-// Handoff, never by the runtime or the summary's wording.
 type OutcomeEvidence struct {
-	Admitted            bool                              `json:"admitted"`
-	Status              Status                            `json:"status"`
-	LimitReached        bool                              `json:"limit_reached,omitempty"`
-	StepBudget          *agentevent.StepBudgetObservation `json:"step_budget,omitempty"`
-	StepBudgetExhausted bool                              `json:"step_budget_exhausted,omitempty"`
+	Admitted     bool                              `json:"admitted"`
+	Status       Status                            `json:"status"`
+	LimitReached bool                              `json:"limit_reached,omitempty"`
+	StepBudget   *agentevent.StepBudgetObservation `json:"step_budget,omitempty"`
 }
 
 type Ready struct {

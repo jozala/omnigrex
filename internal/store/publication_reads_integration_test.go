@@ -12,6 +12,7 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
 
@@ -28,9 +29,8 @@ func TestGatewayReadsDurablePublishedHeadWithoutRebindingAuthority(t *testing.T)
 			const final = "2123456789abcdef0123456789abcdef01234567"
 			publisher := &gatewayPublisher{results: []workspace.PublicationResult{{Head: first, Changed: true}, {Head: final, Changed: true}}}
 			api := &publicationReadGitHub{gatewayGitHub: &gatewayGitHub{head: base, branch: "omnigrex/issue-12", base: "main"}}
-			handoffs := &publicationHandoffReader{}
 			newBackend := func() *mcpgithub.Provider {
-				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{Policies: mcptest.HandoffPolicies(), GitHub: api, Credentials: gatewayCredentials{}, Publisher: publisher, Workflow: &gatewayWorkflow{}, Handoffs: handoffs, Publications: &mcptest.ReconciliationPublications{}})
+				backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{Policies: role.BuiltinPolicyCatalog(), GitHub: api, Credentials: gatewayCredentials{}, Publisher: publisher, Publications: &mcptest.ReconciliationPublications{}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -42,7 +42,7 @@ func TestGatewayReadsDurablePublishedHeadWithoutRebindingAuthority(t *testing.T)
 				scope.PullRequest = &mcpgithub.PullRequestScope{ID: 654, Number: 23}
 			}
 			gateway, registration := openGateway(t, backend, scope)
-			for _, name := range []string{mcp.ToolGetPullRequest, mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads, mcp.ToolGetHandoff} {
+			for _, name := range []string{mcp.ToolGetPullRequest, mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads} {
 				response := callGatewayTool(t, gateway, registration, name, map[string]any{}, false)
 				if !existingPR && !strings.Contains(response, "no_pr_target") {
 					t.Fatal(response)
@@ -62,20 +62,12 @@ func TestGatewayReadsDurablePublishedHeadWithoutRebindingAuthority(t *testing.T)
 				callGatewayTool(t, gateway, registration, mcp.ToolOpenPR, map[string]any{"operation_id": "open", "title": "Changes", "body": "Ready"}, false)
 			}
 			assertHead(mcp.ToolGetPullRequest, first, map[string]any{})
-			callGatewayTool(t, gateway, registration, mcp.ToolGetHandoff, map[string]any{}, false)
-			if handoffs.head != first || handoffs.pr != 654 || handoffs.repo != scope.Repository.ID || handoffs.owner != fixture.owner.ID {
-				t.Fatalf("handoff target: %+v", handoffs)
-			}
 			// Duplicate mutation delivery must not duplicate read evidence or move its target.
 			callGatewayTool(t, gateway, registration, mcp.ToolPublishChanges, map[string]any{"operation_id": "publish-1"}, false)
 			callGatewayTool(t, gateway, registration, mcp.ToolPublishChanges, map[string]any{"operation_id": "publish-2"}, false)
 			api.head = final
 			assertHead(mcp.ToolGetCheckRuns, final, map[string]any{})
 			assertHead(mcp.ToolGetPullRequest, final, map[string]any{})
-			callGatewayTool(t, gateway, registration, mcp.ToolGetHandoff, map[string]any{}, false)
-			if handoffs.head != final || handoffs.pr != 654 || handoffs.repo != scope.Repository.ID || handoffs.owner != fixture.owner.ID {
-				t.Fatalf("handoff target: %+v", handoffs)
-			}
 			// A new backend and registration must reconstruct reads from PostgreSQL,
 			// without replaying any mutation or depending on the publication maps.
 			if err := gateway.CloseAndDrain(context.Background(), registration); err != nil {
@@ -83,10 +75,6 @@ func TestGatewayReadsDurablePublishedHeadWithoutRebindingAuthority(t *testing.T)
 			}
 			gateway, registration = openGateway(t, newBackend(), scope)
 			assertHead(mcp.ToolGetPullRequest, final, map[string]any{})
-			callGatewayTool(t, gateway, registration, mcp.ToolGetHandoff, map[string]any{}, false)
-			if handoffs.head != final || handoffs.pr != 654 || handoffs.repo != scope.Repository.ID || handoffs.owner != fixture.owner.ID {
-				t.Fatalf("handoff target: %+v", handoffs)
-			}
 			assertHead(mcp.ToolGetCheckRuns, final, map[string]any{})
 			assertHead(mcp.ToolListCIRuns, final, map[string]any{})
 			assertHead(mcp.ToolGetCheckRunDiagnostics, final, map[string]any{"check_run_id": 501})
@@ -161,15 +149,4 @@ func (api *publicationReadGitHub) GetCIJobLogExcerpt(_ context.Context, _, _, _ 
 }
 func (api *publicationReadGitHub) SearchCIJobLogs(_ context.Context, _, _, _ string, scope githubapi.JobScope, query string, _ int, _ string, _ int64) (githubapi.CILogSearchResult, error) {
 	return githubapi.CILogSearchResult{HeadSHA: scope.HeadSHA, JobID: scope.ID, Query: query}, nil
-}
-
-// Observe the exact handoff lookup key across publication and reconstruction.
-type publicationHandoffReader struct {
-	owner, head string
-	repo, pr    int64
-}
-
-func (r *publicationHandoffReader) GetReviewHandoff(_ context.Context, owner string, repo, pr int64, head string) (*mcpgithub.ReviewHandoff, error) {
-	r.owner, r.repo, r.pr, r.head = owner, repo, pr, head
-	return nil, nil
 }

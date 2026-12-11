@@ -16,7 +16,7 @@ type publicationReadTarget struct {
 
 func publicationBoundRead(name string) bool {
 	switch name {
-	case mcp.ToolGetPullRequest, mcp.ToolGetHandoff, mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads,
+	case mcp.ToolGetPullRequest, mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads,
 		mcp.ToolGetCheckRuns, mcp.ToolGetCheckRunDiagnostics, mcp.ToolListCIRuns, mcp.ToolGetCIRun,
 		mcp.ToolGetCIJobLogs, mcp.ToolSearchCIJobLogs:
 		return true
@@ -80,7 +80,7 @@ func (provider *Provider) resolvePublicationRead(scope TurnScope, mutations []Pu
 // Absence applies only to observation tools, never PR mutations or errors.
 func prScopedRead(name string) bool {
 	switch name {
-	case mcp.ToolGetPullRequest, mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads, mcp.ToolGetHandoff:
+	case mcp.ToolGetPullRequest, mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads:
 		return true
 	default:
 		return false

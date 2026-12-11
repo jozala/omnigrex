@@ -61,7 +61,7 @@ Finalized error/cancelled responses increment the response count; missing respon
 ## Typed observation contract
 
 `internal/stepbudget.Limit` is the validated finite-or-unlimited type.
-`agent.OutcomeEvidence` is the durable settlement schema, including the orchestrator-only `StepBudgetExhausted` fact.
+`agent.OutcomeEvidence` is the durable settlement schema.
 `internal/stepbudget.Observation` is the enforcement counter's bounded source of truth, translated by the Pi adapter into `agent.Outcome.StepBudget` and `agentevent.OperationalMetadata.StepBudget`.
 The neutral event contract exposes the same schema as `agentevent.StepBudgetObservation`, reused by terminal outcomes without coupling the agent interface directly to configuration packages.
 Consumers, including #112, must reuse this evidence rather than parse log text or maintain another counter.
@@ -87,7 +87,7 @@ The orchestrator redacts full accepted text before control-character normalizati
 No metric export or provider/tool payload is required for enforcement or settlement.
 For an admitted terminal response the existing Turn outcome retains the minimal budget observation alongside admission/status evidence.
 Failed or uncertain transport outcomes report the last observation through correlated usage diagnostics, without inventing complete durable prompt evidence.
-Nothing records `step_budget_exhausted: true`: that flag belonged to the legacy coordinator's incomplete-work Human Handoff, and the configurable coordinator records the Handoff cause `STEP_BUDGET_EXHAUSTED` instead.
+A Turn that its step budget stopped moves the Work Item to Human Handoff with the cause `STEP_BUDGET_EXHAUSTED`; the settlement evidence carries no separate exhaustion flag.
 No new usage-history database, in-Pi exporter, or backend credentials are introduced.
 
 ## Per-Turn diagnostics

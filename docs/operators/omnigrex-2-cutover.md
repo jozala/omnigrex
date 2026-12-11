@@ -58,8 +58,8 @@ Then reopen ingress and ask each repository's users to start one small Work Item
 
 Each repository owner adds at least one Workflow Definition `.omnigrex/workflows/<name>.yaml` to the default branch.
 The [development Workflow](../repository-owners/development-workflow.md) reproduces the legacy Workflow; copy it together with its `.omnigrex/github.yaml`, which keeps the legacy labels `omnigrex:pr-ready` and `omnigrex:needs-human`.
-Every agent Stage names an Agent Profile of `.omnigrex/team/`; repository doctor still requires exactly one Developer and one Reviewer Profile.
-`.omnigrex/review-policy.yaml` no longer controls review scheduling: a `github_checks` Stage of the Workflow gates review on CI instead.
+Every agent Stage names an Agent Profile of `.omnigrex/team/`, and several Profiles may share a Role; repository doctor loads every Workflow Definition and Agent Profile at one default-branch commit with the coordinator's loader, but the checks that binding applies on top of it (parsing `.omnigrex/github.yaml`, projected state labels, and a Stage on `workflow.started`) are not yet part of doctor.
+`.omnigrex/review-policy.yaml` no longer controls review scheduling and nothing reads it: a `github_checks` Stage of the Workflow gates review on CI instead, so the file can be deleted.
 A Planner Profile is not used; the Planner is a later milestone.
 
 ## Legacy Issues and Pull Requests

@@ -5,13 +5,14 @@ import (
 
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/telemetry"
 )
 
 func TestTelemetryToolVocabularyMatchesCatalog(t *testing.T) {
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		Policies: mcptest.HandoffPolicies(),
-		GitHub:   &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Policies: role.BuiltinPolicyCatalog(),
+		GitHub:   &mcptest.GitHub{}, Credentials: &mcptest.Credentials{}, Publisher: &mcptest.Publisher{},
 		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
@@ -26,7 +27,7 @@ func TestTelemetryToolVocabularyMatchesCatalog(t *testing.T) {
 			t.Errorf("missing telemetry tool %s", name)
 		}
 	}
-	for _, removed := range []string{"report_blocked", "confirm_prior_terminal_intent", "complete_planning", "publish_plan_checkpoint", "sentinel-secret"} {
+	for _, removed := range []string{"report_blocked", "confirm_prior_terminal_intent", "complete_planning", "publish_plan_checkpoint", "request_review", "get_handoff", "sentinel-secret"} {
 		if telemetry.KnownMCPToolName(removed) {
 			t.Errorf("accepted unknown tool %s", removed)
 		}

@@ -64,8 +64,6 @@ func (reconciler *Provider) reconcileMutation(ctx context.Context, invocation mc
 		return reconciler.reconcileComment(ctx, reconciliation, mutation, marker, true)
 	case mcp.ToolSubmitReview:
 		return reconciler.reconcileReview(ctx, reconciliation, mutation, marker)
-	case mcp.ToolRequestReview:
-		return reconciler.reconcileRequestReview(ctx, reconciliation, mutation, marker)
 	default:
 		return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
 	}
@@ -390,94 +388,6 @@ func inlineCommentMatches(got githubapi.ReviewComment, want reservedReviewCommen
 	return want.StartSide != "" && start != nil && *start == want.StartLine && got.StartSide == string(want.StartSide)
 }
 
-func (reconciler *Provider) reconcileRequestReview(ctx context.Context, reconciliation reconciliationScope, mutation recoveredMutation, marker string) (mcp.MutationReconciliation, error) {
-	var request struct {
-		Summary   string `json:"summary"`
-		Signature string `json:"signature"`
-	}
-	if (mutation.ExternalService != "omnigrex" && mutation.ExternalService != "github") || !decodePersistedRequest(mutation.Request, &request) || strings.TrimSpace(request.Summary) == "" ||
-		mutation.ExternalService == "github" && request.Signature == "" {
-		return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
-	}
-	branch, resourceOK := exactBranchResource(mutation.ExternalResourceID, reconciliation.Repository.ID)
-	// A returning Developer may have published a newer head during this Turn.
-	// Its server-reserved head and exact comment prove the new handoff; the
-	// original Turn head is only the starting revision, not the publication tip.
-	if !resourceOK || !validRevision(mutation.ExpectedSHA) || mutation.ExternalService == "omnigrex" && !exactTurnExpectedHead(reconciliation, mutation) {
-		return unresolvedReconciliation(), nil
-	}
-	var pullRequestID, number int64
-	if proposal := reconciliation.ChangeProposal; proposal != nil {
-		if proposal.HeadRef != branch {
-			return unresolvedReconciliation(), nil
-		}
-		pullRequestID, number = proposal.PullRequestID, proposal.PullRequestNumber
-		if mutation.ExternalService == "omnigrex" {
-			return foundReviewRequest(pullRequestID, number, mutation.ExpectedSHA)
-		}
-	}
-
-	credential, err := reconciler.recoveryCredential(ctx, reconciliation.Role, mcp.ToolRequestReview, reconciliation.Repository)
-	if err != nil {
-		return mcp.MutationReconciliation{}, err
-	}
-	if pullRequestID == 0 {
-		pullRequests, err := reconciler.github.ListPullRequests(ctx, credential, reconciliation.Repository.Owner, reconciliation.Repository.Name, githubapi.ListPullRequestsRequest{Head: branch})
-		if err != nil {
-			return mcp.MutationReconciliation{}, dependencyError("discover review Pull Request")
-		}
-		matches := make([]githubapi.PullRequest, 0, 1)
-		for _, pullRequest := range pullRequests {
-			if pullRequest.Head.Ref == branch &&
-				hasAssignmentMarker(pullRequest.Body, reconciliation.WorkflowID, reconciliation.Turn.AgentParticipantID) &&
-				strings.Contains(pullRequest.Body, fmt.Sprintf("Closes #%d", reconciliation.Issue.Number)) {
-				matches = append(matches, pullRequest)
-			}
-		}
-		if len(matches) != 1 {
-			return unresolvedReconciliation(), nil
-		}
-		pullRequestID, number = matches[0].ID, int64(matches[0].Number)
-	}
-	if mutation.ExternalService == "github" {
-		comments, err := reconciler.github.ListIssueComments(ctx, credential, reconciliation.Repository.Owner, reconciliation.Repository.Name, int(number))
-		if err != nil {
-			return mcp.MutationReconciliation{}, dependencyError("observe handoff publication")
-		}
-		expected := githubapi.JoinBodyParts(githubapi.AppendSignature(reviewHandoffBody(request.Summary, mutation.ExpectedSHA), request.Signature), marker)
-		matches := 0
-		for _, comment := range comments {
-			if !hasExactOperationMarker(comment.Body, reconciliation.WorkflowID, reconciliation.Turn.AgentParticipantID, mutation.ID) {
-				continue
-			}
-			if _, err := encodeCommentResult(comment); err != nil || comment.Body != expected {
-				return unresolvedReconciliation(), nil
-			}
-			matches++
-		}
-		if matches != 1 {
-			return unresolvedReconciliation(), nil
-		}
-	}
-	return foundReviewRequest(pullRequestID, number, mutation.ExpectedSHA)
-}
-
-func foundReviewRequest(pullRequestID, pullRequestNumber int64, head string) (mcp.MutationReconciliation, error) {
-	if pullRequestID <= 0 || pullRequestNumber <= 0 {
-		return unresolvedReconciliation(), nil
-	}
-	result, err := json.Marshal(struct {
-		Outcome           string `json:"outcome"`
-		PullRequestID     int64  `json:"pull_request_id"`
-		PullRequestNumber int64  `json:"pull_request_number"`
-		HeadSHA           string `json:"head_sha"`
-	}{"REVIEW_REQUESTED", pullRequestID, pullRequestNumber, head})
-	if err != nil {
-		return mcp.MutationReconciliation{}, dependencyError("encode review request result")
-	}
-	return foundReconciliation(result), nil
-}
-
 func encodePullRequestResult(pr githubapi.PullRequest, repository RepositoryScope) (json.RawMessage, error) {
 	// Retain lifecycle observations; closed/merged artifacts prove a successful
 	// operation but cannot establish an active settlement association.
@@ -578,7 +488,6 @@ var retiredRoleRecoveryAuthorities = map[string]role.CredentialAuthority{
 	mcp.ToolOpenPR:               role.OrchestratorAuthority,
 	mcp.ToolCommentOnIssue:       role.OrchestratorAuthority,
 	mcp.ToolCommentOnPullRequest: role.OrchestratorAuthority,
-	mcp.ToolRequestReview:        role.OrchestratorAuthority,
 }
 
 func retiredRoleRecoveryAuthority(roleID role.ID, tool string) (role.CredentialAuthority, bool) {
@@ -659,16 +568,6 @@ func hasExactOperationMarker(body, workflowID, assignmentID, operationID string)
 	count := 0
 	for _, marker := range githubapi.ParseMarkers(body) {
 		if marker == wanted {
-			count++
-		}
-	}
-	return count == 1
-}
-
-func hasAssignmentMarker(body, workflowID, assignmentID string) bool {
-	count := 0
-	for _, marker := range githubapi.ParseMarkers(body) {
-		if marker.WorkflowID == workflowID && marker.AgentParticipantID == assignmentID && validArtifactOperationID(marker.OperationID) {
 			count++
 		}
 	}

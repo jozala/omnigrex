@@ -111,18 +111,18 @@ func ciRegressionServer(t *testing.T, logContent string) (*httptest.Server, *git
 	return server, client
 }
 
-func ciBackend(t *testing.T, client *githubapi.APIClient, role role.ID) (*mcpgithub.Provider, mcp.ToolScope) {
+func ciBackend(t *testing.T, client *githubapi.APIClient, roleID role.ID) (*mcpgithub.Provider, mcp.ToolScope) {
 	t.Helper()
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		Policies: mcptest.HandoffPolicies(),
+		Policies: role.BuiltinPolicyCatalog(),
 		GitHub:   client, Credentials: &mcptest.Credentials{Developer: "developer-secret", Reviewer: "reviewer-secret"},
-		Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Publisher:    &mcptest.Publisher{},
 		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope := mcptest.ToolScope(role)
+	scope := mcptest.ToolScope(roleID)
 	scope.Repository = mcpgithub.RepositoryScope{ID: 9123, Owner: "acme", Name: "widgets"}
 	scope.HeadSHA = ciRegressionHead
 	return backend, mcptest.Bind(scope)
@@ -284,9 +284,9 @@ func TestCIScopeRejectionForgedAndCrossHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	crossBackend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		Policies: mcptest.HandoffPolicies(),
+		Policies: role.BuiltinPolicyCatalog(),
 		GitHub:   crossClient, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
-		Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Publisher:    &mcptest.Publisher{},
 		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
@@ -528,9 +528,9 @@ func TestCIDiagnosticStatesAndPermissionsAreDistinguishable(t *testing.T) {
 		t.Fatal(err)
 	}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		Policies: mcptest.HandoffPolicies(),
+		Policies: role.BuiltinPolicyCatalog(),
 		GitHub:   client, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
-		Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Publisher:    &mcptest.Publisher{},
 		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
@@ -549,9 +549,9 @@ func TestCIGatewayExposesDistinctErrorsWithoutRawLogs(t *testing.T) {
 	server, client := ciRegressionServer(t, logContent)
 	defer server.Close()
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		Policies: mcptest.HandoffPolicies(),
+		Policies: role.BuiltinPolicyCatalog(),
 		GitHub:   client, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
-		Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Publisher:    &mcptest.Publisher{},
 		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {

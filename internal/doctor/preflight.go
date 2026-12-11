@@ -16,10 +16,10 @@ import (
 	"github.com/jozala/omnigrex/internal/agentinstructions"
 	"github.com/jozala/omnigrex/internal/agentprofile"
 	"github.com/jozala/omnigrex/internal/config"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/profilelaunch"
 	"github.com/jozala/omnigrex/internal/providerauth"
-	"github.com/jozala/omnigrex/internal/reviewpolicy"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/composition"
@@ -57,11 +57,15 @@ type productionState struct {
 	developerToken             string
 	reviewerToken              string
 	profiles                   agentprofile.Snapshot
-	profileSelection           agentprofile.Selection
 	profilesLoaded             bool
 	effectiveProfilesLoaded    bool
 	operatorInstructions       agentinstructions.Operator
 	operatorInstructionsLoaded bool
+
+	// repositoryEnvironment qualifies a Runtime Profile with the
+	// repository's environment on the execution backend; nil means
+	// composition.CheckConfiguredRepositoryEnvironment with the settings.
+	repositoryEnvironment func(context.Context, runtimeprofile.Profile) error
 }
 
 // Run runs read-only deployment and repository checks in deterministic order.
@@ -122,15 +126,7 @@ func (state *productionState) checkOpenAISubscription(ctx context.Context) error
 	if !state.profilesLoaded {
 		return errors.New("Agent Profile check did not pass")
 	}
-	selected := false
-	for _, roleID := range state.profileSelection.Roles() {
-		name, ok := state.profileSelection.Profile(roleID)
-		p, found := state.profiles.Profile(name)
-		if ok && found && strings.HasPrefix(p.Model(), "openai/") {
-			selected = true
-		}
-	}
-	if !selected {
+	if !slices.ContainsFunc(state.profiles.Profiles(), func(p agentprofile.Profile) bool { return strings.HasPrefix(p.Model(), "openai/") }) {
 		return nil
 	}
 	status, err := providerauth.NewAdminClient(state.settings.ProviderAuthRoot).Status(ctx)
@@ -253,11 +249,18 @@ func (state *productionState) checkRuntimeImage(ctx context.Context) error {
 		if err := availability.Available(ctx, contract.Image, contract.Platform); err != nil {
 			return err
 		}
-		if err := composition.CheckConfiguredRepositoryEnvironment(ctx, profile, state.settings); err != nil {
+		if err := state.qualifyRepositoryEnvironment(ctx, profile); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (state *productionState) qualifyRepositoryEnvironment(ctx context.Context, profile runtimeprofile.Profile) error {
+	if state.repositoryEnvironment != nil {
+		return state.repositoryEnvironment(ctx, profile)
+	}
+	return composition.CheckConfiguredRepositoryEnvironment(ctx, profile, state.settings)
 }
 
 func (state *productionState) checkAgentRuntime(ctx context.Context) error {
@@ -479,6 +482,15 @@ func (state *productionState) repositoryCredential(ctx context.Context, signer *
 	return provider.RepositoryCredential(ctx, state.repo.Owner, state.repo.Name)
 }
 
+// checkAgentProfiles loads every Workflow Definition of .omnigrex/workflows
+// and every Agent Profile of .omnigrex/team at the default-branch commit,
+// reading a missing directory as empty, as the coordinator does. Agent
+// Stages bind Profiles by name, so a Role may have several Profiles
+// (decision 0081); the Definition loader reports an invalid Definition, or a
+// Stage whose Profile the commit does not hold, with its own error. Every
+// Profile is validated whether or not a Definition names it. A repository
+// without Definitions passes with a Notice, since its binding labels will be
+// rejected; without Agent Profiles as well, it has nothing else to check.
 func (state *productionState) checkAgentProfiles(ctx context.Context) error {
 	if state.developerToken == "" {
 		return errors.New("Developer GitHub installation check did not pass")
@@ -487,32 +499,72 @@ func (state *productionState) checkAgentProfiles(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	snapshot, err := agentprofile.NewLoader(api, role.BuiltinPolicyCatalog(), state.settings.AgentPathEnvironmentAllowlist...).Load(ctx, state.developerToken, state.repo.Owner, state.repo.Name)
+	source := repositorySource{api: api}
+	definitions, err := definition.NewLoader(source, role.BuiltinPolicyCatalog()).Load(ctx, state.developerToken, state.repo.Owner, state.repo.Name)
 	if err != nil {
 		return err
 	}
-	if _, err := reviewpolicy.LoadAtCommit(ctx, api, state.developerToken, state.repo.Owner, state.repo.Name, snapshot.CommitSHA()); err != nil {
-		return fmt.Errorf("review scheduling policy: %w", err)
-	}
-	selection, err := snapshot.Select(agentprofile.SingletonSelector{})
-	if err != nil {
-		return err
-	}
-	state.profiles = snapshot
-	state.profileSelection = selection
-	for _, roleID := range state.profileSelection.Roles() {
-		name, _ := selection.Profile(roleID)
-		p, _ := snapshot.Profile(name)
-		selected, err := state.repositoryRuntime(p)
+	profileLoader := agentprofile.NewLoader(source, role.BuiltinPolicyCatalog(), state.settings.AgentPathEnvironmentAllowlist...)
+	noDefinitions := Notice("the repository has no Workflow Definitions in " + definition.Directory + ", so its binding labels will be rejected")
+	if len(definitions.Names()) == 0 {
+		profiles, err := profileLoader.Profiles(ctx, state.developerToken, state.repo.Owner, state.repo.Name, definitions.CommitSHA())
 		if err != nil {
 			return err
 		}
-		if err := composition.CheckConfiguredRepositoryEnvironment(ctx, selected, state.settings); err != nil {
-			return err
+		if len(profiles) == 0 {
+			state.profilesLoaded = true
+			return noDefinitions
+		}
+	}
+	snapshot, err := profileLoader.Load(ctx, state.developerToken, state.repo.Owner, state.repo.Name)
+	if err != nil {
+		return err
+	}
+	if snapshot.CommitSHA() != definitions.CommitSHA() {
+		return fmt.Errorf("the default branch moved from %s to %s during the check; run doctor again", definitions.CommitSHA(), snapshot.CommitSHA())
+	}
+	state.profiles = snapshot
+	qualified := map[string]bool{}
+	for _, p := range snapshot.Profiles() {
+		if qualified[p.Runtime()] {
+			continue
+		}
+		qualified[p.Runtime()] = true
+		selected, err := state.repositoryRuntime(p)
+		if err != nil {
+			return fmt.Errorf("Agent Profile %s: %w", p.Name(), err)
+		}
+		if err := state.qualifyRepositoryEnvironment(ctx, selected); err != nil {
+			return fmt.Errorf("Agent Profile %s: %w", p.Name(), err)
 		}
 	}
 	state.profilesLoaded = true
+	if len(definitions.Names()) == 0 {
+		return noDefinitions
+	}
 	return nil
+}
+
+// repositorySource reads repository configuration for the Definition and
+// Agent Profile loaders: a directory the commit does not hold is an empty
+// listing, as for the coordinator.
+type repositorySource struct{ api *githubapi.APIClient }
+
+func (source repositorySource) ResolveDefaultBranchCommit(ctx context.Context, credential, owner, repository string) (string, error) {
+	return source.api.ResolveDefaultBranchCommit(ctx, credential, owner, repository)
+}
+
+func (source repositorySource) ListRepositoryDirectoryFiles(ctx context.Context, credential, owner, repository, directory, commitSHA string) ([]string, error) {
+	files, err := source.api.ListRepositoryDirectoryFiles(ctx, credential, owner, repository, directory, commitSHA)
+	var apiError *githubapi.APIError
+	if errors.As(err, &apiError) && apiError.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	return files, err
+}
+
+func (source repositorySource) FetchRepositoryFile(ctx context.Context, credential, owner, repository, path, commitSHA string) ([]byte, error) {
+	return source.api.FetchRepositoryFile(ctx, credential, owner, repository, path, commitSHA)
 }
 
 func (state *productionState) repositoryRuntime(p agentprofile.Profile) (runtimeprofile.Profile, error) {
@@ -550,14 +602,9 @@ func (state *productionState) checkEffectiveProfiles(context.Context) error {
 		return errors.New("provider credentials are unavailable")
 	}
 	defer zero(credentials)
-	for _, roleID := range state.profileSelection.Roles() {
-		name, selected := state.profileSelection.Profile(roleID)
-		profile, ok := state.profiles.Profile(name)
-		if !selected || !ok {
-			return fmt.Errorf("%s: Agent Profile is unavailable", roleID)
-		}
-		if err := validateEffectiveProfile(state.registry, roleID, profile, state.operatorInstructions, credentials); err != nil {
-			return fmt.Errorf("%s: %w", roleID, err)
+	for _, profile := range state.profiles.Profiles() {
+		if err := validateEffectiveProfile(state.registry, profile.Role(), profile, state.operatorInstructions, credentials); err != nil {
+			return fmt.Errorf("Agent Profile %s of Role %s: %w", profile.Name(), profile.Role(), err)
 		}
 	}
 	state.effectiveProfilesLoaded = true
@@ -572,15 +619,13 @@ func (state *productionState) checkEffectiveRuntimes(ctx context.Context) error 
 	if err != nil || endpoint.Hostname() == "" {
 		return errors.New("configured MCP endpoint does not have a host")
 	}
-	for _, roleID := range state.profileSelection.Roles() {
-		name, _ := state.profileSelection.Profile(roleID)
-		p, _ := state.profiles.Profile(name)
+	for _, p := range state.profiles.Profiles() {
 		selected, err := state.repositoryRuntime(p)
 		if err != nil {
-			return err
+			return fmt.Errorf("Agent Profile %s: %w", p.Name(), err)
 		}
 		if err := checkPi(ctx, selected, piProbeOptions{Settings: state.settings, Network: state.settings.DockerAgentNetwork, MCPHost: endpoint.Hostname(), MemoryBytes: state.settings.AgentTurnMemoryBytes}, agent.ModelSelection{Model: p.Model(), Thinking: p.Thinking()}); err != nil {
-			return fmt.Errorf("%s: %w", roleID, err)
+			return fmt.Errorf("Agent Profile %s of Role %s: %w", p.Name(), p.Role(), err)
 		}
 	}
 	return nil

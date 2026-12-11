@@ -999,7 +999,7 @@ func (f *piWorkflowFixture) attach(t *testing.T) {
 	}
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: f.github, Credentials: piGateRoleCredentials{}, Snapshots: f.workspaces, Installer: f.backend.Snapshots,
-		Publisher: f.workspaces, Publications: f.workspaces, Workflow: mcpgithub.LedgerWorkflowMutations{}, Handoffs: f.database,
+		Publisher: f.workspaces, Publications: f.workspaces,
 		Policies: role.BuiltinPolicyCatalog(), RoleCatalog: role.BuiltinCatalog(),
 	})
 	if err != nil {

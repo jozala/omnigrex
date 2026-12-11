@@ -83,7 +83,7 @@ func NewRecoveryReconciler(config RecoveryReconcilerConfig) (*Reconciler, error)
 	}
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		ClarificationPublisher: config.ClarificationPublisher, GitHub: config.GitHub, Credentials: config.Credentials,
-		Publisher: &Publisher{}, Publications: config.Publications, Workflow: mcpgithub.LedgerWorkflowMutations{},
+		Publisher: &Publisher{}, Publications: config.Publications,
 		GitRemoteBaseURL: config.GitRemoteBaseURL, Policies: config.Policies,
 	})
 	if err != nil {

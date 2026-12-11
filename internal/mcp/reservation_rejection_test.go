@@ -30,7 +30,7 @@ func TestDefiniteReservationRejectionAllowsYieldWithoutErasingAmbiguity(t *testi
 			mcptest.Initialize(t, gateway, registration)
 			for range 2 {
 				response := httptest.NewRecorder()
-				gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"request_review","arguments":{"operation_id":"blocked","summary":"Ready"}}}`))
+				gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"blocked","body":"Ready"}}}`))
 				if !strings.Contains(response.Body.String(), `"isError":true`) {
 					t.Fatal(response.Body.String())
 				}
@@ -58,7 +58,7 @@ type rejectionStore struct {
 }
 
 func (s *rejectionStore) ReserveMutation(ctx context.Context, turn mcptest.Turn, request mcp.MutationRequest) (mcpgithub.PublicationRecord, error) {
-	if request.ToolName == mcp.ToolRequestReview {
+	if request.ToolName == mcp.ToolCommentOnIssue {
 		s.calls++
 		if s.ambiguous && s.calls == 1 {
 			return mcpgithub.PublicationRecord{}, errors.New("lost commit acknowledgment")

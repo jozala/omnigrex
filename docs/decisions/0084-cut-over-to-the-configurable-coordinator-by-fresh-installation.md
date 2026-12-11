@@ -17,7 +17,7 @@ One clean schema baseline replaces every earlier migration, and migrations stay 
 Startup refuses a database that holds the legacy migration history or the legacy Workflow table, without converting or deleting it.
 There is no migration path from legacy Workflows: the cutover is a fresh installation on an empty database, following the [Omnigrex 2.0 cutover procedure](../operators/omnigrex-2-cutover.md).
 Coordinator tables are provider-neutral and hold the Work Item's integration reference as opaque data, and platform tables are keyed by an opaque owner instead of a Workflow.
-Collaboration persistence is still keyed by GitHub repository and Issue; slice F2d of the phase-two plan makes it provider-neutral.
+Collaboration persistence is still keyed by GitHub repository and Issue; slice F2e of the phase-two plan makes it provider-neutral.
 Phase one was delivered first, and phase two started once phase one passed its gates on main, without requiring a production release of phase one.
 [ADR 0001](../adr/0001-separate-visible-workflow-and-execution-state.md) and [ADR 0003](../adr/0003-orchestrator-owns-session-control.md) are kept unchanged.
 

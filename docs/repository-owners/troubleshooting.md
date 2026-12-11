@@ -7,8 +7,9 @@ Publish fixes to the authoritative revision, then coordinate preflight; a Work I
 
 | Symptom | What to check |
 | --- | --- |
-| Profile discovery fails | Every direct `.omnigrex/team/*.md` file, strict front matter, unique names, known Roles, and, for doctor, exactly one Profile per required Role |
-| A binding label is removed with a comment | The comment's reason: an invalid Workflow Definition or GitHub settings file, a Stage naming a missing Agent Profile, or no Workflow of that name on the default branch; validate the Definition against [`omnigrex workflow-schema`](../reference/commands.md#workflow-schema) |
+| Profile discovery fails | Every direct `.omnigrex/team/*.md` file, strict front matter, unique names, and known Roles |
+| Doctor reports an invalid Workflow Definition | The file and reason in the error: an invalid Definition, or a Stage naming an Agent Profile that `.omnigrex/team/` does not hold at the same commit; validate the Definition against [`omnigrex workflow-schema`](../reference/commands.md#workflow-schema) |
+| A binding label is removed with a comment | The comment's reason: an invalid Workflow Definition or GitHub settings file, a Stage naming a missing Agent Profile, or no Workflow of that name on the default branch; doctor does not yet check the GitHub settings file, projected state labels, or the `workflow.started` Stage; validate the Definition against [`omnigrex workflow-schema`](../reference/commands.md#workflow-schema) |
 | Model or thinking is rejected | Exact provider/model support in the selected image, supported thinking level, and matching operator credentials |
 | A required skill is missing | Physical skill file, `read` and `skill` permissions, and the actual Change Proposal checkout as well as the default branch |
 | Environment configuration fails | Exact registry digest, supported platform/capabilities, schema, and operator provisioning into the selected backend |
