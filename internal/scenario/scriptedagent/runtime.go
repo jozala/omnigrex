@@ -73,6 +73,9 @@ type Runtime struct {
 	// target stopped, and outlasting those whose script outlasts the
 	// platform's cancellation (OutlastStop).
 	live, stopped, stoppedByTarget, outlasting map[execution.Key]bool
+	// built is the Runtime Profile contract of the latest Runtime Process
+	// built for each Agent Turn, which its scripted Turn records.
+	built map[string]runtimeprofile.Contract
 }
 
 // Runtime returns the scripted Runtime backend of this agent for one target.
@@ -87,7 +90,7 @@ func (agent *Agent) Runtime(config RuntimeConfig) (*Runtime, error) {
 	return &Runtime{
 		agent: agent, config: config, profile: profile, captures: map[execution.Key]execution.CaptureRef{},
 		heads: map[execution.Key]string{}, sealed: map[execution.CaptureRequest]string{}, live: map[execution.Key]bool{}, stopped: map[execution.Key]bool{}, stoppedByTarget: map[execution.Key]bool{},
-		outlasting: map[execution.Key]bool{},
+		outlasting: map[execution.Key]bool{}, built: map[string]runtimeprofile.Contract{},
 	}, nil
 }
 
@@ -204,6 +207,9 @@ func (runtime *Runtime) Inspect(context.Context, execution.StateRef) error { ret
 func (runtime *Runtime) Collect(context.Context, execution.StateRef) error { return nil }
 
 func (runtime *Runtime) BuildProcess(profile runtimeprofile.Profile, key execution.Key, _ string, memoryBytes int64, _ map[string]string) (execution.Request, error) {
+	runtime.mutex.Lock()
+	runtime.built[key.AgentTurnID] = profile.Contract()
+	runtime.mutex.Unlock()
 	return execution.Request{Key: key, Image: profile.Contract().Image, MemoryBytes: memoryBytes, PIDsLimit: 64}, nil
 }
 
@@ -244,8 +250,12 @@ func (runtime *Runtime) ObserveKeyExit(_ context.Context, key execution.Key) (ex
 
 // EnsureKeyStopped stops the scripted Runtime Process of key: a live
 // prompt of key performs none of its remaining intents and ends with
-// ErrStopped.
+// ErrStopped. While Agent.FailRuntimeStops fails stops, it fails with
+// ErrStopFailed and stops nothing.
 func (runtime *Runtime) EnsureKeyStopped(_ context.Context, key execution.Key) error {
+	if runtime.agent.failStop() {
+		return ErrStopFailed
+	}
 	runtime.stop(key, true)
 	return nil
 }
@@ -407,8 +417,11 @@ func (connection *connection) Prompt(ctx context.Context, prompt string, _ agent
 	if err := connection.initialize(ctx); err != nil {
 		return agent.Outcome{Status: agent.Unknown}, scripted.fail(err)
 	}
-	turn := Turn{Profile: profile, Prompt: prompt}
 	connection.runtime.mutex.Lock()
+	turn := Turn{Profile: profile, Prompt: prompt}
+	if contract, built := connection.runtime.built[connection.key.AgentTurnID]; built {
+		turn.Runtime = &contract
+	}
 	checkout := connection.runtime.heads[connection.key]
 	connection.runtime.mutex.Unlock()
 	scripted.recordTurn(turn, checkout)

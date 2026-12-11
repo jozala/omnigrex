@@ -322,7 +322,21 @@ func maintenanceWorkers(platform *memory.Platform, runtime *scriptedagent.Runtim
 		recovered, err := monitor.Reconcile(ctx)
 		return recovered != 0, err
 	})
-	return []scenario.Worker{recoverExpired, stops}, nil
+	return []scenario.Worker{recoverExpired, scriptedStopFailures{stops}}, nil
+}
+
+// scriptedStopFailures is the stale Runtime Process stop worker. A stop
+// that failed only because the scenario fails the runtime's stops
+// (scriptedagent.Agent.FailRuntimeStops), which the worker acknowledged for
+// a retry, is no target failure; any other error reaches Step.
+type scriptedStopFailures struct{ worker scenario.Worker }
+
+func (stops scriptedStopFailures) ProcessNext(ctx context.Context) (bool, error) {
+	processed, err := stops.worker.ProcessNext(ctx)
+	if scriptedagent.OnlyScriptedStopFailure(err) {
+		return processed, nil
+	}
+	return processed, err
 }
 
 // scriptedEndings is the execution worker. A Turn that ends as its script

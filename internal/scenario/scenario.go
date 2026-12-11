@@ -113,9 +113,15 @@ func (clock *Clock) Advance(d time.Duration) {
 // Stage, and references to its inputs. The driver, not the target, renders
 // the inputs (see Transcript), so coordinators whose Turns name the same
 // inputs render equal lists.
+//
+// ProfileSHA256 is the content hash of the Agent Profile that the admitted
+// Turn's request records, the lowercase hex SHA-256 of the Profile file's
+// bytes at the Attempt's commit, or "" when it records none (plan section
+// 3.15, LL7). Transcripts do not render it.
 type Admission struct {
 	Profile, Role, Stage string
 	Inputs               []Input
+	ProfileSHA256        string
 }
 
 // InputKind is the kind of one Turn input reference.
@@ -515,6 +521,15 @@ func (run *Run) AgentTurns() []scriptedagent.Turn { return run.agent.Turns() }
 // AgentCheckouts returns the revision that the workspace of every Turn of
 // AgentTurns checked out, in the same order.
 func (run *Run) AgentCheckouts() []string { return run.agent.Checkouts() }
+
+// FailRuntimeStops makes the scripted runtime's exact-key Runtime Process
+// stops, such as the platform's stale-runtime stop Jobs', fail while
+// failing is true (scriptedagent.Agent.FailRuntimeStops).
+func (run *Run) FailRuntimeStops(failing bool) { run.agent.FailRuntimeStops(failing) }
+
+// RuntimeStopFailures returns how many exact-key stops FailRuntimeStops
+// failed so far.
+func (run *Run) RuntimeStopFailures() int { return run.agent.StopFailures() }
 
 // AgentResults returns the text of the gateway's answer to every tool call
 // of AgentCalls, in the same order.

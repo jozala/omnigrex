@@ -23,6 +23,7 @@ package configurabletarget
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -343,7 +344,8 @@ func (target *target) Bind(claimed memory.Execution) (turnexecution.TurnApplicat
 }
 
 // Admission describes an accepted Turn request: the Stage's Agent Profile
-// and its Role, the Stage, and the Stage's inputs in their Definition order:
+// and its Role, with the Profile content hash the request records as
+// profile_sha256, the Stage, and the Stage's inputs in their Definition order:
 // the Issue, the Change Proposal at the head the Turn works on, and the
 // triggering event with its source Stage and revision, except the Change
 // Proposal of a resumed Turn that works on none; then the answers that
@@ -354,6 +356,14 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 		return scenario.Admission{}, err
 	}
 	admission := scenario.Admission{Profile: turn.Profile, Role: string(turn.Role), Stage: turn.Stage}
+	// The Profile provenance the Turn request records (LL7).
+	var provenance struct {
+		ProfileSHA256 string `json:"profile_sha256"`
+	}
+	if err := json.Unmarshal(request.Intent, &provenance); err != nil {
+		return scenario.Admission{}, err
+	}
+	admission.ProfileSHA256 = provenance.ProfileSHA256
 	subject, err := githubprovider.DecodeSubject(turn.Subject)
 	if err != nil {
 		return scenario.Admission{}, err

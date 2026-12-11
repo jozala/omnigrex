@@ -54,10 +54,11 @@ package configurabletarget_test
 //     the snapshot of the default branch's Definition at that time (Q8). The
 //     Developer App removes omnigrex:run (consumed). The interrupted
 //     activation is the one the Handoff names, or, for LIMIT_EXHAUSTED, the
-//     refused Stage's. While the Attempt is ACTIVE, waiting or not, and once
-//     it is COMPLETED, an authorized omnigrex:run has no effect but its
-//     consumption: the Developer App removes it, so no later Human Handoff
-//     resumes from a stale label (decision 1 of the V5 tests).
+//     refused Stage's. While the Attempt is ACTIVE, waiting or not, an
+//     authorized omnigrex:run has no effect but its consumption: the
+//     Developer App removes it, so no later Human Handoff resumes from a
+//     stale label (decision 1 of the V5 tests). On a COMPLETED Attempt it
+//     starts a new Attempt (Q28, slice V11, v11_test.go).
 //   - After the Work Item's Participant retention was collected, a resume
 //     gives the Participant a new identity with a fresh Agent Session, and
 //     the resumed Turn receives the Human Handoff record and the Change
@@ -748,11 +749,11 @@ func wantOnlyConsumed(t *testing.T, run *scenario.Run, read workItemReader, what
 // answer (V6).
 var v5ClarifyingResume = v5ResumeWorkflow + "      needs_input:\n        kind: needs_human_input\n"
 
-// omnigrex:run is only for Human Handoff (decision 1 of the V5 tests): on an
-// ACTIVE Attempt, whether its activation runs a Turn or waits for an answer,
-// and on a COMPLETED one, it has no effect but its consumption, so no later
-// Human Handoff resumes from a stale label. The wait stays open and
-// answerable.
+// omnigrex:run on an ACTIVE Attempt (decision 1 of the V5 tests), whether
+// its activation runs a Turn or waits for an answer, has no effect but its
+// consumption, so no later Human Handoff resumes from a stale label. The
+// wait stays open and answerable. On the COMPLETED Attempt it starts a new
+// one (Q28): run-on-completed-starts-new-attempt in v11_test.go.
 func TestTheResumeLabelOutsideHumanHandoffIsOnlyConsumed(t *testing.T) {
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5ClarifyingResume)
@@ -797,11 +798,6 @@ func TestTheResumeLabelOutsideHumanHandoffIsOnlyConsumed(t *testing.T) {
 		}
 		if item := mustRead(t, read); item.Attempts[0].State != repository.AttemptCompleted {
 			t.Fatalf("Attempt = %+v, want COMPLETED", item.Attempts[0])
-		}
-
-		wantOnlyConsumed(t, run, read, "omnigrex:run on a COMPLETED Work Item", func() { run.AddLabel(maintainer, issue, legacyStartLabel) })
-		if labels := issueLabelsOf(run); !slices.Equal(labels, []string{completedLabel, bindingLabelX}) {
-			t.Errorf("Issue labels = %q, want COMPLETED and the binding label only", labels)
 		}
 	})
 }

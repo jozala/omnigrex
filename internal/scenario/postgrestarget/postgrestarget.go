@@ -292,7 +292,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	}
 	built.workers = append(built.adapter.Workers()[:1:1], scenario.RunsTurns(scriptedEndings{worker: executions}))
 	built.workers = append(built.workers, built.adapter.Workers()[1:]...)
-	built.workers = append(built.workers, staleStops, mutationRecovery, scenario.WorkerFunc(func(ctx context.Context) (bool, error) {
+	built.workers = append(built.workers, scriptedStopFailures{staleStops}, mutationRecovery, scenario.WorkerFunc(func(ctx context.Context) (bool, error) {
 		recovered, err := expiredTurns.Reconcile(ctx)
 		return recovered != 0, err
 	}))
@@ -398,6 +398,20 @@ func (requests admittingRequests) Submit(ctx context.Context, request turnexecut
 	target.admissions = append(target.admissions, admission)
 	target.profiles[acceptance.AgentTurnID] = admission.Profile
 	return acceptance, nil
+}
+
+// scriptedStopFailures is the stale Runtime Process stop worker. A stop
+// that failed only because the scenario fails the runtime's stops
+// (scriptedagent.Agent.FailRuntimeStops), which the worker acknowledged for
+// a retry, is no target failure; any other error reaches Step.
+type scriptedStopFailures struct{ worker scenario.Worker }
+
+func (stops scriptedStopFailures) ProcessNext(ctx context.Context) (bool, error) {
+	processed, err := stops.worker.ProcessNext(ctx)
+	if scriptedagent.OnlyScriptedStopFailure(err) {
+		return processed, nil
+	}
+	return processed, err
 }
 
 // scriptedEndings is the execution worker. A Turn that ends as its script
