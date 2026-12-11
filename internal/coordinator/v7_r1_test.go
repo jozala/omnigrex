@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/turnexecution"
@@ -70,15 +69,15 @@ func TestNewBoundsTheInfrastructureRetryLimit(t *testing.T) {
 	h := newHarness(t)
 	for _, limit := range []int{-1, 11} {
 		config := h.config
-		config.InfrastructureRetryLimit = limit
-		if _, err := coordinator.New(config); err == nil {
+		config.Core.InfrastructureRetryLimit = limit
+		if _, err := compose(config); err == nil {
 			t.Errorf("New() accepted the infrastructure retry limit %d", limit)
 		}
 	}
 	for _, limit := range []int{0, 10} {
 		config := h.config
-		config.InfrastructureRetryLimit = limit
-		if _, err := coordinator.New(config); err != nil {
+		config.Core.InfrastructureRetryLimit = limit
+		if _, err := compose(config); err != nil {
 			t.Errorf("New() with the infrastructure retry limit %d error = %v", limit, err)
 		}
 	}

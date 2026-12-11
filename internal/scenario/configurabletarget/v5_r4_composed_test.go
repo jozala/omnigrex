@@ -21,7 +21,9 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
@@ -185,7 +187,7 @@ var v5PushedFix = strings.Replace(v5Triggers,
 // Request, of another identity, that login opened: GitHub's answer for a
 // Change Proposal that is no longer the association's Pull Request.
 type replacedProposalGitHub struct {
-	coordinator.GitHub
+	githubprovider.GitHub
 	number int
 	login  string
 }
@@ -243,8 +245,8 @@ func TestAReactivationWithoutTheChangeProposalInputHandsOffAtOnce(t *testing.T) 
 	if item := mustRead(t, read); item.Attempts[0].State != repository.AttemptCompleted {
 		t.Fatalf("Attempt = %+v, want COMPLETED", item.Attempts[0])
 	}
-	if err := composed.restart(func(config *coordinator.Config) {
-		config.GitHub = replacedProposalGitHub{GitHub: config.GitHub, number: pullRequest, login: baseline.Maintainer}
+	if err := composed.restart(func(config *configurabletarget.Composition) {
+		config.Provider.GitHub = replacedProposalGitHub{GitHub: config.Provider.GitHub, number: pullRequest, login: baseline.Maintainer}
 	}); err != nil {
 		t.Fatal(err)
 	}

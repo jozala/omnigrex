@@ -21,9 +21,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 )
 
@@ -66,7 +66,7 @@ type tryDeadline struct {
 
 // deadlineGitHub observes every Issue label addition.
 type deadlineGitHub struct {
-	coordinator.GitHub
+	githubprovider.GitHub
 	items *createdWorkItems
 	now   func() time.Time
 
@@ -126,12 +126,12 @@ func TestAnEffectTryEndsBeforeItsLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock := &testClock{at: time.Now()}
-	items := &createdWorkItems{WorkItems: h.config.Repositories.WorkItems}
-	github := &deadlineGitHub{GitHub: h.config.GitHub, items: items, now: clock.now}
+	items := &createdWorkItems{WorkItems: h.config.Core.Repositories.WorkItems}
+	github := &deadlineGitHub{GitHub: h.config.Provider.GitHub, items: items, now: clock.now}
 	config := h.config
-	config.Repositories.WorkItems, config.GitHub, config.Now = items, github, clock.now
+	config.Core.Repositories.WorkItems, config.Provider.GitHub, config.Core.Now = items, github, clock.now
 	var err error
-	if h.coordinator, err = coordinator.New(config); err != nil {
+	if err = h.recompose(config); err != nil {
 		t.Fatal(err)
 	}
 	// The first try fails, so the effect worker retries it.

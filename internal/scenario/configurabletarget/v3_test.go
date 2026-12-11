@@ -70,12 +70,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/coordinator"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
@@ -797,8 +797,8 @@ func TestReviewEvidenceFromBeforeTheActivationIsRefused(t *testing.T) {
 func TestAReplacedChangeProposalAtSubmissionHandsOffAtOnce(t *testing.T) {
 	replaced := &atomic.Bool{}
 	replaced.Store(true)
-	composed := &composition{configure: func(config *coordinator.Config) {
-		config.GitHub = replacedGitHub{GitHub: config.GitHub, replaced: replaced}
+	composed := &composition{configure: func(config *configurabletarget.Composition) {
+		config.Provider.GitHub = replacedGitHub{GitHub: config.Provider.GitHub, replaced: replaced}
 	}}
 	run, maintainer, issue := composedRun(t, composed, workflowFile(reviewWorkflow))
 	scriptProposal(run)

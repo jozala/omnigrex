@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
 	"github.com/jozala/omnigrex/internal/scenario"
+	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
@@ -205,7 +205,7 @@ func TestAResumeWhoseSaveFailedLeavesTheRetention(t *testing.T) {
 	faulty := &faultyWorkItems{WorkItems: repositories.WorkItems, failSave: func(item repository.WorkItem) bool { return len(item.Attempts) == 2 }}
 	repositories.WorkItems = faulty
 	retention := &recordingRetention{}
-	composed := &composition{repositories: repositories, configure: func(config *coordinator.Config) { config.Retention = retention }}
+	composed := &composition{repositories: repositories, configure: func(config *configurabletarget.Composition) { config.Core.Retention = retention }}
 	run, maintainer, issue := composedRun(t, composed, workflowFile(v5ResumeWorkflow))
 	handOffDevelopment(t, run, maintainer, issue, composed.items.read)
 

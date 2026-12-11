@@ -34,6 +34,12 @@ package coordinator_test
 // it fails with webhook.Permanent (C6). New rejects a Config without Apps
 // (C9), because the Apps are what keeps Omnigrex's own events from
 // triggering (Q16).
+//
+// F2e-2 moved the webhook intake, the Apps, and the credentials into the
+// GitHub provider (plan section 3.14): the harness composes the coordinator
+// with it through configurabletarget.Compose, Complete and ApplyPending are
+// the provider's webhook intake's, and githubprovider.New rejects a Config
+// without Apps or Deliveries.
 
 import (
 	"context"
@@ -56,10 +62,12 @@ import (
 	"github.com/jozala/omnigrex/internal/gitremote"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/runtime/session"
 	"github.com/jozala/omnigrex/internal/scenario"
+	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/turnconfig"
@@ -107,9 +115,13 @@ type harness struct {
 	reads       *observedPullRequests
 	workItems   *readableWorkItems
 	policies    role.PolicyCatalog
-	config      coordinator.Config
+	// config is the composition of the coordinator with the GitHub
+	// provider (configurabletarget.Compose, F2e-2).
+	config      configurabletarget.Composition
 	coordinator *coordinator.Coordinator
-	claims      int
+	// webhooks is the GitHub provider's webhook intake of the composition.
+	webhooks configurabletarget.Webhooks
+	claims   int
 }
 
 func newHarness(t *testing.T) *harness {
@@ -190,22 +202,44 @@ func newHarness(t *testing.T) *harness {
 	repositories := repositorymemory.New()
 	h.workItems = &readableWorkItems{WorkItems: repositories.WorkItems}
 	repositories.WorkItems = h.workItems
-	h.config = coordinator.Config{
-		Repositories: repositories, Policies: h.policies, Roles: role.BuiltinCatalog(), GitHub: h.permissions,
-		Credential: func(ctx context.Context, _, _ string) (string, error) {
-			return credentials.token(ctx, scenario.DeveloperApp)
+	h.config = configurabletarget.Composition{
+		Provider: githubprovider.Config{
+			GitHub: h.permissions,
+			Credential: func(ctx context.Context, _, _ string) (string, error) {
+				return credentials.token(ctx, scenario.DeveloperApp)
+			},
+			Apps:           apps(developerBot, reviewerBot),
+			DeveloperLogin: login(developerBot), ReviewerLogin: login(reviewerBot),
+			Deliveries: h.deliveries,
 		},
-		Apps:           apps(developerBot, reviewerBot),
-		DeveloperLogin: login(developerBot), ReviewerLogin: login(reviewerBot),
-		Deliveries: h.deliveries,
-		Sessions:   h.sessions, Turns: h.turns, Results: noResults{}, Route: route, Gateway: h.gateway,
-		RemoteBase: remote, Now: time.Now,
+		Core: coordinator.Config{
+			Repositories: repositories, Policies: h.policies, Roles: role.BuiltinCatalog(),
+			Sessions: h.sessions, Turns: h.turns, Results: noResults{}, Route: route, Gateway: h.gateway,
+			RemoteBase: remote, Now: time.Now,
+		},
 	}
-	h.coordinator, err = coordinator.New(h.config)
-	if err != nil {
-		t.Fatalf("coordinator.New() error = %v", err)
+	if err := h.recompose(h.config); err != nil {
+		t.Fatalf("compose the coordinator with the GitHub provider: %v", err)
 	}
 	return h
+}
+
+// compose composes the coordinator with the GitHub provider as cmd/omnigrex
+// does (configurabletarget.Compose) and returns the coordinator.
+func compose(config configurabletarget.Composition) (*coordinator.Coordinator, error) {
+	composed, err := configurabletarget.Compose(config)
+	return composed.Coordinator, err
+}
+
+// recompose replaces the harness's coordinator and the GitHub provider's
+// webhook intake by a new composition of config.
+func (h *harness) recompose(config configurabletarget.Composition) error {
+	composed, err := configurabletarget.Compose(config)
+	if err != nil {
+		return err
+	}
+	h.coordinator, h.webhooks = composed.Coordinator, composed.Webhooks
+	return nil
 }
 
 // currentPolicies is the built-in Role Policy restricted to the tools the
@@ -319,7 +353,7 @@ func (h *harness) complete(claim webhook.Claim, event webhook.NormalizedEvent, a
 	}
 	ctx := context.Background()
 	for attempt := 1; ; attempt++ {
-		err = h.coordinator.Complete(ctx, claim, event, payload)
+		err = h.webhooks.Complete(ctx, claim, event, payload)
 		if err == nil || errors.Is(err, webhook.ErrPermanent) || attempt == attempts {
 			break
 		}
@@ -334,7 +368,7 @@ func (h *harness) complete(claim webhook.Claim, event webhook.NormalizedEvent, a
 func (h *harness) applyPending() error {
 	h.t.Helper()
 	for range 100 {
-		applied, err := h.coordinator.ApplyPending(context.Background())
+		applied, err := h.webhooks.ApplyPending(context.Background())
 		if err != nil || !applied {
 			return err
 		}
@@ -561,20 +595,20 @@ func (h *harness) launch(claimed coordinator.ClaimedTurn) (turnexecution.LaunchH
 }
 
 // C9: the Apps are the coordinator's only defense against its own events
-// triggering when GitHub reports an App as a collaborator. New rejects a
-// Config without them, and a binding is never applied while they do not
+// triggering when GitHub reports an App as a collaborator. The GitHub
+// provider's New rejects a Config without them, and a binding is never applied while they do not
 // resolve to complete logins. R4: a login of only whitespace names no App.
 func TestTheOmnigrexAppsAreRequired(t *testing.T) {
 	h := newHarness(t)
-	config := h.config
+	config := h.config.Provider
 	config.Apps = nil
-	if _, err := coordinator.New(config); err == nil {
-		t.Error("New() accepted a configuration without Apps")
+	if _, err := githubprovider.New(config); err == nil {
+		t.Error("githubprovider.New() accepted a configuration without Apps")
 	}
-	config = h.config
+	config = h.config.Provider
 	config.Deliveries = nil
-	if _, err := coordinator.New(config); err == nil {
-		t.Error("New() accepted a configuration without Deliveries")
+	if _, err := githubprovider.New(config); err == nil {
+		t.Error("githubprovider.New() accepted a configuration without Deliveries")
 	}
 	unresolved := func(context.Context) ([]string, error) { return nil, errors.New("GitHub is unavailable") }
 	for name, logins := range map[string]func(context.Context) ([]string, error){
@@ -585,12 +619,10 @@ func TestTheOmnigrexAppsAreRequired(t *testing.T) {
 			h := newHarness(t)
 			h.permissions.grantEveryone = true
 			config := h.config
-			config.Apps = logins
-			built, err := coordinator.New(config)
-			if err != nil {
-				t.Fatalf("New() error = %v", err)
+			config.Provider.Apps = logins
+			if err := h.recompose(config); err != nil {
+				t.Fatalf("Compose() error = %v", err)
 			}
-			h.coordinator = built
 			delivery := h.labelAsUser(h.maintainer, h.openIssue(), "omnigrex:workflow:x")
 			claim := h.claim(delivery)
 			if err := h.complete(claim, h.normalized(delivery), 1); err == nil || errors.Is(err, webhook.ErrPermanent) {
@@ -763,7 +795,7 @@ func TestCompleteLeavesARetryableFailureToTheProcessor(t *testing.T) {
 	claim := h.claim(delivery)
 	event := h.normalized(delivery)
 	payload, _ := json.Marshal(event)
-	err := h.coordinator.Complete(context.Background(), claim, event, payload)
+	err := h.webhooks.Complete(context.Background(), claim, event, payload)
 	if err == nil {
 		err = h.applyPending()
 	}
@@ -811,7 +843,7 @@ func TestCompleteFailsAnIncompleteBindingPermanently(t *testing.T) {
 		event := complete
 		mutate(&event)
 		payload, _ := json.Marshal(event)
-		err := h.coordinator.Complete(context.Background(), h.claim(delivery), event, payload)
+		err := h.webhooks.Complete(context.Background(), h.claim(delivery), event, payload)
 		if err == nil {
 			err = h.applyPending()
 		}
@@ -949,8 +981,8 @@ func TestTheStepBudgetIsTheProfilesOrTheOperatorFallback(t *testing.T) {
 				}
 			}
 			config := h.config
-			config.StepBudget = fallback
-			if h.coordinator, err = coordinator.New(config); err != nil {
+			config.Core.StepBudget = fallback
+			if err = h.recompose(config); err != nil {
 				t.Fatal(err)
 			}
 			request := h.bind(h.openIssue())
@@ -1008,9 +1040,9 @@ environment-paths:
 		t.Fatal(err)
 	}
 	config := h.config
-	config.PathEnvironmentAllowlist = []string{"TMPDIR", "GOCACHE"}
+	config.Core.PathEnvironmentAllowlist = []string{"TMPDIR", "GOCACHE"}
 	var err error
-	if h.coordinator, err = coordinator.New(config); err != nil {
+	if err = h.recompose(config); err != nil {
 		t.Fatal(err)
 	}
 	request := h.bind(h.openIssue())

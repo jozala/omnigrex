@@ -21,8 +21,10 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator"
 	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 	"github.com/jozala/omnigrex/internal/stepbudget"
@@ -169,7 +171,7 @@ func TestAChainedTurnIsRequestedWithTheOperatorStepBudgetFallback(t *testing.T) 
 	recorded := &launches{}
 	composed := &composition{
 		repositories: repositories,
-		configure:    func(config *coordinator.Config) { config.StepBudget = before },
+		configure:    func(config *configurabletarget.Composition) { config.Core.StepBudget = before },
 		turns: func(inner turnexecution.TurnRequests) turnexecution.TurnRequests {
 			submitted.TurnRequests = inner
 			return submitted
@@ -181,7 +183,7 @@ func TestAChainedTurnIsRequestedWithTheOperatorStepBudgetFallback(t *testing.T) 
 	var hookErr error
 	run.Script(baseline.Reviewer,
 		scriptedagent.Hook(func(ctx context.Context) error {
-			if hookErr = composed.restart(func(config *coordinator.Config) { config.StepBudget = after }); hookErr != nil {
+			if hookErr = composed.restart(func(config *configurabletarget.Composition) { config.Core.StepBudget = after }); hookErr != nil {
 				return hookErr
 			}
 			// Past the stopped effect's claim and the result's retry delay.
@@ -225,7 +227,7 @@ func TestAChainedTurnIsRequestedWithTheOperatorStepBudgetFallback(t *testing.T) 
 // changedPullRequests changes every Pull Request the coordinator reads once
 // armed, as GitHub reports it after a human changed it.
 type changedPullRequests struct {
-	coordinator.GitHub
+	githubprovider.GitHub
 	armed  *atomic.Bool
 	change func(*githubapi.PullRequest)
 }
@@ -296,8 +298,8 @@ func wantNotReviewed(t *testing.T, run *scenario.Run) {
 // with ErrRuntimeBinding: the Turn never runs on another Pull Request (Q20).
 func TestAChangeProposalReplacedBeforeTheLaunchFailsClosed(t *testing.T) {
 	replaced := &atomic.Bool{}
-	composed := &composition{configure: func(config *coordinator.Config) {
-		config.GitHub = changedPullRequests{GitHub: config.GitHub, armed: replaced, change: func(pullRequest *githubapi.PullRequest) {
+	composed := &composition{configure: func(config *configurabletarget.Composition) {
+		config.Provider.GitHub = changedPullRequests{GitHub: config.Provider.GitHub, armed: replaced, change: func(pullRequest *githubapi.PullRequest) {
 			pullRequest.ID += 1_000_000
 		}}
 	}}
@@ -315,8 +317,8 @@ func TestAChangeProposalReplacedBeforeTheLaunchFailsClosed(t *testing.T) {
 // Proposal into the default branch.
 func TestAChangeProposalRetargetedBeforeTheLaunchFailsClosed(t *testing.T) {
 	retargeted := &atomic.Bool{}
-	composed := &composition{configure: func(config *coordinator.Config) {
-		config.GitHub = changedPullRequests{GitHub: config.GitHub, armed: retargeted, change: func(pullRequest *githubapi.PullRequest) {
+	composed := &composition{configure: func(config *configurabletarget.Composition) {
+		config.Provider.GitHub = changedPullRequests{GitHub: config.Provider.GitHub, armed: retargeted, change: func(pullRequest *githubapi.PullRequest) {
 			pullRequest.Base.Ref = "release"
 		}}
 	}}

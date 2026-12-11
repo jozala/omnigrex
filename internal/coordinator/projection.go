@@ -6,9 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
-	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 )
 
 // runProjection claims the Work Item's projection job if it is due, runs
@@ -103,117 +102,41 @@ func (coordinator *Coordinator) finishProjection(ctx context.Context, workItem s
 	return fmt.Errorf("record the projection of Work Item %s: %w", workItem, repository.ErrStale)
 }
 
-// projectWorkItem projects the Work Item's latest Attempt on its Issue,
-// level-based (Q19, decision 0069), in every state of the Attempt: while a
-// Stage with a status label is active, the Issue has that label and no
-// other Stage status label of the Definition, whoever added it; with no
-// active Stage it has none; it has the waiting label only while an active
-// activation of the ACTIVE Attempt waits for a human answer (decision
-// 0069), which is no Stage status label; it has the COMPLETED label (Q28)
-// only once the Attempt is COMPLETED and the Human Handoff label (Q12) only
-// once it is in Human Handoff, of the repository's GitHub settings at the
-// Attempt's commit, so a later Attempt clears the label of an earlier one
-// and no two of the three coexist. Labels are matched as GitHub names them,
-// in any case.
-//
-// The labels an earlier Attempt projected stay managed under the names its
-// own snapshot and settings gave them (V3 carry-over 3), so a new Attempt
-// removes them though the default branch renamed them since; a label the
-// latest Definition names otherwise, such as a trigger label, is left
-// alone.
+// projectWorkItem asks the provider to present the Work Item's current
+// states, level-based (Q19, decision 0069): for every Attempt, its restored
+// Definition snapshot, its active Stages, whether an active activation of
+// the ACTIVE Attempt waits for a human answer, its ending state, and the
+// presentation labels it recorded. An earlier Attempt whose snapshot cannot
+// be restored is presented without it, so it never blocks the presentation
+// of the latest one.
 func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item repository.WorkItem) error {
-	attempt := item.Attempts[len(item.Attempts)-1]
-	restored, err := coordinator.restore(ctx, attempt.Definition)
-	if err != nil {
-		return err
-	}
-	var desired labelNames
-	for _, activation := range attempt.Activations {
-		if activation.State != repository.ActivationActive {
-			continue
+	presentation := integration.Presentation{WorkItem: integration.WorkItemReference{ID: item.ID, Subject: item.Subject}}
+	latest := len(item.Attempts) - 1
+	for index, attempt := range item.Attempts {
+		presented := integration.PresentedAttempt{
+			Completed: attempt.State == repository.AttemptCompleted, HumanHandoff: attempt.State == repository.AttemptHumanHandoff,
+			CompletedLabel: attempt.CompletedLabel, HandoffLabel: attempt.HandoffLabel,
 		}
-		if stage, found := restored.Stage(activation.Stage); found && stage.StatusLabel() != "" {
-			desired = append(desired, stage.StatusLabel())
-		}
-		if _, waiting := item.Waiting(activation.ID); waiting && attempt.State == repository.AttemptActive {
-			desired = append(desired, githubsettings.WaitingLabel)
-		}
-	}
-	reference, err := decodeSubject(item.Subject)
-	if err != nil {
-		return err
-	}
-	credential, err := coordinator.credential(ctx, reference.Repository)
-	if err != nil {
-		return err
-	}
-	issue := issueOf{coordinator: coordinator, credential: credential, reference: reference}
-	completed, handoff := attempt.CompletedLabel, attempt.HandoffLabel
-	managed := append(labelNames(restored.StatusLabels()), githubsettings.WaitingLabel, completed, handoff)
-	earlier := coordinator.earlierProjectedLabels(ctx, item.Attempts[:len(item.Attempts)-1])
-	named := labelNames(githubprovider.Labels(restored))
-	for _, label := range earlier {
-		_, current := managed.find(label)
-		_, other := named.find(label)
-		if !current && !other {
-			managed = append(managed, label)
-		}
-	}
-	switch attempt.State {
-	case repository.AttemptCompleted:
-		desired = append(desired, completed)
-	case repository.AttemptHumanHandoff:
-		desired = append(desired, handoff)
-	}
-	present, err := issue.labels(ctx)
-	if err != nil {
-		return err
-	}
-	// The managed labels are distinct in any case: Stage status labels
-	// are (Q19), the binding rejects a Definition that names a projected
-	// label of the settings, and neither may name the waiting label.
-	for _, label := range managed {
-		_, wanted := desired.find(label)
-		name, found := present.find(label)
-		switch {
-		case wanted && !found:
-			if err := issue.add(ctx, label); err != nil {
-				return err
-			}
-		case !wanted && found:
-			if err := issue.remove(ctx, name); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-// earlierProjectedLabels returns the labels that earlier Attempts may have
-// projected, under the names of each Attempt's own snapshot and recorded
-// labels: its Stage status labels and its COMPLETED and Human Handoff
-// labels. An earlier Attempt whose snapshot cannot be restored contributes
-// only its recorded labels, so it never blocks the projection of the latest
-// one.
-func (coordinator *Coordinator) earlierProjectedLabels(ctx context.Context, attempts []repository.Attempt) labelNames {
-	var labels labelNames
-	add := func(label string) {
-		if _, found := labels.find(label); !found {
-			labels = append(labels, label)
-		}
-	}
-	for _, attempt := range attempts {
 		restored, err := coordinator.restore(ctx, attempt.Definition)
-		if err != nil {
+		switch {
+		case err != nil && index == latest:
+			return err
+		case err != nil:
 			coordinator.config.Logger.WarnContext(ctx, "the Stage status labels an earlier Attempt projected were not read; the projection leaves them alone",
 				"attempt", attempt.Number, "error", err)
-		} else {
-			for _, label := range restored.StatusLabels() {
-				add(label)
+		default:
+			presented.Definition, presented.Restored = restored, true
+		}
+		for _, activation := range attempt.Activations {
+			if activation.State != repository.ActivationActive {
+				continue
+			}
+			presented.Active = append(presented.Active, activation.Stage)
+			if _, waiting := item.Waiting(activation.ID); waiting && attempt.State == repository.AttemptActive {
+				presented.Waiting = true
 			}
 		}
-		add(attempt.CompletedLabel)
-		add(attempt.HandoffLabel)
+		presentation.Attempts = append(presentation.Attempts, presented)
 	}
-	return labels
+	return coordinator.config.Provider.Present(ctx, presentation)
 }

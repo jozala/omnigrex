@@ -19,6 +19,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
@@ -95,7 +96,7 @@ func (turns committedTurns) Submit(ctx context.Context, request turnexecution.Tu
 // retargetedGitHub observes every Pull Request with another base branch, as
 // GitHub reports a Pull Request whose base a human retargeted.
 type retargetedGitHub struct {
-	coordinator.GitHub
+	githubprovider.GitHub
 	base string
 }
 
@@ -124,23 +125,25 @@ func TestARetriedTurnSubmissionAfterARestartIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	budget := func(config *coordinator.Config) { config.StepBudget = after }
-	retarget := func(config *coordinator.Config) {
-		config.GitHub = retargetedGitHub{GitHub: config.GitHub, base: "release"}
+	budget := func(config *configurabletarget.Composition) { config.Core.StepBudget = after }
+	retarget := func(config *configurabletarget.Composition) {
+		config.Provider.GitHub = retargetedGitHub{GitHub: config.Provider.GitHub, base: "release"}
 	}
 	// V3 carry-over 7: a binary upgrade may change the built-in Role
 	// Policy. The Reviewer's grant loses a tool that the scripted Turn
 	// never calls; the retried submission still requests the grant that
 	// was frozen with the Turn when review was activated.
-	policy := func(config *coordinator.Config) { config.Policies = policiesWithout(t, role.Reviewer, "list_ci_runs") }
-	for name, restart := range map[string]func(*coordinator.Config){
+	policy := func(config *configurabletarget.Composition) {
+		config.Core.Policies = policiesWithout(t, role.Reviewer, "list_ci_runs")
+	}
+	for name, restart := range map[string]func(*configurabletarget.Composition){
 		"another operator step budget": budget,
 		"a retargeted Change Proposal": retarget,
-		"both":                         func(config *coordinator.Config) { budget(config); retarget(config) },
+		"both":                         func(config *configurabletarget.Composition) { budget(config); retarget(config) },
 		"another Role Policy":          policy,
 	} {
 		t.Run(name, func(t *testing.T) {
-			retriedTurnSubmission(t, func(config *coordinator.Config) { config.StepBudget = before }, restart)
+			retriedTurnSubmission(t, func(config *configurabletarget.Composition) { config.Core.StepBudget = before }, restart)
 		})
 	}
 }
@@ -168,7 +171,7 @@ func policiesWithout(t *testing.T, id role.ID, tool string) role.PolicyCatalog {
 	return catalog
 }
 
-func retriedTurnSubmission(t *testing.T, configure, restart func(*coordinator.Config)) {
+func retriedTurnSubmission(t *testing.T, configure, restart func(*configurabletarget.Composition)) {
 	repositories := repositorymemory.New()
 	crashing := &crashingWorkItems{WorkItems: repositories.WorkItems}
 	repositories.WorkItems = crashing
@@ -190,7 +193,7 @@ func retriedTurnSubmission(t *testing.T, configure, restart func(*coordinator.Co
 	var hookErr error
 	run.Script(baseline.Reviewer,
 		scriptedagent.Hook(func(ctx context.Context) error {
-			hookErr = composed.restart(func(config *coordinator.Config) { configure(config); restart(config) })
+			hookErr = composed.restart(func(config *configurabletarget.Composition) { configure(config); restart(config) })
 			if hookErr != nil {
 				return hookErr
 			}
@@ -242,7 +245,7 @@ func retriedTurnSubmission(t *testing.T, configure, restart func(*coordinator.Co
 // identity at the Work Item's Change Proposal number, as GitHub would after
 // the Change Proposal was replaced.
 type replacedGitHub struct {
-	coordinator.GitHub
+	githubprovider.GitHub
 	replaced *atomic.Bool
 }
 
@@ -262,8 +265,8 @@ func TestAReplacedChangeProposalIsRefused(t *testing.T) {
 	t.Run("when the review Turn is requested", func(t *testing.T) {
 		replaced := &atomic.Bool{}
 		replaced.Store(true)
-		composed := &composition{configure: func(config *coordinator.Config) {
-			config.GitHub = replacedGitHub{GitHub: config.GitHub, replaced: replaced}
+		composed := &composition{configure: func(config *configurabletarget.Composition) {
+			config.Provider.GitHub = replacedGitHub{GitHub: config.Provider.GitHub, replaced: replaced}
 		}}
 		run, maintainer, issue := composedRun(t, composed, workflowFile(reviewWorkflow))
 		scriptProposal(run)
@@ -278,8 +281,8 @@ func TestAReplacedChangeProposalIsRefused(t *testing.T) {
 	})
 	t.Run("when review_approved is declared", func(t *testing.T) {
 		replaced := &atomic.Bool{}
-		composed := &composition{configure: func(config *coordinator.Config) {
-			config.GitHub = replacedGitHub{GitHub: config.GitHub, replaced: replaced}
+		composed := &composition{configure: func(config *configurabletarget.Composition) {
+			config.Provider.GitHub = replacedGitHub{GitHub: config.Provider.GitHub, replaced: replaced}
 		}}
 		run, maintainer, issue := composedRun(t, composed, workflowFile(reviewWorkflow))
 		scriptProposal(run)

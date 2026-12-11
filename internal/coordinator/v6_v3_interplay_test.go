@@ -51,7 +51,7 @@ func TestAHandoffClosesTheOpenWaitOfItsActivation(t *testing.T) {
 		ID: activation.ID + ":queued:0", Attempt: 1, Activation: activation.ID,
 		Kind: "github_label_add", Value: label, State: repository.EffectPending, Tries: 7,
 	})
-	if _, err := h.config.Repositories.WorkItems.Save(ctx, item); err != nil {
+	if _, err := h.config.Core.Repositories.WorkItems.Save(ctx, item); err != nil {
 		t.Fatalf("queue the effect behind the wait: %v", err)
 	}
 	h.github.InjectFault(fakegithub.Fault{
@@ -64,7 +64,7 @@ func TestAHandoffClosesTheOpenWaitOfItsActivation(t *testing.T) {
 			t.Fatalf("ProcessEffects() error = %v", err)
 		}
 	}
-	stored, err := h.config.Repositories.WorkItems.Get(ctx, item.ID)
+	stored, err := h.config.Core.Repositories.WorkItems.Get(ctx, item.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestAHandoffClosesTheOpenWaitOfItsActivation(t *testing.T) {
 		t.Errorf("Issue labels = %q, want %s and no %s", labels, githubsettings.DefaultHumanHandoffLabel, githubsettings.WaitingLabel)
 	}
 
-	receipt, err := h.config.Repositories.Collaboration.AdmitHumanInput(ctx, collaboration.HumanInput{
+	receipt, err := h.config.Core.Repositories.Collaboration.AdmitHumanInput(ctx, collaboration.HumanInput{
 		WorkItemID: item.ID, Command: collaboration.Command{Kind: "answer", Target: "R1", Body: "Use English."}, At: time.Now(),
 		Actor: collaboration.Actor{ID: "alice", Name: "alice"}, Source: collaboration.Source{Channel: "github_issue_comment", ID: "4101"},
 	})
@@ -92,11 +92,11 @@ func TestAHandoffClosesTheOpenWaitOfItsActivation(t *testing.T) {
 		t.Errorf("AdmitHumanInput() during Human Handoff = %+v, %v, want the zero Receipt", receipt, err)
 	}
 
-	items := &answeredWorkItems{WorkItems: h.config.Repositories.WorkItems, answered: item.ID}
+	items := &answeredWorkItems{WorkItems: h.config.Core.Repositories.WorkItems, answered: item.ID}
 	config := h.config
-	config.Repositories.WorkItems = items
-	config.Repositories.Collaboration = pendingCollaboration{Collaboration: h.config.Repositories.Collaboration, workItem: item.ID, participant: activation.Participant}
-	worker, err := coordinator.New(config)
+	config.Core.Repositories.WorkItems = items
+	config.Core.Repositories.Collaboration = pendingCollaboration{Collaboration: h.config.Core.Repositories.Collaboration, workItem: item.ID, participant: activation.Participant}
+	worker, err := compose(config)
 	if err != nil {
 		t.Fatal(err)
 	}

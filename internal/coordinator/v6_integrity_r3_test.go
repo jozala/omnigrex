@@ -62,14 +62,14 @@ func newBackoff(t *testing.T, h *harness, answered *[]string, failing map[string
 	now := time.Now()
 	reads := &atomic.Int64{}
 	config := h.config
-	config.Now = func() time.Time { return now }
-	config.Repositories.WorkItems = answeredPage{WorkItems: h.config.Repositories.WorkItems, answered: answered}
+	config.Core.Now = func() time.Time { return now }
+	config.Core.Repositories.WorkItems = answeredPage{WorkItems: h.config.Core.Repositories.WorkItems, answered: answered}
 	participant := ""
 	if healthy.ID != "" {
 		participant = healthy.Attempts[0].Activations[0].Participant
 	}
-	config.Repositories.Collaboration = backedOffCollaboration{Collaboration: h.config.Repositories.Collaboration, failing: failing, answered: healthy.ID, participant: participant, reads: reads}
-	worker, err := coordinator.New(config)
+	config.Core.Repositories.Collaboration = backedOffCollaboration{Collaboration: h.config.Core.Repositories.Collaboration, failing: failing, answered: healthy.ID, participant: participant, reads: reads}
+	worker, err := compose(config)
 	if err != nil {
 		t.Fatal(err)
 	}

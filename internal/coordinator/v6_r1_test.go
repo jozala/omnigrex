@@ -52,7 +52,7 @@ func (h *harness) waitingWorkItem() (repository.WorkItem, turnexecution.TurnRequ
 		h.t.Fatal(err)
 	}
 	ctx := context.Background()
-	items := h.config.Repositories.WorkItems
+	items := h.config.Core.Repositories.WorkItems
 	item, err := items.Get(ctx, turn.WorkItem)
 	if err != nil {
 		h.t.Fatal(err)
@@ -111,11 +111,11 @@ func TestReconcileFindsANeedsInputDeclarationAfterItsWaitBegan(t *testing.T) {
 	// The Turn asked: its round is published, as request_clarification
 	// leaves it.
 	ctx := context.Background()
-	round, err := h.config.Repositories.Collaboration.Request(ctx, ledger, turn.workItem, "operation-ask", []collaboration.Question{{ID: "question-1", Body: "Which greeting?"}}, nil)
+	round, err := h.config.Core.Repositories.Collaboration.Request(ctx, ledger, turn.workItem, "operation-ask", []collaboration.Question{{ID: "question-1", Body: "Which greeting?"}}, nil)
 	if err != nil {
 		t.Fatalf("Request() error = %v", err)
 	}
-	if err := h.config.Repositories.Collaboration.ConfirmPublication(ctx, turn.workItem, round.ID, collaboration.Source{Channel: "github_issue_comment", ID: "4001"}); err != nil {
+	if err := h.config.Core.Repositories.Collaboration.ConfirmPublication(ctx, turn.workItem, round.ID, collaboration.Source{Channel: "github_issue_comment", ID: "4001"}); err != nil {
 		t.Fatalf("ConfirmPublication() error = %v", err)
 	}
 	if text, failed := turn.call(t, completestage.ToolName, "declare-wait", map[string]any{"outcome": "needs_input", "summary": "Which greeting?"}); failed {
@@ -229,7 +229,7 @@ func (collaborations pendingCollaboration) Get(ctx context.Context, workItem str
 func TestTheEffectWorkerResumesOnlyAnActiveAttempt(t *testing.T) {
 	h := newHarness(t)
 	item, _ := h.waitingWorkItem()
-	items := &answeredWorkItems{WorkItems: h.config.Repositories.WorkItems, answered: item.ID, view: func(item repository.WorkItem) repository.WorkItem {
+	items := &answeredWorkItems{WorkItems: h.config.Core.Repositories.WorkItems, answered: item.ID, view: func(item repository.WorkItem) repository.WorkItem {
 		item = item.Clone()
 		for index := range item.Attempts {
 			item.Attempts[index].State = repository.AttemptCompleted
@@ -237,9 +237,9 @@ func TestTheEffectWorkerResumesOnlyAnActiveAttempt(t *testing.T) {
 		return item
 	}}
 	config := h.config
-	config.Repositories.WorkItems = items
-	config.Repositories.Collaboration = pendingCollaboration{Collaboration: h.config.Repositories.Collaboration, workItem: item.ID, participant: item.Attempts[0].Activations[0].Participant}
-	worker, err := coordinator.New(config)
+	config.Core.Repositories.WorkItems = items
+	config.Core.Repositories.Collaboration = pendingCollaboration{Collaboration: h.config.Core.Repositories.Collaboration, workItem: item.ID, participant: item.Attempts[0].Activations[0].Participant}
+	worker, err := compose(config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestTheEffectWorkerResumesOnlyAnActiveAttempt(t *testing.T) {
 	if saves := items.savesOfAnswered(); saves != 0 {
 		t.Errorf("Work Item saves = %d, want none: a COMPLETED Attempt's activation is never continued", saves)
 	}
-	stored, err := h.config.Repositories.WorkItems.Get(context.Background(), item.ID)
+	stored, err := h.config.Core.Repositories.WorkItems.Get(context.Background(), item.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,7 @@ func TestAFailingResumptionDoesNotStarveOtherWorkItemsEffects(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	item, err := h.config.Repositories.WorkItems.Get(ctx, other.WorkItem)
+	item, err := h.config.Core.Repositories.WorkItems.Get(ctx, other.WorkItem)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,14 +287,14 @@ func TestAFailingResumptionDoesNotStarveOtherWorkItemsEffects(t *testing.T) {
 		ID: other.Activation + ":fairness:0", Attempt: 1, Activation: other.Activation,
 		Kind: "github_label_add", Value: label, State: repository.EffectPending,
 	})
-	if _, err := h.config.Repositories.WorkItems.Save(ctx, item); err != nil {
+	if _, err := h.config.Core.Repositories.WorkItems.Save(ctx, item); err != nil {
 		t.Fatalf("queue the label effect: %v", err)
 	}
 
 	config := h.config
-	config.Repositories.WorkItems = &answeredWorkItems{WorkItems: h.config.Repositories.WorkItems, answered: waiting.ID}
-	config.Repositories.Collaboration = pendingCollaboration{Collaboration: h.config.Repositories.Collaboration, workItem: waiting.ID, unreadable: true}
-	worker, err := coordinator.New(config)
+	config.Core.Repositories.WorkItems = &answeredWorkItems{WorkItems: h.config.Core.Repositories.WorkItems, answered: waiting.ID}
+	config.Core.Repositories.Collaboration = pendingCollaboration{Collaboration: h.config.Core.Repositories.Collaboration, workItem: waiting.ID, unreadable: true}
+	worker, err := compose(config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,7 @@ func TestAFailingResumptionDoesNotStarveOtherWorkItemsEffects(t *testing.T) {
 		}
 	}
 
-	stored, err := h.config.Repositories.WorkItems.Get(ctx, other.WorkItem)
+	stored, err := h.config.Core.Repositories.WorkItems.Get(ctx, other.WorkItem)
 	if err != nil {
 		t.Fatal(err)
 	}

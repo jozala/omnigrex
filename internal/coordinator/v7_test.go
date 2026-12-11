@@ -95,12 +95,12 @@ type retryHarness struct {
 func newRetryHarness(t *testing.T, limit int) *retryHarness {
 	t.Helper()
 	h := &retryHarness{harness: newHarness(t), results: &queuedResults{}}
-	h.items = &createdWorkItems{WorkItems: h.config.Repositories.WorkItems}
+	h.items = &createdWorkItems{WorkItems: h.config.Core.Repositories.WorkItems}
 	config := h.config
-	config.Repositories.WorkItems, config.Results = h.items, h.results
-	config.InfrastructureRetryLimit = limit
+	config.Core.Repositories.WorkItems, config.Core.Results = h.items, h.results
+	config.Core.InfrastructureRetryLimit = limit
 	var err error
-	if h.coordinator, err = coordinator.New(config); err != nil {
+	if err = h.recompose(config); err != nil {
 		t.Fatal(err)
 	}
 	return h

@@ -11,20 +11,21 @@ package coordinator_test
 import (
 	"testing"
 
-	"github.com/jozala/omnigrex/internal/coordinator"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 )
 
-// T-C4 (red): New rejects a Config without either App login.
+// T-C4 (red): New rejects a Config without either App login; since F2e-2
+// the App logins are the GitHub provider's (githubprovider.New).
 func TestTheOmnigrexAppLoginsAreRequired(t *testing.T) {
 	h := newHarness(t)
 	config := h.config
-	config.DeveloperLogin = nil
-	if _, err := coordinator.New(config); err == nil {
-		t.Error("New() accepted a configuration without the Developer App's login")
+	config.Provider.DeveloperLogin = nil
+	if _, err := githubprovider.New(config.Provider); err == nil {
+		t.Error("githubprovider.New() accepted a configuration without the Developer App's login")
 	}
 	config = h.config
-	config.ReviewerLogin = nil
-	if _, err := coordinator.New(config); err == nil {
-		t.Error("New() accepted a configuration without the Reviewer App's login")
+	config.Provider.ReviewerLogin = nil
+	if _, err := githubprovider.New(config.Provider); err == nil {
+		t.Error("githubprovider.New() accepted a configuration without the Reviewer App's login")
 	}
 }

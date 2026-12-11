@@ -29,9 +29,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
@@ -48,7 +48,7 @@ var developingSkeleton = strings.Replace(walkingSkeleton, "    profile: develope
 // hookedGitHub runs added after every Issue label addition that reached
 // GitHub, with the labels it added and its error.
 type hookedGitHub struct {
-	coordinator.GitHub
+	githubprovider.GitHub
 
 	mutex sync.Mutex
 	added func(labels []string, err error)
@@ -109,14 +109,14 @@ func newProjectionHarness(t *testing.T) *projectionHarness {
 		t.Fatal(err)
 	}
 	h.issue = h.openIssue()
-	h.items = &createdWorkItems{WorkItems: h.config.Repositories.WorkItems}
-	h.github = &hookedGitHub{GitHub: h.config.GitHub}
+	h.items = &createdWorkItems{WorkItems: h.config.Core.Repositories.WorkItems}
+	h.github = &hookedGitHub{GitHub: h.config.Provider.GitHub}
 	h.submitted = &labelsAtSubmission{fakeTurns: h.turns, labels: h.issueLabels}
 	config := h.config
-	config.Repositories.WorkItems, config.GitHub, config.Now = h.items, h.github, h.clock.now
-	config.Turns, config.Results = h.submitted, h.results
+	config.Core.Repositories.WorkItems, config.Provider.GitHub, config.Core.Now = h.items, h.github, h.clock.now
+	config.Core.Turns, config.Core.Results = h.submitted, h.results
 	var err error
-	if h.coordinator, err = coordinator.New(config); err != nil {
+	if err = h.recompose(config); err != nil {
 		t.Fatal(err)
 	}
 	return h

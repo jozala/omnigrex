@@ -9,6 +9,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/coordinator/completestage"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 )
 
 // branchProposals are the Pull Requests of a Work Item's branch
@@ -28,13 +29,13 @@ type branchProposals struct {
 
 // branchProposals reads the Pull Requests of the Work Item's branch (Q20,
 // V5 r2 E5, r3 F2, N3).
-func (coordinator *Coordinator) branchProposals(ctx context.Context, credential string, repository Repository, issue int64, workItem string) (branchProposals, error) {
-	developer, err := coordinator.developerLogin(ctx)
+func (coordinator *Coordinator) branchProposals(ctx context.Context, credential string, repository githubprovider.Repository, issue int64, workItem string) (branchProposals, error) {
+	developer, err := coordinator.reads.DeveloperLogin(ctx)
 	if err != nil {
 		return branchProposals{}, err
 	}
 	branch := branchPrefix + strconv.FormatInt(issue, 10)
-	pullRequests, err := coordinator.config.GitHub.ListPullRequests(ctx, credential, repository.Owner, repository.Name, githubapi.ListPullRequestsRequest{Head: branch})
+	pullRequests, err := coordinator.reads.GitHub.ListPullRequests(ctx, credential, repository.Owner, repository.Name, githubapi.ListPullRequestsRequest{Head: branch})
 	if err != nil {
 		return branchProposals{}, fmt.Errorf("read the Pull Requests of the branch %s: %w", branch, err)
 	}

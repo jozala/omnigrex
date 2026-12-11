@@ -19,10 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 	"github.com/jozala/omnigrex/internal/turnexecution"
@@ -166,7 +166,7 @@ func stepThroughFailures(run *scenario.Run) {
 func TestASecondRetryIsGivenTheInputAlongTheWholeRetryChain(t *testing.T) {
 	failing := &failingLaunches{failAt: 3}
 	composed := &composition{
-		configure:   func(config *coordinator.Config) { config.InfrastructureRetryLimit = 2 },
+		configure:   func(config *configurabletarget.Composition) { config.Core.InfrastructureRetryLimit = 2 },
 		application: failing.wrap,
 	}
 	run, maintainer, issue := composedRun(t, composed, workflowFile(clarifyingWorkflow))
@@ -211,9 +211,9 @@ func TestASecondRetryIsGivenTheInputAlongTheWholeRetryChain(t *testing.T) {
 func TestAClosureAfterATriedSubmissionStillSchedulesTheRetention(t *testing.T) {
 	retention, logged := &modelledRetention{}, &recordedLog{}
 	composed := &composition{
-		configure: func(config *coordinator.Config) {
-			config.Retention = retention
-			config.Logger = slog.New(slog.NewTextHandler(logged, nil))
+		configure: func(config *configurabletarget.Composition) {
+			config.Core.Retention = retention
+			config.Core.Logger = slog.New(slog.NewTextHandler(logged, nil))
 		},
 		turns: func(inner turnexecution.TurnRequests) turnexecution.TurnRequests {
 			return failingSubmissions{TurnRequests: inner}

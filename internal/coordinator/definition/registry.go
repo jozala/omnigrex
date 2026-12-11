@@ -2,6 +2,7 @@ package definition
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -36,9 +37,18 @@ var (
 // (Q33): its name and the outcome kinds whose evidence contract it can
 // verify. A Definition with an outcome of a kind whose evidence the Work
 // Item's provider cannot verify fails validation.
+//
+// Configure, if set, validates the provider's own configuration of the
+// repository at the commit of a loaded Set, and the Set against it, such as
+// the GitHub provider's settings file and the labels it reserves
+// (Loader.Configured). It returns the configuration the Set keeps
+// (Set.Configuration). A configuration that is invalid at that commit is a
+// *ConfigurationError, which fails like an invalid Definition (Q7); any
+// other error is a read that a later attempt may get past.
 type Provider struct {
-	Name     string
-	Evidence []string
+	Name      string
+	Evidence  []string
+	Configure func(ctx context.Context, source Source, credential, owner, repository string, set Set) (any, error)
 }
 
 // StageKind is a Stage kind that a provider registers (RegisterStageKind).
@@ -290,4 +300,32 @@ func register[T any](registry map[string]T, name string, kind T) {
 		panic(fmt.Sprintf("definition: kind %s is registered twice", name))
 	}
 	registry[name] = kind
+}
+
+// ConfigurationError is a provider's configuration of the repository that is
+// invalid at the commit of a Set (Loader.Configured), such as a settings
+// file that does not parse, or labels a Definition names that the
+// configuration reserves. Its message is the provider's reason, which
+// names the configuration file or the conflict rather than a Definition. It
+// is ErrInvalidDefinition, since no Workflow of the commit can start (Q7).
+type ConfigurationError struct{ Reason error }
+
+func (invalid *ConfigurationError) Error() string { return invalid.Reason.Error() }
+
+func (invalid *ConfigurationError) Unwrap() error { return invalid.Reason }
+
+// Is makes a ConfigurationError an ErrInvalidDefinition.
+func (invalid *ConfigurationError) Is(target error) bool { return target == ErrInvalidDefinition }
+
+// LoadFailure is the reason a load or configuration that failed with
+// ErrInvalidDefinition or ErrInvalidCommitSHA reports for the default
+// branch: the provider's own
+// reason for an invalid configuration, and that the Workflow Definitions
+// do not load otherwise.
+func LoadFailure(err error) string {
+	var invalid *ConfigurationError
+	if errors.As(err, &invalid) {
+		return invalid.Error()
+	}
+	return "the Workflow Definitions of the default branch do not load: " + err.Error()
 }

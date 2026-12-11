@@ -3,18 +3,19 @@ package main
 // Phase-two V2 review fix round 2, guard J2: the composition gives the
 // configurable coordinator each Omnigrex App's own bot login. The test runs
 // configureGitHub over two App keys and a GitHub that answers GET /app for
-// the App whose key signed the JWT, and composes the coordinator's App
-// logins from the configured GitHub services.
+// the App whose key signed the JWT, and composes the App logins from the
+// configured GitHub services. Since F2e-2 the App logins are the GitHub
+// provider's, which the coordinator is composed with (plan section 3.14).
 //
 // Expected API, written before it exists:
 //
 //	// withAppLogins returns config with the bot logins of the Omnigrex Apps
-//	// that the configurable coordinator takes: Apps, both Apps' logins,
+//	// that the GitHub provider takes: Apps, both Apps' logins,
 //	// DeveloperLogin, the Developer App's, and ReviewerLogin, the Reviewer
 //	// App's, each resolved from that App's own identity.
-//	func (github *configuredGitHub) withAppLogins(config coordinator.Config) coordinator.Config
+//	func (github *configuredGitHub) withAppLogins(config githubprovider.Config) githubprovider.Config
 //
-// run composes the coordinator's Config through it, so the guard covers the
+// run composes the provider's Config through it, so the guard covers the
 // production wiring: a swapped Developer and Reviewer login, swapped App
 // signers, or an App missing from Apps fails it.
 
@@ -39,7 +40,7 @@ import (
 	"testing"
 
 	"github.com/jozala/omnigrex/internal/config"
-	"github.com/jozala/omnigrex/internal/coordinator"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 )
 
 // authenticatingGitHub answers GET /app for the App whose registered key
@@ -131,7 +132,7 @@ func TestTheCoordinatorTakesEachAppsOwnLogin(t *testing.T) {
 		t.Fatalf("configureGitHub() error = %v", err)
 	}
 
-	composed := services.withAppLogins(coordinator.Config{})
+	composed := services.withAppLogins(githubprovider.Config{})
 	if composed.Apps == nil || composed.DeveloperLogin == nil || composed.ReviewerLogin == nil {
 		t.Fatalf("composed App logins = Apps %t, DeveloperLogin %t, ReviewerLogin %t, want all three",
 			composed.Apps != nil, composed.DeveloperLogin != nil, composed.ReviewerLogin != nil)

@@ -9,8 +9,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jozala/omnigrex/internal/coordinator"
+
 	"github.com/jozala/omnigrex/internal/github/webhook"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/uuidtext"
 )
 
@@ -24,11 +25,11 @@ const (
 
 // WebhookInbox is the PostgreSQL binding of webhook intake: the Handler's
 // durable insert boundary, the Processor's inbox, and the deliveries the
-// configurable coordinator completes.
+// GitHub provider's intake completes for the configurable coordinator.
 type WebhookInbox interface {
 	webhook.DeliveryInbox
 	webhook.Inbox
-	coordinator.Deliveries
+	githubprovider.Deliveries
 }
 
 // WebhookInbox binds webhook intake to the durable delivery inbox.
@@ -153,7 +154,7 @@ func (inbox webhookInbox) CompleteIgnored(ctx context.Context, deliveryID, claim
 	return inbox.complete(ctx, deliveryID, claimToken, "IGNORED", "complete ignored webhook delivery")
 }
 
-// CompleteDelivery implements coordinator.Deliveries: it completes a claimed
+// CompleteDelivery implements githubprovider.Deliveries: it completes a claimed
 // delivery whose event the coordinator applied.
 func (inbox webhookInbox) CompleteDelivery(ctx context.Context, deliveryID, claimToken string) error {
 	return inbox.complete(ctx, deliveryID, claimToken, "PROCESSED", "complete processed webhook delivery")

@@ -128,13 +128,13 @@ func (ports unusedPorts) ClaimResult(context.Context, turnexecution.ResultRoute,
 	return nil, false, errUnusedPort
 }
 
-// drainOption changes the configuration of a drain.
-type drainOption func(*coordinator.Config)
+// drainOption changes the composition of a drain.
+type drainOption func(*configurabletarget.Composition)
 
 // failingCredential makes the drain fail to acquire the Developer App
 // credential.
-func failingCredential(config *coordinator.Config) {
-	config.Credential = func(context.Context, string, string) (string, error) {
+func failingCredential(config *configurabletarget.Composition) {
+	config.Provider.Credential = func(context.Context, string, string) (string, error) {
 		return "", errors.New("the installation token could not be minted")
 	}
 }
@@ -166,27 +166,22 @@ func newDrain(t *testing.T, run *scenario.Run, repositories repository.Repositor
 		t.Fatal(err)
 	}
 	ports := unusedPorts{t: t}
-	config := coordinator.Config{
-		Repositories: repositories, Policies: catalog, Roles: role.BuiltinCatalog(), GitHub: github,
-		Credential: func(ctx context.Context, _, _ string) (string, error) { return credential(ctx, scenario.DeveloperApp) },
-		ReviewerCredential: func(ctx context.Context, _, _ string) (string, error) {
-			return credential(ctx, scenario.ReviewerApp)
+	config := configurabletarget.Composition{
+		Provider: configurabletarget.ProviderConfig(github, credential, ports),
+		Core: coordinator.Config{
+			Repositories: repositories, Policies: catalog, Roles: role.BuiltinCatalog(),
+			Sessions: ports, Turns: ports, Results: ports, Route: coordinator.ResultRoute,
+			Gateway: &mcp.Gateway{}, RemoteBase: remote, Now: func() time.Time { return at },
 		},
-		Apps: func(context.Context) ([]string, error) {
-			return []string{scenario.DeveloperApp + "[bot]", scenario.ReviewerApp + "[bot]"}, nil
-		},
-		DeveloperLogin: func(context.Context) (string, error) { return scenario.DeveloperApp + "[bot]", nil },
-		ReviewerLogin:  func(context.Context) (string, error) { return scenario.ReviewerApp + "[bot]", nil },
-		Deliveries:     ports, Sessions: ports, Turns: ports, Results: ports, Route: coordinator.ResultRoute,
-		Gateway: &mcp.Gateway{}, RemoteBase: remote, Now: func() time.Time { return at },
 	}
 	for _, option := range options {
 		option(&config)
 	}
-	drain, err := coordinator.New(config)
+	composed, err := configurabletarget.Compose(config)
 	if err != nil {
 		t.Fatal(err)
 	}
+	drain := composed.Coordinator
 	return drain, github
 }
 

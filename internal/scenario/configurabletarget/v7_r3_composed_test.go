@@ -38,6 +38,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/scenario"
+	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 )
 
@@ -245,9 +246,9 @@ func (log *recordedLog) retentionFailures() []string {
 func modelledRun(t *testing.T, definition string) (*scenario.Run, fakegithub.User, int, *composition, *modelledRetention, *recordedLog) {
 	t.Helper()
 	retention, logged := &modelledRetention{}, &recordedLog{}
-	composed := &composition{configure: func(config *coordinator.Config) {
-		config.Retention = retention
-		config.Logger = slog.New(slog.NewTextHandler(logged, nil))
+	composed := &composition{configure: func(config *configurabletarget.Composition) {
+		config.Core.Retention = retention
+		config.Core.Logger = slog.New(slog.NewTextHandler(logged, nil))
 	}}
 	retention.composed = composed
 	run, maintainer, issue := composedRun(t, composed, workflowFile(definition))

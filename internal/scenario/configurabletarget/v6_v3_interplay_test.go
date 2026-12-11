@@ -43,12 +43,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jozala/omnigrex/internal/coordinator"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
@@ -735,8 +735,8 @@ func TestTheHumanInputFencesApplyToReviewChangesRequested(t *testing.T) {
 // silently.
 func TestAContinuationsFailedSubmissionHandsOffWithoutTheWaitingLabel(t *testing.T) {
 	replaced := &atomic.Bool{}
-	composed := &composition{configure: func(config *coordinator.Config) {
-		config.GitHub = replacedGitHub{GitHub: config.GitHub, replaced: replaced}
+	composed := &composition{configure: func(config *configurabletarget.Composition) {
+		config.Provider.GitHub = replacedGitHub{GitHub: config.Provider.GitHub, replaced: replaced}
 	}}
 	run, maintainer, issue := composedRun(t, composed, workflowFile(clarifyingChain))
 	scriptProposal(run)

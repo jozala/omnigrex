@@ -7,14 +7,13 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/jozala/omnigrex/internal/coordinator/completestage"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
-	"github.com/jozala/omnigrex/internal/github/webhook"
 	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 )
 
@@ -30,28 +29,35 @@ const triggerBinding = definition.EventWorkflowStarted
 
 // branchPrefix starts the head branch of a Work Item's Change Proposal,
 // omnigrex/issue-<number> (Turn.branch).
-const branchPrefix = "omnigrex/issue-"
+const branchPrefix = githubprovider.BranchPrefix
 
-// humanEvent is one normalized event that a human caused on GitHub and that
-// may fire a human trigger of the Work Item's Definition (plan section 3.5)
-// or resume it (Q12). kind is a human trigger kind, triggerResume, or
-// triggerBinding for the binding label of a dormant Work Item (rebind);
-// value is the label, command name, review state, push target, or Workflow;
-// revision is the reviewed commit or the pushed head, which the request
-// carries (Q15).
+// humanEvent is one human trigger of the provider that may fire a human
+// trigger of the Work Item's Definition (plan section 3.5) or resume it
+// (Q12). kind is a human trigger kind, triggerResume, or triggerBinding for
+// the binding label of a dormant Work Item (rebind); value is the label,
+// command name, review state, push target, or Workflow; revision is the
+// reviewed commit or the pushed head, which the request carries (Q15); and
+// permission is the actor's repository role, which the core resolves only
+// once the event matched (permits).
 type humanEvent struct {
 	delivery   string
-	repository Repository
-	actor      webhook.Actor
+	repository githubprovider.Repository
+	permission integration.Permission
 	kind       string
 	value      string
 	revision   string
-	// The Work Item is found by its Issue for a label or a command, by the
-	// Change Proposal's Omnigrex marker for a review, and by the Change
-	// Proposal's head branch for a push.
-	issue       Issue
-	pullRequest *webhook.PullRequest
-	branch      string
+	// workItem is the Work Item the trigger concerns, and issue its Issue:
+	// the provider names it by its Issue for a label, a command, or a push,
+	// and by the Change Proposal's Omnigrex marker for a review, whose Issue
+	// is the Work Item's.
+	workItem string
+	issue    githubprovider.Issue
+	// subject is the trigger's own subject of the Work Item, if it named
+	// one.
+	subject json.RawMessage
+	// proposal is the Change Proposal a review is on, or the branch a push
+	// updated.
+	proposal *githubprovider.ChangeProposalReference
 	// label is the label that a firing consumes: the trigger label or the
 	// resume label, which the Developer App removes once the request is
 	// durable, so that adding it again fires again (Q4).
@@ -66,74 +72,61 @@ func (event humanEvent) trigger() string {
 	return event.kind + ":" + event.value
 }
 
-// decodeHumanEvent reads the human event of a normalized event, if it is
-// one: a label added to an Issue, a trigger command, a submitted review in
-// a trigger state, or a push to a branch. One that lacks the identities a
-// trigger needs can never be applied and is an error.
-func decodeHumanEvent(event webhook.NormalizedEvent) (humanEvent, bool, error) {
+// permits reports whether the actor's repository role is at least minimum,
+// which it resolves.
+func (event humanEvent) permits(ctx context.Context, minimum string) (bool, error) {
+	level, err := event.permission.Resolve(ctx)
+	if err != nil {
+		return false, fmt.Errorf("check the repository role of the actor of delivery %s: %w", event.delivery, err)
+	}
+	return githubapi.RoleAtLeast(level, minimum), nil
+}
+
+// humanOf reads the human event of a human trigger.
+func humanOf(trigger integration.Trigger) (humanEvent, error) {
 	human := humanEvent{
-		delivery:   event.DeliveryID,
-		repository: Repository{ID: event.Repository.ID, Owner: event.Repository.Owner, Name: event.Repository.Name},
+		delivery: trigger.Delivery, permission: trigger.Permission, kind: trigger.Kind, value: trigger.Value, revision: trigger.Revision,
+		workItem: trigger.WorkItem.ID, label: trigger.Label,
 	}
-	if event.Sender != nil {
-		human.actor = *event.Sender
+	if human.kind == integration.TriggerResume {
+		human.kind = triggerResume
 	}
-	switch {
-	case event.EventName == "issues" && event.Action == "labeled" && event.Label != "":
-		human.kind, human.value, human.label = githubprovider.TriggerLabel, event.Label, event.Label
-		if githubsettings.SameLabel(event.Label, githubsettings.ResumeLabel) {
-			human.kind, human.value = triggerResume, ""
+	if len(trigger.ChangeProposal) != 0 {
+		proposal, err := githubprovider.DecodeChangeProposalReference(trigger.ChangeProposal)
+		if err != nil {
+			return humanEvent{}, err
 		}
-	case event.EventName == "issue_comment" && event.Command != nil:
-		human.kind, human.value = githubprovider.TriggerCommand, event.Command.Name
-	case event.EventName == "pull_request_review" && event.Review != nil && event.PullRequest != nil:
-		if event.Review.State != githubprovider.ReviewStateApproved && event.Review.State != githubprovider.ReviewStateChangesRequested {
-			return humanEvent{}, false, nil
+		human.proposal, human.repository = &proposal, proposal.Repository
+	}
+	if len(trigger.WorkItem.Subject) != 0 {
+		reference, err := subjectOf(trigger)
+		if err != nil {
+			return humanEvent{}, err
 		}
-		human.kind, human.value, human.revision, human.pullRequest = githubprovider.TriggerReview, event.Review.State, event.Review.CommitID, event.PullRequest
-		human.actor = webhook.Actor{}
-		if event.Review.User != nil {
-			human.actor = *event.Review.User
-		}
-	case event.EventName == "push" && event.Push != nil:
-		human.kind, human.value, human.revision, human.branch = githubprovider.TriggerPush, githubprovider.PushChangeProposal, event.Push.After, event.Push.Branch
-	default:
-		return humanEvent{}, false, nil
+		human.repository, human.issue, human.subject = reference.Repository, reference.Issue, trigger.WorkItem.Subject
 	}
-	if event.Issue != nil {
-		human.issue = Issue{ID: event.Issue.ID, Number: event.Issue.Number}
+	if human.workItem == "" || human.repository.ID <= 0 || (human.kind == githubprovider.TriggerReview || human.kind == githubprovider.TriggerPush) && human.proposal == nil {
+		return humanEvent{}, fmt.Errorf("%w: the %s trigger of delivery %s lacks its Work Item, repository, or Change Proposal", integration.ErrInvalidTrigger, trigger.Kind, trigger.Delivery)
 	}
-	if human.actor.ID <= 0 || human.actor.Login == "" || human.repository.ID <= 0 || human.repository.Owner == "" || human.repository.Name == "" ||
-		(human.kind == githubprovider.TriggerLabel || human.kind == triggerResume || human.kind == githubprovider.TriggerCommand) && (human.issue.ID <= 0 || human.issue.Number <= 0) {
-		return humanEvent{}, false, fmt.Errorf("the human event of delivery %s lacks its actor, repository, or Issue identity", event.DeliveryID)
-	}
-	return human, true, nil
+	return human, nil
 }
 
 // applyHuman applies a human event (plan sections 3.5, 3.9, and 3.10): an
-// event that no GitHub User caused, that one of Omnigrex's Apps caused
-// (Q16), or that fires no trigger of the Work Item has no effect at all. A
+// event that fires no trigger of the Work Item has no effect at all. A
 // trigger fires only for an actor whose repository role is at least its
-// actor policy, and the resume label only for one with write or above.
+// actor policy, and the resume label only for one with write or above. The
+// provider delivers the event only once the core told it that the event
+// concerns a Work Item (Concerns), so that an event on a subject without a
+// Work Item costs no GitHub read, and the core resolves the actor's role
+// only once the event matched (fire), so that one that matches no trigger
+// reads none (V5 r1 nit). The Developer App's credential is the delivery's
+// (DeliveryCredential), which the provider resolves once for all of it.
 func (coordinator *Coordinator) applyHuman(ctx context.Context, event humanEvent) error {
-	if event.actor.Type != "User" {
-		return nil
-	}
-	// The credential and the App list are read only for an event that
-	// concerns a Work Item (V5 r1 nit).
-	var credential string
-	resolve := func() (string, error) {
-		if credential != "" {
-			return credential, nil
-		}
-		resolved, err := coordinator.credential(ctx, event.repository)
-		credential = resolved
-		return resolved, err
-	}
-	id, found, err := coordinator.humanWorkItem(ctx, resolve, event)
+	id, found, err := coordinator.humanWorkItem(ctx, event)
 	if err != nil || !found {
 		return err
 	}
+	var credential string
 	for attempt := range staleRetries {
 		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, id)
 		if errors.Is(err, repository.ErrNotFound) {
@@ -142,24 +135,17 @@ func (coordinator *Coordinator) applyHuman(ctx context.Context, event humanEvent
 		if err != nil {
 			return fmt.Errorf("read Work Item %s: %w", id, err)
 		}
-		if attempt == 0 {
-			apps, err := coordinator.apps(ctx)
-			if err != nil {
-				return err
-			}
-			if slices.ContainsFunc(apps, func(app string) bool { return strings.EqualFold(app, event.actor.Login) }) {
-				return nil
-			}
-			if _, err := resolve(); err != nil {
-				return err
-			}
-		}
 		if event.issue.ID == 0 {
-			reference, err := decodeSubject(item.Subject)
+			reference, err := githubprovider.DecodeSubject(item.Subject)
 			if err != nil {
 				return err
 			}
 			event.issue = reference.Issue
+		}
+		if attempt == 0 {
+			if credential, err = coordinator.reads.DeliveryCredential(ctx, event.delivery, event.repository); err != nil {
+				return err
+			}
 		}
 		outcome, err := coordinator.fire(ctx, credential, event, item)
 		if errors.Is(err, repository.ErrStale) {
@@ -172,8 +158,13 @@ func (coordinator *Coordinator) applyHuman(ctx context.Context, event humanEvent
 			return nil
 		}
 		if event.label != "" && (outcome != changed || event.kind == triggerResume) {
-			issue := issueOf{coordinator: coordinator, credential: credential, reference: subject{Repository: event.repository, Issue: event.issue}}
-			if err := issue.remove(ctx, event.label); err != nil {
+			// The label is consumed on the Issue as the trigger names it
+			// now, such as in a renamed repository.
+			subject := event.subject
+			if len(subject) == 0 {
+				subject = item.Subject
+			}
+			if err := coordinator.act(ctx, event.delivery, integration.WorkItemReference{ID: item.ID, Subject: subject}, "consume-"+event.delivery, githubprovider.ActionLabelConsume, event.label); err != nil {
 				return fmt.Errorf("consume the label %s: %w", event.label, err)
 			}
 		}
@@ -183,6 +174,61 @@ func (coordinator *Coordinator) applyHuman(ctx context.Context, event humanEvent
 		return nil
 	}
 	return fmt.Errorf("apply the human event of delivery %s: %w", event.delivery, repository.ErrStale)
+}
+
+// match matches a human event that is no resume on its Work Item as
+// stored, before the actor's permission decides it: a review or a push must
+// concern the Work Item's Change Proposal, whose association it returns; an
+// Attempt that is completing starts nothing (Q28, V3 carry-over 2); and the
+// event must match a trigger of the Work Item's Workflow (subscription).
+func (coordinator *Coordinator) match(ctx context.Context, credential string, event humanEvent, item repository.WorkItem) (json.RawMessage, subscribed, bool, error) {
+	associated, concerns, err := coordinator.concernsChangeProposal(ctx, credential, item, event)
+	if err != nil {
+		return nil, subscribed{}, false, err
+	}
+	if !concerns {
+		coordinator.config.Logger.DebugContext(ctx, "a review or push that does not concern the Work Item's Change Proposal fires no trigger",
+			"work_item", item.ID, "trigger", event.trigger(), "delivery", event.delivery)
+		return nil, subscribed{}, false, nil
+	}
+	item.ChangeProposal = associated
+	if latest := item.Attempts[len(item.Attempts)-1]; latest.State == repository.AttemptActive && completing(item, latest.Number) {
+		return nil, subscribed{}, false, nil
+	}
+	subscription, found, err := coordinator.subscription(ctx, credential, item, event.kind, event.value)
+	if err != nil || !found {
+		return nil, subscribed{}, false, err
+	}
+	return associated, subscription, true, nil
+}
+
+// Concerns implements integration.Core: whether a human trigger concerns
+// one of the core's Work Items, decided from the core's own records alone,
+// so that the provider reads nothing more for an occurrence on a subject
+// without one (V5 r1 nit).
+func (coordinator *Coordinator) Concerns(ctx context.Context, trigger integration.Trigger) (bool, error) {
+	_, found, err := coordinator.concerned(ctx, trigger)
+	return found, err
+}
+
+// concerned reads the Work Item a human trigger concerns, if it has one.
+func (coordinator *Coordinator) concerned(ctx context.Context, trigger integration.Trigger) (repository.WorkItem, bool, error) {
+	event, err := humanOf(trigger)
+	if err != nil {
+		return repository.WorkItem{}, false, err
+	}
+	id, found, err := coordinator.humanWorkItem(ctx, event)
+	if err != nil || !found {
+		return repository.WorkItem{}, false, err
+	}
+	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, id)
+	if errors.Is(err, repository.ErrNotFound) {
+		return repository.WorkItem{}, false, nil
+	}
+	if err != nil {
+		return repository.WorkItem{}, false, fmt.Errorf("read Work Item %s: %w", id, err)
+	}
+	return item, true, nil
 }
 
 // fired is what a human event did to its Work Item.
@@ -202,56 +248,32 @@ const (
 	refused
 )
 
-// humanWorkItem finds the Work Item a human event concerns: the one of its
-// Issue for a label or a command; for a review, the one whose Omnigrex
-// marker the Change Proposal carries, if the Pull Request is that Work
-// Item's Change Proposal; for a push, the one of the Issue whose Change
-// Proposal branch it updated.
-func (coordinator *Coordinator) humanWorkItem(ctx context.Context, credential func() (string, error), event humanEvent) (string, bool, error) {
-	switch event.kind {
-	case githubprovider.TriggerReview:
-		marker := event.pullRequest.WorkflowMarkerID
-		if marker == "" {
-			return "", false, nil
-		}
-		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, marker)
-		if errors.Is(err, repository.ErrNotFound) {
-			return "", false, nil
-		}
-		if err != nil {
-			return "", false, fmt.Errorf("read Work Item %s: %w", marker, err)
-		}
-		reference, err := decodeSubject(item.Subject)
-		if err != nil || reference.Repository.ID != event.repository.ID || event.pullRequest.HeadRef != branchPrefix+strconv.FormatInt(reference.Issue.Number, 10) {
-			return "", false, nil
-		}
-		if len(item.ChangeProposal) != 0 {
-			association, err := completestage.DecodePullRequest(item.ChangeProposal)
-			if err != nil || association.ID != event.pullRequest.ID {
-				return "", false, nil
-			}
-		}
-		return item.ID, true, nil
-	case githubprovider.TriggerPush:
-		number, err := strconv.Atoi(strings.TrimPrefix(event.branch, branchPrefix))
-		if !strings.HasPrefix(event.branch, branchPrefix) || err != nil || number <= 0 || strconv.Itoa(number) != strings.TrimPrefix(event.branch, branchPrefix) {
-			return "", false, nil
-		}
-		token, err := credential()
-		if err != nil {
-			return "", false, err
-		}
-		issue, err := coordinator.config.GitHub.GetIssue(ctx, token, event.repository.Owner, event.repository.Name, number)
-		if notFound(err) {
-			return "", false, nil
-		}
-		if err != nil {
-			return "", false, fmt.Errorf("read Issue #%d of the pushed branch %s: %w", number, event.branch, err)
-		}
-		return workItemID(event.repository, Issue{ID: issue.ID, Number: int64(issue.Number)}), true, nil
-	default:
-		return workItemID(event.repository, event.issue), true, nil
+// humanWorkItem finds the Work Item a human event concerns: the one the
+// provider names for a label, a command, or a push; for a review, the one
+// whose Omnigrex marker the Change Proposal carries, if the Pull Request is
+// that Work Item's Change Proposal.
+func (coordinator *Coordinator) humanWorkItem(ctx context.Context, event humanEvent) (string, bool, error) {
+	if event.kind != githubprovider.TriggerReview {
+		return event.workItem, true, nil
 	}
+	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, event.workItem)
+	if errors.Is(err, repository.ErrNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("read Work Item %s: %w", event.workItem, err)
+	}
+	reference, err := githubprovider.DecodeSubject(item.Subject)
+	if err != nil || reference.Repository.ID != event.repository.ID || event.proposal.HeadRef != branchPrefix+strconv.FormatInt(reference.Issue.Number, 10) {
+		return "", false, nil
+	}
+	if len(item.ChangeProposal) != 0 {
+		association, err := completestage.DecodePullRequest(item.ChangeProposal)
+		if err != nil || association.ID != event.proposal.ID {
+			return "", false, nil
+		}
+	}
+	return item.ID, true, nil
 }
 
 // fire applies a human event to its Work Item as stored, and saves the
@@ -261,8 +283,7 @@ func (coordinator *Coordinator) humanWorkItem(ctx context.Context, credential fu
 func (coordinator *Coordinator) fire(ctx context.Context, credential string, event humanEvent, item repository.WorkItem) (fired, error) {
 	latest := &item.Attempts[len(item.Attempts)-1]
 	if event.kind == triggerResume {
-		allowed, err := coordinator.actorHas(ctx, credential, event, githubapi.RoleWrite)
-		if err != nil || !allowed {
+		if permitted, err := event.permits(ctx, githubapi.RoleWrite); err != nil || !permitted {
 			return ignored, err
 		}
 		// The resume label resumes only a Work Item in Human Handoff
@@ -274,41 +295,26 @@ func (coordinator *Coordinator) fire(ctx context.Context, credential string, eve
 			return consumed, nil
 		}
 		if item.Closed {
-			return coordinator.refuseClosed(ctx, credential, event, item, "Reopen it, then trigger it again.")
+			return coordinator.refuseClosed(ctx, event, item, "Reopen it, then trigger it again.")
 		}
 		// A Turn that the handoff or the closure stops may still mutate
 		// GitHub until it finishes: no new Attempt starts beside it (V5 r1
 		// D5).
 		if unfinishedTurn(*latest) {
-			return coordinator.refuseAttempt(ctx, credential, event, item, finishingRefusal(*latest, fmt.Sprintf("Add `%s` again once it has finished.", githubsettings.ResumeLabel)))
+			return coordinator.refuseAttempt(ctx, event, item, finishingRefusal(*latest, fmt.Sprintf("Add `%s` again once it has finished.", githubsettings.ResumeLabel)))
 		}
 		return coordinator.newAttempt(ctx, credential, event, item, resumedStage(*latest), nil)
 	}
-	associated, concerns, err := coordinator.concernsChangeProposal(ctx, credential, item, event)
-	if err != nil {
+	associated, subscription, found, err := coordinator.match(ctx, credential, event, item)
+	if err != nil || !found {
 		return ignored, err
-	}
-	if !concerns {
-		coordinator.config.Logger.DebugContext(ctx, "a review or push that does not concern the Work Item's Change Proposal fires no trigger",
-			"work_item", item.ID, "trigger", event.trigger(), "delivery", event.delivery)
-		return ignored, nil
 	}
 	// A trigger on the Pull Request a resume would adopt records it as the
 	// association in the save of its request, so a later dequeue checks
 	// the request's revision against its head (V5 r2, D12 extension).
 	item.ChangeProposal = associated
-	if latest.State == repository.AttemptActive && completing(item, latest.Number) {
-		// The Attempt completes once its ending outcome's actions took
-		// effect (Q28): a trigger then starts nothing (V3 carry-over 2).
-		return ignored, nil
-	}
-	subscription, found, err := coordinator.subscription(ctx, credential, item, event.kind, event.value)
-	if err != nil || !found {
-		return ignored, err
-	}
 	stage, trigger := subscription.stage, subscription.trigger
-	allowed, err := coordinator.actorHas(ctx, credential, event, trigger.Actor)
-	if err != nil || !allowed {
+	if permitted, err := event.permits(ctx, trigger.Actor); err != nil || !permitted {
 		return ignored, err
 	}
 	if queuedRequest(item, event.delivery) {
@@ -323,16 +329,16 @@ func (coordinator *Coordinator) fire(ctx context.Context, credential string, eve
 	if latest.State != repository.AttemptActive {
 		// A closed Issue starts no work (Q12, V7 r2 M6).
 		if item.Closed {
-			return coordinator.refuseClosed(ctx, credential, event, item, "Reopen it, then trigger it again.")
+			return coordinator.refuseClosed(ctx, event, item, "Reopen it, then trigger it again.")
 		}
 		if subscription.refused != "" {
-			return coordinator.refuseAttempt(ctx, credential, event, item, subscription.refused)
+			return coordinator.refuseAttempt(ctx, event, item, subscription.refused)
 		}
 		// A Turn that the handoff or the closure stops may still mutate
 		// GitHub until it finishes: no new Attempt starts beside it (V5 r1
 		// D5, V5 r2 nit).
 		if unfinishedTurn(*latest) {
-			return coordinator.refuseAttempt(ctx, credential, event, item, finishingRefusal(*latest, "Trigger it again once it has finished."))
+			return coordinator.refuseAttempt(ctx, event, item, finishingRefusal(*latest, "Trigger it again once it has finished."))
 		}
 		return coordinator.newAttempt(ctx, credential, event, item, stage.Name(), subscription.set)
 	}
@@ -378,7 +384,7 @@ func (coordinator *Coordinator) concernsChangeProposal(ctx context.Context, cred
 	if event.kind != githubprovider.TriggerReview && event.kind != githubprovider.TriggerPush {
 		return item.ChangeProposal, true, nil
 	}
-	reference, err := decodeSubject(item.Subject)
+	reference, err := githubprovider.DecodeSubject(item.Subject)
 	if err != nil || reference.Repository.ID != event.repository.ID {
 		return nil, false, nil
 	}
@@ -393,22 +399,22 @@ func (coordinator *Coordinator) concernsChangeProposal(ctx context.Context, cred
 		return nil, false, nil
 	}
 	if event.kind == githubprovider.TriggerReview {
-		return associated, event.pullRequest != nil && event.pullRequest.ID == association.ID && event.pullRequest.Number == association.Number, nil
+		return associated, event.proposal.ID == association.ID && event.proposal.Number == association.Number, nil
 	}
 	head := association.HeadRef
 	if head == "" {
 		head = branchPrefix + strconv.FormatInt(reference.Issue.Number, 10)
 	}
-	return associated, event.branch == head, nil
+	return associated, event.proposal.HeadRef == head, nil
 }
 
-// SubscribesTriggerCommand reports whether the Work Item's Workflow
-// subscribes the trigger command name on the Definition that a command
-// would be matched on now (V5 r1 D10), so that the collaboration intake
-// answers any other /omnigrex command as an invalid one (V5 r1 D11). An
-// Attempt that is completing subscribes the commands of its snapshot,
-// though they start nothing.
-func (coordinator *Coordinator) SubscribesTriggerCommand(ctx context.Context, workItemID, name string) (bool, error) {
+// Subscribes implements integration.Core: whether the Work Item's Workflow
+// subscribes the human trigger of kind with value on the Definition that an
+// occurrence would be matched on now (V5 r1 D10), such as a trigger command,
+// so that the provider's collaboration intake answers any other /omnigrex
+// command as an invalid one (V5 r1 D11). An Attempt that is completing
+// subscribes the triggers of its snapshot, though they start nothing.
+func (coordinator *Coordinator) Subscribes(ctx context.Context, workItemID, kind, value string) (bool, error) {
 	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItemID)
 	if errors.Is(err, repository.ErrNotFound) {
 		return false, nil
@@ -416,7 +422,7 @@ func (coordinator *Coordinator) SubscribesTriggerCommand(ctx context.Context, wo
 	if err != nil {
 		return false, fmt.Errorf("read Work Item %s: %w", workItemID, err)
 	}
-	reference, err := decodeSubject(item.Subject)
+	reference, err := githubprovider.DecodeSubject(item.Subject)
 	if err != nil {
 		return false, err
 	}
@@ -424,11 +430,9 @@ func (coordinator *Coordinator) SubscribesTriggerCommand(ctx context.Context, wo
 	if err != nil {
 		return false, err
 	}
-	_, found, err := coordinator.subscription(ctx, credential, item, githubprovider.TriggerCommand, name)
+	_, found, err := coordinator.subscription(ctx, credential, item, kind, value)
 	return found, err
 }
-
-var _ webhook.TriggerCommands = (*Coordinator)(nil)
 
 // subscribed is the Stage and trigger that a human trigger occurrence
 // activates, of the Definition it is matched on.
@@ -464,13 +468,13 @@ func (coordinator *Coordinator) subscription(ctx context.Context, credential str
 		stage, trigger, found := restored.Triggered(kind, value)
 		return subscribed{definition: restored, stage: stage, trigger: trigger}, found, nil
 	}
-	reference, err := decodeSubject(item.Subject)
+	reference, err := githubprovider.DecodeSubject(item.Subject)
 	if err != nil {
 		return subscribed{}, false, err
 	}
 	set, err := coordinator.definitions.Load(ctx, credential, reference.Repository.Owner, reference.Repository.Name)
 	if errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA) {
-		return coordinator.refusedSubscription(ctx, latest, kind, value, "the Workflow Definitions of the default branch do not load: "+err.Error())
+		return coordinator.refusedSubscription(ctx, latest, kind, value, definition.LoadFailure(err))
 	}
 	if err != nil {
 		return subscribed{}, false, fmt.Errorf("load the Workflow Definitions: %w", err)
@@ -518,16 +522,6 @@ func reactivatesFrom(trigger definition.Trigger, state repository.AttemptState) 
 		return trigger.Reactivates.Any()
 	}
 	return false
-}
-
-// actorHas reports whether the event's actor has at least the repository
-// role minimum (Q16).
-func (coordinator *Coordinator) actorHas(ctx context.Context, credential string, event humanEvent, minimum string) (bool, error) {
-	role, err := coordinator.config.GitHub.RepositoryRole(ctx, credential, event.repository.Owner, event.repository.Name, event.actor.Login, event.actor.ID)
-	if err != nil {
-		return false, fmt.Errorf("check the repository role of %s: %w", event.actor.Login, err)
-	}
-	return githubapi.RoleAtLeast(role, minimum), nil
 }
 
 // requested reports whether a trigger occurrence already requested an
@@ -604,7 +598,7 @@ func (coordinator *Coordinator) queueHead(ctx context.Context, item repository.W
 	})) {
 		return "", nil
 	}
-	reference, err := decodeSubject(item.Subject)
+	reference, err := githubprovider.DecodeSubject(item.Subject)
 	if err != nil {
 		return "", err
 	}
@@ -651,7 +645,7 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, credential strin
 	} else {
 		loaded, err := coordinator.definitions.Load(ctx, credential, event.repository.Owner, event.repository.Name)
 		if errors.Is(err, definition.ErrInvalidDefinition) || errors.Is(err, definition.ErrInvalidCommitSHA) {
-			return coordinator.refuseAttempt(ctx, credential, event, item, "the Workflow Definitions of the default branch do not load: "+err.Error())
+			return coordinator.refuseAttempt(ctx, event, item, definition.LoadFailure(err))
 		}
 		if err != nil {
 			return ignored, fmt.Errorf("load the Workflow Definitions: %w", err)
@@ -660,24 +654,26 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, credential strin
 	}
 	loaded, found := set.Definition(item.Workflow)
 	if !found {
-		return coordinator.refuseAttempt(ctx, credential, event, item, fmt.Sprintf("the default branch at %s defines no Workflow `%s` under %s.", set.CommitSHA(), item.Workflow, definition.Directory))
+		return coordinator.refuseAttempt(ctx, event, item, fmt.Sprintf("the default branch at %s defines no Workflow `%s` under %s.", set.CommitSHA(), item.Workflow, definition.Directory))
 	}
 	var stage definition.Stage
 	if stageName == "" {
 		if stage, found = loaded.Activated(definition.EventWorkflowStarted); !found {
-			return coordinator.refuseAttempt(ctx, credential, event, item, fmt.Sprintf("no Stage of Workflow `%s` of the default branch at %s is activated by %s.", item.Workflow, set.CommitSHA(), definition.EventWorkflowStarted))
+			return ignored, fmt.Errorf("the loaded Workflow `%s` has no Stage that %s activates", item.Workflow, definition.EventWorkflowStarted)
 		}
 	} else if stage, found = loaded.Stage(stageName); !found {
-		return coordinator.refuseAttempt(ctx, credential, event, item, fmt.Sprintf("the Workflow `%s` of the default branch at %s has no Stage `%s`.", item.Workflow, set.CommitSHA(), stageName))
+		return coordinator.refuseAttempt(ctx, event, item, fmt.Sprintf("the Workflow `%s` of the default branch at %s has no Stage `%s`.", item.Workflow, set.CommitSHA(), stageName))
 	}
-	settings, err := coordinator.settings(ctx, credential, event.repository, set.CommitSHA())
-	if errors.Is(err, githubsettings.ErrInvalid) {
-		return coordinator.refuseAttempt(ctx, credential, event, item, "the GitHub settings file of the default branch does not load: "+err.Error())
-	} else if err != nil {
+	set, err := coordinator.definitions.Configured(ctx, credential, event.repository.Owner, event.repository.Name, set)
+	if errors.Is(err, definition.ErrInvalidDefinition) {
+		return coordinator.refuseAttempt(ctx, event, item, definition.LoadFailure(err))
+	}
+	if err != nil {
+		return ignored, fmt.Errorf("read the repository configuration: %w", err)
+	}
+	completedLabel, handoffLabel, err := githubprovider.PresentationLabels(set)
+	if err != nil {
 		return ignored, err
-	}
-	if reason, conflict := projectedLabelConflict(set, settings); conflict {
-		return coordinator.refuseAttempt(ctx, credential, event, item, "the Workflow Definitions of the default branch do not load: "+reason)
 	}
 	snapshot, err := loaded.Snapshot(set.CommitSHA())
 	if err != nil {
@@ -690,7 +686,7 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, credential strin
 	if refusal, err := coordinator.newAttemptChangeProposal(ctx, credential, event, &next, stage, set.CommitSHA()); err != nil {
 		return ignored, err
 	} else if refusal.reason != "" {
-		return coordinator.reportRefusal(ctx, credential, item, refusal.operation(event), refusal.reason)
+		return coordinator.reportRefusal(ctx, event.delivery, item, refusal.operation(event), refusal.reason)
 	}
 	// A reactivation by a request whose revision is no longer the Change
 	// Proposal's head starts nothing, as a queued one is dropped at dequeue
@@ -715,14 +711,14 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, credential strin
 			return ignored, err
 		}
 		if evaluated == "" {
-			return coordinator.refuseAttempt(ctx, credential, event, item, fmt.Sprintf("the Work Item has no open Change Proposal whose checks the Stage `%s` would evaluate.", stage.Name()))
+			return coordinator.refuseAttempt(ctx, event, item, fmt.Sprintf("the Work Item has no open Change Proposal whose checks the Stage `%s` would evaluate.", stage.Name()))
 		}
 	}
 	number := len(next.Attempts) + 1
 	next.Dormant = false
 	next.Attempts = append(next.Attempts, repository.Attempt{
 		Number: number, Definition: snapshot.Hash, SourceCommit: snapshot.SourceCommit, State: repository.AttemptActive,
-		CompletedLabel: settings.CompletedLabel, HandoffLabel: settings.HumanHandoffLabel,
+		CompletedLabel: completedLabel, HandoffLabel: handoffLabel,
 	})
 	starting := &engine{item: &next, attempt: number - 1, definition: loaded, stepBudget: coordinator.config.StepBudget, now: coordinator.config.Now()}
 	id := starting.activate(stage, event.trigger(), evaluated)
@@ -762,7 +758,7 @@ const (
 // Item's association, and its number (V5 r2 E5): a new Attempt carries it
 // only while it is open.
 func (coordinator *Coordinator) carriedChangeProposal(ctx context.Context, credential string, item repository.WorkItem) (carriedState, int64, error) {
-	reference, err := decodeSubject(item.Subject)
+	reference, err := githubprovider.DecodeSubject(item.Subject)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -843,7 +839,7 @@ func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, cr
 		}
 	}
 	if len(next.ChangeProposal) == 0 {
-		reference, err := decodeSubject(next.Subject)
+		reference, err := githubprovider.DecodeSubject(next.Subject)
 		if err != nil {
 			return attemptRefusal{}, err
 		}
@@ -863,7 +859,7 @@ func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, cr
 	if len(next.ChangeProposal) != 0 || stage.Kind() == githubprovider.StageKindChecks || !slices.Contains(stage.Inputs(), definition.InputChangeProposal) {
 		return attemptRefusal{}, nil
 	}
-	reference, err := decodeSubject(next.Subject)
+	reference, err := githubprovider.DecodeSubject(next.Subject)
 	if err != nil {
 		return attemptRefusal{}, err
 	}
@@ -883,12 +879,12 @@ func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, cr
 // kind of trigger and Attempt for the reviews and pushes, however many of
 // them arrive (V5 r4 K3). again says how to trigger the work once the Issue
 // is reopened.
-func (coordinator *Coordinator) refuseClosed(ctx context.Context, credential string, event humanEvent, item repository.WorkItem, again string) (fired, error) {
+func (coordinator *Coordinator) refuseClosed(ctx context.Context, event humanEvent, item repository.WorkItem, again string) (fired, error) {
 	refusal := attemptRefusal{reason: "the Issue is closed, and a closed Issue starts no work. " + again}
 	if event.kind == githubprovider.TriggerReview || event.kind == githubprovider.TriggerPush {
 		refusal.once = fmt.Sprintf("issue-closed-%d-%s", len(item.Attempts), event.kind)
 	}
-	return coordinator.reportRefusal(ctx, credential, item, refusal.operation(event), refusal.reason)
+	return coordinator.reportRefusal(ctx, event.delivery, item, refusal.operation(event), refusal.reason)
 }
 
 // finishingRefusal is why no new Attempt starts after latest while a Turn
@@ -912,7 +908,7 @@ func mergedRefusal(number int64) string {
 // that the Developer App opened with the Work Item's Omnigrex marker
 // (branchProposals). It is nil when there is none.
 func (coordinator *Coordinator) adoptChangeProposal(ctx context.Context, credential string, item repository.WorkItem) (json.RawMessage, error) {
-	reference, err := decodeSubject(item.Subject)
+	reference, err := githubprovider.DecodeSubject(item.Subject)
 	if err != nil {
 		return nil, err
 	}
@@ -944,21 +940,16 @@ func participantFor(item *repository.WorkItem, profile string) repository.Partic
 // refuseAttempt consumes the label of an event whose new Attempt cannot
 // start and reports why in one Omnigrex comment on the Issue; both are
 // level-based, so a retried delivery repeats neither.
-func (coordinator *Coordinator) refuseAttempt(ctx context.Context, credential string, event humanEvent, item repository.WorkItem, reason string) (fired, error) {
-	return coordinator.reportRefusal(ctx, credential, item, attemptRefusal{reason: reason}.operation(event), reason)
+func (coordinator *Coordinator) refuseAttempt(ctx context.Context, event humanEvent, item repository.WorkItem, reason string) (fired, error) {
+	return coordinator.reportRefusal(ctx, event.delivery, item, attemptRefusal{reason: reason}.operation(event), reason)
 }
 
 // reportRefusal consumes the label of an event whose new Attempt cannot
 // start and reports why in the Omnigrex comment of operation on the Issue,
 // which is posted once.
-func (coordinator *Coordinator) reportRefusal(ctx context.Context, credential string, item repository.WorkItem, operation, reason string) (fired, error) {
-	reference, err := decodeSubject(item.Subject)
-	if err != nil {
-		return ignored, err
-	}
-	issue := issueOf{coordinator: coordinator, credential: credential, reference: reference}
+func (coordinator *Coordinator) reportRefusal(ctx context.Context, delivery string, item repository.WorkItem, operation, reason string) (fired, error) {
 	body := fmt.Sprintf("Omnigrex did not start a new Attempt of Workflow `%s`: %s", item.Workflow, bounded(reason, maxReportedReason))
-	if err := issue.comment(ctx, item.ID, operation, body); err != nil {
+	if err := coordinator.act(ctx, delivery, integration.WorkItemReference{ID: item.ID, Subject: item.Subject}, operation, githubprovider.ActionComment, body); err != nil {
 		return ignored, fmt.Errorf("report the refused Attempt: %w", err)
 	}
 	return consumed, nil
