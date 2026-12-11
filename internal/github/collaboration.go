@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -62,14 +63,8 @@ const (
 	RoleAdmin    = "admin"
 )
 
-var roleRanks = map[string]int{RoleNone: 0, RoleRead: 1, RoleTriage: 2, RoleWrite: 3, RoleMaintain: 4, RoleAdmin: 5}
-
-// RoleAtLeast reports whether role is the minimum role or above it.
-func RoleAtLeast(role, minimum string) bool {
-	rank, known := roleRanks[role]
-	wanted, valid := roleRanks[minimum]
-	return known && valid && rank >= wanted
-}
+// builtinRoles are GitHub's built-in repository roles and RoleNone.
+var builtinRoles = []string{RoleNone, RoleRead, RoleTriage, RoleWrite, RoleMaintain, RoleAdmin}
 
 // RepositoryRole returns the current repository role of the exact actor:
 // the built-in role GitHub reports as role_name (read, triage, write,
@@ -85,7 +80,7 @@ func (client *APIClient) RepositoryRole(ctx context.Context, credential, owner, 
 	if !found {
 		return RoleNone, nil
 	}
-	if _, builtin := roleRanks[roleName]; builtin {
+	if slices.Contains(builtinRoles, roleName) {
 		return roleName, nil
 	}
 	switch permission {

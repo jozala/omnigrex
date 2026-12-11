@@ -11,13 +11,15 @@
 //
 // The coordinator acts only through its ports: it receives the triggers of
 // its integration provider (integration.Core), asks the provider to run its
-// actions and to present its states (integration.Provider), and uses the
-// Work Item and snapshot repositories, the execution platform's Turn
-// requests and result deliveries, the MCP gateway, and the Agent Session
-// provisioning of the platform binding. Until phase-two slice F2e-3 it still
-// reads GitHub itself through the GitHub provider's read port for the
-// Definitions' content, the checks, the review evidence, and the Turn
-// preparation.
+// actions, to report the triggers it refuses, and to present its states,
+// reads the Work Items' subjects, content, Change Proposals, and branches
+// through it, and has it evaluate the github_checks Stages and observe the
+// review evidence (integration.Provider); and it uses the Work Item and
+// snapshot repositories, the execution platform's Turn requests and result
+// deliveries, the MCP gateway, and the Agent Session provisioning of the
+// platform binding. Until phase-two slice F2e-3b its Turn preparation still
+// reads the Turn launch's credential and default branch through the GitHub
+// provider's interim port.
 package coordinator
 
 import (
@@ -35,7 +37,6 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/gitremote"
 	"github.com/jozala/omnigrex/internal/mcp"
-	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/turnexecution"
@@ -152,9 +153,7 @@ type Config struct {
 
 // Coordinator is the configurable Workflow coordinator.
 type Coordinator struct {
-	config Config
-	// reads is what the core still reads from GitHub itself until F2e-3.
-	reads       *githubprovider.Reads
+	config      Config
 	definitions *definition.Loader
 	profiles    *agentprofile.Loader
 	// resumptions backs off the Work Items whose resumption failed in the
@@ -182,44 +181,24 @@ func New(config Config) (*Coordinator, error) {
 	case config.Retention != nil && config.ParticipantRetention <= 0:
 		return nil, errors.New("coordinator: the Participant retention needs a positive retention duration")
 	}
-	reads, found := config.Provider.Interim().(*githubprovider.Reads)
-	if !found {
-		return nil, errors.New("coordinator: the integration provider is not the GitHub provider, the only one the core reads through until F2e-3")
-	}
 	if config.Logger == nil {
 		config.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	source := contentSource{github: reads.GitHub}
 	return &Coordinator{
 		config:      config,
-		reads:       reads,
-		definitions: definition.NewLoader(source, config.Policies, config.Provider.DefinitionProvider()),
-		profiles:    agentprofile.NewLoader(source, config.Policies, config.PathEnvironmentAllowlist...),
+		definitions: definition.NewLoader(config.Policies, config.Provider.DefinitionProvider()),
+		profiles:    agentprofile.NewLoader(config.Policies, config.PathEnvironmentAllowlist...),
 		resumptions: &resumptionBackoff{failed: map[string]resumptionFailure{}},
 	}, nil
 }
 
-// credential returns the Developer App's credential of a repository.
-func (coordinator *Coordinator) credential(ctx context.Context, repository githubprovider.Repository) (string, error) {
-	return coordinator.reads.Credential(ctx, repository)
+// reads opens the provider's reads of a Work Item's subject, for the
+// trigger of delivery, or for any other work if delivery is "".
+func (coordinator *Coordinator) reads(ctx context.Context, delivery string, workItem integration.WorkItemReference) (integration.Reads, error) {
+	return coordinator.config.Provider.Reads(ctx, delivery, workItem)
 }
 
-// contentSource reads repository content for the Definition and Agent
-// Profile loaders. A directory the commit does not hold is empty.
-type contentSource struct{ github githubprovider.Reader }
-
-func (source contentSource) ResolveDefaultBranchCommit(ctx context.Context, credential, owner, repository string) (string, error) {
-	return source.github.ResolveDefaultBranchCommit(ctx, credential, owner, repository)
-}
-
-func (source contentSource) ListRepositoryDirectoryFiles(ctx context.Context, credential, owner, repository, directory, commitSHA string) ([]string, error) {
-	files, err := source.github.ListRepositoryDirectoryFiles(ctx, credential, owner, repository, directory, commitSHA)
-	if githubprovider.NotFound(err) {
-		return nil, nil
-	}
-	return files, err
-}
-
-func (source contentSource) FetchRepositoryFile(ctx context.Context, credential, owner, repository, path, commitSHA string) ([]byte, error) {
-	return source.github.FetchRepositoryFile(ctx, credential, owner, repository, path, commitSHA)
+// referenceOf is the provider's reference of a stored Work Item.
+func referenceOf(item repository.WorkItem) integration.WorkItemReference {
+	return integration.WorkItemReference{ID: item.ID, Subject: item.Subject}
 }

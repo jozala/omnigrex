@@ -15,8 +15,8 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/completestage"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
-	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
@@ -194,8 +194,8 @@ func (coordinator *Coordinator) restore(ctx context.Context, hash string) (defin
 
 // profile reads an Agent Profile at the exact commit of an Attempt's
 // Definition (Q19).
-func (coordinator *Coordinator) profile(ctx context.Context, credential string, repository githubprovider.Repository, commit, name string) (agentprofile.Profile, role.Policy, error) {
-	profiles, err := coordinator.profiles.Profiles(ctx, credential, repository.Owner, repository.Name, commit)
+func (coordinator *Coordinator) profile(ctx context.Context, content definition.Content, commit, name string) (agentprofile.Profile, role.Policy, error) {
+	profiles, err := coordinator.profiles.Profiles(ctx, content, commit)
 	if err != nil {
 		return agentprofile.Profile{}, role.Policy{}, fmt.Errorf("load the Agent Profiles at %s: %w", commit, err)
 	}
@@ -222,7 +222,7 @@ func (coordinator *Coordinator) profile(ctx context.Context, credential string, 
 // <activation>.<n>, which no activation identity equals, so it never
 // collides with a resubmission of an earlier request, and it requests the
 // grant frozen at the activation's first submission.
-func (coordinator *Coordinator) submit(ctx context.Context, credential string, item repository.WorkItem, effect repository.Effect) error {
+func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Reads, item repository.WorkItem, effect repository.Effect) error {
 	fallback, err := stepbudget.Parse(effect.Value)
 	if err != nil {
 		return fmt.Errorf("effect %s records no step budget fallback: %w", effect.ID, err)
@@ -243,7 +243,7 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 		return fmt.Errorf("work Item %s has no Participant %s", state.item.ID, state.activation.Participant)
 	}
 	participant := state.item.Participants[participantIndex]
-	profile, policy, err := coordinator.profile(ctx, credential, reference.Repository, state.attempt.SourceCommit, participant.Profile)
+	profile, policy, err := coordinator.profile(ctx, reads, state.attempt.SourceCommit, participant.Profile)
 	if err != nil {
 		return err
 	}
@@ -260,11 +260,11 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 			}
 		}
 	}
-	frozen, err := coordinator.freezeGrant(ctx, credential, state.item.ID, state.activation.TurnRequestID, turn, policy.MCPTools)
+	frozen, err := coordinator.freezeGrant(ctx, reads, state.item.ID, state.activation.TurnRequestID, turn, policy.MCPTools)
 	if err != nil {
 		return err
 	}
-	if err := coordinator.turnInputs(ctx, credential, state, frozen, &turn); err != nil {
+	if err := coordinator.turnInputs(ctx, reads, state, frozen, &turn); err != nil {
 		return err
 	}
 	channel, err := identity.IssueChannel(reference.Repository.ID, reference.Issue.ID)
@@ -301,7 +301,7 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 type frozenRequest struct {
 	grant   []string
 	head    string
-	adopted *completestage.PullRequest
+	adopted *githubprovider.PullRequest
 }
 
 // freezeGrant returns what an activation's Turn request froze: the tool
@@ -309,11 +309,10 @@ type frozenRequest struct {
 // Role Policy's tools, which it records first, so that every submission of
 // every Turn request of the activation, its continuations included,
 // requests the grant of its first. With the grant it records the
-// activation's review watermark from the Work Item's associated Change
-// Proposal, if it has one, whatever triggered the activation: the Change
-// Proposal and the greatest ID of a native review of it, so that only a
-// review submitted after the activation started is evidence of its
-// declaration (Q5). With every Turn request's first submission it records
+// provider's evidence state of the Work Item's associated Change Proposal,
+// if it has one, whatever triggered the activation (Reads.EvidenceState),
+// such as its review watermark, so that only a review submitted after the
+// activation started is evidence of its declaration (Q5). With every Turn request's first submission it records
 // the Change Proposal head the request works on (V5 r1 D6): for the
 // activation's first request the revision its request carries, and
 // otherwise the associated Change Proposal's head then, so a continuation
@@ -324,14 +323,14 @@ type frozenRequest struct {
 //
 // A request of a Work Item without an association adopts the one open Pull
 // Request that the Developer App opened from the Work Item's branch with
-// its marker (branchProposals), at its head then, which it freezes as any
+// its marker (Reads.Branch), at its head then, which it freezes as any
 // head, so its scope, its prompt, and open_pr agree (V5 r3 N3, r4 K2). The
 // adopted reference carries the refs of that read, which a declaration that
 // publishes it associates (V5 r4 K1). A retried submission reads the
 // adoption's identity and refs again with the frozen head; if they changed
 // in between, the retry is not the accepted request, and the platform
 // refuses it as a conflict, which hands the Attempt off.
-func (coordinator *Coordinator) freezeGrant(ctx context.Context, credential, workItem, requestID string, turn Turn, tools []string) (frozenRequest, error) {
+func (coordinator *Coordinator) freezeGrant(ctx context.Context, reads integration.Reads, workItem, requestID string, turn Turn, tools []string) (frozenRequest, error) {
 	for range staleRetries {
 		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
 		if err != nil {
@@ -341,20 +340,23 @@ func (coordinator *Coordinator) freezeGrant(ctx context.Context, credential, wor
 		if recorded == nil {
 			return frozenRequest{}, fmt.Errorf("work Item %s has no activation %s: %w", workItem, turn.Activation, repository.ErrNotFound)
 		}
-		var association completestage.PullRequest
+		var association githubprovider.PullRequest
 		if len(item.ChangeProposal) != 0 {
-			if association, err = completestage.DecodePullRequest(item.ChangeProposal); err != nil {
+			if association, err = githubprovider.DecodePullRequest(item.ChangeProposal); err != nil {
 				return frozenRequest{}, err
 			}
 		}
 		if recorded.Capabilities != nil && recorded.HeadRequest == repository.RetriedRequest(requestID) {
 			frozen := frozenRequest{grant: slices.Clone(recorded.Capabilities), head: recorded.Head}
 			if association.ID == 0 && recorded.Head != "" {
-				proposals, err := coordinator.branchProposals(ctx, credential, turn.Repository, turn.Issue.Number, workItem)
+				branch, err := reads.Branch(ctx)
 				if err != nil {
 					return frozenRequest{}, err
 				}
-				if frozen.adopted = proposals.adoptable; frozen.adopted == nil {
+				if frozen.adopted, err = adoptable(branch); err != nil {
+					return frozenRequest{}, err
+				}
+				if frozen.adopted == nil {
 					return frozenRequest{}, changedProposalError{fmt.Sprintf("The Change Proposal that Turn request %s adopted at head %s is no longer the one open Pull Request of the branch %s.",
 						requestID, recorded.Head, turn.branch())}
 				}
@@ -362,38 +364,36 @@ func (coordinator *Coordinator) freezeGrant(ctx context.Context, credential, wor
 			return frozen, nil
 		}
 		if recorded.Capabilities == nil && association.ID != 0 {
-			reviews, err := coordinator.reads.GitHub.ListPullRequestReviews(ctx, credential, turn.Repository.Owner, turn.Repository.Name, int(association.Number))
-			if err != nil {
-				return frozenRequest{}, fmt.Errorf("read the Change Proposal's reviews: %w", err)
-			}
-			recorded.ReviewWatermarkProposal = association.ID
-			for _, review := range reviews {
-				recorded.ReviewWatermark = max(recorded.ReviewWatermark, review.ID)
+			if recorded.EvidenceState, err = reads.EvidenceState(ctx, item.ChangeProposal); err != nil {
+				return frozenRequest{}, err
 			}
 		}
 		head := ""
-		var adopted *completestage.PullRequest
+		var adopted *githubprovider.PullRequest
 		if association.ID != 0 {
-			pullRequest, err := coordinator.changeProposal(ctx, credential, turn.Repository, association.ID, association.Number)
-			if errors.Is(err, errChangeProposalReplaced) {
-				return frozenRequest{}, fmt.Errorf("%w: %w", errPermanent, err)
-			} else if err != nil {
-				return frozenRequest{}, err
-			}
-			if pullRequest.Merged {
-				return frozenRequest{}, changedProposalError{fmt.Sprintf("Pull Request #%d was merged.", association.Number)}
-			}
-			if pullRequest.State != "open" {
-				return frozenRequest{}, changedProposalError{fmt.Sprintf("Pull Request #%d was closed.", association.Number)}
-			}
-			head = pullRequest.Head.SHA
-		} else {
-			proposals, err := coordinator.branchProposals(ctx, credential, turn.Repository, turn.Issue.Number, workItem)
+			read, err := reads.ChangeProposal(ctx, item.ChangeProposal)
 			if err != nil {
 				return frozenRequest{}, err
 			}
-			if adopted = proposals.adoptable; adopted != nil {
-				head = proposals.head
+			switch read.State {
+			case integration.ChangeProposalReplaced:
+				return frozenRequest{}, fmt.Errorf("%w: %w", errPermanent, replacedError(association.Number))
+			case integration.ChangeProposalMerged:
+				return frozenRequest{}, changedProposalError{fmt.Sprintf("Pull Request #%d was merged.", association.Number)}
+			case integration.ChangeProposalClosed:
+				return frozenRequest{}, changedProposalError{fmt.Sprintf("Pull Request #%d was closed.", association.Number)}
+			}
+			head = read.Head
+		} else {
+			branch, err := reads.Branch(ctx)
+			if err != nil {
+				return frozenRequest{}, err
+			}
+			if adopted, err = adoptable(branch); err != nil {
+				return frozenRequest{}, err
+			}
+			if adopted != nil {
+				head = branch.Head
 			}
 		}
 		if head != "" && recorded.Capabilities == nil && recorded.Revision != "" {
@@ -411,6 +411,19 @@ func (coordinator *Coordinator) freezeGrant(ctx context.Context, credential, wor
 		return frozenRequest{grant: slices.Clone(recorded.Capabilities), head: recorded.Head, adopted: adopted}, nil
 	}
 	return frozenRequest{}, fmt.Errorf("record the tool grant of activation %s: %w", turn.Activation, repository.ErrStale)
+}
+
+// adoptable is the reference of the one open Pull Request of the Work
+// Item's branch that a Work Item without an association adopts, or nil.
+func adoptable(branch integration.Branch) (*githubprovider.PullRequest, error) {
+	if len(branch.Adoptable) == 0 {
+		return nil, nil
+	}
+	reference, err := githubprovider.DecodePullRequest(branch.Adoptable)
+	if err != nil {
+		return nil, err
+	}
+	return &reference, nil
 }
 
 // findActivation returns the activation of any Attempt of item with id, or
@@ -438,7 +451,7 @@ func findActivation(item *repository.WorkItem, id string) *repository.Activation
 // none (V5 r2 E5). The first Turn of a resumed activation on a new
 // Participant identity receives the Human Handoff record of the interrupted
 // Attempt (decision 8 of the V5 tests).
-func (coordinator *Coordinator) turnInputs(ctx context.Context, credential string, state activationState, frozen frozenRequest, turn *Turn) error {
+func (coordinator *Coordinator) turnInputs(ctx context.Context, reads integration.Reads, state activationState, frozen frozenRequest, turn *Turn) error {
 	event, triggered := triggeringEvent(state.item, state.activation.ID)
 	if triggered {
 		turn.Event = &TurnEvent{Name: event.Name, SourceStage: event.SourceStage, Revision: event.Revision, Payload: event.Payload}
@@ -448,14 +461,14 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, credential strin
 	}
 	switch {
 	case frozen.head != "" && len(state.item.ChangeProposal) != 0:
-		association, err := completestage.DecodePullRequest(state.item.ChangeProposal)
+		association, err := githubprovider.DecodePullRequest(state.item.ChangeProposal)
 		if err != nil {
 			return err
 		}
-		if _, err := coordinator.changeProposal(ctx, credential, turn.Repository, association.ID, association.Number); errors.Is(err, errChangeProposalReplaced) {
-			return fmt.Errorf("%w: %w", errPermanent, err)
-		} else if err != nil {
+		if read, err := reads.ChangeProposal(ctx, state.item.ChangeProposal); err != nil {
 			return err
+		} else if read.State == integration.ChangeProposalReplaced {
+			return fmt.Errorf("%w: %w", errPermanent, replacedError(association.Number))
 		}
 		turn.ChangeProposal = turnChangeProposal(association, frozen.head)
 	case frozen.adopted != nil:
@@ -479,7 +492,7 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, credential strin
 
 // turnChangeProposal is the Change Proposal of reference that a Turn works
 // on at head.
-func turnChangeProposal(reference completestage.PullRequest, head string) *TurnChangeProposal {
+func turnChangeProposal(reference githubprovider.PullRequest, head string) *TurnChangeProposal {
 	return &TurnChangeProposal{
 		ID: reference.ID, Number: reference.Number, Head: head,
 		HeadRef: reference.HeadRef, BaseRef: reference.BaseRef, BaseRepositoryID: reference.BaseRepositoryID,
@@ -500,17 +513,20 @@ func (changedProposalError) Is(target error) bool { return target == errPermanen
 // identity of the Work Item's Change Proposal.
 var errChangeProposalReplaced = errors.New("the Pull Request is no longer the Work Item's Change Proposal")
 
-// changeProposal reads the Pull Request of a Change Proposal, which must
-// still have the association's identity.
-func (coordinator *Coordinator) changeProposal(ctx context.Context, credential string, repository githubprovider.Repository, id, number int64) (githubapi.PullRequest, error) {
-	pullRequest, err := coordinator.reads.GitHub.GetPullRequest(ctx, credential, repository.Owner, repository.Name, int(number))
-	if err != nil {
-		return githubapi.PullRequest{}, fmt.Errorf("read the Change Proposal: %w", err)
+// replacedError is the error of the Pull Request of number, which no
+// longer has the identity of the Work Item's Change Proposal.
+func replacedError(number int64) error {
+	return fmt.Errorf("%w: Pull Request #%d", errChangeProposalReplaced, number)
+}
+
+// turnLaunch is the GitHub provider's port of what the Turn launch still
+// reads from GitHub itself until phase-two slice F2e-3b (Provider.Interim).
+func (coordinator *Coordinator) turnLaunch() (*githubprovider.TurnLaunch, error) {
+	launch, found := coordinator.config.Provider.Interim().(*githubprovider.TurnLaunch)
+	if !found {
+		return nil, errors.New("the integration provider offers no GitHub Turn launch, which the Turn preparation reads through until F2e-3b")
 	}
-	if pullRequest.ID != id {
-		return githubapi.PullRequest{}, fmt.Errorf("%w: Pull Request #%d", errChangeProposalReplaced, number)
-	}
-	return pullRequest, nil
+	return launch, nil
 }
 
 // ClaimedTurn is one claimed Turn execution as the execution platform binds
@@ -586,12 +602,16 @@ func (application *application) Prerequisites(ctx context.Context, redact func(s
 		!slices.Equal(slices.Sorted(slices.Values(grant)), slices.Sorted(slices.Values(policy.MCPTools))) {
 		return turnexecution.Repository{}, fmt.Errorf("%w: the frozen grant of the Turn is not the current Role Policy of %s", turnexecution.ErrPrerequisiteConflict, turn.Role)
 	}
-	credential, err := application.coordinator.credential(ctx, turn.Repository)
+	launch, err := application.coordinator.turnLaunch()
+	if err != nil {
+		return turnexecution.Repository{}, err
+	}
+	credential, err := launch.Credential(ctx, turn.Repository)
 	if err != nil {
 		return turnexecution.Repository{}, err
 	}
 	redact(credential)
-	branch, err := application.coordinator.reads.GitHub.ResolveDefaultBranch(ctx, credential, turn.Repository.Owner, turn.Repository.Name)
+	branch, err := launch.ResolveDefaultBranch(ctx, credential, turn.Repository)
 	if err != nil {
 		return turnexecution.Repository{}, fmt.Errorf("resolve the default branch: %w", err)
 	}
@@ -628,32 +648,36 @@ func (application *application) Launch(ctx context.Context) (turnexecution.Launc
 		!found || participant.ID != state.activation.Participant || participant.SessionID != record.ID {
 		return turnexecution.LaunchIntent{}, fmt.Errorf("%w: activation %s is no longer this Turn's", turnexecution.ErrRuntimeBinding, turn.Activation)
 	}
-	credential, err := coordinator.credential(ctx, turn.Repository)
+	reads, err := coordinator.reads(ctx, "", referenceOf(state.item))
 	if err != nil {
 		return turnexecution.LaunchIntent{}, err
 	}
-	profile, policy, err := coordinator.profile(ctx, credential, turn.Repository, state.attempt.SourceCommit, turn.Profile)
+	profile, policy, err := coordinator.profile(ctx, reads, state.attempt.SourceCommit, turn.Profile)
 	if err != nil {
 		return turnexecution.LaunchIntent{}, err
 	}
 	if profile.Role() != turn.Role {
 		return turnexecution.LaunchIntent{}, fmt.Errorf("%w: the Agent Profile %s no longer serves Role %s", turnexecution.ErrRuntimeBinding, turn.Profile, turn.Role)
 	}
-	configuration, err := coordinator.profiles.TurnConfiguration(ctx, credential, turn.Repository.Owner, turn.Repository.Name, state.attempt.SourceCommit)
+	configuration, err := coordinator.profiles.TurnConfiguration(ctx, reads, state.attempt.SourceCommit)
 	if err != nil {
 		return turnexecution.LaunchIntent{}, fmt.Errorf("load the Turn configuration at %s: %w", state.attempt.SourceCommit, err)
 	}
 	launch := &launchState{profile: profile, policy: policy, stage: state.stage}
 	if proposal := turn.ChangeProposal; proposal != nil {
-		pullRequest, err := coordinator.changeProposal(ctx, credential, turn.Repository, proposal.ID, proposal.Number)
-		if errors.Is(err, errChangeProposalReplaced) {
-			return turnexecution.LaunchIntent{}, fmt.Errorf("%w: %w", turnexecution.ErrRuntimeBinding, err)
-		}
+		reference, err := githubprovider.EncodePullRequest(githubprovider.PullRequest{ID: proposal.ID, Number: proposal.Number})
 		if err != nil {
 			return turnexecution.LaunchIntent{}, err
 		}
-		launch.headRef, launch.baseRef = pullRequest.Head.Ref, pullRequest.Base.Ref
-	} else if launch.branchHead, launch.closed, err = coordinator.existingBranch(ctx, credential, turn); err != nil {
+		read, err := reads.ChangeProposal(ctx, reference)
+		if err != nil {
+			return turnexecution.LaunchIntent{}, err
+		}
+		if read.State == integration.ChangeProposalReplaced {
+			return turnexecution.LaunchIntent{}, fmt.Errorf("%w: %w", turnexecution.ErrRuntimeBinding, replacedError(proposal.Number))
+		}
+		launch.headRef, launch.baseRef = read.HeadBranch, read.BaseBranch
+	} else if launch.branchHead, launch.closed, err = existingBranch(ctx, reads); err != nil {
 		return turnexecution.LaunchIntent{}, err
 	}
 	budget := turn.StepBudget
@@ -887,20 +911,16 @@ func (prompt prompt) renderInput(text *strings.Builder, input string) error {
 // branch does not exist. The head is read live at each Launch, so a Turn
 // works on the branch as it is when it starts, whoever pushed to it last;
 // a branch that was renamed is reported as such (V5 r3 N5).
-func (coordinator *Coordinator) existingBranch(ctx context.Context, credential string, turn Turn) (string, []int64, error) {
-	branch := turn.branch()
-	head, err := coordinator.reads.GitHub.ResolveBranchHead(ctx, credential, turn.Repository.Owner, turn.Repository.Name, branch)
-	if githubprovider.NotFound(err) {
-		return "", nil, nil
+func existingBranch(ctx context.Context, reads integration.Reads) (string, []int64, error) {
+	head, err := reads.BranchHead(ctx)
+	if err != nil || head == "" {
+		return "", nil, err
 	}
-	if err != nil {
-		return "", nil, fmt.Errorf("read the branch %s: %w", branch, err)
-	}
-	proposals, err := coordinator.branchProposals(ctx, credential, turn.Repository, turn.Issue.Number, turn.WorkItem)
+	branch, err := reads.Branch(ctx)
 	if err != nil {
 		return "", nil, err
 	}
-	return head, proposals.closed, nil
+	return head, branch.Closed, nil
 }
 
 // hooks are the trusted hooks of one launch.
@@ -969,7 +989,11 @@ func (hooks hooks) RegisterCapabilities(expiresAt time.Time) (turnexecution.Capa
 }
 
 func (hooks hooks) RepositoryCredential(ctx context.Context) (string, error) {
-	return hooks.application.coordinator.credential(ctx, hooks.application.turn.Repository)
+	launch, err := hooks.application.coordinator.turnLaunch()
+	if err != nil {
+		return "", err
+	}
+	return launch.Credential(ctx, hooks.application.turn.Repository)
 }
 
 // Materialize composes the launch inputs of the Agent Profile under its
@@ -1193,12 +1217,12 @@ func (ports turnPorts) AdmitReview(ctx context.Context) error {
 // BoundChangeProposal is the reference of the Change Proposal the Turn is
 // bound to, with the refs its Turn request carries: the association's, or
 // those of the GitHub read that adopted it (V5 r4 K1).
-func (ports turnPorts) BoundChangeProposal() (completestage.PullRequest, bool) {
+func (ports turnPorts) BoundChangeProposal() (githubprovider.PullRequest, bool) {
 	proposal := ports.turn.ChangeProposal
 	if proposal == nil {
-		return completestage.PullRequest{}, false
+		return githubprovider.PullRequest{}, false
 	}
-	return completestage.PullRequest{
+	return githubprovider.PullRequest{
 		ID: proposal.ID, Number: proposal.Number,
 		HeadRef: proposal.HeadRef, BaseRef: proposal.BaseRef, BaseRepositoryID: proposal.BaseRepositoryID,
 	}, true
@@ -1298,17 +1322,13 @@ func (evidence *observedEvidence) ChangeProposal(ctx context.Context) (definitio
 }
 
 // ObserveReview observes the review evidence of the Turn's declaration (Q5)
-// on GitHub through the Reviewer App's credential: the Work Item's
-// associated Change Proposal, whether it is open, its current head, and
-// the native reviews whose author is the Reviewer App, in submission order.
-// Only a review submitted after the activation started, one whose ID is
-// greater than the activation's review watermark, is evidence of its
-// declaration: a review of an earlier Turn never stands in for this one's.
-// An activation without a watermark of the associated Change Proposal,
-// because the Work Item had no Change Proposal or another one when its Turn
-// was first submitted, has no review evidence at all.
+// through the provider (Provider.ObserveReview): of the Work Item's
+// associated Change Proposal, from the evidence state its activation
+// recorded with its Turn grant, so only a review submitted after the
+// activation started is evidence of its declaration. A Work Item without an
+// association has no review evidence at all.
 func (ports turnPorts) ObserveReview(ctx context.Context) (definition.ReviewEvidence, error) {
-	coordinator, repository := ports.coordinator, ports.turn.Repository
+	coordinator := ports.coordinator
 	item, err := coordinator.config.Repositories.WorkItems.Get(ctx, ports.turn.WorkItem)
 	if err != nil {
 		return definition.ReviewEvidence{}, fmt.Errorf("read Work Item %s: %w", ports.turn.WorkItem, err)
@@ -1316,45 +1336,11 @@ func (ports turnPorts) ObserveReview(ctx context.Context) (definition.ReviewEvid
 	if len(item.ChangeProposal) == 0 {
 		return definition.ReviewEvidence{}, nil
 	}
-	association, err := completestage.DecodePullRequest(item.ChangeProposal)
-	if err != nil {
-		return definition.ReviewEvidence{}, err
-	}
 	activation := findActivation(&item, ports.turn.Activation)
 	if activation == nil {
 		return definition.ReviewEvidence{}, fmt.Errorf("work Item %s has no activation %s", item.ID, ports.turn.Activation)
 	}
-	if activation.ReviewWatermarkProposal != association.ID {
-		return definition.ReviewEvidence{}, fmt.Errorf("%w: the activation recorded no review watermark of the Work Item's associated Change Proposal, so no review of it is evidence of this activation",
-			definition.ErrOutcomeEvidence)
-	}
-	reviewer, err := coordinator.reads.ReviewerLogin(ctx)
-	if err != nil {
-		return definition.ReviewEvidence{}, err
-	}
-	credential, err := coordinator.reads.ReviewerCredential(ctx, repository)
-	if err != nil {
-		return definition.ReviewEvidence{}, err
-	}
-	github := coordinator.reads.GitHub
-	pullRequest, err := github.GetPullRequest(ctx, credential, repository.Owner, repository.Name, int(association.Number))
-	if err != nil {
-		return definition.ReviewEvidence{}, fmt.Errorf("read the Change Proposal: %w", err)
-	}
-	if pullRequest.ID != association.ID {
-		return definition.ReviewEvidence{}, nil
-	}
-	evidence := definition.ReviewEvidence{Associated: true, Open: pullRequest.State == "open" && !pullRequest.Merged, Head: pullRequest.Head.SHA}
-	reviews, err := github.ListPullRequestReviews(ctx, credential, repository.Owner, repository.Name, int(association.Number))
-	if err != nil {
-		return definition.ReviewEvidence{}, fmt.Errorf("read the Change Proposal's reviews: %w", err)
-	}
-	for _, review := range reviews {
-		if strings.EqualFold(review.User.Login, reviewer) && review.ID > activation.ReviewWatermark {
-			evidence.Reviews = append(evidence.Reviews, definition.NativeReview{State: review.State, Commit: review.CommitID})
-		}
-	}
-	return evidence, nil
+	return coordinator.config.Provider.ObserveReview(ctx, referenceOf(item), item.ChangeProposal, activation.EvidenceState)
 }
 
 // Recorded reads the declaration recorded on the Turn's activation, which
@@ -1414,10 +1400,10 @@ func sameChangeProposal(recorded, observed []byte) bool {
 	if len(recorded) == 0 {
 		return false
 	}
-	left, err := completestage.DecodePullRequest(recorded)
+	left, err := githubprovider.DecodePullRequest(recorded)
 	if err != nil {
 		return false
 	}
-	right, err := completestage.DecodePullRequest(observed)
+	right, err := githubprovider.DecodePullRequest(observed)
 	return err == nil && left.ID == right.ID && left.Number == right.Number
 }

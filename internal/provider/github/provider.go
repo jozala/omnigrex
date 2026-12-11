@@ -11,14 +11,19 @@
 // Composed for the core (New), it implements the core's neutral contracts
 // of internal/coordinator/integration: its webhook intake (Intake) decodes
 // GitHub's deliveries into the core's triggers, it runs the label and
-// comment actions the core requests (Act), and it presents the Work Items'
-// states as Issue labels (Present). It owns GitHub, the Omnigrex Apps'
-// credentials and bot logins, and the webhook deliveries.
+// comment actions the core requests (Act) and reports the triggers the core
+// refuses (Refuse), it presents the Work Items' states as Issue labels
+// (Present), it reads a Work Item's Issue, repository content, Pull
+// Request, and branch for the core (Reads), it evaluates the github_checks
+// Stages (Evaluate), and it observes the review evidence (ObserveReview).
+// It owns GitHub, the Omnigrex Apps' credentials and bot logins, the
+// webhook deliveries, and its references and states that the core stores
+// opaquely: the Change Proposal reference (PullRequest), the checks state
+// (ChecksState), and the review watermark (ReviewWatermark).
 //
 // The provider imports the core's neutral packages, never the core's root
-// package. Until phase-two slice F2e-3 the core still imports the provider
-// for the checks, the evidence, and the read port (Reads) through which it
-// reads GitHub itself.
+// package. Until phase-two slice F2e-3b the core's Turn preparation still
+// imports the provider for the Turn launch reads (TurnLaunch).
 package github
 
 import (
@@ -38,6 +43,7 @@ func Provider() definition.Provider {
 		Evidence: []string{
 			"blocked", "change_proposal_published", "done", "needs_human_input", "review_approved", "review_changes_requested",
 		},
-		Configure: configure,
+		Configure:          configure,
+		PresentationLabels: presentationLabels,
 	}
 }

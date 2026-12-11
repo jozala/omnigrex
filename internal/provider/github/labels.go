@@ -5,7 +5,7 @@ import (
 	"slices"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
-	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
+	"github.com/jozala/omnigrex/internal/provider/github/githubsettings"
 )
 
 // The label rules of a Definition, the GitHub provider's rule of every

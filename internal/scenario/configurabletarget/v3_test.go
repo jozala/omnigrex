@@ -11,7 +11,7 @@ package configurabletarget_test
 // The Definition vocabulary is the one of
 // internal/coordinator/definition/v3_test.go, the repository API the one of
 // internal/coordinator/repository/repositorytest/handoff.go, and the GitHub
-// settings the ones of internal/coordinator/githubsettings/v3_test.go.
+// settings the ones of internal/provider/github/githubsettings/v3_test.go.
 //
 // Expected behaviour of the targets, beside V2's (v2_test.go):
 //

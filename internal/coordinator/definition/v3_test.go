@@ -66,8 +66,8 @@ import (
 	"testing"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
-	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
 	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
+	"github.com/jozala/omnigrex/internal/provider/github/githubsettings"
 	"github.com/jozala/omnigrex/internal/role"
 )
 

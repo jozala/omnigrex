@@ -375,50 +375,41 @@ WHERE coordinator_attempts.state IS DISTINCT FROM EXCLUDED.state`,
 			if activation.Checks != nil {
 				checks = *activation.Checks
 			}
-			required, err := encodeRequiredChecks(checks)
-			if err != nil {
-				return fmt.Errorf("store activation %s of Work Item %s: %w", activation.ID, next.ID, err)
-			}
 			if _, err := tx.Exec(ctx, `
 INSERT INTO coordinator_activations (
     work_item_id, attempt_number, "position", id, stage, trigger, state, participant_id, turn_request_id,
-    outcome, outcome_head, outcome_summary, outcome_operation, capabilities, review_watermark, review_watermark_proposal, settling,
+    outcome, outcome_head, outcome_summary, outcome_operation, capabilities, evidence_state, settling,
     revision, head, head_request, stopping, occurrence, dropped,
-    checks_head, checks_started, checks_deadline, checks_next_poll, checks_claimed_until,
-    checks_base_sha, checks_test_merge, checks_required
+    checks_head, checks_started, checks_deadline, checks_next_poll, checks_claimed_until, checks_state
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16, $17,
-        NULLIF($18, ''), NULLIF($19, ''), NULLIF($20, ''), $21, NULLIF($22, ''), NULLIF($23, ''),
-        NULLIF($24, ''), $25, $26, $27, $28, NULLIF($29, ''), NULLIF($30, ''), $31)
+VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16,
+        NULLIF($17, ''), NULLIF($18, ''), NULLIF($19, ''), $20, NULLIF($21, ''), NULLIF($22, ''),
+        NULLIF($23, ''), $24, $25, $26, $27, $28)
 ON CONFLICT (work_item_id, attempt_number, "position") DO UPDATE SET
     state = EXCLUDED.state, participant_id = EXCLUDED.participant_id, turn_request_id = EXCLUDED.turn_request_id, outcome = EXCLUDED.outcome, outcome_head = EXCLUDED.outcome_head,
     outcome_summary = EXCLUDED.outcome_summary, outcome_operation = EXCLUDED.outcome_operation,
-    capabilities = EXCLUDED.capabilities, review_watermark = EXCLUDED.review_watermark,
-    review_watermark_proposal = EXCLUDED.review_watermark_proposal, settling = EXCLUDED.settling, head = EXCLUDED.head,
+    capabilities = EXCLUDED.capabilities, evidence_state = EXCLUDED.evidence_state, settling = EXCLUDED.settling, head = EXCLUDED.head,
     head_request = EXCLUDED.head_request, stopping = EXCLUDED.stopping, dropped = EXCLUDED.dropped,
     checks_head = EXCLUDED.checks_head, checks_started = EXCLUDED.checks_started, checks_deadline = EXCLUDED.checks_deadline,
     checks_next_poll = EXCLUDED.checks_next_poll, checks_claimed_until = EXCLUDED.checks_claimed_until,
-    checks_base_sha = EXCLUDED.checks_base_sha, checks_test_merge = EXCLUDED.checks_test_merge,
-    checks_required = EXCLUDED.checks_required
+    checks_state = EXCLUDED.checks_state
 WHERE (coordinator_activations.state, coordinator_activations.participant_id, coordinator_activations.turn_request_id, coordinator_activations.outcome, coordinator_activations.outcome_head,
        coordinator_activations.outcome_summary, coordinator_activations.outcome_operation,
-       coordinator_activations.capabilities, coordinator_activations.review_watermark, coordinator_activations.review_watermark_proposal,
+       coordinator_activations.capabilities, coordinator_activations.evidence_state,
        coordinator_activations.settling, coordinator_activations.head, coordinator_activations.head_request, coordinator_activations.stopping,
        coordinator_activations.dropped,
        coordinator_activations.checks_head, coordinator_activations.checks_started, coordinator_activations.checks_deadline,
-       coordinator_activations.checks_next_poll, coordinator_activations.checks_claimed_until,
-       coordinator_activations.checks_base_sha, coordinator_activations.checks_test_merge, coordinator_activations.checks_required)
+       coordinator_activations.checks_next_poll, coordinator_activations.checks_claimed_until, coordinator_activations.checks_state)
       IS DISTINCT FROM (EXCLUDED.state, EXCLUDED.participant_id, EXCLUDED.turn_request_id, EXCLUDED.outcome, EXCLUDED.outcome_head, EXCLUDED.outcome_summary, EXCLUDED.outcome_operation,
-       EXCLUDED.capabilities, EXCLUDED.review_watermark, EXCLUDED.review_watermark_proposal, EXCLUDED.settling, EXCLUDED.head, EXCLUDED.head_request, EXCLUDED.stopping, EXCLUDED.dropped,
+       EXCLUDED.capabilities, EXCLUDED.evidence_state, EXCLUDED.settling, EXCLUDED.head, EXCLUDED.head_request, EXCLUDED.stopping, EXCLUDED.dropped,
        EXCLUDED.checks_head, EXCLUDED.checks_started, EXCLUDED.checks_deadline, EXCLUDED.checks_next_poll, EXCLUDED.checks_claimed_until,
-       EXCLUDED.checks_base_sha, EXCLUDED.checks_test_merge, EXCLUDED.checks_required)`,
+       EXCLUDED.checks_state)`,
 				next.ID, attempt.Number, position, activation.ID, activation.Stage, activation.Trigger, string(activation.State),
 				activation.Participant, activation.TurnRequestID, activation.Outcome, activation.OutcomeHead,
-				activation.OutcomeSummary, activation.OutcomeOperation, activation.Capabilities, activation.ReviewWatermark,
-				activation.ReviewWatermarkProposal, activation.Settling, activation.Revision, activation.Head, activation.HeadRequest, activation.Stopping, activation.Occurrence, string(activation.Dropped),
+				activation.OutcomeSummary, activation.OutcomeOperation, activation.Capabilities, []byte(activation.EvidenceState),
+				activation.Settling, activation.Revision, activation.Head, activation.HeadRequest, activation.Stopping, activation.Occurrence, string(activation.Dropped),
 				checks.Head, optionalTime(checks.Started), optionalTime(checks.Deadline),
-				optionalTime(checks.NextPoll), optionalTime(checks.ClaimedUntil),
-				checks.BaseSHA, checks.TestMerge, required); err != nil {
+				optionalTime(checks.NextPoll), optionalTime(checks.ClaimedUntil), []byte(checks.State)); err != nil {
 				return fmt.Errorf("store activation %s of Work Item %s: %w", activation.ID, next.ID, err)
 			}
 		}
@@ -552,11 +543,9 @@ FROM coordinator_attempts WHERE work_item_id = $1 ORDER BY number`, id)
 	rows, err = tx.Query(ctx, `
 SELECT attempt_number, id, stage, trigger, state, COALESCE(participant_id, ''), COALESCE(turn_request_id, ''),
        COALESCE(outcome, ''), COALESCE(outcome_head, ''), COALESCE(outcome_summary, ''), COALESCE(outcome_operation, ''),
-       capabilities, review_watermark, review_watermark_proposal, settling,
+       capabilities, evidence_state, settling,
        COALESCE(revision, ''), COALESCE(head, ''), COALESCE(head_request, ''), stopping, COALESCE(occurrence, ''), COALESCE(dropped, ''),
-       checks_head, checks_started, checks_deadline, checks_next_poll, checks_claimed_until,
-       COALESCE(checks_base_sha, ''),
-       COALESCE(checks_test_merge, ''), checks_required
+       checks_head, checks_started, checks_deadline, checks_next_poll, checks_claimed_until, checks_state
 FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "position"`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
@@ -567,23 +556,20 @@ FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "p
 		var activation repository.Activation
 		var checksHead *string
 		var started, deadline, nextPoll, claimedUntil *time.Time
-		var baseSHA, testMerge string
-		var required []byte
+		var evidenceState, checksState []byte
 		if err := rows.Scan(&number, &activation.ID, &activation.Stage, &activation.Trigger, &activation.State, &activation.Participant,
 			&activation.TurnRequestID, &activation.Outcome, &activation.OutcomeHead, &activation.OutcomeSummary, &activation.OutcomeOperation,
-			&activation.Capabilities, &activation.ReviewWatermark, &activation.ReviewWatermarkProposal, &activation.Settling,
+			&activation.Capabilities, &evidenceState, &activation.Settling,
 			&activation.Revision, &activation.Head, &activation.HeadRequest, &activation.Stopping, &activation.Occurrence, &activation.Dropped,
-			&checksHead, &started, &deadline, &nextPoll, &claimedUntil, &baseSHA, &testMerge, &required); err != nil {
+			&checksHead, &started, &deadline, &nextPoll, &claimedUntil, &checksState); err != nil {
 			return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
 		}
+		activation.EvidenceState = evidenceState
 		if checksHead != nil {
 			activation.Checks = &repository.ChecksEvaluation{
 				Head: *checksHead, Started: timeOrZero(started), Deadline: timeOrZero(deadline),
 				NextPoll: timeOrZero(nextPoll), ClaimedUntil: timeOrZero(claimedUntil),
-				BaseSHA: baseSHA, TestMerge: testMerge,
-			}
-			if err := decodeRequiredChecks(required, activation.Checks); err != nil {
-				return repository.WorkItem{}, false, fmt.Errorf("read activation %s of Work Item %s: %w", activation.ID, id, err)
+				State: checksState,
 			}
 		}
 		if number < 1 || number > len(item.Attempts) || item.Attempts[number-1].Number != number {
@@ -773,49 +759,6 @@ LIMIT $2`, now, limit)
 		return nil, fmt.Errorf("read the Work Items with due effects: %w", err)
 	}
 	return ids, nil
-}
-
-// requiredCheck is the stored form of a repository.RequiredCheck.
-type requiredCheck struct {
-	Context    string `json:"context"`
-	Source     string `json:"source,omitempty"`
-	SourceType string `json:"source_type,omitempty"`
-	AppID      int64  `json:"app_id,omitempty"`
-	RulesetID  int64  `json:"ruleset_id,omitempty"`
-}
-
-// encodeRequiredChecks encodes the frozen required checks of a checks
-// evaluation as a JSON array, or nil, stored as NULL, before it froze them.
-func encodeRequiredChecks(checks repository.ChecksEvaluation) ([]byte, error) {
-	if !checks.RequiredFrozen {
-		return nil, nil
-	}
-	stored := make([]requiredCheck, 0, len(checks.Required))
-	for _, check := range checks.Required {
-		stored = append(stored, requiredCheck(check))
-	}
-	encoded, err := json.Marshal(stored)
-	if err != nil {
-		return nil, fmt.Errorf("encode the required checks: %w", err)
-	}
-	return encoded, nil
-}
-
-// decodeRequiredChecks decodes the stored required checks into checks: NULL
-// is an evaluation that has not frozen them.
-func decodeRequiredChecks(encoded []byte, checks *repository.ChecksEvaluation) error {
-	if encoded == nil {
-		return nil
-	}
-	var stored []requiredCheck
-	if err := json.Unmarshal(encoded, &stored); err != nil {
-		return fmt.Errorf("decode the required checks: %w", err)
-	}
-	checks.RequiredFrozen = true
-	for _, check := range stored {
-		checks.Required = append(checks.Required, repository.RequiredCheck(check))
-	}
-	return nil
 }
 
 // Answered reads the Work Items one of whose activations is Resumable, an

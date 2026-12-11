@@ -1,0 +1,45 @@
+package github
+
+import (
+	"encoding/json"
+	"fmt"
+
+	"github.com/jozala/omnigrex/internal/provider/github/identity"
+)
+
+// PullRequest is the GitHub provider's reference of a Work Item's Change
+// Proposal, which a change_proposal_published declaration associates with
+// the Work Item (Q20) and which the core stores opaquely
+// (repository.WorkItem.ChangeProposal). HeadRef, BaseRef, and
+// BaseRepositoryID are the head and base branches and the base repository
+// the Pull Request was opened with (open_pr), the durable values every read
+// of its checks verifies it against (decision D2); a reference of a Pull
+// Request that the Turn did not open carries those of the reference it was
+// bound to, and leaves them empty without one.
+type PullRequest struct {
+	ID               int64  `json:"pull_request_id"`
+	Number           int64  `json:"number"`
+	HeadRef          string `json:"head_ref,omitempty"`
+	BaseRef          string `json:"base_ref,omitempty"`
+	BaseRepositoryID int64  `json:"base_repository_id,omitempty"`
+}
+
+type pullRequestReference struct {
+	Integration string `json:"integration"`
+	PullRequest
+}
+
+// EncodePullRequest returns the Change Proposal reference of a Pull Request.
+func EncodePullRequest(pullRequest PullRequest) ([]byte, error) {
+	return json.Marshal(pullRequestReference{Integration: identity.Name, PullRequest: pullRequest})
+}
+
+// DecodePullRequest reads a Change Proposal reference of the GitHub
+// provider.
+func DecodePullRequest(reference []byte) (PullRequest, error) {
+	var decoded pullRequestReference
+	if err := json.Unmarshal(reference, &decoded); err != nil || decoded.Integration != identity.Name || decoded.ID <= 0 || decoded.Number <= 0 {
+		return PullRequest{}, fmt.Errorf("the Change Proposal reference %s is not a GitHub Pull Request", reference)
+	}
+	return decoded.PullRequest, nil
+}

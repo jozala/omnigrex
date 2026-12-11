@@ -279,28 +279,20 @@ const (
 // from the Role Policy before its first Turn request is first submitted, so
 // that every submission of every Turn request of the activation, its
 // continuations included, requests the same grant; nil until then, and
-// never changed once recorded. The review watermark is frozen with it, from
-// the Work Item's associated Change Proposal when the first Turn request was
-// first submitted, if it had one: ReviewWatermarkProposal is that Change
-// Proposal's ID, or 0 when the Work Item had none, and ReviewWatermark the
-// greatest ID of a native review of it visible then, or 0. Only a review of
-// that Change Proposal with a greater ID is evidence of the activation's
-// declaration (Q5); without a watermark of the associated Change Proposal,
-// no review is.
+// never changed once recorded. EvidenceState is the provider's opaque
+// evidence state, frozen with the grant when the first Turn request was first
+// submitted, such as the GitHub provider's review watermark: nil when the
+// provider recorded none, and, once the grant is recorded, never changed or
+// removed. Only evidence that the provider verifies against it counts for the
+// activation's declaration (Q5). The core stores it byte for byte and never
+// interprets it.
 //
 // Settling records that the activation's Turn ended without a declared
 // outcome and that its result is being settled, which ends the activation
 // (D8): from then on no human input is queued for it, because its agent will
 // not read it. It is recorded on an ACTIVE activation without a
-// declaration and never cleared. A continuation keeps the watermark, so a review its
-// activation submitted before it waited stays evidence.
-//
-// GitHub assigns a review its ID when the review is created, not when it is
-// submitted, and a pending review is visible only to its author. The
-// watermark is still sound because only the Reviewer App's reviews are
-// evidence, and submit_review creates and submits each of them in one
-// request: none is ever pending, so a review counts exactly when it was
-// created, and so submitted, after the watermark was captured.
+// declaration and never cleared. A continuation keeps the evidence state, so
+// evidence its activation produced before it waited stays evidence.
 //
 // Revision is the revision reference the activation's trigger carried, such
 // as the Change Proposal head a review was submitted on, a push updated, or
@@ -333,17 +325,16 @@ const (
 // declaration, and not settling, is dropped, and Dropped never changes once
 // recorded.
 type Activation struct {
-	ID, Stage, Trigger      string
-	State                   ActivationState
-	Participant             string
-	TurnRequestID           string
-	Outcome                 string
-	OutcomeHead             string
-	OutcomeSummary          string
-	OutcomeOperation        string
-	Capabilities            []string
-	ReviewWatermark         int64
-	ReviewWatermarkProposal int64
+	ID, Stage, Trigger string
+	State              ActivationState
+	Participant        string
+	TurnRequestID      string
+	Outcome            string
+	OutcomeHead        string
+	OutcomeSummary     string
+	OutcomeOperation   string
+	Capabilities       []string
+	EvidenceState      json.RawMessage
 	// Checks is the evaluation state of a github_checks activation, nil for
 	// an activation of an agent Stage. Such an activation runs no Turn: it
 	// has no Participant, no Turn request, and no Turn grant (Q15, Q22).
@@ -360,31 +351,21 @@ type Activation struct {
 // ChecksEvaluation is the state of a github_checks activation (Q10): the
 // Change Proposal head it evaluates; when the evaluation of that head
 // started, which anchors the registration grace and restarts when the head,
-// its base commit, or its test merge commit moves; the activation's absolute
-// deadline, kept when the head moves; when the next read of the checks is
-// due; and until when a poll in progress holds its claim. Started is never
-// after Deadline, and the evaluation of an ended activation never changes.
+// or what the provider evaluates of it, moves; the activation's
+// absolute deadline, kept when the head moves; when the next read of the
+// checks is due; and until when a poll in progress holds its claim. Started
+// is never after Deadline, and the evaluation of an ended activation never
+// changes.
 //
-// BaseSHA and TestMerge are the base and test merge commits of the head's
-// last verified mapping, "" before one. RequiredFrozen reports that the evaluation froze the checks its base
-// branch requires, Required, at its first fully available read of them;
-// once frozen they never change.
+// State is the provider's opaque evaluation state, such as the GitHub
+// provider's verified base and test merge commits and frozen required
+// checks: nil before the provider recorded one, and stored byte for byte.
+// The provider's rules for it are the provider's; the core never interprets
+// it.
 type ChecksEvaluation struct {
 	Head                                      string
-	BaseSHA, TestMerge                        string
-	RequiredFrozen                            bool
-	Required                                  []RequiredCheck
 	Started, Deadline, NextPoll, ClaimedUntil time.Time
-}
-
-// RequiredCheck is one check that the Change Proposal's base branch required
-// when a checks evaluation froze them: the check run name or commit status
-// context, the GitHub App that must produce it, or 0 for any, the rule that
-// requires it, branch protection or a ruleset with its ID, and the source,
-// check run or commit status, the rule restricts it to, if any.
-type RequiredCheck struct {
-	Context, Source, SourceType string
-	AppID, RulesetID            int64
+	State                                     json.RawMessage
 }
 
 // PollDue reports whether the checks of an evaluation are due for a read at
@@ -916,9 +897,10 @@ func (item WorkItem) Clone() WorkItem {
 		for position := range attempt.Activations {
 			activation := &attempt.Activations[position]
 			activation.Capabilities = slices.Clone(activation.Capabilities)
+			activation.EvidenceState = bytes.Clone(activation.EvidenceState)
 			if activation.Checks != nil {
 				checks := *activation.Checks
-				checks.Required = slices.Clone(checks.Required)
+				checks.State = bytes.Clone(checks.State)
 				activation.Checks = &checks
 			}
 		}
@@ -1086,9 +1068,11 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 			if err := validateChecks(activation); err != nil {
 				return err
 			}
-			if activation.Capabilities == nil && (activation.ReviewWatermark != 0 || activation.ReviewWatermarkProposal != 0 || activation.Head != "" || activation.HeadRequest != "") ||
-				activation.ReviewWatermark < 0 || activation.ReviewWatermarkProposal < 0 {
-				return invalid("an activation records its review watermark with its Turn grant")
+			if activation.EvidenceState != nil && !json.Valid(activation.EvidenceState) {
+				return invalid("an activation's evidence state is JSON")
+			}
+			if activation.Capabilities == nil && (activation.EvidenceState != nil || activation.Head != "" || activation.HeadRequest != "") {
+				return invalid("an activation records its evidence state and head with its Turn grant")
 			}
 			if activation.Settling && (activation.State == ActivationPending || activation.Outcome != "") {
 				return invalid("a settling activation was active and has no declaration")
@@ -1161,9 +1145,6 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 		if (current.Checks == nil) != (previous.Checks == nil) {
 			return invalid("an activation's kind never changes")
 		}
-		if previous.Checks != nil && !keepsChecksRecord(*current.Checks, *previous.Checks) {
-			return invalid("a checks evaluation's frozen required checks never change")
-		}
 		if previous.Checks != nil && previous.State == ActivationActive && !current.Checks.Deadline.Equal(previous.Checks.Deadline) {
 			return invalid("the deadline of an active checks activation never changes")
 		}
@@ -1194,8 +1175,8 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 			return invalid("a recorded declaration never changes but by moving to the wait it began")
 		}
 		if previous.Capabilities != nil && (!slices.Equal(current.Capabilities, previous.Capabilities) ||
-			current.ReviewWatermark != previous.ReviewWatermark || current.ReviewWatermarkProposal != previous.ReviewWatermarkProposal) {
-			return invalid("a recorded Turn grant and review watermark never change")
+			!sameState(current.EvidenceState, previous.EvidenceState)) {
+			return invalid("a recorded Turn grant and evidence state never change")
 		}
 		if (current.Head != previous.Head || current.HeadRequest != previous.HeadRequest) &&
 			(previous.HeadRequest != "" && (current.HeadRequest == previous.HeadRequest || current.HeadRequest != current.TurnRequestID)) {
@@ -1213,31 +1194,29 @@ func sameActivation(left, right Activation) bool {
 	return left.ID == right.ID && left.Stage == right.Stage && left.Trigger == right.Trigger && left.State == right.State &&
 		left.Participant == right.Participant && left.TurnRequestID == right.TurnRequestID && declaration(left) == declaration(right) &&
 		(left.Capabilities == nil) == (right.Capabilities == nil) && slices.Equal(left.Capabilities, right.Capabilities) &&
-		left.ReviewWatermark == right.ReviewWatermark && left.ReviewWatermarkProposal == right.ReviewWatermarkProposal &&
+		sameState(left.EvidenceState, right.EvidenceState) &&
 		sameChecks(left.Checks, right.Checks) && left.Settling == right.Settling && left.Revision == right.Revision && left.Head == right.Head &&
 		left.HeadRequest == right.HeadRequest && left.Occurrence == right.Occurrence && left.Dropped == right.Dropped
 }
 
-// keepsChecksRecord reports whether current keeps what previous recorded once
-// for good: the frozen required checks.
-func keepsChecksRecord(current, previous ChecksEvaluation) bool {
-	return !previous.RequiredFrozen || current.RequiredFrozen && slices.Equal(current.Required, previous.Required)
+// sameState reports whether two opaque provider states are equal, byte for
+// byte: an empty state stays apart from none.
+func sameState(left, right json.RawMessage) bool {
+	return (left == nil) == (right == nil) && bytes.Equal(left, right)
 }
 
 func sameChecks(left, right *ChecksEvaluation) bool {
 	if left == nil || right == nil {
 		return left == right
 	}
-	return left.Head == right.Head && left.BaseSHA == right.BaseSHA && left.TestMerge == right.TestMerge &&
-		left.RequiredFrozen == right.RequiredFrozen && slices.Equal(left.Required, right.Required) &&
+	return left.Head == right.Head && sameState(left.State, right.State) &&
 		left.Started.Equal(right.Started) && left.Deadline.Equal(right.Deadline) &&
 		left.NextPoll.Equal(right.NextPoll) && left.ClaimedUntil.Equal(right.ClaimedUntil)
 }
 
 // validateChecks checks the evaluation state of a github_checks activation:
 // it runs no Turn and so never settles, it evaluates a head from a start
-// not after its deadline, and it holds required checks only once it froze
-// them.
+// not after its deadline, and its provider state, if any, is JSON.
 func validateChecks(activation Activation) error {
 	checks := activation.Checks
 	if checks == nil {
@@ -1249,8 +1228,8 @@ func validateChecks(activation Activation) error {
 	if checks.Head == "" || checks.Started.IsZero() || checks.Deadline.IsZero() || checks.Started.After(checks.Deadline) {
 		return invalid("a checks evaluation needs a head and a start not after its deadline")
 	}
-	if !checks.RequiredFrozen && len(checks.Required) > 0 {
-		return invalid("a checks evaluation holds required checks only once it froze them")
+	if checks.State != nil && !json.Valid(checks.State) {
+		return invalid("a checks evaluation's provider state is JSON")
 	}
 	return nil
 }

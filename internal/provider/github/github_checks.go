@@ -10,10 +10,6 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 )
 
-// StageKindChecks is the Stage kind that gates the Workflow on the checks
-// of the Work Item's Change Proposal head (Q10).
-const StageKindChecks = "github_checks"
-
 // CheckSourceRun selects a check run, and CheckSourceStatus a commit status
 // context.
 const (
@@ -39,6 +35,10 @@ type CheckSelector struct {
 	AppID        int64
 }
 
+// StageKindChecks is the Stage kind that gates the Workflow on the checks
+// of the Work Item's Change Proposal head (Q10).
+const StageKindChecks = "github_checks"
+
 // ChecksSettings are the settings of a github_checks Stage (Q10), which its
 // kind configures and a Stage holds (definition.Stage.Settings): the check
 // selection, and the deadline from the start of its activation.
@@ -57,7 +57,7 @@ func Checks(stage definition.Stage) CheckSelection {
 }
 
 // Deadline is the deadline of a github_checks Stage, from the start of its
-// activation, and 0 for a Stage of another kind.
+// activation (definition.Stage.Deadline), and 0 for a Stage of another kind.
 func Deadline(stage definition.Stage) time.Duration {
 	settings, _ := stage.Settings().(ChecksSettings)
 	return settings.Deadline
@@ -84,10 +84,10 @@ var (
 )
 
 // The github_checks Stage kind gates the Workflow on the checks of the Work
-// Item's Change Proposal head (Q10). It runs no Turn and holds no
-// Participant (Q15, Q22): the coordinator polls the selected checks and
-// decides the outcome passed, failed, or, when the deadline passes,
-// timed_out. Without a timed_out outcome a passed deadline hands the
+// Item's Change Proposal head (Q10). The provider evaluates it, so it runs
+// no Turn and holds no Participant (Q15, Q22): the coordinator polls its
+// evaluation, and the provider reads the selected checks and decides the
+// outcome passed, failed, or, when the deadline passes, timed_out. Without a timed_out outcome a passed deadline hands the
 // Attempt off with cause CHECKS_TIMED_OUT (Q12). The outcomes verify the
 // head they evaluated, so their events provide the change_proposal and
 // event inputs (Q17), and every trigger must provide the Change Proposal
@@ -147,6 +147,7 @@ func init() {
 		},
 		OutcomesVerifyHead: true,
 		TriggerInputs:      []string{definition.InputChangeProposal},
+		Deadline:           Deadline,
 		Configure: func(members map[string]any) (any, error) {
 			var settings ChecksSettings
 			switch selection := members["checks"].(type) {

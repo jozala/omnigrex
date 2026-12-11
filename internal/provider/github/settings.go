@@ -8,7 +8,7 @@ import (
 	"slices"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
-	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
+	"github.com/jozala/omnigrex/internal/provider/github/githubsettings"
 )
 
 // configure is the GitHub provider's validation of a repository's
@@ -17,8 +17,8 @@ import (
 // the repository's GitHub settings file must load (Q19), and no Definition
 // of the set may name the COMPLETED or the Human Handoff label it projects
 // (projectedLabelConflict). The Set keeps the loaded settings.
-func configure(ctx context.Context, source definition.Source, credential, owner, repository string, set definition.Set) (any, error) {
-	settings, err := loadSettings(ctx, source, credential, owner, repository, set.CommitSHA())
+func configure(ctx context.Context, content definition.Content, set definition.Set) (any, error) {
+	settings, err := loadSettings(ctx, content, set.CommitSHA())
 	if errors.Is(err, githubsettings.ErrInvalid) {
 		return nil, &definition.ConfigurationError{Reason: fmt.Errorf("the GitHub settings file of the default branch does not load: %w", err)}
 	}
@@ -35,19 +35,19 @@ func configure(ctx context.Context, source definition.Source, credential, owner,
 // commit without one has the default settings. As the Agent Profile loader
 // does for its optional files, it reads the file only when the .omnigrex
 // directory of the commit lists it.
-func loadSettings(ctx context.Context, source definition.Source, credential, owner, repository, commit string) (githubsettings.Settings, error) {
-	files, err := source.ListRepositoryDirectoryFiles(ctx, credential, owner, repository, path.Dir(githubsettings.Path), commit)
+func loadSettings(ctx context.Context, content definition.Content, commit string) (githubsettings.Settings, error) {
+	files, err := content.ListDirectoryFiles(ctx, path.Dir(githubsettings.Path), commit)
 	if err != nil {
 		return githubsettings.Settings{}, fmt.Errorf("list %s at %s: %w", path.Dir(githubsettings.Path), commit, err)
 	}
 	if !slices.Contains(files, githubsettings.Path) {
 		return githubsettings.Default(), nil
 	}
-	content, err := source.FetchRepositoryFile(ctx, credential, owner, repository, githubsettings.Path, commit)
+	file, err := content.FetchFile(ctx, githubsettings.Path, commit)
 	if err != nil {
 		return githubsettings.Settings{}, fmt.Errorf("read %s at %s: %w", githubsettings.Path, commit, err)
 	}
-	return githubsettings.Parse(content)
+	return githubsettings.Parse(file)
 }
 
 // projectedLabelConflict reports a Definition of the set that names the
@@ -71,11 +71,11 @@ func projectedLabelConflict(set definition.Set, settings githubsettings.Settings
 	return "", false
 }
 
-// PresentationLabels are the COMPLETED and Human Handoff labels of the
+// presentationLabels are the COMPLETED and Human Handoff labels of the
 // GitHub settings that a Set loaded for the GitHub provider holds, which an
 // Attempt that starts on the Set records (V5 r1) until V12 replaces them
-// with the Definition's indicators.
-func PresentationLabels(set definition.Set) (completed, handoff string, err error) {
+// with the Definition's indicators (definition.Provider.PresentationLabels).
+func presentationLabels(set definition.Set) (completed, handoff string, err error) {
 	settings, loaded := set.Configuration().(githubsettings.Settings)
 	if !loaded {
 		return "", "", fmt.Errorf("the Workflow Definitions at %s were not loaded for the GitHub provider", set.CommitSHA())

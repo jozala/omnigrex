@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
+	"github.com/jozala/omnigrex/internal/provider/github/githubsettings"
 )
 
 func TestParseReadsTheCompletedLabel(t *testing.T) {

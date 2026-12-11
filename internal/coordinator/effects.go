@@ -10,7 +10,6 @@ import (
 
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
-	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
@@ -344,15 +343,11 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 	if effect.Kind != effectSubmitTurn {
 		return coordinator.act(ctx, "", integration.WorkItemReference{ID: item.ID, Subject: item.Subject}, effect.ID, effect.Kind, effect.Value)
 	}
-	reference, err := githubprovider.DecodeSubject(item.Subject)
+	reads, err := coordinator.reads(ctx, "", referenceOf(item))
 	if err != nil {
 		return err
 	}
-	credential, err := coordinator.credential(ctx, reference.Repository)
-	if err != nil {
-		return err
-	}
-	return coordinator.submit(ctx, credential, item, effect)
+	return coordinator.submit(ctx, reads, item, effect)
 }
 
 // stopTurn requests the cancellation of the unfinished Turn of an activation

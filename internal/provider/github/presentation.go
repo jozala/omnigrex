@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
+	"github.com/jozala/omnigrex/internal/provider/github/githubsettings"
 )
 
 // Present implements integration.Provider: it projects the Work Item's

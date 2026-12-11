@@ -19,20 +19,29 @@ var (
 	ErrMissingSource    = errors.New("Agent Profile Source is required")
 )
 
-type Source interface {
-	ResolveDefaultBranchCommit(context.Context, string, string, string) (string, error)
-	ListRepositoryDirectoryFiles(context.Context, string, string, string, string, string) ([]string, error)
-	FetchRepositoryFile(context.Context, string, string, string, string, string) ([]byte, error)
+// Content is one repository's content as its integration provider serves
+// it, read with the provider's own credential: the commit of the default
+// branch, the files of a directory at a commit, and a file at a commit. A
+// directory that the commit does not hold is an empty listing, not an
+// error.
+type Content interface {
+	DefaultBranchCommit(ctx context.Context) (string, error)
+	ListDirectoryFiles(ctx context.Context, directory, commitSHA string) ([]string, error)
+	FetchFile(ctx context.Context, path, commitSHA string) ([]byte, error)
 }
 
+// Loader loads the Agent Profiles and the repository Turn configuration of
+// a repository's content.
 type Loader struct {
-	source   Source
 	policies role.PolicyCatalog
 	allowed  []string
 }
 
-func NewLoader(source Source, policies role.PolicyCatalog, allowed ...string) *Loader {
-	return &Loader{source: source, policies: policies, allowed: append([]string(nil), allowed...)}
+// NewLoader returns a Loader that validates Agent Profiles against policies
+// and lets a repository Turn configuration bind the allowed path
+// environment variables.
+func NewLoader(policies role.PolicyCatalog, allowed ...string) *Loader {
+	return &Loader{policies: policies, allowed: append([]string(nil), allowed...)}
 }
 
 type Snapshot struct {
@@ -43,11 +52,11 @@ type Snapshot struct {
 	environment       *repoenvironment.Definition
 }
 
-func (loader *Loader) Load(ctx context.Context, credential, owner, repository string) (Snapshot, error) {
-	if loader == nil || loader.source == nil {
+func (loader *Loader) Load(ctx context.Context, content Content) (Snapshot, error) {
+	if loader == nil || content == nil {
 		return Snapshot{}, ErrMissingSource
 	}
-	commitSHA, err := loader.source.ResolveDefaultBranchCommit(ctx, credential, owner, repository)
+	commitSHA, err := content.DefaultBranchCommit(ctx)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("resolve Agent Profile default-branch commit: %w", err)
 	}
@@ -55,29 +64,29 @@ func (loader *Loader) Load(ctx context.Context, credential, owner, repository st
 		return Snapshot{}, ErrInvalidCommitSHA
 	}
 	var environment *repoenvironment.Definition
-	rootFiles, err := loader.source.ListRepositoryDirectoryFiles(ctx, credential, owner, repository, ".omnigrex", commitSHA)
+	rootFiles, err := content.ListDirectoryFiles(ctx, ".omnigrex", commitSHA)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("list turn configuration directory: %w", err)
 	}
 	for _, file := range rootFiles {
 		if file == repoenvironment.Path {
-			content, err := loader.source.FetchRepositoryFile(ctx, credential, owner, repository, file, commitSHA)
+			file, err := content.FetchFile(ctx, file, commitSHA)
 			if err != nil {
 				return Snapshot{}, fmt.Errorf("fetch repository environment: %w", err)
 			}
-			definition, err := repoenvironment.Parse(content)
+			definition, err := repoenvironment.Parse(file)
 			if err != nil {
 				return Snapshot{}, err
 			}
 			environment = &definition
 		}
 	}
-	turnConfiguration, err := loader.turnConfiguration(ctx, credential, owner, repository, commitSHA, rootFiles)
+	turnConfiguration, err := loader.turnConfiguration(ctx, content, commitSHA, rootFiles)
 	if err != nil {
 		return Snapshot{}, err
 	}
 
-	profiles, err := loader.Profiles(ctx, credential, owner, repository, commitSHA)
+	profiles, err := loader.Profiles(ctx, content, commitSHA)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -97,45 +106,45 @@ func (loader *Loader) Load(ctx context.Context, credential, owner, repository st
 // TurnConfiguration strictly loads the repository Turn configuration at the
 // exact commitSHA, which the caller resolved; a commit without one has the
 // empty configuration.
-func (loader *Loader) TurnConfiguration(ctx context.Context, credential, owner, repository, commitSHA string) (turnconfig.Configuration, error) {
-	if loader == nil || loader.source == nil {
+func (loader *Loader) TurnConfiguration(ctx context.Context, content Content, commitSHA string) (turnconfig.Configuration, error) {
+	if loader == nil || content == nil {
 		return turnconfig.Configuration{}, ErrMissingSource
 	}
 	if !validObjectID(commitSHA) {
 		return turnconfig.Configuration{}, ErrInvalidCommitSHA
 	}
-	rootFiles, err := loader.source.ListRepositoryDirectoryFiles(ctx, credential, owner, repository, ".omnigrex", commitSHA)
+	rootFiles, err := content.ListDirectoryFiles(ctx, ".omnigrex", commitSHA)
 	if err != nil {
 		return turnconfig.Configuration{}, fmt.Errorf("list turn configuration directory: %w", err)
 	}
-	return loader.turnConfiguration(ctx, credential, owner, repository, commitSHA, rootFiles)
+	return loader.turnConfiguration(ctx, content, commitSHA, rootFiles)
 }
 
 // turnConfiguration parses the Turn configuration among rootFiles, the
 // files of .omnigrex at commitSHA.
-func (loader *Loader) turnConfiguration(ctx context.Context, credential, owner, repository, commitSHA string, rootFiles []string) (turnconfig.Configuration, error) {
+func (loader *Loader) turnConfiguration(ctx context.Context, content Content, commitSHA string, rootFiles []string) (turnconfig.Configuration, error) {
 	if !slices.Contains(rootFiles, turnconfig.Path) {
 		return turnconfig.Configuration{}, nil
 	}
-	content, err := loader.source.FetchRepositoryFile(ctx, credential, owner, repository, turnconfig.Path, commitSHA)
+	file, err := content.FetchFile(ctx, turnconfig.Path, commitSHA)
 	if err != nil {
 		return turnconfig.Configuration{}, fmt.Errorf("fetch turn configuration: %w", err)
 	}
-	return turnconfig.Parse(content, loader.allowed)
+	return turnconfig.Parse(file, loader.allowed)
 }
 
 // Profiles strictly loads every Agent Profile of .omnigrex/team at the exact
 // commitSHA, which the caller resolved, so that it can read other repository
 // configuration at that same commit. Any invalid Profile or duplicate name
 // fails the whole load.
-func (loader *Loader) Profiles(ctx context.Context, credential, owner, repository, commitSHA string) (map[Name]Profile, error) {
-	if loader == nil || loader.source == nil {
+func (loader *Loader) Profiles(ctx context.Context, content Content, commitSHA string) (map[Name]Profile, error) {
+	if loader == nil || content == nil {
 		return nil, ErrMissingSource
 	}
 	if !validObjectID(commitSHA) {
 		return nil, ErrInvalidCommitSHA
 	}
-	paths, err := loader.source.ListRepositoryDirectoryFiles(ctx, credential, owner, repository, ".omnigrex/team", commitSHA)
+	paths, err := content.ListDirectoryFiles(ctx, ".omnigrex/team", commitSHA)
 	if err != nil {
 		return nil, fmt.Errorf("list Agent Profile directory: %w", err)
 	}
@@ -145,11 +154,11 @@ func (loader *Loader) Profiles(ctx context.Context, credential, owner, repositor
 		if !strings.HasSuffix(path, ".md") {
 			continue
 		}
-		content, err := loader.source.FetchRepositoryFile(ctx, credential, owner, repository, path, commitSHA)
+		file, err := content.FetchFile(ctx, path, commitSHA)
 		if err != nil {
 			return nil, fmt.Errorf("fetch Agent Profile %s: %w", path, err)
 		}
-		profile, err := Parse(path, content, loader.policies)
+		profile, err := Parse(path, file, loader.policies)
 		if err != nil {
 			return nil, fmt.Errorf("parse Agent Profile %s: %w", path, err)
 		}
