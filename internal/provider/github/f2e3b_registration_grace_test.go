@@ -94,3 +94,23 @@ func TestEvaluateAppliesTheStagesRegistrationGrace(t *testing.T) {
 		t.Errorf("Evaluate() of an explicit selection within a grace = %+v, want Passed", got)
 	}
 }
+
+// F2e-3b r1 correctness nit 6: a Stage's grace is always positive, so a
+// Window without one (a zero Grace, as every Window was before LL10) waits
+// the default registration grace; it never passes a required selection of
+// a base branch that requires no check at once.
+func TestAWindowWithoutAGraceWaitsTheDefault(t *testing.T) {
+	empty := githubapi.CIInventory{Availability: githubapi.CIAvailable}
+	mapping := githubapi.CITargetMapping{ReviewedHead: "head", State: "head_only"}
+	observation := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "head", Checks: []githubapi.CheckRun{check(1, "fast", 7, "completed", "success")}}
+	window := githubprovider.Window{Started: epoch, Deadline: epoch.Add(30 * time.Minute)}
+	if got := githubprovider.Evaluate(required, evidence(empty, mapping, observation), window, epoch); got.Verdict != githubprovider.Waiting {
+		t.Errorf("Evaluate() of a Window without a grace at its start = %+v, want Waiting", got)
+	}
+	if got := githubprovider.Evaluate(required, evidence(empty, mapping, observation), window, epoch.Add(githubprovider.RegistrationGrace-time.Second)); got.Verdict != githubprovider.Waiting {
+		t.Errorf("Evaluate() of a Window without a grace a second before the default grace = %+v, want Waiting", got)
+	}
+	if got := githubprovider.Evaluate(required, evidence(empty, mapping, observation), window, epoch.Add(githubprovider.RegistrationGrace)); got.Verdict != githubprovider.Passed {
+		t.Errorf("Evaluate() of a Window without a grace at the default grace = %+v, want Passed", got)
+	}
+}
