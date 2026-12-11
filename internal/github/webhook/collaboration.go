@@ -10,28 +10,34 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 )
+
+// ChannelProvider names the GitHub provider in the collaboration channels
+// it binds.
+const ChannelProvider = "github"
+
+// IssueChannel is the collaboration channel of an Issue: its repository and
+// Issue identities, which never change while the Issue exists. The Issue
+// number is no part of it, since the identities alone name the Issue.
+func IssueChannel(repositoryID, issueID int64) repository.CollaborationChannel {
+	return repository.CollaborationChannel{Provider: ChannelProvider, ID: fmt.Sprintf("repositories/%d/issues/%d", repositoryID, issueID)}
+}
 
 type CollaborationHandler interface {
 	HandleCollaboration(context.Context, Claim) (bool, error)
 }
 
-// HumanInput is one human command submitted on a Work Item.
-type HumanInput struct {
-	SourceSequence uint64
-	WorkItemID     string
-	Command        collaboration.Command
-	Actor          collaboration.Actor
-	Source         collaboration.Source
-	At             time.Time
-}
-
+// CollaborationStore is the Work Item collaboration that Issue comments
+// reach. FindCollaborationWorkItem resolves the Work Item whose
+// collaboration is bound to a channel, such as an Issue's (IssueChannel),
+// or "" when none is.
 type CollaborationStore interface {
-	FindCollaborationWorkItem(context.Context, int64, int64, int64) (string, error)
+	FindCollaborationWorkItem(context.Context, repository.CollaborationChannel) (string, error)
 	// AdmitHumanInput admits one human input and returns its receipt; the
 	// zero Receipt records that the Work Item ignored the input silently.
-	AdmitHumanInput(context.Context, HumanInput) (collaboration.Receipt, error)
+	AdmitHumanInput(context.Context, collaboration.HumanInput) (collaboration.Receipt, error)
 	ReserveCollaborationReceipt(context.Context, string, string, collaboration.RenderedPublication) (collaboration.RenderedPublication, uint64, error)
 	RejectCollaborationReceipt(context.Context, string, string, uint64) error
 }
@@ -127,7 +133,7 @@ func (adapter *IssueCollaboration) HandleCollaboration(ctx context.Context, clai
 	if payload.Comment.User.Type != "User" {
 		return true, nil
 	}
-	workItemID, err := adapter.Store.FindCollaborationWorkItem(ctx, claim.RepositoryID, claim.IssueID, claim.IssueNumber)
+	workItemID, err := adapter.Store.FindCollaborationWorkItem(ctx, IssueChannel(claim.RepositoryID, claim.IssueID))
 	if err != nil {
 		return true, err
 	}
@@ -158,7 +164,7 @@ func (adapter *IssueCollaboration) HandleCollaboration(ctx context.Context, clai
 	if !authorized {
 		return true, nil
 	}
-	receipt, err := adapter.Store.AdmitHumanInput(ctx, HumanInput{SourceSequence: uint64(payload.Comment.ID), WorkItemID: workItemID, Command: command, Actor: collaboration.Actor{ID: fmt.Sprint(payload.Comment.User.ID), Name: payload.Comment.User.Login}, Source: collaboration.Source{Channel: "github", ID: fmt.Sprint(payload.Comment.ID), URL: payload.Comment.HTMLURL}, At: claim.ReceivedAt})
+	receipt, err := adapter.Store.AdmitHumanInput(ctx, collaboration.HumanInput{SourceSequence: uint64(payload.Comment.ID), WorkItemID: workItemID, Command: command, Actor: collaboration.Actor{ID: fmt.Sprint(payload.Comment.User.ID), Name: payload.Comment.User.Login}, Source: collaboration.Source{Channel: "github", ID: fmt.Sprint(payload.Comment.ID), URL: payload.Comment.HTMLURL}, At: claim.ReceivedAt})
 	if err != nil {
 		return true, err
 	}

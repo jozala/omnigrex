@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/jozala/omnigrex/internal/github/webhook"
 	"strings"
 	"testing"
 	"time"
@@ -62,7 +61,7 @@ func TestRecoveryDiagnosticsCountSelectedSuccessfulEffectsSeparately(t *testing.
 			for j, tool := range []string{mcp.ToolRefreshDefaultBranch, mcp.ToolPublishChanges, mcp.ToolOpenPR, mcp.ToolRefreshDefaultBranch} {
 				completeRecoveryFixture(t, database, lease, mcpgithub.RepositoryScope{ID: int64(3990 + i), Owner: "owner", Name: "repo"}, j, tool)
 			}
-			if _, err := database.AdmitHumanInput(ctx, webhook.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Continue."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "pending"}, At: time.Now()}); err != nil {
+			if _, err := database.AdmitHumanInput(ctx, collaboration.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Continue."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "pending"}, At: time.Now()}); err != nil {
 				t.Fatal(err)
 			}
 			mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{OperationID: "yield", ToolName: mcp.ToolRequestClarification, Request: json.RawMessage(`{"operation_id":"yield","questions":[]}`)})

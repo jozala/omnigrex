@@ -5,19 +5,34 @@ import (
 	"encoding/json"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
-	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
-// CollaborationIssue is the Issue that a Work Item's collaboration channel is
-// bound to: the integration's identity of its repository and Issue.
-type CollaborationIssue struct {
-	RepositoryID, IssueID, IssueNumber int64
+// CollaborationChannel is a provider's identity of the channel that a Work
+// Item's collaboration with its humans is bound to, such as an Issue:
+// Provider names the integration provider, and ID is the provider's own key
+// of the channel, which the coordinator never interprets. The pair is the
+// identity, so the same key of two providers names two channels.
+type CollaborationChannel struct {
+	Provider, ID string
+}
+
+// The byte limits of a collaboration channel's provider name and key.
+const (
+	MaxChannelProviderLength = 64
+	MaxChannelIDLength       = 256
+)
+
+// Valid reports whether the channel names its provider and its key, each
+// within its limit.
+func (channel CollaborationChannel) Valid() bool {
+	return channel.Provider != "" && len(channel.Provider) <= MaxChannelProviderLength &&
+		channel.ID != "" && len(channel.ID) <= MaxChannelIDLength
 }
 
 // Collaboration stores the collaboration of each Work Item with its humans
 // (plan section 3.10, decision 0055): the clarification rounds its
-// Participants asked, the human inputs accepted on its Issue, and the
+// Participants asked, the human inputs accepted on its channel, and the
 // agents' resolutions and assessments, as one collaboration.State keyed by
 // the Work Item.
 //
@@ -32,15 +47,26 @@ type CollaborationIssue struct {
 // record a Turn makes is fenced by the Turn execution's authority, as
 // WorkItems.SaveFenced is, and bound to the operation's reservation in the
 // Turn's mutation ledger, so a retry after a lost response records its
-// effect once. The webhook intake admits human input through it as
-// webhook.CollaborationStore, and mutation recovery reconciles the group's
-// mutations against it.
+// effect once. A provider's intake resolves the Work Item of its channel and
+// admits human input through it, and mutation recovery reconciles the
+// group's mutations against it.
 type Collaboration interface {
-	webhook.CollaborationStore
-
-	// Open binds the Work Item's collaboration to its Issue. Opening it
-	// again for the same Issue changes nothing.
-	Open(ctx context.Context, workItem string, issue CollaborationIssue) error
+	// Open binds the Work Item's collaboration to its channel. Opening it
+	// again for the same channel changes nothing. Another channel for the
+	// Work Item, a channel already bound to another Work Item, or a channel
+	// without its provider or key is ErrInvalid, and binds nothing.
+	Open(ctx context.Context, workItem string, channel CollaborationChannel) error
+	// FindCollaborationWorkItem returns the Work Item whose collaboration is
+	// bound to channel, or "" when none is; it never creates anything.
+	FindCollaborationWorkItem(ctx context.Context, channel CollaborationChannel) (string, error)
+	// AdmitHumanInput admits one human input and returns its receipt; the
+	// zero Receipt records that the Work Item ignored the input silently.
+	AdmitHumanInput(ctx context.Context, input collaboration.HumanInput) (collaboration.Receipt, error)
+	// ReserveCollaborationReceipt reserves the publication of a receipt of
+	// an admitted input, and RejectCollaborationReceipt releases a
+	// reservation whose publication was rejected.
+	ReserveCollaborationReceipt(ctx context.Context, workItem, receipt string, artifact collaboration.RenderedPublication) (collaboration.RenderedPublication, uint64, error)
+	RejectCollaborationReceipt(ctx context.Context, workItem, receipt string, attempt uint64) error
 	// Get reads the Work Item's collaboration; a Work Item without one has
 	// the empty state.
 	Get(ctx context.Context, workItem string) (collaboration.State, error)

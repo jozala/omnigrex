@@ -9,10 +9,12 @@ package webhook
 import (
 	"reflect"
 	"testing"
+
+	"github.com/jozala/omnigrex/internal/collaboration"
 )
 
 func TestHumanInputCarriesNoAuthorizationFlag(t *testing.T) {
-	if _, found := reflect.TypeOf(HumanInput{}).FieldByName("Authorized"); found {
+	if _, found := reflect.TypeOf(collaboration.HumanInput{}).FieldByName("Authorized"); found {
 		t.Error("HumanInput still has the field Authorized; the intake admits only authorized input, so nothing decides on it")
 	}
 }

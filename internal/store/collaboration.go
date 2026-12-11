@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jozala/omnigrex/internal/collaboration"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 )
 
@@ -21,24 +22,20 @@ var ErrCollaborationNotOpen = errors.New("work item collaboration is not open fo
 
 var _ webhook.CollaborationStore = (*Store)(nil)
 
-// WorkItemIssue is the exact GitHub Issue that an owner's collaboration
-// channel is bound to.
-type WorkItemIssue struct {
-	RepositoryID, IssueID, IssueNumber int64
-}
-
-// OpenWorkItemCollaboration binds the owner's collaboration to its Issue.
-// Opening it again for the same Issue is a no-op. Another Issue for the
-// owner, or an Issue whose collaboration already belongs to another owner,
-// conflicts with ErrParticipantConfigurationConflict; an owner ID already
-// used under another kind is ErrInvalidOwner. The database keeps one
-// collaboration per (repository, Issue) and per owner ID, so concurrent
-// openings by different owners yield exactly one owner.
-func (s *Store) OpenWorkItemCollaboration(ctx context.Context, owner Owner, issue WorkItemIssue) error {
+// OpenWorkItemCollaboration binds the owner's collaboration to its channel,
+// a provider's opaque identity of it (repository.CollaborationChannel).
+// Opening it again for the same channel is a no-op. Another channel for the
+// owner, or a channel whose collaboration already belongs to another owner,
+// conflicts with ErrParticipantConfigurationConflict; an invalid channel is
+// collaboration.ErrInvalid; an owner ID already used under another kind is
+// ErrInvalidOwner. The database keeps one collaboration per channel and per
+// owner ID, so concurrent openings by different owners yield exactly one
+// owner.
+func (s *Store) OpenWorkItemCollaboration(ctx context.Context, owner Owner, channel repository.CollaborationChannel) error {
 	if !owner.Valid() {
 		return ErrInvalidOwner
 	}
-	if issue.RepositoryID <= 0 || issue.IssueID <= 0 || issue.IssueNumber <= 0 {
+	if !channel.Valid() {
 		return collaboration.ErrInvalid
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
@@ -49,12 +46,12 @@ func (s *Store) OpenWorkItemCollaboration(ctx context.Context, owner Owner, issu
 	if err := lockOwnerTx(ctx, tx, owner); err != nil {
 		return err
 	}
-	var existing WorkItemIssue
+	var existing repository.CollaborationChannel
 	err = tx.QueryRow(ctx, `
-SELECT repository_id, issue_id, issue_number FROM work_item_collaboration
-WHERE owner_kind = $1 AND owner_id = $2`, owner.Kind, owner.ID).Scan(&existing.RepositoryID, &existing.IssueID, &existing.IssueNumber)
+SELECT channel_provider, channel_id FROM work_item_collaboration
+WHERE owner_kind = $1 AND owner_id = $2`, owner.Kind, owner.ID).Scan(&existing.Provider, &existing.ID)
 	if err == nil {
-		if existing != issue {
+		if existing != channel {
 			return ErrParticipantConfigurationConflict
 		}
 		return tx.Commit(ctx)
@@ -63,10 +60,10 @@ WHERE owner_kind = $1 AND owner_id = $2`, owner.Kind, owner.ID).Scan(&existing.R
 		return fmt.Errorf("read Work Item collaboration: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
-INSERT INTO work_item_collaboration (owner_kind, owner_id, repository_id, issue_id, issue_number)
-VALUES ($1, $2, $3, $4, $5)`, owner.Kind, owner.ID, issue.RepositoryID, issue.IssueID, issue.IssueNumber); err != nil {
+INSERT INTO work_item_collaboration (owner_kind, owner_id, channel_provider, channel_id)
+VALUES ($1, $2, $3, $4)`, owner.Kind, owner.ID, channel.Provider, channel.ID); err != nil {
 		var postgresError *pgconn.PgError
-		if errors.As(err, &postgresError) && postgresError.Code == "23505" && postgresError.ConstraintName == "work_item_collaboration_issue_idx" {
+		if errors.As(err, &postgresError) && postgresError.Code == "23505" && postgresError.ConstraintName == "work_item_collaboration_channel_idx" {
 			return ErrParticipantConfigurationConflict
 		}
 		return fmt.Errorf("open Work Item collaboration: %w", err)
@@ -392,7 +389,7 @@ func (s *Store) GetClarificationRound(ctx context.Context, ownerID, roundID stri
 // input while it has a Participant with retained state. Input addresses the
 // Participant of the owner's latest Agent Turn; before any Turn, it waits
 // for the first Turn that prepares.
-func (s *Store) AdmitHumanInput(ctx context.Context, input webhook.HumanInput) (collaboration.Receipt, error) {
+func (s *Store) AdmitHumanInput(ctx context.Context, input collaboration.HumanInput) (collaboration.Receipt, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return collaboration.Receipt{}, err
@@ -435,7 +432,7 @@ SELECT EXISTS (SELECT 1 FROM agent_participants WHERE owner_kind = $1 AND owner_
 // acceptHumanInputTx accepts input into the owner's collaboration state, read
 // and locked in tx, by admission's lifecycle and routing, and saves it. The
 // input's source and actor complete admission.
-func acceptHumanInputTx(ctx context.Context, tx pgx.Tx, state *collaboration.State, input webhook.HumanInput, admission collaboration.Admission) (collaboration.Receipt, error) {
+func acceptHumanInputTx(ctx context.Context, tx pgx.Tx, state *collaboration.State, input collaboration.HumanInput, admission collaboration.Admission) (collaboration.Receipt, error) {
 	id, err := randomUUID()
 	if err != nil {
 		return collaboration.Receipt{}, err
@@ -540,13 +537,13 @@ func (s *Store) GetResolutionRejection(ctx context.Context, ownerID, participant
 }
 
 // FindCollaborationWorkItem implements webhook.CollaborationStore: it
-// resolves an exact Issue, never a Pull Request, to the owner whose
-// collaboration is bound to it, without creating anything for human input.
-func (s *Store) FindCollaborationWorkItem(ctx context.Context, repositoryID, issueID, issueNumber int64) (string, error) {
+// resolves a channel to the owner whose collaboration is bound to it, or ""
+// when none is, without creating anything for human input.
+func (s *Store) FindCollaborationWorkItem(ctx context.Context, channel repository.CollaborationChannel) (string, error) {
 	var ownerID string
 	err := s.pool.QueryRow(ctx, `
 SELECT owner_id FROM work_item_collaboration
-WHERE repository_id = $1 AND issue_id = $2 AND issue_number = $3`, repositoryID, issueID, issueNumber).Scan(&ownerID)
+WHERE channel_provider = $1 AND channel_id = $2`, channel.Provider, channel.ID).Scan(&ownerID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}

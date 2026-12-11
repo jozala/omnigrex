@@ -197,7 +197,7 @@ func TestClarificationRenderPreflightDoesNotClaimQuestionIdentities(t *testing.T
 	database := databases[0]
 	ctx := t.Context()
 	fixture := seedAgentSession(t, pool, 9992)
-	if err := database.OpenWorkItemCollaboration(ctx, fixture.owner, fixtureWorkItemIssue(9992)); err != nil {
+	if err := database.OpenWorkItemCollaboration(ctx, fixture.owner, fixtureWorkItemIssue(9992).channel()); err != nil {
 		t.Fatal(err)
 	}
 	lease := acquireGatewayTurn(t, database, pool, fixture, "preflight-root").Lease

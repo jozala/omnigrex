@@ -14,7 +14,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/collaboration"
-	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/store"
 )
@@ -39,7 +38,7 @@ func TestClarificationDurableWaitAndInputFences(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			input := webhook.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "answer", Target: round.Reference, Body: "1. Preserve compatibility. Cannot decide 2."}, Actor: collaboration.Actor{ID: "maintainer", Name: "M"}, Source: collaboration.Source{Channel: "fixture", ID: "reply-during-publication"}, At: time.Now()}
+			input := collaboration.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "answer", Target: round.Reference, Body: "1. Preserve compatibility. Cannot decide 2."}, Actor: collaboration.Actor{ID: "maintainer", Name: "M"}, Source: collaboration.Source{Channel: "fixture", ID: "reply-during-publication"}, At: time.Now()}
 			receipt, err := database.AdmitHumanInput(ctx, input)
 			if err != nil || receipt.ResponseID == "" {
 				t.Fatalf("admit = %+v %v", receipt, err)
@@ -141,10 +140,10 @@ func TestHumanInputBeforeFirstTurnReachesFirstPreparedTurn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	fixture := seedAgentSession(t, pool, 965)
-	if err := database.OpenWorkItemCollaboration(ctx, fixture.owner, fixtureWorkItemIssue(965)); err != nil {
+	if err := database.OpenWorkItemCollaboration(ctx, fixture.owner, fixtureWorkItemIssue(965).channel()); err != nil {
 		t.Fatal(err)
 	}
-	receipt, err := database.AdmitHumanInput(ctx, webhook.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Review the compatibility edge case."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "before-first-turn"}, At: time.Now()})
+	receipt, err := database.AdmitHumanInput(ctx, collaboration.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Review the compatibility edge case."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "before-first-turn"}, At: time.Now()})
 	if err != nil || receipt.ResponseID == "" {
 		t.Fatal(receipt, err)
 	}
@@ -168,7 +167,7 @@ func TestHumanInputDuringTurnFencesHandoffAndReachesNextTurn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, 966, role.Developer, "")
-	receipt, err := database.AdmitHumanInput(ctx, webhook.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Consider compatibility before review."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "during-turn"}, At: time.Now()})
+	receipt, err := database.AdmitHumanInput(ctx, collaboration.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Consider compatibility before review."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "during-turn"}, At: time.Now()})
 	if err != nil || receipt.ResponseID == "" {
 		t.Fatal(receipt, err)
 	}
@@ -582,18 +581,18 @@ func TestWorkItemCollaborationHasOneOwnerPerIssue(t *testing.T) {
 	defer cancel()
 	issue := fixtureWorkItemIssue(971)
 	first := seedAgentSession(t, pool, 971)
-	if err := database.OpenWorkItemCollaboration(ctx, first.owner, issue); err != nil {
+	if err := database.OpenWorkItemCollaboration(ctx, first.owner, issue.channel()); err != nil {
 		t.Fatalf("OpenWorkItemCollaboration(first owner) error = %v", err)
 	}
 	second := seedAgentSession(t, pool, 972)
 	renumbered := issue
 	renumbered.IssueNumber++
-	for name, claimed := range map[string]store.WorkItemIssue{"same Issue": issue, "same Issue under another number": renumbered} {
-		if err := database.OpenWorkItemCollaboration(ctx, second.owner, claimed); !errors.Is(err, store.ErrParticipantConfigurationConflict) {
+	for name, claimed := range map[string]fixtureIssue{"same Issue": issue, "same Issue under another number": renumbered} {
+		if err := database.OpenWorkItemCollaboration(ctx, second.owner, claimed.channel()); !errors.Is(err, store.ErrParticipantConfigurationConflict) {
 			t.Fatalf("OpenWorkItemCollaboration(second owner, %s) error = %v, want ErrParticipantConfigurationConflict", name, err)
 		}
 	}
-	if err := database.OpenWorkItemCollaboration(ctx, first.owner, issue); err != nil {
+	if err := database.OpenWorkItemCollaboration(ctx, first.owner, issue.channel()); err != nil {
 		t.Fatalf("replayed OpenWorkItemCollaboration(first owner) error = %v", err)
 	}
 	requireOneCollaborationOwner(t, database, pool, ctx, issue, first.owner)
@@ -614,7 +613,7 @@ func TestWorkItemCollaborationHasOneOwnerPerIssue(t *testing.T) {
 		go func() {
 			defer wait.Done()
 			<-start
-			errs[i] = databases[i%len(databases)].OpenWorkItemCollaboration(ctx, owners[i], contested)
+			errs[i] = databases[i%len(databases)].OpenWorkItemCollaboration(ctx, owners[i], contested.channel())
 		}()
 	}
 	close(start)
@@ -639,18 +638,19 @@ func TestWorkItemCollaborationHasOneOwnerPerIssue(t *testing.T) {
 // requireOneCollaborationOwner requires that exactly one collaboration row
 // is bound to the Issue, that it is owner's, and that every lookup of the
 // Issue resolves to owner.
-func requireOneCollaborationOwner(t *testing.T, database *store.Store, pool *pgxpool.Pool, ctx context.Context, issue store.WorkItemIssue, owner store.Owner) {
+func requireOneCollaborationOwner(t *testing.T, database *store.Store, pool *pgxpool.Pool, ctx context.Context, issue fixtureIssue, owner store.Owner) {
 	t.Helper()
+	channel := issue.channel()
 	var rows int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM work_item_collaboration WHERE repository_id = $1 AND issue_id = $2`,
-		issue.RepositoryID, issue.IssueID).Scan(&rows); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM work_item_collaboration WHERE channel_provider = $1 AND channel_id = $2`,
+		channel.Provider, channel.ID).Scan(&rows); err != nil {
 		t.Fatal(err)
 	}
 	if rows != 1 {
 		t.Fatalf("collaboration rows bound to Issue %d = %d, want exactly one owner's", issue.IssueID, rows)
 	}
 	for range 5 {
-		found, err := database.FindCollaborationWorkItem(ctx, issue.RepositoryID, issue.IssueID, issue.IssueNumber)
+		found, err := database.FindCollaborationWorkItem(ctx, channel)
 		if err != nil || found != owner.ID {
 			t.Fatalf("FindCollaborationWorkItem() = (%q, %v), want the one owner %q", found, err, owner.ID)
 		}
@@ -669,11 +669,11 @@ func TestWorkItemCollaborationOwnerIdentityIsUniqueAcrossKinds(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	fixture := seedAgentSession(t, pool, 975)
-	if err := database.OpenWorkItemCollaboration(ctx, fixture.owner, fixtureWorkItemIssue(975)); err != nil {
+	if err := database.OpenWorkItemCollaboration(ctx, fixture.owner, fixtureWorkItemIssue(975).channel()); err != nil {
 		t.Fatal(err)
 	}
 	impostor := store.Owner{Kind: "other", ID: fixture.owner.ID}
-	if err := database.OpenWorkItemCollaboration(ctx, impostor, fixtureWorkItemIssue(976)); !errors.Is(err, store.ErrInvalidOwner) {
+	if err := database.OpenWorkItemCollaboration(ctx, impostor, fixtureWorkItemIssue(976).channel()); !errors.Is(err, store.ErrInvalidOwner) {
 		t.Fatalf("OpenWorkItemCollaboration(same identity, another kind) error = %v, want ErrInvalidOwner", err)
 	}
 	if err := database.ProvisionAgentSession(ctx, store.AgentSessionProvision{

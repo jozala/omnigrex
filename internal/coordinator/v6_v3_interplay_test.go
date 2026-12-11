@@ -22,7 +22,6 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/githubsettings"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
-	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 )
@@ -85,7 +84,7 @@ func TestAHandoffClosesTheOpenWaitOfItsActivation(t *testing.T) {
 		t.Errorf("Issue labels = %q, want %s and no %s", labels, githubsettings.DefaultHumanHandoffLabel, githubsettings.WaitingLabel)
 	}
 
-	receipt, err := h.config.Repositories.Collaboration.AdmitHumanInput(ctx, webhook.HumanInput{
+	receipt, err := h.config.Repositories.Collaboration.AdmitHumanInput(ctx, collaboration.HumanInput{
 		WorkItemID: item.ID, Command: collaboration.Command{Kind: "answer", Target: "R1", Body: "Use English."}, At: time.Now(),
 		Actor: collaboration.Actor{ID: "alice", Name: "alice"}, Source: collaboration.Source{Channel: "github_issue_comment", ID: "4101"},
 	})

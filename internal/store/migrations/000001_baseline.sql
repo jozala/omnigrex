@@ -572,17 +572,15 @@ CREATE TABLE public.webhook_deliveries (
 CREATE TABLE public.work_item_collaboration (
     owner_kind text NOT NULL,
     owner_id text NOT NULL,
-    repository_id bigint NOT NULL,
-    issue_id bigint NOT NULL,
-    issue_number bigint NOT NULL,
+    channel_provider text NOT NULL,
+    channel_id text NOT NULL,
     state jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
-    CONSTRAINT work_item_collaboration_issue_id_check CHECK ((issue_id > 0)),
-    CONSTRAINT work_item_collaboration_issue_number_check CHECK ((issue_number > 0)),
+    CONSTRAINT work_item_collaboration_channel_id_check CHECK (((channel_id <> ''::text) AND (octet_length(channel_id) <= 256))),
+    CONSTRAINT work_item_collaboration_channel_provider_check CHECK (((channel_provider <> ''::text) AND (octet_length(channel_provider) <= 64))),
     CONSTRAINT work_item_collaboration_owner_id_check CHECK (((owner_id <> ''::text) AND (octet_length(owner_id) <= 256))),
     CONSTRAINT work_item_collaboration_owner_kind_check CHECK ((owner_kind ~ '^[a-z][a-z0-9_-]{0,63}$'::text)),
-    CONSTRAINT work_item_collaboration_repository_id_check CHECK ((repository_id > 0)),
     CONSTRAINT work_item_collaboration_state_check CHECK ((jsonb_typeof(state) = 'object'::text))
 );
 
@@ -757,7 +755,7 @@ CREATE INDEX webhook_deliveries_claimable_idx ON public.webhook_deliveries USING
 
 CREATE INDEX webhook_deliveries_repository_issue_idx ON public.webhook_deliveries USING btree (repository_id, issue_id, received_at DESC) WHERE (issue_id IS NOT NULL);
 
-CREATE UNIQUE INDEX work_item_collaboration_issue_idx ON public.work_item_collaboration USING btree (repository_id, issue_id);
+CREATE UNIQUE INDEX work_item_collaboration_channel_idx ON public.work_item_collaboration USING btree (channel_provider, channel_id);
 
 CREATE UNIQUE INDEX work_item_collaboration_owner_id_idx ON public.work_item_collaboration USING btree (owner_id);
 

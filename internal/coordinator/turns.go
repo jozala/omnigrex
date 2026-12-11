@@ -17,6 +17,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
@@ -265,8 +266,8 @@ func (coordinator *Coordinator) submit(ctx context.Context, credential string, i
 	if err := coordinator.turnInputs(ctx, credential, state, frozen, &turn); err != nil {
 		return err
 	}
-	issue := repository.CollaborationIssue{RepositoryID: reference.Repository.ID, IssueID: reference.Issue.ID, IssueNumber: reference.Issue.Number}
-	if err := coordinator.config.Repositories.Collaboration.Open(ctx, state.item.ID, issue); err != nil {
+	channel := webhook.IssueChannel(reference.Repository.ID, reference.Issue.ID)
+	if err := coordinator.config.Repositories.Collaboration.Open(ctx, state.item.ID, channel); err != nil {
 		return fmt.Errorf("open the collaboration of Work Item %s: %w", state.item.ID, err)
 	}
 	if err := coordinator.config.Sessions.ProvisionSession(ctx, ParticipantSession{WorkItem: state.item.ID, Participant: participant.ID, Session: participant.SessionID}); err != nil {
