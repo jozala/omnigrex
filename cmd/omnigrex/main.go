@@ -325,7 +325,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		Repositories: database.CoordinatorRepositories(), Policies: rolePolicies, Roles: roleCatalog,
 		Provider: integration,
 		Sessions: database.CoordinatorSessions(profiles[0]),
-		Turns:    database.TurnRequests(), Results: database.ResultDeliveries(), Route: coordinator.ResultRoute,
+		Turns:    database.TurnRequests(), Results: database.ResultDeliveries(), Exhaustions: database.Exhaustions(), Route: coordinator.ResultRoute,
 		Gateway: toolGateway, Operator: operatorInstructions,
 		StepBudget: settings.AgentMaxSteps, PathEnvironmentAllowlist: settings.AgentPathEnvironmentAllowlist,
 		InfrastructureRetryLimit: settings.InfrastructureRetryLimit,
@@ -505,6 +505,9 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		}),
 		consumeResults(configurable.ProcessEffects, settings.WorkflowEffectPollInterval, settings.WorkflowEffectRetryDelay, func(err error) {
 			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "run Work Item effect", "error", err)
+		}),
+		consumeResults(configurable.ReportExhaustions, settings.WorkflowEffectPollInterval, settings.WorkflowEffectRetryDelay, func(err error) {
+			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "publish safety report", "error", err)
 		}),
 		executionWorker.Run,
 		runtimeStopWorker.Run,

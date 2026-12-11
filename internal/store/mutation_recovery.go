@@ -132,6 +132,7 @@ func (store *Store) AcknowledgeRecoveredRuntimeStopFailure(ctx context.Context, 
 		if !continued {
 			return AgentTurnRuntimeStopFailureAcknowledgement{}, ErrAgentTurnRecoveryFenceLost
 		}
+		retryDelay = turnexecution.ExhaustedRetryDelay(job.AttemptCount, retryDelay)
 	}
 	if err := failLeasedJobTx(ctx, tx, job, cause.Error(), retryDelay); err != nil {
 		return AgentTurnRuntimeStopFailureAcknowledgement{}, ErrAgentTurnRecoveryFenceLost

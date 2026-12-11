@@ -17,6 +17,7 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
 // AgentTurnResultRoute is a trusted result consumer registered by composition
@@ -697,6 +698,7 @@ func (store *Store) acknowledgeAgentTurnResultDeliveryFailure(ctx context.Contex
 		if !continued {
 			return ErrJobLeaseLost
 		}
+		retryDelay = turnexecution.ExhaustedRetryDelay(job.AttemptCount, retryDelay)
 	}
 	if err := failLeasedJobTx(ctx, tx, job, sanitizeAgentTurnDiagnostic(cause.Error()), retryDelay); err != nil {
 		return err

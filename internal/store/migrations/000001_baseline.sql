@@ -887,6 +887,23 @@ CREATE TABLE public.coordinator_definition_snapshots (
     CONSTRAINT coordinator_definition_snapshots_content_check CHECK ((encode(sha256(canonical), 'hex'::text) = hash))
 );
 
+-- The exhaustion notice of an irreversible Job of a Turn request: the Job exhausted its attempts and keeps retrying, and the request's result consumer reports it once (decision 0074, phase-two V11).
+CREATE TABLE public.agent_turn_job_exhaustions (
+    job_id uuid NOT NULL,
+    kind text NOT NULL,
+    request_id text NOT NULL,
+    route text NOT NULL,
+    exhausted_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    acknowledged_at timestamp with time zone,
+    CONSTRAINT agent_turn_job_exhaustions_pkey PRIMARY KEY (job_id),
+    CONSTRAINT agent_turn_job_exhaustions_job_fkey FOREIGN KEY (job_id) REFERENCES public.jobs(id),
+    CONSTRAINT agent_turn_job_exhaustions_request_fkey FOREIGN KEY (request_id) REFERENCES public.agent_turn_requests(id),
+    CONSTRAINT agent_turn_job_exhaustions_kind_check CHECK ((kind = ANY (ARRAY['result_delivery'::text, 'runtime_stop'::text, 'mutation_reconciliation'::text]))),
+    CONSTRAINT agent_turn_job_exhaustions_acknowledged_check CHECK (((acknowledged_at IS NULL) OR (acknowledged_at >= exhausted_at)))
+);
+
+CREATE INDEX agent_turn_job_exhaustions_pending_idx ON public.agent_turn_job_exhaustions USING btree (route, exhausted_at, job_id) WHERE (acknowledged_at IS NULL);
+
 CREATE TABLE public.coordinator_work_items (
     id text NOT NULL,
     subject jsonb NOT NULL,

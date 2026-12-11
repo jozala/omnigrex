@@ -30,6 +30,7 @@ type resultState struct {
 
 // deliveryState is the result-ready delivery of one published checkpoint.
 type deliveryState struct {
+	jobState
 	turn        *turnState
 	lease       uint64
 	expiresAt   time.Time
@@ -43,6 +44,7 @@ type deliveryState struct {
 // stopJobState is the stale-runtime stop job of one execution fenced into
 // recovery.
 type stopJobState struct {
+	jobState
 	turn        *turnState
 	lease       uint64
 	expiresAt   time.Time
@@ -83,7 +85,7 @@ func (platform *Platform) publishLocked(turn *turnState, published turnexecution
 	}
 	turn.result = &resultState{published: published, claim: claim}
 	turn.phase = phasePublished
-	platform.deliveries = append(platform.deliveries, &deliveryState{turn: turn, availableAt: platform.now()})
+	platform.deliveries = append(platform.deliveries, &deliveryState{jobState: platform.newJob(), turn: turn, availableAt: platform.now()})
 	return nil
 }
 
@@ -100,9 +102,16 @@ func (platform *Platform) ClaimResult(_ context.Context, route turnexecution.Res
 	now := platform.now()
 	for _, delivery := range platform.deliveries {
 		if delivery.consumed || delivery.turn.result.published.Route != route ||
-			delivery.lease != 0 && now.Before(delivery.expiresAt) || now.Before(delivery.availableAt) {
+			delivery.lease != 0 && now.Before(delivery.expiresAt) {
 			continue
 		}
+		if delivery.lease != 0 {
+			delivery.lease, delivery.availableAt = 0, now.Add(platform.expiredLocked(&delivery.jobState, turnexecution.ExhaustedResultDelivery, delivery.turn))
+		}
+		if now.Before(delivery.availableAt) {
+			continue
+		}
+		delivery.attempts++
 		delivery.lease, delivery.expiresAt = platform.next(), now.Add(leaseDuration)
 		return &resultDelivery{platform: platform, delivery: delivery, lease: delivery.lease}, true, nil
 	}
@@ -140,16 +149,21 @@ func (claimed *resultDelivery) Heartbeat(_ context.Context, extension time.Durat
 	return nil
 }
 
-func (claimed *resultDelivery) Release(_ context.Context, _ error, retryDelay time.Duration) error {
-	if retryDelay < 0 {
-		return errors.New("release memory result delivery: negative retry delay")
+// Release ends a failed delivery attempt; after the delivery exhausted its
+// attempts it keeps retrying with backoff, and its first exhaustion records
+// its exhaustion notice (decision 0074).
+func (claimed *resultDelivery) Release(_ context.Context, cause error, retryDelay time.Duration) error {
+	if retryDelay < 0 || cause == nil {
+		return errors.New("release memory result delivery: negative retry delay or no cause")
 	}
 	claimed.platform.mutex.Lock()
 	defer claimed.platform.mutex.Unlock()
 	if !claimed.live() {
 		return execution.ErrAuthorityLost
 	}
-	claimed.delivery.lease, claimed.delivery.availableAt = 0, claimed.platform.now().Add(retryDelay)
+	delivery := claimed.delivery
+	retryDelay = claimed.platform.failedLocked(&delivery.jobState, turnexecution.ExhaustedResultDelivery, delivery.turn, cause.Error(), retryDelay)
+	delivery.lease, delivery.availableAt = 0, claimed.platform.now().Add(retryDelay)
 	return nil
 }
 
@@ -186,7 +200,7 @@ func (platform *Platform) recoverLocked(turn *turnState) error {
 			return err
 		}
 	}
-	platform.stops = append(platform.stops, &stopJobState{turn: turn, availableAt: platform.now()})
+	platform.stops = append(platform.stops, &stopJobState{jobState: platform.newJob(), turn: turn, availableAt: platform.now()})
 	return nil
 }
 
@@ -233,9 +247,16 @@ func (platform *Platform) ClaimStaleRuntimeStop(_ context.Context, owner string,
 	defer platform.mutex.Unlock()
 	now := platform.now()
 	for _, job := range platform.stops {
-		if job.done || job.lease != 0 && now.Before(job.expiresAt) || now.Before(job.availableAt) {
+		if job.done || job.lease != 0 && now.Before(job.expiresAt) {
 			continue
 		}
+		if job.lease != 0 {
+			job.lease, job.availableAt = 0, now.Add(platform.expiredLocked(&job.jobState, turnexecution.ExhaustedRuntimeStop, job.turn))
+		}
+		if now.Before(job.availableAt) {
+			continue
+		}
+		job.attempts++
 		job.lease, job.expiresAt = platform.next(), now.Add(leaseDuration)
 		return &stopJob{platform: platform, job: job, lease: job.lease}, true, nil
 	}
@@ -375,12 +396,18 @@ func (claimed *stopJob) AcknowledgeStopped(context.Context) error {
 	})
 }
 
-func (claimed *stopJob) AcknowledgeStopFailure(_ context.Context, _ error, retryDelay time.Duration) error {
-	if retryDelay < 0 {
-		return errors.New("acknowledge memory stale-runtime stop failure: negative retry delay")
+// AcknowledgeStopFailure ends a failed stop attempt; after the job exhausted
+// its attempts it keeps retrying with backoff while the recovery is
+// unsettled, and its first exhaustion records its exhaustion notice
+// (decision 0074).
+func (claimed *stopJob) AcknowledgeStopFailure(_ context.Context, cause error, retryDelay time.Duration) error {
+	if retryDelay < 0 || cause == nil {
+		return errors.New("acknowledge memory stale-runtime stop failure: negative retry delay or no cause")
 	}
-	return claimed.locked(func(*turnState) error {
-		claimed.job.lease, claimed.job.availableAt = 0, claimed.platform.now().Add(retryDelay)
+	return claimed.locked(func(turn *turnState) error {
+		job := claimed.job
+		retryDelay = claimed.platform.failedLocked(&job.jobState, turnexecution.ExhaustedRuntimeStop, turn, cause.Error(), retryDelay)
+		job.lease, job.availableAt = 0, claimed.platform.now().Add(retryDelay)
 		return nil
 	})
 }

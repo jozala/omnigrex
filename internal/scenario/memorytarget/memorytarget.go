@@ -48,6 +48,8 @@ type Ports struct {
 	Turns turnexecution.TurnRequests
 	// Results delivers published Turn results.
 	Results turnexecution.ResultDeliveries
+	// Exhaustions are the exhaustion notices of the Turn requests' Jobs.
+	Exhaustions turnexecution.Exhaustions
 	// ProvisionSession provisions an Agent Session owner record.
 	ProvisionSession func(memory.Session) error
 	// Runtime is the scripted runtime's Runtime Profile binding for Sessions.
@@ -185,7 +187,7 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 	}
 
 	coordinator, err := config.Coordinator(Ports{
-		Turns: admittingRequests{target: built}, Results: built.platform, ProvisionSession: built.platform.ProvisionSession,
+		Turns: admittingRequests{target: built}, Results: built.platform, Exhaustions: built.platform, ProvisionSession: built.platform.ProvisionSession,
 		Runtime: runtime.Binding(), Environment: runtime.WithEnvironment, Gateway: gateway, GitHub: client, Credential: apps.token, Now: environment.Clock.Now,
 		Deployment: environment.Deployment,
 	})

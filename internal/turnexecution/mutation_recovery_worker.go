@@ -37,7 +37,8 @@ type MutationReconciler interface {
 var _ MutationReconciler = (*mcp.Gateway)(nil)
 
 // MutationReconciliationJobs claims mutation reconciliation jobs of expired
-// Turn executions whose Runtime Process stop is durable.
+// Turn executions whose Runtime Process stop is durable; a job whose stop is
+// not durable yet is not claimable.
 type MutationReconciliationJobs interface {
 	ClaimMutationReconciliation(ctx context.Context, owner string, leaseDuration time.Duration) (MutationReconciliationJob, bool, error)
 }
@@ -171,7 +172,9 @@ func (worker *MutationRecoveryWorker) ProcessNext(ctx context.Context) (processe
 	if ctx.Err() != nil {
 		return true, ctx.Err()
 	}
-	if errors.Is(operationErr, execution.ErrAuthorityLost) || errors.Is(operationErr, errRecoveryCompletion) {
+	// A job whose stop is not durable was never ready: the attempt proves
+	// nothing about its mutations, so it is not acknowledged as failed.
+	if errors.Is(operationErr, execution.ErrAuthorityLost) || errors.Is(operationErr, errRecoveryCompletion) || errors.Is(operationErr, ErrRecoveryUnsettled) {
 		return true, operationErr
 	}
 
@@ -192,19 +195,12 @@ func (worker *MutationRecoveryWorker) ProcessNext(ctx context.Context) (processe
 }
 
 func (worker *MutationRecoveryWorker) reconcileJob(ctx, completionCtx context.Context, job MutationReconciliationJob) error {
-	var attributes []attribute.KeyValue
-	for {
-		var err error
-		attributes, err = job.Prepare(ctx)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, ErrRecoveryUnsettled) {
-			return fmt.Errorf("read mutation reconciliation context: %w", err)
-		}
-		if err := waitForPoll(ctx, worker.idlePollInterval); err != nil {
-			return err
-		}
+	// The binding claims a job only once its Runtime Process stop is
+	// durable, so the worker never waits in-process for a stop that keeps
+	// failing (decision 0074): its other work goes on.
+	attributes, err := job.Prepare(ctx)
+	if err != nil {
+		return fmt.Errorf("read mutation reconciliation context: %w", err)
 	}
 	telemetry.AddAttributes(ctx, attributes...)
 	mutations, err := job.Mutations(ctx)

@@ -27,6 +27,17 @@ func (store *Store) MutationReconciliationJobs(recoveries MutationRecoveries) tu
 	return mutationReconciliationJobs{store: store, recoveries: recoveries}
 }
 
+// recoveredRuntimeStopped is the readiness of a mutation reconciliation
+// job: the stop of its recovered execution's stale Runtime Process is
+// durable (requireRecoveredRuntimeStopped). Until then the job is not
+// claimed, so no worker waits for a stop that keeps failing, and the wait
+// spends none of the job's attempts.
+const recoveredRuntimeStopped = `EXISTS (
+    SELECT 1 FROM agent_turns AS turn
+    JOIN jobs AS stop ON stop.id = turn.stop_runtime_job_id
+    WHERE turn.id = jobs.agent_turn_id AND turn.execution_epoch = jobs.execution_epoch
+      AND turn.runtime_stopped_at IS NOT NULL AND stop.status = 'SUCCEEDED')`
+
 type mutationReconciliationJobs struct {
 	store      *Store
 	recoveries MutationRecoveries
@@ -36,7 +47,7 @@ func (jobs mutationReconciliationJobs) ClaimMutationReconciliation(ctx context.C
 	if jobs.recoveries == nil {
 		return nil, false, errors.New("claim mutation reconciliation: no mutation recoveries")
 	}
-	lease, err := jobs.store.ClaimJobKind(ctx, AgentTurnRecoveryQueue, ReconcileAgentTurnMutationsJobKind, owner, leaseDuration)
+	lease, err := jobs.store.claimJobKind(ctx, AgentTurnRecoveryQueue, ReconcileAgentTurnMutationsJobKind, owner, leaseDuration, recoveredRuntimeStopped)
 	if err != nil || lease == nil {
 		return nil, false, err
 	}

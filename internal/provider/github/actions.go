@@ -10,6 +10,7 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/provider/github/githubsettings"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
 // Act implements integration.Provider: it runs a label or comment action on
@@ -27,7 +28,9 @@ import (
 // or a push, needs no consumption, so it reads nothing.
 //
 // The removal of a binding (integration.ActionUnbind) removes the earlier
-// Workflow's binding label, omnigrex:workflow:<name>, from the Issue.
+// Workflow's binding label, omnigrex:workflow:<name>, from the Issue. A
+// safety report (integration.ActionSafetyReport) is one Omnigrex comment
+// under the report's key.
 func (provider *Integration) Act(ctx context.Context, request integration.ActionRequest) error {
 	label := ""
 	if request.Kind == integration.ActionConsume {
@@ -50,8 +53,26 @@ func (provider *Integration) Act(ctx context.Context, request integration.Action
 		return issue.removeLabel(ctx, webhook.WorkflowBindingLabelPrefix+request.Value)
 	case ActionComment:
 		return issue.comment(ctx, request.WorkItem.ID, request.Key, request.Value)
+	case integration.ActionSafetyReport:
+		return issue.comment(ctx, request.WorkItem.ID, request.Key, safetyReport(turnexecution.ExhaustedJobKind(request.Value)))
 	}
 	return fmt.Errorf("the action kind %s is not the GitHub provider's", request.Kind)
+}
+
+// safetyReport is the text of the safety report of an exhausted Job of
+// kind (decision 0074).
+func safetyReport(kind turnexecution.ExhaustedJobKind) string {
+	failing := "complete the work of an Agent Turn on this Issue"
+	switch kind {
+	case turnexecution.ExhaustedResultDelivery:
+		failing = "apply the result of an Agent Turn on this Issue"
+	case turnexecution.ExhaustedRuntimeStop:
+		failing = "stop the Runtime Process of an interrupted Agent Turn on this Issue"
+	case turnexecution.ExhaustedMutationReconciliation:
+		failing = "reconcile the GitHub changes of an interrupted Agent Turn on this Issue"
+	}
+	return fmt.Sprintf("Omnigrex repeatedly failed to %s. It keeps retrying, at least every 15 minutes, and the Workflow goes on once a retry succeeds; "+
+		"nothing about the Workflow's state has changed. An operator should check the Omnigrex logs for the failure.", failing)
 }
 
 // issue is the Issue of a Work Item, as the Developer App changes it.

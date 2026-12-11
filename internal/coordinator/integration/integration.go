@@ -143,6 +143,15 @@ const ActionConsume = "consume"
 // gone is no failure.
 const ActionUnbind = "unbind"
 
+// ActionSafetyReport is the kind of the request (ActionRequest) that
+// publishes the safety report of an irreversible platform Job of one of the
+// Work Item's Turns (decision 0074): the Job exhausted its attempts and
+// keeps retrying, and the report makes that visible on the subject without
+// changing the Work Item. Its Value is the Job's kind
+// (turnexecution.ExhaustedJobKind), and its Key names the Job, so the
+// report is published once per Job.
+const ActionSafetyReport = "safety_report"
+
 // ActionRequest is one action that the core asks its provider to run,
 // idempotently under Key, the core's deterministic key, which every retry
 // of the same action keeps (Q14).

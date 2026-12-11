@@ -93,13 +93,14 @@ type Platform struct {
 	ledgers      *memoryledger.Ledgers
 	now          func() time.Time
 
-	mutex      sync.Mutex
-	sessions   map[string]*sessionState
-	requests   map[string]*requestState
-	turns      []*turnState
-	deliveries []*deliveryState
-	stops      []*stopJobState
-	generation uint64
+	mutex       sync.Mutex
+	sessions    map[string]*sessionState
+	requests    map[string]*requestState
+	turns       []*turnState
+	deliveries  []*deliveryState
+	stops       []*stopJobState
+	exhaustions []*exhaustionState
+	generation  uint64
 }
 
 type sessionState struct {

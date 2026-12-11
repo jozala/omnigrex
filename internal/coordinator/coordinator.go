@@ -127,9 +127,14 @@ type Config struct {
 	Sessions Sessions
 	Turns    turnexecution.TurnRequests
 	Results  turnexecution.ResultDeliveries
-	Route    turnexecution.ResultRoute
-	Gateway  *mcp.Gateway
-	Operator agentinstructions.Operator
+	// Exhaustions are the platform's exhaustion notices of the irreversible
+	// Jobs of the route's Turn requests, which the coordinator reports as
+	// safety reports (ReportExhaustions, decision 0074); a platform without
+	// them has none to report.
+	Exhaustions turnexecution.Exhaustions
+	Route       turnexecution.ResultRoute
+	Gateway     *mcp.Gateway
+	Operator    agentinstructions.Operator
 	// StepBudget is the operator's step budget of a Turn whose Agent
 	// Profile omits max_steps; its zero value is unlimited. The Work Item
 	// records the fallback when it requests a Turn, so a changed fallback

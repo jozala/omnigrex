@@ -242,7 +242,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 		Repositories: repositories, Inbox: inbox,
 		Sessions: database.CoordinatorSessions(scriptedProfile), Retention: faultyRetention{Retention: database.CoordinatorRetention(), probe: probe},
 		Turns: admittingRequests{TurnRequests: database.TurnRequests(), target: built}, Results: database.ResultDeliveries(),
-		Route: coordinator.ResultRoute, Gateway: gateway, GitHub: api, Credential: apps.token,
+		Exhaustions: database.Exhaustions(), Route: coordinator.ResultRoute, Gateway: gateway, GitHub: api, Credential: apps.token,
 		Now: time.Now, Deployment: environment.Deployment,
 	}, observed)
 	if err != nil {
