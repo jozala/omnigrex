@@ -38,15 +38,27 @@ func (provider *Integration) Act(ctx context.Context, request integration.Action
 
 // permanent marks a failure that no retry can cure as
 // integration.ErrPermanent: the App is no longer installed or lacks the
-// permission, or the Issue or repository is gone.
+// permission, or the Issue or repository is gone. A 401, whose credential
+// a later try mints again, and a 403 that names a rate limit, as a
+// secondary rate limit can without its headers, are transient.
 func permanent(err error) error {
-	var lasting interface{ Permanent() bool }
-	var apiError *githubapi.APIError
-	if err == nil || !(errors.As(err, &lasting) && lasting.Permanent() ||
-		errors.As(err, &apiError) && (apiError.StatusCode == http.StatusNotFound || apiError.StatusCode == http.StatusGone)) {
+	if err == nil {
+		return nil
+	}
+	var permission *githubapi.PermissionError
+	if errors.As(err, &permission) && permission.APIError != nil && (permission.StatusCode == http.StatusUnauthorized ||
+		permission.StatusCode == http.StatusForbidden && strings.Contains(strings.ToLower(permission.Message), "rate limit")) {
 		return err
 	}
-	return fmt.Errorf("%w: %w", integration.ErrPermanent, err)
+	var apiError *githubapi.APIError
+	if errors.As(err, &apiError) && (apiError.StatusCode == http.StatusNotFound || apiError.StatusCode == http.StatusGone) {
+		return fmt.Errorf("%w: %w", integration.ErrPermanent, err)
+	}
+	var lasting interface{ Permanent() bool }
+	if errors.As(err, &lasting) && lasting.Permanent() {
+		return fmt.Errorf("%w: %w", integration.ErrPermanent, err)
+	}
+	return err
 }
 
 func (provider *Integration) act(ctx context.Context, request integration.ActionRequest) error {
