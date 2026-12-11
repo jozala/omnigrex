@@ -5,7 +5,7 @@ decision-makers: [Mariusz]
 ---
 # Own Workflow states in the coordinator and project them on GitHub
 
-The settings-file part of this decision, with its interim default labels, is superseded by [decision 0088](0088-declare-state-indicators-in-the-workflow-definition.md), which also lets several Stages share one status; the rest remains in force.
+The settings-file part of this decision, with its interim default labels, is superseded by [decision 0089](0089-declare-state-indicators-in-the-workflow-definition.md), which also lets several Stages share one status; the rest remains in force.
 
 ## Context
 The legacy Workflow hard-coded its state labels and Human Handoff comments.

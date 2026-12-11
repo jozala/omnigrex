@@ -26,7 +26,7 @@ Stage-level tool grants were rejected because the code-defined Role Policy remai
 ## Consequences
 The coordinator resolves Profiles by name and accepts several Profiles of one Role.
 Slice F2d of the phase-two plan aligned repository preflight in `omnigrex doctor`: it resolves Profiles by name, accepts several Profiles of one Role, and loads every Profile and Workflow Definition at one commit with the coordinator's loader; the checks that binding applies on top of that load are not yet part of doctor.
-Slice F2e-2 then moved those checks into the shared Definition loader, so doctor and binding share the validation of the Definitions, the Profiles, `.omnigrex/github.yaml`, and the projected labels; slice V12 removed the settings file, and its label rules became the state indicator rules of the Definitions ([decision 0088](0088-declare-state-indicators-in-the-workflow-definition.md)).
+Slice F2e-2 then moved those checks into the shared Definition loader, so doctor and binding share the validation of the Definitions, the Profiles, `.omnigrex/github.yaml`, and the projected labels; slice V12 removed the settings file, and its label rules became the state indicator rules of the Definitions ([decision 0089](0089-declare-state-indicators-in-the-workflow-definition.md)).
 
 ## Links
 - [Phase-two plan, sections 3.3 and 3.12](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#33-stages)

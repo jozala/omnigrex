@@ -59,7 +59,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0050: Deliver default-branch snapshots as additive Git data](0050-deliver-default-branch-snapshots-as-additive-git-data.md) | Accepted | 2026-10-27 |
 | [0051: Exclude execution cleanup without locking Turn leases](0051-exclude-execution-cleanup-without-locking-turn-leases.md) | Accepted | 2026-10-28 |
 | [0052: Carry current Human Handoff publication across tracking revisions](0052-carry-current-handoff-publication-across-tracking-revisions.md) | Accepted | 2026-10-28 |
-| [0053: Export live budget observations in the orchestrator](0053-export-live-budget-observations-in-the-orchestrator.md) | Accepted | 2026-10-27 |
+| [0053: Export live budget observations in the orchestrator](0053-export-live-budget-observations-in-the-orchestrator.md) | Accepted; budget handoff counter replaced by [0088](0088-observe-the-configurable-coordinator-by-attempt-state-and-human-handoff.md) | 2026-10-27 |
 | [0054: Designate manual pre-1.0 product releases](0054-manual-product-releases.md) | Accepted | 2026-10-30 |
 | [0055: Serialize Work Item clarification at Turn boundaries](0055-serialize-work-item-clarification-at-turn-boundaries.md) | Accepted | 2026-11-01 |
 | [0056: Bound collaboration prompt projections without truncating history](0056-bound-collaboration-prompt-projections.md) | Accepted | 2026-11-01 |
@@ -139,7 +139,7 @@ Do not copy an existing ADR into a second record.
 
 - [0082: Keep one Agent Participant per Workflow and Agent Profile](0082-keep-one-participant-per-workflow-and-agent-profile.md) - Accepted, 2026-12-10.
 
-- [0083: Own Workflow states in the coordinator and project them on GitHub](0083-own-workflow-states-and-project-them-on-github.md) - Accepted, 2026-12-10; settings-file part superseded by [0088](0088-declare-state-indicators-in-the-workflow-definition.md).
+- [0083: Own Workflow states in the coordinator and project them on GitHub](0083-own-workflow-states-and-project-them-on-github.md) - Accepted, 2026-12-10; settings-file part superseded by [0089](0089-declare-state-indicators-in-the-workflow-definition.md).
 
 - [0084: Cut over to the configurable coordinator by fresh installation on a clean baseline](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) - Accepted, 2026-12-10.
 
@@ -149,4 +149,6 @@ Do not copy an existing ADR into a second record.
 
 - [0087: Keep the coordinator core behind a neutral provider boundary](0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md) - Accepted, 2026-12-11.
 
-- [0088: Declare state indicators in the Workflow Definition](0088-declare-state-indicators-in-the-workflow-definition.md) - Accepted, 2026-12-11; supersedes the settings-file part of 0083.
+- [0088: Observe the configurable coordinator by Attempt state and Human Handoff](0088-observe-the-configurable-coordinator-by-attempt-state-and-human-handoff.md) - Accepted, 2026-12-11; amends 0053.
+
+- [0089: Declare state indicators in the Workflow Definition](0089-declare-state-indicators-in-the-workflow-definition.md) - Accepted, 2026-12-11; supersedes the settings-file part of 0083.

@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,6 +25,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
@@ -151,6 +153,13 @@ type Attempt struct {
 	// Handoff is why the Attempt moved to Human Handoff: set exactly when
 	// State is HUMAN_HANDOFF, and never changed once recorded.
 	Handoff *Handoff
+	// StageRoles binds each agent Stage of the Attempt's Definition to the
+	// Role of its Agent Profile at SourceCommit, recorded when the Attempt
+	// starts from the Profiles the start reads anyway, so that a Human
+	// Handoff of the Attempt is counted by Role without reading them again
+	// (plan section 3.15, LL4). A Stage that runs no Turn has no Role. It
+	// never changes.
+	StageRoles map[string]role.ID
 }
 
 // final reports whether the Attempt reached a final state.
@@ -903,6 +912,7 @@ func (item WorkItem) Clone() WorkItem {
 			handoff := *attempt.Handoff
 			attempt.Handoff = &handoff
 		}
+		attempt.StageRoles = maps.Clone(attempt.StageRoles)
 	}
 	item.Participants = slices.Clone(item.Participants)
 	return item
@@ -1007,6 +1017,11 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 		if (attempt.State == AttemptHumanHandoff) != (attempt.Handoff != nil) {
 			return invalid("an Attempt in Human Handoff, and only one, records its Handoff")
 		}
+		for stage, bound := range attempt.StageRoles {
+			if stage == "" || bound == "" {
+				return invalid("an Attempt binds named Stages to named Roles")
+			}
+		}
 		if attempt.Definition == "" || attempt.SourceCommit == "" || !snapshotStored(attempt.Definition) {
 			return invalid("an Attempt names a stored Definition snapshot and its source commit")
 		}
@@ -1105,6 +1120,9 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 func validateAttemptChange(before, after Attempt, waits []Wait) error {
 	if after.Definition != before.Definition || after.SourceCommit != before.SourceCommit {
 		return invalid("an Attempt never changes its Definition snapshot")
+	}
+	if !maps.Equal(after.StageRoles, before.StageRoles) {
+		return invalid("an Attempt never changes the Roles of its Stages")
 	}
 	if before.final() && after.State != before.State {
 		return invalid("a final Attempt keeps its state")

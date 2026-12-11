@@ -150,6 +150,9 @@ type Config struct {
 	// Logger reports the coordinator's decisions that it records durably,
 	// such as an effect whose retries were exhausted; nil discards them.
 	Logger *slog.Logger
+	// Telemetry receives the coordinator's operations and Human Handoffs;
+	// nil records nothing.
+	Telemetry Telemetry
 }
 
 // Coordinator is the configurable Workflow coordinator.
