@@ -545,7 +545,7 @@ type sessions struct {
 	provisioned map[string]string
 }
 
-func (sessions *sessions) ProvisionSession(_ context.Context, session coordinator.ParticipantSession) error {
+func (sessions *sessions) ProvisionSession(ctx context.Context, session coordinator.ParticipantSession) error {
 	sessions.mutex.Lock()
 	defer sessions.mutex.Unlock()
 	if participant, found := sessions.provisioned[session.Session]; found {
@@ -555,9 +555,12 @@ func (sessions *sessions) ProvisionSession(_ context.Context, session coordinato
 		return nil
 	}
 	runtime := sessions.ports.Runtime
-	if session.Environment != nil {
-		var err error
-		if runtime, err = sessions.ports.Environment(*session.Environment); err != nil {
+	environment, err := session.Environment(ctx)
+	if err != nil {
+		return err
+	}
+	if environment != nil {
+		if runtime, err = sessions.ports.Environment(*environment); err != nil {
 			return err
 		}
 	}

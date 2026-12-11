@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -33,11 +34,30 @@ type coordinatorSessions struct {
 	runtime runtimeprofile.Profile
 }
 
+// ProvisionSession provisions the Participant's Session on the Runtime
+// Profile with the repository environment folded in. A Session that is
+// already provisioned is provisioned again on the Runtime Profile binding
+// its Participant recorded, which checks it without reading the
+// repository environment.
 func (sessions coordinatorSessions) ProvisionSession(ctx context.Context, session coordinator.ParticipantSession) error {
+	owner := workItemOwner(session.WorkItem)
+	participant, err := scanAgentParticipant(sessions.store.pool.QueryRow(ctx, agentParticipantSelect+`
+WHERE id = (SELECT agent_participant_id FROM agent_sessions WHERE id = $1)`, session.Session))
+	if err == nil {
+		return sessions.store.ProvisionAgentSession(ctx, AgentSessionProvision{
+			Owner: owner, ParticipantID: session.Participant, SessionID: session.Session, Runtime: participant.RuntimeBinding(),
+		})
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("read the Agent Session %s: %w", session.Session, err)
+	}
 	runtime := sessions.runtime
-	if session.Environment != nil {
-		var err error
-		if runtime, err = session.Environment.Apply(runtime); err != nil {
+	environment, err := session.Environment(ctx)
+	if err != nil {
+		return err
+	}
+	if environment != nil {
+		if runtime, err = environment.Apply(runtime); err != nil {
 			return fmt.Errorf("fold the repository environment into Runtime Profile %s/%s: %w", runtime.Contract().Name, runtime.Contract().Version, err)
 		}
 	}
@@ -45,8 +65,7 @@ func (sessions coordinatorSessions) ProvisionSession(ctx context.Context, sessio
 		return err
 	}
 	return sessions.store.ProvisionAgentSession(ctx, AgentSessionProvision{
-		Owner:         workItemOwner(session.WorkItem),
-		ParticipantID: session.Participant, SessionID: session.Session, Runtime: runtime.Binding(),
+		Owner: owner, ParticipantID: session.Participant, SessionID: session.Session, Runtime: runtime.Binding(),
 	})
 }
 

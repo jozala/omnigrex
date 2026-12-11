@@ -248,14 +248,33 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 	if err != nil {
 		return err
 	}
-	environment, err := coordinator.profiles.Environment(ctx, reads, state.attempt.SourceCommit)
-	if errors.Is(err, repoenvironment.ErrInvalid) {
-		return fmt.Errorf("%w: the repository environment %s at %s: %w", errPermanent, repoenvironment.Path, state.attempt.SourceCommit, err)
+	// The repository environment is read only when it is needed: to bind
+	// the Participant at its first submission in the Attempt, or to
+	// provision a Session the platform does not hold yet. Continuations,
+	// retries, and later activations of a Participant bound in the Attempt
+	// read nothing more.
+	commit := state.attempt.SourceCommit
+	var environment *repoenvironment.Definition
+	environmentRead := false
+	readEnvironment := func(ctx context.Context) (*repoenvironment.Definition, error) {
+		if environmentRead {
+			return environment, nil
+		}
+		read, err := coordinator.profiles.Environment(ctx, reads, commit)
+		if errors.Is(err, repoenvironment.ErrInvalid) {
+			return nil, fmt.Errorf("%w: the repository environment %s at %s: %w", errPermanent, repoenvironment.Path, commit, err)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("load the repository environment at %s: %w", commit, err)
+		}
+		environment, environmentRead = read, true
+		return environment, nil
 	}
-	if err != nil {
-		return fmt.Errorf("load the repository environment at %s: %w", state.attempt.SourceCommit, err)
-	}
-	if state.activation.Capabilities == nil {
+	if state.activation.Capabilities == nil && !boundInAttempt(*state.attempt, participant, state.activation.ID) {
+		environment, err := readEnvironment(ctx)
+		if err != nil {
+			return err
+		}
 		rebound, err := coordinator.bindParticipant(ctx, state.item.ID, state.activation.ID, runtimeBinding(profile, environment))
 		if err != nil {
 			return err
@@ -295,7 +314,7 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 		return fmt.Errorf("open the collaboration of Work Item %s: %w", state.item.ID, err)
 	}
 	if err := coordinator.config.Sessions.ProvisionSession(ctx, ParticipantSession{
-		WorkItem: state.item.ID, Participant: participant.ID, Session: participant.SessionID, Environment: environment,
+		WorkItem: state.item.ID, Participant: participant.ID, Session: participant.SessionID, Environment: readEnvironment,
 	}); err != nil {
 		return fmt.Errorf("provision the Agent Session of Participant %s: %w", participant.ID, err)
 	}
@@ -320,17 +339,50 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 // environment, if any, which together select what its Turns run on. Any
 // other change of the Profile, such as its instructions, keeps the binding.
 func runtimeBinding(profile agentprofile.Profile, environment *repoenvironment.Definition) string {
+	// The environment is hashed in a canonical form: its requirements are a
+	// sorted set, so an omitted and an empty list, and any order or
+	// formatting of the file, bind alike.
+	type canonicalEnvironment struct {
+		Version      int      `json:"version"`
+		Image        string   `json:"image"`
+		Platform     string   `json:"platform"`
+		Requirements []string `json:"requirements"`
+	}
 	binding := struct {
-		Runtime     string                      `json:"runtime"`
-		Model       string                      `json:"model"`
-		Environment *repoenvironment.Definition `json:"environment"`
-	}{Runtime: profile.Runtime(), Model: profile.Model(), Environment: environment}
+		Runtime     string                `json:"runtime"`
+		Model       string                `json:"model"`
+		Environment *canonicalEnvironment `json:"environment"`
+	}{Runtime: profile.Runtime(), Model: profile.Model()}
+	if environment != nil {
+		requirements := make([]string, 0, len(environment.Requirements))
+		for _, requirement := range environment.Requirements {
+			requirements = append(requirements, string(requirement))
+		}
+		slices.Sort(requirements)
+		requirements = slices.Compact(requirements)
+		binding.Environment = &canonicalEnvironment{
+			Version: environment.Version, Image: environment.Image, Platform: environment.Platform, Requirements: requirements,
+		}
+	}
 	encoded, err := json.Marshal(binding)
 	if err != nil {
 		panic(fmt.Sprintf("encode a runtime binding: %v", err))
 	}
 	digest := sha256.Sum256(encoded)
 	return hex.EncodeToString(digest[:])
+}
+
+// boundInAttempt reports whether participant, current and bound to a
+// runtime binding, already ran another activation of attempt than
+// activation: the binding of the Attempt's commit was then checked and
+// recorded, so a later activation of it in the Attempt needs no check.
+func boundInAttempt(attempt repository.Attempt, participant repository.Participant, activation string) bool {
+	if !participant.Current() || participant.RuntimeBinding == "" {
+		return false
+	}
+	return slices.ContainsFunc(attempt.Activations, func(other repository.Activation) bool {
+		return other.ID != activation && other.Participant == participant.ID && other.Capabilities != nil
+	})
 }
 
 // bindParticipant binds the Participant that an activation's first Turn

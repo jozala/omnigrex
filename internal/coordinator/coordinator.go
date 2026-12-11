@@ -71,18 +71,19 @@ type Sessions interface {
 }
 
 // ParticipantSession is the Agent Session of one Participant of a Work
-// Item. The Work Item is the Session's platform owner. Environment is the
-// repository environment at the commit of the Attempt whose Turn first
+// Item. The Work Item is the Session's platform owner. Environment reads
+// the repository environment at the commit of the Attempt whose Turn first
 // runs the Participant, nil when the repository declares none: the
-// platform folds it into the Runtime Profile that it binds a new Session
-// to, qualifies it, and records the contract, while a provisioned
-// Session keeps its binding (decision 0012, LL1). The platform reads no
-// repository file itself.
+// platform calls it only to provision a Session it does not hold yet, folds
+// the environment into the Runtime Profile that it binds the new Session
+// to, qualifies it, and records the contract, while a provisioned Session
+// keeps its binding and costs no read (decision 0012, LL1). The platform
+// reads no repository file itself.
 type ParticipantSession struct {
 	WorkItem    string
 	Participant string
 	Session     string
-	Environment *repoenvironment.Definition
+	Environment func(context.Context) (*repoenvironment.Definition, error)
 }
 
 // Retention is the execution platform's retention of a Work Item's
