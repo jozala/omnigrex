@@ -271,6 +271,9 @@ func newTelemetryHarness(t *testing.T) *telemetryHarness {
 	config := h.config
 	config.Core.Repositories.WorkItems, config.Core.Results, config.Core.Now = h.faulty, h.results, h.clock.now
 	config.Core.Telemetry = h.telemetry
+	// The harness keeps the composition, so a recomposition, such as the
+	// counted GitHub of h.counting, keeps these ports.
+	h.config = config
 	if err := h.recompose(config); err != nil {
 		t.Fatal(err)
 	}
