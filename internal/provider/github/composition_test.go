@@ -49,6 +49,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
+	"github.com/jozala/omnigrex/internal/gitremote"
 	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 )
 
@@ -66,6 +67,10 @@ func completeConfig(t *testing.T) githubprovider.Config {
 	if err != nil {
 		t.Fatal(err)
 	}
+	remote, err := gitremote.ParseBaseURL("https://github.test")
+	if err != nil {
+		t.Fatal(err)
+	}
 	credential := func(context.Context, string, string) (string, error) { return "installation-token", nil }
 	login := func(name string) func(context.Context) (string, error) {
 		return func(context.Context) (string, error) { return name, nil }
@@ -74,7 +79,7 @@ func completeConfig(t *testing.T) githubprovider.Config {
 		GitHub: client, Credential: credential, ReviewerCredential: credential,
 		Apps:           func(context.Context) ([]string, error) { return []string{"developer[bot]", "reviewer[bot]"}, nil },
 		DeveloperLogin: login("developer[bot]"), ReviewerLogin: login("reviewer[bot]"),
-		Deliveries: noDeliveries{},
+		Deliveries: noDeliveries{}, RemoteBase: remote,
 	}
 }
 
@@ -98,6 +103,9 @@ func TestNewRequiresWhatTheProviderOwns(t *testing.T) {
 		"DeveloperLogin": func(config *githubprovider.Config) { config.DeveloperLogin = nil },
 		"ReviewerLogin":  func(config *githubprovider.Config) { config.ReviewerLogin = nil },
 		"the deliveries": func(config *githubprovider.Config) { config.Deliveries = nil },
+		"the Git remote base": func(config *githubprovider.Config) {
+			config.RemoteBase = gitremote.BaseURL{}
+		},
 	} {
 		config := completeConfig(t)
 		remove(&config)

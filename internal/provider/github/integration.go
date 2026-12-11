@@ -12,6 +12,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/gitremote"
 )
 
 // GitHub is the GitHub API the provider reads and mutates through.
@@ -30,9 +31,10 @@ type GitHub interface {
 }
 
 // Reader is the part of GitHub that the provider reads for the core
-// (Reads, Evaluate, ObserveReview, and TurnLaunch): the repository content
-// of the Definitions and Agent Profiles, the checks, the Issue state, and
-// the Change Proposal, branch, and review reads.
+// (Reads, Evaluate, ObserveReview, and Repository): the repository content
+// of the Definitions and Agent Profiles, the checks, the Issue state, the
+// Change Proposal, branch, and review reads, and the default branch a Turn
+// starts from.
 type Reader interface {
 	CIObserver
 	ResolveDefaultBranchCommit(ctx context.Context, credential, owner, repository string) (string, error)
@@ -90,6 +92,9 @@ type Config struct {
 	ReviewerLogin  func(ctx context.Context) (string, error)
 	// Deliveries is the webhook inbox the intake completes.
 	Deliveries Deliveries
+	// RemoteBase is the Git remote of the repositories a Turn clones and
+	// publishes to.
+	RemoteBase gitremote.BaseURL
 }
 
 // Integration is the GitHub provider composed for the coordinator core: an
@@ -112,6 +117,8 @@ func New(config Config) (*Integration, error) {
 		return nil, errors.New("github provider: the bot logins of the Developer and Reviewer Apps are required")
 	case config.Deliveries == nil:
 		return nil, errors.New("github provider: the webhook deliveries are required")
+	case config.RemoteBase.String() == "":
+		return nil, errors.New("github provider: the Git remote base is required")
 	}
 	return &Integration{config: config}, nil
 }
@@ -119,28 +126,6 @@ func New(config Config) (*Integration, error) {
 // DefinitionProvider implements integration.Provider: the provider as the
 // Definition loader validates Definitions for it (Provider).
 func (provider *Integration) DefinitionProvider() definition.Provider { return Provider() }
-
-// Interim implements integration.Provider: the provider's *TurnLaunch.
-func (provider *Integration) Interim() any { return &TurnLaunch{provider: provider} }
-
-// TurnLaunch is what the core's Turn launch still reads from GitHub itself
-// until phase-two slice F2e-3b moves the Turn preparation into the
-// provider: the Developer App's credential of the repository it clones, and
-// that repository's default branch.
-type TurnLaunch struct {
-	provider *Integration
-}
-
-// Credential returns the Developer App's credential of a repository.
-func (launch *TurnLaunch) Credential(ctx context.Context, repository Repository) (string, error) {
-	return launch.provider.credential(ctx, repository)
-}
-
-// ResolveDefaultBranch resolves the default branch of a repository and its
-// commit with credential.
-func (launch *TurnLaunch) ResolveDefaultBranch(ctx context.Context, credential string, repository Repository) (githubapi.DefaultBranch, error) {
-	return launch.provider.config.GitHub.ResolveDefaultBranch(ctx, credential, repository.Owner, repository.Name)
-}
 
 // credential returns the Developer App's credential of a repository.
 func (provider *Integration) credential(ctx context.Context, repository Repository) (string, error) {

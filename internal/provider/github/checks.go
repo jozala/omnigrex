@@ -38,7 +38,8 @@ const (
 
 const (
 	// RegistrationGrace is how long a required selection waits for its
-	// first check before it passes without any (legacy default).
+	// first check before it passes without any, unless its Stage sets
+	// registration_grace (legacy default).
 	RegistrationGrace = time.Minute
 	// PollInterval is the delay between two reads of the checks (legacy).
 	PollInterval = 15 * time.Second
@@ -61,9 +62,14 @@ type Evidence struct {
 }
 
 // Window is the evaluation's time frame: Started, when the evaluation of the
-// current head started, anchors the registration grace, and Deadline is the
-// activation's absolute deadline.
-type Window struct{ Started, Deadline time.Time }
+// current head started, anchors the registration grace, Deadline is the
+// activation's absolute deadline, and Grace is the Stage's registration
+// grace (Grace); a zero Grace is the default RegistrationGrace, since a
+// Stage's grace is always positive.
+type Window struct {
+	Started, Deadline time.Time
+	Grace             time.Duration
+}
 
 // Evaluation is the verdict of one evaluation. AllSuccessful reports that
 // every selected result concluded success, not merely neutral or skipped.
@@ -217,7 +223,11 @@ func Evaluate(selection CheckSelection, evidence Evidence, window Window, now ti
 	if evaluation.Verdict == Failed {
 		return evaluation
 	}
-	graceDone := !now.Before(window.Started.Add(RegistrationGrace))
+	grace := window.Grace
+	if grace == 0 {
+		grace = RegistrationGrace
+	}
+	graceDone := !now.Before(window.Started.Add(grace))
 	if allComplete && (!fallback || graceDone) {
 		return Evaluation{Verdict: Passed, AllSuccessful: allSuccessful}
 	}

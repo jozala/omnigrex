@@ -23,6 +23,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 )
 
 type githubRecoveryContext interface {
@@ -62,7 +63,11 @@ func TestRecoveryCarriesTheChangeProposalOfTheTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	const head = "0123456789abcdef0123456789abcdef01234567"
-	decoded.ChangeProposal = &coordinator.TurnChangeProposal{ID: 9001, Number: 2, Head: head}
+	reference, err := githubprovider.EncodePullRequest(githubprovider.PullRequest{ID: 9001, Number: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded.ChangeProposal = &coordinator.TurnChangeProposal{Reference: reference, Head: head}
 	intent, err := json.Marshal(decoded)
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +86,11 @@ func TestRecoveryCarriesTheChangeProposalOfTheTurn(t *testing.T) {
 	if github.TurnChangeProposalID != "9001" || github.ExpectedHeadSHA != head {
 		t.Errorf("recovered Turn pin = (%q, %q), want the Change Proposal 9001 at %s", github.TurnChangeProposalID, github.ExpectedHeadSHA, head)
 	}
-	if github.WorkflowID != decoded.WorkItem || github.Role != decoded.Role || github.Issue.Number != decoded.Issue.Number {
+	subject, err := githubprovider.DecodeSubject(decoded.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if github.WorkflowID != decoded.WorkItem || github.Role != decoded.Role || github.Issue.Number != subject.Issue.Number {
 		t.Errorf("recovered GitHub context = %+v, want the Turn's Work Item, Role, and Issue", github)
 	}
 }

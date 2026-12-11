@@ -6,8 +6,13 @@ package coordinator_test
 // core requests, and the published text stays byte-identical
 // (refusal_texts_test.go). So no string the core's own files write names
 // GitHub's presentation: no Pull Request, no label, no Issue to reopen, no
-// omnigrex: label, and no provider kind name. The Turn preparation files
-// that F2e-3b moves (turnPreparation) are not checked yet.
+// omnigrex: label, and no provider kind name.
+//
+// F2e-3b (orchestrator decision 2 of the F2e split): the Turn preparation
+// is checked too, and the provider renders the Issue and repository text of
+// a Turn's prompt as input content, so no core string names an Issue by its
+// number or tells the agent to read the Issue; the prompt stays
+// byte-identical (prompt_texts_test.go of the scenario target).
 //
 // The check covers the root package and the integration contracts; the
 // Definition package keeps its schema text, and the repository its
@@ -19,7 +24,6 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -38,6 +42,9 @@ var providerVocabulary = []string{
 	"Reopen the Issue",
 	"new Issue",
 	"Reopen the Pull Request",
+	// F2e-3b: the prompt's Issue and repository text.
+	"Issue #",
+	"read the Issue",
 }
 
 func TestTheCoreWritesNoProviderPresentation(t *testing.T) {
@@ -50,7 +57,7 @@ func TestTheCoreWritesNoProviderPresentation(t *testing.T) {
 		for _, entry := range entries {
 			name := entry.Name()
 			path := filepath.ToSlash(filepath.Join(directory, name))
-			if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || slices.Contains(turnPreparation, path) {
+			if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 				continue
 			}
 			files := token.NewFileSet()

@@ -24,7 +24,7 @@ import (
 // fixCannotPauseDefinition is collaborationDefinition with a fix Stage of
 // the Developer, run after the review requests changes, that cannot pause
 // for human input.
-var fixCannotPauseDefinition = definitionSnapshot(`version: 1
+var fixCannotPauseDefinition = lazySnapshot(`version: 1
 stages:
   development:
     profile: developer
@@ -87,7 +87,7 @@ func (c collaborating) wantQueuedForTheReviewer(t *testing.T, what string, recei
 
 func runCollaborationIntegrityRound4(t *testing.T, binding Binding) {
 	t.Run("AnAnswerToTheReviewersRoundIsQueuedWhileTheDeveloperRunsAStageThatCannotPause", func(t *testing.T) {
-		c := collaborateOn(t, binding, fixCannotPauseDefinition, repository.AttemptActive, "review", true)
+		c := collaborateOn(t, binding, fixCannotPauseDefinition(), repository.AttemptActive, "review", true)
 		round := c.ask(t, c.reviewer, "Should the greeting mention the guide?")
 		c.moveOn(t, "fix", c.developer.Participant)
 		c.wantQueuedForTheReviewer(t, "answer during fix", c.admit(t, answer(round, "No, keep it short.")))
@@ -108,7 +108,7 @@ func runCollaborationIntegrityRound4(t *testing.T, binding Binding) {
 		c.wantQueuedForTheReviewer(t, "answer between activations", c.admit(t, answer(round, "No, keep it short.")))
 	})
 	t.Run("AStageThatCannotPauseRefusesASteerWithoutAHintWhenNoOtherQuestionIsOpen", func(t *testing.T) {
-		c := collaborateOn(t, binding, fixCannotPauseDefinition, repository.AttemptActive, "review", true)
+		c := collaborateOn(t, binding, fixCannotPauseDefinition(), repository.AttemptActive, "review", true)
 		c.moveOn(t, "fix", c.developer.Participant)
 		steered := c.admit(t, steer("Please make the greeting English."))
 		c.wantNotQueued(t, "steer during fix", steered, 0)

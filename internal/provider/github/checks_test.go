@@ -31,8 +31,13 @@ package github_test
 //	}
 //	// Window is the evaluation's time frame: Started, when the evaluation
 //	// of the current head started, anchors the registration grace, and
-//	// Deadline is the activation's absolute deadline.
-//	type Window struct{ Started, Deadline time.Time }
+//	// Deadline is the activation's absolute deadline. Grace is the Stage's
+//	// registration grace (F2e-3b, LL10): RegistrationGrace unless the
+//	// Stage sets registration_grace.
+//	type Window struct {
+//		Started, Deadline time.Time
+//		Grace             time.Duration
+//	}
 //	// RegistrationGrace is how long a required selection waits for its
 //	// first requirement before it passes without any (legacy default).
 //	const RegistrationGrace = time.Minute
@@ -78,7 +83,7 @@ var (
 )
 
 func window(deadline time.Duration) githubprovider.Window {
-	return githubprovider.Window{Started: epoch, Deadline: epoch.Add(deadline)}
+	return githubprovider.Window{Started: epoch, Deadline: epoch.Add(deadline), Grace: githubprovider.RegistrationGrace}
 }
 
 func evidence(inventory githubapi.CIInventory, mapping githubapi.CITargetMapping, observations ...githubapi.CIObservation) githubprovider.Evidence {
@@ -201,7 +206,7 @@ func TestEvaluateAnchorsTheGraceOnTheEvaluatedHead(t *testing.T) {
 	empty := githubapi.CIInventory{Availability: githubapi.CIAvailable}
 	mapping := githubapi.CITargetMapping{ReviewedHead: "moved", State: "head_only"}
 	observation := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "moved"}
-	moved := githubprovider.Window{Started: epoch.Add(10 * time.Minute), Deadline: epoch.Add(30 * time.Minute)}
+	moved := githubprovider.Window{Started: epoch.Add(10 * time.Minute), Deadline: epoch.Add(30 * time.Minute), Grace: githubprovider.RegistrationGrace}
 	if got := githubprovider.Evaluate(required, evidence(empty, mapping, observation), moved, epoch.Add(10*time.Minute+30*time.Second)); got.Verdict != githubprovider.Waiting {
 		t.Errorf("Evaluate() within the grace of the moved head = %+v, want Waiting", got)
 	}
@@ -315,7 +320,7 @@ func TestEvaluateFailurePrecedesUnrelatedIncompleteEvidence(t *testing.T) {
 func TestEvaluateSuccessExclusionsAndCollisions(t *testing.T) {
 	inventory := githubapi.CIInventory{Availability: githubapi.CIAvailable, Requirements: []githubapi.CIRequirement{{Context: "build"}}}
 	mapping := githubapi.CITargetMapping{State: "verified", ReviewedHead: "head", TestMergeSHA: "merge"}
-	started := githubprovider.Window{Started: epoch.Add(-time.Minute), Deadline: epoch.Add(2 * time.Hour)}
+	started := githubprovider.Window{Started: epoch.Add(-time.Minute), Deadline: epoch.Add(2 * time.Hour), Grace: githubprovider.RegistrationGrace}
 	for _, conclusion := range []string{"success", "neutral", "skipped"} {
 		t.Run(conclusion, func(t *testing.T) {
 			observed := githubapi.CIObservation{Availability: githubapi.CIAvailable, HeadSHA: "head", Checks: []githubapi.CheckRun{check(1, "build", 7, "completed", conclusion)}}

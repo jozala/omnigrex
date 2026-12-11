@@ -11,13 +11,12 @@ package coordinator_test
 // constraints, so no build tag or platform variant hides an import.
 //
 // F2e is delivered in parts (orchestrator decision after the F2e-3
-// inventory). After F2e-3a the Work Item reads, the checks, and the
-// evidence are behind the provider, and only the Turn preparation and the
-// MCP composition still import a provider package: turnPreparation lists
-// exactly those files. The list can only shrink: a file outside it that
-// imports a provider package fails, and so does a listed file that no
-// longer imports one or no longer exists. F2e-3b empties the list and
-// removes it.
+// inventory). F2e-3b moves the Turn preparation and the MCP composition
+// behind the provider, so no core file imports a provider package any more:
+// the allowlist of F2e-3a is gone. The core also reaches no provider
+// package through a package of this module that it imports, at any depth,
+// so a GitHub dependency cannot hide behind a neutral-looking package
+// outside internal/coordinator.
 
 import (
 	"go/ast"
@@ -40,17 +39,6 @@ const module = "github.com/jozala/omnigrex/"
 // vocabulary (plan section 3.14), but the core does not depend on them: their
 // composition lives behind the provider or neutral MCP contracts.
 var providerFamilies = []string{module + "internal/github", module + "internal/mcp/github", module + "internal/provider"}
-
-// turnPreparation are the core's production files, relative to
-// internal/coordinator, that may still import a provider package until
-// F2e-3b moves the Turn preparation and the MCP composition behind the
-// provider (approved F2e-3 split, decision 6).
-var turnPreparation = []string{
-	"completestage/completestage.go",
-	"recovery.go",
-	"tools.go",
-	"turns.go",
-}
 
 func inFamily(path, family string) bool {
 	return path == family || strings.HasPrefix(path, family+"/")
@@ -106,7 +94,6 @@ func TestCoordinatorCoreImportsNoProviderPackage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	importing := map[string]bool{}
 	coreSources(t, parser.ImportsOnly, func(path string, file *ast.File) {
 		for _, imported := range file.Imports {
 			dependency, err := strconv.Unquote(imported.Path.Value)
@@ -114,24 +101,99 @@ func TestCoordinatorCoreImportsNoProviderPackage(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, family := range providerFamilies {
-				if !inFamily(dependency, family) {
-					continue
-				}
-				importing[path] = true
-				if !slices.Contains(turnPreparation, path) {
+				if inFamily(dependency, family) {
 					t.Errorf("internal/coordinator/%s imports %s", path, dependency)
 				}
 			}
 		}
 	})
-	for _, path := range turnPreparation {
-		if _, err := os.Stat(path); err != nil {
-			t.Errorf("the allowlisted internal/coordinator/%s does not exist; remove it from turnPreparation", path)
-			continue
+}
+
+// F2e-3b: the core reaches no provider package through any package of this
+// module it imports, directly or transitively, whatever the build
+// constraints of the files on the way. Each reported chain starts at a core
+// file and ends at the provider package it reaches. The core's test-support
+// packages, such as the repository conformance suite repositorytest, are
+// compiled only into tests and may use the GitHub test fakes; they still
+// import no provider package directly
+// (TestCoordinatorCoreImportsNoProviderPackage). They are no roots of the
+// walk, but a production core file that imports one compiles it into the
+// core, so the walk follows it, and everything it reaches, like any other
+// package (F2e-3b r1 integrity nit 2).
+func TestCoordinatorCoreReachesNoProviderPackage(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// chains maps every module package reached so far, outside the core,
+	// to the import chain from a core file that reached it first.
+	chains := map[string]string{}
+	reported := map[string]bool{}
+	var queue []string
+	reach := func(dependency, chain string) {
+		if !strings.HasPrefix(dependency, module) {
+			return
 		}
-		if !importing[path] {
-			t.Errorf("the allowlisted internal/coordinator/%s imports no provider package; remove it from turnPreparation", path)
+		// A core package is a root of the walk already, except a
+		// test-support one, which is followed once reached.
+		if inFamily(dependency, module+"internal/coordinator") && !strings.HasSuffix(dependency, "test") {
+			return
 		}
+		for _, family := range providerFamilies {
+			if inFamily(dependency, family) {
+				if !reported[chain] {
+					reported[chain] = true
+					t.Errorf("the core reaches %s: %s", dependency, chain)
+				}
+				return
+			}
+		}
+		if _, seen := chains[dependency]; seen {
+			return
+		}
+		chains[dependency] = chain
+		queue = append(queue, dependency)
+	}
+	coreSources(t, parser.ImportsOnly, func(path string, file *ast.File) {
+		if strings.HasSuffix(filepath.Base(filepath.Dir(path)), "test") {
+			return
+		}
+		for _, imported := range file.Imports {
+			dependency, err := strconv.Unquote(imported.Path.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reach(dependency, "internal/coordinator/"+path+" -> "+strings.TrimPrefix(dependency, module))
+		}
+	})
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		directory := filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(current, module)))
+		entries, err := os.ReadDir(directory)
+		if err != nil {
+			t.Fatalf("read the package %s of the chain %s: %v", current, chains[current], err)
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+				continue
+			}
+			file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(directory, name), nil, parser.ImportsOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, imported := range file.Imports {
+				dependency, err := strconv.Unquote(imported.Path.Value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				reach(dependency, chains[current]+" -> "+strings.TrimPrefix(dependency, module))
+			}
+		}
+	}
+	if len(chains) == 0 {
+		t.Fatal("the core imports no package of this module outside internal/coordinator; the check reached nothing")
 	}
 }
 

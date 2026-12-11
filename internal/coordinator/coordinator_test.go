@@ -167,10 +167,7 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stage, err := completestage.New(provider)
-	if err != nil {
-		t.Fatal(err)
-	}
+	stage := completeStage(t, provider)
 	capabilities := append(provider.Capabilities(), stage)
 	h.policies = currentPolicies(t, capabilities)
 	provider, err = mcpgithub.NewProvider(mcpgithub.ProviderConfig{
@@ -180,9 +177,7 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stage, err = completestage.New(provider); err != nil {
-		t.Fatal(err)
-	}
+	stage = completeStage(t, provider)
 	tool, ok := stage.(stageTool)
 	if !ok {
 		t.Fatalf("complete_stage %T is not the mutation tool the spy wraps", stage)
@@ -210,18 +205,36 @@ func newHarness(t *testing.T) *harness {
 			},
 			Apps:           apps(developerBot, reviewerBot),
 			DeveloperLogin: login(developerBot), ReviewerLogin: login(reviewerBot),
-			Deliveries: h.deliveries,
+			Deliveries: h.deliveries, RemoteBase: remote,
 		},
 		Core: coordinator.Config{
 			Repositories: repositories, Policies: h.policies, Roles: role.BuiltinCatalog(),
 			Sessions: h.sessions, Turns: h.turns, Results: noResults{}, Route: route, Gateway: h.gateway,
-			RemoteBase: remote, Now: time.Now,
+			Now: time.Now,
 		},
 	}
 	if err := h.recompose(h.config); err != nil {
 		t.Fatalf("compose the coordinator with the GitHub provider: %v", err)
 	}
 	return h
+}
+
+// completeStage is the complete_stage tool among the GitHub provider's
+// capabilities over github (F2e-3b: the provider supplies the tool its
+// evidence, so the core no longer builds it from the GitHub group).
+func completeStage(t *testing.T, github *mcpgithub.Provider) mcp.Capability {
+	t.Helper()
+	capabilities, err := githubprovider.Capabilities(github)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, capability := range capabilities {
+		if capability.Definition().Name == completestage.ToolName {
+			return capability
+		}
+	}
+	t.Fatalf("the GitHub provider's capabilities offer no %s tool", completestage.ToolName)
+	return nil
 }
 
 // compose composes the coordinator with the GitHub provider as cmd/omnigrex
@@ -776,9 +789,13 @@ func TestCompleteBindsAndCompletesTheDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	subject, err := githubprovider.DecodeSubject(turn.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if turn.Workflow != "x" || turn.Stage != "development" || turn.Profile != "developer" || turn.Role != role.Developer ||
-		turn.Attempt != 1 || turn.Issue.Number != int64(issue) || turn.Repository.Owner != owner || turn.Repository.Name != name {
-		t.Errorf("submitted Turn = %+v", turn)
+		turn.Attempt != 1 || subject.Issue.Number != int64(issue) || subject.Repository.Owner != owner || subject.Repository.Name != name {
+		t.Errorf("submitted Turn = %+v, subject %+v", turn, subject)
 	}
 	if requests[0].Route != route || requests[0].SessionID == "" || h.sessions.participant(requests[0].SessionID) == "" {
 		t.Errorf("Turn request = %+v, want the coordinator's route and a provisioned Session", requests[0])

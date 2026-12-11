@@ -16,14 +16,20 @@
 // (Present), it reads a Work Item's Issue, repository content, Pull
 // Request, and branch for the core (Reads), it evaluates the github_checks
 // Stages (Evaluate), and it observes the review evidence (ObserveReview).
-// It owns GitHub, the Omnigrex Apps' credentials and bot logins, the
-// webhook deliveries, and its references and states that the core stores
-// opaquely: the Change Proposal reference (PullRequest), the checks state
-// (ChecksState), and the review watermark (ReviewWatermark).
+// It prepares the core's Turns: the Issue's collaboration channel
+// (CollaborationChannel), the repository a Turn clones (Repository), the
+// Issue and Pull Request text of the prompt (TurnContent), and the GitHub
+// scope and ports of a Turn's MCP registration (Capabilities) and of its
+// mutation recovery (Recovery); it composes the MCP tool set of the Turns
+// (Capabilities, the function), whose complete_stage observes the Change
+// Proposal evidence through it. It owns GitHub, the Omnigrex Apps'
+// credentials and bot logins, the Git remote, the webhook deliveries, and
+// its references and states that the core stores opaquely: the Change
+// Proposal reference (PullRequest), the checks state (ChecksState), and the
+// review watermark (ReviewWatermark).
 //
 // The provider imports the core's neutral packages, never the core's root
-// package. Until phase-two slice F2e-3b the core's Turn preparation still
-// imports the provider for the Turn launch reads (TurnLaunch).
+// package, and the core imports no provider package.
 package github
 
 import (

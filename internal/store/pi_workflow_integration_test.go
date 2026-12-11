@@ -6,7 +6,7 @@ package store_test
 // and Microsandbox) drive the real execution platform, the production Pi
 // adapter and backend, the real MCP gateway, and PostgreSQL on the clean
 // schema through the configurable coordinator, composed as cmd/omnigrex
-// composes it: its tools are coordinator.Capabilities over the GitHub
+// composes it: its tools are githubprovider.Capabilities over the GitHub
 // capability group, the execution worker and mutation recovery bind claimed
 // executions through store.CoordinatorExecutions, and the only result route
 // is coordinator.ResultRoute. Every platform assertion of the legacy gates
@@ -48,6 +48,7 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/provider/github/githubsettings"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/composition"
@@ -986,7 +987,7 @@ func newPiWorkflowFixtureForIssue(t *testing.T, mode string, issueID, issueNumbe
 // attach composes the workspaces, the MCP gateway, the configurable
 // coordinator, the launcher, and the execution worker over the fixture's
 // current Store and backend, as a fresh cmd/omnigrex process does: the
-// gateway serves coordinator.Capabilities over the GitHub capability group
+// gateway serves githubprovider.Capabilities over the GitHub capability group
 // with the built-in Role Policy, and the worker binds every claimed
 // execution through store.CoordinatorExecutions.
 func (f *piWorkflowFixture) attach(t *testing.T) {
@@ -1005,7 +1006,7 @@ func (f *piWorkflowFixture) attach(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	capabilities, err := coordinator.Capabilities(provider)
+	capabilities, err := githubprovider.Capabilities(provider)
 	if err != nil {
 		t.Fatal(err)
 	}

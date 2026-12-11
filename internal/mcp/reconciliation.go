@@ -45,6 +45,15 @@ type MutationReconciler interface {
 	ReconcileMutation(context.Context, Invocation, MutationReservation) (MutationReconciliation, error)
 }
 
+// PublishedMutation is a platform's persisted publication evidence of one
+// mutation reservation beyond the reservation itself, such as the GitHub
+// group's PublicationRecord, from which the capability group that published
+// the mutation reconciles it. A recovery binding passes it through
+// unread.
+type PublishedMutation interface {
+	PublishedReservation() MutationReservation
+}
+
 // MutationRecovery is the credential-free scope and application ports that a
 // recovery binding rebuilds from durable owner state for one fenced Turn
 // execution, in place of a live registration.

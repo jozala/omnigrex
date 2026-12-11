@@ -62,11 +62,11 @@ func Policies() (role.PolicyCatalog, error) {
 	return role.BuiltinPolicyCatalog(), nil
 }
 
-// Capabilities composes the coordinator's own tools over the GitHub
-// capability provider of a target: complete_stage and the clarification
-// group (coordinator.Tools).
+// Capabilities composes the coordinator's tools over the GitHub capability
+// provider of a target: complete_stage and the clarification group
+// (githubprovider.Tools).
 func Capabilities(github *mcpgithub.Provider) ([]mcp.Capability, error) {
-	return coordinator.Tools(github)
+	return githubprovider.Tools(github)
 }
 
 // MemoryObserved returns the memory target of the configurable coordinator
@@ -159,6 +159,12 @@ func Compose(composition Composition) (Composed, error) {
 // the Developer and Reviewer Apps, the Apps' bot logins, and the deliveries
 // the intake completes.
 func ProviderConfig(github githubprovider.GitHub, credential func(ctx context.Context, app string) (string, error), deliveries githubprovider.Deliveries) githubprovider.Config {
+	// The fake GitHub's Git remote base; a scenario's checkouts never fetch
+	// from it.
+	remote, err := gitremote.ParseBaseURL("https://github.test")
+	if err != nil {
+		panic(err)
+	}
 	return githubprovider.Config{
 		GitHub: github,
 		Credential: func(ctx context.Context, _, _ string) (string, error) {
@@ -173,6 +179,7 @@ func ProviderConfig(github githubprovider.GitHub, credential func(ctx context.Co
 		DeveloperLogin: func(context.Context) (string, error) { return scenario.DeveloperApp + "[bot]", nil },
 		ReviewerLogin:  func(context.Context) (string, error) { return scenario.ReviewerApp + "[bot]", nil },
 		Deliveries:     deliveries,
+		RemoteBase:     remote,
 	}
 }
 
@@ -230,10 +237,6 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 	if err != nil {
 		return nil, err
 	}
-	remote, err := gitremote.ParseBaseURL("https://github.test")
-	if err != nil {
-		return nil, err
-	}
 	inbox := &observingInbox{Inbox: platform.Inbox, observed: observed, claims: map[string]webhook.Claim{}}
 	composed, err := Compose(Composition{
 		Provider: ProviderConfig(platform.GitHub, platform.Credential, inbox),
@@ -242,7 +245,7 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 			Sessions:  platform.Sessions,
 			Retention: platform.Retention,
 			Turns:     platform.Turns, Results: platform.Results, Route: platform.Route, Gateway: platform.Gateway,
-			RemoteBase: remote, Now: platform.Now,
+			Now:                      platform.Now,
 			InfrastructureRetryLimit: platform.Deployment.InfrastructureRetryLimit,
 			ParticipantRetention:     participantRetention,
 		},
@@ -351,12 +354,24 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 		return scenario.Admission{}, err
 	}
 	admission := scenario.Admission{Profile: turn.Profile, Role: string(turn.Role), Stage: turn.Stage}
+	subject, err := githubprovider.DecodeSubject(turn.Subject)
+	if err != nil {
+		return scenario.Admission{}, err
+	}
+	// The Change Proposal's Pull Request, from the GitHub provider's
+	// reference that the Turn intent carries.
+	var pullRequest githubprovider.PullRequest
+	if turn.ChangeProposal != nil {
+		if pullRequest, err = githubprovider.DecodePullRequest(turn.ChangeProposal.Reference); err != nil {
+			return scenario.Admission{}, err
+		}
+	}
 	for _, input := range turn.Inputs {
 		switch {
 		case input == definition.InputIssue:
-			admission.Inputs = append(admission.Inputs, scenario.IssueInput(int(turn.Issue.Number)))
+			admission.Inputs = append(admission.Inputs, scenario.IssueInput(int(subject.Issue.Number)))
 		case input == definition.InputChangeProposal && turn.ChangeProposal != nil:
-			admission.Inputs = append(admission.Inputs, scenario.PullRequestInput(int(turn.ChangeProposal.Number), turn.ChangeProposal.Head))
+			admission.Inputs = append(admission.Inputs, scenario.PullRequestInput(int(pullRequest.Number), turn.ChangeProposal.Head))
 		case input == definition.InputEvent && turn.Event != nil:
 			admission.Inputs = append(admission.Inputs, scenario.EventInput(turn.Event.Name, turn.Event.SourceStage, turn.Event.Revision))
 		case input == definition.InputChangeProposal:
@@ -372,7 +387,7 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 	// (decision 8 of the V5 tests).
 	if turn.Handoff != nil {
 		if turn.ChangeProposal != nil && !slices.Contains(turn.Inputs, definition.InputChangeProposal) {
-			admission.Inputs = append(admission.Inputs, scenario.PullRequestInput(int(turn.ChangeProposal.Number), turn.ChangeProposal.Head))
+			admission.Inputs = append(admission.Inputs, scenario.PullRequestInput(int(pullRequest.Number), turn.ChangeProposal.Head))
 		}
 		admission.Inputs = append(admission.Inputs, scenario.HandoffInput(turn.Handoff.Attempt))
 	}

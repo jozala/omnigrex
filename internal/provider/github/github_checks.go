@@ -41,10 +41,12 @@ const StageKindChecks = "github_checks"
 
 // ChecksSettings are the settings of a github_checks Stage (Q10), which its
 // kind configures and a Stage holds (definition.Stage.Settings): the check
-// selection, and the deadline from the start of its activation.
+// selection, the deadline from the start of its activation, and the
+// registration grace it sets, or nil when it sets none (LL10).
 type ChecksSettings struct {
 	Selection CheckSelection
 	Deadline  time.Duration
+	Grace     *time.Duration
 }
 
 // Checks is the check selection of a github_checks Stage, the zero value for
@@ -61,6 +63,20 @@ func Checks(stage definition.Stage) CheckSelection {
 func Deadline(stage definition.Stage) time.Duration {
 	settings, _ := stage.Settings().(ChecksSettings)
 	return settings.Deadline
+}
+
+// Grace is the registration grace of a github_checks Stage (LL10): its
+// registration_grace, or RegistrationGrace when it sets none, and 0 for a
+// Stage of another kind.
+func Grace(stage definition.Stage) time.Duration {
+	settings, checks := stage.Settings().(ChecksSettings)
+	switch {
+	case !checks:
+		return 0
+	case settings.Grace == nil:
+		return RegistrationGrace
+	}
+	return *settings.Grace
 }
 
 const (
@@ -93,7 +109,9 @@ var (
 // event inputs (Q17), and every trigger must provide the Change Proposal
 // whose checks the Stage evaluates. The kind has no activation budget: only
 // the events of budgeted Stages activate it, so their budgets bound it
-// (Q11). Its settings are ChecksSettings.
+// (Q11). A required selection passes on a base branch that requires no
+// check only once its registration grace has passed (LL10). Its settings are
+// ChecksSettings.
 func init() {
 	outcome := func(description string) map[string]any {
 		schema := definition.ClosedObject(map[string]any{
@@ -132,6 +150,11 @@ func init() {
 				"deadline": map[string]any{
 					"description": "How long after its activation starts the Stage waits for the selected checks, from 1s to 2h in whole seconds, such as 60m.",
 					"type":        "string", "minLength": 2, "pattern": deadlineDuration.String(),
+				},
+				"registration_grace": map[string]any{
+					"description": "With checks: required, how long after the evaluation of a Change Proposal head starts the Stage waits for the base branch's required checks to appear " +
+						"before it passes a base branch that requires none, shorter than the deadline in whole seconds, such as 3m; 1m without it.",
+					"type": "string", "minLength": 2, "pattern": deadlineDuration.String(),
 				},
 			}
 		},
@@ -176,12 +199,29 @@ func init() {
 				return nil, fmt.Errorf("the deadline %q is not a duration: %w", members["deadline"], err)
 			}
 			settings.Deadline = deadline
+			if grace, present := members["registration_grace"]; present {
+				parsed, err := time.ParseDuration(grace.(string))
+				if err != nil {
+					return nil, fmt.Errorf("the registration grace %q is not a duration: %w", grace, err)
+				}
+				settings.Grace = &parsed
+			}
 			return settings, nil
 		},
 		Validate: func(stage definition.Stage) error {
 			deadline := Deadline(stage)
 			if deadline < MinChecksDeadline || deadline > MaxChecksDeadline || deadline%time.Second != 0 {
 				return fmt.Errorf("Stage %s: the deadline %s is not whole seconds from %s to %s", stage.Name(), deadline, MinChecksDeadline, MaxChecksDeadline)
+			}
+			if settings, _ := stage.Settings().(ChecksSettings); settings.Grace != nil {
+				switch grace := *settings.Grace; {
+				case grace <= 0:
+					return fmt.Errorf("Stage %s: the registration grace %s is not positive", stage.Name(), grace)
+				case !settings.Selection.Required:
+					return fmt.Errorf("Stage %s: a registration grace applies only to the required checks, not to a list of selectors", stage.Name())
+				case grace >= deadline:
+					return fmt.Errorf("Stage %s: the registration grace %s is not shorter than the deadline %s", stage.Name(), grace, deadline)
+				}
 			}
 			for _, check := range Checks(stage).Checks {
 				if check.AppID != 0 && check.Source == CheckSourceStatus {
@@ -206,6 +246,9 @@ func init() {
 					checks = append(checks, encoded)
 				}
 				members["checks"] = checks
+			}
+			if settings, _ := stage.Settings().(ChecksSettings); settings.Grace != nil {
+				members["registration_grace"] = settings.Grace.String()
 			}
 			return members
 		},

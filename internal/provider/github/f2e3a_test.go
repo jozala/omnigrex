@@ -4,7 +4,7 @@ package github_test
 // Item reads, the github_checks evaluation, and the review evidence move
 // into the GitHub provider.
 //
-//   - Interim(), which F2e-3b deletes, offers the core only what the Turn
+//   - Interim(), which F2e-3b deletes (see the test below), offers the core only what the Turn
 //     launch still reads itself until then: the Developer App's credential
 //     of the repository it clones, and its default branch. Every other read
 //     is the provider's, behind the neutral contracts: the Definitions' and
@@ -61,6 +61,7 @@ package github_test
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 
 	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
@@ -81,20 +82,24 @@ var moved = []string{
 	"DeliveryCredential", "ReviewerCredential", "ReviewerLogin", "DeveloperLogin",
 }
 
+// F2e-3b deletes Interim: the core reads every Work Item read, the
+// checks, the evidence, and the Turn launch's repository through the
+// neutral contracts, so the provider offers it nothing beside them. What
+// Interim offered until then is reachable through no exported method or
+// field of the composed provider.
 func TestInterimOffersOnlyTheTurnLaunchReads(t *testing.T) {
 	provider, err := githubprovider.New(completeConfig(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	interim := provider.Interim()
-	if interim == nil {
-		return
+	if _, found := reflect.TypeOf(provider).MethodByName("Interim"); found {
+		t.Error("the composed GitHub provider still offers Interim; F2e-3b deletes it")
 	}
 	offered := map[string]string{}
-	exported(reflect.TypeOf(interim), "Interim()", offered, map[reflect.Type]bool{})
-	for _, name := range moved {
+	exported(reflect.TypeOf(provider), "the provider", offered, map[reflect.Type]bool{})
+	for _, name := range append(slices.Clone(moved), "Credential", "ResolveDefaultBranch") {
 		if path, found := offered[name]; found {
-			t.Errorf("%s.%s is still offered to the core; F2e-3a moves it behind the provider's contracts", path, name)
+			t.Errorf("%s.%s is offered to the core; the provider keeps its GitHub reads behind the neutral contracts", path, name)
 		}
 	}
 }

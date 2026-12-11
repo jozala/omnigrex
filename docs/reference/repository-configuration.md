@@ -211,6 +211,7 @@ ci:
 | `checks[].source` | Optional `check` or `status`; without it, both a check run and a commit status of the name count |
 | `checks[].app_id` | Optional ID, of at least 1, of the GitHub App that must produce the check run; a selector with it matches check runs only, because a commit status has no App, so it cannot have `source: status` |
 | `deadline` | How long after its activation starts the Stage waits, a duration of whole seconds from `1s` to `2h`, such as `60m` or `1h30m` |
+| `registration_grace` | Optional, only with `checks: required`: how long the Stage waits for the required checks of a base branch that requires none to appear before it passes, a positive duration of whole seconds shorter than `deadline`, such as `3m`; one minute without it |
 | `outcomes` | `passed` and `failed`, and optionally `timed_out`, each with optional `actions` and `ends_attempt` and no `kind` |
 
 A `github_checks` Stage also takes `on_start`, but no `profile`, `instructions`, `inputs`, `max_activations_per_attempt`, or `on_limit_exhausted`.
@@ -225,9 +226,9 @@ It polls every 15 seconds the Pull Request head, the verified test merge of that
 A newer pending rerun of the same producer supersedes an older result.
 Checks that the selection does not name never decide the Stage, and missing results, pending checks, unknown conclusions, and evidence that cannot be read wait.
 A selector without `source` waits while either the check runs or the commit statuses of the commit cannot be read.
-With `checks: required` and a base branch that requires no check, every observed check is selected, and the Stage passes once one minute has passed since its evaluation started.
+With `checks: required` and a base branch that requires no check, every observed check is selected, and the Stage passes once its registration grace, one minute unless `registration_grace` sets it, has passed since its evaluation started.
 When the Change Proposal head moves while the Stage waits, the evaluation restarts on the new head, and results of the old head no longer count; the deadline is not extended.
-A move of the base branch that changes the head's base or test merge commit restarts the one-minute wait of a base branch that requires no check in the same way.
+A move of the base branch that changes the head's base or test merge commit restarts the registration grace of a base branch that requires no check in the same way.
 The required checks of `checks: required` do not change during an activation: a check that branch protection starts or stops requiring later counts only for the next activation.
 The Work Item's Change Proposal records the head branch, the base branch, and the repository that the Developer opened the Pull Request with, and they never change afterwards.
 When a poll finds the Pull Request closed, merged, replaced, moved to another repository, retargeted to another base branch, or with another head branch, the Stage decides no outcome and moves the Work Item to Human Handoff with cause `CHANGE_PROPOSAL_CHANGED`, even when that happened before the Stage's first poll or during an earlier repair.

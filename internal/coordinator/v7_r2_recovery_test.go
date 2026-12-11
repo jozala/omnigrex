@@ -15,21 +15,28 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 )
 
 // frozenProposalIntent returns the Turn's request whose intent names the
 // Change Proposal #2 on base branch release, as freezeGrant froze it.
-func frozenProposalIntent(t *testing.T, turn *liveTurn) (coordinator.TurnChangeProposal, coordinator.RecoveredTurn) {
+func frozenProposalIntent(t *testing.T, turn *liveTurn) (frozenProposal, coordinator.RecoveredTurn) {
 	t.Helper()
 	decoded, err := coordinator.DecodeTurn(turn.claimed.Request.Intent)
 	if err != nil {
 		t.Fatal(err)
 	}
-	proposal := coordinator.TurnChangeProposal{
-		ID: 9001, Number: 2, Head: "0123456789abcdef0123456789abcdef01234567",
-		HeadRef: "omnigrex/issue-1", BaseRef: "release", BaseRepositoryID: 9123,
+	proposal := frozenProposal{
+		PullRequest: githubprovider.PullRequest{
+			ID: 9001, Number: 2, HeadRef: "omnigrex/issue-1", BaseRef: "release", BaseRepositoryID: 9123,
+		},
+		Head: "0123456789abcdef0123456789abcdef01234567",
 	}
-	decoded.ChangeProposal = &proposal
+	reference, err := githubprovider.EncodePullRequest(proposal.PullRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded.ChangeProposal = &coordinator.TurnChangeProposal{Reference: reference, Head: proposal.Head}
 	intent, err := json.Marshal(decoded)
 	if err != nil {
 		t.Fatal(err)
@@ -39,7 +46,14 @@ func frozenProposalIntent(t *testing.T, turn *liveTurn) (coordinator.TurnChangeP
 	return proposal, coordinator.RecoveredTurn{Request: request, Key: turn.claimed.Key}
 }
 
-func wantFrozenRefs(t *testing.T, recovery mcp.MutationRecovery, proposal coordinator.TurnChangeProposal) {
+// frozenProposal is the Change Proposal a Turn's intent froze: the GitHub
+// provider's reference and the head.
+type frozenProposal struct {
+	githubprovider.PullRequest
+	Head string
+}
+
+func wantFrozenRefs(t *testing.T, recovery mcp.MutationRecovery, proposal frozenProposal) {
 	t.Helper()
 	github := recoveredGitHub(t, recovery)
 	want := mcpgithub.RecoveredChangeProposal{ID: "9001", HeadRef: proposal.HeadRef, BaseRef: proposal.BaseRef, PullRequestID: proposal.ID, PullRequestNumber: proposal.Number}

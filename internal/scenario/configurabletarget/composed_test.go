@@ -24,7 +24,6 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
 	"github.com/jozala/omnigrex/internal/github/webhook"
-	"github.com/jozala/omnigrex/internal/gitremote"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
@@ -91,10 +90,6 @@ func composedRun(t *testing.T, composed *composition, files map[string]string) (
 }
 
 func (composed *composition) compose(ports memorytarget.Ports, catalog role.PolicyCatalog) (memorytarget.Coordinator, error) {
-	remote, err := gitremote.ParseBaseURL("https://github.test")
-	if err != nil {
-		return nil, err
-	}
 	inbox := &composedInbox{t: composed.t, now: ports.Now}
 	turns := ports.Turns
 	if composed.turns != nil {
@@ -113,7 +108,7 @@ func (composed *composition) compose(ports memorytarget.Ports, catalog role.Poli
 		Core: coordinator.Config{
 			Repositories: composed.repositories, Policies: catalog, Roles: role.BuiltinCatalog(),
 			Sessions: sessions, Turns: turns, Results: ports.Results, Route: coordinator.ResultRoute,
-			Gateway: ports.Gateway, RemoteBase: remote, Now: ports.Now,
+			Gateway: ports.Gateway, Now: ports.Now,
 			// The retention duration of a Retention that a test configures.
 			ParticipantRetention: 7 * 24 * time.Hour,
 		},

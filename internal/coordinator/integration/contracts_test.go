@@ -80,6 +80,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
 // The method set the contracts pin; an implementation may add methods.
@@ -90,6 +91,10 @@ var (
 	_ func(integration.Core, context.Context, integration.Trigger) error           = integration.Core.Receive
 	_ func(integration.Core, context.Context, integration.Trigger) (bool, error)   = integration.Core.Concerns
 	_ func(integration.Permission, context.Context) (string, error)                = integration.Permission.Resolve
+	// F2e-3b: the provider names the collaboration channel of a Work Item's
+	// subject, which the core opens before the Work Item's first Turn
+	// (decision 0055); the core never derives it from the subject itself.
+	_ func(integration.Provider, context.Context, integration.WorkItemReference) (repository.CollaborationChannel, error) = integration.Provider.CollaborationChannel
 )
 
 // levelPermission is a test-local permission of a known level.
@@ -133,7 +138,7 @@ func TestTheNeutralContractsCarryNoProviderTypes(t *testing.T) {
 		// section 3.14): the provider evaluates an activation of a Stage it
 		// evaluates (definition.Stage.Evaluated), such as github_checks, to
 		// an outcome or not yet decided, with its opaque state.
-		{reflect.TypeFor[integration.Provider](), []string{"DefinitionProvider", "Act", "Present", "Evaluate"}},
+		{reflect.TypeFor[integration.Provider](), []string{"DefinitionProvider", "Act", "Present", "Evaluate", "CollaborationChannel"}},
 		{reflect.TypeFor[integration.Core](), []string{"Receive", "Concerns"}},
 		{reflect.TypeFor[integration.Permission](), []string{"Resolve"}},
 	} {
@@ -199,6 +204,56 @@ func TestTheCoreEvaluatesTheMatchOnlyInReceive(t *testing.T) {
 	}
 	if field, _ := reflect.TypeFor[integration.Trigger]().FieldByName("Permission"); field.Type != reflect.TypeFor[integration.Permission]() {
 		t.Errorf("integration.Trigger.Permission is %v, want the lazy integration.Permission", field.Type)
+	}
+}
+
+// F2e-3b (orchestrator, from F2e-2 r1 integrity nit 2 and correctness nit
+// 3): the Turn preparation is behind the neutral contracts, so the provider
+// interface offers the core no interim port of the provider's own types.
+func TestTheProviderOffersNoInterimPort(t *testing.T) {
+	if _, found := reflect.TypeFor[integration.Provider]().MethodByName("Interim"); found {
+		t.Error("integration.Provider has Interim; the core reads nothing from its provider outside the neutral contracts")
+	}
+	for index := range reflect.TypeFor[integration.Provider]().NumMethod() {
+		method := reflect.TypeFor[integration.Provider]().Method(index)
+		for in := range method.Type.NumIn() {
+			if parameter := method.Type.In(in); parameter.Kind() == reflect.Interface && parameter.NumMethod() == 0 {
+				t.Errorf("integration.Provider.%s takes %s, an untyped value", method.Name, parameter)
+			}
+		}
+		for out := range method.Type.NumOut() {
+			if result := method.Type.Out(out); result.Kind() == reflect.Interface && result.NumMethod() == 0 {
+				t.Errorf("integration.Provider.%s returns %s, an untyped value the core would assert a provider type of", method.Name, result)
+			}
+		}
+	}
+}
+
+// F2e-3b (delta review of F2e-3a): the core no longer writes the text that
+// names what a checks poll could not read. It passes a typed reason, which
+// the provider renders in today's words (the GitHub provider's
+// unread_reasons_test.go pins the bytes).
+//
+//	// Unread is what the core could not read for a poll of an evaluated
+//	// Stage; its zero value is a poll that read everything it needed.
+//	type Unread int // any kind but string
+//	const (
+//		UnreadChecks             Unread // the poll's claim ended before the provider read
+//		UnreadDefinitionSnapshot Unread // the Attempt's Definition snapshot
+//	)
+//	// EvaluationRequest.Unread is an Unread.
+func TestTheCorePassesATypedUnreadReason(t *testing.T) {
+	field, found := reflect.TypeFor[integration.EvaluationRequest]().FieldByName("Unread")
+	if !found || field.Type != reflect.TypeFor[integration.Unread]() {
+		t.Fatalf("integration.EvaluationRequest.Unread = %v, want an integration.Unread", field.Type)
+	}
+	if field.Type.Kind() == reflect.String {
+		t.Errorf("integration.Unread is a %s, which carries report text; want a typed reason the provider renders", field.Type.Kind())
+	}
+	var nothing integration.Unread
+	reasons := []integration.Unread{integration.UnreadChecks, integration.UnreadDefinitionSnapshot}
+	if reasons[0] == nothing || reasons[1] == nothing || reasons[0] == reasons[1] {
+		t.Errorf("Unread reasons = %v, want two distinct reasons, neither the zero value of a complete read", reasons)
 	}
 }
 

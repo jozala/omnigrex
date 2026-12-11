@@ -36,14 +36,14 @@ func (coordinator *Coordinator) runPoll(ctx context.Context, workItem string) (b
 		Head: checks.Head, Started: checks.Started, Deadline: checks.Deadline, State: checks.State, Now: coordinator.config.Now,
 	}
 	var evaluation integration.Evaluation
-	request.Unread = "the checks"
+	request.Unread = integration.UnreadChecks
 	failure := coordinator.tryClaimed(ctx, "the checks poll of "+claimed.ID, checks.ClaimedUntil, func(ctx context.Context) error {
 		restored, err := coordinator.restore(ctx, attempt.Definition)
 		if err != nil {
-			request.Unread = snapshotRead
-			return fmt.Errorf("read %s: %w", snapshotRead, err)
+			request.Unread = integration.UnreadDefinitionSnapshot
+			return fmt.Errorf("read the Definition snapshot of the Attempt: %w", err)
 		}
-		request.Unread, request.Definition = "", restored
+		request.Unread, request.Definition = 0, restored
 		evaluation = coordinator.config.Provider.Evaluate(ctx, request)
 		return evaluation.Failure
 	})
@@ -53,10 +53,6 @@ func (coordinator *Coordinator) runPoll(ctx context.Context, workItem string) (b
 	}
 	return true, coordinator.finishPoll(ctx, workItem, claimed, request, evaluation)
 }
-
-// snapshotRead names the core's read of the Attempt's Definition snapshot
-// when it fails.
-const snapshotRead = "the Definition snapshot of the Attempt"
 
 // claimPoll claims the due poll of the Work Item's active github_checks
 // activation: a lease holds it, so a concurrent drain never polls it at the
@@ -117,7 +113,7 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 		if err != nil {
 			return err
 		}
-		if request.Unread != "" {
+		if request.Unread != 0 {
 			request.Definition = restored
 			evaluation = coordinator.config.Provider.Evaluate(ctx, request)
 		}

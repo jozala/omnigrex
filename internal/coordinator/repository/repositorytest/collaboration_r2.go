@@ -38,7 +38,7 @@ import (
 
 // unpausableDefinition is collaborationDefinition whose development Stage
 // cannot pause for human input: it defines no needs_human_input outcome.
-var unpausableDefinition = definitionSnapshot(`version: 1
+var unpausableDefinition = lazySnapshot(`version: 1
 stages:
   development:
     profile: developer
@@ -82,11 +82,11 @@ func (c collaborating) wantNothingQueued(t *testing.T, what string, receipt coll
 
 func runCollaborationRound2(t *testing.T, binding Binding) {
 	t.Run("SteeringAStageThatCannotPauseQueuesNothing", func(t *testing.T) {
-		c := collaborateOn(t, binding, unpausableDefinition, repository.AttemptActive, "development", true)
+		c := collaborateOn(t, binding, unpausableDefinition(), repository.AttemptActive, "development", true)
 		c.wantNothingQueued(t, "steer during development", c.admit(t, steer("Please make the greeting English.")))
 	})
 	t.Run("SteeringAStageThatCanPauseIsQueuedBesideOneThatCannot", func(t *testing.T) {
-		c := collaborateOn(t, binding, unpausableDefinition, repository.AttemptActive, "review", true)
+		c := collaborateOn(t, binding, unpausableDefinition(), repository.AttemptActive, "review", true)
 		receipt := c.admit(t, steer("Check the wording too."))
 		if input := c.input(t, receipt); input.ParticipantID != c.reviewer.Participant || !queued.MatchString(receipt.Feedback) {
 			t.Errorf("steer during review = %+v, receipt %+v, want it queued for the Reviewer", input, receipt)
@@ -139,7 +139,7 @@ func runCollaborationRound2(t *testing.T, binding Binding) {
 	})
 	t.Run("AnsweredIgnoresInputAlreadyDeliveredToTheWaitingParticipant", func(t *testing.T) {
 		repositories := binding.Open(t)
-		if err := repositories.Snapshots.Put(t.Context(), collaborationDefinition); err != nil {
+		if err := repositories.Snapshots.Put(t.Context(), collaborationDefinition()); err != nil {
 			t.Fatal(err)
 		}
 		const page = 3
@@ -173,7 +173,7 @@ func waitingWithInput(t *testing.T, binding Binding, repositories repository.Rep
 		t.Fatalf("Create(%s) error = %v", id, err)
 	}
 	turn := binding.Turns(t, repositories, id, "developer")
-	item.Attempts = []repository.Attempt{{Number: 1, Definition: collaborationDefinition.Hash, SourceCommit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", State: repository.AttemptActive, CompletedLabel: "omnigrex:completed", HandoffLabel: "omnigrex:human-handoff", Activations: []repository.Activation{
+	item.Attempts = []repository.Attempt{{Number: 1, Definition: collaborationDefinition().Hash, SourceCommit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", State: repository.AttemptActive, CompletedLabel: "omnigrex:completed", HandoffLabel: "omnigrex:human-handoff", Activations: []repository.Activation{
 		{ID: "activation-1", Stage: "development", Trigger: "workflow.started", State: repository.ActivationActive, Participant: turn.Participant, TurnRequestID: "turn-request-1"},
 	}}}
 	item.Participants = []repository.Participant{{ID: turn.Participant, Profile: "developer", SessionID: "session-developer"}}

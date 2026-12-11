@@ -50,6 +50,7 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
@@ -130,11 +131,19 @@ func capability(t *testing.T) mcp.Capability {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tool, err := completestage.New(provider)
+	// F2e-3b: the GitHub provider supplies complete_stage its evidence, so
+	// the tool is the one among the provider's capabilities.
+	capabilities, err := githubprovider.Capabilities(provider)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return tool
+	for _, tool := range capabilities {
+		if tool.Definition().Name == completestage.ToolName {
+			return tool
+		}
+	}
+	t.Fatalf("the GitHub provider's capabilities offer no %s tool", completestage.ToolName)
+	return nil
 }
 
 type noCredentials struct{}
