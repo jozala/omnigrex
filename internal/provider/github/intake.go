@@ -117,17 +117,16 @@ func (intake *Intake) trigger(ctx context.Context, event webhook.NormalizedEvent
 }
 
 // presentation decodes the presentation trigger of a label that a GitHub
-// User removed from an Issue when it is an indicator of the Definition
-// snapshot that presents the Issue's Work Item (Core.Presents), which the
-// core's presentation then restores while its state lasts (plan section
-// 3.11, decision 0069). As for a human trigger, only a GitHub User's
+// User removed from an Issue when it is an indicator that presents one of
+// the states of the Issue's Work Item now (Core.Presents), which the
+// core's presentation then restores (plan section 3.11, decision 0069). As for a human trigger, only a GitHub User's
 // removal is one, so the removals of the Omnigrex Apps, such as of a
 // consumed trigger label or of an indicator whose state ended, cost no
 // lookup and never reach the core (Q16). A removal on an Issue without a
-// Work Item, or of a label that is no indicator, costs no GitHub read and
-// no lookup either, so the App check comes last. One that lacks its
-// sender, repository, Issue, or label identity can never be applied and
-// fails permanently.
+// Work Item, or of a label that presents none of its states now, costs no
+// GitHub read and no lookup either, so the App check comes last. One that
+// lacks its sender, repository, Issue, or label identity can never be
+// applied and fails permanently.
 func (intake *Intake) presentation(ctx context.Context, event webhook.NormalizedEvent) (integration.Trigger, bool, error) {
 	if event.Sender == nil || event.Sender.ID <= 0 || event.Sender.Login == "" || !identified(event) || event.Issue == nil || event.Issue.ID <= 0 || event.Issue.Number <= 0 || event.Label == "" {
 		return integration.Trigger{}, false, webhook.Permanent(fmt.Errorf("the unlabeled event of delivery %s lacks its sender, repository, Issue, or label identity", event.DeliveryID))
@@ -140,11 +139,11 @@ func (intake *Intake) presentation(ctx context.Context, event webhook.Normalized
 		return integration.Trigger{}, false, err
 	}
 	trigger := integration.Trigger{Delivery: event.DeliveryID, Kind: integration.TriggerPresentation, WorkItem: reference}
-	presenting, found, err := intake.core.Presents(ctx, trigger)
-	if err != nil || !found {
+	shown, err := intake.core.Presents(ctx, trigger)
+	if err != nil {
 		return integration.Trigger{}, false, err
 	}
-	if _, indicator := indicatorNamed(indicatorLabels(presenting), event.Label); !indicator {
+	if _, presents := shownLabels(shown).find(event.Label); !presents {
 		return integration.Trigger{}, false, nil
 	}
 	if own, err := intake.own(ctx, *event.Sender); err != nil || own {

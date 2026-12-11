@@ -38,9 +38,6 @@ type Set struct {
 	commitSHA   string
 	definitions map[string]Definition
 	profiles    map[agentprofile.Name]agentprofile.Profile
-	// configuration is the provider's configuration of the repository at
-	// the commit (Provider.Configure).
-	configuration any
 }
 
 // Load resolves the default branch once and reads every Definition and Agent

@@ -142,30 +142,43 @@ func (coordinator *Coordinator) finishProjection(ctx context.Context, workItem s
 func (coordinator *Coordinator) projectWorkItem(ctx context.Context, item repository.WorkItem) error {
 	presentation := integration.Presentation{WorkItem: integration.WorkItemReference{ID: item.ID, Subject: item.Subject}}
 	latest := len(item.Attempts) - 1
-	for index, attempt := range item.Attempts {
-		presented := integration.PresentedAttempt{
-			Completed: attempt.State == repository.AttemptCompleted, HumanHandoff: attempt.State == repository.AttemptHumanHandoff,
-		}
-		restored, err := coordinator.restore(ctx, attempt.Definition)
+	for index := range item.Attempts {
+		presented, err := coordinator.presentedAttempt(ctx, item, index)
 		switch {
 		case err != nil && index == latest:
 			return err
 		case err != nil:
 			coordinator.config.Logger.WarnContext(ctx, "the indicators an earlier Attempt presented were not read; the presentation leaves them alone",
-				"attempt", attempt.Number, "error", err)
-		default:
-			presented.Definition, presented.Restored = restored, true
-		}
-		for _, activation := range attempt.Activations {
-			if activation.State != repository.ActivationActive {
-				continue
-			}
-			presented.Active = append(presented.Active, activation.Stage)
-			if _, waiting := item.Waiting(activation.ID); waiting && attempt.State == repository.AttemptActive {
-				presented.Waiting = true
-			}
+				"attempt", item.Attempts[index].Number, "error", err)
 		}
 		presentation.Attempts = append(presentation.Attempts, presented)
 	}
 	return coordinator.config.Provider.Present(ctx, presentation)
+}
+
+// presentedAttempt is the Work Item's Attempt at index as the provider
+// presents it: its active Stages, whether an active activation of the
+// ACTIVE Attempt waits for a human answer, its ending state, and its
+// restored Definition snapshot. When the snapshot cannot be restored, it
+// returns the Attempt without it, not Restored, with the error.
+func (coordinator *Coordinator) presentedAttempt(ctx context.Context, item repository.WorkItem, index int) (integration.PresentedAttempt, error) {
+	attempt := item.Attempts[index]
+	presented := integration.PresentedAttempt{
+		Completed: attempt.State == repository.AttemptCompleted, HumanHandoff: attempt.State == repository.AttemptHumanHandoff,
+	}
+	for _, activation := range attempt.Activations {
+		if activation.State != repository.ActivationActive {
+			continue
+		}
+		presented.Active = append(presented.Active, activation.Stage)
+		if _, waiting := item.Waiting(activation.ID); waiting && attempt.State == repository.AttemptActive {
+			presented.Waiting = true
+		}
+	}
+	restored, err := coordinator.restore(ctx, attempt.Definition)
+	if err != nil {
+		return presented, err
+	}
+	presented.Definition, presented.Restored = restored, true
+	return presented, nil
 }

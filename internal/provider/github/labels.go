@@ -36,10 +36,12 @@ func owned(label string) bool {
 // The label rules of a Definition, the GitHub provider's rule of every
 // Definition, which binding and omnigrex doctor share through the
 // Definition loader: no label it names is one that Omnigrex owns (owned); a
-// github_label indicator belongs to one state or Stage only, so the Stage
-// status indicators are mutually exclusive (Q19, Q31); and no label action
-// or github_label trigger names an indicator, which the provider presents
-// level-based (decision 0083). GitHub compares label names without regard
+// state's github_label indicator belongs to that state only, distinct from
+// the other states' and from every Stage status, while several Stages may
+// share one status, since a Work Item has at most one active activation,
+// so the statuses of different Stages never show together (Q19, Q31); and
+// no label action or github_label trigger names an indicator, which the
+// provider presents level-based (decision 0083). GitHub compares label names without regard
 // to case, and so do these rules; an error names the label as the
 // Definition writes it.
 func init() {
@@ -47,8 +49,11 @@ func init() {
 }
 
 // indicatorLabel is a github_label indicator of a Definition and the state
-// or Stage that declares it.
-type indicatorLabel struct{ owner, label string }
+// or Stage that declares it; status marks a Stage status.
+type indicatorLabel struct {
+	owner, label string
+	status       bool
+}
 
 func validateLabels(parsed definition.Definition) error {
 	indicators := indicatorLabels(parsed)
@@ -57,8 +62,8 @@ func validateLabels(parsed definition.Definition) error {
 			return fmt.Errorf("%s: the indicator label %s is one that Omnigrex owns", indicator.owner, indicator.label)
 		}
 		for _, earlier := range indicators[:index] {
-			if sameLabel(earlier.label, indicator.label) {
-				return fmt.Errorf("%s: the indicator label %s is the indicator label %s of %s; an indicator belongs to one state or Stage", indicator.owner, indicator.label, earlier.label, earlier.owner)
+			if sameLabel(earlier.label, indicator.label) && !(earlier.status && indicator.status) {
+				return fmt.Errorf("%s: the indicator label %s is the indicator label %s of %s; a state's indicator belongs to that state only", indicator.owner, indicator.label, earlier.label, earlier.owner)
 			}
 		}
 	}
@@ -103,7 +108,7 @@ func indicatorLabels(parsed definition.Definition) []indicatorLabel {
 	for _, stageName := range parsed.StageNames() {
 		stage, _ := parsed.Stage(stageName)
 		if indicator, declared := stage.Status(); declared && indicator.Kind == IndicatorLabel {
-			labels = append(labels, indicatorLabel{owner: "Stage " + stageName + " status", label: indicator.Value})
+			labels = append(labels, indicatorLabel{owner: "Stage " + stageName + " status", label: indicator.Value, status: true})
 		}
 	}
 	return labels

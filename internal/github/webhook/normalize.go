@@ -234,12 +234,14 @@ func Normalize(delivery Delivery) (Normalization, error) {
 			// Every added label may be a github_label trigger, which only
 			// the Work Item's Definition tells (plan section 3.5).
 		case "unlabeled":
-			if payload.Label == nil || strings.TrimSpace(payload.Label.Name) == "" {
-				return Normalization{}, malformed("issues.unlabeled has no label identity")
-			}
 			// A removed label triggers nothing, but it may be an indicator
 			// that presents a state, which Omnigrex restores while the
-			// state lasts (plan section 3.11).
+			// state lasts (plan section 3.11). GitHub may send a removal
+			// without its label, such as when a repository label is
+			// deleted, which presents nothing to restore.
+			if payload.Label == nil || strings.TrimSpace(payload.Label.Name) == "" {
+				return Normalization{Outcome: NormalizationIgnored}, nil
+			}
 		case "closed", "reopened":
 		default:
 			return Normalization{Outcome: NormalizationIgnored}, nil
