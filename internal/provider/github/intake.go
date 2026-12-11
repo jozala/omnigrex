@@ -293,7 +293,7 @@ func (permission *permission) Resolve(ctx context.Context) (string, error) {
 	if permission.binding {
 		allowed, err := github.CanDecideWorkItem(ctx, credential, repository.Owner, repository.Name, actor.Login, actor.ID)
 		if err != nil {
-			return "", fmt.Errorf("check the binding actor's permission: %w", err)
+			return "", err
 		}
 		permission.level = githubapi.RoleNone
 		if allowed {

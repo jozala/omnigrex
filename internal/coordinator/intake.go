@@ -93,9 +93,6 @@ func (coordinator *Coordinator) applyBinding(ctx context.Context, event bindingE
 	if !githubapi.RoleAtLeast(level, githubapi.RoleWrite) {
 		return nil
 	}
-	// The rest of the binding, such as the restart of a dormant Work Item
-	// (rebind), holds the actor to the level resolved here.
-	event.permission = integration.FixedPermission(level)
 	credential, err := coordinator.reads.DeliveryCredential(ctx, event.deliveryID, event.repository)
 	if err != nil {
 		return err

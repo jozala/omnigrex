@@ -97,13 +97,6 @@ type Permission interface {
 	Resolve(ctx context.Context) (string, error)
 }
 
-// FixedPermission is the permission of a level that is known up front.
-func FixedPermission(level string) Permission { return fixedPermission(level) }
-
-type fixedPermission string
-
-func (level fixedPermission) Resolve(context.Context) (string, error) { return string(level), nil }
-
 // ErrInvalidTrigger reports a trigger that the core can never apply, such
 // as one without the Work Item it concerns; its delivery fails for good.
 var ErrInvalidTrigger = errors.New("invalid trigger")
