@@ -571,9 +571,10 @@ func preparedCollaborationInputs(t *testing.T, database *store.Store, ctx contex
 // of human input: an Issue's collaboration belongs to exactly one owner, so
 // FindCollaborationWorkItem resolves it deterministically. Opening
 // collaboration for a second owner on the same (repository, Issue) conflicts
-// and records nothing, whatever Issue number it claims, while owners race
-// to open it or open it one after another; the first owner's own replay
-// stays a no-op.
+// and records nothing, while owners race to open it or open it one after
+// another; the first owner's own replay stays a no-op. The Issue number is no
+// part of the Issue's channel (identity.IssueChannel), so a claim under
+// another number is the same channel and conflicts the same way.
 func TestWorkItemCollaborationHasOneOwnerPerIssue(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 2)
 	database := databases[0]
