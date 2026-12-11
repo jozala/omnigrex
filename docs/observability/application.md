@@ -122,7 +122,7 @@ Claimed rows are excluded even after lease expiry until existing recovery reclai
 Availability-age timestamps do not persist when a separate domain prerequisite became eligible, so ages can include time spent behind that prerequisite.
 Counts and ages use one database snapshot and one statement timestamp, with negative ages clamped to zero.
 Successful snapshots emit stable zero-valued categories; failed snapshots emit no durable gauges.
-The aggregate query is tested with 20,000 retained rows in each of the job, mutation, and webhook-delivery history tables without a new index; production growth remains subject to the observation deadline.
+The aggregate query is tested with 20,000 retained rows in each of the job, mutation, and webhook-delivery history tables and 20,000 closed coordinator Work Items with their Attempts, activations, and effects, without a new index; production growth remains subject to the observation deadline.
 
 ### Legacy coordinator series
 
@@ -149,14 +149,13 @@ A backend that adds unit suffixes when it translates OTLP into Prometheus-style 
 | `omnigrex_mutation_oldest_unresolved_age` | `omnigrex_mutation_oldest_unresolved_age_seconds` |
 | `omnigrex_agent_turn_prompt_duration` | `omnigrex_agent_turn_prompt_duration_seconds` |
 | `omnigrex_tool_duration` | `omnigrex_tool_duration_seconds` |
-| `omnigrex_agent_turn_budget_utilization` | `omnigrex_agent_turn_budget_utilization_ratio` |
 | `omnigrex_storage_allocated` | `omnigrex_storage_allocated_bytes` |
 | `omnigrex_storage_filesystem_capacity` | `omnigrex_storage_filesystem_capacity_bytes` |
 | `omnigrex_storage_filesystem_used` | `omnigrex_storage_filesystem_used_bytes` |
 | `omnigrex_storage_filesystem_free` | `omnigrex_storage_filesystem_free_bytes` |
 | `omnigrex_storage_filesystem_available` | `omnigrex_storage_filesystem_available_bytes` |
 
-Annotation units such as `{turn}` or `{inode}` add no suffix, so the other series keep their names; counters keep their `_total` suffix.
+Annotation units such as `{turn}` or `{inode}`, and the unit `1` of the `omnigrex.agent_turn.budget_utilization` histogram, add no suffix, so the other series keep their names; counters keep their `_total` suffix.
 
 ### Series Budget
 

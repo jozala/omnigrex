@@ -31,7 +31,7 @@ Recording the Roles when the Attempt starts costs no read; reading the Agent Pro
 The application series baseline grows from 120 to 237, within the 2050-series target.
 Dashboards built on the legacy series need the old-to-new mapping in the [application observability contract](../observability/application.md#legacy-coordinator-series).
 The counter is best-effort like every counter: a write whose commit outcome is unknown may lose its count.
-Every application instrument now exports its declared unit, which earlier releases dropped, so a backend that adds unit suffixes renames the series with seconds, bytes, or ratio units; the contract lists the renamed series.
+Every application instrument now exports its declared unit, which earlier releases dropped, so a backend that adds unit suffixes renames the series with seconds or bytes units; the contract lists the renamed series.
 
 ## Links
 - [Phase-two plan, section 3.15](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#315-restored-legacy-behaviors)
