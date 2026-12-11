@@ -116,7 +116,10 @@ func TestCoordinatorCoreImportsNoProviderPackage(t *testing.T) {
 // packages, such as the repository conformance suite repositorytest, are
 // compiled only into tests and may use the GitHub test fakes; they still
 // import no provider package directly
-// (TestCoordinatorCoreImportsNoProviderPackage).
+// (TestCoordinatorCoreImportsNoProviderPackage). They are no roots of the
+// walk, but a production core file that imports one compiles it into the
+// core, so the walk follows it, and everything it reaches, like any other
+// package (F2e-3b r1 integrity nit 2).
 func TestCoordinatorCoreReachesNoProviderPackage(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -128,7 +131,12 @@ func TestCoordinatorCoreReachesNoProviderPackage(t *testing.T) {
 	reported := map[string]bool{}
 	var queue []string
 	reach := func(dependency, chain string) {
-		if !strings.HasPrefix(dependency, module) || inFamily(dependency, module+"internal/coordinator") {
+		if !strings.HasPrefix(dependency, module) {
+			return
+		}
+		// A core package is a root of the walk already, except a
+		// test-support one, which is followed once reached.
+		if inFamily(dependency, module+"internal/coordinator") && !strings.HasSuffix(dependency, "test") {
 			return
 		}
 		for _, family := range providerFamilies {
