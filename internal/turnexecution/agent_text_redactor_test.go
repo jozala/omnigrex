@@ -14,6 +14,7 @@ package turnexecution_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -113,6 +114,10 @@ func TestTheCoordinatorRedactsThroughAgentTextRedactorEverywhere(t *testing.T) {
 					call, ok := field.Value.(*ast.CallExpr)
 					if !ok || !isSelector(call.Fun, "turnexecution", "AgentTextRedactor") {
 						t.Errorf("%s: coordinator.Config.Redact is not turnexecution.AgentTextRedactor(...)", path)
+						continue
+					}
+					if directory == "cmd/omnigrex" {
+						wantDeployedRedactorArguments(t, path, parsed, call)
 					}
 				}
 				return true
@@ -122,6 +127,51 @@ func TestTheCoordinatorRedactsThroughAgentTextRedactorEverywhere(t *testing.T) {
 			t.Errorf("%s composes no coordinator.Config with Redact: turnexecution.AgentTextRedactor(...)", directory)
 		}
 	}
+}
+
+// wantDeployedRedactorArguments checks that the deployment's
+// AgentTextRedactor call redacts what the deployment hands its agents: its
+// credential argument is the provider credential the execution Worker gives
+// every Turn (the value of a ProviderCredentialJSON member in the same
+// file), and its subscription argument is the deployment's
+// *providerauth.Manager, never nil.
+func wantDeployedRedactorArguments(t *testing.T, path string, file *ast.File, call *ast.CallExpr) {
+	t.Helper()
+	if len(call.Args) != 2 {
+		t.Errorf("%s: AgentTextRedactor takes %d arguments, want the provider credential and the subscription", path, len(call.Args))
+		return
+	}
+	handedToTurns := map[string]bool{}
+	managers := map[string]bool{}
+	ast.Inspect(file, func(node ast.Node) bool {
+		switch typed := node.(type) {
+		case *ast.KeyValueExpr:
+			if value, ok := typed.Value.(*ast.Ident); ok && isIdent(typed.Key, "ProviderCredentialJSON") {
+				handedToTurns[value.Name] = true
+			}
+		case *ast.ValueSpec:
+			if star, ok := typed.Type.(*ast.StarExpr); ok && isSelector(star.X, "providerauth", "Manager") {
+				for _, name := range typed.Names {
+					managers[name.Name] = true
+				}
+			}
+		}
+		return true
+	})
+	if credential, ok := call.Args[0].(*ast.Ident); !ok || !handedToTurns[credential.Name] {
+		t.Errorf("%s: AgentTextRedactor's credential argument %s is not the provider credential the execution Worker hands every Turn (%v)", path, types(call.Args[0]), handedToTurns)
+	}
+	if subscription, ok := call.Args[1].(*ast.Ident); !ok || !managers[subscription.Name] {
+		t.Errorf("%s: AgentTextRedactor's subscription argument %s is not the deployment's *providerauth.Manager (%v)", path, types(call.Args[1]), managers)
+	}
+}
+
+// types renders an argument expression for a test message.
+func types(expression ast.Expr) string {
+	if identifier, ok := expression.(*ast.Ident); ok {
+		return identifier.Name
+	}
+	return fmt.Sprintf("%T", expression)
 }
 
 func sourceFiles(t *testing.T, directory string) []string {
