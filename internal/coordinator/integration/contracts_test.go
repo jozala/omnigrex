@@ -37,10 +37,6 @@ package integration_test
 //		Resolve(ctx context.Context) (string, error)
 //	}
 //
-//	// FixedPermission is the permission of a known level, for a provider
-//	// that knows it up front and for tests.
-//	func FixedPermission(level string) Permission
-//
 //	// ActionRequest is one action the core asks its provider to run,
 //	// idempotently under Key, the key the coordinator gives (Q14).
 //	type ActionRequest struct {
@@ -94,12 +90,16 @@ var (
 	_ func(integration.Core, context.Context, integration.Trigger) error           = integration.Core.Receive
 	_ func(integration.Core, context.Context, integration.Trigger) (bool, error)   = integration.Core.Concerns
 	_ func(integration.Permission, context.Context) (string, error)                = integration.Permission.Resolve
-	_ func(string) integration.Permission                                          = integration.FixedPermission
 )
+
+// levelPermission is a test-local permission of a known level.
+type levelPermission string
+
+func (level levelPermission) Resolve(context.Context) (string, error) { return string(level), nil }
 
 // The fields the contracts pin; an implementation may add neutral fields.
 var (
-	_ = integration.Trigger{Delivery: "", Kind: "", Value: "", Revision: "", Permission: integration.FixedPermission("write")}
+	_ = integration.Trigger{Delivery: "", Kind: "", Value: "", Revision: "", Permission: levelPermission("write")}
 	_ = integration.ActionRequest{Key: "", WorkItem: integration.WorkItemReference{ID: "", Subject: json.RawMessage(nil)}, Kind: "", Value: ""}
 )
 
@@ -154,18 +154,6 @@ func TestTheCoreEvaluatesTheMatchOnlyInReceive(t *testing.T) {
 	}
 	if field, _ := reflect.TypeFor[integration.Trigger]().FieldByName("Permission"); field.Type != reflect.TypeFor[integration.Permission]() {
 		t.Errorf("integration.Trigger.Permission is %v, want the lazy integration.Permission", field.Type)
-	}
-}
-
-// A fixed permission resolves to its level, every time, without an error.
-func TestAFixedPermissionResolvesToItsLevel(t *testing.T) {
-	for _, level := range []string{"none", "read", "write", "admin"} {
-		permission := integration.FixedPermission(level)
-		for range 2 {
-			if got, err := permission.Resolve(t.Context()); got != level || err != nil {
-				t.Errorf("FixedPermission(%q).Resolve() = %q, %v, want %q, nil", level, got, err, level)
-			}
-		}
 	}
 }
 
