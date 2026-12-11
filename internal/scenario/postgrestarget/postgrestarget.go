@@ -46,7 +46,6 @@ package postgrestarget
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -93,7 +92,7 @@ var executionBackend = execution.BackendBinding{Family: "scripted", Version: 1, 
 
 // providerCredential is the provider credential bundle of every Turn; the
 // scripted agent never uses it.
-var providerCredential = json.RawMessage(`{"scripted-agent":{"apiKey":"unused"}}`)
+var providerCredential = scenario.ProviderCredential
 
 // shared is the PostgreSQL server of the test binary; Main removes it.
 var shared postgrestest.Shared

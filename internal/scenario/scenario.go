@@ -17,6 +17,7 @@ package scenario
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"net/http"
@@ -41,6 +42,18 @@ const (
 	// from "the author is Omnigrex".
 	ThirdPartyApp = "ci-helper"
 )
+
+// ProviderAPIKey is the API key in the model provider credential that every
+// target's execution platform hands every Turn (ProviderCredential): a
+// deployment secret, which Omnigrex leaves out of the agent text it
+// publishes or logs (phase-two plan section 3.15, LL3). The scripted agent
+// never uses it; a scenario writes it into a summary as a leaking agent
+// would.
+const ProviderAPIKey = "sk-scenario-provider-key-7Hq2v9Lw4Zx"
+
+// ProviderCredential is the model provider credential bundle of every
+// target, as the operator's OMNIGREX_PROVIDER_CREDENTIALS_FILE holds one.
+var ProviderCredential = json.RawMessage(`{"scripted-agent":{"apiKey":"` + ProviderAPIKey + `"}}`)
 
 const (
 	repositoryID = 9123

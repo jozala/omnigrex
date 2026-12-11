@@ -167,11 +167,15 @@ func schemaCorpus() map[string]schemaCase {
 		"deadline over 2h":                     {content: strings.Replace(ciGate, "deadline: 60m", "deadline: 3h", 1), semantic: true},
 		"unparsable deadline":                  {content: strings.Replace(ciGate, "deadline: 60m", "deadline: an hour", 1), semantic: true},
 		"checks Stage started by the Workflow": {content: checksOnly, semantic: true},
-		// V6 (v6_test.go): the needs_human_input outcome kind, which neither
-		// ends the Attempt nor runs actions.
+		// V6 (v6_test.go): the needs_human_input outcome kind, which does
+		// not end the Attempt. V8 (v8_test.go, Q13) replaces V6's rule that
+		// it runs no action: its label and comment actions run when its
+		// activation starts waiting, and only omnigrex_event stays
+		// forbidden there.
 		"needs_human_input outcome":             {content: clarifyingSkeleton, valid: true},
 		"needs_human_input ending the Attempt":  {content: clarifyingSkeleton + "        ends_attempt: true\n", semantic: true},
-		"action on a needs_human_input outcome": {content: clarifyingSkeleton + "        actions: [{ github_comment: Waiting for an answer. }]\n", semantic: true},
+		"action on a needs_human_input outcome": {content: clarifyingSkeleton + "        actions: [{ github_comment: Waiting for an answer. }]\n", valid: true},
+		"event on a needs_human_input outcome":  {content: clarifyingSkeleton + "        actions: [{ omnigrex_event: work.waiting }]\n", semantic: true},
 		// V7 (v7_test.go): the blocked and done outcome kinds, ignore_failure,
 		// and the Workflow's on_cancel hook.
 		"lifecycle constructs":          {content: lifecycle, valid: true},
@@ -185,6 +189,29 @@ func schemaCorpus() map[string]schemaCase {
 		"empty Workflow on_cancel hook": {content: replace("version: 1\n", "version: 1\non_cancel: []\n")},
 		"Stage on_cancel hook":          {content: replace("    profile: developer\n", "    profile: developer\n    on_cancel: [{ github_comment: Cancelled. }]\n")},
 		"on_cancel event":               {content: replace("version: 1\n", "version: 1\non_cancel: [{ omnigrex_event: work.cancelled }]\n"), semantic: true},
+		// V8 (v8_test.go): outcome descriptions and the github_comment object
+		// form are structural; where an option may stand is semantic.
+		"outcome description":                 {content: replace("        kind: change_proposal_published\n", "        kind: change_proposal_published\n        description: Declare once the Change Proposal is open.\n"), valid: true},
+		"empty outcome description":           {content: replace("        kind: change_proposal_published\n", "        kind: change_proposal_published\n        description: \"\"\n")},
+		"non-string outcome description":      {content: replace("        kind: change_proposal_published\n", "        kind: change_proposal_published\n        description: 7\n")},
+		"outcome description over the bound":  {content: replace("        kind: change_proposal_published\n", "        kind: change_proposal_published\n        description: "+strings.Repeat("a", 1001)+"\n")},
+		"checks outcome with a description":   {content: strings.Replace(ciGate, "      passed:\n        actions:\n", "      passed:\n        description: Every check passed.\n        actions:\n", 1)},
+		"comment object form":                 {content: walkingSkeleton + "        actions: [{ github_comment: { text: Done., include_agent_output: true, redact: false } }]\n", valid: true},
+		"comment object form without options": {content: walkingSkeleton + "        actions: [{ github_comment: { text: Done. } }]\n", valid: true},
+		"comment object without text":         {content: walkingSkeleton + "        actions: [{ github_comment: { include_agent_output: true } }]\n"},
+		"comment object with empty text":      {content: walkingSkeleton + "        actions: [{ github_comment: { text: \"\", include_agent_output: true } }]\n"},
+		"comment object text over the bound":  {content: walkingSkeleton + "        actions: [{ github_comment: { text: " + strings.Repeat("a", 4097) + ", include_agent_output: true } }]\n"},
+		"comment object with unknown member":  {content: walkingSkeleton + "        actions: [{ github_comment: { text: Done., mention: true } }]\n"},
+		"non-boolean include_agent_output":    {content: walkingSkeleton + "        actions: [{ github_comment: { text: Done., include_agent_output: yes please } }]\n"},
+		"non-boolean redact":                  {content: walkingSkeleton + "        actions: [{ github_comment: { text: Done., include_agent_output: true, redact: never } }]\n"},
+		"comment options beside the object":   {content: walkingSkeleton + "        actions: [{ github_comment: Done., include_agent_output: true }]\n"},
+		"redact on a label action":            {content: walkingSkeleton + "        actions: [{ github_label_add: work:done, redact: false }]\n"},
+		"unredacted event of an outcome":      {content: walkingSkeleton + "        actions: [{ omnigrex_event: work.done, redact: false }]\n", valid: true},
+		"Handoff cause in on_handoff":         {content: replace("version: 1\n", "version: 1\non_handoff: [{ github_comment: { text: Handed off., include_handoff_cause: true, include_agent_output: true } }]\n"), valid: true},
+		"Handoff cause in an outcome":         {content: walkingSkeleton + "        actions: [{ github_comment: { text: Done., include_handoff_cause: true } }]\n", semantic: true},
+		"agent output in on_start":            {content: replace("    profile: developer\n", "    profile: developer\n    on_start: [{ github_comment: { text: Started., include_agent_output: true } }]\n"), semantic: true},
+		"agent output in on_cancel":           {content: replace("version: 1\n", "version: 1\non_cancel: [{ github_comment: { text: Cancelled., include_agent_output: true } }]\n"), semantic: true},
+		"redact without agent text":           {content: walkingSkeleton + "        actions: [{ github_comment: { text: Done., redact: false } }]\n", semantic: true},
 	}
 }
 

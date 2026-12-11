@@ -16,7 +16,6 @@ package memorytarget
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -170,7 +169,7 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 	}, turnexecution.ExecutionWorkerConfig{
 		ClaimOwner: "scenario-execution-worker", LeaseDuration: 10 * time.Minute, HeartbeatInterval: time.Minute,
 		IdlePollInterval: time.Second, TurnTimeout: time.Minute, CleanupTimeout: 30 * time.Second, ConcurrencyLimit: 1,
-		ProviderCredentialJSON: json.RawMessage(`{"scripted-agent":{"apiKey":"unused"}}`),
+		ProviderCredentialJSON: scenario.ProviderCredential,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("memorytarget: execution worker: %w", err)
