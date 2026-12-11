@@ -14,7 +14,7 @@ The test suite replays every legacy scenario on exactly that file and compares t
 
 Copy [`.omnigrex/workflows/development.yaml`](../../.omnigrex/workflows/development.yaml) to the same path on your default branch.
 
-The Definition declares the legacy labels as its [state indicators](../reference/repository-configuration.md#state-indicators): `omnigrex:pr-ready` for a completed Attempt, `omnigrex:needs-human` for a Human Handoff, `omnigrex:waiting-for-input` while an agent waits for an answer, and the status labels `omnigrex:waiting-for-ci` of the `ci` Stage and `omnigrex:reviewing` of the `review` Stage.
+The Definition declares the legacy labels as its [state indicators](../reference/repository-configuration.md#state-indicators): `omnigrex:pr-ready` for a completed Attempt, `omnigrex:needs-human` for a Human Handoff, `omnigrex:waiting-for-input` while an agent waits for an answer, and the status labels `omnigrex:developing` of the three Developer Stages, `omnigrex:waiting-for-ci` of the `ci` Stage, and `omnigrex:reviewing` of the `review` Stage.
 Change or remove an indicator to show other labels, or none.
 A repository that still holds the `.omnigrex/github.yaml` file of an earlier version can delete it: Omnigrex ignores it, and doctor says so.
 
@@ -77,13 +77,5 @@ A Turn that fails for an infrastructure cause is retried under the deployment's 
 ## The `omnigrex:developing` label
 
 The Issue shows `omnigrex:developing` while one of the three Developer Stages works, as in the legacy Workflow.
-A Stage `status` indicator cannot show it, because an indicator belongs to one Stage only, and a label action may not name an indicator.
-The Developer Stages therefore add the label in their `on_start` hook and remove it on every way out of the Stage:
-
-- in the actions of their `published` outcomes, before the event that starts `ci`;
-- in the Workflow's `on_handoff` hook, which runs on every Human Handoff: a `blocked` outcome, a used-up budget, an action that failed, a Turn that ended without an outcome, or a CI gate that could not decide;
-- in the Workflow's `on_cancel` hook, which runs when closing the Issue stops the Attempt.
-
+The three Stages declare it as their shared `status` indicator, so Omnigrex removes it when the Stage ends, whatever the way out, and no hook or outcome action needs to.
 The label stays while a Stage waits for an answer to its question, because the Stage is still active.
-Removing a label that the Issue does not have does nothing, so the hooks need not know which Stage was running.
-When you add an outcome to a Developer Stage, remove the label in the outcome's actions unless the outcome hands off.

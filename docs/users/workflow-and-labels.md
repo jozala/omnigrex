@@ -20,7 +20,6 @@ The labels and loops below are those of the [development Workflow](../repository
 Omnigrex shows every label on the Issue only, not on the Pull Request.
 The state labels are observations maintained by Omnigrex, not commands to force a transition: it removes a Stage status label, `omnigrex:waiting-for-input`, `omnigrex:pr-ready`, or `omnigrex:needs-human` that does not match the Work Item's state, whoever added it, and adds back one that you remove while its state lasts.
 The Workflow Definition declares these labels as its [state indicators](../reference/repository-configuration.md#state-indicators).
-`omnigrex:developing` is added and removed by the Workflow's actions instead, so a copy that a person adds stays until they remove it.
 GitHub is the human-facing interface; PostgreSQL is the operational ledger.
 
 ## Start or resume work

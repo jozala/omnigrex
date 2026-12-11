@@ -84,13 +84,16 @@ stages:
 Every member is optional, and a state without an indicator shows nothing: Omnigrex has no default labels.
 Omnigrex presents the states again whenever they change and whenever a person removes a label from the Issue: it adds each `github_label` indicator whose state holds and removes each one whose state does not, whoever added it.
 So a label that a person removes while its state lasts comes back, one that someone adds at the wrong time leaves with the next change, and the Issue shows at most one Stage status and never the completed and Human Handoff labels together.
+Removing any other label, including an indicator whose state does not hold, presents nothing again.
 An Attempt shows the indicators of its own Definition snapshot, so a Definition change on the default branch changes the labels only from the next Attempt on.
 When a later Attempt's Definition renames an indicator, Omnigrex removes the label that an earlier Attempt showed under its old name, unless the latest Definition names it otherwise.
 The Change Proposal carries no indicator.
 
 No Workflow Definition names a label that Omnigrex owns as an indicator, a `github_label` trigger, or in a `github_label_add` or `github_label_remove` action, hooks included: a binding label `omnigrex:workflow:<name>`, `omnigrex:run`, or `omnigrex:plan`.
-An indicator belongs to one state or Stage only, and no label action or `github_label` trigger names an indicator of its Definition, since Omnigrex maintains indicators itself.
-Any other label, such as `omnigrex:completed` or `omnigrex:developing`, is the repository's own label, which actions and triggers may use when no indicator declares it.
+A state's indicator belongs to that state only: it is neither another state's indicator nor a Stage status.
+Several Stages may share one status, such as the Developer Stages of the development Workflow, since one Work Item has at most one active Stage.
+No label action or `github_label` trigger names an indicator of its Definition, since Omnigrex maintains indicators itself.
+Any other label, such as `omnigrex:completed`, is the repository's own label, which actions and triggers may use when no indicator declares it.
 
 ## Other Definition rules
 
