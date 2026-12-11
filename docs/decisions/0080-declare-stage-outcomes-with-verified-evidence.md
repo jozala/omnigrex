@@ -24,7 +24,7 @@ A `github_checks` Stage's outcomes `passed`, `failed`, and `timed_out` are decid
 A Definition whose Stage binds a Profile whose Role may not declare one of the Stage's outcome kinds fails to load.
 At acceptance the summary is bounded to 4000 characters, stripped of every control character except line feeds and tabs, and stored as written, mentions and command lines included; it is never parsed as a command or trigger.
 At acceptance the core also computes a redacted copy of the summary without the deployment's credentials: the model provider credentials, the subscription redactor's values, and the repository credentials of the declaring Turn (LL3).
-The summary as written lives only in PostgreSQL and its backups; logs always use the redacted copy.
+Omnigrex stores the unredacted copy only in PostgreSQL and its backups; logs always use the redacted copy.
 Every Definition action receives its action context with both copies, and an action that takes agent text uses the redacted copy unless it sets `redact: false`: an `omnigrex_event` action passes the summary to the next Stage's prompt, and a `github_comment` action with `include_agent_output` or `include_handoff_cause` appends it to its text.
 An integration adapter neutralizes agent text when it publishes it: on GitHub it cannot mention people or teams, cannot form an `/omnigrex` command line, renders as quoted text, and is truncated visibly at GitHub's comment limit.
 A Definition may give each outcome kind several named outcomes with their own descriptions, and the prompt lists every outcome of the Stage with its description (Q5, Q18).

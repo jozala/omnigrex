@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/providerauth"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/telemetry"
 )
@@ -100,6 +101,22 @@ func redactSecrets(message string, secrets []string) string {
 func zeroBytes(value []byte) {
 	for index := range value {
 		value[index] = 0
+	}
+}
+
+// AgentTextRedactor returns the coordinator's redactor of agent text
+// (coordinator.Config.Redact, LL3): it leaves out the model provider
+// credential bundle that every agent holds, as CredentialRedactor does,
+// and, when subscription is not nil, the subscription credentials that
+// subscription.Redact leaves out.
+func AgentTextRedactor(providerCredential json.RawMessage, subscription *providerauth.Manager) func(string) string {
+	redactCredential := CredentialRedactor(providerCredential)
+	return func(text string) string {
+		text = redactCredential(text)
+		if subscription != nil {
+			text = subscription.Redact(text)
+		}
+		return text
 	}
 }
 

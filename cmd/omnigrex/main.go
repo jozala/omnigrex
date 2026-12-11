@@ -333,17 +333,6 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	// The bytes are zeroed once the execution Worker holds its copy, and on
 	// every return before.
 	defer zeroBytes(providerCredentialJSON)
-	// The coordinator leaves the provider credentials, which every agent
-	// holds, and the subscription's redacted values out of the agent text it
-	// logs and passes on by default (LL3).
-	redactCredentials := turnexecution.CredentialRedactor(providerCredentialJSON)
-	redact := func(text string) string {
-		text = redactCredentials(text)
-		if subscription != nil {
-			text = subscription.Redact(text)
-		}
-		return text
-	}
 	configurable, err := coordinator.New(coordinator.Config{
 		Repositories: database.CoordinatorRepositories(), Policies: rolePolicies, Roles: roleCatalog,
 		Provider: integration,
@@ -353,7 +342,11 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		StepBudget: settings.AgentMaxSteps, PathEnvironmentAllowlist: settings.AgentPathEnvironmentAllowlist,
 		InfrastructureRetryLimit: settings.InfrastructureRetryLimit,
 		Retention:                database.CoordinatorRetention(), ParticipantRetention: settings.ParticipantRetentionDuration,
-		Now: time.Now, Logger: logger, Telemetry: telemetry.Coordinator{}, Redact: redact,
+		Now: time.Now, Logger: logger, Telemetry: telemetry.Coordinator{},
+		// The coordinator leaves the provider credentials, which every agent
+		// holds, and the subscription's credentials out of the agent text it
+		// logs and passes on by default (LL3).
+		Redact: turnexecution.AgentTextRedactor(providerCredentialJSON, subscription),
 	})
 	if err != nil {
 		return fmt.Errorf("configure the configurable coordinator: %w", err)

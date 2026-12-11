@@ -371,8 +371,8 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 // action (plan section 3.8, Q14): the event that activated its activation,
 // and by the list it belongs to, the declared outcome whose actions run
 // with its summary, which only an agent declared, or the Human Handoff
-// that on_handoff runs for, with the summary of the blocked declaration
-// that caused it. The written texts come as recorded, with their redacted
+// that on_handoff runs for, with the blocked declaration that caused it,
+// its outcome and summary. The written texts come as recorded, with their redacted
 // copies (LL3).
 func (coordinator *Coordinator) actionContext(ctx context.Context, item repository.WorkItem, effect repository.Effect) (integration.ActionContext, error) {
 	if effect.Attempt < 1 || effect.Attempt > len(item.Attempts) {
@@ -401,8 +401,10 @@ func (coordinator *Coordinator) actionContext(ctx context.Context, item reposito
 		actionContext.HandoffCause, actionContext.HandoffDetail = attempt.Handoff.Cause, attempt.Handoff.Detail
 		actionContext.RedactedHandoffDetail = coordinator.redactedHandoffDetail(attempt)
 		if attempt.Handoff.Cause == repository.HandoffBlocked {
-			actionContext.AgentOutput = activation.OutcomeSummary
-			actionContext.RedactedAgentOutput = repository.Redacted(activation.OutcomeSummary, activation.RedactedOutcomeSummary)
+			// The source outcome is the blocked declaration, whose summary
+			// is the agent's output.
+			outcome, summary = activation.Outcome, activation.OutcomeSummary
+			redactedSummary = repository.Redacted(activation.OutcomeSummary, activation.RedactedOutcomeSummary)
 		}
 	}
 	if outcome == "" {

@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -744,12 +745,16 @@ func (gateway *Gateway) callTool(response http.ResponseWriter, request *http.Req
 		writeRPCError(response, rpc.ID, -32602, "invalid tool call")
 		return
 	}
-	if ValidateArguments(params.Arguments, tool.InputSchema) != nil {
+	arguments := params.Arguments
+	if withoutNUL, err := argumentsWithoutNUL(arguments); err == nil {
+		arguments = withoutNUL
+	}
+	if ValidateArguments(arguments, tool.InputSchema) != nil {
 		gateway.logRequestRejected(request, tool.Name, "argument_validation", "invalid_arguments")
 		writeRPCError(response, rpc.ID, -32602, "invalid tool arguments")
 		return
 	}
-	canonicalArguments, err := CanonicalJSON(params.Arguments)
+	canonicalArguments, err := CanonicalJSON(arguments)
 	if err != nil {
 		gateway.logRequestRejected(request, tool.Name, "argument_validation", "invalid_json")
 		writeRPCError(response, rpc.ID, -32602, "invalid tool arguments")
@@ -1275,6 +1280,43 @@ func CanonicalJSON(raw json.RawMessage) (json.RawMessage, error) {
 		return nil, errors.New("invalid JSON")
 	}
 	return json.Marshal(value)
+}
+
+// argumentsWithoutNUL returns tool call arguments without the NUL character
+// in any of their string values. The gateway removes it once, before it
+// validates, reserves, and executes a call, so the ledger records exactly the
+// request the tool executes on every store, PostgreSQL included, whose jsonb
+// cannot hold NUL; no tool takes NUL as meaningful text. Member names stay
+// as written, which the input schemas check.
+func argumentsWithoutNUL(raw json.RawMessage) (json.RawMessage, error) {
+	if !bytes.Contains(raw, []byte(`\u0000`)) {
+		return raw, nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil || decoder.Decode(&struct{}{}) != io.EOF {
+		return nil, errors.New("invalid JSON")
+	}
+	return json.Marshal(stringsWithoutNUL(value))
+}
+
+// stringsWithoutNUL returns a decoded JSON value without the NUL characters
+// of its string values.
+func stringsWithoutNUL(value any) any {
+	switch typed := value.(type) {
+	case string:
+		return strings.ReplaceAll(typed, "\x00", "")
+	case []any:
+		for index, item := range typed {
+			typed[index] = stringsWithoutNUL(item)
+		}
+	case map[string]any:
+		for name, item := range typed {
+			typed[name] = stringsWithoutNUL(item)
+		}
+	}
+	return value
 }
 
 func writeToolResult(response http.ResponseWriter, id json.RawMessage, result json.RawMessage) {

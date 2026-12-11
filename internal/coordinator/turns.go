@@ -519,9 +519,9 @@ type application struct {
 	coordinator *Coordinator
 	claimed     ClaimedTurn
 	turn        Turn
-	// secrets are the repository credentials resolved for the Turn, which
-	// its agent holds, so they leave the redacted copy of its declared
-	// summary (LL3).
+	// secrets are the repository credentials resolved for the Turn and its
+	// MCP authorization, which its agent holds, so they leave the redacted
+	// copy of its declared summary (LL3).
 	secrets turnSecrets
 
 	mutex    sync.Mutex
@@ -931,6 +931,14 @@ func (hooks hooks) RegisterCapabilities(expiresAt time.Time) (turnexecution.Capa
 	registration, err := coordinator.config.Gateway.Register(mcp.TokenScope{
 		Ledger: application.claimed.Ledger, AllowedTools: grant, ExpiresAt: expiresAt, Context: capabilityContext, Ports: ports,
 	})
+	// The agent holds its MCP authorization, so it leaves the redacted
+	// copy of the Turn's declared summary too (LL3).
+	for _, header := range registration.Server.Headers {
+		application.secrets.keep(header.Value)
+		if token, bearer := strings.CutPrefix(header.Value, "Bearer "); bearer {
+			application.secrets.keep(token)
+		}
+	}
 	return turnexecution.CapabilityRegistration{Registration: registration, Grant: grant}, err
 }
 

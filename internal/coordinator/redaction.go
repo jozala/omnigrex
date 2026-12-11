@@ -38,9 +38,10 @@ func (coordinator *Coordinator) redactedCopy(text string, secrets ...string) str
 }
 
 // turnSecrets are the repository credentials that the provider resolved for
-// one claimed Turn, which its agent holds, so the core leaves them out of
-// the redacted copy of the summary that the Turn declares (LL3). They live
-// only in the memory of the Turn's application, never in a record.
+// one claimed Turn and the Turn's MCP authorization, which its agent holds,
+// so the core leaves them out of the redacted copy of the summary that the
+// Turn declares (LL3). They live only in the memory of the Turn's
+// application, never in a record.
 type turnSecrets struct {
 	mutex  sync.Mutex
 	values []string

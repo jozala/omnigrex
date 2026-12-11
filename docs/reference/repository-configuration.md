@@ -125,7 +125,7 @@ outcomes:
 
 `complete_stage` removes every control character except line feeds and tabs from the summary and stores the rest as written, at most 4000 characters.
 Omnigrex also computes, when it accepts the summary, a copy without the deployment's credentials: the model provider credentials, the subscription redactor's values, and the repository credentials of the declaring Turn, each replaced by `[REDACTED]`.
-The summary as written stays in PostgreSQL and its backups; logs show only the redacted copy.
+Omnigrex stores the summary as written only in PostgreSQL and its backups; logs show only the redacted copy.
 
 `github_comment` takes its text alone, or an object with the text and the options below.
 
@@ -142,7 +142,7 @@ An `omnigrex_event` action in an agent Stage's outcome actions carries the outco
 
 The comment appends the explanation, the quoted detail, and the quoted agent output after its text.
 Appended text is Markdown quoted line by line: an `@` that would mention a person or a team is broken with a zero-width space, a line that would read as an `/omnigrex` command is escaped, `&` and `<` are escaped, so the text forms no HTML, and control characters are removed.
-A comment that would exceed GitHub's limit of 65536 characters is cut and ends with a notice that Omnigrex truncated it.
+A comment whose body with its hidden Omnigrex marker would exceed 65536 bytes, which keeps it within GitHub's limit of 65536 characters, is cut and ends with a notice that Omnigrex truncated it.
 
 ## Workflow triggers
 

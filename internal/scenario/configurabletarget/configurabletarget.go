@@ -253,7 +253,7 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 			Now:                      platform.Now,
 			InfrastructureRetryLimit: platform.Deployment.InfrastructureRetryLimit,
 			ParticipantRetention:     participantRetention,
-			Redact:                   turnexecution.CredentialRedactor(platform.ProviderCredential),
+			Redact:                   turnexecution.AgentTextRedactor(platform.ProviderCredential, nil),
 		},
 	})
 	if err != nil {

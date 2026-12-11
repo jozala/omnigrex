@@ -109,7 +109,7 @@ func (composed *composition) compose(ports memorytarget.Ports, catalog role.Poli
 		Core: coordinator.Config{
 			Repositories: composed.repositories, Policies: catalog, Roles: role.BuiltinCatalog(),
 			Sessions: sessions, Turns: turns, Results: ports.Results, Route: coordinator.ResultRoute,
-			Gateway: ports.Gateway, Now: ports.Now, Redact: turnexecution.CredentialRedactor(ports.ProviderCredential),
+			Gateway: ports.Gateway, Now: ports.Now, Redact: turnexecution.AgentTextRedactor(ports.ProviderCredential, nil),
 			// The retention duration of a Retention that a test configures.
 			ParticipantRetention: 7 * 24 * time.Hour,
 		},
