@@ -30,10 +30,13 @@ In the [development Workflow](../repository-owners/development-workflow.md) the 
 
 ## Read the explanation
 
-The Handoff comment is the text that the Workflow Definition configures, so it does not name the cause.
-The operator finds the cause in the orchestrator log `a Work Item moved to Human Handoff` and in the Work Item's ledger; see [application observability](../observability/application.md).
+The Handoff comment starts with the text that the Workflow Definition configures.
+In the development Workflow it then explains the cause in one sentence and quotes the detail, such as the Stage whose budget was used up or the action that failed, and for a declared `blocked` outcome it quotes the agent's reason.
+A Workflow whose `on_handoff` comment does not set `include_handoff_cause` posts its text alone; see [outcome guidance and published output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
+The operator also finds the cause in the orchestrator log `a Work Item moved to Human Handoff` and in the Work Item's ledger; see [application observability](../observability/application.md).
 The causes are an exhausted Stage budget, a declared `blocked` outcome with the agent's reason, a Turn that ended without an outcome or failed, an action that failed for good, a CI gate that timed out or could not read its checks, and a Pull Request that was closed, merged, or changed under the Workflow.
 Treat an agent's reason as a claim to check, not as proof that nothing else failed.
+Quoted agent text never mentions anyone or forms an `/omnigrex` command, and Omnigrex replaces the deployment's credentials in it with `[REDACTED]` unless the Workflow opts out.
 
 ## Find the responsible person
 

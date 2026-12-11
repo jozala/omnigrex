@@ -988,6 +988,9 @@ CREATE TABLE public.coordinator_activations (
     outcome_head text,
     outcome_summary text,
     outcome_operation text,
+    -- The declared summary without the deployment's credentials, computed when the declaration was
+    -- accepted; outcome_summary keeps it as written (phase-two V8, LL3).
+    outcome_summary_redacted text,
     -- The tool grant and the provider's opaque evidence state, frozen before the Turn's first submission (phase-two V3, F2e-3a).
     -- The evidence state is stored byte for byte as the provider wrote it, NULL when the provider recorded none.
     capabilities text[],
@@ -1025,7 +1028,7 @@ CREATE TABLE public.coordinator_activations (
     CONSTRAINT coordinator_activations_position_check CHECK (("position" >= 0)),
     CONSTRAINT coordinator_activations_identity_check CHECK (((id <> ''::text) AND (stage <> ''::text) AND (trigger <> ''::text))),
     CONSTRAINT coordinator_activations_state_check CHECK ((state = ANY (ARRAY['PENDING'::text, 'ACTIVE'::text, 'ENDED'::text]))),
-    CONSTRAINT coordinator_activations_declaration_check CHECK ((((outcome IS NULL) AND (outcome_head IS NULL) AND (outcome_summary IS NULL) AND (outcome_operation IS NULL)) OR ((outcome <> ''::text) AND (outcome_summary <> ''::text) AND (outcome_operation <> ''::text)))),
+    CONSTRAINT coordinator_activations_declaration_check CHECK ((((outcome IS NULL) AND (outcome_head IS NULL) AND (outcome_summary IS NULL) AND (outcome_summary_redacted IS NULL) AND (outcome_operation IS NULL)) OR ((outcome <> ''::text) AND (outcome_summary <> ''::text) AND (outcome_operation <> ''::text)))),
     CONSTRAINT coordinator_activations_stopping_check CHECK (((NOT stopping) OR ((state = 'ENDED'::text) AND (capabilities IS NOT NULL)))),
     CONSTRAINT coordinator_activations_dropped_check CHECK (((dropped IS NULL) OR ((dropped = ANY (ARRAY['SUPERSEDED'::text, 'STALE_REVISION'::text])) AND (state = 'ENDED'::text) AND (capabilities IS NULL) AND (outcome IS NULL) AND (NOT settling)))),
     CONSTRAINT coordinator_activations_grant_check CHECK (((capabilities IS NOT NULL) OR ((evidence_state IS NULL) AND (head IS NULL) AND (head_request IS NULL)))),
@@ -1079,6 +1082,8 @@ CREATE TABLE public.coordinator_waits (
     outcome text NOT NULL,
     outcome_summary text NOT NULL,
     outcome_operation text NOT NULL,
+    -- The declared summary without the deployment's credentials (phase-two V8, LL3).
+    outcome_summary_redacted text DEFAULT ''::text NOT NULL,
     continuation_turn_request_id text,
     answers jsonb,
     closed boolean NOT NULL,
@@ -1101,8 +1106,8 @@ CREATE FUNCTION public.reject_coordinator_wait_change() RETURNS trigger
     AS $$
 BEGIN
     IF TG_OP = 'DELETE' OR OLD.continuation_turn_request_id IS NOT NULL OR OLD.closed
-        OR (NEW.work_item_id, NEW."position", NEW.activation_id, NEW.turn_request_id, NEW.agent_turn_id, NEW.outcome, NEW.outcome_summary, NEW.outcome_operation)
-            IS DISTINCT FROM (OLD.work_item_id, OLD."position", OLD.activation_id, OLD.turn_request_id, OLD.agent_turn_id, OLD.outcome, OLD.outcome_summary, OLD.outcome_operation) THEN
+        OR (NEW.work_item_id, NEW."position", NEW.activation_id, NEW.turn_request_id, NEW.agent_turn_id, NEW.outcome, NEW.outcome_summary, NEW.outcome_summary_redacted, NEW.outcome_operation)
+            IS DISTINCT FROM (OLD.work_item_id, OLD."position", OLD.activation_id, OLD.turn_request_id, OLD.agent_turn_id, OLD.outcome, OLD.outcome_summary, OLD.outcome_summary_redacted, OLD.outcome_operation) THEN
         RAISE EXCEPTION 'coordinator_waits records change only once, when their continuation starts or they are closed';
     END IF;
     RETURN NEW;
@@ -1134,6 +1139,11 @@ CREATE TABLE public.coordinator_effects (
     ignore_failure boolean DEFAULT false NOT NULL,
     -- When the effect was queued, from which a due effect without a retry time is pending (phase-two V13).
     queued_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    -- The options of a Definition action, which the effect passes to its provider with the action
+    -- context: what of it the action appends, and redact: false (phase-two V8, Q14, LL3).
+    include_agent_output boolean DEFAULT false NOT NULL,
+    include_handoff_cause boolean DEFAULT false NOT NULL,
+    unredacted boolean DEFAULT false NOT NULL,
     CONSTRAINT coordinator_effects_pkey PRIMARY KEY (work_item_id, "position"),
     CONSTRAINT coordinator_effects_id_key UNIQUE (work_item_id, id),
     CONSTRAINT coordinator_effects_attempt_fkey FOREIGN KEY (work_item_id, attempt_number) REFERENCES public.coordinator_attempts(work_item_id, number),

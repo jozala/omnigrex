@@ -21,6 +21,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"unicode"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/mcp"
@@ -38,7 +40,7 @@ var ErrAlreadyDeclared = errors.New("the activation already declared its outcome
 
 // Request is one declaration a Turn makes: the reservation ID of its
 // complete_stage operation (mcp.Invocation.OperationID), the outcome, and
-// the bounded summary.
+// the bounded summary without control characters but line feeds and tabs.
 type Request struct{ OperationID, Outcome, Summary string }
 
 // Recorded is the declaration recorded on a Turn's activation: the resolved
@@ -170,12 +172,29 @@ func (tool tool) Execute(ctx context.Context, invocation mcp.Invocation) (json.R
 	if json.Unmarshal(invocation.Arguments, &arguments) != nil {
 		return nil, mcp.ErrInvalidInvocation
 	}
-	request := Request{OperationID: invocation.OperationID, Outcome: arguments.Outcome, Summary: arguments.Summary}
+	summary := sanitized(arguments.Summary)
+	if strings.TrimSpace(summary) == "" {
+		return nil, mcp.ErrInvalidInvocation
+	}
+	request := Request{OperationID: invocation.OperationID, Outcome: arguments.Outcome, Summary: summary}
 	declaration, err := ports.CompleteStage(ctx, request, evidence{provider: tool.provider, invocation: invocation, ports: ports})
 	if err != nil {
 		return nil, classify(err)
 	}
 	return result(declaration)
+}
+
+// sanitized returns summary without its control characters but line feeds
+// and tabs (Q18): the summary is reported text, which no terminal, log, or
+// rendering interprets. Mentions and commands stay as written; whoever
+// publishes the summary neutralizes them.
+func sanitized(summary string) string {
+	return strings.Map(func(character rune) rune {
+		if unicode.IsControl(character) && character != '\n' && character != '\t' {
+			return -1
+		}
+		return character
+	}, summary)
 }
 
 // ReconcileMutation implements mcp.MutationReconciler. It reads the

@@ -21,12 +21,16 @@ A state without a declared indicator shows nothing.
 The GitHub provider implements the `github_label` indicator as a self-correcting label on the Issue.
 The presentation runs as its own job apart from the ordered effect queue, so a failed effect never hides a Human Handoff.
 One-off effects are hook actions that the Definition configures: `on_start`, outcome actions, `on_handoff`, `on_cancel`, and `on_limit_exhausted`; there are no repository-wide default hook actions.
+Every hook action receives the action context: the event that activated its activation, the declared outcome and the agent's summary in outcome actions, and in `on_handoff` the Human Handoff's cause and detail with the summary of a blocked declaration that caused it (Q14).
+A `github_comment` action may append the agent's output and, in `on_handoff`, an explanation of the Human Handoff's cause with its detail, published as described in [decision 0080](0080-declare-stage-outcomes-with-verified-evidence.md).
+The actions of a `needs_human_input` outcome are the waiting state's actions: its label and comment actions run each time its activation starts waiting, after the question is published, and it may not emit an `omnigrex_event`; the wait has no end hook, so the continuation's outcome removes what they added (Q13).
 
 ## Rationale
 A level-based presentation tolerates redelivered and reordered webhooks and failed label writes, because the next presentation writes the current state again.
 Label writes from event handlers were rejected for the reasons decision 0069 gives: they miss races and restarts.
 State-entry actions alone were rejected because they are edge-based: a label removed by hand would not come back, and every way out of a state would need its own removal action.
 Declaring indicators in the Definition keeps provider names out of the coordinator and replaces a repository-wide, provider-specific settings file with per-Workflow configuration.
+Explaining the Human Handoff in its comment, rather than in a fixed text, tells the humans of the Issue what stopped the work without reading Omnigrex's records (decided 2026-12-10).
 
 ## Consequences
 Omnigrex removes a managed label that a human adds or keeps at the wrong time, and removes a label an earlier Attempt presented under a name the latest Definition no longer uses.
@@ -36,6 +40,6 @@ Until slice V12 of the phase-two plan lands, the implementation still differs: t
 Those interim defaults and the settings file came from delivery slices V1 and V2, not from the design review; V12 removes the settings file and `status_label`.
 
 ## Links
-- [Phase-two plan, section 3.11](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#311-presentation)
+- [Phase-two plan, section 3.10](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#310-human-interaction) and [section 3.11](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#311-presentation)
 - [State indicators](../reference/repository-configuration.md#state-indicators)
 - [Adopt the development Workflow](../repository-owners/development-workflow.md)

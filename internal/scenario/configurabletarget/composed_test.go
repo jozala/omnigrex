@@ -99,6 +99,7 @@ func (composed *composition) compose(ports memorytarget.Ports, catalog role.Poli
 	adapter, err := configurabletarget.NewAdapter(configurabletarget.Platform{
 		Repositories: composed.repositories, Inbox: inbox, Sessions: sessions, Turns: turns, Results: ports.Results,
 		Route: coordinator.ResultRoute, Gateway: ports.Gateway, GitHub: ports.GitHub, Credential: ports.Credential, Now: ports.Now,
+		ProviderCredential: ports.ProviderCredential,
 	}, &configurabletarget.Intake{})
 	if err != nil {
 		return nil, err
@@ -108,7 +109,7 @@ func (composed *composition) compose(ports memorytarget.Ports, catalog role.Poli
 		Core: coordinator.Config{
 			Repositories: composed.repositories, Policies: catalog, Roles: role.BuiltinCatalog(),
 			Sessions: sessions, Turns: turns, Results: ports.Results, Route: coordinator.ResultRoute,
-			Gateway: ports.Gateway, Now: ports.Now,
+			Gateway: ports.Gateway, Now: ports.Now, Redact: turnexecution.CredentialRedactor(ports.ProviderCredential),
 			// The retention duration of a Retention that a test configures.
 			ParticipantRetention: 7 * 24 * time.Hour,
 		},

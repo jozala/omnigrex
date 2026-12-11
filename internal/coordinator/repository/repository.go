@@ -272,7 +272,11 @@ const (
 //
 // Outcome is the outcome the Turn declared, recorded with its declaration:
 // OutcomeHead, the Change Proposal head the outcome's evidence verified, if
-// its kind names one; OutcomeSummary, the declared bounded summary; and
+// its kind names one; OutcomeSummary, the declared bounded summary as
+// written; RedactedOutcomeSummary, its copy without the deployment's
+// credentials, which the core computed when it accepted the declaration and
+// which is all it logs or passes on by default (LL3), recorded only when it
+// differs from the summary (Redacted); and
 // OutcomeOperation, the complete_stage operation that declared it. The
 // declaration details are empty without an Outcome, the summary and the
 // operation are required with one, and a recorded declaration never changes
@@ -336,9 +340,12 @@ type Activation struct {
 	Outcome            string
 	OutcomeHead        string
 	OutcomeSummary     string
-	OutcomeOperation   string
-	Capabilities       []string
-	EvidenceState      json.RawMessage
+	// RedactedOutcomeSummary is OutcomeSummary without the deployment's
+	// credentials (LL3), or "" when the summary holds none.
+	RedactedOutcomeSummary string
+	OutcomeOperation       string
+	Capabilities           []string
+	EvidenceState          json.RawMessage
 	// Checks is the evaluation state of a github_checks activation, nil for
 	// an activation of an agent Stage. Such an activation runs no Turn: it
 	// has no Participant, no Turn request, and no Turn grant (Q15, Q22).
@@ -392,8 +399,9 @@ const (
 
 // Wait is one wait of an activation for a human answer (decision 0055): the
 // Turn request whose declaration began it, the Agent Turn that executed that
-// request, and the declaration, as the activation recorded it. Continuation
-// is the activation's next Turn request, which an accepted answer started
+// request, and the declaration, as the activation recorded it, with the
+// redacted copy of its summary, "" when it held no credential (LL3).
+// Continuation is the activation's next Turn request, which an accepted answer started
 // with Answers, the human inputs delivered to it; "" while the activation
 // still waits. Closed records that the wait ended without a continuation,
 // because its activation ended when its Attempt moved to Human Handoff
@@ -403,6 +411,7 @@ type Wait struct {
 	Activation                  string
 	TurnRequestID, AgentTurn    string
 	Outcome, Summary, Operation string
+	RedactedSummary             string
 	Continuation                string
 	Answers                     []Answer
 	Closed                      bool
@@ -514,7 +523,9 @@ const (
 // try, and FinishedAt the time the effect ended DONE or FAILED; a SKIPPED
 // effect never ran and has none. IgnoreFailure marks the effect of an action
 // with ignore_failure: once FAILED it blocks nothing and hands nothing off,
-// and its record stays (Q14).
+// and its record stays (Q14). IncludeAgentOutput, IncludeHandoffCause, and
+// Unredacted are the options of the action (definition.Action), which the
+// effect passes to its provider with the action context.
 //
 // A stop of a Turn (EffectKindStopTurn) is the one exception to the queue
 // order: stops run in a lane of their own, ahead of the queue, so a Human
@@ -533,6 +544,8 @@ type Effect struct {
 	ClaimedUntil  time.Time
 	LastError     string
 	FinishedAt    time.Time
+	// The options of the action, never changed once queued.
+	IncludeAgentOutput, IncludeHandoffCause, Unredacted bool
 }
 
 // Projection is the Work Item's projection job (Q19). It projects the state
@@ -1162,7 +1175,7 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 		// moves change them.
 		began := slices.ContainsFunc(waits, func(wait Wait) bool {
 			return wait.Activation == previous.ID && wait.TurnRequestID == previous.TurnRequestID &&
-				[4]string{wait.Outcome, "", wait.Summary, wait.Operation} == declaration(previous)
+				[5]string{wait.Outcome, "", wait.Summary, wait.RedactedSummary, wait.Operation} == declaration(previous)
 		})
 		continued := slices.ContainsFunc(waits, func(wait Wait) bool {
 			return wait.Activation == previous.ID && wait.TurnRequestID == previous.TurnRequestID && wait.Continuation == current.TurnRequestID
@@ -1384,7 +1397,7 @@ func validateWaits(stored *WorkItem, next WorkItem) error {
 	for index, before := range stored.Waits {
 		after := next.Waits[index]
 		if after.Activation != before.Activation || after.TurnRequestID != before.TurnRequestID || after.AgentTurn != before.AgentTurn ||
-			after.Outcome != before.Outcome || after.Summary != before.Summary || after.Operation != before.Operation {
+			after.Outcome != before.Outcome || after.Summary != before.Summary || after.RedactedSummary != before.RedactedSummary || after.Operation != before.Operation {
 			return invalid("a wait's Turn request and declaration never change")
 		}
 		if !before.Open() && (after.Continuation != before.Continuation || !slices.Equal(after.Answers, before.Answers) || after.Closed != before.Closed) {
@@ -1453,7 +1466,7 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 	for index, before := range stored.Effects {
 		after := next.Effects[index]
 		if after.ID != before.ID || after.Attempt != before.Attempt || after.Activation != before.Activation || after.Kind != before.Kind || after.Value != before.Value ||
-			after.IgnoreFailure != before.IgnoreFailure {
+			after.IgnoreFailure != before.IgnoreFailure || effectOptions(after) != effectOptions(before) {
 			return invalid("an effect's identity and order never change")
 		}
 		if before.State != EffectPending && !sameEffect(after, before) {
@@ -1482,15 +1495,21 @@ func validateProjection(stored *WorkItem, next WorkItem) error {
 
 func sameEffect(left, right Effect) bool {
 	return left.ID == right.ID && left.Attempt == right.Attempt && left.Activation == right.Activation && left.Kind == right.Kind &&
-		left.Value == right.Value && left.IgnoreFailure == right.IgnoreFailure && left.State == right.State && left.Tries == right.Tries && left.NotBefore.Equal(right.NotBefore) &&
+		left.Value == right.Value && left.IgnoreFailure == right.IgnoreFailure && effectOptions(left) == effectOptions(right) &&
+		left.State == right.State && left.Tries == right.Tries && left.NotBefore.Equal(right.NotBefore) &&
 		left.ClaimedUntil.Equal(right.ClaimedUntil) && left.LastError == right.LastError && left.FinishedAt.Equal(right.FinishedAt)
+}
+
+// effectOptions returns the action options of an effect.
+func effectOptions(effect Effect) [3]bool {
+	return [3]bool{effect.IncludeAgentOutput, effect.IncludeHandoffCause, effect.Unredacted}
 }
 
 // validateDeclaration checks that an activation records a declaration
 // whole or not at all.
 func validateDeclaration(activation Activation) error {
 	if activation.Outcome == "" {
-		if activation.OutcomeHead != "" || activation.OutcomeSummary != "" || activation.OutcomeOperation != "" {
+		if activation.OutcomeHead != "" || activation.OutcomeSummary != "" || activation.RedactedOutcomeSummary != "" || activation.OutcomeOperation != "" {
 			return invalid("declaration details are recorded only with an outcome")
 		}
 		return nil
@@ -1501,9 +1520,19 @@ func validateDeclaration(activation Activation) error {
 	return nil
 }
 
+// Redacted returns the copy of a written agent text without the
+// deployment's credentials (LL3), from the redacted copy recorded beside
+// it: "" when the text held none, so the copy is the text itself.
+func Redacted(written, redacted string) string {
+	if redacted == "" {
+		return written
+	}
+	return redacted
+}
+
 // declaration returns the recorded declaration of an activation.
-func declaration(activation Activation) [4]string {
-	return [4]string{activation.Outcome, activation.OutcomeHead, activation.OutcomeSummary, activation.OutcomeOperation}
+func declaration(activation Activation) [5]string {
+	return [5]string{activation.Outcome, activation.OutcomeHead, activation.OutcomeSummary, activation.RedactedOutcomeSummary, activation.OutcomeOperation}
 }
 
 func jsonObject(content []byte) bool {

@@ -17,7 +17,8 @@ import (
 // not yet delivered to it: the declaration then yields to that input, and
 // the wait continues at once with it delivered. It verifies no head, and its
 // declaration keeps the activation: the outcome never ends the Attempt and
-// runs no action.
+// emits no event, and its label and comment actions run once the activation
+// starts waiting, on every wait (Q13).
 func init() {
 	registerOutcomeKind(outcomeKind{
 		name:      "needs_human_input",

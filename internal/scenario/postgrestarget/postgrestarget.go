@@ -242,7 +242,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 		Sessions: database.CoordinatorSessions(scriptedProfile), Retention: faultyRetention{Retention: database.CoordinatorRetention(), probe: probe},
 		Turns: admittingRequests{TurnRequests: database.TurnRequests(), target: built}, Results: database.ResultDeliveries(),
 		Route: coordinator.ResultRoute, Gateway: gateway, GitHub: api, Credential: apps.token,
-		Now: time.Now, Deployment: environment.Deployment,
+		Now: time.Now, Deployment: environment.Deployment, ProviderCredential: providerCredential,
 	}, observed)
 	if err != nil {
 		return nil, fmt.Errorf("postgrestarget: coordinator: %w", err)

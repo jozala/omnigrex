@@ -71,6 +71,9 @@ const (
 	// listContinue names the effects of the continuation of an activation's
 	// nth wait, with the wait's ordinal from 1: its Turn submission.
 	listContinue = "continue.%d"
+	// listWait names the actions of the waiting outcome that began an
+	// activation's nth wait, with the wait's ordinal from 1 (Q13).
+	listWait = "wait.%d"
 )
 
 // engine changes one Attempt of a Work Item aggregate by the Attempt's
@@ -114,10 +117,23 @@ func (engine *engine) enqueue(activation, list string, index int, kind, value st
 }
 
 // enqueueAction appends the effect of a Definition action, which records
-// whether the action ignores its failure (Q14).
+// whether the action ignores its failure (Q14) and its options, which its
+// provider receives with the action context (Q14, LL3).
 func (engine *engine) enqueueAction(activation, list string, index int, action definition.Action) {
 	engine.enqueue(activation, list, index, action.Kind, action.Value)
-	engine.item.Effects[len(engine.item.Effects)-1].IgnoreFailure = action.IgnoreFailure
+	effect := &engine.item.Effects[len(engine.item.Effects)-1]
+	effect.IgnoreFailure = action.IgnoreFailure
+	effect.IncludeAgentOutput, effect.IncludeHandoffCause, effect.Unredacted = action.IncludeAgentOutput, action.IncludeHandoffCause, action.Unredacted
+}
+
+// effectList returns the list of an effect's activation that its ID names
+// (enqueue), such as outcome or on_handoff.
+func effectList(effect repository.Effect) string {
+	list := strings.TrimPrefix(effect.ID, effect.Activation+":")
+	if index := strings.LastIndex(list, ":"); index >= 0 {
+		list = list[:index]
+	}
+	return list
 }
 
 // consumeTrigger queues the consumption of the trigger occurrence that
@@ -206,7 +222,8 @@ func (engine *engine) startNext() {
 
 // eventPayload is the payload of an event that an outcome's action emits:
 // the outcome and its summary, which is reported text and never parsed as
-// a command or trigger (Q18).
+// a command or trigger (Q18): its redacted copy, unless the action sets
+// redact: false (LL3).
 type eventPayload struct {
 	Outcome string `json:"outcome"`
 	Summary string `json:"summary"`
@@ -336,8 +353,10 @@ func (engine *engine) activate(stage definition.Stage, trigger, revision string)
 // declaration's verified head (Q4, Q14). An outcome with ends_attempt ends
 // the Attempt's pending activations and queues the Attempt's completion
 // after its actions, so the Attempt completes only once they took effect
-// (Q28). An outcome of a kind that hands off, blocked, moves the Attempt to
-// Human Handoff with cause BLOCKED once its actions queued, naming the
+// (Q28). An event carries the outcome's summary without the deployment's
+// credentials, unless its action sets redact: false (LL3). An outcome of a
+// kind that hands off, blocked, moves the Attempt to Human Handoff with
+// cause BLOCKED once its actions queued, naming the
 // activation, whose declaration records the reason (Q5, Q12), as the one
 // the Handoff interrupted, as an ending without an outcome does: a resume
 // redoes the blocked Stage, never a request queued behind it (V7 r3 P3).
@@ -362,9 +381,13 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 		}
 	}
 	stage, _ := engine.definition.Stage(activation.Stage)
-	payload, _ := json.Marshal(eventPayload{Outcome: declaration.Outcome, Summary: activation.OutcomeSummary})
 	for position, action := range stage.OutcomeActions(declaration.Outcome) {
 		if action.Kind == definition.ActionEvent {
+			summary := repository.Redacted(activation.OutcomeSummary, activation.RedactedOutcomeSummary)
+			if action.Unredacted {
+				summary = activation.OutcomeSummary
+			}
+			payload, _ := json.Marshal(eventPayload{Outcome: declaration.Outcome, Summary: summary})
 			engine.emit(activation.ID, activation.Stage, listOutcome, position, action.Value, declaration.Head, payload)
 			continue
 		}
@@ -373,7 +396,7 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 	if declaration.HandsOff() {
 		engine.handOff(repository.Handoff{
 			Cause: repository.HandoffBlocked, Activation: activation.ID, Interrupted: activation.ID,
-			Detail: fmt.Sprintf("Stage %s declared %s: %s", activation.Stage, declaration.Outcome, activation.OutcomeSummary),
+			Detail: blockedDetail(activation.Stage, declaration.Outcome, activation.OutcomeSummary),
 		}, nil)
 		return
 	}
@@ -390,16 +413,25 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 // wait ends the Turn of an active activation whose declaration waits for a
 // human answer (decision 0055) without ending the activation: the
 // declaration moves, unchanged, from the activation to a new open Wait with
-// the Agent Turn that declared it, and the waiting label is projected. A
-// waiting outcome has no actions and is no ending without an outcome.
+// the Agent Turn that declared it, and the waiting label is projected. The
+// waiting outcome's label and comment actions queue in order, once for each
+// wait, after the question the Turn published (Q13); the wait has no end
+// hook. A waiting declaration is no ending without an outcome.
 func (engine *engine) wait(index int, agentTurn string) {
 	activation := &engine.current().Activations[index]
+	outcome := activation.Outcome
 	engine.item.Waits = append(engine.item.Waits, repository.Wait{
 		Activation: activation.ID, TurnRequestID: activation.TurnRequestID, AgentTurn: agentTurn,
-		Outcome: activation.Outcome, Summary: activation.OutcomeSummary, Operation: activation.OutcomeOperation,
+		Outcome: outcome, Summary: activation.OutcomeSummary, RedactedSummary: activation.RedactedOutcomeSummary, Operation: activation.OutcomeOperation,
 	})
-	activation.Outcome, activation.OutcomeHead, activation.OutcomeSummary, activation.OutcomeOperation = "", "", "", ""
+	activation.Outcome, activation.OutcomeHead, activation.OutcomeOperation = "", "", ""
+	activation.OutcomeSummary, activation.RedactedOutcomeSummary = "", ""
 	engine.project()
+	stage, _ := engine.definition.Stage(activation.Stage)
+	list := fmt.Sprintf(listWait, engine.waits(activation.ID))
+	for position, action := range stage.OutcomeActions(outcome) {
+		engine.enqueueAction(activation.ID, list, position, action)
+	}
 }
 
 // resume ends the open wait of an active activation with the accepted

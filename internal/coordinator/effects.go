@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -346,7 +347,15 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 		return coordinator.config.Repositories.Collaboration.Retire(ctx, item.ID)
 	}
 	if effect.Kind != effectSubmitTurn {
-		return coordinator.act(ctx, "", integration.WorkItemReference{ID: item.ID, Subject: item.Subject}, effect.ID, effect.Kind, effect.Value)
+		actionContext, err := coordinator.actionContext(ctx, item, effect)
+		if err != nil {
+			return err
+		}
+		return coordinator.config.Provider.Act(ctx, integration.ActionRequest{
+			Key: effect.ID, WorkItem: integration.WorkItemReference{ID: item.ID, Subject: item.Subject}, Kind: effect.Kind, Value: effect.Value,
+			IncludeAgentOutput: effect.IncludeAgentOutput, IncludeHandoffCause: effect.IncludeHandoffCause, Unredacted: effect.Unredacted,
+			Context: actionContext,
+		})
 	}
 	// The submission is one coordinator.submit_turn operation.
 	ctx, finish := coordinator.startOperation(ctx, operationSubmitTurn)
@@ -356,6 +365,75 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 	}
 	finish(err)
 	return err
+}
+
+// actionContext returns the action context of the effect of a Definition
+// action (plan section 3.8, Q14): the event that activated its activation,
+// and by the list it belongs to, the declared outcome whose actions run
+// with its summary, which only an agent declared, or the Human Handoff
+// that on_handoff runs for, with the summary of the blocked declaration
+// that caused it. The written texts come as recorded, with their redacted
+// copies (LL3).
+func (coordinator *Coordinator) actionContext(ctx context.Context, item repository.WorkItem, effect repository.Effect) (integration.ActionContext, error) {
+	if effect.Attempt < 1 || effect.Attempt > len(item.Attempts) {
+		return integration.ActionContext{}, nil
+	}
+	attempt := item.Attempts[effect.Attempt-1]
+	index := slices.IndexFunc(attempt.Activations, func(activation repository.Activation) bool { return activation.ID == effect.Activation })
+	if index < 0 {
+		return integration.ActionContext{}, nil
+	}
+	activation := attempt.Activations[index]
+	actionContext := integration.ActionContext{Event: activation.Trigger}
+	outcome, summary, redactedSummary := "", "", ""
+	list := effectList(effect)
+	switch {
+	case list == listOutcome:
+		outcome, summary, redactedSummary = activation.Outcome, activation.OutcomeSummary, repository.Redacted(activation.OutcomeSummary, activation.RedactedOutcomeSummary)
+	case strings.HasPrefix(list, strings.TrimSuffix(listWait, "%d")):
+		var ordinal int
+		if _, err := fmt.Sscanf(list, listWait, &ordinal); err == nil {
+			if wait, found := nthWait(item, activation.ID, ordinal); found {
+				outcome, summary, redactedSummary = wait.Outcome, wait.Summary, repository.Redacted(wait.Summary, wait.RedactedSummary)
+			}
+		}
+	case list == listOnHandoff && attempt.Handoff != nil:
+		actionContext.HandoffCause, actionContext.HandoffDetail = attempt.Handoff.Cause, attempt.Handoff.Detail
+		actionContext.RedactedHandoffDetail = coordinator.redactedHandoffDetail(attempt)
+		if attempt.Handoff.Cause == repository.HandoffBlocked {
+			actionContext.AgentOutput = activation.OutcomeSummary
+			actionContext.RedactedAgentOutput = repository.Redacted(activation.OutcomeSummary, activation.RedactedOutcomeSummary)
+		}
+	}
+	if outcome == "" {
+		return actionContext, nil
+	}
+	restored, err := coordinator.restore(ctx, attempt.Definition)
+	if err != nil {
+		return integration.ActionContext{}, err
+	}
+	stage, _ := restored.Stage(activation.Stage)
+	declared, _ := stageOutcome(stage, outcome)
+	actionContext.Outcome, actionContext.OutcomeKind = outcome, declared.Kind
+	// An outcome without a kind is the coordinator's decision: its summary
+	// is no agent's output.
+	if declared.Kind != "" {
+		actionContext.AgentOutput, actionContext.RedactedAgentOutput = summary, redactedSummary
+	}
+	return actionContext, nil
+}
+
+// nthWait returns the activation's wait of ordinal, counted from 1.
+func nthWait(item repository.WorkItem, activation string, ordinal int) (repository.Wait, bool) {
+	for _, wait := range item.Waits {
+		if wait.Activation != activation {
+			continue
+		}
+		if ordinal--; ordinal == 0 {
+			return wait, true
+		}
+	}
+	return repository.Wait{}, false
 }
 
 // stopTurn requests the cancellation of the unfinished Turn of an activation

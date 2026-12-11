@@ -52,7 +52,10 @@ To gate on named checks instead, replace `checks: required` with a list; see [CI
 
 Every agent Stage has a `needs_input` outcome, so its agent can ask a question on the Issue and continue with the answer; see [clarification](../users/clarification.md).
 Every agent Stage also has a `blocked` outcome, which moves the Work Item to Human Handoff with the agent's reason.
+Every outcome of an agent Stage has a `description` that tells the agent when to declare it; the agent's prompt lists each outcome with its description, so adapt the descriptions when you change what a Stage does.
 Every Human Handoff posts the comment of the Workflow's `on_handoff` hook on the Issue.
+The comment sets `include_handoff_cause` and `include_agent_output`, so after its text it explains why the work stopped, quotes the detail, and for a `blocked` outcome quotes the agent's reason, without the deployment's credentials.
+Add `redact: false` to the comment only if your repository must see the agent's text exactly as written; see [outcome guidance and published output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
 
 A human push to the Change Proposal starts `ci` on the new head, and then `review` again, so an approval never stands for a head it did not see.
 Omnigrex sees pushes only when the Developer App subscribes to the [Push event](../operators/github-apps.md).

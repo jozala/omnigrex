@@ -142,7 +142,7 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 				return fmt.Errorf("the provider decided the outcome %s, which the Stage %s does not define", evaluation.Outcome, stage.Name())
 			}
 			activation.Outcome, activation.OutcomeHead = outcome.Name, checks.Head
-			activation.OutcomeSummary = evaluation.Summary
+			activation.OutcomeSummary, activation.RedactedOutcomeSummary = evaluation.Summary, coordinator.redactedCopy(evaluation.Summary)
 			activation.OutcomeOperation = checksOperation(activation.ID)
 			engine.end(index, &definition.Declaration{Outcome: outcome.Name, Head: checks.Head, EndsAttempt: outcome.EndsAttempt}, handoffEnding{})
 		}

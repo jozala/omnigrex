@@ -103,7 +103,46 @@ The Workflow's `on_cancel` hook runs once when closing the Issue cancels an ACTI
 An outcome of kind `blocked`, which a Developer or a Reviewer may declare, moves the Attempt to Human Handoff with its summary as the reason after its actions run; it neither ends the Attempt nor emits an event, and `omnigrex:run` then restarts the blocked Stage.
 An outcome of kind `done` needs no Change Proposal or review evidence and may end the Attempt or emit an event.
 A GitHub action may set `ignore_failure: true`: when it fails for good, the Attempt does not move to Human Handoff and the effects queued after it still run; an `omnigrex_event` action cannot ignore failure.
+An outcome of kind `needs_human_input` emits no `omnigrex_event`: its label and comment actions are the waiting state's actions, which run each time its activation starts waiting, after the question is published; the wait has no end hook, so the continuation's outcome removes a label they added.
 Label names are compared without regard to case, as GitHub compares them, and a Definition that breaks one of these rules, or a rule of its state indicators, rejects the binding like any invalid Definition.
+
+## Outcome guidance and published output
+
+An agent Stage's outcome may carry a `description` of 1 to 1000 characters that says when to declare it.
+The Turn's prompt lists every outcome of its Stage as `- <name> (<kind>)`, followed by `: <description>` on the same line when the outcome has one.
+A `github_checks` outcome takes no description, since no agent declares it.
+
+```yaml
+outcomes:
+  published:
+    kind: change_proposal_published
+    description: Declare once the Change Proposal you published implements the whole Issue.
+    actions:
+      - github_comment:
+          text: The Change Proposal is ready.
+          include_agent_output: true
+```
+
+`complete_stage` removes every control character except line feeds and tabs from the summary and stores the rest as written, at most 4000 characters.
+Omnigrex also computes, when it accepts the summary, a copy without the deployment's credentials: the model provider credentials, the subscription redactor's values, and the repository credentials of the declaring Turn, each replaced by `[REDACTED]`.
+The summary as written stays in PostgreSQL and its backups; logs show only the redacted copy.
+
+`github_comment` takes its text alone, or an object with the text and the options below.
+
+| Member | Contract |
+| --- | --- |
+| `text` | Required, 1 to 4096 characters: the comment's own text, posted as written |
+| `include_agent_output` | Appends the agent's output: the outcome's summary in an agent Stage's outcome actions, or in `on_handoff` the summary of the `blocked` declaration that caused the Human Handoff |
+| `include_handoff_cause` | In `on_handoff` only: appends an explanation of the Human Handoff's cause and its detail, such as the Stage whose budget was used up or the action that failed |
+| `redact` | Optional, default `true`: the appended agent text is the redacted copy; `false` publishes it as written |
+
+`include_agent_output` is valid in an agent Stage's outcome actions and in `on_handoff`, `include_handoff_cause` only in `on_handoff`, and `redact` only beside one of them.
+A `github_checks` outcome, `on_start`, `on_limit_exhausted`, and `on_cancel` have no agent output, and a Definition that asks for it there is rejected.
+An `omnigrex_event` action in an agent Stage's outcome actions carries the outcome's summary to the prompt of the Stage it activates, redacted unless the action sets the sibling member `redact: false`, as in `{omnigrex_event: proposal.published, redact: false}`; it takes `redact` nowhere else.
+
+The comment appends the explanation, the quoted detail, and the quoted agent output after its text.
+Appended text is Markdown quoted line by line: an `@` that would mention a person or a team is broken with a zero-width space, a line that would read as an `/omnigrex` command is escaped, `&` and `<` are escaped, so the text forms no HTML, and control characters are removed.
+A comment that would exceed GitHub's limit of 65536 characters is cut and ends with a notice that Omnigrex truncated it.
 
 ## Workflow triggers
 

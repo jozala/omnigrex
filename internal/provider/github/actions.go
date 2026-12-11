@@ -42,7 +42,11 @@ func (provider *Integration) Act(ctx context.Context, request integration.Action
 	case integration.ActionConsume:
 		return issue.remove(ctx, label)
 	case ActionComment:
-		return issue.comment(ctx, request.WorkItem.ID, request.Key, request.Value)
+		marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: request.WorkItem.ID, OperationID: request.Key})
+		if err != nil {
+			return err
+		}
+		return issue.comment(ctx, request.WorkItem.ID, request.Key, renderComment(request, marker))
 	}
 	return fmt.Errorf("the action kind %s is not the GitHub provider's", request.Kind)
 }
