@@ -136,8 +136,6 @@ stages:
         kind: needs_human_input
 `)
 
-// definitionSnapshot is the canonical snapshot of the Definition of
-// Workflow x with content, as an Attempt stores it.
 // lazySnapshot is the snapshot of content, parsed on first use rather than
 // during package initialization, so it never seals the Definition schema
 // before the providers linked into the test binary registered their kinds.
@@ -145,6 +143,8 @@ func lazySnapshot(content string) func() repository.DefinitionSnapshot {
 	return sync.OnceValue(func() repository.DefinitionSnapshot { return definitionSnapshot(content) })
 }
 
+// definitionSnapshot is the canonical snapshot of the Definition of
+// Workflow x with content, as an Attempt stores it.
 func definitionSnapshot(content string) repository.DefinitionSnapshot {
 	parsed, err := definition.Parse(definition.Directory+"/x.yaml", []byte(content))
 	if err != nil {
