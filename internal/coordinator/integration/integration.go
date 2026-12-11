@@ -72,8 +72,9 @@ const (
 	// changed what presents the Work Item's states, such as removed an
 	// indicator; the core has its states presented again, since the
 	// presentation is level-based (plan section 3.11, decision 0069). A
-	// provider delivers it only for a Work Item the core concerns
-	// (Core.Concerns), and never for its own changes (Q16).
+	// provider delivers it only for a change of an indicator of the
+	// Definition that presents the Work Item (Core.Presents), and never for
+	// its own changes (Q16).
 	TriggerPresentation = "presentation"
 )
 
@@ -583,6 +584,14 @@ type Core interface {
 	// that concerns none, and never delivers it. Whether the trigger
 	// matches, the core evaluates once, in Receive.
 	Concerns(ctx context.Context, trigger Trigger) (bool, error)
+	// Presents is the cheap gate of a presentation trigger: the Definition
+	// snapshot whose indicators present the states of the Work Item the
+	// trigger concerns, its latest Attempt's (Q8, Q31), which the core
+	// reads from its own records alone. found is false for a trigger that
+	// concerns no Work Item. A provider reads nothing more for a change
+	// that touches none of the snapshot's indicators, and never delivers
+	// it.
+	Presents(ctx context.Context, trigger Trigger) (presenting definition.Definition, found bool, err error)
 	// Subscribes reports whether the Work Item's Workflow subscribes a
 	// human trigger of kind with value on the Definition that an occurrence
 	// would be matched on now, such as a trigger command a provider's

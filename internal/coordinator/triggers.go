@@ -190,6 +190,23 @@ func (coordinator *Coordinator) Concerns(ctx context.Context, trigger integratio
 	return found, err
 }
 
+// Presents implements integration.Core: the Definition snapshot of the
+// latest Attempt of the Work Item a presentation trigger concerns, whose
+// indicators present its states (Q8, Q31), read from the core's own
+// records alone, so that the provider reads nothing more for a change of
+// no indicator (plan section 3.11).
+func (coordinator *Coordinator) Presents(ctx context.Context, trigger integration.Trigger) (definition.Definition, bool, error) {
+	item, found, err := coordinator.concerned(ctx, trigger)
+	if err != nil || !found || len(item.Attempts) == 0 {
+		return definition.Definition{}, false, err
+	}
+	presenting, err := coordinator.restore(ctx, item.Attempts[len(item.Attempts)-1].Definition)
+	if err != nil {
+		return definition.Definition{}, false, err
+	}
+	return presenting, true, nil
+}
+
 // concerned reads the Work Item a human trigger concerns, if it has one.
 func (coordinator *Coordinator) concerned(ctx context.Context, trigger integration.Trigger) (repository.WorkItem, bool, error) {
 	event, err := humanOf(trigger)
