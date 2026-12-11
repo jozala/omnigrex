@@ -52,7 +52,7 @@ func validateLabels(parsed definition.Definition) error {
 	for _, stageName := range parsed.StageNames() {
 		stage, _ := parsed.Stage(stageName)
 		for _, trigger := range stage.Triggers() {
-			if trigger.Kind != definition.TriggerLabel {
+			if trigger.Kind != TriggerLabel {
 				continue
 			}
 			if githubsettings.Builtin(trigger.Value) {
@@ -69,15 +69,12 @@ func validateLabels(parsed definition.Definition) error {
 // validateActionLabels checks the labels of a list of actions: none is a
 // label that Omnigrex owns or a Stage status label, in any case.
 func validateActionLabels(owner string, actions []definition.Action, statusLabels []string) error {
-	for _, action := range actions {
-		if action.Kind != definition.ActionLabelAdd && action.Kind != definition.ActionLabelRemove {
-			continue
+	for _, label := range actionLabels(actions) {
+		if githubsettings.Builtin(label) {
+			return fmt.Errorf("%s: the label %s is one that Omnigrex owns", owner, label)
 		}
-		if githubsettings.Builtin(action.Value) {
-			return fmt.Errorf("%s: the label %s is one that Omnigrex owns", owner, action.Value)
-		}
-		if slices.ContainsFunc(statusLabels, func(status string) bool { return githubsettings.SameLabel(status, action.Value) }) {
-			return fmt.Errorf("%s: a label action names the status label %s, which Omnigrex projects", owner, action.Value)
+		if slices.ContainsFunc(statusLabels, func(status string) bool { return githubsettings.SameLabel(status, label) }) {
+			return fmt.Errorf("%s: a label action names the status label %s, which Omnigrex projects", owner, label)
 		}
 	}
 	return nil
@@ -91,4 +88,40 @@ func actionLists(stage definition.Stage) [][]definition.Action {
 		lists = append(lists, stage.OutcomeActions(outcome.Name))
 	}
 	return append(lists, stage.OnLimitExhausted())
+}
+
+// actionLabels returns the labels of the label actions of a list.
+func actionLabels(actions []definition.Action) []string {
+	var labels []string
+	for _, action := range actions {
+		if action.Kind == ActionLabelAdd || action.Kind == ActionLabelRemove {
+			labels = append(labels, action.Value)
+		}
+	}
+	return labels
+}
+
+// Labels returns every label a Definition names, sorted and without
+// duplicates: the Stage status labels, the github_label trigger labels, and
+// the labels of the label actions, hooks included. The binding checks them
+// against the COMPLETED and Human Handoff labels of the repository's GitHub
+// settings file, which the Definition alone does not know.
+func Labels(parsed definition.Definition) []string {
+	labels := append(actionLabels(parsed.OnHandoff()), actionLabels(parsed.OnCancel())...)
+	for _, stageName := range parsed.StageNames() {
+		stage, _ := parsed.Stage(stageName)
+		if stage.StatusLabel() != "" {
+			labels = append(labels, stage.StatusLabel())
+		}
+		for _, trigger := range stage.Triggers() {
+			if trigger.Kind == TriggerLabel {
+				labels = append(labels, trigger.Value)
+			}
+		}
+		for _, actions := range actionLists(stage) {
+			labels = append(labels, actionLabels(actions)...)
+		}
+	}
+	slices.Sort(labels)
+	return slices.Compact(labels)
 }

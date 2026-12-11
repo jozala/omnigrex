@@ -17,8 +17,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 )
 
 // Verdict is the result of one evaluation of the selected checks.
@@ -103,7 +103,7 @@ const (
 // that requires no check passes on every observed check once the
 // registration grace since window.Started has passed; an explicit selection
 // has no grace. Waiting at window.Deadline or later times out.
-func Evaluate(selection definition.CheckSelection, evidence Evidence, window Window, now time.Time) Evaluation {
+func Evaluate(selection githubprovider.CheckSelection, evidence Evidence, window Window, now time.Time) Evaluation {
 	inventory, mapping, observations := evidence.Inventory, evidence.Mapping, evidence.Observations
 	explicit := !selection.Required
 	if explicit {
@@ -245,9 +245,9 @@ func NextPoll(now, deadline time.Time) time.Time {
 // SelectedSource is the source a selector matches: its own, check runs for
 // a selector of an App, since a commit status has no App identity (legacy
 // reviewpolicy.Validate), and "" for both otherwise.
-func SelectedSource(selector definition.CheckSelector) string {
+func SelectedSource(selector githubprovider.CheckSelector) string {
 	if selector.Source == "" && selector.AppID != 0 {
-		return definition.CheckSourceRun
+		return githubprovider.CheckSourceRun
 	}
 	return selector.Source
 }
@@ -261,9 +261,9 @@ func narrow(observed githubapi.CIObservation, source string) githubapi.CIObserva
 	selected := observed
 	operations := []string{"checks", "statuses"}
 	switch source {
-	case definition.CheckSourceRun:
+	case githubprovider.CheckSourceRun:
 		selected.Statuses, operations = nil, []string{"checks"}
-	case definition.CheckSourceStatus:
+	case githubprovider.CheckSourceStatus:
 		selected.Checks, operations = nil, []string{"statuses"}
 	}
 	selected.Failures = nil

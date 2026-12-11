@@ -1,9 +1,6 @@
 package definition
 
-import (
-	"fmt"
-	"slices"
-)
+import "fmt"
 
 // The actor policies of a human trigger (Q16): the lowest repository role
 // that may fire it. No policy admits read or triage.
@@ -211,8 +208,8 @@ func (stage Stage) Triggers() []Trigger {
 }
 
 // Triggered returns the Stage that a human trigger occurrence of kind with
-// value activates, if any, and the trigger that subscribes it. Labels match
-// without regard to case, as GitHub compares them.
+// value activates, if any, and the trigger that subscribes it. Values match
+// by their kind's key, such as the case-insensitive key of a label.
 func (definition Definition) Triggered(kind, value string) (Stage, Trigger, bool) {
 	wanted := stageTrigger{kind: kind, value: value}.occurrence()
 	for _, name := range definition.StageNames() {
@@ -224,25 +221,4 @@ func (definition Definition) Triggered(kind, value string) (Stage, Trigger, bool
 		}
 	}
 	return Stage{}, Trigger{}, false
-}
-
-// TriggerLabels returns the labels of the Definition's github_label
-// triggers, sorted and without duplicates.
-func (definition Definition) TriggerLabels() []string {
-	var labels []string
-	for _, stage := range definition.stages {
-		labels = append(labels, stage.triggerLabels()...)
-	}
-	slices.Sort(labels)
-	return slices.Compact(labels)
-}
-
-func (stage Stage) triggerLabels() []string {
-	var labels []string
-	for _, trigger := range stage.triggers {
-		if trigger.kind == TriggerLabel {
-			labels = append(labels, trigger.value)
-		}
-	}
-	return labels
 }

@@ -373,54 +373,6 @@ func (stage Stage) actionLists() [][]Action {
 	return append(lists, stage.onLimitExhausted)
 }
 
-// actionLabels returns the labels of the label actions of a list.
-func actionLabels(actions []Action) []string {
-	var labels []string
-	for _, action := range actions {
-		if action.Kind == ActionLabelAdd || action.Kind == ActionLabelRemove {
-			labels = append(labels, action.Value)
-		}
-	}
-	return labels
-}
-
-// labels returns the labels the Stage names: its status label, its trigger
-// labels, and the labels of its label actions.
-func (stage Stage) labels() []string {
-	var labels []string
-	if stage.statusLabel != "" {
-		labels = append(labels, stage.statusLabel)
-	}
-	labels = append(labels, stage.triggerLabels()...)
-	for _, actions := range stage.actionLists() {
-		labels = append(labels, actionLabels(actions)...)
-	}
-	return labels
-}
-
-// Labels returns every label the Definition names, sorted and without
-// duplicates: the Stage status labels, the trigger labels, and the labels of
-// the label actions, hooks included. The binding checks them against the COMPLETED and Human
-// Handoff labels of the repository's GitHub settings file, which the
-// Definition alone does not know.
-func (definition Definition) Labels() []string {
-	var labels []string
-	for _, label := range append(actionLabels(definition.onHandoff), actionLabels(definition.onCancel)...) {
-		if !slices.Contains(labels, label) {
-			labels = append(labels, label)
-		}
-	}
-	for _, stage := range definition.stages {
-		for _, label := range stage.labels() {
-			if !slices.Contains(labels, label) {
-				labels = append(labels, label)
-			}
-		}
-	}
-	slices.Sort(labels)
-	return labels
-}
-
 // emitter is one action list that emits an event: an outcome's actions, or
 // the on_start hook when outcome is empty.
 type emitter struct {
@@ -573,6 +525,13 @@ func (stage Stage) Name() string { return stage.name }
 // Kind is the Stage kind (section 6.5): agent, or a provider's kind such as
 // github_checks.
 func (stage Stage) Kind() string { return stage.kind }
+
+// Settings are the settings that the Stage's kind configured from its own
+// members (StageKind.Configure), which the kind reads back in its Validate
+// and Canonical and its provider in its own accessors; nil for the agent
+// kind. A snapshot restores them, since Canonical encodes them and Restore
+// configures them again. They are shared, so a reader never changes them.
+func (stage Stage) Settings() any { return stage.settings }
 
 // Profile is the Agent Profile an agent Stage binds (Q19).
 func (stage Stage) Profile() string { return stage.profile }
@@ -771,8 +730,6 @@ func (stage Stage) Declare(ctx context.Context, actor role.ID, outcome string, e
 	return Declaration{Outcome: declared.Name, Kind: declared.Kind, Head: head, EndsAttempt: declared.EndsAttempt}, nil
 }
 
-// undeclarableKinds returns the sorted outcome kinds of the Stage that a Turn
-// of Role actor may not declare (Q18).
 // unverifiableKinds returns the outcome kinds of the Stage whose evidence
 // provider cannot verify (Q33), sorted. An outcome that the coordinator
 // decides itself has no kind and needs no evidence.
@@ -787,6 +744,8 @@ func (stage Stage) unverifiableKinds(provider Provider) []string {
 	return kinds
 }
 
+// undeclarableKinds returns the sorted outcome kinds of the Stage that a Turn
+// of Role actor may not declare (Q18).
 func (stage Stage) undeclarableKinds(actor role.ID) []string {
 	var kinds []string
 	for _, outcome := range stage.outcomes {

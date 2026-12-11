@@ -2,6 +2,9 @@ package github
 
 import "github.com/jozala/omnigrex/internal/coordinator/definition"
 
+// ActionComment comments on the Work Item's Issue (Q14).
+const ActionComment = "github_comment"
+
 // MaxCommentLength bounds the text of a github_comment action, in
 // characters.
 const MaxCommentLength = 4096
@@ -10,7 +13,7 @@ const MaxCommentLength = 4096
 // Issue through the Developer App, with the Omnigrex marker, once.
 func init() {
 	definition.RegisterActionKind(definition.ActionKind{
-		Name:      definition.ActionComment,
+		Name:      ActionComment,
 		Ignorable: true,
 		Value: func() map[string]any {
 			return map[string]any{
