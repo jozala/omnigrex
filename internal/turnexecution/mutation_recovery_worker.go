@@ -72,6 +72,9 @@ type MutationReconciliationJob interface {
 	// AcknowledgeFailure records an inconclusive attempt; exhaustion
 	// escalates the unprovable mutations.
 	AcknowledgeFailure(context.Context, error, time.Duration) (MutationReconciliationFailure, error)
+	// Release releases the job's lease without spending its attempt, for an
+	// attempt that found the recovered execution unsettled.
+	Release(context.Context) error
 }
 
 // MutationReconciliationFailure is the durable outcome of one inconclusive
@@ -173,8 +176,16 @@ func (worker *MutationRecoveryWorker) ProcessNext(ctx context.Context) (processe
 		return true, ctx.Err()
 	}
 	// A job whose stop is not durable was never ready: the attempt proves
-	// nothing about its mutations, so it is not acknowledged as failed.
-	if errors.Is(operationErr, execution.ErrAuthorityLost) || errors.Is(operationErr, errRecoveryCompletion) || errors.Is(operationErr, ErrRecoveryUnsettled) {
+	// nothing about its mutations, so it is not acknowledged as failed, and
+	// its lease is released, so the attempt is not spent through the
+	// lease's expiry.
+	if errors.Is(operationErr, ErrRecoveryUnsettled) {
+		if releaseErr := job.Release(ctx); releaseErr != nil {
+			return true, errors.Join(operationErr, fmt.Errorf("release mutation reconciliation: %w", releaseErr))
+		}
+		return true, operationErr
+	}
+	if errors.Is(operationErr, execution.ErrAuthorityLost) || errors.Is(operationErr, errRecoveryCompletion) {
 		return true, operationErr
 	}
 

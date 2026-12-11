@@ -230,6 +230,41 @@ ORDER BY invocation_number`, job.AgentTurnID, job.ExecutionEpoch)
 	return mutations, nil
 }
 
+// ReleaseAgentTurnMutationReconciliation releases the caller's exact leased
+// reconciliation attempt, which found its recovered execution unsettled and
+// proved nothing: the job is available again at once and the attempt is
+// not spent, so neither a failure nor the lease's expiry counts it toward
+// the job's exhaustion. A lost lease is ErrAgentTurnRecoveryFenceLost.
+func (store *Store) ReleaseAgentTurnMutationReconciliation(ctx context.Context, lease JobLease) error {
+	tx, err := store.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return fmt.Errorf("begin Agent Turn mutation reconciliation release: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	job, _, err := lockAgentTurnRecoveryJob(ctx, tx, lease, ReconcileAgentTurnMutationsJobKind)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+DELETE FROM job_attempts WHERE job_id = $1 AND attempt_number = $2 AND lease_token = $3 AND status = 'LEASED'`,
+		job.ID, job.AttemptCount, job.LeaseToken); err != nil {
+		return fmt.Errorf("release Agent Turn mutation reconciliation attempt: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+UPDATE jobs
+SET status = 'AVAILABLE', attempt_count = attempt_count - 1, available_at = clock_timestamp(),
+    lease_owner = NULL, lease_token = NULL, leased_at = NULL, lease_expires_at = NULL,
+    heartbeat_at = NULL, updated_at = clock_timestamp()
+WHERE id = $1 AND lease_token = $2 AND attempt_count = $3 AND status = 'LEASED'`,
+		job.ID, job.LeaseToken, job.AttemptCount); err != nil {
+		return fmt.Errorf("release Agent Turn mutation reconciliation job: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit Agent Turn mutation reconciliation release: %w", err)
+	}
+	return nil
+}
+
 // AcknowledgeAgentTurnMutationReconciliationFailure retries an inconclusive
 // reconciliation within the job budget. Final exhaustion atomically records
 // the unknowable mutation outcomes FAILED, completes the recovery barrier,

@@ -137,6 +137,11 @@ func (job *mutationReconciliationJob) CompleteRecovery(ctx context.Context) erro
 	return recoveryJobError(err)
 }
 
+// Release releases the job's lease without spending its attempt.
+func (job *mutationReconciliationJob) Release(ctx context.Context) error {
+	return recoveryJobError(job.store.ReleaseAgentTurnMutationReconciliation(ctx, job.lease))
+}
+
 func (job *mutationReconciliationJob) AcknowledgeFailure(ctx context.Context, cause error, retryDelay time.Duration) (turnexecution.MutationReconciliationFailure, error) {
 	acknowledgement, err := job.store.AcknowledgeAgentTurnMutationReconciliationFailure(ctx, job.lease, cause, retryDelay)
 	if err != nil {
