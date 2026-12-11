@@ -123,15 +123,14 @@ func (profile Profile) MaxSteps() *stepbudget.Limit {
 	return &value
 }
 
-func (profile Profile) Name() Name                       { return profile.name }
-func (profile Profile) Role() Role                       { return profile.role }
-func (profile Profile) Path() string                     { return profile.path }
-func (profile Profile) Runtime() string                  { return profile.runtime }
-func (profile Profile) Model() string                    { return profile.model }
-func (profile Profile) Thinking() string                 { return profile.thinking }
-func (profile Profile) Instructions() string             { return profile.instructions }
-func (profile Profile) ContentSHA256() [sha256.Size]byte { return profile.contentHash }
-func (profile Profile) ContentHash() string              { return hex.EncodeToString(profile.contentHash[:]) }
+func (profile Profile) Name() Name           { return profile.name }
+func (profile Profile) Role() Role           { return profile.role }
+func (profile Profile) Path() string         { return profile.path }
+func (profile Profile) Runtime() string      { return profile.runtime }
+func (profile Profile) Model() string        { return profile.model }
+func (profile Profile) Thinking() string     { return profile.thinking }
+func (profile Profile) Instructions() string { return profile.instructions }
+func (profile Profile) ContentHash() string  { return hex.EncodeToString(profile.contentHash[:]) }
 func (profile Profile) Permissions() map[string]PermissionAction {
 	return clonePermissions(profile.permissions)
 }

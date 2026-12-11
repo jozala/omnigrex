@@ -40,8 +40,8 @@ func TestParseReturnsFrontmatterIdentityIndependentOfPath(t *testing.T) {
 	}
 
 	digest := sha256.Sum256(content)
-	if profile.ContentSHA256() != digest || profile.ContentHash() != hex.EncodeToString(digest[:]) {
-		t.Errorf("content hashes = (%x, %q), want %x", profile.ContentSHA256(), profile.ContentHash(), digest)
+	if profile.ContentHash() != hex.EncodeToString(digest[:]) {
+		t.Errorf("content hash = %q, want %x", profile.ContentHash(), digest)
 	}
 	// A Profile without max_steps declares no step budget (the canonical
 	// configuration that also showed this is retired, decision 0090).
