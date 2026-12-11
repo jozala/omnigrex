@@ -348,7 +348,12 @@ LIMIT $1`, limit, queue, kind)
 			}
 			if continued {
 				retryScheduled = true
-				retryDelay = turnexecution.ExhaustedRetryDelay(job.attempt, irreversibleRetryDelay)
+				retryDelay = irreversibleRetryDelay
+				if job.kind != CollectParticipantsJobKind {
+					// A Turn request's Job backs off (decision 0074); an
+					// authorized collection keeps its pace.
+					retryDelay = turnexecution.ExhaustedRetryDelay(job.attempt, irreversibleRetryDelay)
+				}
 			}
 		}
 		if _, err := tx.Exec(ctx, `
@@ -490,8 +495,8 @@ func validatePositiveDuration(name string, value time.Duration) error {
 }
 
 // irreversibleRetryDelay paces the retries of an irreversible job whose
-// final attempt's lease expired, doubled with every attempt
-// (turnexecution.ExhaustedRetryDelay).
+// final attempt's lease expired; a Turn request's Job doubles it with every
+// attempt (turnexecution.ExhaustedRetryDelay).
 const irreversibleRetryDelay = time.Second
 
 // continueIrreversibleJobAfterExhaustionTx keeps an exhausted irreversible
