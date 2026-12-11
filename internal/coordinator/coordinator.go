@@ -38,6 +38,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/repoenvironment"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/turnexecution"
@@ -70,11 +71,19 @@ type Sessions interface {
 }
 
 // ParticipantSession is the Agent Session of one Participant of a Work
-// Item. The Work Item is the Session's platform owner.
+// Item. The Work Item is the Session's platform owner. Environment reads
+// the repository environment at the commit of the Attempt whose Turn first
+// runs the Participant, nil when the repository declares none: the
+// platform calls it only to provision a Session it does not hold yet, folds
+// the environment into the Runtime Profile that it binds the new Session
+// to, qualifies it, and records the contract, while a provisioned Session
+// keeps its binding and costs no read (decision 0012, LL1). The platform
+// reads no repository file itself.
 type ParticipantSession struct {
 	WorkItem    string
 	Participant string
 	Session     string
+	Environment func(context.Context) (*repoenvironment.Definition, error)
 }
 
 // Retention is the execution platform's retention of a Work Item's
@@ -119,9 +128,14 @@ type Config struct {
 	Sessions Sessions
 	Turns    turnexecution.TurnRequests
 	Results  turnexecution.ResultDeliveries
-	Route    turnexecution.ResultRoute
-	Gateway  *mcp.Gateway
-	Operator agentinstructions.Operator
+	// Exhaustions are the platform's exhaustion notices of the irreversible
+	// Jobs of the route's Turn requests, which the coordinator reports as
+	// safety reports (ReportExhaustions, decision 0074); a platform without
+	// them has none to report.
+	Exhaustions turnexecution.Exhaustions
+	Route       turnexecution.ResultRoute
+	Gateway     *mcp.Gateway
+	Operator    agentinstructions.Operator
 	// StepBudget is the operator's step budget of a Turn whose Agent
 	// Profile omits max_steps; its zero value is unlimited. The Work Item
 	// records the fallback when it requests a Turn, so a changed fallback

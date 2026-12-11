@@ -23,6 +23,7 @@ package configurabletarget
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -195,8 +196,11 @@ type Platform struct {
 	Retention coordinator.Retention
 	Turns     turnexecution.TurnRequests
 	Results   turnexecution.ResultDeliveries
-	Route     turnexecution.ResultRoute
-	Gateway   *mcp.Gateway
+	// Exhaustions are the platform's exhaustion notices, or nil when it
+	// records none.
+	Exhaustions turnexecution.Exhaustions
+	Route       turnexecution.ResultRoute
+	Gateway     *mcp.Gateway
 	// GitHub is the API client of the fake GitHub.
 	GitHub *githubapi.APIClient
 	// Credential mints an installation token of the App slug.
@@ -244,7 +248,7 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 			Repositories: platform.Repositories, Policies: catalog, Roles: role.BuiltinCatalog(),
 			Sessions:  platform.Sessions,
 			Retention: platform.Retention,
-			Turns:     platform.Turns, Results: platform.Results, Route: platform.Route, Gateway: platform.Gateway,
+			Turns:     platform.Turns, Results: platform.Results, Exhaustions: platform.Exhaustions, Route: platform.Route, Gateway: platform.Gateway,
 			Now:                      platform.Now,
 			InfrastructureRetryLimit: platform.Deployment.InfrastructureRetryLimit,
 			ParticipantRetention:     participantRetention,
@@ -305,6 +309,7 @@ func (adapter *Adapter) BindTurn(claimed coordinator.ClaimedTurn) (turnexecution
 func (adapter *Adapter) Workers() []scenario.Worker {
 	return []scenario.Worker{
 		adapter.processor, scenario.WorkerFunc(adapter.coordinator.ConsumeResult), scenario.WorkerFunc(adapter.coordinator.ProcessEffects),
+		scenario.WorkerFunc(adapter.coordinator.ReportExhaustions),
 	}
 }
 
@@ -319,7 +324,7 @@ func newTarget(ports memorytarget.Ports, repositories repository.Repositories, o
 	adapter, err := NewAdapter(Platform{
 		Repositories: repositories, Inbox: deliveries,
 		Sessions: &sessions{ports: ports, provisioned: map[string]string{}},
-		Turns:    ports.Turns, Results: ports.Results, Route: route, Gateway: ports.Gateway,
+		Turns:    ports.Turns, Results: ports.Results, Exhaustions: ports.Exhaustions, Route: route, Gateway: ports.Gateway,
 		GitHub: ports.GitHub, Credential: ports.Credential, Now: ports.Now,
 		Deployment: ports.Deployment,
 	}, observed)
@@ -343,7 +348,8 @@ func (target *target) Bind(claimed memory.Execution) (turnexecution.TurnApplicat
 }
 
 // Admission describes an accepted Turn request: the Stage's Agent Profile
-// and its Role, the Stage, and the Stage's inputs in their Definition order:
+// and its Role, with the Profile content hash the request records as
+// profile_sha256, the Stage, and the Stage's inputs in their Definition order:
 // the Issue, the Change Proposal at the head the Turn works on, and the
 // triggering event with its source Stage and revision, except the Change
 // Proposal of a resumed Turn that works on none; then the answers that
@@ -354,6 +360,14 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 		return scenario.Admission{}, err
 	}
 	admission := scenario.Admission{Profile: turn.Profile, Role: string(turn.Role), Stage: turn.Stage}
+	// The Profile provenance the Turn request records (LL7).
+	var provenance struct {
+		ProfileSHA256 string `json:"profile_sha256"`
+	}
+	if err := json.Unmarshal(request.Intent, &provenance); err != nil {
+		return scenario.Admission{}, err
+	}
+	admission.ProfileSHA256 = provenance.ProfileSHA256
 	subject, err := githubprovider.DecodeSubject(turn.Subject)
 	if err != nil {
 		return scenario.Admission{}, err
@@ -522,7 +536,8 @@ func (adapter *Adapter) call(tool string, arguments map[string]any) scriptedagen
 }
 
 // sessions provisions each Agent Session once on the memory platform with
-// the scripted runtime's binding.
+// the scripted runtime's binding, with the Session's repository environment
+// folded in when it has one.
 type sessions struct {
 	ports memorytarget.Ports
 
@@ -530,7 +545,7 @@ type sessions struct {
 	provisioned map[string]string
 }
 
-func (sessions *sessions) ProvisionSession(_ context.Context, session coordinator.ParticipantSession) error {
+func (sessions *sessions) ProvisionSession(ctx context.Context, session coordinator.ParticipantSession) error {
 	sessions.mutex.Lock()
 	defer sessions.mutex.Unlock()
 	if participant, found := sessions.provisioned[session.Session]; found {
@@ -539,7 +554,17 @@ func (sessions *sessions) ProvisionSession(_ context.Context, session coordinato
 		}
 		return nil
 	}
-	if err := sessions.ports.ProvisionSession(memory.Session{ParticipantID: session.Participant, SessionID: session.Session, Runtime: sessions.ports.Runtime}); err != nil {
+	runtime := sessions.ports.Runtime
+	environment, err := session.Environment(ctx)
+	if err != nil {
+		return err
+	}
+	if environment != nil {
+		if runtime, err = sessions.ports.Environment(*environment); err != nil {
+			return err
+		}
+	}
+	if err := sessions.ports.ProvisionSession(memory.Session{ParticipantID: session.Participant, SessionID: session.Session, Runtime: runtime}); err != nil {
 		return err
 	}
 	sessions.provisioned[session.Session] = session.Participant

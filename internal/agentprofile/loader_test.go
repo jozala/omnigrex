@@ -3,6 +3,7 @@ package agentprofile_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -122,8 +123,12 @@ func TestLoaderDiscoversAllProfilesAtOneCommit(t *testing.T) {
 	if !reflect.DeepEqual(source.fetchCalls, wantFetchCalls) {
 		t.Errorf("fetch calls = %#v\nwant = %#v", source.fetchCalls, wantFetchCalls)
 	}
-	if strings.Contains(string(developer.CanonicalJSON()), "installation-secret") || strings.Contains(string(reviewer.CanonicalJSON()), "installation-secret") {
-		t.Error("canonical profile JSON contains repository credential")
+	// No part of a loaded Profile, exported or not, holds the credential
+	// the loader read it with.
+	for _, profile := range []agentprofile.Profile{developer, reviewer} {
+		if state := fmt.Sprintf("%#v", profile); strings.Contains(state, "installation-secret") {
+			t.Errorf("Profile %s holds the repository credential: %s", profile.Name(), state)
+		}
 	}
 }
 

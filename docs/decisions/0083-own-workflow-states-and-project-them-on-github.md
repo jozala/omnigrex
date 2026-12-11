@@ -31,6 +31,7 @@ Declaring indicators in the Definition keeps provider names out of the coordinat
 ## Consequences
 Omnigrex removes a managed label that a human adds or keeps at the wrong time, and removes a label an earlier Attempt presented under a name the latest Definition no longer uses.
 The presentation acts only on the Issue, so the Change Proposal carries no Omnigrex state labels.
+When a reopened Issue is bound to a different Workflow, Omnigrex removes the earlier Workflow's binding label, and the new Workflow's Definition presents the states from then on (slice V11 of the phase-two plan).
 Label and comment actions act on the Issue or on its Change Proposal, as the action selects ([plan section 3.8](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#38-actions)); slice V10 of the phase-two plan implements the Change Proposal target.
 Until slice V12 of the phase-two plan lands, the implementation still differs: the Stage `status_label` field declares the status label, `omnigrex:waiting-for-input` is fixed, the COMPLETED and Human Handoff labels default to `omnigrex:completed` and `omnigrex:human-handoff`, and an optional `.omnigrex/github.yaml` renames those two; the template's `.omnigrex/github.yaml` keeps the legacy names `omnigrex:pr-ready` and `omnigrex:needs-human`.
 Those interim defaults and the settings file came from delivery slices V1 and V2, not from the design review; V12 removes the settings file and `status_label`.

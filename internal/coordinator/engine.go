@@ -65,6 +65,10 @@ const (
 	// rounds by a binding's next Attempt.
 	listRetain = "retain.%d"
 	listRetire = "retire"
+	// listUnbind names the removal of the earlier Workflow's binding by the
+	// first activation of a dormant Work Item that a binding of another
+	// Workflow bound again.
+	listUnbind = "unbind"
 	// listRetry names the Turn submission of a retry, with the retry
 	// request's suffix after the activation's ID.
 	listRetry = "retry%s"

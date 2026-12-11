@@ -37,7 +37,8 @@ type MutationReconciler interface {
 var _ MutationReconciler = (*mcp.Gateway)(nil)
 
 // MutationReconciliationJobs claims mutation reconciliation jobs of expired
-// Turn executions whose Runtime Process stop is durable.
+// Turn executions whose Runtime Process stop is durable; a job whose stop is
+// not durable yet is not claimable.
 type MutationReconciliationJobs interface {
 	ClaimMutationReconciliation(ctx context.Context, owner string, leaseDuration time.Duration) (MutationReconciliationJob, bool, error)
 }
@@ -71,6 +72,9 @@ type MutationReconciliationJob interface {
 	// AcknowledgeFailure records an inconclusive attempt; exhaustion
 	// escalates the unprovable mutations.
 	AcknowledgeFailure(context.Context, error, time.Duration) (MutationReconciliationFailure, error)
+	// Release releases the job's lease without spending its attempt, for an
+	// attempt that found the recovered execution unsettled.
+	Release(context.Context) error
 }
 
 // MutationReconciliationFailure is the durable outcome of one inconclusive
@@ -171,6 +175,16 @@ func (worker *MutationRecoveryWorker) ProcessNext(ctx context.Context) (processe
 	if ctx.Err() != nil {
 		return true, ctx.Err()
 	}
+	// A job whose stop is not durable was never ready: the attempt proves
+	// nothing about its mutations, so it is not acknowledged as failed, and
+	// its lease is released, so the attempt is not spent through the
+	// lease's expiry.
+	if errors.Is(operationErr, ErrRecoveryUnsettled) {
+		if releaseErr := job.Release(ctx); releaseErr != nil {
+			return true, errors.Join(operationErr, fmt.Errorf("release mutation reconciliation: %w", releaseErr))
+		}
+		return true, operationErr
+	}
 	if errors.Is(operationErr, execution.ErrAuthorityLost) || errors.Is(operationErr, errRecoveryCompletion) {
 		return true, operationErr
 	}
@@ -192,19 +206,12 @@ func (worker *MutationRecoveryWorker) ProcessNext(ctx context.Context) (processe
 }
 
 func (worker *MutationRecoveryWorker) reconcileJob(ctx, completionCtx context.Context, job MutationReconciliationJob) error {
-	var attributes []attribute.KeyValue
-	for {
-		var err error
-		attributes, err = job.Prepare(ctx)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, ErrRecoveryUnsettled) {
-			return fmt.Errorf("read mutation reconciliation context: %w", err)
-		}
-		if err := waitForPoll(ctx, worker.idlePollInterval); err != nil {
-			return err
-		}
+	// The binding claims a job only once its Runtime Process stop is
+	// durable, so the worker never waits in-process for a stop that keeps
+	// failing (decision 0074): its other work goes on.
+	attributes, err := job.Prepare(ctx)
+	if err != nil {
+		return fmt.Errorf("read mutation reconciliation context: %w", err)
 	}
 	telemetry.AddAttributes(ctx, attributes...)
 	mutations, err := job.Mutations(ctx)

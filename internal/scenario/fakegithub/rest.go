@@ -105,7 +105,11 @@ func (server *Server) serveAPI(response http.ResponseWriter, raw *http.Request) 
 				status, result, answer = server.serveRepository(&call, raw.URL.Path)
 			}
 			if fault != nil {
-				answer = failure(fault.Status, "fakegithub: injected fault")
+				message := fault.Message
+				if message == "" {
+					message = "fakegithub: injected fault"
+				}
+				answer = failure(fault.Status, "%s", message)
 			}
 		}
 	}

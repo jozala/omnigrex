@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
 var (
@@ -80,6 +82,13 @@ type JobLease struct {
 
 // ClaimJobKind leases only jobs of one kind from a queue, without reclaiming or consuming other kinds.
 func (store *Store) ClaimJobKind(ctx context.Context, queue, kind, owner string, lease time.Duration) (*JobLease, error) {
+	return store.claimJobKind(ctx, queue, kind, owner, lease, "")
+}
+
+// claimJobKind claims like ClaimJobKind the next claimable job of kind that
+// is also ready: readiness, if not "", is an SQL condition on the jobs row,
+// so a job that is not ready is not claimed and spends no attempt.
+func (store *Store) claimJobKind(ctx context.Context, queue, kind, owner string, lease time.Duration, readiness string) (*JobLease, error) {
 	if strings.TrimSpace(kind) == "" {
 		return nil, errors.New("claim job: kind is empty")
 	}
@@ -113,7 +122,7 @@ WHERE queue = $1
   AND kind = $2
   AND status = 'AVAILABLE'
   AND available_at <= clock_timestamp()
-  AND attempt_count < max_attempts
+  AND attempt_count < max_attempts`+readinessCondition(readiness)+`
 ORDER BY priority DESC, available_at, id
 FOR UPDATE SKIP LOCKED
 LIMIT 1`, queue, kind).Scan(&jobID)
@@ -135,6 +144,14 @@ LIMIT 1`, queue, kind).Scan(&jobID)
 		return nil, fmt.Errorf("commit job claim: %w", err)
 	}
 	return claimed, nil
+}
+
+// readinessCondition is the claim's condition of a ready job, if any.
+func readinessCondition(readiness string) string {
+	if readiness == "" {
+		return ""
+	}
+	return "\n  AND (" + readiness + ")"
 }
 
 func leaseJobTx(ctx context.Context, tx pgx.Tx, jobID, owner, token string, lease time.Duration) (*JobLease, error) {
@@ -332,6 +349,11 @@ LIMIT $1`, limit, queue, kind)
 			if continued {
 				retryScheduled = true
 				retryDelay = irreversibleRetryDelay
+				if job.kind != CollectParticipantsJobKind {
+					// A Turn request's Job backs off (decision 0074); an
+					// authorized collection keeps its pace.
+					retryDelay = turnexecution.ExhaustedRetryDelay(job.attempt, irreversibleRetryDelay)
+				}
 			}
 		}
 		if _, err := tx.Exec(ctx, `
@@ -472,15 +494,22 @@ func validatePositiveDuration(name string, value time.Duration) error {
 	return nil
 }
 
-// irreversibleRetryDelay paces the retries of an exhausted irreversible job.
+// irreversibleRetryDelay paces the retries of an irreversible job whose
+// final attempt's lease expired; a Turn request's Job doubles it with every
+// attempt (turnexecution.ExhaustedRetryDelay).
 const irreversibleRetryDelay = time.Second
 
 // continueIrreversibleJobAfterExhaustionTx keeps an exhausted irreversible
 // platform job retrying: stale-runtime stop, mutation reconciliation, and
 // result delivery of an unsettled recovery or pending result, and the
 // collection of an authorized generation. Abandoning any of them would lose
-// a barrier that only that job closes. It reports whether the job continues.
+// a barrier that only that job closes. The first exhaustion of a Turn
+// request's job records its exhaustion notice for the request's result
+// consumer, which reports it once (decision 0074). It reports whether the
+// job continues; the caller retries it after
+// turnexecution.ExhaustedRetryDelay.
 func continueIrreversibleJobAfterExhaustionTx(ctx context.Context, tx pgx.Tx, job Job) (bool, error) {
+	notice := turnexecution.ExhaustedJobKind("")
 	switch job.Kind {
 	case CollectParticipantsJobKind:
 		var collecting bool
@@ -509,11 +538,16 @@ FOR UPDATE`, job.AgentTurnID, job.ExecutionEpoch, job.Kind, job.ID).Scan(&unsett
 		if !registered {
 			return false, ErrAgentTurnRecoveryFenceLost
 		}
+		notice = turnexecution.ExhaustedRuntimeStop
+		if job.Kind == ReconcileAgentTurnMutationsJobKind {
+			notice = turnexecution.ExhaustedMutationReconciliation
+		}
 	case ConsumeAgentTurnResultJobKind:
 		pending, err := continueExhaustedAgentTurnResultDeliveryTx(ctx, tx, job)
 		if err != nil || !pending {
 			return false, err
 		}
+		notice = turnexecution.ExhaustedResultDelivery
 	default:
 		return false, nil
 	}
@@ -523,6 +557,14 @@ WHERE id = $1 AND status = 'LEASED' AND lease_token = $2 AND attempt_count = $3`
 		job.ID, job.LeaseToken, job.AttemptCount)
 	if err != nil || result.RowsAffected() != 1 {
 		return false, ErrJobLeaseLost
+	}
+	if notice != "" {
+		if _, err := tx.Exec(ctx, `
+INSERT INTO agent_turn_job_exhaustions (job_id, kind, request_id, route)
+SELECT $1, $2, request.id, request.route FROM agent_turn_requests AS request WHERE request.agent_turn_id = $3
+ON CONFLICT (job_id) DO NOTHING`, job.ID, string(notice), job.AgentTurnID); err != nil {
+			return false, fmt.Errorf("record the exhaustion of job %s: %w", job.ID, err)
+		}
 	}
 	return true, nil
 }

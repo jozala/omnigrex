@@ -43,7 +43,7 @@ func bindingReason(refusal integration.Refusal) string {
 	case integration.RefusedSubjectClosed:
 		return "the Issue is closed, and a closed Issue starts no work. Reopen it, then add the label again."
 	case integration.RefusedBound:
-		return fmt.Sprintf("this Issue is already bound to Workflow `%s`, and a binding never changes.", refusal.Bound)
+		return fmt.Sprintf("this Issue is already bound to Workflow `%s` until the Issue is closed. Close and reopen the Issue to end that Workflow, then add the label again.", refusal.Bound)
 	}
 	return refusal.Reason
 }

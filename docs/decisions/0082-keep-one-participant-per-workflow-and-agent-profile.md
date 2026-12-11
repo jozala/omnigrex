@@ -30,6 +30,9 @@ A new Participant per Attempt was rejected because it would lose context and rep
 
 ## Consequences
 A Participant keeps its exact Runtime Profile binding for its whole life, so a changed image, model, or environment applies from the next Attempt, through a new Participant.
+Slice V11 records that replacement as a second end state besides retirement: a Participant is superseded when the Work Item is bound to another Workflow or its Profile's runtime binding changed.
+The invariant is therefore at most one current Participant per Workflow and Agent Profile, one that is neither retired nor superseded.
+A superseded Participant never runs again, but its Agent Session's retained state stays with the Work Item and is collected with the state of its other Participants by the Work Item's Participant retention.
 The first Turn of a new Participant that continues earlier work receives the Handoff record of the interrupted Attempt, since its Session holds no memory of it.
 
 ## Links

@@ -28,6 +28,7 @@ import (
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/repoenvironment"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
@@ -47,10 +48,15 @@ type Ports struct {
 	Turns turnexecution.TurnRequests
 	// Results delivers published Turn results.
 	Results turnexecution.ResultDeliveries
+	// Exhaustions are the exhaustion notices of the Turn requests' Jobs.
+	Exhaustions turnexecution.Exhaustions
 	// ProvisionSession provisions an Agent Session owner record.
 	ProvisionSession func(memory.Session) error
 	// Runtime is the scripted runtime's Runtime Profile binding for Sessions.
 	Runtime runtimeprofile.Binding
+	// Environment is the scripted runtime's Runtime Profile binding for
+	// Sessions of a repository environment, which the runtime resolves.
+	Environment func(repoenvironment.Definition) (runtimeprofile.Binding, error)
 	// Gateway is the MCP gateway that registers each Turn's grant.
 	Gateway *mcp.Gateway
 	// GitHub is the API client of the fake GitHub.
@@ -181,8 +187,8 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 	}
 
 	coordinator, err := config.Coordinator(Ports{
-		Turns: admittingRequests{target: built}, Results: built.platform, ProvisionSession: built.platform.ProvisionSession,
-		Runtime: runtime.Binding(), Gateway: gateway, GitHub: client, Credential: apps.token, Now: environment.Clock.Now,
+		Turns: admittingRequests{target: built}, Results: built.platform, Exhaustions: built.platform, ProvisionSession: built.platform.ProvisionSession,
+		Runtime: runtime.Binding(), Environment: runtime.WithEnvironment, Gateway: gateway, GitHub: client, Credential: apps.token, Now: environment.Clock.Now,
 		Deployment: environment.Deployment,
 	})
 	if err != nil {
@@ -322,7 +328,21 @@ func maintenanceWorkers(platform *memory.Platform, runtime *scriptedagent.Runtim
 		recovered, err := monitor.Reconcile(ctx)
 		return recovered != 0, err
 	})
-	return []scenario.Worker{recoverExpired, stops}, nil
+	return []scenario.Worker{recoverExpired, scriptedStopFailures{stops}}, nil
+}
+
+// scriptedStopFailures is the stale Runtime Process stop worker. A stop
+// that failed only because the scenario fails the runtime's stops
+// (scriptedagent.Agent.FailRuntimeStops), which the worker acknowledged for
+// a retry, is no target failure; any other error reaches Step.
+type scriptedStopFailures struct{ worker scenario.Worker }
+
+func (stops scriptedStopFailures) ProcessNext(ctx context.Context) (bool, error) {
+	processed, err := stops.worker.ProcessNext(ctx)
+	if scriptedagent.OnlyScriptedStopFailure(err) {
+		return processed, nil
+	}
+	return processed, err
 }
 
 // scriptedEndings is the execution worker. A Turn that ends as its script

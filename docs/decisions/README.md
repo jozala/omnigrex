@@ -104,7 +104,7 @@ Do not copy an existing ADR into a second record.
 - [ADR 0008: Separate Stage Assignments from Agent Participants](../adr/0008-separate-stage-assignments-from-agent-participants.md) - Stage Assignment and Assignment Generation parts superseded by [decision 0082](0082-keep-one-participant-per-workflow-and-agent-profile.md).
 - [ADR 0009: Select GitHub App credentials by operation](../adr/0009-select-github-app-credentials-by-operation.md)
 - [ADR 0010: Use one provider credential bundle before proxy mediation](../plans/runtime-history/adr-0010.md) - Superseded by [decision 0007](0007-supply-provider-api-keys-through-disposable-files.md).
-- [ADR 0011: Discover repository Agent Profiles and select separately](../adr/0011-discover-repository-agent-profiles-and-select-separately.md) - Singleton selector superseded by [decision 0081](0081-bind-agent-stages-to-named-agent-profiles.md).
+- [ADR 0011: Discover repository Agent Profiles and select separately](../adr/0011-discover-repository-agent-profiles-and-select-separately.md) - Singleton selector superseded by [decision 0081](0081-bind-agent-stages-to-named-agent-profiles.md); Turn provenance amended by [decision 0090](0090-record-the-agent-profile-content-hash-per-turn.md).
 - [ADR 0012: Load repository skills from the current checkout](../adr/0012-load-repository-skills-from-the-current-checkout.md)
 
 - [0067: Admit exact-plan implementation at the first Developer Turn](0067-admit-exact-plan-implementation-at-the-first-developer-turn.md) - Accepted, 2026-11-14.
@@ -152,3 +152,5 @@ Do not copy an existing ADR into a second record.
 - [0088: Observe the configurable coordinator by Attempt state and Human Handoff](0088-observe-the-configurable-coordinator-by-attempt-state-and-human-handoff.md) - Accepted, 2026-12-11; amends 0053.
 
 - [0089: Declare state indicators in the Workflow Definition](0089-declare-state-indicators-in-the-workflow-definition.md) - Accepted, 2026-12-11; supersedes the settings-file part of 0083.
+
+- [0090: Record the Agent Profile content hash per Turn instead of its canonical configuration](0090-record-the-agent-profile-content-hash-per-turn.md) - Accepted, 2026-12-11; amends ADR 0011 and 0081.

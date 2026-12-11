@@ -15,11 +15,14 @@ import (
 // with AfterApply, after it applied the call, as a response lost after a
 // mutation that happened. A fault with an Actor matches only the calls of
 // the App whose bot login it names, so a scenario can tell which App's
-// credential a call used.
+// credential a call used. Message is the error message of the answer, as
+// GitHub's JSON error body carries it; without one the fake names the
+// injected fault.
 type Fault struct {
 	Method, Path, Body string
 	Actor              string
 	Status             int
+	Message            string
 	AfterApply         bool
 	Times              int
 }

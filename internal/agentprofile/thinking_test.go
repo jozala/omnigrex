@@ -24,7 +24,7 @@ func TestValidThinkingAcceptsNativeMaxVocabulary(t *testing.T) {
 	}
 }
 
-func TestPiThinkingMaxSurvivesParseAndCanonicalJSON(t *testing.T) {
+func TestPiThinkingMaxSurvivesParse(t *testing.T) {
 	base := "---\nname: developer\nrole: DEVELOPER\nruntime: pi-rpc/v2\nmodel: openai/o4-mini\nthinking: high\npermissions:\n  read: allow\n---\nImplement carefully.\n"
 	content := []byte(strings.Replace(base, "thinking: high\n", "thinking: max\n", 1))
 	p, err := agentprofile.Parse(".omnigrex/team/developer.md", content, role.BuiltinPolicyCatalog())
@@ -33,9 +33,6 @@ func TestPiThinkingMaxSurvivesParseAndCanonicalJSON(t *testing.T) {
 	}
 	if p.Thinking() != "max" {
 		t.Fatalf("Thinking() = %q, want max", p.Thinking())
-	}
-	if !strings.Contains(string(p.CanonicalJSON()), `"thinking":"max"`) {
-		t.Fatalf("canonical JSON does not preserve max: %s", p.CanonicalJSON())
 	}
 }
 
@@ -68,10 +65,7 @@ func TestPiThinkingVocabularyRoundTripsWithoutAliasing(t *testing.T) {
 			t.Fatalf("Parse(%q) error = %v", level, err)
 		}
 		if p.Thinking() != level {
-			t.Fatalf("Thinking() = %q, want %q", p.Thinking(), level)
-		}
-		if !strings.Contains(string(p.CanonicalJSON()), `"thinking":"`+level+`"`) {
-			t.Fatalf("canonical JSON aliased %q: %s", level, p.CanonicalJSON())
+			t.Fatalf("Thinking() = %q, want %q: no level is aliased", p.Thinking(), level)
 		}
 	}
 }

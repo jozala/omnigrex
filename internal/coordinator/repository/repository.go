@@ -436,16 +436,28 @@ func (item WorkItem) latestWait(activation string) (Wait, bool) {
 }
 
 // Participant is a Participant of the Work Item's Workflow for an Agent
-// Profile, with its Agent Session (Q22). A Profile has one Participant that
-// is not Retired. Retired records that the platform collected the
-// Participant's retained state while the Work Item was in Human Handoff or
-// COMPLETED, so its Agent Session can never run again; a resume gives the
-// Profile a new Participant with a fresh Agent Session (V5). Retired is the
-// only change a Participant ever has.
+// Profile, with its Agent Session (Q22). A Profile has one current
+// Participant: one that is neither Retired nor Superseded. Retired records
+// that the platform collected the Participant's retained state while the
+// Work Item was in Human Handoff or COMPLETED, so its Agent Session can
+// never run again; a resume gives the Profile a new Participant with a
+// fresh Agent Session (V5). Superseded records that the Participant no
+// longer runs its Profile although the platform may still hold its state:
+// the Work Item was bound to another Workflow, or the Profile's runtime
+// binding changed (decision 0082). RuntimeBinding is the digest of the
+// runtime binding that the Participant's first Turn submission bound it to
+// (runtime, model, and repository environment), "" before then. Retiring,
+// superseding, and recording the runtime binding once are the only changes
+// a Participant ever has.
 type Participant struct {
 	ID, Profile, SessionID string
-	Retired                bool
+	RuntimeBinding         string
+	Retired, Superseded    bool
 }
+
+// Current reports whether the Participant runs its Agent Profile: it is
+// neither retired nor superseded.
+func (participant Participant) Current() bool { return !participant.Retired && !participant.Superseded }
 
 // Refusal is why an emitted event activated no Stage although a Stage
 // subscribes to it.
@@ -805,9 +817,9 @@ func (item WorkItem) Resumable(activation Activation) bool {
 	return slices.ContainsFunc(attempt.Activations, func(candidate Activation) bool { return candidate.ID == activation.ID })
 }
 
-// Participant returns the Participant of an Agent Profile, if any.
+// Participant returns the current Participant of an Agent Profile, if any.
 func (item WorkItem) Participant(profile string) (Participant, bool) {
-	index := slices.IndexFunc(item.Participants, func(participant Participant) bool { return participant.Profile == profile && !participant.Retired })
+	index := slices.IndexFunc(item.Participants, func(participant Participant) bool { return participant.Profile == profile && participant.Current() })
 	if index < 0 {
 		return Participant{}, false
 	}
@@ -929,8 +941,14 @@ func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) 
 	if !jsonObject(next.Subject) {
 		return invalid("the Work Item Subject is not a JSON object")
 	}
-	if stored != nil && (next.Workflow != stored.Workflow || !sameJSON(next.Subject, stored.Subject)) {
-		return invalid("the Workflow binding and the Subject of a Work Item never change")
+	if stored != nil && !sameJSON(next.Subject, stored.Subject) {
+		return invalid("the Subject of a Work Item never changes")
+	}
+	// A binding ends with its Workflow when the Issue closes (Q9, Q12): only
+	// a dormant Work Item is bound again, to any Workflow, in the write that
+	// starts its next Attempt.
+	if stored != nil && next.Workflow != stored.Workflow && (!stored.Dormant || next.Dormant || len(next.Attempts) <= len(stored.Attempts)) {
+		return invalid("the Workflow binding of a Work Item changes only when a dormant Work Item starts its next Attempt")
 	}
 	if len(next.ChangeProposal) != 0 && !jsonObject(next.ChangeProposal) {
 		return invalid("the Change Proposal association is not a JSON object")
@@ -971,11 +989,14 @@ func validateParticipants(stored *WorkItem, next WorkItem) error {
 		if participant.ID == "" || participant.Profile == "" || participant.SessionID == "" {
 			return invalid("a Participant needs an ID, an Agent Profile, and an Agent Session")
 		}
-		if ids[participant.ID] || sessions[participant.SessionID] || !participant.Retired && profiles[participant.Profile] {
-			return invalid("Participant IDs and Agent Sessions are unique and each Agent Profile has one Participant that is not retired")
+		if participant.RuntimeBinding != "" && !sha256Hex(participant.RuntimeBinding) {
+			return invalid("a Participant's runtime binding is a lowercase hex SHA-256 digest")
+		}
+		if ids[participant.ID] || sessions[participant.SessionID] || participant.Current() && profiles[participant.Profile] {
+			return invalid("Participant IDs and Agent Sessions are unique and each Agent Profile has one current Participant")
 		}
 		ids[participant.ID], sessions[participant.SessionID] = true, true
-		if !participant.Retired {
+		if participant.Current() {
 			profiles[participant.Profile] = true
 		}
 	}
@@ -987,17 +1008,19 @@ func validateParticipants(stored *WorkItem, next WorkItem) error {
 	}
 	for index, before := range stored.Participants {
 		after := next.Participants[index]
-		if after.ID != before.ID || after.Profile != before.Profile || after.SessionID != before.SessionID || before.Retired && !after.Retired {
-			return invalid("Participants and their Agent Sessions never change but by retiring")
+		if after.ID != before.ID || after.Profile != before.Profile || after.SessionID != before.SessionID ||
+			before.Retired && !after.Retired || before.Superseded && !after.Superseded ||
+			before.RuntimeBinding != "" && after.RuntimeBinding != before.RuntimeBinding {
+			return invalid("Participants and their Agent Sessions never change but by retiring, superseding, or recording their runtime binding once")
 		}
 	}
 	return nil
 }
 
 func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash string) bool) error {
-	participants, retired := map[string]bool{}, map[string]bool{}
+	participants, current := map[string]bool{}, map[string]bool{}
 	for _, participant := range next.Participants {
-		participants[participant.ID], retired[participant.ID] = true, participant.Retired
+		participants[participant.ID], current[participant.ID] = true, participant.Current()
 	}
 	activationIDs, turnRequests, occurrences := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	activeActivations := 0
@@ -1054,8 +1077,8 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 			if activation.Participant != "" && !participants[activation.Participant] {
 				return invalid("an activation names a Participant of the Work Item")
 			}
-			if activation.State != ActivationEnded && retired[activation.Participant] {
-				return invalid("a pending or active activation names a Participant that is not retired")
+			if activation.State != ActivationEnded && activation.Participant != "" && !current[activation.Participant] {
+				return invalid("a pending or active activation names a current Participant")
 			}
 			switch activation.Dropped {
 			case "":
@@ -1610,4 +1633,17 @@ func retriedRequest(requestID string) (string, int) {
 		return requestID, 0
 	}
 	return requestID[:index], retries
+}
+
+// sha256Hex reports whether value is a lowercase hex SHA-256 digest.
+func sha256Hex(value string) bool {
+	if len(value) != 64 {
+		return false
+	}
+	for _, character := range value {
+		if (character < '0' || character > '9') && (character < 'a' || character > 'f') {
+			return false
+		}
+	}
+	return true
 }

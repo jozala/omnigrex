@@ -19,10 +19,19 @@ If retention already deleted that Session, a new agent identity with a fresh Ses
 After you closed and reopened the Issue, `omnigrex:run` resumes a Work Item in Human Handoff in the same way, and restarts one whose Attempt the closure cancelled with the Stage of `workflow.started`; see [Close and reopen an Issue](workflow-and-labels.md#close-and-reopen-an-issue).
 While the Issue is closed, `omnigrex:run` is removed with a comment that says the Issue is closed.
 The new Attempt does not accept answers to the questions of earlier Attempts, and an answer to them that no agent received yet is not delivered to it.
-`omnigrex:run` on any other Work Item that is not in Human Handoff is removed and does nothing.
+After the Work Item completed, `omnigrex:run` starts a new Attempt with the Stage of `workflow.started`; see [Start or resume work](workflow-and-labels.md#start-or-resume-work).
+`omnigrex:run` on a Work Item whose Attempt is still running is removed and does nothing.
 Labels, `/omnigrex` commands, reviews, and pushes that the Workflow subscribes to start nothing after a handoff unless the Workflow lets them reactivate from `human_handoff`, with `reactivates: true` or `reactivates: [human_handoff]`; see [Workflow triggers](../reference/repository-configuration.md#workflow-triggers).
 A push that starts nothing still moves the pull request's head, and `omnigrex:run` resumes the work on that head.
 In the [development Workflow](../repository-owners/development-workflow.md), a push reactivates only a completed Work Item, so a push during a handoff waits for `omnigrex:run`.
+
+## Safety reports
+
+Some platform work of an Agent Turn must finish before the Workflow can go on: applying the Turn's result, stopping the runtime of an interrupted Turn, and checking which GitHub changes an interrupted Turn made.
+When that work keeps failing, Omnigrex comments once on the Issue that it repeatedly failed and keeps retrying, at least every 15 minutes.
+A safety report is not a Human Handoff: the Attempt keeps its state and labels, and the Workflow goes on by itself once a retry succeeds.
+Ask the operator to check the Omnigrex logs for the failure; adding `omnigrex:run` does not help while the Attempt is running.
+Closing the Issue while such work is pending reports nothing.
 
 For ordinary agent questions, use [clarification](clarification.md), which keeps the current Workflow Attempt without `omnigrex:run`.
 A Human Handoff means autonomous progress has stopped and a person must resolve the reported condition.
