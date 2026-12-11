@@ -52,8 +52,7 @@ import (
 // v11Review is Workflow y of rebind-after-reopen: one development Stage of
 // the developer Agent Profile that checks the work and completes the
 // Attempt without a Change Proposal.
-const v11Review = `version: 1
-stages:
+const v11Review = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Check that the greeting reads well.
