@@ -6,4 +6,5 @@ import "testing"
 
 func TestPostgresExhaustionConformance(t *testing.T) {
 	runExhaustionConformance(t, newPostgresPlatformHarness)
+	t.Run("publication retries", func(t *testing.T) { runExhaustionRetryConformance(t, newPostgresPlatformHarness) })
 }

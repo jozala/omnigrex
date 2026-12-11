@@ -139,6 +139,96 @@ func runExhaustionConformance(t *testing.T, newHarness platformHarnessFactory) {
 	})
 }
 
+// retryingExhaustions are exhaustion notices with a publication retry
+// budget (fix round 1, correctness finding 1): NextExhaustion returns the
+// oldest notice that is neither acknowledged nor waiting for its retry
+// after now, so a notice waiting for its retry never holds up a later one;
+// RetryExhaustion records the consumer's tries-th failed try to report a
+// notice and returns it again from notBefore on, and a stale retry, of a
+// notice whose tries changed meanwhile, changes nothing.
+type retryingExhaustions interface {
+	NextExhaustion(ctx context.Context, route turnexecution.ResultRoute, now time.Time) (turnexecution.ExhaustedJob, bool, error)
+	RetryExhaustion(ctx context.Context, route turnexecution.ResultRoute, jobID string, tries int, notBefore time.Time) error
+	AcknowledgeExhaustion(ctx context.Context, route turnexecution.ResultRoute, jobID string) error
+}
+
+// runExhaustionRetryConformance exhausts the result deliveries of two Turn
+// requests of the route and walks their notices through publication
+// retries: the notice waiting for its retry holds up neither the other nor
+// its own return once due.
+func runExhaustionRetryConformance(t *testing.T, newHarness platformHarnessFactory) {
+	ctx := context.Background()
+	harness := newHarness(t)
+	exhaustions, ok := harness.Deliveries().(retryingExhaustions)
+	if !ok {
+		t.Fatalf("result delivery %T records no exhaustion notices with publication retries", harness.Deliveries())
+	}
+	// Each request's delivery fails ten times, past its exhaustion, while
+	// it is the only one; the first is then consumed, which leaves its
+	// notice unacknowledged.
+	requests := map[string]bool{}
+	for index, name := range []string{"first", "second"} {
+		session := harness.NewSession(t)
+		request := platformRequest(session, "request-"+uuid.NewString(), name)
+		submitPlatform(t, session, request)
+		publishPlatform(t, claimPlatform(t, harness, "worker-"+uuid.NewString()[:8], 8))
+		requests[request.ID] = true
+		for range 10 {
+			if err := awaitDelivery(t, harness, conformanceRoute, "failing-consumer").Release(ctx, errors.New("the consumer's database is unavailable"), 0); err != nil {
+				t.Fatalf("Release() error = %v", err)
+			}
+		}
+		if index == 0 {
+			consumeDelivery(t, awaitDelivery(t, harness, conformanceRoute, "healed-consumer"))
+		}
+	}
+	now := time.Now()
+	next := func(at time.Time, why string) turnexecution.ExhaustedJob {
+		t.Helper()
+		exhausted, found, err := exhaustions.NextExhaustion(ctx, conformanceRoute, at)
+		if err != nil || !found {
+			t.Fatalf("NextExhaustion() %s = (%#v, %t, %v), want a notice", why, exhausted, found, err)
+		}
+		return exhausted
+	}
+
+	oldest := next(now, "after both deliveries exhausted")
+	if !requests[oldest.RequestID] {
+		t.Fatalf("oldest notice = %#v, want one of the exhausted requests", oldest)
+	}
+	if err := exhaustions.RetryExhaustion(ctx, conformanceRoute, oldest.ID, 1, now.Add(10*time.Minute)); err != nil {
+		t.Fatalf("RetryExhaustion() error = %v", err)
+	}
+	other := next(now, "while the oldest waits for its retry")
+	if other.ID == oldest.ID || !requests[other.RequestID] || other.RequestID == oldest.RequestID {
+		t.Fatalf("notice while the oldest waits = %#v, want the other request's, not %#v", other, oldest)
+	}
+	if again := next(now.Add(5*time.Minute), "before the oldest's retry"); again.ID != other.ID {
+		t.Fatalf("NextExhaustion() before the oldest's retry = %#v, want the other notice", again)
+	}
+	if err := exhaustions.RetryExhaustion(ctx, conformanceRoute, oldest.ID, 1, now.Add(time.Hour)); err != nil {
+		t.Fatalf("RetryExhaustion() of a stale try error = %v", err)
+	}
+	retried := next(now.Add(10*time.Minute), "once the oldest's retry is due")
+	if retried.ID != oldest.ID {
+		t.Fatalf("NextExhaustion() once the retry is due = %#v, want the oldest notice, its retry unchanged by the stale one", retried)
+	}
+
+	if err := exhaustions.AcknowledgeExhaustion(ctx, conformanceRoute, oldest.ID); err != nil {
+		t.Fatalf("AcknowledgeExhaustion() error = %v", err)
+	}
+	if last := next(now.Add(2*time.Hour), "after the oldest's acknowledgment"); last.ID != other.ID {
+		t.Fatalf("NextExhaustion() after the acknowledgment = %#v, want the other notice", last)
+	}
+	if err := exhaustions.AcknowledgeExhaustion(ctx, conformanceRoute, other.ID); err != nil {
+		t.Fatalf("AcknowledgeExhaustion() error = %v", err)
+	}
+	if exhausted, found, err := exhaustions.NextExhaustion(ctx, conformanceRoute, now.Add(3*time.Hour)); err != nil || found {
+		t.Fatalf("NextExhaustion() after both acknowledgments = (%#v, %t, %v), want none", exhausted, found, err)
+	}
+}
+
 func TestMemoryExhaustionConformance(t *testing.T) {
 	runExhaustionConformance(t, newMemoryPlatformHarness)
+	t.Run("publication retries", func(t *testing.T) { runExhaustionRetryConformance(t, newMemoryPlatformHarness) })
 }

@@ -23,6 +23,8 @@ package configurabletarget_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"slices"
 	"sync"
 	"testing"
@@ -186,13 +188,16 @@ const stepBound = 30 * time.Second
 
 // boundedStep steps the target like scenario.Run.Step, but fails the test when
 // the target does not settle within stepBound: a retrying Job must never
-// block the coordinator's other work.
+// block the coordinator's other work. Like Step, it fails on a worker's
+// error: a failed try of a retried Job, such as a safety report whose
+// publication failed, is recorded for its retry, as a failed effect is, and
+// is no error of the worker.
 func boundedStep(t *testing.T, run *scenario.Run) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), stepBound)
 	defer cancel()
 	if err := run.StepOthers(ctx); err != nil {
-		t.Fatalf("the target did not settle within %s, want a retrying Job never to block other work: %v", stepBound, err)
+		t.Fatalf("the target did not settle: %v; want it settled within %s, a retrying Job never blocking other work, and a failed try recorded for its retry, not returned as a worker error", err, stepBound)
 	}
 }
 
@@ -384,6 +389,122 @@ func TestStopJobExhaustionSafetyReport(t *testing.T) {
 			}
 			if item := mustRead(t, read); len(item.Attempts) != 1 || item.Attempts[0].State != attemptCancelled {
 				t.Errorf("Attempts = %+v, want the one Attempt CANCELLED by the closure", item.Attempts)
+			}
+		})
+	})
+}
+
+// safetyReportsOn counts the comments of Omnigrex's Apps on Issue number.
+func safetyReportsOn(run *scenario.Run, number int) int {
+	reports := 0
+	for _, issue := range run.GitHub().Projection().Issues {
+		if issue.Number != number {
+			continue
+		}
+		for _, comment := range issue.Comments {
+			if comment.Author == developerBot || comment.Author == reviewerBot {
+				reports++
+			}
+		}
+	}
+	return reports
+}
+
+// twoExhaustedDeliveries binds the Run's Issue and, half an hour later, a
+// second Issue to Workflow x; the consumption of every development result
+// keeps failing, so both Turns' result deliveries exhaust, the first one's
+// first. fault fails the publications of the first Issue's safety report.
+// It returns the Run half an hour after the second binding, the fault's
+// failed calls, and the second Issue.
+func twoExhaustedDeliveries(t *testing.T, target faultableTarget, fault fakegithub.Fault) (*scenario.Run, func() int, int) {
+	t.Helper()
+	run, maintainer, issue, _, failSaves := faultableRun(t, target, workflowFile(walkingSkeleton))
+	fault.Method, fault.Path, fault.Body = http.MethodPost, fmt.Sprintf("/repos/acme/widgets/issues/%d/comments", issue), safetyReportPrefix
+	hits := run.GitHub().InjectFault(fault)
+	var mutex sync.Mutex
+	failures := 0
+	failSaves(failingSettlement("development", &mutex, &failures))
+	scriptProposal(run)
+	scriptProposal(run)
+	run.AddLabel(maintainer, issue, bindingLabelX)
+	boundedStep(t, run)
+	advance(t, run, 30*time.Minute, 5*time.Minute)
+	if hits() == 0 {
+		t.Fatal("the first Issue's safety report was never tried")
+	}
+	second := run.OpenIssue(maintainer, "Add a farewell", "Say goodbye as well.")
+	run.AddLabel(maintainer, second, bindingLabelX)
+	boundedStep(t, run)
+	advance(t, run, 30*time.Minute, 5*time.Minute)
+	return run, hits, second
+}
+
+// safetyReportPrefix starts the operation of a safety report's marker,
+// which the publication's body carries.
+const safetyReportPrefix = "safety-report-"
+
+// safety-report-no-head-of-line-blocking (fix round 1, correctness finding
+// 1): a safety report whose publication fails never holds up another. Each
+// exhaustion notice has its own bounded publication retry budget with
+// backoff; a notice waiting for its next try never blocks a later one, and
+// a notice whose budget is spent, or whose publication fails permanently
+// (the Issue is gone: 404), is acknowledged at once, never commented on
+// afterwards. A notice whose publication fails only transiently is
+// published once.
+func TestASafetyReportThatCannotBePublishedBlocksNoOther(t *testing.T) {
+	t.Run("permanent failure", func(t *testing.T) {
+		onFaultableTargets(t, func(t *testing.T, target faultableTarget) {
+			run, hits, second := twoExhaustedDeliveries(t, target, fakegithub.Fault{Status: http.StatusNotFound, Times: -1})
+			if reports := safetyReportsOn(run, second); reports != 1 {
+				t.Errorf("safety reports on the second Issue = %d, want its one report, not held up by the first Issue's", reports)
+			}
+			advance(t, run, 6*time.Hour, 15*time.Minute)
+			if tries := hits(); tries != 1 {
+				t.Errorf("publications of the first Issue's safety report = %d, want one: a permanent failure acknowledges the notice at once", tries)
+			}
+			if reports := safetyReportsOn(run, workItem); reports != 0 {
+				t.Errorf("safety reports on the first Issue = %d, want none", reports)
+			}
+			if reports := safetyReportsOn(run, second); reports != 1 {
+				t.Errorf("safety reports on the second Issue after hours = %d, want the one report", reports)
+			}
+		})
+	})
+	t.Run("budget spent", func(t *testing.T) {
+		onFaultableTargets(t, func(t *testing.T, target faultableTarget) {
+			run, hits, second := twoExhaustedDeliveries(t, target, fakegithub.Fault{Status: http.StatusBadGateway, Times: -1})
+			if reports := safetyReportsOn(run, second); reports != 1 {
+				t.Errorf("safety reports on the second Issue = %d, want its one report while the first Issue's waits for its retry", reports)
+			}
+			advance(t, run, 8*time.Hour, 15*time.Minute)
+			spent := hits()
+			if spent < 2 {
+				t.Errorf("publications of the first Issue's safety report = %d, want it retried", spent)
+			}
+			advance(t, run, 4*time.Hour, 15*time.Minute)
+			if tries := hits(); tries != spent {
+				t.Errorf("publications of the first Issue's safety report went from %d to %d after eight hours, want its budget spent and the notice acknowledged", spent, tries)
+			}
+			if reports := safetyReportsOn(run, workItem); reports != 0 {
+				t.Errorf("safety reports on the first Issue = %d, want none", reports)
+			}
+			if reports := safetyReportsOn(run, second); reports != 1 {
+				t.Errorf("safety reports on the second Issue after hours = %d, want the one report", reports)
+			}
+		})
+	})
+	t.Run("transient failure", func(t *testing.T) {
+		onFaultableTargets(t, func(t *testing.T, target faultableTarget) {
+			run, hits, second := twoExhaustedDeliveries(t, target, fakegithub.Fault{Status: http.StatusBadGateway, Times: 2})
+			advance(t, run, 4*time.Hour, 15*time.Minute)
+			if tries := hits(); tries != 2 {
+				t.Errorf("failed publications of the first Issue's safety report = %d, want the two injected", tries)
+			}
+			if reports := safetyReportsOn(run, workItem); reports != 1 {
+				t.Errorf("safety reports on the first Issue = %d, want the one report published on its retry", reports)
+			}
+			if reports := safetyReportsOn(run, second); reports != 1 {
+				t.Errorf("safety reports on the second Issue = %d, want its one report", reports)
 			}
 		})
 	})
