@@ -5,6 +5,8 @@ decision-makers: [Mariusz]
 ---
 # Own Workflow states in the coordinator and project them on GitHub
 
+The settings-file part of this decision, with its interim default labels, is superseded by [decision 0089](0089-declare-state-indicators-in-the-workflow-definition.md), which also lets several Stages share one status; the rest remains in force.
+
 ## Context
 The legacy Workflow hard-coded its state labels and Human Handoff comments.
 A configurable Workflow needs presentation that repositories can shape without letting labels or hooks become a second source of state.
@@ -36,5 +38,5 @@ Those interim defaults and the settings file came from delivery slices V1 and V2
 
 ## Links
 - [Phase-two plan, section 3.11](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#311-presentation)
-- [GitHub settings](../reference/repository-configuration.md#github-settings)
+- [State indicators](../reference/repository-configuration.md#state-indicators)
 - [Adopt the development Workflow](../repository-owners/development-workflow.md)

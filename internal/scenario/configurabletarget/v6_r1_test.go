@@ -56,13 +56,12 @@ const (
 	// yieldingWorkflow is clarifyingWorkflow whose waiting outcome is named
 	// waiting, no portable verdict: the binding declares it with
 	// complete_stage alone, so a script decides itself whether it asks.
-	yieldingWorkflow = `version: 1
-stages:
+	yieldingWorkflow = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
     inputs: [issue]
-    status_label: omnigrex:developing
+    status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -75,8 +74,7 @@ stages:
 
 	// followUpWorkflow is a development Stage whose publication starts a
 	// second Stage of the same Developer Participant, which may wait.
-	followUpWorkflow = `version: 1
-stages:
+	followUpWorkflow = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.

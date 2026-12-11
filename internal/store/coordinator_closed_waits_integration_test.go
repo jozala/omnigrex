@@ -83,7 +83,7 @@ func clarifyingWorkItem(t *testing.T, repositories repository.Repositories) repo
 	created, err := repositories.WorkItems.Create(t.Context(), repository.WorkItem{
 		ID: "work-item-1", Subject: []byte(`{"integration":"github","issue_id":1001,"repository_id":9123}`), Workflow: "x",
 		Attempts: []repository.Attempt{{
-			Number: 1, Definition: clarifyingSnapshot.Hash, SourceCommit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", State: repository.AttemptActive, CompletedLabel: "omnigrex:completed", HandoffLabel: "omnigrex:human-handoff",
+			Number: 1, Definition: clarifyingSnapshot.Hash, SourceCommit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", State: repository.AttemptActive,
 			Activations: []repository.Activation{{
 				ID: "activation-1", Stage: "development", Trigger: "workflow.started", State: repository.ActivationActive,
 				Participant: "participant-developer", TurnRequestID: "turn-request-1",

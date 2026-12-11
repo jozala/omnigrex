@@ -1,7 +1,0 @@
-# GitHub settings of this repository's Workflows.
-# Together with .omnigrex/workflows/development.yaml it reproduces the legacy
-# Workflow: the legacy label names for a completed Attempt and a Human Handoff.
-version: 1
-labels:
-  completed: omnigrex:pr-ready
-  human_handoff: omnigrex:needs-human

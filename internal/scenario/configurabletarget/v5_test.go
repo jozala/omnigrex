@@ -92,15 +92,14 @@ var v5Workflow = strings.Replace(v3Workflow,
 
 // v5ResumeWorkflow is one development Stage whose published outcome ends the
 // Attempt, with the legacy Human Handoff comment: handoff-and-resume.
-const v5ResumeWorkflow = `version: 1
-on_handoff:
+const v5ResumeWorkflow = "version: 1\n" + formerDefaultStates + `on_handoff:
   - github_comment: A human needs to take over.
 stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
     inputs: [issue]
-    status_label: omnigrex:developing
+    status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -115,15 +114,14 @@ stages:
 // changes; notes and polish run on commands (notes also on the label
 // work:notes) and publish; redo runs on the label work:redo, also from Human
 // Handoff or COMPLETED, or on a maintainer's command, and ends the Attempt.
-const v5Triggers = `version: 1
-on_handoff:
+const v5Triggers = "version: 1\n" + formerDefaultStates + `on_handoff:
   - github_comment: A human needs to take over.
 stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
     inputs: [issue]
-    status_label: omnigrex:developing
+    status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -137,7 +135,7 @@ stages:
     profile: reviewer
     instructions: Review the Change Proposal.
     inputs: [issue, change_proposal]
-    status_label: omnigrex:reviewing
+    status: {github_label: omnigrex:reviewing}
     max_activations_per_attempt: 3
     triggers:
       - omnigrex_event: proposal.published
@@ -211,8 +209,7 @@ func v5Setup(definition string) baseline.Setup {
 		Files: map[string]string{
 			".omnigrex/team/developer.md": developerProfile,
 			".omnigrex/team/reviewer.md":  reviewerProfile,
-			".omnigrex/workflows/x.yaml":  definition,
-			settingsFile:                  v3Settings,
+			".omnigrex/workflows/x.yaml":  withStates(definition, legacyStates),
 		},
 	}
 }
@@ -857,7 +854,7 @@ func TestAResumedAttemptUsesTheDefaultBranchDefinition(t *testing.T) {
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5ResumeWorkflow)
 		handOffDevelopment(t, run, maintainer, issue, read)
-		changed := strings.Replace(v5ResumeWorkflow, "status_label: omnigrex:developing", "status_label: work:resumed", 1)
+		changed := strings.Replace(v5ResumeWorkflow, "status: {github_label: omnigrex:developing}", "status: {github_label: work:resumed}", 1)
 		commit := run.CommitDefaultBranch(maintainer, map[string]string{".omnigrex/workflows/x.yaml": changed})
 
 		var during []string

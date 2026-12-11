@@ -22,36 +22,36 @@ import (
 )
 
 const (
-	settingsFile = ".omnigrex/github.yaml"
 	// publishedComment is the github_comment of labelActions.
 	publishedComment = "The Change Proposal is published."
 )
 
-// T-C2 (red): the label that the repository's GitHub settings file names
-// COMPLETED is Omnigrex's own label of that repository. A Definition whose
-// Stage status label or label action names it, in any case, is rejected
+// T-C2 (red): the label that presents COMPLETED is Omnigrex's own label of
+// the Work Item. Since V12 the Definition declares it (states.completed)
+// instead of the removed GitHub settings file (Q31). A Definition whose
+// Stage status or label action also names it, in any case, is rejected
 // when the Issue is bound, like an invalid Definition (Q7): the binding label
 // is removed and the rejection reported, and no Attempt starts. The same
 // Definition with a label of its own binds.
 func TestReservedLabelsRejectTheBinding(t *testing.T) {
-	const settings = "version: 1\nlabels:\n  completed: done:shipped\n"
+	const completed = "states:\n  completed: {github_label: done:shipped}\n"
 	withStatusLabel := func(label string) string {
-		return strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status_label: "+label+"\n", 1)
+		return withStates(strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status: {github_label: "+label+"}\n", 1), completed)
 	}
 	for name, content := range map[string]string{
 		"a Stage status label":           withStatusLabel("done:shipped"),
 		"a Stage status label in a case": withStatusLabel("Done:Shipped"),
-		"an on_start label addition": strings.Replace(walkingSkeleton, "    profile: developer\n",
-			"    profile: developer\n    on_start:\n      - github_label_add: done:shipped\n", 1),
-		"an outcome label removal": strings.Replace(walkingSkeleton, "        ends_attempt: true\n",
-			"        ends_attempt: true\n        actions:\n          - github_label_remove: done:shipped\n", 1),
+		"an on_start label addition": withStates(strings.Replace(walkingSkeleton, "    profile: developer\n",
+			"    profile: developer\n    on_start:\n      - github_label_add: done:shipped\n", 1), completed),
+		"an outcome label removal": withStates(strings.Replace(walkingSkeleton, "        ends_attempt: true\n",
+			"        ends_attempt: true\n        actions:\n          - github_label_remove: done:shipped\n", 1), completed),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if content == walkingSkeleton {
 				t.Fatal("the fixture changes nothing")
 			}
 			onTargets(t, func(t *testing.T, target newTarget) {
-				run, maintainer, issue := v2Run(t, target, map[string]string{".omnigrex/workflows/x.yaml": content, settingsFile: settings})
+				run, maintainer, issue := v2Run(t, target, map[string]string{".omnigrex/workflows/x.yaml": content})
 				// A script, so that a binding that is not rejected fails the
 				// assertions below rather than the Run.
 				scriptProposal(run)
@@ -66,7 +66,7 @@ func TestReservedLabelsRejectTheBinding(t *testing.T) {
 	}
 	t.Run("a label of the repository's own", func(t *testing.T) {
 		onTargets(t, func(t *testing.T, target newTarget) {
-			run, maintainer, issue := v2Run(t, target, map[string]string{".omnigrex/workflows/x.yaml": withStatusLabel("done:building"), settingsFile: settings})
+			run, maintainer, issue := v2Run(t, target, map[string]string{".omnigrex/workflows/x.yaml": withStatusLabel("done:building")})
 			scriptProposal(run)
 			run.AddLabel(maintainer, issue, bindingLabelX)
 			run.Step()
@@ -351,8 +351,7 @@ func TestRefusedActivationsAreRecordedOnTheirEvents(t *testing.T) {
 // that event while development is still active. The event carries no Change
 // Proposal head, so the review Turn has no Change Proposal to review and
 // ends without an outcome; this test is about when it runs.
-const onStartChain = `version: 1
-stages:
+const onStartChain = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.

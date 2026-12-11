@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"slices"
 	"strings"
 
@@ -491,7 +492,9 @@ func (state *productionState) repositoryCredential(ctx context.Context, signer *
 // Stage whose Profile the commit does not hold, with its own error. Every
 // Profile is validated whether or not a Definition names it. A repository
 // without Definitions passes with a Notice, since its binding labels will be
-// rejected; without Agent Profiles as well, it has nothing else to check.
+// rejected; without Agent Profiles as well, it has nothing else to check. A
+// repository that still holds the removed GitHub settings file passes with
+// a Notice that the file is ignored (removedSettingsNotice).
 func (state *productionState) checkAgentProfiles(ctx context.Context) error {
 	if state.developerToken == "" {
 		return errors.New("Developer GitHub installation check did not pass")
@@ -502,17 +505,22 @@ func (state *productionState) checkAgentProfiles(ctx context.Context) error {
 	}
 	content := githubprovider.RepositoryContent(api, state.developerToken, state.repo.Owner, state.repo.Name)
 	// The validation of the repository configuration that binding applies
-	// (definition.Loader.Load and Configured).
+	// (definition.Loader.Load).
 	loader := definition.NewLoader(role.BuiltinPolicyCatalog(), githubprovider.Provider())
 	definitions, err := loader.Load(ctx, content)
 	if err != nil {
 		return err
 	}
-	if definitions, err = loader.Configured(ctx, content, definitions); err != nil {
+	var notices []string
+	if len(definitions.Names()) == 0 {
+		notices = append(notices, "the repository has no Workflow Definitions in "+definition.Directory+", so its binding labels will be rejected")
+	}
+	leftover, err := removedSettingsNotice(ctx, content, definitions.CommitSHA())
+	if err != nil {
 		return err
 	}
+	notices = append(notices, leftover...)
 	profileLoader := agentprofile.NewLoader(role.BuiltinPolicyCatalog(), state.settings.AgentPathEnvironmentAllowlist...)
-	noDefinitions := Notice("the repository has no Workflow Definitions in " + definition.Directory + ", so its binding labels will be rejected")
 	if len(definitions.Names()) == 0 {
 		profiles, err := profileLoader.Profiles(ctx, content, definitions.CommitSHA())
 		if err != nil {
@@ -520,7 +528,7 @@ func (state *productionState) checkAgentProfiles(ctx context.Context) error {
 		}
 		if len(profiles) == 0 {
 			state.profilesLoaded = true
-			return noDefinitions
+			return noticeOf(notices)
 		}
 	}
 	snapshot, err := profileLoader.Load(ctx, content)
@@ -546,10 +554,33 @@ func (state *productionState) checkAgentProfiles(ctx context.Context) error {
 		}
 	}
 	state.profilesLoaded = true
-	if len(definitions.Names()) == 0 {
-		return noDefinitions
+	return noticeOf(notices)
+}
+
+// removedSettings is the GitHub settings file that Omnigrex read before the
+// Definitions declared their state indicators (plan section 3.11, Q31).
+const removedSettings = ".omnigrex/github.yaml"
+
+// removedSettingsNotice returns the Notice that the repository still holds
+// the removed GitHub settings file at commit, which nothing reads any more,
+// or none.
+func removedSettingsNotice(ctx context.Context, content definition.Content, commit string) ([]string, error) {
+	files, err := content.ListDirectoryFiles(ctx, path.Dir(removedSettings), commit)
+	if err != nil {
+		return nil, fmt.Errorf("list %s at %s: %w", path.Dir(removedSettings), commit, err)
 	}
-	return nil
+	if !slices.Contains(files, removedSettings) {
+		return nil, nil
+	}
+	return []string{removedSettings + " is ignored: a Workflow Definition declares the labels of its states as indicators (states and Stage status), so the file can be deleted"}, nil
+}
+
+// noticeOf returns the passing Notice of notices, or nil for none.
+func noticeOf(notices []string) error {
+	if len(notices) == 0 {
+		return nil
+	}
+	return Notice(strings.Join(notices, "; "))
 }
 
 func (state *productionState) repositoryRuntime(p agentprofile.Profile) (runtimeprofile.Profile, error) {

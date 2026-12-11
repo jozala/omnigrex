@@ -467,6 +467,7 @@ func RunWorkItems(t *testing.T, binding Binding) {
 	runFailedEffectsAfterHandoff(t, binding)
 	runStopLane(t, binding)
 	runStopLaneR4(t, binding)
+	runStageRoles(t, binding)
 }
 
 // runWorkItemInvariants checks that Save rejects every change that breaks an
@@ -687,7 +688,7 @@ func attemptOf(number int, definition string, state repository.AttemptState, suf
 		activationState = repository.ActivationEnded
 	}
 	return repository.Attempt{
-		Number: number, Definition: definition, SourceCommit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", State: state, CompletedLabel: "omnigrex:completed", HandoffLabel: "omnigrex:human-handoff",
+		Number: number, Definition: definition, SourceCommit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", State: state,
 		Activations: []repository.Activation{activation("activation-"+suffix, "turn-request-"+suffix, activationState)},
 	}
 }

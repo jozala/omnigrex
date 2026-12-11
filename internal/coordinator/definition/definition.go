@@ -113,6 +113,9 @@ type Definition struct {
 	// onCancel is the Workflow's hook run once when the Issue's closure
 	// cancels an ACTIVE Attempt (Q12, Q19).
 	onCancel []Action
+	// states are the indicators that present the Workflow's states, by
+	// state (Q31); a state without one shows nothing (Q32).
+	states map[string]Indicator
 }
 
 // Stage is one validated Stage of a Definition.
@@ -123,10 +126,11 @@ type Stage struct {
 	outcomes map[string]Outcome
 	// actions are the outcome actions by outcome name (Q14).
 	actions map[string][]Action
-	// onStart is the hook run when the Stage's activation starts, and
-	// statusLabel the label that shows the Stage while it is active (Q19).
-	onStart     []Action
-	statusLabel string
+	// onStart is the hook run when the Stage's activation starts (Q19), and
+	// status the indicator shown while its activation is active, or none
+	// (Q19, Q31).
+	onStart []Action
+	status  Indicator
 	// maxActivations is the Stage's activation budget per Attempt (Q11),
 	// and onLimitExhausted the hook run once when an activation of the
 	// Stage is refused because the budget is used up (Q19).
@@ -212,6 +216,9 @@ func decode(name string, document any) (Definition, error) {
 	if actions, present := members["on_cancel"]; present {
 		definition.onCancel = decodeActions(actions)
 	}
+	if states, present := members[memberStates]; present {
+		definition.states = decodeStates(states)
+	}
 	return definition, nil
 }
 
@@ -236,8 +243,8 @@ func decodeStage(name string, members map[string]any) (Stage, error) {
 	if actions, present := members["on_start"]; present {
 		stage.onStart = decodeActions(actions)
 	}
-	if label, present := members["status_label"]; present {
-		stage.statusLabel = label.(string)
+	if status, present := members[memberStatus]; present {
+		stage.status = decodeIndicator(status)
 	}
 	if stageKinds[stage.kind].budgeted {
 		stage.maxActivations = defaultMaxActivations
@@ -512,19 +519,6 @@ func (definition Definition) OnHandoff() []Action { return slices.Clone(definiti
 // nil.
 func (definition Definition) OnCancel() []Action { return slices.Clone(definition.onCancel) }
 
-// StatusLabels returns the status labels of the Definition's Stages, sorted
-// and without duplicates (Q19).
-func (definition Definition) StatusLabels() []string {
-	var labels []string
-	for _, stage := range definition.stages {
-		if stage.statusLabel != "" && !slices.Contains(labels, stage.statusLabel) {
-			labels = append(labels, stage.statusLabel)
-		}
-	}
-	slices.Sort(labels)
-	return labels
-}
-
 // Name is the Stage name.
 func (stage Stage) Name() string { return stage.name }
 
@@ -568,10 +562,6 @@ func (stage Stage) Inputs() []string { return slices.Clone(stage.inputs) }
 // OnStart returns the actions run, in order, when the Stage's activation
 // starts (Q19).
 func (stage Stage) OnStart() []Action { return slices.Clone(stage.onStart) }
-
-// StatusLabel is the label that shows the Stage on the Issue while its
-// activation is active, or "" (Q19).
-func (stage Stage) StatusLabel() string { return stage.statusLabel }
 
 // MaxActivationsPerAttempt is the Stage's activation budget per Attempt
 // (Q11): how many of its activations in one Attempt may be pending,

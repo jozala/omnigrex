@@ -330,7 +330,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		StepBudget: settings.AgentMaxSteps, PathEnvironmentAllowlist: settings.AgentPathEnvironmentAllowlist,
 		InfrastructureRetryLimit: settings.InfrastructureRetryLimit,
 		Retention:                database.CoordinatorRetention(), ParticipantRetention: settings.ParticipantRetentionDuration,
-		Now: time.Now, Logger: logger,
+		Now: time.Now, Logger: logger, Telemetry: telemetry.Coordinator{},
 	})
 	if err != nil {
 		return fmt.Errorf("configure the configurable coordinator: %w", err)

@@ -8,9 +8,10 @@ package configurabletarget_test
 // V4 reaches them through v4Workflow's CI gate: ci waits for the check run
 // ci on the Change Proposal head, passed starts review, failed starts
 // ci_fix, at most three times per Attempt, and the deadline of 60 minutes
-// hands off. v4Setup's settings file names COMPLETED omnigrex:pr-ready and
-// Human Handoff omnigrex:needs-human, and ci's status label is the legacy
-// wait label omnigrex:waiting-for-ci, so the Issue's labels compare exactly,
+// hands off. v4Setup's Definition declares COMPLETED omnigrex:pr-ready and
+// Human Handoff omnigrex:needs-human (legacyStates, V12), and ci's status
+// label is the legacy wait label omnigrex:waiting-for-ci, so the Issue's
+// labels compare exactly,
 // and so does the CI gate's ordering: the check runs are compared in place,
 // which removes V2's and V3's scope rule for the CI gate (V4 carry-over 4).
 //
@@ -32,7 +33,8 @@ package configurabletarget_test
 //   - V4 scope, the fix Turn's status label (ci-fail-repair-limit only): the
 //     legacy coordinator shows omnigrex:developing while a Developer Turn
 //     repairs CI, and ci_fix has no status label, as review_fix has none in
-//     V3 (F2 decides how a fix is presented).
+//     V3; the template presents a fix with development's shared status
+//     omnigrex:developing (V12 fix round 1).
 //
 // Replay side:
 //

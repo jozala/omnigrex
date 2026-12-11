@@ -8,9 +8,9 @@ package configurabletarget_test
 // changes, review_fix publishes a fix on the Developer's Session, and review
 // runs again, until review approves or review_fix's budget of 2 is used up
 // and the third change request hands the Work Item to a human (DIVERGENCES
-// entry 14). v3Setup's settings file names COMPLETED omnigrex:pr-ready and
-// Human Handoff omnigrex:needs-human, the legacy labels, so both compare
-// exactly on the Issue.
+// entry 14). v3Setup's Definition declares COMPLETED omnigrex:pr-ready and
+// Human Handoff omnigrex:needs-human, the legacy labels, as its state
+// indicators (legacyStates, V12), so both compare exactly on the Issue.
 //
 // Golden side, beside V2's rules:
 //
@@ -29,10 +29,11 @@ package configurabletarget_test
 //     requires, and V3 posts it through v3Workflow's on_handoff comment.
 //   - V3 scope, the fix Turn's status label: the legacy coordinator shows
 //     omnigrex:developing on the Issue while a Developer Turn addresses
-//     requested changes. V2 rejects a status label of two Stages (Q19), so
+//     requested changes. V2 rejected a status label of two Stages, so
 //     review_fix has none, and the label changes of omnigrex:developing
-//     after the first review are not compared. F2's template decides how a
-//     fix is presented (open question of the V3 tests).
+//     after the first review are not compared. Since V12 fix round 1
+//     Stages may share a status, and the template presents a fix with
+//     development's omnigrex:developing (template_parity_test.go).
 //
 // Replay side, beside V2's rules:
 //

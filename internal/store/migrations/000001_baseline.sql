@@ -982,15 +982,15 @@ CREATE TABLE public.coordinator_attempts (
     -- The activation the handoff interrupted, and the trigger occurrence a refused budget recorded (phase-two V5 r1).
     handoff_interrupted text,
     handoff_occurrence text,
-    -- The COMPLETED and Human Handoff labels of the settings the Attempt started with (phase-two V5 r1).
-    completed_label text NOT NULL,
-    handoff_label text NOT NULL,
+    -- The Role of each agent Stage's Agent Profile at the Attempt's commit, by Stage name, which
+    -- counts its Human Handoffs by Role (phase-two V13).
+    stage_roles jsonb DEFAULT '{}'::jsonb NOT NULL,
     CONSTRAINT coordinator_attempts_pkey PRIMARY KEY (work_item_id, number),
+    CONSTRAINT coordinator_attempts_stage_roles_check CHECK ((jsonb_typeof(stage_roles) = 'object'::text)),
     CONSTRAINT coordinator_attempts_work_item_fkey FOREIGN KEY (work_item_id) REFERENCES public.coordinator_work_items(id),
     CONSTRAINT coordinator_attempts_definition_fkey FOREIGN KEY (definition_hash) REFERENCES public.coordinator_definition_snapshots(hash),
     CONSTRAINT coordinator_attempts_number_check CHECK ((number > 0)),
     CONSTRAINT coordinator_attempts_source_commit_check CHECK ((source_commit <> ''::text)),
-    CONSTRAINT coordinator_attempts_labels_check CHECK (((completed_label <> ''::text) AND (handoff_label <> ''::text))),
     CONSTRAINT coordinator_attempts_state_check CHECK ((state = ANY (ARRAY['ACTIVE'::text, 'COMPLETED'::text, 'HUMAN_HANDOFF'::text, 'CANCELLED'::text]))),
     CONSTRAINT coordinator_attempts_handoff_check CHECK ((((state = 'HUMAN_HANDOFF'::text) = (handoff_cause IS NOT NULL)) AND ((handoff_cause IS NULL) = (handoff_activation_id IS NULL)) AND ((handoff_cause IS NULL) = (handoff_detail IS NULL)) AND ((handoff_cause IS NOT NULL) OR ((handoff_event_id IS NULL) AND (handoff_effect_id IS NULL))))),
     CONSTRAINT coordinator_attempts_handoff_stage_check CHECK (((handoff_stage IS NULL) OR ((handoff_stage <> ''::text) AND (handoff_cause = 'LIMIT_EXHAUSTED'::text)))),
@@ -1157,6 +1157,8 @@ CREATE TABLE public.coordinator_effects (
     last_error text,
     finished_at timestamp with time zone,
     ignore_failure boolean DEFAULT false NOT NULL,
+    -- When the effect was queued, from which a due effect without a retry time is pending (phase-two V13).
+    queued_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     CONSTRAINT coordinator_effects_pkey PRIMARY KEY (work_item_id, "position"),
     CONSTRAINT coordinator_effects_id_key UNIQUE (work_item_id, id),
     CONSTRAINT coordinator_effects_attempt_fkey FOREIGN KEY (work_item_id, attempt_number) REFERENCES public.coordinator_attempts(work_item_id, number),

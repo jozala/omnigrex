@@ -63,6 +63,10 @@ const (
 	// whose development and review Stages may each wait for a human answer
 	// (Q13, Q18).
 	piGateClarificationDefinition = `version: 1
+states:
+  completed: {github_label: omnigrex:completed}
+  human_handoff: {github_label: omnigrex:human-handoff}
+  waiting_for_input: {github_label: omnigrex:waiting-for-input}
 stages:
   development:
     profile: developer

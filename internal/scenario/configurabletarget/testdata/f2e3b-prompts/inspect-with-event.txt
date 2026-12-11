@@ -2,8 +2,8 @@ Work on Stage inspect of Workflow x for Issue #1 of acme/widgets.
 
 Inputs:
 - Issue #1: read it with get_issue.
-- Change Proposal: Pull Request #2 at head 66587e47ab978ac8e284c35d276d4d6f542610f7.
-- Event build.done from Stage build at head 66587e47ab978ac8e284c35d276d4d6f542610f7, after outcome built with the summary "Added the greeting.".
+- Change Proposal: Pull Request #2 at head 056ecc0711e94ea553c1b4f25517914c9ee36285.
+- Event build.done from Stage build at head 056ecc0711e94ea553c1b4f25517914c9ee36285, after outcome built with the summary "Added the greeting.".
 
 When the Stage is done, call complete_stage with one of these outcomes:
 - accepted (review_approved)

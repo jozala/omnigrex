@@ -200,9 +200,10 @@ func TestDurableObservationFailureOmitsGaugesAndRecovers(t *testing.T) {
 		if !failed && (pending["execution"] != 3 || pending["webhooks"] != 4) {
 			t.Fatalf("pending counts lost: %v", pending)
 		}
-		// One active-Turn gauge, four pending categories with count and
-		// age, and the two unresolved-mutation gauges.
-		if failed && gauges != 0 || !failed && gauges != 11 {
+		// One active-Turn gauge, six pending categories with count and
+		// age, the two unresolved-mutation gauges, and the four Attempt
+		// states of the coordinator (V13).
+		if failed && gauges != 0 || !failed && gauges != 19 {
 			t.Fatalf("gauges=%d after failure=%v", gauges, failed)
 		}
 	}
@@ -229,6 +230,7 @@ func TestApplicationMetricSeriesBudgetAndAttributeAllowlist(t *testing.T) {
 			recordOperation(context.Background(), name, outcome, time.Second)
 		}
 	}
+	v13RecordEveryCoordinatorSeries(context.Background())
 	recordOperation(context.Background(), OperationName("unbounded-name"), Success, time.Second)
 	recordOperation(context.Background(), AgentTurnExecute, Outcome("unbounded-outcome"), time.Second)
 	// Even attributes accidentally supplied by an application caller are dropped.
@@ -239,7 +241,7 @@ func TestApplicationMetricSeriesBudgetAndAttributeAllowlist(t *testing.T) {
 		t.Fatal(err)
 	}
 	series := 0
-	operations, categories := map[string]bool{}, map[string]bool{}
+	operations, categories, states := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, scope := range data.ScopeMetrics {
 		for _, instrument := range scope.Metrics {
 			if instrument.Name == "omnigrex.workflow.count" {
@@ -251,6 +253,9 @@ func TestApplicationMetricSeriesBudgetAndAttributeAllowlist(t *testing.T) {
 				for _, point := range value.DataPoints {
 					if category, ok := point.Attributes.Value("queue_category"); ok {
 						categories[category.AsString()] = true
+					}
+					if state, ok := point.Attributes.Value("state"); ok {
+						states[state.AsString()] = true
 					}
 				}
 			case metricdata.Gauge[float64]:
@@ -273,24 +278,34 @@ func TestApplicationMetricSeriesBudgetAndAttributeAllowlist(t *testing.T) {
 		}
 	}
 	// The legacy coordinator's operations and queues are gone: no source
-	// emits them, so they would only export constant zeros.
+	// emits them, so they would only export constant zeros. The
+	// configurable coordinator's operations and queues replace them (V13).
 	wantOperations := map[string]bool{
 		"agent_turn.execute": true, "runtime_process.launch": true, "mcp.tool.execute": true,
 		"webhook.process": true, "mutation.recover": true, "runtime_process.cleanup": true,
+		"coordinator.submit_turn": true, "coordinator.consume_result": true, "coordinator.process_effect": true,
 	}
 	if !maps.Equal(operations, wantOperations) {
 		t.Fatalf("exported operations = %v, want %v", operations, wantOperations)
 	}
-	wantCategories := map[string]bool{"execution": true, "runtime_cleanup": true, "mutation_recovery": true, "webhooks": true}
+	wantCategories := map[string]bool{
+		"execution": true, "runtime_cleanup": true, "mutation_recovery": true, "webhooks": true,
+		"coordinator_results": true, "coordinator_effects": true,
+	}
 	if !maps.Equal(categories, wantCategories) {
 		t.Fatalf("exported queue categories = %v, want %v", categories, wantCategories)
 	}
-	// Classic translation: 6 operation histograms x (10 finite buckets +
-	// infinity bucket + sum + count) = 78, 6 operations x 5 outcomes = 30
-	// attempts, 11 gauges (1 active Turns, 4 pending categories x count and
-	// age, 2 unresolved mutations), and 1 observation failure counter.
-	if series != 120 {
-		t.Fatalf("application series=%d, want 120 before backend metadata", series)
+	if !maps.Equal(states, map[string]bool{"ACTIVE": true, "COMPLETED": true, "HUMAN_HANDOFF": true, "CANCELLED": true}) {
+		t.Fatalf("exported Attempt states = %v, want the coordinator's four", states)
+	}
+	// Classic translation: 9 operation histograms x (10 finite buckets +
+	// infinity bucket + sum + count) = 117, 9 operations x 5 outcomes = 45
+	// attempts, 19 gauges (1 active Turns, 6 pending categories x count and
+	// age, 2 unresolved mutations, 4 Attempt states), 11 Human Handoff
+	// causes x 5 roles = 55 Handoff counters, and 1 observation failure
+	// counter.
+	if series != 237 {
+		t.Fatalf("application series=%d, want 237 before backend metadata", series)
 	}
 }
 

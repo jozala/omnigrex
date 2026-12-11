@@ -8,9 +8,8 @@
 #
 # Adding the label omnigrex:workflow:development to an Issue starts it. The
 # Stages run the Agent Profiles named developer and reviewer of
-# .omnigrex/team/. Copy this file together with .omnigrex/github.yaml, which
-# names the legacy labels; docs/repository-owners/development-workflow.md
-# explains how to adopt and change it.
+# .omnigrex/team/. docs/repository-owners/development-workflow.md explains
+# how to adopt and change it.
 #
 #   development --proposal.published--> ci --ci.passed--> review --approved--> COMPLETED
 #                                       | ^                 |
@@ -18,37 +17,35 @@
 #                                       v |                 v
 #                                     ci_fix          review_fix --fix.published--> ci
 #
-# omnigrex:developing shows that a Developer Stage is working. A status label
-# belongs to one Stage only, so the three Developer Stages add it in on_start
-# and remove it on every way out: in the actions of their published outcomes,
-# in on_handoff below for every Human Handoff (blocked, an exhausted budget, a
-# failed action, a Turn without an outcome, a CI gate that could not decide),
-# and in on_cancel below when closing the Issue stops the Attempt. While a
-# Stage waits for an answer to its question, the label stays.
+# The states and the active Stage show on the Issue through the legacy
+# labels, which Omnigrex keeps there while each state lasts: it adds a label
+# that someone removed and removes one that the state no longer has. The
+# three Developer Stages share the status omnigrex:developing, which stays
+# while a Stage waits for an answer to its question.
 version: 1
 
+states:
+  completed: {github_label: omnigrex:pr-ready}
+  human_handoff: {github_label: omnigrex:needs-human}
+  waiting_for_input: {github_label: omnigrex:waiting-for-input}
+
 on_handoff:
-  - github_label_remove: omnigrex:developing
   - github_comment: >-
       Omnigrex stopped working on this Issue and needs a human.
       Resolve the cause, then add the label omnigrex:run to resume.
-on_cancel:
-  - github_label_remove: omnigrex:developing
 
 stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
     inputs: [issue]
+    status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: workflow.started
-    on_start:
-      - github_label_add: omnigrex:developing
     outcomes:
       published:
         kind: change_proposal_published
         actions:
-          - github_label_remove: omnigrex:developing
           - omnigrex_event: proposal.published
       needs_input:
         kind: needs_human_input
@@ -59,7 +56,7 @@ stages:
   # base branch, or every observed check when none is required.
   ci:
     kind: github_checks
-    status_label: omnigrex:waiting-for-ci
+    status: {github_label: omnigrex:waiting-for-ci}
     checks: required
     deadline: 60m
     triggers:
@@ -85,16 +82,14 @@ stages:
     instructions: Make the failing checks pass on the Change Proposal.
     inputs: [issue, change_proposal, event]
     # Three repairs per Attempt; the fourth CI failure hands off.
+    status: {github_label: omnigrex:developing}
     max_activations_per_attempt: 3
     triggers:
       - omnigrex_event: ci.failed
-    on_start:
-      - github_label_add: omnigrex:developing
     outcomes:
       published:
         kind: change_proposal_published
         actions:
-          - github_label_remove: omnigrex:developing
           - omnigrex_event: fix.published
       needs_input:
         kind: needs_human_input
@@ -105,7 +100,7 @@ stages:
     profile: reviewer
     instructions: Review the Change Proposal; approve it or request changes.
     inputs: [issue, change_proposal, event]
-    status_label: omnigrex:reviewing
+    status: {github_label: omnigrex:reviewing}
     max_activations_per_attempt: 3
     triggers:
       - omnigrex_event: ci.passed
@@ -127,16 +122,14 @@ stages:
     instructions: Address the requested changes on the Change Proposal.
     inputs: [issue, change_proposal, event]
     # Two fixes per Attempt: the third changes-requested review hands off.
+    status: {github_label: omnigrex:developing}
     max_activations_per_attempt: 2
     triggers:
       - omnigrex_event: review.changes_requested
-    on_start:
-      - github_label_add: omnigrex:developing
     outcomes:
       published:
         kind: change_proposal_published
         actions:
-          - github_label_remove: omnigrex:developing
           - omnigrex_event: fix.published
       needs_input:
         kind: needs_human_input

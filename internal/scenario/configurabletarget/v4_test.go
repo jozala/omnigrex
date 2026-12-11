@@ -59,15 +59,14 @@ const (
 	// the legacy coordinator repairs CI three times; both fixes re-trigger
 	// ci. ci shows the legacy wait label omnigrex:waiting-for-ci. Without a
 	// timed_out outcome, the deadline hands off (CHECKS_TIMED_OUT).
-	v4Workflow = `version: 1
-on_handoff:
+	v4Workflow = "version: 1\n" + formerDefaultStates + `on_handoff:
   - github_comment: A human needs to take over.
 stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
     inputs: [issue]
-    status_label: omnigrex:developing
+    status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -77,7 +76,7 @@ stages:
           - omnigrex_event: proposal.published
   ci:
     kind: github_checks
-    status_label: omnigrex:waiting-for-ci
+    status: {github_label: omnigrex:waiting-for-ci}
     checks:
       - name: ci
     deadline: 60m
@@ -107,7 +106,7 @@ stages:
     profile: reviewer
     instructions: Review the Change Proposal; approve it or request changes.
     inputs: [issue, change_proposal, event]
-    status_label: omnigrex:reviewing
+    status: {github_label: omnigrex:reviewing}
     max_activations_per_attempt: 3
     triggers:
       - omnigrex_event: ci.passed
@@ -143,8 +142,7 @@ var v4Setup = baseline.Setup{
 	Files: map[string]string{
 		".omnigrex/team/developer.md": developerProfile,
 		".omnigrex/team/reviewer.md":  reviewerProfile,
-		".omnigrex/workflows/x.yaml":  v4Workflow,
-		settingsFile:                  v3Settings,
+		".omnigrex/workflows/x.yaml":  withStates(v4Workflow, legacyStates),
 	},
 }
 

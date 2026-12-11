@@ -38,9 +38,6 @@ type Set struct {
 	commitSHA   string
 	definitions map[string]Definition
 	profiles    map[agentprofile.Name]agentprofile.Profile
-	// configuration is the provider's configuration of the repository at
-	// the commit (Provider.Configure).
-	configuration any
 }
 
 // Load resolves the default branch once and reads every Definition and Agent
@@ -51,8 +48,10 @@ type Set struct {
 // Profile's Role may not declare one of its outcome kinds, which could
 // never complete fails the whole load with ErrInvalidDefinition: no
 // Definition of the commit is usable then (Q7, Q18, Q19, Q33).
-// Other failures are reads that a later attempt may get past. A Set that
-// starts an Attempt is configured too (Configured).
+// Other failures are reads that a later attempt may get past. Load is the
+// validation of the repository configuration that binding and omnigrex
+// doctor share: the providers' rules of a Definition, such as the GitHub
+// provider's label and indicator rules, are part of Parse (RegisterRule).
 func (loader *Loader) Load(ctx context.Context, content Content) (Set, error) {
 	if loader == nil || content == nil {
 		return Set{}, ErrMissingSource
@@ -119,29 +118,6 @@ func (loader *Loader) Load(ctx context.Context, content Content) (Set, error) {
 	return set, nil
 }
 
-// Configured returns set with the provider's configuration of the
-// repository at the Set's commit (Provider.Configure), which a Set needs to
-// start an Attempt. Load and Configured together are the validation of the
-// repository configuration that binding and omnigrex doctor share; the
-// configuration is read only once a Workflow is about to start, as the
-// settings were read before the provider boundary. A configuration that is
-// invalid there is a *ConfigurationError, which fails like an invalid load.
-func (loader *Loader) Configured(ctx context.Context, content Content, set Set) (Set, error) {
-	if loader.provider.Configure == nil {
-		return set, nil
-	}
-	configuration, err := loader.provider.Configure(ctx, content, set)
-	if err != nil {
-		return Set{}, err
-	}
-	set.configuration = configuration
-	return set, nil
-}
-
-// Configuration is the provider's configuration of the repository at the
-// Set's commit (Configured), or nil for a Set that was not configured.
-func (set Set) Configuration() any { return set.configuration }
-
 // CommitSHA is the default-branch commit the Set was loaded from.
 func (set Set) CommitSHA() string { return set.commitSHA }
 
@@ -158,12 +134,4 @@ func (set Set) Definition(name string) (Definition, bool) {
 func (set Set) Profile(name string) (agentprofile.Profile, bool) {
 	profile, found := set.profiles[agentprofile.Name(name)]
 	return profile, found
-}
-
-// PresentationLabels are the labels that present an Attempt that starts on
-// a configured Set as COMPLETED and in Human Handoff
-// (Provider.PresentationLabels), which the coordinator requires of its
-// provider.
-func (loader *Loader) PresentationLabels(set Set) (completed, handoff string, err error) {
-	return loader.provider.PresentationLabels(set)
 }

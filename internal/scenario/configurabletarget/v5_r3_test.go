@@ -390,8 +390,7 @@ func branchPushes(run *scenario.Run, branch string) []map[string]string {
 // proposal.published and emits it again, so its second activation is
 // refused by its budget on the event path, while notes, requested during
 // polish, is queued.
-const v5RefusedPolish = `version: 1
-on_handoff:
+const v5RefusedPolish = "version: 1\n" + formerDefaultStates + `on_handoff:
   - github_comment: A human needs to take over.
 stages:
   development:

@@ -11,7 +11,6 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
-	"github.com/jozala/omnigrex/internal/provider/github/githubsettings"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
@@ -112,7 +111,7 @@ type labelNames []string
 
 // find returns the name in names of the label that label names.
 func (names labelNames) find(label string) (string, bool) {
-	index := slices.IndexFunc(names, func(name string) bool { return githubsettings.SameLabel(name, label) })
+	index := slices.IndexFunc(names, func(name string) bool { return sameLabel(name, label) })
 	if index < 0 {
 		return "", false
 	}

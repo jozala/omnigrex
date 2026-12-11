@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"testing"
 	"time"
@@ -276,7 +277,44 @@ VALUES (gen_random_uuid(), 'issues', 'reopened', 1, 30001, 30001, '{}'::bytea, '
        (gen_random_uuid(), 'push', '', 1, 30003, 30003, '{}'::bytea, 'PENDING', 1, clock_timestamp() + interval '1 hour')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `ANALYZE jobs; ANALYZE tool_invocations; ANALYZE webhook_deliveries`); err != nil {
+	// V13 r1 (correctness nit 5): 20,000 retained closed configurable
+	// coordinator Work Items, each with a handed-off Attempt and a completed
+	// one, an ended activation of each, and three finished effects of each,
+	// one of the handed-off Attempt FAILED, surround one active Work Item
+	// with a due effect and an effect queued behind it.
+	if _, err := pool.Exec(ctx, `
+INSERT INTO coordinator_definition_snapshots (hash, canonical) VALUES (encode(sha256('{}'::bytea), 'hex'), '{}'::bytea);
+INSERT INTO coordinator_work_items (id, subject, workflow, revision, closed)
+SELECT 'retained-' || item, '{}'::jsonb, 'retained', 3, true FROM generate_series(1, 20000) item;
+INSERT INTO coordinator_attempts (work_item_id, number, definition_hash, source_commit, state,
+    handoff_cause, handoff_activation_id, handoff_detail)
+SELECT 'retained-' || item, attempt, encode(sha256('{}'::bytea), 'hex'), 'retained-commit',
+       CASE attempt WHEN 1 THEN 'HUMAN_HANDOFF' ELSE 'COMPLETED' END,
+       CASE attempt WHEN 1 THEN 'NO_OUTCOME' END,
+       CASE attempt WHEN 1 THEN 'retained-' || item || '.1.1' END,
+       CASE attempt WHEN 1 THEN 'retained' END
+FROM generate_series(1, 20000) item CROSS JOIN generate_series(1, 2) attempt;
+INSERT INTO coordinator_activations (work_item_id, attempt_number, "position", id, stage, trigger, state)
+SELECT 'retained-' || item, attempt, 0, 'retained-' || item || '.' || attempt || '.1', 'development', 'workflow.started', 'ENDED'
+FROM generate_series(1, 20000) item CROSS JOIN generate_series(1, 2) attempt;
+INSERT INTO coordinator_effects (work_item_id, "position", id, attempt_number, activation_id, kind, value, state, tries, finished_at)
+SELECT 'retained-' || item, (attempt - 1) * 3 + effect - 1, 'retained-' || item || '.' || attempt || '.' || effect, attempt,
+       'retained-' || item || '.' || attempt || '.1', 'github_label_add', 'retained',
+       CASE WHEN attempt = 1 AND effect = 3 THEN 'FAILED' ELSE 'DONE' END, 1, clock_timestamp()
+FROM generate_series(1, 20000) item CROSS JOIN generate_series(1, 2) attempt CROSS JOIN generate_series(1, 3) effect;
+INSERT INTO coordinator_work_items (id, subject, workflow, revision) VALUES ('live', '{}'::jsonb, 'retained', 1);
+INSERT INTO coordinator_attempts (work_item_id, number, definition_hash, source_commit, state)
+VALUES ('live', 1, encode(sha256('{}'::bytea), 'hex'), 'retained-commit', 'ACTIVE');
+INSERT INTO coordinator_activations (work_item_id, attempt_number, "position", id, stage, trigger, state)
+VALUES ('live', 1, 0, 'live.1.1', 'development', 'workflow.started', 'ACTIVE');
+INSERT INTO coordinator_effects (work_item_id, "position", id, attempt_number, activation_id, kind, value, state, tries, finished_at)
+VALUES ('live', 0, 'live.1', 1, 'live.1.1', 'github_label_add', 'live', 'DONE', 1, clock_timestamp()),
+       ('live', 1, 'live.2', 1, 'live.1.1', 'github_label_add', 'live', 'PENDING', 0, NULL),
+       ('live', 2, 'live.3', 1, 'live.1.1', 'github_comment', 'live', 'PENDING', 0, NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `ANALYZE jobs; ANALYZE tool_invocations; ANALYZE webhook_deliveries;
+ANALYZE coordinator_work_items; ANALYZE coordinator_attempts; ANALYZE coordinator_activations; ANALYZE coordinator_effects`); err != nil {
 		t.Fatal(err)
 	}
 	state, err := databases[0].ObserveDurableState(ctx)
@@ -285,6 +323,12 @@ VALUES (gen_random_uuid(), 'issues', 'reopened', 1, 30001, 30001, '{}'::bytea, '
 	}
 	if state.Pending["webhooks"].Count != 2 {
 		t.Fatalf("due webhook count: %+v", state.Pending)
+	}
+	if state.Pending["coordinator_effects"].Count != 1 {
+		t.Fatalf("due coordinator effect count: %+v", state.Pending)
+	}
+	if want := map[string]int64{"COMPLETED": 20000, "ACTIVE": 1}; !maps.Equal(state.Attempts, want) {
+		t.Fatalf("latest Attempts by state = %v, want %v", state.Attempts, want)
 	}
 	query, err := os.ReadFile("observations.sql")
 	if err != nil {
@@ -296,5 +340,5 @@ VALUES (gen_random_uuid(), 'issues', 'reopened', 1, 30001, 30001, '{}'::bytea, '
 	if err := pool.QueryRow(bounded, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+string(query)).Scan(&plan); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("aggregate plan with 20,000 retained rows in each history table: %s", plan)
+	t.Logf("aggregate plan with 20,000 retained rows in each history table and 20,000 retained closed Work Items: %s", plan)
 }

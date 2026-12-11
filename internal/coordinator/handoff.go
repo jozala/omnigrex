@@ -103,7 +103,8 @@ func bounded(text string, limit int) string {
 // logChange reports what the change from before to after did that its
 // state records durably: the activations its events' refusals refused, the
 // queued activations it dropped, the Attempts it started after the first,
-// and the Attempts it moved to Human Handoff.
+// and the Attempts it moved to Human Handoff, which it also counts. Its
+// callers call it once the write of after succeeded, and only then.
 func (coordinator *Coordinator) logChange(ctx context.Context, before, after repository.WorkItem) {
 	for _, event := range after.Events[len(before.Events):] {
 		if event.Refusal != "" {
@@ -131,5 +132,6 @@ func (coordinator *Coordinator) logChange(ctx context.Context, before, after rep
 		coordinator.config.Logger.WarnContext(ctx, "a Work Item moved to Human Handoff; no Stage runs until a human resumes it",
 			"work_item", after.ID, "attempt", attempt.Number, "cause", string(handoff.Cause), "activation", handoff.Activation,
 			"event", handoff.Event, "effect", handoff.Effect, "detail", handoff.Detail)
+		coordinator.recordHandoff(ctx, attempt)
 	}
 }

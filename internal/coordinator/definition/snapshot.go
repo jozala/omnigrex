@@ -60,8 +60,8 @@ func (definition Definition) canonical() ([]byte, error) {
 		if len(stage.onStart) != 0 {
 			members["on_start"] = encodeActions(stage.onStart)
 		}
-		if stage.statusLabel != "" {
-			members["status_label"] = stage.statusLabel
+		if stage.status.declared() {
+			members[memberStatus] = stage.status.encode()
 		}
 		if stageKinds[stage.kind].budgeted {
 			members["max_activations_per_attempt"] = stage.maxActivations
@@ -77,6 +77,13 @@ func (definition Definition) canonical() ([]byte, error) {
 	}
 	if len(definition.onCancel) != 0 {
 		document["on_cancel"] = encodeActions(definition.onCancel)
+	}
+	if len(definition.states) != 0 {
+		states := map[string]any{}
+		for state, indicator := range definition.states {
+			states[state] = indicator.encode()
+		}
+		document[memberStates] = states
 	}
 	encoded, err := json.Marshal(document)
 	if err != nil {

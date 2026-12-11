@@ -186,16 +186,21 @@ func (coordinator *Coordinator) drain(ctx context.Context, workItem string) erro
 }
 
 // runNextEffect claims the Work Item's next effect if it is due, runs it,
-// and records its result. ran reports whether it claimed one.
+// and records its result. ran reports whether it claimed one. The run of a
+// claimed effect is one coordinator.process_effect operation, which ends
+// with the failure of its try.
 func (coordinator *Coordinator) runNextEffect(ctx context.Context, workItem string) (bool, error) {
 	item, effect, claimed, err := coordinator.claimEffect(ctx, workItem)
 	if err != nil || !claimed {
 		return false, err
 	}
+	ctx, finish := coordinator.startOperation(ctx, operationProcessEffect)
 	failure := coordinator.tryClaimed(ctx, effect.ID, effect.ClaimedUntil, func(ctx context.Context) error {
 		return coordinator.runEffect(ctx, item, effect)
 	})
-	if err := coordinator.finishEffect(ctx, workItem, effect, failure); err != nil {
+	err = coordinator.finishEffect(ctx, workItem, effect, failure)
+	finish(errors.Join(failure, err))
+	if err != nil {
 		return false, err
 	}
 	return true, nil
@@ -343,11 +348,14 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 	if effect.Kind != effectSubmitTurn {
 		return coordinator.act(ctx, "", integration.WorkItemReference{ID: item.ID, Subject: item.Subject}, effect.ID, effect.Kind, effect.Value)
 	}
+	// The submission is one coordinator.submit_turn operation.
+	ctx, finish := coordinator.startOperation(ctx, operationSubmitTurn)
 	reads, err := coordinator.reads(ctx, "", referenceOf(item))
-	if err != nil {
-		return err
+	if err == nil {
+		err = coordinator.submit(ctx, reads, item, effect)
 	}
-	return coordinator.submit(ctx, reads, item, effect)
+	finish(err)
+	return err
 }
 
 // stopTurn requests the cancellation of the unfinished Turn of an activation

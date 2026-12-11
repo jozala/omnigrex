@@ -7,9 +7,16 @@ The application uses OpenTelemetry and OTLP/HTTP; backend-specific configuration
 Logs remain JSON on stdout and use the existing Docker collection route.
 
 Operation instrumentation scope is `github.com/jozala/omnigrex/operations`.
-Fixed operation names are `agent_turn.execute`, `runtime_process.launch`, `mcp.tool.execute`, `webhook.process`, `mutation.recover`, and `runtime_process.cleanup`.
-Other operation names, including the removed legacy `agent_turn.prepare` and `agent_turn.reconcile_outcome`, export nothing.
+Fixed operation names are `agent_turn.execute`, `runtime_process.launch`, `mcp.tool.execute`, `webhook.process`, `mutation.recover`, `runtime_process.cleanup`, `coordinator.submit_turn`, `coordinator.consume_result`, and `coordinator.process_effect`.
+Other operation names, including the operations of the legacy coordinator that the [legacy series mapping](#legacy-coordinator-series) lists, export nothing.
 Only claimed/admitted work creates these spans; idle claims, readiness checks, heartbeats, and individual Agent Events do not.
+
+The configurable coordinator reports its operations through a neutral telemetry port of its core, which imports no telemetry provider.
+`coordinator.process_effect` is one run of one claimed effect, whichever worker runs it, the drain after a binding or a consumed result included; a failed try ends with its error, so every try of a retried effect counts.
+`coordinator.submit_turn` is one run of a Turn submission, nested in the `coordinator.process_effect` of its `submit_turn` effect; a submission refused because the Session is still busy is a failure that the effect retries.
+`coordinator.consume_result` is one consumption of one claimed Turn result, up to its acknowledgement; a consumption whose write fails, so that the result is released for a retry, ends with its error.
+An idle poll that claims no result and finds no due effect starts no operation.
+Coordinator operations carry no Workflow, Stage, repository, Issue, or Work Item attribute; use the coordinator's logs, which name the Work Item, for those.
 
 Operation-start and completion logs expose available domain IDs, Role, and Stage without fetching extra state for telemetry.
 Context-aware diagnostics and operation logs include `trace_id` and `span_id` only for valid contexts, including unsampled contexts.
@@ -64,6 +71,7 @@ After eight tries, or at once for a permanent failure such as a missing Issue, a
 
 These are OpenTelemetry instrument names, before backend translation.
 Only the listed attributes are exported; resource metadata is additional.
+Each instrument exports its declared unit, such as `s` or `{attempt}`, which backend translation may turn into a name suffix.
 
 | Instrument | Kind / unit | Attributes | Semantics |
 | --- | --- | --- | --- |
@@ -75,6 +83,15 @@ Only the listed attributes are exported; resource metadata is additional.
 | `omnigrex.operation.attempts` | Counter / attempts | `operation`, `outcome` | Completed observed logical attempts, independent of trace sampling. |
 | `omnigrex.operation.duration` | Histogram / seconds | `operation` | Wall-clock duration including internal retry waits and finalization. |
 | `omnigrex.observation.failures` | Counter / collections | None | One increment per failed durable snapshot or collection-gate timeout. |
+| `omnigrex.coordinator.attempts` | Observable gauge / attempts | `state` | The latest Attempt of each configurable coordinator Work Item by its state: `ACTIVE`, `COMPLETED`, `HUMAN_HANDOFF`, or `CANCELLED`; closed Work Items count, earlier Attempts and Work Items without an Attempt do not. |
+| `omnigrex.coordinator.handoffs` | Counter / handoffs | `cause`, `role` | Human Handoffs the coordinator recorded, counted once each after the write that recorded it is durable. |
+
+The Human Handoff `cause` is one of the causes the coordinator records on the Attempt, listed in the [application contract](#application-contract); the step budget is `STEP_BUDGET_EXHAUSTED`.
+The `role` is the Role bound to the Handoff's Stage: the Stage whose activation budget a `LIMIT_EXHAUSTED` Handoff names, and otherwise the Stage of the activation the Handoff names.
+An Attempt records the Role of each agent Stage's Agent Profile at its commit when it starts, so counting a Handoff reads nothing from GitHub.
+The value is `DEVELOPER`, `REVIEWER`, or `PLANNER`, `none` for a Stage that runs no Turn, such as a `github_checks` Stage, and `unknown` for any other Role.
+A duplicate delivery of a Turn result never counts a Handoff again, a write that failed counts nothing until its retry, and a write whose commit outcome is unknown may lose its count but never counts it twice.
+Workflow and Stage names, repositories, Issues, and Work Items are never metric attributes; the Human Handoff warning log names the Work Item and its activation.
 
 The unresolved-mutation age is not a precise first-UNKNOWN age: the schema does not persist that transition timestamp.
 It includes execution time before ambiguity and does not reset when reconciliation changes `updated_at`.
@@ -94,7 +111,7 @@ Expected domain results, such as an ignored webhook delivery or a Turn's own rep
 
 This release observes the following explicit allowlist, not every internal job kind.
 Participant retention and collection jobs are outside these pending gauges; use their existing diagnostics when investigating those actions.
-The legacy Workflow state gauge and the `preparation`, `corroboration`, `historical_events`, and `label_provisioning` categories were removed with the legacy coordinator and have no replacement.
+The legacy coordinator's categories were removed with it; the [legacy series mapping](#legacy-coordinator-series) names their replacements.
 
 | Category | Source and eligibility | Age origin | Threshold guidance |
 | --- | --- | --- | --- |
@@ -102,12 +119,47 @@ The legacy Workflow state gauge and the `preparation`, `corroboration`, `histori
 | `runtime_cleanup` | Due `AVAILABLE` registered stop jobs for the matching inactive interrupted/reconciling Turn epoch with unsettled recovery. | `available_at` | Stop timeout, cleanup retries, and recovery polling. |
 | `mutation_recovery` | Due `AVAILABLE` registered reconciliation jobs for the matching inactive interrupted/reconciling Turn epoch with unsettled recovery, a recorded runtime stop, and successful stop job. | `available_at` | External-read timeout and recovery retry configuration, accounting for time previously spent awaiting cleanup. |
 | `webhooks` | Due `PENDING` deliveries with remaining attempts. | `retry_at`, falling back to `received_at` | Ingress volume, processing time, and retry backoff. |
+| `coordinator_results` | Due `AVAILABLE` result-ready jobs of the configurable coordinator's result route with remaining attempts: published Turn results awaiting their consumption. | `available_at` | Result consumption polling and its 30-second retry delay after a released consumption. |
+| `coordinator_effects` | Due, unclaimed `PENDING` coordinator effects that the effect worker would run now: the next effect of its Work Item's queue, never one queued behind a `PENDING` effect or behind a `FAILED` effect that blocks its active Attempt, and never a Turn stop while the Turn's submission is claimed. | `not_before`, falling back to `queued_at` | Effect worker polling, GitHub latency, and effect retry backoff, which doubles from one minute. |
 
 Claimed rows are excluded even after lease expiry until existing recovery reclaims them; telemetry never reclaims leases.
 Availability-age timestamps do not persist when a separate domain prerequisite became eligible, so ages can include time spent behind that prerequisite.
 Counts and ages use one database snapshot and one statement timestamp, with negative ages clamped to zero.
 Successful snapshots emit stable zero-valued categories; failed snapshots emit no durable gauges.
-The aggregate query is tested with 20,000 retained rows in each of the job, mutation, and webhook-delivery history tables without a new index; production growth remains subject to the observation deadline.
+The aggregate query is tested with 20,000 retained rows in each of the job, mutation, and webhook-delivery history tables and 20,000 closed coordinator Work Items with their Attempts, activations, and effects, without a new index; production growth remains subject to the observation deadline.
+
+### Legacy coordinator series
+
+The configurable coordinator replaced the legacy coordinator without backward compatibility, so dashboards and alerts built on the legacy series need these replacements.
+
+| Removed series, operation, or category | Replacement | Notes |
+| --- | --- | --- |
+| `omnigrex.workflow.count` | `omnigrex.coordinator.attempts` | Counts the latest Attempt of each Work Item by `state`; a Human Handoff is `HUMAN_HANDOFF`. |
+| `omnigrex.agent_turn.budget_handoffs` | `omnigrex.coordinator.handoffs` | Filter `cause="STEP_BUDGET_EXHAUSTED"`; the counter also counts every other Human Handoff cause. |
+| `agent_turn.prepare` | `coordinator.submit_turn` | The coordinator submits a Turn request; the platform prepares the Turn at launch within `agent_turn.execute`. |
+| `agent_turn.reconcile_outcome` | `coordinator.consume_result` | The coordinator settles a Turn's outcome when it consumes the Turn's result. |
+| `preparation` | `coordinator_effects` | A Turn submission is a `submit_turn` effect of the Work Item's queue. |
+| `historical_events` | none | Webhook deliveries are processed directly from the inbox; their backlog is the `webhooks` category. |
+| `corroboration` | none | The configurable coordinator corroborates nothing in the background. |
+| `label_provisioning` | none | The coordinator provisions no labels in the background; the projection of a Work Item on its Issue is a retried job that logs its exhaustion. |
+
+Every instrument now exports its declared unit; earlier releases exported none.
+A backend that adds unit suffixes when it translates OTLP into Prometheus-style names, as the Prometheus and Mimir OTLP receivers do by default, renames these series, including their `_bucket`, `_sum`, and `_count` series:
+
+| Earlier exported name | Exported name with its unit |
+| --- | --- |
+| `omnigrex_operation_duration` | `omnigrex_operation_duration_seconds` |
+| `omnigrex_work_oldest_pending_age` | `omnigrex_work_oldest_pending_age_seconds` |
+| `omnigrex_mutation_oldest_unresolved_age` | `omnigrex_mutation_oldest_unresolved_age_seconds` |
+| `omnigrex_agent_turn_prompt_duration` | `omnigrex_agent_turn_prompt_duration_seconds` |
+| `omnigrex_tool_duration` | `omnigrex_tool_duration_seconds` |
+| `omnigrex_storage_allocated` | `omnigrex_storage_allocated_bytes` |
+| `omnigrex_storage_filesystem_capacity` | `omnigrex_storage_filesystem_capacity_bytes` |
+| `omnigrex_storage_filesystem_used` | `omnigrex_storage_filesystem_used_bytes` |
+| `omnigrex_storage_filesystem_free` | `omnigrex_storage_filesystem_free_bytes` |
+| `omnigrex_storage_filesystem_available` | `omnigrex_storage_filesystem_available_bytes` |
+
+Annotation units such as `{turn}` or `{inode}`, and the unit `1` of the `omnigrex.agent_turn.budget_utilization` histogram, add no suffix, so the other series keep their names; counters keep their `_total` suffix.
 
 ### Series Budget
 
@@ -116,16 +168,18 @@ For one resource identity and classic histogram translation:
 
 | Component | Maximum series |
 | --- | ---: |
-| 6 operations × 5 outcomes | 30 |
-| 6 histograms × (10 finite buckets + infinity bucket + sum + count) | 78 |
-| 4 pending categories × count and age | 8 |
+| 9 operations × 5 outcomes | 45 |
+| 9 histograms × (10 finite buckets + infinity bucket + sum + count) | 117 |
+| 6 pending categories × count and age | 12 |
 | Active turns and two unresolved-mutation gauges | 3 |
+| 4 Attempt states | 4 |
+| 11 Human Handoff causes × 5 roles | 55 |
 | Observation failures | 1 |
-| **Application subtotal** | **120** |
+| **Application subtotal** | **237** |
 
 The calculation includes all possible outcome combinations even though attempt series appear only after observation.
 Durable categories and the observation-failure counter emit zeros when healthy and empty.
-This baseline originally targeted 200 series including backend metadata; the [step-budget extension](#extended-series-budget) defines the current combined target.
+This baseline originally targeted 200 series including backend metadata, with 120 series before the configurable coordinator's series; the [step-budget extension](#extended-series-budget) defines the current combined target.
 Inspect actual translation, histogram format, and metadata before accepting deployment.
 Resource-label changes, including build versions, can temporarily retain multiple sets of series across upgrades.
 The 60-second interval reduces sample volume, not cardinality.
@@ -139,7 +193,7 @@ Use an authorized deployment agent to perform and record the following work outs
    Configure log-to-trace linking using `trace_id` and trace-to-log lookup scoped to the orchestrator and exact trace ID.
    Confirm no second log-ingestion route and no high-cardinality stream labels.
 2. Discover actual exported names, units, resource labels, histogram translation, and metadata.
-   Create one application health dashboard with active turns, queue count/age, unresolved mutation count/age, operation outcome rates/increases, duration distributions, and domain-ID log/trace links.
+   Create one application health dashboard with active turns, Attempts by state, Human Handoffs by cause and Role, queue count/age, unresolved mutation count/age, operation outcome rates/increases, duration distributions, and domain-ID log/trace links.
    Keep infrastructure panels in the existing infrastructure dashboards.
 3. Configure three alerts with deployment-specific thresholds and sustained observation windows.
    Alert on eligible pending age beyond the category's waiting threshold, unresolved mutations beyond the recovery window adjusted for the conservative age definition, and repeated launch/cleanup/reconciliation failures.
@@ -204,10 +258,10 @@ Abrupt orchestrator death, exporter failure, and uncertain settlement acknowledg
 
 ### Extended series budget
 
-The 120-series subtotal remains the non-budget baseline.
+The 237-series subtotal is the non-budget baseline; it was 120 series before the configurable coordinator's series.
 This extension adds at most 476 classic series per resource: 140 coverage categories (4 Role categories × 7 mode/completeness combinations × 5 terminations), 208 usage series (16 combinations × 13), 52 finite-ceiling series (4 × 13), 72 ratio series (8 × 9), and 4 summary counters.
 The seven coverage combinations are finite/unlimited with complete/partial/unknown usage, plus unknown mode and unknown usage.
-The step-budget subtotal is **596** (120 + 476), within the 750-series target that replaced the earlier 200-series target.
+The step-budget subtotal is **713** (237 + 476); the 750-series target replaced the earlier 200-series target and was itself replaced by the 2050 target below.
 The [prompt/tool/storage extension](#revised-bounded-series-budget) defines the current combined target.
 Termination is deliberately excluded from histogram dimensions; compare ending-category counts and correlated logs rather than individually joining aggregate histogram samples.
 Resource identity churn still multiplies retained backend series.
@@ -308,9 +362,9 @@ VM-root space including `/var/tmp`, host-only Workspace Captures/native log arch
 
 ### Revised bounded series budget
 
-The existing 596 application series remain compatible.
+The existing 713 application series remain compatible.
 This extension adds at most **1238** classic series: 55 authorized layer/tool pairs (24 MCP tools on the `mcp_server` and `mcp_client` layers, `complete_stage` included, and 7 native tools) × (5 counters + 13 histogram series) = 990; two prompt boundaries × 13 = 26; six resources × four statuses = 24; six resources × two usable statuses × 11 allocation histogram series = 132; six filesystem histograms × 11 = 66 (including the live runtime used-byte extension).
-The combined application ceiling is **1834** (596 + 1238), with the existing reviewed **2050 total target** allowing 216 backend metadata series, replacing the preceding 750 target.
+The combined application ceiling is **1951** (713 + 1238), with the existing reviewed **2050 total target** allowing 99 backend metadata series, replacing the preceding 750 target.
 Executable tests enumerate all combinations and exercise SDK view/filter retention; arbitrary labels remain disallowed.
 Resource identity churn and backend translation can multiply retained series and must be inspected during deployment.
 

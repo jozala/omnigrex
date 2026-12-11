@@ -50,6 +50,12 @@ func buildSchema() map[string]any {
 		}, "kind"),
 		"action": actionSchema(),
 	}
+	// Without a registered indicator kind no indicator can be declared, so
+	// the schema has no indicator members, rather than an empty oneOf.
+	indicators := len(Registered().Indicators) != 0
+	if indicators {
+		definitions["indicator"] = indicatorSchema()
+	}
 	var alternatives []any
 	for _, name := range Registered().StageKinds {
 		kind := stageKinds[name]
@@ -61,7 +67,9 @@ func buildSchema() map[string]any {
 			properties["outcomes"] = kind.outcomes()
 		}
 		properties["on_start"] = ActionsSchema("The actions run in order when the Stage's activation starts (Q19).")
-		properties["status_label"] = LabelSchema("The label that shows the Stage on the Issue while its activation is active (Q19).")
+		if indicators {
+			properties[memberStatus] = indicatorReference("The indicator shown while the Stage's activation is active, which no state uses (Q19, Q31).")
+		}
 		if kind.budgeted {
 			properties["max_activations_per_attempt"] = map[string]any{
 				"description": "How many activations of the Stage one Attempt may have pending, active, or ended with an agent-declared outcome (Q11); 1 without it.",
@@ -79,12 +87,16 @@ func buildSchema() map[string]any {
 		alternatives = append(alternatives, map[string]any{"$ref": "#/$defs/stage_" + name})
 	}
 	definitions["stage"] = map[string]any{"oneOf": alternatives}
-	root := ClosedObject(map[string]any{
+	members := map[string]any{
 		"version":    map[string]any{"description": "The Definition format version.", "type": "integer", "const": Version},
 		"stages":     namedObjects("The Stages of the Workflow by name.", "#/$defs/stage"),
 		"on_handoff": ActionsSchema("The actions run in order once whenever an Attempt of the Workflow moves to Human Handoff, whatever its cause (Q12, Q19)."),
 		"on_cancel":  ActionsSchema("The actions run in order once when the closure of the Work Item's Issue cancels an active Attempt of the Workflow (Q12, Q19)."),
-	}, "version", "stages")
+	}
+	if indicators {
+		members[memberStates] = statesSchema()
+	}
+	root := ClosedObject(members, "version", "stages")
 	root["$schema"] = "https://json-schema.org/draft/2020-12/schema"
 	root["title"] = "Omnigrex Workflow Definition, version 1"
 	root["description"] = fmt.Sprintf("One Workflow of %s/<name>%s; the file name is the Workflow name.", Directory, fileExtension)

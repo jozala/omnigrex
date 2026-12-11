@@ -354,8 +354,7 @@ const amendedEarlier = "Actually, use Polish for the greeting."
 // and is followed by a follow_up Stage of the same developer Participant,
 // which ends the Attempt: an input queued for the Developer during
 // development is delivered to follow_up's Turn.
-const amendingChain = `version: 1
-stages:
+const amendingChain = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.

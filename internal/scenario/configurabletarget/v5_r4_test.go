@@ -280,8 +280,7 @@ func TestAReactivatingReviewOnAClosedChangeProposalIsRefused(t *testing.T) {
 // Reviewer Profile, whose Role cannot open a Pull Request, takes no
 // change_proposal, and runs on the label work:triage, also from Human
 // Handoff.
-const v5Triage = `version: 1
-on_handoff:
+const v5Triage = "version: 1\n" + formerDefaultStates + `on_handoff:
   - github_comment: A human needs to take over.
 stages:
   development:

@@ -59,7 +59,7 @@ import (
 // runtime, so the Work Item moves to Human Handoff with cause TURN_FAILED,
 // naming the recovery, never NO_OUTCOME, and the Turn is not retried.
 func TestARecoveredTurnHandsOffTurnFailed(t *testing.T) {
-	withStatusLabel := strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status_label: omnigrex:developing\n", 1)
+	withStatusLabel := strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status: {github_label: omnigrex:developing}\n", 1)
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(withStatusLabel))
 		run.Script(baseline.Developer, scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting requested in the Issue."), scriptedagent.WorkerLost())
@@ -89,8 +89,7 @@ func TestARecoveredTurnHandsOffTurnFailed(t *testing.T) {
 
 // budgetPendingWorkflow's development outcome emits two events, each of
 // which triggers the check Stage, whose budget is the default 1.
-const budgetPendingWorkflow = `version: 1
-stages:
+const budgetPendingWorkflow = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
@@ -185,8 +184,7 @@ func TestAnOnStartEventOverTheBudgetHandsOffBeforeTheTurn(t *testing.T) {
 
 // budgetWhileActiveWorkflow's review Stage, when it starts, emits an event
 // that would activate development again, whose budget of 1 is used.
-const budgetWhileActiveWorkflow = `version: 1
-stages:
+const budgetWhileActiveWorkflow = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
@@ -205,7 +203,7 @@ stages:
     profile: reviewer
     instructions: Review the Change Proposal.
     inputs: [issue, change_proposal]
-    status_label: omnigrex:reviewing
+    status: {github_label: omnigrex:reviewing}
     on_start:
       - omnigrex_event: development.again
     on_limit_exhausted:
@@ -384,8 +382,7 @@ func TestAFailingHookActionDoesNotStopTheNextOne(t *testing.T) {
 // change_proposal input; its evidence is still the Work Item's associated
 // Change Proposal. lgtm is no portable verdict, so the review Turn submits
 // no review of its own.
-const startReviewWorkflow = `version: 1
-stages:
+const startReviewWorkflow = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
@@ -503,7 +500,7 @@ func TestReviewEvidenceOfAnActivationWithoutARevisionIsItsOwn(t *testing.T) {
 // label and for one without; once the Attempt ends, its own projected label
 // is the only one of the two on the Issue.
 func TestTheProjectionManagesTheHandoffAndCompletedLabelsInEveryState(t *testing.T) {
-	withStatusLabel := strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status_label: omnigrex:developing\n", 1)
+	withStatusLabel := strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status: {github_label: omnigrex:developing}\n", 1)
 	for name, tc := range map[string]struct {
 		definition string
 		active     []string

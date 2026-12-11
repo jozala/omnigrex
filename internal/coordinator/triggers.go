@@ -190,6 +190,23 @@ func (coordinator *Coordinator) Concerns(ctx context.Context, trigger integratio
 	return found, err
 }
 
+// Presents implements integration.Core: the indicators that the latest
+// Attempt of the Work Item a presentation trigger concerns shows now, of
+// its own Definition snapshot (Q8, Q31), computed from the core's own
+// records alone, so that the provider reads nothing more for a change of
+// any other label (plan section 3.11).
+func (coordinator *Coordinator) Presents(ctx context.Context, trigger integration.Trigger) ([]definition.Indicator, error) {
+	item, found, err := coordinator.concerned(ctx, trigger)
+	if err != nil || !found || len(item.Attempts) == 0 {
+		return nil, err
+	}
+	latest, err := coordinator.presentedAttempt(ctx, item, len(item.Attempts)-1)
+	if err != nil {
+		return nil, err
+	}
+	return latest.Shown(), nil
+}
+
 // concerned reads the Work Item a human trigger concerns, if it has one.
 func (coordinator *Coordinator) concerned(ctx context.Context, trigger integration.Trigger) (repository.WorkItem, bool, error) {
 	event, err := humanOf(trigger)
@@ -569,8 +586,8 @@ func (coordinator *Coordinator) queueHead(ctx context.Context, item repository.W
 // trigger, or a reactivating trigger. A stage of "" is the Stage of
 // workflow.started, at which a restart without a Human Handoff begins
 // (V7 r2 M6). It binds the snapshot of the default branch's Definition of
-// the Work Item's Workflow and the provider's configuration at that time
-// (Q8, decision 7 of the V5 tests), and emits no workflow.started: its one
+// the Work Item's Workflow at that time, whose indicators then present
+// the Work Item (Q8, decision 7 of the V5 tests), and emits no workflow.started: its one
 // activation of the Stage starts at once, with a fresh budget (Q11), on the
 // Change Proposal that the Work Item's earlier work opened, which it adopts
 // when no outcome verified it yet. Its first effects release the Work
@@ -617,17 +634,6 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 			Reason: fmt.Sprintf("the Workflow `%s` of the default branch at %s has no Stage `%s`.", item.Workflow, set.CommitSHA(), stageName),
 		})
 	}
-	set, err := coordinator.definitions.Configured(ctx, reads, set)
-	if errors.Is(err, definition.ErrInvalidDefinition) {
-		return coordinator.refuse(ctx, event, item, integration.Refusal{Reason: definition.LoadFailure(err)})
-	}
-	if err != nil {
-		return ignored, fmt.Errorf("read the repository configuration: %w", err)
-	}
-	completedLabel, handoffLabel, err := coordinator.definitions.PresentationLabels(set)
-	if err != nil {
-		return ignored, err
-	}
 	snapshot, err := loaded.Snapshot(set.CommitSHA())
 	if err != nil {
 		return ignored, err
@@ -673,7 +679,7 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 	next.Dormant = false
 	next.Attempts = append(next.Attempts, repository.Attempt{
 		Number: number, Definition: snapshot.Hash, SourceCommit: snapshot.SourceCommit, State: repository.AttemptActive,
-		CompletedLabel: completedLabel, HandoffLabel: handoffLabel,
+		StageRoles: stageRoles(set, loaded),
 	})
 	trigger := event.trigger()
 	if event.kind == triggerResume && item.Attempts[len(item.Attempts)-1].State == repository.AttemptCompleted {

@@ -2,7 +2,7 @@ package configurabletarget_test
 
 // Phase-two V2 review fix round 2 (R1), written before the fix, on every
 // target: GitHub names a label case-insensitively, as the Definition
-// validator does (githubsettings.SameLabel). A label the Workflow names in
+// validator does. A label the Workflow names in
 // one case is the repository's label of the same name in another case:
 // adding it gives the Issue the repository's label, spelt as the repository
 // spells it (fakegithub models that), so the coordinator matches the
@@ -28,7 +28,7 @@ import (
 // so the Issue shows no Stage status label once the Attempt is COMPLETED
 // (Q19, decision 0069).
 func TestAStatusLabelIsTheRepositorysLabelInAnyCase(t *testing.T) {
-	content := strings.Replace(reviewWorkflow, "    status_label: omnigrex:reviewing\n", "    status_label: Reviewing\n", 1)
+	content := strings.Replace(reviewWorkflow, "    status: {github_label: omnigrex:reviewing}\n", "    status: {github_label: Reviewing}\n", 1)
 	if content == reviewWorkflow {
 		t.Fatal("the fixture changes nothing")
 	}
@@ -101,8 +101,8 @@ func TestLabelActionsMatchTheIssuesLabelsInAnyCase(t *testing.T) {
 	}
 }
 
-// R1 (red): the completed label of the repository's GitHub settings file is
-// matched in any case. The settings file names it Done:Shipped and the
+// R1 (red): the completed label that the Definition declares is matched in
+// any case. The Definition declares it Done:Shipped (V12) and the
 // repository's label is done:shipped, so the COMPLETED projection gives the
 // Issue the repository's label. The response to that addition is lost, so
 // the projection is tried again: it finds done:shipped on the Issue, the
@@ -115,8 +115,7 @@ func TestLabelActionsMatchTheIssuesLabelsInAnyCase(t *testing.T) {
 // projection that finds the label on the Issue.
 func TestTheCompletedLabelMatchesTheIssuesLabelInAnyCase(t *testing.T) {
 	onTargets(t, func(t *testing.T, target newTarget) {
-		files := workflowFile(walkingSkeleton)
-		files[settingsFile] = "version: 1\nlabels:\n  completed: Done:Shipped\n"
+		files := workflowFile(withStates(walkingSkeleton, "states:\n  completed: {github_label: Done:Shipped}\n"))
 		run, maintainer, issue := v2Run(t, target, files)
 		if err := run.GitHub().CreateLabel(maintainer, "done:shipped"); err != nil {
 			t.Fatal(err)

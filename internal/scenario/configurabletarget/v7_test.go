@@ -98,8 +98,7 @@ var (
 		Files: map[string]string{
 			".omnigrex/team/developer.md": developerProfile,
 			".omnigrex/team/reviewer.md":  reviewerProfile,
-			".omnigrex/workflows/x.yaml":  v7BlockedWorkflow,
-			settingsFile:                  v3Settings,
+			".omnigrex/workflows/x.yaml":  withStates(v7BlockedWorkflow, legacyStates),
 		},
 	}
 )
@@ -646,8 +645,7 @@ func TestADoneOutcomeEndsTheAttempt(t *testing.T) {
 // refreshWorkflow is the shape of the default-branch-refresh gate: the
 // development Stage refreshes its context and declares done, whose event
 // activates a follow-up Stage of the same Agent Profile.
-const refreshWorkflow = `version: 1
-stages:
+const refreshWorkflow = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Refresh your view of the repository.

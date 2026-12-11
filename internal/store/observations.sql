@@ -44,6 +44,41 @@ WITH due_jobs AS MATERIALIZED (
     FROM webhook_deliveries delivery
     WHERE delivery.status = 'PENDING' AND delivery.attempt_count < delivery.max_attempts
       AND (delivery.retry_at IS NULL OR delivery.retry_at <= statement_timestamp())
+    UNION ALL
+    -- Published Turn results awaiting the configurable coordinator's
+    -- consumption on its result route (coordinator.ResultRoute), as
+    -- ClaimResult selects them.
+    SELECT 'coordinator_results', job.available_at
+    FROM jobs job
+    WHERE job.queue = 'agent-turn-results' AND job.kind = 'CONSUME_AGENT_TURN_RESULT'
+      AND job.payload->>'route' = 'CONFIGURABLE_COORDINATOR'
+      AND job.status = 'AVAILABLE' AND job.available_at <= statement_timestamp()
+      AND job.attempt_count < job.max_attempts
+    UNION ALL
+    -- The effects the coordinator's effect worker would run now, by the
+    -- rule of DueEffects: the next PENDING effect of its lane, due and
+    -- unclaimed, behind no PENDING effect and no FAILED effect that blocks
+    -- its active Attempt, and no stop of a Turn whose submission is claimed.
+    SELECT 'coordinator_effects', COALESCE(effect.not_before, effect.queued_at)
+    FROM coordinator_effects effect
+    WHERE effect.state = 'PENDING'
+      AND (effect.not_before IS NULL OR effect.not_before <= statement_timestamp())
+      AND (effect.claimed_until IS NULL OR effect.claimed_until <= statement_timestamp())
+      AND NOT EXISTS (
+          SELECT 1 FROM coordinator_effects earlier
+          WHERE earlier.work_item_id = effect.work_item_id AND earlier."position" < effect."position"
+            AND (earlier.kind = 'stop_turn') = (effect.kind = 'stop_turn')
+            AND (earlier.state = 'PENDING' OR earlier.state = 'FAILED' AND earlier.kind <> 'stop_turn' AND NOT earlier.ignore_failure AND EXISTS (
+                SELECT 1 FROM coordinator_attempts attempt
+                WHERE attempt.work_item_id = earlier.work_item_id AND attempt.number = earlier.attempt_number AND attempt.state = 'ACTIVE'
+            ))
+      )
+      AND NOT (effect.kind = 'stop_turn' AND EXISTS (
+          SELECT 1 FROM coordinator_effects submission
+          WHERE submission.work_item_id = effect.work_item_id AND submission.attempt_number = effect.attempt_number
+            AND submission.activation_id = effect.activation_id AND submission.kind = 'submit_turn'
+            AND submission.state = 'PENDING' AND submission.claimed_until > statement_timestamp()
+      ))
 )
 SELECT 'active' AS family, '' AS label, count(*) AS count, 0::double precision AS age FROM agent_turns
 WHERE status IN ('STARTING', 'RUNNING', 'CANCELLING', 'SETTLING', 'RECONCILING')
@@ -56,4 +91,14 @@ UNION ALL
 -- as a conservative upper bound, not updated_at which changes during retries.
 SELECT 'mutation', '', count(*),
        COALESCE(GREATEST(0, extract(epoch FROM statement_timestamp() - min(COALESCE(started_at, admitted_at)))), 0)::double precision
-FROM tool_invocations WHERE kind = 'MUTATION' AND state IN ('UNKNOWN', 'RECONCILING');
+FROM tool_invocations WHERE kind = 'MUTATION' AND state IN ('UNKNOWN', 'RECONCILING')
+UNION ALL
+-- The latest Attempt of each configurable coordinator Work Item, by state.
+-- Both keys descend, so a backward scan of the primary key supplies the order.
+SELECT 'attempt', latest.state, count(*), 0::double precision
+FROM (
+    SELECT DISTINCT ON (attempt.work_item_id) attempt.state
+    FROM coordinator_attempts attempt
+    ORDER BY attempt.work_item_id DESC, attempt.number DESC
+) latest
+GROUP BY latest.state;

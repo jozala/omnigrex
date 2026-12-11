@@ -30,8 +30,9 @@ package definition_test
 //   - Hook labels are labels the Definition names: they follow every label
 //     rule of V2 (no label Omnigrex owns, in any case) and are listed by
 //     Labels().
-//   - The default Human Handoff label omnigrex:human-handoff is a label that
-//     Omnigrex owns (githubsettings.Builtin), like omnigrex:completed.
+//   - V12 removed the default Human Handoff label with the GitHub settings
+//     file (Q31, Q32): a Definition declares its state indicators, whose
+//     rules are v12_indicators_test.go's.
 //   - A label action never names a Stage status label, in any case: status
 //     labels are projected level-based by the coordinator (Q19), so an action
 //     that adds or removes one would fight the projection (V2 r3 nit).
@@ -67,7 +68,6 @@ import (
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
-	"github.com/jozala/omnigrex/internal/provider/github/githubsettings"
 	"github.com/jozala/omnigrex/internal/role"
 )
 
@@ -84,7 +84,7 @@ stages:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
     inputs: [issue]
-    status_label: omnigrex:developing
+    status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -96,7 +96,7 @@ stages:
     profile: reviewer
     instructions: Review the Change Proposal; approve it or request changes.
     inputs: [issue, change_proposal]
-    status_label: omnigrex:reviewing
+    status: {github_label: omnigrex:reviewing}
     max_activations_per_attempt: 3
     triggers:
       - omnigrex_event: proposal.published
@@ -252,34 +252,14 @@ func TestParseRejectsInvalidV3Constructs(t *testing.T) {
 }
 
 // The hooks name labels too: they never name a label that Omnigrex owns, in
-// any case, now including the default Human Handoff label (Q12, Q19).
+// any case (Q12, Q19).
 func TestParseRejectsBuiltinLabelsInHooks(t *testing.T) {
-	for _, label := range append(slices.Clone(builtinLabels), githubsettings.DefaultHumanHandoffLabel, "Omnigrex:Human-Handoff") {
+	for _, label := range builtinLabels {
 		for name, content := range map[string]string{
 			"an on_handoff label addition": v3Replace(t, reviewLoop, "  - github_label_add: work:needs-attention\n", "  - github_label_add: "+label+"\n"),
 			"an on_handoff label removal":  v3Replace(t, reviewLoop, "  - github_label_add: work:needs-attention\n", "  - github_label_remove: "+label+"\n"),
 			"an on_limit_exhausted label addition": v3Replace(t, reviewLoop, "      - github_label_add: work:review-limit\n",
 				"      - github_label_add: "+label+"\n"),
-		} {
-			_, err := definition.Parse(definitionX, []byte(content))
-			wantInvalid(t, name+" "+label, err)
-		}
-	}
-}
-
-// The default Human Handoff label is one that Omnigrex owns, so no Stage
-// status label or label action may name it, in any case (Q12, Q19).
-func TestParseRejectsTheHumanHandoffLabel(t *testing.T) {
-	if !githubsettings.Builtin(githubsettings.DefaultHumanHandoffLabel) || !githubsettings.Builtin("OMNIGREX:HUMAN-HANDOFF") {
-		t.Errorf("Builtin(%s) = false, want the default Human Handoff label reserved like COMPLETED", githubsettings.DefaultHumanHandoffLabel)
-	}
-	for _, label := range []string{githubsettings.DefaultHumanHandoffLabel, "Omnigrex:Human-Handoff"} {
-		for name, content := range map[string]string{
-			"a Stage status label": withLabel(t, "status_label: omnigrex:reviewing", "status_label: "+label),
-			"an outcome label addition": withLabel(t, "          - github_label_remove: work:started\n",
-				"          - github_label_add: "+label+"\n"),
-			"an on_start label removal": withLabel(t, "      - github_label_add: work:started\n",
-				"      - github_label_remove: "+label+"\n"),
 		} {
 			_, err := definition.Parse(definitionX, []byte(content))
 			wantInvalid(t, name+" "+label, err)

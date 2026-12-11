@@ -173,7 +173,7 @@ func waitingWithInput(t *testing.T, binding Binding, repositories repository.Rep
 		t.Fatalf("Create(%s) error = %v", id, err)
 	}
 	turn := binding.Turns(t, repositories, id, "developer")
-	item.Attempts = []repository.Attempt{{Number: 1, Definition: collaborationDefinition().Hash, SourceCommit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", State: repository.AttemptActive, CompletedLabel: "omnigrex:completed", HandoffLabel: "omnigrex:human-handoff", Activations: []repository.Activation{
+	item.Attempts = []repository.Attempt{{Number: 1, Definition: collaborationDefinition().Hash, SourceCommit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", State: repository.AttemptActive, Activations: []repository.Activation{
 		{ID: "activation-1", Stage: "development", Trigger: "workflow.started", State: repository.ActivationActive, Participant: turn.Participant, TurnRequestID: "turn-request-1"},
 	}}}
 	item.Participants = []repository.Participant{{ID: turn.Participant, Profile: "developer", SessionID: "session-developer"}}
