@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,6 +25,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
@@ -156,6 +158,13 @@ type Attempt struct {
 	// the projection manages them without reading the settings again.
 	// They are required and never change.
 	CompletedLabel, HandoffLabel string
+	// StageRoles binds each agent Stage of the Attempt's Definition to the
+	// Role of its Agent Profile at SourceCommit, recorded when the Attempt
+	// starts from the Profiles the start reads anyway, so that a Human
+	// Handoff of the Attempt is counted by Role without reading them again
+	// (plan section 3.15, LL4). A Stage that runs no Turn has no Role. It
+	// never changes.
+	StageRoles map[string]role.ID
 }
 
 // final reports whether the Attempt reached a final state.
@@ -908,6 +917,7 @@ func (item WorkItem) Clone() WorkItem {
 			handoff := *attempt.Handoff
 			attempt.Handoff = &handoff
 		}
+		attempt.StageRoles = maps.Clone(attempt.StageRoles)
 	}
 	item.Participants = slices.Clone(item.Participants)
 	return item
@@ -1015,6 +1025,11 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 		if attempt.CompletedLabel == "" || attempt.HandoffLabel == "" {
 			return invalid("an Attempt records its COMPLETED and Human Handoff labels")
 		}
+		for stage, bound := range attempt.StageRoles {
+			if stage == "" || bound == "" {
+				return invalid("an Attempt binds named Stages to named Roles")
+			}
+		}
 		if attempt.Definition == "" || attempt.SourceCommit == "" || !snapshotStored(attempt.Definition) {
 			return invalid("an Attempt names a stored Definition snapshot and its source commit")
 		}
@@ -1114,6 +1129,9 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 	if after.Definition != before.Definition || after.SourceCommit != before.SourceCommit ||
 		after.CompletedLabel != before.CompletedLabel || after.HandoffLabel != before.HandoffLabel {
 		return invalid("an Attempt never changes its Definition snapshot or its projected labels")
+	}
+	if !maps.Equal(after.StageRoles, before.StageRoles) {
+		return invalid("an Attempt never changes the Roles of its Stages")
 	}
 	if before.final() && after.State != before.State {
 		return invalid("a final Attempt keeps its state")

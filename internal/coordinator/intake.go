@@ -13,6 +13,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/stepbudget"
 )
 
@@ -150,6 +151,8 @@ type attemptStart struct {
 	// labels of the provider's configuration the Attempt starts with (V5
 	// r1).
 	completedLabel, handoffLabel string
+	// stageRoles binds the Workflow's agent Stages to their Roles.
+	stageRoles map[string]role.ID
 }
 
 // begin appends the first Attempt to item, with the activation of the
@@ -160,7 +163,7 @@ func (start attemptStart) begin(item *repository.WorkItem, now time.Time) {
 	activationID := activationIdentity(item.ID, 1, 1)
 	item.Attempts = append(item.Attempts, repository.Attempt{
 		Number: 1, Definition: start.snapshot.Hash, SourceCommit: start.snapshot.SourceCommit, State: repository.AttemptActive,
-		CompletedLabel: start.completedLabel, HandoffLabel: start.handoffLabel,
+		CompletedLabel: start.completedLabel, HandoffLabel: start.handoffLabel, StageRoles: start.stageRoles,
 		Activations: []repository.Activation{{
 			ID: activationID, Stage: start.stage.Name(), Trigger: definition.EventWorkflowStarted, State: repository.ActivationPending,
 			Participant: participant.ID, TurnRequestID: activationID,
@@ -215,7 +218,7 @@ func (coordinator *Coordinator) startAttempt(ctx context.Context, reads integrat
 	}
 	return attemptStart{
 		definition: loaded, snapshot: snapshot, stage: stage, profile: string(profile.Name()), stepBudget: coordinator.config.StepBudget,
-		completedLabel: completedLabel, handoffLabel: handoffLabel,
+		completedLabel: completedLabel, handoffLabel: handoffLabel, stageRoles: stageRoles(set, loaded),
 	}, "", nil
 }
 

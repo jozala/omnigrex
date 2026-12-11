@@ -132,6 +132,6 @@ func (coordinator *Coordinator) logChange(ctx context.Context, before, after rep
 		coordinator.config.Logger.WarnContext(ctx, "a Work Item moved to Human Handoff; no Stage runs until a human resumes it",
 			"work_item", after.ID, "attempt", attempt.Number, "cause", string(handoff.Cause), "activation", handoff.Activation,
 			"event", handoff.Event, "effect", handoff.Effect, "detail", handoff.Detail)
-		coordinator.recordHandoff(ctx, after, attempt)
+		coordinator.recordHandoff(ctx, attempt)
 	}
 }

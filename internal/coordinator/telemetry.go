@@ -4,8 +4,9 @@ import (
 	"context"
 	"slices"
 
-	"github.com/jozala/omnigrex/internal/agentprofile"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	"github.com/jozala/omnigrex/internal/role"
 )
 
 // Telemetry is the coordinator's neutral telemetry port (plan section 3.15,
@@ -19,10 +20,9 @@ type Telemetry interface {
 	// runs in and the function that ends it with its error, nil when it
 	// succeeded. Every started operation ends exactly once.
 	StartOperation(ctx context.Context, name string) (context.Context, func(error))
-	// RecordHandoff records one Human Handoff by its cause and the Role of
-	// its activation's Stage, "none" for an activation that runs no Turn
-	// and "" when the Role cannot be read, once the write that recorded it
-	// is durable.
+	// RecordHandoff records one Human Handoff by its cause and the Role
+	// bound to its Stage, "none" for a Stage that runs no Turn, once the
+	// write that recorded it is durable.
 	RecordHandoff(ctx context.Context, cause, role string)
 }
 
@@ -34,8 +34,8 @@ const (
 	// operationProcessEffect is one run of one claimed effect, whichever
 	// worker runs it.
 	operationProcessEffect = "coordinator.process_effect"
-	// handoffRoleNone is the Role of a Human Handoff whose activation runs
-	// no Turn, such as a github_checks activation.
+	// handoffRoleNone is the Role of a Human Handoff whose Stage runs no
+	// Turn, such as a github_checks Stage.
 	handoffRoleNone = "none"
 )
 
@@ -52,49 +52,46 @@ func (coordinator *Coordinator) startOperation(ctx context.Context, name string)
 // of item recorded. Callers count each Handoff once, when the write that
 // moved its Attempt to Human Handoff succeeded: a failed write or one whose
 // commit outcome is unknown counts nothing, and its retry finds the
-// Handoff recorded and counts nothing more (logChange).
-func (coordinator *Coordinator) recordHandoff(ctx context.Context, item repository.WorkItem, attempt repository.Attempt) {
+// Handoff recorded and counts nothing more (logChange). The count reads
+// nothing: the Attempt recorded its Stages' Roles when it started.
+func (coordinator *Coordinator) recordHandoff(ctx context.Context, attempt repository.Attempt) {
 	if coordinator.config.Telemetry == nil {
 		return
 	}
-	coordinator.config.Telemetry.RecordHandoff(ctx, string(attempt.Handoff.Cause), coordinator.handoffRole(ctx, item, attempt))
+	coordinator.config.Telemetry.RecordHandoff(ctx, string(attempt.Handoff.Cause), handoffRole(attempt))
 }
 
-// handoffRole is the Role of the Stage of the activation that attempt's
-// Handoff names: none for an activation that runs no Turn, which holds no
-// Participant, and otherwise the Role of its Participant's Agent Profile
-// at the Attempt's commit, the Profile the activation's Turns ran with
-// (Q19); "" when it cannot be read.
-func (coordinator *Coordinator) handoffRole(ctx context.Context, item repository.WorkItem, attempt repository.Attempt) string {
-	index := slices.IndexFunc(attempt.Activations, func(activation repository.Activation) bool {
-		return activation.ID == attempt.Handoff.Activation
-	})
-	if index < 0 {
-		return ""
+// handoffRole is the Role bound to the Stage of attempt's Handoff: the
+// Stage whose budget a LIMIT_EXHAUSTED Handoff names, and otherwise the
+// Stage of the activation the Handoff names. A Stage that runs no Turn,
+// such as github_checks, has no bound Role and is none, as is a Handoff
+// that names no Stage.
+func handoffRole(attempt repository.Attempt) string {
+	stage := attempt.Handoff.Stage
+	if stage == "" {
+		if index := slices.IndexFunc(attempt.Activations, func(activation repository.Activation) bool {
+			return activation.ID == attempt.Handoff.Activation
+		}); index >= 0 {
+			stage = attempt.Activations[index].Stage
+		}
 	}
-	activation := attempt.Activations[index]
-	if activation.Participant == "" {
-		return handoffRoleNone
+	if bound, found := attempt.StageRoles[stage]; found {
+		return string(bound)
 	}
-	participant := slices.IndexFunc(item.Participants, func(participant repository.Participant) bool {
-		return participant.ID == activation.Participant
-	})
-	if participant < 0 {
-		return ""
+	return handoffRoleNone
+}
+
+// stageRoles binds each agent Stage of loaded to the Role of its Agent
+// Profile in set, the Profiles of the commit the Attempt starts on, which
+// the Attempt records (repository.Attempt.StageRoles).
+func stageRoles(set definition.Set, loaded definition.Definition) map[string]role.ID {
+	roles := map[string]role.ID{}
+	for _, name := range loaded.StageNames() {
+		// A Stage that runs no Turn binds no Agent Profile, so none is found.
+		stage, _ := loaded.Stage(name)
+		if profile, found := set.Profile(stage.Profile()); found {
+			roles[name] = profile.Role()
+		}
 	}
-	var profiles map[agentprofile.Name]agentprofile.Profile
-	reads, err := coordinator.reads(ctx, "", referenceOf(item))
-	if err == nil {
-		profiles, err = coordinator.profiles.Profiles(ctx, reads, attempt.SourceCommit)
-	}
-	if err != nil {
-		coordinator.config.Logger.WarnContext(ctx, "the Role of a Human Handoff was not read; it is counted as unknown",
-			"work_item", item.ID, "attempt", attempt.Number, "error", err)
-		return ""
-	}
-	profile, found := profiles[agentprofile.Name(item.Participants[participant].Profile)]
-	if !found {
-		return ""
-	}
-	return string(profile.Role())
+	return roles
 }

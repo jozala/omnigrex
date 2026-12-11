@@ -94,10 +94,11 @@ SELECT 'mutation', '', count(*),
 FROM tool_invocations WHERE kind = 'MUTATION' AND state IN ('UNKNOWN', 'RECONCILING')
 UNION ALL
 -- The latest Attempt of each configurable coordinator Work Item, by state.
+-- Both keys descend, so a backward scan of the primary key supplies the order.
 SELECT 'attempt', latest.state, count(*), 0::double precision
 FROM (
     SELECT DISTINCT ON (attempt.work_item_id) attempt.state
     FROM coordinator_attempts attempt
-    ORDER BY attempt.work_item_id, attempt.number DESC
+    ORDER BY attempt.work_item_id DESC, attempt.number DESC
 ) latest
 GROUP BY latest.state;
