@@ -269,18 +269,22 @@ func TestSchemaNamesExactlyTheRegisteredTriggersAndActions(t *testing.T) {
 }
 
 // Each registered kind lives in a file of its own (plan section 6.5), so
-// parallel slices add files instead of editing shared switches.
+// parallel slices add files instead of editing shared switches: a core kind
+// in this package, and a GitHub provider kind in the provider's package
+// (plan section 3.14, Q30).
 func TestEveryRegisteredKindHasItsOwnFile(t *testing.T) {
 	files := map[string][]string{}
-	err := filepath.WalkDir(".", func(path string, entry os.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return err
+	for _, root := range []string{".", "../../provider/github"} {
+		err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			files[strings.TrimSuffix(entry.Name(), ".go")] = append(files[strings.TrimSuffix(entry.Name(), ".go")], path)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-		files[strings.TrimSuffix(entry.Name(), ".go")] = append(files[strings.TrimSuffix(entry.Name(), ".go")], path)
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 	registered := definition.Registered()
 	for registry, names := range map[string][]string{
