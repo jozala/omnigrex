@@ -146,3 +146,5 @@ Do not copy an existing ADR into a second record.
 - [0085: Reactivate from named finished states and restart dormant Work Items with any reactivating trigger](0085-reactivate-from-named-states-and-restart-dormant-work-items.md) - Accepted, 2026-12-10.
 
 - [0086: Hand off between Stages only through Stage outcomes](0086-hand-off-between-stages-only-through-stage-outcomes.md) - Accepted, 2026-12-11; supersedes 0004.
+
+- [0087: Keep the coordinator core behind a neutral provider boundary](0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md) - Accepted, 2026-12-11.
