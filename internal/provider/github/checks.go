@@ -64,7 +64,8 @@ type Evidence struct {
 // Window is the evaluation's time frame: Started, when the evaluation of the
 // current head started, anchors the registration grace, Deadline is the
 // activation's absolute deadline, and Grace is the Stage's registration
-// grace (Grace).
+// grace (Grace); a zero Grace is the default RegistrationGrace, since a
+// Stage's grace is always positive.
 type Window struct {
 	Started, Deadline time.Time
 	Grace             time.Duration
@@ -222,7 +223,11 @@ func Evaluate(selection CheckSelection, evidence Evidence, window Window, now ti
 	if evaluation.Verdict == Failed {
 		return evaluation
 	}
-	graceDone := !now.Before(window.Started.Add(window.Grace))
+	grace := window.Grace
+	if grace == 0 {
+		grace = RegistrationGrace
+	}
+	graceDone := !now.Before(window.Started.Add(grace))
 	if allComplete && (!fallback || graceDone) {
 		return Evaluation{Verdict: Passed, AllSuccessful: allSuccessful}
 	}

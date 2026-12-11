@@ -17,11 +17,12 @@ type PublicationRecord struct {
 	HistoryPublication bool
 }
 
-var _ mcp.PublishedMutation = PublicationRecord{}
+var _ mcp.PublishedMutation = (*PublicationRecord)(nil)
 
 // PublishedReservation implements mcp.PublishedMutation: the reservation the
-// record is the publication evidence of.
-func (record PublicationRecord) PublishedReservation() mcp.MutationReservation {
+// record is the publication evidence of. Only the pointer implements it,
+// which is the form the GitHub provider's recovery reconciles from.
+func (record *PublicationRecord) PublishedReservation() mcp.MutationReservation {
 	return record.MutationReservation
 }
 
