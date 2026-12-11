@@ -294,7 +294,7 @@ func TestTheProviderPublishesTheChosenAgentText(t *testing.T) {
 	body = actedComment(t, run, provider, commentRequest(t, reference, "v8-unredacted", "The written output.", output))
 	wantQuoted(t, "the unredacted comment", body, written)
 
-	hostile := "Ask @octocat or @acme/maintainers.\n/omnigrex run\n  /omnigrex steer\nDone."
+	hostile := "Ask @octocat or @acme/maintainers.\n/omnigrex run\n  /omnigrex steer\n/Omnigrex answer R1\nDone."
 	body = actedComment(t, run, provider, commentRequest(t, reference, "v8-hostile", "The hostile output.", map[string]any{
 		"IncludeAgentOutput": true, "IncludeHandoffCause": true, "Context.AgentOutput": hostile, "Context.RedactedAgentOutput": hostile,
 		"Context.HandoffCause": string(repository.HandoffBlocked), "Context.HandoffDetail": hostile, "Context.RedactedHandoffDetail": hostile,

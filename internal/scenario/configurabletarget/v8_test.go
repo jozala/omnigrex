@@ -228,6 +228,11 @@ func wantNeutral(t *testing.T, what, body string) {
 		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "/omnigrex") {
 			t.Errorf("%s: comment line %q is an /omnigrex command line:\n%s", what, line, body)
 		}
+		// Defence in depth (V8 r1): quoted agent text keeps no /omnigrex
+		// command either, so removing the quote would not form one.
+		if quoted := strings.TrimLeft(strings.TrimSpace(line), "> "); strings.HasPrefix(strings.ToLower(quoted), "/omnigrex") {
+			t.Errorf("%s: quoted comment line %q starts an /omnigrex command, want it escaped:\n%s", what, line, body)
+		}
 	}
 }
 
@@ -450,7 +455,7 @@ func TestEffectFailureCauseOnHandoff(t *testing.T) {
 // quoted text that mentions no user or team and forms no /omnigrex command
 // line, however the agent wrote it.
 func TestPublishedSummaryCannotMentionOrCommand(t *testing.T) {
-	const hostile = "Thanks @octocat and @acme/reviewers for the idea.\n/omnigrex run\n   /omnigrex answer R1 Use English.\n@alice please merge."
+	const hostile = "Thanks @octocat and @acme/reviewers for the idea.\n/omnigrex run\n   /omnigrex answer R1 Use English.\n/OMNIGREX steer\n@alice please merge."
 	t.Run("an outcome's comment", func(t *testing.T) {
 		onTargets(t, func(t *testing.T, target newTarget) {
 			run, maintainer, issue := v2Run(t, target, workflowFile(outputWorkflow))
