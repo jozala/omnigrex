@@ -178,12 +178,31 @@ func storedActivation(item repository.WorkItem, id string) *repository.Activatio
 	return nil
 }
 
-// advance moves the clock forward by total in steps of step, stepping the
-// target after each.
-func advance(run *scenario.Run, total, step time.Duration) {
+// stepBound bounds one boundedStep in wall-clock time. The targets settle a
+// step in milliseconds; a worker that waits in-process for a Job that keeps
+// failing, such as mutation reconciliation polling for a stop that never
+// succeeds, would otherwise hang the suite until the test binary times out.
+const stepBound = 30 * time.Second
+
+// boundedStep steps the target like scenario.Run.Step, but fails the test when
+// the target does not settle within stepBound: a retrying Job must never
+// block the coordinator's other work.
+func boundedStep(t *testing.T, run *scenario.Run) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), stepBound)
+	defer cancel()
+	if err := run.StepOthers(ctx); err != nil {
+		t.Fatalf("the target did not settle within %s, want a retrying Job never to block other work: %v", stepBound, err)
+	}
+}
+
+// advance moves the clock forward by total in steps of step, settling the
+// target after each with boundedStep.
+func advance(t *testing.T, run *scenario.Run, total, step time.Duration) {
+	t.Helper()
 	for elapsed := time.Duration(0); elapsed < total; elapsed += step {
 		run.AdvanceClock(step)
-		run.Step()
+		boundedStep(t, run)
 	}
 }
 
@@ -247,24 +266,24 @@ func TestDeliveryExhaustionSafetyReport(t *testing.T) {
 		failSaves(failingSettlement("development", &mutex, &failures))
 		scriptProposal(run, labelsDuring(run, &during))
 		run.AddLabel(maintainer, issue, bindingLabelX)
-		run.Step()
+		boundedStep(t, run)
 		if count() == 0 {
 			t.Fatal("the consumption of development's result was never tried")
 		}
 
-		advance(run, time.Hour, 5*time.Minute)
+		advance(t, run, time.Hour, 5*time.Minute)
 		if reports := safetyReports(t, run); reports != 1 {
 			t.Errorf("Omnigrex comments after the delivery exhausted = %d, want one safety report", reports)
 		}
 		wantUnchangedAttempt(t, run, read, during, "after the exhaustion")
 
 		exhausted := count()
-		advance(run, 6*time.Hour, 5*time.Minute)
+		advance(t, run, 6*time.Hour, 5*time.Minute)
 		if count() == exhausted {
 			t.Errorf("consumption tries stayed at %d for six hours after the exhaustion, want the delivery retried", exhausted)
 		}
 		window := count()
-		advance(run, time.Hour, 5*time.Minute)
+		advance(t, run, time.Hour, 5*time.Minute)
 		if retries := count() - window; retries < minimumRetriesPerHour || retries > maximumRetriesPerHour {
 			t.Errorf("delivery retries in an hour long after the exhaustion = %d, want %d to %d: backoff up to about 15 minutes", retries, minimumRetriesPerHour, maximumRetriesPerHour)
 		}
@@ -274,7 +293,7 @@ func TestDeliveryExhaustionSafetyReport(t *testing.T) {
 		wantUnchangedAttempt(t, run, read, during, "after hours of retries")
 
 		failSaves(nil)
-		advance(run, 20*time.Minute, 5*time.Minute)
+		advance(t, run, 20*time.Minute, 5*time.Minute)
 		if item := mustRead(t, read); len(item.Attempts) != 1 || item.Attempts[0].State != repository.AttemptCompleted {
 			t.Errorf("Attempts = %+v, want the result consumed and the Attempt COMPLETED within about 15 minutes", item.Attempts)
 		}
@@ -307,7 +326,7 @@ func TestStopJobExhaustionSafetyReport(t *testing.T) {
 			labelsDuring(run, &during),
 			scriptedagent.WorkerLost())
 		run.AddLabel(maintainer, issue, bindingLabelX)
-		run.Step()
+		boundedStep(t, run)
 		run.FailRuntimeStops(true)
 		return run, maintainer, issue, read, during
 	}
@@ -316,8 +335,8 @@ func TestStopJobExhaustionSafetyReport(t *testing.T) {
 			run, _, _, read, during := lost(t, target)
 			// A day is longer than any execution lease of the targets.
 			run.AdvanceClock(24 * time.Hour)
-			run.Step()
-			advance(run, 2*time.Hour, 5*time.Minute)
+			boundedStep(t, run)
+			advance(t, run, 2*time.Hour, 5*time.Minute)
 			if run.RuntimeStopFailures() == 0 {
 				t.Fatal("recovery never tried to stop the lost Turn's Runtime Process")
 			}
@@ -327,12 +346,12 @@ func TestStopJobExhaustionSafetyReport(t *testing.T) {
 			wantUnchangedAttempt(t, run, read, during, "after the exhaustion")
 
 			exhausted := run.RuntimeStopFailures()
-			advance(run, 6*time.Hour, 5*time.Minute)
+			advance(t, run, 6*time.Hour, 5*time.Minute)
 			if run.RuntimeStopFailures() == exhausted {
 				t.Errorf("stop tries stayed at %d for six hours after the exhaustion, want the stop retried", exhausted)
 			}
 			window := run.RuntimeStopFailures()
-			advance(run, time.Hour, 5*time.Minute)
+			advance(t, run, time.Hour, 5*time.Minute)
 			if retries := run.RuntimeStopFailures() - window; retries < minimumRetriesPerHour || retries > maximumRetriesPerHour {
 				t.Errorf("stop retries in an hour long after the exhaustion = %d, want %d to %d: backoff up to about 15 minutes", retries, minimumRetriesPerHour, maximumRetriesPerHour)
 			}
@@ -342,7 +361,7 @@ func TestStopJobExhaustionSafetyReport(t *testing.T) {
 			wantUnchangedAttempt(t, run, read, during, "after hours of retries")
 
 			run.FailRuntimeStops(false)
-			advance(run, 20*time.Minute, 5*time.Minute)
+			advance(t, run, 20*time.Minute, 5*time.Minute)
 			wantHandoff(t, mustRead(t, read), repository.HandoffTurnFailed)
 			if reports := safetyReports(t, run); reports != 1 {
 				t.Errorf("Omnigrex comments after the recovery = %d, want the one safety report", reports)
@@ -353,10 +372,10 @@ func TestStopJobExhaustionSafetyReport(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
 			run, maintainer, issue, read, _ := lost(t, target)
 			run.CloseIssue(maintainer, issue)
-			run.Step()
+			boundedStep(t, run)
 			run.AdvanceClock(24 * time.Hour)
-			run.Step()
-			advance(run, 3*time.Hour, 5*time.Minute)
+			boundedStep(t, run)
+			advance(t, run, 3*time.Hour, 5*time.Minute)
 			if failures := run.RuntimeStopFailures(); failures < 10 {
 				t.Fatalf("stop tries = %d, want the stop Job retried past its exhaustion", failures)
 			}
