@@ -929,16 +929,21 @@ CREATE TABLE public.coordinator_participants (
     session_id text NOT NULL,
     -- The platform collected the Participant's retained state, so a resume gives its Agent Profile a new Participant (phase-two V5).
     retired boolean DEFAULT false NOT NULL,
+    -- The Participant no longer runs its Agent Profile: the Work Item was bound to another Workflow, or the Profile's runtime binding changed (decision 0082, phase-two V11).
+    superseded boolean DEFAULT false NOT NULL,
+    -- The digest of the runtime binding the Participant's first Turn submission bound it to, '' before then (phase-two V11).
+    runtime_binding text DEFAULT ''::text NOT NULL,
     CONSTRAINT coordinator_participants_pkey PRIMARY KEY (work_item_id, "position"),
     CONSTRAINT coordinator_participants_id_key UNIQUE (work_item_id, id),
     CONSTRAINT coordinator_participants_session_key UNIQUE (work_item_id, session_id),
     CONSTRAINT coordinator_participants_work_item_fkey FOREIGN KEY (work_item_id) REFERENCES public.coordinator_work_items(id),
     CONSTRAINT coordinator_participants_position_check CHECK (("position" >= 0)),
-    CONSTRAINT coordinator_participants_identity_check CHECK (((id <> ''::text) AND (profile <> ''::text) AND (session_id <> ''::text)))
+    CONSTRAINT coordinator_participants_identity_check CHECK (((id <> ''::text) AND (profile <> ''::text) AND (session_id <> ''::text))),
+    CONSTRAINT coordinator_participants_runtime_binding_check CHECK (((runtime_binding = ''::text) OR (runtime_binding ~ '^[0-9a-f]{64}$'::text)))
 );
 
--- One Participant per Agent Profile that is not retired (Q22, phase-two V5).
-CREATE UNIQUE INDEX coordinator_participants_profile_idx ON public.coordinator_participants USING btree (work_item_id, profile) WHERE (NOT retired);
+-- One current Participant per Agent Profile: neither retired nor superseded (Q22, phase-two V5 and V11).
+CREATE UNIQUE INDEX coordinator_participants_profile_idx ON public.coordinator_participants USING btree (work_item_id, profile) WHERE ((NOT retired) AND (NOT superseded));
 
 CREATE TABLE public.coordinator_attempts (
     work_item_id text NOT NULL,
@@ -1147,14 +1152,15 @@ CREATE INDEX coordinator_effects_pending_idx ON public.coordinator_effects USING
 
 CREATE TRIGGER coordinator_definition_snapshots_immutable BEFORE DELETE OR UPDATE ON public.coordinator_definition_snapshots FOR EACH ROW EXECUTE FUNCTION public.reject_coordinator_record_change();
 
--- A Participant changes only once, when it retires (phase-two V5).
+-- A Participant changes only when it retires, when it is superseded, and when it records its runtime binding, each once (phase-two V5 and V11).
 CREATE FUNCTION public.reject_coordinator_participant_change() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
-    IF TG_OP = 'DELETE' OR OLD.retired OR NOT NEW.retired
+    IF TG_OP = 'DELETE' OR (OLD.retired AND NOT NEW.retired) OR (OLD.superseded AND NOT NEW.superseded)
+        OR (OLD.runtime_binding <> '' AND NEW.runtime_binding IS DISTINCT FROM OLD.runtime_binding)
         OR (NEW.work_item_id, NEW."position", NEW.id, NEW.profile, NEW.session_id) IS DISTINCT FROM (OLD.work_item_id, OLD."position", OLD.id, OLD.profile, OLD.session_id) THEN
-        RAISE EXCEPTION 'coordinator_participants records change only once, when they retire';
+        RAISE EXCEPTION 'coordinator_participants records change only when they retire, are superseded, or record their runtime binding, each once';
     END IF;
     RETURN NEW;
 END;

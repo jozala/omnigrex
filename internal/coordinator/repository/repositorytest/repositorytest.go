@@ -611,6 +611,7 @@ func runWorkItemInvariants(t *testing.T, binding Binding) {
 	}
 	runFencedSaves(t, binding)
 	runRebinding(t, binding)
+	runParticipantBindings(t, binding)
 	// The positive counterparts: a new Attempt may start after a completed
 	// one, keeping the Participants and their Sessions across Attempts (Q22).
 	t.Run("SaveAcceptsANewAttemptAfterACompletedOne", func(t *testing.T) {

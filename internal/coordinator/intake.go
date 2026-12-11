@@ -225,16 +225,20 @@ func (coordinator *Coordinator) startAttempt(ctx context.Context, reads integrat
 // new Attempt (newAttempt, Q12): on the Change Proposal its earlier work
 // opened, carried or adopted, in its own Participants and collaboration
 // (Q22), once the Participant retention of the closure is released and the
-// clarification rounds of its earlier Attempts are retired. A closed
-// subject (V7 r3 P2), merged work, or a Turn that the closure stopped and
-// that is still finishing refuses the rebind with a report, and the refused
-// binding is not consumed: the finishing refusal says to make it again (V7
-// r3 P7). A Work Item whose subject was reopened after the closure, before
-// the reopening applied, first applies it. Any other Work Item bound to the
-// same Workflow resumes its due effects, so a repeated binding is
-// idempotent; one bound to another Workflow keeps its binding.
+// clarification rounds of its earlier Attempts are retired. The closure
+// ended the Workflow (Q9), so the binding may name another Workflow: the
+// Work Item is bound to it in the write that starts the Attempt, with
+// Participants of its own (decision 0082), and the earlier Workflow's
+// binding is removed from the subject. A closed subject (V7 r3 P2), merged
+// work, or a Turn that the closure stopped and that is still finishing
+// refuses the rebind with a report, and the refused binding is not
+// consumed: the finishing refusal says to make it again (V7 r3 P7). A Work
+// Item whose subject was reopened after the closure, before the reopening
+// applied, first applies it. Any other Work Item bound to the same Workflow
+// resumes its due effects, so a repeated binding is idempotent; an open
+// Work Item bound to another Workflow keeps its binding.
 func (coordinator *Coordinator) rebind(ctx context.Context, reads integration.Reads, event bindingEvent, item repository.WorkItem) error {
-	if item.Workflow != event.workflow {
+	if item.Workflow != event.workflow && !item.Closed && !item.Dormant {
 		return coordinator.reject(ctx, event, integration.Refusal{Cause: integration.RefusedBound, Bound: item.Workflow})
 	}
 	restart := humanEvent{
@@ -288,6 +292,24 @@ func (coordinator *Coordinator) rebind(ctx context.Context, reads integration.Re
 		return coordinator.drain(ctx, item.ID)
 	}
 	return fmt.Errorf("start the next Attempt of Work Item %s: %w", item.ID, repository.ErrStale)
+}
+
+// rebound is the dormant Work Item item bound to workflow: when that is
+// another Workflow, its Participants are superseded, since a Participant
+// belongs to one Workflow (decision 0082), and the next Attempt runs
+// Participants of its own.
+func rebound(item repository.WorkItem, workflow string) repository.WorkItem {
+	if item.Workflow == workflow {
+		return item
+	}
+	next := item.Clone()
+	next.Workflow = workflow
+	for index := range next.Participants {
+		if next.Participants[index].Current() {
+			next.Participants[index].Superseded = true
+		}
+	}
+	return next
 }
 
 // applyIssueState brings the Work Item of a subject that was closed or

@@ -135,6 +135,14 @@ var ErrInvalidTrigger = errors.New("invalid trigger")
 // (definition.TriggerConsumption).
 const ActionConsume = "consume"
 
+// ActionUnbind is the kind of the request (ActionRequest) that removes the
+// binding of the Workflow named by its Value from the subject: a dormant
+// Work Item that a binding of another Workflow bound again ended the
+// earlier binding (Q9, Q12), so the provider removes what bound it, such as
+// the earlier Workflow's binding label. Removing a binding that is already
+// gone is no failure.
+const ActionUnbind = "unbind"
+
 // ActionRequest is one action that the core asks its provider to run,
 // idempotently under Key, the core's deterministic key, which every retry
 // of the same action keeps (Q14).

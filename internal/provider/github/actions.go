@@ -8,6 +8,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/provider/github/githubsettings"
 )
 
@@ -24,6 +25,9 @@ import (
 // label that its delivery added, by the name the event reported, with one
 // request (Q4); a trigger that added no label, such as a command, a review,
 // or a push, needs no consumption, so it reads nothing.
+//
+// The removal of a binding (integration.ActionUnbind) removes the earlier
+// Workflow's binding label, omnigrex:workflow:<name>, from the Issue.
 func (provider *Integration) Act(ctx context.Context, request integration.ActionRequest) error {
 	label := ""
 	if request.Kind == integration.ActionConsume {
@@ -42,6 +46,8 @@ func (provider *Integration) Act(ctx context.Context, request integration.Action
 		return issue.removeLabel(ctx, request.Value)
 	case integration.ActionConsume:
 		return issue.remove(ctx, label)
+	case integration.ActionUnbind:
+		return issue.removeLabel(ctx, webhook.WorkflowBindingLabelPrefix+request.Value)
 	case ActionComment:
 		return issue.comment(ctx, request.WorkItem.ID, request.Key, request.Value)
 	}
