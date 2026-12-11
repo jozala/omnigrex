@@ -120,3 +120,39 @@ func TestARepositoryDoctorPassesBinds(t *testing.T) {
 		})
 	}
 }
+
+// F2e-2 r2 integrity nit 3: a binding that the GitHub settings file or a
+// label conflict rejects is reported as that, naming the settings file and
+// the label, not as Workflow Definitions that do not load: the Definitions
+// are fine.
+func TestARepositoryConfigurationFailureIsReportedAsSuch(t *testing.T) {
+	conflicting := strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status_label: done:shipped\n", 1)
+	for name, tc := range map[string]struct {
+		definition, settings string
+		names                []string
+	}{
+		"a settings file that is not YAML":        {walkingSkeleton, "version: [1\n", []string{settingsFile}},
+		"a Definition naming the COMPLETED label": {conflicting, "version: 1\nlabels:\n  completed: done:shipped\n", []string{settingsFile, "done:shipped"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onTargets(t, func(t *testing.T, target newTarget) {
+				files := workflowFile(tc.definition)
+				files[settingsFile] = tc.settings
+				run, maintainer, issue := v2Run(t, target, files)
+				scriptProposal(run)
+				run.AddLabel(maintainer, issue, bindingLabelX)
+				run.Step()
+				wantOmnigrexMutations(t, run, removal(bindingLabelX), report)
+				body := developerComment(t, run, settingsFile)
+				for _, named := range tc.names {
+					if !strings.Contains(body, named) {
+						t.Errorf("rejection report %q does not name %s", body, named)
+					}
+				}
+				if strings.Contains(body, "Workflow Definitions") {
+					t.Errorf("rejection report %q blames the Workflow Definitions, want the repository configuration named as the cause", body)
+				}
+			})
+		})
+	}
+}

@@ -9,6 +9,7 @@ package coordinator_test
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,16 +17,25 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 )
 
-// countedRequests records every request the provider sends GitHub.
+// countedRequests records every request the provider sends GitHub. A
+// request under the path prefix renamed, if set, is served by the fake under
+// its old prefix, as GitHub serves a renamed repository under both names.
 type countedRequests struct {
-	mutex sync.Mutex
-	paths []string
+	mutex   sync.Mutex
+	paths   []string
+	renamed struct{ from, to string }
 }
 
 func (counted *countedRequests) Do(request *http.Request) (*http.Response, error) {
 	counted.mutex.Lock()
 	counted.paths = append(counted.paths, request.Method+" "+request.URL.Path)
+	renamed := counted.renamed
 	counted.mutex.Unlock()
+	if renamed.from != "" && strings.HasPrefix(request.URL.Path, renamed.from) {
+		request = request.Clone(request.Context())
+		request.URL.Path = renamed.to + strings.TrimPrefix(request.URL.Path, renamed.from)
+		request.URL.RawPath = ""
+	}
 	return http.DefaultClient.Do(request)
 }
 
@@ -92,5 +102,69 @@ func TestAnOccurrenceThatMatchesNoTriggerReadsNoRole(t *testing.T) {
 		if strings.Contains(request, "/collaborators/") {
 			t.Errorf("a label that matches no trigger read the actor's role: %s", request)
 		}
+	}
+}
+
+// Q16 behind the Work Item gate (F2e-2 r2 integrity nit 1): the provider
+// asks the core whether an occurrence concerns a Work Item before it
+// resolves anything, the Omnigrex Apps' bot logins included, which in
+// production is a GitHub read that may fail.
+func TestAnOccurrenceOnAnIssueWithoutAWorkItemResolvesNoAppLogin(t *testing.T) {
+	h := newHarness(t)
+	var mutex sync.Mutex
+	resolutions := 0
+	apps := h.config.Provider.Apps
+	h.config.Provider.Apps = func(ctx context.Context) ([]string, error) {
+		mutex.Lock()
+		resolutions++
+		mutex.Unlock()
+		return apps(ctx)
+	}
+	if err := h.recompose(h.config); err != nil {
+		t.Fatal(err)
+	}
+	issue := h.openIssue()
+	delivery := h.labelAsUser(h.maintainer, issue, "work:notes")
+	if err := h.complete(h.claim(delivery), h.normalized(delivery), 1); err != nil {
+		t.Fatalf("Complete() error = %v", err)
+	}
+	mutex.Lock()
+	defer mutex.Unlock()
+	if resolutions != 0 {
+		t.Errorf("a label on an Issue without a Work Item resolved the Omnigrex Apps' logins %d times, want none", resolutions)
+	}
+}
+
+// Q4 after a rename (F2e-2 r2 integrity nit 2): a firing consumes its label
+// on the Issue as the trigger names it now, not as the Work Item stored it
+// when it was bound, so a renamed repository's label is removed under its
+// new name.
+func TestALabelIsConsumedUnderTheRepositorysCurrentName(t *testing.T) {
+	h := newHarness(t)
+	h.commitWorkflow(baseReadsWorkflow)
+	issue := h.openIssue()
+	h.bind(issue)
+	counted := h.counting()
+	counted.mutex.Lock()
+	counted.renamed.from, counted.renamed.to = "/repos/acme/gadgets/", "/repos/acme/widgets/"
+	counted.mutex.Unlock()
+	delivery := h.labelAsUser(h.maintainer, issue, "work:notes")
+	event := h.normalized(delivery)
+	event.Repository.Name = "gadgets"
+	counted.reset()
+	if err := h.complete(h.claim(delivery), event, 1); err != nil {
+		t.Fatalf("Complete() error = %v", err)
+	}
+	var removals []string
+	for _, request := range counted.all() {
+		if strings.HasPrefix(request, http.MethodDelete+" ") && strings.HasSuffix(request, "/labels/work:notes") {
+			removals = append(removals, request)
+		}
+	}
+	if want := "DELETE /repos/acme/gadgets/issues/1/labels/work:notes"; len(removals) != 1 || removals[0] != want {
+		t.Errorf("label removals = %q, want only %s, under the repository's current name", removals, want)
+	}
+	if labels := h.issueLabelsOf(issue); slices.Contains(labels, "work:notes") {
+		t.Errorf("Issue labels = %q, want work:notes consumed", labels)
 	}
 }
