@@ -180,9 +180,14 @@ func TestNormalizePassesEveryIssueLabelOn(t *testing.T) {
 			t.Errorf("Normalize(%s) Sender = %#v, want the sender", label, event.Sender)
 		}
 	}
-	// A removed label triggers nothing (edge-triggered on addition).
-	wantIgnored(t, "removed label", webhook.Delivery{
+	// A removed label triggers nothing (edge-triggered on addition), but it
+	// may be an indicator, which Omnigrex restores (V12, plan section 3.11),
+	// so its removal is passed on with its sender.
+	removed := normalized(t, "removed label", webhook.Delivery{
 		DeliveryID: validDeliveryID(), EventName: "issues", Action: "unlabeled",
 		Payload: []byte(`{"action":"unlabeled",` + bindingRepository + `,` + v5Sender + `,"issue":{"id":456,"number":12},"label":{"name":"work:redo"}}`),
 	})
+	if removed.Action != "unlabeled" || removed.Label != "work:redo" || removed.WorkflowBinding != nil || removed.Sender == nil || removed.Sender.ID != 77 {
+		t.Errorf("Normalize(removed label) = %#v, want the removal of work:redo by its sender, without a binding", removed)
+	}
 }

@@ -342,7 +342,6 @@ func TestNormalizeReturnsExplicitIgnoredOutcome(t *testing.T) {
 	const repository = `"repository":{"id":9123,"name":"omnigrex","owner":{"login":"jozala"}}`
 	const pullRequest = `"pull_request":{"id":654,"number":21,"base":{"ref":"main","sha":"base"},"head":{"ref":"feature","sha":"head"}}`
 	tests := []webhook.Delivery{
-		{DeliveryID: validDeliveryID(), EventName: "issues", Action: "unlabeled", Payload: []byte(`{"action":"unlabeled",` + repository + `,"label":{"name":"bug"}}`)},
 		{DeliveryID: validDeliveryID(), EventName: "issues", Action: "opened", Payload: []byte(`{"action":"opened",` + repository + `}`)},
 		{DeliveryID: validDeliveryID(), EventName: "pull_request", Action: "closed", Payload: []byte(`{"action":"closed",` + repository + `}`)},
 		{DeliveryID: validDeliveryID(), EventName: "pull_request", Action: "labeled", Payload: []byte(`{"action":"labeled",` + repository + `,"label":{"name":"bug"},` + pullRequest + `}`)},
