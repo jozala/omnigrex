@@ -103,8 +103,26 @@ func repositoryFiles(definitions map[string]string) map[string]string {
 	return files
 }
 
-func load(source definition.Source) (definition.Set, error) {
-	return definition.NewLoader(source, role.BuiltinPolicyCatalog(), everyEvidence()).Load(context.Background(), "token", "acme", "widgets")
+// bound is a fakeSource bound to the repository acme/widgets and its
+// credential, as a provider serves the content of a Work Item's repository
+// (definition.Content, F2e-3a): the loader reads paths at commits, and the
+// provider holds the credential and repository it reads them with.
+type bound struct{ source *fakeSource }
+
+func (content bound) DefaultBranchCommit(ctx context.Context) (string, error) {
+	return content.source.ResolveDefaultBranchCommit(ctx, "token", "acme", "widgets")
+}
+
+func (content bound) ListDirectoryFiles(ctx context.Context, directory, commitSHA string) ([]string, error) {
+	return content.source.ListRepositoryDirectoryFiles(ctx, "token", "acme", "widgets", directory, commitSHA)
+}
+
+func (content bound) FetchFile(ctx context.Context, path, commitSHA string) ([]byte, error) {
+	return content.source.FetchRepositoryFile(ctx, "token", "acme", "widgets", path, commitSHA)
+}
+
+func load(source *fakeSource) (definition.Set, error) {
+	return definition.NewLoader(role.BuiltinPolicyCatalog(), everyEvidence()).Load(context.Background(), bound{source})
 }
 
 func TestLoaderReadsEveryFileAtOneResolvedCommit(t *testing.T) {
@@ -167,7 +185,7 @@ func TestLoaderRejectsAnInvalidCommit(t *testing.T) {
 }
 
 func TestLoaderNeedsASource(t *testing.T) {
-	if _, err := definition.NewLoader(nil, role.BuiltinPolicyCatalog(), everyEvidence()).Load(context.Background(), "token", "acme", "widgets"); !errors.Is(err, definition.ErrMissingSource) {
+	if _, err := definition.NewLoader(role.BuiltinPolicyCatalog(), everyEvidence()).Load(context.Background(), nil); !errors.Is(err, definition.ErrMissingSource) {
 		t.Fatalf("Load() without a source error = %v, want ErrMissingSource", err)
 	}
 }

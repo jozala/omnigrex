@@ -17,6 +17,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/completestage"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/scenario"
 )
 
@@ -45,12 +46,13 @@ func TestReviewEvidenceIsRefusedForAnActivationWithoutTheAssociatedProposalsWate
 	if err != nil {
 		t.Fatal(err)
 	}
-	association, err := completestage.DecodePullRequest(item.ChangeProposal)
+	association, err := githubprovider.DecodePullRequest(item.ChangeProposal)
 	if err != nil || association.ID == 0 {
 		t.Fatalf("Change Proposal association = %s, %v, want the published Change Proposal", item.ChangeProposal, err)
 	}
-	if activation := turn.recordedOutcome(t); activation.ReviewWatermarkProposal == association.ID {
-		t.Fatalf("activation %+v already holds a watermark of Change Proposal %d", activation, association.ID)
+	activation := turn.recordedOutcome(t)
+	if watermark, err := githubprovider.DecodeReviewWatermark(activation.EvidenceState); err != nil || watermark.ChangeProposal == association.ID {
+		t.Fatalf("activation %+v already holds a watermark of Change Proposal %d (%v)", activation, association.ID, err)
 	}
 
 	_, ports := turn.h.stage.registered(t)

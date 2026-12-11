@@ -18,7 +18,7 @@ package definition_test
 //		Name     string
 //		Evidence []string
 //	}
-//	func NewLoader(source Source, policies role.PolicyCatalog, provider Provider) *Loader
+//	func NewLoader(policies role.PolicyCatalog, provider Provider) *Loader // F2e-3a: the content is Load's
 
 import (
 	"context"
@@ -69,12 +69,12 @@ stages:
         kind: review_changes_requested
 `
 
-func loadFor(provider definition.Provider, source definition.Source) (definition.Set, error) {
-	return definition.NewLoader(source, role.BuiltinPolicyCatalog(), provider).Load(context.Background(), "token", "acme", "widgets")
+func loadFor(provider definition.Provider, source *fakeSource) (definition.Set, error) {
+	return definition.NewLoader(role.BuiltinPolicyCatalog(), provider).Load(context.Background(), bound{source})
 }
 
 func TestLoaderRejectsAnOutcomeKindItsProviderCannotVerify(t *testing.T) {
-	commit := func() definition.Source {
+	commit := func() *fakeSource {
 		return newFakeSource(map[string]map[string]string{commitA: repositoryFiles(map[string]string{definitionX: walkingSkeleton, definitionY: approvingReview})}, commitA)
 	}
 	if _, err := loadFor(everyEvidence(), commit()); err != nil {
@@ -115,7 +115,7 @@ func TestLoaderChecksEveryOutcomeKindAgainstTheProvider(t *testing.T) {
 			outcome += "        ends_attempt: true\n"
 		}
 		content := "version: 1\nstages:\n  only:\n    profile: " + profile + "\n    triggers:\n      - omnigrex_event: workflow.started\n    outcomes:\n      declared:\n" + outcome
-		source := func() definition.Source {
+		source := func() *fakeSource {
 			return newFakeSource(map[string]map[string]string{commitA: repositoryFiles(map[string]string{definitionX: content})}, commitA)
 		}
 		if _, err := loadFor(everyEvidence(), source()); err != nil {

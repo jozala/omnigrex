@@ -274,8 +274,8 @@ func TestAResumedReviewCountsOnlyItsOwnApproval(t *testing.T) {
 				if second := item.Attempts[1]; second.State != tc.want {
 					t.Errorf("Attempt 2 = %+v, want %s", second, tc.want)
 				}
-				if first, second := item.Attempts[0].Activations[1], item.Attempts[1].Activations[0]; second.ReviewWatermark <= first.ReviewWatermark {
-					t.Errorf("resumed review watermark %d, Attempt 1's %d, want the resumed one past Attempt 1's approval", second.ReviewWatermark, first.ReviewWatermark)
+				if first, second := item.Attempts[0].Activations[1], item.Attempts[1].Activations[0]; reviewWatermark(t, second).Review <= reviewWatermark(t, first).Review {
+					t.Errorf("resumed review watermark %d, Attempt 1's %d, want the resumed one past Attempt 1's approval", reviewWatermark(t, second).Review, reviewWatermark(t, first).Review)
 				}
 			})
 		})

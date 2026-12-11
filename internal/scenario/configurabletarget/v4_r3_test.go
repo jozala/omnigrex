@@ -92,7 +92,7 @@ func TestTheAssociationBaseRefIsTheBranchCIReads(t *testing.T) {
 		if reads := github.reads(); !slices.Equal(reads, [][2]string{{branch, "trunk"}}) {
 			t.Errorf("VerifyCITarget() refs = %q, want %q once", reads, [2]string{branch, "trunk"})
 		}
-		if ci := activeChecks(t, mustRead(t, read)); ci.State != repository.ActivationActive || ci.Checks == nil || !ci.Checks.RequiredFrozen {
+		if ci := activeChecks(t, mustRead(t, read)); ci.State != repository.ActivationActive || ci.Checks == nil || !checksState(t, ci).RequiredFrozen {
 			t.Errorf("ci activation = %+v, want it waiting with trunk's required checks frozen", ci)
 		}
 	})
