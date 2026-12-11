@@ -212,12 +212,18 @@ func TestRetainedParticipantKeepsEnvironmentBinding(t *testing.T) {
 // Handoff record, and which polish continues; a new environment's image is
 // what Attempt 2's Turns run on. A change of the Profile's instructions
 // alone is no runtime-binding change: Attempt 2 continues Attempt 1's
-// Participant, whose Session needs no Handoff record.
+// Participant, whose Session needs no Handoff record. Neither is a change
+// of environment.yaml to an equivalent file (fix round 1, correctness nit
+// 5): omitted requirements and an empty list are equal, and the order of
+// the keys, quoting, comments, and layout are irrelevant.
 func TestRuntimeBindingChangeNewParticipant(t *testing.T) {
 	changedModel := strings.Replace(developerProfile, "model: scripted/agent\n", "model: scripted/other-agent\n", 1)
 	changedInstructions := strings.Replace(developerProfile, "Act as the Developer of the scenario repository.\n", "Act as the careful Developer of the scenario repository.\n", 1)
 	for name, tc := range map[string]struct {
-		change map[string]string
+		// initial is the environment.yaml of Attempt 1, if not the
+		// repository image's with requirements [tool-installation].
+		initial string
+		change  map[string]string
 		// newParticipant is whether Attempt 2 runs a new developer
 		// Participant, and images the Runtime images of the Turns.
 		newParticipant bool
@@ -237,10 +243,23 @@ func TestRuntimeBindingChangeNewParticipant(t *testing.T) {
 			change: map[string]string{".omnigrex/team/developer.md": changedInstructions},
 			images: []string{repositoryImage, repositoryImage, repositoryImage, repositoryImage},
 		},
+		"requirements omitted for an empty list": {
+			initial: "version: 1\nimage: " + repositoryImage + "\nplatform: linux/amd64\nrequirements: []\n",
+			change:  map[string]string{environmentPath: "version: 1\nimage: " + repositoryImage + "\nplatform: linux/amd64\n"},
+			images:  []string{repositoryImage, repositoryImage, repositoryImage, repositoryImage},
+		},
+		"environment reformatted": {
+			change: map[string]string{environmentPath: "# The image the widgets agents run on.\nplatform: \"linux/amd64\"\nrequirements:\n  - tool-installation\nimage: '" + repositoryImage + "'\nversion: 1\n"},
+			images: []string{repositoryImage, repositoryImage, repositoryImage, repositoryImage},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			onReadableTargets(t, func(t *testing.T, target readableTarget) {
-				run, maintainer, issue, read := readableRun(t, target, chainFiles(repositoryImage))
+				files := chainFiles(repositoryImage)
+				if tc.initial != "" {
+					files[environmentPath] = tc.initial
+				}
+				run, maintainer, issue, read := readableRun(t, target, files)
 				run.Script(baseline.Developer,
 					scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting requested in the Issue."),
 					scriptedagent.Finish(baseline.OutcomeBlocked, blockedReason))
