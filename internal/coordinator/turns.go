@@ -57,7 +57,7 @@ type Turn struct {
 	Profile    string `json:"profile"`
 	// ProfileSHA256 is the lowercase hex SHA-256 of the Agent Profile
 	// file's bytes at the Attempt's commit, the provenance of the Profile
-	// the Turn ran (LL7, decision 0089).
+	// the Turn ran (LL7, decision 0090).
 	ProfileSHA256 string  `json:"profile_sha256"`
 	Role          role.ID `json:"role"`
 	// Subject is the Work Item's subject as its provider references it
