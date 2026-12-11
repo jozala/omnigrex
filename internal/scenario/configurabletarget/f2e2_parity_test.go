@@ -10,10 +10,11 @@ package configurabletarget_test
 // repository, as doctor fails it.
 //
 // The doctor side of each fixture is
-// internal/doctor/preflight_parity_test.go, with the same Definitions and
-// settings; TestReservedLabelsRejectTheBinding and
-// TestTheHumanHandoffLabelRejectsTheBinding are the binding side of the
-// label conflicts.
+// internal/doctor/preflight_parity_test.go, with the same Definitions;
+// TestReservedLabelsRejectTheBinding, TestTheHumanHandoffLabelRejectsTheBinding,
+// and TestAnIndicatorConflictRejectsTheBinding are the binding side of the
+// label conflicts, which V12 made Definition validation of the declared
+// indicators (Q31).
 
 import (
 	"slices"
@@ -84,8 +85,13 @@ func TestAnotherDefinitionWithoutAStartRejectsTheBinding(t *testing.T) {
 // The reverse direction: the repositories doctor passes bind (the doctor
 // side is TestPreflightPassesWhatBindingAccepts).
 func TestARepositoryDoctorPassesBinds(t *testing.T) {
-	renamed := strings.Replace(walkingSkeleton, "    profile: developer\n",
-		"    profile: developer\n    status_label: done:building\n    on_start:\n      - github_label_add: work:started\n", 1)
+	renamed := withStates(strings.Replace(walkingSkeleton, "    profile: developer\n",
+		"    profile: developer\n    status: {github_label: done:building}\n    on_start:\n      - github_label_add: work:started\n", 1),
+		"states:\n  completed: {github_label: done:shipped}\n  human_handoff: {github_label: work:stuck}\n")
+	// The labels that were Omnigrex's defaults before V12 are ordinary
+	// labels when no indicator declares them (Q32).
+	formerDefaults := withStates(strings.Replace(walkingSkeleton, "    profile: developer\n",
+		"    profile: developer\n    on_start:\n      - github_label_add: omnigrex:completed\n      - github_label_remove: omnigrex:human-handoff\n", 1), "")
 	notes := walkingSkeleton + `  notes:
     profile: developer
     instructions: Add release notes to the Change Proposal.
@@ -97,9 +103,11 @@ func TestARepositoryDoctorPassesBinds(t *testing.T) {
         kind: done
 `
 	for name, files := range map[string]map[string]string{
-		"a settings file renaming both labels": {
+		"indicators of the repository's own labels": {
 			".omnigrex/workflows/x.yaml": renamed,
-			settingsFile:                 "version: 1\nlabels:\n  completed: done:shipped\n  human_handoff: work:stuck\n",
+		},
+		"the former default labels in label actions": {
+			".omnigrex/workflows/x.yaml": formerDefaults,
 		},
 		"another Definition a label continues": {
 			".omnigrex/workflows/x.yaml":     walkingSkeleton,
@@ -121,36 +129,38 @@ func TestARepositoryDoctorPassesBinds(t *testing.T) {
 	}
 }
 
-// F2e-2 r2 integrity nit 3: a binding that the GitHub settings file or a
-// label conflict rejects is reported as that, naming the settings file and
-// the label, not as Workflow Definitions that do not load: the Definitions
-// are fine.
-func TestARepositoryConfigurationFailureIsReportedAsSuch(t *testing.T) {
-	conflicting := strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status_label: done:shipped\n", 1)
-	for name, tc := range map[string]struct {
-		definition, settings string
-		names                []string
-	}{
-		"a settings file that is not YAML":        {walkingSkeleton, "version: [1\n", []string{settingsFile}},
-		"a Definition naming the COMPLETED label": {conflicting, "version: 1\nlabels:\n  completed: done:shipped\n", []string{settingsFile, "done:shipped"}},
+// F2e-2 r2 integrity nit 3, after V12: an indicator conflict is Definition
+// validation of the declared indicators (Q31), so a binding it rejects is
+// reported as the invalid Definition, naming its file and the conflicting
+// label, as doctor fails it (TestPreflightFailsWhatBindingRejects).
+func TestAnIndicatorConflictRejectsTheBinding(t *testing.T) {
+	for name, tc := range map[string]struct{ definition, label string }{
+		"a Stage status that is a state indicator": {
+			withStates(strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status: {github_label: Done:Shipped}\n", 1), "states:\n  completed: {github_label: done:shipped}\n"),
+			"Done:Shipped",
+		},
+		"two states sharing an indicator": {
+			withStates(walkingSkeleton, "states:\n  completed: {github_label: work:idle}\n  waiting_for_input: {github_label: Work:Idle}\n"),
+			"Work:Idle",
+		},
+		"a binding label as an indicator": {
+			withStates(walkingSkeleton, "states:\n  completed: {github_label: omnigrex:workflow:done}\n"),
+			"omnigrex:workflow:done",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			onTargets(t, func(t *testing.T, target newTarget) {
-				files := workflowFile(tc.definition)
-				files[settingsFile] = tc.settings
-				run, maintainer, issue := v2Run(t, target, files)
+				run, maintainer, issue := v2Run(t, target, workflowFile(tc.definition))
 				scriptProposal(run)
 				run.AddLabel(maintainer, issue, bindingLabelX)
 				run.Step()
-				wantOmnigrexMutations(t, run, removal(bindingLabelX), report)
-				body := developerComment(t, run, settingsFile)
-				for _, named := range tc.names {
-					if !strings.Contains(body, named) {
-						t.Errorf("rejection report %q does not name %s", body, named)
-					}
+				if admissions := run.Effects().Admissions; len(admissions) != 0 {
+					t.Errorf("admissions = %+v, want none", admissions)
 				}
-				if strings.Contains(body, "Workflow Definitions") {
-					t.Errorf("rejection report %q blames the Workflow Definitions, want the repository configuration named as the cause", body)
+				wantOmnigrexMutations(t, run, removal(bindingLabelX), report)
+				body := developerComment(t, run, ".omnigrex/workflows/x.yaml")
+				if !strings.Contains(body, tc.label) {
+					t.Errorf("rejection report %q does not name the label %s", body, tc.label)
 				}
 			})
 		})

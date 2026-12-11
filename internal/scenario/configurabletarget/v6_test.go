@@ -88,13 +88,12 @@ const (
 	// clarifyingWorkflow is the walking skeleton with the development
 	// Stage's status label, whose development Stage may wait for a human
 	// answer before it publishes.
-	clarifyingWorkflow = `version: 1
-stages:
+	clarifyingWorkflow = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
     inputs: [issue]
-    status_label: omnigrex:developing
+    status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -107,8 +106,7 @@ stages:
 
 	// clarifyingChain is the V2 development and review chain whose
 	// development and review Stages may each wait for a human answer.
-	clarifyingChain = `version: 1
-stages:
+	clarifyingChain = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.

@@ -36,8 +36,7 @@ import (
 )
 
 // fixLoopClarifying is the V3 change loop whose review Stage may wait.
-const fixLoopClarifying = `version: 1
-stages:
+const fixLoopClarifying = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.

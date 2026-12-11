@@ -42,8 +42,11 @@ const (
 )
 
 // developingSkeleton is the walking skeleton whose development Stage shows
-// developingLabel while it is active.
-var developingSkeleton = strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status_label: "+developingLabel+"\n", 1)
+// developingLabel while it is active, and whose Human Handoff shows
+// humanHandoffLabel (V12: a Definition declares its indicators, Q31, Q32).
+var developingSkeleton = strings.Replace(
+	strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status: {github_label: "+developingLabel+"}\n", 1),
+	"version: 1\n", "version: 1\nstates:\n  human_handoff: {github_label: "+humanHandoffLabel+"}\n", 1)
 
 // hookedGitHub runs added after every Issue label addition that reached
 // GitHub, with the labels it added and its error.

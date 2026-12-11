@@ -3,7 +3,7 @@ Work on Stage development of Workflow x for Issue #1 of acme/widgets.
 Inputs:
 - Issue #1: read it with get_issue.
 
-This Turn works on the Work Item's open Change Proposal: Pull Request #2 at head 6ef5238a7803771dd6cc031f31b58061d7aeab4a.
+This Turn works on the Work Item's open Change Proposal: Pull Request #2 at head 7179980dbd6a56b7997c67897e6e3b2aae387b8e.
 
 Human input delivered to this Turn: 1. Read every record with get_collaboration_record (collection human_input, from index 0), assess each input with assess_human_input, and resolve the questions it answers with resolve_clarification before you call complete_stage.
 - Human input A1 (id Ab9456d0c-df6a-5d41-871d-6655024ed438) answers round R1 (id Rmemory-mutation-3, questions question-1).

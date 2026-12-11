@@ -49,7 +49,6 @@ import (
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
 	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
-	"github.com/jozala/omnigrex/internal/provider/github/githubsettings"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/composition"
 	"github.com/jozala/omnigrex/internal/runtime/docker"
@@ -800,8 +799,10 @@ WHERE agent_turn_id=$1 AND tool_name='complete_stage' AND kind='MUTATION' AND st
 	f.github.mutex.Lock()
 	labels := slices.Clone(f.github.labels)
 	f.github.mutex.Unlock()
-	if !slices.Contains(labels, githubsettings.DefaultHumanHandoffLabel) || slices.Contains(labels, githubsettings.DefaultCompletedLabel) {
-		t.Fatalf("gate Issue labels = %q, want %s and no %s", labels, githubsettings.DefaultHumanHandoffLabel, githubsettings.DefaultCompletedLabel)
+	// The gate's Definitions declare the Human Handoff and COMPLETED
+	// indicators of these labels (V12, Q31, Q32).
+	if !slices.Contains(labels, "omnigrex:human-handoff") || slices.Contains(labels, "omnigrex:completed") {
+		t.Fatalf("gate Issue labels = %q, want omnigrex:human-handoff and no omnigrex:completed", labels)
 	}
 }
 

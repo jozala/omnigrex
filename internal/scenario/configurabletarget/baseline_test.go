@@ -70,9 +70,9 @@ const (
 	// the developer Agent Profile, activated by the built-in
 	// workflow.started event of every Attempt (Q11), with the Work Item
 	// Issue as its input (Q17), whose published outcome needs the Change
-	// Proposal at the published head and ends the Attempt (Q5, Q28).
-	walkingSkeleton = `version: 1
-stages:
+	// Proposal at the published head and ends the Attempt (Q5, Q28). It
+	// declares the labels Omnigrex presented by default before V12 (Q32).
+	walkingSkeleton = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.

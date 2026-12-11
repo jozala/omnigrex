@@ -81,6 +81,27 @@
         }
       ]
     },
+    "indicator": {
+      "description": "One indicator: a single member named after its indicator kind (Q31).",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A github_label indicator.",
+          "properties": {
+            "github_label": {
+              "description": "The label that Omnigrex keeps on the Issue while the state lasts.",
+              "maxLength": 50,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "github_label"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "outcome": {
       "additionalProperties": false,
       "properties": {
@@ -195,11 +216,9 @@
           "pattern": "^[a-z][a-z0-9_-]*$",
           "type": "string"
         },
-        "status_label": {
-          "description": "The label that shows the Stage on the Issue while its activation is active (Q19).",
-          "maxLength": 50,
-          "minLength": 1,
-          "type": "string"
+        "status": {
+          "$ref": "#/$defs/indicator",
+          "description": "The indicator shown while the Stage's activation is active, which no other Stage or state uses (Q19, Q31)."
         },
         "triggers": {
           "$ref": "#/$defs/triggers"
@@ -356,11 +375,9 @@
           "pattern": "^([0-9]+h)?([0-9]+m)?([0-9]+s)?$",
           "type": "string"
         },
-        "status_label": {
-          "description": "The label that shows the Stage on the Issue while its activation is active (Q19).",
-          "maxLength": 50,
-          "minLength": 1,
-          "type": "string"
+        "status": {
+          "$ref": "#/$defs/indicator",
+          "description": "The indicator shown while the Stage's activation is active, which no other Stage or state uses (Q19, Q31)."
         },
         "triggers": {
           "$ref": "#/$defs/triggers"
@@ -513,6 +530,25 @@
         "maxLength": 64,
         "pattern": "^[a-z][a-z0-9_]*$",
         "type": "string"
+      },
+      "type": "object"
+    },
+    "states": {
+      "additionalProperties": false,
+      "description": "The indicators that present the Workflow's states; a state without one shows nothing (Q31, Q32).",
+      "properties": {
+        "completed": {
+          "$ref": "#/$defs/indicator",
+          "description": "The indicator shown while the latest Attempt is COMPLETED (Q28, Q31)."
+        },
+        "human_handoff": {
+          "$ref": "#/$defs/indicator",
+          "description": "The indicator shown while the latest Attempt is in Human Handoff (Q12, Q31)."
+        },
+        "waiting_for_input": {
+          "$ref": "#/$defs/indicator",
+          "description": "The indicator shown while an active activation waits for a human answer (Q13, Q31)."
+        }
       },
       "type": "object"
     },

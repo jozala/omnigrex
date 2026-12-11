@@ -56,8 +56,7 @@ import (
 const (
 	// selfLoopClarifying is a development Stage of budget 2 that
 	// re-triggers itself on its publication and may wait for an answer.
-	selfLoopClarifying = `version: 1
-stages:
+	selfLoopClarifying = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
@@ -77,8 +76,7 @@ stages:
 
 	// chainedClarifying chains two Stages of the developer Profile through
 	// proposal.published, each of which may wait for an answer.
-	chainedClarifying = `version: 1
-stages:
+	chainedClarifying = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
@@ -108,8 +106,7 @@ stages:
 
 	// changesRequestedClarifying is the review chain whose review Stage
 	// may request changes or wait for an answer.
-	changesRequestedClarifying = `version: 1
-stages:
+	changesRequestedClarifying = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.

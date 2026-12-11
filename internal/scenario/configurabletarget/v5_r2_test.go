@@ -216,8 +216,7 @@ func TestARequestQueuedDuringTheCIWaitIsStaleAfterAPush(t *testing.T) {
 // a Stage, so the Attempt stays ACTIVE with nothing active, and whose notes
 // runs on /omnigrex notes, with a budget of 1 and an on_limit_exhausted
 // hook; notes' done ends the Attempt.
-const v5IdleNotes = `version: 1
-on_handoff:
+const v5IdleNotes = "version: 1\n" + formerDefaultStates + `on_handoff:
   - github_comment: A human needs to take over.
 stages:
   development:
@@ -695,8 +694,8 @@ func TestAnEndingWithoutOutcomeInterruptsItsOwnActivation(t *testing.T) {
 func TestAResumedActivationTakesTheInterruptedActivationsEvent(t *testing.T) {
 	const maxTries = 8
 	withEvent := strings.Replace(effectFailureWorkflow,
-		"    inputs: [issue, change_proposal]\n    status_label: omnigrex:reviewing\n",
-		"    inputs: [issue, change_proposal, event]\n    status_label: omnigrex:reviewing\n", 1)
+		"    inputs: [issue, change_proposal]\n    status: {github_label: omnigrex:reviewing}\n",
+		"    inputs: [issue, change_proposal, event]\n    status: {github_label: omnigrex:reviewing}\n", 1)
 	if withEvent == effectFailureWorkflow {
 		t.Fatal("the Workflow's review has no inputs to extend")
 	}

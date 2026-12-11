@@ -209,7 +209,7 @@ func collaborateOn(t *testing.T, binding Binding, snapshot repository.Definition
 		}
 		declare(&activations[index])
 	}
-	item.Attempts = []repository.Attempt{{Number: 1, Definition: snapshot.Hash, SourceCommit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", State: state, CompletedLabel: "omnigrex:completed", HandoffLabel: "omnigrex:human-handoff", Activations: activations}}
+	item.Attempts = []repository.Attempt{{Number: 1, Definition: snapshot.Hash, SourceCommit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", State: state, Activations: activations}}
 	item.Participants = []repository.Participant{
 		{ID: c.developer.Participant, Profile: "developer", SessionID: "session-developer"},
 		{ID: c.reviewer.Participant, Profile: "reviewer", SessionID: "session-reviewer"},

@@ -56,6 +56,10 @@ const (
 
 // piGateDefinition is the walking-skeleton Workflow of the gate repository.
 const piGateDefinition = `version: 1
+states:
+  completed: {github_label: omnigrex:completed}
+  human_handoff: {github_label: omnigrex:human-handoff}
+  waiting_for_input: {github_label: omnigrex:waiting-for-input}
 stages:
   development:
     profile: developer
@@ -75,6 +79,10 @@ stages:
 // the Change Proposal, and the approved outcome, which needs the Reviewer's
 // native approval of the current head, ends the Attempt (Q4, Q5).
 const piGateReviewDefinition = `version: 1
+states:
+  completed: {github_label: omnigrex:completed}
+  human_handoff: {github_label: omnigrex:human-handoff}
+  waiting_for_input: {github_label: omnigrex:waiting-for-input}
 stages:
   development:
     profile: developer
@@ -107,6 +115,10 @@ stages:
 // with the failing checks as its event input, once per Attempt, and its
 // published fix re-triggers ci (Q10, Q11, Q17, Q22).
 const piGateCIDefinition = `version: 1
+states:
+  completed: {github_label: omnigrex:completed}
+  human_handoff: {github_label: omnigrex:human-handoff}
+  waiting_for_input: {github_label: omnigrex:waiting-for-input}
 stages:
   development:
     profile: developer

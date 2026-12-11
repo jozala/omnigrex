@@ -19,10 +19,8 @@ package definition_test
 //     to the Issue (edge-triggered, never by the label's presence); the
 //     coordinator removes the label once the activation is requested
 //     (consumed). The label follows the label rules of V2: no label that
-//     Omnigrex owns (githubsettings.Builtin, which includes omnigrex:run and
-//     the binding labels) and no Stage status label, in any case, and
-//     Labels() lists it, so the binding also rejects the repository's
-//     COMPLETED and Human Handoff labels.
+//     Omnigrex owns (omnigrex:run, omnigrex:plan, and the binding labels)
+//     and no indicator the Definition declares (V12), in any case.
 //   - github_command: <name> activates the Stage on a new Issue comment whose
 //     first nonblank line is exactly "/omnigrex <name>". A name is a
 //     lowercase word, at most 32 characters, of letters, digits, and inner
@@ -89,7 +87,7 @@ stages:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
     inputs: [issue]
-    status_label: omnigrex:developing
+    status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: workflow.started
       - github_label: work:redo
@@ -102,7 +100,7 @@ stages:
     profile: reviewer
     instructions: Review the Change Proposal.
     inputs: [issue, change_proposal]
-    status_label: omnigrex:reviewing
+    status: {github_label: omnigrex:reviewing}
     max_activations_per_attempt: 3
     triggers:
       - omnigrex_event: proposal.published
@@ -170,9 +168,6 @@ func TestParseRejectsInvalidHumanTriggers(t *testing.T) {
 		"empty label":                     trigger("      - github_label: \"\"\n"),
 		"non-string label":                trigger("      - github_label: [work:notes]\n"),
 		"overlong label":                  trigger("      - github_label: " + strings.Repeat("l", 51) + "\n"),
-		"COMPLETED label":                 trigger("      - github_label: omnigrex:completed\n"),
-		"Human Handoff label":             trigger("      - github_label: Omnigrex:Human-Handoff\n"),
-		"waiting label":                   trigger("      - github_label: omnigrex:waiting-for-input\n"),
 		"resume label":                    trigger("      - github_label: omnigrex:run\n"),
 		"binding label":                   trigger("      - github_label: omnigrex:workflow:y\n"),
 		"status label":                    trigger("      - github_label: omnigrex:reviewing\n"),
@@ -232,7 +227,7 @@ func TestHumanTriggersProvideTheirInputs(t *testing.T) {
 		"command without a Change Proposal":     {stage("      - github_command: release-notes\n", "[change_proposal]"), false},
 		"label without an event":                {stage("      - github_label: work:notes\n", "[issue, event]"), false},
 		"review without an event":               {stage("      - github_pull_request_review: approved\n", "[event]"), false},
-		"push beside an event that provides it": {strings.Replace(humanTriggers, "    inputs: [issue, change_proposal]\n    status_label: omnigrex:reviewing\n", "    inputs: [issue, change_proposal, event]\n    status_label: omnigrex:reviewing\n", 1), false},
+		"push beside an event that provides it": {strings.Replace(humanTriggers, "    inputs: [issue, change_proposal]\n    status: {github_label: omnigrex:reviewing}\n", "    inputs: [issue, change_proposal, event]\n    status: {github_label: omnigrex:reviewing}\n", 1), false},
 	} {
 		_, err := definition.Parse(definitionX, []byte(tc.content))
 		if tc.valid && err != nil {
