@@ -4,9 +4,10 @@
 // coordinator, through the registration-bound Ports of the Turn, resolves the
 // outcome against the Stage of the Attempt's Definition snapshot and the
 // Turn's Role, and verifies the outcome kind's evidence contract against
-// what is observed on GitHub, never against the agent's claim: the Change
-// Proposal through this capability's GitHub provider, and a review through
-// the Ports' ReviewPorts, and the clarification state, which holds the
+// what is observed through the integration provider, never against the
+// agent's claim: the Change Proposal through this capability's Provider, a
+// review through the Ports' ReviewPorts, and the clarification state, which
+// holds the
 // unassessed human inputs that refuse every declaration (decision 0062) and
 // the pending and uncertain ones that refuse a non-waiting outcome, through
 // the Ports' ClarificationPorts. The mutation is idempotent by its operation id through
@@ -23,8 +24,6 @@ import (
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/mcp"
-	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 )
 
 // ToolName is the tool's name in Role Policies and grants.
@@ -79,18 +78,6 @@ type ReviewPorts interface {
 	ObserveReview(ctx context.Context) (definition.ReviewEvidence, error)
 }
 
-// BoundPorts are the optional Ports of a Turn bound to a Change Proposal
-// (Q20): the reference of the Pull Request the Turn is bound to, with the
-// refs it carries, as the coordinator bound it. A Turn of a Work Item
-// without an association is bound to the Change Proposal it adopted, with
-// the refs of the GitHub read that adopted it, so a declaration that
-// publishes it associates them as one that open_pr opened does (decision
-// D2, V5 r4 K1). Ports without them leave the refs of a bound Pull Request
-// empty.
-type BoundPorts interface {
-	BoundChangeProposal() (reference githubprovider.PullRequest, bound bool)
-}
-
 // ClarificationPorts are the optional Ports that observe the clarification
 // evidence of a declaration from the durable clarification state (Q18,
 // decision 0062). Ports without them cannot show that every delivered human
@@ -99,17 +86,35 @@ type ClarificationPorts interface {
 	ObserveClarification(ctx context.Context) (definition.ClarificationEvidence, error)
 }
 
+// Provider is what complete_stage reads through the integration provider
+// whose MCP group serves the Turn's scope.
+type Provider interface {
+	// ValidateInvocation validates an invocation of the tool against its
+	// definition, as the provider's group validates its own tools'.
+	ValidateInvocation(invocation mcp.Invocation, tool mcp.ToolDefinition) error
+	// WorkItem names the Work Item of a live or a recovered Turn's scope,
+	// whose activation a declaration completes.
+	WorkItem(scope mcp.ToolScope) string
+	// ObserveChangeProposal observes the Change Proposal evidence of a
+	// declaration (Q20): the Change Proposal this Turn's own publications
+	// opened or restored, or, for a Turn bound to the Work Item's Change
+	// Proposal or to one it adopted, the bound one once the Turn's
+	// publications moved its head, with the provider's reference of it, or
+	// none.
+	ObserveChangeProposal(ctx context.Context, invocation mcp.Invocation) (definition.ChangeProposalEvidence, error)
+}
+
 // New returns the complete_stage capability, which observes Change Proposal
-// evidence through github.
-func New(github *mcpgithub.Provider) (mcp.Capability, error) {
-	if github == nil {
-		return nil, fmt.Errorf("%w: complete_stage needs the GitHub capability provider", mcp.ErrInvalidConfiguration)
+// evidence through provider.
+func New(provider Provider) (mcp.Capability, error) {
+	if provider == nil {
+		return nil, fmt.Errorf("%w: complete_stage needs the integration provider of its scope", mcp.ErrInvalidConfiguration)
 	}
-	return tool{github: github}, nil
+	return tool{provider: provider}, nil
 }
 
 type tool struct {
-	github *mcpgithub.Provider
+	provider Provider
 }
 
 func (tool) Definition() mcp.ToolDefinition {
@@ -128,34 +133,30 @@ func (tool) Definition() mcp.ToolDefinition {
 }
 
 // metadata is the internal coordinator resource of a declaration: the Work
-// Item whose activation it completes. A live Turn's scope names it as its
-// GitHub WorkflowID, and a recovered Turn's scope as its GitHub Recovery's.
-func metadata(scope mcp.ToolScope) mcp.MutationMetadata {
-	workItem := mcpgithub.TurnScopeOf(scope).WorkflowID
-	if recovery, recovered := mcpgithub.RecoveryOf(scope); recovered {
-		workItem = recovery.WorkflowID
-	}
-	return mcp.MutationMetadata{ExternalService: "omnigrex", ExternalResourceID: workItem}
+// Item whose activation it completes, as the provider names it from a live
+// or a recovered Turn's scope.
+func (tool tool) metadata(scope mcp.ToolScope) mcp.MutationMetadata {
+	return mcp.MutationMetadata{ExternalService: "omnigrex", ExternalResourceID: tool.provider.WorkItem(scope)}
 }
 
 func (tool tool) PlanMutation(_ context.Context, invocation mcp.Invocation) (mcp.MutationMetadata, error) {
-	if err := tool.github.ValidateInvocation(invocation, tool.Definition()); err != nil {
+	if err := tool.provider.ValidateInvocation(invocation, tool.Definition()); err != nil {
 		return mcp.MutationMetadata{}, err
 	}
-	return metadata(invocation.Scope), nil
+	return tool.metadata(invocation.Scope), nil
 }
 
 // RestoreMutationReplay validates the ancestor declaration; a declaration
 // restores no capability state.
 func (tool tool) RestoreMutationReplay(_ context.Context, invocation mcp.Invocation, source mcp.MutationReservation) error {
-	if err := tool.github.ValidateInvocation(invocation, tool.Definition()); err != nil {
+	if err := tool.provider.ValidateInvocation(invocation, tool.Definition()); err != nil {
 		return err
 	}
-	return mcp.ValidateReplaySource(invocation, source, metadata(invocation.Scope), false)
+	return mcp.ValidateReplaySource(invocation, source, tool.metadata(invocation.Scope), false)
 }
 
 func (tool tool) Execute(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
-	if err := tool.github.ValidateInvocation(invocation, tool.Definition()); err != nil {
+	if err := tool.provider.ValidateInvocation(invocation, tool.Definition()); err != nil {
 		return nil, err
 	}
 	ports, ok := invocation.Ports.(Ports)
@@ -170,7 +171,7 @@ func (tool tool) Execute(ctx context.Context, invocation mcp.Invocation) (json.R
 		return nil, mcp.ErrInvalidInvocation
 	}
 	request := Request{OperationID: invocation.OperationID, Outcome: arguments.Outcome, Summary: arguments.Summary}
-	declaration, err := ports.CompleteStage(ctx, request, evidence{github: tool.github, invocation: invocation, ports: ports})
+	declaration, err := ports.CompleteStage(ctx, request, evidence{provider: tool.provider, invocation: invocation, ports: ports})
 	if err != nil {
 		return nil, classify(err)
 	}
@@ -185,7 +186,7 @@ func (tool tool) Execute(ctx context.Context, invocation mcp.Invocation) (json.R
 // authority and can no longer commit. A record that cannot be read proves
 // nothing and is returned as an error.
 func (tool tool) ReconcileMutation(ctx context.Context, invocation mcp.Invocation, reservation mcp.MutationReservation) (mcp.MutationReconciliation, error) {
-	if reservation.ID != invocation.OperationID || reservation.Metadata != metadata(invocation.Scope) {
+	if reservation.ID != invocation.OperationID || reservation.Metadata != tool.metadata(invocation.Scope) {
 		return mcp.MutationReconciliation{}, mcp.ErrInvalidInvocation
 	}
 	ports, ok := invocation.Ports.(Ports)
@@ -280,60 +281,15 @@ func classify(err error) error {
 
 // evidence observes the evidence of one declaration.
 type evidence struct {
-	github     *mcpgithub.Provider
+	provider   Provider
 	invocation mcp.Invocation
 	ports      Ports
 }
 
-// ChangeProposal observes the Change Proposal this Turn's own publications
-// opened or restored, or, for a Turn bound to the Work Item's Change
-// Proposal, such as a fix after a change request, or to one it adopted, the
-// bound one once the Turn's publications moved its head (Q20): its current
-// state through the Role Policy's credential for complete_stage, and the
-// head Omnigrex published for the Turn. Its reference carries the refs
-// open_pr verified, or the bound reference's (BoundPorts).
+// ChangeProposal observes the Change Proposal evidence through the
+// Provider.
 func (evidence evidence) ChangeProposal(ctx context.Context) (definition.ChangeProposalEvidence, error) {
-	scope := evidence.invocation.Scope
-	published := evidence.github.PublishedPullRequest(scope)
-	reference := githubprovider.PullRequest{}
-	if published != nil {
-		// open_pr opened it from the Turn's branch onto the default branch
-		// of the Turn's repository, and verified both.
-		turn := mcpgithub.TurnScopeOf(scope)
-		reference.HeadRef, reference.BaseRef, reference.BaseRepositoryID = turn.Branch, turn.DefaultBranch, turn.Repository.ID
-	}
-	if bound := mcpgithub.TurnScopeOf(scope); published == nil && bound.PullRequest != nil && evidence.github.PublishedHead(scope) != bound.HeadSHA {
-		pullRequest := *bound.PullRequest
-		published = &pullRequest
-		if ports, ok := evidence.ports.(BoundPorts); ok {
-			if bound, found := ports.BoundChangeProposal(); found && bound.ID == pullRequest.ID && bound.Number == pullRequest.Number {
-				reference.HeadRef, reference.BaseRef, reference.BaseRepositoryID = bound.HeadRef, bound.BaseRef, bound.BaseRepositoryID
-			}
-		}
-	}
-	if published == nil {
-		return definition.ChangeProposalEvidence{}, nil
-	}
-	observation, err := evidence.github.Observe(ctx, evidence.invocation)
-	if err != nil {
-		return definition.ChangeProposalEvidence{}, err
-	}
-	pullRequest, err := observation.PullRequest(ctx, published.Number)
-	if err != nil {
-		return definition.ChangeProposalEvidence{}, err
-	}
-	if pullRequest.ID != published.ID {
-		return definition.ChangeProposalEvidence{}, nil
-	}
-	reference.ID, reference.Number = published.ID, published.Number
-	encoded, err := githubprovider.EncodePullRequest(reference)
-	if err != nil {
-		return definition.ChangeProposalEvidence{}, err
-	}
-	return definition.ChangeProposalEvidence{
-		Associated: true, Open: pullRequest.State == "open" && !pullRequest.Merged,
-		Head: pullRequest.Head.SHA, PublishedHead: evidence.github.PublishedHead(evidence.invocation.Scope), Reference: encoded,
-	}, nil
+	return evidence.provider.ObserveChangeProposal(ctx, evidence.invocation)
 }
 
 // Review observes the review evidence through the Ports' ReviewPorts.

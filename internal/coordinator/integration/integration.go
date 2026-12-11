@@ -5,7 +5,10 @@
 // the core asks its provider to run actions, to report the triggers it
 // refuses, and to present the Work Items' states, reads a Work Item's
 // subject, content, Change Proposal, and branch through it, has it evaluate
-// the Stages it evaluates, and has it observe the evidence it verifies
+// the Stages it evaluates, and has it observe the evidence it verifies; it
+// prepares each Turn through it: the collaboration channel, the repository
+// the Turn works in, the provider's content of the prompt, and the
+// provider's MCP scope and ports of the Turn and of its recovery
 // (Provider). No contract carries a type of a provider: a provider's
 // references and states are opaque to the core.
 //
@@ -23,8 +26,13 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/jozala/omnigrex/internal/coordinator/completestage"
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/clarification"
+	"github.com/jozala/omnigrex/internal/role"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
 // Identities is the namespace of the coordinator's name-based identities,
@@ -398,11 +406,164 @@ type Provider interface {
 	// Work Item's associated Change Proposal (Q5), from the evidence state
 	// its activation recorded (Reads.EvidenceState).
 	ObserveReview(ctx context.Context, workItem WorkItemReference, association, evidenceState json.RawMessage) (definition.ReviewEvidence, error)
-	// Interim is what the core's Turn launch still reads from its
-	// provider itself until phase-two slice F2e-3b moves the Turn
-	// preparation behind these contracts. Its type is the provider's own,
-	// and nil for a provider without it.
-	Interim() any
+	// SameChangeProposal reports whether two of the provider's Change
+	// Proposal references name the same Change Proposal, whatever else
+	// they record, such as a recorded association and the Change Proposal
+	// a declaration observed (Q20).
+	SameChangeProposal(recorded, observed json.RawMessage) bool
+	// DescribeLoss reports in the provider's words why a Turn request
+	// cannot work on its Change Proposal, for the Human Handoff that
+	// follows or the failure of the request.
+	DescribeLoss(loss ChangeProposalLoss) (string, error)
+	// CollaborationChannel names the collaboration channel of a Work
+	// Item's subject, on which the core opens the Work Item's
+	// collaboration before its first Turn (decision 0055).
+	CollaborationChannel(ctx context.Context, workItem WorkItemReference) (repository.CollaborationChannel, error)
+	// Repository resolves the repository that a Turn of the Work Item
+	// works in: its clone URL, the credential that clones it, which it
+	// passes to redact as soon as it holds it, its default branch at its
+	// current revision, and the Work Item's branch, the Turn's initial
+	// branch.
+	Repository(ctx context.Context, workItem WorkItemReference, redact func(string)) (turnexecution.Repository, error)
+	// RepositoryCredential resolves the credential of the repository that
+	// a Turn of the Work Item works in again.
+	RepositoryCredential(ctx context.Context, workItem WorkItemReference) (string, error)
+	// TurnContent renders the provider's content of a Turn's prompt from
+	// what the Turn works on (plan section 3.14, input sources).
+	TurnContent(work TurnWork) (TurnContent, error)
+	// Capabilities builds the capability context and ports of a Turn's
+	// MCP registration: the provider's scope of the Turn, and its ports
+	// around the core's.
+	Capabilities(turn TurnCapabilities) (mcp.CapabilityContext, mcp.TurnPorts, error)
+	// Recovery builds the mutation recovery of a recovered Turn around
+	// the core's recovery ports: the recovery scope's capability context,
+	// the provider's ports, and the recovery grant of the Turn's Role. It
+	// refuses a reservation of one of the provider's own tools that the
+	// recovered scope does not admit.
+	Recovery(turn TurnRecovery) (mcp.MutationRecovery, error)
+}
+
+// ChangeProposalLoss is why a Turn request cannot work on its Change
+// Proposal (Provider.DescribeLoss): the Work Item's associated Change
+// Proposal of number Number was merged, closed, or replaced (State), or,
+// when Adopted, the Change Proposal that the Turn request Request adopted
+// at Head is no longer the one open Change Proposal of the Work Item's
+// branch (Branch.Adoptable).
+type ChangeProposalLoss struct {
+	WorkItem WorkItemReference
+	State    ChangeProposalState
+	Number   int64
+	Adopted  bool
+	Request  string
+	Head     string
+}
+
+// TurnWork is what a Turn works on, by its provider's opaque references:
+// the Work Item, the Change Proposal at the head the Turn works on, if any,
+// and otherwise the head of the Work Item's existing branch, if the Turn
+// works on it (V5 r2 E5), with the numbers of the Change Proposals from it
+// that were closed without being merged (Branch.Closed).
+type TurnWork struct {
+	WorkItem       WorkItemReference
+	ChangeProposal json.RawMessage
+	Head           string
+	BranchHead     string
+	Closed         []int64
+}
+
+// TurnContent is the provider's content of one Turn's prompt (plan section
+// 3.14, input sources), in its own words; the core renders the rest of the
+// prompt around it: the Stage, the event input, the Human Handoff record,
+// the delivered human input, and the outcomes.
+type TurnContent struct {
+	// Subject names the Work Item's subject, such as an Issue in its
+	// repository.
+	Subject string
+	// Inputs are the list entries of the input sources the provider
+	// renders, by input name, such as issue and change_proposal, each a
+	// line that ends in a newline.
+	Inputs map[string]string
+	// Resume is the line, ending in a newline, that tells a resumed Turn
+	// whose Agent Session is new where to pick up the interrupted work.
+	Resume string
+	// ChangeProposal names the Change Proposal the Turn works on at its
+	// head, or is "" for none.
+	ChangeProposal string
+	// Branch describes the Work Item's existing branch that a Turn without
+	// a Change Proposal works on, in lines that each end in a newline, or
+	// is "" for none.
+	Branch string
+}
+
+// TurnCapabilities is what a Turn's MCP registration is built from
+// (Provider.Capabilities): what the Turn works on, and HeadBranch, the head
+// branch of its Change Proposal as its launch read it; the repository's
+// default branch at Revision as the launch resolved it; the Turn's Role,
+// with its display name, and Agent Profile; when the Turn was created; the
+// core's ports of the Turn; and the execution platform's capability view of
+// the Turn's ledger (Platform), which backs what the provider reads of the
+// Turn's own publications.
+type TurnCapabilities struct {
+	Work            TurnWork
+	HeadBranch      string
+	DefaultBranch   string
+	Revision        string
+	Role            role.ID
+	RoleDisplayName string
+	Profile         string
+	CreatedAt       time.Time
+	Ports           TurnPorts
+	Platform        mcp.TurnPorts
+}
+
+// TurnPorts are the core's registration-bound ports of one Turn, which the
+// provider's ports of the Turn serve beside its own (Provider.Capabilities):
+// the execution's authority, the Stage declaration and its review and
+// clarification evidence, the clarification records of the Work Item's
+// collaboration, and the admission of the Turn's mutations and native
+// reviews.
+type TurnPorts interface {
+	mcp.TurnPorts
+	completestage.Ports
+	completestage.ReviewPorts
+	completestage.ClarificationPorts
+	clarification.RequestPorts
+	clarification.TurnAdmissionPorts
+	clarification.ResolutionPorts
+	clarification.AssessmentPorts
+	clarification.RecordPorts
+	clarification.ArtifactPorts
+	// AdmitReview fences a native review of the Turn by the core's rule
+	// (decision 0076).
+	AdmitReview(ctx context.Context) error
+}
+
+// TurnRecovery is what the mutation recovery of a recovered Turn is built
+// from (Provider.Recovery): the Work Item, the Change Proposal the Turn
+// worked on at its pinned head, if any, the Turn's Role under the current
+// Role Policy, the recovered execution's scope without a capability
+// context, the core's recovery ports, the platform's persisted publication
+// evidence of the reservation, if it has any, and the reservation being
+// reconciled.
+type TurnRecovery struct {
+	WorkItem       WorkItemReference
+	ChangeProposal json.RawMessage
+	Head           string
+	Role           role.ID
+	Policies       role.PolicyCatalog
+	Scope          mcp.ToolScope
+	Ports          RecoveryPorts
+	Publication    mcp.PublishedMutation
+	Reservation    mcp.MutationReservation
+}
+
+// RecoveryPorts are the core's ports of a recovered Turn, which read what
+// the Turn recorded and never record: the recovered authority, the Stage
+// declaration it recorded, and the Work Item's collaboration ledger.
+type RecoveryPorts interface {
+	mcp.TurnPorts
+	completestage.Ports
+	clarification.RecoveryPorts
 }
 
 // Core is the coordinator core as a provider delivers its triggers to it.

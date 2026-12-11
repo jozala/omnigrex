@@ -299,7 +299,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		defer subscription.Close()
 		runtimeCredentials, subscriptionAccess = subscription, subscription
 	}
-	toolCapabilities, err := coordinator.Capabilities(githubProvider)
+	toolCapabilities, err := githubprovider.Capabilities(githubProvider)
 	if err != nil {
 		return fmt.Errorf("compose MCP tools: %w", err)
 	}
@@ -316,7 +316,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	integration, err := githubprovider.New(githubServices.withAppLogins(githubprovider.Config{
 		GitHub: githubServices.api, Credential: developerRepositoryCredentials.RepositoryCredential,
 		ReviewerCredential: reviewerRepositoryCredentials.RepositoryCredential,
-		Deliveries:         githubServices.inbox,
+		Deliveries:         githubServices.inbox, RemoteBase: remoteBase,
 	}))
 	if err != nil {
 		return fmt.Errorf("configure the GitHub provider: %w", err)
@@ -330,7 +330,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		StepBudget: settings.AgentMaxSteps, PathEnvironmentAllowlist: settings.AgentPathEnvironmentAllowlist,
 		InfrastructureRetryLimit: settings.InfrastructureRetryLimit,
 		Retention:                database.CoordinatorRetention(), ParticipantRetention: settings.ParticipantRetentionDuration,
-		RemoteBase: remoteBase, Now: time.Now, Logger: logger,
+		Now: time.Now, Logger: logger,
 	})
 	if err != nil {
 		return fmt.Errorf("configure the configurable coordinator: %w", err)

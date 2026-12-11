@@ -48,10 +48,10 @@ var (
 // invalid Definition (Q7); any other error is a read that a later attempt
 // may get past.
 //
-// PresentationLabels, if set, returns the labels that present a configured
-// Set's Attempt as COMPLETED and in Human Handoff, which an Attempt that
-// starts on the Set records until V12 replaces them with the Definition's
-// indicators (V5 r1); without it an Attempt records none.
+// PresentationLabels returns the labels that present a configured Set's
+// Attempt as COMPLETED and in Human Handoff, which every Attempt that starts
+// on the Set records until V12 replaces them with the Definition's
+// indicators (V5 r1); the coordinator refuses a provider without it.
 type Provider struct {
 	Name               string
 	Evidence           []string

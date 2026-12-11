@@ -14,12 +14,14 @@
 // actions, to report the triggers it refuses, and to present its states,
 // reads the Work Items' subjects, content, Change Proposals, and branches
 // through it, and has it evaluate the github_checks Stages and observe the
-// review evidence (integration.Provider); and it uses the Work Item and
-// snapshot repositories, the execution platform's Turn requests and result
+// review evidence, and prepares each Turn through it: the collaboration
+// channel, the repository the Turn works in, the provider's content of the
+// prompt, and the provider's MCP scope and ports of the Turn and of its
+// recovery (integration.Provider); and it uses the Work Item and snapshot
+// repositories, the execution platform's Turn requests and result
 // deliveries, the MCP gateway, and the Agent Session provisioning of the
-// platform binding. Until phase-two slice F2e-3b its Turn preparation still
-// reads the Turn launch's credential and default branch through the GitHub
-// provider's interim port.
+// platform binding. It imports no provider package: a Work Item's subject,
+// Change Proposal, and provider states are opaque to it.
 package coordinator
 
 import (
@@ -35,7 +37,6 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
-	"github.com/jozala/omnigrex/internal/gitremote"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/stepbudget"
@@ -112,7 +113,8 @@ type Config struct {
 	Roles    role.Catalog
 	// Provider is the integration provider of the Work Items: the core
 	// acts and presents its states only through it, and it delivers its
-	// triggers to the core (Receive).
+	// triggers to the core (Receive). Its Definition provider declares the
+	// presentation labels that every Attempt records until V12.
 	Provider integration.Provider
 	Sessions Sessions
 	Turns    turnexecution.TurnRequests
@@ -144,7 +146,6 @@ type Config struct {
 	// PathEnvironmentAllowlist names the path environment variables that a
 	// repository Turn configuration may bind to its directories.
 	PathEnvironmentAllowlist []string
-	RemoteBase               gitremote.BaseURL
 	Now                      func() time.Time
 	// Logger reports the coordinator's decisions that it records durably,
 	// such as an effect whose retries were exhausted; nil discards them.
@@ -170,12 +171,17 @@ func New(config Config) (*Coordinator, error) {
 		return nil, errors.New("coordinator: the Role catalog and Role Policy are required")
 	case config.Provider == nil:
 		return nil, errors.New("coordinator: the integration provider is required")
+	case config.Provider.DefinitionProvider().PresentationLabels == nil:
+		// An Attempt records its presentation labels until V12 replaces
+		// them with the Definition's indicators, so a provider without them
+		// could start none.
+		return nil, errors.New("coordinator: the integration provider declares no presentation labels")
 	case config.Sessions == nil || config.Turns == nil || config.Results == nil || config.Route == "":
 		return nil, errors.New("coordinator: the execution platform ports and result route are required")
 	case config.Gateway == nil:
 		return nil, errors.New("coordinator: the MCP gateway is required")
-	case config.RemoteBase.String() == "" || config.Now == nil:
-		return nil, errors.New("coordinator: the Git remote base and clock are required")
+	case config.Now == nil:
+		return nil, errors.New("coordinator: the clock is required")
 	case config.InfrastructureRetryLimit < 0 || config.InfrastructureRetryLimit > maxInfrastructureRetryLimit:
 		return nil, fmt.Errorf("coordinator: the infrastructure retry limit must be from 0 to %d", maxInfrastructureRetryLimit)
 	case config.Retention != nil && config.ParticipantRetention <= 0:

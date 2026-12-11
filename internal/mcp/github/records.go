@@ -17,6 +17,14 @@ type PublicationRecord struct {
 	HistoryPublication bool
 }
 
+var _ mcp.PublishedMutation = PublicationRecord{}
+
+// PublishedReservation implements mcp.PublishedMutation: the reservation the
+// record is the publication evidence of.
+func (record PublicationRecord) PublishedReservation() mcp.MutationReservation {
+	return record.MutationReservation
+}
+
 // WithoutReservationSignature removes the persisted rendered signature
 // footer from comment and review requests before comparing mutation
 // identity. The footer depends on the deployment-configured Role display

@@ -162,10 +162,11 @@ func (set Set) Profile(name string) (agentprofile.Profile, bool) {
 
 // PresentationLabels are the labels that present an Attempt that starts on
 // a configured Set as COMPLETED and in Human Handoff
-// (Provider.PresentationLabels), or none for a provider without them.
+// (Provider.PresentationLabels); a provider without them presents none, so
+// no Attempt can start for it.
 func (loader *Loader) PresentationLabels(set Set) (completed, handoff string, err error) {
 	if loader.provider.PresentationLabels == nil {
-		return "", "", nil
+		return "", "", fmt.Errorf("the provider %s declares no presentation labels", loader.provider.Name)
 	}
 	return loader.provider.PresentationLabels(set)
 }

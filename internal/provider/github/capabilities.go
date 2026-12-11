@@ -1,0 +1,281 @@
+package github
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/jozala/omnigrex/internal/coordinator/completestage"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
+	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/clarification"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
+)
+
+// Capabilities is the MCP tool set that the gateway of the configurable
+// coordinator's Turns serves: the GitHub group of github and the
+// coordinator's own Tools. The built-in Role Policy grants no tool outside
+// it.
+func Capabilities(github *mcpgithub.Provider) ([]mcp.Capability, error) {
+	own, err := Tools(github)
+	if err != nil {
+		return nil, err
+	}
+	return append(github.Capabilities(), own...), nil
+}
+
+// Tools are the coordinator's own MCP tools beside the GitHub group of
+// github: complete_stage, through which every Turn declares its Stage
+// outcome (Q5) and which observes the Change Proposal evidence through
+// github, and the clarification group, through which a Stage asks a human
+// on the Work Item's Issue, reads what was asked and answered, assesses the
+// delivered answers, and resolves its rounds (decision 0055). The
+// clarification group publishes on GitHub through github, and its Turn
+// ports are the coordinator's (integration.TurnPorts).
+func Tools(github *mcpgithub.Provider) ([]mcp.Capability, error) {
+	if github == nil {
+		return nil, fmt.Errorf("%w: the coordinator's tools need the GitHub capability provider", mcp.ErrInvalidConfiguration)
+	}
+	stage, err := completestage.New(stageEvidence{github: github})
+	if err != nil {
+		return nil, err
+	}
+	group, err := clarification.Capabilities(clarification.Config{Channel: github, BindRequestDefinition: clarification.BindQuestionLimit})
+	if err != nil {
+		return nil, err
+	}
+	tools := []mcp.Capability{stage}
+	for _, name := range []string{mcp.ToolRequestClarification, mcp.ToolGetCollaborationRecord, mcp.ToolAssessHumanInput, mcp.ToolResolveClarification} {
+		tools = append(tools, group[name])
+	}
+	return tools, nil
+}
+
+// stageEvidence is what complete_stage reads through the GitHub group
+// (completestage.Provider).
+type stageEvidence struct {
+	github *mcpgithub.Provider
+}
+
+var _ completestage.Provider = stageEvidence{}
+
+func (evidence stageEvidence) ValidateInvocation(invocation mcp.Invocation, tool mcp.ToolDefinition) error {
+	return evidence.github.ValidateInvocation(invocation, tool)
+}
+
+// WorkItem names the Work Item of a scope: a live Turn's scope names it as
+// its GitHub WorkflowID, and a recovered Turn's scope as its GitHub
+// Recovery's.
+func (stageEvidence) WorkItem(scope mcp.ToolScope) string {
+	workItem := mcpgithub.TurnScopeOf(scope).WorkflowID
+	if recovery, recovered := mcpgithub.RecoveryOf(scope); recovered {
+		workItem = recovery.WorkflowID
+	}
+	return workItem
+}
+
+// ObserveChangeProposal observes the Pull Request this Turn's own
+// publications opened or restored, or, for a Turn bound to the Work Item's
+// Change Proposal, such as a fix after a change request, or to one it
+// adopted, the bound one once the Turn's publications moved its head (Q20):
+// its current state through the Role Policy's credential for
+// complete_stage, and the head Omnigrex published for the Turn. Its
+// reference carries the refs open_pr verified, or the bound reference's
+// (boundPorts).
+func (evidence stageEvidence) ObserveChangeProposal(ctx context.Context, invocation mcp.Invocation) (definition.ChangeProposalEvidence, error) {
+	scope := invocation.Scope
+	published := evidence.github.PublishedPullRequest(scope)
+	reference := PullRequest{}
+	if published != nil {
+		// open_pr opened it from the Turn's branch onto the default branch
+		// of the Turn's repository, and verified both.
+		turn := mcpgithub.TurnScopeOf(scope)
+		reference.HeadRef, reference.BaseRef, reference.BaseRepositoryID = turn.Branch, turn.DefaultBranch, turn.Repository.ID
+	}
+	if bound := mcpgithub.TurnScopeOf(scope); published == nil && bound.PullRequest != nil && evidence.github.PublishedHead(scope) != bound.HeadSHA {
+		pullRequest := *bound.PullRequest
+		published = &pullRequest
+		if ports, ok := invocation.Ports.(boundPorts); ok {
+			if bound, found := ports.BoundChangeProposal(); found && bound.ID == pullRequest.ID && bound.Number == pullRequest.Number {
+				reference.HeadRef, reference.BaseRef, reference.BaseRepositoryID = bound.HeadRef, bound.BaseRef, bound.BaseRepositoryID
+			}
+		}
+	}
+	if published == nil {
+		return definition.ChangeProposalEvidence{}, nil
+	}
+	observation, err := evidence.github.Observe(ctx, invocation)
+	if err != nil {
+		return definition.ChangeProposalEvidence{}, err
+	}
+	pullRequest, err := observation.PullRequest(ctx, published.Number)
+	if err != nil {
+		return definition.ChangeProposalEvidence{}, err
+	}
+	if pullRequest.ID != published.ID {
+		return definition.ChangeProposalEvidence{}, nil
+	}
+	reference.ID, reference.Number = published.ID, published.Number
+	encoded, err := EncodePullRequest(reference)
+	if err != nil {
+		return definition.ChangeProposalEvidence{}, err
+	}
+	return definition.ChangeProposalEvidence{
+		Associated: true, Open: pullRequest.State == "open" && !pullRequest.Merged,
+		Head: pullRequest.Head.SHA, PublishedHead: evidence.github.PublishedHead(scope), Reference: encoded,
+	}, nil
+}
+
+// boundPorts are the ports of a Turn bound to a Change Proposal (Q20): the
+// reference of the Pull Request the Turn is bound to, with the refs its Turn
+// request carries. A Turn of a Work Item without an association is bound to
+// the Change Proposal it adopted, with the refs of the GitHub read that
+// adopted it, so a declaration that publishes it associates them as one
+// that open_pr opened does (decision D2, V5 r4 K1). Ports without them
+// leave the refs of a bound Pull Request empty.
+type boundPorts interface {
+	BoundChangeProposal() (reference PullRequest, bound bool)
+}
+
+// Capabilities implements integration.Provider: the GitHub Scope of the
+// Turn's Issue in its repository, on the Change Proposal it works on with
+// the head branch its launch read, or else on the Work Item's branch, which
+// exists when the Turn works on its existing head (V5 r2 E5), and the
+// GitHub ports around the core's.
+func (provider *Integration) Capabilities(turn integration.TurnCapabilities) (mcp.CapabilityContext, mcp.TurnPorts, error) {
+	if turn.Ports == nil {
+		return nil, nil, errors.New("the Turn's capabilities need the core's ports")
+	}
+	subject, err := DecodeSubject(turn.Work.WorkItem.Subject)
+	if err != nil {
+		return nil, nil, err
+	}
+	scope := mcpgithub.Scope{
+		WorkflowID: turn.Work.WorkItem.ID, Role: turn.Role, AgentProfileName: turn.Profile, RoleDisplayName: turn.RoleDisplayName,
+		Repository: mcpgithub.RepositoryScope{ID: subject.Repository.ID, Owner: subject.Repository.Owner, Name: subject.Repository.Name},
+		Issue:      mcpgithub.IssueScope{ID: subject.Issue.ID, Number: subject.Issue.Number},
+		Branch:     branch(subject), DefaultBranch: turn.DefaultBranch, HeadSHA: turn.Revision, TurnCreatedAt: turn.CreatedAt,
+	}
+	ports := turnPorts{TurnPorts: turn.Ports, platform: turn.Platform}
+	if len(turn.Work.ChangeProposal) != 0 {
+		pullRequest, err := DecodePullRequest(turn.Work.ChangeProposal)
+		if err != nil {
+			return nil, nil, err
+		}
+		scope.PullRequest = &mcpgithub.PullRequestScope{ID: pullRequest.ID, Number: pullRequest.Number}
+		scope.Branch, scope.BranchExists, scope.HeadSHA = turn.HeadBranch, true, turn.Work.Head
+		ports.bound = &pullRequest
+	} else if turn.Work.BranchHead != "" {
+		// The Turn works on the Work Item's existing branch, so its
+		// publications continue it (V5 r2 E5).
+		scope.BranchExists, scope.HeadSHA = true, turn.Work.BranchHead
+	}
+	return turnContext{github: scope}, ports, nil
+}
+
+// turnContext is the capability context of a Turn: its GitHub Scope, whose
+// Work Item owns the Turn's collaboration records and whose head is the
+// revision its questions are asked against.
+type turnContext struct{ github mcpgithub.Scope }
+
+func (context turnContext) CloneCapabilityContext() mcp.CapabilityContext {
+	return turnContext{github: context.github.Clone()}
+}
+
+func (context turnContext) GitHubScope() mcpgithub.Scope { return context.github.Clone() }
+
+func (context turnContext) ClarificationScope() clarification.Scope {
+	return clarification.Scope{WorkflowID: context.github.WorkflowID, HeadSHA: context.github.HeadSHA}
+}
+
+// turnPorts are the registration-bound ports of one Turn: the core's, and
+// the GitHub group's around them. platform is the execution platform's
+// capability view of the Turn's ledger, through which the GitHub group reads
+// what the execution published, and bound the Pull Request the Turn is
+// bound to, if any.
+type turnPorts struct {
+	integration.TurnPorts
+	platform mcp.TurnPorts
+	bound    *PullRequest
+}
+
+var (
+	_ mcpgithub.PublicationReadPorts       = turnPorts{}
+	_ mcpgithub.PublicationTipPorts        = turnPorts{}
+	_ mcpgithub.SnapshotInstallationPorts  = turnPorts{}
+	_ mcpgithub.ReviewHistoryPorts         = turnPorts{}
+	_ mcpgithub.ReplaySourcePorts          = turnPorts{}
+	_ mcpgithub.ReviewAdmissionPorts       = turnPorts{}
+	_ mcpgithub.TurnMutationAdmissionPorts = turnPorts{}
+	_ boundPorts                           = turnPorts{}
+)
+
+// ListPublicationReads returns the execution's publication evidence from the
+// platform; a platform that keeps none serves no publication-bound read.
+func (ports turnPorts) ListPublicationReads(ctx context.Context, includeReplays bool) ([]mcpgithub.PublicationRecord, error) {
+	reads, ok := ports.platform.(mcpgithub.PublicationReadPorts)
+	if !ok {
+		return nil, mcp.ErrToolDependency
+	}
+	return reads.ListPublicationReads(ctx, includeReplays)
+}
+
+// WithSnapshotInstallationFence holds the execution's live authority on the
+// platform while a default-branch snapshot is installed.
+func (ports turnPorts) WithSnapshotInstallationFence(ctx context.Context, key execution.Key, apply func(context.Context) error) error {
+	fence, ok := ports.platform.(mcpgithub.SnapshotInstallationPorts)
+	if !ok {
+		return mcp.ErrToolDependency
+	}
+	return fence.WithSnapshotInstallationFence(ctx, key, apply)
+}
+
+// HasPriorSuccessfulReview reports from the platform whether the Turn
+// already submitted a review.
+func (ports turnPorts) HasPriorSuccessfulReview(ctx context.Context) (bool, error) {
+	history, ok := ports.platform.(mcpgithub.ReviewHistoryPorts)
+	if !ok {
+		return false, mcp.ErrToolDependency
+	}
+	return history.HasPriorSuccessfulReview(ctx)
+}
+
+// ReplaySource returns the publication record of a reservation that the
+// platform's ledger returned to this registration. A platform that keeps no
+// publication evidence beyond its reservations (mcp.ReplayReservationPorts),
+// such as the memory platform, supplies the reservation alone.
+func (ports turnPorts) ReplaySource(id string) (mcpgithub.PublicationRecord, bool) {
+	switch sources := ports.platform.(type) {
+	case mcpgithub.ReplaySourcePorts:
+		return sources.ReplaySource(id)
+	case mcp.ReplayReservationPorts:
+		reservation, found := sources.ReplayReservation(id)
+		return mcpgithub.PublicationRecord{MutationReservation: reservation}, found
+	}
+	return mcpgithub.PublicationRecord{}, false
+}
+
+// RecordProposedPublicationTip records the proposed Git tip of a
+// publish_changes reservation through the platform, which binds it to the
+// claimed execution's own lease before the push, so recovery can reconcile
+// the push; a platform that keeps no publication evidence serves no
+// publication.
+func (ports turnPorts) RecordProposedPublicationTip(ctx context.Context, mutationID, tip string) error {
+	tips, ok := ports.platform.(mcpgithub.PublicationTipPorts)
+	if !ok {
+		return mcp.ErrToolDependency
+	}
+	return tips.RecordProposedPublicationTip(ctx, mutationID, tip)
+}
+
+// BoundChangeProposal is the reference of the Pull Request the Turn is
+// bound to, with the refs its Turn request carries: the association's, or
+// those of the GitHub read that adopted it (V5 r4 K1).
+func (ports turnPorts) BoundChangeProposal() (PullRequest, bool) {
+	if ports.bound == nil {
+		return PullRequest{}, false
+	}
+	return *ports.bound, true
+}

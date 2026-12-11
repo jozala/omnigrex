@@ -62,11 +62,11 @@ func Policies() (role.PolicyCatalog, error) {
 	return role.BuiltinPolicyCatalog(), nil
 }
 
-// Capabilities composes the coordinator's own tools over the GitHub
-// capability provider of a target: complete_stage and the clarification
-// group (coordinator.Tools).
+// Capabilities composes the coordinator's tools over the GitHub capability
+// provider of a target: complete_stage and the clarification group
+// (githubprovider.Tools).
 func Capabilities(github *mcpgithub.Provider) ([]mcp.Capability, error) {
-	return coordinator.Tools(github)
+	return githubprovider.Tools(github)
 }
 
 // MemoryObserved returns the memory target of the configurable coordinator
