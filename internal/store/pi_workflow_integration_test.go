@@ -987,7 +987,7 @@ func newPiWorkflowFixtureForIssue(t *testing.T, mode string, issueID, issueNumbe
 // attach composes the workspaces, the MCP gateway, the configurable
 // coordinator, the launcher, and the execution worker over the fixture's
 // current Store and backend, as a fresh cmd/omnigrex process does: the
-// gateway serves coordinator.Capabilities over the GitHub capability group
+// gateway serves githubprovider.Capabilities over the GitHub capability group
 // with the built-in Role Policy, and the worker binds every claimed
 // execution through store.CoordinatorExecutions.
 func (f *piWorkflowFixture) attach(t *testing.T) {

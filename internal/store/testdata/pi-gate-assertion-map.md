@@ -308,7 +308,7 @@ No gate is paused, skipped, or narrowed, and no assertion is removed.
 
 | Plumbing | Before F2 | Since F2 |
 | --- | --- | --- |
-| MCP gateway composition | `testcoordinator.New` composed the GitHub group with test handoff grants (`mcptest.HandoffTools`), the clarification group, and `complete_stage` | `attach` in `pi_workflow_integration_test.go` composes the gateway from `coordinator.Capabilities`, the tool set `cmd/omnigrex` serves, over the GitHub capability group with the built-in Role Policy |
+| MCP gateway composition | `testcoordinator.New` composed the GitHub group with test handoff grants (`mcptest.HandoffTools`), the clarification group, and `complete_stage` | `attach` in `pi_workflow_integration_test.go` composes the gateway from `githubprovider.Capabilities`, the tool set `cmd/omnigrex` serves, over the GitHub capability group with the built-in Role Policy |
 | Execution and recovery binding | `piGateApplications` routed claims and mutation recoveries by owner kind between the two coordinators | `applications` returns the production binding `store.CoordinatorExecutions`, used by the execution worker, every direct claim, and mutation recovery; it only observes the MCP registration issued to each launched Turn |
 | Result routes | `testcoordinator.Route` and `coordinator.ResultRoute` | `coordinator.ResultRoute` alone, as `cmd/omnigrex` registers it |
 | Execution expiry | `testcoordinator.ExpireExecution` | `expireCoordinatorExecution` of the store integration suite, the same statements over the execution's authority chain |

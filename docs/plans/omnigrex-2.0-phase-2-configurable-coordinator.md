@@ -2,9 +2,9 @@
 
 ## Document status
 
-**Status: implemented on the `omnigrex-2.0` integration branch through slices V1-V7, F2, F2d, and part of F2e; the rest of F2e and slices V8-V13 remain before the M5 pull request to main with its final gates (section 8).**
+**Status: implemented on the `omnigrex-2.0` integration branch through slices V1-V7, F2, F2d, and F2e; slices V8-V13 remain before the M5 pull request to main with its final gates (section 8).**
 Execution was authorized slice by slice under the delivery process in section 7.
-The decisions of section 9 are recorded as decisions 0078 to 0085 in the [decision log](../decisions/README.md), and operators follow the [Omnigrex 2.0 cutover](../operators/omnigrex-2-cutover.md).
+The decisions of section 9 are recorded as decisions 0078 to 0087 in the [decision log](../decisions/README.md), and operators follow the [Omnigrex 2.0 cutover](../operators/omnigrex-2-cutover.md).
 It does not authorize production deployment, release tags, or deletion of existing deployment state; those stay with Mariusz.
 It builds on the [phase-one execution-platform plan](omnigrex-2.0-phase-1-execution-platform.md), which explains the overall Omnigrex 2.0 direction.
 Design decisions Q1-Q28 were settled with Mariusz in a design review before phase-one implementation started; this document cites them as "(Q7)".
