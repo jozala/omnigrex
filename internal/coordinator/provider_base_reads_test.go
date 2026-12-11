@@ -188,6 +188,9 @@ func TestEveryOccurrenceCostsTheBaseReads(t *testing.T) {
 			if tc.workflow != "" {
 				h.commitWorkflow(tc.workflow)
 			}
+			// V13 r1: the coordinator is composed with a telemetry port, as
+			// cmd/omnigrex composes it, and its reads stay the base's.
+			h.config.Core.Telemetry = &recordingTelemetry{}
 			counted := h.counting()
 			issue := tc.setup(h)
 			event, action := tc.occur(h, issue)

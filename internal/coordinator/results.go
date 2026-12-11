@@ -37,20 +37,10 @@ func (coordinator *Coordinator) ConsumeResult(ctx context.Context) (bool, error)
 	if err != nil || !claimed {
 		return false, err
 	}
-	result := delivery.Result()
-	requestID := result.RequestID
-	workItem, err := coordinator.settle(ctx, result)
-	if err != nil {
-		err = fmt.Errorf("consume the result of Turn request %s: %w", requestID, err)
-		coordinator.config.Logger.WarnContext(ctx, "a Turn result consumption failed; the result is released for a retry",
-			"turn_request", requestID, "retry_after", resultRetryDelay, "error", err)
-		if releaseErr := delivery.Release(ctx, err, resultRetryDelay); releaseErr != nil {
-			return true, errors.Join(err, releaseErr)
-		}
-		return true, nil
-	}
-	if err := delivery.Acknowledge(ctx, turnexecution.ConsumptionReceipt{ID: "settled-" + requestID}); err != nil {
-		return true, fmt.Errorf("acknowledge the result of Turn request %s: %w", requestID, err)
+	requestID := delivery.Result().RequestID
+	workItem, consumed, err := coordinator.consume(ctx, delivery)
+	if err != nil || !consumed {
+		return true, err
 	}
 	if err := coordinator.expedite(ctx, workItem); err != nil {
 		coordinator.config.Logger.WarnContext(ctx, "the Turn submissions of a consumed Turn result were not expedited; the effect worker retries them",
@@ -67,6 +57,35 @@ func (coordinator *Coordinator) ConsumeResult(ctx context.Context) (bool, error)
 			"turn_request", requestID, "work_item", workItem, "error", err)
 	}
 	return true, nil
+}
+
+// consume is one coordinator.consume_result operation: it settles the
+// claimed result and acknowledges it once the write is durable, and returns
+// its Work Item, or it releases the result, with its cause, for a later
+// retry and reports it not consumed. The operation ends with the cause of a
+// released consumption.
+func (coordinator *Coordinator) consume(ctx context.Context, delivery turnexecution.ResultDelivery) (string, bool, error) {
+	ctx, finish := coordinator.startOperation(ctx, operationConsumeResult)
+	var failure error
+	defer func() { finish(failure) }()
+	result := delivery.Result()
+	requestID := result.RequestID
+	workItem, failure := coordinator.settle(ctx, result)
+	if failure != nil {
+		failure = fmt.Errorf("consume the result of Turn request %s: %w", requestID, failure)
+		coordinator.config.Logger.WarnContext(ctx, "a Turn result consumption failed; the result is released for a retry",
+			"turn_request", requestID, "retry_after", resultRetryDelay, "error", failure)
+		if releaseErr := delivery.Release(ctx, failure, resultRetryDelay); releaseErr != nil {
+			failure = errors.Join(failure, releaseErr)
+			return "", false, failure
+		}
+		return "", false, nil
+	}
+	if err := delivery.Acknowledge(ctx, turnexecution.ConsumptionReceipt{ID: "settled-" + requestID}); err != nil {
+		failure = fmt.Errorf("acknowledge the result of Turn request %s: %w", requestID, err)
+		return "", false, failure
+	}
+	return workItem, true, nil
 }
 
 // settle ends the activation of a published Turn result's request, or, when

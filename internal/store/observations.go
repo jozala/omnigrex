@@ -31,7 +31,7 @@ func (store *Store) ObserveDurableState(ctx context.Context) (telemetry.DurableS
 		return telemetry.DurableState{}, fmt.Errorf("query durable observation: %w", err)
 	}
 	defer rows.Close()
-	state := telemetry.DurableState{Pending: map[string]telemetry.PendingWork{}}
+	state := telemetry.DurableState{Pending: map[string]telemetry.PendingWork{}, Attempts: map[string]int64{}}
 	for rows.Next() {
 		var family, label string
 		var count int64
@@ -46,6 +46,8 @@ func (store *Store) ObserveDurableState(ctx context.Context) (telemetry.DurableS
 			state.Pending[label] = telemetry.PendingWork{Count: count, OldestSeconds: max(0, age)}
 		case "mutation":
 			state.UnresolvedMutations, state.OldestUnresolvedSeconds = count, max(0, age)
+		case "attempt":
+			state.Attempts[label] = count
 		}
 	}
 	if err := rows.Err(); err != nil {

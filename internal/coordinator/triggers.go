@@ -664,7 +664,7 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 	next.Dormant = false
 	next.Attempts = append(next.Attempts, repository.Attempt{
 		Number: number, Definition: snapshot.Hash, SourceCommit: snapshot.SourceCommit, State: repository.AttemptActive,
-		CompletedLabel: completedLabel, HandoffLabel: handoffLabel,
+		CompletedLabel: completedLabel, HandoffLabel: handoffLabel, StageRoles: stageRoles(set, loaded),
 	})
 	starting := &engine{item: &next, attempt: number - 1, definition: loaded, stepBudget: coordinator.config.StepBudget, now: coordinator.config.Now()}
 	id := starting.activate(stage, event.trigger(), evaluated)
