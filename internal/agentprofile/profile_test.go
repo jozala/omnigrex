@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -44,14 +43,10 @@ func TestParseReturnsFrontmatterIdentityIndependentOfPath(t *testing.T) {
 	if profile.ContentSHA256() != digest || profile.ContentHash() != hex.EncodeToString(digest[:]) {
 		t.Errorf("content hashes = (%x, %q), want %x", profile.ContentSHA256(), profile.ContentHash(), digest)
 	}
-	wantJSON := `{"instructions":"Implement the Work Item carefully.\n","model":"openai/gpt-5.2","name":"release_developer","path":".omnigrex/team/arbitrary.. profile.md","permissions":{"edit":"deny","read":"allow"},"role":"DEVELOPER","runtime":"pi-rpc/v2","thinking":"high"}`
-	if got := string(profile.CanonicalJSON()); got != wantJSON || !json.Valid(profile.CanonicalJSON()) {
-		t.Errorf("CanonicalJSON() = %s\nwant = %s", got, wantJSON)
-	}
-	canonical := profile.CanonicalJSON()
-	canonical[0] = '['
-	if profile.CanonicalJSON()[0] != '{' {
-		t.Error("CanonicalJSON() exposed mutable profile state")
+	// A Profile without max_steps declares no step budget (the canonical
+	// configuration that also showed this is retired, decision 0090).
+	if profile.MaxSteps() != nil {
+		t.Errorf("MaxSteps() = %v, want none for a Profile without max_steps", profile.MaxSteps())
 	}
 }
 
