@@ -276,11 +276,12 @@ func (coordinator *Coordinator) fire(ctx context.Context, reads integration.Read
 			return ignored, err
 		}
 		// The resume trigger resumes only a Work Item in Human Handoff
-		// (decision 1 of the V5 tests), or restarts one whose Attempt the
-		// closure of its subject cancelled (V7 r2 M6); anywhere else it is
-		// consumed, so that no later Human Handoff resumes from a stale
-		// one.
-		if latest.State != repository.AttemptHumanHandoff && latest.State != repository.AttemptCancelled || requested(item, event.delivery) {
+		// (decision 1 of the V5 tests), restarts one whose Attempt the
+		// closure of its subject cancelled (V7 r2 M6), or starts a COMPLETED
+		// one over at the Stage of workflow.started (Q12, Q28); on an ACTIVE
+		// Attempt it is consumed, so that no later Human Handoff resumes
+		// from a stale one.
+		if latest.State == repository.AttemptActive || requested(item, event.delivery) {
 			return consumed, nil
 		}
 		if item.Closed {
@@ -579,7 +580,8 @@ func (coordinator *Coordinator) queueHead(ctx context.Context, item repository.W
 
 // newAttempt starts a new Attempt of the Work Item at stage (Q12), the one
 // path of every Attempt after the first: a resume from Human Handoff, a
-// reactivation from Human Handoff or COMPLETED, and the restart of a
+// reactivation from Human Handoff or COMPLETED, the start over of a
+// COMPLETED Work Item by the resume trigger, and the restart of a
 // dormant Work Item, whose subject was reopened, by its binding, the resume
 // trigger, or a reactivating trigger. A stage of "" is the Stage of
 // workflow.started, at which a restart without a Human Handoff begins
@@ -594,8 +596,15 @@ func (coordinator *Coordinator) queueHead(ctx context.Context, item repository.W
 // rounds of the earlier Attempts, so that no answer to one reaches the new
 // Attempt (V7 r2 M7). The Attempt clears Dormant. A default branch that
 // cannot run the Stage consumes the trigger and reports why on the subject,
-// as a binding that does not bind does.
+// as a binding that does not bind does. A binding of another Workflow binds
+// the dormant Work Item to it (rebound) in the write that starts the
+// Attempt, whose first effect removes the earlier Workflow's binding from
+// the subject.
 func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integration.Reads, event humanEvent, item repository.WorkItem, stageName string, matched *definition.Set) (fired, error) {
+	unbound := ""
+	if event.kind == triggerBinding && event.value != item.Workflow {
+		unbound, item = item.Workflow, rebound(item, event.value)
+	}
 	var set definition.Set
 	if matched != nil {
 		set = *matched
@@ -672,10 +681,19 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 		Number: number, Definition: snapshot.Hash, SourceCommit: snapshot.SourceCommit, State: repository.AttemptActive,
 		StageRoles: stageRoles(set, loaded),
 	})
+	trigger := event.trigger()
+	if event.kind == triggerResume && item.Attempts[len(item.Attempts)-1].State == repository.AttemptCompleted {
+		// A COMPLETED Attempt has nothing to resume: the new one starts
+		// over, by workflow.started (Q12, Q28).
+		trigger = definition.EventWorkflowStarted
+	}
 	starting := &engine{item: &next, attempt: number - 1, definition: loaded, stepBudget: coordinator.config.StepBudget, now: coordinator.config.Now()}
-	id := starting.activate(stage, event.trigger(), evaluated)
+	id := starting.activate(stage, trigger, evaluated)
 	first := &next.Attempts[number-1].Activations[0]
 	first.Revision, first.Occurrence = event.revision, event.delivery
+	if unbound != "" {
+		starting.enqueue(id, listUnbind, 0, integration.ActionUnbind, unbound)
+	}
 	if coordinator.config.Retention != nil {
 		starting.enqueue(id, listRetention, 0, effectReleaseRetention, "")
 	}

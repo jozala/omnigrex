@@ -25,6 +25,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
+	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 )
 
 // Kind is the kind of one intent.
@@ -222,10 +223,14 @@ type ToolCall struct {
 // Turn is the scripted Turn a Binding binds for: its Agent Profile and the
 // exact prompt it was given. A real agent learns the identities it must
 // name, such as the human inputs delivered to it, from its prompt; so does a
-// binding.
+// binding. Runtime is the Runtime Profile contract that the Turn's Runtime
+// Process was built from, which records the image, the platform, and the
+// repository environment requirements the Turn ran on (decision 0012), or
+// nil when no Runtime Process was built for it.
 type Turn struct {
 	Profile string
 	Prompt  string
+	Runtime *runtimeprofile.Contract
 }
 
 // Binding binds one intent of turn to the tool calls of a target's
@@ -266,6 +271,10 @@ type Agent struct {
 	results        []string
 	failures       []error
 	cleanupFailure error
+	// stopsFail and stopFailures are the state of FailRuntimeStops
+	// (stopfaults.go).
+	stopsFail    bool
+	stopFailures int
 }
 
 // New returns an agent without scripts.

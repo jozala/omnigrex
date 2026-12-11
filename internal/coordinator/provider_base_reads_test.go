@@ -163,8 +163,14 @@ func TestEveryOccurrenceCostsTheBaseReads(t *testing.T) {
 			lookups: []string{"apps", "developer login"},
 		},
 		"a binding that binds": {
+			// The first Turn submission binds the developer Participant,
+			// which reads the repository environment at the Attempt's
+			// commit (slice V11, LL1, decision 0012): one listing of
+			// .omnigrex, and without an environment.yaml no further read
+			// (v11_read_parity_test.go).
 			setup: open, occur: label("omnigrex:workflow:x"),
 			want: reads(definitionLoad, []string{
+				"GET /repos/acme/widgets/contents/.omnigrex",
 				"GET /repos/acme/widgets/contents/.omnigrex/team",
 				"GET /repos/acme/widgets/contents/.omnigrex/team/developer.md",
 				"GET /repos/acme/widgets/contents/.omnigrex/team/reviewer.md",

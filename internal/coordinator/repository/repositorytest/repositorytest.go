@@ -480,8 +480,15 @@ func runWorkItemInvariants(t *testing.T, binding Binding) {
 		start  func(repository.Repositories, *testing.T, repository.WorkItem) repository.WorkItem
 		change func(*repository.WorkItem)
 	}{
-		// The binding and the integration reference never change (Q9, Q21).
-		{"WorkflowIsImmutable", nil, func(item *repository.WorkItem) { item.Workflow = "y" }},
+		// The binding lasts until its Workflow ends with the Issue's closure
+		// (Q9, slice V11): it never changes while the Work Item is open,
+		// whatever its latest Attempt's state, nor while it is closed; only
+		// a rebinding of the dormant Work Item changes it (rebinding.go).
+		// The integration reference never changes (Q21).
+		{"WorkflowIsImmutableWhileOpen", nil, func(item *repository.WorkItem) { item.Workflow = "y" }},
+		{"WorkflowIsImmutableWhileAnAttemptIsActive", activeAttempt, func(item *repository.WorkItem) { item.Workflow = "y" }},
+		{"WorkflowIsImmutableAfterACompletedAttempt", completedAttempt, func(item *repository.WorkItem) { item.Workflow = "y" }},
+		{"WorkflowIsImmutableWhileClosed", closedWorkItem, func(item *repository.WorkItem) { item.Workflow = "y" }},
 		{"SubjectIsImmutable", nil, func(item *repository.WorkItem) { item.Subject = subject(2) }},
 		// Attempts are numbered 1, 2, ... and never removed or renumbered.
 		{"AttemptsStartAtOne", nil, func(item *repository.WorkItem) {
@@ -604,6 +611,8 @@ func runWorkItemInvariants(t *testing.T, binding Binding) {
 		})
 	}
 	runFencedSaves(t, binding)
+	runRebinding(t, binding)
+	runParticipantBindings(t, binding)
 	// The positive counterparts: a new Attempt may start after a completed
 	// one, keeping the Participants and their Sessions across Attempts (Q22).
 	t.Run("SaveAcceptsANewAttemptAfterACompletedOne", func(t *testing.T) {

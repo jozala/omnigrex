@@ -288,39 +288,46 @@ func TestMutationRecoveryHeartbeatsWhileReconciliationIsActive(t *testing.T) {
 	}
 }
 
-func TestMutationRecoveryWaitsAndHeartbeatsWithoutReconcilingBeforeTheRuntimeStop(t *testing.T) {
+// The worker never waits in-process for a Runtime Process stop that may
+// keep failing (decision 0074, slice V11): its binding claims a job only
+// once the stop is durable (TestMutationReconciliationIsClaimableOnlyOnce
+// TheRuntimeStopIsDurable in the store), and an attempt whose Prepare still
+// finds the stop pending ends at once, reconciling nothing, completing
+// nothing, and acknowledging no failed attempt: it releases the job's lease
+// (fix round 1, integrity N2), so the attempt is not spent through the
+// lease's expiry and cannot end in a misleading exhaustion. The job's
+// binding offers the release as Release(context.Context) error. The
+// heartbeat and its loss
+// during reconciliation stay covered by the HeartbeatLoss and
+// HeartbeatsWhileReconciliationIsActive tests.
+func TestMutationRecoveryNeverWaitsInProcessForTheRuntimeStop(t *testing.T) {
 	job := &recoveryJob{
 		mutations:   []mcp.MutationReservation{recoveredMutation("10000000-0000-4000-8000-000000000011", mcp.MutationUnknown)},
 		waitForStop: true,
 	}
 	reconciler := &recoveryReconciler{
 		results: []mcp.MutationReconciliation{{Disposition: mcp.ReconciliationFound, Result: json.RawMessage(`{"ticket":42}`)}},
-		started: make(chan struct{}), release: make(chan struct{}),
 	}
 	worker := newMutationRecoveryWorker(t, &recoveryJobs{jobs: []*recoveryJob{job}}, reconciler, 100*time.Millisecond, 5*time.Millisecond, time.Second)
-	done := make(chan error, 1)
-	go func() {
-		_, err := worker.ProcessNext(context.Background())
-		done <- err
-	}()
-	awaitCondition(t, "a heartbeat while the runtime stop is pending", func() bool { return job.heartbeatCount() > 0 && job.prepareCount() >= 2 })
-	select {
-	case <-reconciler.started:
-		t.Fatal("the mutation was reconciled before the runtime stop was durable")
-	default:
+	processed, err := worker.ProcessNext(context.Background())
+	if !processed || !errors.Is(err, turnexecution.ErrRecoveryUnsettled) {
+		t.Fatalf("ProcessNext() = (%t, %v), want the unsettled stop returned at once", processed, err)
 	}
-	job.acknowledgeRuntimeStop()
-	select {
-	case <-reconciler.started:
-	case <-time.After(time.Second):
-		t.Fatal("the mutation was not reconciled after the runtime stop was durable")
+	if job.prepareCount() != 1 {
+		t.Fatalf("Prepare() calls = %d, want one, without polling", job.prepareCount())
 	}
-	close(reconciler.release)
-	if err := <-done; err != nil {
-		t.Fatalf("ProcessNext() error = %v", err)
+	reconciler.mutex.Lock()
+	reconciled := len(reconciler.mutationIDs)
+	reconciler.mutex.Unlock()
+	if reconciled != 0 {
+		t.Fatalf("reconciled mutations = %d, want none before the runtime stop is durable", reconciled)
 	}
-	if job.acknowledgements != 0 {
-		t.Fatalf("AcknowledgeFailure() calls = %d, want none for a durable wait", job.acknowledgements)
+	if job.acknowledgements != 0 || job.completions != 0 || job.recoveryCompletions != 0 {
+		t.Fatalf("acknowledgements %d, barrier completions %d, recovery completions %d; want none for a stop that is not durable",
+			job.acknowledgements, job.completions, job.recoveryCompletions)
+	}
+	if releases := job.releaseCount(); releases != 1 {
+		t.Fatalf("Release() calls = %d, want the claimed lease released once", releases)
 	}
 }
 
@@ -600,7 +607,6 @@ type recoveryJob struct {
 	prepareErr          error
 	prepareCalls        int
 	waitForStop         bool
-	stopped             bool
 	mutations           []mcp.MutationReservation
 	recoveryErr         map[string]error
 	recoveries          []string
@@ -609,6 +615,7 @@ type recoveryJob struct {
 	completions         int
 	completeErr         error
 	recoveryCompletions int
+	releases            int
 	completeRecoveryErr error
 	heartbeats          int
 	heartbeatExtension  time.Duration
@@ -668,7 +675,7 @@ func (job *recoveryJob) Prepare(context.Context) ([]attribute.KeyValue, error) {
 	job.mutex.Lock()
 	defer job.mutex.Unlock()
 	job.prepareCalls++
-	if job.waitForStop && !job.stopped {
+	if job.waitForStop {
 		return nil, errors.Join(errors.New("runtime stop is not durable"), turnexecution.ErrRecoveryUnsettled)
 	}
 	return job.prepareAttributes, job.prepareErr
@@ -678,12 +685,6 @@ func (job *recoveryJob) prepareCount() int {
 	job.mutex.Lock()
 	defer job.mutex.Unlock()
 	return job.prepareCalls
-}
-
-func (job *recoveryJob) acknowledgeRuntimeStop() {
-	job.mutex.Lock()
-	defer job.mutex.Unlock()
-	job.stopped = true
 }
 
 func (job *recoveryJob) Mutations(context.Context) ([]mcp.MutationReservation, error) {
@@ -734,6 +735,21 @@ func (job *recoveryJob) CompleteRecovery(context.Context) error {
 	defer job.mutex.Unlock()
 	job.recoveryCompletions++
 	return job.completeRecoveryErr
+}
+
+// Release records the release of the job's lease without a spent attempt.
+func (job *recoveryJob) Release(context.Context) error {
+	job.step("release")
+	job.mutex.Lock()
+	defer job.mutex.Unlock()
+	job.releases++
+	return nil
+}
+
+func (job *recoveryJob) releaseCount() int {
+	job.mutex.Lock()
+	defer job.mutex.Unlock()
+	return job.releases
 }
 
 func (job *recoveryJob) AcknowledgeFailure(_ context.Context, cause error, delay time.Duration) (turnexecution.MutationReconciliationFailure, error) {

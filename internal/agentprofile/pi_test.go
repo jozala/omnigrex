@@ -14,8 +14,9 @@ func TestPiProfileUsesNativeConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Runtime() != "pi-rpc/v2" || p.Thinking() != "high" || !strings.Contains(string(p.CanonicalJSON()), `"runtime":"pi-rpc/v2"`) || strings.Contains(string(p.CanonicalJSON()), "steps") || strings.Contains(string(p.CanonicalJSON()), "variant") {
-		t.Fatalf("Pi configuration: %s", p.CanonicalJSON())
+	if p.Runtime() != "pi-rpc/v2" || p.Model() != "openai/o4-mini" || p.Thinking() != "high" || p.MaxSteps() != nil {
+		t.Fatalf("Pi configuration = (runtime %q, model %q, thinking %q, max steps %v), want pi-rpc/v2, openai/o4-mini, high, and no step budget",
+			p.Runtime(), p.Model(), p.Thinking(), p.MaxSteps())
 	}
 	if _, err := agentprofile.Parse(".omnigrex/team/developer.md", []byte(strings.Replace(content, "openai/o4-mini", "openrouter/openai/o4-mini", 1)), role.BuiltinPolicyCatalog()); err != nil {
 		t.Fatalf("explicit model ID containing a slash: %v", err)

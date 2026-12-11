@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/turnexecution"
@@ -389,6 +390,137 @@ func TestSucceededMutationVerificationExhaustionKeepsTheSucceededLedger(t *testi
 	}
 	if verifiedResult != originalResult || !verifiedUpdatedAt.Equal(originalUpdatedAt) || !verifiedFinishedAt.Equal(originalFinishedAt) {
 		t.Fatal("successful mutation ledger evidence changed during failed verification")
+	}
+}
+
+// A mutation reconciliation job is claimable only once the stop of its
+// recovered execution's stale Runtime Process is durable (decision 0074,
+// slice V11): no worker holds it, and no attempt of it is spent, while the
+// stop keeps failing. This is what keeps the reconciliation from running
+// before the stop, which the worker no longer waits for in-process.
+func TestMutationReconciliationIsClaimableOnlyOnceTheRuntimeStopIsDurable(t *testing.T) {
+	databases, pool := openPhaseFiveStores(t, 1)
+	database := databases[0]
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	_, recovery := recoveredWithSucceededMutation(t, database, pool, ctx, 343)
+	jobs := database.MutationReconciliationJobs(fixtureRecoveries{})
+	unclaimable := func(when string) {
+		t.Helper()
+		job, claimed, err := jobs.ClaimMutationReconciliation(ctx, "reconcile-worker", time.Second)
+		if err != nil || claimed || job != nil {
+			t.Fatalf("ClaimMutationReconciliation() %s = (%v, %t, %v), want nothing claimable", when, job, claimed, err)
+		}
+		if attempts := readStoredJob(t, pool, ctx, recovery.ReconcileMutationsJobID).AttemptCount; attempts != 0 {
+			t.Fatalf("reconciliation attempts %s = %d, want none spent", when, attempts)
+		}
+	}
+	unclaimable("before the stop")
+
+	failedStop := claimRecoveryJob(t, database, ctx, store.StopStaleRuntimeJobKind, "stop-worker")
+	if _, err := database.AcknowledgeRecoveredRuntimeStopFailure(ctx, failedStop, errors.New("runtime stop failed"), 0); err != nil {
+		t.Fatalf("AcknowledgeRecoveredRuntimeStopFailure() error = %v", err)
+	}
+	unclaimable("after a failed stop")
+
+	stop := claimRecoveryJob(t, database, ctx, store.StopStaleRuntimeJobKind, "stop-worker")
+	if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, stop); err != nil {
+		t.Fatalf("AcknowledgeRecoveredRuntimeStopped() error = %v", err)
+	}
+	job, claimed, err := jobs.ClaimMutationReconciliation(ctx, "reconcile-worker", time.Second)
+	if err != nil || !claimed {
+		t.Fatalf("ClaimMutationReconciliation() after the stop = (%t, %v), want the job claimed", claimed, err)
+	}
+	if _, err := job.Prepare(ctx); err != nil {
+		t.Fatalf("Prepare() after the stop error = %v, want the recovered execution read", err)
+	}
+}
+
+// recoveredWithSucceededMutation recovers the expired execution of a live
+// Turn of fixture number with one succeeded mutation, whose verification
+// is the recovery's reconciliation barrier, and returns the Turn's lease
+// and the recovery.
+func recoveredWithSucceededMutation(t *testing.T, database *store.Store, pool *pgxpool.Pool, ctx context.Context, number int) (store.AgentTurnLease, store.AgentTurnRecovery) {
+	t.Helper()
+	lease := openLiveTurn(t, database, pool, ctx, number)
+	operation := fmt.Sprintf("reconcile-after-stop-%d", number)
+	mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{
+		OperationID: operation, ToolName: mcp.ToolCommentOnIssue,
+		Request:         json.RawMessage(fmt.Sprintf(`{"operation_id":%q,"body":"durable"}`, operation)),
+		ExternalService: "github", ExternalResourceID: fmt.Sprintf("%d:%d", number, number),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.StartMutation(ctx, lease, mutation.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.CompleteMutation(ctx, lease, mutation.ID, json.RawMessage(fmt.Sprintf(`{"comment_id":%d}`, number))); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.CloseMutationAdmission(ctx, lease); err != nil {
+		t.Fatal(err)
+	}
+	expireAgentTurnExecution(t, pool, ctx, lease.JobLease.ID, lease.ID)
+	recovery, err := database.RecoverExpiredAgentTurn(ctx, lease.ID, lease.ExecutionEpoch)
+	if err != nil || recovery.ReconcileMutationsJobID == "" {
+		t.Fatalf("RecoverExpiredAgentTurn() = (%#v, %v), want a mutation reconciliation barrier", recovery, err)
+	}
+	return lease, recovery
+}
+
+// A reconciliation attempt that finds the stop of its recovered execution
+// unsettled releases its lease (fix round 1, integrity N2): the job is
+// available again at once and the attempt is not spent, so no lease expiry
+// spends it and no misleading exhaustion follows. The claim gate makes the
+// case unreachable today; the test makes the stop unsettled under the
+// claimed lease, as a divergence of the gate and Prepare's guard would.
+// The binding offers the release as Release(context.Context) error.
+func TestAnUnsettledMutationReconciliationReleasesItsLease(t *testing.T) {
+	databases, pool := openPhaseFiveStores(t, 1)
+	database := databases[0]
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	lease, recovery := recoveredWithSucceededMutation(t, database, pool, ctx, 344)
+	stop := claimRecoveryJob(t, database, ctx, store.StopStaleRuntimeJobKind, "stop-worker")
+	if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, stop); err != nil {
+		t.Fatalf("AcknowledgeRecoveredRuntimeStopped() error = %v", err)
+	}
+	jobs := database.MutationReconciliationJobs(fixtureRecoveries{})
+	job, claimed, err := jobs.ClaimMutationReconciliation(ctx, "reconcile-worker", time.Minute)
+	if err != nil || !claimed {
+		t.Fatalf("ClaimMutationReconciliation() = (%t, %v), want the job claimed", claimed, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE agent_turns SET runtime_stopped_at = NULL WHERE id = $1`, lease.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := job.Prepare(ctx); !errors.Is(err, turnexecution.ErrRecoveryUnsettled) {
+		t.Fatalf("Prepare() of an unsettled stop error = %v, want ErrRecoveryUnsettled", err)
+	}
+	releaser, ok := job.(interface{ Release(context.Context) error })
+	if !ok {
+		t.Fatalf("mutation reconciliation job %T offers no Release(context.Context) error", job)
+	}
+	if err := releaser.Release(ctx); err != nil {
+		t.Fatalf("Release() error = %v", err)
+	}
+	released := readStoredJob(t, pool, ctx, recovery.ReconcileMutationsJobID)
+	if released.Status != "AVAILABLE" || released.AttemptCount != 0 || released.LeaseToken != "" || released.AvailableAt.After(time.Now().Add(5*time.Second)) {
+		t.Fatalf("released reconciliation job = %+v, want it AVAILABLE now, unleased, with no attempt spent", released)
+	}
+
+	if _, err := pool.Exec(ctx, `UPDATE agent_turns SET runtime_stopped_at = clock_timestamp() WHERE id = $1`, lease.ID); err != nil {
+		t.Fatal(err)
+	}
+	again, claimed, err := jobs.ClaimMutationReconciliation(ctx, "reconcile-worker", time.Minute)
+	if err != nil || !claimed {
+		t.Fatalf("ClaimMutationReconciliation() after the release = (%t, %v), want the job claimed again", claimed, err)
+	}
+	if _, err := again.Prepare(ctx); err != nil {
+		t.Fatalf("Prepare() after the release error = %v", err)
+	}
+	if attempts := readStoredJob(t, pool, ctx, recovery.ReconcileMutationsJobID).AttemptCount; attempts != 1 {
+		t.Fatalf("reconciliation attempts after the claim that follows the release = %d, want one", attempts)
 	}
 }
 

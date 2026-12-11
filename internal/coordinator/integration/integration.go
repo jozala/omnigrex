@@ -134,6 +134,11 @@ func PermissionAtLeast(level, minimum string) bool {
 // as one without the Work Item it concerns; its delivery fails for good.
 var ErrInvalidTrigger = errors.New("invalid trigger")
 
+// ErrPermanent marks a failure of a provider request that no retry can
+// cure, such as a subject that no longer exists or that the provider may no
+// longer act on. Act reports such a failure as ErrPermanent.
+var ErrPermanent = errors.New("the provider failure is permanent")
+
 // ActionConsume is the kind of the consumption request (ActionRequest): the
 // core asks its provider to consume the trigger of the request's delivery,
 // which the core accepted, so that the occurrence fires again when it
@@ -143,6 +148,23 @@ var ErrInvalidTrigger = errors.New("invalid trigger")
 // kind whose occurrences need consumption
 // (definition.TriggerConsumption).
 const ActionConsume = "consume"
+
+// ActionUnbind is the kind of the request (ActionRequest) that removes the
+// binding of the Workflow named by its Value from the subject: a dormant
+// Work Item that a binding of another Workflow bound again ended the
+// earlier binding (Q9, Q12), so the provider removes what bound it, such as
+// the earlier Workflow's binding label. Removing a binding that is already
+// gone is no failure.
+const ActionUnbind = "unbind"
+
+// ActionSafetyReport is the kind of the request (ActionRequest) that
+// publishes the safety report of an irreversible platform Job of one of the
+// Work Item's Turns (decision 0074): the Job exhausted its attempts and
+// keeps retrying, and the report makes that visible on the subject without
+// changing the Work Item. Its Value is the Job's kind
+// (turnexecution.ExhaustedJobKind), and its Key names the Job, so the
+// report is published once per Job.
+const ActionSafetyReport = "safety_report"
 
 // ActionRequest is one action that the core asks its provider to run,
 // idempotently under Key, the core's deterministic key, which every retry
@@ -273,7 +295,8 @@ const (
 	// closed: a closed subject starts no work (Q12).
 	RefusedSubjectClosed RefusalCause = "subject_closed"
 	// RefusedBound is a binding of a subject that is bound to another
-	// Workflow, Bound: a binding never changes (Q9).
+	// Workflow, Bound: a binding lasts until the closure of the subject
+	// ends its Workflow, so only a reopened subject binds again (Q9, Q12).
 	RefusedBound RefusalCause = "bound"
 	// RefusedFinishing is a new Attempt that would start beside the Turn
 	// that the end of Attempt is still stopping (V5 r1 D5): its Human
@@ -459,7 +482,8 @@ type Provider interface {
 	// DefinitionProvider is the provider as the Definition loader
 	// validates Definitions for it (Q29, Q33).
 	DefinitionProvider() definition.Provider
-	// Act runs one action request idempotently under its key (Q14).
+	// Act runs one action request idempotently under its key (Q14). A
+	// failure that no retry can cure is ErrPermanent.
 	Act(ctx context.Context, request ActionRequest) error
 	// Refuse reports a refused trigger on the Work Item's subject, once
 	// under its key.

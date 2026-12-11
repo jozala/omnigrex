@@ -41,6 +41,7 @@ type Probe struct {
 	loseReactivationResponse bool
 	retentionBusy            bool
 	declaration              *declarationFault
+	saveFault                SaveFault
 
 	claims     []store.TurnExecution
 	recoveries []RecoveredMutation
@@ -107,6 +108,36 @@ func (probe *Probe) AmbiguousDeclaration(committed bool) {
 	probe.mutex.Lock()
 	defer probe.mutex.Unlock()
 	probe.declaration = &declarationFault{committed: committed}
+}
+
+// SaveFault decides whether a write of the coordinator's Work Items fails:
+// given the stored aggregate and the one the write would store, a non-nil
+// error fails the write with it, before anything is stored.
+type SaveFault func(stored, next repository.WorkItem) error
+
+// FailWorkItemSaves makes every write of the coordinator's Work Items,
+// fenced or not, that fault returns an error for fail with that error and
+// store nothing, as a database that keeps failing one kind of write does,
+// until it is called with nil.
+func (probe *Probe) FailWorkItemSaves(fault SaveFault) {
+	probe.mutex.Lock()
+	defer probe.mutex.Unlock()
+	probe.saveFault = fault
+}
+
+// failedSave returns the error of fault for a write of next, if any.
+func (probe *Probe) failedSave(ctx context.Context, items repository.WorkItems, next repository.WorkItem) error {
+	probe.mutex.Lock()
+	fault := probe.saveFault
+	probe.mutex.Unlock()
+	if fault == nil {
+		return nil
+	}
+	stored, err := items.Get(ctx, next.ID)
+	if err != nil {
+		return err
+	}
+	return fault(stored, next)
 }
 
 // Executions is the production binding of the target's coordinator to the
@@ -254,13 +285,24 @@ func (retention faultyRetention) Reactivate(ctx context.Context, workItem string
 }
 
 // faultyWorkItems are the coordinator's PostgreSQL Work Items, whose next
-// fenced write reports an unknown commit outcome when armed.
+// fenced write reports an unknown commit outcome when armed, and whose
+// writes fail as FailWorkItemSaves says.
 type faultyWorkItems struct {
 	repository.WorkItems
 	probe *Probe
 }
 
+func (items faultyWorkItems) Save(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {
+	if err := items.probe.failedSave(ctx, items.WorkItems, item); err != nil {
+		return repository.WorkItem{}, err
+	}
+	return items.WorkItems.Save(ctx, item)
+}
+
 func (items faultyWorkItems) SaveFenced(ctx context.Context, item repository.WorkItem, fence execution.AuthorityFence) (repository.WorkItem, error) {
+	if err := items.probe.failedSave(ctx, items.WorkItems, item); err != nil {
+		return repository.WorkItem{}, err
+	}
 	fault, armed := items.probe.takeDeclarationFault()
 	if !armed {
 		return items.WorkItems.SaveFenced(ctx, item, fence)

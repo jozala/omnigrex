@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -14,13 +15,16 @@ import (
 
 // CoordinatorSessions provisions the Agent Sessions of the configurable
 // coordinator's Participants on runtime, the Runtime Profile that the
-// coordinator binds them to. The owner of each Session is the
-// Participant's Work Item: an owner of kind coordinator.OwnerKind whose ID
-// is the Work Item's ID (decision D-OWN). Provisioning first records
-// runtime's canonical contract, so the Participant's protected state stays
-// resolvable after the configured Catalog no longer holds that profile;
-// both steps are idempotent, so provisioning an already provisioned Session
-// of the same Participant and Work Item succeeds without change.
+// coordinator binds them to, with the repository environment of the
+// Session request folded in when it has one (decision 0012): its image,
+// platform, and requirements, which the launch qualifies. The owner of
+// each Session is the Participant's Work Item: an owner of kind
+// coordinator.OwnerKind whose ID is the Work Item's ID (decision D-OWN).
+// Provisioning first records the Runtime Profile's canonical contract, so
+// the Participant's protected state stays resolvable after the configured
+// Catalog no longer holds that profile; both steps are idempotent, so
+// provisioning an already provisioned Session of the same Participant and
+// Work Item with the same binding succeeds without change.
 func (store *Store) CoordinatorSessions(runtime runtimeprofile.Profile) coordinator.Sessions {
 	return coordinatorSessions{store: store, runtime: runtime}
 }
@@ -30,13 +34,38 @@ type coordinatorSessions struct {
 	runtime runtimeprofile.Profile
 }
 
+// ProvisionSession provisions the Participant's Session on the Runtime
+// Profile with the repository environment folded in. A Session that is
+// already provisioned is provisioned again on the Runtime Profile binding
+// its Participant recorded, which checks it without reading the
+// repository environment.
 func (sessions coordinatorSessions) ProvisionSession(ctx context.Context, session coordinator.ParticipantSession) error {
-	if err := sessions.store.RecordRuntimeProfileContract(ctx, sessions.runtime); err != nil {
+	owner := workItemOwner(session.WorkItem)
+	participant, err := scanAgentParticipant(sessions.store.pool.QueryRow(ctx, agentParticipantSelect+`
+WHERE id = (SELECT agent_participant_id FROM agent_sessions WHERE id = $1)`, session.Session))
+	if err == nil {
+		return sessions.store.ProvisionAgentSession(ctx, AgentSessionProvision{
+			Owner: owner, ParticipantID: session.Participant, SessionID: session.Session, Runtime: participant.RuntimeBinding(),
+		})
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("read the Agent Session %s: %w", session.Session, err)
+	}
+	runtime := sessions.runtime
+	environment, err := session.Environment(ctx)
+	if err != nil {
+		return err
+	}
+	if environment != nil {
+		if runtime, err = environment.Apply(runtime); err != nil {
+			return fmt.Errorf("fold the repository environment into Runtime Profile %s/%s: %w", runtime.Contract().Name, runtime.Contract().Version, err)
+		}
+	}
+	if err := sessions.store.RecordRuntimeProfileContract(ctx, runtime); err != nil {
 		return err
 	}
 	return sessions.store.ProvisionAgentSession(ctx, AgentSessionProvision{
-		Owner:         workItemOwner(session.WorkItem),
-		ParticipantID: session.Participant, SessionID: session.Session, Runtime: sessions.runtime.Binding(),
+		Owner: owner, ParticipantID: session.Participant, SessionID: session.Session, Runtime: runtime.Binding(),
 	})
 }
 

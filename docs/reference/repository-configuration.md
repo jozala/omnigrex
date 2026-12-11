@@ -224,6 +224,7 @@ That explanation is posted once per closed Pull Request and Attempt for its push
 A new Attempt also adopts the Change Proposal that the earlier work opened but no outcome verified yet, with the head branch, base branch, and base repository that a CI gate verifies it against.
 A Turn of a Work Item without a Change Proposal whose branch `omnigrex/issue-<number>` already exists, such as after its Pull Request was closed, works on that branch's head, and its prompt names the Pull Requests from it that were closed without being merged, so the agent can revert what should not be kept before it opens a new Change Proposal from the same branch.
 A resumed or reactivated Stage that takes the `change_proposal` input runs without it when the Work Item has no open Change Proposal and the Stage's Role can open one with `open_pr`; when the Role cannot, as a Reviewer cannot, the trigger starts nothing and Omnigrex explains on the Issue that no Change Proposal is open.
+Adding `omnigrex:run` to the Issue of a Work Item whose latest Attempt completed starts a new Attempt at the Stage of `workflow.started`, from the latest default-branch Definition snapshot, with fresh budgets, in the Agent Participant of that Stage's Agent Profile, and carries the Change Proposal as a resume does.
 Anywhere else `omnigrex:run` from such an actor is removed without effect, and from any other actor it is ignored.
 After the latest Attempt completed, only a trigger whose `reactivates` names `completed` fires, and after it moved to Human Handoff, only a trigger whose `reactivates` names `human_handoff`.
 Such a trigger starts a new Attempt at its own Stage in the same way, a `github_checks` Stage on the trigger's revision; any other trigger is ignored.
@@ -234,7 +235,7 @@ When the default branch has no valid Definition of the Work Item's Workflow, a t
 A review or push whose revision is no longer the Change Proposal's head starts no Attempt.
 A Work Item whose Issue was closed and then reopened is dormant, and three triggers start its next Attempt in the same way, each of which ends the dormancy:
 
-- adding the Workflow's binding label `omnigrex:workflow:<name>` again starts the Stage of `workflow.started`;
+- adding the Workflow's binding label `omnigrex:workflow:<name>` again starts the Stage of `workflow.started`, and adding the binding label of another Workflow binds the Work Item to that Workflow and starts its Stage of `workflow.started`;
 - `omnigrex:run` resumes an Attempt in Human Handoff as above, and restarts an Attempt that the closure cancelled, which has no Handoff to resume, at the Stage of `workflow.started`;
 - a trigger with `reactivates` starts its own Stage.
 
@@ -242,6 +243,9 @@ While the Issue is closed, `omnigrex:run`, reactivating triggers, and the bindin
 The binding label stays on the Issue, so its comment says to reopen the Issue, then remove the label and add it again.
 The first effect of a new Attempt cancels the Work Item's scheduled Participant retention, so the retention is cancelled only once the Attempt is recorded.
 The next retires the question rounds of the earlier Attempts, so an answer to an earlier question, or an `/omnigrex amend` of such an answer, reaches no Turn of the new Attempt.
+The closure ends the Work Item's Workflow, so the binding label of another Workflow is accepted only on a dormant Work Item; while the Work Item is bound and not dormant, it is rejected and reported.
+A rebind to another Workflow removes the earlier Workflow's binding label from the Issue, and the new Workflow's Definition projects the states from then on, so none of the earlier Workflow's labels stays.
+Its Stages run in Agent Participants of the new Workflow, one per Agent Profile, with fresh Agent Sessions; the earlier Workflow's Participants are no longer used.
 When retention already collected a Participant's state, the new Attempt runs that Agent Profile as a new Agent Participant with a fresh Agent Session.
 The first Turn of a resume on a new Agent Participant receives the Handoff record of the interrupted Attempt, since its Session holds no memory of it.
 
@@ -316,7 +320,10 @@ Its event input names the source Stage, the head, the outcome, and a summary of 
 Docker accepts `process-isolation` and `tool-installation`.
 Microsandbox additionally accepts `hardware-isolation` and `nested-containers`.
 An absent file selects the deployment golden image for new Participants.
+Each Turn reads the file at its Attempt's commit; a new Participant's Agent Session is provisioned on the qualified environment it requests, and an invalid file runs no Turn on any image: the binding is rejected, or the Attempt moves to Human Handoff.
 Participants retain immutable exact contracts and do not rebind after edits.
+A Participant records its runtime binding, the Agent Profile's `runtime` and `model` with the environment, at its first Turn.
+When a later Attempt's commit changes that binding, the Agent Profile runs as a new Agent Participant with a fresh Agent Session; an unchanged binding keeps the Participant and its Session.
 See [environment construction and promotion](../repository-owners/development-environments.md).
 
 ## Tool paths

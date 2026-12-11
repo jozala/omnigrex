@@ -148,9 +148,9 @@ const (
 	buildDoneUnredacted = "          - omnigrex_event: build.done\n            redact: false\n"
 )
 
-// scriptChain scripts customChain's Developer, who builds with summary, and
+// scriptOutputChain scripts customChain's Developer, who builds with summary, and
 // its Reviewer, who approves.
-func scriptChain(run *scenario.Run, summary string) {
+func scriptOutputChain(run *scenario.Run, summary string) {
 	run.Script(baseline.Developer,
 		scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting requested in the Issue."),
 		scriptedagent.Finish("built", summary))
@@ -343,7 +343,7 @@ func TestTheSummaryIsSanitizedAtAcceptance(t *testing.T) {
 	)
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(outputChain(buildDone)))
-		scriptChain(run, dirty)
+		scriptOutputChain(run, dirty)
 		run.AddLabel(maintainer, issue, bindingLabelX)
 		run.Step()
 		wantBound(t, run)
@@ -497,7 +497,7 @@ func TestPublishedSummaryRedactsCredentials(t *testing.T) {
 	t.Run("an outcome's comment and event", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
 			run, maintainer, issue, read := readableRun(t, target, workflowFile(outputChain(buildDone)))
-			scriptChain(run, secretSummary)
+			scriptOutputChain(run, secretSummary)
 			run.AddLabel(maintainer, issue, bindingLabelX)
 			run.Step()
 			wantBound(t, run)
@@ -547,7 +547,7 @@ func TestUnredactedOutputByOptOut(t *testing.T) {
 	t.Run("an outcome's comment and event", func(t *testing.T) {
 		onTargets(t, func(t *testing.T, target newTarget) {
 			run, maintainer, issue := v2Run(t, target, workflowFile(outputChain(buildDoneUnredacted, unredacted)))
-			scriptChain(run, secretSummary)
+			scriptOutputChain(run, secretSummary)
 			run.AddLabel(maintainer, issue, bindingLabelX)
 			run.Step()
 			wantBound(t, run)

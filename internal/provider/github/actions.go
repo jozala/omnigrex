@@ -2,12 +2,16 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/github/webhook"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
 // Act implements integration.Provider: it runs a label or comment action on
@@ -23,7 +27,41 @@ import (
 // label that its delivery added, by the name the event reported, with one
 // request (Q4); a trigger that added no label, such as a command, a review,
 // or a push, needs no consumption, so it reads nothing.
+//
+// The removal of a binding (integration.ActionUnbind) removes the earlier
+// Workflow's binding label, omnigrex:workflow:<name>, from the Issue. A
+// safety report (integration.ActionSafetyReport) is one Omnigrex comment
+// under the report's key.
 func (provider *Integration) Act(ctx context.Context, request integration.ActionRequest) error {
+	return permanent(provider.act(ctx, request))
+}
+
+// permanent marks a failure that no retry can cure as
+// integration.ErrPermanent: the App is no longer installed or lacks the
+// permission, or the Issue or repository is gone. A 401, whose credential
+// a later try mints again, and a 403 that names a rate limit, as a
+// secondary rate limit can without its headers, are transient.
+func permanent(err error) error {
+	if err == nil {
+		return nil
+	}
+	var permission *githubapi.PermissionError
+	if errors.As(err, &permission) && permission.APIError != nil && (permission.StatusCode == http.StatusUnauthorized ||
+		permission.StatusCode == http.StatusForbidden && strings.Contains(strings.ToLower(permission.Message), "rate limit")) {
+		return err
+	}
+	var apiError *githubapi.APIError
+	if errors.As(err, &apiError) && (apiError.StatusCode == http.StatusNotFound || apiError.StatusCode == http.StatusGone) {
+		return fmt.Errorf("%w: %w", integration.ErrPermanent, err)
+	}
+	var lasting interface{ Permanent() bool }
+	if errors.As(err, &lasting) && lasting.Permanent() {
+		return fmt.Errorf("%w: %w", integration.ErrPermanent, err)
+	}
+	return err
+}
+
+func (provider *Integration) act(ctx context.Context, request integration.ActionRequest) error {
 	label := ""
 	if request.Kind == integration.ActionConsume {
 		if label = deliveredLabel(ctx, request.Delivery); label == "" {
@@ -41,14 +79,34 @@ func (provider *Integration) Act(ctx context.Context, request integration.Action
 		return issue.removeLabel(ctx, request.Value)
 	case integration.ActionConsume:
 		return issue.remove(ctx, label)
+	case integration.ActionUnbind:
+		return issue.removeLabel(ctx, webhook.WorkflowBindingLabelPrefix+request.Value)
 	case ActionComment:
 		marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: request.WorkItem.ID, OperationID: request.Key})
 		if err != nil {
 			return err
 		}
 		return issue.comment(ctx, request.WorkItem.ID, request.Key, renderComment(request, marker))
+	case integration.ActionSafetyReport:
+		return issue.comment(ctx, request.WorkItem.ID, request.Key, safetyReport(turnexecution.ExhaustedJobKind(request.Value)))
 	}
 	return fmt.Errorf("the action kind %s is not the GitHub provider's", request.Kind)
+}
+
+// safetyReport is the text of the safety report of an exhausted Job of
+// kind (decision 0074).
+func safetyReport(kind turnexecution.ExhaustedJobKind) string {
+	failing := "complete the work of an Agent Turn on this Issue"
+	switch kind {
+	case turnexecution.ExhaustedResultDelivery:
+		failing = "apply the result of an Agent Turn on this Issue"
+	case turnexecution.ExhaustedRuntimeStop:
+		failing = "stop the Runtime Process of an interrupted Agent Turn on this Issue"
+	case turnexecution.ExhaustedMutationReconciliation:
+		failing = "reconcile the GitHub changes of an interrupted Agent Turn on this Issue"
+	}
+	return fmt.Sprintf("Omnigrex repeatedly failed to %s. It keeps retrying, at least every 15 minutes, and the Workflow goes on once a retry succeeds; "+
+		"nothing about the Workflow's state has changed. An operator should check the Omnigrex logs for the failure.", failing)
 }
 
 // issue is the Issue of a Work Item, as the Developer App changes it.

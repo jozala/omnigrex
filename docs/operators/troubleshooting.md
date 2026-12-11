@@ -167,8 +167,13 @@ Recovery proves runtime stop and reconciles mutations before pending verificatio
 ## Pending Agent Turn results
 
 A finished or recovered Agent Turn publishes a technical result on its registered result route, and the coordinator of that route consumes it; until then the Turn keeps its Agent Session excluded from other work.
-If delivery of that result keeps failing, the result stays pending and delivery keeps retrying; nothing reports the exhaustion on GitHub yet; the safety report of [decision 0074](../decisions/0074-publish-live-turn-results-for-a-registered-consumer.md), published on the Issue without changing the Work Item's state, is planned.
-Correct the cause shown in the orchestrator logs, such as PostgreSQL, GitHub, or credential availability; a later delivery attempt consumes the result without another prompt.
+If delivery of that result keeps failing, the result stays pending and delivery keeps retrying with backoff of at most 15 minutes.
+The same holds for the stop of an interrupted Turn's Runtime Process and the reconciliation of its mutations.
+When such a Job first exhausts its attempts, the orchestrator logs an error `an irreversible Job of a Turn exhausted its attempts and keeps retrying; a safety report is published` with `job`, `kind` (`result_delivery`, `runtime_stop`, or `mutation_reconciliation`), `turn_request`, `diagnostic`, `work_item`, `attempt`, `activation`, and `stage`, and comments once on the Issue ([decision 0074](../decisions/0074-publish-live-turn-results-for-a-registered-consumer.md)).
+The safety report changes neither the Work Item's state nor its labels; the Workflow goes on by itself once a retry of the Job succeeds.
+`diagnostic` is the Job's latest failure: correct that cause, such as PostgreSQL, GitHub, Docker, or credential availability, and a later attempt completes the Job without another prompt.
+A Job whose Issue was closed meanwhile is reported only in the log, as a warning `an exhausted Job of a Turn that the closure of its subject owns keeps retrying; nothing is reported`.
+A safety report that cannot be published is tried again up to eight times with doubling delays, without holding up the reports of other Jobs, and is then dropped with an error `the safety report of an exhausted Job failed for good; the Job keeps retrying without a report`; a missing Issue or permission drops it at once.
 Startup refuses a database holding admitted Turns or pending results on a result route that no registered coordinator consumes.
 Do not edit Jobs, Turns, or result records to force progress.
 

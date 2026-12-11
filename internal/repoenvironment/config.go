@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/runtime/profile"
@@ -55,4 +56,17 @@ func Parse(content []byte) (Definition, error) {
 	}
 	slices.Sort(definition.Requirements)
 	return definition, nil
+}
+
+// Apply folds the repository environment into the deployment's Runtime
+// Profile runtime: the environment's image, platform, and requirements
+// become part of the immutable contract that a fresh Participant is bound
+// to (decision 0012).
+func (definition Definition) Apply(runtime profile.Profile) (profile.Profile, error) {
+	os, arch, _ := strings.Cut(definition.Platform, "/")
+	requirements := make([]string, 0, len(definition.Requirements))
+	for _, requirement := range definition.Requirements {
+		requirements = append(requirements, string(requirement))
+	}
+	return runtime.WithEnvironment(definition.Image, profile.Platform{OS: os, Arch: arch}, requirements)
 }

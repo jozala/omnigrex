@@ -240,11 +240,11 @@ func (items coordinatorWorkItems) save(ctx context.Context, item repository.Work
 UPDATE coordinator_work_items SET
     revision = $2, change_proposal = $3, projection_requested = $4, projection_projected = $5, projection_tries = $6,
     projection_not_before = $7, projection_claimed_until = $8, projection_last_error = NULLIF($9, ''), projection_failed = $10,
-    closed = $11, dormant = $12, updated_at = clock_timestamp()
+    closed = $11, dormant = $12, workflow = $13, updated_at = clock_timestamp()
 WHERE id = $1`,
 		saved.ID, saved.Revision, optionalJSON(saved.ChangeProposal), projection.Requested, projection.Projected, projection.Tries,
 		optionalTime(projection.NotBefore), optionalTime(projection.ClaimedUntil), projection.LastError, projection.Failed,
-		saved.Closed, saved.Dormant); err != nil {
+		saved.Closed, saved.Dormant, saved.Workflow); err != nil {
 		return repository.WorkItem{}, fmt.Errorf("save Work Item %s: %w", saved.ID, err)
 	}
 	if err := writeWorkItemTx(ctx, tx, &stored, saved); err != nil {
@@ -328,20 +328,24 @@ func writeWorkItemTx(ctx context.Context, tx pgx.Tx, stored *repository.WorkItem
 	if stored != nil {
 		known = len(stored.Participants)
 	}
-	// A Participant retires before its Profile's new one is inserted, so
-	// the Profile never has two Participants that are not retired.
+	// A Participant retires or is superseded before its Profile's new one
+	// is inserted, so the Profile never has two current Participants.
 	for position, participant := range next.Participants[:known] {
-		if participant.Retired == stored.Participants[position].Retired {
+		if participant == stored.Participants[position] {
 			continue
 		}
-		if _, err := tx.Exec(ctx, `UPDATE coordinator_participants SET retired = true WHERE work_item_id = $1 AND "position" = $2`, next.ID, position); err != nil {
-			return fmt.Errorf("retire Participant %s of Work Item %s: %w", participant.ID, next.ID, err)
+		if _, err := tx.Exec(ctx, `
+UPDATE coordinator_participants SET retired = $3, superseded = $4, runtime_binding = $5 WHERE work_item_id = $1 AND "position" = $2`,
+			next.ID, position, participant.Retired, participant.Superseded, participant.RuntimeBinding); err != nil {
+			return fmt.Errorf("change Participant %s of Work Item %s: %w", participant.ID, next.ID, err)
 		}
 	}
 	for position, participant := range next.Participants[known:] {
 		if _, err := tx.Exec(ctx, `
-INSERT INTO coordinator_participants (work_item_id, "position", id, profile, session_id, retired) VALUES ($1, $2, $3, $4, $5, $6)`,
-			next.ID, known+position, participant.ID, participant.Profile, participant.SessionID, participant.Retired); err != nil {
+INSERT INTO coordinator_participants (work_item_id, "position", id, profile, session_id, runtime_binding, retired, superseded)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			next.ID, known+position, participant.ID, participant.Profile, participant.SessionID, participant.RuntimeBinding,
+			participant.Retired, participant.Superseded); err != nil {
 			return fmt.Errorf("store Participant %s of Work Item %s: %w", participant.ID, next.ID, err)
 		}
 	}
@@ -516,13 +520,14 @@ FROM coordinator_work_items WHERE id = $1`+lock, id).
 	if changeProposal != nil {
 		item.ChangeProposal = json.RawMessage(bytes.Clone(changeProposal))
 	}
-	rows, err := tx.Query(ctx, `SELECT id, profile, session_id, retired FROM coordinator_participants WHERE work_item_id = $1 ORDER BY "position"`, id)
+	rows, err := tx.Query(ctx, `
+SELECT id, profile, session_id, runtime_binding, retired, superseded FROM coordinator_participants WHERE work_item_id = $1 ORDER BY "position"`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the Participants of Work Item %s: %w", id, err)
 	}
 	item.Participants, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (repository.Participant, error) {
 		var participant repository.Participant
-		err := row.Scan(&participant.ID, &participant.Profile, &participant.SessionID, &participant.Retired)
+		err := row.Scan(&participant.ID, &participant.Profile, &participant.SessionID, &participant.RuntimeBinding, &participant.Retired, &participant.Superseded)
 		return participant, err
 	})
 	if err != nil {

@@ -9,7 +9,7 @@ The labels and loops below are those of the [development Workflow](../repository
 | Label | Meaning |
 | --- | --- |
 | `omnigrex:workflow:development` | Binding label: a human adds it to start the Workflow on the Issue |
-| `omnigrex:run` | Human command that resumes a Work Item in Human Handoff or restarts a dormant one |
+| `omnigrex:run` | Human command that resumes a Work Item in Human Handoff, starts a new Attempt of a completed one, or restarts a dormant one |
 | `omnigrex:developing` | A Developer Stage (`development`, `ci_fix`, or `review_fix`) is working |
 | `omnigrex:waiting-for-ci` | The `ci` Stage waits for the Pull Request's checks; no agent runs |
 | `omnigrex:reviewing` | The Reviewer is working |
@@ -26,8 +26,10 @@ GitHub is the human-facing interface; PostgreSQL is the operational ledger.
 
 Add the binding label to the Work Item Issue to start the Workflow; you need repository write permission or higher.
 The binding starts an Attempt with the Workflow Definition on the default branch at that time, and the Attempt keeps that Definition even if the default branch changes.
-A second, different binding label on the same Issue is rejected with a comment.
+While the Workflow runs, and after it completed or stopped in a Human Handoff, a second, different binding label on the same Issue is rejected with a comment: the binding lasts until the Issue is closed.
 After a Human Handoff, add `omnigrex:run` to the Issue; see [Human handoffs](human-handoffs.md#resume-in-the-configurable-coordinator).
+After the Attempt completed, `omnigrex:run` starts a new Attempt with the Stage of `workflow.started`, on the Workflow Definition currently on the default branch; Omnigrex removes the label, and the new Attempt continues the open pull request.
+An `omnigrex:run` added by someone with less than write permission is ignored and stays on the Issue.
 Each new Attempt has fresh budgets, and every agent continues its own Agent Session.
 
 ## Budgets and retries
@@ -56,7 +58,9 @@ Closing the Issue ends its Work Item from any state: Omnigrex stops a running Ag
 The default retention period is 30 days.
 A completed Attempt, or one in Human Handoff, stays as it is, and `on_cancel` does not run for it.
 Reopening the Issue leaves the Work Item dormant: nothing runs, and answers to an earlier question round are ignored.
-To start work again, remove and add the Workflow's binding label `omnigrex:workflow:<name>`: the new Attempt starts with the Stage of `workflow.started`, cancels the scheduled deletion, and continues the same Agent Sessions.
+Closing the Issue ends its Workflow, so the reopened Issue can be bound again, to the same Workflow or to another one.
+To start the same Workflow again, remove and add its binding label `omnigrex:workflow:<name>`: the new Attempt starts with the Stage of `workflow.started`, cancels the scheduled deletion, and continues the same Agent Sessions.
+To switch to another Workflow, add that Workflow's binding label: Omnigrex removes the earlier Workflow's binding label and the labels it showed, and the new Attempt starts with the Stage of `workflow.started` of the new Workflow, whose agents start with Agent Sessions of their own.
 `omnigrex:run` also starts work again: it resumes an Attempt that was in Human Handoff where it stopped, and restarts a cancelled one with the Stage of `workflow.started`.
 A label, command, review, or push that the Workflow marks with `reactivates`, whatever states it names, starts its own Stage.
 The new Attempt continues an open pull request, adopts the one the agent opened but never reported, or works on the branch `omnigrex/issue-<number>` when its pull request was closed, as a [resume](human-handoffs.md#resume-in-the-configurable-coordinator) does.

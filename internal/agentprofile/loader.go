@@ -63,23 +63,13 @@ func (loader *Loader) Load(ctx context.Context, content Content) (Snapshot, erro
 	if !validObjectID(commitSHA) {
 		return Snapshot{}, ErrInvalidCommitSHA
 	}
-	var environment *repoenvironment.Definition
 	rootFiles, err := content.ListDirectoryFiles(ctx, ".omnigrex", commitSHA)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("list turn configuration directory: %w", err)
 	}
-	for _, file := range rootFiles {
-		if file == repoenvironment.Path {
-			file, err := content.FetchFile(ctx, file, commitSHA)
-			if err != nil {
-				return Snapshot{}, fmt.Errorf("fetch repository environment: %w", err)
-			}
-			definition, err := repoenvironment.Parse(file)
-			if err != nil {
-				return Snapshot{}, err
-			}
-			environment = &definition
-		}
+	environment, err := repositoryEnvironment(ctx, content, commitSHA, rootFiles)
+	if err != nil {
+		return Snapshot{}, err
 	}
 	turnConfiguration, err := loader.turnConfiguration(ctx, content, commitSHA, rootFiles)
 	if err != nil {
@@ -118,6 +108,41 @@ func (loader *Loader) TurnConfiguration(ctx context.Context, content Content, co
 		return turnconfig.Configuration{}, fmt.Errorf("list turn configuration directory: %w", err)
 	}
 	return loader.turnConfiguration(ctx, content, commitSHA, rootFiles)
+}
+
+// Environment strictly loads the repository environment
+// (.omnigrex/environment.yaml) at the exact commitSHA, which the caller
+// resolved; a commit without one has none, nil. An invalid environment is
+// repoenvironment.ErrInvalid.
+func (loader *Loader) Environment(ctx context.Context, content Content, commitSHA string) (*repoenvironment.Definition, error) {
+	if loader == nil || content == nil {
+		return nil, ErrMissingSource
+	}
+	if !validObjectID(commitSHA) {
+		return nil, ErrInvalidCommitSHA
+	}
+	rootFiles, err := content.ListDirectoryFiles(ctx, ".omnigrex", commitSHA)
+	if err != nil {
+		return nil, fmt.Errorf("list turn configuration directory: %w", err)
+	}
+	return repositoryEnvironment(ctx, content, commitSHA, rootFiles)
+}
+
+// repositoryEnvironment parses the repository environment among
+// rootFiles, the files of .omnigrex at commitSHA.
+func repositoryEnvironment(ctx context.Context, content Content, commitSHA string, rootFiles []string) (*repoenvironment.Definition, error) {
+	if !slices.Contains(rootFiles, repoenvironment.Path) {
+		return nil, nil
+	}
+	file, err := content.FetchFile(ctx, repoenvironment.Path, commitSHA)
+	if err != nil {
+		return nil, fmt.Errorf("fetch repository environment: %w", err)
+	}
+	definition, err := repoenvironment.Parse(file)
+	if err != nil {
+		return nil, err
+	}
+	return &definition, nil
 }
 
 // turnConfiguration parses the Turn configuration among rootFiles, the

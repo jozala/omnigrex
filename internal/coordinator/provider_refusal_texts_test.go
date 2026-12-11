@@ -53,7 +53,7 @@ func TestTheRefusalTextsAreTodays(t *testing.T) {
 		},
 		"a binding to another Workflow": {
 			bound: true, label: "omnigrex:workflow:y", consumed: true,
-			want: []string{published("Omnigrex did not bind this Issue to Workflow `y` and removed the label `omnigrex:workflow:y`: this Issue is already bound to Workflow `x`, and a binding never changes.",
+			want: []string{published("Omnigrex did not bind this Issue to Workflow `y` and removed the label `omnigrex:workflow:y`: this Issue is already bound to Workflow `x` until the Issue is closed. Close and reopen the Issue to end that Workflow, then add the label again.",
 				"binding-rejected-d0000000-0000-4000-8000-000000000003")},
 		},
 		"a reactivation of a closed Issue": {

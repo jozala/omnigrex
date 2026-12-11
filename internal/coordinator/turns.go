@@ -2,6 +2,8 @@ package coordinator
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +21,7 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/profilelaunch"
+	"github.com/jozala/omnigrex/internal/repoenvironment"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
@@ -46,13 +49,17 @@ import (
 // (freezeGrant). The intent names the Work Item's subject and its Change
 // Proposal only by the provider's opaque references (plan section 3.14).
 type Turn struct {
-	WorkItem   string  `json:"work_item"`
-	Workflow   string  `json:"workflow"`
-	Attempt    int     `json:"attempt"`
-	Activation string  `json:"activation"`
-	Stage      string  `json:"stage"`
-	Profile    string  `json:"profile"`
-	Role       role.ID `json:"role"`
+	WorkItem   string `json:"work_item"`
+	Workflow   string `json:"workflow"`
+	Attempt    int    `json:"attempt"`
+	Activation string `json:"activation"`
+	Stage      string `json:"stage"`
+	Profile    string `json:"profile"`
+	// ProfileSHA256 is the lowercase hex SHA-256 of the Agent Profile
+	// file's bytes at the Attempt's commit, the provenance of the Profile
+	// the Turn ran (LL7, decision 0090).
+	ProfileSHA256 string  `json:"profile_sha256"`
+	Role          role.ID `json:"role"`
 	// Subject is the Work Item's subject as its provider references it
 	// (repository.WorkItem.Subject), byte for byte.
 	Subject json.RawMessage `json:"subject"`
@@ -241,9 +248,47 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 	if err != nil {
 		return err
 	}
+	// The repository environment is read only when it is needed: to bind
+	// the Participant at its first submission in the Attempt, or to
+	// provision a Session the platform does not hold yet. Continuations,
+	// retries, and later activations of a Participant bound in the Attempt
+	// read nothing more.
+	commit := state.attempt.SourceCommit
+	var environment *repoenvironment.Definition
+	environmentRead := false
+	readEnvironment := func(ctx context.Context) (*repoenvironment.Definition, error) {
+		if environmentRead {
+			return environment, nil
+		}
+		read, err := coordinator.profiles.Environment(ctx, reads, commit)
+		if errors.Is(err, repoenvironment.ErrInvalid) {
+			return nil, fmt.Errorf("%w: the repository environment %s at %s: %w", errPermanent, repoenvironment.Path, commit, err)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("load the repository environment at %s: %w", commit, err)
+		}
+		environment, environmentRead = read, true
+		return environment, nil
+	}
+	if state.activation.Capabilities == nil && !boundInAttempt(*state.attempt, participant, state.activation.ID) {
+		environment, err := readEnvironment(ctx)
+		if err != nil {
+			return err
+		}
+		rebound, err := coordinator.bindParticipant(ctx, state.item.ID, state.activation.ID, runtimeBinding(profile, environment))
+		if err != nil {
+			return err
+		}
+		if rebound {
+			if state, err = coordinator.activation(ctx, item.ID, func(activation repository.Activation) bool { return activation.ID == effect.Activation }); err != nil {
+				return err
+			}
+		}
+		participant, _ = state.item.Participant(participant.Profile)
+	}
 	turn := Turn{
 		WorkItem: state.item.ID, Workflow: state.item.Workflow, Attempt: state.attempt.Number, Activation: state.activation.ID,
-		Stage: state.stage.Name(), Profile: string(profile.Name()), Role: profile.Role(),
+		Stage: state.stage.Name(), Profile: string(profile.Name()), ProfileSHA256: profile.ContentHash(), Role: profile.Role(),
 		Subject: slices.Clone(state.item.Subject), Inputs: state.stage.Inputs(),
 		StepBudget: stepbudget.Resolve(profile.MaxSteps(), fallback),
 	}
@@ -268,7 +313,9 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 	if err := coordinator.config.Repositories.Collaboration.Open(ctx, state.item.ID, channel); err != nil {
 		return fmt.Errorf("open the collaboration of Work Item %s: %w", state.item.ID, err)
 	}
-	if err := coordinator.config.Sessions.ProvisionSession(ctx, ParticipantSession{WorkItem: state.item.ID, Participant: participant.ID, Session: participant.SessionID}); err != nil {
+	if err := coordinator.config.Sessions.ProvisionSession(ctx, ParticipantSession{
+		WorkItem: state.item.ID, Participant: participant.ID, Session: participant.SessionID, Environment: readEnvironment,
+	}); err != nil {
 		return fmt.Errorf("provision the Agent Session of Participant %s: %w", participant.ID, err)
 	}
 	intent, err := json.Marshal(turn)
@@ -285,6 +332,123 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 		return fmt.Errorf("submit the Turn of activation %s: %w", state.activation.ID, err)
 	}
 	return nil
+}
+
+// runtimeBinding is the digest of an Agent Profile's runtime binding at a
+// commit (decision 0082): its runtime and model, and the repository
+// environment, if any, which together select what its Turns run on. Any
+// other change of the Profile, such as its instructions, keeps the binding.
+func runtimeBinding(profile agentprofile.Profile, environment *repoenvironment.Definition) string {
+	// The environment is hashed in a canonical form: its requirements are a
+	// sorted set, so an omitted and an empty list, and any order or
+	// formatting of the file, bind alike.
+	type canonicalEnvironment struct {
+		Version      int      `json:"version"`
+		Image        string   `json:"image"`
+		Platform     string   `json:"platform"`
+		Requirements []string `json:"requirements"`
+	}
+	binding := struct {
+		Runtime     string                `json:"runtime"`
+		Model       string                `json:"model"`
+		Environment *canonicalEnvironment `json:"environment"`
+	}{Runtime: profile.Runtime(), Model: profile.Model()}
+	if environment != nil {
+		requirements := make([]string, 0, len(environment.Requirements))
+		for _, requirement := range environment.Requirements {
+			requirements = append(requirements, string(requirement))
+		}
+		slices.Sort(requirements)
+		requirements = slices.Compact(requirements)
+		binding.Environment = &canonicalEnvironment{
+			Version: environment.Version, Image: environment.Image, Platform: environment.Platform, Requirements: requirements,
+		}
+	}
+	encoded, err := json.Marshal(binding)
+	if err != nil {
+		panic(fmt.Sprintf("encode a runtime binding: %v", err))
+	}
+	digest := sha256.Sum256(encoded)
+	return hex.EncodeToString(digest[:])
+}
+
+// boundInAttempt reports whether participant, current and bound to a
+// runtime binding, already ran another activation of attempt than
+// activation: the binding of the Attempt's commit was then checked and
+// recorded, so a later activation of it in the Attempt needs no check.
+func boundInAttempt(attempt repository.Attempt, participant repository.Participant, activation string) bool {
+	if !participant.Current() || participant.RuntimeBinding == "" {
+		return false
+	}
+	return slices.ContainsFunc(attempt.Activations, func(other repository.Activation) bool {
+		return other.ID != activation && other.Participant == participant.ID && other.Capabilities != nil
+	})
+}
+
+// bindParticipant binds the Participant that an activation's first Turn
+// submission runs to its Agent Profile's runtime binding at the Attempt's
+// commit, before the Participant's Session is provisioned (decision 0082):
+// a Participant records the binding of its first submission, keeps it for
+// its whole life, and runs only Turns of that binding. When the binding of
+// the activation's Participant differs, such as after the Profile's model
+// or the repository environment changed for a new Attempt, the Participant
+// is superseded, and the activation, with every other one that names it and
+// was not submitted yet, runs the Profile as a new Participant with a fresh
+// Agent Session, whose first Turn receives the Handoff record of the
+// interrupted Attempt (resumedHandoff). All activations of an Attempt share
+// its commit, so a running Attempt never switches runtime. It reports
+// whether the activation's Participant changed.
+func (coordinator *Coordinator) bindParticipant(ctx context.Context, workItem, activationID, binding string) (bool, error) {
+	for range staleRetries {
+		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
+		if err != nil {
+			return false, fmt.Errorf("read Work Item %s: %w", workItem, err)
+		}
+		activation := findActivation(&item, activationID)
+		if activation == nil {
+			return false, fmt.Errorf("work Item %s has no activation %s: %w", workItem, activationID, repository.ErrNotFound)
+		}
+		if activation.Capabilities != nil {
+			return false, nil
+		}
+		index := slices.IndexFunc(item.Participants, func(participant repository.Participant) bool { return participant.ID == activation.Participant })
+		if index < 0 {
+			return false, fmt.Errorf("work Item %s has no Participant %s", workItem, activation.Participant)
+		}
+		running := item.Participants[index]
+		if running.Current() && running.RuntimeBinding == binding {
+			return false, nil
+		}
+		current := participantFor(&item, running.Profile)
+		position := slices.IndexFunc(item.Participants, func(participant repository.Participant) bool { return participant.ID == current.ID })
+		if recorded := item.Participants[position].RuntimeBinding; recorded != "" && recorded != binding {
+			item.Participants[position].Superseded = true
+			current = participantFor(&item, running.Profile)
+			position = len(item.Participants) - 1
+		}
+		item.Participants[position].RuntimeBinding = binding
+		for attempt := range item.Attempts {
+			for other := range item.Attempts[attempt].Activations {
+				pending := &item.Attempts[attempt].Activations[other]
+				if pending.State == repository.ActivationEnded || pending.Capabilities != nil || pending.Participant == current.ID {
+					continue
+				}
+				if superseded := slices.IndexFunc(item.Participants, func(participant repository.Participant) bool {
+					return participant.ID == pending.Participant && participant.Profile == current.Profile && !participant.Current()
+				}); superseded >= 0 {
+					pending.Participant = current.ID
+				}
+			}
+		}
+		findActivation(&item, activationID).Participant = current.ID
+		if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, item); errors.Is(err, repository.ErrStale) {
+			continue
+		} else if err != nil {
+			return false, fmt.Errorf("bind the Participant of activation %s: %w", activationID, err)
+		}
+		return current.ID != running.ID, nil
+	}
+	return false, fmt.Errorf("bind the Participant of activation %s: %w", activationID, repository.ErrStale)
 }
 
 // frozenRequest is what the first submission of a Turn request froze, as
