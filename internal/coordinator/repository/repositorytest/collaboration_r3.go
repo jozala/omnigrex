@@ -30,7 +30,7 @@ import (
 
 // reviewCannotPauseDefinition is collaborationDefinition whose review
 // Stage cannot pause for human input.
-var reviewCannotPauseDefinition = definitionSnapshot(`version: 1
+var reviewCannotPauseDefinition = lazySnapshot(`version: 1
 stages:
   development:
     profile: developer
@@ -103,7 +103,7 @@ func (c collaborating) wantNotQueued(t *testing.T, what string, receipt collabor
 
 func runCollaborationRound3(t *testing.T, binding Binding) {
 	t.Run("ARequestInAStageThatCannotPauseIsRejected", func(t *testing.T) {
-		c := collaborateOn(t, binding, unpausableDefinition, repository.AttemptActive, "development", false)
+		c := collaborateOn(t, binding, unpausableDefinition(), repository.AttemptActive, "development", false)
 		questions := []collaboration.Question{{ID: "question-1", Body: "Should the greeting be in English or in Polish?"}}
 		operation := c.developer.Reserve(t, "request_clarification", map[string]any{"questions": []any{map[string]any{"id": "question-1", "body": questions[0].Body}}})
 		round, err := c.repositories.Collaboration.Request(t.Context(), c.developer.Fence, collaborationWorkItem, operation, questions, nil)
@@ -124,7 +124,7 @@ func runCollaborationRound3(t *testing.T, binding Binding) {
 		}
 	})
 	t.Run("AnswersAndAmendmentsForAnActiveStageThatCannotPauseAreNotQueued", func(t *testing.T) {
-		c := collaborateOn(t, binding, reviewCannotPauseDefinition, repository.AttemptActive, "development", true)
+		c := collaborateOn(t, binding, reviewCannotPauseDefinition(), repository.AttemptActive, "development", true)
 		round := c.ask(t, c.developer, "Should the greeting be in English or in Polish?")
 		steered := c.input(t, c.admit(t, steer("Please make the greeting English.")))
 		c.moveOn(t, "review", c.developer.Participant)

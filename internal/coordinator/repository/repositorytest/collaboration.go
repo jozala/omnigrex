@@ -107,7 +107,7 @@ const collaborationWorkItem = "work-item-1"
 // Stage is followed by a review Stage, each of which may wait for human
 // input (a needs_human_input outcome), so that human input is admitted for
 // the Participant of either (decision 0076, D3).
-var collaborationDefinition = definitionSnapshot(`version: 1
+var collaborationDefinition = lazySnapshot(`version: 1
 stages:
   development:
     profile: developer
@@ -138,6 +138,13 @@ stages:
 
 // definitionSnapshot is the canonical snapshot of the Definition of
 // Workflow x with content, as an Attempt stores it.
+// lazySnapshot is the snapshot of content, parsed on first use rather than
+// during package initialization, so it never seals the Definition schema
+// before the providers linked into the test binary registered their kinds.
+func lazySnapshot(content string) func() repository.DefinitionSnapshot {
+	return sync.OnceValue(func() repository.DefinitionSnapshot { return definitionSnapshot(content) })
+}
+
 func definitionSnapshot(content string) repository.DefinitionSnapshot {
 	parsed, err := definition.Parse(definition.Directory+"/x.yaml", []byte(content))
 	if err != nil {
@@ -167,7 +174,7 @@ type collaborating struct {
 // binding that routes by the latest Turn fails.
 func collaborate(t *testing.T, binding Binding, state repository.AttemptState, active string, prepared bool) collaborating {
 	t.Helper()
-	return collaborateOn(t, binding, collaborationDefinition, state, active, prepared)
+	return collaborateOn(t, binding, collaborationDefinition(), state, active, prepared)
 }
 
 // collaborateOn is collaborate with the Attempt running snapshot, a
