@@ -257,7 +257,7 @@ func providerSmokeConfiguration(model string, credentials []byte, endpoint agent
 		return pi.Configuration{}, pi.ErrConfiguration
 	}
 	policy, _ := role.BuiltinPolicyCatalog().Lookup(role.Reviewer)
-	inputs, err := profilelaunch.ProfileInputs(p, policy, agentinstructions.Operator{}, agentinstructions.Stage{Role: role.Reviewer, Instructions: instructions, Purpose: "provider_smoke"})
+	inputs, err := profilelaunch.ProfileInputs(p, policy, agentinstructions.Operator{}, agentinstructions.Stage{Role: role.Reviewer, Instructions: instructions})
 	if err != nil {
 		return pi.Configuration{}, pi.ErrConfiguration
 	}

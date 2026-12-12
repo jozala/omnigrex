@@ -49,7 +49,7 @@ func PiConfigurationDiagnostic(roleID role.ID) (pi.Configuration, error) {
 	if err != nil {
 		return pi.Configuration{}, err
 	}
-	inputs, err := profilelaunch.ProfileInputs(profile, policy, agentinstructions.Operator{}, agentinstructions.Stage{Role: roleID, Instructions: "CURRENT_STAGE_OBJECTIVE", Purpose: "fixture"})
+	inputs, err := profilelaunch.ProfileInputs(profile, policy, agentinstructions.Operator{}, agentinstructions.Stage{Role: roleID, Instructions: "CURRENT_STAGE_OBJECTIVE"})
 	if err != nil {
 		return pi.Configuration{}, err
 	}

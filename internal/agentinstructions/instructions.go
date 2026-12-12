@@ -132,15 +132,13 @@ func readFile(path string) (string, error) {
 }
 
 // Stage is the coordinator guidance of the Stage one Turn serves: the Stage
-// identity, Role, and instructions, and the Turn's purpose within the Stage
-// with that purpose's instructions. The coordinator that owns the Stage
-// supplies it; the zero Stage adds no Stage guidance.
+// identity, Role, and instructions. The coordinator that owns the Stage
+// supplies it; the zero Stage adds no Stage guidance. Guidance that holds
+// whatever Stage a Role serves is the Role's own (LL2).
 type Stage struct {
-	ID                  string
-	Role                role.ID
-	Instructions        string
-	Purpose             string
-	PurposeInstructions string
+	ID           string
+	Role         role.ID
+	Instructions string
 }
 
 // Compose uses the running binary's platform/Stage guidance and startup-loaded operator files.
@@ -170,7 +168,6 @@ func (operator Operator) Compose(policy role.Policy, stage Stage, repositoryInst
 		appendSection("Asking a human", clarification)
 	}
 	appendSection("Current Stage: "+stage.ID, stage.Instructions)
-	appendSection("Current Turn purpose: "+stage.Purpose, stage.PurposeInstructions)
 	appendSection("Operator common guidance", operator.common)
 	appendSection("Operator Role guidance: "+string(policy.Role), operator.roles[policy.Role])
 	appendSection("Repository Agent Profile", repositoryInstructions)

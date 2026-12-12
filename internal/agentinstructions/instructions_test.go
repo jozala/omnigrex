@@ -49,7 +49,7 @@ func TestOperatorInstructionsOptionalAndInvalidFiles(t *testing.T) {
 
 func TestComposeUsesStageInstructionsRatherThanRoleName(t *testing.T) {
 	policy, _ := role.BuiltinPolicyCatalog().Lookup(role.Developer)
-	stage := agentinstructions.Stage{ID: "design", Role: role.Developer, Instructions: "DESIGN_ONLY", Purpose: "INITIAL_DEVELOPMENT"}
+	stage := agentinstructions.Stage{ID: "design", Role: role.Developer, Instructions: "DESIGN_ONLY"}
 	got := (agentinstructions.Operator{}).Compose(policy, stage, "STYLE")
 	if !strings.Contains(got, "DESIGN_ONLY") || strings.Contains(got, "merge the default branch") {
 		t.Fatalf("custom Stage inherited built-in implementation obligations: %s", got)
