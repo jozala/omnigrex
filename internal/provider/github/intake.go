@@ -60,14 +60,14 @@ func (intake *Intake) ApplyPending(context.Context) (bool, error) { return false
 // sender, repository, or Issue identity can never be applied and fails
 // permanently.
 func (intake *Intake) Complete(ctx context.Context, claim webhook.Claim, event webhook.NormalizedEvent, _ json.RawMessage) error {
-	label, number := "", int64(0)
+	label, pullRequest := "", int64(0)
 	switch {
-	case event.EventName == "issues" && event.Action == "labeled" && event.Issue != nil:
-		label, number = event.Label, event.Issue.Number
+	case event.EventName == "issues" && event.Action == "labeled":
+		label = event.Label
 	case event.EventName == "pull_request" && event.Action == "labeled" && event.PullRequest != nil:
-		label, number = event.Label, event.PullRequest.Number
+		label, pullRequest = event.Label, event.PullRequest.Number
 	}
-	ctx = withDelivery(ctx, event.DeliveryID, repositoryOf(event), label, number)
+	ctx = withDelivery(ctx, event.DeliveryID, repositoryOf(event), label, pullRequest)
 	trigger, found, err := intake.trigger(ctx, event)
 	if err == nil && found {
 		err = intake.core.Receive(ctx, trigger)

@@ -64,20 +64,20 @@ func permanent(err error) error {
 }
 
 func (provider *Integration) act(ctx context.Context, request integration.ActionRequest) error {
-	label, number := "", int64(0)
+	label, pullRequest := "", int64(0)
 	if request.Kind == integration.ActionConsume {
-		if label, number = deliveredLabel(ctx, request.Delivery); label == "" {
+		if label, pullRequest = deliveredLabel(ctx, request.Delivery); label == "" {
 			return nil
 		}
 	}
 	if len(request.ChangeProposal) != 0 {
-		pullRequest, err := DecodePullRequest(request.ChangeProposal)
+		changeProposal, err := DecodePullRequest(request.ChangeProposal)
 		if err != nil {
 			return fmt.Errorf("%w: %w", integration.ErrPermanent, err)
 		}
-		number = pullRequest.Number
+		pullRequest = changeProposal.Number
 	}
-	issue, err := provider.issue(ctx, request.Delivery, request.WorkItem, number)
+	issue, err := provider.issue(ctx, request.Delivery, request.WorkItem, pullRequest)
 	if err != nil {
 		return err
 	}
@@ -118,9 +118,9 @@ func safetyReport(kind turnexecution.ExhaustedJobKind) string {
 		"nothing about the Workflow's state has changed. An operator should check the Omnigrex logs for the failure.", failing)
 }
 
-// issue is the Issue of a Work Item, or its Pull Request of number if not
-// 0, as the Developer App changes it.
-func (provider *Integration) issue(ctx context.Context, delivery string, workItem integration.WorkItemReference, number int64) (issueOf, error) {
+// issue is the Issue of a Work Item, or its Pull Request of number
+// pullRequest if not 0, as the Developer App changes it.
+func (provider *Integration) issue(ctx context.Context, delivery string, workItem integration.WorkItemReference, pullRequest int64) (issueOf, error) {
 	subject, err := DecodeSubject(workItem.Subject)
 	if err != nil {
 		return issueOf{}, err
@@ -130,8 +130,8 @@ func (provider *Integration) issue(ctx context.Context, delivery string, workIte
 		return issueOf{}, err
 	}
 	target := issueOf{provider: provider, credential: credential, repository: subject.Repository, number: subject.Issue.Number, noun: "Issue"}
-	if number != 0 {
-		target.number, target.noun = number, "Pull Request"
+	if pullRequest != 0 {
+		target.number, target.noun = pullRequest, "Pull Request"
 	}
 	return target, nil
 }
