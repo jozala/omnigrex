@@ -42,3 +42,9 @@ Live Workflows and coordinated state recovery require separate qualification.
 - [Pi adapter ownership](0006-use-pi-through-an-agent-specific-adapter.md)
 - [Deployment and publication policy](0018-gate-pi-publication-on-both-backend-deployments.md)
 - [Step 17 implementation and evidence](../plans/2026-10-13-pi-only-final-qualification.md)
+
+## Omnigrex 2.0
+Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
+Omnigrex 2.0 keeps the Pi-only runtime and the neutral outcome evidence of this decision.
+It replaces "Route unsupported pending corroboration evidence to the existing fenced prerequisite Human Handoff": terminal corroboration and its pending evidence were removed with the legacy coordinator, and the clean baseline of [decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) admits no legacy history.
+[Decision 0080](0080-declare-stage-outcomes-with-verified-evidence.md) replaces terminal corroboration in substance: Omnigrex verifies the evidence of each `complete_stage` declaration when it accepts it.

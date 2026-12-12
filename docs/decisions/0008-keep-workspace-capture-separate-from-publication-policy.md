@@ -40,3 +40,9 @@ The exact capture/transfer mechanism remains backend-private; the common artifac
 - [Workspace contracts and sequencing](../plans/2026-10-07-runtime-boundary-contracts.md#5-workspace-and-retained-state-contracts)
 - [Combined implementation plan](../plans/2026-10-05-pi-and-pluggable-execution-backends.md)
 - [Existing verified publication design](../plans/2026-09-28-verified-multi-commit-publication-design.md)
+
+## Omnigrex 2.0
+Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
+Omnigrex 2.0 keeps workspace capture separate from publication policy and still takes publication and fresh terminal captures.
+It replaces "Retain the latter through settlement or deferred corroboration": deferred corroboration was removed with the legacy coordinator ([decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md)).
+[Decision 0080](0080-declare-stage-outcomes-with-verified-evidence.md) replaces terminal corroboration in substance: Omnigrex verifies the evidence of each `complete_stage` declaration when it accepts it, and an accepted declaration stands even when the Turn fails later.

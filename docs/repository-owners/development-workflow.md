@@ -47,7 +47,7 @@ After a Human Handoff, add `omnigrex:run` to the Issue or to its pull request to
 
 An approving review completes the Attempt.
 While `ci` waits, the Issue shows `omnigrex:waiting-for-ci`, and while `review` runs, it shows `omnigrex:reviewing`.
-The `ci` Stage selects the checks that branch protection or rulesets require on the base branch, or every observed check when none is required, and hands the Work Item off when they have not finished after 60 minutes.
+The `ci` Stage selects the checks that branch protection or rulesets require on the base branch, or every observed check when none is required, and hands the Work Item off when they have not finished after 2 hours.
 To gate on named checks instead, replace `checks: required` with a list; see [CI gate](../reference/repository-configuration.md#ci-gate-github_checks-stages).
 
 Every agent Stage has a `needs_input` outcome, so its agent can ask a question on the Issue and continue with the answer; see [clarification](../users/clarification.md).

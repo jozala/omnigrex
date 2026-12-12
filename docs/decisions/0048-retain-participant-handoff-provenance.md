@@ -1,9 +1,12 @@
 ---
-status: accepted
+status: superseded
 date: 2026-10-27
 decision-makers: [Omnigrex Developer]
 ---
 # Retain Participant-local Human Handoff provenance
+
+Superseded on 2026-12-12 by [decision 0082](0082-keep-one-participant-per-workflow-and-agent-profile.md): one Agent Participant per Workflow and Agent Profile continues across all Attempts with no waiting Participant state, and `omnigrex:run` resumes the interrupted activation in a new Attempt ([decision 0085](0085-reactivate-from-named-states-and-restart-dormant-work-items.md)).
+Its migration backfill has no counterpart, because Omnigrex 2.0 starts from the clean baseline of [decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md).
 
 ## Context
 A Participant can remain `WAITING_FOR_HUMAN` while an explicitly activated Workflow Attempt selects only another Participant.

@@ -11,7 +11,12 @@ package configurabletarget_test
 // omnigrex:pr-ready and omnigrex:needs-human as its state indicators (V12,
 // Q32; before V12 the GitHub settings file .omnigrex/github.yaml named
 // them). The suite reads it from the repository root and never from a
-// copy, so the file a repository owner adopts is the file the suite proves. Its Agent Profiles developer and reviewer are the scripted
+// copy, so the file a repository owner adopts is the file the suite proves.
+// Its one substitution is the ci Stage's deadline: the template ships the
+// two-hour default of decision 0068, and the suite replays it at the
+// baseline fixture's CIDeadline, the deadline the legacy goldens were
+// recorded with (templateAtFixtureDeadline).
+// Its Agent Profiles developer and reviewer are the scripted
 // scenario Profiles of the same names. The deployment configures the legacy
 // infrastructure retry limit, one retry (DIVERGENCES entry 13).
 //
@@ -102,8 +107,25 @@ func repositoryFile(t testing.TB, path string) string {
 	return string(content)
 }
 
+// templateCIDeadline is the deadline line of the template's ci Stage.
+var templateCIDeadline = regexp.MustCompile(`(?m)^(  ci:\n(?:    .*\n)*?    deadline: )\S+$`)
+
+// templateAtFixtureDeadline is the template, read from this repository,
+// with its ci Stage's deadline replaced by the baseline fixture's
+// CIDeadline, at which the legacy goldens were recorded, so that a
+// comparison with them does not depend on the deadline the template ships.
+func templateAtFixtureDeadline(t testing.TB) string {
+	t.Helper()
+	template := repositoryFile(t, templateWorkflow)
+	if !templateCIDeadline.MatchString(template) {
+		t.Fatalf("the template's ci Stage sets no block-style deadline to replace with the fixture's %v", baseline.CIDeadline)
+	}
+	return templateCIDeadline.ReplaceAllString(template, "${1}"+baseline.CIDeadline.String())
+}
+
 // templateSetup is the setup of the parity suite: the scripted Agent
-// Profiles and the template, read from this repository.
+// Profiles and the template, read from this repository, at the fixture's
+// CI deadline.
 func templateSetup(t testing.TB) baseline.Setup {
 	t.Helper()
 	return baseline.Setup{
@@ -112,7 +134,7 @@ func templateSetup(t testing.TB) baseline.Setup {
 		Files: map[string]string{
 			".omnigrex/team/developer.md": developerProfile,
 			".omnigrex/team/reviewer.md":  reviewerProfile,
-			templateWorkflow:              repositoryFile(t, templateWorkflow),
+			templateWorkflow:              templateAtFixtureDeadline(t),
 		},
 	}
 }

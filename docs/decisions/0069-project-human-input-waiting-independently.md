@@ -52,3 +52,11 @@ This conservative observation work never restarts an agent or reactivates a Work
 - [Paired planning checkpoints](0058-retain-paired-planning-checkpoints-in-collaboration.md).
 - [Exact implementation admission](0067-admit-exact-plan-implementation-at-the-first-developer-turn.md).
 - [Visible Workflow and execution state](../adr/0001-separate-visible-workflow-and-execution-state.md).
+
+## Omnigrex 2.0
+Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
+Omnigrex 2.0 keeps the rule of this decision: the waiting indication appears only on the Issue, apart from the Stage status, and is computed level-based from genuine waiting for human input.
+[Decision 0083](0083-own-workflow-states-and-project-them-on-github.md) and [decision 0089](0089-declare-state-indicators-in-the-workflow-definition.md) replace its mechanism.
+The Definition declares the indication as its `states.waiting_for_input` indicator, which the template names `omnigrex:waiting-for-input`, and the provider shows it while an active activation of the active Attempt waits for a human answer.
+Instead of a cached observation, a presentation revision, label-only jobs, recovery obligations, current-state probes, and migration seeding, the presentation runs as its own level-based job that recomputes every indicator from the current state, so the next presentation corrects a late or failed label write.
+Waiting for exact-plan confirmation no longer exists, because [decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) deleted planning until milestone M6.

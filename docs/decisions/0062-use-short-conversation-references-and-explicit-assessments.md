@@ -47,3 +47,9 @@ Operators must finish or explicitly stop active Workflows before upgrading and e
 There is no UUID-command compatibility, historical reference backfill or old-renderer recovery promise across this cutover.
 Preserve historical records and never automatically reactivate completed work.
 Controlled tests establish mechanisms, not human conversational quality; post-deployment real-provider assessment remains a separate delivery obligation under Work Item 176.
+
+## Omnigrex 2.0
+Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
+Omnigrex 2.0 keeps the permanent round and accepted-input references, such as R3 and A7, the explicit target on a new comment's first line, and the explicit assessment of every delivered input.
+The planning clauses no longer apply, because [decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) deleted the planning tools until milestone M6 of the [phase-two plan](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md): paired-revision references such as P2, exact-pair confirmation and its invalidation, and the consolidated checkpoints that carry both planning documents.
+Omnigrex allocates references under the lock of the Work Item's collaboration instead of the Workflow lock, which [decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) removed with the legacy Workflow table.

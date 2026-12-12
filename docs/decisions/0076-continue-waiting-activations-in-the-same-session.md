@@ -37,3 +37,4 @@ A receipt that says "queued" must be a promise that the agent reads the input.
 - [0062: Use permanent short references and explicit agent assessments](0062-use-short-conversation-references-and-explicit-assessments.md)
 - [0069: Project human-input waiting independently of Stage](0069-project-human-input-waiting-independently.md)
 - [0075: Deliver every Turn result through one consumption path](0075-deliver-every-turn-result-through-one-consumption-path.md)
+- Supersedes, with [0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md), [0059: Return durable checkpoint non-publication as an expected result](0059-return-durable-checkpoint-nonpublication.md) (noted 2026-12-12)

@@ -1,9 +1,12 @@
 ---
-status: accepted
+status: superseded
 date: 2026-11-03
 decision-makers: [Omnigrex Developer]
 ---
 # Retain paired planning checkpoints in the collaboration aggregate
+
+Superseded on 2026-12-12 by [decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md), which deleted the planning tools and the paired planning checkpoints with the legacy coordinator.
+The Planner returns with its own design review in milestone M6 of the [phase-two plan](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md).
 
 ## Context
 

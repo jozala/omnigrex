@@ -39,3 +39,10 @@ Aggregate telemetry remains assigned to [Work Item 112](https://github.com/jozal
 Native compaction follows [0040](0040-use-native-pi-compaction-within-turn-lifecycle.md) without replenishing conversational allowances.
 Historical Runtime Profiles remain immutable; finite budgets require qualified budget-capable resources rather than silent image rebinding.
 See the [operator contract](../reference/agent-step-budgets.md) for configuration, accounting, compatibility, and recovery.
+
+## Omnigrex 2.0
+Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
+Omnigrex 2.0 keeps the hidden step budget, the tool-free summary, and the immediate Human Handoff when the budget runs out.
+It replaces two clauses.
+Instead of "durable terminal MCP intent and existing corroboration remain authoritative", an accepted `complete_stage` declaration whose evidence Omnigrex verified is the only outcome authority ([decision 0080](0080-declare-stage-outcomes-with-verified-evidence.md)); terminal corroboration was removed with the legacy coordinator ([decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md)).
+Instead of retaining omission "in canonical Profile snapshots", a Turn records the Profile's content hash ([decision 0090](0090-record-the-agent-profile-content-hash-per-turn.md)); Omnigrex still resolves an omitted `max_steps` against the operator fallback when it prepares the Turn, and freezes that fallback with the Turn's submission.

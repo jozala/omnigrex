@@ -37,3 +37,10 @@ Collaboration operations must preserve earlier records and validate current life
 Adapters verify actor authorization and source identity; they cannot independently prompt a Session or authorize implementation.
 The JSON aggregate favors a small, auditable application boundary over independently queryable normalized message tables; future indexing or retention changes require an explicit migration and preservation of accepted history.
 Accepted does not establish release qualification; delivery and verification remain part of Work Item 163.
+
+## Omnigrex 2.0
+Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
+Omnigrex 2.0 keeps the collaboration aggregate, its rounds and reservations, the frozen input batch, and the input fence.
+It replaces two clauses.
+Instead of persisting the aggregate under the Workflow row lock, Omnigrex locks the Work Item's collaboration row, and the Work Item with it where admission reads the Work Item's state; the legacy Workflow table is gone ([decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md)).
+Instead of expected waiting as a successful Turn settlement in the same Stage, a Turn waits by declaring its Stage's `needs_human_input` outcome, which ends the Turn but keeps the activation waiting, and admitted human input continues the activation in the same Session ([decision 0076](0076-continue-waiting-activations-in-the-same-session.md)).

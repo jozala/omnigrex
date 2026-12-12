@@ -38,3 +38,4 @@ The first Turn of a new Participant that continues earlier work receives the Han
 ## Links
 - [Phase-two plan, section 3.12](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#312-participants-and-sessions)
 - [Participant retention](../operators/retention.md)
+- Supersedes [0048: Retain Participant-local Human Handoff provenance](0048-retain-participant-handoff-provenance.md) (noted 2026-12-12)

@@ -39,3 +39,14 @@ A second watcher or idle agent would duplicate existing durable coordination and
 - [Participant handoff provenance, 0048](0048-retain-participant-handoff-provenance.md).
 - [Code-defined Workflow, ADR 0007](../adr/0007-use-code-defined-workflow-definitions-and-durable-attempt-stages.md).
 - [Operator scheduling and rollout](../operators/review-scheduling.md).
+
+## Omnigrex 2.0
+Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
+A `github_checks` Stage replaces review admission (plan Q10, [section 3.3](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#33-stages)), and the legacy-equivalent template's `ci` Stage gates its review Stage, as entry 9 of the [divergence map](../../internal/scenario/testdata/baseline/DIVERGENCES.md) records.
+It keeps the admission rule of this decision: selected success, neutral, and skipped checks pass, a failure ends the wait at once, and incomplete evidence waits until the deadline and then hands off unless the Stage defines a `timed_out` outcome.
+It replaces these clauses.
+Instead of a default for new requests, a `github_checks` Stage must set its `deadline`, and Mariusz decided on 2026-12-12 to keep the two-hour default in the template: its `ci` Stage sets `deadline: 2h`.
+Instead of routing failures directly to the Developer, the template's `failed` outcome emits `ci.failed`, which activates the `ci_fix` Stage of the Developer's Agent Participant.
+Instead of an explicit immediate bypass, a Definition without a `github_checks` Stage does not wait for CI, and instead of the confirmed no-CI exception, `registration_grace` passes a base branch that requires no checks (plan LL10).
+Instead of three repair dispatches since a reset on success, `ci_fix` allows three activations per Attempt through `max_activations_per_attempt`, and a passing CI run never resets that budget (plan Q11, [section 3.9](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#39-scheduling-and-budgets), divergence 17).
+The Workflow lock, generation, and rollout clauses applied to the legacy coordinator, which [decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) removed.

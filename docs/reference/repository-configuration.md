@@ -311,7 +311,7 @@ ci:
   kind: github_checks
   status: {github_label: omnigrex:waiting-for-ci}
   checks: required
-  deadline: 60m
+  deadline: 2h
   triggers:
     - omnigrex_event: proposal.published
     - omnigrex_event: fix.published

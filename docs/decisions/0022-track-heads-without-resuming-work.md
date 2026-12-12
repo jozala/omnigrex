@@ -29,3 +29,14 @@ Historical rejected events and completed Turns are unchanged and deployment alon
 
 ## Links
 Work Item [issue 71](https://github.com/jozala/omnigrex/issues/71); extends [decision 0021](0021-activate-from-current-change-proposal.md) and [ADR 0001](../adr/0001-separate-visible-workflow-and-execution-state.md).
+
+## Omnigrex 2.0
+Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
+Omnigrex 2.0 provides this decision in the configurable coordinator, and `TestTemplatePushDuringHumanHandoffOnlyTracksTheHead` tests it on the legacy-equivalent template.
+A push to the current Change Proposal during a Human Handoff activates no Stage, because the template's `github_push` trigger reactivates only a completed Attempt ([decision 0085](0085-reactivate-from-named-states-and-restart-dormant-work-items.md)): the Work Item stays in Human Handoff with its indicator, and Omnigrex starts no Turn or Attempt and writes nothing to GitHub.
+`omnigrex:run` then resumes the interrupted activation in a new Attempt, and Omnigrex reads the Change Proposal from GitHub when it prepares the Turn, so the Turn works on the pushed head without another push.
+It replaces the legacy terms of the Decision and Consequences.
+Instead of `NEEDS_HUMAN`, `PR_READY`, and a fixed `omnigrex:needs-human` label, the Attempt is in Human Handoff or COMPLETED and shows the indicator that its Definition declares ([decision 0089](0089-declare-state-indicators-in-the-workflow-definition.md)); the template keeps the legacy label names.
+Instead of updating a stored head and repairing a stale one transactionally, the Turn request freezes the head that Omnigrex read live when it prepared the Turn.
+Instead of preserving the resume Role, Stage, budgets, and Assignment state, the Human Handoff record keeps the interrupted activation, which `omnigrex:run` resumes with fresh budgets; Stage Assignments are gone ([decision 0082](0082-keep-one-participant-per-workflow-and-agent-profile.md)).
+A Change Proposal that is closed or merged when Omnigrex prepares the Turn hands the Attempt off, a replaced one fails the Turn request permanently, which also hands it off, and the Turn's checkout refuses a Change Proposal whose base branch is not the default branch; Omnigrex never adopts a replacement, reopens, or retargets it.

@@ -49,7 +49,7 @@ During a Human Handoff, a push only moves the tracked head; `omnigrex:run` resum
 
 After the Developer publishes the Pull Request, the `ci` Stage waits for the checks that branch protection or rulesets require on the base branch, or for every observed check when none is required.
 While it waits, the Issue shows `omnigrex:waiting-for-ci`, and no agent runs.
-Passing checks start the review, failing checks start a CI repair, and checks that have not finished after 60 minutes move the Work Item to Human Handoff.
+Passing checks start the review, failing checks start a CI repair, and checks that have not finished after 2 hours move the Work Item to Human Handoff.
 See the [CI gate reference](../reference/repository-configuration.md#ci-gate-github_checks-stages) for which conclusions pass or fail.
 
 ## Close and reopen an Issue

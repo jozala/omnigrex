@@ -5,7 +5,9 @@ decision-makers: [Mariusz]
 ---
 # Own Workflow states in the coordinator and project them on GitHub
 
-The settings-file part of this decision, with its interim default labels, is superseded by [decision 0089](0089-declare-state-indicators-in-the-workflow-definition.md), which also lets several Stages share one status; the rest remains in force.
+The settings-file part of this decision, with its interim default labels, is superseded by [decision 0089](0089-declare-state-indicators-in-the-workflow-definition.md); the rest remains in force.
+Decision 0089 also corrects the Decision's "with no two Stages sharing one": several Stages may share one status, because a Work Item has at most one active activation, and the template shows `omnigrex:developing` for its three Developer Stages.
+The interim implementation that the Consequences describe until slice V12 ended when V12 landed.
 
 ## Context
 The legacy Workflow hard-coded its state labels and Human Handoff comments.

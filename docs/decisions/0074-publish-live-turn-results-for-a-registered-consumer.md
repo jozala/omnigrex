@@ -50,3 +50,9 @@ When closure's stop is acknowledged before recovery fences the Turn, the Runtime
 - [Phase-one execution platform plan](../plans/omnigrex-2.0-phase-1-execution-platform.md), sections 7 and 12, slices S6, S7, and S8.
 - [ADR 0007](../adr/0007-use-code-defined-workflow-definitions-and-durable-attempt-stages.md), whose reducer-injection clause this partially supersedes.
 - [Upgrade an installation](../operators/upgrades.md) for the quiescence precondition pattern.
+
+## Omnigrex 2.0
+Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
+Omnigrex 2.0 keeps the immutable result checkpoint, the result-ready Job, and the startup refusal of unregistered routes.
+The legacy route, its consumer, the legacy settlement and recovery policy, and terminal corroboration were deleted with the legacy coordinator ([decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md)), so the configurable coordinator is the only registered result consumer.
+[Decision 0080](0080-declare-stage-outcomes-with-verified-evidence.md) replaces terminal corroboration in substance by verifying each `complete_stage` declaration's evidence when Omnigrex accepts it, and the safety report of the Consequences replaces the safety Human Handoff.

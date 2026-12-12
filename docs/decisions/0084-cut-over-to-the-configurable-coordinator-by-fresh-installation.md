@@ -34,3 +34,4 @@ Production deployment and deletion of legacy deployment state remain the operato
 ## Links
 - [Phase-two plan, sections 3.13 and 6.1](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#313-persistence)
 - [Omnigrex 2.0 cutover procedure](../operators/omnigrex-2-cutover.md)
+- Supersedes [0052](0052-carry-current-handoff-publication-across-tracking-revisions.md), [0058](0058-retain-paired-planning-checkpoints-in-collaboration.md), [0059](0059-return-durable-checkpoint-nonpublication.md), and [0067](0067-admit-exact-plan-implementation-at-the-first-developer-turn.md), whose legacy mechanisms this cutover deleted (noted 2026-12-12)
