@@ -17,7 +17,7 @@ A handoff stops the Turn that is running; until it has finished, Omnigrex remove
 If the pull request was merged, `omnigrex:run` starts nothing and the comment asks for a new Issue; the same holds for a merged pull request that the agent opened but never reported, and for a reactivating label, command, review, or push after the Work Item completed.
 If you closed the pull request without merging it, the new Attempt opens a new one from the same branch `omnigrex/issue-<number>`: the agent starts from the branch as the closed pull request left it, is told that pull request was closed, and can revert what should not be kept.
 Delete the branch first if the new work should start from the default branch.
-A reactivating review or push on a closed pull request starts nothing; Omnigrex says so in one comment for its pushes and one for its reviews per Attempt, however many arrive, and you reopen the pull request to work on it again.
+A reactivating review, push, label, or command on a closed pull request starts nothing; Omnigrex says so in one comment per kind per Attempt, however many arrive, removes such a label from the pull request, and you reopen the pull request to work on it again.
 A Stage that only reviews the pull request cannot resume without an open one: reopen the pull request first, or the comment explains that no Change Proposal is open.
 If retention already deleted that Session, a new agent identity with a fresh Session receives the Handoff explanation instead.
 After you closed and reopened the Issue, `omnigrex:run` resumes a Work Item in Human Handoff in the same way, and restarts one whose Attempt the closure cancelled with the Stage of `workflow.started`; see [Close and reopen an Issue](workflow-and-labels.md#close-and-reopen-an-issue).

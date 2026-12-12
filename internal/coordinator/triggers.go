@@ -794,10 +794,11 @@ func restartedTriggerInput(item repository.WorkItem, stage string) json.RawMessa
 // the one open Change Proposal of the Work Item's branch that the Work
 // Item's work opened (Reads.Branch). No Attempt starts on merged work: an
 // associated Change Proposal, or one of the branch, that was merged. A
-// review or push that concerns an associated Change Proposal that was
-// closed starts none either, reported once per closed Change Proposal, kind
-// of trigger, and Attempt that it follows (V5 r4 K3, V7 r2 M11), so a
-// Change Proposal closed again after a later Attempt is reported again; and
+// review, a push, or a label or command made on the Change Proposal that
+// concerns an associated Change Proposal that was closed starts none
+// either, reported once per closed Change Proposal, kind of trigger, and
+// Attempt that it follows (V5 r4 K3, V7 r2 M11), so a Change Proposal
+// closed again after a later Attempt is reported again; and
 // neither does a Stage that takes change_proposal and whose Role cannot
 // open a Change Proposal, when none is open.
 func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, reads integration.Reads, event humanEvent, next *repository.WorkItem, stage definition.Stage, commit string) (integration.Refusal, bool, error) {
@@ -810,7 +811,7 @@ func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, re
 		case integration.ChangeProposalMerged:
 			return integration.Refusal{Cause: integration.RefusedMerged, ChangeProposal: carried.Number}, true, nil
 		case integration.ChangeProposalClosed:
-			if event.revision != "" {
+			if event.revision != "" || event.onChangeProposal && event.kind != triggerResume {
 				return integration.Refusal{
 					Key:   refusalPrefix + fmt.Sprintf("closed-%d-%d-%s", len(next.Attempts), carried.Number, definition.TriggerNoun(event.kind)),
 					Cause: integration.RefusedAbandoned, ChangeProposal: carried.Number,

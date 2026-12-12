@@ -41,6 +41,7 @@ func init() {
 		Human:   true,
 		Key:     strings.ToLower,
 		Consume: ActionLabelRemove,
+		Noun:    "label",
 		Target:  triggerTarget,
 	})
 }

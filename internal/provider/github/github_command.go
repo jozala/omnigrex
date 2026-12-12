@@ -31,6 +31,7 @@ func init() {
 		},
 		Human:  true,
 		Inputs: []string{InputComment},
+		Noun:   "command",
 		Target: triggerTarget,
 		Validate: func(value string) error {
 			if webhook.CollaborationCommand(value) {
