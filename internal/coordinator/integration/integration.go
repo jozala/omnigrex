@@ -180,6 +180,45 @@ type ActionRequest struct {
 	// such as an effect: a provider may reuse what it resolved for that
 	// delivery, such as a credential.
 	Delivery string
+	// IncludeAgentOutput and IncludeHandoffCause are the options of a
+	// Definition action of a kind with the context form, such as
+	// github_comment: what of Context it appends to its value (Q14).
+	// Unredacted is redact: false: the action takes the written agent text
+	// of Context instead of the redacted one (LL3), so the zero value takes
+	// the redacted text.
+	IncludeAgentOutput, IncludeHandoffCause, Unredacted bool
+	// Context is the action context of a Definition action, which every
+	// such action receives whatever its kind; each kind decides what of it
+	// it uses (plan section 3.8). It is empty for a consumption.
+	Context ActionContext
+}
+
+// ActionContext is the neutral context of a Definition action (plan section
+// 3.8, Q14): what the core knows of the activation the action belongs to.
+// The core computes the redacted texts, since only it holds the
+// deployment's secrets (LL3); the provider chooses the redacted or the
+// written text by the request's Unredacted, and renders, bounds, and
+// neutralizes what it publishes.
+type ActionContext struct {
+	// Event is the event or trigger that activated the activation the
+	// action belongs to, such as workflow.started.
+	Event string
+	// Outcome and OutcomeKind are the declared outcome whose actions run,
+	// or "" outside an outcome's actions; OutcomeKind is "" for an outcome
+	// that the coordinator decided, such as one of a github_checks Stage.
+	Outcome, OutcomeKind string
+	// AgentOutput is the agent text the action may append: the summary of
+	// the agent-declared outcome whose actions run, or in on_handoff the
+	// summary of the blocked declaration that caused the Human Handoff,
+	// else "". RedactedAgentOutput is the same text without the
+	// deployment's credentials.
+	AgentOutput, RedactedAgentOutput string
+	// HandoffCause and HandoffDetail are the built-in cause and the detail
+	// of the Human Handoff that on_handoff runs for, else empty;
+	// RedactedHandoffDetail is the detail without the deployment's
+	// credentials.
+	HandoffCause                         repository.HandoffCause
+	HandoffDetail, RedactedHandoffDetail string
 }
 
 // Presentation is the current states of a Work Item, which its provider

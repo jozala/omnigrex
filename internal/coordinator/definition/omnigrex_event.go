@@ -24,7 +24,9 @@ func eventSchema(description string) map[string]any {
 // its Stage when the named event is emitted, and the action emits it.
 // Stages are connected only through these; the engine has no successor
 // graph. The Definition's validation flags a subscribed event that no
-// action and no built-in emits.
+// action and no built-in emits. The event of an outcome's action carries
+// the outcome's summary to the prompt of the Stage it activates, without
+// the deployment's credentials unless the action sets redact: false (LL3).
 func init() {
 	registerTriggerKind(triggerKind{
 		name: ActionEvent,
@@ -37,5 +39,6 @@ func init() {
 		value: func() map[string]any {
 			return eventSchema("The event to emit, which activates the Stage subscribed to it.")
 		},
+		redact: "Whether the event carries the outcome's summary without the deployment's credentials, which it does unless false (LL3).",
 	})
 }

@@ -321,6 +321,18 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("configure the GitHub provider: %w", err)
 	}
+	var providerCredentialJSON json.RawMessage
+	if subscription != nil {
+		providerCredentialJSON, err = providerauth.SubscriptionBundle(settings.ProviderCredentialsFile)
+	} else {
+		providerCredentialJSON, err = readNonemptyJSONObject(settings.ProviderCredentialsFile)
+	}
+	if err != nil {
+		return fmt.Errorf("read provider credentials: %w", err)
+	}
+	// The bytes are zeroed once the execution Worker holds its copy, and on
+	// every return before.
+	defer zeroBytes(providerCredentialJSON)
 	configurable, err := coordinator.New(coordinator.Config{
 		Repositories: database.CoordinatorRepositories(), Policies: rolePolicies, Roles: roleCatalog,
 		Provider: integration,
@@ -331,6 +343,10 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		InfrastructureRetryLimit: settings.InfrastructureRetryLimit,
 		Retention:                database.CoordinatorRetention(), ParticipantRetention: settings.ParticipantRetentionDuration,
 		Now: time.Now, Logger: logger, Telemetry: telemetry.Coordinator{},
+		// The coordinator leaves the provider credentials, which every agent
+		// holds, and the subscription's credentials out of the agent text it
+		// logs and passes on by default (LL3).
+		Redact: turnexecution.AgentTextRedactor(providerCredentialJSON, subscription),
 	})
 	if err != nil {
 		return fmt.Errorf("configure the configurable coordinator: %w", err)
@@ -397,15 +413,6 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	})
 	if err != nil {
 		return fmt.Errorf("configure Runtime Process Launcher: %w", err)
-	}
-	var providerCredentialJSON json.RawMessage
-	if subscription != nil {
-		providerCredentialJSON, err = providerauth.SubscriptionBundle(settings.ProviderCredentialsFile)
-	} else {
-		providerCredentialJSON, err = readNonemptyJSONObject(settings.ProviderCredentialsFile)
-	}
-	if err != nil {
-		return fmt.Errorf("read provider credentials: %w", err)
 	}
 	executionWorker, executionWorkerErr := turnexecution.NewExecutionWorker(turnexecution.ExecutionWorkerDependencies{
 		Turns:          database.TurnSource(executions),

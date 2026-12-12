@@ -51,6 +51,9 @@ func (definition Definition) canonical() ([]byte, error) {
 			if outcome.Kind != "" {
 				encoded["kind"] = outcome.Kind
 			}
+			if outcome.Description != "" {
+				encoded["description"] = outcome.Description
+			}
 			if actions := stage.actions[outcome.Name]; len(actions) != 0 {
 				encoded["actions"] = encodeActions(actions)
 			}

@@ -1,17 +1,50 @@
 {
   "$defs": {
     "action": {
-      "description": "One action: a single member named after its action kind, with ignore_failure where the kind's effect may fail.",
+      "description": "One action: a single member named after its action kind, with ignore_failure where the kind's effect may fail, and redact where the action carries the agent's text.",
       "oneOf": [
         {
           "additionalProperties": false,
           "description": "A github_comment action.",
           "properties": {
             "github_comment": {
-              "description": "The text of the comment on the Work Item's Issue.",
-              "maxLength": 4096,
-              "minLength": 1,
-              "type": "string"
+              "description": "The comment on the Work Item's Issue: its text, or its text with what of the action context it appends (Q14).",
+              "oneOf": [
+                {
+                  "description": "The text of the comment on the Work Item's Issue.",
+                  "maxLength": 4096,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "The text of the comment and what of the action context it appends.",
+                  "properties": {
+                    "include_agent_output": {
+                      "description": "Whether the comment appends the agent's output: the outcome's summary, or in on_handoff the summary of the blocked outcome that caused the Human Handoff (Q14).",
+                      "type": "boolean"
+                    },
+                    "include_handoff_cause": {
+                      "description": "Whether the comment appends, in on_handoff, the explanation of the Human Handoff's cause with its detail.",
+                      "type": "boolean"
+                    },
+                    "redact": {
+                      "description": "Whether the appended agent text leaves out the deployment's credentials, which it does unless false (LL3).",
+                      "type": "boolean"
+                    },
+                    "text": {
+                      "description": "The text of the comment on the Work Item's Issue.",
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "text"
+                  ],
+                  "type": "object"
+                }
+              ]
             },
             "ignore_failure": {
               "description": "Whether the exhaustion of the action's retries is only recorded, without moving the Work Item to Human Handoff (Q14).",
@@ -72,6 +105,10 @@
               "maxLength": 128,
               "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
               "type": "string"
+            },
+            "redact": {
+              "description": "Whether the event carries the outcome's summary without the deployment's credentials, which it does unless false (LL3).",
+              "type": "boolean"
             }
           },
           "required": [
@@ -112,6 +149,12 @@
           },
           "minItems": 1,
           "type": "array"
+        },
+        "description": {
+          "description": "When a Turn declares the outcome: the Turn's prompt lists it with the outcome (Q5, Q18).",
+          "maxLength": 1000,
+          "minLength": 1,
+          "type": "string"
         },
         "ends_attempt": {
           "description": "Whether the outcome moves the Attempt to COMPLETED (Q28).",

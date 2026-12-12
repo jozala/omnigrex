@@ -10,14 +10,36 @@ import (
 // records ignore_failure: the exhaustion of the action's effect is recorded
 // and never moves the Work Item to Human Handoff; only an action of an
 // ignorable kind sets it.
+//
+// IncludeAgentOutput and IncludeHandoffCause record what of the action
+// context the action appends to its value, which only an action of a kind
+// with the context form (ContextForm) does: the agent's output, and in
+// on_handoff the Human Handoff's cause with its detail (Q14). Unredacted
+// records redact: false: the agent text the action takes is passed as
+// written instead of without the deployment's credentials (LL3). Only an
+// action that appends agent text, or an omnigrex_event action, whose event
+// carries the outcome's summary, takes redact.
 type Action struct {
-	Kind, Value   string
-	IgnoreFailure bool
+	Kind, Value                                         string
+	IgnoreFailure                                       bool
+	IncludeAgentOutput, IncludeHandoffCause, Unredacted bool
+	// redactStated records that the action states redact, which the
+	// Definition's validation allows only where the action takes agent
+	// text. It is no part of the action's canonical form, in which redact:
+	// true is the default.
+	redactStated bool
 }
 
-// ignoreFailure is the optional member of an action of an ignorable kind
-// (Q14).
-const ignoreFailure = "ignore_failure"
+// The members of an action besides its kind: ignore_failure for an action
+// of an ignorable kind (Q14), redact for an action that takes agent text
+// (LL3), and the members of the context form (ContextForm).
+const (
+	ignoreFailure      = "ignore_failure"
+	memberRedact       = "redact"
+	memberText         = "text"
+	memberAgentOutput  = "include_agent_output"
+	memberHandoffCause = "include_handoff_cause"
+)
 
 // MaxLabelLength is GitHub's limit of a label name, in characters.
 const MaxLabelLength = 50
@@ -33,27 +55,60 @@ func ActionsSchema(description string) map[string]any {
 }
 
 // actionSchema is an object with exactly one member named after a
-// registered action kind and, for an ignorable kind, the optional
-// ignore_failure member (Q14).
+// registered action kind, the optional ignore_failure member for an
+// ignorable kind (Q14), and the optional redact member for a kind whose
+// action carries its outcome's summary, such as omnigrex_event (LL3). The
+// member of a kind with the context form is its value or the object of
+// that form.
 func actionSchema() map[string]any {
 	var alternatives []any
 	for _, name := range Registered().Actions {
 		kind := actionKinds[name]
-		properties := map[string]any{name: kind.value()}
+		value := kind.value()
+		if kind.context != nil {
+			value = contextFormSchema(*kind.context, value)
+		}
+		properties := map[string]any{name: value}
 		if kind.ignorable {
 			properties[ignoreFailure] = map[string]any{
 				"description": "Whether the exhaustion of the action's retries is only recorded, without moving the Work Item to Human Handoff (Q14).",
 				"type":        "boolean",
 			}
 		}
+		if kind.redact != "" {
+			properties[memberRedact] = map[string]any{"description": kind.redact, "type": "boolean"}
+		}
 		alternative := ClosedObject(properties, name)
 		alternative["description"] = fmt.Sprintf("A %s action.", name)
 		alternatives = append(alternatives, alternative)
 	}
 	return map[string]any{
-		"description": "One action: a single member named after its action kind, with ignore_failure where the kind's effect may fail.",
+		"description": "One action: a single member named after its action kind, with ignore_failure where the kind's effect may fail, and redact where the action carries the agent's text.",
 		"oneOf":       alternatives,
 	}
+}
+
+// contextFormSchema is the member of an action kind with the context form:
+// its value, or an object of that value as its text with what of the action
+// context the action appends (Q14, LL3).
+func contextFormSchema(form ContextForm, value map[string]any) map[string]any {
+	object := ClosedObject(map[string]any{
+		memberText: value,
+		memberAgentOutput: map[string]any{
+			"description": "Whether the comment appends the agent's output: the outcome's summary, or in on_handoff the summary of the blocked outcome that caused the Human Handoff (Q14).",
+			"type":        "boolean",
+		},
+		memberHandoffCause: map[string]any{
+			"description": "Whether the comment appends, in on_handoff, the explanation of the Human Handoff's cause with its detail.",
+			"type":        "boolean",
+		},
+		memberRedact: map[string]any{
+			"description": "Whether the appended agent text leaves out the deployment's credentials, which it does unless false (LL3).",
+			"type":        "boolean",
+		},
+	}, memberText)
+	object["description"] = form.Object
+	return map[string]any{"description": form.Description, "oneOf": []any{value, object}}
 }
 
 // decodeActions reads a structurally valid list of actions.
@@ -61,25 +116,65 @@ func decodeActions(value any) []Action {
 	var actions []Action
 	for _, item := range value.([]any) {
 		members := item.(map[string]any)
-		ignored, _ := members[ignoreFailure].(bool)
+		var action Action
+		action.IgnoreFailure, _ = members[ignoreFailure].(bool)
+		action.decodeRedact(members)
 		for kind, member := range members {
-			if kind != ignoreFailure {
-				actions = append(actions, Action{Kind: kind, Value: member.(string), IgnoreFailure: ignored})
+			if kind == ignoreFailure || kind == memberRedact {
+				continue
+			}
+			action.Kind = kind
+			switch member := member.(type) {
+			case string:
+				action.Value = member
+			case map[string]any:
+				action.Value = member[memberText].(string)
+				action.IncludeAgentOutput, _ = member[memberAgentOutput].(bool)
+				action.IncludeHandoffCause, _ = member[memberHandoffCause].(bool)
+				action.decodeRedact(member)
 			}
 		}
+		actions = append(actions, action)
 	}
 	return actions
 }
 
-// encodeActions returns the canonical form of a list of actions:
-// ignore_failure only when it is set, so ignore_failure: false is the same
-// action as one without the member.
+// decodeRedact reads the redact member of members, if it is stated.
+func (action *Action) decodeRedact(members map[string]any) {
+	if redact, stated := members[memberRedact].(bool); stated {
+		action.redactStated, action.Unredacted = true, !redact
+	}
+}
+
+// encodeActions returns the canonical form of a list of actions: every
+// option only when it differs from its default, so ignore_failure: false,
+// include_agent_output: false, and redact: true are the same action as one
+// without the member, and the context form without an option is the value
+// alone.
 func encodeActions(actions []Action) []any {
 	encoded := make([]any, 0, len(actions))
 	for _, action := range actions {
-		members := map[string]any{action.Kind: action.Value}
+		kind := actionKinds[action.Kind]
+		var value any = action.Value
+		if kind.context != nil && (action.IncludeAgentOutput || action.IncludeHandoffCause || action.Unredacted) {
+			object := map[string]any{memberText: action.Value}
+			if action.IncludeAgentOutput {
+				object[memberAgentOutput] = true
+			}
+			if action.IncludeHandoffCause {
+				object[memberHandoffCause] = true
+			}
+			if action.Unredacted {
+				object[memberRedact] = false
+			}
+			value = object
+		}
+		members := map[string]any{action.Kind: value}
 		if action.IgnoreFailure {
 			members[ignoreFailure] = true
+		}
+		if kind.redact != "" && action.Unredacted {
+			members[memberRedact] = false
 		}
 		encoded = append(encoded, members)
 	}
@@ -101,4 +196,39 @@ func emittedEvents(actions []Action) []string {
 		}
 	}
 	return events
+}
+
+// actionPlace is where a list of actions runs, by what its action context
+// holds there (Q14): name names it in what validation reports, outcome
+// marks an agent Stage's outcome actions, whose context holds the declared
+// outcome's summary, and handoff the Workflow's on_handoff hook, whose
+// context holds the Human Handoff's cause and detail and the summary of the
+// blocked declaration that caused it.
+type actionPlace struct {
+	name             string
+	outcome, handoff bool
+}
+
+// validate checks that every action of a list appends and redacts only
+// what its place's action context holds (Q14, LL3): include_agent_output
+// in an agent Stage's outcome actions and in on_handoff,
+// include_handoff_cause only in on_handoff, redact on an action of the
+// context form only beside one of them, and redact on an action that
+// carries its outcome's summary, omnigrex_event, only in an agent Stage's
+// outcome actions.
+func (place actionPlace) validate(actions []Action) error {
+	for _, action := range actions {
+		kind := actionKinds[action.Kind]
+		switch {
+		case action.IncludeAgentOutput && !place.outcome && !place.handoff:
+			return fmt.Errorf("%s: the %s action sets %s, but an agent's output exists only in an agent Stage's outcome actions and in on_handoff", place.name, action.Kind, memberAgentOutput)
+		case action.IncludeHandoffCause && !place.handoff:
+			return fmt.Errorf("%s: the %s action sets %s, but a Human Handoff's cause exists only in on_handoff", place.name, action.Kind, memberHandoffCause)
+		case action.redactStated && kind.context != nil && !action.IncludeAgentOutput && !action.IncludeHandoffCause:
+			return fmt.Errorf("%s: the %s action sets %s but appends no agent text to redact; %s applies beside %s or %s", place.name, action.Kind, memberRedact, memberRedact, memberAgentOutput, memberHandoffCause)
+		case action.redactStated && kind.redact != "" && !place.outcome:
+			return fmt.Errorf("%s: the %s action sets %s, but only the event of an agent Stage's outcome carries an agent's summary", place.name, action.Kind, memberRedact)
+		}
+	}
+	return nil
 }

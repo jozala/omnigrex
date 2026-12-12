@@ -607,7 +607,10 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, reads integratio
 		turn.Event = &TurnEvent{Name: event.Name, SourceStage: event.SourceStage, Revision: event.Revision, Payload: event.Payload}
 	}
 	if handoff, fresh := resumedHandoff(state.item, *state.attempt, *state.activation); fresh && repository.RetriedRequest(state.activation.TurnRequestID) == state.activation.ID {
-		turn.Handoff = &TurnHandoff{Attempt: state.attempt.Number - 1, Cause: string(handoff.Cause), Detail: handoff.Detail}
+		// The resumed agent reads the detail without the deployment's
+		// credentials, as everything outside the store does (LL3).
+		detail := coordinator.redactedHandoffDetail(state.item.Attempts[state.attempt.Number-2])
+		turn.Handoff = &TurnHandoff{Attempt: state.attempt.Number - 1, Cause: string(handoff.Cause), Detail: detail}
 	}
 	switch {
 	case frozen.head != "" && len(state.item.ChangeProposal) != 0:
@@ -680,6 +683,10 @@ type application struct {
 	coordinator *Coordinator
 	claimed     ClaimedTurn
 	turn        Turn
+	// secrets are the repository credentials resolved for the Turn and its
+	// MCP authorization, which its agent holds, so they leave the redacted
+	// copy of its declared summary (LL3).
+	secrets turnSecrets
 
 	mutex    sync.Mutex
 	revision string
@@ -721,7 +728,12 @@ func (application *application) Prerequisites(ctx context.Context, redact func(s
 		!slices.Equal(slices.Sorted(slices.Values(grant)), slices.Sorted(slices.Values(policy.MCPTools))) {
 		return turnexecution.Repository{}, fmt.Errorf("%w: the frozen grant of the Turn is not the current Role Policy of %s", turnexecution.ErrPrerequisiteConflict, turn.Role)
 	}
-	repository, err := application.coordinator.config.Provider.Repository(ctx, turn.workItem(), redact)
+	repository, err := application.coordinator.config.Provider.Repository(ctx, turn.workItem(), func(secret string) {
+		application.secrets.keep(secret)
+		if redact != nil {
+			redact(secret)
+		}
+	})
 	if err != nil {
 		return turnexecution.Repository{}, err
 	}
@@ -912,7 +924,14 @@ func (prompt prompt) Render() (string, error) {
 	prompt.renderDelivered(&text)
 	text.WriteString("\nWhen the Stage is done, call complete_stage with one of these outcomes:\n")
 	for _, outcome := range prompt.stage.Outcomes() {
-		fmt.Fprintf(&text, "- %s (%s)\n", outcome.Name, outcome.Kind)
+		fmt.Fprintf(&text, "- %s (%s)", outcome.Name, outcome.Kind)
+		// The description, repository-authored like the instructions, says
+		// when to declare the outcome; it stays on the outcome's line (Q5,
+		// Q18).
+		if description := strings.Join(strings.Fields(outcome.Description), " "); description != "" {
+			fmt.Fprintf(&text, ": %s", description)
+		}
+		text.WriteString("\n")
 	}
 	return text.String(), nil
 }
@@ -1064,7 +1083,10 @@ func (hooks hooks) RegisterCapabilities(expiresAt time.Time) (turnexecution.Capa
 	capabilityContext, ports, err := coordinator.config.Provider.Capabilities(integration.TurnCapabilities{
 		Work: application.work(launch), HeadBranch: launch.headRef, DefaultBranch: defaultBranch, Revision: revision,
 		Role: turn.Role, RoleDisplayName: metadata.DisplayName, Profile: turn.Profile, CreatedAt: coordinator.config.Now(),
-		Ports:    turnPorts{fence: application.claimed.Ledger, coordinator: coordinator, turn: turn, requestID: application.claimed.Request.ID},
+		Ports: turnPorts{
+			fence: application.claimed.Ledger, coordinator: coordinator, turn: turn, requestID: application.claimed.Request.ID,
+			secrets: &application.secrets,
+		},
 		Platform: application.claimed.Ports,
 	})
 	if err != nil {
@@ -1073,11 +1095,26 @@ func (hooks hooks) RegisterCapabilities(expiresAt time.Time) (turnexecution.Capa
 	registration, err := coordinator.config.Gateway.Register(mcp.TokenScope{
 		Ledger: application.claimed.Ledger, AllowedTools: grant, ExpiresAt: expiresAt, Context: capabilityContext, Ports: ports,
 	})
+	// The agent holds its MCP authorization, so it leaves the redacted
+	// copy of the Turn's declared summary too (LL3).
+	for _, header := range registration.Server.Headers {
+		application.secrets.keep(header.Value)
+		if token, bearer := strings.CutPrefix(header.Value, "Bearer "); bearer {
+			application.secrets.keep(token)
+		}
+	}
 	return turnexecution.CapabilityRegistration{Registration: registration, Grant: grant}, err
 }
 
+// RepositoryCredential resolves the repository credential of the Turn's
+// agent, which the Turn's secrets keep, so it leaves the redacted copy of
+// the Turn's declared summary (LL3).
 func (hooks hooks) RepositoryCredential(ctx context.Context) (string, error) {
-	return hooks.application.coordinator.config.Provider.RepositoryCredential(ctx, hooks.application.turn.workItem())
+	credential, err := hooks.application.coordinator.config.Provider.RepositoryCredential(ctx, hooks.application.turn.workItem())
+	if err == nil {
+		hooks.application.secrets.keep(credential)
+	}
+	return credential, err
 }
 
 // Materialize composes the launch inputs of the Agent Profile under its
@@ -1104,12 +1141,14 @@ func (hooks hooks) Materialize(_ context.Context, materialization turnexecution.
 // turnPorts are the coordinator's registration-bound ports of one Turn
 // (integration.TurnPorts), which the provider's ports of the Turn serve.
 // fence is the authority of the Turn's execution, which fences every record
-// the Turn's tools make.
+// the Turn's tools make. secrets are the Turn's repository credentials
+// (application.secrets).
 type turnPorts struct {
 	fence       execution.AuthorityFence
 	coordinator *Coordinator
 	turn        Turn
 	requestID   string
+	secrets     *turnSecrets
 }
 
 var _ integration.TurnPorts = turnPorts{}
@@ -1239,7 +1278,10 @@ func (ports turnPorts) AdmitTurnMutation(ctx context.Context) error {
 // CompleteStage resolves the outcome the Turn declares against the Stage of
 // the Attempt's snapshot and the Turn's Role, and records the declaration on
 // the activation with its verified head, summary, and operation; the
-// activation ends with it when the Turn's result is consumed. The record is
+// activation ends with it when the Turn's result is consumed. The summary
+// is recorded as written, with its copy without the Turn's repository
+// credentials and the deployment's secrets, which alone leaves the store by
+// default (LL3). The record is
 // fenced by the execution's authority, so an execution that lost it records
 // nothing. Declaring the recorded outcome again returns it again.
 func (ports turnPorts) CompleteStage(ctx context.Context, request completestage.Request, evidence definition.Evidence) (definition.Declaration, error) {
@@ -1264,6 +1306,7 @@ func (ports turnPorts) CompleteStage(ctx context.Context, request completestage.
 		}
 		state.activation.Outcome, state.activation.OutcomeHead = declaration.Outcome, declaration.Head
 		state.activation.OutcomeSummary, state.activation.OutcomeOperation = request.Summary, request.OperationID
+		state.activation.RedactedOutcomeSummary = ports.coordinator.redactedCopy(request.Summary, ports.turnSecrets()...)
 		// A verified Change Proposal becomes the Work Item's association
 		// (Q20) in the same write, so a later Stage finds it. The
 		// association of the Change Proposal it already records stays
@@ -1284,6 +1327,14 @@ func (ports turnPorts) CompleteStage(ctx context.Context, request completestage.
 		return declaration, nil
 	}
 	return definition.Declaration{}, fmt.Errorf("record the declared outcome: %w", repository.ErrStale)
+}
+
+// turnSecrets returns the Turn's repository credentials.
+func (ports turnPorts) turnSecrets() []string {
+	if ports.secrets == nil {
+		return nil
+	}
+	return ports.secrets.all()
 }
 
 // observedEvidence remembers the Change Proposal evidence a declaration

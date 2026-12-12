@@ -228,31 +228,41 @@ func withNeedsInputActions(nth int, action string) string {
 	return strings.Join(parts, "")
 }
 
-// No action runs on a needs_human_input outcome until a slice defines when
-// such actions run (V6 decision 3): waiting is a Turn settlement inside the
-// activation, not an end of the Stage. Every registered action kind on a
-// needs_human_input outcome is invalid, in any Stage, and the error names the
-// outcome. The same Definition without the action parses, so the refusal is
-// the action's, not the outcome kind's.
-func TestParseRejectsEveryActionOnANeedsHumanInputOutcome(t *testing.T) {
+// V8 (Q13, Q14) defines when the actions of a needs_human_input outcome run,
+// which V6 decision 3 left to a later slice: once the activation starts
+// waiting. Waiting is a Turn settlement inside the activation, not an end of
+// the Stage, so an action that would activate another Stage stays invalid
+// there, and the error names the outcome and the action; every other
+// registered action kind is valid, in any Stage. A newly registered action
+// kind must decide which it is.
+func TestParseDecidesEveryActionOnANeedsHumanInputOutcome(t *testing.T) {
 	mustParse(t, definitionX, clarifyingChain)
-	samples := map[string]string{
-		"github_label_add":    "github_label_add: omnigrex:asked",
-		"github_label_remove": "github_label_remove: omnigrex:developing",
-		"github_comment":      "github_comment: Waiting for an answer.",
-		"omnigrex_event":      "omnigrex_event: input.requested",
+	samples := map[string]struct {
+		action string
+		valid  bool
+	}{
+		"github_label_add":    {"github_label_add: omnigrex:asked", true},
+		"github_label_remove": {"github_label_remove: omnigrex:developing", true},
+		"github_comment":      {"github_comment: Waiting for an answer.", true},
+		"omnigrex_event":      {"omnigrex_event: input.requested", false},
 	}
 	for _, kind := range definition.Registered().Actions {
-		action, found := samples[kind]
+		sample, found := samples[kind]
 		if !found {
 			t.Errorf("registered action kind %s has no sample: decide whether it may run on a needs_human_input outcome", kind)
 			continue
 		}
 		for nth, stage := range []string{"development", "review"} {
-			_, err := definition.Parse(definitionX, []byte(withNeedsInputActions(nth, action)))
+			_, err := definition.Parse(definitionX, []byte(withNeedsInputActions(nth, sample.action)))
+			if sample.valid {
+				if err != nil {
+					t.Errorf("%s on the %s needs_input outcome: Parse() error = %v, want it to run once the activation waits", kind, stage, err)
+				}
+				continue
+			}
 			wantInvalid(t, kind+" on the "+stage+" needs_input outcome", err)
-			if err != nil && !strings.Contains(err.Error(), "needs_input") {
-				t.Errorf("%s on the %s needs_input outcome: error = %v, want it to name the outcome needs_input", kind, stage, err)
+			if err != nil && (!strings.Contains(err.Error(), "needs_input") || !strings.Contains(err.Error(), kind)) {
+				t.Errorf("%s on the %s needs_input outcome: error = %v, want it to name the outcome needs_input and the action %s", kind, stage, err, kind)
 			}
 		}
 	}

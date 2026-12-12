@@ -67,6 +67,10 @@ type Ports struct {
 	Now func() time.Time
 	// Deployment is the Run's deployment configuration.
 	Deployment scenario.Deployment
+	// ProviderCredential is the model provider credential bundle that the
+	// execution worker hands every Turn, which the coordinator leaves out
+	// of agent text (LL3).
+	ProviderCredential json.RawMessage
 }
 
 // Coordinator is the coordinator seam of the memory target. It receives every
@@ -176,7 +180,7 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 	}, turnexecution.ExecutionWorkerConfig{
 		ClaimOwner: "scenario-execution-worker", LeaseDuration: 10 * time.Minute, HeartbeatInterval: time.Minute,
 		IdlePollInterval: time.Second, TurnTimeout: time.Minute, CleanupTimeout: 30 * time.Second, ConcurrencyLimit: 1,
-		ProviderCredentialJSON: json.RawMessage(`{"scripted-agent":{"apiKey":"unused"}}`),
+		ProviderCredentialJSON: scenario.ProviderCredential,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("memorytarget: execution worker: %w", err)
@@ -189,7 +193,7 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 	coordinator, err := config.Coordinator(Ports{
 		Turns: admittingRequests{target: built}, Results: built.platform, Exhaustions: built.platform, ProvisionSession: built.platform.ProvisionSession,
 		Runtime: runtime.Binding(), Environment: runtime.WithEnvironment, Gateway: gateway, GitHub: client, Credential: apps.token, Now: environment.Clock.Now,
-		Deployment: environment.Deployment,
+		Deployment: environment.Deployment, ProviderCredential: scenario.ProviderCredential,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("memorytarget: coordinator: %w", err)

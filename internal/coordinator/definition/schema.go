@@ -46,7 +46,11 @@ func buildSchema() map[string]any {
 				"type":        "string", "enum": stringsAsAny(Registered().OutcomeKinds),
 			},
 			"ends_attempt": map[string]any{"description": "Whether the outcome moves the Attempt to COMPLETED (Q28).", "type": "boolean"},
-			"actions":      ActionsSchema("The actions run in order after a declaration of the outcome is consumed (Q14)."),
+			"description": map[string]any{
+				"description": "When a Turn declares the outcome: the Turn's prompt lists it with the outcome (Q5, Q18).",
+				"type":        "string", "minLength": 1, "maxLength": MaxOutcomeDescriptionLength,
+			},
+			"actions": ActionsSchema("The actions run in order after a declaration of the outcome is consumed (Q14)."),
 		}, "kind"),
 		"action": actionSchema(),
 	}

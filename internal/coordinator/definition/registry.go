@@ -109,11 +109,24 @@ type TriggerKind struct {
 // (RegisterActionKind): a one-member object whose member name is the kind
 // and whose string value Value describes as a JSON Schema, run as an ordered
 // effect of an outcome or a hook (Q14). Ignorable marks a kind whose effect
-// may fail, so that an action of it may set ignore_failure.
+// may fail, so that an action of it may set ignore_failure. Context, if set,
+// gives the kind the context form, whose action may append agent text of
+// its action context to its value.
 type ActionKind struct {
 	Name      string
 	Value     func() map[string]any
 	Ignorable bool
+	Context   *ContextForm
+}
+
+// ContextForm is the object form of an action kind whose action appends
+// what of its action context it includes to its value (Q14, LL3): the
+// object holds the value as text, and the options include_agent_output,
+// include_handoff_cause, and redact. The value alone stays the action
+// without options. Description describes the kind's member in either form,
+// and Object the object form.
+type ContextForm struct {
+	Description, Object string
 }
 
 // RegisterStageKind registers a provider's Stage kind. A Stage of it holds
@@ -157,7 +170,7 @@ func TriggerProvidesChangeProposal(kind string) bool {
 
 // RegisterActionKind registers a provider's action kind.
 func RegisterActionKind(kind ActionKind) {
-	registerActionKind(actionKind{name: kind.Name, value: kind.Value, ignorable: kind.Ignorable})
+	registerActionKind(actionKind{name: kind.Name, value: kind.Value, ignorable: kind.Ignorable, context: kind.Context})
 }
 
 // RegisterRule registers a provider's semantic rule of a Definition, such as
@@ -279,7 +292,8 @@ type outcomeKind struct {
 	verifiesHead bool
 	// waits marks a kind whose declaration ends the Turn but keeps the
 	// activation, which waits in its Stage (decision 0055). Its outcome
-	// never ends the Attempt and runs no action.
+	// never ends the Attempt and emits no event; its other actions run once
+	// the activation starts waiting (Q13).
 	waits bool
 	// handsOff marks a kind whose declaration ends its activation and moves
 	// the Attempt to Human Handoff (Q12). Its outcome never ends the Attempt
@@ -299,6 +313,13 @@ type actionKind struct {
 	// it may set ignore_failure (Q14). An action that cannot fail, such as
 	// omnigrex_event, which commits with the change that emits it, may not.
 	ignorable bool
+	// context is the kind's context form, or nil for the value alone.
+	context *ContextForm
+	// redact describes the redact member of a kind whose action carries
+	// its outcome's summary as it is, such as omnigrex_event, whose event
+	// carries it to the next Stage's prompt (LL3); "" for a kind without
+	// one.
+	redact string
 }
 
 func (kind outcomeKind) declarableBy(actor role.ID) bool {

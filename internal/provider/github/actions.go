@@ -82,7 +82,11 @@ func (provider *Integration) act(ctx context.Context, request integration.Action
 	case integration.ActionUnbind:
 		return issue.removeLabel(ctx, webhook.WorkflowBindingLabelPrefix+request.Value)
 	case ActionComment:
-		return issue.comment(ctx, request.WorkItem.ID, request.Key, request.Value)
+		marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: request.WorkItem.ID, OperationID: request.Key})
+		if err != nil {
+			return err
+		}
+		return issue.comment(ctx, request.WorkItem.ID, request.Key, renderComment(request, marker))
 	case integration.ActionSafetyReport:
 		return issue.comment(ctx, request.WorkItem.ID, request.Key, safetyReport(turnexecution.ExhaustedJobKind(request.Value)))
 	}

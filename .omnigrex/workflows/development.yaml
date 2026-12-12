@@ -22,6 +22,11 @@
 # that someone removed and removes one that the state no longer has. The
 # three Developer Stages share the status omnigrex:developing, which stays
 # while a Stage waits for an answer to its question.
+#
+# Every agent outcome describes when to declare it; the agent's prompt lists
+# the descriptions. The on_handoff comment explains why the Work Item moved
+# to Human Handoff and, for a blocked Stage, quotes the agent's summary,
+# without the deployment's credentials.
 version: 1
 
 states:
@@ -30,9 +35,12 @@ states:
   waiting_for_input: {github_label: omnigrex:waiting-for-input}
 
 on_handoff:
-  - github_comment: >-
-      Omnigrex stopped working on this Issue and needs a human.
-      Resolve the cause, then add the label omnigrex:run to resume.
+  - github_comment:
+      text: >-
+        Omnigrex stopped working on this Issue and needs a human.
+        Resolve the cause, then add the label omnigrex:run to resume.
+      include_handoff_cause: true
+      include_agent_output: true
 
 stages:
   development:
@@ -45,12 +53,15 @@ stages:
     outcomes:
       published:
         kind: change_proposal_published
+        description: Declare once the Change Proposal you published implements the whole Issue.
         actions:
           - omnigrex_event: proposal.published
       needs_input:
         kind: needs_human_input
+        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
       blocked:
         kind: blocked
+        description: Declare when you cannot continue without a human decision or intervention; your summary explains what you need.
 
   # The CI gate: the checks that branch protection or rulesets require on the
   # base branch, or every observed check when none is required.
@@ -89,12 +100,15 @@ stages:
     outcomes:
       published:
         kind: change_proposal_published
+        description: Declare once you published the fix that should make the failing checks pass.
         actions:
           - omnigrex_event: fix.published
       needs_input:
         kind: needs_human_input
+        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
       blocked:
         kind: blocked
+        description: Declare when you cannot continue without a human decision or intervention; your summary explains what you need.
 
   review:
     profile: reviewer
@@ -107,15 +121,19 @@ stages:
     outcomes:
       approved:
         kind: review_approved
+        description: Declare after you approved the current head of the Change Proposal with a native review.
         ends_attempt: true
       changes_requested:
         kind: review_changes_requested
+        description: Declare after you requested changes on the current head of the Change Proposal with a native review.
         actions:
           - omnigrex_event: review.changes_requested
       needs_input:
         kind: needs_human_input
+        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
       blocked:
         kind: blocked
+        description: Declare when you cannot continue without a human decision or intervention; your summary explains what you need.
 
   review_fix:
     profile: developer
@@ -129,9 +147,12 @@ stages:
     outcomes:
       published:
         kind: change_proposal_published
+        description: Declare once you published the changes that address the requested review.
         actions:
           - omnigrex_event: fix.published
       needs_input:
         kind: needs_human_input
+        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
       blocked:
         kind: blocked
+        description: Declare when you cannot continue without a human decision or intervention; your summary explains what you need.

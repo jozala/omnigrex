@@ -209,6 +209,10 @@ type Platform struct {
 	// Deployment is the Run's deployment configuration, which the
 	// coordinator is configured with as cmd/omnigrex configures it.
 	Deployment scenario.Deployment
+	// ProviderCredential is the model provider credential bundle of the
+	// platform's Turns, which the coordinator leaves out of agent text as
+	// cmd/omnigrex does (LL3).
+	ProviderCredential json.RawMessage
 }
 
 // participantRetention is the targets' retention duration of an ended Work
@@ -252,6 +256,7 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 			Now:                      platform.Now,
 			InfrastructureRetryLimit: platform.Deployment.InfrastructureRetryLimit,
 			ParticipantRetention:     participantRetention,
+			Redact:                   turnexecution.AgentTextRedactor(platform.ProviderCredential, nil),
 		},
 	})
 	if err != nil {
@@ -326,7 +331,7 @@ func newTarget(ports memorytarget.Ports, repositories repository.Repositories, o
 		Sessions: &sessions{ports: ports, provisioned: map[string]string{}},
 		Turns:    ports.Turns, Results: ports.Results, Exhaustions: ports.Exhaustions, Route: route, Gateway: ports.Gateway,
 		GitHub: ports.GitHub, Credential: ports.Credential, Now: ports.Now,
-		Deployment: ports.Deployment,
+		Deployment: ports.Deployment, ProviderCredential: ports.ProviderCredential,
 	}, observed)
 	if err != nil {
 		return nil, err

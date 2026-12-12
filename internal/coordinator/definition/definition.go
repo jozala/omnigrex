@@ -38,11 +38,14 @@ const (
 	// MaxWorkflowNameLength keeps the binding label omnigrex:workflow:<name>
 	// within GitHub's 50-character label limit.
 	MaxWorkflowNameLength = 32
-	// MaxSummaryLength bounds the summary of an outcome, in bytes, whether
-	// a Turn declares it or a provider decides it: reported text, never
-	// parsed as a command or trigger (Q18).
+	// MaxSummaryLength bounds the summary of an outcome, in characters,
+	// whether a Turn declares it or a provider decides it: reported text,
+	// never parsed as a command or trigger (Q18).
 	MaxSummaryLength = 4000
-	fileExtension    = ".yaml"
+	// MaxOutcomeDescriptionLength bounds the description of an outcome, in
+	// characters (Q5, Q18).
+	MaxOutcomeDescriptionLength = 1000
+	fileExtension               = ".yaml"
 )
 
 var (
@@ -147,11 +150,16 @@ type Stage struct {
 
 // Outcome is one named outcome of a Stage and the outcome kind it maps to
 // (Q5). Kind is "" for an outcome that the coordinator decides itself, such
-// as one of a github_checks Stage, which no Turn declares.
+// as one of a github_checks Stage, which no Turn declares. Description,
+// repository-authored like the Stage instructions, says when a Turn
+// declares the outcome; the Turn's prompt lists it with the outcome (Q5,
+// Q18). It is "" for an outcome without one, and for every outcome that
+// the coordinator decides.
 type Outcome struct {
 	Name        string
 	Kind        string
 	EndsAttempt bool
+	Description string
 }
 
 // Parse strictly decodes and validates the Definition file at filePath, a
@@ -235,7 +243,8 @@ func decodeStage(name string, members map[string]any) (Stage, error) {
 		outcome := value.(map[string]any)
 		ends, _ := outcome["ends_attempt"].(bool)
 		kind, _ := outcome["kind"].(string)
-		stage.outcomes[outcomeName] = Outcome{Name: outcomeName, Kind: kind, EndsAttempt: ends}
+		description, _ := outcome["description"].(string)
+		stage.outcomes[outcomeName] = Outcome{Name: outcomeName, Kind: kind, EndsAttempt: ends, Description: description}
 		if actions, present := outcome["actions"]; present {
 			stage.actions[outcomeName] = decodeActions(actions)
 		}
@@ -280,6 +289,9 @@ func (definition Definition) validate() error {
 		if err := rule(definition); err != nil {
 			return err
 		}
+	}
+	if err := definition.validateActionPlaces(); err != nil {
+		return err
 	}
 	if err := definition.validateEmittedEvents(); err != nil {
 		return err
@@ -352,12 +364,45 @@ func (definition Definition) validateEmittedEvents() error {
 	return nil
 }
 
+// validateActionPlaces checks that every action list of the Definition
+// appends and redacts only what the action context of its place holds (Q14,
+// LL3, actionPlace.validate): only an agent Stage's outcome actions hold the
+// declared outcome's summary, and only on_handoff the Human Handoff's cause
+// and the summary of the blocked declaration that caused it.
+func (definition Definition) validateActionPlaces() error {
+	if err := (actionPlace{name: "on_handoff", handoff: true}).validate(definition.onHandoff); err != nil {
+		return err
+	}
+	if err := (actionPlace{name: "on_cancel"}).validate(definition.onCancel); err != nil {
+		return err
+	}
+	for _, stageName := range definition.StageNames() {
+		stage := definition.stages[stageName]
+		places := map[string][]Action{"on_start": stage.onStart, "on_limit_exhausted": stage.onLimitExhausted}
+		for _, place := range slices.Sorted(maps.Keys(places)) {
+			if err := (actionPlace{name: "Stage " + stageName + ": " + place}).validate(places[place]); err != nil {
+				return err
+			}
+		}
+		for _, outcome := range stage.Outcomes() {
+			// An outcome without a kind is the coordinator's decision, such as
+			// one of a github_checks Stage: no agent declared it.
+			place := actionPlace{name: "Stage " + stageName + ": outcome " + outcome.Name, outcome: outcome.Kind != ""}
+			if err := place.validate(stage.actions[outcome.Name]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // validateOutcomes checks that no outcome whose kind keeps its activation
-// waiting in the Stage (decision 0055) ends the Attempt or runs an action:
+// waiting in the Stage (decision 0055) ends the Attempt or emits an event:
 // waiting is a Turn settlement inside the activation, not an end of the
-// Stage, and no slice defines when such actions would run. An outcome whose
-// kind hands the Work Item to a human (Q12) neither ends the Attempt nor
-// emits an event, because an Attempt in Human Handoff activates no Stage.
+// Stage, so it activates no other Stage; its label and comment actions run
+// when the activation starts waiting (Q13). An outcome whose kind hands the
+// Work Item to a human (Q12) neither ends the Attempt nor emits an event,
+// because an Attempt in Human Handoff activates no Stage.
 func (stage Stage) validateOutcomes() error {
 	for _, name := range slices.Sorted(maps.Keys(stage.outcomes)) {
 		outcome := stage.outcomes[name]
@@ -365,8 +410,9 @@ func (stage Stage) validateOutcomes() error {
 		switch {
 		case kind.waits && outcome.EndsAttempt:
 			return fmt.Errorf("the %s outcome %s keeps the activation waiting and cannot end the Attempt", outcome.Kind, name)
-		case kind.waits && len(stage.actions[name]) > 0:
-			return fmt.Errorf("the %s outcome %s keeps the activation waiting and runs no action", outcome.Kind, name)
+		case kind.waits && len(emittedEvents(stage.actions[name])) > 0:
+			return fmt.Errorf("the %s outcome %s keeps the activation waiting, so its %s action %s cannot activate a Stage; only its label and comment actions run, once the activation starts waiting",
+				outcome.Kind, name, ActionEvent, emittedEvents(stage.actions[name])[0])
 		case kind.handsOff && outcome.EndsAttempt:
 			return fmt.Errorf("the %s outcome %s hands the Work Item to a human and cannot end the Attempt", outcome.Kind, name)
 		case kind.handsOff && len(emittedEvents(stage.actions[name])) > 0:
@@ -578,7 +624,8 @@ func (stage Stage) MaxActivationsPerAttempt() int { return stage.maxActivations 
 func (stage Stage) OnLimitExhausted() []Action { return slices.Clone(stage.onLimitExhausted) }
 
 // OutcomeActions returns the actions run, in order, after a declaration of
-// the named outcome is consumed (Q14).
+// the named outcome is consumed (Q14); for an outcome that waits, once its
+// activation starts waiting (Q13).
 func (stage Stage) OutcomeActions(outcome string) []Action {
 	return slices.Clone(stage.actions[outcome])
 }

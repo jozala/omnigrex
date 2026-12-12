@@ -167,6 +167,14 @@ type Config struct {
 	// Telemetry receives the coordinator's operations and Human Handoffs;
 	// nil records nothing.
 	Telemetry Telemetry
+	// Redact is the deployment's secrets port (LL3): it returns text
+	// without the deployment's secrets that an agent may hold, such as the
+	// model provider credentials and the values of the subscription's
+	// redactor. The core removes them, and the repository credentials of the
+	// Turn that wrote the text, from the redacted copy of every summary it
+	// accepts, which it alone logs and passes on by default; nil removes no
+	// deployment secret.
+	Redact func(text string) string
 }
 
 // Coordinator is the configurable Workflow coordinator.
