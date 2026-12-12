@@ -117,8 +117,13 @@ func (adapter *IssueCollaboration) HandleCollaboration(ctx context.Context, clai
 	if payload.Repository.ID != claim.RepositoryID || payload.Repository.Name != claim.RepositoryName || payload.Repository.Owner.Login != claim.RepositoryOwner || payload.Issue.ID != claim.IssueID || payload.Issue.Number != claim.IssueNumber || payload.Comment.ID <= 0 || payload.Comment.CreatedAt.IsZero() || payload.Comment.User.ID <= 0 || payload.Comment.User.Login == "" || payload.Sender.ID != payload.Comment.User.ID {
 		return true, ErrMalformedPayload
 	}
+	// On a Pull Request, a trigger command passes on to Normalize, since
+	// only the coordinator knows whether the Pull Request is the Work Item's
+	// Change Proposal and a Stage subscribes the command there (Q16); every
+	// other command is ignored silently, since the clarification channel
+	// is the Issue (decision 0055).
 	if len(payload.Issue.PullRequest) > 0 && string(payload.Issue.PullRequest) != "null" {
-		return true, nil
+		return !isTrigger, nil
 	}
 	// Bot commands are never admitted, including a command copied into an App comment.
 	if payload.Comment.User.Type != "User" {

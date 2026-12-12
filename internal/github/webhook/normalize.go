@@ -185,6 +185,7 @@ func Normalize(delivery Delivery) (Normalization, error) {
 		Issue  *struct {
 			ID          int64           `json:"id"`
 			Number      int64           `json:"number"`
+			Body        string          `json:"body"`
 			PullRequest json.RawMessage `json:"pull_request"`
 		} `json:"issue"`
 		Comment *struct {
@@ -228,6 +229,8 @@ func Normalize(delivery Delivery) (Normalization, error) {
 	}
 	var command *Command
 	var push *Push
+	// commentedPullRequest is set for a trigger command on a Pull Request.
+	commentedPullRequest := false
 	switch delivery.EventName {
 	case "issues":
 		switch delivery.Action {
@@ -255,7 +258,11 @@ func Normalize(delivery Delivery) (Normalization, error) {
 			if payload.Label == nil || strings.TrimSpace(payload.Label.Name) == "" {
 				return Normalization{}, malformed("pull_request.labeled has no label identity")
 			}
-			if payload.Label.Name != "omnigrex:run" {
+			// Every label added to a Pull Request may be a github_label
+			// trigger on the Change Proposal, or omnigrex:run, which only
+			// the Work Item tells (Q16), but a binding label binds only an
+			// Issue (Q9).
+			if strings.HasPrefix(payload.Label.Name, WorkflowBindingLabelPrefix) {
 				return Normalization{Outcome: NormalizationIgnored}, nil
 			}
 		} else if delivery.Action != "opened" && delivery.Action != "synchronize" {
@@ -275,11 +282,10 @@ func Normalize(delivery Delivery) (Normalization, error) {
 			return Normalization{Outcome: NormalizationIgnored}, nil
 		}
 	case "issue_comment":
-		// A trigger command is a new comment on an Issue, not on a Pull
-		// Request (plan section 3.5).
-		if payload.Issue != nil && len(payload.Issue.PullRequest) != 0 && string(payload.Issue.PullRequest) != "null" {
-			return Normalization{Outcome: NormalizationIgnored}, nil
-		}
+		// A trigger command is a new comment on an Issue or on a Pull
+		// Request, which may be the Work Item's Change Proposal (plan
+		// section 3.5, Q16).
+		commentedPullRequest = payload.Issue != nil && len(payload.Issue.PullRequest) != 0 && string(payload.Issue.PullRequest) != "null"
 		if payload.Comment == nil {
 			return Normalization{}, malformed("issue_comment.created has no comment")
 		}
@@ -343,6 +349,13 @@ func Normalize(delivery Delivery) (Normalization, error) {
 			return Normalization{}, malformed("issues.%s has no Issue identity", delivery.Action)
 		}
 		event.Issue = &Issue{ID: payload.Issue.ID, Number: payload.Issue.Number}
+		if commentedPullRequest {
+			// The comment payload names the Pull Request only by its
+			// number and its body, whose marker names its Work Item, so
+			// the command costs no read.
+			event.PullRequest = &PullRequest{Number: payload.Issue.Number}
+			event.PullRequest.WorkflowMarkerID, event.PullRequest.WorkflowMarkerInvalid = workflowMarker(payload.Issue.Body)
+		}
 		if payload.Label != nil {
 			event.Label = payload.Label.Name
 		}
@@ -370,31 +383,12 @@ func Normalize(delivery Delivery) (Normalization, error) {
 			HeadSHA: payload.PullRequest.Head.SHA,
 		}
 		if delivery.EventName == "pull_request" && delivery.Action == "labeled" {
-			if payload.Label == nil || payload.Label.Name != "omnigrex:run" {
-				return Normalization{}, malformed("pull_request.labeled has no trigger label identity")
-			}
 			event.Label = payload.Label.Name
 		}
 		if delivery.Action == "synchronize" {
 			event.PullRequest.BeforeSHA = payload.Before
 		}
-		markerInspection := githubapi.InspectMarkers(payload.PullRequest.Body)
-		event.PullRequest.WorkflowMarkerInvalid = markerInspection.Untrusted
-		for _, marker := range markerInspection.Markers {
-			workflowID, ok := canonicalUUID(marker.WorkflowID)
-			if !ok {
-				event.PullRequest.WorkflowMarkerInvalid = true
-				continue
-			}
-			if event.PullRequest.WorkflowMarkerID != "" && event.PullRequest.WorkflowMarkerID != workflowID {
-				event.PullRequest.WorkflowMarkerInvalid = true
-				continue
-			}
-			event.PullRequest.WorkflowMarkerID = workflowID
-		}
-		if event.PullRequest.WorkflowMarkerInvalid {
-			event.PullRequest.WorkflowMarkerID = ""
-		}
+		event.PullRequest.WorkflowMarkerID, event.PullRequest.WorkflowMarkerInvalid = workflowMarker(payload.PullRequest.Body)
 		if delivery.EventName == "pull_request_review" {
 			if payload.Review.ID <= 0 || strings.TrimSpace(payload.Review.NodeID) == "" || strings.TrimSpace(payload.Review.CommitID) == "" || payload.Review.User == nil {
 				return Normalization{}, malformed("pull_request_review.submitted has no complete review identity")
@@ -412,6 +406,30 @@ func Normalize(delivery Delivery) (Normalization, error) {
 		}
 	}
 	return Normalization{Outcome: NormalizationSupported, Event: event}, nil
+}
+
+// workflowMarker returns the Work Item that the Omnigrex marker of a Pull
+// Request body names, or "" with invalid set when its markers cannot be
+// trusted or disagree.
+func workflowMarker(body string) (string, bool) {
+	inspection := githubapi.InspectMarkers(body)
+	invalid, found := inspection.Untrusted, ""
+	for _, marker := range inspection.Markers {
+		workflowID, ok := canonicalUUID(marker.WorkflowID)
+		if !ok {
+			invalid = true
+			continue
+		}
+		if found != "" && found != workflowID {
+			invalid = true
+			continue
+		}
+		found = workflowID
+	}
+	if invalid {
+		return "", true
+	}
+	return found, false
 }
 
 func supportedEventAction(eventName, action string) bool {
