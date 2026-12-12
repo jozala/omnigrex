@@ -139,6 +139,110 @@
         }
       ]
     },
+    "input": {
+      "description": "One input of the Turn's prompt (Q17): an input source by name, a single member named after its input source with the source's options, or a literal value written in the Definition.",
+      "oneOf": [
+        {
+          "description": "An input source by name, required and without a prefix.",
+          "enum": [
+            "change_proposal",
+            "comment",
+            "event",
+            "issue",
+            "review"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An input source with its options.",
+          "oneOf": [
+            {
+              "required": [
+                "change_proposal"
+              ]
+            },
+            {
+              "required": [
+                "comment"
+              ]
+            },
+            {
+              "required": [
+                "event"
+              ]
+            },
+            {
+              "required": [
+                "issue"
+              ]
+            },
+            {
+              "required": [
+                "review"
+              ]
+            }
+          ],
+          "properties": {
+            "change_proposal": {
+              "$ref": "#/$defs/input_options"
+            },
+            "comment": {
+              "$ref": "#/$defs/input_options"
+            },
+            "event": {
+              "$ref": "#/$defs/input_options"
+            },
+            "issue": {
+              "$ref": "#/$defs/input_options"
+            },
+            "review": {
+              "$ref": "#/$defs/input_options"
+            }
+          },
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A literal value written in the Definition, which every activation supplies.",
+          "properties": {
+            "literal": {
+              "description": "The literal value rendered into the Turn's prompt.",
+              "maxLength": 4000,
+              "minLength": 1,
+              "type": "string"
+            },
+            "prefix": {
+              "description": "The text that introduces the input in the Turn's prompt.",
+              "maxLength": 4000,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "literal"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "input_options": {
+      "additionalProperties": false,
+      "description": "The options of an input source.",
+      "properties": {
+        "optional": {
+          "description": "Whether a trigger that cannot supply the input activates the Stage without it, instead of failing validation (decided 2026-12-10); false without it.",
+          "type": "boolean"
+        },
+        "prefix": {
+          "description": "The text that introduces the input in the Turn's prompt.",
+          "maxLength": 4000,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "outcome": {
       "additionalProperties": false,
       "properties": {
@@ -206,14 +310,9 @@
       "description": "A Stage of kind agent.",
       "properties": {
         "inputs": {
-          "description": "The input sources rendered into the Turn's prompt.",
+          "description": "The inputs rendered into the Turn's prompt, in order (Q17).",
           "items": {
-            "enum": [
-              "change_proposal",
-              "event",
-              "issue"
-            ],
-            "type": "string"
+            "$ref": "#/$defs/input"
           },
           "type": "array",
           "uniqueItems": true

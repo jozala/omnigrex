@@ -8,6 +8,8 @@ A Work Item in Human Handoff has the label that its Workflow Definition declares
 After you resolved the cause, add `omnigrex:run` to the Issue; you need at least repository write permission.
 Omnigrex removes `omnigrex:run` and starts a new Attempt on the Workflow Definition currently on the default branch, with fresh budgets, so a corrected Definition takes effect.
 The new Attempt restarts the Stage that reported it was blocked, or that was running or queued when the work stopped, or the Stage whose budget ran out, and continues its agent's Agent Session.
+The restarted Stage keeps what its trigger supplied, such as the text of the command that started it, or of the command whose Stage budget ran out, and its agent is told why the work stopped and receives the comments that people wrote on the Issue and on the pull request after the handoff, so write what the agent should know there before you add `omnigrex:run`.
+If the restarted Stage now needs something its trigger never supplied, such as a command's text after the Workflow changed, no agent starts and the work returns to Human Handoff, whose detail names the missing input; start the Stage with a trigger that supplies it, such as a command that reactivates it.
 A restarted CI gate evaluates the checks of the pull request's current head anew.
 A handoff stops the Turn that is running; until it has finished, Omnigrex removes `omnigrex:run` with a comment asking you to add it again.
 If the pull request was merged, `omnigrex:run` starts nothing and the comment asks for a new Issue; the same holds for a merged pull request that the agent opened but never reported, and for a reactivating label, command, review, or push after the Work Item completed.

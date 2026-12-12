@@ -144,8 +144,11 @@ const (
 	InputIssue       InputKind = "issue"
 	InputPullRequest InputKind = "pull_request"
 	InputReview      InputKind = "review"
-	InputAnswer      InputKind = "answer"
-	InputEvent       InputKind = "event"
+	// InputComment is the comment of a trigger command whose text after the
+	// command line a Turn's Stage takes (Q17).
+	InputComment InputKind = "comment"
+	InputAnswer  InputKind = "answer"
+	InputEvent   InputKind = "event"
 	// InputHandoff is the Human Handoff record of an earlier Attempt, which
 	// a Turn resumed on a new Participant identity receives because its
 	// fresh Agent Session holds none of the interrupted work (V5).
@@ -154,10 +157,11 @@ const (
 
 // Input references one input of an admitted Turn: an Issue or Pull Request
 // by number, a Pull Request at its head commit, a review or human answer by
-// its GitHub id, or the omnigrex_event that triggered the Turn's Stage by its
+// its GitHub id, a trigger command's comment by its GitHub id, or the
+// omnigrex_event that triggered the Turn's Stage by its
 // name, the Stage that emitted it, and its revision reference. Build it with
-// IssueInput, PullRequestInput, ReviewInput, AnswerInput, EventInput, or
-// HandoffInput.
+// IssueInput, PullRequestInput, ReviewInput, CommentInput, AnswerInput,
+// EventInput, or HandoffInput.
 type Input struct {
 	Kind   InputKind
 	Number int
@@ -178,6 +182,10 @@ func PullRequestInput(number int, head string) Input {
 
 // ReviewInput references the submitted review with GitHub id.
 func ReviewInput(id int64) Input { return Input{Kind: InputReview, ID: id} }
+
+// CommentInput references the trigger command's comment with GitHub id,
+// whose text after the command line the Turn takes.
+func CommentInput(id int64) Input { return Input{Kind: InputComment, ID: id} }
 
 // AnswerInput references the human answer comment with GitHub id.
 func AnswerInput(id int64) Input { return Input{Kind: InputAnswer, ID: id} }
@@ -434,6 +442,15 @@ func (run *Run) SubmitReview(user fakegithub.User, number int, event githubapi.R
 	}
 }
 
+// SubmitInlineReview submits a review of Pull Request number's head as user,
+// with its inline comments.
+func (run *Run) SubmitInlineReview(user fakegithub.User, number int, event githubapi.ReviewEvent, body string, comments ...fakegithub.ReviewComment) {
+	run.t.Helper()
+	if err := run.github.SubmitInlineReview(user, number, event, body, comments...); err != nil {
+		run.t.Fatalf("scenario: submit inline review: %v", err)
+	}
+}
+
 // SetCheckRun creates or updates the check run name of commit headSHA as the
 // CI bot; conclusion is set exactly when status is completed.
 func (run *Run) SetCheckRun(headSHA, name, status, conclusion string) {
@@ -530,6 +547,10 @@ func (run *Run) AgentCalls() []scriptedagent.Call { return run.agent.Calls() }
 // AgentTurns returns every Turn the scripted agent was prompted for, with
 // its Agent Profile and exact prompt, in order.
 func (run *Run) AgentTurns() []scriptedagent.Turn { return run.agent.Turns() }
+
+// RuntimeLaunches returns how many Runtime Process launches began
+// (scriptedagent.Agent.Launches).
+func (run *Run) RuntimeLaunches() int { return run.agent.Launches() }
 
 // AgentCheckouts returns the revision that the workspace of every Turn of
 // AgentTurns checked out, in the same order.

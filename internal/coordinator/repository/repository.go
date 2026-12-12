@@ -238,6 +238,13 @@ const MaxHandoffDetail = 4000
 // Occurrence is the trigger occurrence whose request the budget refused,
 // for a LIMIT_EXHAUSTED handoff that a human trigger caused, so that the
 // occurrence is known to be processed (V5 r1 D3).
+//
+// TriggerInput, for that handoff when no activation was active, is the
+// provider's record of what the refused trigger supplied to the Stage's
+// inputs (Q17), such as a command's text: the refused request is the one
+// that a resume of the refused Stage restarts, with its own inputs (Q11).
+// It is "" otherwise. It holds the provider's bytes as they are, in a
+// string, so a Handoff record stays comparable and immutable.
 type Handoff struct {
 	Cause                     HandoffCause
 	Activation, Event, Effect string
@@ -245,6 +252,18 @@ type Handoff struct {
 	Stage                     string
 	Interrupted               string
 	Occurrence                string
+	TriggerInput              string
+	// At is when the Attempt moved to Human Handoff, after which what
+	// Users write reaches the Turn that resumes it (LL5), or zero when it
+	// was not recorded.
+	At time.Time
+}
+
+// sameHandoff reports whether two Handoff records are equal.
+func sameHandoff(left, right Handoff) bool {
+	at := left.At.Equal(right.At)
+	left.At, right.At = time.Time{}, time.Time{}
+	return at && left == right
 }
 
 // ActivationState is the lifecycle state of an activation.
@@ -357,6 +376,13 @@ type Activation struct {
 	Stopping    bool
 	Occurrence  string
 	Dropped     DropReason
+	// TriggerInput is the provider's opaque record of what the human
+	// trigger occurrence that requested the activation supplies to its
+	// Stage's inputs (integration.Trigger.Input), such as the text after a
+	// command's line, or nil for none (Q17). It is recorded with the
+	// request, stored byte for byte, and never changes; the core never
+	// interprets it.
+	TriggerInput json.RawMessage
 }
 
 // ChecksEvaluation is the state of a github_checks activation (Q10): the
@@ -927,6 +953,7 @@ func (item WorkItem) Clone() WorkItem {
 			activation := &attempt.Activations[position]
 			activation.Capabilities = slices.Clone(activation.Capabilities)
 			activation.EvidenceState = bytes.Clone(activation.EvidenceState)
+			activation.TriggerInput = bytes.Clone(activation.TriggerInput)
 			if activation.Checks != nil {
 				checks := *activation.Checks
 				checks.State = bytes.Clone(checks.State)
@@ -1114,6 +1141,9 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 			if activation.EvidenceState != nil && !json.Valid(activation.EvidenceState) {
 				return invalid("an activation's evidence state is JSON")
 			}
+			if activation.TriggerInput != nil && !json.Valid(activation.TriggerInput) {
+				return invalid("an activation's trigger input is JSON")
+			}
 			if activation.Capabilities == nil && (activation.EvidenceState != nil || activation.Head != "" || activation.HeadRequest != "") {
 				return invalid("an activation records its evidence state and head with its Turn grant")
 			}
@@ -1163,7 +1193,7 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 	if before.final() && after.State != before.State {
 		return invalid("a final Attempt keeps its state")
 	}
-	if before.Handoff != nil && (after.Handoff == nil || *after.Handoff != *before.Handoff) {
+	if before.Handoff != nil && (after.Handoff == nil || !sameHandoff(*after.Handoff, *before.Handoff)) {
 		return invalid("a recorded Handoff never changes")
 	}
 	if len(after.Activations) < len(before.Activations) {
@@ -1175,8 +1205,8 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 	for index, previous := range before.Activations {
 		current := after.Activations[index]
 		if current.ID != previous.ID || current.Stage != previous.Stage || current.Trigger != previous.Trigger ||
-			current.Revision != previous.Revision || current.Occurrence != previous.Occurrence {
-			return invalid("an activation's identity, revision, and trigger occurrence never change")
+			current.Revision != previous.Revision || current.Occurrence != previous.Occurrence || !sameState(current.TriggerInput, previous.TriggerInput) {
+			return invalid("an activation's identity, revision, trigger occurrence, and trigger input never change")
 		}
 		// An activation moves off a Participant that retired before any
 		// of its Turns was submitted (V5 r1 D7), and on no other change.
@@ -1241,7 +1271,8 @@ func sameActivation(left, right Activation) bool {
 		(left.Capabilities == nil) == (right.Capabilities == nil) && slices.Equal(left.Capabilities, right.Capabilities) &&
 		sameState(left.EvidenceState, right.EvidenceState) &&
 		sameChecks(left.Checks, right.Checks) && left.Settling == right.Settling && left.Revision == right.Revision && left.Head == right.Head &&
-		left.HeadRequest == right.HeadRequest && left.Occurrence == right.Occurrence && left.Dropped == right.Dropped
+		left.HeadRequest == right.HeadRequest && left.Occurrence == right.Occurrence && left.Dropped == right.Dropped &&
+		sameState(left.TriggerInput, right.TriggerInput)
 }
 
 // sameState reports whether two opaque provider states are equal, byte for
@@ -1311,6 +1342,12 @@ func validateHandoffs(next WorkItem) error {
 		}
 		if handoff.Occurrence != "" && handoff.Cause != HandoffLimitExhausted {
 			return invalid("only the Handoff of an exhausted limit records a refused trigger occurrence")
+		}
+		if handoff.TriggerInput != "" && (handoff.Occurrence == "" || handoff.Interrupted != "") {
+			return invalid("only the Handoff of a refused human trigger, while no activation was active, records the refused trigger's input")
+		}
+		if handoff.TriggerInput != "" && !json.Valid([]byte(handoff.TriggerInput)) {
+			return invalid("a Handoff's refused trigger input is JSON")
 		}
 		if handoff.Interrupted != "" && !slices.ContainsFunc(attempt.Activations, func(activation Activation) bool { return activation.ID == handoff.Interrupted }) {
 			return invalid("a Handoff interrupts an activation of its Attempt")

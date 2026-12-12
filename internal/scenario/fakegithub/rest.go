@@ -100,6 +100,7 @@ func (server *Server) serveAPI(response http.ResponseWriter, raw *http.Request) 
 			answer = failure(http.StatusUnauthorized, "Bad credentials")
 		} else {
 			call.actor = call.app.bot
+			server.requests = append(server.requests, Request{Actor: call.actor.login, Method: raw.Method, Path: raw.URL.Path})
 			fault := server.matchFault(raw.Method, raw.URL.Path, call.actor.login, body)
 			if fault == nil || fault.AfterApply {
 				status, result, answer = server.serveRepository(&call, raw.URL.Path)
@@ -376,7 +377,7 @@ func (server *Server) routeComment(call *request, id string) (int, any, *apiErro
 			return 0, nil, failure(http.StatusUnprocessableEntity, "Body cannot be blank")
 		}
 		previous := posted.body
-		posted.body, posted.updatedAt = input.Body, server.now()
+		posted.body, posted.updatedAt = input.Body, server.commentTime()
 		call.details = map[string]string{"class": string(classify(input.Body)), "number": strconv.Itoa(target.number)}
 		server.emit("issue_comment", "edited", call.actor, map[string]any{
 			"issue": server.issuePayload(target), "comment": server.commentPayload(target, posted),
@@ -412,6 +413,30 @@ func (server *Server) routePullRequest(call *request, target *item, rest []strin
 			reviews = append(reviews, server.reviewObject(target, submitted))
 		}
 		return ok(reviews)
+	case len(rest) == 2 && rest[0] == "reviews" && call.method == http.MethodGet:
+		submitted := server.reviewOf(target, rest[1])
+		if submitted == nil {
+			return 0, nil, failure(http.StatusNotFound, "Not Found")
+		}
+		return ok(server.reviewObject(target, submitted))
+	case len(rest) == 3 && rest[0] == "reviews" && rest[2] == "comments" && call.method == http.MethodGet:
+		submitted := server.reviewOf(target, rest[1])
+		if submitted == nil {
+			return 0, nil, failure(http.StatusNotFound, "Not Found")
+		}
+		comments := make([]any, 0, len(submitted.comments))
+		for _, comment := range submitted.comments {
+			comments = append(comments, server.reviewCommentPayload(target, submitted, comment))
+		}
+		return ok(comments)
+	case len(rest) == 1 && rest[0] == "comments" && call.method == http.MethodGet:
+		comments := []any{}
+		for _, submitted := range target.pull.reviews {
+			for _, comment := range submitted.comments {
+				comments = append(comments, server.reviewCommentPayload(target, submitted, comment))
+			}
+		}
+		return ok(comments)
 	case len(rest) == 1 && rest[0] == "reviews" && call.method == http.MethodPost:
 		var input struct {
 			Body     string                `json:"body"`
@@ -537,4 +562,17 @@ func (server *Server) serveContents(path, ref string) (int, any, *apiError) {
 		entries = append(entries, map[string]any{"type": child[1], "path": child[0], "name": child[0][strings.LastIndex(child[0], "/")+1:]})
 	}
 	return ok(entries)
+}
+
+// reviewOf returns the review of target whose ID is id, or nil.
+func (server *Server) reviewOf(target *item, id string) *review {
+	parsed, err := strconv.ParseInt(id, 10, 64)
+	if err != nil {
+		return nil
+	}
+	index := slices.IndexFunc(target.pull.reviews, func(submitted *review) bool { return submitted.id == parsed })
+	if index < 0 {
+		return nil
+	}
+	return target.pull.reviews[index]
 }

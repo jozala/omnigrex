@@ -318,6 +318,14 @@ func optionalTime(value time.Time) any {
 	return value
 }
 
+// optionalBytes is NULL for "", and otherwise the bytes of value.
+func optionalBytes(value string) any {
+	if value == "" {
+		return nil
+	}
+	return []byte(value)
+}
+
 // writeWorkItemTx writes the rows of next that differ from stored, which
 // repository.Validate accepted as a change of stored (nil when next is
 // new): new Participants, every Attempt with its current state and Human
@@ -366,18 +374,19 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 INSERT INTO coordinator_attempts (
     work_item_id, number, definition_hash, source_commit, state,
     handoff_cause, handoff_activation_id, handoff_event_id, handoff_effect_id, handoff_detail, handoff_stage,
-    handoff_interrupted, handoff_occurrence, stage_roles
+    handoff_interrupted, handoff_occurrence, stage_roles, handoff_at, handoff_trigger_input
 )
 VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, ''), CASE WHEN $6 = '' THEN NULL ELSE $10 END, NULLIF($11, ''),
-        NULLIF($12, ''), NULLIF($13, ''), $14)
+        NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16)
 ON CONFLICT (work_item_id, number) DO UPDATE SET
     state = EXCLUDED.state, handoff_cause = EXCLUDED.handoff_cause, handoff_activation_id = EXCLUDED.handoff_activation_id,
     handoff_event_id = EXCLUDED.handoff_event_id, handoff_effect_id = EXCLUDED.handoff_effect_id, handoff_detail = EXCLUDED.handoff_detail,
-    handoff_stage = EXCLUDED.handoff_stage, handoff_interrupted = EXCLUDED.handoff_interrupted, handoff_occurrence = EXCLUDED.handoff_occurrence
+    handoff_stage = EXCLUDED.handoff_stage, handoff_interrupted = EXCLUDED.handoff_interrupted, handoff_occurrence = EXCLUDED.handoff_occurrence,
+    handoff_at = EXCLUDED.handoff_at, handoff_trigger_input = EXCLUDED.handoff_trigger_input
 WHERE coordinator_attempts.state IS DISTINCT FROM EXCLUDED.state`,
 			next.ID, attempt.Number, attempt.Definition, attempt.SourceCommit, string(attempt.State),
 			string(handoff.Cause), handoff.Activation, handoff.Event, handoff.Effect, handoff.Detail, handoff.Stage,
-			handoff.Interrupted, handoff.Occurrence, stageRoles); err != nil {
+			handoff.Interrupted, handoff.Occurrence, stageRoles, optionalTime(handoff.At), optionalBytes(handoff.TriggerInput)); err != nil {
 			return fmt.Errorf("store Attempt %d of Work Item %s: %w", attempt.Number, next.ID, err)
 		}
 		// Activations are written in order, so an activation that ends is
@@ -393,11 +402,11 @@ INSERT INTO coordinator_activations (
     outcome, outcome_head, outcome_summary, outcome_operation, capabilities, evidence_state, settling,
     revision, head, head_request, stopping, occurrence, dropped,
     checks_head, checks_started, checks_deadline, checks_next_poll, checks_claimed_until, checks_state,
-    outcome_summary_redacted
+    outcome_summary_redacted, trigger_input
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16,
         NULLIF($17, ''), NULLIF($18, ''), NULLIF($19, ''), $20, NULLIF($21, ''), NULLIF($22, ''),
-        NULLIF($23, ''), $24, $25, $26, $27, $28, NULLIF($29, ''))
+        NULLIF($23, ''), $24, $25, $26, $27, $28, NULLIF($29, ''), $30)
 ON CONFLICT (work_item_id, attempt_number, "position") DO UPDATE SET
     state = EXCLUDED.state, participant_id = EXCLUDED.participant_id, turn_request_id = EXCLUDED.turn_request_id, outcome = EXCLUDED.outcome, outcome_head = EXCLUDED.outcome_head,
     outcome_summary = EXCLUDED.outcome_summary, outcome_summary_redacted = EXCLUDED.outcome_summary_redacted, outcome_operation = EXCLUDED.outcome_operation,
@@ -423,7 +432,8 @@ WHERE (coordinator_activations.state, coordinator_activations.participant_id, co
 				activation.OutcomeSummary, activation.OutcomeOperation, activation.Capabilities, []byte(activation.EvidenceState),
 				activation.Settling, activation.Revision, activation.Head, activation.HeadRequest, activation.Stopping, activation.Occurrence, string(activation.Dropped),
 				checks.Head, optionalTime(checks.Started), optionalTime(checks.Deadline),
-				optionalTime(checks.NextPoll), optionalTime(checks.ClaimedUntil), []byte(checks.State), activation.RedactedOutcomeSummary); err != nil {
+				optionalTime(checks.NextPoll), optionalTime(checks.ClaimedUntil), []byte(checks.State), activation.RedactedOutcomeSummary,
+				[]byte(activation.TriggerInput)); err != nil {
 				return fmt.Errorf("store activation %s of Work Item %s: %w", activation.ID, next.ID, err)
 			}
 		}
@@ -536,7 +546,7 @@ SELECT id, profile, session_id, runtime_binding, retired, superseded FROM coordi
 	rows, err = tx.Query(ctx, `
 SELECT number, definition_hash, source_commit, state, COALESCE(handoff_cause, ''), COALESCE(handoff_activation_id, ''),
        COALESCE(handoff_event_id, ''), COALESCE(handoff_effect_id, ''), COALESCE(handoff_detail, ''), COALESCE(handoff_stage, ''),
-       COALESCE(handoff_interrupted, ''), COALESCE(handoff_occurrence, ''), stage_roles
+       COALESCE(handoff_interrupted, ''), COALESCE(handoff_occurrence, ''), stage_roles, handoff_at, handoff_trigger_input
 FROM coordinator_attempts WHERE work_item_id = $1 ORDER BY number`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the Attempts of Work Item %s: %w", id, err)
@@ -545,9 +555,12 @@ FROM coordinator_attempts WHERE work_item_id = $1 ORDER BY number`, id)
 		var attempt repository.Attempt
 		var handoff repository.Handoff
 		var stageRoles []byte
+		var handoffAt *time.Time
+		var handoffTriggerInput []byte
 		err := row.Scan(&attempt.Number, &attempt.Definition, &attempt.SourceCommit, &attempt.State,
 			&handoff.Cause, &handoff.Activation, &handoff.Event, &handoff.Effect, &handoff.Detail, &handoff.Stage,
-			&handoff.Interrupted, &handoff.Occurrence, &stageRoles)
+			&handoff.Interrupted, &handoff.Occurrence, &stageRoles, &handoffAt, &handoffTriggerInput)
+		handoff.At, handoff.TriggerInput = timeOrZero(handoffAt), string(handoffTriggerInput)
 		if err == nil {
 			// An Attempt that binds no Stage reads as none, as it was saved.
 			err = json.Unmarshal(stageRoles, &attempt.StageRoles)
@@ -569,7 +582,7 @@ SELECT attempt_number, id, stage, trigger, state, COALESCE(participant_id, ''), 
        capabilities, evidence_state, settling,
        COALESCE(revision, ''), COALESCE(head, ''), COALESCE(head_request, ''), stopping, COALESCE(occurrence, ''), COALESCE(dropped, ''),
        checks_head, checks_started, checks_deadline, checks_next_poll, checks_claimed_until, checks_state,
-       COALESCE(outcome_summary_redacted, '')
+       COALESCE(outcome_summary_redacted, ''), trigger_input
 FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "position"`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
@@ -580,15 +593,16 @@ FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "p
 		var activation repository.Activation
 		var checksHead *string
 		var started, deadline, nextPoll, claimedUntil *time.Time
-		var evidenceState, checksState []byte
+		var evidenceState, checksState, triggerInput []byte
 		if err := rows.Scan(&number, &activation.ID, &activation.Stage, &activation.Trigger, &activation.State, &activation.Participant,
 			&activation.TurnRequestID, &activation.Outcome, &activation.OutcomeHead, &activation.OutcomeSummary, &activation.OutcomeOperation,
 			&activation.Capabilities, &evidenceState, &activation.Settling,
 			&activation.Revision, &activation.Head, &activation.HeadRequest, &activation.Stopping, &activation.Occurrence, &activation.Dropped,
-			&checksHead, &started, &deadline, &nextPoll, &claimedUntil, &checksState, &activation.RedactedOutcomeSummary); err != nil {
+			&checksHead, &started, &deadline, &nextPoll, &claimedUntil, &checksState, &activation.RedactedOutcomeSummary, &triggerInput); err != nil {
 			return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
 		}
 		activation.EvidenceState = evidenceState
+		activation.TriggerInput = triggerInput
 		if checksHead != nil {
 			activation.Checks = &repository.ChecksEvaluation{
 				Head: *checksHead, Started: timeOrZero(started), Deadline: timeOrZero(deadline),

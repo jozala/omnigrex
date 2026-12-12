@@ -90,7 +90,14 @@ stages:
 
   ci_fix:
     profile: developer
-    instructions: Make the failing checks pass on the Change Proposal.
+    instructions: >-
+      Make the failing checks pass on the Change Proposal.
+      Start from the failing checks that the event reports, read their
+      diagnostics with get_check_runs and get_check_run_diagnostics, then the
+      CI runs and their job logs, and repair the cause rather than the
+      symptom.
+      Keep the substantive findings of earlier reviews addressed: a CI repair
+      is no review verdict and settles none of them.
     inputs: [issue, change_proposal, event]
     # Three repairs per Attempt; the fourth CI failure hands off.
     status: {github_label: omnigrex:developing}
@@ -112,7 +119,11 @@ stages:
 
   review:
     profile: reviewer
-    instructions: Review the Change Proposal; approve it or request changes.
+    instructions: >-
+      Review the Change Proposal; approve it or request changes.
+      When the head changed since an earlier review, evaluate the current
+      head and check every earlier finding again rather than carrying a
+      stale verdict forward.
     inputs: [issue, change_proposal, event]
     status: {github_label: omnigrex:reviewing}
     max_activations_per_attempt: 3
@@ -137,7 +148,14 @@ stages:
 
   review_fix:
     profile: developer
-    instructions: Address the requested changes on the Change Proposal.
+    instructions: >-
+      Address the requested changes on the Change Proposal.
+      Read every substantive finding of the review that the event reports,
+      with its inline comments, and of earlier reviews before you revise the
+      Change Proposal, and address each one or explain with evidence why it
+      does not apply.
+      In your outcome summary, say what changed since the review and how each
+      finding was addressed.
     inputs: [issue, change_proposal, event]
     # Two fixes per Attempt: the third changes-requested review hands off.
     status: {github_label: omnigrex:developing}

@@ -20,7 +20,7 @@ func TestPlannerDiscoveryComesFromCurrentDeploymentWithoutRepositorySkill(t *tes
 	policy, _ := policies.Lookup(role.Planner)
 	// Composition is invoked on every launch, including retained Session continuation.
 	for _, purpose := range []string{"INITIAL_PLANNING", "REACTIVATION", "RETRY"} {
-		stage := agentinstructions.Stage{ID: "planning", Role: policy.Role, Instructions: "Plan only.", Purpose: purpose}
+		stage := agentinstructions.Stage{ID: "planning", Role: policy.Role, Instructions: "Plan only."}
 		current := operator.Compose(policy, stage, "Repository preferences only.")
 		for _, want := range []string{"Omnigrex discovery procedure v2", "top-level consequential questions in a round", `Word each question so "yes" accepts your recommended answer.`, "prerequisites", "Investigate repository facts", "unresolved", "confirmed human decisions", "no sub-agents"} {
 			if !strings.Contains(current, want) {
@@ -41,7 +41,7 @@ func TestPlannerDiscoveryComesFromCurrentDeploymentWithoutRepositorySkill(t *tes
 		}
 	}
 	developer, _ := role.BuiltinPolicyCatalog().Lookup(role.Developer)
-	current := operator.Compose(developer, agentinstructions.Stage{ID: "implementation", Purpose: "INITIAL_DEVELOPMENT"}, "")
+	current := operator.Compose(developer, agentinstructions.Stage{ID: "implementation"}, "")
 	if strings.Contains(current, "Omnigrex discovery procedure v2") {
 		t.Fatal("Planner discovery leaked into Developer instructions")
 	}

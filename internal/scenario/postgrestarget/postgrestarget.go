@@ -138,8 +138,11 @@ type target struct {
 	database *store.Store
 	// pool is a direct connection pool to the target's database, for the
 	// clock shift.
-	pool    *pgxpool.Pool
-	clock   *databaseClock
+	pool  *pgxpool.Pool
+	clock *databaseClock
+	// github is the fake GitHub, whose comment times live in the
+	// coordinator's clock and move back with the persisted times.
+	github  *fakegithub.Server
 	adapter *configurabletarget.Adapter
 	// executions is the production binding of the coordinator's claimed
 	// Turns and recovered mutations.
@@ -170,6 +173,13 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 		return nil, fmt.Errorf("postgrestarget: open the database pool: %w", err)
 	}
 	built.clock = &databaseClock{pool: built.pool}
+	// The coordinator records times, such as a Human Handoff's handoff_at,
+	// with the real time of this process, which AdvanceClock then moves
+	// back with every persisted time. Comments carry times of the same
+	// clock, so a comment compares with a recorded time as on GitHub; both
+	// are read on this host, so the database's clock never takes part.
+	built.github = environment.GitHub
+	built.github.UseCommentClock(platformNow)
 	if err := database.ValidateAgentTurnResultRoutes(ctx, routes...); err != nil {
 		return nil, fmt.Errorf("postgrestarget: validate Agent Turn result routes: %w", err)
 	}
@@ -242,7 +252,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 		Sessions: database.CoordinatorSessions(scriptedProfile), Retention: faultyRetention{Retention: database.CoordinatorRetention(), probe: probe},
 		Turns: admittingRequests{TurnRequests: database.TurnRequests(), target: built}, Results: database.ResultDeliveries(),
 		Exhaustions: database.Exhaustions(), Route: coordinator.ResultRoute, Gateway: gateway, GitHub: api, Credential: apps.token,
-		Now: time.Now, Deployment: environment.Deployment, ProviderCredential: providerCredential,
+		Now: platformNow, Deployment: environment.Deployment, ProviderCredential: providerCredential,
 	}, observed)
 	if err != nil {
 		return nil, fmt.Errorf("postgrestarget: coordinator: %w", err)
@@ -314,11 +324,19 @@ func (target *target) Receipts() []scenario.Receipt {
 	return slices.Clone(target.receipts)
 }
 
-// AdvanceClock moves every persisted time of the database back by d. See
+// AdvanceClock moves every persisted time of the database back by d, and
+// the time of every comment of the fake GitHub with them. See
 // databaseClock.
 func (target *target) AdvanceClock(d time.Duration) error {
-	return target.clock.advance(context.Background(), d)
+	if err := target.clock.advance(context.Background(), d); err != nil {
+		return err
+	}
+	target.github.ShiftCommentTimes(d)
+	return nil
 }
+
+// platformNow is the coordinator's clock: the real time.
+func platformNow() time.Time { return time.Now() }
 
 // Close closes the database connections; the database itself is dropped
 // when the test ends.

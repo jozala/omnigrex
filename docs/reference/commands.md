@@ -111,8 +111,8 @@ See [clarification and steering](../users/clarification.md) for partial answers,
 
 Developer and Reviewer can call the scoped read capability `get_collaboration_record`.
 Its `collection` is `human_input`, `human_input_history`, `clarification_history`, or `assessment_history`; `index` is zero-based and `offset` defaults to zero.
-The Turn envelope supplies frozen collection counts in `collaboration_projection`.
-When `retrieval_required` is true, every pending `human_input` record must be retrieved before interpretation or handoff; older history is available as needed.
+The Turn's prompt states how many human inputs were delivered to it and lists each with the round and questions it answers.
+Every delivered `human_input` record must be retrieved and assessed before the Stage declares an outcome; older history is available as needed.
 Each result contains JSON-text `content`, `record_sha256`, `index`, and `total`, with `next_offset` for another chunk of the same record or `next_index` for the next record.
 Concatenate content chunks verbatim before parsing the record; offsets count Unicode characters in that encoded JSON text, not bytes in the original answer.
 Follow `next_offset` from offset zero and keep one `record_sha256` across the chunks of a record; a changed fingerprint requires restarting that record.

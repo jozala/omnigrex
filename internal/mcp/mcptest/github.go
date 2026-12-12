@@ -167,6 +167,27 @@ func (api *GitHub) ListPullRequestReviews(_ context.Context, credential, owner, 
 	return []githubapi.Review{}, nil
 }
 
+// GetPullRequestReview returns the listed review with the ID, which the
+// review input of a Turn's prompt reads (Q17).
+func (api *GitHub) GetPullRequestReview(_ context.Context, credential, owner, repository string, number int, review int64) (githubapi.Review, error) {
+	api.Record("get_pull_request_review", credential, owner, repository, number, "")
+	for _, listed := range api.ListedReviews {
+		if listed.ID == review {
+			return listed, nil
+		}
+	}
+	return githubapi.Review{}, errors.New("mcptest: no listed review with that ID")
+}
+
+// ListPullRequestReviewComments returns no inline comments.
+func (api *GitHub) ListPullRequestReviewComments(_ context.Context, credential, owner, repository string, number int, _ int64) ([]githubapi.ReviewComment, error) {
+	api.Record("list_pull_request_review_comments", credential, owner, repository, number, "")
+	if api.ReadErr != nil {
+		return nil, api.ReadErr
+	}
+	return []githubapi.ReviewComment{}, nil
+}
+
 // ReviewHistory reports whether the live Turn's lineage already submitted a review.
 type ReviewHistory struct {
 	HasPriorReview bool

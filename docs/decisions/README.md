@@ -10,7 +10,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | --- | --- | --- |
 | [0001: Keep a project-wide decision log](0001-keep-a-project-wide-decision-log.md) | Accepted | 2026-10-04 |
 | [0002: Use current-deployment agent instructions](0002-use-current-deployment-agent-instructions.md) | Accepted | 2026-10-04 |
-| [0003: Separate personality from platform and Workflow guidance](0003-separate-personality-from-platform-and-workflow-guidance.md) | Accepted | 2026-10-04 |
+| [0003: Separate personality from platform and Workflow guidance](0003-separate-personality-from-platform-and-workflow-guidance.md) | Accepted; mergeability guidance placement amended by [0091](0091-complete-stage-inputs-and-the-resume-context.md) | 2026-10-04 |
 | [0004: Publish handoff summaries before continuing](0004-publish-handoff-summaries-before-continuing.md) | Superseded by [0086](0086-hand-off-between-stages-only-through-stage-outcomes.md) | 2026-10-04 |
 | [0005: Separate execution backends from coordination](0005-separate-execution-backends-from-coordination.md) | Accepted | 2026-10-07 |
 | [0006: Use Pi through an agent-specific adapter](0006-use-pi-through-an-agent-specific-adapter.md) | Accepted | 2026-10-07 |
@@ -154,3 +154,5 @@ Do not copy an existing ADR into a second record.
 - [0089: Declare state indicators in the Workflow Definition](0089-declare-state-indicators-in-the-workflow-definition.md) - Accepted, 2026-12-11; supersedes the settings-file part of 0083.
 
 - [0090: Record the Agent Profile content hash per Turn instead of its canonical configuration](0090-record-the-agent-profile-content-hash-per-turn.md) - Accepted, 2026-12-11; amends ADR 0011 and 0081.
+
+- [0091: Inline bounded Stage inputs and the resume context, and keep Stage-independent guidance in the Roles](0091-complete-stage-inputs-and-the-resume-context.md) - Accepted, 2026-12-12; amends 0003.

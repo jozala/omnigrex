@@ -149,6 +149,9 @@ func (runtime *Runtime) Prepare(ctx context.Context, preparation workspace.Prepa
 	if err := preparation.Checkout.Fence(ctx, func(context.Context) error { return nil }); err != nil {
 		return execution.WorkspaceRef{}, err
 	}
+	runtime.agent.mutex.Lock()
+	runtime.agent.launches++
+	runtime.agent.mutex.Unlock()
 	revision := strings.ToLower(preparation.Checkout.Revision)
 	runtime.mutex.Lock()
 	defer runtime.mutex.Unlock()

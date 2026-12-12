@@ -49,7 +49,7 @@ func TestOperatorInstructionsOptionalAndInvalidFiles(t *testing.T) {
 
 func TestComposeUsesStageInstructionsRatherThanRoleName(t *testing.T) {
 	policy, _ := role.BuiltinPolicyCatalog().Lookup(role.Developer)
-	stage := agentinstructions.Stage{ID: "design", Role: role.Developer, Instructions: "DESIGN_ONLY", Purpose: "INITIAL_DEVELOPMENT"}
+	stage := agentinstructions.Stage{ID: "design", Role: role.Developer, Instructions: "DESIGN_ONLY"}
 	got := (agentinstructions.Operator{}).Compose(policy, stage, "STYLE")
 	if !strings.Contains(got, "DESIGN_ONLY") || strings.Contains(got, "merge the default branch") {
 		t.Fatalf("custom Stage inherited built-in implementation obligations: %s", got)
@@ -84,18 +84,46 @@ func write(t *testing.T, dir, name, content string) {
 	}
 }
 
-func TestInitialDevelopmentExplainsConditionalPRInspection(t *testing.T) {
+// LL9 (plan section 3.15; decision record of slice V9): the agent guidance
+// names only what the 2.0 prompt renders. The prompt of a Turn states its
+// Stage, its inputs, the open Change Proposal or the Work Item's existing
+// branch it works on, the human input delivered to it, and its outcomes; it
+// has no legacy Turn envelope, so no guidance names the envelope's
+// pull_request_context snapshot, its collaboration_projection, or recovery
+// instructions that no prompt supplies. This replaces the merged assertion
+// that the Developer's guidance names pull_request_context and its
+// "launch-time snapshot", which contradicts LL9. The guidance on expected
+// no_pr_target absence, publication, and overlapping implementations stays.
+func TestTheGuidanceNamesOnlyWhatThePromptRenders(t *testing.T) {
 	policies := role.BuiltinPolicyCatalog()
 	instructions, err := agentinstructions.Load("", policies)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stage := agentinstructions.Stage{ID: "implementation", Role: role.Developer, Purpose: "INITIAL_DEVELOPMENT"}
+	for _, id := range policies.Roles() {
+		policy, _ := policies.Lookup(id)
+		text := instructions.Compose(policy, agentinstructions.Stage{ID: "development", Role: id, Instructions: "Implement the Issue and open one Change Proposal."}, "")
+		for _, legacy := range []string{"pull_request_context", "launch-time snapshot", "collaboration_projection", "envelope", "recovery instructions"} {
+			if strings.Contains(strings.ToLower(text), strings.ToLower(legacy)) {
+				t.Errorf("the %s guidance names %q, which the 2.0 prompt does not render", id, legacy)
+			}
+		}
+		rendered := false
+		for _, line := range strings.Split(text, "\n") {
+			lower := strings.ToLower(line)
+			if strings.Contains(lower, "prompt") && strings.Contains(lower, "input") && strings.Contains(lower, "outcome") {
+				rendered = true
+			}
+		}
+		if !rendered {
+			t.Errorf("the %s guidance has no line that tells what the prompt states: its inputs and outcomes", id)
+		}
+	}
 	policy, _ := policies.Lookup(role.Developer)
-	text := instructions.Compose(policy, stage, "")
-	for _, want := range []string{"pull_request_context", "launch-time snapshot", "no_pr_target", "publish_changes", "open_pr", "overlapping external implementation PR", "not by itself a reason for Human Handoff"} {
+	text := instructions.Compose(policy, agentinstructions.Stage{ID: "development", Role: role.Developer, Instructions: "Implement the Issue and open one Change Proposal."}, "")
+	for _, want := range []string{"no_pr_target", "publish_changes", "open_pr", "overlapping external implementation PR", "not by itself a reason for Human Handoff"} {
 		if !strings.Contains(text, want) {
-			t.Errorf("missing %s", want)
+			t.Errorf("the Developer guidance lacks %s", want)
 		}
 	}
 }

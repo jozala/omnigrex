@@ -982,6 +982,13 @@ CREATE TABLE public.coordinator_attempts (
     -- The activation the handoff interrupted, and the trigger occurrence a refused budget recorded (phase-two V5 r1).
     handoff_interrupted text,
     handoff_occurrence text,
+    -- The provider's opaque record of what the refused human trigger supplied to the Stage's inputs, when its
+    -- budget refused it while no activation was active, which a resume of the refused Stage restarts with,
+    -- stored byte for byte as the provider wrote it, NULL for none (phase-two V9 r2, Q11, Q17).
+    handoff_trigger_input bytea,
+    -- When the Attempt moved to Human Handoff, after which what Users write reaches the Turn that
+    -- omnigrex:run resumes (phase-two V9, LL5).
+    handoff_at timestamp with time zone,
     -- The Role of each agent Stage's Agent Profile at the Attempt's commit, by Stage name, which
     -- counts its Human Handoffs by Role (phase-two V13).
     stage_roles jsonb DEFAULT '{}'::jsonb NOT NULL,
@@ -995,7 +1002,9 @@ CREATE TABLE public.coordinator_attempts (
     CONSTRAINT coordinator_attempts_handoff_check CHECK ((((state = 'HUMAN_HANDOFF'::text) = (handoff_cause IS NOT NULL)) AND ((handoff_cause IS NULL) = (handoff_activation_id IS NULL)) AND ((handoff_cause IS NULL) = (handoff_detail IS NULL)) AND ((handoff_cause IS NOT NULL) OR ((handoff_event_id IS NULL) AND (handoff_effect_id IS NULL))))),
     CONSTRAINT coordinator_attempts_handoff_stage_check CHECK (((handoff_stage IS NULL) OR ((handoff_stage <> ''::text) AND (handoff_cause = 'LIMIT_EXHAUSTED'::text)))),
     CONSTRAINT coordinator_attempts_handoff_occurrence_check CHECK (((handoff_occurrence IS NULL) OR (handoff_cause = 'LIMIT_EXHAUSTED'::text))),
+    CONSTRAINT coordinator_attempts_handoff_trigger_input_check CHECK (((handoff_trigger_input IS NULL) OR ((handoff_occurrence IS NOT NULL) AND (handoff_interrupted IS NULL)))),
     CONSTRAINT coordinator_attempts_handoff_interrupted_check CHECK (((handoff_interrupted IS NULL) OR (handoff_cause IS NOT NULL))),
+    CONSTRAINT coordinator_attempts_handoff_at_check CHECK (((handoff_at IS NULL) OR (handoff_cause IS NOT NULL))),
     CONSTRAINT coordinator_attempts_handoff_cause_check CHECK (((handoff_cause IS NULL) OR (handoff_cause = ANY (ARRAY['LIMIT_EXHAUSTED'::text, 'EFFECT_FAILED'::text, 'NO_OUTCOME'::text, 'STEP_BUDGET_EXHAUSTED'::text, 'PROMPT_FAILED'::text, 'TURN_FAILED'::text, 'MUTATIONS_UNRECONCILED'::text, 'BLOCKED'::text, 'CHECKS_TIMED_OUT'::text, 'CHANGE_PROPOSAL_CHANGED'::text, 'CHECKS_UNREADABLE'::text]))))
 );
 
@@ -1033,6 +1042,9 @@ CREATE TABLE public.coordinator_activations (
     stopping boolean DEFAULT false NOT NULL,
     occurrence text,
     dropped text,
+    -- The provider's opaque record of what the human trigger occurrence supplies to the Stage's inputs, such as
+    -- the text after a command's line, stored byte for byte as the provider wrote it, NULL for none (phase-two V9, Q17).
+    trigger_input bytea,
     -- The evaluation state of a github_checks activation, which runs no Turn (phase-two V4, Q10): the
     -- head it evaluates, when that evaluation started, its kept deadline, its next poll, and the claim of
     -- a poll in progress, NULL when none is set; such an activation never settles. The provider's opaque evaluation state,

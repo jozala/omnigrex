@@ -11,8 +11,8 @@ const MaxInstructionsLength = 16 << 10
 
 // The agent Stage kind runs one Agent Turn of the Stage's Agent Profile
 // (Q19). It is the implicit kind of a Stage without a kind member. Its
-// members are the bound Profile, optional Stage instructions, and the input
-// sources rendered into the Turn's prompt (Q17).
+// members are the bound Profile, optional Stage instructions, and the inputs
+// rendered into the Turn's prompt, in order (Q17).
 func init() {
 	registerStageKind(stageKind{
 		name:     "agent",
@@ -28,9 +28,9 @@ func init() {
 					"type":        "string", "maxLength": MaxInstructionsLength,
 				},
 				"inputs": map[string]any{
-					"description": "The input sources rendered into the Turn's prompt.",
+					"description": "The inputs rendered into the Turn's prompt, in order (Q17).",
 					"type":        "array", "uniqueItems": true,
-					"items": map[string]any{"type": "string", "enum": stringsAsAny(inputSourceNames())},
+					"items": map[string]any{"$ref": "#/$defs/input"},
 				},
 			}
 		},
@@ -41,11 +41,9 @@ func init() {
 			if instructions, present := members["instructions"]; present {
 				stage.instructions = instructions.(string)
 			}
-			stage.inputs = []string{}
+			stage.inputs = []Input{}
 			if inputs, present := members["inputs"]; present {
-				for _, input := range inputs.([]any) {
-					stage.inputs = append(stage.inputs, input.(string))
-				}
+				stage.inputs = decodeInputs(inputs.([]any))
 			}
 			return nil
 		},
@@ -53,10 +51,13 @@ func init() {
 			if !utf8.ValidString(stage.instructions) {
 				return fmt.Errorf("Stage %s: instructions are not UTF-8", stage.name)
 			}
+			if err := validateInputItems(stage.inputs); err != nil {
+				return fmt.Errorf("Stage %s: %w", stage.name, err)
+			}
 			return nil
 		},
 		canonical: func(stage Stage) map[string]any {
-			members := map[string]any{"profile": stage.profile, "inputs": stringsAsAny(stage.inputs)}
+			members := map[string]any{"profile": stage.profile, "inputs": canonicalInputs(stage.inputs)}
 			if stage.instructions != "" {
 				members["instructions"] = stage.instructions
 			}

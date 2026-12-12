@@ -1,7 +1,8 @@
 Work on Stage inspect of Workflow x for Issue #1 of acme/widgets.
 
 Inputs:
-- Issue #1: read it with get_issue.
+- Issue #1 "Add a greeting", opened by alice, with the body "Add a file with a friendly greeting for new contributors.".
+  It has no comments by Users.
 - Change Proposal: Pull Request #2 at head 056ecc0711e94ea553c1b4f25517914c9ee36285.
 - Event build.done from Stage build at head 056ecc0711e94ea553c1b4f25517914c9ee36285, after outcome built with the summary "Added the greeting.".
 

@@ -33,9 +33,9 @@ import (
 
 // Turn is the logical intent of one agent Stage Turn request: references to
 // the Work Item, its subject as its provider references it, its Attempt and
-// activation, the Stage with its Agent Profile and Role, the Stage's input
-// sources, the Change Proposal and the
-// triggering event the Turn works on, if any, the human answers that ended
+// activation, the Stage with its Agent Profile and Role, the Stage's inputs
+// with what the activation's trigger supplied to them, the Change Proposal
+// and the triggering event the Turn works on, if any, the human answers that ended
 // the wait the Turn continues, if it continues one, and the step budget
 // resolved when the Turn was requested. Every content the Turn launches with is read
 // from these references at launch; the budget is fixed in the request, so a
@@ -48,6 +48,14 @@ import (
 // request adopted is read again on a retry, at the frozen head
 // (freezeGrant). The intent names the Work Item's subject and its Change
 // Proposal only by the provider's opaque references (plan section 3.14).
+//
+// The Stage inputs split the same way (Q17, LL5). Frozen in the intent are
+// TriggerInput, what the trigger supplied, such as a command's text, and
+// Handoff.At, the time the Work Item moved to Human Handoff. Read when the
+// prompt is rendered at Refresh, with the launch's credential, are the
+// Issue with its comments, the review with its inline comments, and the
+// comments that Users wrote since Handoff.At, so the prompt shows them as
+// they are when the Turn starts.
 type Turn struct {
 	WorkItem   string `json:"work_item"`
 	Workflow   string `json:"workflow"`
@@ -63,7 +71,14 @@ type Turn struct {
 	// Subject is the Work Item's subject as its provider references it
 	// (repository.WorkItem.Subject), byte for byte.
 	Subject json.RawMessage `json:"subject"`
-	Inputs  []string        `json:"inputs"`
+	// Inputs are the Stage's inputs in their Definition order (Q17), with
+	// their options and literal texts.
+	Inputs []TurnInput `json:"inputs"`
+	// TriggerInput is the provider's record of what the activation's
+	// trigger supplied to the inputs, frozen with its request, or what the
+	// trigger of the activation that a resume restarted supplied (Q11,
+	// repository.Activation.TriggerInput); nil for none.
+	TriggerInput json.RawMessage `json:"trigger_input,omitempty"`
 	// ChangeProposal is the Work Item's Change Proposal at the revision
 	// that the activation's request carries, when it carries one: the head
 	// that the triggering event's outcome verified, the reviewed commit or
@@ -79,20 +94,52 @@ type Turn struct {
 	// StepBudget is the Agent Profile's max_steps, or the operator's
 	// fallback when the Profile omits it.
 	StepBudget stepbudget.Limit `json:"step_budget"`
-	// Handoff is the Human Handoff record of the Attempt that a resume
-	// interrupted, for the first Turn of the resumed activation when its
-	// Participant is a new identity whose fresh Agent Session holds none of
-	// the interrupted work (decision 8 of the V5 tests); such a Turn also
-	// receives the Change Proposal, whatever its Stage's inputs.
+	// Handoff is the Human Handoff record of the Attempt that omnigrex:run
+	// resumed, for the first Turn of the resumed activation and its retries,
+	// whose prompt reports what Users wrote since (LL5). When the resumed
+	// activation's Participant is a new identity whose fresh Agent Session
+	// holds none of the interrupted work (decision 8 of the V5 tests), the
+	// Turn also receives the Change Proposal, whatever its Stage's inputs.
 	Handoff *TurnHandoff `json:"handoff,omitempty"`
 }
 
+// TurnInput is one input of a Turn's Stage (Q17): its source, or
+// definition.InputLiteral with the literal text, its prefix, and whether
+// it is optional.
+type TurnInput struct {
+	Source   string `json:"source"`
+	Prefix   string `json:"prefix,omitempty"`
+	Optional bool   `json:"optional,omitempty"`
+	Literal  string `json:"literal,omitempty"`
+}
+
+// turnInputsOf are the inputs of stage as a Turn's intent records them.
+func turnInputsOf(stage definition.Stage) []TurnInput {
+	inputs := []TurnInput{}
+	for _, input := range stage.InputItems() {
+		inputs = append(inputs, TurnInput(input))
+	}
+	return inputs
+}
+
+// sources are the input sources of the Turn's Stage.
+func (turn Turn) sources() []string {
+	sources := make([]string, 0, len(turn.Inputs))
+	for _, input := range turn.Inputs {
+		sources = append(sources, input.Source)
+	}
+	return sources
+}
+
 // TurnHandoff is the Human Handoff record of an earlier Attempt: its
-// number, its cause, and its detail (Q12).
+// number, its cause, its detail (Q12), and when the Work Item moved to it
+// (LL5), with whether the resumed Turn runs on a new Agent Session.
 type TurnHandoff struct {
-	Attempt int    `json:"attempt"`
-	Cause   string `json:"cause"`
-	Detail  string `json:"detail"`
+	Attempt    int       `json:"attempt"`
+	Cause      string    `json:"cause"`
+	Detail     string    `json:"detail"`
+	At         time.Time `json:"at"`
+	NewSession bool      `json:"new_session,omitempty"`
 }
 
 // TurnChangeProposal is the Work Item's Change Proposal a Turn works on:
@@ -289,7 +336,7 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 	turn := Turn{
 		WorkItem: state.item.ID, Workflow: state.item.Workflow, Attempt: state.attempt.Number, Activation: state.activation.ID,
 		Stage: state.stage.Name(), Profile: string(profile.Name()), ProfileSHA256: profile.ContentHash(), Role: profile.Role(),
-		Subject: slices.Clone(state.item.Subject), Inputs: state.stage.Inputs(),
+		Subject: slices.Clone(state.item.Subject), Inputs: turnInputsOf(state.stage), TriggerInput: slices.Clone(state.activation.TriggerInput),
 		StepBudget: stepbudget.Resolve(profile.MaxSteps(), fallback),
 	}
 	for _, wait := range state.item.Waits {
@@ -595,22 +642,29 @@ func findActivation(item *repository.WorkItem, id string) *repository.Activation
 // Change Proposal fails the submission for good (Q20), or else the Change
 // Proposal the request adopted. Either reference carries its refs, so a
 // declaration that publishes an adopted one associates it with them (V5 r4
-// K1). A
-// Stage input that the activation cannot provide fails the submission,
-// except the Change Proposal of a resumed activation, which then works on
-// none (V5 r2 E5). The first Turn of a resumed activation on a new
-// Participant identity receives the Human Handoff record of the interrupted
-// Attempt (decision 8 of the V5 tests).
+// K1).
+//
+// A required Stage input that the Turn would not have fails the submission
+// for good, before any Runtime Process launches, whatever its source: the
+// triggering event, the Change Proposal, or a provider's source that the
+// activation's trigger input does not supply (Provider.SuppliedInputs),
+// such as a command's text that a resume cannot give a Stage the Definition
+// changed to require it. The Issue and a literal every activation has, and
+// a resumed activation without an open Change Proposal works on none and
+// opens one (V5 r2 E5). The first Turn of an activation that
+// omnigrex:run resumed from Human Handoff, and its retries, receive the
+// Human Handoff record of the interrupted Attempt (LL5), on a new
+// Participant identity marked as such (decision 8 of the V5 tests).
 func (coordinator *Coordinator) turnInputs(ctx context.Context, reads integration.Reads, state activationState, frozen frozenRequest, turn *Turn) error {
 	event, triggered := triggeringEvent(state.item, state.activation.ID)
 	if triggered {
 		turn.Event = &TurnEvent{Name: event.Name, SourceStage: event.SourceStage, Revision: event.Revision, Payload: event.Payload}
 	}
-	if handoff, fresh := resumedHandoff(state.item, *state.attempt, *state.activation); fresh && repository.RetriedRequest(state.activation.TurnRequestID) == state.activation.ID {
+	if handoff, newSession, resumed := resumedHandoff(state.item, *state.attempt, *state.activation); resumed && repository.RetriedRequest(state.activation.TurnRequestID) == state.activation.ID {
 		// The resumed agent reads the detail without the deployment's
 		// credentials, as everything outside the store does (LL3).
 		detail := coordinator.redactedHandoffDetail(state.item.Attempts[state.attempt.Number-2])
-		turn.Handoff = &TurnHandoff{Attempt: state.attempt.Number - 1, Cause: string(handoff.Cause), Detail: detail}
+		turn.Handoff = &TurnHandoff{Attempt: state.attempt.Number - 1, Cause: string(handoff.Cause), Detail: detail, At: handoff.At, NewSession: newSession}
 	}
 	switch {
 	case frozen.head != "" && len(state.item.ChangeProposal) != 0:
@@ -625,18 +679,52 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, reads integratio
 	}
 	for _, input := range turn.Inputs {
 		switch {
-		case input == definition.InputChangeProposal && turn.ChangeProposal == nil && state.activation.Trigger != triggerResume:
-			// A resume, which no trigger of the Stage carries, restarts the
-			// Stage on the Work Item as it is: with no open Change Proposal,
-			// the Turn opens one (V5 r2 E5). Otherwise no retry provides
-			// the input, so the submission fails for good and the Attempt
-			// moves to Human Handoff (V5 r3 F3).
-			return changedProposalError{fmt.Sprintf("Activation %s has no open Change Proposal for its %s input.", state.activation.ID, input)}
-		case input == definition.InputEvent && turn.Event == nil:
-			return fmt.Errorf("activation %s has no triggering event for its %s input", state.activation.ID, input)
+		case input.Optional || input.Source == definition.InputIssue || input.Source == definition.InputLiteral:
+		case input.Source == definition.InputChangeProposal:
+			if turn.ChangeProposal == nil && state.activation.Trigger != triggerResume {
+				// A resume, which no trigger of the Stage carries, restarts
+				// the Stage on the Work Item as it is: with no open Change
+				// Proposal, the Turn opens one (V5 r2 E5). Otherwise no retry
+				// provides the input, so the submission fails for good and
+				// the Attempt moves to Human Handoff (V5 r3 F3).
+				return changedProposalError{fmt.Sprintf("Activation %s has no open Change Proposal for its %s input.", state.activation.ID, input.Source)}
+			}
+		case input.Source == definition.InputEvent:
+			if turn.Event == nil {
+				return missingInput(state, input.Source)
+			}
+		default:
+			// Only the provider knows what its trigger input supplies; a
+			// Stage that takes none of its sources never asks it.
+			supplied, err := coordinator.config.Provider.SuppliedInputs(turn.TriggerInput)
+			if err != nil {
+				return fmt.Errorf("%w: the trigger input of activation %s: %w", errPermanent, state.activation.ID, err)
+			}
+			if !slices.Contains(supplied, input.Source) {
+				return missingInput(state, input.Source)
+			}
 		}
 	}
 	return nil
+}
+
+// missingInputError is a permanent failure of a Turn submission whose
+// activation lacks a required input of its Stage, which no retry supplies
+// (turnInputs): the Attempt moves to Human Handoff with its detail, and
+// no Turn runs.
+type missingInputError struct{ detail string }
+
+func (failure missingInputError) Error() string { return failure.detail }
+
+func (missingInputError) Is(target error) bool { return target == errPermanent }
+
+// missingInput is the missingInputError of the activation of state, which
+// lacks the required input source.
+func missingInput(state activationState, source string) missingInputError {
+	return missingInputError{fmt.Sprintf(
+		"Activation %s of Stage %s has no %s input, which the Stage requires and the request that started the activation did not supply, so no Turn runs. "+
+			"A trigger of the Stage that supplies the %s input can restart the Stage, such as one that reactivates it from Human Handoff.",
+		state.activation.ID, state.stage.Name(), source, source)}
 }
 
 // changedProposalError is a permanent failure of a Turn submission whose
@@ -709,6 +797,9 @@ type launchState struct {
 	// that were closed without being merged.
 	branchHead string
 	closed     []int64
+	// reads are the provider's reads that the launch opened, with which the
+	// prompt reads what its inputs inline.
+	reads integration.Reads
 }
 
 func (application *application) Describe(context.Context) (turnexecution.Description, error) {
@@ -779,7 +870,7 @@ func (application *application) Launch(ctx context.Context) (turnexecution.Launc
 	if err != nil {
 		return turnexecution.LaunchIntent{}, fmt.Errorf("load the Turn configuration at %s: %w", state.attempt.SourceCommit, err)
 	}
-	launch := &launchState{profile: profile, policy: policy, stage: state.stage}
+	launch := &launchState{profile: profile, policy: policy, stage: state.stage, reads: reads}
 	if proposal := turn.ChangeProposal; proposal != nil {
 		read, err := reads.ChangeProposal(ctx, proposal.Reference)
 		if err != nil {
@@ -847,7 +938,11 @@ func (application *application) Refresh(ctx context.Context, _ turnexecution.Pro
 	application.mutex.Lock()
 	launch := application.launch
 	application.mutex.Unlock()
-	content, err := application.coordinator.config.Provider.TurnContent(application.work(launch))
+	var reads integration.Reads
+	if launch != nil {
+		reads = launch.reads
+	}
+	content, err := application.coordinator.config.Provider.TurnContent(ctx, reads, application.work(launch))
 	if err != nil {
 		return nil, fmt.Errorf("render the provider's content of Turn %s: %w", key.AgentTurnID, err)
 	}
@@ -856,10 +951,16 @@ func (application *application) Refresh(ctx context.Context, _ turnexecution.Pro
 
 // work is what the Turn works on, by its provider's references: the Change
 // Proposal of its request at the frozen head, or, once its launch found the
-// Work Item's existing branch, that branch's head (V5 r2 E5).
+// Work Item's existing branch, that branch's head (V5 r2 E5); the input
+// sources of its Stage with what its trigger supplied to them (Q17); and,
+// for the first Turn of an activation that omnigrex:run resumed from Human
+// Handoff, when the Work Item moved to it (LL5).
 func (application *application) work(launch *launchState) integration.TurnWork {
 	turn := application.turn
-	work := integration.TurnWork{WorkItem: turn.workItem()}
+	work := integration.TurnWork{WorkItem: turn.workItem(), Sources: turn.sources(), TriggerInput: turn.TriggerInput}
+	if turn.Handoff != nil {
+		work.HandoffAt = turn.Handoff.At
+	}
 	if proposal := turn.ChangeProposal; proposal != nil {
 		work.ChangeProposal, work.Head = proposal.Reference, proposal.Head
 	}
@@ -910,13 +1011,15 @@ func (prompt prompt) Render() (string, error) {
 	turn := prompt.turn
 	var text strings.Builder
 	fmt.Fprintf(&text, "Work on Stage %s of Workflow %s for %s.\n", turn.Stage, turn.Workflow, prompt.content.Subject)
-	if len(turn.Inputs) != 0 {
-		text.WriteString("\nInputs:\n")
-		for _, input := range turn.Inputs {
-			if err := prompt.renderInput(&text, input); err != nil {
-				return "", err
-			}
+	var inputs strings.Builder
+	for _, input := range turn.Inputs {
+		if err := prompt.renderInput(&inputs, input); err != nil {
+			return "", err
 		}
+	}
+	if inputs.Len() != 0 {
+		text.WriteString("\nInputs:\n")
+		text.WriteString(inputs.String())
 	}
 	prompt.renderHandoff(&text)
 	prompt.renderChangeProposal(&text)
@@ -936,8 +1039,10 @@ func (prompt prompt) Render() (string, error) {
 	return text.String(), nil
 }
 
-// renderHandoff renders the Human Handoff record that a Turn resumed on a
-// new Participant identity receives (decision 8 of the V5 tests).
+// renderHandoff renders the Human Handoff record that the first Turn of an
+// activation that omnigrex:run resumed receives, with what Users wrote
+// since (LL5), and, on a new Participant identity, where to pick up the
+// interrupted work (decision 8 of the V5 tests).
 func (prompt prompt) renderHandoff(text *strings.Builder) {
 	turn := prompt.turn
 	if turn.Handoff == nil {
@@ -948,7 +1053,10 @@ func (prompt prompt) renderHandoff(text *strings.Builder) {
 	// so none of it becomes a line or a control sequence of the prompt (V5
 	// r1 D8).
 	fmt.Fprintf(text, "\nThis Stage resumes Attempt %d of the Work Item, which moved to Human Handoff (%s) with the reported detail %q.\n", turn.Handoff.Attempt, turn.Handoff.Cause, turn.Handoff.Detail)
-	text.WriteString(prompt.content.Resume)
+	text.WriteString(prompt.content.ResumeContext)
+	if turn.Handoff.NewSession {
+		text.WriteString(prompt.content.Resume)
+	}
 }
 
 // renderChangeProposal renders the Change Proposal that a Turn whose Stage
@@ -959,10 +1067,10 @@ func (prompt prompt) renderHandoff(text *strings.Builder) {
 // adopted (V5 r3 N3, r4 K4).
 func (prompt prompt) renderChangeProposal(text *strings.Builder) {
 	turn := prompt.turn
-	if turn.ChangeProposal == nil || slices.Contains(turn.Inputs, definition.InputChangeProposal) {
+	if turn.ChangeProposal == nil || slices.Contains(turn.sources(), definition.InputChangeProposal) {
 		return
 	}
-	if turn.Handoff != nil {
+	if turn.Handoff != nil && turn.Handoff.NewSession {
 		fmt.Fprintf(text, "The interrupted work left the Change Proposal: %s.\n", prompt.content.ChangeProposal)
 		return
 	}
@@ -993,29 +1101,45 @@ func (prompt prompt) renderDelivered(text *strings.Builder) {
 	}
 }
 
-// renderInput renders one input source reference (Q17): the triggering
-// event with its provenance and payload, whose summary is quoted as reported
-// text, or the provider's entry of an input source it renders, such as the
+// renderInput renders one input (Q17), after its prefix line, if it has
+// one: a literal's text as the Definition wrote it; the triggering event
+// with its provenance and payload, whose summary is quoted as reported
+// text; or the provider's entry of an input source it renders, such as the
 // Work Item's subject or the Change Proposal at the head the Turn works on.
-func (prompt prompt) renderInput(text *strings.Builder, input string) error {
+// An optional input that the activation's trigger did not supply renders
+// nothing. A required one never gets here, since the Turn's submission
+// failed without it (turnInputs), so the prompt fails on one only when the
+// provider renders less than it reported it supplies.
+func (prompt prompt) renderInput(text *strings.Builder, input TurnInput) error {
 	turn := prompt.turn
-	entry, rendered := prompt.content.Inputs[input]
+	entry, rendered := prompt.content.Inputs[input.Source]
+	var line string
 	switch {
-	case input == definition.InputEvent && turn.Event != nil:
-		fmt.Fprintf(text, "- Event %s from Stage %s", turn.Event.Name, turn.Event.SourceStage)
+	case input.Source == definition.InputLiteral:
+		line = "- " + input.Literal + "\n"
+	case input.Source == definition.InputEvent && turn.Event != nil:
+		var event strings.Builder
+		fmt.Fprintf(&event, "- Event %s from Stage %s", turn.Event.Name, turn.Event.SourceStage)
 		if turn.Event.Revision != "" {
-			fmt.Fprintf(text, " at head %s", turn.Event.Revision)
+			fmt.Fprintf(&event, " at head %s", turn.Event.Revision)
 		}
 		var payload eventPayload
 		if json.Unmarshal(turn.Event.Payload, &payload) == nil && payload.Outcome != "" {
-			fmt.Fprintf(text, ", after outcome %s with the summary %q", payload.Outcome, payload.Summary)
+			fmt.Fprintf(&event, ", after outcome %s with the summary %q", payload.Outcome, payload.Summary)
 		}
-		text.WriteString(".\n")
-	case input != definition.InputEvent && rendered:
-		text.WriteString(entry)
+		event.WriteString(".\n")
+		line = event.String()
+	case input.Source != definition.InputEvent && rendered:
+		line = entry
+	case input.Optional:
+		return nil
 	default:
-		return fmt.Errorf("the input source %s is not rendered by this coordinator", input)
+		return fmt.Errorf("the input source %s is not rendered by this coordinator", input.Source)
 	}
+	if input.Prefix != "" {
+		text.WriteString(input.Prefix + "\n")
+	}
+	text.WriteString(line)
 	return nil
 }
 

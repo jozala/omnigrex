@@ -179,12 +179,14 @@ const (
 	reviewIDs
 	checkRunIDs
 	tokenIDs
+	reviewCommentIDs
 	sequenceKinds
 )
 
 // sequenceBase keeps the identities of different kinds apart.
 var sequenceBase = [sequenceKinds]int64{
 	accountIDs: 1000, itemIDs: 2_000_000, commentIDs: 3_000_000, reviewIDs: 4_000_000, checkRunIDs: 5_000_000,
+	reviewCommentIDs: 7_000_000,
 }
 
 // ciLogin is the bot account that reports check runs.
@@ -227,6 +229,26 @@ type review struct {
 	commitID    string
 	author      *account
 	submittedAt time.Time
+	// comments are the review's inline comments, in the order submitted.
+	comments []*reviewComment
+}
+
+// ReviewComment is one inline comment of a review that a human submits
+// (SubmitInlineReview): its body on line Line of the file at Path in the
+// reviewed commit, on the right side of the diff.
+type ReviewComment struct {
+	Path string
+	Line int
+	Body string
+}
+
+// reviewComment is one recorded inline review comment.
+type reviewComment struct {
+	id        int64
+	path      string
+	line      int
+	body      string
+	createdAt time.Time
 }
 
 type pullRequest struct {
@@ -269,7 +291,10 @@ type Server struct {
 	defaultBranch     string
 	secret            []byte
 	now               func() time.Time
-	http              *httptest.Server
+	// commentNow is the clock of comment times, now unless a target
+	// stamps comments with its own clock (UseCommentClock).
+	commentNow func() time.Time
+	http       *httptest.Server
 
 	mutex         sync.Mutex
 	accounts      map[string]*account
@@ -293,6 +318,7 @@ type Server struct {
 	checkRuns  []*checkRun
 	statuses   []*commitStatus
 	mutations  []Mutation
+	requests   []Request
 	deliveries []Delivery
 	delivered  int
 	receiver   http.Handler
@@ -600,6 +626,36 @@ func (server *Server) SubmitReview(user User, number int, event githubapi.Review
 	return nil
 }
 
+// SubmitInlineReview submits a review of Pull Request number's current head
+// as user, with its inline comments, as one review with comments is
+// submitted on GitHub: the review's webhook follows, and the comments are
+// read through the review comment endpoints.
+func (server *Server) SubmitInlineReview(user User, number int, event githubapi.ReviewEvent, body string, comments ...ReviewComment) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	author, err := server.human(user)
+	if err != nil {
+		return err
+	}
+	target := server.items[number]
+	if target == nil || target.pull == nil {
+		return fmt.Errorf("fakegithub: no Pull Request #%d", number)
+	}
+	inline := make([]*reviewComment, 0, len(comments))
+	for _, comment := range comments {
+		if strings.TrimSpace(comment.Path) == "" || comment.Line <= 0 || strings.TrimSpace(comment.Body) == "" {
+			return fmt.Errorf("fakegithub: an inline review comment needs a path, a line, and a body: %+v", comment)
+		}
+		inline = append(inline, &reviewComment{path: comment.Path, line: comment.Line, body: comment.Body})
+	}
+	submitted, err := server.submitReview(author, target, event, body, target.pull.headSHA, inline...)
+	if err != nil {
+		return err
+	}
+	server.logMutation(author, http.MethodPost, server.repositoryPath(fmt.Sprintf("/pulls/%d/reviews", number)), map[string]string{"state": submitted.state})
+	return nil
+}
+
 // SetCheckRun creates or updates the check run name of commit headSHA as the
 // CI bot, produced by the GitHub Actions App. Its conclusion is required
 // exactly when status is completed.
@@ -690,6 +746,21 @@ func (server *Server) Mutations() []Mutation {
 		mutations[index] = mutation
 	}
 	return mutations
+}
+
+// Request is one REST call of an App on the repository, read or mutation,
+// by the bot login of the App whose installation token made it, its method,
+// and its request path without the query.
+type Request struct {
+	Actor, Method, Path string
+}
+
+// Requests returns every REST call the Apps made on the repository so far,
+// in order, so a scenario can count the reads a behavior costs.
+func (server *Server) Requests() []Request {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	return slices.Clone(server.requests)
 }
 
 // Projection returns the semantic state of the repository.
@@ -797,16 +868,58 @@ func (server *Server) removeLabel(actor *account, target *item, label string) bo
 	return true
 }
 
+// commentTime is the time of a comment posted now. Callers hold the mutex.
+func (server *Server) commentTime() time.Time {
+	if server.commentNow != nil {
+		return server.commentNow()
+	}
+	return server.now()
+}
+
+// UseCommentClock stamps every comment posted from now on, on an Issue or
+// Pull Request or inline in a review, with now instead of the scenario
+// clock. A target whose platform records times with a clock of its own,
+// such as the PostgreSQL target's real-time coordinator, uses it so a
+// comment's time compares with the times the platform recorded (the V9
+// resume context compares them with handoff_at), and keeps both
+// consistent with ShiftCommentTimes when the scenario clock advances.
+func (server *Server) UseCommentClock(now func() time.Time) {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	server.commentNow = now
+}
+
+// ShiftCommentTimes moves the time of every comment back by d, as a target
+// that moves its persisted times back to advance its clock moves them.
+func (server *Server) ShiftCommentTimes(d time.Duration) {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	for _, target := range server.items {
+		for _, posted := range target.comments {
+			posted.createdAt, posted.updatedAt = posted.createdAt.Add(-d), posted.updatedAt.Add(-d)
+		}
+		if target.pull == nil {
+			continue
+		}
+		for _, submitted := range target.pull.reviews {
+			for _, inline := range submitted.comments {
+				inline.createdAt = inline.createdAt.Add(-d)
+			}
+		}
+	}
+}
+
 // createComment records a comment on target. Callers hold the mutex.
 func (server *Server) createComment(author *account, target *item, body string) *comment {
-	posted := &comment{id: server.newID(commentIDs), body: body, author: author, createdAt: server.now(), updatedAt: server.now()}
+	stamped := server.commentTime()
+	posted := &comment{id: server.newID(commentIDs), body: body, author: author, createdAt: stamped, updatedAt: stamped}
 	target.comments = append(target.comments, posted)
 	server.emit("issue_comment", "created", author, map[string]any{"issue": server.issuePayload(target), "comment": server.commentPayload(target, posted)})
 	return posted
 }
 
 // submitReview records a review of commitID on target. Callers hold the mutex.
-func (server *Server) submitReview(author *account, target *item, event githubapi.ReviewEvent, body, commitID string) (*review, error) {
+func (server *Server) submitReview(author *account, target *item, event githubapi.ReviewEvent, body, commitID string, comments ...*reviewComment) (*review, error) {
 	if target.state != "open" {
 		return nil, fmt.Errorf("fakegithub: Pull Request #%d is not open", target.number)
 	}
@@ -827,7 +940,10 @@ func (server *Server) submitReview(author *account, target *item, event githubap
 	if server.commits[commitID] == nil {
 		return nil, fmt.Errorf("fakegithub: unknown review commit %q", commitID)
 	}
-	submitted := &review{id: server.newID(reviewIDs), state: state, body: body, commitID: commitID, author: author, submittedAt: server.now()}
+	submitted := &review{id: server.newID(reviewIDs), state: state, body: body, commitID: commitID, author: author, submittedAt: server.now(), comments: comments}
+	for _, comment := range comments {
+		comment.id, comment.createdAt = server.newID(reviewCommentIDs), server.commentTime()
+	}
 	target.pull.reviews = append(target.pull.reviews, submitted)
 	server.emit("pull_request_review", "submitted", author, map[string]any{
 		"pull_request": server.pullRequestPayload(target), "review": server.reviewPayload(target, submitted),

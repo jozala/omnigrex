@@ -144,6 +144,44 @@ The comment appends the explanation, the quoted detail, and the quoted agent out
 Appended text is Markdown quoted line by line: an `@` that would mention a person or a team is broken with a zero-width space, a line that would read as an `/omnigrex` command is escaped, `&` and `<` are escaped, so the text forms no HTML, and control characters are removed.
 A comment whose body with its hidden Omnigrex marker would exceed 65536 bytes, which keeps it within GitHub's limit of 65536 characters, is cut and ends with a notice that Omnigrex truncated it.
 
+## Stage inputs
+
+An agent Stage lists its `inputs`, which its Turn's prompt renders in that order under `Inputs:`, after the Stage and before the outcomes.
+An input is the name of a source, a one-member object named after its source with the options `prefix` and `optional`, or a literal text.
+
+```yaml
+inputs:
+  - issue
+  - change_proposal
+  - {comment: {prefix: "The maintainer asks:", optional: true}}
+  - {literal: Write the greeting in British English., prefix: "House style:"}
+```
+
+| Source | What the prompt carries | Supplied by |
+| --- | --- | --- |
+| `issue` | The Issue's title and author, its body of at most 8000 characters, and the comments of GitHub Users, oldest first: the newest whole comments that fit in 16000 characters | Every trigger |
+| `change_proposal` | The Change Proposal at the head the Turn works on, or that the Work Item has none | A review or push trigger, or an event that only outcomes verifying a Change Proposal head emit |
+| `event` | The triggering `omnigrex_event`, its source Stage and revision, and the producing outcome's summary | An `omnigrex_event` trigger |
+| `comment` | The text after the `/omnigrex <name>` line of the triggering command, at most 4000 characters | A `github_command` trigger |
+| `review` | The triggering review's body by its reviewer and its inline comments, each with its file and line, at most 16000 characters together | A `github_pull_request_review` trigger |
+
+A literal, `{literal: <text>}`, renders its text as the Definition writes it, 1 to 4000 characters, and takes `prefix` but not `optional`.
+`prefix`, 1 to 4000 characters, renders on its own line before its input and introduces it.
+`optional` defaults to `false`: a required input that a trigger of its Stage cannot supply rejects the Definition with an error that names the input and the trigger, in the binding and in `omnigrex doctor`, while an optional input that the trigger did not supply renders nothing.
+A source appears at most once in a Stage's inputs.
+
+Every text that a person or an agent wrote is reported text: the prompt quotes it as one string, attributed to its author, so it never forms a line of the prompt and is never read as a command.
+A text over its bound is cut from its end, and a line of the prompt says that it was truncated and names the MCP tool that reads the rest: `get_issue` for the body, `list_issue_comments` for comments and a command's text, and `list_pull_request_reviews` or `list_review_threads` for a review.
+Comments of GitHub Apps and bots, Omnigrex's own included, are never inlined.
+A User's comment that starts with `/omnigrex` is inlined like any other User comment, as reported text that is never parsed; an answer is delivered to the Turn only through the [collaboration history](commands.md#agent-collaboration-history), and a trigger command's text through the `comment` input.
+
+Omnigrex reads the Issue with its comments, and the review with its inline comments, when the Turn's prompt is rendered, so the prompt shows them as they are when the Turn starts; a Stage that takes neither reads nothing more.
+The text of a command is stored with the request that the command made, since the webhook carries it, and a literal is part of the Attempt's Definition snapshot.
+A newer queued request of a Stage replaces an older one with its own inputs, and a reactivating trigger gives its new Attempt's Stage the trigger's own inputs.
+`omnigrex:run` restarts the interrupted activation with the inputs that its trigger supplied, such as the command's text, as [Resume and reactivation](#resume-and-reactivation) describes, and a refused Stage with the inputs of the trigger that its budget refused.
+When the restarted activation lacks a required input other than `change_proposal` that the Stage takes, because its trigger did not supply it, such as after the Definition changed the Stage to require the `comment` input, no Turn runs: the Work Item moves to Human Handoff again with a detail that names the input, and a trigger of the Stage that supplies it, such as a command with `reactivates`, can restart the Stage.
+A restarted activation without an open Change Proposal works on none and can open one, as [Resume and reactivation](#resume-and-reactivation) describes, while any other activation that requires `change_proposal` without one hands off with the cause `CHANGE_PROPOSAL_CHANGED`.
+
 ## Workflow triggers
 
 Each Stage lists its `triggers`.
@@ -179,7 +217,7 @@ A `github_label` trigger is edge-triggered: the addition fires it, never the lab
 Omnigrex removes the label when its activation starts or its queued request is dropped or ends with the Attempt, through a Human Handoff or an outcome that ends the Attempt, so the label stays on the Issue while the request waits in the queue, also when GitHub delivers the event again; a request that the budget refuses consumes it at once.
 Its label is never a label that Omnigrex owns or an indicator of its Definition.
 A command name is a lowercase word of letters, digits, and inner hyphens of at most 32 characters, and never `answer`, `amend`, or `steer`, which the [collaboration commands](commands.md#work-item-collaboration-commands) keep.
-The rest of the comment after the command line is free text.
+The rest of the comment after the command line reaches the Stage as its `comment` input.
 A `/omnigrex <name>` command that no Stage subscribes to gets the feedback of an invalid [collaboration command](commands.md#work-item-collaboration-commands).
 Commands on a Pull Request are ignored.
 One occurrence activates at most one Stage, so no two triggers of a Definition name the same label, command, review state, or push target.
@@ -211,7 +249,7 @@ Adding `omnigrex:run` to the Issue of a Work Item in Human Handoff resumes it, w
 The resume starts a new Attempt on the latest default-branch Definition snapshot, with fresh budgets and no `workflow.started`.
 Its first activation restarts the Stage of the activation the handoff interrupted: the one that declared `blocked` or ended without an outcome, even when another request was queued behind it, or else the one running, or else the first queued.
 When a human trigger's budget ran out while another activation was running, the resume restarts that activation, and the refused trigger is not replayed: trigger it again in the new Attempt, whose budgets are fresh.
-When an exhausted budget interrupted nothing, the resume restarts the refused Stage.
+When an exhausted budget interrupted nothing, the resume restarts the refused Stage, and a refused human trigger gives it its own inputs, such as the text of the refused command or the refused review.
 When the handoff interrupted no activation, such as after an effect of the Attempt's ending outcome failed, it restarts the Stage whose effect failed.
 It continues the Agent Session of that Stage's Agent Participant.
 A resumed `github_checks` Stage runs no Turn: it starts a fresh evaluation of the checks of the Change Proposal's current head, and with no open Change Proposal the resume starts nothing and explains why on the Issue.
@@ -247,7 +285,9 @@ The closure ends the Work Item's Workflow, so the binding label of another Workf
 A rebind to another Workflow removes the earlier Workflow's binding label from the Issue, and the new Workflow's Definition projects the states from then on, so none of the earlier Workflow's labels stays.
 Its Stages run in Agent Participants of the new Workflow, one per Agent Profile, with fresh Agent Sessions; the earlier Workflow's Participants are no longer used.
 When retention already collected a Participant's state, the new Attempt runs that Agent Profile as a new Agent Participant with a fresh Agent Session.
-The first Turn of a resume on a new Agent Participant receives the Handoff record of the interrupted Attempt, since its Session holds no memory of it.
+The first Turn of every activation that `omnigrex:run` resumes from Human Handoff receives the Human Handoff's cause and detail, and the comments that GitHub Users wrote on the Issue and on the Change Proposal that the Turn works on after the Work Item moved to Human Handoff: the newest whole comments that fit in 16000 characters, oldest first, each quoted and attributed to its author, without the comments of Apps and bots, Omnigrex's own included.
+A reactivating trigger's Stage, and a restart after a completed Attempt, receive none of them.
+On a new Agent Participant, that Turn's prompt also names the Change Proposal that the interrupted work left, since its Session holds no memory of it.
 
 ## CI gate (`github_checks` Stages)
 

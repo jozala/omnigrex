@@ -94,11 +94,16 @@ type StageKind struct {
 // the action's value, so that the occurrence fires again when it recurs,
 // such as the removal of a label whose addition fired (Q4). Noun names one
 // occurrence of the kind in what the coordinator reports, such as review.
+// Inputs are the provider's input sources that an occurrence of the kind
+// supplies to the Stage it activates, such as the text of a command (Q17):
+// a source that some registered trigger kind supplies is one a Stage may
+// take, and only the triggers of the kinds that supply it provide it.
 type TriggerKind struct {
 	Name                   string
 	Value                  func() map[string]any
 	Human                  bool
 	ProvidesChangeProposal bool
+	Inputs                 []string
 	Validate               func(value string) error
 	Key                    func(value string) string
 	Consume                string
@@ -148,7 +153,7 @@ func RegisterStageKind(kind StageKind) {
 func RegisterTriggerKind(kind TriggerKind) {
 	registerTriggerKind(triggerKind{
 		name: kind.Name, value: kind.Value, human: kind.Human, providesChangeProposal: kind.ProvidesChangeProposal,
-		validate: kind.Validate, key: kind.Key, consume: kind.Consume, noun: kind.Noun,
+		inputs: slices.Clone(kind.Inputs), validate: kind.Validate, key: kind.Key, consume: kind.Consume, noun: kind.Noun,
 	})
 }
 
@@ -262,6 +267,9 @@ type triggerKind struct {
 	// the Change Proposal revision it was made on, so it provides the
 	// change_proposal input at that revision (Q17).
 	providesChangeProposal bool
+	// inputs are the provider's input sources that an occurrence of the
+	// kind supplies (TriggerKind.Inputs).
+	inputs []string
 	// validate applies the kind's semantic rules to a structurally valid
 	// value, or is nil.
 	validate func(value string) error
@@ -340,7 +348,14 @@ func registerStageKind(kind stageKind) {
 	register(stageKinds, kind.name, kind)
 }
 
-func registerTriggerKind(kind triggerKind) { register(triggerKinds, kind.name, kind) }
+func registerTriggerKind(kind triggerKind) {
+	for _, source := range kind.inputs {
+		if !kindName.MatchString(source) || slices.Contains(coreInputSources, source) || source == InputLiteral {
+			panic(fmt.Sprintf("definition: trigger kind %s supplies the input source %q, which is no provider's source name", kind.name, source))
+		}
+	}
+	register(triggerKinds, kind.name, kind)
+}
 
 func registerOutcomeKind(kind outcomeKind) { register(outcomeKinds, kind.name, kind) }
 

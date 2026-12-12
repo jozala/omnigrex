@@ -275,6 +275,9 @@ type Agent struct {
 	// (stopfaults.go).
 	stopsFail    bool
 	stopFailures int
+	// launches counts the workspace preparations of Runtime Process
+	// launches (Launches).
+	launches int
 }
 
 // New returns an agent without scripts.
@@ -331,6 +334,15 @@ func (agent *Agent) Turns() []Turn {
 	agent.mutex.Lock()
 	defer agent.mutex.Unlock()
 	return slices.Clone(agent.turns)
+}
+
+// Launches returns how many Runtime Process launches began, on every
+// runtime of the agent: each prepares the Turn's workspace first, before it
+// builds the process and renders the prompt.
+func (agent *Agent) Launches() int {
+	agent.mutex.Lock()
+	defer agent.mutex.Unlock()
+	return agent.launches
 }
 
 // Checkouts returns the revision that the workspace of every Turn of Turns

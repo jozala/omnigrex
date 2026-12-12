@@ -33,8 +33,9 @@ func (symbols commitSymbols) of(sha string) string {
 	return symbol
 }
 
-// identitySymbols names the review and answer ids of a transcript in order
-// of first appearance, one sequence per kind: review-1, answer-1, and so on.
+// identitySymbols names the review, comment, and answer ids of a transcript
+// in order of first appearance, one sequence per kind: review-1, comment-1,
+// answer-1, and so on.
 type identitySymbols map[InputKind]map[int64]string
 
 func (symbols identitySymbols) of(kind InputKind, id int64) string {
@@ -59,7 +60,7 @@ func symbolNumber(symbol string) int {
 }
 
 // inputKindOrder is the order of kinds in a canonical input list.
-var inputKindOrder = map[InputKind]int{InputIssue: 1, InputPullRequest: 2, InputReview: 3, InputAnswer: 4, InputEvent: 5, InputHandoff: 6}
+var inputKindOrder = map[InputKind]int{InputIssue: 1, InputPullRequest: 2, InputReview: 3, InputComment: 4, InputAnswer: 5, InputEvent: 6, InputHandoff: 7}
 
 // renderInputs renders the canonical symbolized list of inputs, such as
 // [issue #1, pull_request #2 at commit-1, answer-1]. Each reference is
@@ -68,7 +69,7 @@ var inputKindOrder = map[InputKind]int{InputIssue: 1, InputPullRequest: 2, Input
 // of their raw values. An event renders as "event <name> from <Stage>", with
 // " at commit-K" for its revision. The list is canonical: Issues by number,
 // then Pull Requests by number and commit symbol, then reviews, then
-// answers, each by symbol number, then events by name, source Stage, and
+// command comments, then answers, each by symbol number, then events by name, source Stage, and
 // revision, so the order a coordinator lists its inputs in never
 // matters and the rendering never depends on raw SHAs or allocated ids,
 // only on which references are equal.
@@ -91,7 +92,7 @@ func renderInputs(inputs []Input, commits commitSymbols, identities identitySymb
 		case InputPullRequest:
 			commit := commits.of(input.Commit)
 			current.symbol, current.text = symbolNumber(commit), fmt.Sprintf("pull_request #%d at %s", input.Number, commit)
-		case InputReview, InputAnswer:
+		case InputReview, InputComment, InputAnswer:
 			symbol := identities.of(input.Kind, input.ID)
 			current.symbol, current.text = symbolNumber(symbol), symbol
 		case InputEvent:
