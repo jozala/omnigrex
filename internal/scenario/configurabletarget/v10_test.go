@@ -896,8 +896,10 @@ func wantSkipped(t *testing.T, run *scenario.Run, item repository.WorkItem) {
 		t.Fatalf("Attempts = %s, want the one Attempt COMPLETED without a Human Handoff", described(item.Attempts))
 	}
 	_, skipped := effectOf(t, item, "github_label_add", cpReadyLabel)
-	if skipped.State != repository.EffectSkipped || skipped.Tries > 1 || skipped.IgnoreFailure {
-		t.Errorf("effect %+v, want it SKIPPED after at most its one try, though it may not fail", skipped)
+	// Fix round 1 (integrity nit 5): a SKIPPED effect never acts, so it
+	// has no try.
+	if skipped.State != repository.EffectSkipped || skipped.Tries != 0 || skipped.IgnoreFailure {
+		t.Errorf("effect %+v, want it SKIPPED without a try, though it may not fail", skipped)
 	}
 	if on, reference := effectTarget(t, skipped); !on || len(reference) != 0 {
 		t.Errorf("effect target (%t, %s), want the Change Proposal, which the Work Item did not have", on, reference)
