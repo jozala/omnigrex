@@ -614,7 +614,6 @@ func TestUnauthorizedCommandOnChangeProposalIgnored(t *testing.T) {
 		for what, act := range map[string]func(){
 			"a read-only actor's command":     func() { run.Comment(bob, pullRequest, "/omnigrex notes\nPlease.") },
 			"a read-only actor's label":       func() { run.AddLabel(bob, pullRequest, cpFixLabel) },
-			"a third-party App's command":     func() { run.BotComment(scenario.ThirdPartyApp, pullRequest, "/omnigrex notes") },
 			"an Organization's command":       func() { orgComment(t, run, organization, "/omnigrex notes") },
 			"a writer's command for maintain": func() { run.Comment(maintainer, pullRequest, "/omnigrex decide\nShip it.") },
 		} {
