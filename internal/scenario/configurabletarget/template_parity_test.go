@@ -15,7 +15,8 @@ package configurabletarget_test
 // Its one substitution is the ci Stage's deadline: the template ships the
 // two-hour default of decision 0068, and the suite replays it at the
 // baseline fixture's CIDeadline, the deadline the legacy goldens were
-// recorded with (templateAtFixtureDeadline). Its Agent Profiles developer and reviewer are the scripted
+// recorded with (templateAtFixtureDeadline).
+// Its Agent Profiles developer and reviewer are the scripted
 // scenario Profiles of the same names. The deployment configures the legacy
 // infrastructure retry limit, one retry (DIVERGENCES entry 13).
 //
