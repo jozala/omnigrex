@@ -313,6 +313,10 @@ const (
 	maxNote       = 4000
 	maxReview     = 16000
 	reviewOverall = 18000
+	// resumeFiller is the filler of the over-bound comments since a Human
+	// Handoff, and maxResumeComments their bound, MaxResumeComments.
+	resumeFiller      = "ю"
+	maxResumeComments = 16000
 )
 
 // wantAtMost checks that the prompt holds at most bound characters of the
@@ -361,6 +365,7 @@ func TestIssueBodyAndCommentsInlinedBounded(t *testing.T) {
 			wantAbsent(t, "the comments of Apps", prompt, appComment, ownComment)
 			wantNoTruncation(t, "the Issue within its bounds", prompt, "get_issue", "list_issue_comments")
 			wantNoLine(t, "the Issue body", prompt, injectedOutcome)
+			wantNoClaimOfNoUserComments(t, "the issue input", prompt)
 		})
 	})
 	t.Run("over the bounds", func(t *testing.T) {
@@ -784,50 +789,175 @@ func TestResumedActivationReceivesHandoffAndComments(t *testing.T) {
 		byDeveloperApp = "Omnigrex Developer note after the Human Handoff."
 		byReviewerApp  = "Omnigrex Reviewer note after the Human Handoff."
 	)
-	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := v5Run(t, target, v9Resumable)
-		run.Script(baseline.Developer,
-			scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting requested in the Issue."),
-			meanwhile(run, func() { run.Comment(maintainer, issue, before) }),
-			scriptedagent.Finish(baseline.OutcomeBlocked, blockedReason))
-		run.AddLabel(maintainer, issue, bindingLabelX)
-		run.Step()
-		wantHandoff(t, mustRead(t, read), handoffBlocked)
+	t.Run("within the bound", func(t *testing.T) {
+		onReadableTargets(t, func(t *testing.T, target readableTarget) {
+			run, maintainer, issue, read := v5Run(t, target, v9Resumable)
+			run.Script(baseline.Developer,
+				scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting requested in the Issue."),
+				meanwhile(run, func() { run.Comment(maintainer, issue, before) }),
+				scriptedagent.Finish(baseline.OutcomeBlocked, blockedReason))
+			run.AddLabel(maintainer, issue, bindingLabelX)
+			run.Step()
+			wantHandoff(t, mustRead(t, read), handoffBlocked)
 
-		run.AdvanceClock(time.Minute)
-		run.Comment(maintainer, issue, onIssue)
-		run.Comment(maintainer, pullRequest, onChange)
-		run.Comment(run.User("bob", fakegithub.Read), pullRequest, byBob)
-		run.BotComment(scenario.ThirdPartyApp, issue, byApp)
-		run.BotComment(scenario.DeveloperApp, issue, byDeveloperApp)
-		run.BotComment(scenario.ReviewerApp, pullRequest, byReviewerApp)
-		scriptPublication(run, "Wrote the greeting in English.")
-		run.AddLabel(maintainer, issue, legacyStartLabel)
-		run.Step()
-		settle(run)
+			run.AdvanceClock(time.Minute)
+			run.Comment(maintainer, issue, onIssue)
+			run.Comment(maintainer, pullRequest, onChange)
+			run.Comment(run.User("bob", fakegithub.Read), pullRequest, byBob)
+			run.BotComment(scenario.ThirdPartyApp, issue, byApp)
+			run.BotComment(scenario.DeveloperApp, issue, byDeveloperApp)
+			run.BotComment(scenario.ReviewerApp, pullRequest, byReviewerApp)
+			scriptPublication(run, "Wrote the greeting in English.")
+			run.AddLabel(maintainer, issue, legacyStartLabel)
+			run.Step()
+			settle(run)
 
-		item := mustRead(t, read)
-		if len(item.Attempts) != 2 || item.Attempts[1].State != repository.AttemptCompleted {
-			t.Fatalf("Attempts = %+v, want the resumed Attempt COMPLETED", item.Attempts)
-		}
-		if interrupted, resumed := item.Attempts[0].Activations[0], item.Attempts[1].Activations[0]; resumed.Participant != interrupted.Participant {
-			t.Fatalf("resumed activation %+v, want it on the interrupted activation's Participant %s", resumed, interrupted.Participant)
-		}
-		prompt := onlyPrompt(t, profilePrompts(run, baseline.Developer), 1, "Developer")
-		if !strings.Contains(prompt, "Human Handoff") || !strings.Contains(prompt, blockedReason) {
-			t.Errorf("the resumed prompt lacks the Human Handoff with its detail %q:\n%s", blockedReason, prompt)
-		}
-		wantAttributed(t, "the Issue comment after the Human Handoff", prompt, onIssue, baseline.Maintainer)
-		wantAttributed(t, "the Change Proposal comment after the Human Handoff", prompt, onChange, baseline.Maintainer)
-		wantAttributed(t, "bob's Change Proposal comment after the Human Handoff", prompt, byBob, "bob")
-		if lines := strings.Split(prompt, "\n"); slices.ContainsFunc(lines, func(line string) bool {
-			return strings.Contains(line, reported(byBob)) && strings.Contains(line, baseline.Maintainer)
-		}) {
-			t.Errorf("the resume context attributes bob's comment to %s:\n%s", baseline.Maintainer, prompt)
-		}
-		// The Human Handoff comment of on_handoff is Omnigrex's own, written
-		// after the Human Handoff.
-		wantAbsent(t, "the resume context", prompt, before, byApp, byDeveloperApp, byReviewerApp, "A human needs to take over.")
+			item := mustRead(t, read)
+			if len(item.Attempts) != 2 || item.Attempts[1].State != repository.AttemptCompleted {
+				t.Fatalf("Attempts = %+v, want the resumed Attempt COMPLETED", item.Attempts)
+			}
+			if interrupted, resumed := item.Attempts[0].Activations[0], item.Attempts[1].Activations[0]; resumed.Participant != interrupted.Participant {
+				t.Fatalf("resumed activation %+v, want it on the interrupted activation's Participant %s", resumed, interrupted.Participant)
+			}
+			prompt := onlyPrompt(t, profilePrompts(run, baseline.Developer), 1, "Developer")
+			if !strings.Contains(prompt, "Human Handoff") || !strings.Contains(prompt, blockedReason) {
+				t.Errorf("the resumed prompt lacks the Human Handoff with its detail %q:\n%s", blockedReason, prompt)
+			}
+			wantAttributed(t, "the Issue comment after the Human Handoff", prompt, onIssue, baseline.Maintainer)
+			wantAttributed(t, "the Change Proposal comment after the Human Handoff", prompt, onChange, baseline.Maintainer)
+			wantAttributed(t, "bob's Change Proposal comment after the Human Handoff", prompt, byBob, "bob")
+			if lines := strings.Split(prompt, "\n"); slices.ContainsFunc(lines, func(line string) bool {
+				return strings.Contains(line, reported(byBob)) && strings.Contains(line, baseline.Maintainer)
+			}) {
+				t.Errorf("the resume context attributes bob's comment to %s:\n%s", baseline.Maintainer, prompt)
+			}
+			// The Human Handoff comment of on_handoff is Omnigrex's own, written
+			// after the Human Handoff.
+			wantAbsent(t, "the resume context", prompt, before, byApp, byDeveloperApp, byReviewerApp, "A human needs to take over.")
+			wantNoClaimOfNoUserComments(t, "the resume context", prompt)
+		})
+	})
+	// The integrity review of fix round 1 found the bound of the resume
+	// context untested: Users' comments since the Human Handoff are bounded
+	// to MaxResumeComments (16000) characters, keeping the newest whole
+	// comments in chronological order, as the issue input's comments are.
+	t.Run("over the bound", func(t *testing.T) {
+		onReadableTargets(t, func(t *testing.T, target readableTarget) {
+			run, maintainer, issue, read := v5Run(t, target, v9Resumable)
+			run.Script(baseline.Developer,
+				scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting requested in the Issue."),
+				scriptedagent.Finish(baseline.OutcomeBlocked, blockedReason))
+			run.AddLabel(maintainer, issue, bindingLabelX)
+			run.Step()
+			wantHandoff(t, mustRead(t, read), handoffBlocked)
+
+			run.AdvanceClock(time.Minute)
+			// Four comments of 5000 characters: the newest three fit in
+			// 16000 characters, the oldest does not.
+			var comments []string
+			for _, name := range []string{"R1", "R2", "R3", "R4"} {
+				comment := sizedWith(name+"-START ", " "+name+"-END", resumeFiller, 5000)
+				comments = append(comments, comment)
+				run.Comment(maintainer, issue, comment)
+			}
+			scriptPublication(run, "Wrote the greeting in English.")
+			run.AddLabel(maintainer, issue, legacyStartLabel)
+			run.Step()
+			settle(run)
+
+			if item := mustRead(t, read); len(item.Attempts) != 2 || item.Attempts[1].State != repository.AttemptCompleted {
+				t.Fatalf("Attempts = %+v, want the resumed Attempt COMPLETED", item.Attempts)
+			}
+			prompt := onlyPrompt(t, profilePrompts(run, baseline.Developer), 1, "Developer")
+			if !strings.Contains(prompt, blockedReason) {
+				t.Errorf("the resumed prompt lacks the Human Handoff detail %q:\n%s", blockedReason, prompt)
+			}
+			for _, comment := range comments[1:] {
+				wantAttributed(t, "a newest comment since the Human Handoff", prompt, comment, baseline.Maintainer)
+			}
+			wantInOrder(t, "the newest comments since the Human Handoff", prompt, reported(comments[1]), reported(comments[2]), reported(comments[3]))
+			wantAbsent(t, "the oldest comment since the Human Handoff", prompt, "R1-START", "R1-END")
+			wantAtMost(t, "the comments since the Human Handoff", prompt, resumeFiller, maxResumeComments)
+			wantTruncation(t, "the comments since the Human Handoff", prompt, "list_issue_comments")
+		})
+	})
+}
+
+// wantNoClaimOfNoUserComments checks that the prompt never says that no
+// User commented: the tests that call it have Users' comments to inline.
+func wantNoClaimOfNoUserComments(t *testing.T, what, prompt string) {
+	t.Helper()
+	if claim := regexp.MustCompile(`(?i)no comments by Users|No User commented`).FindString(prompt); claim != "" {
+		t.Errorf("%s: the prompt says %q, though a User commented:\n%s", what, claim, prompt)
+	}
+}
+
+// Fix round 1 (orchestrator decision of 2026-12-12; Q17, L5): a User's
+// comment that starts with /omnigrex is a User comment like any other: the
+// issue input and the resume context inline it as reported text, attributed
+// to its author, and never parse it.
+func TestCommandCommentsAreInlinedAsUserComments(t *testing.T) {
+	// Scenario A of the correctness review: development asks a question,
+	// the maintainer answers it on the Issue, and the review Stage, which
+	// takes the issue input, sees the answer as the maintainer's comment.
+	t.Run("an answer reaches the review Stage's issue input", func(t *testing.T) {
+		onTargets(t, func(t *testing.T, target newTarget) {
+			run, maintainer, issue := v6Run(t, target, clarifyingChain)
+			scriptApproval(run)
+			run.AddLabel(maintainer, issue, bindingLabelX)
+			run.Step()
+			run.Comment(maintainer, issue, baseline.Answer)
+			run.Step()
+			settle(run)
+
+			if stages := admittedStages(run); !slices.Equal(stages, []string{"development", "development", "review"}) {
+				t.Fatalf("admitted Stages = %q, want development, development with the answer, and review", stages)
+			}
+			prompt := onlyPrompt(t, profilePrompts(run, baseline.Reviewer), 0, "Reviewer")
+			wantAttributed(t, "the answer on the Issue", prompt, baseline.Answer, baseline.Maintainer)
+			wantNoLine(t, "the answer on the Issue", prompt, "/omnigrex answer R1")
+			wantNoClaimOfNoUserComments(t, "the review Stage's issue input", prompt)
+		})
+	})
+	// Scenario B: during Human Handoff the maintainer writes commands that
+	// Omnigrex does not act on, one on the Pull Request, where commands are
+	// ignored, and one that names no Stage of the Workflow, then resumes:
+	// the resumed Turn's resume context holds both, as the maintainer's.
+	t.Run("commands since the Human Handoff reach the resume context", func(t *testing.T) {
+		const (
+			onChange = "/omnigrex fix\nUse approach B."
+			onIssue  = "/omnigrex polish\nKeep the greeting short."
+		)
+		onReadableTargets(t, func(t *testing.T, target readableTarget) {
+			run, maintainer, issue, read := v5Run(t, target, v9Resumable)
+			run.Script(baseline.Developer,
+				scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting requested in the Issue."),
+				scriptedagent.Finish(baseline.OutcomeBlocked, blockedReason))
+			run.AddLabel(maintainer, issue, bindingLabelX)
+			run.Step()
+			wantHandoff(t, mustRead(t, read), handoffBlocked)
+
+			run.AdvanceClock(time.Minute)
+			run.Comment(maintainer, pullRequest, onChange)
+			run.Comment(maintainer, issue, onIssue)
+			run.Step()
+			settle(run)
+			scriptPublication(run, "Wrote the greeting with approach B.")
+			run.AddLabel(maintainer, issue, legacyStartLabel)
+			run.Step()
+			settle(run)
+
+			if item := mustRead(t, read); len(item.Attempts) != 2 || item.Attempts[1].State != repository.AttemptCompleted {
+				t.Fatalf("Attempts = %+v, want the resumed Attempt COMPLETED", item.Attempts)
+			}
+			prompt := onlyPrompt(t, profilePrompts(run, baseline.Developer), 1, "Developer")
+			wantAttributed(t, "the command on the Pull Request since the Human Handoff", prompt, onChange, baseline.Maintainer)
+			wantAttributed(t, "the command on the Issue since the Human Handoff", prompt, onIssue, baseline.Maintainer)
+			for _, line := range []string{"/omnigrex fix", "/omnigrex polish"} {
+				wantNoLine(t, "the commands since the Human Handoff", prompt, line)
+			}
+			wantNoClaimOfNoUserComments(t, "the resume context", prompt)
+		})
 	})
 }
 

@@ -28,6 +28,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -270,6 +271,13 @@ const earlierAnswer = "Use English for the greeting of Attempt 1."
 // the Turn then ends without an outcome (NO_OUTCOME). omnigrex:run resumes
 // development in Attempt 2 in the same Participant: its Turn gets neither
 // the answer nor a pointer to it.
+//
+// V9 fix round 1 (orchestrator decision of 2026-12-12) scopes P6 to the
+// delivery of clarification input: Attempt 2's Turn takes no answer and its
+// prompt delivers no human input. The answer is also a User comment on the
+// Issue, which the issue input of development inlines like every User
+// comment (Q17, L5): the answer's text may appear in the prompt only as
+// that comment, reported and attributed to its author.
 func TestARetiredRoundsUndeliveredAnswerNeverReachesTheNextAttempt(t *testing.T) {
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, clarifyingWorkflow)
@@ -311,8 +319,16 @@ func TestARetiredRoundsUndeliveredAnswerNeverReachesTheNextAttempt(t *testing.T)
 		if len(turns) < 2 {
 			t.Fatalf("agent Turns = %d, want Attempt 1's and Attempt 2's", len(turns))
 		}
-		if prompt := turns[1].Prompt; strings.Contains(prompt, earlierAnswer) || promptedInput.MatchString(prompt) {
-			t.Errorf("Attempt 2's prompt delivers Attempt 1's answer:\n%s", prompt)
+		prompt := turns[1].Prompt
+		if promptedInput.MatchString(prompt) {
+			t.Errorf("Attempt 2's prompt delivers Attempt 1's answer as human input:\n%s", prompt)
+		}
+		answerComment := "/omnigrex answer R1\n" + earlierAnswer
+		if strings.Contains(strings.ReplaceAll(prompt, strconv.Quote(answerComment), ""), earlierAnswer) {
+			t.Errorf("Attempt 2's prompt holds Attempt 1's answer other than as the reported Issue comment %s:\n%s", strconv.Quote(answerComment), prompt)
+		}
+		if strings.Contains(prompt, strconv.Quote(answerComment)) {
+			wantAttributed(t, "the answer as an Issue comment", prompt, answerComment, baseline.Maintainer)
 		}
 		// A delivered answer would wait for its assessment before the
 		// outcome, so Attempt 2 completes only without it.
