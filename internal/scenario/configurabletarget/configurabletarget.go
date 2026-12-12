@@ -27,7 +27,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -355,10 +354,15 @@ func (target *target) Bind(claimed memory.Execution) (turnexecution.TurnApplicat
 // Admission describes an accepted Turn request: the Stage's Agent Profile
 // and its Role, with the Profile content hash the request records as
 // profile_sha256, the Stage, and the Stage's inputs in their Definition order:
-// the Issue, the Change Proposal at the head the Turn works on, and the
-// triggering event with its source Stage and revision, except the Change
-// Proposal of a resumed Turn that works on none; then the answers that
-// a continued Turn's request delivers, by the answering Issue comment.
+// the Issue, the Change Proposal at the head the Turn works on, the
+// triggering event with its source Stage and revision, the triggering
+// review, and the triggering command's comment, except the Change Proposal
+// of a resumed Turn that works on none and an optional input that the
+// trigger did not supply; a literal input is the Definition's text, which
+// references nothing. A Turn resumed on a new Participant identity then
+// receives the Change Proposal and the Human Handoff record; then the
+// answers that a continued Turn's request delivers, by the answering Issue
+// comment.
 func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.Admission, error) {
 	turn, err := coordinator.DecodeTurn(request.Intent)
 	if err != nil {
@@ -377,6 +381,10 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 	if err != nil {
 		return scenario.Admission{}, err
 	}
+	trigger, err := githubprovider.DecodeTriggerInput(turn.TriggerInput)
+	if err != nil {
+		return scenario.Admission{}, err
+	}
 	// The Change Proposal's Pull Request, from the GitHub provider's
 	// reference that the Turn intent carries.
 	var pullRequest githubprovider.PullRequest
@@ -385,27 +393,40 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 			return scenario.Admission{}, err
 		}
 	}
+	takesChangeProposal := false
 	for _, input := range turn.Inputs {
 		switch {
-		case input == definition.InputIssue:
+		case input.Source == definition.InputIssue:
 			admission.Inputs = append(admission.Inputs, scenario.IssueInput(int(subject.Issue.Number)))
-		case input == definition.InputChangeProposal && turn.ChangeProposal != nil:
+		case input.Source == definition.InputChangeProposal && turn.ChangeProposal != nil:
+			takesChangeProposal = true
 			admission.Inputs = append(admission.Inputs, scenario.PullRequestInput(int(pullRequest.Number), turn.ChangeProposal.Head))
-		case input == definition.InputEvent && turn.Event != nil:
+		case input.Source == definition.InputEvent && turn.Event != nil:
 			admission.Inputs = append(admission.Inputs, scenario.EventInput(turn.Event.Name, turn.Event.SourceStage, turn.Event.Revision))
-		case input == definition.InputChangeProposal:
+		case input.Source == githubprovider.InputReview && trigger.Review != nil:
+			admission.Inputs = append(admission.Inputs, scenario.ReviewInput(trigger.Review.ID))
+		case input.Source == githubprovider.InputComment && trigger.Command != nil:
+			admission.Inputs = append(admission.Inputs, scenario.CommentInput(trigger.Command.Comment))
+		case input.Source == definition.InputLiteral:
+		case input.Source == definition.InputChangeProposal:
 			// The coordinator submits a Turn without its Change Proposal
 			// input only for a resume of a Work Item with no open Change
 			// Proposal, which works on none (V5 r2 E5).
+			takesChangeProposal = true
+		case input.Optional || turn.Handoff != nil:
+			// An optional input that the trigger did not supply, or one
+			// that a resume restarts the Stage without.
 		default:
-			return scenario.Admission{}, fmt.Errorf("the Turn request has no input %s", input)
+			return scenario.Admission{}, fmt.Errorf("the Turn request has no input %s", input.Source)
 		}
 	}
 	// A Turn resumed on a new Participant identity receives the Change
 	// Proposal and the Human Handoff record of the interrupted Attempt
-	// (decision 8 of the V5 tests).
-	if turn.Handoff != nil {
-		if turn.ChangeProposal != nil && !slices.Contains(turn.Inputs, definition.InputChangeProposal) {
+	// (decision 8 of the V5 tests); one on its earlier Participant
+	// receives the Human Handoff in its prompt, with what Users wrote
+	// since (LL5), but no further reference.
+	if turn.Handoff != nil && turn.Handoff.NewSession {
+		if turn.ChangeProposal != nil && !takesChangeProposal {
 			admission.Inputs = append(admission.Inputs, scenario.PullRequestInput(int(pullRequest.Number), turn.ChangeProposal.Head))
 		}
 		admission.Inputs = append(admission.Inputs, scenario.HandoffInput(turn.Handoff.Attempt))

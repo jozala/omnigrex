@@ -543,6 +543,62 @@ func TestAPIClientGetsPullRequestAndListsReviewsAcrossAllPages(t *testing.T) {
 	}
 }
 
+// Phase-two V9 (Q17): the review input reads the triggering review and its
+// inline comments, each validated against the request.
+func TestAPIClientGetsPullRequestReviewAndListsItsComments(t *testing.T) {
+	const headSHA = "0123456789abcdef0123456789abcdef01234567"
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/repos/acme/widgets/pulls/23/reviews/302":
+			_, _ = fmt.Fprintf(writer, `{"id":302,"node_id":"PRR_302","user":{"id":9,"login":"reviewer","type":"User"},"body":"Please revise","state":"CHANGES_REQUESTED","html_url":"https://github.test/acme/widgets/pull/23#pullrequestreview-302","pull_request_url":"https://api.github.test/repos/acme/widgets/pulls/23","submitted_at":"2026-09-03T11:00:00Z","commit_id":%q}`, headSHA)
+		case "/repos/acme/widgets/pulls/23/reviews/302/comments":
+			if request.URL.Query().Get("per_page") != "100" {
+				t.Errorf("per_page = %q", request.URL.Query().Get("per_page"))
+			}
+			if request.URL.Query().Get("page") == "2" {
+				_, _ = fmt.Fprint(writer, `[{"id":42,"node_id":"PRRC_42","pull_request_review_id":302,"body":"And here.","path":"b.go","line":3,"pull_request_url":"https://api.github.test/repos/acme/widgets/pulls/23","user":{"id":9,"login":"reviewer"}}]`)
+				return
+			}
+			writer.Header().Set("Link", fmt.Sprintf(`<%s/repos/acme/widgets/pulls/23/reviews/302/comments?per_page=100&page=2>; rel="next"`, server.URL))
+			_, _ = fmt.Fprint(writer, `[{"id":41,"node_id":"PRRC_41","pull_request_review_id":302,"body":"Rename this.","path":"a.go","line":7,"pull_request_url":"https://api.github.test/repos/acme/widgets/pulls/23","user":{"id":9,"login":"reviewer"}}]`)
+		case "/repos/acme/widgets/pulls/23/reviews/303/comments":
+			_, _ = fmt.Fprint(writer, `[{"id":43,"node_id":"PRRC_43","pull_request_review_id":302,"body":"Another review's.","path":"a.go","pull_request_url":"https://api.github.test/repos/acme/widgets/pulls/23","user":{"id":9,"login":"reviewer"}}]`)
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+	client, err := githubapi.NewAPIClient(server.Client(), server.URL)
+	if err != nil {
+		t.Fatalf("NewAPIClient() error = %v", err)
+	}
+
+	review, err := client.GetPullRequestReview(context.Background(), "installation-token", "acme", "widgets", 23, 302)
+	if err != nil {
+		t.Fatalf("GetPullRequestReview() error = %v", err)
+	}
+	if review.ID != 302 || review.User.Login != "reviewer" || review.User.Type != "User" || review.Body != "Please revise" || review.CommitID != headSHA {
+		t.Errorf("GetPullRequestReview() = %#v", review)
+	}
+	comments, err := client.ListPullRequestReviewComments(context.Background(), "installation-token", "acme", "widgets", 23, 302)
+	if err != nil {
+		t.Fatalf("ListPullRequestReviewComments() error = %v", err)
+	}
+	if len(comments) != 2 || comments[0].Path != "a.go" || *comments[0].Line != 7 || comments[1].Body != "And here." {
+		t.Errorf("ListPullRequestReviewComments() = %#v", comments)
+	}
+	if _, err := client.ListPullRequestReviewComments(context.Background(), "installation-token", "acme", "widgets", 23, 303); !errors.Is(err, githubapi.ErrInvalidAPIResponse) {
+		t.Errorf("ListPullRequestReviewComments() of a comment of another review error = %v, want ErrInvalidAPIResponse", err)
+	}
+	if _, err := client.GetPullRequestReview(context.Background(), "installation-token", "acme", "widgets", 23, 404); err == nil {
+		t.Error("GetPullRequestReview() of a missing review succeeded")
+	}
+	if _, err := client.GetPullRequestReview(context.Background(), "installation-token", "acme", "widgets", 23, 0); err == nil {
+		t.Error("GetPullRequestReview() of review 0 succeeded")
+	}
+}
+
 func TestAPIClientListsAllPullRequestsForExactHeadAcrossAllPages(t *testing.T) {
 	const (
 		firstHeadSHA  = "0123456789abcdef0123456789abcdef01234567"

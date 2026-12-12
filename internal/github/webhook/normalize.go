@@ -72,9 +72,13 @@ type NormalizedEvent struct {
 }
 
 // Command is a trigger command; the author of the comment that carries it
-// is the event's Sender.
+// is the event's Sender. Comment is the comment's ID, and Text the rest of
+// the comment after the command line, which reaches the activated Stage as
+// its comment input (Q17), never as a command (Q18).
 type Command struct {
-	Name string `json:"name"`
+	Name    string `json:"name"`
+	Comment int64  `json:"comment"`
+	Text    string `json:"text,omitempty"`
 }
 
 // Push is the branch a push updated, with its new head.
@@ -289,7 +293,7 @@ func Normalize(delivery Delivery) (Normalization, error) {
 		}
 		// The comment's author is the actor of its command.
 		payload.Sender = payload.Comment.User
-		command = &Command{Name: name}
+		command = &Command{Name: name, Comment: payload.Comment.ID, Text: afterCommandLine(payload.Comment.Body)}
 	case "push":
 		if payload.Ref == nil || strings.TrimSpace(*payload.Ref) == "" {
 			return Normalization{}, malformed("push has no ref")

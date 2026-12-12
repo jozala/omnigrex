@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -253,7 +254,7 @@ func (engine *engine) emit(source, sourceStage, list string, position int, name,
 	if stage, subscribed := engine.definition.Activated(name); subscribed {
 		if attempt.State != repository.AttemptActive || engine.completing {
 			event.Refusal = repository.RefusalAttemptCompleted
-		} else if id, admitted := engine.request(stage, name, revision, ""); admitted {
+		} else if id, admitted := engine.request(stage, name, revision, "", nil); admitted {
 			event.Activation = id
 		} else {
 			event.Refusal = repository.RefusalBudgetExhausted
@@ -281,13 +282,13 @@ func (engine *engine) budgetUsed(stage string) int {
 }
 
 // request queues a request of stage by trigger, with the revision the
-// trigger carried and the human trigger occurrence that made it, if any
-// (Q15): it supersedes the queued requests of the same Stage, which end
+// trigger carried and the human trigger occurrence that made it, with what
+// it supplies to the Stage's inputs, if any (Q15, Q17): it supersedes the queued requests of the same Stage, which end
 // dropped without having run and so use no budget, and then, unless the
 // Stage used up its activation budget in the Attempt (Q11), appends a
 // pending activation at the end of the queue and returns its ID. A refused
 // request appends nothing.
-func (engine *engine) request(stage definition.Stage, trigger, revision, occurrence string) (string, bool) {
+func (engine *engine) request(stage definition.Stage, trigger, revision, occurrence string, input json.RawMessage) (string, bool) {
 	attempt := engine.current()
 	for index := range attempt.Activations {
 		if activation := &attempt.Activations[index]; activation.State == repository.ActivationPending && activation.Stage == stage.Name() {
@@ -300,7 +301,7 @@ func (engine *engine) request(stage definition.Stage, trigger, revision, occurre
 	}
 	id := engine.activate(stage, trigger, revision)
 	activation := &attempt.Activations[len(attempt.Activations)-1]
-	activation.Revision, activation.Occurrence = revision, occurrence
+	activation.Revision, activation.Occurrence, activation.TriggerInput = revision, occurrence, bytes.Clone(input)
 	return id, true
 }
 
@@ -516,6 +517,10 @@ func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition
 			handoff.Interrupted = attempt.Activations[index].ID
 		}
 	}
+	// What Users write from now on reaches the Turn that omnigrex:run
+	// resumes (LL5); the time is stored to the microsecond, as the store
+	// keeps it.
+	handoff.At = engine.now.UTC().Truncate(time.Microsecond)
 	attempt.State, attempt.Handoff = repository.AttemptHumanHandoff, &handoff
 	var stopping, queued []repository.Activation
 	for position := range attempt.Activations {
@@ -695,22 +700,22 @@ func triggeringEvent(item repository.WorkItem, activation string) (repository.Ev
 }
 
 // resumedHandoff returns the Handoff of the Attempt before attempt when
-// activation is the first of attempt, which a resume started, and its
-// Participant ran no activation of an earlier Attempt: a new identity whose
-// fresh Agent Session holds none of the interrupted work (decision 8 of the
-// V5 tests).
-func resumedHandoff(item repository.WorkItem, attempt repository.Attempt, activation repository.Activation) (repository.Handoff, bool) {
+// activation is the first of attempt, which a resume started from Human
+// Handoff (LL5), and reports whether its Participant ran no activation of
+// an earlier Attempt: a new identity whose fresh Agent Session holds none
+// of the interrupted work (decision 8 of the V5 tests).
+func resumedHandoff(item repository.WorkItem, attempt repository.Attempt, activation repository.Activation) (handoff repository.Handoff, newSession, resumed bool) {
 	if attempt.Number < 2 || attempt.Activations[0].ID != activation.ID || activation.Trigger != triggerResume {
-		return repository.Handoff{}, false
+		return repository.Handoff{}, false, false
 	}
 	previous := item.Attempts[attempt.Number-2]
 	if previous.Handoff == nil {
-		return repository.Handoff{}, false
+		return repository.Handoff{}, false, false
 	}
 	for _, earlier := range item.Attempts[:attempt.Number-1] {
 		if slices.ContainsFunc(earlier.Activations, func(candidate repository.Activation) bool { return candidate.Participant == activation.Participant }) {
-			return repository.Handoff{}, false
+			return *previous.Handoff, false, true
 		}
 	}
-	return *previous.Handoff, true
+	return *previous.Handoff, true, true
 }

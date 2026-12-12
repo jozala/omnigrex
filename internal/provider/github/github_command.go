@@ -11,6 +11,11 @@ import (
 // nonblank line is exactly "/omnigrex <name>" (plan section 3.5).
 const TriggerCommand = "github_command"
 
+// InputComment is the input source of the text that follows the
+// "/omnigrex <name>" line of the triggering command, which only a
+// github_command trigger supplies (Q17).
+const InputComment = "comment"
+
 // The command name follows webhook.ValidTriggerCommand: the schema checks
 // its form, and Parse that it is no clarification command of decision
 // 0062, which the collaboration handler keeps.
@@ -23,7 +28,8 @@ func init() {
 				"type":        "string", "pattern": webhook.TriggerCommandPattern, "maxLength": webhook.MaxTriggerCommandLength,
 			}
 		},
-		Human: true,
+		Human:  true,
+		Inputs: []string{InputComment},
 		Validate: func(value string) error {
 			if webhook.CollaborationCommand(value) {
 				return fmt.Errorf("the command %s is a collaboration command", value)

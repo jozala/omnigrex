@@ -181,12 +181,22 @@ func (intake *Intake) humanTrigger(ctx context.Context, event webhook.Normalized
 		}
 	case event.EventName == "issue_comment" && event.Command != nil:
 		trigger.Kind, trigger.Value, byIssue = TriggerCommand, event.Command.Name, true
+		input, err := commandInput(*event.Command, actor.Login)
+		if err != nil {
+			return integration.Trigger{}, false, err
+		}
+		trigger.Input = input
 	case event.EventName == "pull_request_review" && event.Review != nil && event.PullRequest != nil:
 		if event.Review.State != ReviewStateApproved && event.Review.State != ReviewStateChangesRequested {
 			return integration.Trigger{}, false, nil
 		}
 		trigger.Kind, trigger.Value, trigger.Revision = TriggerReview, event.Review.State, event.Review.CommitID
 		proposal = &ChangeProposalReference{Repository: repository, ID: event.PullRequest.ID, Number: event.PullRequest.Number, HeadRef: event.PullRequest.HeadRef}
+		input, err := reviewInput(*event.Review, event.PullRequest.Number)
+		if err != nil {
+			return integration.Trigger{}, false, err
+		}
+		trigger.Input = input
 		actor = webhook.Actor{}
 		if event.Review.User != nil {
 			actor = *event.Review.User

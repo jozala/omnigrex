@@ -1,6 +1,7 @@
 package definition
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,6 +55,7 @@ func buildSchema() map[string]any {
 		}, "kind"),
 		"action": actionSchema(),
 	}
+	maps.Copy(definitions, inputDefinitions())
 	// Without a registered indicator kind no indicator can be declared, so
 	// the schema has no indicator members, rather than an empty oneOf.
 	indicators := len(Registered().Indicators) != 0
@@ -141,7 +143,13 @@ func stringsAsAny(values []string) []any {
 // uses and fails on any other, so the validator never skips part of the
 // schema.
 func evaluate(root, schema map[string]any, value any, at string) error {
-	for _, keyword := range slices.Sorted(maps.Keys(schema)) {
+	// The alternatives of a schema that also declares members are evaluated
+	// after its members, so an unknown or invalid member is named rather
+	// than the alternatives it fails, such as an unknown input source.
+	keywords := slices.SortedFunc(maps.Keys(schema), func(left, right string) int {
+		return cmp.Or(cmp.Compare(boolRank(left == "oneOf"), boolRank(right == "oneOf")), strings.Compare(left, right))
+	})
+	for _, keyword := range keywords {
 		if err := evaluateKeyword(root, schema, keyword, value, at); err != nil {
 			return err
 		}
@@ -178,30 +186,39 @@ func evaluateKeyword(root, schema map[string]any, keyword string, value any, at 
 		}
 	case "enum":
 		if !slices.ContainsFunc(schema["enum"].([]any), func(member any) bool { return sameJSON(member, value) }) {
-			return violated(at, "must be one of %v", schema["enum"])
+			return violated(at, "%s must be one of %v", canonicalValue(value), schema["enum"])
 		}
 	case "oneOf":
 		alternatives := schema["oneOf"].([]any)
 		matched := 0
 		var closest error
-		closestAgreement := 0
-		var types []string
+		closestAgreement, closestRecognized := 0, 0
+		var types, matching []string
 		for _, alternative := range alternatives {
 			resolved := resolve(root, alternative.(map[string]any))
 			err := evaluate(root, resolved, value, at)
 			if err == nil {
 				matched++
+				if required, named := resolved["required"].([]any); named {
+					for _, name := range required {
+						matching = append(matching, name.(string))
+					}
+				}
 				continue
 			}
 			if kind, typed := resolved["type"].(string); typed && !hasType(value, kind) && !slices.Contains(types, kind) {
 				types = append(types, kind)
 			}
 			// The alternative that matched the deepest part of the value,
-			// and then the one that agrees with more of it, explains the
-			// failure best: the github_checks alternative of a Stage with
-			// kind: github_checks, or the list alternative of a list.
-			if agreement := agreement(resolved, value); closest == nil || depth(err) > depth(closest) || depth(err) == depth(closest) && agreement > closestAgreement {
-				closest, closestAgreement = err, agreement
+			// then the one that agrees with more of it, and then the one
+			// that declares more of its members explains the failure best:
+			// the github_checks alternative of a Stage with kind:
+			// github_checks, the list alternative of a list, or the literal
+			// alternative of an input with a literal member.
+			agreement, recognized := agreement(resolved, value), recognized(resolved, value)
+			if closest == nil || depth(err) > depth(closest) || depth(err) == depth(closest) &&
+				(agreement > closestAgreement || agreement == closestAgreement && recognized > closestRecognized) {
+				closest, closestAgreement, closestRecognized = err, agreement, recognized
 			}
 		}
 		if matched == 0 && len(types) == len(alternatives) {
@@ -209,6 +226,9 @@ func evaluateKeyword(root, schema map[string]any, keyword string, value any, at 
 		}
 		if matched == 0 && closest != nil {
 			return closest
+		}
+		if matched != 1 && len(matching) != 0 {
+			return violated(at, "matches %d alternatives, want exactly one: it has the members %s, of which it may have only one", matched, strings.Join(matching, ", "))
 		}
 		if matched != 1 {
 			return violated(at, "matches %d alternatives, want exactly one", matched)
@@ -352,6 +372,31 @@ func agreement(schema map[string]any, value any) int {
 		}
 	}
 	return count
+}
+
+// recognized counts the members of an object value that the alternative
+// schema declares.
+func recognized(schema map[string]any, value any) int {
+	object, isObject := value.(map[string]any)
+	properties, declared := schema["properties"].(map[string]any)
+	if !isObject || !declared {
+		return 0
+	}
+	count := 0
+	for name := range object {
+		if _, found := properties[name]; found {
+			count++
+		}
+	}
+	return count
+}
+
+// boolRank orders false before true.
+func boolRank(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
 }
 
 // violation is a schema violation at the member path at of the document.

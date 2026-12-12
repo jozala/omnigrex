@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -54,6 +55,9 @@ type humanEvent struct {
 	// changeProposal is the provider's reference of the Change Proposal a
 	// review is on, or of the branch a push updated.
 	changeProposal json.RawMessage
+	// input is the provider's record of what the trigger supplies to the
+	// inputs of the Stage it activates (integration.Trigger.Input), if any.
+	input json.RawMessage
 }
 
 // trigger is the activation trigger a human event's request records.
@@ -86,7 +90,10 @@ func (event humanEvent) permits(ctx context.Context, minimum string) (bool, erro
 func humanOf(trigger integration.Trigger) (humanEvent, error) {
 	human := humanEvent{
 		delivery: trigger.Delivery, permission: trigger.Permission, kind: trigger.Kind, value: trigger.Value, revision: trigger.Revision,
-		workItem: trigger.WorkItem.ID, subject: trigger.WorkItem.Subject, changeProposal: trigger.ChangeProposal,
+		workItem: trigger.WorkItem.ID, subject: trigger.WorkItem.Subject, changeProposal: trigger.ChangeProposal, input: trigger.Input,
+	}
+	if len(human.input) != 0 && !json.Valid(human.input) {
+		return humanEvent{}, fmt.Errorf("%w: the %s trigger of delivery %s supplies an input that is not JSON", integration.ErrInvalidTrigger, trigger.Kind, trigger.Delivery)
 	}
 	if human.workItem == "" || len(human.subject) == 0 && len(human.changeProposal) == 0 ||
 		definition.TriggerProvidesChangeProposal(human.kind) && len(human.changeProposal) == 0 {
@@ -341,7 +348,7 @@ func (coordinator *Coordinator) fire(ctx context.Context, reads integration.Read
 	next := item.Clone()
 	changing := &engine{item: &next, attempt: len(next.Attempts) - 1, definition: subscription.definition, stepBudget: coordinator.config.StepBudget, head: head, now: coordinator.config.Now()}
 	outcome := changed
-	if _, admitted := changing.request(stage, event.trigger(), event.revision, event.delivery); admitted {
+	if _, admitted := changing.request(stage, event.trigger(), event.revision, event.delivery, event.input); admitted {
 		changing.startNext()
 	} else {
 		// The refusal records the occurrence in the save that hands off, so
@@ -690,7 +697,12 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 	starting := &engine{item: &next, attempt: number - 1, definition: loaded, stepBudget: coordinator.config.StepBudget, now: coordinator.config.Now()}
 	id := starting.activate(stage, trigger, evaluated)
 	first := &next.Attempts[number-1].Activations[0]
-	first.Revision, first.Occurrence = event.revision, event.delivery
+	first.Revision, first.Occurrence, first.TriggerInput = event.revision, event.delivery, bytes.Clone(event.input)
+	if first.Trigger == triggerResume {
+		// A resume restarts the interrupted activation with the inputs its
+		// trigger supplied (Q11), never its own.
+		first.TriggerInput = restartedTriggerInput(item, stage.Name())
+	}
 	if unbound != "" {
 		starting.enqueue(id, listUnbind, 0, integration.ActionUnbind, unbound)
 	}
@@ -707,6 +719,30 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 	}
 	coordinator.logChange(ctx, item, next)
 	return changed, nil
+}
+
+// restartedTriggerInput is the trigger input of the activation that a
+// resume of the Stage stage restarts after the latest Attempt of item: the
+// one its Human Handoff interrupted or names, when it is of that Stage, as
+// for its triggering event (triggeringEvent). A resume of a Stage that no
+// interrupted activation ran has none.
+func restartedTriggerInput(item repository.WorkItem, stage string) json.RawMessage {
+	if len(item.Attempts) == 0 {
+		return nil
+	}
+	latest := item.Attempts[len(item.Attempts)-1]
+	if latest.Handoff == nil {
+		return nil
+	}
+	restarted := latest.Handoff.Interrupted
+	if restarted == "" {
+		restarted = latest.Handoff.Activation
+	}
+	index := slices.IndexFunc(latest.Activations, func(activation repository.Activation) bool { return activation.ID == restarted })
+	if index < 0 || latest.Activations[index].Stage != stage {
+		return nil
+	}
+	return bytes.Clone(latest.Activations[index].TriggerInput)
 }
 
 // newAttemptChangeProposal settles the Change Proposal of a new Attempt
@@ -755,7 +791,7 @@ func (coordinator *Coordinator) newAttemptChangeProposal(ctx context.Context, re
 			return integration.Refusal{Cause: integration.RefusedMerged, ChangeProposal: branch.Merged[len(branch.Merged)-1]}, true, nil
 		}
 	}
-	if len(next.ChangeProposal) != 0 || stage.Evaluated() || !slices.Contains(stage.Inputs(), definition.InputChangeProposal) {
+	if len(next.ChangeProposal) != 0 || stage.Evaluated() || !stage.RequiresInput(definition.InputChangeProposal) {
 		return integration.Refusal{}, false, nil
 	}
 	_, policy, err := coordinator.profile(ctx, reads, commit, stage.Profile())

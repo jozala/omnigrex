@@ -31,10 +31,10 @@ type GitHub interface {
 }
 
 // Reader is the part of GitHub that the provider reads for the core
-// (Reads, Evaluate, ObserveReview, and Repository): the repository content
-// of the Definitions and Agent Profiles, the checks, the Issue state, the
-// Change Proposal, branch, and review reads, and the default branch a Turn
-// starts from.
+// (Reads, Evaluate, ObserveReview, TurnContent, and Repository): the
+// repository content of the Definitions and Agent Profiles, the checks, the
+// Issue state, the Change Proposal, branch, and review reads, and the
+// default branch a Turn starts from.
 type Reader interface {
 	CIObserver
 	ResolveDefaultBranchCommit(ctx context.Context, credential, owner, repository string) (string, error)
@@ -48,6 +48,11 @@ type Reader interface {
 	ListPullRequests(ctx context.Context, credential, owner, repository string, input githubapi.ListPullRequestsRequest) ([]githubapi.PullRequest, error)
 	GetPullRequest(ctx context.Context, credential, owner, repository string, pullRequest int) (githubapi.PullRequest, error)
 	ListPullRequestReviews(ctx context.Context, credential, owner, repository string, pullRequest int) ([]githubapi.Review, error)
+	// GetPullRequestReview and ListPullRequestReviewComments read a review
+	// that triggered a Stage, with its inline comments, for the review
+	// input of its Turn's prompt (Q17).
+	GetPullRequestReview(ctx context.Context, credential, owner, repository string, pullRequest int, review int64) (githubapi.Review, error)
+	ListPullRequestReviewComments(ctx context.Context, credential, owner, repository string, pullRequest int, review int64) ([]githubapi.ReviewComment, error)
 }
 
 // CIObserver reads the CI of a Change Proposal's head (Q10).

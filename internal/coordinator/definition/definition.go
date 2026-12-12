@@ -142,7 +142,7 @@ type Stage struct {
 	// The members of the agent Stage kind.
 	profile      string
 	instructions string
-	inputs       []string
+	inputs       []Input
 	// settings are the settings that a provider's Stage kind configures
 	// (StageKind.Configure), nil for the agent kind.
 	settings any
@@ -462,36 +462,43 @@ func (definition Definition) emitters() map[string][]emitter {
 	return emitters
 }
 
-// validateInputs checks that every trigger of stage provides each of its
-// input sources and those its kind needs (Q17): the Issue every activation
-// has; the Change Proposal only an event whose every emitter is an outcome
-// that verified its head, or a human trigger that carries a revision; and
-// the triggering event only an event that a Stage emits, which no human
-// trigger is.
+// validateInputs checks that every trigger of stage supplies each of its
+// required inputs and those its kind needs (Q17): the Issue and a literal
+// every activation has; the Change Proposal only an event whose every
+// emitter is an outcome that verified its head, or a human trigger that
+// carries a revision; the triggering event only an event that a Stage
+// emits, which no human trigger is; and a provider's source only a trigger
+// of a kind that supplies it (TriggerKind.Inputs), such as a command's text.
+// An optional input needs no trigger to supply it: a trigger that cannot
+// activates the Stage without it (decided 2026-12-10).
 func (definition Definition) validateInputs(stage Stage, emitters map[string][]emitter) error {
 	inputs := slices.Clone(stage.inputs)
-	for _, input := range stageKinds[stage.kind].triggerInputs {
-		if !slices.Contains(inputs, input) {
-			inputs = append(inputs, input)
+	for _, source := range stageKinds[stage.kind].triggerInputs {
+		if !slices.ContainsFunc(inputs, func(input Input) bool { return input.Source == source }) {
+			inputs = append(inputs, Input{Source: source})
 		}
 	}
 	for _, input := range inputs {
+		if input.Optional || input.Source == InputIssue || input.Source == InputLiteral {
+			continue
+		}
 		for _, trigger := range stage.triggers {
 			kind := triggerKinds[trigger.kind]
 			switch {
-			case kind.human && input == InputChangeProposal && !kind.providesChangeProposal:
-				return fmt.Errorf("the %s trigger %s cannot provide the %s input: only a trigger that carries a Change Proposal revision provides it", trigger.kind, trigger.value, input)
-			case kind.human && input == InputEvent:
-				return fmt.Errorf("the %s trigger %s cannot provide the %s input, which only an emitted event provides", trigger.kind, trigger.value, input)
-			case kind.human:
-			case input == InputChangeProposal:
-				if builtinEvents[trigger.value] || slices.ContainsFunc(emitters[trigger.value], func(source emitter) bool { return !source.verifiesHead }) {
-					return fmt.Errorf("the trigger %s cannot provide the %s input: only an event that outcomes verifying a Change Proposal head emit provides it", trigger.value, input)
+			case kind.human && input.Source == InputChangeProposal && !kind.providesChangeProposal:
+				return fmt.Errorf("the %s trigger %s cannot provide the %s input: only a trigger that carries a Change Proposal revision provides it; mark the input optional to activate the Stage without it", trigger.kind, trigger.value, input.Source)
+			case kind.human && input.Source == InputEvent:
+				return fmt.Errorf("the %s trigger %s cannot provide the %s input, which only an emitted event provides; mark the input optional to activate the Stage without it", trigger.kind, trigger.value, input.Source)
+			case input.Source == InputChangeProposal:
+				if !kind.human && (builtinEvents[trigger.value] || slices.ContainsFunc(emitters[trigger.value], func(source emitter) bool { return !source.verifiesHead })) {
+					return fmt.Errorf("the trigger %s cannot provide the %s input: only an event that outcomes verifying a Change Proposal head emit provides it; mark the input optional to activate the Stage without it", trigger.value, input.Source)
 				}
-			case input == InputEvent:
+			case input.Source == InputEvent:
 				if builtinEvents[trigger.value] {
-					return fmt.Errorf("the built-in trigger %s cannot provide the %s input", trigger.value, input)
+					return fmt.Errorf("the built-in trigger %s cannot provide the %s input; mark the input optional to activate the Stage without it", trigger.value, input.Source)
 				}
+			case !slices.Contains(kind.inputs, input.Source):
+				return fmt.Errorf("the %s trigger %s cannot supply the %s input; mark the input optional to activate the Stage without it", trigger.kind, trigger.value, input.Source)
 			}
 		}
 	}
@@ -601,9 +608,25 @@ func (stage Stage) Profile() string { return stage.profile }
 // Agent Profile instructions (Q17).
 func (stage Stage) Instructions() string { return stage.instructions }
 
-// Inputs are the input sources rendered into the Turn's prompt, in their
-// Definition order.
-func (stage Stage) Inputs() []string { return slices.Clone(stage.inputs) }
+// Inputs are the sources of the inputs rendered into the Turn's prompt, in
+// their Definition order, with InputLiteral for each literal.
+func (stage Stage) Inputs() []string {
+	sources := make([]string, 0, len(stage.inputs))
+	for _, input := range stage.inputs {
+		sources = append(sources, input.Source)
+	}
+	return sources
+}
+
+// InputItems are the inputs rendered into the Turn's prompt, with their
+// options, in their Definition order (Q17).
+func (stage Stage) InputItems() []Input { return slices.Clone(stage.inputs) }
+
+// RequiresInput reports whether the Stage takes the input source and does
+// not mark it optional, so its activation needs it.
+func (stage Stage) RequiresInput(source string) bool {
+	return slices.ContainsFunc(stage.inputs, func(input Input) bool { return input.Source == source && !input.Optional })
+}
 
 // OnStart returns the actions run, in order, when the Stage's activation
 // starts (Q19).

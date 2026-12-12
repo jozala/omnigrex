@@ -144,8 +144,11 @@ const (
 	InputIssue       InputKind = "issue"
 	InputPullRequest InputKind = "pull_request"
 	InputReview      InputKind = "review"
-	InputAnswer      InputKind = "answer"
-	InputEvent       InputKind = "event"
+	// InputComment is the comment of a trigger command whose text after the
+	// command line a Turn's Stage takes (Q17).
+	InputComment InputKind = "comment"
+	InputAnswer  InputKind = "answer"
+	InputEvent   InputKind = "event"
 	// InputHandoff is the Human Handoff record of an earlier Attempt, which
 	// a Turn resumed on a new Participant identity receives because its
 	// fresh Agent Session holds none of the interrupted work (V5).
@@ -154,10 +157,11 @@ const (
 
 // Input references one input of an admitted Turn: an Issue or Pull Request
 // by number, a Pull Request at its head commit, a review or human answer by
-// its GitHub id, or the omnigrex_event that triggered the Turn's Stage by its
+// its GitHub id, a trigger command's comment by its GitHub id, or the
+// omnigrex_event that triggered the Turn's Stage by its
 // name, the Stage that emitted it, and its revision reference. Build it with
-// IssueInput, PullRequestInput, ReviewInput, AnswerInput, EventInput, or
-// HandoffInput.
+// IssueInput, PullRequestInput, ReviewInput, CommentInput, AnswerInput,
+// EventInput, or HandoffInput.
 type Input struct {
 	Kind   InputKind
 	Number int
@@ -178,6 +182,10 @@ func PullRequestInput(number int, head string) Input {
 
 // ReviewInput references the submitted review with GitHub id.
 func ReviewInput(id int64) Input { return Input{Kind: InputReview, ID: id} }
+
+// CommentInput references the trigger command's comment with GitHub id,
+// whose text after the command line the Turn takes.
+func CommentInput(id int64) Input { return Input{Kind: InputComment, ID: id} }
 
 // AnswerInput references the human answer comment with GitHub id.
 func AnswerInput(id int64) Input { return Input{Kind: InputAnswer, ID: id} }

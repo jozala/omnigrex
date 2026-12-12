@@ -108,6 +108,15 @@ type Trigger struct {
 	// Proposal the occurrence concerns, if any, such as the one a review is
 	// on or the branch a push updated.
 	ChangeProposal json.RawMessage
+	// Input is the provider's opaque record of what the occurrence supplies
+	// to the inputs of the Stage it activates (Q17), such as the text that
+	// follows a command's line or the identity of a review, or nil for
+	// none. The core stores it byte for byte with the activation it
+	// requests, keeps it when a resume restarts the activation (Q11), and
+	// hands it back to the provider for the Turn's prompt (TurnWork); it
+	// never interprets it. It carries only what the occurrence itself
+	// carries, so it costs no read.
+	Input json.RawMessage
 }
 
 // Permission resolves an actor's permission level in today's
@@ -533,8 +542,14 @@ type Provider interface {
 	// a Turn of the Work Item works in again.
 	RepositoryCredential(ctx context.Context, workItem WorkItemReference) (string, error)
 	// TurnContent renders the provider's content of a Turn's prompt from
-	// what the Turn works on (plan section 3.14, input sources).
-	TurnContent(work TurnWork) (TurnContent, error)
+	// what the Turn works on (plan section 3.14, input sources), when the
+	// prompt is rendered: it reads what the Turn's inputs and resume
+	// context inline, such as the Issue with its comments, and nothing for
+	// a Turn that takes none of them. It reads with reads, the Reads that
+	// the Turn's launch opened, so the prompt costs no credential of its
+	// own, or opens its own when reads is nil, for a prompt rendered
+	// without a launch.
+	TurnContent(ctx context.Context, reads Reads, work TurnWork) (TurnContent, error)
 	// Capabilities builds the capability context and ports of a Turn's
 	// MCP registration: the provider's scope of the Turn, and its ports
 	// around the core's.
@@ -567,29 +582,52 @@ type ChangeProposalLoss struct {
 // and otherwise the head of the Work Item's existing branch, if the Turn
 // works on it (V5 r2 E5), with the numbers of the Change Proposals from it
 // that were closed without being merged (Branch.Closed).
+//
+// Sources are the input sources of the Turn's Stage, whose entries the
+// provider renders (TurnContent.Inputs), and TriggerInput is the
+// provider's record of what the activation's trigger supplied to them
+// (Trigger.Input), or nil. HandoffAt is when the Work Item moved to the
+// Human Handoff that the activation resumes from, for the first Turn of an
+// activation that the resume trigger restarted, whose prompt reports what
+// Users wrote since (LL5); it is zero for any other Turn.
 type TurnWork struct {
 	WorkItem       WorkItemReference
 	ChangeProposal json.RawMessage
 	Head           string
 	BranchHead     string
 	Closed         []int64
+	Sources        []string
+	TriggerInput   json.RawMessage
+	HandoffAt      time.Time
 }
 
 // TurnContent is the provider's content of one Turn's prompt (plan section
 // 3.14, input sources), in its own words; the core renders the rest of the
-// prompt around it: the Stage, the event input, the Human Handoff record,
-// the delivered human input, and the outcomes.
+// prompt around it: the Stage, the event and literal inputs and the
+// inputs' prefixes, the Human Handoff record, the delivered human input,
+// and the outcomes. Every human or agent text the provider inlines is
+// bounded, attributed to its author, and quoted as reported text, so none
+// of it becomes a line of the prompt or is read as a command (Q16, Q18); a
+// text cut at its bound says so on a line that names the MCP tool that
+// reads the rest (Q17).
 type TurnContent struct {
 	// Subject names the Work Item's subject, such as an Issue in its
 	// repository.
 	Subject string
 	// Inputs are the list entries of the input sources the provider
-	// renders, by input name, such as issue and change_proposal, each a
-	// line that ends in a newline.
+	// renders, by input name, such as issue and change_proposal, each in
+	// lines that end in a newline. A source whose activation's trigger did
+	// not supply it, such as an optional command text of a Stage that a
+	// label activated, has no entry.
 	Inputs map[string]string
 	// Resume is the line, ending in a newline, that tells a resumed Turn
 	// whose Agent Session is new where to pick up the interrupted work.
 	Resume string
+	// ResumeContext is what Users wrote on the subject and on the Change
+	// Proposal the Turn works on since the Human Handoff that the Turn's
+	// activation resumes from (TurnWork.HandoffAt, LL5), in lines that end
+	// in a newline, or "" for a Turn that resumes none.
+	ResumeContext string
 	// ChangeProposal names the Change Proposal the Turn works on at its
 	// head, or is "" for none.
 	ChangeProposal string
