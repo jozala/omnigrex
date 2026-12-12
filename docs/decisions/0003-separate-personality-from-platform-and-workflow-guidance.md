@@ -5,6 +5,8 @@ decision-makers: [Mariusz]
 ---
 # Separate personality from platform and Workflow guidance
 
+Its placement of mergeability guidance in the Stages is amended by [decision 0091](0091-complete-stage-inputs-and-the-resume-context.md): Stages are repository-defined in the configurable coordinator, so the Developer's fresh mergeability check and the Reviewer's review rigor, inline comments included, live in the built-in Role guidance, and the development template's Stage instructions carry the fix-loop and CI-repair guidance.
+
 ## Context
 
 Repository Profiles currently mix communication preferences with MCP contracts and assumptions about the next Workflow Stage.

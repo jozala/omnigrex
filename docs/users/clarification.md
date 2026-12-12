@@ -104,9 +104,9 @@ Unchanged questions carried into a replacement round retain their effective acce
 Materially revised questions use new identities and need new interpretation rather than inheriting approval.
 
 Long discussions remain durable but are not copied in full into every prompt.
-The agent receives a bounded projection and frozen collection counts, with `get_collaboration_record` available for lossless, ordered retrieval in bounded chunks.
+The agent's prompt states how many inputs were delivered to the Turn and which rounds they answer, with `get_collaboration_record` available for lossless, ordered retrieval in bounded chunks.
 All input pending at preparation remains available in that Turn without a batching delay; later input still belongs to the next Turn.
-When pending contents are omitted from the envelope, successful handoff remains fenced until every record and chunk has been retrieved through the scoped capability.
+Successful handoff remains fenced until every delivered record and chunk has been retrieved through the scoped capability.
 Skipped, partial, or failed retrieval cannot acknowledge delivery; unread input survives an interrupted Turn and is included in the retained Session's continuation.
 
 
