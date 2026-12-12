@@ -100,11 +100,13 @@ An answer addresses the agent that asked its round, an amendment the agent of th
 Input for the agent of the active Stage is queued only while that Stage can pause for human input, has declared no other outcome, and is not finishing; otherwise it is not queued, and the acknowledgment says why.
 Input for any other agent is queued and delivered when that agent next runs on the Work Item.
 There are no planning commands.
-These commands do not recover Human Handoff; adding `omnigrex:run` does, as [resume](repository-configuration.md#resume-and-reactivation) describes.
+These commands do not recover Human Handoff; adding `omnigrex:run` to the Issue or to the Work Item's Change Proposal does, as [resume](repository-configuration.md#resume-and-reactivation) describes.
+On a pull request, these commands are ignored without an acknowledgment: the conversation with the agents is on the Issue.
 
 A first nonblank line that is exactly `/omnigrex <name>`, with a lowercase name of letters, digits, and inner hyphens of at most 32 characters other than `answer`, `amend`, and `steer`, is a trigger command when a Stage of the Work Item's Workflow subscribes to it.
 It activates that Stage when the author's repository role meets the trigger's actor policy, and is otherwise ignored without an acknowledgment; see [Workflow triggers](repository-configuration.md#workflow-triggers).
-Any other `/omnigrex` command line, an unsubscribed `/omnigrex <name>` included, receives feedback that names the supported collaboration commands.
+On the Work Item's current Change Proposal, a trigger command activates only a Stage that subscribes to it with `on: change_proposal`.
+Any other `/omnigrex` command line on the Issue, an unsubscribed `/omnigrex <name>` included, receives feedback that names the supported collaboration commands; on a pull request it is ignored without feedback.
 See [clarification and steering](../users/clarification.md) for partial answers, immutable history, acknowledgment identifiers, rejections, and waiting behavior.
 
 ## Agent collaboration history

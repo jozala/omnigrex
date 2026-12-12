@@ -20,7 +20,14 @@ Reusing the existing Issue-trigger path keeps reactivation, lifecycle, concurren
 Constraining activation to the durable active association prevents historical artifacts from controlling current automation while preserving existing conflict rejection for ambiguous evidence.
 
 ## Consequences
-Accepted commands consume the trigger and converge state labels on both the Issue and the current Pull Request through the existing durable worker.
-Rejected commands record a durable non-actionable outcome without label cleanup.
+Accepted commands consume the trigger: Omnigrex removes `omnigrex:run` from the Pull Request it was added to.
 Duplicate deliveries, concurrent Issue and Pull Request commands, and pending or deferred replay remain safe through existing deduplication and fencing.
-See the delivery plan in [issue 45](https://github.com/jozala/omnigrex/issues/45); accepted policy is distinct from shipped behavior.
+
+## Omnigrex 2.0
+Omnigrex 2.0 implements this decision through the provider boundary of [decision 0087](0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md), in slice V10 of the [phase-two plan](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md).
+The GitHub provider reports `omnigrex:run` added to a Pull Request as the resume trigger made on that Change Proposal, and the core resumes exactly as from the Issue, under the same write-or-above resume policy.
+The current Change Proposal is the durable association, or, before an outcome recorded one, the one open Pull Request that the Developer App opened with the Work Item's marker from the Work Item's branch.
+The same rule decides which Pull Request resumes a Work Item, fires a `github_label` or `github_command` trigger with `on: change_proposal`, and receives an action with `on: change_proposal` ([decision 0079](0079-activate-stages-only-through-explicit-triggers.md), [decision 0083](0083-own-workflow-states-and-project-them-on-github.md)).
+On any other Pull Request, and from Omnigrex's own Apps, `omnigrex:run` does nothing.
+Refusals, such as for a closed Issue, a finishing Turn, or merged work, are reported on the Issue, which is the Work Item's subject, and the label is removed from the Pull Request.
+State labels are no longer converged on the Pull Request: [decision 0083](0083-own-workflow-states-and-project-them-on-github.md) presents the Work Item's states on the Issue only, as entry 6 of the [divergence map](../../internal/scenario/testdata/baseline/DIVERGENCES.md) records.

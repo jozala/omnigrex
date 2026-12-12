@@ -5,7 +5,9 @@
 ## Resume in the configurable coordinator
 
 A Work Item in Human Handoff has the label that its Workflow Definition declares as its `human_handoff` [state indicator](../reference/repository-configuration.md#state-indicators), such as `omnigrex:needs-human` in the development Workflow, if it declares one, and runs no Stage.
-After you resolved the cause, add `omnigrex:run` to the Issue; you need at least repository write permission.
+After you resolved the cause, add `omnigrex:run` to the Issue or to the Work Item's pull request; you need at least repository write permission.
+On the pull request it works exactly as on the Issue: Omnigrex removes it from the pull request and posts any explanation on the Issue.
+Only the Work Item's current pull request counts: the one the Workflow recorded, or else the one open pull request that the Developer opened from the branch `omnigrex/issue-<number>`; `omnigrex:run` on any other pull request does nothing.
 Omnigrex removes `omnigrex:run` and starts a new Attempt on the Workflow Definition currently on the default branch, with fresh budgets, so a corrected Definition takes effect.
 The new Attempt restarts the Stage that reported it was blocked, or that was running or queued when the work stopped, or the Stage whose budget ran out, and continues its agent's Agent Session.
 The restarted Stage keeps what its trigger supplied, such as the text of the command that started it, or of the command whose Stage budget ran out, and its agent is told why the work stopped and receives the comments that people wrote on the Issue and on the pull request after the handoff, so write what the agent should know there before you add `omnigrex:run`.

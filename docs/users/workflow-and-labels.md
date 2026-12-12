@@ -9,7 +9,7 @@ The labels and loops below are those of the [development Workflow](../repository
 | Label | Meaning |
 | --- | --- |
 | `omnigrex:workflow:development` | Binding label: a human adds it to start the Workflow on the Issue |
-| `omnigrex:run` | Human command that resumes a Work Item in Human Handoff, starts a new Attempt of a completed one, or restarts a dormant one |
+| `omnigrex:run` | Human command, on the Issue or on the Work Item's pull request, that resumes a Work Item in Human Handoff, starts a new Attempt of a completed one, or restarts a dormant one |
 | `omnigrex:developing` | A Developer Stage (`development`, `ci_fix`, or `review_fix`) is working |
 | `omnigrex:waiting-for-ci` | The `ci` Stage waits for the Pull Request's checks; no agent runs |
 | `omnigrex:reviewing` | The Reviewer is working |
@@ -27,7 +27,7 @@ GitHub is the human-facing interface; PostgreSQL is the operational ledger.
 Add the binding label to the Work Item Issue to start the Workflow; you need repository write permission or higher.
 The binding starts an Attempt with the Workflow Definition on the default branch at that time, and the Attempt keeps that Definition even if the default branch changes.
 While the Workflow runs, and after it completed or stopped in a Human Handoff, a second, different binding label on the same Issue is rejected with a comment: the binding lasts until the Issue is closed.
-After a Human Handoff, add `omnigrex:run` to the Issue; see [Human handoffs](human-handoffs.md#resume-in-the-configurable-coordinator).
+After a Human Handoff, add `omnigrex:run` to the Issue or to the Work Item's pull request; see [Human handoffs](human-handoffs.md#resume-in-the-configurable-coordinator).
 After the Attempt completed, `omnigrex:run` starts a new Attempt with the Stage of `workflow.started`, on the Workflow Definition currently on the default branch; Omnigrex removes the label, and the new Attempt continues the open pull request.
 An `omnigrex:run` added by someone with less than write permission is ignored and stays on the Issue.
 Each new Attempt has fresh budgets, and every agent continues its own Agent Session.

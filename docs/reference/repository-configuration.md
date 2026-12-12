@@ -103,6 +103,10 @@ The Workflow's `on_cancel` hook runs once when closing the Issue cancels an ACTI
 An outcome of kind `blocked`, which a Developer or a Reviewer may declare, moves the Attempt to Human Handoff with its summary as the reason after its actions run; it neither ends the Attempt nor emits an event, and `omnigrex:run` then restarts the blocked Stage.
 An outcome of kind `done` needs no Change Proposal or review evidence and may end the Attempt or emit an event.
 A GitHub action may set `ignore_failure: true`: when it fails for good, the Attempt does not move to Human Handoff and the effects queued after it still run; an `omnigrex_event` action cannot ignore failure.
+A `github_label_add`, `github_label_remove`, or `github_comment` action may set `on: change_proposal` to act on the Work Item's current Change Proposal instead of its Issue, as in `{github_label_add: work:ready, on: change_proposal}`; `on: issue` is the default.
+Omnigrex resolves that Change Proposal when it queues the action, so every retry acts on the same Pull Request: the Work Item's recorded Change Proposal, or else the one open Pull Request of its branch that the Developer App opened with its marker.
+An action queued while the Work Item has none is skipped and logged: it never runs, uses no retry, and never moves the Work Item to Human Handoff, whatever its `ignore_failure`.
+The Issue's state indicators and every report stay on the Issue.
 An outcome of kind `needs_human_input` emits no `omnigrex_event`: its label and comment actions are the waiting state's actions, which run each time its activation starts waiting, after the question is published; the wait has no end hook, so the continuation's outcome removes a label they added.
 Label names are compared without regard to case, as GitHub compares them, and a Definition that breaks one of these rules, or a rule of its state indicators, rejects the binding like any invalid Definition.
 
@@ -160,7 +164,7 @@ inputs:
 | Source | What the prompt carries | Supplied by |
 | --- | --- | --- |
 | `issue` | The Issue's title and author, its body of at most 8000 characters, and the comments of GitHub Users, oldest first: the newest whole comments that fit in 16000 characters | Every trigger |
-| `change_proposal` | The Change Proposal at the head the Turn works on, or that the Work Item has none | A review or push trigger, or an event that only outcomes verifying a Change Proposal head emit |
+| `change_proposal` | The Change Proposal at the head the Turn works on, or that the Work Item has none | A review or push trigger, a label or command trigger with `on: change_proposal`, or an event that only outcomes verifying a Change Proposal head emit |
 | `event` | The triggering `omnigrex_event`, its source Stage and revision, and the producing outcome's summary | An `omnigrex_event` trigger |
 | `comment` | The text after the `/omnigrex <name>` line of the triggering command, at most 4000 characters | A `github_command` trigger |
 | `review` | The triggering review's body by its reviewer and its inline comments, each with its file and line, at most 16000 characters together | A `github_pull_request_review` trigger |
@@ -185,13 +189,13 @@ A restarted activation without an open Change Proposal works on none and can ope
 ## Workflow triggers
 
 Each Stage lists its `triggers`.
-A trigger has exactly one kind member and, for a human trigger, the optional modifiers `actor` and `reactivates`.
+A trigger has exactly one kind member and, for a human trigger, the optional modifiers `actor` and `reactivates`; a `github_label` or `github_command` trigger also takes `on`.
 
 | Kind | Value | Fires when |
 | --- | --- | --- |
 | `omnigrex_event` | An event name | An outcome or `on_start` action emits the event, or the Attempt starts for `workflow.started` |
-| `github_label` | A label name | An actor adds the label to the Work Item's Issue |
-| `github_command` | A command name | An actor posts a new Issue comment whose first nonblank line is exactly the words `/omnigrex <name>`, with any number of spaces between them |
+| `github_label` | A label name | An actor adds the label to the Work Item's Issue, or with `on: change_proposal` to its current Change Proposal |
+| `github_command` | A command name | An actor posts a new comment on the Work Item's Issue, or with `on: change_proposal` on its current Change Proposal, whose first nonblank line is exactly the words `/omnigrex <name>`, with any number of spaces between them |
 | `github_pull_request_review` | `approved` or `changes_requested` | An actor submits a native review in that state on the Work Item's Change Proposal |
 | `github_push` | `change_proposal` | An actor pushes to the head branch of the Work Item's Change Proposal; the Developer App must subscribe to the [Push event](../operators/github-apps.md) |
 
@@ -201,6 +205,8 @@ triggers:
   - github_label: work:redo
   - github_command: polish
     actor: maintain
+  - github_label: work:fix
+    on: change_proposal
   - github_pull_request_review: changes_requested
   - github_push: change_proposal
     reactivates: [completed]
@@ -212,20 +218,25 @@ An event that an actor below the policy causes is ignored, and so is every event
 `reactivates` names the finished Attempt states from which the trigger starts a new Attempt at its Stage, as [Resume and reactivation](#resume-and-reactivation) describes: a non-empty list of unique states, `completed` and `human_handoff`, or `true` for both.
 `false`, the default, reactivates from neither.
 `omnigrex_event` triggers take no modifier.
+`on` is where the label or command is made: `issue`, the default, or `change_proposal`, the Work Item's current Change Proposal.
 
 A `github_label` trigger is edge-triggered: the addition fires it, never the label's presence.
-Omnigrex removes the label when its activation starts or its queued request is dropped or ends with the Attempt, through a Human Handoff or an outcome that ends the Attempt, so the label stays on the Issue while the request waits in the queue, also when GitHub delivers the event again; a request that the budget refuses consumes it at once.
+Omnigrex removes the label when its activation starts or its queued request is dropped or ends with the Attempt, through a Human Handoff or an outcome that ends the Attempt, so the label stays on the Issue or the Pull Request it was added to while the request waits in the queue, also when GitHub delivers the event again; a request that the budget refuses consumes it at once.
 Its label is never a label that Omnigrex owns or an indicator of its Definition.
 A command name is a lowercase word of letters, digits, and inner hyphens of at most 32 characters, and never `answer`, `amend`, or `steer`, which the [collaboration commands](commands.md#work-item-collaboration-commands) keep.
 The rest of the comment after the command line reaches the Stage as its `comment` input.
-A `/omnigrex <name>` command that no Stage subscribes to gets the feedback of an invalid [collaboration command](commands.md#work-item-collaboration-commands).
-Commands on a Pull Request are ignored.
-One occurrence activates at most one Stage, so no two triggers of a Definition name the same label, command, review state, or push target.
+A `/omnigrex <name>` command on the Issue that no Stage subscribes to gets the feedback of an invalid [collaboration command](commands.md#work-item-collaboration-commands).
+On a Pull Request, a command that no Stage subscribes to there, and every collaboration command, is ignored without feedback.
+One occurrence activates at most one Stage, so no two triggers of a Definition name the same label, command, review state, or push target on the same target; one Stage may subscribe a label on the Issue and another the same label on the Change Proposal.
+
+A trigger with `on: change_proposal` fires only on the Work Item's current Change Proposal, in the Work Item's repository, and resolves it as reviews and pushes do, below; on any other Pull Request, and while the Work Item has none, the label or command starts nothing.
+Its actor policy applies as on the Issue, and so does every report of a trigger that starts nothing, such as for a closed Issue or merged work: it is posted on the Issue, and the trigger label is removed from the Pull Request.
+Unlike a label or command on the Issue, it provides the `change_proposal` input.
 
 A review or push trigger fires only for the Work Item's Change Proposal: a review of that Pull Request, or a push to its head branch, in the Work Item's repository.
 Before an outcome recorded the Change Proposal, it is the one open Pull Request of the Work Item's branch that the Developer App opened with the Work Item's marker; without one, reviews and pushes start nothing.
 A review or push trigger carries the Change Proposal revision it saw, the review's commit or the pushed head, so its Stage may take the `change_proposal` input.
-A label or command trigger carries no revision and never provides `change_proposal`, and no human trigger provides `event`.
+A label or command trigger carries no revision, and no human trigger provides `event`.
 Every Turn still works on the Work Item's Change Proposal: an activation's first Turn at the revision of its request, if any, and every other Turn at the head when the Turn was first submitted, so a continuation works on what an earlier Turn of the activation pushed.
 A Change Proposal that was closed or merged is worked on by no Turn: the Turn's submission moves the Work Item to Human Handoff with the cause `CHANGE_PROPOSAL_CHANGED`, as a CI gate does, and so does the submission of a Stage that takes `change_proposal` when the Work Item has none, except on a resume.
 A Turn of a Work Item whose Change Proposal no outcome recorded yet works on the one open Pull Request that the Developer App opened from the Work Item's branch with its marker, if there is one, at its head when the Turn was first submitted, and its prompt names that Pull Request.
@@ -245,7 +256,8 @@ A trigger that arrives while the Attempt is completing starts nothing.
 
 ### Resume and reactivation
 
-Adding `omnigrex:run` to the Issue of a Work Item in Human Handoff resumes it, when the actor has at least repository write permission.
+Adding `omnigrex:run` to the Issue of a Work Item in Human Handoff, or to its current Change Proposal, resumes it, when the actor has at least repository write permission.
+On any other Pull Request, `omnigrex:run` does nothing; on the current Change Proposal it acts exactly as on the Issue, as everything below describes, its reports are posted on the Issue, and Omnigrex removes it from the Pull Request.
 The resume starts a new Attempt on the latest default-branch Definition snapshot, with fresh budgets and no `workflow.started`.
 Its first activation restarts the Stage of the activation the handoff interrupted: the one that declared `blocked` or ended without an outcome, even when another request was queued behind it, or else the one running, or else the first queued.
 When a human trigger's budget ran out while another activation was running, the resume restarts that activation, and the refused trigger is not replayed: trigger it again in the new Attempt, whose budgets are fresh.
