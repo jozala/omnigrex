@@ -14,7 +14,7 @@ LL5 asks that a Turn resumed from Human Handoff learn what humans wrote meanwhil
 A Stage's `inputs` are sources by name or one-member objects with `prefix` and `optional`, and literals: `issue`, `change_proposal`, and `event` in the core, `comment` from `github_command` and `review` from `github_pull_request_review` registered by the GitHub provider.
 The Issue body (8000 characters), the newest whole User comments that fit in 16000 characters, a command's text (4000), and a review with its inline comments (16000) are inlined as quoted, attributed reported text; a cut text names the MCP tool that reads the rest.
 The Issue, its comments, and a review are read when the prompt is rendered, with the launch's credential; a command's text is frozen with the request that the command made, and a literal is in the Attempt's snapshot.
-Comments of Apps and bots, Omnigrex's own included, and Omnigrex commands are never inlined.
+Comments of Apps and bots, Omnigrex's own included, are never inlined; a User's comment that starts with `/omnigrex` is inlined like any other User comment, as reported text that is never parsed.
 `omnigrex:run` from Human Handoff gives the resumed activation the inputs that its trigger supplied, and its first Turn receives the Human Handoff with the User comments written on the Issue and the current Change Proposal after the recorded handoff time, whatever its Agent Session.
 The Developer's and the Reviewer's built-in guidance carries the fresh mergeability check and the review rigor of LL2, and the template's `ci_fix`, `review`, and `review_fix` instructions carry the fix loop.
 

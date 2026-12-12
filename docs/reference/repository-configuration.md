@@ -172,7 +172,8 @@ A source appears at most once in a Stage's inputs.
 
 Every text that a person or an agent wrote is reported text: the prompt quotes it as one string, attributed to its author, so it never forms a line of the prompt and is never read as a command.
 A text over its bound is cut from its end, and a line of the prompt says that it was truncated and names the MCP tool that reads the rest: `get_issue` for the body, `list_issue_comments` for comments and a command's text, and `list_pull_request_reviews` or `list_review_threads` for a review.
-Comments of GitHub Apps and bots, Omnigrex's own included, are never inlined, and neither are Omnigrex commands: an answer reaches the Turn through the [collaboration history](commands.md#agent-collaboration-history), and a trigger command's text through the `comment` input.
+Comments of GitHub Apps and bots, Omnigrex's own included, are never inlined.
+A User's comment that starts with `/omnigrex` is inlined like any other User comment, as reported text that is never parsed; an answer is delivered to the Turn only through the [collaboration history](commands.md#agent-collaboration-history), and a trigger command's text through the `comment` input.
 
 Omnigrex reads the Issue with its comments, and the review with its inline comments, when the Turn's prompt is rendered, so the prompt shows them as they are when the Turn starts; a Stage that takes neither reads nothing more.
 The text of a command is stored with the request that the command made, since the webhook carries it, and a literal is part of the Attempt's Definition snapshot.
@@ -282,7 +283,7 @@ The closure ends the Work Item's Workflow, so the binding label of another Workf
 A rebind to another Workflow removes the earlier Workflow's binding label from the Issue, and the new Workflow's Definition projects the states from then on, so none of the earlier Workflow's labels stays.
 Its Stages run in Agent Participants of the new Workflow, one per Agent Profile, with fresh Agent Sessions; the earlier Workflow's Participants are no longer used.
 When retention already collected a Participant's state, the new Attempt runs that Agent Profile as a new Agent Participant with a fresh Agent Session.
-The first Turn of every activation that `omnigrex:run` resumes from Human Handoff receives the Human Handoff's cause and detail, and the comments that GitHub Users wrote on the Issue and on the Change Proposal that the Turn works on after the Work Item moved to Human Handoff: the newest whole comments that fit in 16000 characters, oldest first, each quoted and attributed to its author, without the comments of Apps and bots, Omnigrex's own included, or Omnigrex commands.
+The first Turn of every activation that `omnigrex:run` resumes from Human Handoff receives the Human Handoff's cause and detail, and the comments that GitHub Users wrote on the Issue and on the Change Proposal that the Turn works on after the Work Item moved to Human Handoff: the newest whole comments that fit in 16000 characters, oldest first, each quoted and attributed to its author, without the comments of Apps and bots, Omnigrex's own included.
 A reactivating trigger's Stage, and a restart after a completed Attempt, receive none of them.
 On a new Agent Participant, that Turn's prompt also names the Change Proposal that the interrupted work left, since its Session holds no memory of it.
 

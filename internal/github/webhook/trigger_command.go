@@ -50,21 +50,6 @@ func TriggerCommand(body string) (string, bool) {
 	return words[1], true
 }
 
-// CommandComment reports whether an Issue or Pull Request comment body is
-// an Omnigrex command, a trigger command or a clarification command: its
-// first nonblank line, unindented as code, starts with the word
-// "/omnigrex". A command reaches a Turn only as what it is, such as the
-// comment input of the Stage it triggers or a delivered answer, never as a
-// comment the prompt inlines.
-func CommandComment(body string) bool {
-	line, found := firstNonblankLine(body)
-	if !found || strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t") {
-		return false
-	}
-	words := strings.Fields(line)
-	return len(words) != 0 && words[0] == commandWord
-}
-
 func firstNonblankLine(body string) (string, bool) {
 	for line := range strings.Lines(body) {
 		if strings.TrimSpace(line) != "" {

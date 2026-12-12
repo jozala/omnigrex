@@ -2,7 +2,8 @@ Work on Stage development of Workflow x for Issue #1 of acme/widgets.
 
 Inputs:
 - Issue #1 "Add a greeting", opened by alice, with the body "Add a file with a friendly greeting for new contributors.".
-  It has no comments by Users.
+  Its comments by Users, oldest first:
+  - alice wrote: "/omnigrex answer R1\nUse English."
 
 This Turn works on the Work Item's open Change Proposal: Pull Request #2 at head 7179980dbd6a56b7997c67897e6e3b2aae387b8e.
 

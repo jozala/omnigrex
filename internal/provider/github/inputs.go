@@ -107,13 +107,13 @@ type userComment struct {
 
 // userComments are the comments of a list that GitHub Users wrote, in
 // their order: comments of Apps and bots, Omnigrex's or another's, are
-// never inlined (Q16), and neither are Omnigrex commands, which reach a
-// Turn only as what they are, such as a delivered answer or the comment
-// input of the Stage a command triggers (Q18).
+// never inlined (Q16). A User's comment that starts with /omnigrex is a
+// User comment like any other: the prompt reports it, quoted and
+// attributed, and never parses it.
 func userComments(comments []githubapi.IssueComment) []userComment {
 	var users []userComment
 	for _, comment := range comments {
-		if comment.User.Type == "User" && !webhook.CommandComment(comment.Body) {
+		if comment.User.Type == "User" {
 			users = append(users, userComment{author: comment.User.Login, body: comment.Body, created: comment.CreatedAt})
 		}
 	}

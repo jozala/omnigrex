@@ -393,31 +393,34 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 			return scenario.Admission{}, err
 		}
 	}
+	// Each input adds the reference that the Turn carries for it, and
+	// nothing when the Turn carries none, so an admission shows a Turn
+	// that lost an input without it. A literal is text, not a reference.
 	takesChangeProposal := false
 	for _, input := range turn.Inputs {
-		switch {
-		case input.Source == definition.InputIssue:
+		switch input.Source {
+		case definition.InputIssue:
 			admission.Inputs = append(admission.Inputs, scenario.IssueInput(int(subject.Issue.Number)))
-		case input.Source == definition.InputChangeProposal && turn.ChangeProposal != nil:
+		case definition.InputChangeProposal:
 			takesChangeProposal = true
-			admission.Inputs = append(admission.Inputs, scenario.PullRequestInput(int(pullRequest.Number), turn.ChangeProposal.Head))
-		case input.Source == definition.InputEvent && turn.Event != nil:
-			admission.Inputs = append(admission.Inputs, scenario.EventInput(turn.Event.Name, turn.Event.SourceStage, turn.Event.Revision))
-		case input.Source == githubprovider.InputReview && trigger.Review != nil:
-			admission.Inputs = append(admission.Inputs, scenario.ReviewInput(trigger.Review.ID))
-		case input.Source == githubprovider.InputComment && trigger.Command != nil:
-			admission.Inputs = append(admission.Inputs, scenario.CommentInput(trigger.Command.Comment))
-		case input.Source == definition.InputLiteral:
-		case input.Source == definition.InputChangeProposal:
-			// The coordinator submits a Turn without its Change Proposal
-			// input only for a resume of a Work Item with no open Change
-			// Proposal, which works on none (V5 r2 E5).
-			takesChangeProposal = true
-		case input.Optional || turn.Handoff != nil:
-			// An optional input that the trigger did not supply, or one
-			// that a resume restarts the Stage without.
+			if turn.ChangeProposal != nil {
+				admission.Inputs = append(admission.Inputs, scenario.PullRequestInput(int(pullRequest.Number), turn.ChangeProposal.Head))
+			}
+		case definition.InputEvent:
+			if turn.Event != nil {
+				admission.Inputs = append(admission.Inputs, scenario.EventInput(turn.Event.Name, turn.Event.SourceStage, turn.Event.Revision))
+			}
+		case githubprovider.InputReview:
+			if trigger.Review != nil {
+				admission.Inputs = append(admission.Inputs, scenario.ReviewInput(trigger.Review.ID))
+			}
+		case githubprovider.InputComment:
+			if trigger.Command != nil {
+				admission.Inputs = append(admission.Inputs, scenario.CommentInput(trigger.Command.Comment))
+			}
+		case definition.InputLiteral:
 		default:
-			return scenario.Admission{}, fmt.Errorf("the Turn request has no input %s", input.Source)
+			return scenario.Admission{}, fmt.Errorf("the Turn request has the input source %s, which the harness does not know", input.Source)
 		}
 	}
 	// A Turn resumed on a new Participant identity receives the Change

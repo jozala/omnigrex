@@ -48,6 +48,14 @@ import (
 // request adopted is read again on a retry, at the frozen head
 // (freezeGrant). The intent names the Work Item's subject and its Change
 // Proposal only by the provider's opaque references (plan section 3.14).
+//
+// The Stage inputs split the same way (Q17, LL5). Frozen in the intent are
+// TriggerInput, what the trigger supplied, such as a command's text, and
+// Handoff.At, the time the Work Item moved to Human Handoff. Read when the
+// prompt is rendered at Refresh, with the launch's credential, are the
+// Issue with its comments, the review with its inline comments, and the
+// comments that Users wrote since Handoff.At, so the prompt shows them as
+// they are when the Turn starts.
 type Turn struct {
 	WorkItem   string `json:"work_item"`
 	Workflow   string `json:"workflow"`
@@ -1059,9 +1067,9 @@ func (prompt prompt) renderDelivered(text *strings.Builder) {
 // with its provenance and payload, whose summary is quoted as reported
 // text; or the provider's entry of an input source it renders, such as the
 // Work Item's subject or the Change Proposal at the head the Turn works on.
-// An input that the activation's trigger did not supply renders nothing
-// when it is optional, or for a resumed activation, which restarts the
-// Stage on the Work Item as it is (V5 r2 E5).
+// An optional input that the activation's trigger did not supply renders
+// nothing; a required one fails the prompt, for a resumed activation as
+// for any other.
 func (prompt prompt) renderInput(text *strings.Builder, input TurnInput) error {
 	turn := prompt.turn
 	entry, rendered := prompt.content.Inputs[input.Source]
@@ -1083,7 +1091,7 @@ func (prompt prompt) renderInput(text *strings.Builder, input TurnInput) error {
 		line = event.String()
 	case input.Source != definition.InputEvent && rendered:
 		line = entry
-	case input.Optional || turn.Handoff != nil:
+	case input.Optional:
 		return nil
 	default:
 		return fmt.Errorf("the input source %s is not rendered by this coordinator", input.Source)
