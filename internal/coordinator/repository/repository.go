@@ -1346,6 +1346,9 @@ func validateHandoffs(next WorkItem) error {
 		if handoff.TriggerInput != "" && (handoff.Occurrence == "" || handoff.Interrupted != "") {
 			return invalid("only the Handoff of a refused human trigger, while no activation was active, records the refused trigger's input")
 		}
+		if handoff.TriggerInput != "" && !json.Valid([]byte(handoff.TriggerInput)) {
+			return invalid("a Handoff's refused trigger input is JSON")
+		}
 		if handoff.Interrupted != "" && !slices.ContainsFunc(attempt.Activations, func(activation Activation) bool { return activation.ID == handoff.Interrupted }) {
 			return invalid("a Handoff interrupts an activation of its Attempt")
 		}

@@ -179,7 +179,8 @@ Omnigrex reads the Issue with its comments, and the review with its inline comme
 The text of a command is stored with the request that the command made, since the webhook carries it, and a literal is part of the Attempt's Definition snapshot.
 A newer queued request of a Stage replaces an older one with its own inputs, and a reactivating trigger gives its new Attempt's Stage the trigger's own inputs.
 `omnigrex:run` restarts the interrupted activation with the inputs that its trigger supplied, such as the command's text, as [Resume and reactivation](#resume-and-reactivation) describes, and a refused Stage with the inputs of the trigger that its budget refused.
-When the restarted activation lacks a required input that the Stage takes, because its trigger did not supply it, such as after the Definition changed the Stage to require the `comment` input, no Turn runs: the Work Item moves to Human Handoff again with a detail that names the input, and a trigger of the Stage that supplies it, such as a command with `reactivates`, can restart the Stage.
+When the restarted activation lacks a required input other than `change_proposal` that the Stage takes, because its trigger did not supply it, such as after the Definition changed the Stage to require the `comment` input, no Turn runs: the Work Item moves to Human Handoff again with a detail that names the input, and a trigger of the Stage that supplies it, such as a command with `reactivates`, can restart the Stage.
+A restarted activation without an open Change Proposal works on none and can open one, as [Resume and reactivation](#resume-and-reactivation) describes, while any other activation that requires `change_proposal` without one hands off with the cause `CHANGE_PROPOSAL_CHANGED`.
 
 ## Workflow triggers
 

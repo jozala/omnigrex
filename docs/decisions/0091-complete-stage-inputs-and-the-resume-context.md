@@ -16,7 +16,8 @@ The Issue body (8000 characters), the newest whole User comments that fit in 160
 The Issue, its comments, and a review are read when the prompt is rendered, with the launch's credential; a command's text is frozen with the request that the command made, and a literal is in the Attempt's snapshot.
 Comments of Apps and bots, Omnigrex's own included, are never inlined; a User's comment that starts with `/omnigrex` is inlined like any other User comment, as reported text that is never parsed.
 `omnigrex:run` from Human Handoff gives the resumed activation the inputs that its trigger supplied, or, when it restarts a Stage whose budget refused a human trigger while nothing ran, that refused trigger's inputs, recorded with the Human Handoff; its first Turn receives the Human Handoff with the User comments written on the Issue and the current Change Proposal after the recorded handoff time, whatever its Agent Session.
-A required input that a Turn would lack, whatever its source, fails the Turn's submission for good before any Runtime Process launches, and the Human Handoff's detail names the input and says that a trigger supplying it, such as a reactivating one, can restart the Stage.
+A required input that a Turn would lack, whatever its source except the Change Proposal, fails the Turn's submission for good before any Runtime Process launches, and the Human Handoff's detail names the input and says that a trigger supplying it, such as a reactivating one, can restart the Stage.
+Without an open Change Proposal, a resumed activation that takes `change_proposal` works on none and opens one (V5 r2 E5), and any other activation hands off with the cause `CHANGE_PROPOSAL_CHANGED`.
 The Developer's and the Reviewer's built-in guidance carries the fresh mergeability check and the review rigor of LL2, and the template's `ci_fix`, `review`, and `review_fix` instructions carry the fix loop.
 
 ## Rationale
