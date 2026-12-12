@@ -236,11 +236,16 @@ func TestChangeProposalTriggersCostTheIssuesReads(t *testing.T) {
 		pullCommand := reactivationReads(t, target, v10Fix(onChangeProposal), func(run *scenario.Run, maintainer fakegithub.User) {
 			run.Comment(maintainer, pullRequest, "/omnigrex fix")
 		})
-		if delta := readsDelta(pullLabel, issueLabel); len(delta) != 0 {
-			t.Errorf("a label trigger on the Change Proposal read %v more than on the Issue, want nothing more", delta)
+		// A label trigger's consumption reads the labels of its own
+		// subject, the Pull Request instead of the Issue, and a command
+		// consumes nothing.
+		if delta, want := readsDelta(pullLabel, issueLabel), map[string]int{
+			"/repos/acme/widgets/issues/1/labels": -1, "/repos/acme/widgets/issues/2/labels": 1,
+		}; !maps.Equal(delta, want) {
+			t.Errorf("a label trigger on the Change Proposal read %v more than on the Issue, want %v", delta, want)
 		}
-		if delta := readsDelta(pullCommand, pullLabel); len(delta) != 0 {
-			t.Errorf("a command trigger on the Change Proposal read %v more than its label trigger, want nothing more", delta)
+		if delta, want := readsDelta(pullCommand, pullLabel), map[string]int{"/repos/acme/widgets/issues/2/labels": -1}; !maps.Equal(delta, want) {
+			t.Errorf("a command trigger on the Change Proposal read %v more than its label trigger, want %v", delta, want)
 		}
 	})
 }
