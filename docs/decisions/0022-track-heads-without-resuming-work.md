@@ -33,7 +33,7 @@ Work Item [issue 71](https://github.com/jozala/omnigrex/issues/71); extends [dec
 ## Omnigrex 2.0
 Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
 Omnigrex 2.0 provides this decision in the configurable coordinator, and `TestTemplatePushDuringHumanHandoffOnlyTracksTheHead` tests it on the legacy-equivalent template.
-A push to the current Change Proposal during a Human Handoff activates no Stage, because the template's `github_push` trigger reactivates only a completed Attempt ([decision 0085](0085-reactivate-from-named-states-and-restart-dormant-work-items.md)): the Work Item stays in Human Handoff with its indicator, and Omnigrex starts no Turn or Attempt and writes nothing.
+A push to the current Change Proposal during a Human Handoff activates no Stage, because the template's `github_push` trigger reactivates only a completed Attempt ([decision 0085](0085-reactivate-from-named-states-and-restart-dormant-work-items.md)): the Work Item stays in Human Handoff with its indicator, and Omnigrex starts no Turn or Attempt and writes nothing to GitHub.
 `omnigrex:run` then resumes the interrupted activation in a new Attempt, and Omnigrex reads the Change Proposal from GitHub when it prepares the Turn, so the Turn works on the pushed head without another push.
 It replaces the legacy terms of the Decision and Consequences.
 Instead of `NEEDS_HUMAN`, `PR_READY`, and a fixed `omnigrex:needs-human` label, the Attempt is in Human Handoff or COMPLETED and shows the indicator that its Definition declares ([decision 0089](0089-declare-state-indicators-in-the-workflow-definition.md)); the template keeps the legacy label names.

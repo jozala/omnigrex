@@ -2,7 +2,7 @@
 
 ## Document status
 
-**Status: every slice is implemented on the `omnigrex-2.0` integration branch: V1-V13, F2, F2d, and F2e, and the M5-prep slice that restores the two-hour CI deadline and brings the accepted decisions up to date with the branch; the M5 pull request to main follows with its final gates (section 8).**
+**Status: every slice of section 6.4 is implemented on the `omnigrex-2.0` integration branch: F0a, F0b, F1a, F1b, V1-V13, F2, F2d, and F2e, and the M5-prep slice that restores the two-hour CI deadline and brings the accepted decisions up to date with the branch; the M5 pull request to main follows with its final gates (section 8).**
 Execution was authorized slice by slice under the delivery process in section 7.
 The decisions of section 9 are recorded as decisions 0078 to 0091 in the [decision log](../decisions/README.md), and operators follow the [Omnigrex 2.0 cutover](../operators/omnigrex-2-cutover.md).
 It does not authorize production deployment, release tags, or deletion of existing deployment state; those stay with Mariusz.
