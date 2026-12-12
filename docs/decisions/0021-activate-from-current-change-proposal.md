@@ -35,4 +35,5 @@ It replaces three consequences above.
 Instead of converging state labels on both the Issue and the current Pull Request, an accepted `omnigrex:run` is removed from the Pull Request it was added to, and the Work Item's states are presented on the Issue only, as [decision 0083](0083-own-workflow-states-and-project-them-on-github.md) decides and entry 6 of the [divergence map](../../internal/scenario/testdata/baseline/DIVERGENCES.md) records.
 Instead of a durable non-actionable outcome without label cleanup, a refused `omnigrex:run`, such as for a closed Issue, a finishing Turn, or merged work, is reported on the Issue, which is the Work Item's subject, and removed from the Pull Request, as on the Issue.
 `omnigrex:run` on a Pull Request that is not the current Change Proposal is still ignored without label cleanup.
+So is `omnigrex:run` added by an actor below repository write permission, on the Issue or on the current Change Proposal: it is ignored, and the label stays.
 Instead of an accepted policy distinct from shipped behavior, the policy is shipped behavior.
