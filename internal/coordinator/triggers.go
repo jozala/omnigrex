@@ -354,7 +354,7 @@ func (coordinator *Coordinator) fire(ctx context.Context, reads integration.Read
 		// The refusal records the occurrence in the save that hands off, so
 		// a retried or redelivered occurrence changes nothing more but the
 		// consumption of its label, which is retried now (V5 r1 D3).
-		changing.refuse(stage, event.trigger(), event.delivery)
+		changing.refuse(stage, event.trigger(), event.delivery, event.input)
 		outcome = refused
 	}
 	if _, err := coordinator.config.Repositories.WorkItems.Save(ctx, next); err != nil {
@@ -721,11 +721,14 @@ func (coordinator *Coordinator) newAttempt(ctx context.Context, reads integratio
 	return changed, nil
 }
 
-// restartedTriggerInput is the trigger input of the activation that a
-// resume of the Stage stage restarts after the latest Attempt of item: the
-// one its Human Handoff interrupted or names, when it is of that Stage, as
-// for its triggering event (triggeringEvent). A resume of a Stage that no
-// interrupted activation ran has none.
+// restartedTriggerInput is the trigger input of the request that a resume
+// of the Stage stage restarts after the latest Attempt of item (Q11). After
+// a human trigger's budget refusal while no activation was active, that is
+// the refused request, whose input the Human Handoff recorded (engine.refuse).
+// Otherwise it is the activation that the Human Handoff interrupted or
+// names, when it is of that Stage, as for its triggering event
+// (triggeringEvent). A resume of a Stage that no interrupted activation ran
+// has none.
 func restartedTriggerInput(item repository.WorkItem, stage string) json.RawMessage {
 	if len(item.Attempts) == 0 {
 		return nil
@@ -733,6 +736,12 @@ func restartedTriggerInput(item repository.WorkItem, stage string) json.RawMessa
 	latest := item.Attempts[len(item.Attempts)-1]
 	if latest.Handoff == nil {
 		return nil
+	}
+	if latest.Handoff.Occurrence != "" && latest.Handoff.Interrupted == "" {
+		if latest.Handoff.Stage != stage || latest.Handoff.TriggerInput == "" {
+			return nil
+		}
+		return json.RawMessage(latest.Handoff.TriggerInput)
 	}
 	restarted := latest.Handoff.Interrupted
 	if restarted == "" {

@@ -550,6 +550,13 @@ type Provider interface {
 	// own, or opens its own when reads is nil, for a prompt rendered
 	// without a launch.
 	TurnContent(ctx context.Context, reads Reads, work TurnWork) (TurnContent, error)
+	// SuppliedInputs returns the provider's input sources that a trigger
+	// input, the provider's record of what a trigger supplied to a Stage's
+	// inputs (Trigger.Input), supplies, such as the text of a command; none
+	// for a nil trigger input. The core checks with it, when it submits a
+	// Turn, that the Turn has every required input that the provider
+	// renders from the trigger input (Q17).
+	SuppliedInputs(triggerInput json.RawMessage) ([]string, error)
 	// Capabilities builds the capability context and ports of a Turn's
 	// MCP registration: the provider's scope of the Turn, and its ports
 	// around the core's.

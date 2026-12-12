@@ -68,7 +68,9 @@ func stepBudgetStopped(response *agent.Outcome) bool {
 // effectFailure is the Human Handoff of an effect that FAILED in an active
 // Attempt (Q14) with failure: CHANGE_PROPOSAL_CHANGED, which names no
 // effect, for a Turn submission whose Change Proposal was closed or merged,
-// as a CI gate hands off on one (V4), and EFFECT_FAILED otherwise.
+// as a CI gate hands off on one (V4), and EFFECT_FAILED otherwise, whose
+// detail, for a Turn submission without a required input, is what the
+// input lacks and what supplies it.
 func effectFailure(effect repository.Effect, failure error) repository.Handoff {
 	var changed changedProposalError
 	if errors.As(failure, &changed) {
@@ -76,6 +78,10 @@ func effectFailure(effect repository.Effect, failure error) repository.Handoff {
 			Cause: repository.HandoffChangeProposalChanged, Activation: effect.Activation,
 			Detail: changed.detail + " No Turn works on it.",
 		}
+	}
+	var missing missingInputError
+	if errors.As(failure, &missing) {
+		return repository.Handoff{Cause: repository.HandoffEffectFailed, Activation: effect.Activation, Effect: effect.ID, Detail: missing.detail}
 	}
 	return repository.Handoff{
 		Cause: repository.HandoffEffectFailed, Activation: effect.Activation, Effect: effect.ID,

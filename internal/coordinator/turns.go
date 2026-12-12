@@ -642,10 +642,16 @@ func findActivation(item *repository.WorkItem, id string) *repository.Activation
 // Change Proposal fails the submission for good (Q20), or else the Change
 // Proposal the request adopted. Either reference carries its refs, so a
 // declaration that publishes an adopted one associates it with them (V5 r4
-// K1). A
-// required Stage input that the activation cannot provide fails the
-// submission, except the Change Proposal of a resumed activation, which
-// then works on none (V5 r2 E5). The first Turn of an activation that
+// K1).
+//
+// A required Stage input that the Turn would not have fails the submission
+// for good, before any Runtime Process launches, whatever its source: the
+// triggering event, the Change Proposal, or a provider's source that the
+// activation's trigger input does not supply (Provider.SuppliedInputs),
+// such as a command's text that a resume cannot give a Stage the Definition
+// changed to require it. The Issue and a literal every activation has, and
+// a resumed activation without an open Change Proposal works on none and
+// opens one (V5 r2 E5). The first Turn of an activation that
 // omnigrex:run resumed from Human Handoff, and its retries, receive the
 // Human Handoff record of the interrupted Attempt (LL5), on a new
 // Participant identity marked as such (decision 8 of the V5 tests).
@@ -673,19 +679,52 @@ func (coordinator *Coordinator) turnInputs(ctx context.Context, reads integratio
 	}
 	for _, input := range turn.Inputs {
 		switch {
-		case input.Optional:
-		case input.Source == definition.InputChangeProposal && turn.ChangeProposal == nil && state.activation.Trigger != triggerResume:
-			// A resume, which no trigger of the Stage carries, restarts the
-			// Stage on the Work Item as it is: with no open Change Proposal,
-			// the Turn opens one (V5 r2 E5). Otherwise no retry provides
-			// the input, so the submission fails for good and the Attempt
-			// moves to Human Handoff (V5 r3 F3).
-			return changedProposalError{fmt.Sprintf("Activation %s has no open Change Proposal for its %s input.", state.activation.ID, input.Source)}
-		case input.Source == definition.InputEvent && turn.Event == nil:
-			return fmt.Errorf("activation %s has no triggering event for its %s input", state.activation.ID, input.Source)
+		case input.Optional || input.Source == definition.InputIssue || input.Source == definition.InputLiteral:
+		case input.Source == definition.InputChangeProposal:
+			if turn.ChangeProposal == nil && state.activation.Trigger != triggerResume {
+				// A resume, which no trigger of the Stage carries, restarts
+				// the Stage on the Work Item as it is: with no open Change
+				// Proposal, the Turn opens one (V5 r2 E5). Otherwise no retry
+				// provides the input, so the submission fails for good and
+				// the Attempt moves to Human Handoff (V5 r3 F3).
+				return changedProposalError{fmt.Sprintf("Activation %s has no open Change Proposal for its %s input.", state.activation.ID, input.Source)}
+			}
+		case input.Source == definition.InputEvent:
+			if turn.Event == nil {
+				return missingInput(state, input.Source)
+			}
+		default:
+			// Only the provider knows what its trigger input supplies; a
+			// Stage that takes none of its sources never asks it.
+			supplied, err := coordinator.config.Provider.SuppliedInputs(turn.TriggerInput)
+			if err != nil {
+				return fmt.Errorf("%w: the trigger input of activation %s: %w", errPermanent, state.activation.ID, err)
+			}
+			if !slices.Contains(supplied, input.Source) {
+				return missingInput(state, input.Source)
+			}
 		}
 	}
 	return nil
+}
+
+// missingInputError is a permanent failure of a Turn submission whose
+// activation lacks a required input of its Stage, which no retry supplies
+// (turnInputs): the Attempt moves to Human Handoff with its detail, and
+// no Turn runs.
+type missingInputError struct{ detail string }
+
+func (failure missingInputError) Error() string { return failure.detail }
+
+func (missingInputError) Is(target error) bool { return target == errPermanent }
+
+// missingInput is the missingInputError of the activation of state, which
+// lacks the required input source.
+func missingInput(state activationState, source string) missingInputError {
+	return missingInputError{fmt.Sprintf(
+		"Activation %s of Stage %s has no %s input, which the Stage requires and the request that started the activation did not supply, so no Turn runs. "+
+			"A trigger of the Stage that supplies the %s input can restart the Stage, such as one that reactivates it from Human Handoff.",
+		state.activation.ID, state.stage.Name(), source, source)}
 }
 
 // changedProposalError is a permanent failure of a Turn submission whose
@@ -1068,8 +1107,9 @@ func (prompt prompt) renderDelivered(text *strings.Builder) {
 // text; or the provider's entry of an input source it renders, such as the
 // Work Item's subject or the Change Proposal at the head the Turn works on.
 // An optional input that the activation's trigger did not supply renders
-// nothing; a required one fails the prompt, for a resumed activation as
-// for any other.
+// nothing. A required one never gets here, since the Turn's submission
+// failed without it (turnInputs), so the prompt fails on one only when the
+// provider renders less than it reported it supplies.
 func (prompt prompt) renderInput(text *strings.Builder, input TurnInput) error {
 	turn := prompt.turn
 	entry, rendered := prompt.content.Inputs[input.Source]

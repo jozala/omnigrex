@@ -238,6 +238,13 @@ const MaxHandoffDetail = 4000
 // Occurrence is the trigger occurrence whose request the budget refused,
 // for a LIMIT_EXHAUSTED handoff that a human trigger caused, so that the
 // occurrence is known to be processed (V5 r1 D3).
+//
+// TriggerInput, for that handoff when no activation was active, is the
+// provider's record of what the refused trigger supplied to the Stage's
+// inputs (Q17), such as a command's text: the refused request is the one
+// that a resume of the refused Stage restarts, with its own inputs (Q11).
+// It is "" otherwise. It holds the provider's bytes as they are, in a
+// string, so a Handoff record stays comparable and immutable.
 type Handoff struct {
 	Cause                     HandoffCause
 	Activation, Event, Effect string
@@ -245,6 +252,7 @@ type Handoff struct {
 	Stage                     string
 	Interrupted               string
 	Occurrence                string
+	TriggerInput              string
 	// At is when the Attempt moved to Human Handoff, after which what
 	// Users write reaches the Turn that resumes it (LL5), or zero when it
 	// was not recorded.
@@ -1334,6 +1342,9 @@ func validateHandoffs(next WorkItem) error {
 		}
 		if handoff.Occurrence != "" && handoff.Cause != HandoffLimitExhausted {
 			return invalid("only the Handoff of an exhausted limit records a refused trigger occurrence")
+		}
+		if handoff.TriggerInput != "" && (handoff.Occurrence == "" || handoff.Interrupted != "") {
+			return invalid("only the Handoff of a refused human trigger, while no activation was active, records the refused trigger's input")
 		}
 		if handoff.Interrupted != "" && !slices.ContainsFunc(attempt.Activations, func(activation Activation) bool { return activation.ID == handoff.Interrupted }) {
 			return invalid("a Handoff interrupts an activation of its Attempt")

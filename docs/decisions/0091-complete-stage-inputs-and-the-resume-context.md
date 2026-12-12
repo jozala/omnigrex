@@ -15,7 +15,8 @@ A Stage's `inputs` are sources by name or one-member objects with `prefix` and `
 The Issue body (8000 characters), the newest whole User comments that fit in 16000 characters, a command's text (4000), and a review with its inline comments (16000) are inlined as quoted, attributed reported text; a cut text names the MCP tool that reads the rest.
 The Issue, its comments, and a review are read when the prompt is rendered, with the launch's credential; a command's text is frozen with the request that the command made, and a literal is in the Attempt's snapshot.
 Comments of Apps and bots, Omnigrex's own included, are never inlined; a User's comment that starts with `/omnigrex` is inlined like any other User comment, as reported text that is never parsed.
-`omnigrex:run` from Human Handoff gives the resumed activation the inputs that its trigger supplied, and its first Turn receives the Human Handoff with the User comments written on the Issue and the current Change Proposal after the recorded handoff time, whatever its Agent Session.
+`omnigrex:run` from Human Handoff gives the resumed activation the inputs that its trigger supplied, or, when it restarts a Stage whose budget refused a human trigger while nothing ran, that refused trigger's inputs, recorded with the Human Handoff; its first Turn receives the Human Handoff with the User comments written on the Issue and the current Change Proposal after the recorded handoff time, whatever its Agent Session.
+A required input that a Turn would lack, whatever its source, fails the Turn's submission for good before any Runtime Process launches, and the Human Handoff's detail names the input and says that a trigger supplying it, such as a reactivating one, can restart the Stage.
 The Developer's and the Reviewer's built-in guidance carries the fresh mergeability check and the review rigor of LL2, and the template's `ci_fix`, `review`, and `review_fix` instructions carry the fix loop.
 
 ## Rationale

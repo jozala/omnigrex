@@ -143,6 +143,23 @@ func (provider *Integration) TurnContent(ctx context.Context, opened integration
 	return content, nil
 }
 
+// SuppliedInputs implements integration.Provider: a command supplies the
+// comment input, and a review the review input.
+func (provider *Integration) SuppliedInputs(triggerInput json.RawMessage) ([]string, error) {
+	trigger, err := DecodeTriggerInput(triggerInput)
+	if err != nil {
+		return nil, err
+	}
+	var sources []string
+	if trigger.Command != nil {
+		sources = append(sources, InputComment)
+	}
+	if trigger.Review != nil {
+		sources = append(sources, InputReview)
+	}
+	return sources, nil
+}
+
 // DescribeLoss implements integration.Provider in the words of the Pull
 // Requests of the Issue's branch.
 func (provider *Integration) DescribeLoss(loss integration.ChangeProposalLoss) (string, error) {

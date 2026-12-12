@@ -310,9 +310,11 @@ func (engine *engine) request(stage definition.Stage, trigger, revision, occurre
 // Handoff names the refused Stage and the active activation, or else the
 // Attempt's latest one, on which the hooks queue. It records the active
 // activation as interrupted, and no other (V5 r2 E4): a resume restarts the
-// interrupted activation, and only when none was active the refused Stage;
-// the refused trigger is never replayed.
-func (engine *engine) refuse(stage definition.Stage, trigger, occurrence string) {
+// interrupted activation, and only when none was active the refused Stage.
+// The refused trigger is never replayed, but when none was active its
+// request is the one that the resume restarts, so the Handoff records what
+// the trigger supplied to the Stage's inputs, input, for it (Q11, Q17).
+func (engine *engine) refuse(stage definition.Stage, trigger, occurrence string, input json.RawMessage) {
 	attempt := engine.current()
 	named, interrupted := attempt.Activations[len(attempt.Activations)-1].ID, ""
 	if index := slices.IndexFunc(attempt.Activations, func(activation repository.Activation) bool {
@@ -320,10 +322,15 @@ func (engine *engine) refuse(stage definition.Stage, trigger, occurrence string)
 	}); index >= 0 {
 		named, interrupted = attempt.Activations[index].ID, attempt.Activations[index].ID
 	}
+	refusedInput := ""
+	if interrupted == "" {
+		refusedInput = string(input)
+	}
 	detail := fmt.Sprintf("Stage %s used up its budget of %d activations per Attempt: the trigger %s would activate it again.",
 		stage.Name(), stage.MaxActivationsPerAttempt(), trigger)
 	engine.handOff(repository.Handoff{
-		Cause: repository.HandoffLimitExhausted, Activation: named, Stage: stage.Name(), Occurrence: occurrence, Interrupted: interrupted, Detail: detail,
+		Cause: repository.HandoffLimitExhausted, Activation: named, Stage: stage.Name(), Occurrence: occurrence, Interrupted: interrupted,
+		TriggerInput: refusedInput, Detail: detail,
 	}, stage.OnLimitExhausted())
 }
 

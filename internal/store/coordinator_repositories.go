@@ -318,6 +318,14 @@ func optionalTime(value time.Time) any {
 	return value
 }
 
+// optionalBytes is NULL for "", and otherwise the bytes of value.
+func optionalBytes(value string) any {
+	if value == "" {
+		return nil
+	}
+	return []byte(value)
+}
+
 // writeWorkItemTx writes the rows of next that differ from stored, which
 // repository.Validate accepted as a change of stored (nil when next is
 // new): new Participants, every Attempt with its current state and Human
@@ -366,19 +374,19 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 INSERT INTO coordinator_attempts (
     work_item_id, number, definition_hash, source_commit, state,
     handoff_cause, handoff_activation_id, handoff_event_id, handoff_effect_id, handoff_detail, handoff_stage,
-    handoff_interrupted, handoff_occurrence, stage_roles, handoff_at
+    handoff_interrupted, handoff_occurrence, stage_roles, handoff_at, handoff_trigger_input
 )
 VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, ''), CASE WHEN $6 = '' THEN NULL ELSE $10 END, NULLIF($11, ''),
-        NULLIF($12, ''), NULLIF($13, ''), $14, $15)
+        NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16)
 ON CONFLICT (work_item_id, number) DO UPDATE SET
     state = EXCLUDED.state, handoff_cause = EXCLUDED.handoff_cause, handoff_activation_id = EXCLUDED.handoff_activation_id,
     handoff_event_id = EXCLUDED.handoff_event_id, handoff_effect_id = EXCLUDED.handoff_effect_id, handoff_detail = EXCLUDED.handoff_detail,
     handoff_stage = EXCLUDED.handoff_stage, handoff_interrupted = EXCLUDED.handoff_interrupted, handoff_occurrence = EXCLUDED.handoff_occurrence,
-    handoff_at = EXCLUDED.handoff_at
+    handoff_at = EXCLUDED.handoff_at, handoff_trigger_input = EXCLUDED.handoff_trigger_input
 WHERE coordinator_attempts.state IS DISTINCT FROM EXCLUDED.state`,
 			next.ID, attempt.Number, attempt.Definition, attempt.SourceCommit, string(attempt.State),
 			string(handoff.Cause), handoff.Activation, handoff.Event, handoff.Effect, handoff.Detail, handoff.Stage,
-			handoff.Interrupted, handoff.Occurrence, stageRoles, optionalTime(handoff.At)); err != nil {
+			handoff.Interrupted, handoff.Occurrence, stageRoles, optionalTime(handoff.At), optionalBytes(handoff.TriggerInput)); err != nil {
 			return fmt.Errorf("store Attempt %d of Work Item %s: %w", attempt.Number, next.ID, err)
 		}
 		// Activations are written in order, so an activation that ends is
@@ -538,7 +546,7 @@ SELECT id, profile, session_id, runtime_binding, retired, superseded FROM coordi
 	rows, err = tx.Query(ctx, `
 SELECT number, definition_hash, source_commit, state, COALESCE(handoff_cause, ''), COALESCE(handoff_activation_id, ''),
        COALESCE(handoff_event_id, ''), COALESCE(handoff_effect_id, ''), COALESCE(handoff_detail, ''), COALESCE(handoff_stage, ''),
-       COALESCE(handoff_interrupted, ''), COALESCE(handoff_occurrence, ''), stage_roles, handoff_at
+       COALESCE(handoff_interrupted, ''), COALESCE(handoff_occurrence, ''), stage_roles, handoff_at, handoff_trigger_input
 FROM coordinator_attempts WHERE work_item_id = $1 ORDER BY number`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the Attempts of Work Item %s: %w", id, err)
@@ -548,10 +556,11 @@ FROM coordinator_attempts WHERE work_item_id = $1 ORDER BY number`, id)
 		var handoff repository.Handoff
 		var stageRoles []byte
 		var handoffAt *time.Time
+		var handoffTriggerInput []byte
 		err := row.Scan(&attempt.Number, &attempt.Definition, &attempt.SourceCommit, &attempt.State,
 			&handoff.Cause, &handoff.Activation, &handoff.Event, &handoff.Effect, &handoff.Detail, &handoff.Stage,
-			&handoff.Interrupted, &handoff.Occurrence, &stageRoles, &handoffAt)
-		handoff.At = timeOrZero(handoffAt)
+			&handoff.Interrupted, &handoff.Occurrence, &stageRoles, &handoffAt, &handoffTriggerInput)
+		handoff.At, handoff.TriggerInput = timeOrZero(handoffAt), string(handoffTriggerInput)
 		if err == nil {
 			// An Attempt that binds no Stage reads as none, as it was saved.
 			err = json.Unmarshal(stageRoles, &attempt.StageRoles)
