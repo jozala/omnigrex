@@ -160,7 +160,7 @@ FOR UPDATE`, job.ID, job.AttemptCount, job.LeaseToken).Scan(&attemptExists)
 			return AgentTurnRecovery{}, fmt.Errorf("lock duplicate Agent Turn execution attempt: %w", err)
 		}
 	}
-	if _, err := lockHierarchy(ctx, tx, hierarchyFromJob(job), job.WorkflowAttemptID); err != nil {
+	if _, err := lockHierarchy(ctx, tx, hierarchyFromJob(job)); err != nil {
 		return AgentTurnRecovery{}, err
 	}
 	turn, err := lockAgentTurn(ctx, tx, identity.AgentTurnID)
@@ -339,7 +339,7 @@ CROSS JOIN observation
 CROSS JOIN LATERAL (
     SELECT turn.active
        AND turn.status IN ('RUNNING', 'CANCELLING', 'SETTLING', 'RECONCILING')
-       AND assignment.status = 'ACTIVE'
+       AND assignment.state_deleted_at IS NULL
        AND session.status IN ('CREATING', 'ACTIVE')
        AND session.control_owner = 'AUTOMATION'
        AND session.control_revision = turn.control_revision
@@ -348,8 +348,6 @@ CROSS JOIN LATERAL (
        AND execution.status = 'LEASED'
        AND execution.max_attempts = 1
        AND execution.attempt_count > 0
-       AND execution.workflow_id = turn.workflow_id
-       AND execution.workflow_attempt_id = turn.workflow_attempt_id
        AND execution.agent_participant_id = assignment.id
        AND execution.agent_session_id = session.id
        AND execution.payload = jsonb_build_object(

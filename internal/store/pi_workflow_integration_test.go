@@ -2,6 +2,22 @@
 
 package store_test
 
+// Phase-two plan section 6.6: the Pi workflow and recovery gates (Docker
+// and Microsandbox) drive the real execution platform, the production Pi
+// adapter and backend, the real MCP gateway, and PostgreSQL on the clean
+// schema through the configurable coordinator, composed as cmd/omnigrex
+// composes it: its tools are githubprovider.Capabilities over the GitHub
+// capability group, the execution worker and mutation recovery bind claimed
+// executions through store.CoordinatorExecutions, and the only result route
+// is coordinator.ResultRoute. Every platform assertion of the legacy gates
+// stays: Session continuity, the recovery matrix, retained state, mutation
+// reconciliation, and slow bootstrap. Legacy business assertions (Workflow
+// states, admission, settlement, corroboration, Human Handoff jobs) are
+// covered by the F0b goldens or re-established on the configurable
+// coordinator; testdata/pi-gate-assertion-map.md maps every assertion to
+// where it now lives. F1b ran these gates on a test-only coordinator, which
+// V1 to V7 retired path by path and F2 deleted.
+
 import (
 	"context"
 	"encoding/json"
@@ -14,20 +30,26 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jozala/omnigrex/internal/agentprofile"
-	"github.com/jozala/omnigrex/internal/agentturn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/config"
+	"github.com/jozala/omnigrex/internal/coordinator"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/composition"
 	"github.com/jozala/omnigrex/internal/runtime/docker"
 	"github.com/jozala/omnigrex/internal/runtime/environment"
@@ -38,282 +60,144 @@ import (
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/turnconfig"
 	"github.com/jozala/omnigrex/internal/turnexecution"
-	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
 
-func TestPiControlledWorkflow(t *testing.T) {
-	t.Run("planning", testPiPlanningWorkflow)
+const (
+	piGateIssueID     = 98123
+	piGateIssueNumber = 123
+	piGateRepository  = 9123
+	piGateProviderKey = "workflow-only-provider-key"
+)
 
-	t.Run("ci-repair", func(t *testing.T) {
-		f := newPiWorkflowFixture(t, "")
-		first := f.prepare(t)
-		if processed, err := f.worker.ProcessNext(f.ctx); err != nil || !processed {
-			t.Fatal(processed, err)
-		}
-		f.assertState(t, workflow.StateReviewing)
-		f.github.mutex.Lock()
-		f.github.ciFailure = true
-		f.github.mutex.Unlock()
-		lease := claimPreparationJob(t, f.database, f.ctx)
-		if _, err := f.preparer.Prepare(f.ctx, agentturn.Request{Lease: lease, InstallationCredential: "developer-token", RepositoryOwner: "owner", RepositoryName: "repo"}); !errors.Is(err, store.ErrReviewAdmissionRouted) {
-			t.Fatalf("route: %v", err)
-		}
-		f.assertState(t, workflow.StateDeveloping)
-		var reviewers, active, usage int
-		if err := f.pool(t).QueryRow(f.ctx, `SELECT (SELECT count(*) FROM agent_participants WHERE workflow_id=$1 AND role='REVIEWER'),(SELECT count(*) FROM agent_turns WHERE workflow_id=$1 AND active),ci_repair_usage FROM workflow_attempts WHERE workflow_id=$1 AND active`, f.workflowID).Scan(&reviewers, &active, &usage); err != nil || reviewers != 0 || active != 0 || usage != 1 {
-			t.Fatal(reviewers, active, usage, err)
-		}
-		repair := f.prepare(t)
-		if repair.Commit.Participant.ID != first.Commit.Participant.ID || repair.Commit.Session.ID != first.Commit.Session.ID || repair.Commit.Turn.Purpose != workflow.TurnPurposeCIRepair {
-			t.Fatal("repair replaced Participant/Session or purpose")
-		}
-		f.github.mutex.Lock()
-		f.github.ciFailure = false
-		f.github.mutex.Unlock()
-		if processed, err := f.worker.ProcessNext(f.ctx); err != nil || !processed {
-			t.Fatal(processed, err)
-		}
-		f.assertState(t, workflow.StateReviewing)
-		f.prepare(t)
-		if err := f.pool(t).QueryRow(f.ctx, `SELECT ci_repair_usage FROM workflow_attempts WHERE workflow_id=$1 AND active`, f.workflowID).Scan(&usage); err != nil || usage != 0 {
-			t.Fatal("success did not reset", usage, err)
-		}
-		if processed, err := f.worker.ProcessNext(f.ctx); err != nil || !processed {
-			t.Fatal(processed, err)
-		}
-		f.assertState(t, workflow.StatePRReady)
-	})
+func TestPiControlledWorkflow(t *testing.T) {
 	t.Run("no-pr-target", func(t *testing.T) {
 		f := newPiWorkflowFixture(t, "no-pr-target")
-		prepared := f.prepare(t)
-		if processed, err := f.worker.ProcessNext(f.ctx); err != nil || !processed {
-			t.Fatalf("continuation: %t %v", processed, err)
-		}
-		f.assertState(t, workflow.StateReviewing)
+		developer := f.submit(t, "developer", "INITIAL_DEVELOPMENT")
+		f.runTurn(t)
+		f.requireCompleted(t, developer)
 		if f.github.openCalls != 1 {
 			t.Fatalf("opened %d PRs", f.github.openCalls)
 		}
-		session, err := f.database.GetAgentSessionForParticipant(f.ctx, prepared.Commit.Participant.ID)
-		if err != nil {
-			t.Fatal(err)
+		f.requireSecretFreeHistory(t, developer.participant)
+		var absent, reads int
+		if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FILTER (WHERE state='SUCCEEDED' AND result->>'status'='no_pr_target'),count(*) FILTER (WHERE state='SUCCEEDED' AND kind='READ') FROM tool_invocations WHERE agent_turn_id=$1`, developer.turnID).Scan(&absent, &reads); err != nil || absent != 3 || reads != 6 {
+			t.Fatalf("scoped reads: absent=%d reads=%d err=%v; want 3 explicit absences before open_pr and 3 successful reads after", absent, reads, err)
 		}
-		history, err := os.ReadFile(filepath.Join(f.settings.RuntimeStateRoot, "assignment-"+prepared.Commit.Participant.ID, "runtime-state", "sessions", session.ID, "session.jsonl"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, secret := range []string{"workflow-only-provider-key", "developer-token", "reviewer-token"} {
-			if strings.Contains(string(history), secret) {
-				t.Fatal("credential retained in Session")
-			}
-		}
-		var absent, blocked int
-		if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FILTER (WHERE state='SUCCEEDED' AND result->>'status'='no_pr_target'),count(*) FILTER (WHERE tool_name='report_blocked') FROM tool_invocations WHERE agent_turn_id=$1`, prepared.Commit.Turn.ID).Scan(&absent, &blocked); err != nil || absent != 4 || blocked != 0 {
-			t.Fatalf("reads=%d blocked=%d err=%v", absent, blocked, err)
-		}
+		f.requireStageCompleted(t, developer)
 	})
 
+	// V6 (plan section 6.6): the configurable coordinator drives the
+	// clarification paths (pi_gate_clarification_integration_test.go).
 	for _, largeHistory := range []bool{false, true} {
 		name := "clarification"
 		if largeHistory {
 			name = "clarification-large-history"
 		}
 		t.Run(name, func(t *testing.T) {
-			f := newPiWorkflowFixture(t, "clarification")
-			for _, role := range []workflow.Role{workflow.RoleDeveloper, workflow.RoleReviewer} {
-				var participant, sessionID, attempt string
-				for round := 0; round < 3; round++ {
-					prepared := f.prepare(t)
-					if round == 0 {
-						participant = prepared.Commit.Participant.ID
-						sessionID = prepared.Commit.Session.ID
-						attempt = prepared.Commit.Turn.WorkflowAttemptID
-					}
-					if participant != prepared.Commit.Participant.ID || sessionID != prepared.Commit.Session.ID || attempt != prepared.Commit.Turn.WorkflowAttemptID {
-						t.Fatal("clarification replaced continuity")
-					}
-					if processed, err := f.worker.ProcessNext(f.ctx); err != nil || !processed {
-						t.Fatalf("clarification Turn: %t %v", processed, err)
-					}
-					if largeHistory && round > 0 {
-						var reads int
-						if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name='get_collaboration_record' AND state='SUCCEEDED'`, prepared.Commit.Turn.ID).Scan(&reads); err != nil || reads == 0 {
-							t.Fatalf("bounded retrieval not exercised: %d %v", reads, err)
-						}
-					}
-					if largeHistory && round > 0 {
-						var undelivered int
-						if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM work_item_collaboration collab,LATERAL jsonb_array_elements(collab.state->'inputs') input WHERE collab.workflow_id=$1 AND input->>'delivered_to'=$2 AND input->>'delivery_pending'='true'`, f.workflowID, prepared.Commit.Turn.ID).Scan(&undelivered); err != nil || undelivered != 0 {
-							t.Fatalf("real Pi reads did not durably deliver batch: %d %v", undelivered, err)
-						}
-					}
-					if round == 2 {
-						break
-					}
-					var raw []byte
-					var waiting bool
-					var active, successors, retries int
-					if err := f.pool(t).QueryRow(f.ctx, `SELECT collab.state,workflow.clarification_waiting,(SELECT count(*) FROM agent_turns WHERE workflow_id=workflow.id AND active),(SELECT count(*) FROM jobs WHERE workflow_id=workflow.id AND kind IN ('RUN_AGENT_TURN','PREPARE_AGENT_TURN') AND status IN ('AVAILABLE','LEASED')),attempt.infrastructure_failures FROM workflows workflow JOIN work_item_collaboration collab ON collab.workflow_id=workflow.id JOIN workflow_attempts attempt ON attempt.workflow_id=workflow.id AND attempt.active WHERE workflow.id=$1`, f.workflowID).Scan(&raw, &waiting, &active, &successors, &retries); err != nil {
-						t.Fatal(err)
-					}
-					if !waiting || active != 0 || successors != 0 || retries != 0 {
-						t.Fatalf("wait retained execution or consumed retries: %t %d %d %d", waiting, active, successors, retries)
-					}
-					var state collaboration.State
-					if err := json.Unmarshal(raw, &state); err != nil {
-						t.Fatal(err)
-					}
-					if largeHistory && round == 0 {
-						// Seed durable, already-delivered historical fixture records. The actual next
-						// prompt must traverse Pi RPC and retrieve the new answer despite >1 MiB history.
-						for i := 0; i < 20; i++ {
-							state.Assessments = append(state.Assessments, collaboration.Assessment{OriginOperationID: "historical-fixture", InputID: fmt.Sprintf("archive-%s-%d", role, i), EvidenceIDs: []string{fmt.Sprintf("archive-%s-%d", role, i)}, Disposition: "unchanged", Explanation: "Already interpreted historical fixture context."})
-							state.Inputs = append(state.Inputs, collaboration.Input{ID: fmt.Sprintf("archive-%s-%d", role, i), Kind: "steer", Body: strings.Repeat("old context ", 5500), Actor: collaboration.Actor{ID: "fixture-maintainer"}, Source: collaboration.Source{Channel: "qualification", ID: fmt.Sprintf("archive-%s-%d", role, i)}, ParticipantID: participant, DeliveredTo: prepared.Commit.Turn.ID, AcceptedAt: time.Now()})
-						}
-						historical, _ := json.Marshal(state)
-						if _, err := f.pool(t).Exec(f.ctx, `UPDATE work_item_collaboration SET state=$2 WHERE workflow_id=$1`, f.workflowID, historical); err != nil {
-							t.Fatal(err)
-						}
-					}
-					receipt, err := f.database.AdmitHumanInput(f.ctx, store.HumanInputSubmission{WorkflowID: f.workflowID, Command: collaboration.Command{Kind: "answer", Target: state.Rounds[len(state.Rounds)-1].Reference, Body: "Use option one."}, Actor: collaboration.Actor{ID: "fixture-maintainer", Name: "Maintainer"}, Source: collaboration.Source{Channel: "qualification", ID: uuid.NewString()}, Authorized: true, At: time.Now()})
-					if err != nil || receipt.ResponseID == "" {
-						t.Fatal(receipt, err)
-					}
-				}
-				if role == workflow.RoleDeveloper {
-					f.assertState(t, workflow.StateReviewing)
-				} else {
-					f.assertState(t, workflow.StatePRReady)
-				}
-			}
-			t.Log("PASS: two question/answer rounds in each retained Developer/Reviewer Session, stopped execution while waiting, unchanged Attempt and retry budget, normal publication and native review")
+			newPiWorkflowFixture(t, "clarification").testClarification(t, largeHistory)
 		})
-
 	}
 
+	// V7 (plan section 6.6): the configurable coordinator drives every Turn
+	// of the refresh gate on piGateRefreshDefinition. The long-idle source
+	// Developer Turn ends its Stage with the done outcome, which needs no
+	// Change Proposal and emits the event of the refresh Stage; that second
+	// Developer Turn is a new activation in the same retained Participant
+	// and Session, publishes, and declares published, which activates the
+	// review Stage, whose approved outcome completes the Attempt.
 	t.Run("default-branch-refresh", func(t *testing.T) {
-		f := newPiWorkflowFixture(t, "long-blocked")
-		source := f.prepare(t)
-		if processed, err := f.worker.ProcessNext(f.ctx); err != nil || !processed {
-			t.Fatalf("retained source Turn: %t %v", processed, err)
-		}
-		f.assertState(t, workflow.StateNeedsHuman)
-		retained, err := f.database.GetAgentSessionForParticipant(f.ctx, source.Commit.Participant.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
+		f := newPiWorkflowFixture(t, "long-idle")
+		f.github.workflow = piGateRefreshWorkflow
+		source := f.submit(t, "developer", "INITIAL_DEVELOPMENT")
+		f.runTurn(t)
+		f.requireCompleted(t, source)
+		f.requireStageOutcome(t, source, "studied", false)
+		retained := f.session(t, source.participant)
 		f.fault.mode = "default-branch-refresh"
 		f.github.advanceDefault = true
-		delivery := workflowDelivery(uuid.NewString())
-		delivery.RepositoryOwner, delivery.RepositoryName = "owner", "repo"
-		claim := claimWorkflowDelivery(t, f.database, f.ctx, delivery)
-		if _, err := f.database.CompleteWebhookTransition(f.ctx, claim.DeliveryID, claim.ClaimToken, normalizedPayload(claim.DeliveryID, "trigger"), workflowLocator(), func(eventContext store.WorkflowEventContext) (workflow.Event, error) {
-			return workflow.TriggerEvent{EventMetadata: eventContext.Metadata, AttemptID: uuid.NewString(), AttemptNumber: 2}, nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-		for _, wanted := range []workflow.State{workflow.StateReviewing, workflow.StatePRReady} {
-			prepared := f.prepare(t)
-			if wanted == workflow.StateReviewing {
-				if prepared.Commit.Participant.ID != source.Commit.Participant.ID {
+		for _, agentProfile := range []string{"developer", "reviewer"} {
+			turn := f.requestedTurn(t, agentProfile)
+			if agentProfile == "developer" {
+				if turn.participant != source.participant {
 					t.Fatal("refresh replaced retained Participant")
 				}
-				current, err := f.database.GetAgentSessionForParticipant(f.ctx, prepared.Commit.Participant.ID)
-				if err != nil || current.ID != retained.ID || current.RuntimeSessionID != retained.RuntimeSessionID {
-					t.Fatal("refresh replaced retained Session", err)
+				if current := f.session(t, turn.participant); current.ID != retained.ID || current.RuntimeSessionID != retained.RuntimeSessionID {
+					t.Fatal("refresh replaced retained Session")
 				}
+				f.requireNewActivation(t, source, turn, "refresh")
 			}
-			processed, err := f.worker.ProcessNext(f.ctx)
-			if err != nil || !processed {
-				t.Fatalf("refresh Turn: %t %v", processed, err)
+			f.runTurn(t)
+			f.requireCompleted(t, turn)
+			if agentProfile == "developer" {
+				f.requireStageOutcome(t, turn, "published", false)
+			} else {
+				f.requireStageOutcome(t, turn, "approved", true)
 			}
-			f.assertState(t, wanted)
 			var count int
-			if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name='refresh_default_branch' AND state='SUCCEEDED' AND result->>'status'='current'`, prepared.Commit.Turn.ID).Scan(&count); err != nil || count < 1 {
+			if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name='refresh_default_branch' AND state='SUCCEEDED' AND result->>'status'='current'`, turn.turnID).Scan(&count); err != nil || count < 1 {
 				t.Fatalf("refresh not reached through Pi MCP discovery: %d %v", count, err)
 			}
 		}
-		participants, err := f.database.ListAgentParticipants(f.ctx, f.workflowID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, participant := range participants {
-			session, err := f.database.GetAgentSessionForParticipant(f.ctx, participant.ID)
-			if err != nil || session.RuntimeSessionID != session.ID {
-				t.Fatal("Session binding changed", err)
+		for _, agentProfile := range []string{"developer", "reviewer"} {
+			participant := f.participant(t, agentProfile)
+			session := f.session(t, participant)
+			if session.RuntimeSessionID != session.ID {
+				t.Fatal("Session binding changed")
 			}
-			if participant.RuntimeImageDigest != f.runtime.Binding().Image {
-				t.Fatal("snapshot capability rebound Runtime Profile")
+			durable, err := f.database.GetAgentParticipant(f.ctx, participant.ID)
+			if err != nil || durable.RuntimeImageDigest != f.runtime.Binding().Image {
+				t.Fatal("snapshot capability rebound Runtime Profile", err)
 			}
-			history, err := os.ReadFile(filepath.Join(f.settings.RuntimeStateRoot, "assignment-"+participant.ID, "runtime-state", "sessions", session.ID, "session.jsonl"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, secret := range append([]string{"developer-token", "reviewer-token", "workflow-only-provider-key"}, f.authority.tokens...) {
-				if strings.Contains(string(history), secret) {
-					t.Fatal("snapshot credentials retained in Session")
-				}
-			}
+			f.requireSecretFreeHistory(t, participant)
 		}
 		if f.github.base == f.head {
 			t.Fatal("default branch did not advance after preparation")
 		}
-		t.Log("PASS: Developer acquisition before PR and after publication, Developer merge and Reviewer read-only verification of acquired ancestry, ordinary handoff/verdict")
+		t.Log("PASS: on the configurable coordinator, the long-idle Developer Stage declared done and chained a new refresh activation in the same retained Participant and Session; it acquired the advanced default branch before its PR and after publication and merged it, and the review Stage verified the acquired ancestry read-only and declared approved")
 	})
-	t.Run("long blocked completion", func(t *testing.T) {
-		f := newPiWorkflowFixture(t, "long-blocked")
-		prepared := f.prepare(t)
-		processed, err := f.worker.ProcessNext(f.ctx)
-		if err != nil || !processed {
-			t.Fatalf("long blocked Pi execution: %t %v", processed, err)
-		}
-		f.assertState(t, workflow.StateNeedsHuman)
-		var outcome string
-		if err := f.pool(t).QueryRow(f.ctx, `SELECT workflow_outcome FROM agent_turn_settlements WHERE agent_turn_id=$1`, prepared.Commit.Turn.ID).Scan(&outcome); err != nil || outcome != string(workflow.TurnOutcomeBlocked) {
-			t.Fatalf("successful blocked intent not reconciled: %s %v", outcome, err)
-		}
-	})
+
+	// Phase-two V2 (plan 6.6): the main Reviewer path runs on the
+	// configurable coordinator. The Issue is bound to the development and
+	// review chain: the Developer's published outcome emits
+	// proposal.published, which activates the review Stage in the
+	// Reviewer's own Participant and Session, and the Reviewer's native
+	// approval of the published head, declared as approved through
+	// complete_stage, completes the Attempt.
+	//
+	// Phase-two V4 (carry-over 5): the chain runs behind the CI gate. While
+	// the build is pending, the github_checks Stage ci polls without
+	// admitting the Reviewer or allocating runtime work; once the build
+	// passes, ci's passed outcome starts review, whose prompt carries the
+	// CI result (turn.mjs checks the ci.passed event input).
 	f := newPiWorkflowFixture(t, "")
-	ctx, database, settings := f.ctx, f.database, f.settings
-	worker, workspaces, github, authority := f.worker, f.workspaces, f.github, f.authority
-	gateCIReads := 0
-	for _, wanted := range []workflow.State{workflow.StateReviewing, workflow.StatePRReady} {
-		if wanted == workflow.StatePRReady {
-			github.mutex.Lock()
-			github.ciPending = true
-			github.mutex.Unlock()
-			lease := claimPreparationJob(t, database, ctx)
-			_, err := f.preparer.Prepare(ctx, agentturn.Request{Lease: lease, InstallationCredential: "developer-token", RepositoryOwner: "owner", RepositoryName: "repo"})
-			if !errors.Is(err, store.ErrReviewAdmissionPending) {
-				t.Fatalf("pending CI admitted Reviewer: %v", err)
+	f.github.workflow = piGateCIWorkflow
+	f.github.setCI("pending")
+	reviewerCIReads := 0
+	for _, agentProfile := range []string{"developer", "reviewer"} {
+		turn := f.submit(t, agentProfile, "INITIAL_DEVELOPMENT")
+		ciReads := f.github.ciReads
+		f.runTurn(t)
+		f.requireCompleted(t, turn)
+		if agentProfile == "developer" {
+			f.requireStageOutcome(t, turn, "published", false)
+			for range 3 {
+				f.pollCI(t)
+				f.requireCIWaitAdmitsNothing(t, 1)
 			}
-			var reviewers, turns, executions int
-			if err := f.pool(t).QueryRow(ctx, `SELECT (SELECT count(*) FROM agent_participants WHERE workflow_id=$1 AND role='REVIEWER'),(SELECT count(*) FROM agent_turns WHERE workflow_id=$1 AND active),(SELECT count(*) FROM jobs WHERE workflow_id=$1 AND kind='RUN_AGENT_TURN')`, f.workflowID).Scan(&reviewers, &turns, &executions); err != nil {
-				t.Fatal(err)
-			}
-			if reviewers != 0 || turns != 0 || executions != 1 || len(f.fault.executions) != 1 {
-				t.Fatalf("CI wait allocated runtime work: reviewers=%d turns=%d executions=%d runtime processes=%d", reviewers, turns, executions, len(f.fault.executions))
-			}
-			if err := database.DeferReviewAdmission(ctx, lease, time.Second); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := f.pool(t).Exec(ctx, `UPDATE jobs SET available_at=clock_timestamp() WHERE id=$1`, lease.ID); err != nil {
-				t.Fatal(err)
-			}
-			github.mutex.Lock()
-			github.ciPending = false
-			github.mutex.Unlock()
+			f.github.setCI("success")
+			f.pollCI(t)
 		}
-		prepared := f.prepare(t)
-		if wanted == workflow.StatePRReady {
-			gateCIReads = github.ciReads
+		if agentProfile == "reviewer" {
+			if head := f.requireStageOutcome(t, turn, "approved", true); head == "" || head != f.github.review.CommitID {
+				t.Fatalf("the approved declaration verified head %q, want the native review's commit %q", head, f.github.review.CommitID)
+			}
 		}
-		processed, err := worker.ProcessNext(ctx)
-		if err != nil || !processed {
-			t.Fatalf("real Pi execution: %t %v", processed, err)
+		if agentProfile == "reviewer" {
+			reviewerCIReads = f.github.ciReads - ciReads
 		}
-		toolRoot := filepath.Join(settings.MiseRoot, "assignment-"+prepared.Commit.Participant.ID, "tool-data")
-		if _, err := os.Lstat(filepath.Join(toolRoot, "turn", prepared.Commit.Turn.ID)); !errors.Is(err, os.ErrNotExist) {
+		toolRoot := filepath.Join(f.settings.MiseRoot, "assignment-"+turn.participant.ID, "tool-data")
+		if _, err := os.Lstat(filepath.Join(toolRoot, "turn", turn.turnID)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("Turn scratch was not cleaned: %v", err)
 		}
 		for _, name := range []string{"go-build-cache", "go-modules"} {
@@ -322,21 +206,14 @@ func TestPiControlledWorkflow(t *testing.T) {
 				t.Fatalf("assignment cache lost: %s %v", name, err)
 			}
 		}
-		f.assertState(t, wanted)
 	}
-	participants, err := database.ListAgentParticipants(ctx, f.workflowID)
-	if err != nil || len(participants) != 2 {
-		t.Fatalf("Participants: %+v %v", participants, err)
-	}
-	for _, participant := range participants {
-		durable, err := database.GetAgentSessionForParticipant(ctx, participant.ID)
-		if err != nil || durable.RuntimeSessionID != durable.ID {
-			t.Fatalf("durable Pi binding: %+v %v", durable, err)
+	for _, agentProfile := range []string{"developer", "reviewer"} {
+		participant := f.participant(t, agentProfile)
+		durable := f.session(t, participant)
+		if durable.RuntimeSessionID != durable.ID {
+			t.Fatalf("durable Pi binding: %+v", durable)
 		}
-		bytes, err := os.ReadFile(filepath.Join(settings.RuntimeStateRoot, "assignment-"+participant.ID, "runtime-state", "sessions", durable.ID, "session.jsonl"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		bytes := f.history(t, participant)
 		longMessages := 0
 		for _, line := range strings.Split(strings.TrimSpace(string(bytes)), "\n") {
 			if len(line) > 1<<20 {
@@ -349,73 +226,109 @@ func TestPiControlledWorkflow(t *testing.T) {
 		if longMessages != 6 || len(bytes) < 2<<20 {
 			t.Fatalf("complete long transcript was not retained: messages=%d bytes=%d", longMessages, len(bytes))
 		}
-		for _, secret := range []string{"workflow-only-provider-key", "developer-token", "reviewer-token"} {
-			if strings.Contains(string(bytes), secret) {
-				t.Fatal("credentials retained in Session")
-			}
-		}
-		for _, token := range authority.tokens {
-			if strings.Contains(string(bytes), token) {
-				t.Fatal("MCP authority entered retained Session")
-			}
-		}
-		if participant.Role == workflow.RoleReviewer {
-			if !strings.Contains(string(bytes), "review_start") || !strings.Contains(string(bytes), "completed_ci") || !strings.Contains(string(bytes), "terminal_success") {
-				t.Fatal("Reviewer prompt did not receive the actual successful admission context")
-			}
-
-			paths, _ := workspaces.Paths(participant.ID)
+		f.requireSecretFreeHistory(t, participant)
+		if participant.Role == role.Reviewer {
+			paths, _ := f.workspaces.Paths(participant.ID)
 			if _, err := os.Lstat(paths.Workspace); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("Reviewer workspace was not discarded")
 			}
 		}
 	}
-	if github.ciReads-gateCIReads != 1 {
-		t.Fatalf("existing Reviewer CI read was not exercised: %d", github.ciReads)
+	if reviewerCIReads != 1 {
+		t.Fatalf("Reviewer CI read was not exercised exactly once: %d", reviewerCIReads)
 	}
-	if github.openCalls != 1 || github.reviewCalls != 1 || github.review.ID == 0 || github.review.State != "APPROVED" {
-		t.Fatalf("publication/review counts: opened=%d submitted=%d %+v", github.openCalls, github.reviewCalls, github.review)
+	if f.github.openCalls != 1 || f.github.reviewCalls != 1 || f.github.review.ID == 0 || f.github.review.State != "APPROVED" {
+		t.Fatalf("publication/review counts: opened=%d submitted=%d %+v", f.github.openCalls, f.github.reviewCalls, f.github.review)
 	}
-	t.Log("PASS: production Pi launch, fenced MCP publication, native Reviewer review and durable human-review transition")
+	t.Log("PASS: production Pi launch, fenced MCP publication, native Reviewer review, retained long Sessions")
+	// Phase-two V4 (carry-over 5): the legacy W ci-repair gate on the
+	// configurable coordinator. The failed build ends ci with failed, which
+	// starts ci_fix in the Developer's own Participant and Session, without
+	// a Reviewer or another Turn; real Pi gets the failing check as the
+	// ci.failed event input (turn.mjs checks it), repairs, and publishes to
+	// the same Change Proposal; ci passes on the repaired head and review
+	// completes the Attempt.
+	t.Run("ci-repair", func(t *testing.T) {
+		r := newPiWorkflowFixture(t, "")
+		r.github.workflow = piGateCIWorkflow
+		r.github.setCI("failure")
+		developer := r.submit(t, "developer", "INITIAL_DEVELOPMENT")
+		r.runTurn(t)
+		r.requireCompleted(t, developer)
+		r.requireStageOutcome(t, developer, "published", false)
+		r.pollCI(t)
+		turns := r.coordinatorTurnsInOrder(t)
+		if len(turns) != 2 || turns[1].participant.Role != role.Developer {
+			t.Fatalf("Turn requests after the failed build = %+v, want the Developer's CI repair after its development Turn", turns)
+		}
+		repair := turns[1]
+		if repair.participant != developer.participant {
+			t.Fatalf("CI repair Participant %+v, want the Developer's Participant and Session %+v", repair.participant, developer.participant)
+		}
+		item, err := r.database.CoordinatorRepositories().WorkItems.Get(r.ctx, repair.workItem)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, found := item.Participant("reviewer"); found {
+			t.Fatalf("Participants = %+v after the failed build, want no Reviewer", item.Participants)
+		}
+		// The fake reports one build state for every head, and ci reads the
+		// repaired head as soon as the repair's published outcome activates
+		// it: the repaired head's build is pending until it passes below.
+		r.github.setCI("pending")
+		r.runTurn(t)
+		r.requireCompleted(t, repair)
+		r.requireStageOutcome(t, repair, "published", false)
+		if next, err := r.worker.ProcessNext(r.ctx); err != nil || next {
+			t.Fatalf("the execution worker ran work before CI read the repaired head: %t %v", next, err)
+		}
+		r.github.setCI("success")
+		r.pollCI(t)
+		turns = r.coordinatorTurnsInOrder(t)
+		if len(turns) != 3 || turns[2].participant.Role != role.Reviewer {
+			t.Fatalf("Turn requests after the repaired build passed = %+v, want the Reviewer's last", turns)
+		}
+		reviewer := turns[2]
+		r.runTurn(t)
+		r.requireCompleted(t, reviewer)
+		if head := r.requireStageOutcome(t, reviewer, "approved", true); head == "" || head != r.github.review.CommitID {
+			t.Fatalf("the approved declaration verified head %q, want the native review's commit %q", head, r.github.review.CommitID)
+		}
+		if r.github.openCalls != 1 || r.github.reviewCalls != 1 {
+			t.Fatalf("publication/review counts: opened=%d submitted=%d, want the repair published to the one Change Proposal", r.github.openCalls, r.github.reviewCalls)
+		}
+		t.Log("PASS: failed CI repaired in the Developer's Session with the failing check as input, then reviewed to COMPLETED")
+	})
 	// These subtests are deliberately part of the existing both-backend CI
 	// selection, not a new test name omitted by qualification regex filters.
 	for _, value := range []string{"1", "3", "5"} {
 		t.Run("step-budget-"+value, func(t *testing.T) {
 			bounded := newPiWorkflowFixture(t, "")
-			limit, _ := stepbudget.Parse(value)
-			bounded.preparer.SetDefaultMaxSteps(limit)
-			prepared := bounded.prepare(t)
-			processed, err := bounded.worker.ProcessNext(bounded.ctx)
-			if err != nil || !processed {
-				t.Fatalf("bounded execution: %t %v", processed, err)
+			limit, err := stepbudget.Parse(value)
+			if err != nil {
+				t.Fatal(err)
 			}
-			wanted := workflow.StateNeedsHuman
+			turn := bounded.submitTurn(t, "developer", "INITIAL_DEVELOPMENT", &limit)
+			bounded.runTurn(t)
+			result := bounded.requireCompleted(t, turn)
+			budget := result.Technical.PromptResponse.StepBudget
+			if budget == nil || budget.Used != uint64(limit.Steps()) || !budget.Summary || !budget.Stopped || !budget.Complete {
+				t.Fatalf("budget evidence %+v", budget)
+			}
+			if next, err := bounded.worker.ProcessNext(bounded.ctx); err != nil || next {
+				t.Fatalf("platform launched an unrequested Turn after the bounded one: %t %v", next, err)
+			}
+			// Phase-two V3 (carry-over 2): limits 1 and 3 stop the Developer
+			// before it declares, which moves the Work Item to Human Handoff
+			// with no retry; limit 5 leaves it the steps to declare
+			// published, which completes the walking skeleton's Attempt.
 			if value == "5" {
-				wanted = workflow.StateReviewing
-			}
-			bounded.assertState(t, wanted)
-			var outcome []byte
-			if err := bounded.pool(t).QueryRow(bounded.ctx, "SELECT outcome FROM agent_turns WHERE id=$1", prepared.Commit.Turn.ID).Scan(&outcome); err != nil {
-				t.Fatal(err)
-			}
-			var evidence struct {
-				Budget    stepbudget.Observation `json:"step_budget"`
-				Exhausted bool                   `json:"step_budget_exhausted"`
-			}
-			if err := json.Unmarshal(outcome, &evidence); err != nil {
-				t.Fatal(err)
-			}
-			if evidence.Budget.Used != uint64(limit.Steps()) || !evidence.Budget.Summary || !evidence.Budget.Stopped || !evidence.Budget.Complete || evidence.Exhausted != (value != "5") {
-				t.Fatalf("budget settlement %s", outcome)
-			}
-			if value != "5" {
-				if next, err := bounded.worker.ProcessNext(bounded.ctx); err != nil || next {
-					t.Fatalf("exhaustion retried: %t %v", next, err)
-				}
+				bounded.requireStageCompleted(t, turn)
+			} else {
+				bounded.requireStageHandoff(t, turn, repository.HandoffStepBudgetExhausted)
 			}
 		})
 	}
-
 }
 
 // Both backends run the real environment bootstrap from the working checkout.
@@ -423,25 +336,555 @@ func TestPiControlledWorkflow(t *testing.T) {
 // before Node is started, then the production Pi adapter admits a full Turn.
 func TestPiSlowRepositoryBootstrap(t *testing.T) {
 	f := newPiWorkflowFixture(t, "slow-bootstrap")
-	prepared := f.prepare(t)
+	turn := f.submit(t, "developer", "INITIAL_DEVELOPMENT")
 	started := time.Now()
-	processed, err := f.worker.ProcessNext(f.ctx)
-	if err != nil || !processed {
-		t.Fatalf("delayed repository bootstrap: %t %v", processed, err)
-	}
+	f.runTurn(t)
 	if time.Since(started) < 30*time.Second {
 		t.Fatal("repository installation did not exceed ordinary RPC budget")
 	}
-	if _, err := os.Stat(filepath.Join(f.settings.MiseRoot, "assignment-"+prepared.Commit.Participant.ID, "tool-data", "assignment", "slow-bootstrap-complete")); err != nil {
+	f.requireCompleted(t, turn)
+	if _, err := os.Stat(filepath.Join(f.settings.MiseRoot, "assignment-"+turn.participant.ID, "tool-data", "assignment", "slow-bootstrap-complete")); err != nil {
 		t.Fatalf("repository install hook did not finish: %v", err)
 	}
-	f.assertState(t, workflow.StateReviewing)
 	if f.github.openCalls != 1 {
 		t.Fatalf("controlled prompt did not publish a Change Proposal: %d", f.github.openCalls)
 	}
+	f.requireStageCompleted(t, turn)
+}
+
+// piWorkflowFixture is the configurable coordinator on the real platform:
+// PostgreSQL on the clean schema, the selected backend, the production Pi
+// adapter, workspaces, and the real gateway, composed as cmd/omnigrex
+// composes them (pi_gate_coordinator_integration_test.go).
+type piWorkflowFixture struct {
+	ctx                   context.Context
+	database              *store.Store
+	databaseURL, password string
+	settings              config.Config
+	runtime               profile.Profile
+	backend               *composition.Backend
+	fault                 *piWorkflowFault
+	launcher              *turnexecution.Launcher
+	gateway               *mcp.Gateway
+	worker                *turnexecution.ExecutionWorker
+	workspaces            *workspace.Lifecycle
+	github                *workflowQualificationGitHub
+	issue                 piGateIssue
+	head, git, root       string
+
+	configurable *coordinator.Coordinator
+	// checksClock is how far the configurable coordinator's clock runs
+	// ahead of the fault clock: pollCI moves it past each checks poll
+	// without moving the clock of the MCP gateway, which must stay within
+	// the database-timed Turn lease it registers capabilities for.
+	checksClock atomic.Int64
+	webhooks    http.Handler
+	processor   *webhook.Processor
+	results     *observedResults
+	// developer is the Developer Turn that the configurable coordinator
+	// bound.
+	developer *piGateTurn
+	// reviewer is the Reviewer Turn that the configurable coordinator
+	// requested when the development Stage's published outcome activated
+	// the review Stage (V2), in the main loop.
+	reviewer *piGateTurn
+	bearers  observedBearers
+	// taken are the further Turns of the configurable coordinator that the
+	// gate took (V6: the continuations of waiting activations), and
+	// answers counts the maintainer's answers it posted.
+	taken   []string
+	answers int
+}
+
+// requireClarificationRejectionRound checks the rejection round that the
+// clarification mode of agent/pi/qualification/turn.mjs adds in each
+// Session (ported from the deleted pi_planning_integration_test.go). Through
+// the real Pi bridge:
+//
+//   - A request with more questions than a round admits is rejected by the
+//     Store's authoritative admission, not by Pi's schema validation, and
+//     its identical replay returns the same recorded rejection
+//     (question_limit_exceeded, one admission rejection).
+//   - A request that rewords a stable question identity is a durable request
+//     rejection, replayed deterministically, and publishes no round
+//     (question_identity_content_changed, one request rejection, two rounds).
+//   - A resolution citing the first round's answer for the second round's
+//     question is a durable resolution rejection, replayed deterministically
+//     (response_not_valid_for_question, one resolution rejection), and the
+//     rejected operation is the origin of no interpretation.
+//   - The assessment of the second answer keeps its correction of the first
+//     answer, and the first round's question is reinterpreted with the
+//     correcting answer, leaving nothing unresolved.
+func requireClarificationRejectionRound(t *testing.T, state collaboration.State, participant piGateParticipant) {
+	t.Helper()
+	var admissions []collaboration.RequestAdmissionRejection
+	for _, rejection := range state.RequestAdmissionRejections {
+		if rejection.ParticipantID == participant.ID {
+			admissions = append(admissions, rejection)
+		}
+	}
+	if len(admissions) != 1 || admissions[0].Validation.Code != "question_limit_exceeded" || admissions[0].Validation.QuestionIndex != 0 {
+		t.Fatalf("%s admission rejections = %+v, want one question_limit_exceeded from the Store's admission", participant.Role, admissions)
+	}
+	var requests []collaboration.RequestRejection
+	for _, rejection := range state.RequestRejections {
+		if rejection.ParticipantID == participant.ID {
+			requests = append(requests, rejection)
+		}
+	}
+	if len(requests) != 1 || requests[0].Validation.Code != "question_identity_content_changed" || requests[0].Validation.QuestionIndex != 1 {
+		t.Fatalf("%s request rejections = %+v, want one durable question_identity_content_changed", participant.Role, requests)
+	}
+	var resolutions []collaboration.ResolutionRejection
+	for _, rejection := range state.ResolutionRejections {
+		if rejection.ParticipantID == participant.ID {
+			resolutions = append(resolutions, rejection)
+		}
+	}
+	if len(resolutions) != 1 || resolutions[0].Validation.Code != "response_not_valid_for_question" {
+		t.Fatalf("%s resolution rejections = %+v, want one durable response_not_valid_for_question", participant.Role, resolutions)
+	}
+	var rounds []collaboration.Round
+	for _, round := range state.Rounds {
+		if round.ParticipantID == participant.ID {
+			rounds = append(rounds, round)
+		}
+		for _, resolution := range round.Resolutions {
+			if resolution.OriginOperationID == resolutions[0].OperationID {
+				t.Fatalf("rejected resolution %s became the origin of interpretation %+v", resolutions[0].OperationID, resolution)
+			}
+		}
+	}
+	if len(rounds) != 2 || !rounds[0].Published || !rounds[1].Published {
+		t.Fatalf("%s rounds = %+v, want exactly the two published rounds: a rejected request publishes none", participant.Role, rounds)
+	}
+	answer := func(round collaboration.Round) string {
+		t.Helper()
+		var ids []string
+		for _, input := range state.Inputs {
+			if input.ParticipantID == participant.ID && input.Kind == "answer" && input.RoundID == round.ID {
+				ids = append(ids, input.ID)
+			}
+		}
+		if len(ids) != 1 {
+			t.Fatalf("%s answers to round %s = %v, want one", participant.Role, round.ID, ids)
+		}
+		return ids[0]
+	}
+	first, second := answer(rounds[0]), answer(rounds[1])
+	corrections := 0
+	for _, assessment := range state.Assessments {
+		if assessment.InputID == second {
+			if assessment.Disposition != "changed" || len(assessment.Corrects) != 1 || assessment.Corrects[0] != first {
+				t.Fatalf("%s assessment of the second answer = %+v, want a change correcting %s", participant.Role, assessment, first)
+			}
+			corrections++
+		}
+	}
+	if corrections != 1 {
+		t.Fatalf("%s assessments of the second answer = %d, want one with its correction provenance", participant.Role, corrections)
+	}
+	var governing *collaboration.Resolution
+	for i := range rounds[0].Resolutions {
+		if resolution := &rounds[0].Resolutions[i]; resolution.QuestionID == rounds[0].Questions[0].ID {
+			governing = resolution
+		}
+	}
+	if governing == nil || len(governing.ResponseIDs) != 1 || governing.ResponseIDs[0] != second {
+		t.Fatalf("%s first-round interpretation = %+v, want the explicit reinterpretation with the correcting answer %s", participant.Role, governing, second)
+	}
+	// Nothing is left unassessed: every input of the Participant is fully
+	// delivered, and its latest stored assessment is not uncertain.
+	for _, input := range state.Inputs {
+		if input.ParticipantID != participant.ID {
+			continue
+		}
+		var latest *collaboration.Assessment
+		for i := range state.Assessments {
+			if state.Assessments[i].InputID == input.ID {
+				latest = &state.Assessments[i]
+			}
+		}
+		if input.DeliveredTo == "" || input.DeliveryPending || latest == nil || latest.Disposition == "uncertain" {
+			t.Fatalf("%s left input %s unassessed after the rejection round: input %+v, latest assessment %+v", participant.Role, input.ID, input, latest)
+		}
+	}
+	// Nothing is left unresolved: every question of both rounds has a latest
+	// stored resolution, and no input outside its citations supersedes a
+	// cited answer, by amending its evidence or by an assessment that records
+	// it correcting a cited answer, unless the resolution considered it.
+	amended := func(id string) string {
+		for _, input := range state.Inputs {
+			if input.ID == id {
+				return input.Amends
+			}
+		}
+		return ""
+	}
+	// amends reports whether id is an amendment, directly or through other
+	// amendments, of prior.
+	amends := func(id, prior string) bool {
+		for parent := amended(id); parent != ""; parent = amended(parent) {
+			if parent == prior {
+				return true
+			}
+		}
+		return false
+	}
+	// lineage is the evidence id stands on: what it amends and what its
+	// changed assessments correct, transitively.
+	lineage := func(id string) map[string]bool {
+		seen := map[string]bool{}
+		var visit func(string)
+		visit = func(id string) {
+			if id == "" || seen[id] {
+				return
+			}
+			seen[id] = true
+			visit(amended(id))
+			for _, assessment := range state.Assessments {
+				if assessment.InputID == id && assessment.Disposition == "changed" {
+					for _, prior := range assessment.Corrects {
+						visit(prior)
+					}
+				}
+			}
+		}
+		visit(id)
+		return seen
+	}
+	supersedes := func(id, cited string) bool {
+		if amended(id) != "" {
+			own := lineage(id)
+			for ancestor := range lineage(cited) {
+				if own[ancestor] {
+					return true
+				}
+			}
+		}
+		return slices.ContainsFunc(state.Assessments, func(assessment collaboration.Assessment) bool {
+			return assessment.InputID == id && assessment.Disposition == "changed" && slices.Contains(assessment.Corrects, cited)
+		})
+	}
+	for _, round := range rounds {
+		for _, question := range round.Questions {
+			var latest *collaboration.Resolution
+			for i := range round.Resolutions {
+				if round.Resolutions[i].QuestionID == question.ID {
+					latest = &round.Resolutions[i]
+				}
+			}
+			if latest == nil {
+				t.Fatalf("%s left question %s of round %s unresolved after the rejection round", participant.Role, question.ID, round.ID)
+			}
+			if latest.Obsolete {
+				continue
+			}
+			for _, input := range state.Inputs {
+				if slices.Contains(latest.ResponseIDs, input.ID) || slices.Contains(latest.ConsideredResponseIDs, input.ID) ||
+					slices.ContainsFunc(latest.ResponseIDs, func(cited string) bool { return amends(cited, input.ID) }) {
+					continue
+				}
+				if slices.ContainsFunc(latest.ResponseIDs, func(cited string) bool { return supersedes(input.ID, cited) }) {
+					t.Fatalf("%s interpretation %+v of question %s ignores %s, which supersedes a cited answer, after the rejection round", participant.Role, latest, question.ID, input.ID)
+				}
+			}
+		}
+	}
+}
+
+// piGateIssue is the gate Issue that the fixture binds.
+type piGateIssue struct{ ID, Number int64 }
+
+// piGateParticipant is one Participant of a Work Item of the configurable
+// coordinator and its one Agent Session (Q22).
+type piGateParticipant struct {
+	ID, SessionID, Profile string
+	Role                   role.ID
+}
+
+// piGateTurn is one requested Turn of the configurable coordinator, its
+// Participant, and its result route. workItem is the Turn's Work Item, whose
+// owner (coordinator.OwnerKind, workItem) owns the Turn's Participant and its
+// Change Proposal (decision D-OWN).
+type piGateTurn struct {
+	participant piGateParticipant
+	turnID      string
+	route       turnexecution.ResultRoute
+	workItem    string
+}
+
+// participant is the Participant of an Agent Profile that the configurable
+// coordinator requested a Turn of: the Developer it bound, or the Reviewer
+// of the review Stage.
+func (f *piWorkflowFixture) participant(t *testing.T, agentProfile string) piGateParticipant {
+	t.Helper()
+	if f.developer != nil && agentProfile == f.developer.participant.Profile {
+		return f.developer.participant
+	}
+	if f.reviewer != nil && agentProfile == f.reviewer.participant.Profile {
+		return f.reviewer.participant
+	}
+	t.Fatalf("the configurable coordinator requested no Turn of the %s Agent Profile", agentProfile)
+	return piGateParticipant{}
+}
+
+func (f *piWorkflowFixture) submit(t *testing.T, agentProfile, purpose string) piGateTurn {
+	t.Helper()
+	return f.submitTurn(t, agentProfile, purpose, nil)
+}
+
+// submitTurn takes the configurable coordinator's Turn of an Agent Profile.
+// The Developer's Turn is the one the Issue's binding requests; a budget is
+// the Developer Profile's max_steps, since the coordinator resolves each
+// Turn's budget from its Agent Profile. The Reviewer's Turn is the review
+// Stage's, which the Developer's published outcome requested on the review
+// chains. purpose names the Turn's intent in the gate; a Stage prompt names
+// its Stage instead.
+func (f *piWorkflowFixture) submitTurn(t *testing.T, agentProfile, purpose string, budget *stepbudget.Limit) piGateTurn {
+	t.Helper()
+	switch {
+	case agentProfile == "developer":
+		if budget != nil {
+			f.github.maxSteps = budget.String()
+		}
+		return f.bind(t)
+	case agentProfile == "reviewer" && budget == nil && (f.github.workflow == piGateReviewWorkflow || f.github.workflow == piGateCIWorkflow):
+		return f.chained(t)
+	}
+	t.Fatalf("the configurable coordinator requests no %s Turn for %s on Workflow %s", agentProfile, purpose, f.boundWorkflow())
+	return piGateTurn{}
+}
+
+// runTurn executes the next Turn on the production execution worker.
+func (f *piWorkflowFixture) runTurn(t *testing.T) {
+	t.Helper()
+	if processed, err := f.worker.ProcessNext(f.ctx); err != nil || !processed {
+		t.Fatalf("real Pi execution: %t %v", processed, err)
+	}
+}
+
+// requireCompleted delivers the Turn's published result to the coordinator
+// and requires a completed prompt.
+func (f *piWorkflowFixture) requireCompleted(t *testing.T, turn piGateTurn) turnexecution.PublishedResult {
+	t.Helper()
+	result := f.deliver(t, turn)
+	if response := result.Technical.PromptResponse; response == nil || !response.Admitted || response.Status != "completed" || result.Technical.Recovery != nil {
+		t.Fatalf("Turn %s result = %#v, want a completed live prompt", turn.turnID, result.Technical)
+	}
+	return result
+}
+
+// deliver has the configurable coordinator consume the Turn's published
+// result.
+func (f *piWorkflowFixture) deliver(t *testing.T, turn piGateTurn) turnexecution.PublishedResult {
+	t.Helper()
+	if turn.route != coordinator.ResultRoute {
+		t.Fatalf("Turn %s is on route %s, want the configurable coordinator's %s", turn.turnID, turn.route, coordinator.ResultRoute)
+	}
+	return f.consume(t, turn)
+}
+
+// requireStageCompleted requires the V1 completion of a Developer Turn of
+// the configurable coordinator (V1 PostgreSQL part, plan 6.6): its published
+// outcome ends the Attempt (Q5, Q28).
+func (f *piWorkflowFixture) requireStageCompleted(t *testing.T, turn piGateTurn) {
+	t.Helper()
+	f.requireStageOutcome(t, turn, "published", true)
+}
+
+// requireStageOutcome requires that a Turn of the configurable coordinator
+// ended its Stage with outcome: the Turn was admitted on the coordinator's
+// result route, real Pi declared the outcome through complete_stage, which
+// succeeded exactly once with it, and the coordinator recorded the
+// declaration on the Turn's activation in its PostgreSQL repositories once it
+// consumed the Turn's result. completes is whether the outcome ended the
+// Attempt, so it is COMPLETED, or left it ACTIVE for the next Stage. It
+// returns the Change Proposal head that the declaration verified.
+func (f *piWorkflowFixture) requireStageOutcome(t *testing.T, turn piGateTurn, outcome string, completes bool) string {
+	t.Helper()
+	var route string
+	var intent json.RawMessage
+	if err := f.pool(t).QueryRow(f.ctx, `SELECT route, intent FROM agent_turn_requests WHERE agent_turn_id=$1`, turn.turnID).Scan(&route, &intent); err != nil {
+		t.Fatalf("read the Turn request of %s: %v", turn.turnID, err)
+	}
+	if route != string(coordinator.ResultRoute) {
+		t.Fatalf("Turn %s was admitted on route %s, want the configurable coordinator's %s", turn.turnID, route, coordinator.ResultRoute)
+	}
+	var declarations int
+	var declared string
+	if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*), COALESCE(max(result->>'outcome'), '') FROM tool_invocations
+WHERE agent_turn_id=$1 AND tool_name='complete_stage' AND kind='MUTATION' AND state='SUCCEEDED'`, turn.turnID).Scan(&declarations, &declared); err != nil || declarations != 1 || declared != outcome {
+		t.Fatalf("complete_stage of Turn %s: succeeded %d times with outcome %q, err %v; want exactly one %s declaration", turn.turnID, declarations, declared, err, outcome)
+	}
+	requested, err := coordinator.DecodeTurn(intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := f.database.CoordinatorRepositories().WorkItems.Get(f.ctx, requested.WorkItem)
+	if err != nil {
+		t.Fatalf("read Work Item %s: %v", requested.WorkItem, err)
+	}
+	want := repository.AttemptActive
+	if completes {
+		want = repository.AttemptCompleted
+	}
+	for _, attempt := range item.Attempts {
+		if attempt.Number != requested.Attempt {
+			continue
+		}
+		if attempt.State != want {
+			t.Fatalf("Attempt %d of Work Item %s = %s after the %s outcome, want %s", attempt.Number, item.ID, attempt.State, outcome, want)
+		}
+		for _, activation := range attempt.Activations {
+			if activation.ID == requested.Activation && activation.Outcome == outcome && activation.OutcomeOperation != "" {
+				return activation.OutcomeHead
+			}
+		}
+		t.Fatalf("Attempt %d of Work Item %s records no %s declaration on activation %s: %+v", attempt.Number, item.ID, outcome, requested.Activation, attempt.Activations)
+	}
+	t.Fatalf("Work Item %s has no Attempt %d", item.ID, requested.Attempt)
+	return ""
+}
+
+// requireStageHandoff requires that a Turn of the configurable coordinator
+// ended its activation without an agent-declared outcome and that the
+// coordinator, once it consumed the Turn's result, moved the Work Item to
+// Human Handoff for cause (phase-two V3, carry-overs 1 and 2): no
+// complete_stage declaration succeeded, the Turn's Attempt is HUMAN_HANDOFF
+// with a Handoff of cause naming the Turn's activation, which recorded no
+// outcome, and the Developer App projected the default Human Handoff label
+// on the gate Issue, without the COMPLETED label.
+func (f *piWorkflowFixture) requireStageHandoff(t *testing.T, turn piGateTurn, cause repository.HandoffCause) {
+	t.Helper()
+	var route string
+	var intent json.RawMessage
+	if err := f.pool(t).QueryRow(f.ctx, `SELECT route, intent FROM agent_turn_requests WHERE agent_turn_id=$1`, turn.turnID).Scan(&route, &intent); err != nil {
+		t.Fatalf("read the Turn request of %s: %v", turn.turnID, err)
+	}
+	if route != string(coordinator.ResultRoute) {
+		t.Fatalf("Turn %s was admitted on route %s, want the configurable coordinator's %s", turn.turnID, route, coordinator.ResultRoute)
+	}
+	var declarations int
+	if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations
+WHERE agent_turn_id=$1 AND tool_name='complete_stage' AND kind='MUTATION' AND state='SUCCEEDED'`, turn.turnID).Scan(&declarations); err != nil || declarations != 0 {
+		t.Fatalf("complete_stage of Turn %s succeeded %d times, err %v; want no declaration", turn.turnID, declarations, err)
+	}
+	requested, err := coordinator.DecodeTurn(intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := f.database.CoordinatorRepositories().WorkItems.Get(f.ctx, requested.WorkItem)
+	if err != nil {
+		t.Fatalf("read Work Item %s: %v", requested.WorkItem, err)
+	}
+	found := false
+	for _, attempt := range item.Attempts {
+		if attempt.Number != requested.Attempt {
+			continue
+		}
+		found = true
+		if attempt.State != repository.AttemptHumanHandoff || attempt.Handoff == nil || attempt.Handoff.Cause != cause || attempt.Handoff.Activation != requested.Activation {
+			t.Fatalf("Attempt %d of Work Item %s = %s with Handoff %+v, want HUMAN_HANDOFF for %s naming activation %s", attempt.Number, item.ID, attempt.State, attempt.Handoff, cause, requested.Activation)
+		}
+		for _, activation := range attempt.Activations {
+			if activation.ID == requested.Activation && (activation.State != repository.ActivationEnded || activation.Outcome != "") {
+				t.Fatalf("activation %+v, want it ENDED without an outcome", activation)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("Work Item %s has no Attempt %d", item.ID, requested.Attempt)
+	}
+	f.github.mutex.Lock()
+	labels := slices.Clone(f.github.labels)
+	f.github.mutex.Unlock()
+	// The gate's Definitions declare the Human Handoff and COMPLETED
+	// indicators of these labels (V12, Q31, Q32).
+	if !slices.Contains(labels, "omnigrex:human-handoff") || slices.Contains(labels, "omnigrex:completed") {
+		t.Fatalf("gate Issue labels = %q, want omnigrex:human-handoff and no omnigrex:completed", labels)
+	}
+}
+
+func (f *piWorkflowFixture) session(t *testing.T, participant piGateParticipant) store.AgentSession {
+	t.Helper()
+	session, err := f.database.GetAgentSession(f.ctx, participant.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return session
+}
+
+func (f *piWorkflowFixture) history(t *testing.T, participant piGateParticipant) []byte {
+	t.Helper()
+	bytes, err := os.ReadFile(filepath.Join(f.settings.RuntimeStateRoot, "assignment-"+participant.ID, "runtime-state", "sessions", participant.SessionID, "session.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bytes
+}
+
+// requireSecretFreeHistory requires that no provider, repository, or MCP
+// credential entered the retained Session: the MCP credentials are the
+// bearer tokens of every registration issued to a launched Turn and of
+// every request that reached the gateway.
+func (f *piWorkflowFixture) requireSecretFreeHistory(t *testing.T, participant piGateParticipant) {
+	t.Helper()
+	history := string(f.history(t, participant))
+	for _, secret := range []string{piGateProviderKey, "developer-token", "reviewer-token"} {
+		if strings.Contains(history, secret) {
+			t.Fatal("credential retained in Session")
+		}
+	}
+	issued := f.bearers.issuedTokens()
+	if len(issued) == 0 {
+		t.Fatal("no MCP registration was issued to a launched Turn; the secret check would be vacuous")
+	}
+	for _, token := range append(issued, f.bearers.list()...) {
+		if strings.Contains(history, token) {
+			t.Fatal("MCP authority entered retained Session")
+		}
+	}
+}
+
+// requireRuntimeRemoved requires that the Turn's Runtime Process is gone.
+func (f *piWorkflowFixture) requireRuntimeRemoved(t *testing.T, turn piGateTurn) {
+	t.Helper()
+	for _, execution := range f.fault.executions {
+		if execution.key.AgentTurnID != turn.turnID {
+			continue
+		}
+		if observation, err := f.backend.Cleaner.ObserveKeyExit(f.ctx, execution.key); err != nil || observation.Running {
+			t.Fatalf("Runtime Process retained after the Turn ended: %+v %v", observation, err)
+		}
+		return
+	}
+	t.Fatalf("Turn %s launched no Runtime Process", turn.turnID)
+}
+
+func (f *piWorkflowFixture) pool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	pool, err := pgxpool.New(f.ctx, f.databaseURL+"&password=qualification-only-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
 }
 
 func newPiWorkflowFixture(t *testing.T, mode string) *piWorkflowFixture {
+	t.Helper()
+	// Each fixture binds its own Issue: the configurable coordinator derives
+	// its Participant and Session identities from the Work Item, and the
+	// fixtures of one run share the storage roots.
+	offset := piGateFixtures.Add(1)
+	return newPiWorkflowFixtureForIssue(t, mode, piGateIssueID+offset, piGateIssueNumber+offset)
+}
+
+// piGateFixtures counts the fixtures of this run.
+var piGateFixtures atomic.Int64
+
+func newPiWorkflowFixtureForIssue(t *testing.T, mode string, issueID, issueNumber int64) *piWorkflowFixture {
 	t.Helper()
 	if os.Getenv("OMNIGREX_PI_WORKFLOW_INTEGRATION") != "1" {
 		t.Skip("explicit disposable Workflow qualification gate required")
@@ -452,53 +895,41 @@ func newPiWorkflowFixture(t *testing.T, mode string) *piWorkflowFixture {
 	if root == "" {
 		t.Fatal("qualification requires mounted isolated storage roots")
 	}
-	url := isolatedPiWorkflowDatabase(t, ctx)
+	databaseURL := isolatedPiWorkflowDatabase(t, ctx)
 	secret := filepath.Join(t.TempDir(), "database-password")
 	if err := os.WriteFile(secret, []byte("qualification-only-password"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	configuration := builtinStoreConfig(t)
-	allowedPaths := []string{"TMPDIR", "GOTMPDIR", "GOCACHE", "GOPATH"}
-	database, err := openTimedStore(t, ctx, url, secret, configuration)
+	database, err := store.Open(ctx, databaseURL, secret, piGateStoreConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(database.Close)
-	fault := &piWorkflowFault{mode: mode}
-	fault.continueReads = make(chan struct{})
-	fault.reads = make(chan piReadObservation, 4)
+	fault := &piWorkflowFault{mode: mode, continueReads: make(chan struct{}), reads: make(chan piReadObservation, 4)}
 	listener, err := net.Listen("tcp", "0.0.0.0:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ip := qualificationAddress(t)
-	endpoint := "http://" + net.JoinHostPort(ip, fmt.Sprint(listener.Addr().(*net.TCPAddr).Port)) + "/mcp"
+	endpoint := "http://" + net.JoinHostPort(qualificationAddress(t), fmt.Sprint(listener.Addr().(*net.TCPAddr).Port)) + "/mcp"
 	fault.controlURL = strings.TrimSuffix(endpoint, "/mcp") + "/qualification"
-	settings := config.Config{ExecutionBackend: os.Getenv("OMNIGREX_PI_BACKEND"), DockerAgentNetwork: os.Getenv("OMNIGREX_PI_WORKFLOW_NETWORK"), WorkspaceVolume: os.Getenv("OMNIGREX_PI_WORKFLOW_WORKSPACES"), RuntimeStateVolume: os.Getenv("OMNIGREX_PI_WORKFLOW_STATES"), MiseVolume: os.Getenv("OMNIGREX_PI_WORKFLOW_TOOLS"), WorkspaceRoot: filepath.Join(root, "workspaces"), RuntimeStateRoot: filepath.Join(root, "state"), MiseRoot: filepath.Join(root, "tools"), MicrosandboxExecutable: "/usr/local/bin/msb", MicrosandboxFirmware: "/usr/local/lib/libkrunfw.so.5.6.1", MicrosandboxHome: "/tmp/msb-workflow", MicrosandboxNamespace: uuid.NewString(), MicrosandboxCPUs: 1, MicrosandboxRootDiskMiB: 4096, MCPEndpointURL: endpoint, AgentTurnExecutionTurnTimeout: 3 * time.Minute}
+	settings := config.Config{ExecutionBackend: os.Getenv("OMNIGREX_PI_BACKEND"), DockerAgentNetwork: os.Getenv("OMNIGREX_PI_WORKFLOW_NETWORK"), WorkspaceVolume: os.Getenv("OMNIGREX_PI_WORKFLOW_WORKSPACES"), RuntimeStateVolume: os.Getenv("OMNIGREX_PI_WORKFLOW_STATES"), MiseVolume: os.Getenv("OMNIGREX_PI_WORKFLOW_TOOLS"), WorkspaceRoot: filepath.Join(root, "workspaces"), RuntimeStateRoot: filepath.Join(root, "state"), MiseRoot: filepath.Join(root, "tools"), MicrosandboxExecutable: "/usr/local/bin/msb", MicrosandboxFirmware: "/usr/local/lib/libkrunfw.so.5.6.1", MicrosandboxHome: "/tmp/msb-workflow", MicrosandboxNamespace: uuid.NewString(), MicrosandboxCPUs: 1, MicrosandboxRootDiskMiB: 4096, MCPEndpointURL: endpoint, AgentTurnExecutionTurnTimeout: 3 * time.Minute, ShutdownTimeout: 10 * time.Second}
 	image, platform := workflowQualificationImage(t)
-	settings.ShutdownTimeout = 10 * time.Second
-	p, err := profile.NewPiV2(image, platform)
+	runtime, err := profile.NewPiV2(image, platform)
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry, err := profile.NewRegistry(p)
+	f := &piWorkflowFixture{ctx: ctx, database: database, databaseURL: databaseURL, password: secret, settings: settings, runtime: runtime, fault: fault, root: root, issue: piGateIssue{ID: issueID, Number: issueNumber}}
+	f.backend, err = composition.NewBackend(ctx, settings, runtime, database, database)
 	if err != nil {
 		t.Fatal(err)
 	}
-	backend, err := composition.NewBackend(ctx, settings, p, database, database)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = backend.Close() })
-	localImage := os.Getenv("OMNIGREX_PI_WORKFLOW_LOCAL_IMAGE")
-	if localImage != "" {
+	if localImage := os.Getenv("OMNIGREX_PI_WORKFLOW_LOCAL_IMAGE"); localImage != "" {
 		states, err := docker.NewRetainedState(settings.RuntimeStateRoot, settings.RuntimeStateVolume, workflowFixtureStateSource{source: database, image: image, local: localImage})
 		if err != nil {
 			t.Fatal(err)
 		}
-		backend.Factory = docker.ExecutionFactory{Network: settings.DockerAgentNetwork, WorkspaceVolume: settings.WorkspaceVolume, RuntimeStateVolume: settings.RuntimeStateVolume, MiseVolume: settings.MiseVolume, States: states}
+		f.backend.Factory = docker.ExecutionFactory{Network: settings.DockerAgentNetwork, WorkspaceVolume: settings.WorkspaceVolume, RuntimeStateVolume: settings.RuntimeStateVolume, MiseVolume: settings.MiseVolume, States: states}
 	}
-	if err := database.BindExecutionBackend(ctx, backend.States.Binding()); err != nil {
+	if err := database.BindExecutionBackend(ctx, f.backend.States.Binding()); err != nil {
 		t.Fatal(err)
 	}
 	bare := filepath.Join(t.TempDir(), "remote.git")
@@ -528,84 +959,25 @@ func newPiWorkflowFixture(t *testing.T, mode string) *piWorkflowFixture {
 	}
 	run(seed, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "add", ".")
 	run(seed, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "Seed repository")
-	head := run(seed, "rev-parse", "HEAD")
+	f.head = run(seed, "rev-parse", "HEAD")
 	run(seed, "push", bare, "HEAD:refs/heads/main")
-	git := filepath.Join(t.TempDir(), "git")
-	if err := os.WriteFile(git, []byte("#!/bin/sh\nexec /usr/bin/git -c 'url.file://"+bare+".insteadOf=https://github.com/owner/repo.git' \"$@\"\n"), 0700); err != nil {
+	f.git = filepath.Join(t.TempDir(), "git")
+	if err := os.WriteFile(f.git, []byte("#!/bin/sh\nexec /usr/bin/git -c 'url.file://"+bare+".insteadOf=https://github.com/owner/repo.git' \"$@\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	workspaces, err := workspace.New(workspace.Options{WorkspaceRoot: settings.WorkspaceRoot, PublicationRoot: filepath.Join(root, "publication"), MiseRoot: settings.MiseRoot, CaptureRoot: filepath.Join(root, "state", "captures"), CaptureSource: piFaultCaptureSource{WorkspaceSource: backend.Workspaces, fault: fault}, CaptureLedger: database, GitExecutable: git})
-	if err != nil {
-		t.Fatal(err)
-	}
-	github := &workflowQualificationGitHub{replayGatewayGitHub: &replayGatewayGitHub{branch: "omnigrex/issue-123", base: "main"}, bare: bare, base: head, advanceDefault: mode == "default-branch-refresh", loseReviewResponse: mode == "lost-terminal-mutation-response"}
-	toolBackend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: github, Credentials: replayGatewayCredentials{}, Publisher: workspaces, Snapshots: workspaces, Installer: backend.Snapshots, Workflow: mcpgithub.LedgerWorkflowMutations{}, Handoffs: database, Policies: configuration.Policies})
-	if err != nil {
-		t.Fatal(err)
-	}
-	capabilities, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: toolBackend, Channel: toolBackend})
-	if err != nil {
-		t.Fatal(err)
-	}
-	gateway, err := mcp.New(mcp.Config{EndpointURL: endpoint, Capabilities: capabilities, TurnReleasers: []mcp.TurnReleaser{toolBackend}, LifecycleContext: ctx, MutationFinalizationTimeout: 30 * time.Second, Now: fault.now})
-	if err != nil {
-		t.Fatal(err)
-	}
-	registrar, err := legacyworkflow.NewRegistrar(legacyworkflow.RegistrarConfig{Gateway: gateway, Store: database, Policies: configuration.Policies, Now: fault.now})
-	if err != nil {
-		t.Fatal(err)
-	}
+	f.github = &workflowQualificationGitHub{GitHub: &mcptest.GitHub{}, workflowQualificationProfiles: workflowQualificationProfiles{head: f.head}, bare: bare, base: f.head, branch: fmt.Sprintf("omnigrex/issue-%d", issueNumber), issueID: issueID, issueNumber: issueNumber, loseReviewResponse: mode == "lost-terminal-mutation-response"}
+	f.attach(t)
 	server := &http.Server{Handler: http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		if mode == "concurrent-turns" && request.URL.Path == "/qualification" {
+		if fault.mode == "concurrent-turns" && request.URL.Path == "/qualification" {
 			fault.serveReadBarrier(response, request)
 			return
 		}
-		gateway.ServeHTTP(response, request)
+		f.bearers.record(request)
+		f.gateway.ServeHTTP(response, request)
 	}), ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = server.Serve(listener) }()
-	t.Cleanup(func() { _ = server.Close() })
-	authority := &workflowAuthorityAudit{Registrar: registrar}
-	factory := &workflowFixtureFactory{Factory: backend.Factory, localImage: localImage, fault: fault}
-	startupTimeout := 2 * time.Minute
-	if mode == "startup-timeout" {
-		startupTimeout = 200 * time.Millisecond
-	}
-	launcher := newIntegrationLauncher(t, integrationLaunchConfig{Store: database, Registry: profile.Resolver{Catalog: registry.Catalog, Source: database}, Workspace: workspaces, Gateway: authority, Execution: factory, States: backend.States, DeveloperCredentials: &integrationCredentialProvider{credential: "developer-token"}, ReviewerCredentials: &integrationCredentialProvider{credential: "reviewer-token"}, AgentAdapters: map[string]turnexecution.TurnAdapter{"pi-rpc/v2": pi.TurnAdapter{StartupTimeout: startupTimeout}}, MemoryBytes: 512 << 20, Policies: configuration.Policies, Materializer: integrationLaunchMaterializer(t, configuration), PathEnvironmentAllowlist: allowedPaths,
-		DefaultBranch: workflowQualificationBranch{head: head}, PublicationRecovery: agentturn.NewPublicationRecoveryWithCredentials(database, workspaces, github, &integrationCredentialProvider{credential: "developer-token"}), Prompts: integrationPromptPreparer(t, configuration)})
-	outcomes, err := agentturn.NewOutcomeReconciler(agentturn.OutcomeReconcilerConfig{Store: database, GitHub: github, Workspace: workspaces, DeveloperCredentials: &integrationCredentialProvider{credential: "developer-token"}, ReviewerCredentials: &integrationCredentialProvider{credential: "reviewer-token"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	worker, err := turnexecution.NewExecutionWorker(turnexecution.ExecutionWorkerDependencies{Turns: launcher.turns, Launcher: launcher.Launcher, Workspace: workspaces}, turnexecution.ExecutionWorkerConfig{ClaimOwner: "qualified-workflow", LeaseDuration: 30 * time.Second, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, TurnTimeout: 3 * time.Minute, CleanupTimeout: 30 * time.Second, ConcurrencyLimit: 1, ProviderCredentialJSON: json.RawMessage(`{"controlled":{"type":"api_key","key":"workflow-only-provider-key"}}`)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	consumer, err := agentturn.NewResultConsumer(agentturn.ResultConsumerDependencies{Store: database, Outcomes: outcomes}, agentturn.ResultConsumerConfig{ClaimOwner: "qualified-workflow-results", LeaseDuration: 30 * time.Second, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
-	if err != nil {
-		t.Fatal(err)
-	}
-	delivery := workflowDelivery(uuid.NewString())
-	delivery.RepositoryOwner, delivery.RepositoryName = "owner", "repo"
-	claim := claimWorkflowDelivery(t, database, ctx, delivery)
-	locator := workflowLocator()
-	if mode == "planning" {
-		locator.PlanningRequest = &collaboration.OriginalRequest{Title: "Make onboarding useful", Body: "A rough idea for small teams, with an initially proposed retention assumption.", Source: collaboration.Source{Channel: "qualification", ID: "original", URL: "https://example.invalid/issue"}}
-	}
-	application, err := database.CompleteWebhookTransition(ctx, claim.DeliveryID, claim.ClaimToken, normalizedPayload(claim.DeliveryID, "trigger"), locator, func(eventContext store.WorkflowEventContext) (workflow.Event, error) {
-		return workflow.TriggerEvent{PlanningOnly: mode == "planning", EventMetadata: eventContext.Metadata, AttemptID: uuid.NewString(), AttemptNumber: 1}, nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	github.branch = fmt.Sprintf("omnigrex/issue-%d", workflowLocator().IssueNumber)
-	loader := agentprofile.NewLoader(workflowQualificationProfiles{head: head}, configuration.Policies, allowedPaths...)
-	preparer := agentturn.NewPreparer(loader, agentprofile.SingletonSelector{}, registry, database)
-	if mode == "planning" {
-		preparer = agentturn.NewPreparerWithChangeProposalVerifier(loader, agentprofile.SingletonSelector{}, registry, database, github)
-	}
-	preparer.SetReviewGate(&agentturn.ReviewGate{Store: database, Source: workflowQualificationProfiles{head: head}, Observer: github})
-	f := &piWorkflowFixture{ctx: ctx, database: database, databaseURL: url, password: secret, settings: settings, runtime: p, backend: backend, fault: fault, launcher: launcher, preparer: preparer, worker: &piWorkflowPipeline{execution: worker, consumer: consumer}, workspaces: workspaces, github: github, authority: authority, workflowID: application.WorkflowID, head: head, git: git}
 	t.Cleanup(func() {
+		_ = server.Close()
 		f.cleanup(t)
 		_ = f.backend.Close()
 		f.database.Close()
@@ -613,34 +985,80 @@ func newPiWorkflowFixture(t *testing.T, mode string) *piWorkflowFixture {
 	return f
 }
 
-type workflowAuthorityAudit struct {
-	*legacyworkflow.Registrar
-	mu            sync.Mutex
-	tokens        []string
-	registrations []mcp.Registration
+// attach composes the workspaces, the MCP gateway, the configurable
+// coordinator, the launcher, and the execution worker over the fixture's
+// current Store and backend, as a fresh cmd/omnigrex process does: the
+// gateway serves githubprovider.Capabilities over the GitHub capability group
+// with the built-in Role Policy, and the worker binds every claimed
+// execution through store.CoordinatorExecutions.
+func (f *piWorkflowFixture) attach(t *testing.T) {
+	t.Helper()
+	allowedPaths := []string{"TMPDIR", "GOTMPDIR", "GOCACHE", "GOPATH"}
+	var err error
+	f.workspaces, err = workspace.New(workspace.Options{WorkspaceRoot: f.settings.WorkspaceRoot, PublicationRoot: filepath.Join(f.root, "publication"), MiseRoot: f.settings.MiseRoot, CaptureRoot: filepath.Join(f.root, "state", "captures"), CaptureSource: piFaultCaptureSource{WorkspaceSource: f.backend.Workspaces, fault: f.fault}, CaptureLedger: f.database, GitExecutable: f.git})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
+		GitHub: f.github, Credentials: piGateRoleCredentials{}, Snapshots: f.workspaces, Installer: f.backend.Snapshots,
+		Publisher: f.workspaces, Publications: f.workspaces,
+		Policies: role.BuiltinPolicyCatalog(), RoleCatalog: role.BuiltinCatalog(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	capabilities, err := githubprovider.Capabilities(provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.gateway, err = mcp.New(mcp.Config{
+		EndpointURL: f.settings.MCPEndpointURL, Capabilities: capabilities, TurnReleasers: []mcp.TurnReleaser{provider},
+		LifecycleContext: f.ctx, MutationFinalizationTimeout: 30 * time.Second, Now: f.fault.now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.composeConfigurable(t, allowedPaths)
+	startupTimeout := 2 * time.Minute
+	if f.fault.mode == "startup-timeout" {
+		startupTimeout = 200 * time.Millisecond
+	}
+	registry, err := profile.NewRegistry(f.runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.launcher, err = turnexecution.NewLauncher(turnexecution.LauncherConfig{
+		Registry: profile.Resolver{Catalog: registry.Catalog, Source: f.database}, Workspace: f.workspaces, Gateway: f.gateway,
+		Execution: &workflowFixtureFactory{Factory: f.backend.Factory, localImage: os.Getenv("OMNIGREX_PI_WORKFLOW_LOCAL_IMAGE"), fault: f.fault},
+		States:    f.backend.States, MemoryBytes: 512 << 20, PathEnvironmentAllowlist: allowedPaths,
+		AgentAdapters: map[string]turnexecution.TurnAdapter{"pi-rpc/v2": pi.TurnAdapter{StartupTimeout: startupTimeout}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.worker, err = turnexecution.NewExecutionWorker(turnexecution.ExecutionWorkerDependencies{Turns: f.database.TurnSource(f.applications()), Launcher: f.launcher, Workspace: f.workspaces}, turnexecution.ExecutionWorkerConfig{ClaimOwner: "qualified-workflow", LeaseDuration: 30 * time.Second, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, TurnTimeout: 3 * time.Minute, CleanupTimeout: 30 * time.Second, ConcurrencyLimit: 1, ProviderCredentialJSON: json.RawMessage(`{"controlled":{"type":"api_key","key":"` + piGateProviderKey + `"}}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
-func (g *workflowAuthorityAudit) Register(scope legacyworkflow.Scope) (mcp.Registration, error) {
-	registration, err := g.Registrar.Register(scope)
-	if err == nil {
-		g.mu.Lock()
-		g.registrations = append(g.registrations, registration)
-		for _, header := range registration.Server.Headers {
-			if token, ok := strings.CutPrefix(header.Value, "Bearer "); ok {
-				g.tokens = append(g.tokens, token)
-			}
-		}
-		g.mu.Unlock()
-	}
-	return registration, err
+// piGateRoleCredentials are the repository credentials of the GitHub
+// capability group: the Developer App's serves the orchestrator authority
+// and the Reviewer App's the reviewer authority.
+type piGateRoleCredentials struct{}
+
+func (piGateRoleCredentials) DeveloperCredential(context.Context, mcpgithub.RepositoryScope) (string, error) {
+	return "developer-token", nil
 }
 
-func (g *workflowAuthorityAudit) revokeAll() {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	for _, registration := range g.registrations {
-		g.Revoke(registration)
-	}
+func (piGateRoleCredentials) ReviewerCredential(context.Context, mcpgithub.RepositoryScope) (string, error) {
+	return "reviewer-token", nil
+}
+
+// piGateStoreConfig registers the configurable coordinator's result route,
+// the only one, as cmd/omnigrex does.
+func piGateStoreConfig() store.Config {
+	return store.Config{ResultRoutes: []store.AgentTurnResultRoute{store.AgentTurnResultRoute(coordinator.ResultRoute)}}
 }
 
 func qualificationAddress(t *testing.T) string {
@@ -667,17 +1085,24 @@ type workflowFixtureFactory struct {
 
 func (f workflowFixtureFactory) New(request execution.Request, ledger execution.Ledger) (execution.Engine, error) {
 	// Only the disposable image's model catalog changes; production Bootstrap
-	// and all launch/state/MCP/capture/settlement boundaries stay in use.
+	// and all launch/state/MCP/capture/result boundaries stay in use.
 	request.Command = append([]string(nil), request.Command...)
 	request.Command[len(request.Command)-1] = "/opt/omnigrex/pi/qualification/turn.mjs"
+	// A Turn without a fault mode runs with exactly the environment, and the
+	// OMNIGREX_RUNTIME_ENV_KEYS, that production binds. Only a fault mode
+	// rebinds it, adding the mode, its control endpoint, and the Turn's
+	// identity, which the configurable coordinator's Stage prompt does not
+	// name, so the fixture model checks the Turn-scoped paths exactly.
 	if f.fault != nil && f.fault.mode != "" {
-		values := make([]string, 0, len(request.Environment))
+		values := make([]string, 0, len(request.Environment)+3)
 		for _, value := range request.Environment {
 			if !strings.HasPrefix(value, "OMNIGREX_RUNTIME_ENV_KEYS=") {
 				values = append(values, value)
 			}
 		}
-		request.Environment = environment.BindEnvironment(append(values, "OMNIGREX_PI_WORKFLOW_FAULT="+f.fault.mode, "OMNIGREX_PI_WORKFLOW_CONTROL_URL="+f.fault.controlURL))
+		values = append(values, "OMNIGREX_PI_WORKFLOW_FAULT="+f.fault.mode, "OMNIGREX_PI_WORKFLOW_CONTROL_URL="+f.fault.controlURL,
+			"OMNIGREX_PI_WORKFLOW_TURN="+request.Key.AgentTurnID)
+		request.Environment = environment.BindEnvironment(values)
 	}
 	if f.localImage != "" {
 		request.Image = f.localImage
@@ -726,17 +1151,48 @@ func (e workflowFixtureEngine) Create(ctx context.Context, _ execution.Request, 
 	return process, err
 }
 
-type workflowQualificationProfiles struct{ head string }
+// workflowQualificationProfiles is the gate repository's content at the
+// seed commit. maxSteps is the Developer Profile's max_steps, empty to omit
+// it.
+//
+// workflow is the one Workflow Definition the repository holds: empty for
+// the walking skeleton piGateWorkflow, piGateReviewWorkflow for the V2
+// development and review chain, piGateCIWorkflow for the V4 change loop
+// behind the CI gate that the main loop runs on the configurable
+// coordinator, piGateClarificationWorkflow for the V6 chain whose Stages
+// may wait for a human answer, or piGateRefreshWorkflow for the V7 chain of
+// the refresh gate.
+type workflowQualificationProfiles struct{ head, maxSteps, workflow string }
+
+func (p workflowQualificationProfiles) workflowFile() (path, content string) {
+	if p.workflow == piGateReviewWorkflow {
+		return piGateReviewWorkflowPath, piGateReviewDefinition
+	}
+	if p.workflow == piGateCIWorkflow {
+		return piGateCIWorkflowPath, piGateCIDefinition
+	}
+	if p.workflow == piGateClarificationWorkflow {
+		return piGateClarificationWorkflowPath, piGateClarificationDefinition
+	}
+	if p.workflow == piGateRefreshWorkflow {
+		return piGateRefreshWorkflowPath, piGateRefreshDefinition
+	}
+	return piGateWorkflowPath, piGateDefinition
+}
 
 func (p workflowQualificationProfiles) ResolveDefaultBranchCommit(context.Context, string, string, string) (string, error) {
 	return p.head, nil
 }
 func (p workflowQualificationProfiles) ListRepositoryDirectoryFiles(_ context.Context, _, _, _, directory, _ string) ([]string, error) {
 	if directory == ".omnigrex/team" {
-		return []string{".omnigrex/team/developer.md", ".omnigrex/team/reviewer.md", ".omnigrex/team/planner.md"}, nil
+		return []string{".omnigrex/team/developer.md", ".omnigrex/team/reviewer.md"}, nil
 	}
 	if directory == ".omnigrex" {
 		return []string{turnconfig.Path}, nil
+	}
+	if directory == ".omnigrex/workflows" {
+		path, _ := p.workflowFile()
+		return []string{path}, nil
 	}
 	return nil, nil
 }
@@ -744,14 +1200,18 @@ func (p workflowQualificationProfiles) FetchRepositoryFile(_ context.Context, _,
 	if path == turnconfig.Path {
 		return []byte(workflowQualificationTurnConfiguration), nil
 	}
-	role := "DEVELOPER"
-	if strings.Contains(path, "planner") {
-		role = "PLANNER"
+	if workflow, content := p.workflowFile(); path == workflow {
+		return []byte(content), nil
 	}
+	agentRole := "DEVELOPER"
 	if strings.Contains(path, "reviewer") {
-		role = "REVIEWER"
+		agentRole = "REVIEWER"
 	}
-	return []byte(fmt.Sprintf("---\nname: %s\nrole: %s\nruntime: pi-rpc/v2\nmodel: controlled/workflow\npermissions:\n  read: allow\n  bash: allow\n---\nPerform the controlled Work Item.\n", strings.ToLower(role), role)), nil
+	limit := ""
+	if agentRole == "DEVELOPER" && p.maxSteps != "" {
+		limit = "max_steps: " + p.maxSteps + "\n"
+	}
+	return []byte(fmt.Sprintf("---\nname: %s\nrole: %s\nruntime: pi-rpc/v2\nmodel: controlled/workflow\n%spermissions:\n  read: allow\n  bash: allow\n---\nPerform the controlled Work Item.\n", strings.ToLower(agentRole), agentRole, limit)), nil
 }
 
 // Match this repository's approved Turn scratch and assignment cache requests.
@@ -775,37 +1235,63 @@ environment-paths:
       directory: go-modules
 `
 
-type workflowQualificationBranch struct{ head string }
-
-func (b workflowQualificationBranch) ResolveDefaultBranch(context.Context, string, string, string) (githubapi.DefaultBranch, error) {
-	return githubapi.DefaultBranch{Name: "main", CommitSHA: b.head}, nil
-}
-
+// workflowQualificationGitHub is the controlled GitHub of the gate: a bare
+// Git remote for publication, the repository content at the seed commit,
+// the Issue's labels, and an exact Pull Request, review, and CI model.
+// Every authority check names the credential the Role must use.
 type workflowQualificationGitHub struct {
-	comments []githubapi.IssueComment
-	*replayGatewayGitHub
-	bare, base          string
+	*mcptest.GitHub
+	workflowQualificationProfiles
+	labels              []string
+	mutex               sync.Mutex
+	bare, base, head    string
+	branch, title, body string
+	issueID             int64
+	issueNumber         int64
+	comments            map[int][]githubapi.IssueComment // by Issue or pull request number
+	commentCount        int
 	review              githubapi.Review
+	openCalls           int
 	reviewCalls         int
 	ciReads             int
-	ciPending           bool
-	ciFailure           bool
-	loseReviewResponse  bool
-	advanceDefault      bool
-	refreshObservations int
+	// ciState is the state of the build status that ObserveCI reports on
+	// every head: success when empty, or pending or failure (V4).
+	ciState            string
+	loseReviewResponse bool
+	// advanceDefault arms one advance of the default branch, at the next
+	// acquisition through the refresh_default_branch tool: after the
+	// Turn's Prerequisites resolved the default branch and its workspace
+	// was prepared from it, however often it was resolved before.
+	advanceDefault bool
+	advanced       bool
 }
 
 func (g *workflowQualificationGitHub) GetRepository(_ context.Context, _ string, owner, repo string) (githubapi.InstallationRepository, error) {
-	return githubapi.InstallationRepository{ID: workflowLocator().RepositoryID, Owner: owner, Name: repo}, nil
+	return githubapi.InstallationRepository{ID: piGateRepository, Owner: owner, Name: repo}, nil
 }
 
+// ResolveDefaultBranch is the refresh_default_branch tool's acquisition of
+// the default branch, which advances it once when armed.
 func (g *workflowQualificationGitHub) ResolveDefaultBranch(ctx context.Context, credential, owner, repo string) (githubapi.DefaultBranch, error) {
+	return g.resolveDefaultBranch(ctx, credential, true)
+}
+
+// prerequisiteResolutions is the fake as the configurable coordinator's
+// GitHub port: its resolution of the default branch for a Turn's
+// Prerequisites, before the workspace is prepared, never advances it.
+type prerequisiteResolutions struct{ *workflowQualificationGitHub }
+
+func (g prerequisiteResolutions) ResolveDefaultBranch(ctx context.Context, credential, _, _ string) (githubapi.DefaultBranch, error) {
+	return g.resolveDefaultBranch(ctx, credential, false)
+}
+
+func (g *workflowQualificationGitHub) resolveDefaultBranch(ctx context.Context, credential string, acquisition bool) (githubapi.DefaultBranch, error) {
 	g.mutex.Lock()
 	defer g.mutex.Unlock()
 	if credential != "developer-token" {
 		return githubapi.DefaultBranch{}, errors.New("wrong acquisition authority")
 	}
-	if g.advanceDefault && g.refreshObservations == 0 {
+	if acquisition && g.advanceDefault && !g.advanced {
 		run := func(args ...string) (string, error) {
 			cmd := exec.CommandContext(ctx, "/usr/bin/git", append([]string{"--git-dir", g.bare}, args...)...)
 			b, err := cmd.CombinedOutput()
@@ -823,42 +1309,39 @@ func (g *workflowQualificationGitHub) ResolveDefaultBranch(ctx context.Context, 
 			return githubapi.DefaultBranch{}, err
 		}
 		g.base = b
+		g.advanced = true
 	}
-	g.refreshObservations++
 	return githubapi.DefaultBranch{Name: "main", CommitSHA: g.base}, nil
 }
 
 func (g *workflowQualificationGitHub) pull() githubapi.PullRequest {
-	cmd := exec.Command("/usr/bin/git", "--git-dir", g.bare, "rev-parse", "refs/heads/"+g.branch)
-	bytes, _ := cmd.Output()
+	bytes, _ := exec.Command("/usr/bin/git", "--git-dir", g.bare, "rev-parse", "refs/heads/"+g.branch).Output()
 	g.head = strings.TrimSpace(string(bytes))
-	pr := g.pullRequest()
-	pr.Base.SHA = g.base
+	pr := githubapi.PullRequest{
+		ID: 654, NodeID: "PR_654", Number: 23, State: "open", HTMLURL: "https://github.com/owner/repo/pull/23", Title: g.title, Body: g.body,
+		Head: githubapi.PullRequestBranch{Ref: g.branch, SHA: g.head, Label: "owner:" + g.branch},
+		Base: githubapi.PullRequestBranch{Ref: "main", SHA: g.base, Label: "owner:main"},
+	}
 	pr.Base.Repository = &struct {
 		ID       int64  `json:"id"`
 		FullName string `json:"full_name"`
-	}{ID: 9123, FullName: "owner/repo"}
+	}{ID: piGateRepository, FullName: "owner/repo"}
 	return pr
 }
+
 func (g *workflowQualificationGitHub) GetPullRequest(context.Context, string, string, string, int) (githubapi.PullRequest, error) {
 	g.mutex.Lock()
 	defer g.mutex.Unlock()
 	return g.pull(), nil
 }
 
-func (*workflowQualificationGitHub) CanDecideWorkItem(_ context.Context, credential, _, _, login string, actorID int64) (bool, error) {
-	if credential != "developer-token" {
-		return false, errors.New("wrong permission-read authority")
-	}
-	return login == "Maintainer" && actorID == 42, nil
-}
-
-func (*workflowQualificationGitHub) GetIssue(_ context.Context, credential, _, _ string, number int) (githubapi.Issue, error) {
+func (g *workflowQualificationGitHub) GetIssue(_ context.Context, credential, _, _ string, number int) (githubapi.Issue, error) {
 	if credential != "developer-token" {
 		return githubapi.Issue{}, errors.New("wrong read authority")
 	}
-	return githubapi.Issue{ID: workflowLocator().IssueID + int64(number) - workflowLocator().IssueNumber, Number: number, Title: "Scoped controlled Work Item", State: "open"}, nil
+	return githubapi.Issue{ID: g.issueID + int64(number) - g.issueNumber, Number: number, Title: "Scoped controlled Work Item", State: "open"}, nil
 }
+
 func (g *workflowQualificationGitHub) ListPullRequests(context.Context, string, string, string, githubapi.ListPullRequestsRequest) ([]githubapi.PullRequest, error) {
 	g.mutex.Lock()
 	defer g.mutex.Unlock()
@@ -867,6 +1350,7 @@ func (g *workflowQualificationGitHub) ListPullRequests(context.Context, string, 
 	}
 	return []githubapi.PullRequest{g.pull()}, nil
 }
+
 func (g *workflowQualificationGitHub) OpenPullRequest(_ context.Context, credential, _, _ string, request githubapi.OpenPullRequestRequest) (githubapi.PullRequest, error) {
 	if credential != "developer-token" {
 		return githubapi.PullRequest{}, errors.New("wrong publication authority")
@@ -878,6 +1362,7 @@ func (g *workflowQualificationGitHub) OpenPullRequest(_ context.Context, credent
 	g.body = githubapi.JoinBodyParts(request.Body, fmt.Sprintf("Closes #%d", request.IssueNumber), request.Marker)
 	return g.pull(), nil
 }
+
 func (g *workflowQualificationGitHub) SubmitReview(_ context.Context, credential, _, _ string, _ int, request githubapi.ReviewRequest) (githubapi.Review, error) {
 	if credential != "reviewer-token" {
 		return githubapi.Review{}, errors.New("wrong review authority")
@@ -885,12 +1370,13 @@ func (g *workflowQualificationGitHub) SubmitReview(_ context.Context, credential
 	g.mutex.Lock()
 	defer g.mutex.Unlock()
 	g.reviewCalls++
-	g.review = githubapi.Review{ID: 801, NodeID: "PRR_controlled", State: "APPROVED", CommitID: request.CommitID, Body: request.Body, User: githubapi.User{ID: 9702}, HTMLURL: "https://github.com/owner/repo/pull/23#review-801"}
+	g.review = githubapi.Review{ID: 801, NodeID: "PRR_controlled", State: "APPROVED", CommitID: request.CommitID, Body: request.Body, User: githubapi.User{ID: 9702, Login: "omnigrex-reviewer[bot]"}, HTMLURL: "https://github.com/owner/repo/pull/23#review-801"}
 	if g.loseReviewResponse {
 		return githubapi.Review{}, &url.Error{Op: "Post", URL: "https://api.github.invalid/reviews", Err: io.ErrUnexpectedEOF}
 	}
 	return g.review, nil
 }
+
 func (g *workflowQualificationGitHub) ListPullRequestReviews(context.Context, string, string, string, int) ([]githubapi.Review, error) {
 	g.mutex.Lock()
 	defer g.mutex.Unlock()
@@ -910,6 +1396,7 @@ func (g *workflowQualificationGitHub) DiscoverRequiredCI(_ context.Context, toke
 	}
 	return githubapi.CIInventory{Availability: githubapi.CIAvailable, Branch: branch, Requirements: []githubapi.CIRequirement{{Context: "build", Source: "classic"}}}
 }
+
 func (g *workflowQualificationGitHub) ObserveCI(_ context.Context, token, _, _, head string, repo int64) githubapi.CIObservation {
 	g.mutex.Lock()
 	defer g.mutex.Unlock()
@@ -917,33 +1404,55 @@ func (g *workflowQualificationGitHub) ObserveCI(_ context.Context, token, _, _, 
 		return githubapi.CIObservation{Availability: githubapi.CIUnavailable}
 	}
 	g.ciReads++
-	state := "success"
-	if g.ciFailure {
-		state = "failure"
+	state := g.ciState
+	if state == "" {
+		state = "success"
 	}
-	if g.ciPending {
-		state = "pending"
-	}
-	return githubapi.CIObservation{Availability: githubapi.CIAvailable, RepositoryID: repo, HeadSHA: head, Statuses: []githubapi.CommitStatus{{ID: 1, Context: "build", State: state}}}
+	return githubapi.CIObservation{Availability: githubapi.CIAvailable, RepositoryID: repo, HeadSHA: head, Statuses: []githubapi.CommitStatus{{ID: 1, Context: "build", State: state, TargetURL: "https://ci.example.test/build/1"}}}
 }
+
+// setCI sets the state of the build status that ObserveCI reports.
+func (g *workflowQualificationGitHub) setCI(state string) {
+	g.mutex.Lock()
+	defer g.mutex.Unlock()
+	g.ciState = state
+}
+
 func (g *workflowQualificationGitHub) VerifyCITarget(_ context.Context, _, _, _ string, repo, pr int64, number int, head, _, _ string) githubapi.CITargetMapping {
 	return githubapi.CITargetMapping{RepositoryID: repo, PullRequestID: pr, PullRequestNumber: number, ReviewedHead: head, State: "head_only"}
 }
+
 func (*workflowQualificationGitHub) GetCheckRunMetadata(context.Context, string, string, string, int64) (githubapi.CheckRun, error) {
 	return githubapi.CheckRun{}, errors.New("unexpected check metadata read")
 }
 
-func (g *workflowQualificationGitHub) CreateIssueComment(_ context.Context, _ string, _, _ string, _ int, request githubapi.CommentRequest) (githubapi.IssueComment, error) {
-	g.mutex.Lock()
-	defer g.mutex.Unlock()
-	comment := githubapi.IssueComment{ID: int64(1000 + len(g.comments)), NodeID: fmt.Sprint("IC_", len(g.comments)), HTMLURL: "https://github.com/owner/repo/issues/123#comment", Body: githubapi.JoinBodyParts(request.Body, request.Marker)}
-	g.comments = append(g.comments, comment)
-	return comment, nil
+func (g *workflowQualificationGitHub) CreateIssueComment(_ context.Context, _ string, _, _ string, number int, request githubapi.CommentRequest) (githubapi.IssueComment, error) {
+	return g.comment("issues", number, request), nil
 }
-func (g *workflowQualificationGitHub) ListIssueComments(context.Context, string, string, string, int) ([]githubapi.IssueComment, error) {
+
+// A pull request conversation comment is an issue comment on the pull
+// request's number, as on GitHub, so ListIssueComments of that number lists it.
+func (g *workflowQualificationGitHub) CreatePullRequestComment(_ context.Context, _ string, _, _ string, number int, request githubapi.CommentRequest) (githubapi.IssueComment, error) {
+	return g.comment("pull", number, request), nil
+}
+
+func (g *workflowQualificationGitHub) comment(kind string, number int, request githubapi.CommentRequest) githubapi.IssueComment {
 	g.mutex.Lock()
 	defer g.mutex.Unlock()
-	return append([]githubapi.IssueComment(nil), g.comments...), nil
+	if g.comments == nil {
+		g.comments = make(map[int][]githubapi.IssueComment)
+	}
+	id := int64(1000 + g.commentCount)
+	g.commentCount++
+	comment := githubapi.IssueComment{ID: id, NodeID: fmt.Sprint("IC_", id), HTMLURL: fmt.Sprintf("https://github.com/owner/repo/%s/%d#issuecomment-%d", kind, number, id), Body: githubapi.JoinBodyParts(request.Body, request.Marker)}
+	g.comments[number] = append(g.comments[number], comment)
+	return comment
+}
+
+func (g *workflowQualificationGitHub) ListIssueComments(_ context.Context, _, _, _ string, number int) ([]githubapi.IssueComment, error) {
+	g.mutex.Lock()
+	defer g.mutex.Unlock()
+	return append([]githubapi.IssueComment(nil), g.comments[number]...), nil
 }
 
 func (*workflowQualificationGitHub) ListReviewThreads(_ context.Context, credential, _, _ string, _ int) ([]githubapi.ReviewThread, error) {

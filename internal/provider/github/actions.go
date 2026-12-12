@@ -1,0 +1,251 @@
+package github
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
+	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/github/webhook"
+	"github.com/jozala/omnigrex/internal/turnexecution"
+)
+
+// Act implements integration.Provider: it runs a label or comment action on
+// the Work Item's Issue, or on the Pull Request that the request names as
+// its Change Proposal (plan section 3.8), with the Developer App's
+// credential, the delivery's one for an action of a delivery
+// (deliveryCredential). Every action is idempotent, so a try whose result
+// was lost runs again safely (Q14): a label is added or removed only when
+// the Issue or Pull Request needs it, in any case, a consumed label that is
+// already gone is removed, and a comment carries the Omnigrex marker of the
+// Work Item and the request's key and is never posted twice.
+//
+// The consumption of a trigger (integration.ActionConsume) removes the
+// label that its delivery added, by the name the event reported, from the
+// Issue or Pull Request it was added to, with one request (Q4); a trigger
+// that added no label, such as a command, a review, or a push, needs no
+// consumption, so it reads nothing.
+//
+// The removal of a binding (integration.ActionUnbind) removes the earlier
+// Workflow's binding label, omnigrex:workflow:<name>, from the Issue. A
+// safety report (integration.ActionSafetyReport) is one Omnigrex comment
+// under the report's key.
+func (provider *Integration) Act(ctx context.Context, request integration.ActionRequest) error {
+	return permanent(provider.act(ctx, request))
+}
+
+// permanent marks a failure that no retry can cure as
+// integration.ErrPermanent: the App is no longer installed or lacks the
+// permission, or the Issue or repository is gone. A 401, whose credential
+// a later try mints again, and a 403 that names a rate limit, as a
+// secondary rate limit can without its headers, are transient.
+func permanent(err error) error {
+	if err == nil {
+		return nil
+	}
+	var permission *githubapi.PermissionError
+	if errors.As(err, &permission) && permission.APIError != nil && (permission.StatusCode == http.StatusUnauthorized ||
+		permission.StatusCode == http.StatusForbidden && strings.Contains(strings.ToLower(permission.Message), "rate limit")) {
+		return err
+	}
+	var apiError *githubapi.APIError
+	if errors.As(err, &apiError) && (apiError.StatusCode == http.StatusNotFound || apiError.StatusCode == http.StatusGone) {
+		return fmt.Errorf("%w: %w", integration.ErrPermanent, err)
+	}
+	var lasting interface{ Permanent() bool }
+	if errors.As(err, &lasting) && lasting.Permanent() {
+		return fmt.Errorf("%w: %w", integration.ErrPermanent, err)
+	}
+	return err
+}
+
+func (provider *Integration) act(ctx context.Context, request integration.ActionRequest) error {
+	label, pullRequest := "", int64(0)
+	if request.Kind == integration.ActionConsume {
+		if label, pullRequest = deliveredLabel(ctx, request.Delivery); label == "" {
+			return nil
+		}
+	}
+	if len(request.ChangeProposal) != 0 {
+		changeProposal, err := DecodePullRequest(request.ChangeProposal)
+		if err != nil {
+			return fmt.Errorf("%w: %w", integration.ErrPermanent, err)
+		}
+		pullRequest = changeProposal.Number
+	}
+	issue, err := provider.issue(ctx, request.Delivery, request.WorkItem, pullRequest)
+	if err != nil {
+		return err
+	}
+	switch request.Kind {
+	case ActionLabelAdd:
+		return issue.addLabel(ctx, request.Value)
+	case ActionLabelRemove:
+		return issue.removeLabel(ctx, request.Value)
+	case integration.ActionConsume:
+		return issue.remove(ctx, label)
+	case integration.ActionUnbind:
+		return issue.removeLabel(ctx, webhook.WorkflowBindingLabelPrefix+request.Value)
+	case ActionComment:
+		marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: request.WorkItem.ID, OperationID: request.Key})
+		if err != nil {
+			return err
+		}
+		return issue.comment(ctx, request.WorkItem.ID, request.Key, renderComment(request, marker))
+	case integration.ActionSafetyReport:
+		return issue.comment(ctx, request.WorkItem.ID, request.Key, safetyReport(turnexecution.ExhaustedJobKind(request.Value)))
+	}
+	return fmt.Errorf("the action kind %s is not the GitHub provider's", request.Kind)
+}
+
+// safetyReport is the text of the safety report of an exhausted Job of
+// kind (decision 0074).
+func safetyReport(kind turnexecution.ExhaustedJobKind) string {
+	failing := "complete the work of an Agent Turn on this Issue"
+	switch kind {
+	case turnexecution.ExhaustedResultDelivery:
+		failing = "apply the result of an Agent Turn on this Issue"
+	case turnexecution.ExhaustedRuntimeStop:
+		failing = "stop the Runtime Process of an interrupted Agent Turn on this Issue"
+	case turnexecution.ExhaustedMutationReconciliation:
+		failing = "reconcile the GitHub changes of an interrupted Agent Turn on this Issue"
+	}
+	return fmt.Sprintf("Omnigrex repeatedly failed to %s. It keeps retrying, at least every 15 minutes, and the Workflow goes on once a retry succeeds; "+
+		"nothing about the Workflow's state has changed. An operator should check the Omnigrex logs for the failure.", failing)
+}
+
+// issue is the Issue of a Work Item, or its Pull Request of number
+// pullRequest if not 0, as the Developer App changes it.
+func (provider *Integration) issue(ctx context.Context, delivery string, workItem integration.WorkItemReference, pullRequest int64) (issueOf, error) {
+	subject, err := DecodeSubject(workItem.Subject)
+	if err != nil {
+		return issueOf{}, err
+	}
+	credential, err := provider.deliveryCredential(ctx, delivery, subject.Repository)
+	if err != nil {
+		return issueOf{}, err
+	}
+	target := issueOf{provider: provider, credential: credential, repository: subject.Repository, number: subject.Issue.Number, noun: "Issue"}
+	if pullRequest != 0 {
+		target.number, target.noun = pullRequest, "Pull Request"
+	}
+	return target, nil
+}
+
+// labelNames are label names, which name GitHub labels in any case.
+type labelNames []string
+
+// find returns the name in names of the label that label names.
+func (names labelNames) find(label string) (string, bool) {
+	index := slices.IndexFunc(names, func(name string) bool { return sameLabel(name, label) })
+	if index < 0 {
+		return "", false
+	}
+	return names[index], true
+}
+
+// issueOf is the Work Item's Issue, or its Pull Request, which GitHub
+// labels and comments on as an Issue, as the Developer App changes it.
+type issueOf struct {
+	provider   *Integration
+	credential string
+	repository Repository
+	number     int64
+	// noun names the Issue or the Pull Request in errors.
+	noun string
+}
+
+// labels returns the Issue's labels, spelt as GitHub reports them.
+func (issue issueOf) labels(ctx context.Context) (labelNames, error) {
+	repository := issue.repository
+	labels, err := issue.provider.config.GitHub.ListIssueLabels(ctx, issue.credential, repository.Owner, repository.Name, int(issue.number))
+	if err != nil {
+		return nil, fmt.Errorf("read the %s labels: %w", issue.noun, err)
+	}
+	present := make(labelNames, 0, len(labels))
+	for _, label := range labels {
+		present = append(present, label.Name)
+	}
+	return present, nil
+}
+
+func (issue issueOf) add(ctx context.Context, label string) error {
+	repository := issue.repository
+	if _, err := issue.provider.config.GitHub.AddIssueLabels(ctx, issue.credential, repository.Owner, repository.Name, int(issue.number), []string{label}); err != nil {
+		return fmt.Errorf("add the label %s to the %s: %w", label, issue.noun, err)
+	}
+	return nil
+}
+
+// remove removes a label; a label the Issue no longer has is removed.
+func (issue issueOf) remove(ctx context.Context, label string) error {
+	repository := issue.repository
+	err := issue.provider.config.GitHub.RemoveIssueLabel(ctx, issue.credential, repository.Owner, repository.Name, int(issue.number), label)
+	if err != nil && !NotFound(err) {
+		return fmt.Errorf("remove the label %s from the %s: %w", label, issue.noun, err)
+	}
+	return nil
+}
+
+// addLabel adds a label the Issue does not have in any case.
+func (issue issueOf) addLabel(ctx context.Context, label string) error {
+	present, err := issue.labels(ctx)
+	if err != nil {
+		return err
+	}
+	if _, found := present.find(label); found {
+		return nil
+	}
+	return issue.add(ctx, label)
+}
+
+// removeLabel removes the Issue's label of that name in any case, by the
+// name GitHub reports for it.
+func (issue issueOf) removeLabel(ctx context.Context, label string) error {
+	present, err := issue.labels(ctx)
+	if err != nil {
+		return err
+	}
+	name, found := present.find(label)
+	if !found {
+		return nil
+	}
+	return issue.remove(ctx, name)
+}
+
+// comment posts text on the Issue once, with the Omnigrex marker of the
+// Work Item and the operation: a comment of the Developer App that already
+// carries the marker was posted by an earlier try whose response was lost.
+// Anyone can copy a marker into a comment of their own, so only the
+// Developer App's comments count.
+func (issue issueOf) comment(ctx context.Context, workItem, operation, text string) error {
+	repository := issue.repository
+	github, number := issue.provider.config.GitHub, int(issue.number)
+	developer, err := issue.provider.developerLogin(ctx)
+	if err != nil {
+		return err
+	}
+	comments, err := github.ListIssueComments(ctx, issue.credential, repository.Owner, repository.Name, number)
+	if err != nil {
+		return fmt.Errorf("read the %s comments: %w", issue.noun, err)
+	}
+	for _, comment := range comments {
+		if strings.EqualFold(comment.User.Login, developer) && slices.ContainsFunc(githubapi.ParseMarkers(comment.Body), func(marker githubapi.Marker) bool {
+			return marker.WorkflowID == workItem && marker.OperationID == operation
+		}) {
+			return nil
+		}
+	}
+	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: workItem, OperationID: operation})
+	if err != nil {
+		return err
+	}
+	if _, err := github.CreateIssueComment(ctx, issue.credential, repository.Owner, repository.Name, number, githubapi.CommentRequest{Body: text, Marker: marker}); err != nil {
+		return fmt.Errorf("comment on the %s: %w", issue.noun, err)
+	}
+	return nil
+}

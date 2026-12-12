@@ -15,7 +15,7 @@ docker compose exec orchestrator /usr/local/bin/omnigrex doctor --repository OWN
 
 `--repository` is required; positional arguments are rejected.
 Exit codes are 0 for all-pass, 1 for prerequisite failure, and 2 for invalid arguments.
-Independent checks report `PASS`/`FAIL` lines.
+Independent checks report `PASS`/`FAIL` lines; a check that passes with a notice prints `PASS <check>: <notice>`.
 See [preflight effects and limits](../operators/health-and-diagnostics.md#repository-preflight).
 
 ## healthcheck
@@ -55,6 +55,16 @@ Never run them against active retained state.
 Use the complete [export procedure](../operators/backup.md#supplemental-session-exports) and [restore procedure](../operators/restore.md#restore-a-supplemental-session-export), including staging and matching ledger requirements.
 Participant-only archives are supplemental and omit PostgreSQL/protected captures.
 
+## workflow-schema
+
+```sh
+docker compose exec orchestrator /usr/local/bin/omnigrex workflow-schema > workflow-definition.schema.json
+```
+
+Writes the published JSON Schema (draft 2020-12) of Workflow Definition format version 1 to standard output.
+The coordinator validates every `.omnigrex/workflows/<name>.yaml` against this same schema, generated from the same registries, so the two cannot drift.
+It reads no configuration and takes no arguments; it returns 0 on success and 2 for any argument.
+
 ## pi-diagnostic
 
 The [source-checkout procedure](../contributors/runtime-qualification.md#pi-protocol-diagnostic) builds and provisions the disposable image before running this command.
@@ -84,28 +94,32 @@ See [testing](../contributors/testing.md) and [mise.toml](../../mise.toml) for e
 
 On the first nonblank line of a new Work Item Issue comment, use `/omnigrex answer R3`, `/omnigrex amend A7`, or `/omnigrex steer`, followed by natural-language content.
 Use the actual permanent short reference from the conversation; missing targets are never inferred from the current round.
-For exact proposed-pair confirmation use `/omnigrex confirm-plan P2` with the published reference, after reviewing both complete documents.
-Repository write-or-higher permission and an active Workflow or normal clarification wait are required.
-These commands do not authorize implementation or recover Human Handoff.
-To accept a current proposed pair and authorize implementation, submit `/omnigrex implement P2` alone, with no additional non-whitespace prose.
-To withdraw unused authority, submit `/omnigrex withdraw-implementation P2` alone.
-Both use the actual pair reference, require write-or-higher authority and are distinct from `confirm-plan`; receipt is not validation or admission.
-See [planning authorization and withdrawal](../users/planning.md#authorize-an-exact-pair) for ready-plan compatibility, relevance validation, lifetime and the first Developer admission boundary.
+The configurable coordinator admits these commands only while the Work Item has an active Attempt.
+A command on a Work Item without one, by an actor below repository write permission, or by a bot or GitHub App is ignored without an acknowledgment.
+An answer addresses the agent that asked its round, an amendment the agent of the input it amends, and steering the agent of the active Stage.
+Input for the agent of the active Stage is queued only while that Stage can pause for human input, has declared no other outcome, and is not finishing; otherwise it is not queued, and the acknowledgment says why.
+Input for any other agent is queued and delivered when that agent next runs on the Work Item.
+There are no planning commands.
+These commands do not recover Human Handoff; adding `omnigrex:run` to the Issue or to the Work Item's Change Proposal does, as [resume](repository-configuration.md#resume-and-reactivation) describes.
+On a pull request, these commands are ignored without an acknowledgment: the conversation with the agents is on the Issue.
+
+A first nonblank line that is exactly `/omnigrex <name>`, with a lowercase name of letters, digits, and inner hyphens of at most 32 characters other than `answer`, `amend`, and `steer`, is a trigger command when a Stage of the Work Item's Workflow subscribes to it.
+It activates that Stage when the author's repository role meets the trigger's actor policy, and is otherwise ignored without an acknowledgment; see [Workflow triggers](repository-configuration.md#workflow-triggers).
+On the Work Item's current Change Proposal, a trigger command activates only a Stage that subscribes to it with `on: change_proposal`.
+Any other `/omnigrex` command line on the Issue, an unsubscribed `/omnigrex <name>` included, receives feedback that names the supported collaboration commands; on a pull request it is ignored without feedback.
 See [clarification and steering](../users/clarification.md) for partial answers, immutable history, acknowledgment identifiers, rejections, and waiting behavior.
 
 ## Agent collaboration history
 
-Planner, Developer and Reviewer can call the scoped read capability `get_collaboration_record`.
-Its `collection` is `human_input`, `human_input_history`, `clarification_history`, `assessment_history`, `planning_request`, `planning_history`, or `accepted_plan`; `index` is zero-based and `offset` defaults to zero.
-Preparation supplies frozen collection counts in `collaboration_projection`.
-When `retrieval_required` is true, every pending `human_input` record must be retrieved before interpretation or handoff; older history is available as needed.
+Developer and Reviewer can call the scoped read capability `get_collaboration_record`.
+Its `collection` is `human_input`, `human_input_history`, `clarification_history`, or `assessment_history`; `index` is zero-based and `offset` defaults to zero.
+The Turn's prompt states how many human inputs were delivered to it and lists each with the round and questions it answers.
+Every delivered `human_input` record must be retrieved and assessed before the Stage declares an outcome; older history is available as needed.
 Each result contains JSON-text `content`, `record_sha256`, `index`, and `total`, with `next_offset` for another chunk of the same record or `next_index` for the next record.
 Concatenate content chunks verbatim before parsing the record; offsets count Unicode characters in that encoded JSON text, not bytes in the original answer.
 Follow `next_offset` from offset zero and keep one `record_sha256` across the chunks of a record; a changed fingerprint requires restarting that record.
 For retrieval-only pending input, frozen assignment is not delivery: every canonical chunk of every batch record must be successfully recorded by the scoped read ledger before handoff is admitted.
 Failed reads, duplicate chunks, and retrieval of only the final chunk do not clear that fence.
-For planning-derived implementation/review, `accepted_plan` contains the exact complete accepted revision, original request and selected original decisions.
-If omitted from the inline projection, every canonical chunk must be successfully read before terminal handoff; `implementation_handoff` is orientation, not a substitute for the documents.
 Unread input is carried to the retained Session's next Turn if execution ends early; successful reads do not reset budgets or interpret the contents.
 Neither retrieval nor command acceptance resolves questions or grants implementation authorization.
 
@@ -120,7 +134,7 @@ Earlier unattributed interpretations remain history but cannot establish operati
 
 
 `assess_human_input` records each delivered input's explanation and `changed`, `unchanged`, `uncertain`, or exact-confirmation `confirmed` disposition, with immutable evidence IDs and optional natural-correction links.
-Every delivered input must be assessed before a pair is proposed or a Role completes work, and unresolved material uncertainty remains blocking outside the current question frontier.
+Every delivered input must be assessed before a Role completes work, and unresolved material uncertainty remains blocking outside the current question frontier.
 Assessment effects, including confirmation invalidation, are bound to their exact reservation; identical historical content from another operation is not recovery proof.
 Human-facing references do not replace internal reconciliation identities.
 

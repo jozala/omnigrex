@@ -33,11 +33,6 @@ func (ports *recordingCollaborationPorts) GetCollaborationRecord(context.Context
 	return collaboration.RecordPage{}, nil
 }
 
-func (ports *recordingCollaborationPorts) GetPlanningRejectionRecord(context.Context, string, string, string, string, int, int) (collaboration.RecordPage, error) {
-	ports.calls++
-	return collaboration.RecordPage{}, nil
-}
-
 func (ports *recordingCollaborationPorts) RequestClarification(context.Context, string, []collaboration.Question, func(collaboration.Round) error) (collaboration.Round, error) {
 	ports.calls++
 	return collaboration.Round{}, errors.New("unexpected request")

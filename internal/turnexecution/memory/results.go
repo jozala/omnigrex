@@ -30,6 +30,7 @@ type resultState struct {
 
 // deliveryState is the result-ready delivery of one published checkpoint.
 type deliveryState struct {
+	jobState
 	turn        *turnState
 	lease       uint64
 	expiresAt   time.Time
@@ -43,6 +44,7 @@ type deliveryState struct {
 // stopJobState is the stale-runtime stop job of one execution fenced into
 // recovery.
 type stopJobState struct {
+	jobState
 	turn        *turnState
 	lease       uint64
 	expiresAt   time.Time
@@ -73,10 +75,18 @@ func publication(turn *turnState, technical turnexecution.TechnicalResult) (turn
 
 // publishLocked records the checkpoint and its result-ready delivery, and
 // transfers the Turn out of execution. Callers hold the mutex.
-func (platform *Platform) publishLocked(turn *turnState, published turnexecution.PublishedResult, claim uint64) {
+func (platform *Platform) publishLocked(turn *turnState, published turnexecution.PublishedResult, claim uint64) error {
+	// The published result ends the execution's authority, so a retry of
+	// its request may continue its operation lineage.
+	if turn.ledger != nil {
+		if err := platform.ledgers.Revoke(turn.key); err != nil {
+			return err
+		}
+	}
 	turn.result = &resultState{published: published, claim: claim}
 	turn.phase = phasePublished
-	platform.deliveries = append(platform.deliveries, &deliveryState{turn: turn, availableAt: time.Now()})
+	platform.deliveries = append(platform.deliveries, &deliveryState{jobState: platform.newJob(), turn: turn, availableAt: platform.now()})
+	return nil
 }
 
 // ClaimResult implements turnexecution.ResultDeliveries.
@@ -89,16 +99,28 @@ func (platform *Platform) ClaimResult(_ context.Context, route turnexecution.Res
 	}
 	platform.mutex.Lock()
 	defer platform.mutex.Unlock()
-	now := time.Now()
+	now := platform.now()
+	// The delivery available longest is claimed first, as the PostgreSQL
+	// binding claims it, so a delivery retried at once never starves another.
+	var next *deliveryState
 	for _, delivery := range platform.deliveries {
 		if delivery.consumed || delivery.turn.result.published.Route != route ||
-			delivery.lease != 0 && now.Before(delivery.expiresAt) || now.Before(delivery.availableAt) {
+			delivery.lease != 0 && now.Before(delivery.expiresAt) {
 			continue
 		}
-		delivery.lease, delivery.expiresAt = platform.next(), now.Add(leaseDuration)
-		return &resultDelivery{platform: platform, delivery: delivery, lease: delivery.lease}, true, nil
+		if delivery.lease != 0 {
+			delivery.lease, delivery.availableAt = 0, now.Add(platform.expiredLocked(&delivery.jobState, turnexecution.ExhaustedResultDelivery, delivery.turn))
+		}
+		if !now.Before(delivery.availableAt) && (next == nil || delivery.availableAt.Before(next.availableAt)) {
+			next = delivery
+		}
 	}
-	return nil, false, nil
+	if next == nil {
+		return nil, false, nil
+	}
+	next.attempts++
+	next.lease, next.expiresAt = platform.next(), now.Add(leaseDuration)
+	return &resultDelivery{platform: platform, delivery: next, lease: next.lease}, true, nil
 }
 
 // resultDelivery is one claimed delivery attempt.
@@ -116,7 +138,7 @@ func (claimed *resultDelivery) Result() turnexecution.PublishedResult {
 // hold the mutex.
 func (claimed *resultDelivery) live() bool {
 	delivery := claimed.delivery
-	return !delivery.consumed && delivery.lease == claimed.lease && time.Now().Before(delivery.expiresAt)
+	return !delivery.consumed && delivery.lease == claimed.lease && claimed.platform.now().Before(delivery.expiresAt)
 }
 
 func (claimed *resultDelivery) Heartbeat(_ context.Context, extension time.Duration) error {
@@ -128,20 +150,25 @@ func (claimed *resultDelivery) Heartbeat(_ context.Context, extension time.Durat
 	if !claimed.live() {
 		return execution.ErrAuthorityLost
 	}
-	claimed.delivery.expiresAt = time.Now().Add(extension)
+	claimed.delivery.expiresAt = claimed.platform.now().Add(extension)
 	return nil
 }
 
-func (claimed *resultDelivery) Release(_ context.Context, _ error, retryDelay time.Duration) error {
-	if retryDelay < 0 {
-		return errors.New("release memory result delivery: negative retry delay")
+// Release ends a failed delivery attempt; after the delivery exhausted its
+// attempts it keeps retrying with backoff, and its first exhaustion records
+// its exhaustion notice (decision 0074).
+func (claimed *resultDelivery) Release(_ context.Context, cause error, retryDelay time.Duration) error {
+	if retryDelay < 0 || cause == nil {
+		return errors.New("release memory result delivery: negative retry delay or no cause")
 	}
 	claimed.platform.mutex.Lock()
 	defer claimed.platform.mutex.Unlock()
 	if !claimed.live() {
 		return execution.ErrAuthorityLost
 	}
-	claimed.delivery.lease, claimed.delivery.availableAt = 0, time.Now().Add(retryDelay)
+	delivery := claimed.delivery
+	retryDelay = claimed.platform.failedLocked(&delivery.jobState, turnexecution.ExhaustedResultDelivery, delivery.turn, cause.Error(), retryDelay)
+	delivery.lease, delivery.availableAt = 0, claimed.platform.now().Add(retryDelay)
 	return nil
 }
 
@@ -178,7 +205,7 @@ func (platform *Platform) recoverLocked(turn *turnState) error {
 			return err
 		}
 	}
-	platform.stops = append(platform.stops, &stopJobState{turn: turn, availableAt: time.Now()})
+	platform.stops = append(platform.stops, &stopJobState{jobState: platform.newJob(), turn: turn, availableAt: platform.now()})
 	return nil
 }
 
@@ -189,7 +216,7 @@ func (platform *Platform) RecoverNextExpired(context.Context) (bool, error) {
 	for {
 		platform.mutex.Lock()
 		var expired *turnState
-		now := time.Now()
+		now := platform.now()
 		for _, turn := range platform.turns {
 			if turn.phase == phaseExecuting && !now.Before(turn.leaseExpiresAt) {
 				expired = turn
@@ -205,7 +232,7 @@ func (platform *Platform) RecoverNextExpired(context.Context) (bool, error) {
 		platform.mutex.Lock()
 		recovered := false
 		var err error
-		if expired.phase == phaseExecuting && !time.Now().Before(expired.leaseExpiresAt) {
+		if expired.phase == phaseExecuting && !platform.now().Before(expired.leaseExpiresAt) {
 			err, recovered = platform.recoverLocked(expired), true
 		}
 		platform.mutex.Unlock()
@@ -223,11 +250,18 @@ func (platform *Platform) ClaimStaleRuntimeStop(_ context.Context, owner string,
 	}
 	platform.mutex.Lock()
 	defer platform.mutex.Unlock()
-	now := time.Now()
+	now := platform.now()
 	for _, job := range platform.stops {
-		if job.done || job.lease != 0 && now.Before(job.expiresAt) || now.Before(job.availableAt) {
+		if job.done || job.lease != 0 && now.Before(job.expiresAt) {
 			continue
 		}
+		if job.lease != 0 {
+			job.lease, job.availableAt = 0, now.Add(platform.expiredLocked(&job.jobState, turnexecution.ExhaustedRuntimeStop, job.turn))
+		}
+		if now.Before(job.availableAt) {
+			continue
+		}
+		job.attempts++
 		job.lease, job.expiresAt = platform.next(), now.Add(leaseDuration)
 		return &stopJob{platform: platform, job: job, lease: job.lease}, true, nil
 	}
@@ -245,7 +279,7 @@ func (claimed *stopJob) locked(operation func(*turnState) error) error {
 	claimed.platform.mutex.Lock()
 	defer claimed.platform.mutex.Unlock()
 	job := claimed.job
-	if job.done || job.lease != claimed.lease || !time.Now().Before(job.expiresAt) || job.turn.phase != phaseRecovering {
+	if job.done || job.lease != claimed.lease || !claimed.platform.now().Before(job.expiresAt) || job.turn.phase != phaseRecovering {
 		return execution.ErrAuthorityLost
 	}
 	return operation(job.turn)
@@ -266,7 +300,7 @@ func (claimed *stopJob) Heartbeat(_ context.Context, extension time.Duration) er
 		return errors.New("heartbeat memory stale-runtime stop: invalid extension")
 	}
 	return claimed.locked(func(*turnState) error {
-		claimed.job.expiresAt = time.Now().Add(extension)
+		claimed.job.expiresAt = claimed.platform.now().Add(extension)
 		return nil
 	})
 }
@@ -306,9 +340,16 @@ func (claimed *stopJob) RecordRuntimeOOM(_ context.Context, resource string, exi
 	})
 }
 
+// RecordNeverStarted records the proof that the execution's exact main
+// resource was created and never started, after revoking further dispatch,
+// as the PostgreSQL binding does. Only an execution without prompt activity
+// has the proof: a Session binding may predate this execution, so it does
+// not deny it.
 func (claimed *stopJob) RecordNeverStarted(_ context.Context, resource string) error {
 	return claimed.locked(func(turn *turnState) error {
-		if resource == "" || turn.reservation == nil || turn.reservation.Resource != resource {
+		reservation := revokeExecutionLocked(turn)
+		if resource == "" || reservation.Phase != execution.Main || reservation.Resource != resource || !reservation.CreationSettled ||
+			promptActivity(turn) {
 			return execution.ErrConflict
 		}
 		turn.neverStarted = true
@@ -317,19 +358,28 @@ func (claimed *stopJob) RecordNeverStarted(_ context.Context, resource string) e
 }
 
 // TerminalCaptureRequired revokes further dispatch of the execution, then
-// exempts only an execution proven to have had no prompt activity and no
-// main Runtime Process from terminal capture.
+// exempts only an execution without prompt activity that had no main
+// Runtime Process or whose main resource is proven to have stopped without
+// a prompt (an unprompted cleanup or a never-started proof).
 func (claimed *stopJob) TerminalCaptureRequired(context.Context) (bool, error) {
 	required := true
 	err := claimed.locked(func(turn *turnState) error {
 		reservation := revokeExecutionLocked(turn)
-		activity := turn.ledger != nil
 		noMainDispatch := reservation.Phase == execution.Reserved || reservation.Phase == execution.Setup
 		noCreationEffects := reservation.Phase == execution.Main && reservation.CreationSettled && reservation.Resource == ""
-		required = activity || !turn.unprompted && (!(noMainDispatch || noCreationEffects) || reservation.Resource != "")
+		proven := turn.unprompted || turn.neverStarted
+		required = promptActivity(turn) || !proven && (!(noMainDispatch || noCreationEffects) || reservation.Resource != "")
 		return nil
 	})
 	return required, err
+}
+
+// promptActivity reports whether a prompt may have run for the execution:
+// mutation admission opened, or prompt evidence other than an
+// early-prerequisite subscription failure was recorded.
+func promptActivity(turn *turnState) bool {
+	early := turn.prompt != nil && turn.prompt.stopReason == "" && turnexecution.SubscriptionPromptFailure(turn.prompt.class)
+	return turn.ledger != nil || turn.admissionOpen || turn.prompt != nil && !early
 }
 
 // AcknowledgeStopped completes the stop. When every admitted mutation of the
@@ -347,17 +397,22 @@ func (claimed *stopJob) AcknowledgeStopped(context.Context) error {
 		if err != nil {
 			return err
 		}
-		claimed.platform.publishLocked(turn, published, 0)
-		return nil
+		return claimed.platform.publishLocked(turn, published, 0)
 	})
 }
 
-func (claimed *stopJob) AcknowledgeStopFailure(_ context.Context, _ error, retryDelay time.Duration) error {
-	if retryDelay < 0 {
-		return errors.New("acknowledge memory stale-runtime stop failure: negative retry delay")
+// AcknowledgeStopFailure ends a failed stop attempt; after the job exhausted
+// its attempts it keeps retrying with backoff while the recovery is
+// unsettled, and its first exhaustion records its exhaustion notice
+// (decision 0074).
+func (claimed *stopJob) AcknowledgeStopFailure(_ context.Context, cause error, retryDelay time.Duration) error {
+	if retryDelay < 0 || cause == nil {
+		return errors.New("acknowledge memory stale-runtime stop failure: negative retry delay or no cause")
 	}
-	return claimed.locked(func(*turnState) error {
-		claimed.job.lease, claimed.job.availableAt = 0, time.Now().Add(retryDelay)
+	return claimed.locked(func(turn *turnState) error {
+		job := claimed.job
+		retryDelay = claimed.platform.failedLocked(&job.jobState, turnexecution.ExhaustedRuntimeStop, turn, cause.Error(), retryDelay)
+		job.lease, job.availableAt = 0, claimed.platform.now().Add(retryDelay)
 		return nil
 	})
 }

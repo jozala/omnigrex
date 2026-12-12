@@ -10,16 +10,25 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
-	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/provider/github/identity"
 )
 
 type CollaborationHandler interface {
-	HandleCollaboration(context.Context, store.WebhookClaim) (bool, error)
+	HandleCollaboration(context.Context, Claim) (bool, error)
 }
+
+// CollaborationStore is the Work Item collaboration that Issue comments
+// reach. FindCollaborationWorkItem resolves the Work Item whose
+// collaboration is bound to a channel, such as an Issue's
+// (identity.IssueChannel),
+// or "" when none is.
 type CollaborationStore interface {
-	FindCollaborationWorkItem(context.Context, int64, int64, int64) (string, error)
-	AdmitHumanInput(context.Context, store.HumanInputSubmission) (collaboration.Receipt, error)
+	FindCollaborationWorkItem(context.Context, repository.CollaborationChannel) (string, error)
+	// AdmitHumanInput admits one human input and returns its receipt; the
+	// zero Receipt records that the Work Item ignored the input silently.
+	AdmitHumanInput(context.Context, collaboration.HumanInput) (collaboration.Receipt, error)
 	ReserveCollaborationReceipt(context.Context, string, string, collaboration.RenderedPublication) (collaboration.RenderedPublication, uint64, error)
 	RejectCollaborationReceipt(context.Context, string, string, uint64) error
 }
@@ -32,15 +41,29 @@ type CollaborationCredentials interface {
 	RepositoryCredential(context.Context, string, string) (string, error)
 }
 
+// TriggerCommands reports whether a Work Item's Workflow subscribes a
+// trigger command (plan section 3.5): a Stage of the Definition it matches
+// triggers on it.
+type TriggerCommands interface {
+	SubscribesTriggerCommand(ctx context.Context, workItemID, name string) (bool, error)
+}
+
 // IssueCollaboration translates new Issue commands to the same application
 // ingestion operation that another transport can call. It never prompts a Session.
+//
+// Triggers, if set, decides which trigger commands are the coordinator's: a
+// trigger command that the Work Item's Workflow subscribes passes on to
+// Normalize, and any other one is an invalid command that gets the
+// collaboration feedback, as before V5 (V5 r1 D11). Without it every
+// trigger command passes on.
 type IssueCollaboration struct {
 	Store       CollaborationStore
 	API         CollaborationAPI
 	Credentials CollaborationCredentials
+	Triggers    TriggerCommands
 }
 
-func (adapter *IssueCollaboration) HandleCollaboration(ctx context.Context, claim store.WebhookClaim) (bool, error) {
+func (adapter *IssueCollaboration) HandleCollaboration(ctx context.Context, claim Claim) (bool, error) {
 	if claim.EventName != "issue_comment" {
 		return false, nil
 	}
@@ -80,26 +103,52 @@ func (adapter *IssueCollaboration) HandleCollaboration(ctx context.Context, clai
 	if json.Unmarshal(claim.Payload, &payload) != nil || payload.Action != claim.Action {
 		return true, ErrMalformedPayload
 	}
+	// A trigger command is the coordinator's (plan section 3.5), so it
+	// passes on to Normalize without a receipt or a reply, unless the Work
+	// Item's Workflow subscribes no such command.
+	trigger, isTrigger := TriggerCommand(payload.Comment.Body)
+	if isTrigger && adapter.Triggers == nil {
+		return false, nil
+	}
 	command, recognized := ParseCollaborationCommand(claim.EventName, claim.Action, payload.Comment.Body)
-	if !recognized {
+	if !recognized && !isTrigger {
 		return true, nil
 	}
 	if payload.Repository.ID != claim.RepositoryID || payload.Repository.Name != claim.RepositoryName || payload.Repository.Owner.Login != claim.RepositoryOwner || payload.Issue.ID != claim.IssueID || payload.Issue.Number != claim.IssueNumber || payload.Comment.ID <= 0 || payload.Comment.CreatedAt.IsZero() || payload.Comment.User.ID <= 0 || payload.Comment.User.Login == "" || payload.Sender.ID != payload.Comment.User.ID {
 		return true, ErrMalformedPayload
 	}
+	// On a Pull Request, a trigger command passes on to Normalize, since
+	// only the coordinator knows whether the Pull Request is the Work Item's
+	// Change Proposal and a Stage subscribes the command there (Q16); every
+	// other command is ignored silently, since the clarification channel
+	// is the Issue (decision 0055).
 	if len(payload.Issue.PullRequest) > 0 && string(payload.Issue.PullRequest) != "null" {
-		return true, nil
+		return !isTrigger, nil
 	}
 	// Bot commands are never admitted, including a command copied into an App comment.
 	if payload.Comment.User.Type != "User" {
 		return true, nil
 	}
-	workflowID, err := adapter.Store.FindCollaborationWorkItem(ctx, claim.RepositoryID, claim.IssueID, claim.IssueNumber)
+	channel, err := identity.IssueChannel(claim.RepositoryID, claim.IssueID)
+	if err != nil {
+		return true, fmt.Errorf("%w: %w", ErrMalformedPayload, err)
+	}
+	workItemID, err := adapter.Store.FindCollaborationWorkItem(ctx, channel)
 	if err != nil {
 		return true, err
 	}
-	if workflowID == "" {
+	if workItemID == "" {
 		return true, nil
+	}
+	if isTrigger {
+		subscribed, err := adapter.Triggers.SubscribesTriggerCommand(ctx, workItemID, trigger)
+		if err != nil {
+			return true, err
+		}
+		if subscribed {
+			return false, nil
+		}
+		command = collaboration.Command{Kind: "invalid", Body: afterCommandLine(payload.Comment.Body)}
 	}
 	credential, err := adapter.Credentials.RepositoryCredential(ctx, claim.RepositoryOwner, claim.RepositoryName)
 	if err != nil {
@@ -109,15 +158,29 @@ func (adapter *IssueCollaboration) HandleCollaboration(ctx context.Context, clai
 	if err != nil {
 		return true, err
 	}
-	receipt, err := adapter.Store.AdmitHumanInput(ctx, store.HumanInputSubmission{SourceSequence: uint64(payload.Comment.ID), WorkflowID: workflowID, Command: command, Actor: collaboration.Actor{ID: fmt.Sprint(payload.Comment.User.ID), Name: payload.Comment.User.Login}, Source: collaboration.Source{Channel: "github", ID: fmt.Sprint(payload.Comment.ID), URL: payload.Comment.HTMLURL}, Authorized: authorized, At: claim.ReceivedAt})
+	// A command by an actor below write permission is no human input: it is
+	// ignored without a receipt, as every unauthorized actor causes no
+	// Omnigrex effect (Q16).
+	if !authorized {
+		return true, nil
+	}
+	receipt, err := adapter.Store.AdmitHumanInput(ctx, collaboration.HumanInput{SourceSequence: uint64(payload.Comment.ID), WorkItemID: workItemID, Command: command, Actor: collaboration.Actor{ID: fmt.Sprint(payload.Comment.User.ID), Name: payload.Comment.User.Login}, Source: collaboration.Source{Channel: "github", ID: fmt.Sprint(payload.Comment.ID), URL: payload.Comment.HTMLURL}, At: claim.ReceivedAt})
 	if err != nil {
 		return true, err
 	}
-	return true, adapter.publishReceipt(ctx, workflowID, receipt, credential, claim.RepositoryOwner, claim.RepositoryName, int(claim.IssueNumber))
+	// A Work Item that admits no input, such as one without an active
+	// Attempt, ignores it silently: the zero Receipt publishes nothing.
+	if receipt.ID == "" {
+		return true, nil
+	}
+	return true, adapter.PublishReceipt(ctx, workItemID, receipt, credential, claim.RepositoryOwner, claim.RepositoryName, int(claim.IssueNumber))
 }
 
-func (adapter *IssueCollaboration) publishReceipt(ctx context.Context, workflowID string, receipt collaboration.Receipt, credential, owner, repository string, issue int) error {
-	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: workflowID, OperationID: strings.TrimPrefix(receipt.ID, "A")})
+// PublishReceipt publishes the exact reserved acknowledgment of one human
+// input receipt on the Work Item Issue, reconciling an uncertain earlier post
+// before posting again.
+func (adapter *IssueCollaboration) PublishReceipt(ctx context.Context, workItemID string, receipt collaboration.Receipt, credential, owner, repository string, issue int) error {
+	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: workItemID, OperationID: strings.TrimPrefix(receipt.ID, "A")})
 	if err != nil {
 		return err
 	}
@@ -129,7 +192,7 @@ func (adapter *IssueCollaboration) publishReceipt(ctx context.Context, workflowI
 	if err != nil {
 		return err
 	}
-	artifact, attempt, err := adapter.Store.ReserveCollaborationReceipt(ctx, workflowID, receipt.ID, collaboration.RenderedPublication{Body: githubapi.JoinPostedBody(receipt.Feedback, marker), Marker: marker})
+	artifact, attempt, err := adapter.Store.ReserveCollaborationReceipt(ctx, workItemID, receipt.ID, collaboration.RenderedPublication{Body: githubapi.JoinPostedBody(receipt.Feedback, marker), Marker: marker})
 	if err != nil {
 		return err
 	}
@@ -143,7 +206,7 @@ func (adapter *IssueCollaboration) publishReceipt(ctx context.Context, workflowI
 	}
 	_, err = adapter.API.CreateIssueComment(ctx, credential, owner, repository, issue, githubapi.CommentRequest{Body: artifact.Body})
 	if err != nil && receiptPostDefinitelyRejected(err) {
-		if releaseErr := adapter.Store.RejectCollaborationReceipt(ctx, workflowID, receipt.ID, attempt); releaseErr != nil {
+		if releaseErr := adapter.Store.RejectCollaborationReceipt(ctx, workItemID, receipt.ID, attempt); releaseErr != nil {
 			return errors.Join(err, releaseErr)
 		}
 	}
@@ -159,4 +222,16 @@ func receiptPostDefinitelyRejected(err error) bool {
 	default:
 		return false
 	}
+}
+
+// afterCommandLine returns the text of a comment body after its first
+// nonblank line, the command line.
+func afterCommandLine(body string) string {
+	lines := strings.SplitAfter(body, "\n")
+	for index, line := range lines {
+		if strings.TrimSpace(line) != "" {
+			return strings.Join(lines[index+1:], "")
+		}
+	}
+	return ""
 }

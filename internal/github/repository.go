@@ -22,6 +22,8 @@ const (
 var (
 	ErrInvalidCommitSHA      = errors.New("invalid Git commit SHA")
 	ErrInvalidRepositoryPath = errors.New("invalid repository file path")
+	ErrInvalidBranch         = errors.New("invalid Git branch name")
+	ErrBranchRenamed         = errors.New("the Git branch was renamed")
 )
 
 // DefaultBranch identifies the repository's current default branch and exact head commit.
@@ -61,6 +63,37 @@ func (client *APIClient) ResolveDefaultBranch(ctx context.Context, installationT
 		return DefaultBranch{}, fmt.Errorf("%w: default branch commit SHA is invalid", ErrInvalidAPIResponse)
 	}
 	return DefaultBranch{Name: metadata.DefaultBranch, CommitSHA: commit.SHA}, nil
+}
+
+// ResolveBranchHead returns the commit SHA at the head of branch. A branch
+// that does not exist is an APIError with status 404, and one that was
+// renamed is ErrBranchRenamed: GitHub redirects a renamed branch to its new
+// name, the client follows the redirect, and the response names the new
+// branch.
+func (client *APIClient) ResolveBranchHead(ctx context.Context, installationToken, owner, repository, branch string) (string, error) {
+	if err := validateRepository(owner, repository); err != nil {
+		return "", err
+	}
+	if !validGitRefName(branch) {
+		return "", &ConfigurationError{Cause: ErrInvalidBranch}
+	}
+	var observed struct {
+		Name   string `json:"name"`
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repository) + "/branches/" + url.PathEscape(branch)
+	if err := client.doJSON(ctx, http.MethodGet, path, installationToken, nil, &observed); err != nil {
+		return "", err
+	}
+	if observed.Name != branch && validGitRefName(observed.Name) {
+		return "", fmt.Errorf("%w: %s is now %s", ErrBranchRenamed, branch, observed.Name)
+	}
+	if observed.Name != branch || !validCommitSHA(observed.Commit.SHA) {
+		return "", fmt.Errorf("%w: branch head is invalid", ErrInvalidAPIResponse)
+	}
+	return observed.Commit.SHA, nil
 }
 
 // ListRepositoryDirectoryFiles returns regular files that are direct children of directoryPath.

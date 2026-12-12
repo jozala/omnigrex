@@ -1,0 +1,265 @@
+package github
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
+	"github.com/jozala/omnigrex/internal/coordinator/integration"
+	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/gitremote"
+)
+
+// GitHub is the GitHub API the provider reads and mutates through.
+type GitHub interface {
+	Reader
+	CanDecideWorkItem(ctx context.Context, credential, owner, repository, login string, actorID int64) (bool, error)
+	// RepositoryRole is the current repository role of the exact actor, from
+	// githubapi.RoleNone to githubapi.RoleAdmin, which the provider
+	// resolves as a trigger's permission (Q16).
+	RepositoryRole(ctx context.Context, credential, owner, repository, login string, actorID int64) (string, error)
+	ListIssueLabels(ctx context.Context, credential, owner, repository string, issue int) ([]githubapi.Label, error)
+	AddIssueLabels(ctx context.Context, credential, owner, repository string, issue int, labels []string) ([]githubapi.Label, error)
+	RemoveIssueLabel(ctx context.Context, credential, owner, repository string, issue int, label string) error
+	ListIssueComments(ctx context.Context, credential, owner, repository string, issue int) ([]githubapi.IssueComment, error)
+	CreateIssueComment(ctx context.Context, credential, owner, repository string, issue int, comment githubapi.CommentRequest) (githubapi.IssueComment, error)
+}
+
+// Reader is the part of GitHub that the provider reads for the core
+// (Reads, Evaluate, ObserveReview, TurnContent, and Repository): the
+// repository content of the Definitions and Agent Profiles, the checks, the
+// Issue state, the Change Proposal, branch, and review reads, and the
+// default branch a Turn starts from.
+type Reader interface {
+	CIObserver
+	ResolveDefaultBranchCommit(ctx context.Context, credential, owner, repository string) (string, error)
+	ListRepositoryDirectoryFiles(ctx context.Context, credential, owner, repository, directory, commitSHA string) ([]string, error)
+	FetchRepositoryFile(ctx context.Context, credential, owner, repository, path, commitSHA string) ([]byte, error)
+	ResolveDefaultBranch(ctx context.Context, credential, owner, repository string) (githubapi.DefaultBranch, error)
+	// ResolveBranchHead is the head commit of a branch; a branch that does
+	// not exist is a 404 APIError.
+	ResolveBranchHead(ctx context.Context, credential, owner, repository, branch string) (string, error)
+	GetIssue(ctx context.Context, credential, owner, repository string, issue int) (githubapi.Issue, error)
+	ListPullRequests(ctx context.Context, credential, owner, repository string, input githubapi.ListPullRequestsRequest) ([]githubapi.PullRequest, error)
+	GetPullRequest(ctx context.Context, credential, owner, repository string, pullRequest int) (githubapi.PullRequest, error)
+	ListPullRequestReviews(ctx context.Context, credential, owner, repository string, pullRequest int) ([]githubapi.Review, error)
+	// GetPullRequestReview and ListPullRequestReviewComments read a review
+	// that triggered a Stage, with its inline comments, for the review
+	// input of its Turn's prompt (Q17).
+	GetPullRequestReview(ctx context.Context, credential, owner, repository string, pullRequest int, review int64) (githubapi.Review, error)
+	ListPullRequestReviewComments(ctx context.Context, credential, owner, repository string, pullRequest int, review int64) ([]githubapi.ReviewComment, error)
+}
+
+// CIObserver reads the CI of a Change Proposal's head (Q10).
+type CIObserver interface {
+	DiscoverRequiredCI(ctx context.Context, credential, owner, repository, branch string) githubapi.CIInventory
+	ObserveCI(ctx context.Context, credential, owner, repository, head string, repositoryID int64) githubapi.CIObservation
+	VerifyCITarget(ctx context.Context, credential, owner, repository string, repositoryID, pullRequestID int64, number int, head, headRef, baseRef string) githubapi.CITargetMapping
+}
+
+// Deliveries is the webhook inbox as the provider's intake completes it.
+type Deliveries interface {
+	// CompleteDelivery durably completes a claimed delivery, fenced by its
+	// claim token, once the core has applied its event.
+	CompleteDelivery(ctx context.Context, deliveryID, claimToken string) error
+}
+
+// Config holds what the GitHub provider owns.
+type Config struct {
+	GitHub GitHub
+	// Credential returns the Developer App's installation credential for a
+	// repository.
+	Credential func(ctx context.Context, owner, repository string) (string, error)
+	// ReviewerCredential returns the Reviewer App's installation credential
+	// for a repository, through which the core observes the review evidence
+	// of a review outcome (Q5). Without it no review outcome can be
+	// declared.
+	ReviewerCredential func(ctx context.Context, owner, repository string) (string, error)
+	// Apps returns the bot logins of Omnigrex's own GitHub Apps, in no
+	// particular order. Their events never trigger (Q16). They are
+	// required: GitHub may report an App as a collaborator with write
+	// permission, so these logins alone keep Omnigrex's own events from
+	// triggering. They are resolved when needed, since only GitHub knows an
+	// App's login; no trigger is delivered without them.
+	Apps func(ctx context.Context) ([]string, error)
+	// DeveloperLogin returns the Developer App's bot login: only its
+	// comments are Omnigrex's own (Q14). ReviewerLogin returns the Reviewer
+	// App's bot login, the Reviewer authority of a native review (Q5). Both
+	// are required and resolved from each App's own identity, never from
+	// the order of Apps; no comment is deduplicated and no review evidence
+	// is observed without them.
+	DeveloperLogin func(ctx context.Context) (string, error)
+	ReviewerLogin  func(ctx context.Context) (string, error)
+	// Deliveries is the webhook inbox the intake completes.
+	Deliveries Deliveries
+	// RemoteBase is the Git remote of the repositories a Turn clones and
+	// publishes to.
+	RemoteBase gitremote.BaseURL
+}
+
+// Integration is the GitHub provider composed for the coordinator core: an
+// integration.Provider, whose Intake delivers the webhook events to the
+// core.
+type Integration struct {
+	config Config
+}
+
+var _ integration.Provider = (*Integration)(nil)
+
+// New validates config and returns the provider.
+func New(config Config) (*Integration, error) {
+	switch {
+	case config.GitHub == nil || config.Credential == nil:
+		return nil, errors.New("github provider: GitHub and its credential are required")
+	case config.Apps == nil:
+		return nil, errors.New("github provider: the bot logins of the Omnigrex Apps are required")
+	case config.DeveloperLogin == nil || config.ReviewerLogin == nil:
+		return nil, errors.New("github provider: the bot logins of the Developer and Reviewer Apps are required")
+	case config.Deliveries == nil:
+		return nil, errors.New("github provider: the webhook deliveries are required")
+	case config.RemoteBase.String() == "":
+		return nil, errors.New("github provider: the Git remote base is required")
+	}
+	return &Integration{config: config}, nil
+}
+
+// DefinitionProvider implements integration.Provider: the provider as the
+// Definition loader validates Definitions for it (Provider).
+func (provider *Integration) DefinitionProvider() definition.Provider { return Provider() }
+
+// credential returns the Developer App's credential of a repository.
+func (provider *Integration) credential(ctx context.Context, repository Repository) (string, error) {
+	credential, err := provider.config.Credential(ctx, repository.Owner, repository.Name)
+	if err != nil {
+		return "", fmt.Errorf("acquire the Developer App credential of %s/%s: %w", repository.Owner, repository.Name, err)
+	}
+	return credential, nil
+}
+
+// deliveryCredential returns the Developer App's credential of a repository
+// for the trigger of a delivery while the core applies it: one credential,
+// resolved when it is first needed, serves the whole delivery, as one did
+// before the provider boundary. Outside its delivery, such as for an effect,
+// a credential is resolved as credential does.
+func (provider *Integration) deliveryCredential(ctx context.Context, delivery string, repository Repository) (string, error) {
+	scoped := scopeOf(ctx, delivery)
+	if scoped == nil || scoped.repository.ID != repository.ID {
+		return provider.credential(ctx, repository)
+	}
+	scoped.mutex.Lock()
+	defer scoped.mutex.Unlock()
+	if scoped.credential == "" {
+		credential, err := provider.credential(ctx, repository)
+		if err != nil {
+			return "", err
+		}
+		scoped.credential = credential
+	}
+	return scoped.credential, nil
+}
+
+// deliveryScope is what the provider knows of the delivery whose event the
+// intake applies: the event's repository, as GitHub names it now, the label
+// the event added, if any, and the Developer App's credential of the
+// repository once it is resolved.
+type deliveryScope struct {
+	delivery   string
+	repository Repository
+	label      string
+	// pullRequest is the number of the Pull Request that the label was
+	// added to, or 0 for a label added to the Issue.
+	pullRequest int64
+
+	mutex      sync.Mutex
+	credential string
+}
+
+type deliveryKey struct{}
+
+// withDelivery scopes ctx to the delivery of an event on a repository that
+// added label, or "", to the Issue, or to the Pull Request of number
+// pullRequest if not 0.
+func withDelivery(ctx context.Context, delivery string, repository Repository, label string, pullRequest int64) context.Context {
+	return context.WithValue(ctx, deliveryKey{}, &deliveryScope{delivery: delivery, repository: repository, label: label, pullRequest: pullRequest})
+}
+
+// scopeOf returns the scope of delivery in ctx, or nil outside it.
+func scopeOf(ctx context.Context, delivery string) *deliveryScope {
+	scoped, _ := ctx.Value(deliveryKey{}).(*deliveryScope)
+	if scoped == nil || delivery == "" || scoped.delivery != delivery {
+		return nil
+	}
+	return scoped
+}
+
+// deliveredLabel is the label that the event of delivery added, or "", and
+// the number of the Pull Request it was added to, or 0 for the Issue.
+func deliveredLabel(ctx context.Context, delivery string) (string, int64) {
+	if scoped := scopeOf(ctx, delivery); scoped != nil {
+		return scoped.label, scoped.pullRequest
+	}
+	return "", 0
+}
+
+// reviewerCredential returns the Reviewer App's credential of a repository.
+func (provider *Integration) reviewerCredential(ctx context.Context, repository Repository) (string, error) {
+	if provider.config.ReviewerCredential == nil {
+		return "", errors.New("no Reviewer App credential is configured")
+	}
+	credential, err := provider.config.ReviewerCredential(ctx, repository.Owner, repository.Name)
+	if err != nil {
+		return "", fmt.Errorf("acquire the Reviewer App credential of %s/%s: %w", repository.Owner, repository.Name, err)
+	}
+	return credential, nil
+}
+
+// developerLogin resolves the Developer App's bot login.
+func (provider *Integration) developerLogin(ctx context.Context) (string, error) {
+	return appLogin(ctx, "Developer", provider.config.DeveloperLogin)
+}
+
+// reviewerLogin resolves the Reviewer App's bot login.
+func (provider *Integration) reviewerLogin(ctx context.Context) (string, error) {
+	return appLogin(ctx, "Reviewer", provider.config.ReviewerLogin)
+}
+
+// apps resolves the bot logins of the Omnigrex Apps. No login, or a blank
+// one, names no App, so it fails closed.
+func (provider *Integration) apps(ctx context.Context) ([]string, error) {
+	logins, err := provider.config.Apps(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("resolve the bot logins of the Omnigrex Apps: %w", err)
+	}
+	if len(logins) == 0 || slices.ContainsFunc(logins, func(login string) bool { return strings.TrimSpace(login) == "" }) {
+		return nil, fmt.Errorf("the bot logins of the Omnigrex Apps %q are incomplete", logins)
+	}
+	trimmed := make([]string, 0, len(logins))
+	for _, login := range logins {
+		trimmed = append(trimmed, strings.TrimSpace(login))
+	}
+	return trimmed, nil
+}
+
+// appLogin resolves one App's bot login. A blank login names no App, so it
+// fails closed.
+func appLogin(ctx context.Context, app string, resolve func(context.Context) (string, error)) (string, error) {
+	login, err := resolve(ctx)
+	if err != nil {
+		return "", fmt.Errorf("resolve the bot login of the %s App: %w", app, err)
+	}
+	if login = strings.TrimSpace(login); login == "" {
+		return "", fmt.Errorf("the bot login of the %s App is blank", app)
+	}
+	return login, nil
+}
+
+// NotFound reports a GitHub API error of a resource that does not exist.
+func NotFound(err error) bool {
+	var apiError *githubapi.APIError
+	return errors.As(err, &apiError) && apiError.StatusCode == http.StatusNotFound
+}

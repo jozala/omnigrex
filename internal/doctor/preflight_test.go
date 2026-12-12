@@ -3,7 +3,6 @@ package doctor
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,7 +15,6 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/role"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 func TestValidateDeveloperWebhookURL(t *testing.T) {
@@ -50,10 +48,6 @@ func TestPiDoctorRegistryAndEffectiveCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	definition, err := workflow.NewBuiltinDefinition(role.BuiltinCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, auth := range []struct {
 		value string
 		valid bool
@@ -63,7 +57,7 @@ func TestPiDoctorRegistryAndEffectiveCredentials(t *testing.T) {
 		{`{"openai":{"type":"api","key":"legacy-format"}}`, false},
 		{`{"openai":{"type":"api_key","key":"!executable"}}`, false},
 	} {
-		err := validateEffectiveProfile(state.registry, role.Reviewer, p, agentinstructions.Operator{}, definition, []byte(auth.value))
+		err := validateEffectiveProfile(state.registry, role.Reviewer, p, agentinstructions.Operator{}, []byte(auth.value))
 		if (err == nil) != auth.valid {
 			t.Fatalf("effective credential validity = %v, want %t", err, auth.valid)
 		}
@@ -82,16 +76,12 @@ func TestEffectivePiProfileAcceptsComposedInstructionsWithinPiBudget(t *testing.
 		t.Fatal(err)
 	}
 	policies := role.BuiltinPolicyCatalog()
-	definition, err := workflow.NewBuiltinDefinition(role.BuiltinCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
 	profile, err := agentprofile.Parse(".omnigrex/team/reviewer.md", []byte("---\nname: reviewer\nrole: REVIEWER\nruntime: pi-rpc/v2\nmodel: openai/gpt-4o-mini\npermissions:\n  read: allow\n---\n"+strings.Repeat("p", 75<<10)), policies)
 	if err != nil {
 		t.Fatal(err)
 	}
 	credentials := []byte(`{"openai":{"type":"api_key","key":"fixture-only"}}`)
-	if err := validateEffectiveProfile(registry, role.Reviewer, profile, agentinstructions.Operator{}, definition, credentials); err != nil {
+	if err := validateEffectiveProfile(registry, role.Reviewer, profile, agentinstructions.Operator{}, credentials); err != nil {
 		t.Fatalf("Profile fits without operator additions: %v", err)
 	}
 	dir := t.TempDir()
@@ -102,7 +92,7 @@ func TestEffectivePiProfileAcceptsComposedInstructionsWithinPiBudget(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := validateEffectiveProfile(registry, role.Reviewer, profile, operator, definition, credentials); err != nil {
+	if err := validateEffectiveProfile(registry, role.Reviewer, profile, operator, credentials); err != nil {
 		t.Fatalf("valid Pi instructions were rejected by an obsolete environment-string limit: %v", err)
 	}
 }
@@ -120,15 +110,11 @@ func TestEffectivePiProfileRejectionDescribesTheProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	definition, err := workflow.NewBuiltinDefinition(role.BuiltinCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
 	reviewer, err := agentprofile.Parse(".omnigrex/team/reviewer.md", []byte("---\nname: reviewer\nrole: REVIEWER\nruntime: pi-rpc/v2\nmodel: openai/gpt-4o-mini\npermissions:\n  read: allow\n---\nReview.\n"), role.BuiltinPolicyCatalog())
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = validateEffectiveProfile(registry, role.Developer, reviewer, agentinstructions.Operator{}, definition, []byte(`{"openai":{"type":"api_key","key":"fixture-only"}}`))
+	err = validateEffectiveProfile(registry, role.Developer, reviewer, agentinstructions.Operator{}, []byte(`{"openai":{"type":"api_key","key":"fixture-only"}}`))
 	if err == nil || !strings.Contains(err.Error(), "Agent Profile") || strings.Contains(err.Error(), "Runtime Process") {
 		t.Fatalf("validateEffectiveProfile() error = %v, want a Profile-only diagnostic", err)
 	}
@@ -182,70 +168,4 @@ func TestRequiredCIAppPolicyPreflightEquality(t *testing.T) {
 	if !sameStringMap(reviewer, githubapi.InstallationPermissions{"metadata": "read", "contents": "read", "pull_requests": "write"}) {
 		t.Fatalf("native Reviewer authority expanded: %v", reviewer)
 	}
-}
-
-// Profile discovery is shared with production preflight; no optional Planner
-// configuration may be required to validate direct-development credentials.
-func TestEffectiveProfilesWithoutOptionalPlanner(t *testing.T) {
-	for _, planner := range []bool{false, true} {
-		t.Run(fmt.Sprint(planner), func(t *testing.T) {
-			state := productionState{settings: config.Config{PiImage: "registry.example/pi@sha256:" + strings.Repeat("a", 64), PiPlatform: runtimeprofile.Platform{OS: "linux", Arch: "amd64"}}, operatorInstructionsLoaded: true}
-			if err := state.checkRuntimeProfile(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			snapshot, err := agentprofile.NewLoader(doctorProfileSource{planner}, role.BuiltinPolicyCatalog()).Load(context.Background(), "", "fixture", "repository")
-			if err != nil {
-				t.Fatal(err)
-			}
-			state.profiles = snapshot
-			state.profileSelection, err = snapshot.Select(agentprofile.SingletonSelector{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			state.profilesLoaded = true
-			state.settings.ProviderCredentialsFile = filepath.Join(t.TempDir(), "credentials.json")
-			if err := os.WriteFile(state.settings.ProviderCredentialsFile, []byte(`{"openai":{"type":"api_key","key":"fixture-only"},"anthropic":{"type":"api_key","key":"fixture-only"}}`), 0600); err != nil {
-				t.Fatal(err)
-			}
-			if err := state.checkEffectiveProfiles(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			if !state.effectiveProfilesLoaded {
-				t.Fatal("effective profiles not admitted")
-			}
-			// A configured Planner must still be checked, not ignored as optional.
-			if planner {
-				if err := os.WriteFile(state.settings.ProviderCredentialsFile, []byte(`{"openai":{"type":"api_key","key":"fixture-only"}}`), 0600); err != nil {
-					t.Fatal(err)
-				}
-				if err := state.checkEffectiveProfiles(context.Background()); err == nil || !strings.Contains(err.Error(), "PLANNER") {
-					t.Fatalf("Planner credential check missing: %v", err)
-				}
-			}
-		})
-	}
-}
-
-type doctorProfileSource struct{ planner bool }
-
-func (doctorProfileSource) ResolveDefaultBranchCommit(context.Context, string, string, string) (string, error) {
-	return strings.Repeat("a", 40), nil
-}
-func (s doctorProfileSource) ListRepositoryDirectoryFiles(_ context.Context, _, _, _, path, _ string) ([]string, error) {
-	if path != ".omnigrex/team" {
-		return []string{}, nil
-	}
-	paths := []string{".omnigrex/team/developer.md", ".omnigrex/team/reviewer.md"}
-	if s.planner {
-		paths = append(paths, ".omnigrex/team/planner.md")
-	}
-	return paths, nil
-}
-func (doctorProfileSource) FetchRepositoryFile(_ context.Context, _, _, _, path, _ string) ([]byte, error) {
-	name := strings.TrimSuffix(filepath.Base(path), ".md")
-	model := "openai/gpt-4o-mini"
-	if name == "planner" {
-		model = "anthropic/claude-sonnet-4-5"
-	}
-	return []byte(fmt.Sprintf("---\nname: %s\nrole: %s\nruntime: pi-rpc/v2\nmodel: %s\npermissions:\n  read: allow\n---\nRepository preferences.\n", name, strings.ToUpper(name), model)), nil
 }

@@ -75,7 +75,7 @@ See [repository environments](repository-owners/development-environments.md), [t
 
 ## Operational diagnostics
 
-See [health, doctor, and label provisioning](operators/health-and-diagnostics.md), [troubleshooting](operators/troubleshooting.md), and [contributor test gates](contributors/testing.md).
+See [health, doctor, and webhook intake](operators/health-and-diagnostics.md), [troubleshooting](operators/troubleshooting.md), and [contributor test gates](contributors/testing.md).
 
 <a id="tracing"></a>
 <a id="application-metrics"></a>

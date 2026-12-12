@@ -12,17 +12,19 @@ Distinguish operator-confirmed execution from commands independently rerun by th
 
 ## Omnigrex Repository Gate
 
-The live dogfood must run against [`jozala/omnigrex`](https://github.com/jozala/omnigrex) after the supported Agent Profiles in `.omnigrex/team/` are merged into its default branch.
+This repository runs its own [development Workflow](../.omnigrex/workflows/development.yaml), whose state indicators keep the legacy label names.
+
+The live dogfood must run against [`jozala/omnigrex`](https://github.com/jozala/omnigrex) after the supported Agent Profiles in `.omnigrex/team/` and the Workflow Definition in `.omnigrex/workflows/` are merged into its default branch.
 
 Use this acceptance sequence:
 
 1. Deploy the intended revision and record its Git commit and exact Runtime Profile image digest.
 2. Run `doctor --repository jozala/omnigrex` and retain sanitized all-pass output.
-3. Create a deliberately small Work Item with explicit acceptance criteria and add `omnigrex:run` once.
+3. Create a deliberately small Work Item with explicit acceptance criteria and add `omnigrex:workflow:development` once.
 4. Verify that the Developer App publishes a normal Change Proposal through the Workflow.
-5. Request one small correction and verify that the same Developer Participant and Agent Session continue in a fresh Execution Environment.
+5. Let one small correction run, a `ci_fix` or `review_fix` Stage, and verify that the same Developer Participant and Agent Session continue in a fresh Execution Environment.
 6. Restart the orchestrator during a controlled active Agent Turn and verify recovery through the same Agent Session.
-7. Verify Reviewer App approval of the current head and convergence of the Work Item and Change Proposal to `omnigrex:pr-ready`.
+7. Verify Reviewer App approval of the current head and convergence of the Work Item's Issue to `omnigrex:pr-ready`.
 8. Verify distinct Developer and Reviewer Participants, Agent Sessions, and GitHub App identities.
 9. Verify from execution configuration and auditable network policy that neither Role receives GitHub credentials or accesses GitHub directly.
 10. Record only non-secret identifiers, timestamps, head SHAs, review URLs, execution references, and outcomes here.

@@ -2,19 +2,31 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 )
+
+// ErrAgentTurnPromptEvidenceConflict means prompt evidence is invalid or
+// differs from the evidence already recorded for the Turn.
+var ErrAgentTurnPromptEvidenceConflict = errors.New("agent turn prompt evidence conflict")
 
 // CloseMutationAdmissionWithPromptEvidence atomically fences new MCP mutations
 // and records only the eligible or ineligible agent outcome before Runtime Process
 // cleanup. A repeated identical call is safe after an ambiguous commit.
+//
+// Evidence that a prompt ran needs a bound runtime, so it requires an ACTIVE
+// Session. Only a subscription failure found before launch may close a Turn
+// whose Session is still CREATING: under the same lease fence, admission has
+// never opened there and no prompt evidence exists but this one's own replay.
 func (store *Store) CloseMutationAdmissionWithPromptEvidence(ctx context.Context, lease AgentTurnLease, stopReason, errorClass string) error {
 	if !validAgentTurnPromptEvidence(stopReason, errorClass) {
-		return ErrTerminalCorroborationConflict
+		return ErrAgentTurnPromptEvidenceConflict
 	}
-	return store.withLockedAgentTurnLease(ctx, lease, "close mutation admission with agent outcome", func(tx pgx.Tx, turn lockedTurn) error {
+	allowCreating := stopReason == "" && subscriptionPrerequisiteClass(errorClass)
+	return store.withLockedAgentTurnLeaseStatus(ctx, lease, "close mutation admission with agent outcome", allowCreating, func(tx pgx.Tx, turn lockedTurn) error {
 		return closeLiveMutationAdmissionTx(ctx, tx, turn, true, stopReason, errorClass)
 	})
 }
@@ -33,7 +45,7 @@ SELECT COALESCE(prompt_stop_reason, ''), COALESCE(prompt_error_class, ''),
 			return fmt.Errorf("inspect agent prompt outcome: %w", err)
 		}
 		if recorded && (recordedStop != stopReason || recordedError != errorClass) {
-			return ErrTerminalCorroborationConflict
+			return ErrAgentTurnPromptEvidenceConflict
 		}
 		earlyPrerequisite := turn.Status == AgentTurnRunning && subscriptionPrerequisiteClass(errorClass)
 		if !recorded && !turn.MutationAdmissionOpen && !earlyPrerequisite {
@@ -83,15 +95,9 @@ func validAgentTurnPromptEvidence(stopReason, errorClass string) bool {
 	}
 }
 
-func eligibleCorroborationError(class string) bool {
-	switch class {
-	case "FAILURE", "DEADLINE", "SUBSCRIPTION_QUOTA", "SUBSCRIPTION_AUTH", "SUBSCRIPTION_CONFIGURATION":
-		return true
-	default:
-		return false
-	}
-}
-
+// subscriptionPrerequisiteClass is the platform's early-prerequisite
+// subscription classification; agentTurnPromptActivitySQL lists the same
+// classes, which TestSubscriptionPrerequisiteClassesAgreeAcrossSQLAndGo pins.
 func subscriptionPrerequisiteClass(class string) bool {
-	return class == "SUBSCRIPTION_QUOTA" || class == "SUBSCRIPTION_AUTH" || class == "SUBSCRIPTION_CONFIGURATION"
+	return turnexecution.SubscriptionPromptFailure(turnexecution.PromptErrorClassification(class))
 }

@@ -16,8 +16,8 @@ import (
 // A capability may implement the optional hooks below. They form a fixed Go
 // hook contract, applied by the gateway in this order: definition binding at
 // registration, call authorization, argument preparation, mutation planning,
-// reservation, replay restoration or reserved-argument restoration, and
-// execution.
+// admission of a new operation, reservation, replay restoration or
+// reserved-argument restoration, and execution.
 type Capability interface {
 	Definition() ToolDefinition
 	Execute(context.Context, Invocation) (json.RawMessage, error)
@@ -45,8 +45,19 @@ type ArgumentPreparer interface {
 }
 
 // MutationPlanner supplies external resource metadata for the reservation.
+// A *CallRejection becomes a safe tool error, and the call is not reserved.
 type MutationPlanner interface {
 	PlanMutation(context.Context, Invocation) (MutationMetadata, error)
+}
+
+// MutationAdmitter admits an operation that the Turn's lineage has not
+// reserved yet, after planning and before its reservation. The gateway asks
+// it only when the ledger finds no reservation of the operation
+// (MutationFinder), so an exact retry of a reserved or completed operation
+// returns what the ledger recorded. A *CallRejection becomes a safe tool
+// error, and the call is not reserved.
+type MutationAdmitter interface {
+	AdmitMutation(context.Context, Invocation) error
 }
 
 // MutationReplayRestorer validates a terminal ancestor reservation of the same
@@ -74,6 +85,15 @@ type TurnReleaser interface {
 // ledger authority.
 type TurnPorts interface {
 	Authority() execution.TurnAuthority
+}
+
+// ReplayReservationPorts are the TurnPorts of a platform whose ledger keeps
+// no publication evidence beyond its reservations: ReplayReservation returns
+// a reservation that the registration's ledger returned, its own or one of
+// its retry lineage, from which a replay of a settled mutation restores its
+// result. A capability group that needs richer replay sources adapts it.
+type ReplayReservationPorts interface {
+	ReplayReservation(id string) (MutationReservation, bool)
 }
 
 // CallRejection rejects a call before admission with a safe, agent-visible message.

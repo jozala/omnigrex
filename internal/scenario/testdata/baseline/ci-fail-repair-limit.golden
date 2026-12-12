@@ -1,0 +1,119 @@
+mutations:
+  1. alice POST /repos/acme/widgets/issues
+  2. alice POST /repos/acme/widgets/issues/1/labels labels="omnigrex:run"
+  3. omnigrex-developer[bot] POST /repos/acme/widgets/labels labels="omnigrex:plan"
+  4. omnigrex-developer[bot] POST /repos/acme/widgets/labels labels="omnigrex:planning"
+  5. omnigrex-developer[bot] POST /repos/acme/widgets/labels labels="omnigrex:plan-ready"
+  6. omnigrex-developer[bot] POST /repos/acme/widgets/labels labels="omnigrex:developing"
+  7. omnigrex-developer[bot] POST /repos/acme/widgets/labels labels="omnigrex:reviewing"
+  8. omnigrex-developer[bot] POST /repos/acme/widgets/labels labels="omnigrex:pr-ready"
+  9. omnigrex-developer[bot] POST /repos/acme/widgets/labels labels="omnigrex:needs-human"
+  10. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:developing"
+  11. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:run labels="omnigrex:run"
+  12. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/issue-1 after="commit-1" before="none" branch="omnigrex/issue-1"
+  13. omnigrex-developer[bot] POST /repos/acme/widgets/pulls base="main" head="omnigrex/issue-1"
+  14. omnigrex-developer[bot] POST /repos/acme/widgets/issues/2/comments class="omnigrex"
+  15. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:reviewing"
+  16. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:developing labels="omnigrex:developing"
+  17. omnigrex-developer[bot] POST /repos/acme/widgets/issues/2/labels labels="omnigrex:reviewing"
+  18. omnigrex-developer[bot] POST /repos/acme/widgets/labels labels="omnigrex:waiting-for-ci"
+  19. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:waiting-for-ci"
+  20. omnigrex-developer[bot] POST /repos/acme/widgets/issues/2/labels labels="omnigrex:waiting-for-ci"
+  21. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/comments class="omnigrex"
+  22. omnigrex-developer[bot] POST /repos/acme/widgets/issues/2/comments class="omnigrex"
+  23. github-actions[bot] POST /repos/acme/widgets/check-runs conclusion="failure" head_sha="commit-1" name="ci" status="completed"
+  24. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:developing"
+  25. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:reviewing labels="omnigrex:reviewing"
+  26. omnigrex-developer[bot] POST /repos/acme/widgets/issues/2/labels labels="omnigrex:developing"
+  27. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/2/labels/omnigrex:reviewing labels="omnigrex:reviewing"
+  28. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:waiting-for-ci labels="omnigrex:waiting-for-ci"
+  29. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/2/labels/omnigrex:waiting-for-ci labels="omnigrex:waiting-for-ci"
+  30. omnigrex-developer[bot] PATCH /repos/acme/widgets/issues/comments class="omnigrex" number="1"
+  31. omnigrex-developer[bot] PATCH /repos/acme/widgets/issues/comments class="omnigrex" number="2"
+  32. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/issue-1 after="commit-2" before="commit-1" branch="omnigrex/issue-1"
+  33. omnigrex-developer[bot] POST /repos/acme/widgets/issues/2/comments class="omnigrex"
+  34. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:reviewing"
+  35. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:developing labels="omnigrex:developing"
+  36. omnigrex-developer[bot] POST /repos/acme/widgets/issues/2/labels labels="omnigrex:reviewing"
+  37. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/2/labels/omnigrex:developing labels="omnigrex:developing"
+  38. omnigrex-developer[bot] PATCH /repos/acme/widgets/issues/comments class="omnigrex" number="1"
+  39. omnigrex-developer[bot] PATCH /repos/acme/widgets/issues/comments class="omnigrex" number="2"
+  40. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:waiting-for-ci"
+  41. omnigrex-developer[bot] POST /repos/acme/widgets/issues/2/labels labels="omnigrex:waiting-for-ci"
+  42. omnigrex-developer[bot] PATCH /repos/acme/widgets/issues/comments class="omnigrex" number="1"
+  43. omnigrex-developer[bot] PATCH /repos/acme/widgets/issues/comments class="omnigrex" number="2"
+  44. github-actions[bot] POST /repos/acme/widgets/check-runs conclusion="failure" head_sha="commit-2" name="ci" status="completed"
+  45. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:developing"
+  46. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:reviewing labels="omnigrex:reviewing"
+  47. omnigrex-developer[bot] POST /repos/acme/widgets/issues/2/labels labels="omnigrex:developing"
+  48. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/2/labels/omnigrex:reviewing labels="omnigrex:reviewing"
+  49. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:waiting-for-ci labels="omnigrex:waiting-for-ci"
+  50. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/2/labels/omnigrex:waiting-for-ci labels="omnigrex:waiting-for-ci"
+  51. omnigrex-developer[bot] PATCH /repos/acme/widgets/issues/comments class="omnigrex" number="1"
+  52. omnigrex-developer[bot] PATCH /repos/acme/widgets/issues/comments class="omnigrex" number="2"
+  53. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/issue-1 after="commit-3" before="commit-2" branch="omnigrex/issue-1"
+  54. omnigrex-developer[bot] POST /repos/acme/widgets/issues/2/comments class="omnigrex"
+  55. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:reviewing"
+  56. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:developing labels="omnigrex:developing"
+  57. omnigrex-developer[bot] POST /repos/acme/widgets/issues/2/labels labels="omnigrex:reviewing"
+  58. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/2/labels/omnigrex:developing labels="omnigrex:developing"
+  59. omnigrex-developer[bot] PATCH /repos/acme/widgets/issues/comments class="omnigrex" number="1"
+  60. omnigrex-developer[bot] PATCH /repos/acme/widgets/issues/comments class="omnigrex" number="2"
+  61. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:waiting-for-ci"
+  62. omnigrex-developer[bot] POST /repos/acme/widgets/issues/2/labels labels="omnigrex:waiting-for-ci"
+  63. omnigrex-developer[bot] PATCH /repos/acme/widgets/issues/comments class="omnigrex" number="1"
+  64. omnigrex-developer[bot] PATCH /repos/acme/widgets/issues/comments class="omnigrex" number="2"
+  65. github-actions[bot] POST /repos/acme/widgets/check-runs conclusion="failure" head_sha="commit-3" name="ci" status="completed"
+  66. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:developing"
+  67. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:reviewing labels="omnigrex:reviewing"
+  68. omnigrex-developer[bot] POST /repos/acme/widgets/issues/2/labels labels="omnigrex:developing"
+  69. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/2/labels/omnigrex:reviewing labels="omnigrex:reviewing"
+  70. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:waiting-for-ci labels="omnigrex:waiting-for-ci"
+  71. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/2/labels/omnigrex:waiting-for-ci labels="omnigrex:waiting-for-ci"
+  72. omnigrex-developer[bot] PATCH /repos/acme/widgets/issues/comments class="omnigrex" number="1"
+  73. omnigrex-developer[bot] PATCH /repos/acme/widgets/issues/comments class="omnigrex" number="2"
+  74. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/issue-1 after="commit-4" before="commit-3" branch="omnigrex/issue-1"
+  75. omnigrex-developer[bot] POST /repos/acme/widgets/issues/2/comments class="omnigrex"
+  76. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:reviewing"
+  77. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:developing labels="omnigrex:developing"
+  78. omnigrex-developer[bot] POST /repos/acme/widgets/issues/2/labels labels="omnigrex:reviewing"
+  79. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/2/labels/omnigrex:developing labels="omnigrex:developing"
+  80. omnigrex-developer[bot] PATCH /repos/acme/widgets/issues/comments class="omnigrex" number="1"
+  81. omnigrex-developer[bot] PATCH /repos/acme/widgets/issues/comments class="omnigrex" number="2"
+  82. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:waiting-for-ci"
+  83. omnigrex-developer[bot] POST /repos/acme/widgets/issues/2/labels labels="omnigrex:waiting-for-ci"
+  84. omnigrex-developer[bot] PATCH /repos/acme/widgets/issues/comments class="omnigrex" number="1"
+  85. omnigrex-developer[bot] PATCH /repos/acme/widgets/issues/comments class="omnigrex" number="2"
+  86. github-actions[bot] POST /repos/acme/widgets/check-runs conclusion="failure" head_sha="commit-4" name="ci" status="completed"
+  87. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:needs-human"
+  88. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:reviewing labels="omnigrex:reviewing"
+  89. omnigrex-developer[bot] POST /repos/acme/widgets/issues/2/labels labels="omnigrex:needs-human"
+  90. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/2/labels/omnigrex:reviewing labels="omnigrex:reviewing"
+  91. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:waiting-for-ci labels="omnigrex:waiting-for-ci"
+  92. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/2/labels/omnigrex:waiting-for-ci labels="omnigrex:waiting-for-ci"
+  93. omnigrex-developer[bot] PATCH /repos/acme/widgets/issues/comments class="omnigrex" number="1"
+  94. omnigrex-developer[bot] PATCH /repos/acme/widgets/issues/comments class="omnigrex" number="2"
+  95. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/comments class="omnigrex"
+  96. omnigrex-developer[bot] POST /repos/acme/widgets/issues/2/comments class="omnigrex"
+admissions:
+  1. profile=developer role=DEVELOPER stage=implementation inputs=[issue #1]
+  2. profile=developer role=DEVELOPER stage=implementation inputs=[issue #1, pull_request #2 at commit-1]
+  3. profile=developer role=DEVELOPER stage=implementation inputs=[issue #1, pull_request #2 at commit-2]
+  4. profile=developer role=DEVELOPER stage=implementation inputs=[issue #1, pull_request #2 at commit-3]
+issues:
+  #1 open labels=["omnigrex:needs-human"]
+    comment omnigrex-developer[bot] omnigrex
+    comment omnigrex-developer[bot] omnigrex
+pull requests:
+  #2 open author=omnigrex-developer[bot] head=omnigrex/issue-1@commit-4 base=main labels=["omnigrex:needs-human"]
+    comment omnigrex-developer[bot] omnigrex
+    comment omnigrex-developer[bot] omnigrex
+    comment omnigrex-developer[bot] omnigrex
+    comment omnigrex-developer[bot] omnigrex
+    comment omnigrex-developer[bot] omnigrex
+    comment omnigrex-developer[bot] omnigrex
+check runs:
+  commit-1 "ci" completed failure
+  commit-2 "ci" completed failure
+  commit-3 "ci" completed failure
+  commit-4 "ci" completed failure

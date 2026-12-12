@@ -5,6 +5,8 @@ decision-makers: [Implementation agent]
 ---
 # Export live budget observations in the orchestrator
 
+Its incomplete-work handoff counter is replaced by the Human Handoff counter of [decision 0088](0088-observe-the-configurable-coordinator-by-attempt-state-and-human-handoff.md).
+
 ## Context
 
 [Work Item 112](https://github.com/jozala/omnigrex/issues/112) needs aggregate budget pressure and usage without revisiting [0045's enforcement policy](0045-enforce-hidden-per-turn-step-budgets.md).

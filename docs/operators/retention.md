@@ -4,15 +4,27 @@
 
 ## Session retention
 
-Closing an Issue fences new work, settles admitted mutations, completes Participants, and schedules retained Runtime Process state deletion.
-`OMNIGREX_ASSIGNMENT_RETENTION_DURATION` defaults to 30 days (`720h`).
-Reopening before collection cancels deletion but does not resume automation.
-For direct-development Work Items, the user must add `omnigrex:run` after reopening.
-Planning Work Items reject that development transition; there is no new completed/closed-planning reopening flow in this increment.
-See [planning](../users/planning.md) for stopping and Human Handoff recovery behavior.
+Closing the Issue of a Work Item ends it: the configurable coordinator cancels its ACTIVE Attempt, stops its running Turn, and schedules the retention of the Work Item's Participants and Agent Sessions.
+Collection starts after `OMNIGREX_PARTICIPANT_RETENTION_DURATION`, 30 days (`720h`) by default, counted from the closure.
+While a Turn of the Work Item is still settling, scheduling is retried every minute until it succeeds.
+Reopening the Issue leaves the Work Item dormant and keeps the retention scheduled, so collection still happens if nobody starts work again.
+Binding the reopened Issue again, `omnigrex:run`, or a reactivating trigger starts its next Attempt, whose first effect cancels the retention before any Turn, so the Attempt continues in the same Participants and Sessions.
+Closing the Issue again before that cancellation was tried schedules no second retention: the first one stays scheduled.
+Once the cancellation was tried, it may have taken effect, so it runs to its end, and the closure's retention is scheduled after it.
+A retention is scheduled only while the Work Item has a live Participant and no retention is live: after a cancellation that failed for good, the first retention stays in place, and after collection removed every Participant, nothing is left to retain.
+A live Participant is one that the platform holds: a Turn of it was submitted, and collection has not removed it.
+A Participant that the next Attempt starts in place of a collected one is not live until its first Turn is submitted, so closing the Issue before then schedules no retention.
+The `OMNIGREX_ASSIGNMENT_RETENTION_DURATION` setting is removed and ignored if still set.
+
+A cancellation that failed for good is taken to have left the first retention in place, because the coordinator cannot read the platform's retention state.
+If that cancellation in fact took effect and only its response was lost, the Work Item has no retention: its Participants and Sessions are never collected, and their storage leaks, though nothing is ever collected early.
+Only the Work Item's next Attempt, whose own cancellation succeeds, lets a later closure schedule the retention again; reopening and closing the Issue without starting an Attempt schedules none.
+You can see the case in the orchestrator log as `an effect of a Work Item failed for good` with `kind=release_retention`, and, unless the Issue had been closed again, as the Attempt's Human Handoff with cause `EFFECT_FAILED`; resume it with `omnigrex:run` to start the next Attempt.
 
 Physical collection is irrevocable once started.
-After collection, a new trigger creates a fresh Assignment Generation with new Participants/Sessions; prior operational history remains in PostgreSQL.
+Once collection has been authorized, the cancellation is retried with backoff until the collection finished, and the next Attempt then runs each collected Participant's Agent Profile as a new Participant with a fresh Agent Session.
+A collection that outlasts the cancellation's retries moves the Attempt to Human Handoff with cause `EFFECT_FAILED` before any Turn, and `omnigrex:run` resumes it once the collection finished.
+Prior operational history remains in PostgreSQL.
 Protected Workspace Captures are collected with their Participant rather than Turn scratch or live workspace caches.
 Host-local [Microsandbox native log archives](troubleshooting.md#retained-microsandbox-native-logs) follow this same Participant retention authorization and are collected with Session data.
 Their retention countdown starts after Issue closure, not after an individual Turn finishes or a Change Proposal becomes ready.
@@ -86,14 +98,14 @@ Deploy the writer and collector changes together on all orchestrators sharing th
 The backing filesystem must provide shared advisory file locks, Linux mount-identity reporting and atomic no-replace directory renames, and the orchestrator must own the configured directories.
 The installation-owned `.participant-storage-locks` control files intentionally remain; never delete or replace them while an orchestrator or Git child might be using them.
 Do not manually recreate old-Participant directories after collection begins.
-Fresh Assignment Generations use different identities.
+New Participants use different identities.
 
 Look for `Participant storage collection` records with `agent_participant_id`, `category`, `status`, `reason`, `allocated_bytes_observed_removed` and `measurement`, and the separate retained-state outcome.
 Allocated bytes are observations of deleted directory blocks and last file links, not apparent sparse sizes or a guarantee of physical release.
 Shared extents, external hardlinks and open handles can delay or prevent physical reclamation; retained-state byte measurement is explicitly unavailable.
 A partial result is never proof of full collection.
-Transient failures use existing collection retries; exhausted retries enter the existing Human Handoff recovery flow.
-After interruption, resolve permission/ownership/mount problems through the normal operator recovery procedure and retry the existing Work Item, rather than editing SQL or marking the generation collected.
+Transient failures use existing collection retries; an authorized collection continues after its retries are exhausted without a Human Handoff of its own, and only a new Attempt that waits for it moves to Human Handoff, as described above.
+After interruption, resolve permission/ownership/mount problems through the normal operator recovery procedure and let collection continue, rather than editing SQL or marking the generation collected.
 Deep owned trees make restart-safe progress by atomically moving a validated subtree to a collision-protected `.collection-<random ID>` name inside the same authorized category before returning a retryable incomplete result.
 These checkpoints need no special operator action or in-memory cursor; retries validate and remove them as ordinary category contents.
 A checkpoint does not itself reclaim bytes, and collection remains incomplete until every category is absent.

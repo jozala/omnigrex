@@ -19,17 +19,16 @@ type jobSeed struct {
 	Priority       int
 	MaxAttempts    int
 	IdempotencyKey string
-	WorkflowID     string
 }
 
 func insertJob(t *testing.T, pool *pgxpool.Pool, ctx context.Context, seed jobSeed) string {
 	t.Helper()
 	var id string
 	if err := pool.QueryRow(ctx, `
-INSERT INTO jobs (id, queue, kind, payload, priority, max_attempts, idempotency_key, workflow_id)
-VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, NULLIF($7, '')::uuid)
+INSERT INTO jobs (id, queue, kind, payload, priority, max_attempts, idempotency_key)
+VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6)
 RETURNING id::text`, seed.Queue, seed.Kind, seed.Payload, seed.Priority, seed.MaxAttempts,
-		seed.IdempotencyKey, seed.WorkflowID).Scan(&id); err != nil {
+		seed.IdempotencyKey).Scan(&id); err != nil {
 		t.Fatalf("insert test job: %v", err)
 	}
 	return id

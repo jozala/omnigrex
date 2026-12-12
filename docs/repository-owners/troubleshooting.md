@@ -2,20 +2,20 @@
 
 [Repository-owner guide](README.md) · [Documentation hub](../README.md)
 
-Start with the Human Handoff explanation or the operator's repository preflight output.
-Publish fixes to the authoritative revision, then coordinate preflight before [reactivating work](../users/human-handoffs.md).
+Start with the operator's repository preflight output.
+Publish fixes to the authoritative revision, then coordinate preflight; a Work Item in Human Handoff then resumes with `omnigrex:run`.
 
 | Symptom | What to check |
 | --- | --- |
-| `omnigrex:run` is missing | Both App installations, Developer webhook delivery, asynchronous provisioning, and the operator's [label diagnostics](../operators/health-and-diagnostics.md#label-provisioning) |
-| Profile discovery fails | Every direct `.omnigrex/team/*.md` file, strict front matter, unique names, known Roles, and exactly one Profile per required Role |
+| Profile discovery fails | Every direct `.omnigrex/team/*.md` file, strict front matter, unique names, and known Roles |
+| Doctor reports an invalid Workflow Definition | The file and reason in the error: an invalid Definition, a Definition without a Stage on `workflow.started`, a Stage naming an Agent Profile that `.omnigrex/team/` does not hold at the same commit, or a [state indicator](../reference/repository-configuration.md#state-indicators) that a label action, a trigger, another state, or a Stage status also names; validate the Definition against [`omnigrex workflow-schema`](../reference/commands.md#workflow-schema) |
+| A binding label is removed with a comment | The comment's reason. Doctor reports the same reason for an invalid repository configuration, since both share its validation: an invalid Workflow Definition, a Definition without a Stage on `workflow.started`, which invalidates every Workflow of the repository, or a Stage naming a missing Agent Profile. Doctor passes when the label names no Workflow of the default branch or the Issue is closed; check the label's Workflow name and the Issue state, and validate the Definition against [`omnigrex workflow-schema`](../reference/commands.md#workflow-schema) |
 | Model or thinking is rejected | Exact provider/model support in the selected image, supported thinking level, and matching operator credentials |
 | A required skill is missing | Physical skill file, `read` and `skill` permissions, and the actual Change Proposal checkout as well as the default branch |
 | Environment configuration fails | Exact registry digest, supported platform/capabilities, schema, and operator provisioning into the selected backend |
 | A build fails although doctor passed | Working-revision mise configuration, network access, actual project tests, memory, and scratch capacity; doctor does not run the full build |
 | Tool path configuration fails | Operator allowlist, supported variable names, directory references, and lifecycle values |
 | Configuration change conflicts with a retained Session | Existing immutable Runtime Profile binding; ask the operator rather than editing state |
-| Push or comment did not resume work | Explicitly re-add `omnigrex:run` after resolving the Human Handoff; pushes alone do not resume it |
 
 ## Request operator help
 
@@ -28,4 +28,4 @@ Do not add installation credentials to a repository configuration file to bypass
 The operator should obtain all-pass preflight and verify delivery when ingress or App settings changed.
 For an environment change, qualify the project's actual build/tests in an isolated Work Item before promotion.
 Keep existing image digests available for retained Participants.
-Then reactivate an open Work Item explicitly and inspect its new attempt's outcome.
+To inspect a new Attempt's outcome on an open Work Item, resume it with `omnigrex:run` after a Human Handoff, or use a trigger that the Workflow lets reactivate it.

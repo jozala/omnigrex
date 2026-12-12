@@ -24,3 +24,16 @@ Accepted commands consume the trigger and converge state labels on both the Issu
 Rejected commands record a durable non-actionable outcome without label cleanup.
 Duplicate deliveries, concurrent Issue and Pull Request commands, and pending or deferred replay remain safe through existing deduplication and fencing.
 See the delivery plan in [issue 45](https://github.com/jozala/omnigrex/issues/45); accepted policy is distinct from shipped behavior.
+
+## Omnigrex 2.0
+Omnigrex 2.0 implements this decision through the provider boundary of [decision 0087](0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md), in slice V10 of the [phase-two plan](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md).
+The GitHub provider reports `omnigrex:run` added to a Pull Request as the resume trigger made on that Change Proposal, and the core resumes exactly as from the Issue, under the same write-or-above resume policy.
+The current Change Proposal is the durable association, or, before an outcome recorded one, the one open Pull Request that the Developer App opened with the Work Item's marker from the Work Item's branch.
+The same rule decides which Pull Request resumes a Work Item, fires a `github_label` or `github_command` trigger with `on: change_proposal`, and receives an action with `on: change_proposal` ([decision 0079](0079-activate-stages-only-through-explicit-triggers.md), [decision 0083](0083-own-workflow-states-and-project-them-on-github.md)).
+On any other Pull Request, and from Omnigrex's own Apps, `omnigrex:run` does nothing.
+It replaces three consequences above.
+Instead of converging state labels on both the Issue and the current Pull Request, an accepted `omnigrex:run` is removed from the Pull Request it was added to, and the Work Item's states are presented on the Issue only, as [decision 0083](0083-own-workflow-states-and-project-them-on-github.md) decides and entry 6 of the [divergence map](../../internal/scenario/testdata/baseline/DIVERGENCES.md) records.
+Instead of a durable non-actionable outcome without label cleanup, a refused `omnigrex:run`, such as for a closed Issue, a finishing Turn, or merged work, is reported on the Issue, which is the Work Item's subject, and removed from the Pull Request, as on the Issue.
+`omnigrex:run` on a Pull Request that is not the current Change Proposal is still ignored without label cleanup.
+So is `omnigrex:run` added by an actor below repository write permission, on the Issue or on the current Change Proposal: it is ignored, and the label stays.
+Instead of an accepted policy distinct from shipped behavior, the policy is shipped behavior.

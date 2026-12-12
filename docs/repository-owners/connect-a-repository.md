@@ -22,14 +22,15 @@ No personal access token belongs in the repository.
 ## Prepare the default branch
 
 1. Add one [Agent Profile](configure-agents.md) for each Workflow Role under `.omnigrex/team/`.
-2. Publish every [skill](repository-skills.md) required by those Profiles.
-3. Ensure the working checkout declares its toolchain and verification commands, for example through `mise.toml`.
-4. If needed, publish a digest-pinned [development environment](development-environments.md) and request operator provisioning.
-5. If builds need disk-backed scratch or caches, agree on the operator allowlist and add [tool-path configuration](tool-paths-and-caches.md).
+2. Add a Workflow Definition under `.omnigrex/workflows/`, such as the [development Workflow](development-workflow.md).
+3. Publish every [skill](repository-skills.md) required by those Profiles.
+4. Ensure the working checkout declares its toolchain and verification commands, for example through `mise.toml`.
+5. If needed, publish a digest-pinned [development environment](development-environments.md) and request operator provisioning.
+6. If builds need disk-backed scratch or caches, agree on the operator allowlist and add [tool-path configuration](tool-paths-and-caches.md).
 
 Agent Profiles and environment/path configuration are selected from one exact default-branch snapshot before each Agent Turn.
 Skills and repository tool installation come from the actual working checkout, which may be the Change Proposal.
-Keep required skills available on both paths before reactivating existing work.
+Keep required skills available on both paths.
 
 ## Confirm readiness
 
@@ -37,13 +38,11 @@ Ask the operator to run `doctor --repository OWNER/REPOSITORY` and verify a real
 All preflight checks must pass before starting work.
 Doctor validates configuration and prerequisites but does not prove that the project's complete build or tests pass.
 
-Managed labels are normally provisioned asynchronously when Developer App access is granted.
-Wait for `omnigrex:run` to appear.
-If it does not appear, ask the operator to inspect [label provisioning](../operators/health-and-diagnostics.md#label-provisioning).
-Repositories installed before automatic provisioning, or with deleted idle labels, may need the operator to create the trigger label manually.
+Granting App access no longer provisions repository labels.
+A Work Item starts when a maintainer adds the binding label of a Workflow Definition on the default branch; see the [current status](../README.md#current-status).
 
 Configure GitHub branch protection if CI checks must be mandatory before merge.
-Omnigrex's `omnigrex:pr-ready` label does not enforce required CI checks.
+Omnigrex does not enforce required CI checks.
 
-Setup is complete when access, default-branch configuration, preflight, webhook delivery, and the trigger label are ready.
+Setup is complete when access, default-branch configuration, preflight, and webhook delivery are ready.
 Next: [Your first Work Item](../users/first-work-item.md).

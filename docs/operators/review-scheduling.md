@@ -1,6 +1,9 @@
 # Operate orchestrator-side review scheduling
 
-[Operator guide](README.md) · [Repository policy reference](../reference/repository-configuration.md#review-scheduling)
+[Operator guide](README.md) · [CI gate reference](../reference/repository-configuration.md#ci-gate-github_checks-stages)
+
+> **Legacy Workflow.** Orchestrator-side review scheduling was removed with the legacy coordinator; this guide records the legacy behavior.
+> See the [current status](../README.md#current-status).
 
 ## Prerequisites and limits
 
@@ -48,7 +51,7 @@ A lost create response is recovered by the stable workflow marker, and meaningfu
 
 Closing the Issue, superseding an Attempt, Human Handoff, or transfer to human Session control invalidates the pending gate.
 Later CI observations cannot resume stopped automation.
-Use the existing [human reactivation procedure](../users/workflow-and-labels.md#start-or-reactivate-work) when autonomous work should resume, creating a fresh policy snapshot and deadline.
+Use the existing [human reactivation procedure](../users/workflow-and-labels.md#start-or-resume-work) when autonomous work should resume, creating a fresh policy snapshot and deadline.
 Do not merge or rebase a published branch to manufacture CI as part of scheduling recovery.
 
 ## Instruction defaults

@@ -10,8 +10,14 @@ import (
 
 // Exercise the actual disposable gate across controlled process/HTTP boundaries.
 // Live deployment qualification remains a separate Docker/KVM gate.
+//
+// V1 PostgreSQL part: the deployment composes the configurable coordinator,
+// so the gate tells a supported event, which the coordinator consumes and
+// completes as PROCESSED, from an unsupported one, which is IGNORED. A
+// deployment whose supported event is still IGNORED, as the inert
+// coordinator left it, fails the gate (mode inert-coordinator).
 func TestPiDeploymentFullStackFailureBarriers(t *testing.T) {
-	for _, mode := range []string{"success", "duplicate-event", "invalid-signature", "lost-storage", "reachable-postgres", "readiness-still-healthy"} {
+	for _, mode := range []string{"success", "duplicate-event", "inert-coordinator", "invalid-signature", "lost-storage", "reachable-postgres", "readiness-still-healthy"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
 			docker := `#!/bin/sh
@@ -25,9 +31,12 @@ case "$1 $2" in
     case "$*" in
       *' doctor '*)
         for check in runtime-profile-contract runtime-profile-image pi-runtime postgres-connectivity postgres-schema protected-runtime-profiles pending-runtime-profile-compatibility mcp-endpoint docker-resources; do printf 'PASS %s\n' "$check"; done;;
-      *"delivery.status || ':'"*) if [ MODE = duplicate-event ]; then printf 'PROCESSED:2\n'; else printf 'PROCESSED:1\n'; fi;;
-      *"SELECT status"*323e*) printf 'IGNORED\n';;
-      *"SELECT status"*123e*) printf 'PROCESSED\n';;
+      *"status || ':' || attempt_count"*)
+        if [ MODE = duplicate-event ]; then printf 'PROCESSED:2\n'
+        elif [ MODE = inert-coordinator ]; then printf 'IGNORED:1\n'
+        else printf 'PROCESSED:1\n'; fi;;
+      *"SELECT status"*"323e4567"*) printf 'IGNORED\n';;
+      *"SELECT status"*) if [ MODE = inert-coordinator ]; then printf 'IGNORED\n'; else printf 'PROCESSED\n'; fi;;
       *"SELECT count(*)"*) printf '0\n';;
       *'SELECT value FROM deployment_marker'*) printf 'persistent-ledger\n';;
       *'test "$(cat'*'.pi-deployment-marker'*) if [ MODE = lost-storage ]; then exit 42; fi;;

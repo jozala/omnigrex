@@ -22,12 +22,6 @@ func TestStartupRecoveryClassifiesAndRecoversExactRuntimeIdentity(t *testing.T) 
 	fixture := seedAgentSession(t, pool, 101)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if _, err := pool.Exec(ctx, `UPDATE workflows SET status = 'DEVELOPING', state_revision = 1 WHERE id = $1`, fixture.workflowID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE workflow_attempts SET infrastructure_failure_limit = 1 WHERE id = $1`, fixture.attemptID); err != nil {
-		t.Fatal(err)
-	}
 
 	turn, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, fixture.turnSpec())
 	if err != nil {
@@ -149,12 +143,6 @@ func TestStartupReconcilerFencesLiveDuplicateRuntimeProcessesBeforeCleanup(t *te
 	fixture := seedAgentSession(t, pool, 105)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if _, err := pool.Exec(ctx, `UPDATE workflows SET status = 'DEVELOPING', state_revision = 1 WHERE id = $1`, fixture.workflowID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE workflow_attempts SET infrastructure_failure_limit = 1 WHERE id = $1`, fixture.attemptID); err != nil {
-		t.Fatal(err)
-	}
 
 	turn, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec())
 	if err != nil {
@@ -254,8 +242,8 @@ WHERE turn.id = $1`, turn.ID).Scan(&admissionOpen, &admissionClosed, &ownerClear
 		t.Errorf("duplicate fence = admission %t/%t owner-cleared %t next-epoch %d slots %d mutations %s/%s",
 			admissionOpen, admissionClosed, ownerCleared, nextExecutionEpoch, slots, inFlightState, reservedState)
 	}
-	if _, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec()); !errors.Is(err, store.ErrAgentTurnRecoveryUnsettled) {
-		t.Errorf("PrepareAgentTurn() during duplicate recovery error = %v, want ErrAgentTurnRecoveryUnsettled", err)
+	if _, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec()); !errors.Is(err, turnexecution.ErrSessionBusy) {
+		t.Errorf("Submit() during duplicate recovery error = %v, want ErrSessionBusy", err)
 	}
 }
 

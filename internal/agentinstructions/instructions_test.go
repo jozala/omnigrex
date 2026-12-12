@@ -8,55 +8,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/agentinstructions"
 	"github.com/jozala/omnigrex/internal/role"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
-
-func TestOperatorInstructionsAreLoadedOnceAndScopedByRole(t *testing.T) {
-	dir := t.TempDir()
-	write(t, dir, "common.md", "COMMON_V1")
-	write(t, dir, "roles/DEVELOPER.md", "DEVELOPER_ONLY")
-	write(t, dir, "roles/REVIEWER.md", "REVIEWER_ONLY")
-	policies := role.BuiltinPolicyCatalog()
-	first, err := agentinstructions.Load(dir, policies)
-	if err != nil {
-		t.Fatal(err)
-	}
-	write(t, dir, "common.md", "COMMON_V2")
-	second, err := agentinstructions.Load(dir, policies)
-	if err != nil {
-		t.Fatal(err)
-	}
-	definition, err := workflow.NewBuiltinDefinition(role.BuiltinCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
-	stage, _ := definition.Stage(workflow.StageImplementation)
-	policy, _ := policies.Lookup(role.Developer)
-	old := first.Compose(policy, stage, workflow.TurnPurposeRequestedChanges, "PERSONALITY")
-	current := second.Compose(policy, stage, workflow.TurnPurposeRequestedChanges, "PERSONALITY")
-	if !strings.Contains(old, "COMMON_V1") || strings.Contains(old, "COMMON_V2") || strings.Contains(current, "COMMON_V1") {
-		t.Fatal("startup-loaded instructions changed in place or new startup retained old content")
-	}
-	for _, want := range []string{"COMMON_V2", "DEVELOPER_ONLY", "PERSONALITY", "changes since the previous review", "request_review"} {
-		if !strings.Contains(current, want) {
-			t.Errorf("current instructions missing %q", want)
-		}
-	}
-	if strings.Contains(current, "REVIEWER_ONLY") || strings.Contains(current, "Current Stage: review") {
-		t.Fatal("Developer received another Role/Stage's guidance")
-	}
-	review, _ := definition.Stage(workflow.StageReview)
-	policy, _ = policies.Lookup(role.Reviewer)
-	current = second.Compose(policy, review, workflow.TurnPurposeReview, "REVIEW_STYLE")
-	for _, want := range []string{"REVIEWER_ONLY", "REVIEW_STYLE", "submit_review.comments", "without intentionally modifying tracked", "discards workspace"} {
-		if !strings.Contains(current, want) {
-			t.Errorf("Reviewer instructions missing %q", want)
-		}
-	}
-	if strings.Contains(current, "DEVELOPER_ONLY") || strings.Contains(current, "Current Stage: implementation") {
-		t.Fatal("Reviewer received another Role/Stage's guidance")
-	}
-}
 
 func TestOperatorInstructionsOptionalAndInvalidFiles(t *testing.T) {
 	policies := role.BuiltinPolicyCatalog()
@@ -97,8 +49,8 @@ func TestOperatorInstructionsOptionalAndInvalidFiles(t *testing.T) {
 
 func TestComposeUsesStageInstructionsRatherThanRoleName(t *testing.T) {
 	policy, _ := role.BuiltinPolicyCatalog().Lookup(role.Developer)
-	stage := workflow.StageDefinition{ID: "design", Role: role.Developer, Instructions: "DESIGN_ONLY"}
-	got := (agentinstructions.Operator{}).Compose(policy, stage, workflow.TurnPurposeInitialDevelopment, "STYLE")
+	stage := agentinstructions.Stage{ID: "design", Role: role.Developer, Instructions: "DESIGN_ONLY"}
+	got := (agentinstructions.Operator{}).Compose(policy, stage, "STYLE")
 	if !strings.Contains(got, "DESIGN_ONLY") || strings.Contains(got, "merge the default branch") {
 		t.Fatalf("custom Stage inherited built-in implementation obligations: %s", got)
 	}
@@ -132,53 +84,46 @@ func write(t *testing.T, dir, name, content string) {
 	}
 }
 
-func TestInitialDevelopmentExplainsConditionalPRInspection(t *testing.T) {
+// LL9 (plan section 3.15; decision record of slice V9): the agent guidance
+// names only what the 2.0 prompt renders. The prompt of a Turn states its
+// Stage, its inputs, the open Change Proposal or the Work Item's existing
+// branch it works on, the human input delivered to it, and its outcomes; it
+// has no legacy Turn envelope, so no guidance names the envelope's
+// pull_request_context snapshot, its collaboration_projection, or recovery
+// instructions that no prompt supplies. This replaces the merged assertion
+// that the Developer's guidance names pull_request_context and its
+// "launch-time snapshot", which contradicts LL9. The guidance on expected
+// no_pr_target absence, publication, and overlapping implementations stays.
+func TestTheGuidanceNamesOnlyWhatThePromptRenders(t *testing.T) {
 	policies := role.BuiltinPolicyCatalog()
 	instructions, err := agentinstructions.Load("", policies)
 	if err != nil {
 		t.Fatal(err)
 	}
-	definition, err := workflow.NewBuiltinDefinition(role.BuiltinCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
-	stage, _ := definition.Stage(workflow.StageImplementation)
-	policy, _ := policies.Lookup(role.Developer)
-	text := instructions.Compose(policy, stage, workflow.TurnPurposeInitialDevelopment, "")
-	for _, want := range []string{"pull_request_context", "launch-time snapshot", "no_pr_target", "publish_changes", "open_pr", "overlapping external implementation PR", "not by itself a reason for Human Handoff"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("missing %s", want)
+	for _, id := range policies.Roles() {
+		policy, _ := policies.Lookup(id)
+		text := instructions.Compose(policy, agentinstructions.Stage{ID: "development", Role: id, Instructions: "Implement the Issue and open one Change Proposal."}, "")
+		for _, legacy := range []string{"pull_request_context", "launch-time snapshot", "collaboration_projection", "envelope", "recovery instructions"} {
+			if strings.Contains(strings.ToLower(text), strings.ToLower(legacy)) {
+				t.Errorf("the %s guidance names %q, which the 2.0 prompt does not render", id, legacy)
+			}
+		}
+		rendered := false
+		for _, line := range strings.Split(text, "\n") {
+			lower := strings.ToLower(line)
+			if strings.Contains(lower, "prompt") && strings.Contains(lower, "input") && strings.Contains(lower, "outcome") {
+				rendered = true
+			}
+		}
+		if !rendered {
+			t.Errorf("the %s guidance has no line that tells what the prompt states: its inputs and outcomes", id)
 		}
 	}
-}
-
-func TestComposedGuidanceFingerprint(t *testing.T) {
-	// Independent SHA-256 vector: no credential-bearing launch config is hashed.
-	if got := agentinstructions.Fingerprint("abc"); got != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
-		t.Fatalf("fingerprint=%s", got)
-	}
-	if agentinstructions.Fingerprint("abc\n") == agentinstructions.Fingerprint("abc") {
-		t.Fatal("fingerprint does not cover exact bytes")
-	}
-}
-
-func TestPlatformOwnsHandoffCommunicationContractForEveryRole(t *testing.T) {
-	instructions, err := agentinstructions.Load("", role.BuiltinPolicyCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
-	definition, err := workflow.NewBuiltinDefinition(role.BuiltinCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range []workflow.StageID{workflow.StagePlanning, workflow.StageImplementation, workflow.StageReview} {
-		stage, _ := definition.Stage(id)
-		policy, _ := role.BuiltinPolicyCatalog().Lookup(stage.Role)
-		text := instructions.Compose(policy, stage, "", "")
-		for _, want := range []string{"report_blocked", "6000 JSON-encoded bytes", "completed_work", "uncertainty", "Orchestrator supplies authoritative artifact/head association", "Omit unavailable fields rather than guessing"} {
-			if !strings.Contains(text, want) {
-				t.Errorf("%s missing %q", id, want)
-			}
+	policy, _ := policies.Lookup(role.Developer)
+	text := instructions.Compose(policy, agentinstructions.Stage{ID: "development", Role: role.Developer, Instructions: "Implement the Issue and open one Change Proposal."}, "")
+	for _, want := range []string{"no_pr_target", "publish_changes", "open_pr", "overlapping external implementation PR", "not by itself a reason for Human Handoff"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the Developer guidance lacks %s", want)
 		}
 	}
 }

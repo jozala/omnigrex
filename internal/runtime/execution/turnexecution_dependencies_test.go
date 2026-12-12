@@ -1,38 +1,29 @@
 package execution_test
 
-// Phase-one plan sections 5, 6.2, WP5, slice S9, and 11.5: the durable
-// technical Agent Turn lifecycle moves out of the mixed legacy launcher,
-// execution worker, and stop worker into internal/turnexecution.
+// internal/turnexecution is the durable technical Agent Turn execution
+// platform.
 //
 // The rules below are encoded from the plan, not from an implementation:
 //
 //   - internal/turnexecution exists and, in every build variant, neither it
-//     nor any package under it reaches the concrete PostgreSQL Store, the
-//     legacy Workflow domain and reducer (internal/workflow), legacy Workflow
-//     actions, GitHub clients, application Profile or instruction
-//     composition, Role Policy (internal/role), the GitHub, clarification, or
-//     legacy-Workflow MCP capability groups, the legacy-domain helpers the
-//     plan assigns to legacy adapters (publication, reviewpolicy,
-//     collaboration), the legacy startup reconciler, the legacy agentturn
-//     adapter, the Pi adapter, or a concrete execution backend. "Use narrow
-//     PostgreSQL-bound authority/resource operations rather than importing
-//     concrete Store into the core": the PostgreSQL bindings of its ports are
-//     concrete adapters supplied by composition (internal/store hosts them, as
-//     it already hosts the Session authority binding) and are never placed
-//     inside the internal/turnexecution tree.
-//   - The legacy internal/agentturn adapter depends on internal/turnexecution,
-//     never the reverse.
+//     nor any package under it reaches the concrete PostgreSQL Store, GitHub
+//     clients, application Profile or instruction composition, Role Policy
+//     (internal/role), the GitHub or clarification MCP capability groups, the
+//     application-domain helpers (publication,
+//     collaboration), the Pi adapter, or a concrete execution
+//     backend. "Use narrow PostgreSQL-bound authority/resource operations
+//     rather than importing concrete Store into the core": the PostgreSQL
+//     bindings of its ports are concrete adapters supplied by composition
+//     (internal/store hosts them, as it hosts the Session authority binding)
+//     and are never placed inside the internal/turnexecution tree.
 //   - The platform is the execution owner: it constructs Session coordination,
-//     so internal/turnexecution depends on internal/runtime/session and the
-//     legacy adapter no longer calls session.NewRuntimeCoordinator.
-//   - The two application ports named in section 6.2,
-//     LaunchMaterializer.Materialize and PromptPreparer.Refresh, are declared
-//     by the platform that calls them, and the carriers reachable from their
-//     signatures mention no Store, Workflow, Profile, instruction, Role, or
-//     GitHub type. The legacy adapter implements them and no longer declares
-//     them.
-//   - The unused Role Policy catalog stored by the stale-runtime stop worker
-//     is removed with the move (inventory section 4).
+//     so internal/turnexecution depends on internal/runtime/session.
+//   - The two application ports, LaunchMaterializer.Materialize and
+//     PromptPreparer.Refresh, are declared by the platform that calls them,
+//     and the carriers reachable from their signatures mention no Store,
+//     Profile, instruction, Role, or GitHub type.
+//   - No stale-runtime stop worker stores a Role Policy catalog it never
+//     reads.
 
 import (
 	"encoding/json"
@@ -55,13 +46,13 @@ const turnExecutionPackage = "github.com/jozala/omnigrex/internal/turnexecution"
 // Families the technical execution platform must never reach, relative to
 // github.com/jozala/omnigrex/internal/.
 var turnExecutionForbiddenFamilies = []string{
-	"store", "workflow", "workflowaction", "github", "agentprofile", "agentinstructions", "role",
-	"mcp/legacyworkflow", "mcp/github", "mcp/clarification",
-	"publication", "reviewpolicy", "collaboration", "startup", "agentturn",
+	"store", "github", "agentprofile", "agentinstructions", "role",
+	"mcp/github", "mcp/clarification",
+	"publication", "collaboration",
 	"runtime/pi",
 }
 
-func TestTurnExecutionPlatformExistsAndDoesNotReachLegacyApplicationOrBackends(t *testing.T) {
+func TestTurnExecutionPlatformExistsAndDoesNotReachApplicationOrBackends(t *testing.T) {
 	const internal = "github.com/jozala/omnigrex/internal/"
 	reported := map[string]bool{}
 	for _, target := range []struct{ os, arch string }{{"darwin", "arm64"}, {"linux", "amd64"}, {"linux", "arm64"}} {
@@ -120,31 +111,6 @@ func TestTurnExecutionPlatformExistsAndDoesNotReachLegacyApplicationOrBackends(t
 	}
 }
 
-func TestLegacyAgentTurnAdapterDependsOnTurnExecutionPlatform(t *testing.T) {
-	const agentturn = "github.com/jozala/omnigrex/internal/agentturn"
-	for _, target := range []struct{ os, arch string }{{"darwin", "arm64"}, {"linux", "amd64"}} {
-		for _, tags := range []string{"", "integration"} {
-			command := exec.Command("go", "list", "-json", "-tags="+tags, agentturn)
-			command.Env = append(os.Environ(), "GOOS="+target.os, "GOARCH="+target.arch, "CGO_ENABLED=0")
-			output, err := command.Output()
-			if err != nil {
-				t.Fatal(err)
-			}
-			var pkg struct{ Deps []string }
-			if err := json.Unmarshal(output, &pkg); err != nil {
-				t.Fatal(err)
-			}
-			found := false
-			for _, dependency := range pkg.Deps {
-				found = found || dependency == turnExecutionPackage
-			}
-			if !found {
-				t.Errorf("internal/agentturn does not depend on internal/turnexecution (%s/%s, tags %q)", target.os, target.arch, tags)
-			}
-		}
-	}
-}
-
 // turnExecutionImportForbidden is the direct-import rule for production
 // source in the internal/turnexecution tree, relative to internal/.
 func turnExecutionImportForbidden(owner, dependency string) bool {
@@ -163,7 +129,7 @@ func turnExecutionImportForbidden(owner, dependency string) bool {
 	return false
 }
 
-func TestTurnExecutionRulesRejectLegacyApplicationAndPermitNeutralRuntime(t *testing.T) {
+func TestTurnExecutionRulesRejectApplicationAndPermitNeutralRuntime(t *testing.T) {
 	const internal = "github.com/jozala/omnigrex/internal/"
 	for _, tc := range []struct {
 		owner, dependency string
@@ -171,26 +137,20 @@ func TestTurnExecutionRulesRejectLegacyApplicationAndPermitNeutralRuntime(t *tes
 	}{
 		{"turnexecution", internal + "store", true},
 		{"turnexecution", internal + "store/migrations", true},
-		{"turnexecution", internal + "workflow", true},
-		{"turnexecution", internal + "workflowaction", true},
 		{"turnexecution", internal + "github", true},
 		{"turnexecution", internal + "github/webhook", true},
 		{"turnexecution", internal + "agentprofile", true},
 		{"turnexecution", internal + "agentinstructions", true},
 		{"turnexecution", internal + "role", true},
-		{"turnexecution", internal + "mcp/legacyworkflow", true},
 		{"turnexecution", internal + "mcp/github", true},
 		{"turnexecution", internal + "mcp/clarification", true},
 		{"turnexecution", internal + "publication", true},
-		{"turnexecution", internal + "reviewpolicy", true},
 		{"turnexecution", internal + "collaboration", true},
-		{"turnexecution", internal + "startup", true},
-		{"turnexecution", internal + "agentturn", true},
 		{"turnexecution", internal + "runtime/pi", true},
 		{"turnexecution", internal + "runtime/docker", true},
 		{"turnexecution", "github.com/superradcompany/microsandbox/sdk/go", true},
 		{"turnexecution/memory", internal + "store", true},
-		{"turnexecution/memory", internal + "workflow", true},
+		{"turnexecution/memory", internal + "role", true},
 		{"turnexecution", internal + "runtime/execution", false},
 		{"turnexecution", internal + "runtime/agent", false},
 		{"turnexecution", internal + "runtime/agentevent", false},
@@ -202,10 +162,9 @@ func TestTurnExecutionRulesRejectLegacyApplicationAndPermitNeutralRuntime(t *tes
 		{"turnexecution", internal + "stepbudget", false},
 		{"turnexecution", internal + "turnconfig", false},
 		{"turnexecution", internal + "telemetry", false},
-		{"turnexecution", internal + "workflowish", false},
-		{"agentturn", internal + "store", false},
-		{"agentturn", internal + "workflow", false},
-		{"agentturn", internal + "turnexecution", false},
+		{"turnexecution", internal + "storeish", false},
+		{"profilelaunch", internal + "role", false},
+		{"profilelaunch", internal + "turnexecution", false},
 		{"store", internal + "turnexecution", false},
 	} {
 		if got := turnExecutionImportForbidden(tc.owner, tc.dependency); got != tc.forbidden {
@@ -273,15 +232,15 @@ func collectTurnExecutionSources(root string) ([]turnExecutionSource, error) {
 	return sources, err
 }
 
-// The platform calls the application launch and prompt hooks of section 6.2,
-// so it declares them. Their carriers, followed through every type the
+// The platform calls the application launch and prompt hooks, so it declares
+// them. Their carriers, followed through every type the
 // platform declares and reaches from the port signatures, never mention a
 // concrete Store type or other application composition type; an alias of a
 // Store type would still need the forbidden import.
 func TestLaunchAndPromptPortsAreDeclaredByThePlatformWithNeutralCarriers(t *testing.T) {
 	root := filepath.Clean("../..")
 	const internal = "github.com/jozala/omnigrex/internal/"
-	application := []string{"store", "workflow", "workflowaction", "github", "agentprofile", "agentinstructions", "role", "mcp/legacyworkflow", "mcp/github"}
+	application := []string{"store", "github", "agentprofile", "agentinstructions", "role", "mcp/github"}
 	ports := map[string]string{"LaunchMaterializer": "Materialize", "PromptPreparer": "Refresh"}
 
 	type declaration struct {
@@ -367,97 +326,57 @@ func TestLaunchAndPromptPortsAreDeclaredByThePlatformWithNeutralCarriers(t *test
 		walk(signature, found.imports, port+"."+method)
 	}
 
-	// The legacy adapter implements the ports; it no longer declares them or
-	// their Store-shaped carriers.
-	for _, path := range agentTurnProductionFiles(t, root) {
-		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, decl := range file.Decls {
-			general, ok := decl.(*ast.GenDecl)
-			if !ok {
-				continue
-			}
-			for _, spec := range general.Specs {
-				if typeSpec, ok := spec.(*ast.TypeSpec); ok {
-					if _, isPort := ports[typeSpec.Name.Name]; isPort {
-						t.Errorf("%s still declares the %s port", filepath.ToSlash(path), typeSpec.Name.Name)
-					}
-				}
-			}
-		}
-	}
 }
 
-// The execution owner constructs Session coordination around the agent
-// connection (WP2), and after WP5 the execution owner is the platform. The
-// stale-runtime stop worker's Role Policy catalog was stored but never read
-// (inventory section 4) and is removed with the move, wherever a stop worker
-// type ends up.
-func TestLegacyAdapterNoLongerOwnsSessionCoordinationOrStopWorkerPolicy(t *testing.T) {
+// The stale-runtime stop worker's Role Policy catalog was stored but never read
+// (inventory section 4) and was removed when the platform took over stopping
+// stale runtimes. No production stop worker type, wherever it lives under
+// internal/, stores one again.
+func TestNoStopWorkerStoresARolePolicyCatalog(t *testing.T) {
 	root := filepath.Clean("../..")
 	const internal = "github.com/jozala/omnigrex/internal/"
-	paths := agentTurnProductionFiles(t, root)
-	sources, err := collectTurnExecutionSources(root)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		t.Fatal(err)
-	}
-	for _, source := range sources {
-		paths = append(paths, filepath.Join(root, filepath.FromSlash(source.relative)))
-	}
-	for _, path := range paths {
+	checked := 0
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		checked++
 		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
 		if err != nil {
-			t.Fatal(err)
+			return err
 		}
 		imports := fileImportNames(t, file)
-		legacy := strings.Contains(filepath.ToSlash(path), "/agentturn/")
 		ast.Inspect(file, func(node ast.Node) bool {
-			switch node := node.(type) {
-			case *ast.SelectorExpr:
-				if qualifier, ok := node.X.(*ast.Ident); ok && legacy && node.Sel.Name == "NewRuntimeCoordinator" &&
-					imports[qualifier.Name] == internal+"runtime/session" {
-					t.Errorf("%s constructs Session coordination; the execution platform owns it", filepath.ToSlash(path))
+			typeSpec, ok := node.(*ast.TypeSpec)
+			if !ok {
+				return true
+			}
+			structure, ok := typeSpec.Type.(*ast.StructType)
+			if !ok || !strings.Contains(typeSpec.Name.Name, "Stop") {
+				return true
+			}
+			for _, field := range structure.Fields.List {
+				selector, ok := field.Type.(*ast.SelectorExpr)
+				if !ok {
+					continue
 				}
-			case *ast.TypeSpec:
-				structure, ok := node.Type.(*ast.StructType)
-				if !ok || !strings.Contains(node.Name.Name, "Stop") {
-					return true
-				}
-				for _, field := range structure.Fields.List {
-					selector, ok := field.Type.(*ast.SelectorExpr)
-					if !ok {
-						continue
-					}
-					if qualifier, ok := selector.X.(*ast.Ident); ok && selector.Sel.Name == "PolicyCatalog" && imports[qualifier.Name] == internal+"role" {
-						t.Errorf("%s: %s still stores a Role Policy catalog", filepath.ToSlash(path), node.Name.Name)
-					}
+				if qualifier, ok := selector.X.(*ast.Ident); ok && selector.Sel.Name == "PolicyCatalog" && imports[qualifier.Name] == internal+"role" {
+					t.Errorf("%s: %s still stores a Role Policy catalog", filepath.ToSlash(path), typeSpec.Name.Name)
 				}
 			}
 			return true
 		})
-	}
-}
-
-func agentTurnProductionFiles(t *testing.T, root string) []string {
-	t.Helper()
-	directory := filepath.Join(root, "agentturn")
-	entries, err := os.ReadDir(directory)
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var paths []string
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
-			continue
-		}
-		paths = append(paths, filepath.Join(directory, entry.Name()))
+	if checked == 0 {
+		t.Fatal("no internal production sources found")
 	}
-	if len(paths) == 0 {
-		t.Fatal("no internal/agentturn production sources found")
-	}
-	return paths
 }
 
 // fileImportNames maps each file-local import name to its path. Unnamed

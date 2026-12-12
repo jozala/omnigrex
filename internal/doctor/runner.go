@@ -12,10 +12,19 @@ type Check struct {
 	Run  func(context.Context) error
 }
 
+// Result is the outcome of one Check. A Check that passes with a message
+// has a nil Err and a nonempty Notice.
 type Result struct {
-	Name string
-	Err  error
+	Name   string
+	Err    error
+	Notice string
 }
+
+// Notice is a Check outcome that passes with a message, such as a
+// repository that has nothing to check yet.
+type Notice string
+
+func (notice Notice) Error() string { return string(notice) }
 
 type Repository struct {
 	Owner string
@@ -59,6 +68,12 @@ func (runner *Runner) Run(ctx context.Context) []Result {
 		checkCtx, cancel := context.WithTimeout(ctx, runner.timeout)
 		err := check.Run(checkCtx)
 		cancel()
+		// Only a Notice the check returns itself passes: a failure that
+		// wraps one is still a failure.
+		if notice, ok := err.(Notice); ok {
+			results = append(results, Result{Name: check.Name, Notice: string(notice)})
+			continue
+		}
 		results = append(results, Result{Name: check.Name, Err: err})
 	}
 	return results

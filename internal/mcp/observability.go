@@ -32,10 +32,6 @@ func observeToolError(ctx context.Context, err error) {
 	}
 }
 
-func toolSucceeded(ctx context.Context, name string) {
-	outcome := telemetry.Success
-	if name == ToolReportBlocked {
-		outcome = telemetry.DomainOutcome
-	}
-	telemetry.SetOutcome(ctx, outcome, "")
+func toolSucceeded(ctx context.Context) {
+	telemetry.SetOutcome(ctx, telemetry.Success, "")
 }

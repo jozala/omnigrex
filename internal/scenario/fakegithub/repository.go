@@ -1,0 +1,321 @@
+package fakegithub
+
+import (
+	"crypto/sha1"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"unicode"
+)
+
+// zeroSHA is the before SHA of a push that creates its branch.
+const zeroSHA = "0000000000000000000000000000000000000000"
+
+// commit is one snapshot of the repository's files.
+type commit struct {
+	sha    string
+	parent string
+	files  map[string]string
+}
+
+// recordCommit stores a commit of files on parent and returns its SHA. The
+// SHA derives from the commit's position, parent, and contents. Callers hold
+// the mutex or construct.
+func (server *Server) recordCommit(parent string, files map[string]string) string {
+	server.commitCount++
+	digest := sha1.New()
+	fmt.Fprintf(digest, "commit %d\nparent %s\n", server.commitCount, parent)
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		fmt.Fprintf(digest, "%q %q\n", path, files[path])
+	}
+	sha := hex.EncodeToString(digest.Sum(nil))
+	snapshot := map[string]string{}
+	maps.Copy(snapshot, files)
+	server.commits[sha] = &commit{sha: sha, parent: parent, files: snapshot}
+	return sha
+}
+
+// DefaultBranchHead returns the head commit of the default branch.
+func (server *Server) DefaultBranchHead() string {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	return server.branches[server.defaultBranch]
+}
+
+// CommitDefaultBranch pushes one commit that writes files onto the default
+// branch as user and returns its SHA.
+func (server *Server) CommitDefaultBranch(user User, files map[string]string) (string, error) {
+	return server.push(user, server.defaultBranch, files)
+}
+
+// RemoveDefaultBranchFiles pushes one commit that removes the files at paths
+// from the default branch as user and returns its SHA.
+func (server *Server) RemoveDefaultBranchFiles(user User, paths ...string) (string, error) {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	pusher, err := server.human(user)
+	if err != nil {
+		return "", err
+	}
+	parent := server.branches[server.defaultBranch]
+	snapshot := maps.Clone(server.commits[parent].files)
+	for _, path := range paths {
+		if _, present := snapshot[path]; !present {
+			return "", fmt.Errorf("fakegithub: no file %q on the default branch", path)
+		}
+		delete(snapshot, path)
+	}
+	head := server.recordCommit(parent, snapshot)
+	server.advanceBranch(pusher, server.defaultBranch, head)
+	return head, nil
+}
+
+// PushBranch pushes one commit that writes files onto branch as user and
+// returns its SHA. A new branch starts at the default branch head; an open
+// Pull Request from branch is synchronized to the new head.
+func (server *Server) PushBranch(user User, branch string, files map[string]string) (string, error) {
+	return server.push(user, branch, files)
+}
+
+func (server *Server) push(user User, branch string, files map[string]string) (string, error) {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	pusher, err := server.human(user)
+	if err != nil {
+		return "", err
+	}
+	if !validBranch(branch) {
+		return "", fmt.Errorf("fakegithub: invalid branch %q", branch)
+	}
+	parent, exists := server.branches[branch]
+	if !exists {
+		parent = server.branches[server.defaultBranch]
+	}
+	head, err := server.writeCommit(parent, files)
+	if err != nil {
+		return "", err
+	}
+	server.advanceBranch(pusher, branch, head)
+	return head, nil
+}
+
+// writeCommit stores the commit that writes files onto parent. Callers hold
+// the mutex.
+func (server *Server) writeCommit(parent string, files map[string]string) (string, error) {
+	base := server.commits[parent]
+	if base == nil {
+		return "", fmt.Errorf("fakegithub: unknown commit %q", parent)
+	}
+	snapshot := maps.Clone(base.files)
+	changed := false
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		if !validPath(path) {
+			return "", fmt.Errorf("fakegithub: invalid file path %q", path)
+		}
+		previous, present := snapshot[path]
+		changed = changed || !present || previous != files[path]
+		snapshot[path] = files[path]
+	}
+	if !changed {
+		return "", errors.New("fakegithub: the commit changes nothing")
+	}
+	return server.recordCommit(parent, snapshot), nil
+}
+
+// advanceBranch moves branch to head as pusher, records the push, and emits
+// its push delivery and the pull_request.synchronize of every open Pull
+// Request from branch. Callers hold the mutex.
+func (server *Server) advanceBranch(pusher *account, branch, head string) {
+	before, exists := server.branches[branch]
+	if !exists {
+		before = zeroSHA
+	}
+	parent := server.commits[head].parent
+	server.branches[branch] = head
+	server.logMutation(pusher, "PUSH", server.repositoryPath("/git/refs/heads/"+branch), map[string]string{
+		"branch": branch, "before": before, "after": head,
+	})
+	var added, modified, removed []string
+	previous, current := server.commits[parent].files, server.commits[head].files
+	for _, path := range slices.Sorted(maps.Keys(current)) {
+		content, present := previous[path]
+		switch {
+		case !present:
+			added = append(added, path)
+		case content != current[path]:
+			modified = append(modified, path)
+		}
+	}
+	for _, path := range slices.Sorted(maps.Keys(previous)) {
+		if _, present := current[path]; !present {
+			removed = append(removed, path)
+		}
+	}
+	headCommit := map[string]any{
+		"id": head, "tree_id": head, "message": "Update " + branch, "timestamp": server.now(),
+		"added": nonNil(added), "modified": nonNil(modified), "removed": nonNil(removed),
+		"author":    map[string]any{"name": pusher.login, "username": pusher.login},
+		"committer": map[string]any{"name": pusher.login, "username": pusher.login},
+	}
+	server.emit("push", "", pusher, map[string]any{
+		"ref": "refs/heads/" + branch, "before": before, "after": head, "created": !exists, "deleted": false, "forced": false,
+		"base_ref": nil, "compare": fmt.Sprintf("%s/%s/%s/compare/%s...%s", htmlBase, server.owner, server.repository, before[:12], head[:12]),
+		"pusher": map[string]any{"name": pusher.login}, "head_commit": headCommit, "commits": []any{headCommit},
+	})
+	for number := 1; number <= server.nextNumber; number++ {
+		open := server.items[number]
+		if open.pull == nil || open.state != "open" || open.pull.headRef != branch {
+			continue
+		}
+		open.pull.headSHA = head
+		server.emit("pull_request", "synchronize", pusher, map[string]any{
+			"number": open.number, "before": before, "after": head, "pull_request": server.pullRequestPayload(open),
+		})
+	}
+}
+
+func nonNil(values []string) []string {
+	if values == nil {
+		return []string{}
+	}
+	return values
+}
+
+// contents resolves path at ref: a file's content, or a directory's direct
+// children as (path, type) pairs. Callers hold the mutex.
+func (server *Server) contents(path, ref string) (content string, file bool, children [][2]string, err error) {
+	snapshot := server.commits[server.resolveRef(ref)]
+	if snapshot == nil {
+		return "", false, nil, errNotFound
+	}
+	if content, found := snapshot.files[path]; found {
+		return content, true, nil, nil
+	}
+	prefix := path + "/"
+	seen := map[string]bool{}
+	for _, name := range slices.Sorted(maps.Keys(snapshot.files)) {
+		rest, inside := strings.CutPrefix(name, prefix)
+		if !inside {
+			continue
+		}
+		child, _, nested := strings.Cut(rest, "/")
+		if seen[child] {
+			continue
+		}
+		seen[child] = true
+		kind := "file"
+		if nested {
+			kind = "dir"
+		}
+		children = append(children, [2]string{prefix + child, kind})
+	}
+	if len(children) == 0 {
+		return "", false, nil, errNotFound
+	}
+	return "", false, children, nil
+}
+
+// resolveRef resolves a branch name or commit SHA. Callers hold the mutex.
+func (server *Server) resolveRef(ref string) string {
+	if ref == "" {
+		ref = server.defaultBranch
+	}
+	if head, found := server.branches[ref]; found {
+		return head
+	}
+	if server.commits[ref] != nil {
+		return ref
+	}
+	if _, found := server.merges[ref]; found {
+		return ref
+	}
+	return ""
+}
+
+// testMerge is the test merge commit of an open Pull Request from head onto
+// the current tip of base, which GitHub computes for every mergeable open
+// Pull Request. The fake repository has no conflicts, so every open Pull
+// Request is mergeable. Test merge commits have no files and take no part in
+// the commit sequence: their SHA derives only from their parents, and they
+// never appear in the mutation log. Callers hold the mutex.
+func (server *Server) testMerge(base, head string) string {
+	digest := sha1.New()
+	fmt.Fprintf(digest, "test merge\nbase %s\nhead %s\n", base, head)
+	sha := hex.EncodeToString(digest.Sum(nil))
+	server.merges[sha] = [2]string{base, head}
+	return sha
+}
+
+// gitCommit is the Git commit object of sha with its parents. Callers hold
+// the mutex.
+func (server *Server) gitCommit(sha string) (map[string]any, bool) {
+	var parents []string
+	if merge, found := server.merges[sha]; found {
+		parents = merge[:]
+	} else if snapshot := server.commits[sha]; snapshot != nil {
+		if snapshot.parent != "" {
+			parents = []string{snapshot.parent}
+		}
+	} else {
+		return nil, false
+	}
+	listed := make([]any, 0, len(parents))
+	for _, parent := range parents {
+		listed = append(listed, map[string]any{"sha": parent, "url": server.apiURL("/git/commits/" + parent)})
+	}
+	return map[string]any{"sha": sha, "node_id": "C_" + sha, "url": server.apiURL("/git/commits/" + sha), "parents": listed}, true
+}
+
+var errNotFound = errors.New("not found")
+
+func validBranch(value string) bool {
+	if value == "" || strings.TrimSpace(value) != value || strings.HasPrefix(value, "/") || strings.HasSuffix(value, "/") ||
+		strings.HasSuffix(value, ".") || strings.Contains(value, "..") || strings.Contains(value, "//") || strings.Contains(value, "@{") {
+		return false
+	}
+	for _, character := range value {
+		if unicode.IsSpace(character) || unicode.IsControl(character) || strings.ContainsRune("~^:?*[\\", character) {
+			return false
+		}
+	}
+	return true
+}
+
+func validPath(value string) bool {
+	if value == "" || strings.HasPrefix(value, "/") || strings.HasSuffix(value, "/") || strings.Contains(value, "\\") {
+		return false
+	}
+	for _, segment := range strings.Split(value, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// changedFiles are the files a Pull Request changes from its base commit to
+// its head, in path order. The fake reports no textual patch, as GitHub does
+// for files without a diff, so they offer no commentable lines. Callers hold
+// the mutex.
+func (server *Server) changedFiles(target *item) []any {
+	base, head := server.commits[target.pull.baseSHA].files, server.commits[target.pull.headSHA].files
+	changed := []any{}
+	for _, path := range slices.Sorted(maps.Keys(head)) {
+		previous, present := base[path]
+		switch {
+		case !present:
+			changed = append(changed, map[string]any{"filename": path, "status": "added", "patch": nil})
+		case previous != head[path]:
+			changed = append(changed, map[string]any{"filename": path, "status": "modified", "patch": nil})
+		}
+	}
+	for _, path := range slices.Sorted(maps.Keys(base)) {
+		if _, present := head[path]; !present {
+			changed = append(changed, map[string]any{"filename": path, "status": "removed", "patch": nil})
+		}
+	}
+	return changed
+}

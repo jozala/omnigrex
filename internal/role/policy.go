@@ -88,16 +88,17 @@ func NewBuiltinPolicyCatalog(referenced []ID) (PolicyCatalog, error) {
 	builtin := map[ID]Policy{
 		Planner: {
 			Role:                          Planner,
-			MCPTools:                      []string{"publish_plan_checkpoint", "complete_planning", "get_issue", "list_issue_comments", "get_pull_request", "list_pull_request_reviews", "list_review_threads", "get_check_runs", "get_check_run_diagnostics", "list_ci_runs", "get_ci_run", "get_ci_job_logs", "search_ci_job_logs", "refresh_default_branch", "comment_on_issue", "request_clarification", "resolve_clarification", "assess_human_input", "get_collaboration_record", "report_blocked"},
+			MCPTools:                      []string{"get_issue", "list_issue_comments", "get_pull_request", "list_pull_request_reviews", "list_review_threads", "get_check_runs", "get_check_run_diagnostics", "list_ci_runs", "get_ci_run", "get_ci_job_logs", "search_ci_job_logs", "refresh_default_branch", "comment_on_issue", "complete_stage"},
 			RepositoryCredentialAuthority: OrchestratorAuthority,
 			AllowFileEdits:                true, DiscardWorkspace: true, AllowHumanSessionControl: true,
 		},
 		Developer: {
 			Role: Developer,
 			MCPTools: []string{
-				"get_issue", "list_issue_comments", "get_pull_request", "list_pull_request_reviews", "list_review_threads", "get_check_runs", "get_handoff",
+				"get_issue", "list_issue_comments", "get_pull_request", "list_pull_request_reviews", "list_review_threads", "get_check_runs",
 				"get_check_run_diagnostics", "list_ci_runs", "get_ci_run", "get_ci_job_logs", "search_ci_job_logs",
-				"refresh_default_branch", "publish_changes", "open_pr", "request_review", "confirm_prior_terminal_intent", "comment_on_issue", "comment_on_pull_request", "report_blocked", "request_clarification", "resolve_clarification", "assess_human_input", "get_collaboration_record",
+				"refresh_default_branch", "publish_changes", "open_pr", "comment_on_issue", "comment_on_pull_request", "complete_stage",
+				"request_clarification", "get_collaboration_record", "assess_human_input", "resolve_clarification",
 			},
 			RepositoryCredentialAuthority: OrchestratorAuthority,
 			AllowFileEdits:                true,
@@ -106,12 +107,13 @@ func NewBuiltinPolicyCatalog(referenced []ID) (PolicyCatalog, error) {
 		Reviewer: {
 			Role: Reviewer,
 			MCPTools: []string{
-				"get_issue", "list_issue_comments", "get_pull_request", "list_pull_request_reviews", "list_review_threads", "get_check_runs", "get_handoff",
+				"get_issue", "list_issue_comments", "get_pull_request", "list_pull_request_reviews", "list_review_threads", "get_check_runs",
 				"get_check_run_diagnostics", "list_ci_runs", "get_ci_run", "get_ci_job_logs", "search_ci_job_logs",
-				"refresh_default_branch", "submit_review", "confirm_prior_terminal_intent", "comment_on_issue", "comment_on_pull_request", "report_blocked", "request_clarification", "resolve_clarification", "assess_human_input", "get_collaboration_record",
+				"refresh_default_branch", "submit_review", "comment_on_issue", "comment_on_pull_request", "complete_stage",
+				"request_clarification", "get_collaboration_record", "assess_human_input", "resolve_clarification",
 			},
 			RequiresChangeProposal: true, RepositoryCredentialAuthority: OrchestratorAuthority,
-			ToolCredentialAuthorities: map[string]CredentialAuthority{"submit_review": ReviewerAuthority, "confirm_prior_terminal_intent": ReviewerAuthority},
+			ToolCredentialAuthorities: map[string]CredentialAuthority{"submit_review": ReviewerAuthority},
 			DiscardWorkspace:          true, AllowHumanSessionControl: true,
 		},
 	}
@@ -176,13 +178,10 @@ func validatePolicy(policy Policy) error {
 		if tool == "submit_review" && policy.ToolCredentialAuthorities[tool] != ReviewerAuthority {
 			return errors.New("submit_review must use Reviewer credential authority")
 		}
-		if tool == "confirm_prior_terminal_intent" && policy.Role == Reviewer && policy.ToolCredentialAuthorities[tool] != ReviewerAuthority {
-			return errors.New("Reviewer terminal confirmation must use Reviewer credential authority")
-		}
 	}
 	for tool, authority := range policy.ToolCredentialAuthorities {
 		if _, granted := seen[tool]; !granted || !validCredentialAuthority(authority) ||
-			authority == ReviewerAuthority && tool != "submit_review" && tool != "confirm_prior_terminal_intent" {
+			authority == ReviewerAuthority && tool != "submit_review" {
 			return fmt.Errorf("invalid credential authority override for %q", tool)
 		}
 	}

@@ -41,3 +41,8 @@ Identical replay remains rejected after state changes, including a retry checkou
 Corrections require a fresh identity only after definite rejection.
 This adds no retry budget, authority, successor allocation, deployment action or historical production recovery.
 Go recognition and SQL selectors must remain aligned and covered by settlement and recovery tests.
+
+## Omnigrex 2.0
+Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
+In Omnigrex 2.0 `request_clarification` is no longer a terminal tool: a Turn ends its Stage only with an accepted `complete_stage` declaration ([decision 0080](0080-declare-stage-outcomes-with-verified-evidence.md)), and it waits through the `needs_human_input` outcome ([decision 0076](0076-continue-waiting-activations-in-the-same-session.md)).
+The exclusion of rejections from terminal intent, ancestor counts, and terminal replay therefore no longer applies; the durable rejection receipt, the render preflight, and the count limits in the tool description stay.

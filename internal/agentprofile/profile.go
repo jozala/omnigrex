@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -48,7 +47,6 @@ type Profile struct {
 	permissions  map[string]PermissionAction
 	instructions string
 	contentHash  [sha256.Size]byte
-	canonical    []byte
 }
 
 type frontMatter struct {
@@ -114,31 +112,6 @@ func profileFromConfiguration(path string, configuration frontMatter, instructio
 		instructions: string(instructions),
 		contentHash:  contentHash,
 	}
-	var err error
-	profile.canonical, err = json.Marshal(struct {
-		MaxSteps     *stepbudget.Limit           `json:"max_steps,omitempty"`
-		Instructions string                      `json:"instructions"`
-		Model        string                      `json:"model"`
-		Name         Name                        `json:"name"`
-		Path         string                      `json:"path"`
-		Permissions  map[string]PermissionAction `json:"permissions"`
-		Role         Role                        `json:"role"`
-		Runtime      string                      `json:"runtime"`
-		Thinking     string                      `json:"thinking,omitempty"`
-	}{
-		MaxSteps:     profile.maxSteps,
-		Instructions: profile.instructions,
-		Model:        profile.model,
-		Name:         profile.name,
-		Path:         profile.path,
-		Permissions:  profile.permissions,
-		Role:         profile.role,
-		Runtime:      profile.runtime,
-		Thinking:     profile.thinking,
-	})
-	if err != nil {
-		return Profile{}, fmt.Errorf("encode Agent Profile snapshot: %w", err)
-	}
 	return profile, nil
 }
 
@@ -150,19 +123,17 @@ func (profile Profile) MaxSteps() *stepbudget.Limit {
 	return &value
 }
 
-func (profile Profile) Name() Name                       { return profile.name }
-func (profile Profile) Role() Role                       { return profile.role }
-func (profile Profile) Path() string                     { return profile.path }
-func (profile Profile) Runtime() string                  { return profile.runtime }
-func (profile Profile) Model() string                    { return profile.model }
-func (profile Profile) Thinking() string                 { return profile.thinking }
-func (profile Profile) Instructions() string             { return profile.instructions }
-func (profile Profile) ContentSHA256() [sha256.Size]byte { return profile.contentHash }
-func (profile Profile) ContentHash() string              { return hex.EncodeToString(profile.contentHash[:]) }
+func (profile Profile) Name() Name           { return profile.name }
+func (profile Profile) Role() Role           { return profile.role }
+func (profile Profile) Path() string         { return profile.path }
+func (profile Profile) Runtime() string      { return profile.runtime }
+func (profile Profile) Model() string        { return profile.model }
+func (profile Profile) Thinking() string     { return profile.thinking }
+func (profile Profile) Instructions() string { return profile.instructions }
+func (profile Profile) ContentHash() string  { return hex.EncodeToString(profile.contentHash[:]) }
 func (profile Profile) Permissions() map[string]PermissionAction {
 	return clonePermissions(profile.permissions)
 }
-func (profile Profile) CanonicalJSON() []byte { return bytes.Clone(profile.canonical) }
 
 func (profile Profile) Permission(tool string) PermissionAction {
 	if action, exists := profile.permissions[tool]; exists {

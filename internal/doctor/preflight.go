@@ -10,48 +10,73 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
+	"slices"
 	"strings"
 
 	"github.com/jozala/omnigrex/internal/agentinstructions"
 	"github.com/jozala/omnigrex/internal/agentprofile"
-	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/config"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	githubapi "github.com/jozala/omnigrex/internal/github"
+	"github.com/jozala/omnigrex/internal/profilelaunch"
+	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/providerauth"
-	"github.com/jozala/omnigrex/internal/reviewpolicy"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/composition"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
-	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
+// Database is the read-only PostgreSQL port of the production checks.
+type Database interface {
+	runtimeprofile.ProtectedBindingSource
+	runtimeprofile.ContractSource
+	// CheckMigrations verifies that the schema is exactly the embedded migration set.
+	CheckMigrations(context.Context) error
+	CheckPendingRuntimeProfileCompatibility(context.Context, runtimeprofile.Profile) error
+	Close()
+}
+
+// Production binds the production checks to the composition root.
+type Production struct {
+	// OpenDatabase opens the read-only PostgreSQL port.
+	OpenDatabase func(ctx context.Context, databaseURL, passwordFile string) (Database, error)
+}
+
 type productionState struct {
-	settings config.Config
-	repo     Repository
+	settings     config.Config
+	repo         Repository
+	openDatabase func(context.Context, string, string) (Database, error)
 
 	runtimeProfile             runtimeprofile.Profile
 	runtimeProfiles            []runtimeprofile.Profile
 	registry                   runtimeprofile.Registry
-	database                   *store.ReadOnlyStore
+	database                   Database
 	api                        *githubapi.APIClient
 	developer                  *githubapi.AppJWTSigner
 	reviewer                   *githubapi.AppJWTSigner
 	developerToken             string
 	reviewerToken              string
 	profiles                   agentprofile.Snapshot
-	profileSelection           agentprofile.Selection
 	profilesLoaded             bool
 	effectiveProfilesLoaded    bool
 	operatorInstructions       agentinstructions.Operator
 	operatorInstructionsLoaded bool
+
+	// repositoryEnvironment qualifies a Runtime Profile with the
+	// repository's environment on the execution backend; nil means
+	// composition.CheckConfiguredRepositoryEnvironment with the settings.
+	repositoryEnvironment func(context.Context, runtimeprofile.Profile) error
 }
 
-// RunProduction runs read-only deployment and repository checks in deterministic order.
+// Run runs read-only deployment and repository checks in deterministic order.
 // GitHub installation-token creation is the only non-GET external request; it does not mutate repository content.
-func RunProduction(ctx context.Context, settings config.Config, repository Repository) ([]Result, error) {
-	state := &productionState{settings: settings, repo: repository}
+func (production Production) Run(ctx context.Context, settings config.Config, repository Repository) ([]Result, error) {
+	if production.OpenDatabase == nil {
+		return nil, errors.New("doctor database port is not configured")
+	}
+	state := &productionState{settings: settings, repo: repository, openDatabase: production.OpenDatabase}
 	defer state.close()
 	checks := []Check{
 		{Name: "operator-agent-instructions", Run: state.checkOperatorInstructions},
@@ -103,15 +128,7 @@ func (state *productionState) checkOpenAISubscription(ctx context.Context) error
 	if !state.profilesLoaded {
 		return errors.New("Agent Profile check did not pass")
 	}
-	selected := false
-	for _, roleID := range state.profileSelection.Roles() {
-		name, ok := state.profileSelection.Profile(roleID)
-		p, found := state.profiles.Profile(name)
-		if ok && found && strings.HasPrefix(p.Model(), "openai/") {
-			selected = true
-		}
-	}
-	if !selected {
+	if !slices.ContainsFunc(state.profiles.Profiles(), func(p agentprofile.Profile) bool { return strings.HasPrefix(p.Model(), "openai/") }) {
 		return nil
 	}
 	status, err := providerauth.NewAdminClient(state.settings.ProviderAuthRoot).Status(ctx)
@@ -192,7 +209,7 @@ func (state *productionState) checkRoleSeparation(context.Context) error {
 }
 
 func (state *productionState) checkDatabase(ctx context.Context) error {
-	database, err := store.OpenReadOnly(ctx, state.settings.DatabaseURL, state.settings.DatabasePasswordSecretFile)
+	database, err := state.openDatabase(ctx, state.settings.DatabaseURL, state.settings.DatabasePasswordSecretFile)
 	if err != nil {
 		return err
 	}
@@ -234,11 +251,18 @@ func (state *productionState) checkRuntimeImage(ctx context.Context) error {
 		if err := availability.Available(ctx, contract.Image, contract.Platform); err != nil {
 			return err
 		}
-		if err := composition.CheckConfiguredRepositoryEnvironment(ctx, profile, state.settings); err != nil {
+		if err := state.qualifyRepositoryEnvironment(ctx, profile); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (state *productionState) qualifyRepositoryEnvironment(ctx context.Context, profile runtimeprofile.Profile) error {
+	if state.repositoryEnvironment != nil {
+		return state.repositoryEnvironment(ctx, profile)
+	}
+	return composition.CheckConfiguredRepositoryEnvironment(ctx, profile, state.settings)
 }
 
 func (state *productionState) checkAgentRuntime(ctx context.Context) error {
@@ -318,7 +342,7 @@ func (state *productionState) githubAPI() (*githubapi.APIClient, error) {
 
 func (state *productionState) checkDeveloperInstallation(ctx context.Context) error {
 	if err := state.checkAppConfiguration(ctx, state.developer, state.settings.GitHubDeveloperAppID,
-		githubapi.DeveloperAppPermissions(), []string{"issues", "issue_comment", "pull_request", "pull_request_review", "repository"}); err != nil {
+		githubapi.DeveloperAppPermissions(), []string{"issues", "issue_comment", "pull_request", "pull_request_review", "push", "repository"}); err != nil {
 		return err
 	}
 	if err := state.checkDeveloperWebhook(ctx); err != nil {
@@ -460,6 +484,17 @@ func (state *productionState) repositoryCredential(ctx context.Context, signer *
 	return provider.RepositoryCredential(ctx, state.repo.Owner, state.repo.Name)
 }
 
+// checkAgentProfiles loads every Workflow Definition of .omnigrex/workflows
+// and every Agent Profile of .omnigrex/team at the default-branch commit,
+// reading a missing directory as empty, as the coordinator does. Agent
+// Stages bind Profiles by name, so a Role may have several Profiles
+// (decision 0081); the Definition loader reports an invalid Definition, or a
+// Stage whose Profile the commit does not hold, with its own error. Every
+// Profile is validated whether or not a Definition names it. A repository
+// without Definitions passes with a Notice, since its binding labels will be
+// rejected; without Agent Profiles as well, it has nothing else to check. A
+// repository that still holds the removed GitHub settings file passes with
+// a Notice that the file is ignored (removedSettingsNotice).
 func (state *productionState) checkAgentProfiles(ctx context.Context) error {
 	if state.developerToken == "" {
 		return errors.New("Developer GitHub installation check did not pass")
@@ -468,32 +503,84 @@ func (state *productionState) checkAgentProfiles(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	snapshot, err := agentprofile.NewLoader(api, role.BuiltinPolicyCatalog(), state.settings.AgentPathEnvironmentAllowlist...).Load(ctx, state.developerToken, state.repo.Owner, state.repo.Name)
+	content := githubprovider.RepositoryContent(api, state.developerToken, state.repo.Owner, state.repo.Name)
+	// The validation of the repository configuration that binding applies
+	// (definition.Loader.Load).
+	loader := definition.NewLoader(role.BuiltinPolicyCatalog(), githubprovider.Provider())
+	definitions, err := loader.Load(ctx, content)
 	if err != nil {
 		return err
 	}
-	if _, err := reviewpolicy.LoadAtCommit(ctx, api, state.developerToken, state.repo.Owner, state.repo.Name, snapshot.CommitSHA()); err != nil {
-		return fmt.Errorf("review scheduling policy: %w", err)
+	var notices []string
+	if len(definitions.Names()) == 0 {
+		notices = append(notices, "the repository has no Workflow Definitions in "+definition.Directory+", so its binding labels will be rejected")
 	}
-	selection, err := snapshot.Select(agentprofile.SingletonSelector{})
+	leftover, err := removedSettingsNotice(ctx, content, definitions.CommitSHA())
 	if err != nil {
 		return err
 	}
-	state.profiles = snapshot
-	state.profileSelection = selection
-	for _, roleID := range state.profileSelection.Roles() {
-		name, _ := selection.Profile(roleID)
-		p, _ := snapshot.Profile(name)
-		selected, err := state.repositoryRuntime(p)
+	notices = append(notices, leftover...)
+	profileLoader := agentprofile.NewLoader(role.BuiltinPolicyCatalog(), state.settings.AgentPathEnvironmentAllowlist...)
+	if len(definitions.Names()) == 0 {
+		profiles, err := profileLoader.Profiles(ctx, content, definitions.CommitSHA())
 		if err != nil {
 			return err
 		}
-		if err := composition.CheckConfiguredRepositoryEnvironment(ctx, selected, state.settings); err != nil {
-			return err
+		if len(profiles) == 0 {
+			state.profilesLoaded = true
+			return noticeOf(notices)
+		}
+	}
+	snapshot, err := profileLoader.Load(ctx, content)
+	if err != nil {
+		return err
+	}
+	if snapshot.CommitSHA() != definitions.CommitSHA() {
+		return fmt.Errorf("the default branch moved from %s to %s during the check; run doctor again", definitions.CommitSHA(), snapshot.CommitSHA())
+	}
+	state.profiles = snapshot
+	qualified := map[string]bool{}
+	for _, p := range snapshot.Profiles() {
+		if qualified[p.Runtime()] {
+			continue
+		}
+		qualified[p.Runtime()] = true
+		selected, err := state.repositoryRuntime(p)
+		if err != nil {
+			return fmt.Errorf("Agent Profile %s: %w", p.Name(), err)
+		}
+		if err := state.qualifyRepositoryEnvironment(ctx, selected); err != nil {
+			return fmt.Errorf("Agent Profile %s: %w", p.Name(), err)
 		}
 	}
 	state.profilesLoaded = true
-	return nil
+	return noticeOf(notices)
+}
+
+// removedSettings is the GitHub settings file that Omnigrex read before the
+// Definitions declared their state indicators (plan section 3.11, Q31).
+const removedSettings = ".omnigrex/github.yaml"
+
+// removedSettingsNotice returns the Notice that the repository still holds
+// the removed GitHub settings file at commit, which nothing reads any more,
+// or none.
+func removedSettingsNotice(ctx context.Context, content definition.Content, commit string) ([]string, error) {
+	files, err := content.ListDirectoryFiles(ctx, path.Dir(removedSettings), commit)
+	if err != nil {
+		return nil, fmt.Errorf("list %s at %s: %w", path.Dir(removedSettings), commit, err)
+	}
+	if !slices.Contains(files, removedSettings) {
+		return nil, nil
+	}
+	return []string{removedSettings + " is ignored: a Workflow Definition declares the labels of its states as indicators (states and Stage status), so the file can be deleted"}, nil
+}
+
+// noticeOf returns the passing Notice of notices, or nil for none.
+func noticeOf(notices []string) error {
+	if len(notices) == 0 {
+		return nil
+	}
+	return Notice(strings.Join(notices, "; "))
 }
 
 func (state *productionState) repositoryRuntime(p agentprofile.Profile) (runtimeprofile.Profile, error) {
@@ -520,11 +607,8 @@ func (state *productionState) checkEffectiveProfiles(context.Context) error {
 	if !state.operatorInstructionsLoaded {
 		return errors.New("operator agent instructions check did not pass")
 	}
-	definition, err := workflow.NewBuiltinDefinition(role.BuiltinCatalog())
-	if err != nil {
-		return err
-	}
 	var credentials []byte
+	var err error
 	if state.settings.OpenAIAuthMode == "subscription" {
 		credentials, err = providerauth.SubscriptionBundle(state.settings.ProviderCredentialsFile)
 	} else {
@@ -534,14 +618,9 @@ func (state *productionState) checkEffectiveProfiles(context.Context) error {
 		return errors.New("provider credentials are unavailable")
 	}
 	defer zero(credentials)
-	for _, roleID := range state.profileSelection.Roles() {
-		name, selected := state.profileSelection.Profile(roleID)
-		profile, ok := state.profiles.Profile(name)
-		if !selected || !ok {
-			return fmt.Errorf("%s: Agent Profile is unavailable", roleID)
-		}
-		if err := validateEffectiveProfile(state.registry, roleID, profile, state.operatorInstructions, definition, credentials); err != nil {
-			return fmt.Errorf("%s: %w", roleID, err)
+	for _, profile := range state.profiles.Profiles() {
+		if err := validateEffectiveProfile(state.registry, profile.Role(), profile, state.operatorInstructions, credentials); err != nil {
+			return fmt.Errorf("Agent Profile %s of Role %s: %w", profile.Name(), profile.Role(), err)
 		}
 	}
 	state.effectiveProfilesLoaded = true
@@ -556,15 +635,13 @@ func (state *productionState) checkEffectiveRuntimes(ctx context.Context) error 
 	if err != nil || endpoint.Hostname() == "" {
 		return errors.New("configured MCP endpoint does not have a host")
 	}
-	for _, roleID := range state.profileSelection.Roles() {
-		name, _ := state.profileSelection.Profile(roleID)
-		p, _ := state.profiles.Profile(name)
+	for _, p := range state.profiles.Profiles() {
 		selected, err := state.repositoryRuntime(p)
 		if err != nil {
-			return err
+			return fmt.Errorf("Agent Profile %s: %w", p.Name(), err)
 		}
 		if err := checkPi(ctx, selected, piProbeOptions{Settings: state.settings, Network: state.settings.DockerAgentNetwork, MCPHost: endpoint.Hostname(), MemoryBytes: state.settings.AgentTurnMemoryBytes}, agent.ModelSelection{Model: p.Model(), Thinking: p.Thinking()}); err != nil {
-			return fmt.Errorf("%s: %w", roleID, err)
+			return fmt.Errorf("Agent Profile %s of Role %s: %w", p.Name(), p.Role(), err)
 		}
 	}
 	return nil
@@ -643,7 +720,12 @@ func validateCompatibilityFile(path, backend string, targets ...runtimeprofile.P
 	return results.ValidateDeployment(backend, 1, targets...)
 }
 
-func validateEffectiveProfile(registry runtimeprofile.Registry, roleID workflow.Role, profile agentprofile.Profile, operator agentinstructions.Operator, definition workflow.Definition, credentials ...[]byte) error {
+// validateEffectiveProfile checks what holds for a selected Agent Profile
+// independently of any coordinator Stage: its Runtime Profile resolves, it
+// serves its Role under the Role Policy, and its composed launch inputs with
+// the Role Policy's tool grant render as Pi configuration with the provider
+// credentials.
+func validateEffectiveProfile(registry runtimeprofile.Registry, roleID role.ID, profile agentprofile.Profile, operator agentinstructions.Operator, credentials ...[]byte) error {
 	name, version, found := strings.Cut(profile.Runtime(), "/")
 	if !found || name == "" || version == "" || strings.Contains(version, "/") {
 		return errors.New("invalid Runtime Profile reference")
@@ -657,27 +739,16 @@ func validateEffectiveProfile(registry runtimeprofile.Registry, roleID workflow.
 		return errors.New("resolved Runtime Profile does not match the requested reference")
 	}
 	policy, _ := role.BuiltinPolicyCatalog().Lookup(roleID)
-	for _, stageID := range definition.StageIDs() {
-		stage, _ := definition.Stage(stageID)
-		if stage.Role != roleID {
-			continue
-		}
-		for _, purpose := range stage.AcceptedPurposes {
-			var auth []byte
-			if len(credentials) > 0 {
-				auth = credentials[0]
-			}
-			inputs, err := agentturn.LegacyProfileInputs(profile, policy, operator, stage, purpose)
-			if err == nil {
-				inputs.MCPTools = agentturn.LegacyToolGrant(policy)
-				err = composition.ValidatePiLaunchInputs(inputs, agent.MCPEndpoint{Name: "omnigrex", URL: "http://diagnostic.invalid/mcp", Headers: []agent.Header{{Name: "Authorization", Value: "Bearer fixture-only"}}}, auth)
-			}
-			if err != nil {
-				return fmt.Errorf("%s/%s: %w", stageID, purpose, err)
-			}
-		}
+	var auth []byte
+	if len(credentials) > 0 {
+		auth = credentials[0]
 	}
-	return nil
+	inputs, err := profilelaunch.ProfileInputs(profile, policy, operator, agentinstructions.Stage{Role: roleID})
+	if err != nil {
+		return err
+	}
+	inputs.MCPTools = slices.Clone(policy.MCPTools)
+	return composition.ValidatePiLaunchInputs(inputs, agent.MCPEndpoint{Name: "omnigrex", URL: "http://diagnostic.invalid/mcp", Headers: []agent.Header{{Name: "Authorization", Value: "Bearer fixture-only"}}}, auth)
 }
 
 func zero(contents []byte) {

@@ -20,7 +20,7 @@ For a personal installation you may have all three responsibilities.
 | Sign in with ChatGPT or select OpenAI API-key authentication | [Provider authentication](provider-authentication.md) |
 | Understand execution and native storage constraints | [Backends](backends.md) |
 | Supply deployment-owned agent instructions and approved tool paths | [Agent policy](agent-policy.md) |
-| Diagnose orchestrator-side CI waiting | [Review scheduling](review-scheduling.md) |
+| Look up the removed legacy review scheduling, which a `github_checks` Stage replaces | [Review scheduling](review-scheduling.md) |
 | Understand long-running context compaction and runtime compatibility | [Context compaction](context-compaction.md) |
 | Verify readiness and diagnose onboarding | [Health and diagnostics](health-and-diagnostics.md) |
 | Collect logs, traces, and application metrics | [Observability](observability.md) |
@@ -28,6 +28,7 @@ For a personal installation you may have all three responsibilities.
 | Create a coordinated recovery set | [Backup](backup.md) |
 | Recover a compatible installation | [Restore](restore.md) |
 | Change the orchestrator or Runtime Profile image | [Upgrades](upgrades.md) |
+| Move a legacy installation to Omnigrex 2.0 | [Omnigrex 2.0 cutover](omnigrex-2-cutover.md) |
 | Investigate a failed or stuck deployment | [Troubleshooting](troubleshooting.md) |
 
 Use [deployment configuration](../reference/deployment-configuration.md) and [commands](../reference/commands.md) for lookup.

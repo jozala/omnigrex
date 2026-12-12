@@ -1,0 +1,176 @@
+# The development Workflow: the legacy-equivalent template.
+#
+# A Developer implements the Issue and opens a Change Proposal, a CI gate
+# waits for its checks with a repair loop, and a Reviewer approves it or
+# requests changes in a change loop. Every agent Stage can ask the humans of
+# the Issue a question or declare itself blocked, a stuck Work Item moves to
+# Human Handoff, and closing the Issue stops the work.
+#
+# Adding the label omnigrex:workflow:development to an Issue starts it. The
+# Stages run the Agent Profiles named developer and reviewer of
+# .omnigrex/team/. docs/repository-owners/development-workflow.md explains
+# how to adopt and change it.
+#
+#   development --proposal.published--> ci --ci.passed--> review --approved--> COMPLETED
+#                                       | ^                 |
+#                             ci.failed | | fix.published   | review.changes_requested
+#                                       v |                 v
+#                                     ci_fix          review_fix --fix.published--> ci
+#
+# The states and the active Stage show on the Issue through the legacy
+# labels, which Omnigrex keeps there while each state lasts: it adds a label
+# that someone removed and removes one that the state no longer has. The
+# three Developer Stages share the status omnigrex:developing, which stays
+# while a Stage waits for an answer to its question.
+#
+# Every agent outcome describes when to declare it; the agent's prompt lists
+# the descriptions. The on_handoff comment explains why the Work Item moved
+# to Human Handoff and, for a blocked Stage, quotes the agent's summary,
+# without the deployment's credentials.
+version: 1
+
+states:
+  completed: {github_label: omnigrex:pr-ready}
+  human_handoff: {github_label: omnigrex:needs-human}
+  waiting_for_input: {github_label: omnigrex:waiting-for-input}
+
+on_handoff:
+  - github_comment:
+      text: >-
+        Omnigrex stopped working on this Issue and needs a human.
+        Resolve the cause, then add the label omnigrex:run to resume.
+      include_handoff_cause: true
+      include_agent_output: true
+
+stages:
+  development:
+    profile: developer
+    instructions: Implement the Issue and open one Change Proposal.
+    inputs: [issue]
+    status: {github_label: omnigrex:developing}
+    triggers:
+      - omnigrex_event: workflow.started
+    outcomes:
+      published:
+        kind: change_proposal_published
+        description: Declare once the Change Proposal you published implements the whole Issue.
+        actions:
+          - omnigrex_event: proposal.published
+      needs_input:
+        kind: needs_human_input
+        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+      blocked:
+        kind: blocked
+        description: Declare when you cannot continue without a human decision or intervention; your summary explains what you need.
+
+  # The CI gate: the checks that branch protection or rulesets require on the
+  # base branch, or every observed check when none is required.
+  ci:
+    kind: github_checks
+    status: {github_label: omnigrex:waiting-for-ci}
+    checks: required
+    deadline: 2h
+    triggers:
+      - omnigrex_event: proposal.published
+      - omnigrex_event: fix.published
+      # A human push to the Change Proposal evaluates CI on the new head, and
+      # after the Attempt completed it starts a new Attempt here, so an
+      # approval never stands for a head it did not see. During a Human
+      # Handoff a push only moves the head; omnigrex:run resumes the work.
+      - github_push: change_proposal
+        reactivates: [completed]
+    outcomes:
+      passed:
+        actions:
+          - omnigrex_event: ci.passed
+      failed:
+        actions:
+          - omnigrex_event: ci.failed
+      # Without a timed_out outcome, a deadline hands the Work Item off.
+
+  ci_fix:
+    profile: developer
+    instructions: >-
+      Make the failing checks pass on the Change Proposal.
+      Start from the failing checks that the event reports, read their
+      diagnostics with get_check_runs and get_check_run_diagnostics, then the
+      CI runs and their job logs, and repair the cause rather than the
+      symptom.
+      Keep the substantive findings of earlier reviews addressed: a CI repair
+      is no review verdict and settles none of them.
+    inputs: [issue, change_proposal, event]
+    # Three repairs per Attempt; the fourth CI failure hands off.
+    status: {github_label: omnigrex:developing}
+    max_activations_per_attempt: 3
+    triggers:
+      - omnigrex_event: ci.failed
+    outcomes:
+      published:
+        kind: change_proposal_published
+        description: Declare once you published the fix that should make the failing checks pass.
+        actions:
+          - omnigrex_event: fix.published
+      needs_input:
+        kind: needs_human_input
+        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+      blocked:
+        kind: blocked
+        description: Declare when you cannot continue without a human decision or intervention; your summary explains what you need.
+
+  review:
+    profile: reviewer
+    instructions: >-
+      Review the Change Proposal; approve it or request changes.
+      When the head changed since an earlier review, evaluate the current
+      head and check every earlier finding again rather than carrying a
+      stale verdict forward.
+    inputs: [issue, change_proposal, event]
+    status: {github_label: omnigrex:reviewing}
+    max_activations_per_attempt: 3
+    triggers:
+      - omnigrex_event: ci.passed
+    outcomes:
+      approved:
+        kind: review_approved
+        description: Declare after you approved the current head of the Change Proposal with a native review.
+        ends_attempt: true
+      changes_requested:
+        kind: review_changes_requested
+        description: Declare after you requested changes on the current head of the Change Proposal with a native review.
+        actions:
+          - omnigrex_event: review.changes_requested
+      needs_input:
+        kind: needs_human_input
+        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+      blocked:
+        kind: blocked
+        description: Declare when you cannot continue without a human decision or intervention; your summary explains what you need.
+
+  review_fix:
+    profile: developer
+    instructions: >-
+      Address the requested changes on the Change Proposal.
+      Read every substantive finding of the review that the event reports,
+      with its inline comments, and of earlier reviews before you revise the
+      Change Proposal, and address each one or explain with evidence why it
+      does not apply.
+      In your outcome summary, say what changed since the review and how each
+      finding was addressed.
+    inputs: [issue, change_proposal, event]
+    # Two fixes per Attempt: the third changes-requested review hands off.
+    status: {github_label: omnigrex:developing}
+    max_activations_per_attempt: 2
+    triggers:
+      - omnigrex_event: review.changes_requested
+    outcomes:
+      published:
+        kind: change_proposal_published
+        description: Declare once you published the changes that address the requested review.
+        actions:
+          - omnigrex_event: fix.published
+      needs_input:
+        kind: needs_human_input
+        description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
+      blocked:
+        kind: blocked
+        description: Declare when you cannot continue without a human decision or intervention; your summary explains what you need.

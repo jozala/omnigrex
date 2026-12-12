@@ -1,9 +1,12 @@
 ---
-status: accepted
+status: superseded
 date: 2026-10-28
 decision-makers: [Omnigrex Developer]
 ---
 # Carry current Human Handoff publication across tracking revisions
+
+Superseded on 2026-12-12 by [decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md), which deleted the legacy reducer and its revision-fenced publication jobs.
+In Omnigrex 2.0 a push during a Human Handoff only moves the head ([decision 0085](0085-reactivate-from-named-states-and-restart-dormant-work-items.md)), and the Handoff comment is an `on_handoff` effect of the Human Handoff itself ([decision 0083](0083-own-workflow-states-and-project-them-on-github.md)), which no tracking change replaces.
 
 ## Context
 Tracking-only Change Proposal synchronization preserves a Human Handoff but advances the Workflow revision.

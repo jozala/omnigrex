@@ -25,9 +25,9 @@ var (
 	_ turnexecution.StopJob  = (*staleRuntimeStop)(nil)
 )
 
-// AgentTurnExecution binds the execution platform to one claimed Agent Turn
+// agentTurnExecution binds the execution platform to one claimed Agent Turn
 // lease: the same fence that AgentTurnSession and AgentTurnAuthority bind.
-func (store *Store) AgentTurnExecution(lease AgentTurnLease) (turnexecution.Turn, error) {
+func (store *Store) agentTurnExecution(lease AgentTurnLease) (turnexecution.Turn, error) {
 	if lease.OwnerID == "" || lease.OwnerToken == "" || lease.LeaseExpiresAt.IsZero() {
 		return nil, fmt.Errorf("%w: Agent Turn lease", turnexecution.ErrInvalidLaunchRequest)
 	}
@@ -50,7 +50,7 @@ func (e *agentTurnExecution) Attributes() []attribute.KeyValue {
 }
 
 func (e *agentTurnExecution) Correlation() session.Correlation {
-	return session.Correlation{WorkflowID: e.lease.JobLease.WorkflowID, RetryOfTurnID: e.lease.RetryOfTurnID}
+	return session.Correlation{WorkflowID: e.lease.Owner.ID}
 }
 
 // Refresh extends the execution lease. After a successful extension it
@@ -85,7 +85,7 @@ func (e *agentTurnExecution) MarkStateInitialized(ctx context.Context, ref execu
 }
 
 func (e *agentTurnExecution) Ledger() execution.Ledger {
-	return authorityLedger{ledger: e.store.ExecutionLedger(e.lease)}
+	return authorityLedger{ledger: e.store.executionLedger(e.lease)}
 }
 
 func (e *agentTurnExecution) Session(key execution.Key) (session.TurnSession, error) {
@@ -215,8 +215,8 @@ func (s *staleRuntimeStop) CleanupContext(ctx context.Context) (turnexecution.St
 	}
 	return turnexecution.StopCleanup{
 		AssignmentID: cleanup.AssignmentID, RuntimeProfileName: cleanup.RuntimeProfileName,
-		RuntimeProfileVersion: cleanup.RuntimeProfileVersion, DiscardWorkspace: cleanup.DiscardWorkspace,
-		Attributes: []attribute.KeyValue{attribute.String("role", string(cleanup.Role))},
+		RuntimeProfileVersion: cleanup.RuntimeProfileVersion,
+		Attributes:            []attribute.KeyValue{attribute.String("agent_participant_id", cleanup.AssignmentID)},
 	}, nil
 }
 
@@ -258,7 +258,6 @@ func StopJobError(err error) error {
 
 func jobAttributes(lease JobLease) []attribute.KeyValue {
 	return []attribute.KeyValue{
-		attribute.String("workflow_id", lease.WorkflowID),
 		attribute.String("agent_participant_id", lease.AgentParticipantID),
 		attribute.String("agent_session_id", lease.AgentSessionID),
 		attribute.String("agent_turn_id", lease.AgentTurnID),

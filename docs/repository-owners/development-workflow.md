@@ -1,0 +1,87 @@
+# Adopt the development Workflow
+
+[Repository-owner guide](README.md) · [Documentation hub](../README.md)
+
+The development Workflow gives a repository the behavior of the legacy code-defined Workflow.
+A Developer implements the Issue and opens a Change Proposal, a CI gate waits for its checks and lets the Developer repair failures, and a Reviewer approves it or requests changes that the Developer addresses.
+Agents can ask the humans of the Issue a question, a stuck Work Item moves to Human Handoff, and closing the Issue stops the work.
+
+The template is this repository's own Workflow Definition, [`.omnigrex/workflows/development.yaml`](../../.omnigrex/workflows/development.yaml).
+Its comments explain each Stage.
+The test suite replays every legacy scenario on exactly that file and compares the result with the legacy coordinator's recording, so a copy of it behaves as the legacy Workflow did, apart from the reviewed differences of the [divergence map](../../internal/scenario/testdata/baseline/DIVERGENCES.md).
+
+## Copy the Definition
+
+Copy [`.omnigrex/workflows/development.yaml`](../../.omnigrex/workflows/development.yaml) to the same path on your default branch.
+
+The Definition declares the legacy labels as its [state indicators](../reference/repository-configuration.md#state-indicators): `omnigrex:pr-ready` for a completed Attempt, `omnigrex:needs-human` for a Human Handoff, `omnigrex:waiting-for-input` while an agent waits for an answer, and the status labels `omnigrex:developing` of the three Developer Stages, `omnigrex:waiting-for-ci` of the `ci` Stage, and `omnigrex:reviewing` of the `review` Stage.
+Change or remove an indicator to show other labels, or none.
+A repository that still holds the `.omnigrex/github.yaml` file of an earlier version can delete it: Omnigrex ignores it, and doctor says so.
+
+A changed copy must still pass the schema that [`omnigrex workflow-schema`](../reference/commands.md#workflow-schema) writes.
+An invalid Definition does not bind: Omnigrex removes the binding label and explains why in a comment.
+
+## Provide the Agent Profiles
+
+The Stages `development`, `ci_fix`, and `review_fix` run the Agent Profile named `developer`, which must have the Role `DEVELOPER`.
+The Stage `review` runs the Agent Profile named `reviewer`, which must have the Role `REVIEWER`.
+A Stage names a Profile by its `name` field, not by its file name; see [Configure Agent Profiles](configure-agents.md).
+If your Profiles have other names, change the `profile` of each Stage.
+The three Developer Stages share one Profile, so they continue one Agent Session: the Developer that repairs CI or addresses a review remembers the work it did.
+
+## Start work
+
+Add the label `omnigrex:workflow:development` to an Issue; you need at least repository write permission.
+The file name is the Workflow name, so the binding label of a copy saved as `.omnigrex/workflows/<name>.yaml` is `omnigrex:workflow:<name>`.
+After a Human Handoff, add `omnigrex:run` to the Issue or to its pull request to resume; see [Resume in the configurable coordinator](../users/human-handoffs.md#resume-in-the-configurable-coordinator).
+
+## What the Workflow does
+
+| Stage | Runs | Starts when | Budget per Attempt |
+| --- | --- | --- | --- |
+| `development` | `developer` | The Attempt starts | 1 |
+| `ci` | No Turn: the coordinator polls the checks | `development`, `ci_fix`, or `review_fix` published the Change Proposal, or a human pushed to it | None |
+| `ci_fix` | `developer` | `ci` failed | 3 |
+| `review` | `reviewer` | `ci` passed | 3 |
+| `review_fix` | `developer` | `review` requested changes | 2 |
+
+An approving review completes the Attempt.
+While `ci` waits, the Issue shows `omnigrex:waiting-for-ci`, and while `review` runs, it shows `omnigrex:reviewing`.
+The `ci` Stage selects the checks that branch protection or rulesets require on the base branch, or every observed check when none is required, and hands the Work Item off when they have not finished after 2 hours.
+To gate on named checks instead, replace `checks: required` with a list; see [CI gate](../reference/repository-configuration.md#ci-gate-github_checks-stages).
+
+Every agent Stage has a `needs_input` outcome, so its agent can ask a question on the Issue and continue with the answer; see [clarification](../users/clarification.md).
+Every agent Stage also has a `blocked` outcome, which moves the Work Item to Human Handoff with the agent's reason.
+Every outcome of an agent Stage has a `description` that tells the agent when to declare it; the agent's prompt lists each outcome with its description, so adapt the descriptions when you change what a Stage does.
+Every agent Stage takes the `issue` input, so its prompt quotes the Issue's title, body, and the comments of GitHub Users, bounded; the Stages after `development` also take the Change Proposal and the event that activated them, such as the failing checks or the review's summary.
+The `ci_fix`, `review`, and `review_fix` instructions carry the repair and fix-loop guidance: a CI repair reads the failing checks' diagnostics and keeps earlier review findings addressed, a review of a changed head checks the earlier findings again, and a fix addresses every finding and says in its summary what changed since the review.
+The Developer's and the Reviewer's own guidance, which Omnigrex adds to every Stage they run, requires a fresh mergeability check against the default branch before a Change Proposal is declared published or approved; see [Stage inputs](../reference/repository-configuration.md#stage-inputs) for what a Stage's prompt can carry.
+Every Human Handoff posts the comment of the Workflow's `on_handoff` hook on the Issue.
+The comment sets `include_handoff_cause` and `include_agent_output`, so after its text it explains why the work stopped, quotes the detail, and for a `blocked` outcome quotes the agent's reason, without the deployment's credentials.
+Add `redact: false` to the comment only if your repository must see the agent's text exactly as written; see [outcome guidance and published output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
+
+A human push to the Change Proposal starts `ci` on the new head, and then `review` again, so an approval never stands for a head it did not see.
+Omnigrex sees pushes only when the Developer App subscribes to the [Push event](../operators/github-apps.md).
+Because the push trigger has `reactivates: [completed]`, a push also starts a new Attempt after the Work Item completed.
+During a Human Handoff a push only moves the head, as in the legacy Workflow: the work stays stopped until a human adds `omnigrex:run`, which resumes it on the pushed head.
+Write `reactivates: true` to let a push also resume a Work Item in Human Handoff, or remove `reactivates` so that a push starts nothing once an Attempt ended; see [Workflow triggers](../reference/repository-configuration.md#workflow-triggers).
+
+## Change budgets
+
+`max_activations_per_attempt` limits how often each agent Stage runs in one Attempt.
+A Stage whose budget is used up moves the Work Item to Human Handoff, and resuming with `omnigrex:run` starts a new Attempt with fresh budgets.
+Budgets are never reset within an Attempt, also not by a passing CI run.
+
+- `ci_fix: 3` allows three CI repairs; the fourth CI failure hands off.
+- `review_fix: 2` allows two rounds of requested changes; the third changes-requested review hands off, as in the legacy Workflow.
+- `review: 3` allows the three reviews that two fixes need.
+  Keep it one above `review_fix`: every fix leads to another review, and a review refused by its budget hands off before the Reviewer could approve.
+
+The CI deadline is the `deadline` of the `ci` Stage, from `1s` to `2h`.
+A Turn that fails for an infrastructure cause is retried under the deployment's `OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT`, one retry by default as in the legacy Workflow, which the operator sets; see [deployment configuration](../reference/deployment-configuration.md).
+
+## The `omnigrex:developing` label
+
+The Issue shows `omnigrex:developing` while one of the three Developer Stages works, as in the legacy Workflow.
+The three Stages declare it as their shared `status` indicator, so Omnigrex removes it when the Stage ends, whatever the way out, and no hook or outcome action needs to.
+The label stays while a Stage waits for an answer to its question, because the Stage is still active.

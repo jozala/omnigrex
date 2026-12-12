@@ -44,13 +44,6 @@ func TestFreshBaselineContainsOnlyCurrentRuntimeStructures(t *testing.T) {
 	if !current {
 		t.Fatal("baseline lacks current Session identity or Pi qualification storage")
 	}
-	var nullablePurpose bool
-	if err := pool.QueryRow(ctx, `SELECT is_nullable = 'YES' FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'agent_turns' AND column_name = 'purpose'`).Scan(&nullablePurpose); err != nil {
-		t.Fatal(err)
-	}
-	if nullablePurpose {
-		t.Fatal("baseline permits an Agent Turn without its required purpose")
-	}
 }
 
 func TestFreshBackendOwnershipHasOneImmutableWinner(t *testing.T) {

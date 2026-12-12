@@ -5,11 +5,13 @@
 ## Create the team files
 
 Publish one Profile for each invoked Workflow Role as a direct lowercase `*.md` child of `.omnigrex/team/` on the default branch.
-Direct development uses `DEVELOPER` and `REVIEWER`; planning uses `PLANNER`.
-A Planner Profile is required only when invoking [planning](../users/planning.md), not for the direct-development path.
+Development uses `DEVELOPER` and `REVIEWER`.
+The [Planner](../users/planning.md) is a later milestone, so a `PLANNER` Profile is not used.
 The filename is arbitrary; front matter defines Profile identity and Role.
-Stage preparation requires exactly one discovered Profile for the current Role and rejects ambiguous selection for that Role.
-Doctor validates the configured Profiles and requires Developer/Reviewer Profiles, but permits an absent optional Planner Profile.
+A Workflow Stage names the Profile of its Turns, and the coordinator reads that Profile at the commit of the Attempt's Definition snapshot.
+Several Profiles may share a Role, for example a quick and a thorough Reviewer named by different Stages.
+Doctor validates every Profile, whether or not a Stage names it, and reports a Stage that names a missing Profile.
+Doctor and binding share the validation of the Definitions, with their label and state indicator rules, and the Profiles; binding also rejects labels for reasons doctor cannot see, and doctor also qualifies runtimes and environments, as the [reference](../reference/repository-configuration.md#agent-profiles) describes.
 
 A Developer Profile can start with:
 
@@ -65,7 +67,7 @@ A file can move without changing identity if its front matter `name` remains unc
 Every direct Markdown file is configuration, so do not put a README in `.omnigrex/team/`.
 
 An existing Agent Participant keeps its durable Profile identity and immutable Runtime Profile binding.
-A configuration change that conflicts with that binding creates a Human Handoff rather than migrating its Session.
+A configuration change that conflicts with that binding never migrates its Session.
 Never put credentials or private endpoint secrets in a Profile.
 
 Ask the operator to run repository preflight after publishing configuration.
@@ -74,5 +76,5 @@ Next: [Repository skills](repository-skills.md).
 ## Set a per-Turn safety ceiling
 
 Use optional `max_steps: 100` in Profile front matter, or `max_steps: unlimited` to override a finite operator fallback.
-Omission inherits the operator setting captured when each Agent Turn is prepared.
-See [Agent Turn step budgets](../reference/agent-step-budgets.md) for the reserved tool-free summary, validation bounds, lifecycle, diagnostics, and Human Handoff behavior.
+Omission inherits the operator setting when the coordinator requests an Agent Turn, which fixes the budget in the Turn request.
+See [Agent Turn step budgets](../reference/agent-step-budgets.md) for the reserved tool-free summary, validation bounds, lifecycle, and diagnostics.

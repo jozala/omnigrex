@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -154,7 +155,7 @@ func TestDurableObservationFailureOmitsGaugesAndRecovers(t *testing.T) {
 		if fail {
 			return DurableState{}, errors.New("secret-database-error")
 		}
-		return DurableState{Workflows: map[string]int64{"PLANNING": 3, "PLAN_READY": 4}, ActiveTurns: 2, OldestUnresolvedSeconds: -1}, nil
+		return DurableState{Pending: map[string]PendingWork{"execution": {Count: 3, OldestSeconds: 7}, "webhooks": {Count: 4}}, ActiveTurns: 2, OldestUnresolvedSeconds: -1}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -167,16 +168,19 @@ func TestDurableObservationFailureOmitsGaugesAndRecovers(t *testing.T) {
 			t.Fatal(err)
 		}
 		gauges := 0
-		planning := map[string]int64{}
+		pending := map[string]int64{}
 		for _, scope := range data.ScopeMetrics {
 			for _, instrument := range scope.Metrics {
+				if instrument.Name == "omnigrex.workflow.count" {
+					t.Fatal("the removed legacy Workflow state gauge is still exported")
+				}
 				switch value := instrument.Data.(type) {
 				case metricdata.Gauge[int64]:
 					gauges += len(value.DataPoints)
-					if instrument.Name == "omnigrex.workflow.count" {
+					if instrument.Name == "omnigrex.work.pending" {
 						for _, p := range value.DataPoints {
-							v, _ := p.Attributes.Value("state")
-							planning[v.AsString()] = p.Value
+							v, _ := p.Attributes.Value("queue_category")
+							pending[v.AsString()] = p.Value
 						}
 					}
 				case metricdata.Gauge[float64]:
@@ -193,10 +197,13 @@ func TestDurableObservationFailureOmitsGaugesAndRecovers(t *testing.T) {
 				}
 			}
 		}
-		if !failed && (planning["PLANNING"] != 3 || planning["PLAN_READY"] != 4) {
-			t.Fatalf("planning counts lost: %v", planning)
+		if !failed && (pending["execution"] != 3 || pending["webhooks"] != 4) {
+			t.Fatalf("pending counts lost: %v", pending)
 		}
-		if failed && gauges != 0 || !failed && gauges != 28 {
+		// One active-Turn gauge, six pending categories with count and
+		// age, the two unresolved-mutation gauges, and the four Attempt
+		// states of the coordinator (V13).
+		if failed && gauges != 0 || !failed && gauges != 19 {
 			t.Fatalf("gauges=%d after failure=%v", gauges, failed)
 		}
 	}
@@ -223,6 +230,7 @@ func TestApplicationMetricSeriesBudgetAndAttributeAllowlist(t *testing.T) {
 			recordOperation(context.Background(), name, outcome, time.Second)
 		}
 	}
+	v13RecordEveryCoordinatorSeries(context.Background())
 	recordOperation(context.Background(), OperationName("unbounded-name"), Success, time.Second)
 	recordOperation(context.Background(), AgentTurnExecute, Outcome("unbounded-outcome"), time.Second)
 	// Even attributes accidentally supplied by an application caller are dropped.
@@ -233,11 +241,23 @@ func TestApplicationMetricSeriesBudgetAndAttributeAllowlist(t *testing.T) {
 		t.Fatal(err)
 	}
 	series := 0
+	operations, categories, states := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, scope := range data.ScopeMetrics {
 		for _, instrument := range scope.Metrics {
+			if instrument.Name == "omnigrex.workflow.count" {
+				t.Fatal("the removed legacy Workflow state gauge is still exported")
+			}
 			switch value := instrument.Data.(type) {
 			case metricdata.Gauge[int64]:
 				series += len(value.DataPoints)
+				for _, point := range value.DataPoints {
+					if category, ok := point.Attributes.Value("queue_category"); ok {
+						categories[category.AsString()] = true
+					}
+					if state, ok := point.Attributes.Value("state"); ok {
+						states[state.AsString()] = true
+					}
+				}
 			case metricdata.Gauge[float64]:
 				series += len(value.DataPoints)
 			case metricdata.Sum[int64]:
@@ -245,6 +265,9 @@ func TestApplicationMetricSeriesBudgetAndAttributeAllowlist(t *testing.T) {
 				for _, point := range value.DataPoints {
 					if point.Attributes.HasValue("workflow_id") {
 						t.Fatal("domain metric label escaped view")
+					}
+					if operation, ok := point.Attributes.Value("operation"); ok {
+						operations[operation.AsString()] = true
 					}
 				}
 			case metricdata.Histogram[float64]:
@@ -254,9 +277,58 @@ func TestApplicationMetricSeriesBudgetAndAttributeAllowlist(t *testing.T) {
 			}
 		}
 	}
-	// Classic translation: 104 histogram + 40 attempts + 28 gauges + 1 failures.
-	if series != 173 {
-		t.Fatalf("application series=%d, want 173 before backend metadata", series)
+	// The legacy coordinator's operations and queues are gone: no source
+	// emits them, so they would only export constant zeros. The
+	// configurable coordinator's operations and queues replace them (V13).
+	wantOperations := map[string]bool{
+		"agent_turn.execute": true, "runtime_process.launch": true, "mcp.tool.execute": true,
+		"webhook.process": true, "mutation.recover": true, "runtime_process.cleanup": true,
+		"coordinator.submit_turn": true, "coordinator.consume_result": true, "coordinator.process_effect": true,
+	}
+	if !maps.Equal(operations, wantOperations) {
+		t.Fatalf("exported operations = %v, want %v", operations, wantOperations)
+	}
+	wantCategories := map[string]bool{
+		"execution": true, "runtime_cleanup": true, "mutation_recovery": true, "webhooks": true,
+		"coordinator_results": true, "coordinator_effects": true,
+	}
+	if !maps.Equal(categories, wantCategories) {
+		t.Fatalf("exported queue categories = %v, want %v", categories, wantCategories)
+	}
+	if !maps.Equal(states, map[string]bool{"ACTIVE": true, "COMPLETED": true, "HUMAN_HANDOFF": true, "CANCELLED": true}) {
+		t.Fatalf("exported Attempt states = %v, want the coordinator's four", states)
+	}
+	// Classic translation: 9 operation histograms x (10 finite buckets +
+	// infinity bucket + sum + count) = 117, 9 operations x 5 outcomes = 45
+	// attempts, 19 gauges (1 active Turns, 6 pending categories x count and
+	// age, 2 unresolved mutations, 4 Attempt states), 11 Human Handoff
+	// causes x 5 roles = 55 Handoff counters, and 1 observation failure
+	// counter.
+	if series != 237 {
+		t.Fatalf("application series=%d, want 237 before backend metadata", series)
+	}
+}
+
+// The removed legacy operation names are not in the fixed operation
+// vocabulary: recording one exports nothing.
+func TestRemovedLegacyOperationsAreNotExported(t *testing.T) {
+	cleanEnvironment(t)
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader), sdkmetric.WithView(applicationMetricView))
+	otel.SetMeterProvider(provider)
+	metricsActive.Store(true)
+	t.Cleanup(func() { metricsActive.Store(false); _ = provider.Shutdown(context.Background()) })
+	for _, name := range []OperationName{"agent_turn.prepare", "agent_turn.reconcile_outcome"} {
+		recordOperation(context.Background(), name, Success, time.Second)
+	}
+	var data metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &data); err != nil {
+		t.Fatal(err)
+	}
+	for _, scope := range data.ScopeMetrics {
+		for _, instrument := range scope.Metrics {
+			t.Errorf("removed legacy operation exported %s", instrument.Name)
+		}
 	}
 }
 

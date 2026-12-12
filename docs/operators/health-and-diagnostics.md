@@ -14,7 +14,7 @@ docker compose ps
 ```
 
 Use the configured host port if different.
-Startup verifies configured golden resources before Workflow workers begin.
+Startup verifies configured golden resources before workers begin.
 Readiness continuously checks PostgreSQL, the selected backend, configured/protected exact images, retained state, and supported Runtime Profile history.
 Docker writable-path probes use the selected immutable Runtime Profile.
 Liveness may remain healthy during a dependency readiness failure.
@@ -33,10 +33,11 @@ docker compose exec orchestrator \
 ```
 
 Require every result to be `PASS` and exit code 0.
+A check that passes with a notice prints `PASS <check>: <notice>`, such as `agent-profiles` for a repository without Workflow Definitions, whose binding labels will be rejected.
 Exit code 1 means a prerequisite failed; 2 means invalid command arguments.
 Configuration errors are reported together before external checks, and independent checks continue after failures.
 
-Checks cover configuration/secrets, PostgreSQL, backend resources, exact configured/protected images and state, GitHub Apps/installations, repository environments, Profiles, effective instructions/permissions, and authenticated runtime-to-MCP compatibility.
+Checks cover configuration/secrets, PostgreSQL, backend resources, exact configured/protected images and state, GitHub Apps/installations, repository environments, Workflow Definitions, Profiles, effective instructions/permissions, and authenticated runtime-to-MCP compatibility.
 The optional compatibility-artifact check accepts an unset file; when configured, evidence must match the exact target/backend contract as described in [upgrades](upgrades.md#runtime-profile-image-change).
 It does not require cross-image Session migration evidence for fresh Participants or waive protected-image/resource checks.
 The PostgreSQL check is read-only and applies no migrations.
@@ -55,42 +56,12 @@ Use [authentication status and recovery](provider-authentication.md#recover-acce
 Doctor has its own shorter outer diagnostic budget.
 Verify actual repository build/tests in controlled work and real ingress through a GitHub delivery returning HTTP 202.
 
-## Label provisioning
-
-Developer App access asynchronously provisions eight managed labels, creating missing names while preserving existing colors/descriptions and unrelated labels.
-It applies no Workflow state and starts no work.
-Installation-created deliveries enumerate all accessible repositories via paginated installation-token requests, bounded to 100 pages of 100 repositories.
-Explicit additions and repositories created under all-repository access also queue provisioning.
-Duplicate deliveries are harmless, and one repository failure does not block others.
-
-When provisioning fails, inspect both `webhook_deliveries` and `jobs` through authorized read-only operational inspection.
-`PROVISION_MANAGED_LABELS` jobs use `label-provisioning:<delivery-id>:<repository-id>` idempotency keys and repository payloads.
-A failed delivery may have no jobs or may retain earlier committed batches; a processed delivery can have a later failed repository job.
-Inspect status and `last_error` at both levels.
-Provisioning jobs have no `normalized_event_id` because onboarding does not create normalized Workflow events.
+## Webhook intake
 
 Ingress rejects bodies over 25 MiB with HTTP 413 before authentication or recording; GitHub also omits deliveries beyond its own cap.
-Transient conversion failures use increasing delays and GitHub rate-limit timing for up to eight attempts.
-Large valid installations queue bounded batches with claim renewal.
-Onboarding uses a separate processor and does not block Issue/Pull Request processing.
-
-Startup does not backfill old installations, and idle deleted labels are restored only when a Workflow runs.
-If onboarding was not delivered, predates provisioning, or exceeds the enumeration limit, create the missing `omnigrex:run` label manually.
-The first Workflow then reconciles other missing managed labels.
-Wait for trigger-label availability before asking users to start work.
-
-## Uncertain label writes
-
-The [human-input waiting overlay](../users/workflow-and-labels.md#waiting-for-human-input) is reconciled separately from activation and Stage labels.
-Before sending label writes, the worker durably registers a recovery obligation in `workflow_github_label_writes`.
-A failed persistence attempt after an expired request returns leaves that obligation available to healthy workers after restart.
-Expired unresolved requests can cause label-only probes, at most once per minute per obligation, even on closed Work Items; these probes never allocate Agent Turns or reactivate work.
-A successful probe cannot establish that an older remote write has stopped, so it does not erase the original uncertainty.
-Failed probes keep the ordinary three-attempt retry and Human Handoff policy; recurrence does not reset an exhausted probe's budget.
-This includes expired leases and process death: retained attempt obligations cannot create descendant repairs or late-return correction jobs while their source corrective job is pending or failed.
-
-For authorized read-only diagnosis, correlate the obligation's source `job_id` and `lease_token` with `jobs` and `job_attempts`, and inspect `probe_job_id`, `next_probe_at`, status and `last_error`.
-Do not delete obligations or reset jobs to suppress probing; use the [existing recovery procedure](troubleshooting.md#recover-a-blocked-workflow) for an exhausted effect.
+Until the configurable Workflow coordinator lands, the orchestrator persists each verified delivery and completes it without effects: it applies no labels, posts no comments, and starts no Agent Turn.
+Installation events no longer provision repository labels.
+See the [current status](../README.md#current-status).
 
 ## Source-checkout diagnostics
 

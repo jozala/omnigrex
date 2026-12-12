@@ -14,10 +14,10 @@ import (
 )
 
 // DiagnosticGateway registers and initializes one Developer Turn on a gateway that logs JSON diagnostics to logs.
-func DiagnosticGateway(t *testing.T, backend any, durable *LegacyStore, ledger *RecordingLedger, logs io.Writer) (*LegacyGateway, mcp.Registration) {
+func DiagnosticGateway(t *testing.T, backend any, durable *Store, ledger *RecordingLedger, logs io.Writer) (*Gateway, mcp.Registration) {
 	t.Helper()
 	now := time.Now()
-	gateway, err := NewLegacyGateway(LegacyConfig{
+	gateway, err := NewGateway(Config{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend, Ledger: ledger,
 		Logger: slog.New(slog.NewJSONHandler(logs, nil)), Now: func() time.Time { return now },
 	})
@@ -48,7 +48,7 @@ func DiagnosticEntries(t *testing.T, logs *bytes.Buffer) []map[string]any {
 		}
 		entries = append(entries, entry)
 	}
-	for _, secret := range []string{"private-sentinel", "credential-sentinel", "lease-secret"} {
+	for _, secret := range []string{"private-sentinel", "credential-sentinel"} {
 		if strings.Contains(logs.String(), secret) {
 			t.Fatalf("logs disclosed %s", secret)
 		}

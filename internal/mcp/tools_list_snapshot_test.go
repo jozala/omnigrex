@@ -14,7 +14,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
-	"github.com/jozala/omnigrex/internal/workflow"
+	"github.com/jozala/omnigrex/internal/role"
 )
 
 var updateToolsListSnapshots = flag.Bool("update-tools-list-snapshots", false, "rewrite testdata/tools_list snapshots from the current gateway")
@@ -22,16 +22,17 @@ var updateToolsListSnapshots = flag.Bool("update-tools-list-snapshots", false, "
 // Phase-one plan section 8: moving tools into capability groups keeps every
 // tool name, description, and input schema, including Role-specific schema
 // changes. This guard snapshots the complete tools/list payload, in order,
-// for the explicit built-in Role grant of each built-in Role. It uses only the
-// shared gateway test composition (newTestGateway, grantScope,
-// builtinRoleGrant, initialize, rpcRequest) that every gateway test uses.
+// for the production grant of each built-in Role (mcptest.ProductionRoleGrant),
+// so a Role's snapshot shows exactly the tools it is served in production. It
+// uses only the shared gateway test composition (NewTestGateway, GrantScope,
+// Initialize, RPCRequest) that every gateway test uses.
 func TestToolsListSnapshotPerBuiltinRole(t *testing.T) {
-	for _, roleID := range []workflow.Role{workflow.RolePlanner, workflow.RoleDeveloper, workflow.RoleReviewer} {
+	for _, roleID := range []role.ID{role.Planner, role.Developer, role.Reviewer} {
 		t.Run(string(roleID), func(t *testing.T) {
 			now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-			gateway := mcptest.NewTestGateway(t, now, &mcptest.LegacyStore{}, mcptest.FakeBackend{})
+			gateway := mcptest.NewTestGateway(t, now, &mcptest.Store{}, mcptest.FakeBackend{})
 			scope := mcptest.GrantScope(now, roleID)
-			scope.AllowedTools = mcptest.BuiltinRoleGrant(roleID)
+			scope.AllowedTools = mcptest.ProductionRoleGrant(roleID)
 			registration, err := gateway.Register(scope)
 			if err != nil {
 				t.Fatalf("Register() error = %v", err)

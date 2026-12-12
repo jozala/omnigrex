@@ -1,0 +1,9 @@
+Work on Stage review of Workflow x for Issue #1 of acme/widgets.
+
+Inputs:
+- Issue #1 "Add a greeting", opened by alice, with the body "Add a file with a friendly greeting for new contributors.".
+  It has no comments by Users.
+- Change Proposal: Pull Request #2 at head 3643538637b8bf4824ea0b4520de614005d3d2f1.
+
+When the Stage is done, call complete_stage with one of these outcomes:
+- approved (review_approved)

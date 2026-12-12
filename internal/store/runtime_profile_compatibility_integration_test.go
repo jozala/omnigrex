@@ -4,7 +4,6 @@ package store_test
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,8 +15,6 @@ import (
 
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/store"
-
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 func TestRuntimeProfileCompatibilityResultRecordIsIdempotentAndConflictDetecting(t *testing.T) {
@@ -106,7 +103,7 @@ func TestPiQualificationCannotRebindProtectedParticipantOrSession(t *testing.T) 
 	databases, pool := openPhaseFiveStores(t, 1)
 	database, ctx := databases[0], t.Context()
 	source, target := compatibilityProfile(t, "a", "amd64"), compatibilityProfile(t, "b", "amd64")
-	fixture := seedAgentSessionWithRuntimeBindings(t, pool, 212, workflow.RoleDeveloper, source.Binding(), source.Binding())
+	fixture := seedAgentSessionWithRuntimeBindings(t, pool, 212, source.Binding(), source.Binding())
 	result := newRuntimeProfileCompatibilityResult(source.Binding(), target.Binding(), target.Contract().Platform, time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC))
 	if err := database.RecordRuntimeProfileCompatibilityResult(ctx, result); err != nil {
 		t.Fatal(err)
@@ -231,22 +228,6 @@ func TestRuntimeProfileCompatibilityResultPersistsAcrossStoreRestart(t *testing.
 	if err := second.RecordRuntimeProfileCompatibilityResult(ctx, conflict); !errors.Is(err, store.ErrRuntimeProfileCompatibilityResultConflict) {
 		t.Fatalf("restart lost immutable result: %v", err)
 	}
-}
-
-func compatibilityPreparationSpec(commitSHA string, profile runtimeprofile.Profile) store.AgentTurnPreparationSpec {
-	binding := profile.Binding()
-	contract, _ := json.Marshal(profile.Contract())
-	participant := func(name string, role workflow.Role, model string) store.ParticipantPreparation {
-		content, _ := json.Marshal(map[string]any{"name": name, "role": role, "path": ".omnigrex/team/" + name + ".md", "runtime": binding.Name + "/" + binding.Version, "model": model, "permissions": map[string]string{"read": "allow"}, "instructions": "Perform the assigned Work Item."})
-		hash := sha256.Sum256(content)
-		return store.ParticipantPreparation{
-			ProfilePath:     ".omnigrex/team/" + name + ".md",
-			Binding:         store.ParticipantRuntimeBinding{AgentProfileName: name, RuntimeProfileName: binding.Name, RuntimeProfileVersion: binding.Version, RuntimeProfileContentSHA256: binding.ContentSHA256, RuntimeImageDigest: binding.Image},
-			RuntimeContract: contract,
-			Profile:         store.AgentProfileSnapshot{CommitSHA: commitSHA, ContentSHA256: hash[:], Config: content},
-		}
-	}
-	return store.AgentTurnPreparationSpec{Stages: map[workflow.StageID]store.ParticipantPreparation{workflow.StageImplementation: participant("developer", workflow.RoleDeveloper, "openai/compatibility"), workflow.StageReview: participant("reviewer", workflow.RoleReviewer, "anthropic/compatibility")}}
 }
 
 func compatibilityProfile(t *testing.T, digit, architecture string) runtimeprofile.Profile {

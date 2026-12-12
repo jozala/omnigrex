@@ -1,0 +1,80 @@
+# Cut over to Omnigrex 2.0
+
+[Operator guide](README.md) · [Backup](backup.md) · [Upgrades](upgrades.md)
+
+Omnigrex 2.0 replaces the legacy code-defined Workflow with Workflows that each repository defines under `.omnigrex/workflows/`.
+There is no migration path from legacy Workflows or their ledger: the cutover is a fresh installation on an empty database, as [decision 0084](../decisions/0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) records.
+Startup refuses a database that holds the legacy migration history, with the error `database holds the legacy coordinator migration history`, and never converts or deletes it.
+Follow this procedure once per legacy installation.
+
+## Before you start
+
+Read the selected Release notes and the [installation guide](installation.md) for the release you deploy.
+Agree on a cutover window with the repository owners and users of every managed repository.
+Each repository needs a Workflow Definition before anyone can start work after the cutover, so repository owners prepare the changes in [Prepare the repositories](#prepare-the-repositories) in advance.
+Legacy Agent Sessions are not continued: work that is unfinished at the cutover starts again in a fresh Agent Session.
+
+## 1. Quiesce the legacy installation
+
+Ask users to stop adding `omnigrex:run` and `omnigrex:plan`.
+Let running work reach `omnigrex:pr-ready` or `omnigrex:needs-human`, or close the Issue of work that should stop now.
+Then stop accepting webhooks at ingress, stop the orchestrator, and prove that no managed Runtime Process remains, as [Stop writers](backup.md#stop-writers) describes.
+
+## 2. Back up the legacy installation
+
+Create a coordinated recovery set with [Back up an installation](backup.md), including `.env`, secrets, compatibility artifacts, the deployed commit, and every image digest.
+This recovery set is the only way back to the legacy release; keep it until the new installation has run real work.
+
+## 3. Provide fresh storage
+
+Omnigrex 2.0 needs fresh PostgreSQL, runtime-state, workspace, and tool volumes, and for Microsandbox a fresh native home and namespace, as the [supported baseline](requirements.md#supported-release-baseline) requires.
+The default volume and network names are fixed, so a new installation in the same Compose project would reuse the legacy volumes.
+Either remove the legacy volumes once the recovery set is verified, or keep them and override every storage, network, and native namespace name as for a [parallel installation](installation.md#2-stage-deployment-files).
+Deleting the legacy state is your decision; afterwards the recovery set is the only copy.
+Never point Omnigrex 2.0 at the legacy database.
+
+## 4. Update the GitHub Apps
+
+Add the **Push** event to the Developer App's subscriptions, as [Configure GitHub Apps](github-apps.md#developer-app) lists; repository doctor requires it in every installation, and a `github_push` Workflow trigger, such as the one in the development Workflow, depends on it.
+The permissions of both Apps and their installations are unchanged, and the App identities, private keys, and webhook secret stay the same.
+
+## 5. Update the deployment configuration
+
+Stage the release's deployment files as [installation](installation.md) describes, and carry over the legacy `.env` values that still apply.
+Reconcile them with [deployment configuration](../reference/deployment-configuration.md):
+
+- `OMNIGREX_ASSIGNMENT_RETENTION_DURATION` is removed; set `OMNIGREX_PARTICIPANT_RETENTION_DURATION` instead if you had changed the 30-day default.
+- `OMNIGREX_TERMINAL_CORROBORATION_DURATION` is removed with the legacy terminal verification.
+- `OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT` is new; its default of 1 retries a Turn that failed for an infrastructure cause once, as the legacy Workflow did.
+
+A removed setting that is still present in `.env` is ignored.
+
+## 6. Start and verify
+
+Start the selected bundle on the fresh storage and verify it as [Verify and hand over](installation.md#7-verify-and-hand-over) describes: readiness, repository doctor with every line `PASS` for each managed repository, and a real webhook delivery answered with HTTP `202 Accepted`.
+Then reopen ingress and ask each repository's users to start one small Work Item with its binding label, as [Your first Work Item](../users/first-work-item.md) describes.
+
+## Prepare the repositories
+
+Each repository owner adds at least one Workflow Definition `.omnigrex/workflows/<name>.yaml` to the default branch.
+The [development Workflow](../repository-owners/development-workflow.md) reproduces the legacy Workflow; copy its Definition, which declares the legacy labels, such as `omnigrex:pr-ready` and `omnigrex:needs-human`, as its state indicators.
+Every agent Stage names an Agent Profile of `.omnigrex/team/`, and several Profiles may share a Role.
+Repository doctor and binding share the validation of the repository configuration at one default-branch commit: every Workflow Definition, with the rules of its labels and state indicators, and every Agent Profile.
+Binding also rejects labels for reasons doctor cannot see (no Definitions, an unknown Workflow name, a closed Issue), and doctor also qualifies runtimes and environments.
+Every Definition needs a Stage on `workflow.started`: one without it makes the whole set invalid, so doctor fails, the binding of every Workflow of the repository is rejected, and resumes and reactivations of its Work Items are refused.
+`.omnigrex/review-policy.yaml` no longer controls review scheduling and nothing reads it: a `github_checks` Stage of the Workflow gates review on CI instead, so the file can be deleted.
+A Planner Profile is not used; the Planner is a later milestone.
+
+## Legacy Issues and Pull Requests
+
+The new installation has no record of legacy Workflows.
+Labels, commands, reviews, and pushes on a legacy Issue or Pull Request start nothing, and the legacy labels stay until a person removes them.
+Users now start work by adding the binding label `omnigrex:workflow:<name>`; `omnigrex:run` resumes a Work Item in Human Handoff or restarts a dormant one.
+To continue unfinished legacy work, close its legacy Pull Request without merging it, because the new Work Item never adopts it, then add the binding label to the Issue.
+The new Work Item works on the head of the existing branch `omnigrex/issue-<number>` and opens a new Pull Request from it.
+For further work on a legacy change that was already merged, open a new Issue instead of binding the old one.
+
+## Roll back
+
+To return to the legacy release, stop Omnigrex 2.0, then [restore](restore.md) the legacy recovery set with the previous release and its configuration.
+Remove the **Push** subscription from the Developer App, because the legacy release's repository doctor requires the exact legacy event set.

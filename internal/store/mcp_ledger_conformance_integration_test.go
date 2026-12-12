@@ -5,6 +5,7 @@ package store_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -13,17 +14,34 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/mcp"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
-// The PostgreSQL binding of mcp.Ledger translates to the existing Store
-// mutation ledger while enforcing its composite fences. The fixture provisions
-// real legacy owner records; the suite sees only the neutral port.
+// The PostgreSQL binding of mcp.Ledger is the ledger TurnSource binds to a
+// claimed execution. It translates to the Store mutation ledger while
+// enforcing its composite fences. The fixture provisions an owner that is not
+// a Workflow; the suite sees only the neutral port. The binding has no retry
+// lineage, so the lineage cases run on the memory binding only.
 func TestPostgresMCPLedgerConformance(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
 	runLedgerConformance(t, &postgresLedgerHarness{database: databases[0], pool: pool, next: 870})
+}
+
+// A Turn execution has no replay ancestor: replay acknowledgment under live
+// authority is an operation conflict that records nothing.
+func TestPostgresMCPLedgerHasNoReplayAncestor(t *testing.T) {
+	databases, pool := openPhaseFiveStores(t, 1)
+	turn := (&postgresLedgerHarness{database: databases[0], pool: pool, next: 880}).NewLineage(t).(*postgresLedgerTurn)
+	ctx := context.Background()
+	request := conformanceRequest("op-1", `{"operation_id":"op-1"}`)
+	reserved := reserve(t, turn.Ledger(), request)
+	if err := turn.Ledger().AcknowledgeReplay(ctx, reserved.ID, request); !errors.Is(err, mcp.ErrMutationOperationConflict) {
+		t.Fatalf("AcknowledgeReplay() error = %v, want ErrMutationOperationConflict", err)
+	}
+	var invocations int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id = $1`, turn.lease.ID).Scan(&invocations); err != nil || invocations != 1 {
+		t.Fatalf("durable invocations = %d, %v, want only the reservation", invocations, err)
+	}
 }
 
 // Phase-one plan WP3: the real generic gateway runs a trivial non-GitHub
@@ -48,15 +66,15 @@ func TestPostgresLedgerBacksTrivialCapabilityThroughGenericGateway(t *testing.T)
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
 	}
-	replayGatewayRPC(t, gateway, registration, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"`+mcp.ProtocolVersion+`","capabilities":{},"clientInfo":{"name":"integration","version":"1"}}}`)
-	replayGatewayRPC(t, gateway, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}`)
+	gatewayRPC(t, gateway, registration, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"`+mcp.ProtocolVersion+`","capabilities":{},"clientInfo":{"name":"integration","version":"1"}}}`)
+	gatewayRPC(t, gateway, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}`)
 
-	first := postgresCounterResult(t, callReplayGatewayTool(t, gateway, registration, postgresCounterTool, map[string]any{"operation_id": "increment-1", "amount": 2}, false))
-	replayed := postgresCounterResult(t, callReplayGatewayTool(t, gateway, registration, postgresCounterTool, map[string]any{"operation_id": "increment-1", "amount": 2}, false))
+	first := postgresCounterResult(t, callGatewayTool(t, gateway, registration, postgresCounterTool, map[string]any{"operation_id": "increment-1", "amount": 2}, false))
+	replayed := postgresCounterResult(t, callGatewayTool(t, gateway, registration, postgresCounterTool, map[string]any{"operation_id": "increment-1", "amount": 2}, false))
 	if !jsonEqual(t, first, json.RawMessage(`{"value":2}`)) || !jsonEqual(t, replayed, first) || counter.count() != 1 {
 		t.Fatalf("mutation results = %s / %s with %d executions, want one execution replayed from the ledger", first, replayed, counter.count())
 	}
-	conflict := callReplayGatewayTool(t, gateway, registration, postgresCounterTool, map[string]any{"operation_id": "increment-1", "amount": 3}, true)
+	conflict := callGatewayTool(t, gateway, registration, postgresCounterTool, map[string]any{"operation_id": "increment-1", "amount": 3}, true)
 	if !strings.Contains(conflict, "mutation operation identity conflict") || counter.count() != 1 {
 		t.Fatalf("conflicting operation = %s with %d executions", conflict, counter.count())
 	}
@@ -87,18 +105,8 @@ func (harness *postgresLedgerHarness) NewLineage(t *testing.T) ledgerTurn {
 	t.Helper()
 	harness.next++
 	fixture := seedAgentSession(t, harness.pool, harness.next)
-	return harness.acquire(t, fixture, store.AgentTurn{})
-}
-
-func (harness *postgresLedgerHarness) acquire(t *testing.T, fixture agentFixture, retryOf store.AgentTurn) *postgresLedgerTurn {
-	t.Helper()
 	ctx := context.Background()
-	spec := fixture.turnSpec()
-	if retryOf.ID != "" {
-		spec.Purpose = workflow.TurnPurposeRetry
-		spec.RetryOfTurnID = retryOf.ID
-	}
-	turn, err := prepareFixtureAgentTurn(t, harness.database, harness.pool, ctx, spec)
+	turn, err := prepareFixtureAgentTurn(t, harness.database, harness.pool, ctx, fixture.turnSpec())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,37 +116,23 @@ func (harness *postgresLedgerHarness) acquire(t *testing.T, fixture agentFixture
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := harness.database.OpenMutationAdmission(ctx, lease); err != nil {
+	claimed, execution, err := harness.database.BindTurnExecution(ctx, lease)
+	if err != nil {
 		t.Fatal(err)
 	}
-	ledger, err := legacyworkflow.NewLedger(harness.database, lease)
-	if err != nil {
-		t.Fatalf("legacyworkflow.NewLedger() error = %v", err)
+	if err := claimed.OpenMutationAdmission(ctx); err != nil {
+		t.Fatal(err)
 	}
-	return &postgresLedgerTurn{harness: harness, fixture: fixture, turn: turn, lease: lease, ledger: ledger}
+	return &postgresLedgerTurn{harness: harness, lease: lease, ledger: execution.Ledger}
 }
 
 type postgresLedgerTurn struct {
 	harness *postgresLedgerHarness
-	fixture agentFixture
-	turn    store.AgentTurn
 	lease   store.AgentTurnLease
 	ledger  mcp.Ledger
 }
 
 func (turn *postgresLedgerTurn) Ledger() mcp.Ledger { return turn.ledger }
-
-func (turn *postgresLedgerTurn) Retry(t *testing.T) ledgerTurn {
-	t.Helper()
-	ctx := context.Background()
-	if err := turn.harness.database.CloseMutationAdmission(ctx, turn.lease); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.FinishLiveAgentTurnForTest(ctx, turn.harness.database, turn.lease, store.AgentTurnCompletion{Status: store.AgentTurnFailed, LastError: "Agent prompt failed"}); err != nil {
-		t.Fatal(err)
-	}
-	return turn.harness.acquire(t, turn.fixture, turn.turn)
-}
 
 func (turn *postgresLedgerTurn) CloseAdmission(t *testing.T) {
 	t.Helper()

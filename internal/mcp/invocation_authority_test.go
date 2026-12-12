@@ -10,7 +10,7 @@ import (
 )
 
 // secretPorts stands in for a registration-bound application adapter that
-// holds Turn authority, such as the legacy lease binding.
+// holds Turn authority, such as a durable lease binding.
 type secretPorts struct{ OwnerToken string }
 
 func (secretPorts) Authority() execution.TurnAuthority { return execution.TurnAuthority{} }

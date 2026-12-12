@@ -16,16 +16,15 @@ import (
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
-	"github.com/jozala/omnigrex/internal/workflow"
+	"github.com/jozala/omnigrex/internal/role"
 )
 
 const ciRegressionHead = "16d6f971a458044c1d6445171d20e0c3ef9b12fd"
 const ciRegressionRun = 37244848238
 const ciRegressionJob = 111560587662
 
-func validScopeForCI() legacyworkflow.Scope {
+func validScopeForCI() mcptest.Scope {
 	scope := mcptest.ValidScope(time.Now())
 	scope.HeadSHA = ciRegressionHead
 	return scope
@@ -112,16 +111,18 @@ func ciRegressionServer(t *testing.T, logContent string) (*httptest.Server, *git
 	return server, client
 }
 
-func ciBackend(t *testing.T, client *githubapi.APIClient, role workflow.Role) (*mcpgithub.Provider, mcp.ToolScope) {
+func ciBackend(t *testing.T, client *githubapi.APIClient, roleID role.ID) (*mcpgithub.Provider, mcp.ToolScope) {
 	t.Helper()
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: client, Credentials: &mcptest.Credentials{Developer: "developer-secret", Reviewer: "reviewer-secret"},
-		Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Policies: role.BuiltinPolicyCatalog(),
+		GitHub:   client, Credentials: &mcptest.Credentials{Developer: "developer-secret", Reviewer: "reviewer-secret"},
+		Publisher:    &mcptest.Publisher{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope := mcptest.ToolScope(role)
+	scope := mcptest.ToolScope(roleID)
 	scope.Repository = mcpgithub.RepositoryScope{ID: 9123, Owner: "acme", Name: "widgets"}
 	scope.HeadSHA = ciRegressionHead
 	return backend, mcptest.Bind(scope)
@@ -143,7 +144,7 @@ func TestCIRegressionBothRolesRetrieveFailedStepAndAssertion(t *testing.T) {
 	logContent := ciRegressionLog()
 	server, client := ciRegressionServer(t, logContent)
 	defer server.Close()
-	for _, role := range []workflow.Role{workflow.RoleDeveloper, workflow.RoleReviewer} {
+	for _, role := range []role.ID{role.Developer, role.Reviewer} {
 		t.Run(string(role), func(t *testing.T) {
 			backend, scope := ciBackend(t, client, role)
 			checksRaw := ciExecute(t, backend, scope, mcp.ToolGetCheckRuns, `{}`)
@@ -232,7 +233,7 @@ func TestCIRegressionBothRolesRetrieveFailedStepAndAssertion(t *testing.T) {
 func TestCIScopeRejectionForgedAndCrossHead(t *testing.T) {
 	server, client := ciRegressionServer(t, ciRegressionLog())
 	defer server.Close()
-	backend, scope := ciBackend(t, client, workflow.RoleDeveloper)
+	backend, scope := ciBackend(t, client, role.Developer)
 	for _, test := range []struct {
 		name, arguments string
 	}{
@@ -283,8 +284,10 @@ func TestCIScopeRejectionForgedAndCrossHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	crossBackend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: crossClient, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
-		Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Policies: role.BuiltinPolicyCatalog(),
+		GitHub:   crossClient, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
+		Publisher:    &mcptest.Publisher{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -335,7 +338,7 @@ func TestCIStepSelectorReturnsExplicitUnsupported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, role := range []workflow.Role{workflow.RoleDeveloper, workflow.RoleReviewer} {
+	for _, role := range []role.ID{role.Developer, role.Reviewer} {
 		t.Run(string(role), func(t *testing.T) {
 			backend, scope := ciBackend(t, client, role)
 			_, err := mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{
@@ -401,7 +404,7 @@ func TestCISearchBudgetPaginatesThroughMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	backend, scope := ciBackend(t, client, workflow.RoleDeveloper)
+	backend, scope := ciBackend(t, client, role.Developer)
 	firstRaw := ciExecute(t, backend, scope, mcp.ToolSearchCIJobLogs, fmt.Sprintf(`{"job_id":%d,"query":"match-","context_lines":5}`, ciRegressionJob))
 	var first struct {
 		Matches    []json.RawMessage `json:"matches"`
@@ -465,7 +468,7 @@ func TestCICheckAnnotationsBudgetPaginatesThroughMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	backend, scope := ciBackend(t, client, workflow.RoleDeveloper)
+	backend, scope := ciBackend(t, client, role.Developer)
 	firstRaw := ciExecute(t, backend, scope, mcp.ToolGetCheckRunDiagnostics, `{"check_run_id":701}`)
 	var first struct {
 		Annotations []struct {
@@ -525,13 +528,15 @@ func TestCIDiagnosticStatesAndPermissionsAreDistinguishable(t *testing.T) {
 		t.Fatal(err)
 	}
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: client, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
-		Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Policies: role.BuiltinPolicyCatalog(),
+		GitHub:   client, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
+		Publisher:    &mcptest.Publisher{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope := mcptest.ToolScope(workflow.RoleDeveloper)
+	scope := mcptest.ToolScope(role.Developer)
 	scope.HeadSHA = ciRegressionHead
 	_, err = mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolListCIRuns, Arguments: json.RawMessage(`{}`), Scope: mcptest.Bind(scope), Class: mcp.ReadTool})
 	if err == nil || !strings.Contains(err.Error(), "unauthorized") {
@@ -544,15 +549,17 @@ func TestCIGatewayExposesDistinctErrorsWithoutRawLogs(t *testing.T) {
 	server, client := ciRegressionServer(t, logContent)
 	defer server.Close()
 	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: client, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
-		Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{},
+		Policies: role.BuiltinPolicyCatalog(),
+		GitHub:   client, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
+		Publisher:    &mcptest.Publisher{},
+		Publications: &mcptest.ReconciliationPublications{},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
-		EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: backend,
+	gateway, err := mcptest.NewGateway(mcptest.Config{
+		EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.Store{}, Backend: backend,
 		Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
 	})
 	if err != nil {

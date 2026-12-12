@@ -47,20 +47,26 @@ const (
 	defaultExecutionTurnTimeout        = 2 * time.Hour
 	defaultPiStartupTimeout            = 10 * time.Minute
 	defaultExecutionCleanupTimeout     = 10 * time.Second
-	defaultTerminalCorroboration       = 30 * time.Minute
 	defaultWorkflowEffectLeaseDuration = 30 * time.Second
 	defaultWorkflowEffectHeartbeat     = 10 * time.Second
 	defaultWorkflowEffectPollInterval  = 250 * time.Millisecond
 	defaultWorkflowEffectRetryDelay    = 5 * time.Second
-	defaultAssignmentRetention         = 30 * 24 * time.Hour
 	defaultAgentTurnConcurrencyLimit   = 2
 	defaultAgentTurnMemoryMiB          = 512
 	defaultToolCacheWarningMiB         = 1024
 	defaultToolCachePollInterval       = 5 * time.Minute
-	minimumWebhookLeaseDuration        = 5 * time.Second
-	maximumWorkerDuration              = 365 * 24 * time.Hour
+	// defaultInfrastructureRetryLimit is the legacy coordinator's one retry
+	// of a Turn that failed for an infrastructure cause.
+	defaultInfrastructureRetryLimit = 1
+	maximumInfrastructureRetryLimit = 10
+	// defaultParticipantRetention is how long the Participants of an ended
+	// Work Item are retained before their collection.
+	defaultParticipantRetention = 30 * 24 * time.Hour
+	minimumWebhookLeaseDuration = 5 * time.Second
+	maximumWorkerDuration       = 365 * 24 * time.Hour
 )
 
+// Config is the validated orchestrator configuration.
 type Config struct {
 	ExecutionBackend                       string
 	MicrosandboxExecutable                 string
@@ -107,22 +113,29 @@ type Config struct {
 	AgentTurnExecutionPollInterval         time.Duration
 	AgentTurnExecutionTurnTimeout          time.Duration
 	AgentTurnExecutionCleanupTimeout       time.Duration
-	TerminalCorroborationDuration          time.Duration
 	WorkflowEffectLeaseDuration            time.Duration
 	WorkflowEffectHeartbeatInterval        time.Duration
 	WorkflowEffectPollInterval             time.Duration
 	WorkflowEffectRetryDelay               time.Duration
-	AssignmentRetentionDuration            time.Duration
 	AgentTurnConcurrencyLimit              int
-	AgentTurnMemoryBytes                   int64
-	AssignmentToolCacheWarningBytes        int64
-	AssignmentToolCachePollInterval        time.Duration
-	AgentPathEnvironmentAllowlist          []string
-	AgentInstructionsDir                   string
-	AgentMaxSteps                          stepbudget.Limit
-	HTTPAddr                               string
-	ReadinessTimeout                       time.Duration
-	ShutdownTimeout                        time.Duration
+	// InfrastructureRetryLimit is how many times the coordinator retries a
+	// Turn that failed for an infrastructure cause before it hands the Work
+	// Item to a human (Q11); 0 retries nothing.
+	InfrastructureRetryLimit int
+	// ParticipantRetentionDuration is how long the Participants of a Work
+	// Item whose Issue was closed are retained before their collection.
+	ParticipantRetentionDuration    time.Duration
+	AgentTurnMemoryBytes            int64
+	AssignmentToolCacheWarningBytes int64
+	AssignmentToolCachePollInterval time.Duration
+	AgentPathEnvironmentAllowlist   []string
+	AgentInstructionsDir            string
+	// AgentMaxSteps is the step budget of a Turn whose Agent Profile omits
+	// max_steps; its zero value is unlimited.
+	AgentMaxSteps    stepbudget.Limit
+	HTTPAddr         string
+	ReadinessTimeout time.Duration
+	ShutdownTimeout  time.Duration
 }
 
 // ValidationError contains every independently detectable configuration problem in validation order.
@@ -193,13 +206,13 @@ func Load(getenv func(string) string, lookup ...func(string) (string, bool)) (Co
 		AgentTurnExecutionPollInterval:         defaultExecutionPollInterval,
 		AgentTurnExecutionTurnTimeout:          defaultExecutionTurnTimeout,
 		AgentTurnExecutionCleanupTimeout:       defaultExecutionCleanupTimeout,
-		TerminalCorroborationDuration:          defaultTerminalCorroboration,
 		WorkflowEffectLeaseDuration:            defaultWorkflowEffectLeaseDuration,
 		WorkflowEffectHeartbeatInterval:        defaultWorkflowEffectHeartbeat,
 		WorkflowEffectPollInterval:             defaultWorkflowEffectPollInterval,
 		WorkflowEffectRetryDelay:               defaultWorkflowEffectRetryDelay,
-		AssignmentRetentionDuration:            defaultAssignmentRetention,
 		AgentTurnConcurrencyLimit:              defaultAgentTurnConcurrencyLimit,
+		InfrastructureRetryLimit:               defaultInfrastructureRetryLimit,
+		ParticipantRetentionDuration:           defaultParticipantRetention,
 		AgentTurnMemoryBytes:                   defaultAgentTurnMemoryMiB << 20,
 		AssignmentToolCacheWarningBytes:        defaultToolCacheWarningMiB << 20,
 		AssignmentToolCachePollInterval:        defaultToolCachePollInterval,
@@ -428,12 +441,11 @@ func Load(getenv func(string) string, lookup ...func(string) (string, bool)) (Co
 		{name: "OMNIGREX_AGENT_TURN_EXECUTION_POLL_INTERVAL", destination: &config.AgentTurnExecutionPollInterval},
 		{name: "OMNIGREX_AGENT_TURN_EXECUTION_TURN_TIMEOUT", destination: &config.AgentTurnExecutionTurnTimeout},
 		{name: "OMNIGREX_AGENT_TURN_EXECUTION_CLEANUP_TIMEOUT", destination: &config.AgentTurnExecutionCleanupTimeout},
-		{name: "OMNIGREX_TERMINAL_CORROBORATION_DURATION", destination: &config.TerminalCorroborationDuration},
 		{name: "OMNIGREX_WORKFLOW_EFFECT_LEASE_DURATION", destination: &config.WorkflowEffectLeaseDuration},
 		{name: "OMNIGREX_WORKFLOW_EFFECT_HEARTBEAT_INTERVAL", destination: &config.WorkflowEffectHeartbeatInterval},
 		{name: "OMNIGREX_WORKFLOW_EFFECT_POLL_INTERVAL", destination: &config.WorkflowEffectPollInterval},
 		{name: "OMNIGREX_WORKFLOW_EFFECT_RETRY_DELAY", destination: &config.WorkflowEffectRetryDelay},
-		{name: "OMNIGREX_ASSIGNMENT_RETENTION_DURATION", destination: &config.AssignmentRetentionDuration},
+		{name: "OMNIGREX_PARTICIPANT_RETENTION_DURATION", destination: &config.ParticipantRetentionDuration},
 	}
 	validDuration := make(map[string]bool, len(durationSettings))
 	for _, setting := range durationSettings {
@@ -474,6 +486,14 @@ func Load(getenv func(string) string, lookup ...func(string) (string, bool)) (Co
 			problems = append(problems, fmt.Errorf("OMNIGREX_AGENT_TURN_CONCURRENCY_LIMIT must be a positive integer"))
 		} else {
 			config.AgentTurnConcurrencyLimit = limit
+		}
+	}
+	if value := getenv("OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT"); value != "" {
+		limit, err := strconv.Atoi(value)
+		if err != nil || limit < 0 || limit > maximumInfrastructureRetryLimit || strconv.Itoa(limit) != value {
+			problems = append(problems, fmt.Errorf("OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT must be an integer from 0 to %d", maximumInfrastructureRetryLimit))
+		} else {
+			config.InfrastructureRetryLimit = limit
 		}
 	}
 	if value := getenv("OMNIGREX_AGENT_TURN_MEMORY_MIB"); value != "" {

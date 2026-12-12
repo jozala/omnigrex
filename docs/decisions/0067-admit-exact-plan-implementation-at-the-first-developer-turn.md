@@ -1,9 +1,12 @@
 ---
-status: accepted
+status: superseded
 date: 2026-11-14
 decision-makers: [Omnigrex Developer]
 ---
 # Admit exact-plan implementation at the first Developer Turn
+
+Superseded on 2026-12-12 by [decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md), which deleted the planning tools and exact-plan implementation admission with the legacy coordinator.
+The Planner returns with its own design review in milestone M6 of the [phase-two plan](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md).
 
 ## Context
 

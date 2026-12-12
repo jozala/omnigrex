@@ -14,7 +14,7 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
-	"github.com/jozala/omnigrex/internal/workflow"
+	"github.com/jozala/omnigrex/internal/role"
 )
 
 func TestProductionReadDiagnosticsAcrossSanitization(t *testing.T) {
@@ -29,13 +29,13 @@ func TestProductionReadDiagnosticsAcrossSanitization(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			api := &diagnosticGitHub{issueID: 999}
-			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api,
-				Credentials: &mcptest.Credentials{Developer: "credential-sentinel", Err: test.credentialError}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}})
+			backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{Policies: role.BuiltinPolicyCatalog(), GitHub: api,
+				Credentials: &mcptest.Credentials{Developer: "credential-sentinel", Err: test.credentialError}, Publisher: &mcptest.Publisher{}, Publications: &mcptest.ReconciliationPublications{}})
 			if err != nil {
 				t.Fatal(err)
 			}
 			var logs bytes.Buffer
-			gateway, registration := mcptest.DiagnosticGateway(t, backend, &mcptest.LegacyStore{}, nil, &logs)
+			gateway, registration := mcptest.DiagnosticGateway(t, backend, &mcptest.Store{}, nil, &logs)
 			gateway.ServeHTTP(httptest.NewRecorder(), mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, mcptest.DiagnosticCall))
 			entries := mcptest.DiagnosticEntries(t, &logs)
 			if len(entries) != 1 || entries[0]["failure_code"] != test.code || entries[0]["failure_stage"] != test.stage {
@@ -48,7 +48,7 @@ func TestProductionReadDiagnosticsAcrossSanitization(t *testing.T) {
 				if entries[0]["failure_reason"] != "identity_mismatch" {
 					t.Fatalf("mismatch: %v", entries)
 				}
-				scope := mcptest.ToolScope(workflow.RoleDeveloper)
+				scope := mcptest.ToolScope(role.Developer)
 				_, err := mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetIssue, Class: mcp.ReadTool, Scope: mcptest.Bind(scope), Arguments: json.RawMessage(`{}`)})
 				if !errors.Is(err, mcp.ErrToolPrecondition) {
 					t.Fatalf("lost precondition: %v", err)
@@ -70,13 +70,13 @@ func TestSuccessfulGitHubResponseFailureReachesGateway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: api,
-		Credentials: &mcptest.Credentials{Developer: "credential-sentinel"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}})
+	backend, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{Policies: role.BuiltinPolicyCatalog(), GitHub: api,
+		Credentials: &mcptest.Credentials{Developer: "credential-sentinel"}, Publisher: &mcptest.Publisher{}, Publications: &mcptest.ReconciliationPublications{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	gateway, registration := mcptest.DiagnosticGateway(t, backend, &mcptest.LegacyStore{}, nil, &logs)
+	gateway, registration := mcptest.DiagnosticGateway(t, backend, &mcptest.Store{}, nil, &logs)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // The fixture backend below still returns its actual independent validation failure.
 	_, failure := api.GetIssue(context.Background(), "credential-sentinel", "acme", "widgets", 12)
@@ -91,12 +91,12 @@ func TestSuccessfulGitHubResponseFailureReachesGateway(t *testing.T) {
 	}
 	// A canceled request context is not evidence that this backend validation error was cancellation.
 	logs.Reset()
-	stub, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{GitHub: &diagnosticGitHub{issueError: failure},
-		Credentials: &mcptest.Credentials{Developer: "credential-sentinel"}, Publisher: &mcptest.Publisher{}, Workflow: &mcptest.Workflow{}})
+	stub, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{Policies: role.BuiltinPolicyCatalog(), GitHub: &diagnosticGitHub{issueError: failure},
+		Credentials: &mcptest.Credentials{Developer: "credential-sentinel"}, Publisher: &mcptest.Publisher{}, Publications: &mcptest.ReconciliationPublications{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	gateway, registration = mcptest.DiagnosticGateway(t, stub, &mcptest.LegacyStore{}, nil, &logs)
+	gateway, registration = mcptest.DiagnosticGateway(t, stub, &mcptest.Store{}, nil, &logs)
 	gateway.ServeHTTP(httptest.NewRecorder(), mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, mcptest.DiagnosticCall).WithContext(ctx))
 	entries = mcptest.DiagnosticEntries(t, &logs)
 	if len(entries) != 1 || entries[0]["failure_code"] != "github_invalid_response" {

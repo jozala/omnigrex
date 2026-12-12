@@ -38,3 +38,7 @@ Historical source contracts must be supplied explicitly when qualification is in
 - [Immutable Participant selection](0009-pin-participant-images-and-use-working-revision-tools.md).
 - [Full canonical contract retention](0012-qualify-repository-environments-without-rebinding-sessions.md).
 - [Aggregate guest cgroup budget](0028-keep-a-domain-parent-for-nested-containers.md).
+
+## Omnigrex 2.0
+Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
+Omnigrex 2.0 has no Assignment Generations ([decision 0082](0082-keep-one-participant-per-workflow-and-agent-profile.md)), so the first Consequence's "fresh Assignment Generation" is replaced: only a new Participant gets the larger budget, and the next Attempt creates one after retention retired the existing Participant or when its Profile's runtime binding changed ([decision 0082](0082-keep-one-participant-per-workflow-and-agent-profile.md)).

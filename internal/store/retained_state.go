@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jozala/omnigrex/internal/retention"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
@@ -76,13 +77,13 @@ func (store *Store) WithStateRecovery(ctx context.Context, participantID string,
 	if _, err := tx.Exec(ctx, `SELECT singleton FROM execution_backend_binding FOR UPDATE`); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `LOCK TABLE agent_turns, agent_sessions, agent_participants, assignment_retention_generations, execution_reservations IN SHARE MODE`); err != nil {
+	if _, err := tx.Exec(ctx, `LOCK TABLE agent_turns, agent_sessions, agent_participants, participant_retention_generations, execution_reservations IN SHARE MODE`); err != nil {
 		return err
 	}
 	var busy bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_turns WHERE active)
 OR EXISTS (SELECT 1 FROM agent_sessions WHERE human_prompt_token IS NOT NULL)
-OR EXISTS (SELECT 1 FROM assignment_retention_generations WHERE status = 'COLLECTING')
+OR EXISTS (SELECT 1 FROM participant_retention_generations WHERE status = 'COLLECTING')
 OR EXISTS (SELECT 1 FROM execution_reservations WHERE NOT creation_settled AND dispatch_phase <> 'reserved')`).Scan(&busy); err != nil {
 		return err
 	}
@@ -149,8 +150,8 @@ func (store *Store) MarkAgentTurnStateInitialized(ctx context.Context, lease Age
 func (store *Store) CollectionState(ctx context.Context, participantID string) (execution.StateRef, error) {
 	var allowed bool
 	err := store.pool.QueryRow(ctx, `SELECT EXISTS (
-SELECT 1 FROM assignment_retention_targets t JOIN assignment_retention_generations g ON g.id = t.retention_generation_id
-WHERE t.assignment_id = $1 AND t.session_id IS NULL AND g.status = 'COLLECTING'
+SELECT 1 FROM participant_retention_targets t JOIN participant_retention_generations g ON g.id = t.retention_generation_id
+WHERE t.agent_participant_id = $1 AND t.session_id IS NULL AND g.status = 'COLLECTING'
 AND NOT EXISTS (SELECT 1 FROM agent_turns x JOIN agent_sessions s ON s.id = x.agent_session_id
  WHERE s.agent_participant_id = $1 AND (x.active OR x.recovery_started_at IS NOT NULL AND x.runtime_stopped_at IS NULL))
 AND NOT EXISTS (SELECT 1 FROM agent_sessions s WHERE s.agent_participant_id = $1 AND s.human_prompt_token IS NOT NULL)
@@ -160,7 +161,7 @@ AND NOT EXISTS (SELECT 1 FROM execution_reservations r
 		return execution.StateRef{}, err
 	}
 	if !allowed {
-		return execution.StateRef{}, ErrAssignmentCollectionFenceLost
+		return execution.StateRef{}, retention.Classified(ErrAssignmentCollectionFenceLost, retention.ErrCollectionFenceLost)
 	}
 	return readStateRef(ctx, store.pool, participantID, "")
 }
@@ -170,9 +171,9 @@ func (store *Store) ListProtectedStates(ctx context.Context) ([]execution.StateR
 a.runtime_profile_content_sha256, a.runtime_image_digest
 FROM retained_runtime_states r JOIN agent_participants a ON a.id = r.agent_participant_id
 CROSS JOIN execution_backend_binding b WHERE a.state_deleted_at IS NULL
-AND NOT EXISTS (SELECT 1 FROM assignment_retention_targets t
-JOIN assignment_retention_generations g ON g.id = t.retention_generation_id
-WHERE t.assignment_id = a.id AND t.session_id IS NULL AND g.status = 'COLLECTING')
+AND NOT EXISTS (SELECT 1 FROM participant_retention_targets t
+JOIN participant_retention_generations g ON g.id = t.retention_generation_id
+WHERE t.agent_participant_id = a.id AND t.session_id IS NULL AND g.status = 'COLLECTING')
 ORDER BY a.id`)
 	if err != nil {
 		return nil, err

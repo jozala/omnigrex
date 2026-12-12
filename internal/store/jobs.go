@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
 var (
@@ -18,8 +20,8 @@ var (
 	ErrJobLeaseLost = errors.New("job lease lost")
 	// ErrAgentTurnJobRequiresTurnFence prevents generic lease operations from bypassing turn fencing.
 	ErrAgentTurnJobRequiresTurnFence = errors.New("agent turn job requires agent turn fence")
-	// ErrWorkflowJobRequiresAcknowledgement prevents generic completion from bypassing workflow fences.
-	ErrWorkflowJobRequiresAcknowledgement = errors.New("workflow job requires fenced acknowledgement")
+	// ErrJobRequiresAcknowledgement prevents generic completion from bypassing a fenced acknowledgement.
+	ErrJobRequiresAcknowledgement = errors.New("job requires fenced acknowledgement")
 )
 
 const (
@@ -47,8 +49,6 @@ type JobSpec struct {
 	AvailableDelay     time.Duration
 	MaxAttempts        int
 	IdempotencyKey     string
-	WorkflowID         string
-	WorkflowAttemptID  string
 	AgentParticipantID string
 	AgentSessionID     string
 	AgentTurnID        string
@@ -82,6 +82,13 @@ type JobLease struct {
 
 // ClaimJobKind leases only jobs of one kind from a queue, without reclaiming or consuming other kinds.
 func (store *Store) ClaimJobKind(ctx context.Context, queue, kind, owner string, lease time.Duration) (*JobLease, error) {
+	return store.claimJobKind(ctx, queue, kind, owner, lease, "")
+}
+
+// claimJobKind claims like ClaimJobKind the next claimable job of kind that
+// is also ready: readiness, if not "", is an SQL condition on the jobs row,
+// so a job that is not ready is not claimed and spends no attempt.
+func (store *Store) claimJobKind(ctx context.Context, queue, kind, owner string, lease time.Duration, readiness string) (*JobLease, error) {
 	if strings.TrimSpace(kind) == "" {
 		return nil, errors.New("claim job: kind is empty")
 	}
@@ -115,7 +122,7 @@ WHERE queue = $1
   AND kind = $2
   AND status = 'AVAILABLE'
   AND available_at <= clock_timestamp()
-  AND attempt_count < max_attempts
+  AND attempt_count < max_attempts`+readinessCondition(readiness)+`
 ORDER BY priority DESC, available_at, id
 FOR UPDATE SKIP LOCKED
 LIMIT 1`, queue, kind).Scan(&jobID)
@@ -137,6 +144,14 @@ LIMIT 1`, queue, kind).Scan(&jobID)
 		return nil, fmt.Errorf("commit job claim: %w", err)
 	}
 	return claimed, nil
+}
+
+// readinessCondition is the claim's condition of a ready job, if any.
+func readinessCondition(readiness string) string {
+	if readiness == "" {
+		return ""
+	}
+	return "\n  AND (" + readiness + ")"
 }
 
 func leaseJobTx(ctx context.Context, tx pgx.Tx, jobID, owner, token string, lease time.Duration) (*JobLease, error) {
@@ -327,13 +342,18 @@ LIMIT $1`, limit, queue, kind)
 			if err != nil {
 				return 0, err
 			}
-			continued, _, err := continueIrreversibleJobAfterExhaustionTx(ctx, tx, expiredAction)
+			continued, err := continueIrreversibleJobAfterExhaustionTx(ctx, tx, expiredAction)
 			if err != nil {
 				return 0, err
 			}
 			if continued {
 				retryScheduled = true
 				retryDelay = irreversibleRetryDelay
+				if job.kind != CollectParticipantsJobKind {
+					// A Turn request's Job backs off (decision 0074); an
+					// authorized collection keeps its pace.
+					retryDelay = turnexecution.ExhaustedRetryDelay(job.attempt, irreversibleRetryDelay)
+				}
 			}
 		}
 		if _, err := tx.Exec(ctx, `
@@ -342,11 +362,6 @@ SET status = 'EXPIRED', finished_at = clock_timestamp(), retryable = $4, last_er
 WHERE job_id = $1 AND attempt_number = $2 AND lease_token = $3 AND status = 'LEASED'`,
 			job.id, job.attempt, job.token, retryScheduled); err != nil {
 			return 0, err
-		}
-		if !retryScheduled && isExhaustionAwareWorkflowAction(job.kind) {
-			if err := exhaustExpiredWorkflowActionTx(ctx, tx, expiredAction); err != nil {
-				return 0, err
-			}
 		}
 		if _, err := tx.Exec(ctx, `
 UPDATE jobs
@@ -390,13 +405,14 @@ FOR UPDATE`, lease.ID, lease.LeaseToken, lease.Attempt).Scan(&kind, &live)
 	if err != nil {
 		return fmt.Errorf("lock %s: %w", action, err)
 	}
-	// Result delivery is acknowledged only by its consumption, corroboration
-	// hand-off, or delivery failure acknowledgement, never by a generic one.
+	// Result delivery is acknowledged only by its consumption or delivery
+	// failure acknowledgement, and participant collection only by its
+	// fenced binding, never by a generic one.
 	if kind == RunAgentTurnJobKind || (isAgentTurnRecoveryJob(kind) || kind == ConsumeAgentTurnResultJobKind) && action != "heartbeat job" {
 		return ErrAgentTurnJobRequiresTurnFence
 	}
-	if action == "complete job" && isFencedWorkflowJob(kind) {
-		return ErrWorkflowJobRequiresAcknowledgement
+	if action == "complete job" && kind == CollectParticipantsJobKind {
+		return ErrJobRequiresAcknowledgement
 	}
 	if err := operation(tx); err != nil {
 		return fmt.Errorf("%s: %w", action, err)
@@ -409,8 +425,7 @@ FOR UPDATE`, lease.ID, lease.LeaseToken, lease.Attempt).Scan(&kind, &live)
 
 const jobSelect = `
 SELECT id::text, queue, kind, payload, priority, enqueue_delay_microseconds,
-       max_attempts, idempotency_key, COALESCE(workflow_id::text, ''),
-       COALESCE(workflow_attempt_id::text, ''), COALESCE(agent_participant_id::text, ''),
+       max_attempts, idempotency_key, COALESCE(agent_participant_id::text, ''),
        COALESCE(agent_session_id::text, ''), COALESCE(agent_turn_id::text, ''),
        COALESCE(execution_epoch, 0), status, available_at, attempt_count,
        COALESCE(lease_owner, ''), COALESCE(lease_token::text, ''), leased_at,
@@ -428,7 +443,7 @@ func scanJob(row rowScanner) (Job, error) {
 	var delayMicroseconds int64
 	err := row.Scan(
 		&job.ID, &job.Queue, &job.Kind, &payload, &job.Priority, &delayMicroseconds,
-		&job.MaxAttempts, &job.IdempotencyKey, &job.WorkflowID, &job.WorkflowAttemptID,
+		&job.MaxAttempts, &job.IdempotencyKey,
 		&job.AgentParticipantID, &job.AgentSessionID, &job.AgentTurnID, &job.ExecutionEpoch,
 		&job.Status, &job.AvailableAt, &job.AttemptCount, &job.LeaseOwner, &job.LeaseToken,
 		&job.LeasedAt, &job.LeaseExpiresAt, &job.HeartbeatAt, &job.CreatedAt, &job.UpdatedAt,
@@ -475,6 +490,131 @@ func nullableEpoch(value int64) any {
 func validatePositiveDuration(name string, value time.Duration) error {
 	if value < time.Microsecond || value > maximumJobDelay {
 		return fmt.Errorf("%s must be between one microsecond and %s", name, maximumJobDelay)
+	}
+	return nil
+}
+
+// irreversibleRetryDelay paces the retries of an irreversible job whose
+// final attempt's lease expired; a Turn request's Job doubles it with every
+// attempt (turnexecution.ExhaustedRetryDelay).
+const irreversibleRetryDelay = time.Second
+
+// continueIrreversibleJobAfterExhaustionTx keeps an exhausted irreversible
+// platform job retrying: stale-runtime stop, mutation reconciliation, and
+// result delivery of an unsettled recovery or pending result, and the
+// collection of an authorized generation. Abandoning any of them would lose
+// a barrier that only that job closes. The first exhaustion of a Turn
+// request's job records its exhaustion notice for the request's result
+// consumer, which reports it once (decision 0074). It reports whether the
+// job continues; the caller retries it after
+// turnexecution.ExhaustedRetryDelay.
+func continueIrreversibleJobAfterExhaustionTx(ctx context.Context, tx pgx.Tx, job Job) (bool, error) {
+	notice := turnexecution.ExhaustedJobKind("")
+	switch job.Kind {
+	case CollectParticipantsJobKind:
+		var collecting bool
+		if err := tx.QueryRow(ctx, `
+SELECT status = 'COLLECTING' FROM participant_retention_generations
+WHERE collection_job_id = $1 FOR UPDATE`, job.ID).Scan(&collecting); err != nil {
+			return false, fmt.Errorf("inspect exhausted participant collection: %w", err)
+		}
+		if !collecting {
+			return false, nil
+		}
+	case StopStaleRuntimeJobKind, ReconcileAgentTurnMutationsJobKind:
+		var unsettled, registered bool
+		if err := tx.QueryRow(ctx, `
+SELECT recovery_settled_at IS NULL,
+       CASE WHEN $3 = 'STOP_STALE_RUNTIME' THEN stop_runtime_job_id = $4
+            ELSE reconcile_mutations_job_id = $4 END
+FROM agent_turns
+WHERE id = $1 AND execution_epoch = $2 AND recovery_started_at IS NOT NULL
+FOR UPDATE`, job.AgentTurnID, job.ExecutionEpoch, job.Kind, job.ID).Scan(&unsettled, &registered); err != nil {
+			return false, fmt.Errorf("inspect exhausted Agent Turn recovery: %w", err)
+		}
+		if !unsettled {
+			return false, nil
+		}
+		if !registered {
+			return false, ErrAgentTurnRecoveryFenceLost
+		}
+		notice = turnexecution.ExhaustedRuntimeStop
+		if job.Kind == ReconcileAgentTurnMutationsJobKind {
+			notice = turnexecution.ExhaustedMutationReconciliation
+		}
+	case ConsumeAgentTurnResultJobKind:
+		pending, err := continueExhaustedAgentTurnResultDeliveryTx(ctx, tx, job)
+		if err != nil || !pending {
+			return false, err
+		}
+		notice = turnexecution.ExhaustedResultDelivery
+	default:
+		return false, nil
+	}
+	result, err := tx.Exec(ctx, `
+UPDATE jobs SET max_attempts = GREATEST(max_attempts, attempt_count + 1), updated_at = clock_timestamp()
+WHERE id = $1 AND status = 'LEASED' AND lease_token = $2 AND attempt_count = $3`,
+		job.ID, job.LeaseToken, job.AttemptCount)
+	if err != nil || result.RowsAffected() != 1 {
+		return false, ErrJobLeaseLost
+	}
+	if notice != "" {
+		if _, err := tx.Exec(ctx, `
+INSERT INTO agent_turn_job_exhaustions (job_id, kind, request_id, route)
+SELECT $1, $2, request.id, request.route FROM agent_turn_requests AS request WHERE request.agent_turn_id = $3
+ON CONFLICT (job_id) DO NOTHING`, job.ID, string(notice), job.AgentTurnID); err != nil {
+			return false, fmt.Errorf("record the exhaustion of job %s: %w", job.ID, err)
+		}
+	}
+	return true, nil
+}
+
+// failLeasedJobTx records a retryable failure of the caller's exact leased
+// attempt and makes the job available again after retryDelay. A lost lease is
+// ErrJobLeaseLost.
+func failLeasedJobTx(ctx context.Context, tx pgx.Tx, job Job, diagnostic string, retryDelay time.Duration) error {
+	attemptResult, err := tx.Exec(ctx, `
+UPDATE job_attempts
+SET status = 'FAILED', finished_at = clock_timestamp(), retryable = TRUE, last_error = $4
+WHERE job_id = $1 AND lease_token = $2 AND attempt_number = $3 AND status = 'LEASED'`,
+		job.ID, job.LeaseToken, job.AttemptCount, diagnostic)
+	if err != nil || attemptResult.RowsAffected() != 1 {
+		return ErrJobLeaseLost
+	}
+	jobResult, err := tx.Exec(ctx, `
+UPDATE jobs
+SET status = 'AVAILABLE', available_at = clock_timestamp() + $4 * interval '1 microsecond',
+    lease_owner = NULL, lease_token = NULL, leased_at = NULL, lease_expires_at = NULL,
+    heartbeat_at = NULL, updated_at = clock_timestamp(), completed_at = NULL,
+    result = NULL, last_error = $5
+WHERE id = $1 AND lease_token = $2 AND attempt_count = $3 AND status = 'LEASED'`,
+		job.ID, job.LeaseToken, job.AttemptCount, retryDelay.Microseconds(), diagnostic)
+	if err != nil || jobResult.RowsAffected() != 1 {
+		return ErrJobLeaseLost
+	}
+	return nil
+}
+
+// failLeasedJobTerminallyTx records a failure of the caller's exact leased
+// attempt that ends the job. A lost lease is ErrJobLeaseLost.
+func failLeasedJobTerminallyTx(ctx context.Context, tx pgx.Tx, job Job, diagnostic string, retryable bool) error {
+	attemptResult, err := tx.Exec(ctx, `
+UPDATE job_attempts
+SET status = 'FAILED', finished_at = clock_timestamp(), retryable = $4, last_error = $5
+WHERE job_id = $1 AND lease_token = $2 AND attempt_number = $3 AND status = 'LEASED'`,
+		job.ID, job.LeaseToken, job.AttemptCount, retryable, diagnostic)
+	if err != nil || attemptResult.RowsAffected() != 1 {
+		return ErrJobLeaseLost
+	}
+	jobResult, err := tx.Exec(ctx, `
+UPDATE jobs
+SET status = 'FAILED', lease_owner = NULL, lease_token = NULL, leased_at = NULL, lease_expires_at = NULL,
+    heartbeat_at = NULL, updated_at = clock_timestamp(), completed_at = clock_timestamp(),
+    result = NULL, last_error = $4
+WHERE id = $1 AND lease_token = $2 AND attempt_count = $3 AND status = 'LEASED'`,
+		job.ID, job.LeaseToken, job.AttemptCount, diagnostic)
+	if err != nil || jobResult.RowsAffected() != 1 {
+		return ErrJobLeaseLost
 	}
 	return nil
 }

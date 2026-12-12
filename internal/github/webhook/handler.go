@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/uuidtext"
 )
 
@@ -25,7 +24,7 @@ const maxConcurrentWebhookBodies = 8
 
 // DeliveryInbox is the durable insert boundary used by Handler.
 type DeliveryInbox interface {
-	InsertWebhookDelivery(context.Context, store.WebhookDelivery) (bool, error)
+	InsertWebhookDelivery(context.Context, Delivery) (bool, error)
 }
 
 // Handler authenticates GitHub webhooks and writes them to the durable inbox.
@@ -103,12 +102,16 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			http.Error(response, "invalid webhook Issue identity", http.StatusBadRequest)
 			return
 		}
-	} else if provisioningEvent(eventName) {
-		// Accept authenticated provisioning deliveries durably and let Normalize
-		// classify malformed payloads as terminal observable failures.
-		// Only the action (and repository identity when present) is extracted
-		// leniently here; strict validation happens during processing.
-		_ = json.Unmarshal(body, &envelope)
+	} else {
+		// Every other authenticated event is stored without validation. Its
+		// top-level action, such as check_run.completed, is recorded when the
+		// payload carries one, so consumers can select deliveries by event
+		// and action; any other payload is stored with an empty action.
+		var other struct {
+			Action string `json:"action"`
+		}
+		_ = json.Unmarshal(body, &other)
+		envelope.Action = other.Action
 	}
 
 	headers := make(map[string]string)
@@ -125,7 +128,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			headers[name] = value
 		}
 	}
-	delivery := store.WebhookDelivery{
+	delivery := Delivery{
 		DeliveryID:      deliveryID,
 		EventName:       eventName,
 		Action:          envelope.Action,
@@ -150,8 +153,11 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	response.WriteHeader(http.StatusAccepted)
 }
 
+// workflowEvent reports whether the coordinator consumes the event, so its
+// repository identity is validated and recorded: push included, which a
+// github_push trigger fires on (V5).
 func workflowEvent(eventName string) bool {
-	return eventName == "issue_comment" || eventName == "issues" || eventName == "pull_request" || eventName == "pull_request_review"
+	return eventName == "issue_comment" || eventName == "issues" || eventName == "pull_request" || eventName == "pull_request_review" || eventName == "push"
 }
 
 func validSignature(secret, body []byte, signature string) bool {

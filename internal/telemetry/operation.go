@@ -18,14 +18,17 @@ const Scope = "github.com/jozala/omnigrex/operations"
 type OperationName string
 
 const (
-	AgentTurnPrepare          OperationName = "agent_turn.prepare"
-	AgentTurnExecute          OperationName = "agent_turn.execute"
-	RuntimeProcessLaunch      OperationName = "runtime_process.launch"
-	AgentTurnReconcileOutcome OperationName = "agent_turn.reconcile_outcome"
-	MCPToolExecute            OperationName = "mcp.tool.execute"
-	WebhookProcess            OperationName = "webhook.process"
-	MutationRecover           OperationName = "mutation.recover"
-	RuntimeProcessCleanup     OperationName = "runtime_process.cleanup"
+	AgentTurnExecute      OperationName = "agent_turn.execute"
+	RuntimeProcessLaunch  OperationName = "runtime_process.launch"
+	MCPToolExecute        OperationName = "mcp.tool.execute"
+	WebhookProcess        OperationName = "webhook.process"
+	MutationRecover       OperationName = "mutation.recover"
+	RuntimeProcessCleanup OperationName = "runtime_process.cleanup"
+	// The configurable coordinator's operations, which it starts through
+	// its telemetry port (Coordinator).
+	CoordinatorSubmitTurn    OperationName = "coordinator.submit_turn"
+	CoordinatorConsumeResult OperationName = "coordinator.consume_result"
+	CoordinatorProcessEffect OperationName = "coordinator.process_effect"
 )
 
 type Outcome string
@@ -66,13 +69,6 @@ func StartOperation(ctx context.Context, name OperationName, attrs ...attribute.
 	op.ctx = ctx
 	slog.InfoContext(ctx, "operation started", op.logAttrs()...)
 	return ctx, op
-}
-
-// OperationIs allows a shared reconciliation boundary to join its caller-owned
-// attempt without creating duplicate spans for the same logical operation.
-func OperationIs(ctx context.Context, name OperationName) bool {
-	op, ok := ctx.Value(operationKey{}).(*Operation)
-	return ok && op.name == name
 }
 
 // SetOutcome accepts only code-defined categories, never external error text.
@@ -134,11 +130,7 @@ func (op *Operation) Finish(err *error) {
 	if op.category != "" {
 		attrs = append(attrs, "failure_category", op.category)
 	}
-	message := "operation finished"
-	if op.name == AgentTurnReconcileOutcome {
-		message = "Agent Turn outcome reconciled"
-	}
-	slog.InfoContext(op.ctx, message, attrs...)
+	slog.InfoContext(op.ctx, "operation finished", attrs...)
 	recordOperation(op.ctx, op.name, op.outcome, time.Since(op.started))
 	if op.name == MCPToolExecute {
 		for _, attr := range op.attrs {

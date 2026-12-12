@@ -5,34 +5,27 @@ package store_test
 import (
 	"context"
 	"fmt"
-	"net"
-	"net/url"
 	"os"
-	"os/exec"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jozala/omnigrex/internal/store/postgrestest"
 )
 
+// postgresFixture is one database on a PostgreSQL server; hostPort is the
+// server's host:port address.
 type postgresFixture struct{ hostPort, database, fixture string }
 
 func (postgres postgresFixture) databaseURL(withPassword bool) string {
-	user := url.User(postgresUser)
-	if withPassword {
-		user = url.UserPassword(postgresUser, postgresPassword)
-	}
-	return (&url.URL{Scheme: "postgres", User: user, Host: net.JoinHostPort("127.0.0.1", postgres.hostPort), Path: "/" + postgres.database, RawQuery: "sslmode=disable"}).String()
+	return postgrestest.URL(postgres.hostPort, postgres.database, withPassword)
 }
 
+// postgresServer is a postgrestest.Server with the fixture of its startup
+// database for timing records.
 type postgresServer struct {
 	postgresFixture
-	name  string
-	admin *pgxpool.Pool
+	*postgrestest.Server
 }
 
 var sharedPostgres struct {
@@ -84,7 +77,7 @@ func startPostgres(t *testing.T) postgresFixture {
 		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		finish := beginFixturePhase(t, fixture.fixture, "postgres_database_drop")
-		_, err := server.admin.Exec(cleanup, "DROP DATABASE IF EXISTS "+pgx.Identifier{fixture.database}.Sanitize()+" WITH (FORCE)")
+		err := server.DropDatabase(cleanup, fixture.database)
 		finish(err)
 		if err != nil {
 			t.Errorf("remove isolated PostgreSQL database: %v", err)
@@ -93,7 +86,7 @@ func startPostgres(t *testing.T) postgresFixture {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	finish := beginFixturePhase(t, fixture.fixture, "postgres_database_create")
-	_, err := server.admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{fixture.database}.Sanitize()+" TEMPLATE template0")
+	err := server.CreateDatabase(ctx, fixture.database)
 	finish(err)
 	if err != nil {
 		t.Fatalf("create isolated PostgreSQL database: %v", err)
@@ -122,7 +115,7 @@ func startIsolatedPostgres(t *testing.T) postgresFixture {
 
 func registerPostgresTiming(t *testing.T, fixture postgresFixture) {
 	t.Helper()
-	key := net.JoinHostPort("127.0.0.1", fixture.hostPort) + "\x00/" + fixture.database
+	key := fixture.hostPort + "\x00/" + fixture.database
 	fixtureTimingDatabases.Store(key, fixture.fixture)
 	t.Cleanup(func() { fixtureTimingDatabases.Delete(key) })
 }
@@ -132,92 +125,26 @@ func startPostgresServer(logger fixtureTimingLogger) (*postgresServer, error) {
 }
 
 func postgresContainerName() string {
-	return "omnigrex-postgres-test-" + uuid.NewString()
+	return postgrestest.ContainerName()
+}
+
+// fixturePhases records the fixture timing of each phase of fixture.
+func fixturePhases(logger fixtureTimingLogger, fixture string) postgrestest.Phases {
+	return func(phase string) func(error) { return beginFixturePhase(logger, fixture, phase) }
 }
 
 func startNamedPostgresServer(logger fixtureTimingLogger, name string) (*postgresServer, error) {
 	logger.Helper()
-	if _, err := exec.LookPath("docker"); err != nil {
+	fixture := fmt.Sprint(fixtureTimingSequence.Add(1))
+	started, err := postgrestest.StartServer(name, fixturePhases(logger, fixture))
+	if started == nil {
 		return nil, err
 	}
-	fixture := fmt.Sprint(fixtureTimingSequence.Add(1))
-	server := &postgresServer{
-		postgresFixture: postgresFixture{database: postgresDatabase, fixture: fixture},
-		name:            name,
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	args := []string{"run", "--detach", "--rm", "--name", server.name, "--user", "70:70", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"--tmpfs", "/var/lib/postgresql:rw,noexec,nosuid,nodev,size=256m,uid=70,gid=70,mode=0700",
-		"--tmpfs", "/var/run/postgresql:rw,noexec,nosuid,nodev,size=16m,uid=70,gid=70,mode=0750",
-		"--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m,uid=70,gid=70,mode=0700",
-		"--env", "POSTGRES_USER=" + postgresUser, "--env", "POSTGRES_PASSWORD=" + postgresPassword, "--env", "POSTGRES_DB=" + postgresDatabase,
-		"--publish", "127.0.0.1::5432", postgresImage,
-		// Reusing the process must not let WAL grow beyond the bounded fixture
-		// disk. Keep fsync and synchronous commits enabled, rather than hiding
-		// durability behavior to accelerate tests.
-		"postgres", "-c", "max_wal_size=64MB", "-c", "min_wal_size=32MB", "-c", "checkpoint_timeout=30s"}
-	finish := beginFixturePhase(logger, fixture, "postgres_start")
-	output, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
-	finish(err)
-	if err != nil {
-		return server, fmt.Errorf("start PostgreSQL: %w\n%s", err, output)
-	}
-	finish = beginFixturePhase(logger, fixture, "postgres_port")
-	output, err = exec.CommandContext(ctx, "docker", "port", server.name, "5432/tcp").CombinedOutput()
-	if err != nil {
-		finish(err)
-		return server, fmt.Errorf("PostgreSQL port: %w\n%s", err, output)
-	}
-	_, server.hostPort, err = net.SplitHostPort(strings.TrimSpace(string(output)))
-	finish(err)
-	if err != nil {
-		return server, err
-	}
-	configuration, err := pgxpool.ParseConfig(server.databaseURL(true))
-	if err != nil {
-		return server, err
-	}
-	configuration.MaxConns = 1
-	server.admin, err = pgxpool.NewWithConfig(ctx, configuration)
-	if err != nil {
-		return server, err
-	}
-	finish = beginFixturePhase(logger, fixture, "postgres_ready")
-	ready, cancelReady := context.WithTimeout(ctx, 30*time.Second)
-	defer cancelReady()
-	for {
-		ping, cancelPing := context.WithTimeout(ready, time.Second)
-		err = server.admin.Ping(ping)
-		cancelPing()
-		if err == nil {
-			finish(nil)
-			return server, nil
-		}
-		select {
-		case <-ready.Done():
-			finish(ready.Err())
-			return server, fmt.Errorf("PostgreSQL readiness: %w", ready.Err())
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
+	server := &postgresServer{postgresFixture: postgresFixture{hostPort: started.HostPort, database: postgrestest.Database, fixture: fixture}, Server: started}
+	return server, err
 }
 
 func (server *postgresServer) close(logger fixtureTimingLogger) error {
 	logger.Helper()
-	if server.admin != nil {
-		server.admin.Close()
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	finish := beginFixturePhase(logger, server.fixture, "postgres_remove")
-	output, err := exec.CommandContext(ctx, "docker", "rm", "--force", server.name).CombinedOutput()
-	if strings.Contains(strings.ToLower(string(output)), "no such container") {
-		err = nil
-	}
-	finish(err)
-	if err != nil {
-		return fmt.Errorf("remove PostgreSQL: %w\n%s", err, output)
-	}
-	return nil
+	return server.Server.Close(fixturePhases(logger, server.fixture))
 }

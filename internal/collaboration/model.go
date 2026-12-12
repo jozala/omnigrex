@@ -1,5 +1,5 @@
 // Package collaboration defines Work Item human interaction independently of its transport.
-// It records human implementation intent but never grants Session control or admits Agent Turns.
+// It records human input and clarification but never grants Session control or admits Agent Turns.
 package collaboration
 
 import (
@@ -57,8 +57,12 @@ type Round struct {
 	Questions           []Question           `json:"questions"`
 	Resolutions         []Resolution         `json:"resolutions,omitempty"`
 	SupersededBy        string               `json:"superseded_by,omitempty"`
-	Published           bool                 `json:"published"`
-	Source              *Source              `json:"source,omitempty"`
+	// Retired records that the round was asked in an earlier Attempt of
+	// the Work Item: it is never current or answerable again, and its
+	// question identities bind no later round (Retire).
+	Retired   bool    `json:"retired,omitempty"`
+	Published bool    `json:"published"`
+	Source    *Source `json:"source,omitempty"`
 }
 
 // HasResolutionEffect proves this operation's complete requested interpretation,
@@ -109,7 +113,20 @@ type Input struct {
 	// assignment from successful delivery when contents are omitted from the envelope.
 	DeliveredTo     string `json:"delivered_to,omitempty"`
 	DeliveryPending bool   `json:"delivery_pending,omitempty"`
+	// Retired records that the input was admitted for a round that retired
+	// before any Turn received it (Retire), or amends an input of a retired
+	// round (Accept): it is never delivered, so an answer to an earlier
+	// Attempt's question never reaches a Turn of a later Attempt.
+	Retired bool `json:"retired,omitempty"`
 }
+
+// Undelivered reports whether the input waits for delivery to the next Turn
+// of its Participant: no Turn received it, or its frozen Turn has not read
+// it yet, and it did not retire.
+func (in Input) Undelivered() bool {
+	return !in.Retired && (in.DeliveredTo == "" || in.DeliveryPending)
+}
+
 type Receipt struct {
 	// Attempt ownership is separate from the immutable artifact. Only a proven
 	// rejection releases that attempt; uncertainty never permits another POST.
@@ -124,6 +141,13 @@ type Receipt struct {
 type Preparation struct {
 	ParticipantID string `json:"participant_id"`
 	TurnID        string `json:"turn_id"`
+	// RequestID is the Turn request that the prepared Turn runs, when its
+	// preparation named one, so that an infrastructure retry of the request
+	// finds the batch delivered to the Turn (Prepare).
+	RequestID string `json:"request_id,omitempty"`
+	// Counts are the record counts of the Turn's projection, frozen when it
+	// was prepared; bounded retrieval never exceeds them.
+	Counts map[string]int `json:"counts,omitempty"`
 }
 
 type State struct {
@@ -133,32 +157,58 @@ type State struct {
 	InterpretationSequence     uint64                      `json:"interpretation_sequence,omitempty"`
 	Assessments                []Assessment                `json:"assessments,omitempty"`
 	References                 []Reference                 `json:"references,omitempty"`
-	Planning                   *PlanningState              `json:"planning,omitempty"`
 	Preparations               []Preparation               `json:"preparations,omitempty"`
 	Rounds                     []Round                     `json:"rounds"`
 	Inputs                     []Input                     `json:"inputs"`
 	Receipts                   []Receipt                   `json:"receipts"`
-	CurrentRound               string                      `json:"current_round,omitempty"`
-	Waiting                    bool                        `json:"waiting"`
 }
 type Command struct {
 	Kind   string
 	Target string
 	Body   string
 }
+
+// HumanInput is one human command submitted on a Work Item through any
+// channel: SourceSequence orders the inputs of one source, and Source
+// identifies the channel's record of the command, such as an Issue comment.
+type HumanInput struct {
+	SourceSequence uint64
+	WorkItemID     string
+	Command        Command
+	Actor          Actor
+	Source         Source
+	At             time.Time
+}
+
+// Admission is how the Work Item admits one human input. Active reports
+// whether it accepts input at all. ParticipantID is the Participant that a
+// steering message addresses; Route, when no Participant is known yet, holds
+// the input for the first Turn that prepares. An answer always addresses the
+// Participant that asked its round, and an amendment the Participant of the
+// input it amends.
+//
+// Refusal is the owner's reason that input for ParticipantID, or a steering
+// message without a Participant or Route, is not queued; such a steering
+// message without one is rejected with a general reason. Routed reports
+// that the owner names in ParticipantID the only Participant running now
+// (decision 0076): input for any other Participant is queued until that
+// agent next runs, and its receipt says so, and a refusal offers to answer
+// another agent's open question only when such an answer would be queued.
 type Admission struct {
-	// AllowUnusedWithdrawal permits only revocation during an eligible pre-start
-	// Human Handoff. It never admits requirements input or resumes automation.
-	AllowUnusedWithdrawal bool
 	// SourceSequence is a transport-provided immutable creation order within its Work Item channel.
 	SourceSequence uint64
 	Route          string
 	Active         bool
-	Authorized     bool
 	ParticipantID  string
-	Actor          Actor
-	Source         Source
-	At             time.Time
+	Refusal        string
+	Routed         bool
+	// RoundsRetired treats every existing round as retired (Round.Retired)
+	// while the Work Item's new Attempt has not retired its earlier
+	// Attempts' rounds yet: an answer to any of them is refused.
+	RoundsRetired bool
+	Actor         Actor
+	Source        Source
+	At            time.Time
 }
 
 var ErrInvalid = errors.New("invalid collaboration operation")
@@ -192,8 +242,14 @@ func (s *State) Request(id, participant, turn, head string, questions []Question
 			return Round{}, ErrInvalid
 		}
 		seen[q.ID] = true
-		// A stable question identity must never acquire materially different content.
+		// A stable question identity of the Participant must never acquire
+		// materially different content. Each Participant names its own
+		// questions, so another Participant's identity is no constraint,
+		// and neither is a retired round's.
 		for _, r := range s.Rounds {
+			if r.ParticipantID != participant || r.Retired {
+				continue
+			}
 			for _, old := range r.Questions {
 				if old.ID == q.ID && old.Body != q.Body {
 					return Round{}, &RequestValidationError{Code: "question_identity_content_changed", QuestionIndex: i + 1}
@@ -201,8 +257,9 @@ func (s *State) Request(id, participant, turn, head string, questions []Question
 			}
 		}
 	}
+	current := s.current(participant)
 	for _, previous := range s.Rounds {
-		if previous.ID == s.CurrentRound && previous.ParticipantID == participant {
+		if previous.ID == current {
 			for _, old := range previous.Questions {
 				resolution := latestResolution(previous, old.ID)
 				resolved := resolution != nil && s.resolutionCurrent(*resolution)
@@ -215,15 +272,15 @@ func (s *State) Request(id, participant, turn, head string, questions []Question
 	}
 	supersedesReference := ""
 	for _, prior := range s.Rounds {
-		if prior.ID == s.CurrentRound {
+		if prior.ID == current {
 			supersedesReference = prior.Reference
 		}
 	}
-	r := Round{SupersedesReference: supersedesReference, Reference: s.reference("R", id), ID: id, Supersedes: s.CurrentRound, Purpose: Clarification, ParticipantID: participant, TurnID: turn, HeadSHA: head, Questions: slices.Clone(questions)}
+	r := Round{SupersedesReference: supersedesReference, Reference: s.reference("R", id), ID: id, Supersedes: current, Purpose: Clarification, ParticipantID: participant, TurnID: turn, HeadSHA: head, Questions: slices.Clone(questions)}
 	// Carry only unchanged decisions owned by this Participant; changed question
 	// identities require new evidence. The source round retains its full history.
 	for _, previous := range s.Rounds {
-		if previous.ID != s.CurrentRound || previous.ParticipantID != participant {
+		if previous.ID != current {
 			continue
 		}
 		for _, q := range questions {
@@ -239,8 +296,22 @@ func (s *State) Request(id, participant, turn, head string, questions []Question
 	return r, nil
 }
 
-// Publish also supersedes the previous round, but preserves every old question,
-// response and resolution. Replies to an unconfirmed round can already be queued.
+// current returns the ID of the Participant's current round: its latest
+// published round, which no later round of the Participant superseded. Each
+// Participant has its own current round, so one Participant's round never
+// supersedes another's.
+func (s *State) current(participant string) string {
+	for i := len(s.Rounds) - 1; i >= 0; i-- {
+		if r := s.Rounds[i]; r.ParticipantID == participant && r.Published && r.SupersededBy == "" && !r.Retired {
+			return r.ID
+		}
+	}
+	return ""
+}
+
+// Publish also supersedes the Participant's previous round, but preserves every
+// old question, response and resolution. Replies to an unconfirmed round can
+// already be queued.
 func (s *State) Publish(id string, source Source) error {
 	for i := range s.Rounds {
 		r := &s.Rounds[i]
@@ -256,22 +327,22 @@ func (s *State) Publish(id string, source Source) error {
 			}
 			return ErrInvalid
 		}
-		if s.CurrentRound != "" {
+		if current := s.current(r.ParticipantID); current != "" {
 			for j := range s.Rounds {
-				if s.Rounds[j].ID == s.CurrentRound {
+				if s.Rounds[j].ID == current {
 					s.Rounds[j].SupersededBy = id
 				}
 			}
 		}
 		r.Published = true
 		r.Source = &source
-		s.CurrentRound = id
 		return nil
 	}
 	return ErrInvalid
 }
 
-// Accept validates authority, lifecycle and explicit target only. Free-form
+// Accept validates lifecycle and explicit target only: the intake admits
+// only input from an actor allowed to decide the Work Item (Q16). Free-form
 // content is not interpreted as agreement or as an answer to every question.
 func (s *State) Accept(id string, c Command, a Admission) Receipt {
 	for _, receipt := range s.Receipts {
@@ -285,14 +356,7 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 		s.Receipts = append(s.Receipts, receipt)
 		return receipt
 	}
-	if !a.Authorized {
-		return reject("Rejected: repository write, maintain or admin permission is required.")
-	}
-	if c.Kind == "withdraw-implementation" && s.Planning != nil && s.Planning.Implementation.FirstDeveloperTurnID != "" {
-		return reject("Implementation has already started. Withdrawal cannot stop it; close the original Work Item Issue to use the existing stopping mechanism.")
-	}
-	limitedWithdrawal := a.AllowUnusedWithdrawal && c.Kind == "withdraw-implementation" && s.Planning != nil && s.Planning.Implementation.FirstDeveloperTurnID == ""
-	if (!a.Active && !limitedWithdrawal) || a.ParticipantID == "" && a.Route == "" {
+	if !a.Active {
 		return reject("Rejected: this Work Item is not accepting input; resolve Human Handoff or lifecycle state explicitly before retrying.")
 	}
 	if id == "" || a.Actor.ID == "" || a.Source.ID == "" || a.Source.Channel == "" || a.At.IsZero() {
@@ -305,39 +369,15 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 	}
 	roundID := ""
 	target := ""
+	retired := false
+	participant := a.ParticipantID
 	switch c.Kind {
 	case "answer":
 		target = s.target("R", c.Target)
 	case "amend":
 		target = s.target("A", c.Target)
-	case "confirm-plan", "implement", "withdraw-implementation":
-		target = s.target("P", c.Target)
 	}
 	switch c.Kind {
-	case "implement", "withdraw-implementation":
-		if strings.TrimSpace(c.Body) != "" {
-			return reject("Authorization commands must stand alone with no additional prose. Submit changes using `/omnigrex steer` or `/omnigrex amend A7`, then authorize the resulting exact pair with `/omnigrex implement P2`.")
-		}
-		if feedback := s.implementationTarget(target, a.ParticipantID); feedback != "" {
-			return reject(feedback)
-		}
-		if s.implementationBeforeLatestAction(a) {
-			if c.Kind == "withdraw-implementation" {
-				return reject("This withdrawal predates a newer implementation decision and cannot revoke newer consent. Submit a fresh exact withdrawal if you intend to revoke the current unused authority.")
-			}
-			return reject("This implementation request predates withdrawal or a newer implementation decision and cannot restore authority. Submit a fresh stand-alone `/omnigrex implement " + c.Target + "` for the still-current valid pair.")
-		}
-		s.Planning.Implementation.Actions = append(s.Planning.Implementation.Actions, ImplementationAction{ID: id, RevisionID: target, Kind: c.Kind, Actor: a.Actor, Source: a.Source, AcceptedAt: a.At, SourceSequence: a.SourceSequence})
-		if c.Kind == "withdraw-implementation" {
-			receipt.ResponseID = id
-			receipt.Feedback = fmt.Sprintf("Unused implementation authorization for %s withdrawn. Pair confirmation and the open Work Item are unchanged. A fresh `/omnigrex implement %s` can authorize this still-valid pair again.", c.Target, c.Target)
-			s.Receipts = append(s.Receipts, receipt)
-			return receipt
-		}
-	case "confirm-plan":
-		if feedback := s.planningConfirmationTarget(target, a.ParticipantID); feedback != "" {
-			return reject(feedback)
-		}
 	case "answer":
 		var found *Round
 		for i := range s.Rounds {
@@ -347,18 +387,21 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 			}
 		}
 		if found == nil {
-			return reject("Which question round? Use its short reference, for example `/omnigrex answer R3`.")
+			return reject("Which question round? Reply with `/omnigrex answer` and the short reference that its questions show, such as R3.")
 		}
 		if found.PublicationFailed {
 			return reject("Rejected: this question publication failed; use the current published round after the agent retries.")
 		}
-		if found.SupersededBy != "" || found.Published && s.CurrentRound != found.ID {
+		if found.SupersededBy != "" {
 			return reject("That round has been replaced. Please use the short reference in the latest questions.")
 		}
-		if found.ParticipantID != a.ParticipantID {
-			return reject("Rejected: the addressed round belongs to an obsolete Stage; use /omnigrex steer for current work.")
+		if found.Retired || a.RoundsRetired {
+			// The round's Attempt ended with its Issue's closure, and an
+			// answer to a closed Attempt is ignored silently (Q12): it is
+			// not admitted and gets no receipt.
+			return Receipt{}
 		}
-		roundID = found.ID
+		roundID, participant = found.ID, found.ParticipantID
 	case "amend":
 		var found *Input
 		for i := range s.Inputs {
@@ -370,37 +413,78 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 		if found == nil {
 			return reject("Which earlier input? Use its short reference, for example `/omnigrex amend A7`, or `/omnigrex steer` to explain the change.")
 		}
-		if found.ParticipantID != a.ParticipantID {
-			return reject("Rejected: response belongs to an obsolete Stage; use /omnigrex steer for current work.")
-		}
-		roundID = found.RoundID
+		roundID, participant = found.RoundID, found.ParticipantID
+		// An amendment of an input whose round retired with an earlier
+		// Attempt is admitted retired with it, so it never reaches a Turn
+		// of a later Attempt (V7 r4 Q4).
+		retired = roundID != "" && (a.RoundsRetired || slices.ContainsFunc(s.Rounds, func(round Round) bool { return round.ID == roundID && round.Retired }))
 	case "steer":
 		if c.Target != "" {
 			return reject("Rejected: /omnigrex steer does not take a target.")
 		}
+		if participant == "" && a.Route == "" && a.Refusal == "" {
+			return reject("Not queued: no agent is working on this Work Item right now, so no agent would read this. Please send it again once work resumes.")
+		}
 	default:
-		return reject("Please include a short target: `/omnigrex answer R3`, `/omnigrex amend A7`, or `/omnigrex confirm-plan P2`. To change direction, use `/omnigrex steer`.")
+		return reject("Please include a short target: `/omnigrex answer R3` or `/omnigrex amend A7`. To change direction, use `/omnigrex steer`.")
 	}
-	if strings.TrimSpace(c.Body) == "" && !exactConfirmation(c.Kind) {
+	if a.Refusal != "" && participant == a.ParticipantID {
+		if a.Routed && !a.RoundsRetired && s.answerableElsewhere(a.ParticipantID) {
+			return reject(a.Refusal + " You can still answer another agent's open question with the short reference that its questions show.")
+		}
+		return reject(a.Refusal)
+	}
+	if strings.TrimSpace(c.Body) == "" {
 		return reject("Please add nonempty content after the command.")
 	}
-	input := Input{Reference: s.reference("A", id), Target: target, ID: id, Kind: c.Kind, RoundID: roundID, Body: c.Body, Actor: a.Actor, Source: a.Source, AcceptedAt: a.At, ParticipantID: a.ParticipantID, Route: a.Route}
+	input := Input{Reference: s.reference("A", id), Target: target, ID: id, Kind: c.Kind, RoundID: roundID, Body: c.Body, Actor: a.Actor, Source: a.Source, AcceptedAt: a.At, ParticipantID: participant, Route: a.Route, Retired: retired}
 	if c.Kind == "amend" {
 		input.Amends = target
 	}
 	s.Inputs = append(s.Inputs, input)
 	receipt.ResponseID = id
 	receipt.Feedback = fmt.Sprintf("Thanks, queued as %s for the agent to consider.", input.Reference)
-	if c.Kind == "implement" {
-		receipt.Feedback = fmt.Sprintf("Implementation request received for %s (%s). Queued for Planner validity and repository-relevance checks; receipt does not mean development started. No second approval is required if validation succeeds.", c.Target, input.Reference)
+	if a.Routed && participant != a.ParticipantID {
+		receipt.Feedback = fmt.Sprintf("Thanks, queued as %s for the agent it addresses, which is not running now; it is delivered when that agent next runs on this Work Item.", input.Reference)
 	}
 	s.Receipts = append(s.Receipts, receipt)
 	return receipt
 }
 
+// answerableElsewhere reports whether a published round of a Participant
+// other than running is current, so an answer to it would be queued.
+func (s *State) answerableElsewhere(running string) bool {
+	return slices.ContainsFunc(s.Rounds, func(round Round) bool {
+		return round.ParticipantID != running && round.Published && !round.PublicationFailed && round.SupersededBy == "" && !round.Retired
+	})
+}
+
+// Retire retires every round of the collaboration when the Work Item starts
+// a new Attempt after an earlier one ended: the earlier Attempt's questions
+// end with it, so no round of it is current or answerable any more, and a
+// Participant of the new Attempt asks afresh, with question identities of
+// its own. The input admitted for a round, an answer or an amendment of
+// one, that no Turn received yet retires with it, so it never reaches a
+// Turn of the new Attempt (V7 r3 P6). The rounds and inputs keep their
+// history. It reports whether it retired any round or input.
+func (s *State) Retire() bool {
+	retired := false
+	for index := range s.Rounds {
+		if !s.Rounds[index].Retired {
+			s.Rounds[index].Retired, retired = true, true
+		}
+	}
+	for index := range s.Inputs {
+		if input := &s.Inputs[index]; input.RoundID != "" && input.Undelivered() {
+			input.Retired, retired = true, true
+		}
+	}
+	return retired
+}
+
 func (s *State) Pending(participant string) bool {
 	for _, input := range s.Inputs {
-		if input.ParticipantID == participant && (input.DeliveredTo == "" || input.DeliveryPending) {
+		if input.ParticipantID == participant && input.Undelivered() {
 			return true
 		}
 	}
@@ -409,7 +493,15 @@ func (s *State) Pending(participant string) bool {
 
 // Prepare freezes all pending input at the next Turn boundary. Replays for the
 // same Turn return the same batch; input arriving later is left for another Turn.
-func (s *State) Prepare(participant, turn string) []Input {
+//
+// lineage names the Turn request that the Turn runs, followed by the requests
+// it retries along its RetryOf chain, nearest first. The batch of an
+// infrastructure retry also holds the whole batch delivered to the Turns of
+// the requests it retries, which ended before they could act on it: the
+// answers that continued a wait, a routed steering message, and input
+// admitted between a continuation and its Turn's first preparation (V7 r4
+// Q1). A retired input is never delivered.
+func (s *State) Prepare(participant, turn string, lineage ...string) []Input {
 	var batch []Input
 	for _, input := range s.Inputs {
 		if input.DeliveredTo == turn {
@@ -421,16 +513,34 @@ func (s *State) Prepare(participant, turn string) []Input {
 			return batch
 		}
 	}
-	s.Preparations = append(s.Preparations, Preparation{ParticipantID: participant, TurnID: turn})
+	preparation := Preparation{ParticipantID: participant, TurnID: turn}
+	var retried []string
+	if len(lineage) != 0 {
+		preparation.RequestID = lineage[0]
+		retried = s.preparedTurns(participant, lineage[1:])
+	}
+	s.Preparations = append(s.Preparations, preparation)
 	for i := range s.Inputs {
 		input := &s.Inputs[i]
-		if input.ParticipantID == participant && (input.DeliveredTo == "" || input.DeliveryPending) {
+		if input.ParticipantID == participant && (input.Undelivered() || !input.Retired && slices.Contains(retried, input.DeliveredTo)) {
 			input.DeliveredTo = turn
 			input.DeliveryPending = false
 			batch = append(batch, *input)
 		}
 	}
 	return batch
+}
+
+// preparedTurns returns the Turns of the Participant prepared for any of the
+// requests.
+func (s *State) preparedTurns(participant string, requests []string) []string {
+	var turns []string
+	for _, prepared := range s.Preparations {
+		if prepared.ParticipantID == participant && prepared.RequestID != "" && slices.Contains(requests, prepared.RequestID) {
+			turns = append(turns, prepared.TurnID)
+		}
+	}
+	return turns
 }
 
 // Resolve is an explicit agent interpretation backed by delivered response
@@ -470,7 +580,7 @@ func (s *State) Resolve(roundID, turn string, resolutions []Resolution) error {
 			// cannot bypass a renewed current decision's amendment requirement.
 			if r.SupersededBy != "" {
 				for _, current := range s.Rounds {
-					if current.ID == s.CurrentRound && current.ParticipantID == r.ParticipantID && slices.ContainsFunc(current.Questions, func(q Question) bool { return q.ID == resolution.QuestionID }) && !s.canRevise(latestResolution(current, resolution.QuestionID), resolution) {
+					if current.ID == s.current(r.ParticipantID) && slices.ContainsFunc(current.Questions, func(q Question) bool { return q.ID == resolution.QuestionID }) && !s.canRevise(latestResolution(current, resolution.QuestionID), resolution) {
 						return &ResolutionValidationError{Code: "current_change_requires_correction", ResolutionIndex: resolutionIndex + 1}
 					}
 				}
@@ -515,7 +625,7 @@ func (s *State) Resolve(roundID, turn string, resolutions []Resolution) error {
 			if r.SupersededBy != "" {
 				for j := range s.Rounds {
 					current := &s.Rounds[j]
-					if current.ID == s.CurrentRound && current.ParticipantID == r.ParticipantID && slices.ContainsFunc(current.Questions, func(q Question) bool { return q.ID == resolution.QuestionID }) {
+					if current.ID == s.current(r.ParticipantID) && slices.ContainsFunc(current.Questions, func(q Question) bool { return q.ID == resolution.QuestionID }) {
 						current.Resolutions = append(current.Resolutions, resolution)
 					}
 				}
@@ -537,29 +647,6 @@ func (s *State) canRevise(old *Resolution, next Resolution) bool {
 	return slices.ContainsFunc(next.ResponseIDs, func(id string) bool {
 		return slices.ContainsFunc(old.ResponseIDs, func(prior string) bool { return s.isAmendmentOfEvidence(id, prior) || s.explicitlyCorrects(id, prior) })
 	})
-}
-
-// Unresolved fences completion without interpreting natural-language answers.
-func (s *State) Unresolved(participant string) bool {
-	// Follow explicit interpretation order, not round recency: an agent may
-	// reconcile a historical decision after it has left the current frontier.
-	effective := s.effectiveResolutions(participant)
-	for _, r := range effective {
-		if !s.resolutionCurrent(r) {
-			return true
-		}
-	}
-
-	for _, round := range s.Rounds {
-		if round.ID == s.CurrentRound && round.ParticipantID == participant {
-			for _, question := range round.Questions {
-				if resolution := latestResolution(round, question.ID); resolution == nil || !s.resolutionCurrent(*resolution) {
-					return true
-				}
-			}
-		}
-	}
-	return false
 }
 
 // FailPublication records a proven absent effect, never an uncertain delivery.

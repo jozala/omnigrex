@@ -1,0 +1,8 @@
+Work on Stage development of Workflow x for Issue #1 of acme/widgets.
+
+Inputs:
+- Issue #1 "Add a greeting", opened by alice, with the body "Add a file with a friendly greeting for new contributors.".
+  It has no comments by Users.
+
+When the Stage is done, call complete_stage with one of these outcomes:
+- published (change_proposal_published)

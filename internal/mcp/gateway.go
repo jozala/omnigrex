@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -744,12 +745,16 @@ func (gateway *Gateway) callTool(response http.ResponseWriter, request *http.Req
 		writeRPCError(response, rpc.ID, -32602, "invalid tool call")
 		return
 	}
-	if ValidateArguments(params.Arguments, tool.InputSchema) != nil {
+	arguments := params.Arguments
+	if withoutNUL, err := argumentsWithoutNUL(arguments); err == nil {
+		arguments = withoutNUL
+	}
+	if ValidateArguments(arguments, tool.InputSchema) != nil {
 		gateway.logRequestRejected(request, tool.Name, "argument_validation", "invalid_arguments")
 		writeRPCError(response, rpc.ID, -32602, "invalid tool arguments")
 		return
 	}
-	canonicalArguments, err := CanonicalJSON(params.Arguments)
+	canonicalArguments, err := CanonicalJSON(arguments)
 	if err != nil {
 		gateway.logRequestRejected(request, tool.Name, "argument_validation", "invalid_json")
 		writeRPCError(response, rpc.ID, -32602, "invalid tool arguments")
@@ -919,13 +924,33 @@ func (gateway *Gateway) callMutation(response http.ResponseWriter, request *http
 		if err != nil {
 			observeToolError(operationContext, err)
 			finishCall(true)
-			writeToolError(response, id, "mutation planning failed")
+			writeToolError(response, id, callRejectionMessage(err, "mutation planning failed"))
 			return
 		}
 	}
 	mutation := MutationRequest{
 		OperationID: operationID, ToolName: invocation.Name, Arguments: append(json.RawMessage(nil), invocation.Arguments...),
 		Metadata: invocation.Mutation,
+	}
+	if admitter, ok := capability.(MutationAdmitter); ok {
+		found := false
+		if finder, ok := registration.ledger.(MutationFinder); ok {
+			_, found, err = finder.FindMutation(operationContext, mutation)
+			if err != nil {
+				observeToolError(operationContext, err)
+				finishCall(true)
+				writeToolError(response, id, "mutation was not admitted")
+				return
+			}
+		}
+		if !found {
+			if err := admitter.AdmitMutation(operationContext, cloneInvocation(invocation)); err != nil {
+				observeToolError(operationContext, err)
+				finishCall(true)
+				writeToolError(response, id, callRejectionMessage(err, "mutation was not admitted"))
+				return
+			}
+		}
 	}
 	reservation, err := registration.ledger.ReserveMutation(operationContext, mutation)
 	if err != nil {
@@ -974,14 +999,17 @@ func (gateway *Gateway) callMutation(response http.ResponseWriter, request *http
 				return
 			}
 		}
-		if len(reservation.Result) == 0 || !json.Valid(reservation.Result) {
+		// The recorded result is returned in the canonical form in which
+		// the first call returned it, whatever form the ledger stores.
+		cached, err := CanonicalJSON(reservation.Result)
+		if len(reservation.Result) == 0 || err != nil {
 			finishCall(true)
 			writeToolError(response, id, "cached mutation result is unavailable")
 			return
 		}
-		toolSucceeded(operationContext, invocation.Name)
+		toolSucceeded(operationContext)
 		finishCall(true)
-		writeToolResult(response, id, reservation.Result)
+		writeToolResult(response, id, cached)
 		return
 	case MutationFailed:
 		if reservation.Provenance != current {
@@ -1023,7 +1051,7 @@ func (gateway *Gateway) callMutation(response http.ResponseWriter, request *http
 		defer finishOperation()
 		completed := gateway.executeMutation(operationContext, registration.ledger, capability, reservation, invocation)
 		if completed.message == "" {
-			toolSucceeded(operationContext, invocation.Name)
+			toolSucceeded(operationContext)
 		}
 		// Publish telemetry before signalling drain completion, so provider
 		// shutdown cannot race the last admitted operation's span/metrics.
@@ -1252,6 +1280,43 @@ func CanonicalJSON(raw json.RawMessage) (json.RawMessage, error) {
 		return nil, errors.New("invalid JSON")
 	}
 	return json.Marshal(value)
+}
+
+// argumentsWithoutNUL returns tool call arguments without the NUL character
+// in any of their string values. The gateway removes it once, before it
+// validates, reserves, and executes a call, so the ledger records exactly the
+// request the tool executes on every store, PostgreSQL included, whose jsonb
+// cannot hold NUL; no tool takes NUL as meaningful text. Member names stay
+// as written, which the input schemas check.
+func argumentsWithoutNUL(raw json.RawMessage) (json.RawMessage, error) {
+	if !bytes.Contains(raw, []byte(`\u0000`)) {
+		return raw, nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil || decoder.Decode(&struct{}{}) != io.EOF {
+		return nil, errors.New("invalid JSON")
+	}
+	return json.Marshal(stringsWithoutNUL(value))
+}
+
+// stringsWithoutNUL returns a decoded JSON value without the NUL characters
+// of its string values.
+func stringsWithoutNUL(value any) any {
+	switch typed := value.(type) {
+	case string:
+		return strings.ReplaceAll(typed, "\x00", "")
+	case []any:
+		for index, item := range typed {
+			typed[index] = stringsWithoutNUL(item)
+		}
+	case map[string]any:
+		for name, item := range typed {
+			typed[name] = stringsWithoutNUL(item)
+		}
+	}
+	return value
 }
 
 func writeToolResult(response http.ResponseWriter, id json.RawMessage, result json.RawMessage) {

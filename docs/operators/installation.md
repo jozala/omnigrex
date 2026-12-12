@@ -151,8 +151,9 @@ curl --fail http://127.0.0.1:8080/readyz
 Run repository doctor for every managed repository and require every line to report `PASS` with exit status 0.
 Use the Developer App's Advanced page to inspect or redeliver a real webhook and require HTTP `202 Accepted`.
 Doctor cannot prove that GitHub's remote secret, public DNS, TLS, firewall, and proxy work together.
-Wait for the trigger label and complete the [repository readiness handoff](../repository-owners/connect-a-repository.md#confirm-readiness).
-Only then ask a user to add `omnigrex:run` to a small Work Item.
+Complete the [repository readiness handoff](../repository-owners/connect-a-repository.md#confirm-readiness).
+Users then start a Work Item by adding the binding label of a Workflow Definition on the default branch; see [Your first Work Item](../users/first-work-item.md).
+To move a legacy installation to this release, follow [Cut over to Omnigrex 2.0](omnigrex-2-cutover.md) instead.
 
 ## HTTPS ingress
 

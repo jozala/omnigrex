@@ -34,26 +34,26 @@ For example, `stage=transport, cause=network, http_status=null` establishes no H
 A genuinely unobserved local/SDK cause remains unknown rather than being inferred from error prose.
 Native summary requests emit their own bounded request observation even though they do not produce conversational assistant messages.
 A generic `Omnigrex compaction_failed` lifecycle marker is not the only evidence: search the same Turn for `provider_request_failed` and its attempt UUID.
-For native summary failures, `runtime.provider_failure.category` survives into the settlement diagnostic and Human Handoff text, while the lifecycle failure class remains `provider_failure`.
+For native summary failures, `runtime.provider_failure.category` survives into the Turn's technical result diagnostic, while the lifecycle failure class remains `provider_failure`.
 For example, a failed summary can report `provider_failure: model request failed (category=subscription_temporary stage=provider_http cause=http http_status=502 ...)`, not a runtime admission rejection.
 Observed quota/auth/configuration categories on summary requests do not by themselves reroute settlement into a prerequisite failure or change retries.
-An admitted aborted outcome with observed `cause=timeout` retains that cause in settlement and Human Handoff diagnostics; its interrupted status and existing retry policy are unchanged.
+An admitted aborted outcome with observed `cause=timeout` retains that cause in the Turn's technical result diagnostic; its interrupted status is unchanged.
 Other providers currently retain unknown observations through the shared boundary; do not infer subscription evidence for them.
 
 For JSON orchestrator logs collected into a file:
 
 ```sh
-jq 'select(.agent_turn_id == "TURN-ID" and (.kind == "provider_request_failed" or .kind == "prompt_settled")) | {workflow_id, agent_turn_id, execution_epoch, retry_of_turn_id, failure_class, runtime, trace_id}' orchestrator.jsonl
-jq 'select(.workflow_id == "WORKFLOW-ID" and .msg == "Agent Turn infrastructure retry decision") | {agent_turn_id, retry_of_turn_id, retry_budget_used, retry_budget_limit, reason}' orchestrator.jsonl
+jq 'select(.agent_turn_id == "TURN-ID" and (.kind == "provider_request_failed" or .kind == "prompt_settled")) | {agent_turn_id, execution_epoch, failure_class, runtime, trace_id}' orchestrator.jsonl
 ```
 
 In Grafana/Loki, select your existing orchestrator stream and filter parsed fields, for example `{service_name="omnigrex"} | json | agent_turn_id="TURN-ID"` (adapt the stream label to your collector).
 Do not make Turn IDs, attempt UUIDs, fingerprints, or other correlation values stream/metric labels.
-Start with the Turn reference in the Human Handoff, then search `retry_of_turn_id` to find the interruption or failure that consumed the automatic retry budget.
-`Agent Turn infrastructure retry decision` records the used/limit budget after a committed live settlement and its fixed decision reason.
-Retry-exhaustion Human Handoffs also include used/limit and both Turn references; recovery-owned interruptions may have no provider request observation, so follow their Turn and recovery logs instead of expecting a provider ID.
-This diagnostic change does not increase retry limits, automatically resume a Workflow, or clear subscription blocks.
-Use the existing [authentication recovery procedure](provider-authentication.md#recover-access) for credential problems and explicitly resume only after resolving the underlying issue.
+Recovery-owned interruptions may have no provider request observation, so follow their Turn and recovery logs instead of expecting a provider ID.
+A Turn that fails for an infrastructure cause is retried in the same Stage activation up to `OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT` times, 1 by default and at most 10, before its Work Item moves to Human Handoff with cause `TURN_FAILED`; a retry uses no Stage activation budget.
+Each retry logs the [coordinator warning](../observability/application.md) that names the retried Turn request, and its new Turn request records the one it retries, so the retried Turn's admitted mutations stay one operation lineage.
+A retry receives again all the human input that the Turns it retries received, such as the answers that continued a wait or a steering message.
+Set the limit to 0 to hand off at the first infrastructure failure; prompt failures, subscription quota, authentication, and configuration failures, prerequisite conflicts, and exhausted step budgets are never retried.
+Use the existing [authentication recovery procedure](provider-authentication.md#recover-access) for credential problems.
 
 Raw response bodies, arbitrary exception text/stacks, prompts, completions, tool payloads, credentials, cookie/authorization headers, and URLs/query strings are never part of this schema.
 Do not enable unrestricted SDK/HTTP debug logging or reproduce a paid request merely to obtain basic failure evidence.
@@ -109,9 +109,8 @@ Instrumentation covers webhook/MCP HTTP requests and outbound GitHub calls with 
 Health/readiness HTTP requests and Docker readiness/image-availability probes suppress tracing; operational Docker requests retain it.
 Request bodies, tool arguments, and prompts are not trace attributes.
 
-Claimed preparation, execution, webhook processing, mutation recovery, cleanup, outcome reconciliation, and admitted MCP tools use fixed operation names.
-Launch and reconciliation normally nest under execution, and clients inherit the calling context.
-Deferred corroboration creates another reconciliation attempt.
+Claimed execution, webhook processing, mutation recovery, cleanup, and admitted MCP tools use fixed operation names.
+Launch normally nests under execution, and clients inherit the calling context.
 Admitted MCP mutations can outlive HTTP disconnection, and a tool error can occur despite HTTP 200.
 Expected blocked outcomes differ from infrastructure failures.
 
@@ -199,6 +198,10 @@ These records do not stop Workflows, change Agent Turn outcomes, or automaticall
 ## Dashboards and alerts
 
 Use the [application observability contract](../observability/application.md) for instrument names, queue eligibility, semantics, series budget, dashboard/alert requirements, and pending live verification.
+The configurable coordinator exports `omnigrex.coordinator.attempts`, the latest Attempt of each Work Item by state, and `omnigrex.coordinator.handoffs`, its Human Handoffs by cause and Role.
+Watch the `HUMAN_HANDOFF` Attempts and the Human Handoff rate for work that waits for a human; the warning `a Work Item moved to Human Handoff; no Stage runs until a human resumes it` names the Work Item, which no metric attribute does.
+The `coordinator_results` and `coordinator_effects` pending categories show the coordinator's backlog of Turn results and effects.
+A dashboard or alert built on the legacy coordinator's series needs the replacements of the [legacy series mapping](../observability/application.md#legacy-coordinator-series).
 Its application series target is bounded; inspect actual backend translation and metadata before accepting a deployment.
 Configure log/trace navigation, no-data behavior, thresholds, and notifications in the deployment's own records.
 Application instrumentation tests do not establish successful live collector delivery or alert behavior.
@@ -207,7 +210,7 @@ Application instrumentation tests do not establish successful live collector del
 
 Use the correlated per-Turn observations and settlement outcome described in the [step-budget contract](../reference/agent-step-budgets.md#per-turn-diagnostics).
 Summary-only entry is pressure, not a failure verdict.
-Use the [step-budget instruments](../observability/application.md#agent-turn-step-budget-metrics) to compare effective ceilings, complete usage distributions, summary pressure, and settled incomplete-work handoffs.
+Use the [step-budget instruments](../observability/application.md#agent-turn-step-budget-metrics) to compare effective ceilings, complete usage distributions, and summary pressure.
 Keep partial/unknown usage separate and distinguish infrastructure endings from ordinary early completion.
 Delivery is best-effort live telemetry, not a historical usage ledger.
 
@@ -215,7 +218,7 @@ Delivery is best-effort live telemetry, not a historical usage ledger.
 
 Use the [extended application contract](../observability/application.md#prompt-tool-and-storage-observations) for prompt-call boundaries, safe provenance, fixed tool layers, units, storage distributions, and the revised 2050-series target.
 `caller_return` prompt samples do not confirm that guest execution stopped; `agent_turn.execute` still includes launch and finalization.
-Search correlated execution/launch completion logs for original Profile source identity, composed-guidance fingerprint, exact Runtime Profile/image, and configured versus effective model fields; do not promote these to stream/metric labels.
+Search correlated execution/launch completion logs for original Profile source identity, exact Runtime Profile/image, and configured versus effective model fields; do not promote these to stream/metric labels.
 
 Mounted-tree samples run in the existing background cache monitor cadence, including idle retained Participants, using configured orchestrator-visible workspace, runtime-state and mise roots on both supported backends.
 No environment is created and no permission repair or cleanup is performed for collection.

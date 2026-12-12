@@ -44,7 +44,7 @@ func checkedInputsPreparation(t *testing.T, transport net.Conn, inputs turnlaunc
 // grant is narrower than the Role's default tool set, and its instructions and
 // step budget are delivered verbatim rather than recomposed or recomputed.
 func TestTurnAdapterDeliversCheckedInputsAndRegisteredGrantVerbatim(t *testing.T) {
-	grant := []string{"get_issue", "report_blocked"}
+	grant := []string{"get_issue", "submit_review"}
 	budget, err := stepbudget.Parse("3")
 	if err != nil {
 		t.Fatal(err)

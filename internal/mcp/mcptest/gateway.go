@@ -15,45 +15,131 @@ import (
 
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
-	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
+// Turn is the fenced execution of one fixture Agent Turn.
+type Turn struct {
+	ID                 string
+	AgentParticipantID string
+	AgentSessionID     string
+	ExecutionEpoch     int64
+	// ChangeProposalID and ExpectedHeadSHA pin the Turn to a Change Proposal head.
+	ChangeProposalID string
+	ExpectedHeadSHA  string
+	CreatedAt        time.Time
+}
+
+// Key is the execution identity of turn.
+func (turn Turn) Key() execution.Key {
+	return execution.Key{AssignmentID: turn.AgentParticipantID, AgentSessionID: turn.AgentSessionID, AgentTurnID: turn.ID, ExecutionEpoch: turn.ExecutionEpoch}
+}
+
+// Scope is the registration of one fixture Turn: its fenced execution, the
+// opaque owner correlation, its Role and Agent Profile, its GitHub resources,
+// and its explicit grant.
+type Scope struct {
+	Turn       Turn
+	WorkflowID string
+	Role       role.ID
+	// AgentProfileName and Model identify the Turn's Agent Profile.
+	AgentProfileName     string
+	Model                string
+	Repository           mcpgithub.RepositoryScope
+	Issue                mcpgithub.IssueScope
+	PullRequest          *mcpgithub.PullRequestScope
+	Branch               string
+	BranchExists         bool
+	RecoveredPublication bool
+	DefaultBranch        string
+	HeadSHA              string
+	AllowedTools         []string
+	ExpiresAt            time.Time
+}
+
 // ValidScope is a registrable Developer token scope at now.
-func ValidScope(now time.Time) legacyworkflow.Scope {
-	return legacyworkflow.Scope{
-		Lease: store.AgentTurnLease{
-			AgentTurn: store.AgentTurn{
-				AgentTurnSpec: store.AgentTurnSpec{AgentSessionID: "session-1", AgentProfileConfig: json.RawMessage(`{"role":"DEVELOPER","name":"implementation-specialist"}`)},
-				ID:            "turn-1", AgentParticipantID: "assignment-1", ExecutionEpoch: 4, CreatedAt: now,
-			},
-			JobLease: store.JobLease{Job: store.Job{JobSpec: store.JobSpec{WorkflowID: "workflow-1", AgentSessionID: "session-1", AgentTurnID: "turn-1", AgentParticipantID: "assignment-1", ExecutionEpoch: 4}}},
-			OwnerID:  "worker-1", OwnerToken: "lease-secret", LeaseExpiresAt: now.Add(time.Hour),
-		},
-		WorkflowID:    "workflow-1",
-		Role:          workflow.RoleDeveloper,
-		Repository:    mcpgithub.RepositoryScope{ID: 9123, Owner: "acme", Name: "widgets"},
-		Issue:         mcpgithub.IssueScope{ID: 456, Number: 12},
-		Branch:        "omnigrex/issue-12",
-		DefaultBranch: "main",
-		HeadSHA:       HeadSHA,
-		AllowedTools:  BuiltinRoleGrant(workflow.RoleDeveloper),
-		ExpiresAt:     now.Add(30 * time.Minute),
+func ValidScope(now time.Time) Scope {
+	return Scope{
+		Turn:             Turn{ID: "turn-1", AgentParticipantID: "assignment-1", AgentSessionID: "session-1", ExecutionEpoch: 4, CreatedAt: now},
+		WorkflowID:       "workflow-1",
+		Role:             role.Developer,
+		AgentProfileName: "implementation-specialist",
+		Repository:       mcpgithub.RepositoryScope{ID: 9123, Owner: "acme", Name: "widgets"},
+		Issue:            mcpgithub.IssueScope{ID: 456, Number: 12},
+		Branch:           "omnigrex/issue-12",
+		DefaultBranch:    "main",
+		HeadSHA:          HeadSHA,
+		AllowedTools:     BuiltinRoleGrant(role.Developer),
+		ExpiresAt:        now.Add(30 * time.Minute),
 	}
 }
 
-// BuiltinRoleGrant is the explicit grant of every tool in the built-in Role
-// Policy, matching the legacy launcher grant for gateways configured with
-// the built-in Role Policy Catalog.
-func BuiltinRoleGrant(roleID workflow.Role) []string {
-	policy, ok := role.BuiltinPolicyCatalog().Lookup(roleID)
+// GrantScope is a registrable token scope of roleID at now.
+func GrantScope(now time.Time, roleID role.ID) Scope {
+	scope := ValidScope(now)
+	scope.Role = roleID
+	switch roleID {
+	case role.Planner:
+		scope.AgentProfileName = "planning-specialist"
+	case role.Reviewer:
+		scope.AgentProfileName = "review-specialist"
+		scope.Turn.ChangeProposalID = "proposal-1"
+		scope.Turn.ExpectedHeadSHA = scope.HeadSHA
+		scope.PullRequest = &mcpgithub.PullRequestScope{ID: 654, Number: 23}
+	}
+	return scope
+}
+
+// Policies is the Role Policy of the gateway fixtures, which serve the tool
+// set of Capabilities: the built-in Role Policy with the clarification group
+// for every Role, and without complete_stage, which only the configurable
+// coordinator's Turn ports serve and its own tests cover. The built-in Role
+// Policy grants the clarification group to the Developer and the Reviewer
+// only.
+func Policies() role.PolicyCatalog {
+	builtin := role.BuiltinPolicyCatalog()
+	policies := make([]role.Policy, 0, len(builtin.Roles()))
+	for _, id := range builtin.Roles() {
+		policy, _ := builtin.Lookup(id)
+		tools := slices.DeleteFunc(slices.Clone(policy.MCPTools), func(tool string) bool {
+			return tool == "complete_stage" || slices.Contains(clarificationTools(), tool)
+		})
+		policy.MCPTools = append(clarificationTools(), tools...)
+		policies = append(policies, policy)
+	}
+	catalog, err := role.NewPolicyCatalog(builtin.Roles(), policies)
+	if err != nil {
+		panic(fmt.Sprintf("gateway fixture Role Policy: %v", err))
+	}
+	return catalog
+}
+
+// clarificationTools are the tools of the clarification group.
+func clarificationTools() []string {
+	return []string{mcp.ToolGetCollaborationRecord, mcp.ToolRequestClarification, mcp.ToolAssessHumanInput, mcp.ToolResolveClarification}
+}
+
+// BuiltinRoleGrant is the explicit grant of every tool that the gateway
+// fixtures' Role Policy (Policies) grants roleID.
+func BuiltinRoleGrant(roleID role.ID) []string {
+	policy, ok := Policies().Lookup(roleID)
 	if !ok {
 		panic(fmt.Sprintf("built-in Role Policy %s missing", roleID))
 	}
 	return slices.Clone(policy.MCPTools)
+}
+
+// ProductionRoleGrant is the explicit grant of every tool that the built-in
+// Role Policy grants roleID in production, which these fixtures serve:
+// without complete_stage, which only the configurable coordinator's Turn
+// ports serve.
+func ProductionRoleGrant(roleID role.ID) []string {
+	policy, ok := role.BuiltinPolicyCatalog().Lookup(roleID)
+	if !ok {
+		panic(fmt.Sprintf("built-in Role Policy %s missing", roleID))
+	}
+	return slices.DeleteFunc(slices.Clone(policy.MCPTools), func(tool string) bool { return tool == "complete_stage" })
 }
 
 // RPCRequest is an authenticated MCP request of registration.
@@ -69,10 +155,10 @@ func RPCRequest(t *testing.T, registration mcp.Registration, protocolVersion, bo
 	return request
 }
 
-// NewTestGateway composes a legacy gateway over durable and backend at a fixed time.
-func NewTestGateway(t *testing.T, now time.Time, durable *LegacyStore, backend any) *LegacyGateway {
+// NewTestGateway composes a gateway over durable and backend at a fixed time.
+func NewTestGateway(t *testing.T, now time.Time, durable TurnStore, backend any) *Gateway {
 	t.Helper()
-	gateway, err := NewLegacyGateway(LegacyConfig{
+	gateway, err := NewGateway(Config{
 		EndpointURL: "https://gateway.internal/mcp",
 		Store:       durable, Backend: backend,
 		Now:    func() time.Time { return now },
@@ -85,7 +171,7 @@ func NewTestGateway(t *testing.T, now time.Time, durable *LegacyStore, backend a
 }
 
 // Initialize completes the MCP initialization handshake of registration.
-func Initialize(t *testing.T, gateway *LegacyGateway, registration mcp.Registration) {
+func Initialize(t *testing.T, gateway *Gateway, registration mcp.Registration) {
 	t.Helper()
 	response := httptest.NewRecorder()
 	gateway.ServeHTTP(response, RPCRequest(t, registration, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"omnigrex-pi","version":"1.0.4"}}}`))
@@ -99,20 +185,47 @@ func Initialize(t *testing.T, gateway *LegacyGateway, registration mcp.Registrat
 	}
 }
 
-// LegacyStore is an in-memory legacy Agent Turn Store with injectable failures.
-type LegacyStore struct {
+// ListToolNames lists the tools advertised to registration.
+func ListToolNames(t *testing.T, gateway *Gateway, registration mcp.Registration) []string {
+	t.Helper()
+	response := httptest.NewRecorder()
+	gateway.ServeHTTP(response, RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`))
+	if response.Code != http.StatusOK {
+		t.Fatalf("tools/list status = %d, body = %s", response.Code, response.Body.String())
+	}
+	var payload struct {
+		Result struct {
+			Tools []struct {
+				Name string `json:"name"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode tools/list: %v", err)
+	}
+	names := make([]string, len(payload.Result.Tools))
+	for index, tool := range payload.Result.Tools {
+		names[index] = tool.Name
+	}
+	return names
+}
+
+// Store is an in-memory Turn ledger store with injectable failures. Its
+// fence fails with whatever ValidateErr holds, so a test loses Turn
+// authority by setting an error that wraps execution.ErrAuthorityLost.
+type Store struct {
 	Mutex              sync.Mutex
 	Validations        int
-	ValidationLeases   []store.AgentTurnLease
+	ValidationTurns    []Turn
 	ValidateErr        error
 	PublicationErr     error
-	Mutations          map[string]store.MutationReservation
+	Mutations          map[string]mcpgithub.PublicationRecord
 	Reserved           int
 	Started            int
 	Completed          int
 	Failed             int
 	Unknown            int
-	Specs              []store.MutationSpec
+	Specs              []mcp.MutationRequest
 	CompletionObserved chan struct{}
 	StartErr           error
 	ReserveErr         error
@@ -123,18 +236,7 @@ type LegacyStore struct {
 	UnknownObserved    chan MutationContextObservation
 	ReserveStarted     chan struct{}
 	ReleaseReserve     chan struct{}
-	Reads              []store.ReadInvocation
-}
-
-func (fake *LegacyStore) RecordReadInvocation(_ context.Context, lease store.AgentTurnLease, read store.ReadInvocation) (store.ReadInvocationRecord, error) {
-	fake.Mutex.Lock()
-	defer fake.Mutex.Unlock()
-	fake.Reads = append(fake.Reads, read)
-	return store.ReadInvocationRecord{AgentTurnID: lease.ID, ExecutionEpoch: lease.ExecutionEpoch, ToolName: read.ToolName}, nil
-}
-
-func (fake *LegacyStore) ListAgentTurnPublicationReads(_ context.Context, _ store.AgentTurnLease, _ bool) ([]store.MutationReservation, error) {
-	return nil, errors.Join(fake.ValidateErr, fake.PublicationErr)
+	Reads              []mcp.ReadEvidence
 }
 
 // MutationContextObservation is the context in which a mutation was marked unknown.
@@ -144,58 +246,50 @@ type MutationContextObservation struct {
 	HasDeadline bool
 }
 
-func (fake *LegacyStore) ValidateTurnFence(_ context.Context, lease store.AgentTurnLease) error {
+func (fake *Store) RecordRead(_ context.Context, _ Turn, read mcp.ReadEvidence) error {
+	fake.Mutex.Lock()
+	defer fake.Mutex.Unlock()
+	fake.Reads = append(fake.Reads, read)
+	return nil
+}
+
+func (fake *Store) ListPublicationReads(context.Context, Turn, bool) ([]mcpgithub.PublicationRecord, error) {
+	return nil, errors.Join(fake.ValidateErr, fake.PublicationErr)
+}
+
+func (fake *Store) ValidateTurnFence(_ context.Context, turn Turn) error {
 	fake.Mutex.Lock()
 	defer fake.Mutex.Unlock()
 	fake.Validations++
-	fake.ValidationLeases = append(fake.ValidationLeases, lease)
+	fake.ValidationTurns = append(fake.ValidationTurns, turn)
 	return fake.ValidateErr
 }
 
-// AgentTurnAuthority binds a fence that validates through the fake and
-// classifies fence loss exactly as the store's Agent Turn fence does.
-func (fake *LegacyStore) AgentTurnAuthority(lease store.AgentTurnLease) (execution.AuthorityFence, error) {
-	return legacyTurnFence{store: fake, lease: lease}, nil
-}
-
-type legacyTurnFence struct {
-	store *LegacyStore
-	lease store.AgentTurnLease
-}
-
-func (fence legacyTurnFence) Authority() execution.TurnAuthority {
-	return execution.TurnAuthority{Key: fence.lease.ExecutionKey(), ControlRevision: fence.lease.ControlRevision}
-}
-
-func (fence legacyTurnFence) Validate(ctx context.Context) error {
-	return store.AuthorityError(fence.store.ValidateTurnFence(ctx, fence.lease))
-}
-
-func (fake *LegacyStore) ValidationCount() int {
+func (fake *Store) ValidationCount() int {
 	fake.Mutex.Lock()
 	defer fake.Mutex.Unlock()
 	return fake.Validations
 }
 
-func (fake *LegacyStore) ValidationLeasesSnapshot() []store.AgentTurnLease {
+func (fake *Store) ValidationTurnsSnapshot() []Turn {
 	fake.Mutex.Lock()
 	defer fake.Mutex.Unlock()
-	return append([]store.AgentTurnLease(nil), fake.ValidationLeases...)
+	return append([]Turn(nil), fake.ValidationTurns...)
 }
 
-func (fake *LegacyStore) SetValidateError(err error) {
+func (fake *Store) SetValidateError(err error) {
 	fake.Mutex.Lock()
 	defer fake.Mutex.Unlock()
 	fake.ValidateErr = err
 }
 
-func (fake *LegacyStore) SetFailError(err error) {
+func (fake *Store) SetFailError(err error) {
 	fake.Mutex.Lock()
 	defer fake.Mutex.Unlock()
 	fake.FailErr = err
 }
 
-func (fake *LegacyStore) ReserveMutation(_ context.Context, lease store.AgentTurnLease, spec store.MutationSpec) (store.MutationReservation, error) {
+func (fake *Store) ReserveMutation(_ context.Context, turn Turn, request mcp.MutationRequest) (mcpgithub.PublicationRecord, error) {
 	if fake.ReserveStarted != nil {
 		close(fake.ReserveStarted)
 		<-fake.ReleaseReserve
@@ -203,76 +297,78 @@ func (fake *LegacyStore) ReserveMutation(_ context.Context, lease store.AgentTur
 	fake.Mutex.Lock()
 	defer fake.Mutex.Unlock()
 	fake.Reserved++
-	fake.Specs = append(fake.Specs, spec)
+	fake.Specs = append(fake.Specs, request)
 	if fake.Mutations == nil {
-		fake.Mutations = make(map[string]store.MutationReservation)
+		fake.Mutations = make(map[string]mcpgithub.PublicationRecord)
 	}
-	key := spec.ToolName + "\x00" + spec.OperationID
+	key := request.ToolName + "\x00" + request.OperationID
 	if existing, ok := fake.Mutations[key]; ok {
 		return existing, nil
 	}
-	reservation := store.MutationReservation{
-		ID: MutationID(len(fake.Mutations) + 1), AgentTurnID: lease.ID, ExecutionEpoch: lease.ExecutionEpoch,
-		OperationID: spec.OperationID, ToolName: spec.ToolName, Request: spec.Request, State: store.MutationReserved,
-		HistoryPublication: spec.ToolName == mcp.ToolPublishChanges,
+	record := mcpgithub.PublicationRecord{
+		MutationReservation: mcp.MutationReservation{
+			ID: MutationID(len(fake.Mutations) + 1), Provenance: mcp.MutationProvenance{AgentTurnID: turn.ID, ExecutionEpoch: turn.ExecutionEpoch},
+			OperationID: request.OperationID, ToolName: request.ToolName, Arguments: request.Arguments, Metadata: request.Metadata, State: mcp.MutationReserved,
+		},
+		HistoryPublication: request.ToolName == mcp.ToolPublishChanges,
 	}
-	fake.Mutations[key] = reservation
-	return reservation, fake.ReserveErr
+	fake.Mutations[key] = record
+	return record, fake.ReserveErr
 }
 
-func (*LegacyStore) AcknowledgeMutationReplay(context.Context, store.AgentTurnLease, string, store.MutationSpec) error {
+func (*Store) AcknowledgeMutationReplay(context.Context, Turn, string, mcp.MutationRequest) error {
 	return nil
 }
 
-func (fake *LegacyStore) MutationSpecs() []store.MutationSpec {
+func (fake *Store) MutationSpecs() []mcp.MutationRequest {
 	fake.Mutex.Lock()
 	defer fake.Mutex.Unlock()
-	return append([]store.MutationSpec(nil), fake.Specs...)
+	return append([]mcp.MutationRequest(nil), fake.Specs...)
 }
 
-func (fake *LegacyStore) StartMutation(_ context.Context, _ store.AgentTurnLease, mutationID string) (store.MutationReservation, error) {
+func (fake *Store) StartMutation(_ context.Context, _ Turn, mutationID string) error {
 	fake.Mutex.Lock()
 	defer fake.Mutex.Unlock()
 	if fake.StartErr != nil {
-		return store.MutationReservation{}, fake.StartErr
+		return fake.StartErr
 	}
-	for operationID, mutation := range fake.Mutations {
+	for key, mutation := range fake.Mutations {
 		if mutation.ID == mutationID {
 			fake.Started++
-			mutation.State = store.MutationInFlight
-			fake.Mutations[operationID] = mutation
-			return mutation, nil
+			mutation.State = mcp.MutationInFlight
+			fake.Mutations[key] = mutation
+			return nil
 		}
 	}
-	return store.MutationReservation{}, errors.New("mutation not found")
+	return errors.New("mutation not found")
 }
 
-func (fake *LegacyStore) RecordProposedPublicationTip(_ context.Context, _ store.AgentTurnLease, mutationID, tip string) error {
+func (fake *Store) RecordProposedPublicationTip(_ context.Context, _ Turn, mutationID, tip string) error {
 	fake.Mutex.Lock()
 	defer fake.Mutex.Unlock()
-	for operationID, mutation := range fake.Mutations {
-		if mutation.ID == mutationID && mutation.State == store.MutationInFlight && mutation.ProposedSHA == "" {
+	for key, mutation := range fake.Mutations {
+		if mutation.ID == mutationID && mutation.State == mcp.MutationInFlight && mutation.ProposedSHA == "" {
 			mutation.ProposedSHA = tip
-			fake.Mutations[operationID] = mutation
+			fake.Mutations[key] = mutation
 			return nil
 		}
 	}
 	return errors.New("proposed publication tip cannot be recorded")
 }
 
-func (fake *LegacyStore) CompleteMutation(_ context.Context, _ store.AgentTurnLease, mutationID string, result json.RawMessage) error {
+func (fake *Store) CompleteMutation(_ context.Context, _ Turn, mutationID string, result json.RawMessage) error {
 	fake.Mutex.Lock()
 	defer fake.Mutex.Unlock()
 	if fake.CompleteErr != nil {
 		fake.Completed++
 		return fake.CompleteErr
 	}
-	for operationID, mutation := range fake.Mutations {
+	for key, mutation := range fake.Mutations {
 		if mutation.ID == mutationID {
 			fake.Completed++
-			mutation.State = store.MutationSucceeded
+			mutation.State = mcp.MutationSucceeded
 			mutation.Result = append(json.RawMessage(nil), result...)
-			fake.Mutations[operationID] = mutation
+			fake.Mutations[key] = mutation
 			if fake.CompletionObserved != nil {
 				fake.CompletionObserved <- struct{}{}
 			}
@@ -282,7 +378,7 @@ func (fake *LegacyStore) CompleteMutation(_ context.Context, _ store.AgentTurnLe
 	return errors.New("mutation not found")
 }
 
-func (fake *LegacyStore) FailMutation(_ context.Context, _ store.AgentTurnLease, mutationID string, cause error) error {
+func (fake *Store) FailMutation(_ context.Context, _ Turn, mutationID string, cause error) error {
 	fake.Mutex.Lock()
 	defer fake.Mutex.Unlock()
 	fake.Failed++
@@ -290,26 +386,24 @@ func (fake *LegacyStore) FailMutation(_ context.Context, _ store.AgentTurnLease,
 	if fake.FailErr != nil {
 		return fake.FailErr
 	}
-	if err := fake.SetMutationState(mutationID, store.MutationFailed); err != nil {
-		return err
-	}
-	for operationID, mutation := range fake.Mutations {
+	for key, mutation := range fake.Mutations {
 		if mutation.ID == mutationID {
+			mutation.State = mcp.MutationFailed
 			mutation.LastError = fake.Failure
-			fake.Mutations[operationID] = mutation
-			break
+			fake.Mutations[key] = mutation
+			return nil
 		}
 	}
-	return nil
+	return errors.New("mutation not found")
 }
 
-func (fake *LegacyStore) FailureReason() string {
+func (fake *Store) FailureReason() string {
 	fake.Mutex.Lock()
 	defer fake.Mutex.Unlock()
 	return fake.Failure
 }
 
-func (fake *LegacyStore) MarkMutationUnknown(ctx context.Context, _ store.AgentTurnLease, mutationID string, _ error) error {
+func (fake *Store) MarkMutationUnknown(ctx context.Context, _ Turn, mutationID string, _ error) error {
 	if fake.UnknownObserved != nil {
 		_, hasDeadline := ctx.Deadline()
 		fake.UnknownObserved <- MutationContextObservation{
@@ -322,10 +416,10 @@ func (fake *LegacyStore) MarkMutationUnknown(ctx context.Context, _ store.AgentT
 	if fake.UnknownErr != nil {
 		return fake.UnknownErr
 	}
-	return fake.SetMutationState(mutationID, store.MutationUnknown)
+	return fake.setMutationState(mutationID, mcp.MutationUnknown)
 }
 
-func (fake *LegacyStore) MutationState(operationID string) store.MutationState {
+func (fake *Store) MutationState(operationID string) mcp.MutationState {
 	fake.Mutex.Lock()
 	defer fake.Mutex.Unlock()
 	for _, mutation := range fake.Mutations {
@@ -336,18 +430,18 @@ func (fake *LegacyStore) MutationState(operationID string) store.MutationState {
 	return ""
 }
 
-func (fake *LegacyStore) SetMutationState(mutationID string, state store.MutationState) error {
-	for operationID, mutation := range fake.Mutations {
+func (fake *Store) setMutationState(mutationID string, state mcp.MutationState) error {
+	for key, mutation := range fake.Mutations {
 		if mutation.ID == mutationID {
 			mutation.State = state
-			fake.Mutations[operationID] = mutation
+			fake.Mutations[key] = mutation
 			return nil
 		}
 	}
 	return errors.New("mutation not found")
 }
 
-func (fake *LegacyStore) MutationCounts() (int, int, int, int, int) {
+func (fake *Store) MutationCounts() (int, int, int, int, int) {
 	fake.Mutex.Lock()
 	defer fake.Mutex.Unlock()
 	return fake.Reserved, fake.Started, fake.Completed, fake.Failed, fake.Unknown
@@ -398,45 +492,4 @@ func (backend *RecordingBackend) SingleCall(t *testing.T) mcp.Invocation {
 		t.Fatalf("backend calls = %#v, want one", backend.Calls)
 	}
 	return backend.Calls[0]
-}
-
-// GrantScope is a registrable token scope of roleID at now.
-func GrantScope(now time.Time, roleID workflow.Role) legacyworkflow.Scope {
-	scope := ValidScope(now)
-	scope.Role = roleID
-	switch roleID {
-	case workflow.RolePlanner:
-		scope.Lease.AgentProfileConfig = json.RawMessage(`{"role":"PLANNER","name":"planning-specialist"}`)
-	case workflow.RoleReviewer:
-		scope.Lease.AgentProfileConfig = json.RawMessage(`{"role":"REVIEWER","name":"review-specialist"}`)
-		scope.Lease.ChangeProposalID = "proposal-1"
-		scope.Lease.ExpectedHeadSHA = scope.HeadSHA
-		scope.PullRequest = &mcpgithub.PullRequestScope{ID: 654, Number: 23}
-	}
-	return scope
-}
-
-// ListToolNames lists the tools advertised to registration.
-func ListToolNames(t *testing.T, gateway *LegacyGateway, registration mcp.Registration) []string {
-	t.Helper()
-	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`))
-	if response.Code != http.StatusOK {
-		t.Fatalf("tools/list status = %d, body = %s", response.Code, response.Body.String())
-	}
-	var payload struct {
-		Result struct {
-			Tools []struct {
-				Name string `json:"name"`
-			} `json:"tools"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
-		t.Fatalf("decode tools/list: %v", err)
-	}
-	names := make([]string, len(payload.Result.Tools))
-	for index, tool := range payload.Result.Tools {
-		names[index] = tool.Name
-	}
-	return names
 }

@@ -50,6 +50,8 @@ type Label struct {
 type User struct {
 	ID    int64  `json:"id"`
 	Login string `json:"login"`
+	// Type is the account type, such as User or Bot.
+	Type string `json:"type"`
 }
 
 type Issue struct {
@@ -85,6 +87,10 @@ type PullRequestBranch struct {
 	} `json:"repo,omitempty"`
 }
 
+// PullRequest is a Pull Request as GitHub returns it. Merged reports
+// whether it was merged: the list endpoint returns the pull-request-simple
+// shape, which has no merged field, only merged_at, so a decoded merged_at
+// sets it too (UnmarshalJSON).
 type PullRequest struct {
 	ID             int64             `json:"id"`
 	NodeID         string            `json:"node_id"`
@@ -98,8 +104,23 @@ type PullRequest struct {
 	Base           PullRequestBranch `json:"base"`
 	Draft          bool              `json:"draft"`
 	Merged         bool              `json:"merged"`
+	MergedAt       *time.Time        `json:"merged_at,omitempty"`
 	Mergeable      *bool             `json:"mergeable,omitempty"`
 	MergeCommitSHA *string           `json:"merge_commit_sha,omitempty"`
+}
+
+// UnmarshalJSON decodes a Pull Request of either shape that GitHub returns,
+// the full one and the pull-request-simple one of the list endpoint, so
+// that Merged holds for a Pull Request merged_at reports merged.
+func (pullRequest *PullRequest) UnmarshalJSON(data []byte) error {
+	// plain has no UnmarshalJSON, and decoding into the Pull Request
+	// itself keeps the fields the data omits, as json.Unmarshal does.
+	type plain PullRequest
+	if err := json.Unmarshal(data, (*plain)(pullRequest)); err != nil {
+		return err
+	}
+	pullRequest.Merged = pullRequest.Merged || pullRequest.MergedAt != nil
+	return nil
 }
 
 type PullRequestFileStatus string
@@ -265,7 +286,10 @@ type APIClient struct {
 }
 
 type AuthenticatedApp struct {
-	ID          int64                   `json:"id"`
+	ID int64 `json:"id"`
+	// Slug names the App's bot user, whose login is the slug with the
+	// suffix [bot].
+	Slug        string                  `json:"slug"`
 	Events      []string                `json:"events"`
 	Permissions InstallationPermissions `json:"permissions"`
 }
@@ -555,6 +579,57 @@ func (client *APIClient) ListPullRequestReviews(ctx context.Context, installatio
 			return fmt.Errorf("%w: duplicate Pull Request review id", ErrInvalidAPIResponse)
 		}
 		seen[review.ID] = struct{}{}
+		return nil
+	})
+}
+
+// GetPullRequestReview reads the review reviewID of a Pull Request.
+func (client *APIClient) GetPullRequestReview(ctx context.Context, installationToken, owner, repository string, pullRequestNumber int, reviewID int64) (Review, error) {
+	if err := validateRepository(owner, repository); err != nil {
+		return Review{}, err
+	}
+	if pullRequestNumber <= 0 {
+		return Review{}, &ConfigurationError{Cause: ErrInvalidPullRequestNumber}
+	}
+	if reviewID <= 0 {
+		return Review{}, &ConfigurationError{Cause: ErrInvalidReview}
+	}
+	expectedPath := fmt.Sprintf("/repos/%s/%s/pulls/%d", url.PathEscape(owner), url.PathEscape(repository), pullRequestNumber)
+	path := fmt.Sprintf("%s/reviews/%d", expectedPath, reviewID)
+	var review Review
+	if err := client.doJSON(ctx, http.MethodGet, path, installationToken, nil, &review); err != nil {
+		return Review{}, err
+	}
+	if review.ID != reviewID || review.NodeID == "" || !validReviewState(review.State) || review.State != "PENDING" && review.SubmittedAt.IsZero() || !validResponseURL(review.HTMLURL) || !resourcePathMatches(review.PullRequestURL, expectedPath) || review.CommitID != "" && !validCommitSHA(review.CommitID) {
+		return Review{}, fmt.Errorf("%w: Pull Request review response is incomplete or does not match request", ErrInvalidAPIResponse)
+	}
+	return review, nil
+}
+
+// ListPullRequestReviewComments lists the inline comments of the review
+// reviewID of a Pull Request, in the order GitHub returns them.
+func (client *APIClient) ListPullRequestReviewComments(ctx context.Context, installationToken, owner, repository string, pullRequestNumber int, reviewID int64) ([]ReviewComment, error) {
+	if err := validateRepository(owner, repository); err != nil {
+		return nil, err
+	}
+	if pullRequestNumber <= 0 {
+		return nil, &ConfigurationError{Cause: ErrInvalidPullRequestNumber}
+	}
+	if reviewID <= 0 {
+		return nil, &ConfigurationError{Cause: ErrInvalidReview}
+	}
+	expectedPath := fmt.Sprintf("/repos/%s/%s/pulls/%d", url.PathEscape(owner), url.PathEscape(repository), pullRequestNumber)
+	path := fmt.Sprintf("%s/reviews/%d/comments?per_page=100", expectedPath, reviewID)
+	seen := make(map[int64]struct{})
+	return listPaginated(client, ctx, installationToken, path, func(comment ReviewComment) error {
+		if comment.ID <= 0 || comment.NodeID == "" || strings.TrimSpace(comment.Path) == "" || comment.User.Login == "" ||
+			comment.PullRequestReviewID == nil || *comment.PullRequestReviewID != reviewID || !resourcePathMatches(comment.PullRequestURL, expectedPath) {
+			return fmt.Errorf("%w: Pull Request review comment response is incomplete or does not match request", ErrInvalidAPIResponse)
+		}
+		if _, exists := seen[comment.ID]; exists {
+			return fmt.Errorf("%w: duplicate Pull Request review comment id", ErrInvalidAPIResponse)
+		}
+		seen[comment.ID] = struct{}{}
 		return nil
 	})
 }

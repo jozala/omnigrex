@@ -35,6 +35,12 @@ type TurnRequest struct {
 	Capabilities []string
 	// Route is the registered result route, bound at admission.
 	Route ResultRoute
+	// RetryOf is the identity of the request this one retries, or "" for a
+	// request that retries nothing. A retry names an ended request of the
+	// same Session; its Turn continues the retried Turn's operation lineage,
+	// so a mutation the retried Turn settled replays instead of executing
+	// again. Only a coordinator's infrastructure retry sets it.
+	RetryOf string
 }
 
 // TurnAcceptance is the durable acceptance of one Turn request. Existing
@@ -147,15 +153,22 @@ func Canonicalize(request TurnRequest) (CanonicalTurnRequest, error) {
 		capabilities = append(capabilities, capability)
 	}
 	slices.Sort(capabilities)
-	canonical := TurnRequest{
-		ID: request.ID, SessionID: request.SessionID, Intent: intent, Capabilities: capabilities, Route: request.Route,
+	if request.RetryOf != "" && (strings.TrimSpace(request.RetryOf) != request.RetryOf || len(request.RetryOf) > maximumTurnRequestIDBytes ||
+		!utf8.ValidString(request.RetryOf) || request.RetryOf == request.ID) {
+		return CanonicalTurnRequest{}, fmt.Errorf("%w: retried request identity", ErrTurnRequestInvalid)
 	}
+	canonical := TurnRequest{
+		ID: request.ID, SessionID: request.SessionID, Intent: intent, Capabilities: capabilities, Route: request.Route, RetryOf: request.RetryOf,
+	}
+	// The retried request is part of the logical request: a retry and a
+	// request of the same identity that retries nothing conflict.
 	encoded, err := json.Marshal(struct {
 		SessionID    string          `json:"session_id"`
 		Intent       json.RawMessage `json:"intent"`
 		Capabilities []string        `json:"capabilities"`
 		Route        ResultRoute     `json:"route"`
-	}{canonical.SessionID, canonical.Intent, canonical.Capabilities, canonical.Route})
+		RetryOf      string          `json:"retry_of,omitempty"`
+	}{canonical.SessionID, canonical.Intent, canonical.Capabilities, canonical.Route, canonical.RetryOf})
 	if err != nil {
 		return CanonicalTurnRequest{}, fmt.Errorf("%w: %v", ErrTurnRequestInvalid, err)
 	}

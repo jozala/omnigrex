@@ -91,6 +91,14 @@ type ReadEvidence struct {
 	FinishedAt time.Time
 }
 
+// MutationFinder is an optional Ledger port that reports the existing
+// reservation of an operation in this lineage, as ReserveMutation would
+// return it, without admitting one. Without it, every call of a
+// MutationAdmitter capability is admitted as a new operation.
+type MutationFinder interface {
+	FindMutation(context.Context, MutationRequest) (MutationReservation, bool, error)
+}
+
 // Ledger is the registration-bound neutral persistence port of one live Turn
 // execution. Every mutating operation re-checks the complete bound authority
 // inside its own transaction and reports definite loss as

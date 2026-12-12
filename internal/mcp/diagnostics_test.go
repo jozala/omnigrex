@@ -12,7 +12,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
-	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
 func TestAuthenticatedRejectionDiagnostics(t *testing.T) {
@@ -39,7 +39,7 @@ func TestAuthenticatedRejectionDiagnostics(t *testing.T) {
 		{name: "content type", stage: "request_validation", reason: "invalid_content_type", status: 415, modify: func(r *http.Request) { r.Header.Set("Content-Type", "private-sentinel") }},
 		{name: "path", stage: "request_validation", reason: "invalid_path", status: 404, modify: func(r *http.Request) { r.URL.Path = "/private-sentinel" }},
 		{name: "method", stage: "request_validation", reason: "unsupported_method", status: 405, modify: func(r *http.Request) { r.Method = "PUT" }},
-		{name: "fence lost", stage: "turn_fence", reason: "stale_authorization", status: 401, fence: store.ErrAgentTurnFenceLost},
+		{name: "fence lost", stage: "turn_fence", reason: "stale_authorization", status: 401, fence: execution.ErrAuthorityLost},
 		{name: "fence dependency", stage: "turn_fence", reason: "dependency_failed", status: 401, fence: errors.New("private-sentinel")},
 		{name: "fence cancellation", stage: "turn_fence", reason: "canceled", status: 401, fence: context.Canceled},
 		{name: "fence deadline", stage: "turn_fence", reason: "deadline_exceeded", status: 401, fence: context.DeadlineExceeded},
@@ -48,7 +48,7 @@ func TestAuthenticatedRejectionDiagnostics(t *testing.T) {
 			var logs bytes.Buffer
 			backend := &mcptest.RecordingBackend{}
 			ledger := &mcptest.RecordingLedger{}
-			durable := &mcptest.LegacyStore{}
+			durable := &mcptest.Store{}
 			gateway, registration := mcptest.DiagnosticGateway(t, backend, durable, ledger, &logs)
 			durable.SetValidateError(test.fence)
 			body := test.body
@@ -105,7 +105,7 @@ func TestReadFailureCorrelationAndEventCounts(t *testing.T) {
 			var logs bytes.Buffer
 			backend := &mcptest.RecordingBackend{Result: test.result, Err: test.cause}
 			ledger := &mcptest.RecordingLedger{Err: test.ledgerError}
-			gateway, registration := mcptest.DiagnosticGateway(t, backend, &mcptest.LegacyStore{}, ledger, &logs)
+			gateway, registration := mcptest.DiagnosticGateway(t, backend, &mcptest.Store{}, ledger, &logs)
 			gateway.ServeHTTP(httptest.NewRecorder(), mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, mcptest.DiagnosticCall))
 			entries := mcptest.DiagnosticEntries(t, &logs)
 			wantCount := 1
@@ -138,7 +138,7 @@ func TestReadFailureCorrelationAndEventCounts(t *testing.T) {
 
 func TestConcurrentCallsHaveDistinctDiagnosticIDs(t *testing.T) {
 	var logs bytes.Buffer // slog's JSON handler serializes writes.
-	gateway, registration := mcptest.DiagnosticGateway(t, &mcptest.RecordingBackend{Err: context.Canceled}, &mcptest.LegacyStore{}, nil, &logs)
+	gateway, registration := mcptest.DiagnosticGateway(t, &mcptest.RecordingBackend{Err: context.Canceled}, &mcptest.Store{}, nil, &logs)
 	var group sync.WaitGroup
 	for range 20 {
 		request := mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, mcptest.DiagnosticCall)
@@ -160,7 +160,7 @@ func TestConcurrentCallsHaveDistinctDiagnosticIDs(t *testing.T) {
 
 func TestAuthenticationBlindSpotRemainsQuiet(t *testing.T) {
 	var logs bytes.Buffer
-	gateway, registration := mcptest.DiagnosticGateway(t, &mcptest.RecordingBackend{}, &mcptest.LegacyStore{}, nil, &logs)
+	gateway, registration := mcptest.DiagnosticGateway(t, &mcptest.RecordingBackend{}, &mcptest.Store{}, nil, &logs)
 	gateway.Revoke(registration)
 	response := httptest.NewRecorder()
 	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, mcptest.DiagnosticCall))

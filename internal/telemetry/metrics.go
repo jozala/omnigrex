@@ -16,20 +16,28 @@ const ObservationTimeout = 5 * time.Second
 
 // These stable allowlists are shared with the read-only aggregate observer.
 // Adding a category requires updating the series budget and operator contract.
-var workflowStates = [...]string{"DORMANT", "PLANNING", "PLAN_READY", "DEVELOPING", "REVIEWING", "PR_READY", "NEEDS_HUMAN", "CLOSING", "CLOSED"}
-var queueCategories = [...]string{"preparation", "execution", "runtime_cleanup", "mutation_recovery", "corroboration", "webhooks", "historical_events", "label_provisioning"}
-var operationNames = [...]OperationName{AgentTurnPrepare, AgentTurnExecute, RuntimeProcessLaunch, AgentTurnReconcileOutcome, MCPToolExecute, WebhookProcess, MutationRecover, RuntimeProcessCleanup}
+var queueCategories = [...]string{"execution", "runtime_cleanup", "mutation_recovery", "webhooks", "coordinator_results", "coordinator_effects"}
+var operationNames = [...]OperationName{
+	AgentTurnExecute, RuntimeProcessLaunch, MCPToolExecute, WebhookProcess, MutationRecover, RuntimeProcessCleanup,
+	CoordinatorSubmitTurn, CoordinatorConsumeResult, CoordinatorProcessEffect,
+}
+
+// attemptStates are the configurable coordinator's Attempt states
+// (repository.AttemptState), the values of omnigrex.coordinator.attempts.
+var attemptStates = [...]string{"ACTIVE", "COMPLETED", "HUMAN_HANDOFF", "CANCELLED"}
 var durationBuckets = []float64{0.1, 0.5, 1, 5, 15, 60, 300, 900, 3600, 7200}
 var metricsActive atomic.Bool
 
 // DurableState is one all-or-nothing database snapshot. Maps are projected onto
 // fixed allowlists before export; IDs and unknown categories cannot become labels.
 type DurableState struct {
-	Workflows               map[string]int64
 	ActiveTurns             int64
 	Pending                 map[string]PendingWork
 	UnresolvedMutations     int64
 	OldestUnresolvedSeconds float64
+	// Attempts counts the latest Attempt of each Work Item of the
+	// configurable coordinator by its state.
+	Attempts map[string]int64
 }
 
 type PendingWork struct {
@@ -38,7 +46,9 @@ type PendingWork struct {
 }
 
 func applicationMetricView(instrument sdkmetric.Instrument) (sdkmetric.Stream, bool) {
-	stream := sdkmetric.Stream{Name: instrument.Name, Aggregation: sdkmetric.AggregationDrop{}}
+	// A stream keeps its instrument's unit: the SDK does not fill in what a
+	// view leaves out.
+	stream := sdkmetric.Stream{Name: instrument.Name, Unit: instrument.Unit, Aggregation: sdkmetric.AggregationDrop{}}
 	if instrument.Scope.Name != Scope {
 		return stream, true
 	}
@@ -74,7 +84,7 @@ func applicationMetricView(instrument sdkmetric.Instrument) (sdkmetric.Stream, b
 	case "omnigrex.agent_turn.budget_observations":
 		stream.Aggregation = sdkmetric.AggregationDefault{}
 		stream.AttributeFilter = attribute.NewAllowKeysFilter("role", "budget_mode", "completeness", "termination")
-	case "omnigrex.agent_turn.budget_summary", "omnigrex.agent_turn.budget_handoffs":
+	case "omnigrex.agent_turn.budget_summary":
 		stream.Aggregation = sdkmetric.AggregationDefault{}
 		stream.AttributeFilter = attribute.NewAllowKeysFilter("role")
 	case "omnigrex.operation.duration":
@@ -83,12 +93,15 @@ func applicationMetricView(instrument sdkmetric.Instrument) (sdkmetric.Stream, b
 	case "omnigrex.operation.attempts":
 		stream.Aggregation = sdkmetric.AggregationDefault{}
 		stream.AttributeFilter = attribute.NewAllowKeysFilter("operation", "outcome")
-	case "omnigrex.workflow.count":
-		stream.Aggregation = sdkmetric.AggregationDefault{}
-		stream.AttributeFilter = attribute.NewAllowKeysFilter("state")
 	case "omnigrex.work.pending", "omnigrex.work.oldest_pending_age":
 		stream.Aggregation = sdkmetric.AggregationDefault{}
 		stream.AttributeFilter = attribute.NewAllowKeysFilter("queue_category")
+	case "omnigrex.coordinator.attempts":
+		stream.Aggregation = sdkmetric.AggregationDefault{}
+		stream.AttributeFilter = attribute.NewAllowKeysFilter("state")
+	case "omnigrex.coordinator.handoffs":
+		stream.Aggregation = sdkmetric.AggregationDefault{}
+		stream.AttributeFilter = attribute.NewAllowKeysFilter("cause", "role")
 	case "omnigrex.agent_turn.active", "omnigrex.mutation.unresolved", "omnigrex.mutation.oldest_unresolved_age", "omnigrex.observation.failures":
 		stream.Aggregation = sdkmetric.AggregationDefault{}
 		stream.AttributeFilter = attribute.NewAllowKeysFilter()
@@ -120,12 +133,12 @@ func RegisterStateObserver(observe func(context.Context) (DurableState, error)) 
 		return func() {}, nil
 	}
 	meter := otel.Meter(Scope)
-	workflows, _ := meter.Int64ObservableGauge("omnigrex.workflow.count", metric.WithUnit("{workflow}"))
 	active, _ := meter.Int64ObservableGauge("omnigrex.agent_turn.active", metric.WithUnit("{turn}"))
 	pending, _ := meter.Int64ObservableGauge("omnigrex.work.pending", metric.WithUnit("{item}"))
 	age, _ := meter.Float64ObservableGauge("omnigrex.work.oldest_pending_age", metric.WithUnit("s"))
 	mutations, _ := meter.Int64ObservableGauge("omnigrex.mutation.unresolved", metric.WithUnit("{mutation}"))
 	mutationAge, _ := meter.Float64ObservableGauge("omnigrex.mutation.oldest_unresolved_age", metric.WithUnit("s"))
+	attempts, _ := meter.Int64ObservableGauge("omnigrex.coordinator.attempts", metric.WithUnit("{attempt}"))
 	failures, _ := meter.Int64Counter("omnigrex.observation.failures", metric.WithUnit("{collection}"))
 	failures.Add(context.Background(), 0)
 	gate := make(chan struct{}, 1)
@@ -146,9 +159,6 @@ func RegisterStateObserver(observe func(context.Context) (DurableState, error)) 
 			logTelemetryFailure(err, "metrics", "collection")
 			return nil
 		}
-		for _, name := range workflowStates {
-			observer.ObserveInt64(workflows, state.Workflows[name], metric.WithAttributes(attribute.String("state", name)))
-		}
 		observer.ObserveInt64(active, state.ActiveTurns)
 		for _, name := range queueCategories {
 			value := state.Pending[name]
@@ -158,8 +168,11 @@ func RegisterStateObserver(observe func(context.Context) (DurableState, error)) 
 		}
 		observer.ObserveInt64(mutations, state.UnresolvedMutations)
 		observer.ObserveFloat64(mutationAge, max(0, state.OldestUnresolvedSeconds))
+		for _, name := range attemptStates {
+			observer.ObserveInt64(attempts, state.Attempts[name], metric.WithAttributes(attribute.String("state", name)))
+		}
 		return nil
-	}, workflows, active, pending, age, mutations, mutationAge)
+	}, active, pending, age, mutations, mutationAge, attempts)
 	if err != nil {
 		return nil, err
 	}

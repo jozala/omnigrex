@@ -4,6 +4,12 @@ status: accepted
 
 # Discover repository Agent Profiles and select separately
 
+The singleton selector is superseded by [decision 0081](../decisions/0081-bind-agent-stages-to-named-agent-profiles.md): each agent Stage names its Agent Profile, and several Profiles may share a Role.
+The discovery rules below remain, except one: in Omnigrex 2.0 (noted 2026-12-12) the loader no longer rejects a Profile whose Role no Stage references.
+Definitions select Profiles by name ([decision 0081](../decisions/0081-bind-agent-stages-to-named-agent-profiles.md)), so a Profile that no Definition names loads without effect, and the repository ships its Planner Profile ahead of milestone M6 of the [phase-two plan](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md), which designs the Planner.
+A Profile whose Role has no deployment Role Policy still fails the complete discovery operation.
+The Turn provenance consequence is amended by [decision 0090](../decisions/0090-record-the-agent-profile-content-hash-per-turn.md): a Turn records the Profile's content hash, and the canonical Profile configuration is no longer stored.
+
 Roles and Role Policies are deployment-owned, while Agent Profile identities and mutable configuration are repository-owned.
 Every Agent Profile is a direct Markdown file under `.omnigrex/team` whose strict front matter declares a stable `name` and one Role.
 The filename is not part of Agent Profile identity, so a file may move or be renamed while preserving its front matter name.

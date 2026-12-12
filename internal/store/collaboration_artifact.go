@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"github.com/jackc/pgx/v5"
 	"github.com/jozala/omnigrex/internal/collaboration"
 )
@@ -13,7 +14,7 @@ func (s *Store) SaveCollaborationArtifact(ctx context.Context, lease AgentTurnLe
 		if !turn.MutationAdmissionOpen || turn.Status != AgentTurnRunning {
 			return ErrMutationAdmissionClosed
 		}
-		state, err := readCollaborationTx(ctx, tx, lease.JobLease.WorkflowID)
+		state, err := readCollaborationTx(ctx, tx, turn.owner.ID)
 		if err != nil {
 			return err
 		}
@@ -22,14 +23,6 @@ func (s *Store) SaveCollaborationArtifact(ctx context.Context, lease AgentTurnLe
 			r := &state.Rounds[i]
 			if r.ID == id && r.TurnID == turn.ID && r.ParticipantID == turn.AgentParticipantID && !r.PublicationFailed {
 				target = &r.Artifact
-			}
-		}
-		if state.Planning != nil {
-			for i := range state.Planning.Revisions {
-				r := &state.Planning.Revisions[i]
-				if r.ID == id && r.TurnID == turn.ID && r.ParticipantID == turn.AgentParticipantID && !r.PublicationFailed {
-					target = &r.Artifact
-				}
 			}
 		}
 		if target == nil || artifact.Body == "" || artifact.Marker == "" {
@@ -42,23 +35,41 @@ func (s *Store) SaveCollaborationArtifact(ctx context.Context, lease AgentTurnLe
 			return ErrMutationOperationConflict
 		}
 		*target = &artifact
-		return saveCollaborationTx(ctx, tx, lease.JobLease.WorkflowID, state)
+		return saveCollaborationTx(ctx, tx, turn.owner.ID, state)
 	})
 }
 
 // ReconcileClarificationNonPublication proves absence of an external effect
-// only after stopping and fencing the exact old Turn. A persisted artifact
-// means a POST may have started and must stay on exact-artifact reconciliation.
-func (s *Store) ReconcileClarificationNonPublication(ctx context.Context, workflowID, turnID, operation string) (bool, error) {
-	tx, err := s.pool.Begin(ctx)
+// only after stopping and fencing the exact old Turn of the owner. A
+// persisted artifact means a POST may have started and must stay on
+// exact-artifact reconciliation. The recovered Turn is locked before the
+// owner's collaboration, as Turn-fenced writers lock them.
+func (s *Store) ReconcileClarificationNonPublication(ctx context.Context, ownerID, turnID, operation string) (bool, error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback(ctx)
-	if _, err = rehydrateWorkflow(ctx, tx, workflowID); err != nil {
+	defer func() { _ = tx.Rollback(ctx) }()
+	var stopped bool
+	if err = tx.QueryRow(ctx, `
+SELECT t.runtime_stopped_at IS NOT NULL AND NOT t.mutation_admission_open AND t.mutation_admission_closed_at IS NOT NULL
+FROM agent_turns t
+JOIN agent_sessions session ON session.id = t.agent_session_id
+JOIN agent_participants participant ON participant.id = session.agent_participant_id
+JOIN tool_invocations i ON i.agent_turn_id = t.id AND i.execution_epoch = t.execution_epoch
+WHERE participant.owner_id = $1 AND t.id = $2 AND i.id = $3
+  AND i.tool_name = 'request_clarification' AND i.state IN ('UNKNOWN', 'RECONCILING')
+FOR UPDATE OF t, i`, ownerID, turnID, operation).Scan(&stopped); errors.Is(err, pgx.ErrNoRows) {
+		// Only an unresolved request of the owner's Turn can be proved absent;
+		// a succeeded one is reconciled from its exact published round.
+		return false, nil
+	} else if err != nil {
 		return false, err
 	}
-	state, err := readCollaborationTx(ctx, tx, workflowID)
+	if !stopped {
+		return false, ErrAgentTurnRecoveryUnsettled
+	}
+	state, err := readCollaborationTx(ctx, tx, ownerID)
 	if err != nil {
 		return false, err
 	}
@@ -66,13 +77,6 @@ func (s *Store) ReconcileClarificationNonPublication(ctx context.Context, workfl
 		if r.ID == "R"+operation && (r.Published || r.Artifact != nil) {
 			return false, nil
 		}
-	}
-	var stopped bool
-	if err = tx.QueryRow(ctx, `SELECT t.runtime_stopped_at IS NOT NULL AND NOT t.mutation_admission_open AND t.mutation_admission_closed_at IS NOT NULL FROM agent_turns t JOIN tool_invocations i ON i.agent_turn_id=t.id AND i.execution_epoch=t.execution_epoch WHERE t.workflow_id=$1 AND t.id=$2 AND i.id=$3 AND i.tool_name='request_clarification' AND i.state IN ('UNKNOWN','RECONCILING') FOR UPDATE OF t,i`, workflowID, turnID, operation).Scan(&stopped); err != nil {
-		return false, err
-	}
-	if !stopped {
-		return false, ErrAgentTurnRecoveryUnsettled
 	}
 	for _, r := range state.Rounds {
 		if r.ID == "R"+operation {
@@ -84,7 +88,7 @@ func (s *Store) ReconcileClarificationNonPublication(ctx context.Context, workfl
 			}
 		}
 	}
-	if err = saveCollaborationTx(ctx, tx, workflowID, state); err != nil {
+	if err = saveCollaborationTx(ctx, tx, ownerID, state); err != nil {
 		return false, err
 	}
 	if err = tx.Commit(ctx); err != nil {

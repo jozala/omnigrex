@@ -9,50 +9,43 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jozala/omnigrex/internal/role"
-	"github.com/jozala/omnigrex/internal/workflow"
+	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
+	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
-// AgentTurnMutationReconciliationContext contains the durable external-read
-// scope needed to reconcile mutations from one fenced Agent Turn epoch.
-type AgentTurnMutationReconciliationContext struct {
-	WorkflowID      string
-	Repository      AgentTurnRepository
-	Issue           AgentTurnIssue
-	ChangeProposal  *AgentTurnChangeProposal
-	Role            workflow.Role
-	ReviewerActorID int64
-	Turn            AgentTurn
+// RecoveredExecution is the durable identity of one fenced Turn execution
+// whose mutations recovery reconciles: its owner, its execution key, and the
+// neutral request it executed. Publication is the persisted publication
+// record of the reservation being reconciled, which
+// MutationReconciliationJobs adds for each mutation it recovers.
+type RecoveredExecution struct {
+	Owner       Owner
+	Key         execution.Key
+	Request     turnexecution.TurnRequest
+	Publication mcpgithub.PublicationRecord
 }
 
-// AgentTurnRuntimeCleanupContext identifies the recovered Assignment whose Runtime Process is being stopped.
+// AgentTurnRuntimeCleanupContext identifies the recovered Participant whose Runtime Process is being stopped.
 type AgentTurnRuntimeCleanupContext struct {
 	AssignmentID          string
-	Role                  workflow.Role
 	RuntimeProfileName    string
 	RuntimeProfileVersion string
-	DiscardWorkspace      bool
 }
 
 // AgentTurnRuntimeStopFailureAcknowledgement is the durable retry outcome of one stale-runtime stop attempt.
 type AgentTurnRuntimeStopFailureAcknowledgement struct {
-	JobID               string
-	WorkflowID          string
-	AgentTurnID         string
-	Attempt             int
-	RetryScheduled      bool
-	EscalationScheduled bool
+	JobID       string
+	AgentTurnID string
+	Attempt     int
 }
 
 // AgentTurnMutationReconciliationAcknowledgement is the durable retry or
 // exhaustion outcome of one inconclusive reconciliation attempt. Escalated
 // means reconciliation exhausted: the unknowable mutations were recorded
-// FAILED and the recovered result was published, or retired while Issue
-// closure owns the Turn; the result consumer applies the Human Handoff.
+// FAILED and the recovered result was published with that technical fact.
 type AgentTurnMutationReconciliationAcknowledgement struct {
 	JobID                       string
-	WorkflowID                  string
-	WorkflowAttemptID           string
 	AgentTurnID                 string
 	Attempt                     int
 	RetryScheduled              bool
@@ -63,7 +56,7 @@ type AgentTurnMutationReconciliationAcknowledgement struct {
 	Diagnostic                  string
 }
 
-// GetAgentTurnRuntimeCleanupContext returns the source Assignment under the live stale-runtime stop-job fence.
+// GetAgentTurnRuntimeCleanupContext returns the source Participant under the live stale-runtime stop-job fence.
 func (store *Store) GetAgentTurnRuntimeCleanupContext(ctx context.Context, lease JobLease) (AgentTurnRuntimeCleanupContext, error) {
 	tx, err := store.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -77,17 +70,13 @@ func (store *Store) GetAgentTurnRuntimeCleanupContext(ctx context.Context, lease
 	}
 	cleanup := AgentTurnRuntimeCleanupContext{AssignmentID: job.AgentParticipantID}
 	if err := tx.QueryRow(ctx, `
-SELECT role, runtime_profile_name, runtime_profile_version FROM agent_participants
-WHERE id = $1 AND workflow_id = $2`, job.AgentParticipantID, job.WorkflowID).Scan(
-		&cleanup.Role, &cleanup.RuntimeProfileName, &cleanup.RuntimeProfileVersion,
+SELECT runtime_profile_name, runtime_profile_version FROM agent_participants WHERE id = $1`, job.AgentParticipantID).Scan(
+		&cleanup.RuntimeProfileName, &cleanup.RuntimeProfileVersion,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return AgentTurnRuntimeCleanupContext{}, ErrAgentTurnRecoveryFenceLost
 		}
-		return AgentTurnRuntimeCleanupContext{}, fmt.Errorf("read Agent Turn runtime cleanup Assignment: %w", err)
-	}
-	if policy, ok := store.policies.Lookup(cleanup.Role); ok {
-		cleanup.DiscardWorkspace = policy.DiscardWorkspace
+		return AgentTurnRuntimeCleanupContext{}, fmt.Errorf("read Agent Turn runtime cleanup Participant: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return AgentTurnRuntimeCleanupContext{}, fmt.Errorf("commit Agent Turn runtime cleanup context: %w", err)
@@ -114,7 +103,10 @@ func (store *Store) WithRecoveredRuntimeCleanupFence(ctx context.Context, lease 
 	return tx.Commit(ctx)
 }
 
-// AcknowledgeRecoveredRuntimeStopFailure promptly releases a failed stop attempt while preserving cleanup authority.
+// AcknowledgeRecoveredRuntimeStopFailure promptly releases a failed stop
+// attempt while preserving cleanup authority. Stopping is irreversible
+// recovery work: an exhausted stop job keeps retrying while its recovery is
+// unsettled.
 func (store *Store) AcknowledgeRecoveredRuntimeStopFailure(ctx context.Context, lease JobLease, cause error, retryDelay time.Duration) (AgentTurnRuntimeStopFailureAcknowledgement, error) {
 	if cause == nil || strings.TrimSpace(cause.Error()) == "" {
 		return AgentTurnRuntimeStopFailureAcknowledgement{}, errors.New("acknowledge Agent Turn runtime stop failure: cause is empty")
@@ -132,137 +124,71 @@ func (store *Store) AcknowledgeRecoveredRuntimeStopFailure(ctx context.Context, 
 	if err != nil {
 		return AgentTurnRuntimeStopFailureAcknowledgement{}, err
 	}
-	acknowledgement := AgentTurnRuntimeStopFailureAcknowledgement{
-		JobID: job.ID, WorkflowID: job.WorkflowID, AgentTurnID: job.AgentTurnID,
-		Attempt: job.AttemptCount, RetryScheduled: true,
-	}
 	if job.AttemptCount >= job.MaxAttempts {
-		continued, scheduled, err := continueIrreversibleJobAfterExhaustionTx(ctx, tx, job)
+		continued, err := continueIrreversibleJobAfterExhaustionTx(ctx, tx, job)
 		if err != nil {
 			return AgentTurnRuntimeStopFailureAcknowledgement{}, err
 		}
 		if !continued {
 			return AgentTurnRuntimeStopFailureAcknowledgement{}, ErrAgentTurnRecoveryFenceLost
 		}
-		acknowledgement.EscalationScheduled = scheduled
+		retryDelay = turnexecution.ExhaustedRetryDelay(job.AttemptCount, retryDelay)
 	}
-	if err := failWorkflowActionJobTx(ctx, tx, job, cause.Error(), true, true, retryDelay); err != nil {
+	if err := failLeasedJobTx(ctx, tx, job, cause.Error(), retryDelay); err != nil {
 		return AgentTurnRuntimeStopFailureAcknowledgement{}, ErrAgentTurnRecoveryFenceLost
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return AgentTurnRuntimeStopFailureAcknowledgement{}, fmt.Errorf("commit Agent Turn runtime stop failure acknowledgement: %w", err)
 	}
-	return acknowledgement, nil
+	return AgentTurnRuntimeStopFailureAcknowledgement{JobID: job.ID, AgentTurnID: job.AgentTurnID, Attempt: job.AttemptCount}, nil
 }
 
-// GetAgentTurnMutationReconciliationContext reads the repository, Work Item,
-// Turn-bound Change Proposal, Role, Reviewer actor, and original Turn under the
-// live reconciliation-job fence after stale Runtime Process stop is durable.
-func (store *Store) GetAgentTurnMutationReconciliationContext(ctx context.Context, lease JobLease) (AgentTurnMutationReconciliationContext, error) {
+// GetRecoveredExecution reads the owner, execution key, and neutral request
+// of the recovered execution under the live reconciliation-job fence after
+// stale Runtime Process stop is durable.
+func (store *Store) GetRecoveredExecution(ctx context.Context, lease JobLease) (RecoveredExecution, error) {
 	tx, err := store.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return AgentTurnMutationReconciliationContext{}, fmt.Errorf("begin Agent Turn mutation reconciliation context: %w", err)
+		return RecoveredExecution{}, fmt.Errorf("begin recovered execution read: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	job, turn, err := lockAgentTurnRecoveryJob(ctx, tx, lease, ReconcileAgentTurnMutationsJobKind)
 	if err != nil {
-		return AgentTurnMutationReconciliationContext{}, err
+		return RecoveredExecution{}, err
 	}
 	if err := requireRecoveredRuntimeStopped(ctx, tx, job); err != nil {
-		return AgentTurnMutationReconciliationContext{}, err
+		return RecoveredExecution{}, err
 	}
-	var reconciliation AgentTurnMutationReconciliationContext
+	recovered := RecoveredExecution{Key: execution.Key{
+		AssignmentID: job.AgentParticipantID, AgentSessionID: turn.AgentSessionID,
+		AgentTurnID: turn.ID, ExecutionEpoch: turn.ExecutionEpoch,
+	}}
 	if err := tx.QueryRow(ctx, `
-SELECT id::text, repository_id, repository_owner, repository_name, issue_id, issue_number
-FROM workflows WHERE id = $1`, job.WorkflowID).Scan(
-		&reconciliation.WorkflowID, &reconciliation.Repository.ID,
-		&reconciliation.Repository.Owner, &reconciliation.Repository.Name,
-		&reconciliation.Issue.ID, &reconciliation.Issue.Number,
-	); err != nil {
-		return AgentTurnMutationReconciliationContext{}, fmt.Errorf("read mutation reconciliation Work Item: %w", err)
-	}
-	reviewerRoles := store.rolesUsingToolAuthority("submit_review", role.ReviewerAuthority)
-	if err := tx.QueryRow(ctx, `
-SELECT source.role, COALESCE(source.github_app_actor_id, (
-	SELECT reviewer.github_app_actor_id
-	FROM agent_participants AS reviewer
-	WHERE reviewer.workflow_id = source.workflow_id
-	  AND reviewer.role = ANY($3::text[])
-	  AND reviewer.status <> 'SUPERSEDED'
-	  AND reviewer.state_deleted_at IS NULL
-	  AND reviewer.github_app_actor_id IS NOT NULL
-	ORDER BY reviewer.generation DESC, reviewer.created_at DESC
-	LIMIT 1
-), 0)
-FROM agent_participants AS source
-WHERE source.id = $1 AND source.workflow_id = $2`, job.AgentParticipantID, job.WorkflowID, reviewerRoles).Scan(
-		&reconciliation.Role, &reconciliation.ReviewerActorID,
-	); err != nil {
-		return AgentTurnMutationReconciliationContext{}, fmt.Errorf("read mutation reconciliation Role actors: %w", err)
-	}
-	turn.AgentParticipantID = job.AgentParticipantID
-	reconciliation.Turn = turn.AgentTurn
-
-	if turn.ChangeProposalID != "" {
-		proposal := &AgentTurnChangeProposal{}
-		err = tx.QueryRow(ctx, `
-SELECT id::text, pull_request_id, pull_request_number, base_ref, base_sha, head_ref, head_sha
-FROM change_proposals
-WHERE id = $1 AND workflow_id = $2 AND repository_id = $3
-  AND repository_owner = $4 AND repository_name = $5`,
-			turn.ChangeProposalID, job.WorkflowID, reconciliation.Repository.ID,
-			reconciliation.Repository.Owner, reconciliation.Repository.Name,
-		).Scan(
-			&proposal.ID, &proposal.PullRequestID, &proposal.PullRequestNumber,
-			&proposal.BaseRef, &proposal.BaseSHA, &proposal.HeadRef, &proposal.HeadSHA,
-		)
+SELECT owner_kind, owner_id, runtime_profile_name, runtime_profile_version FROM agent_participants WHERE id = $1`,
+		job.AgentParticipantID).Scan(&recovered.Owner.Kind, &recovered.Owner.ID,
+		&recovered.Key.RuntimeProfileName, &recovered.Key.RuntimeProfileVersion); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return AgentTurnMutationReconciliationContext{}, ErrAgentTurnRecoveryFenceLost
+			return RecoveredExecution{}, ErrAgentTurnRecoveryFenceLost
 		}
-		if err != nil {
-			return AgentTurnMutationReconciliationContext{}, fmt.Errorf("read Turn-bound mutation reconciliation Change Proposal: %w", err)
-		}
-		reconciliation.ChangeProposal = proposal
+		return RecoveredExecution{}, fmt.Errorf("read recovered execution owner: %w", err)
 	}
+	request, err := readTurnRequestTx(ctx, tx, turn.ID)
+	if err != nil {
+		return RecoveredExecution{}, err
+	}
+	recovered.Request = request
 	if err := tx.Commit(ctx); err != nil {
-		return AgentTurnMutationReconciliationContext{}, fmt.Errorf("commit Agent Turn mutation reconciliation context: %w", err)
+		return RecoveredExecution{}, fmt.Errorf("commit recovered execution read: %w", err)
 	}
-	return reconciliation, nil
+	return recovered, nil
 }
 
-// recoverySkipsCorroboratedEffectsTx is shared by selection and diagnostics.
-func recoverySkipsCorroboratedEffectsTx(ctx context.Context, tx pgx.Tx, job Job) (bool, error) {
-	skipSucceeded := false
-	var stopReason, errorClass string
-	var recorded bool
-	if err := tx.QueryRow(ctx, `
-SELECT COALESCE(prompt_stop_reason, ''), COALESCE(prompt_error_class, ''),
-       prompt_recorded_at IS NOT NULL FROM agent_turns WHERE id = $1`, job.AgentTurnID).Scan(
-		&stopReason, &errorClass, &recorded); err != nil {
-		return false, err
-	}
-	if recorded && (stopReason == "completed" || eligibleCorroborationError(errorClass)) {
-		var participantRole workflow.Role
-		if err := tx.QueryRow(ctx, `SELECT role FROM agent_participants WHERE id = $1`, job.AgentParticipantID).Scan(&participantRole); err != nil {
-			return false, err
-		}
-		if _, eligible, err := findTerminalCorroborationSourceTx(ctx, tx, job.AgentTurnID, job.ExecutionEpoch, participantRole, ""); err != nil {
-			return false, err
-		} else if eligible {
-			// The later verifier corroborates publication and review readiness.
-			// Unrelated successful effects, including comments, still need the
-			// existing mutation-reconciliation barrier.
-			skipSucceeded = true
-		}
-	}
-	return skipSucceeded, nil
-}
-
-var recoveryCandidatePredicate = `WHERE agent_turn_id = $1 AND execution_epoch = $2 AND kind = 'MUTATION'
-  AND (state IN ('UNKNOWN', 'RECONCILING')
-       OR (state = 'SUCCEEDED' AND NOT (tool_name='request_clarification' AND ` + clarificationRejectionSQL("result") + `) AND (NOT $3 OR tool_name NOT IN
-           ('publish_changes', 'open_pr', 'publish_plan_checkpoint', 'complete_planning', 'request_clarification', 'request_review', 'submit_review', 'confirm_prior_terminal_intent'))))
+// recoveryCandidatePredicate selects the mutations of a fenced Turn execution
+// that recovery reconciles: unknown ones, and successful ones whose effect
+// recovery verifies again. Its parameters are the Turn and its epoch.
+const recoveryCandidatePredicate = `WHERE agent_turn_id = $1 AND execution_epoch = $2 AND kind = 'MUTATION'
+  AND state IN ('UNKNOWN', 'RECONCILING', 'SUCCEEDED')
 `
 
 // ListAgentTurnMutationsForReconciliation returns mutations that require fresh
@@ -280,13 +206,9 @@ func (store *Store) ListAgentTurnMutationsForReconciliation(ctx context.Context,
 	if err := requireRecoveredRuntimeStopped(ctx, tx, job); err != nil {
 		return nil, err
 	}
-	skipSucceeded, err := recoverySkipsCorroboratedEffectsTx(ctx, tx, job)
-	if err != nil {
-		return nil, err
-	}
 	rows, err := tx.Query(ctx, mutationSelect+`
 `+recoveryCandidatePredicate+`
-ORDER BY invocation_number`, job.AgentTurnID, job.ExecutionEpoch, skipSucceeded)
+ORDER BY invocation_number`, job.AgentTurnID, job.ExecutionEpoch)
 	if err != nil {
 		return nil, fmt.Errorf("list Agent Turn mutations for reconciliation: %w", err)
 	}
@@ -308,12 +230,46 @@ ORDER BY invocation_number`, job.AgentTurnID, job.ExecutionEpoch, skipSucceeded)
 	return mutations, nil
 }
 
+// ReleaseAgentTurnMutationReconciliation releases the caller's exact leased
+// reconciliation attempt, which found its recovered execution unsettled and
+// proved nothing: the job is available again at once and the attempt is
+// not spent, so neither a failure nor the lease's expiry counts it toward
+// the job's exhaustion. A lost lease is ErrAgentTurnRecoveryFenceLost.
+func (store *Store) ReleaseAgentTurnMutationReconciliation(ctx context.Context, lease JobLease) error {
+	tx, err := store.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return fmt.Errorf("begin Agent Turn mutation reconciliation release: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	job, _, err := lockAgentTurnRecoveryJob(ctx, tx, lease, ReconcileAgentTurnMutationsJobKind)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+DELETE FROM job_attempts WHERE job_id = $1 AND attempt_number = $2 AND lease_token = $3 AND status = 'LEASED'`,
+		job.ID, job.AttemptCount, job.LeaseToken); err != nil {
+		return fmt.Errorf("release Agent Turn mutation reconciliation attempt: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+UPDATE jobs
+SET status = 'AVAILABLE', attempt_count = attempt_count - 1, available_at = clock_timestamp(),
+    lease_owner = NULL, lease_token = NULL, leased_at = NULL, lease_expires_at = NULL,
+    heartbeat_at = NULL, updated_at = clock_timestamp()
+WHERE id = $1 AND lease_token = $2 AND attempt_count = $3 AND status = 'LEASED'`,
+		job.ID, job.LeaseToken, job.AttemptCount); err != nil {
+		return fmt.Errorf("release Agent Turn mutation reconciliation job: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit Agent Turn mutation reconciliation release: %w", err)
+	}
+	return nil
+}
+
 // AcknowledgeAgentTurnMutationReconciliationFailure retries an inconclusive
 // reconciliation within the job budget. Final exhaustion atomically records
 // the unknowable mutation outcomes FAILED, completes the recovery barrier,
-// and publishes that technical fact with the recovered result; the result
-// consumer applies the Human Handoff policy. While Issue closure owns the
-// Workflow, exhaustion retires the recovery without a Human Handoff.
+// and publishes that technical fact with the recovered result for the
+// Turn's result route.
 func (store *Store) AcknowledgeAgentTurnMutationReconciliationFailure(ctx context.Context, lease JobLease, cause error, retryDelay time.Duration) (AgentTurnMutationReconciliationAcknowledgement, error) {
 	if cause == nil || strings.TrimSpace(cause.Error()) == "" {
 		return AgentTurnMutationReconciliationAcknowledgement{}, errors.New("acknowledge Agent Turn mutation reconciliation failure: cause is empty")
@@ -334,16 +290,12 @@ func (store *Store) AcknowledgeAgentTurnMutationReconciliationFailure(ctx contex
 	if err := requireRecoveredRuntimeStopped(ctx, tx, job); err != nil {
 		return AgentTurnMutationReconciliationAcknowledgement{}, err
 	}
-	skipSucceeded, err := recoverySkipsCorroboratedEffectsTx(ctx, tx, job)
-	if err != nil {
-		return AgentTurnMutationReconciliationAcknowledgement{}, err
-	}
 	var candidates, unresolved, succeeded int
 	if err := tx.QueryRow(ctx, `
 SELECT count(*), count(*) FILTER (WHERE state IN ('UNKNOWN', 'RECONCILING')),
        count(*) FILTER (WHERE state = 'SUCCEEDED')
 FROM tool_invocations
-`+recoveryCandidatePredicate, job.AgentTurnID, job.ExecutionEpoch, skipSucceeded).Scan(&candidates, &unresolved, &succeeded); err != nil {
+`+recoveryCandidatePredicate, job.AgentTurnID, job.ExecutionEpoch).Scan(&candidates, &unresolved, &succeeded); err != nil {
 		return AgentTurnMutationReconciliationAcknowledgement{}, fmt.Errorf("count recovered mutation candidates: %w", err)
 	}
 	if candidates == 0 {
@@ -351,16 +303,15 @@ FROM tool_invocations
 	}
 
 	acknowledgement := AgentTurnMutationReconciliationAcknowledgement{
-		JobID: job.ID, WorkflowID: job.WorkflowID, WorkflowAttemptID: job.WorkflowAttemptID,
-		AgentTurnID: job.AgentTurnID, Attempt: job.AttemptCount,
+		JobID: job.ID, AgentTurnID: job.AgentTurnID, Attempt: job.AttemptCount,
 		RetryScheduled:              job.AttemptCount < job.MaxAttempts,
 		UnresolvedMutationCount:     unresolved,
 		SuccessfulVerificationCount: succeeded,
 		VerificationCandidateCount:  candidates,
 	}
 	if acknowledgement.RetryScheduled {
-		if err := failAgentTurnMutationReconciliationAttemptTx(ctx, tx, job, cause.Error(), retryDelay); err != nil {
-			return AgentTurnMutationReconciliationAcknowledgement{}, err
+		if err := failLeasedJobTx(ctx, tx, job, cause.Error(), retryDelay); err != nil {
+			return AgentTurnMutationReconciliationAcknowledgement{}, ErrAgentTurnRecoveryFenceLost
 		}
 		if err := tx.Commit(ctx); err != nil {
 			return AgentTurnMutationReconciliationAcknowledgement{}, fmt.Errorf("commit Agent Turn mutation reconciliation retry: %w", err)
@@ -450,29 +401,6 @@ SELECT EXISTS (
 		return AgentTurnRecovery{}, fmt.Errorf("commit Agent Turn mutation reconciliation completion: %w", err)
 	}
 	return recovery, nil
-}
-
-func failAgentTurnMutationReconciliationAttemptTx(ctx context.Context, tx pgx.Tx, job Job, diagnostic string, retryDelay time.Duration) error {
-	attemptResult, err := tx.Exec(ctx, `
-UPDATE job_attempts
-SET status = 'FAILED', finished_at = clock_timestamp(), retryable = TRUE, last_error = $4
-WHERE job_id = $1 AND lease_token = $2 AND attempt_number = $3 AND status = 'LEASED'`,
-		job.ID, job.LeaseToken, job.AttemptCount, diagnostic)
-	if err != nil || attemptResult.RowsAffected() != 1 {
-		return ErrAgentTurnRecoveryFenceLost
-	}
-	jobResult, err := tx.Exec(ctx, `
-UPDATE jobs
-SET status = 'AVAILABLE', available_at = clock_timestamp() + $4 * interval '1 microsecond',
-    lease_owner = NULL, lease_token = NULL, leased_at = NULL, lease_expires_at = NULL,
-    heartbeat_at = NULL, updated_at = clock_timestamp(), completed_at = NULL,
-    result = NULL, last_error = $5
-WHERE id = $1 AND lease_token = $2 AND attempt_count = $3 AND status = 'LEASED'`,
-		job.ID, job.LeaseToken, job.AttemptCount, retryDelay.Microseconds(), diagnostic)
-	if err != nil || jobResult.RowsAffected() != 1 {
-		return ErrAgentTurnRecoveryFenceLost
-	}
-	return nil
 }
 
 func requireRecoveredRuntimeStopped(ctx context.Context, tx pgx.Tx, job Job) error {

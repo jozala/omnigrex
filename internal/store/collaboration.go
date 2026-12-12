@@ -8,22 +8,84 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jozala/omnigrex/internal/collaboration"
-	"github.com/jozala/omnigrex/internal/workflow"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	"github.com/jozala/omnigrex/internal/github/webhook"
 )
 
-var ErrUnresolvedClarification = errors.New("human input or decisions remain unassessed or unresolved; assess every delivered input with assess_human_input and explicitly resolve clarification or historical material uncertainty")
+// ErrCollaborationNotOpen means the owner has no Work Item collaboration.
+var ErrCollaborationNotOpen = errors.New("work item collaboration is not open for the owner")
 
-var ErrPendingHumanInput = errors.New("pending human input must be delivered before Stage handoff; retrieve all frozen human_input chunks, or call request_clarification with empty questions for input accepted after preparation")
+var _ webhook.CollaborationStore = (*Store)(nil)
 
-func readCollaborationTx(ctx context.Context, tx pgx.Tx, workflowID string) (collaboration.State, error) {
+// OpenWorkItemCollaboration binds the owner's collaboration to its channel,
+// a provider's opaque identity of it (repository.CollaborationChannel).
+// Opening it again for the same channel is a no-op. Another channel for the
+// owner, or a channel whose collaboration already belongs to another owner,
+// conflicts with ErrParticipantConfigurationConflict; an invalid channel is
+// collaboration.ErrInvalid; an owner ID already used under another kind is
+// ErrInvalidOwner. The database keeps one collaboration per channel and per
+// owner ID, so concurrent openings by different owners yield exactly one
+// owner.
+func (s *Store) OpenWorkItemCollaboration(ctx context.Context, owner Owner, channel repository.CollaborationChannel) error {
+	if !owner.Valid() {
+		return ErrInvalidOwner
+	}
+	if !channel.Valid() {
+		return collaboration.ErrInvalid
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return fmt.Errorf("begin Work Item collaboration opening: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockOwnerTx(ctx, tx, owner); err != nil {
+		return err
+	}
+	var existing repository.CollaborationChannel
+	err = tx.QueryRow(ctx, `
+SELECT channel_provider, channel_id FROM work_item_collaboration
+WHERE owner_kind = $1 AND owner_id = $2`, owner.Kind, owner.ID).Scan(&existing.Provider, &existing.ID)
+	if err == nil {
+		if existing != channel {
+			return ErrParticipantConfigurationConflict
+		}
+		return tx.Commit(ctx)
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("read Work Item collaboration: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+INSERT INTO work_item_collaboration (owner_kind, owner_id, channel_provider, channel_id)
+VALUES ($1, $2, $3, $4)`, owner.Kind, owner.ID, channel.Provider, channel.ID); err != nil {
+		var postgresError *pgconn.PgError
+		if errors.As(err, &postgresError) && postgresError.Code == "23505" && postgresError.ConstraintName == "work_item_collaboration_channel_idx" {
+			return ErrParticipantConfigurationConflict
+		}
+		return fmt.Errorf("open Work Item collaboration: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit Work Item collaboration opening: %w", err)
+	}
+	return nil
+}
+
+// GetCollaboration reads the owner's committed collaboration state.
+func (s *Store) GetCollaboration(ctx context.Context, ownerID string) (collaboration.State, error) {
+	return s.readCollaboration(ctx, ownerID)
+}
+
+// readCollaborationTx locks and reads the owner's collaboration. Turn-fenced
+// callers lock it after the Participant, Session, and Turn; other callers
+// lock it before any Turn. An owner without collaboration has empty state.
+func readCollaborationTx(ctx context.Context, tx pgx.Tx, ownerID string) (collaboration.State, error) {
 	var state collaboration.State
 	var raw []byte
-	err := tx.QueryRow(ctx, `SELECT state FROM work_item_collaboration WHERE workflow_id=$1`, workflowID).Scan(&raw)
+	err := tx.QueryRow(ctx, `SELECT state FROM work_item_collaboration WHERE owner_id = $1 FOR UPDATE`, ownerID).Scan(&raw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return state, nil
 	}
@@ -33,16 +95,146 @@ func readCollaborationTx(ctx context.Context, tx pgx.Tx, workflowID string) (col
 	err = json.Unmarshal(raw, &state)
 	return state, err
 }
-func saveCollaborationTx(ctx context.Context, tx pgx.Tx, workflowID string, state collaboration.State) error {
+
+// saveCollaborationTx writes the owner's collaboration, which must be open.
+func saveCollaborationTx(ctx context.Context, tx pgx.Tx, ownerID string, state collaboration.State) error {
 	raw, err := json.Marshal(state)
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO work_item_collaboration(workflow_id,state) VALUES($1,$2) ON CONFLICT(workflow_id) DO UPDATE SET state=EXCLUDED.state,updated_at=clock_timestamp()`, workflowID, raw)
+	saved, err := tx.Exec(ctx, `UPDATE work_item_collaboration SET state = $2, updated_at = clock_timestamp() WHERE owner_id = $1`, ownerID, raw)
 	if err != nil {
 		return err
 	}
-	return refreshHumanInputPresentationTx(ctx, tx, workflowID)
+	if saved.RowsAffected() != 1 {
+		return ErrCollaborationNotOpen
+	}
+	return nil
+}
+
+// readCollaboration reads the owner's committed collaboration without a lock.
+func (s *Store) readCollaboration(ctx context.Context, ownerID string) (collaboration.State, error) {
+	var state collaboration.State
+	var raw []byte
+	err := s.pool.QueryRow(ctx, `SELECT state FROM work_item_collaboration WHERE owner_id = $1`, ownerID).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return state, nil
+	}
+	if err != nil {
+		return state, err
+	}
+	err = json.Unmarshal(raw, &state)
+	return state, err
+}
+
+// RetireCollaborationRounds retires every clarification round of the
+// owner's collaboration (collaboration.State.Retire). An owner without
+// collaboration, or whose rounds are all retired, changes nothing.
+func (s *Store) RetireCollaborationRounds(ctx context.Context, ownerID string) error {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	state, err := readCollaborationTx(ctx, tx, ownerID)
+	if err != nil {
+		return err
+	}
+	if !state.Retire() {
+		return tx.Commit(ctx)
+	}
+	if err := saveCollaborationTx(ctx, tx, ownerID, state); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// updateCollaboration applies one change to the owner's open collaboration
+// in its own transaction.
+func (s *Store) updateCollaboration(ctx context.Context, ownerID string, change func(*collaboration.State) error) error {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	state, err := readCollaborationTx(ctx, tx, ownerID)
+	if err != nil {
+		return err
+	}
+	if err := change(&state); err != nil {
+		return err
+	}
+	if err := saveCollaborationTx(ctx, tx, ownerID, state); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// PrepareCollaboration freezes the human input batch of one Turn of the
+// owner's Participant, before its prompt is rendered, and returns the
+// bounded collaboration projection for the prompt. Input admitted for the
+// owner without a Participant is delivered to the first Turn that prepares,
+// and an infrastructure retry named by lineage is given the batch delivered
+// to the Turns of the requests it retries (collaboration.State.Prepare).
+// Preparing the same Turn again returns
+// its projection with the counts frozen by the first preparation.
+func (s *Store) PrepareCollaboration(ctx context.Context, owner Owner, participantID, turnID string, lineage ...string) (map[string]json.RawMessage, error) {
+	if !owner.Valid() || !validUUID(participantID) || !validUUID(turnID) {
+		return nil, collaboration.ErrInvalid
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("begin collaboration preparation: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var bound bool
+	if err := tx.QueryRow(ctx, `
+SELECT EXISTS (
+    SELECT 1 FROM agent_turns AS turn
+    JOIN agent_sessions AS session ON session.id = turn.agent_session_id
+    JOIN agent_participants AS participant ON participant.id = session.agent_participant_id
+    WHERE turn.id = $1 AND participant.id = $2 AND participant.owner_kind = $3 AND participant.owner_id = $4
+)`, turnID, participantID, owner.Kind, owner.ID).Scan(&bound); err != nil {
+		return nil, fmt.Errorf("verify collaboration preparation Turn: %w", err)
+	}
+	if !bound {
+		return nil, collaboration.ErrInvalid
+	}
+	state, err := readCollaborationTx(ctx, tx, owner.ID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range state.Inputs {
+		if state.Inputs[i].ParticipantID == "" && state.Inputs[i].Route == owner.ID {
+			state.Inputs[i].ParticipantID = participantID
+		}
+	}
+	state.Prepare(participantID, turnID, lineage...)
+	projection := state.Project(participantID, turnID)
+	var manifest collaboration.Projection
+	if err := json.Unmarshal(projection["collaboration_projection"], &manifest); err != nil {
+		return nil, err
+	}
+	for i := range state.Preparations {
+		prepared := &state.Preparations[i]
+		if prepared.TurnID != turnID || prepared.ParticipantID != participantID {
+			continue
+		}
+		if prepared.Counts == nil {
+			prepared.Counts = manifest.Counts
+		}
+		manifest.Counts = prepared.Counts
+	}
+	if projection["collaboration_projection"], err = json.Marshal(manifest); err != nil {
+		return nil, err
+	}
+	if err := saveCollaborationTx(ctx, tx, owner.ID, state); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit collaboration preparation: %w", err)
+	}
+	return projection, nil
 }
 
 // RequestClarification reserves domain identities before any human-visible effect.
@@ -61,7 +253,7 @@ func (s *Store) RequestClarification(ctx context.Context, lease AgentTurnLease, 
 		if err := tx.QueryRow(ctx, `SELECT id::text,COALESCE(expected_sha,''),request FROM tool_invocations WHERE agent_turn_id=$1 AND execution_epoch=$2 AND tool_name='request_clarification' AND id=$3 AND state='IN_FLIGHT'`, turn.ID, turn.ExecutionEpoch, operation).Scan(&mutationID, &head, &request); err != nil {
 			return err
 		}
-		state, err := readCollaborationTx(ctx, tx, lease.JobLease.WorkflowID)
+		state, err := readCollaborationTx(ctx, tx, turn.owner.ID)
 		if err != nil {
 			return err
 		}
@@ -112,22 +304,15 @@ func (s *Store) RequestClarification(ctx context.Context, lease AgentTurnLease, 
 				unsettled = true
 			}
 		}
-		if !unsettled && len(questions) == 0 && (state.Pending(turn.AgentParticipantID) || state.AwaitingPlanConfirmation(turn.AgentParticipantID)) {
-			return nil
-		}
 		var args struct {
 			Introduction string `json:"introduction"`
 		}
 		if err = json.Unmarshal(request, &args); err != nil {
 			return err
 		}
-		var participantRole workflow.Role
-		if err = tx.QueryRow(ctx, `SELECT role FROM agent_participants WHERE id=$1`, turn.AgentParticipantID).Scan(&participantRole); err != nil {
-			return err
-		}
 		if unsettled {
 			err = &collaboration.RequestValidationError{Code: "earlier_publication_unsettled"}
-		} else if len(questions) > 50 || participantRole == workflow.RolePlanner && len(questions) > 5 {
+		} else if len(questions) > maximumClarificationQuestions {
 			err = &collaboration.RequestValidationError{Code: "question_limit_exceeded"}
 		} else {
 			round, err = state.Request(id, turn.AgentParticipantID, turn.ID, head, questions)
@@ -137,7 +322,7 @@ func (s *Store) RequestClarification(ctx context.Context, lease AgentTurnLease, 
 				return err
 			}
 			state.RequestRejections = append(state.RequestRejections, collaboration.RequestRejection{OperationID: operation, ParticipantID: turn.AgentParticipantID, TurnID: turn.ID, ExecutionEpoch: turn.ExecutionEpoch, Validation: *rejection})
-			return saveCollaborationTx(ctx, tx, lease.JobLease.WorkflowID, state)
+			return saveCollaborationTx(ctx, tx, turn.owner.ID, state)
 		}
 		for i := range state.Rounds {
 			if state.Rounds[i].ID == round.ID {
@@ -150,7 +335,7 @@ func (s *Store) RequestClarification(ctx context.Context, lease AgentTurnLease, 
 				return err
 			}
 		}
-		return saveCollaborationTx(ctx, tx, lease.JobLease.WorkflowID, state)
+		return saveCollaborationTx(ctx, tx, turn.owner.ID, state)
 	})
 	// Never turn an ambiguous transaction acknowledgment into definite rejection.
 	if err != nil {
@@ -163,16 +348,9 @@ func (s *Store) RequestClarification(ctx context.Context, lease AgentTurnLease, 
 }
 
 // GetRequestRejection reads committed, exact-operation non-publication evidence.
-func (s *Store) GetRequestRejection(ctx context.Context, workflowID, participant, turn string, epoch int64, operation string) (*collaboration.RequestValidationError, error) {
-	var raw []byte
-	if err := s.pool.QueryRow(ctx, `SELECT state FROM work_item_collaboration WHERE workflow_id=$1`, workflowID).Scan(&raw); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	var state collaboration.State
-	if err := json.Unmarshal(raw, &state); err != nil {
+func (s *Store) GetRequestRejection(ctx context.Context, ownerID, participant, turn string, epoch int64, operation string) (*collaboration.RequestValidationError, error) {
+	state, err := s.readCollaboration(ctx, ownerID)
+	if err != nil {
 		return nil, err
 	}
 	for _, r := range state.RequestRejections {
@@ -186,34 +364,15 @@ func (s *Store) GetRequestRejection(ctx context.Context, workflowID, participant
 
 // ConfirmClarificationPublication is called only after the adapter has verified
 // the exact operation-marked artifact, including during mutation recovery.
-func (s *Store) ConfirmClarificationPublication(ctx context.Context, workflowID, roundID string, source collaboration.Source) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err = rehydrateWorkflow(ctx, tx, workflowID); err != nil {
-		return err
-	}
-	state, err := readCollaborationTx(ctx, tx, workflowID)
-	if err != nil {
-		return err
-	}
-	if err = state.Publish(roundID, source); err != nil {
-		return err
-	}
-	if err = saveCollaborationTx(ctx, tx, workflowID, state); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+func (s *Store) ConfirmClarificationPublication(ctx context.Context, ownerID, roundID string, source collaboration.Source) error {
+	return s.updateCollaboration(ctx, ownerID, func(state *collaboration.State) error {
+		return state.Publish(roundID, source)
+	})
 }
-func (s *Store) GetClarificationRound(ctx context.Context, workflowID, roundID string) (collaboration.Round, error) {
-	var raw []byte
-	if err := s.pool.QueryRow(ctx, `SELECT state FROM work_item_collaboration WHERE workflow_id=$1`, workflowID).Scan(&raw); err != nil {
-		return collaboration.Round{}, err
-	}
-	var state collaboration.State
-	if err := json.Unmarshal(raw, &state); err != nil {
+
+func (s *Store) GetClarificationRound(ctx context.Context, ownerID, roundID string) (collaboration.Round, error) {
+	state, err := s.readCollaboration(ctx, ownerID)
+	if err != nil {
 		return collaboration.Round{}, err
 	}
 	for _, round := range state.Rounds {
@@ -224,91 +383,44 @@ func (s *Store) GetClarificationRound(ctx context.Context, workflowID, roundID s
 	return collaboration.Round{}, collaboration.ErrInvalid
 }
 
-// HumanInputSubmission is the channel-neutral authorized ingestion operation.
-// The adapter verifies actor permission before calling; state and routing are
-// always validated again under the same Workflow lock as Stage settlement.
-type HumanInputSubmission struct {
-	SourceSequence uint64
-	WorkflowID     string
-	Command        collaboration.Command
-	Actor          collaboration.Actor
-	Source         collaboration.Source
-	Authorized     bool
-	At             time.Time
-}
-
-func (s *Store) AdmitHumanInput(ctx context.Context, input HumanInputSubmission) (collaboration.Receipt, error) {
-	tx, err := s.pool.Begin(ctx)
+// AdmitHumanInput implements webhook.CollaborationStore: the channel-neutral
+// authorized ingestion of one human input into the owner's collaboration.
+// The adapter verifies actor permission before calling. The owner accepts
+// input while it has a Participant with retained state. Input addresses the
+// Participant of the owner's latest Agent Turn; before any Turn, it waits
+// for the first Turn that prepares.
+func (s *Store) AdmitHumanInput(ctx context.Context, input collaboration.HumanInput) (collaboration.Receipt, error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return collaboration.Receipt{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	snapshot, err := rehydrateWorkflow(ctx, tx, input.WorkflowID)
+	var ownerKind string
+	err = tx.QueryRow(ctx, `SELECT owner_kind FROM work_item_collaboration WHERE owner_id = $1 FOR UPDATE`, input.WorkItemID).Scan(&ownerKind)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return collaboration.Receipt{}, ErrCollaborationNotOpen
+	}
 	if err != nil {
 		return collaboration.Receipt{}, err
 	}
-	state, err := readCollaborationTx(ctx, tx, input.WorkflowID)
+	state, err := readCollaborationTx(ctx, tx, input.WorkItemID)
 	if err != nil {
 		return collaboration.Receipt{}, err
 	}
-	beforeStart := preImplementation(state)
-	active := snapshot.CurrentAttempt != nil && (snapshot.State == workflow.StatePlanning || snapshot.State == workflow.StateDeveloping || snapshot.State == workflow.StateReviewing || beforeStart && snapshot.State == workflow.StatePlanReady)
-	limitedWithdrawal := beforeStart && snapshot.CurrentAttempt != nil && snapshot.State == workflow.StateNeedsHuman && snapshot.ActiveTurn == nil && snapshot.ChangeProposal == nil && snapshot.Closure == nil && input.Command.Kind == "withdraw-implementation"
-	stage := workflow.StageID("")
-	if snapshot.CurrentAttempt != nil {
-		stage = snapshot.CurrentAttempt.CurrentStage
+	var active bool
+	var participant string
+	if err := tx.QueryRow(ctx, `
+SELECT EXISTS (SELECT 1 FROM agent_participants WHERE owner_kind = $1 AND owner_id = $2 AND state_deleted_at IS NULL),
+       COALESCE((
+           SELECT participant.id::text FROM agent_turns AS turn
+           JOIN agent_sessions AS session ON session.id = turn.agent_session_id
+           JOIN agent_participants AS participant ON participant.id = session.agent_participant_id
+           WHERE participant.owner_kind = $1 AND participant.owner_id = $2 AND participant.state_deleted_at IS NULL
+           ORDER BY turn.created_at DESC, turn.id DESC LIMIT 1), '')`, ownerKind, input.WorkItemID).Scan(&active, &participant); err != nil {
+		return collaboration.Receipt{}, fmt.Errorf("route human input: %w", err)
 	}
-	if beforeStart {
-		stage = workflow.StagePlanning
-	}
-	participant := ""
-	if limitedWithdrawal {
-		// Revocation belongs to the published pair, not an active Session. A
-		// preparation failure may already have fenced its Planner Participant.
-		if pair := state.CurrentCheckpoint(); pair != nil {
-			participant = pair.ParticipantID
-		}
-	} else if active {
-		err = tx.QueryRow(ctx, `SELECT assignment.agent_participant_id::text FROM stage_assignments assignment JOIN agent_participants participant ON participant.id=assignment.agent_participant_id WHERE assignment.workflow_id=$1 AND assignment.stage_id=$2 AND participant.status='ACTIVE' ORDER BY assignment.assignment_generation DESC LIMIT 1`, input.WorkflowID, stage).Scan(&participant)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return collaboration.Receipt{}, err
-		}
-	}
-	id, err := randomUUID()
+	receipt, err := acceptHumanInputTx(ctx, tx, &state, input, collaboration.Admission{Active: active, ParticipantID: participant, Route: input.WorkItemID})
 	if err != nil {
-		return collaboration.Receipt{}, err
-	}
-	prior := len(state.Inputs)
-	actionCount := 0
-	if state.Planning != nil {
-		actionCount = len(state.Planning.Implementation.Actions)
-	}
-	receipt := state.Accept("A"+id, input.Command, collaboration.Admission{AllowUnusedWithdrawal: limitedWithdrawal, SourceSequence: input.SourceSequence, Active: active, Authorized: input.Authorized, ParticipantID: participant, Route: collaborationRoute(snapshot), Actor: input.Actor, Source: input.Source, At: input.At})
-	if beforeStart && len(state.Inputs) > prior {
-		snapshot, err = s.reopenPlanningTx(ctx, tx, input.WorkflowID, snapshot, &state, receipt.ResponseID)
-		if err != nil {
-			return collaboration.Receipt{}, err
-		}
-	}
-	if beforeStart && len(state.Planning.Implementation.Actions) > actionCount && input.Command.Kind == "withdraw-implementation" && snapshot.State == workflow.StateDeveloping && snapshot.ActiveTurn == nil {
-		decision := s.reducer.WithdrawQueuedImplementation(snapshot)
-		if err = validateWorkflowDecision(snapshot, decision); err != nil {
-			return collaboration.Receipt{}, err
-		}
-		if _, err = tx.Exec(ctx, `UPDATE jobs SET status='CANCELLED',lease_owner=NULL,lease_token=NULL,leased_at=NULL,lease_expires_at=NULL,heartbeat_at=NULL,completed_at=clock_timestamp() WHERE workflow_id=$1 AND kind='PREPARE_AGENT_TURN' AND status IN ('AVAILABLE','LEASED')`, input.WorkflowID); err != nil {
-			return collaboration.Receipt{}, err
-		}
-		if err = persistAppliedDecision(ctx, tx, "", input.WorkflowID, snapshot, decision, "withdraw:"+receipt.ResponseID); err != nil {
-			return collaboration.Receipt{}, err
-		}
-		snapshot = decision.Snapshot
-	}
-	if len(state.Inputs) > prior && snapshot.ActiveTurn == nil {
-		if err = s.ensureHumanInputTurnTx(ctx, tx, input.WorkflowID, snapshot, receipt.ResponseID); err != nil {
-			return collaboration.Receipt{}, err
-		}
-	}
-	if err = saveCollaborationTx(ctx, tx, input.WorkflowID, state); err != nil {
 		return collaboration.Receipt{}, err
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -317,60 +429,21 @@ func (s *Store) AdmitHumanInput(ctx context.Context, input HumanInputSubmission)
 	return receipt, nil
 }
 
-func (s *Store) ensureHumanInputTurnTx(ctx context.Context, tx pgx.Tx, workflowID string, snapshot workflow.Snapshot, identity string) error {
-	var pending bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM jobs WHERE workflow_id=$1 AND kind IN ('PREPARE_AGENT_TURN','REVALIDATE_TERMINAL_INTENT') AND status IN ('AVAILABLE','LEASED'))`, workflowID).Scan(&pending); err != nil {
-		return err
-	}
-	if pending {
-		return nil
-	}
-	stage, ok := s.reducer.Definition().Stage(snapshot.CurrentAttempt.CurrentStage)
-	if !ok {
-		return ErrWorkflowDecisionInvalid
-	}
-	head := ""
-	if snapshot.ChangeProposal != nil {
-		head = snapshot.ChangeProposal.HeadSHA
-	}
-	payload := map[string]any{"mode": workflow.AssignmentGenerationCurrent, "stage": stage.ID, "role": stage.Role, "purpose": workflow.TurnPurposeReactivation, "expected_head_sha": head, "retry_of_turn_id": "", "revision": snapshot.Revision}
-	raw, err := json.Marshal(payload)
+// acceptHumanInputTx accepts input into the owner's collaboration state, read
+// and locked in tx, by admission's lifecycle and routing, and saves it. The
+// input's source and actor complete admission.
+func acceptHumanInputTx(ctx context.Context, tx pgx.Tx, state *collaboration.State, input collaboration.HumanInput, admission collaboration.Admission) (collaboration.Receipt, error) {
+	id, err := randomUUID()
 	if err != nil {
-		return err
+		return collaboration.Receipt{}, err
 	}
-	_, err = insertJobTx(ctx, tx, jobInsert{queue: WorkflowActionQueue, kind: PrepareAgentTurnJobKind, payload: raw, maxAttempts: 3, idempotencyKey: "human-input:" + identity, scope: jobInsertScope{workflowID: workflowID, workflowAttemptID: snapshot.CurrentAttempt.ID}})
-	return err
-}
-
-func prepareCollaborationTx(ctx context.Context, tx pgx.Tx, workflowID, participant, turn, route string, configuration json.RawMessage) (json.RawMessage, error) {
-	state, err := readCollaborationTx(ctx, tx, workflowID)
-	if err != nil {
-		return nil, err
+	admission.SourceSequence = input.SourceSequence
+	admission.Actor, admission.Source, admission.At = input.Actor, input.Source, input.At
+	receipt := state.Accept("A"+id, input.Command, admission)
+	if err := saveCollaborationTx(ctx, tx, input.WorkItemID, *state); err != nil {
+		return collaboration.Receipt{}, err
 	}
-	if len(state.Inputs) == 0 && len(state.Rounds) == 0 && state.Planning == nil {
-		return configuration, nil
-	}
-	for i := range state.Inputs {
-		if state.Inputs[i].ParticipantID == "" && state.Inputs[i].Route == route {
-			state.Inputs[i].ParticipantID = participant
-		}
-	}
-	state.Prepare(participant, turn)
-	state.Waiting = false
-	var object map[string]json.RawMessage
-	if err = json.Unmarshal(configuration, &object); err != nil || object == nil {
-		return nil, fmt.Errorf("invalid Turn configuration")
-	}
-	if orientation := acceptedPlanOrientation(state); len(orientation) > 0 {
-		object["implementation_handoff"] = orientation
-	}
-	for name, raw := range state.Project(participant, turn) {
-		object[name] = raw
-	}
-	if err = saveCollaborationTx(ctx, tx, workflowID, state); err != nil {
-		return nil, err
-	}
-	return json.Marshal(object)
+	return receipt, nil
 }
 
 func (s *Store) ResolveClarification(ctx context.Context, lease AgentTurnLease, operation, round string, resolutions []collaboration.Resolution) error {
@@ -386,7 +459,7 @@ func (s *Store) ResolveClarification(ctx context.Context, lease AgentTurnLease, 
 		// or an interpretation from another invocation. Save origin and effect in
 		// the same transaction so cancellation cannot leave a receipt without effect.
 		var reserved []byte
-		err := tx.QueryRow(ctx, `SELECT request FROM tool_invocations WHERE id=$1 AND agent_turn_id=$2 AND execution_epoch=$3 AND tool_name='resolve_clarification' AND state='IN_FLIGHT' AND external_service='omnigrex' AND external_resource_id=$4`, operation, turn.ID, turn.ExecutionEpoch, lease.JobLease.WorkflowID).Scan(&reserved)
+		err := tx.QueryRow(ctx, `SELECT request FROM tool_invocations WHERE id=$1 AND agent_turn_id=$2 AND execution_epoch=$3 AND tool_name='resolve_clarification' AND state='IN_FLIGHT' AND external_service='omnigrex' AND external_resource_id=$4`, operation, turn.ID, turn.ExecutionEpoch, turn.owner.ID).Scan(&reserved)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrMutationStateConflict
 		}
@@ -407,7 +480,7 @@ func (s *Store) ResolveClarification(ctx context.Context, lease AgentTurnLease, 
 		for i := range bound {
 			bound[i].OriginOperationID = operation
 		}
-		state, err := readCollaborationTx(ctx, tx, lease.JobLease.WorkflowID)
+		state, err := readCollaborationTx(ctx, tx, turn.owner.ID)
 		if err != nil {
 			return err
 		}
@@ -436,7 +509,7 @@ func (s *Store) ResolveClarification(ctx context.Context, lease AgentTurnLease, 
 			}
 			state.ResolutionRejections = append(state.ResolutionRejections, collaboration.ResolutionRejection{OperationID: operation, ParticipantID: turn.AgentParticipantID, Validation: *rejection})
 		}
-		return saveCollaborationTx(ctx, tx, lease.JobLease.WorkflowID, state)
+		return saveCollaborationTx(ctx, tx, turn.owner.ID, state)
 	})
 	// An uncertain commit must never become a definite rejection.
 	if err != nil {
@@ -449,13 +522,9 @@ func (s *Store) ResolveClarification(ctx context.Context, lease AgentTurnLease, 
 }
 
 // GetResolutionRejection reads durable operation-specific non-application evidence.
-func (s *Store) GetResolutionRejection(ctx context.Context, workflowID, participant, operation string) (*collaboration.ResolutionValidationError, error) {
-	var raw []byte
-	if err := s.pool.QueryRow(ctx, `SELECT state FROM work_item_collaboration WHERE workflow_id=$1`, workflowID).Scan(&raw); err != nil {
-		return nil, err
-	}
-	var state collaboration.State
-	if err := json.Unmarshal(raw, &state); err != nil {
+func (s *Store) GetResolutionRejection(ctx context.Context, ownerID, participant, operation string) (*collaboration.ResolutionValidationError, error) {
+	state, err := s.readCollaboration(ctx, ownerID)
+	if err != nil {
 		return nil, err
 	}
 	for _, rejection := range state.ResolutionRejections {
@@ -467,123 +536,54 @@ func (s *Store) GetResolutionRejection(ctx context.Context, workflowID, particip
 	return nil, nil
 }
 
-// FindCollaborationWorkItem resolves an exact Issue, never a Pull Request,
-// without creating a Workflow as a side effect of human input.
-func (s *Store) FindCollaborationWorkItem(ctx context.Context, repositoryID, issueID, issueNumber int64) (string, error) {
-	var id string
-	err := s.pool.QueryRow(ctx, `SELECT id::text FROM workflows WHERE repository_id=$1 AND issue_id=$2 AND issue_number=$3`, repositoryID, issueID, issueNumber).Scan(&id)
+// FindCollaborationWorkItem implements webhook.CollaborationStore: it
+// resolves a channel to the owner whose collaboration is bound to it, or ""
+// when none is, without creating anything for human input.
+func (s *Store) FindCollaborationWorkItem(ctx context.Context, channel repository.CollaborationChannel) (string, error) {
+	var ownerID string
+	err := s.pool.QueryRow(ctx, `
+SELECT owner_id FROM work_item_collaboration
+WHERE channel_provider = $1 AND channel_id = $2`, channel.Provider, channel.ID).Scan(&ownerID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
-	return id, err
-}
-
-func fenceCollaborationSettlementTx(ctx context.Context, tx pgx.Tx, workflowID, participant string, event *workflow.TurnSettledEvent) error {
-	state, err := readCollaborationTx(ctx, tx, workflowID)
-	if err != nil {
-		return err
-	}
-	event.HumanInputPending = state.Pending(participant)
-	read, err := acceptedPlanDeliveredTx(ctx, tx, event.Turn.TurnID)
-	if err != nil {
-		return err
-	}
-	blocked := state.AssessmentBlocked(participant) || state.Unresolved(participant) || !read
-	if (event.HumanInputPending || blocked) && (event.Outcome == workflow.TurnOutcomePlanningReady || event.Outcome == workflow.TurnOutcomeChangeProposalReady || event.Outcome == workflow.TurnOutcomeApproved || event.Outcome == workflow.TurnOutcomeChangesRequested) {
-		event.Outcome = workflow.TurnOutcomeClarificationWait
-		event.Review = nil
-		event.ExistingReview = nil
-		event.AuthorizedReviewerActorID = 0
-	}
-	if event.Outcome == workflow.TurnOutcomePlanningReady {
-		if state.Planning == nil || state.Pending(participant) || state.Unresolved(participant) || state.AssessmentBlocked(participant) {
-			return collaboration.ErrInvalid
-		}
-		found := false
-		for _, v := range state.Planning.Revalidations {
-			if v.TurnID == event.Turn.TurnID && v.RevisionID == state.Planning.CurrentRevision && state.PlanningValidationCurrent(v) {
-				state.Planning.ReadyRevision = v.RevisionID
-				event.ImplementationAuthorized = state.ImplementationValidated()
-				found = true
-			}
-		}
-		if !found {
-			return collaboration.ErrInvalid
-		}
-		r := state.CurrentCheckpoint()
-		feedback := "Confirmed pair " + r.Reference + " is planning-ready. To authorize development, submit `/omnigrex implement " + r.Reference + "` alone. Confirmation alone never starts implementation."
-		key := "ready:" + r.ID
-		if event.ImplementationAuthorized {
-			feedback = "Pair " + r.Reference + " passed Planner validity and repository-relevance checks. Development is queued for admission; this milestone does not itself mean implementation started. Withdrawal or new steering before first Developer admission still fences it."
-			key = "queued:" + state.ImplementationGrant().ID
-		}
-		if err = enqueueCollaborationStatusTx(ctx, tx, workflowID, key, feedback, &state); err != nil {
-			return err
-		}
-		return saveCollaborationTx(ctx, tx, workflowID, state)
-	}
-	if event.Outcome == workflow.TurnOutcomeClarificationWait {
-		state.Waiting = true
-		return saveCollaborationTx(ctx, tx, workflowID, state)
-	}
-	return nil
-}
-
-func collaborationRoute(snapshot workflow.Snapshot) string {
-	if snapshot.CurrentAttempt == nil {
-		return ""
-	}
-	return snapshot.CurrentAttempt.ID + ":" + string(snapshot.CurrentAttempt.CurrentStage)
-}
-
-func (s *Store) HasPendingHumanInput(ctx context.Context, workflowID, participant string) (bool, error) {
-	var raw []byte
-	err := s.pool.QueryRow(ctx, `SELECT state FROM work_item_collaboration WHERE workflow_id=$1`, workflowID).Scan(&raw)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	var state collaboration.State
-	if err = json.Unmarshal(raw, &state); err != nil {
-		return false, err
-	}
-	return state.Pending(participant), nil
+	return ownerID, err
 }
 
 // GetCollaborationRecord reads immutable accepted contents without projecting an
 // unbounded history into the prompt. Counts are frozen at Turn preparation.
-func (s *Store) GetCollaborationRecord(ctx context.Context, workflowID, participant, turn, collection string, index, offset int) (collaboration.RecordPage, error) {
-	tx, err := s.pool.Begin(ctx)
+func (s *Store) GetCollaborationRecord(ctx context.Context, ownerID, participant, turn, collection string, index, offset int) (collaboration.RecordPage, error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return collaboration.RecordPage{}, err
 	}
-	defer tx.Rollback(ctx)
-	raw, total, err := getCollaborationRecordTx(ctx, tx, workflowID, participant, turn, collection, index)
+	defer func() { _ = tx.Rollback(ctx) }()
+	raw, total, err := getCollaborationRecordTx(ctx, tx, ownerID, participant, turn, collection, index)
 	if err != nil {
 		return collaboration.RecordPage{}, err
 	}
 	return collaboration.PageRecord(raw, total, index, offset)
 }
 
-func getCollaborationRecordTx(ctx context.Context, tx pgx.Tx, workflowID, participant, turn, collection string, index int) (json.RawMessage, int, error) {
-	var configuration []byte
-	err := tx.QueryRow(ctx, `SELECT turn.turn_configuration FROM agent_turns turn JOIN agent_sessions session ON session.id=turn.agent_session_id WHERE turn.id=$1 AND turn.workflow_id=$2 AND session.agent_participant_id=$3`, turn, workflowID, participant).Scan(&configuration)
+func getCollaborationRecordTx(ctx context.Context, tx pgx.Tx, ownerID, participant, turn, collection string, index int) (json.RawMessage, int, error) {
+	var counts []byte
+	err := tx.QueryRow(ctx, `
+SELECT preparation->'counts' FROM work_item_collaboration AS collaboration,
+    LATERAL jsonb_array_elements(collaboration.state->'preparations') AS preparation
+WHERE collaboration.owner_id = $1 AND preparation->>'participant_id' = $2 AND preparation->>'turn_id' = $3`,
+		ownerID, participant, turn).Scan(&counts)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, 0, collaboration.ErrInvalid
+	}
 	if err != nil {
 		return nil, 0, err
 	}
-	var object struct {
-		Projection collaboration.Projection `json:"collaboration_projection"`
-	}
-	if err = json.Unmarshal(configuration, &object); err != nil {
+	var frozen map[string]int
+	if err = json.Unmarshal(counts, &frozen); err != nil {
 		return nil, 0, err
 	}
-	limit, ok := object.Projection.Counts[collection]
-	if !ok {
-		return nil, 0, collaboration.ErrInvalid
-	}
-	if index < 0 || index >= limit {
+	limit, ok := frozen[collection]
+	if !ok || index < 0 || index >= limit {
 		return nil, 0, collaboration.ErrInvalid
 	}
 	// Select just this record: repeatedly decoding and serializing the entire
@@ -593,19 +593,13 @@ func getCollaborationRecordTx(ctx context.Context, tx pgx.Tx, workflowID, partic
 	case "human_input", "human_input_history":
 		err = tx.QueryRow(ctx, `SELECT item - 'delivery_pending' FROM work_item_collaboration collaboration,
    LATERAL jsonb_array_elements(collaboration.state->'inputs') WITH ORDINALITY AS records(item,position)
-   WHERE collaboration.workflow_id=$1 AND (item->>'participant_id'=$2 OR ($3='human_input_history' AND COALESCE(collaboration.state->'planning'->'implementation'->>'first_developer_turn_id','')<>'')) AND COALESCE(item->>'delivered_to','')<>''
+   WHERE collaboration.owner_id=$1 AND item->>'participant_id'=$2 AND COALESCE(item->>'delivered_to','')<>''
    AND (($3='human_input' AND item->>'delivered_to'=$4) OR ($3='human_input_history' AND item->>'delivered_to'<>$4))
-   ORDER BY position OFFSET $5 LIMIT 1`, workflowID, participant, collection, turn, index).Scan(&raw)
-	case "accepted_plan":
-		err = tx.QueryRow(ctx, `SELECT r FROM work_item_collaboration c,LATERAL jsonb_array_elements(c.state->'planning'->'revisions') r WHERE workflow_id=$1 AND r->>'id'=c.state->'planning'->'implementation'->>'accepted_revision_id'`, workflowID).Scan(&raw)
-	case "planning_request":
-		err = tx.QueryRow(ctx, `SELECT state->'planning'->'original_request' FROM work_item_collaboration WHERE workflow_id=$1`, workflowID).Scan(&raw)
-	case "planning_history":
-		err = tx.QueryRow(ctx, `SELECT state->'planning'->'revisions'->$2::int FROM work_item_collaboration WHERE workflow_id=$1`, workflowID, index).Scan(&raw)
+   ORDER BY position OFFSET $5 LIMIT 1`, ownerID, participant, collection, turn, index).Scan(&raw)
 	case "assessment_history":
-		err = tx.QueryRow(ctx, `SELECT state->'assessments'->$2::int FROM work_item_collaboration WHERE workflow_id=$1`, workflowID, index).Scan(&raw)
+		err = tx.QueryRow(ctx, `SELECT state->'assessments'->$2::int FROM work_item_collaboration WHERE owner_id=$1`, ownerID, index).Scan(&raw)
 	case "clarification_history":
-		err = tx.QueryRow(ctx, `SELECT state->'rounds'->$2::int FROM work_item_collaboration WHERE workflow_id=$1`, workflowID, index).Scan(&raw)
+		err = tx.QueryRow(ctx, `SELECT state->'rounds'->$2::int FROM work_item_collaboration WHERE owner_id=$1`, ownerID, index).Scan(&raw)
 	default:
 		return nil, 0, collaboration.ErrInvalid
 	}
@@ -616,10 +610,10 @@ func getCollaborationRecordTx(ctx context.Context, tx pgx.Tx, workflowID, partic
 }
 
 // recordCollaborationDeliveryTx admits coverage only from a successful read
-// recorded under the live Turn/Workflow fence. The read ledger is the durable
+// recorded under the live Turn fence. The read ledger is the durable
 // progress log; duplicate, missing, failed, and noncanonical chunks cannot
 // acknowledge an input. No aggregate rewrite is needed for partial reads.
-func recordCollaborationDeliveryTx(ctx context.Context, tx pgx.Tx, turn lockedTurn, workflowID string, request, result json.RawMessage) error {
+func recordCollaborationDeliveryTx(ctx context.Context, tx pgx.Tx, turn lockedTurn, request, result json.RawMessage) error {
 	var args struct {
 		Collection string `json:"collection"`
 		Index      int    `json:"index"`
@@ -628,10 +622,10 @@ func recordCollaborationDeliveryTx(ctx context.Context, tx pgx.Tx, turn lockedTu
 	if err := json.Unmarshal(request, &args); err != nil {
 		return err
 	}
-	if args.Collection != "human_input" && args.Collection != "accepted_plan" {
+	if args.Collection != "human_input" {
 		return nil
 	}
-	raw, total, err := getCollaborationRecordTx(ctx, tx, workflowID, turn.AgentParticipantID, turn.ID, args.Collection, args.Index)
+	raw, total, err := getCollaborationRecordTx(ctx, tx, turn.owner.ID, turn.AgentParticipantID, turn.ID, args.Collection, args.Index)
 	if err != nil {
 		return err
 	}
@@ -652,9 +646,6 @@ func recordCollaborationDeliveryTx(ctx context.Context, tx pgx.Tx, turn lockedTu
 	if !reflect.DeepEqual(expected, actual) {
 		return collaboration.ErrInvalid
 	}
-	if args.Collection == "accepted_plan" {
-		return nil
-	}
 	var chunks int
 	length := utf8.RuneCount(raw)
 	err = tx.QueryRow(ctx, `SELECT count(DISTINCT COALESCE((request->>'offset')::bigint,0))
@@ -669,7 +660,7 @@ func recordCollaborationDeliveryTx(ctx context.Context, tx pgx.Tx, turn lockedTu
 	if chunks != (length+collaboration.RecordChunkRunes-1)/collaboration.RecordChunkRunes {
 		return nil
 	}
-	state, err := readCollaborationTx(ctx, tx, workflowID)
+	state, err := readCollaborationTx(ctx, tx, turn.owner.ID)
 	if err != nil {
 		return err
 	}
@@ -681,5 +672,5 @@ func recordCollaborationDeliveryTx(ctx context.Context, tx pgx.Tx, turn lockedTu
 	if err = state.MarkDelivered(turn.AgentParticipantID, turn.ID, input.ID); err != nil {
 		return err
 	}
-	return saveCollaborationTx(ctx, tx, workflowID, state)
+	return saveCollaborationTx(ctx, tx, turn.owner.ID, state)
 }

@@ -4,11 +4,13 @@ Use this guide when your repository is already connected and you want agents to 
 You interact through GitHub Issues, Pull Requests, labels, and agent comments.
 You do not need deployment access or provider credentials.
 
+The guides below follow the [development Workflow](../repository-owners/development-workflow.md), which reproduces the legacy Workflow; a repository with its own Workflow Definition may use other Stages and labels.
+
 ## Start here
 
 1. [Your first Work Item](first-work-item.md): prepare an Issue, start work, and review the result.
 2. [Workflow and labels](workflow-and-labels.md): understand state, review budgets, and closing or reopening work.
-3. [Planning and implementation consent](planning.md): discuss a rough idea, inspect checkpoints, confirm understanding or explicitly authorize an exact pair.
+3. [Planning](planning.md): not part of this release; the Planner is a later milestone.
 4. [Human handoffs](human-handoffs.md): resolve blockers and explicitly reactivate automation.
 
 If the repository is not ready, ask its owner to follow [Connect a repository](../repository-owners/connect-a-repository.md).

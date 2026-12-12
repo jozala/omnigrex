@@ -42,9 +42,17 @@ Recovery settlements recorded before recovery publication carry no result-ready 
 Delivery exhaustion has a single escalation, the safety Human Handoff, which reports the stuck delivery on GitHub without stopping or reducing the Workflow; its Workflow action failure record is diagnostic only and never reaches the Human Handoff reducer path.
 Safety Human Handoffs and the delivery failure record are keyed by their source Job, so a Job that keeps retrying after exhaustion never conflicts with its earlier escalation after the Workflow changed.
 A reused safety Human Handoff is published against the Workflow's current state, because safety diagnostics are never superseded by a revision change; the revision in its payload only records when it was first scheduled.
+In the configurable coordinator, slice V11 of the [phase-two plan](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md) implements the safety escalation as a safety report instead of a safety Human Handoff: the first exhaustion of a result-delivery Job, a stale-runtime stop Job, or a mutation-reconciliation Job whose final attempt's lease expired publishes one comment on the Issue keyed by the source Job, logs the Job's diagnostic, and leaves the Attempt and its projection unchanged; the Job keeps retrying with a backoff of at most 15 minutes, and nothing is reported while Issue closure owns the Turn.
+A report that cannot be published is retried for its own Job like a coordinator effect, up to eight tries with doubling delays and without holding up the reports of other Jobs, and is dropped with an error log after the last try or at once for a permanent failure.
 When closure's stop is acknowledged before recovery fences the Turn, the Runtime Process may already be removed when recovery observes it, so recovery then records no exit or OOM evidence for that Turn.
 
 ## Links
 - [Phase-one execution platform plan](../plans/omnigrex-2.0-phase-1-execution-platform.md), sections 7 and 12, slices S6, S7, and S8.
 - [ADR 0007](../adr/0007-use-code-defined-workflow-definitions-and-durable-attempt-stages.md), whose reducer-injection clause this partially supersedes.
 - [Upgrade an installation](../operators/upgrades.md) for the quiescence precondition pattern.
+
+## Omnigrex 2.0
+Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
+Omnigrex 2.0 keeps the immutable result checkpoint, the result-ready Job, and the startup refusal of unregistered routes.
+The legacy route, its consumer, the legacy settlement and recovery policy, and terminal corroboration were deleted with the legacy coordinator ([decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md)), so the configurable coordinator is the only registered result consumer.
+[Decision 0080](0080-declare-stage-outcomes-with-verified-evidence.md) replaces terminal corroboration in substance by verifying each `complete_stage` declaration's evidence when Omnigrex accepts it, and the safety report of the Consequences replaces the safety Human Handoff.

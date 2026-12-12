@@ -1,7 +1,8 @@
 // Command fixture serves the real generic MCP gateway with disposable
-// authority bound to the in-memory ledger. It advertises the composed legacy
-// tool definitions but executes every tool as a recording no-op, so it has no
-// GitHub credentials or external mutations.
+// authority bound to the in-memory ledger. It advertises the platform GitHub
+// and clarification tool definitions, plus a stand-in for every other tool
+// that a fixture Role's policy grants, but executes every tool as a recording
+// no-op, so it has no GitHub credentials or external mutations.
 package main
 
 import (
@@ -15,8 +16,8 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/mcp"
+	"github.com/jozala/omnigrex/internal/mcp/clarification"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/mcp/memoryledger"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
@@ -44,8 +45,66 @@ type (
 	unusedCredentials struct {
 		mcpgithub.RepositoryCredentials
 	}
-	unusedPublisher struct{ mcpgithub.WorkspacePublisher }
+	unusedPublisher    struct{ mcpgithub.WorkspacePublisher }
+	unusedPublications struct {
+		mcpgithub.PublicationReconciler
+	}
 )
+
+// turnContext is the capability context of one fixture Turn.
+type turnContext struct{ github mcpgithub.Scope }
+
+func (context turnContext) CloneCapabilityContext() mcp.CapabilityContext {
+	return turnContext{github: context.github.Clone()}
+}
+
+func (context turnContext) GitHubScope() mcpgithub.Scope { return context.github.Clone() }
+
+func (context turnContext) ClarificationScope() clarification.Scope {
+	return clarification.Scope{WorkflowID: context.github.WorkflowID, HeadSHA: context.github.HeadSHA}
+}
+
+// standInTool advertises a granted tool that no platform capability defines.
+type standInTool struct{ name string }
+
+func (tool standInTool) Definition() mcp.ToolDefinition {
+	return mcp.ToolDefinition{
+		Name: tool.name, Description: "Fixture stand-in for a granted tool.", Class: mcp.MutationTool,
+		InputSchema: mcp.ObjectSchema(map[string]any{"operation_id": mcp.OperationIDSchema()}, "operation_id"),
+	}
+}
+
+func (standInTool) Execute(context.Context, mcp.Invocation) (json.RawMessage, error) {
+	return nil, mcp.ErrToolDependency
+}
+
+// capabilities composes the platform tools and stands in for every other tool
+// that the fixture Roles' policies grant.
+func capabilities(provider *mcpgithub.Provider, policies []role.Policy) ([]mcp.Capability, error) {
+	platform, err := clarification.Capabilities(clarification.Config{Channel: provider})
+	if err != nil {
+		return nil, err
+	}
+	for _, capability := range provider.Capabilities() {
+		platform[capability.Definition().Name] = capability
+	}
+	var composed []mcp.Capability
+	advertised := map[string]bool{}
+	for _, policy := range policies {
+		for _, name := range policy.MCPTools {
+			if advertised[name] {
+				continue
+			}
+			advertised[name] = true
+			capability, ok := platform[name]
+			if !ok {
+				capability = standInTool{name: name}
+			}
+			composed = append(composed, capability)
+		}
+	}
+	return composed, nil
+}
 
 // recordingTool advertises a composed tool's exact definition and records each authorized call.
 type recordingTool struct {
@@ -76,13 +135,24 @@ func (tool recordingTool) Execute(_ context.Context, invocation mcp.Invocation) 
 
 func main() {
 	f := &fixture{invocations: []string{}}
+	catalog := role.BuiltinPolicyCatalog()
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub: unusedGitHub{}, Credentials: unusedCredentials{}, Publisher: unusedPublisher{}, Workflow: mcpgithub.LedgerWorkflowMutations{},
+		GitHub: unusedGitHub{}, Credentials: unusedCredentials{}, Publisher: unusedPublisher{},
+		Publications: unusedPublications{}, Policies: catalog,
 	})
 	if err != nil {
 		panic(err)
 	}
-	composed, err := legacyworkflow.Capabilities(legacyworkflow.CompositionConfig{GitHub: provider, Channel: provider})
+	roles := []role.ID{role.Developer, role.Reviewer}
+	policies := make([]role.Policy, 0, len(roles))
+	for _, id := range roles {
+		policy, ok := catalog.Lookup(id)
+		if !ok {
+			panic(fmt.Sprintf("fixture Role Policy %s missing", id))
+		}
+		policies = append(policies, policy)
+	}
+	composed, err := capabilities(provider, policies)
 	if err != nil {
 		panic(err)
 	}
@@ -96,13 +166,9 @@ func main() {
 		panic(err)
 	}
 	ledgers := memoryledger.New()
-	policies := role.BuiltinPolicyCatalog()
 	var keys []execution.Key
-	for _, id := range []role.ID{role.Developer, role.Reviewer} {
-		policy, ok := policies.Lookup(id)
-		if !ok {
-			panic(fmt.Sprintf("fixture Role Policy %s missing", id))
-		}
+	for index, id := range roles {
+		policy := policies[index]
 		key := execution.Key{
 			AssignmentID: "fixture-participant-" + string(id), AgentSessionID: "fixture-session-" + string(id),
 			AgentTurnID: "fixture-turn-" + string(id), ExecutionEpoch: 1, RuntimeProfileName: "pi-rpc", RuntimeProfileVersion: "v2",
@@ -122,7 +188,10 @@ func main() {
 			scope.PullRequest = &mcpgithub.PullRequestScope{ID: 2, Number: 2}
 		}
 		if _, err := gateway.Register(mcp.TokenScope{Ledger: ledger, AllowedTools: policy.MCPTools, ExpiresAt: time.Now().Add(10 * time.Minute),
-			Correlation: legacyworkflow.Correlation(scope.WorkflowID, id, ""), Context: legacyworkflow.Context{GitHub: scope}}); err != nil {
+			Correlation: mcp.Correlation{
+				Owner:  mcp.Label{Key: "workflow_id", Value: scope.WorkflowID},
+				Labels: []mcp.Label{{Key: "role", Value: string(id)}, {Key: "stage", Value: ""}},
+			}, Context: turnContext{github: scope}}); err != nil {
 			panic(err)
 		}
 	}

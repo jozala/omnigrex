@@ -8,21 +8,65 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/jozala/omnigrex/internal/store"
 )
 
 const maximumWorkerDuration = 365 * 24 * time.Hour
 
-var ErrInvalidCleanupTargets = store.ErrInvalidAssignmentCleanupTargets
+var (
+	// ErrInvalidCleanupTargets means deletion cannot be safely authorized for the captured target set.
+	ErrInvalidCleanupTargets = errors.New("invalid Assignment collection cleanup targets")
+	// ErrCollectionFenceLost classifies loss of the collection job or of its
+	// immutable generation fence; the job is no longer this Worker's.
+	ErrCollectionFenceLost = errors.New("assignment collection authority lost")
+	// ErrCollectionPermanent classifies a collection failure that retrying
+	// the same generation cannot fix.
+	ErrCollectionPermanent = errors.New("permanent assignment collection failure")
+	// ErrCollectionDeferred classifies a durable wait for Agent Turn
+	// evidence that collection must not delete yet.
+	ErrCollectionDeferred = errors.New("assignment collection deferred")
+)
 
-// WorkerStore is the durable Assignment collection boundary used by Worker.
-type WorkerStore interface {
-	ClaimJobKind(context.Context, string, string, string, time.Duration) (*store.JobLease, error)
-	HeartbeatJob(context.Context, store.JobLease, time.Duration) error
-	AuthorizeAssignmentCollection(context.Context, store.JobLease) (store.AssignmentCollectionAuthorization, error)
-	FinalizeAssignmentCollection(context.Context, store.JobLease, []store.AssignmentCleanupTarget) (store.AssignmentCollection, error)
-	AcknowledgeAssignmentCollectionFailure(context.Context, store.JobLease, error, bool, time.Duration) (store.WorkflowActionFailureAcknowledgement, error)
+// Classified marks cause with one of the collection failure classes. The
+// marked error keeps the text and identity of cause.
+func Classified(cause, class error) error {
+	if cause == nil {
+		return nil
+	}
+	return classifiedFailure{cause: cause, class: class}
+}
+
+type classifiedFailure struct{ cause, class error }
+
+func (failure classifiedFailure) Error() string   { return failure.cause.Error() }
+func (failure classifiedFailure) Unwrap() []error { return []error{failure.cause, failure.class} }
+
+// CleanupTarget is one immutable Runtime State deletion target. SessionID is
+// empty for the Assignment-level target.
+type CleanupTarget struct {
+	AssignmentID       string
+	SessionID          string
+	RuntimeStatePath   string
+	RuntimeImageDigest string
+}
+
+// Collections is the durable Assignment collection boundary used by Worker.
+type Collections interface {
+	// ClaimCollection claims the next due collection job, if any.
+	ClaimCollection(ctx context.Context, owner string, leaseDuration time.Duration) (CollectionJob, bool, error)
+}
+
+// CollectionJob is the durable authority of one claimed collection job. The
+// binding keeps the job lease private and classifies its failures with
+// Classified.
+type CollectionJob interface {
+	Heartbeat(context.Context, time.Duration) error
+	// Authorize grants physical deletion authority for the job's immutable
+	// target generation.
+	Authorize(context.Context) ([]CleanupTarget, error)
+	// Finalize records that every authorized target is absent.
+	Finalize(context.Context, []CleanupTarget) error
+	// AcknowledgeFailure records the failure and reports whether a retry was scheduled.
+	AcknowledgeFailure(ctx context.Context, cause error, retryable bool, retryDelay time.Duration) (bool, error)
 }
 
 // Cleaner collects an authorized Participant's logical retained resources.
@@ -42,7 +86,7 @@ type WorkerConfig struct {
 
 // Worker garbage-collects authorized Assignment runtime state while retaining database history.
 type Worker struct {
-	store             WorkerStore
+	collections       Collections
 	cleaner           Cleaner
 	claimOwner        string
 	leaseDuration     time.Duration
@@ -52,11 +96,9 @@ type Worker struct {
 	onError           func(error)
 }
 
-var _ WorkerStore = (*store.Store)(nil)
-
 // NewWorker creates an Assignment retention worker with explicit lease timing.
-func NewWorker(workerStore WorkerStore, cleaner Cleaner, config WorkerConfig) (*Worker, error) {
-	if nilDependency(workerStore) || nilDependency(cleaner) {
+func NewWorker(collections Collections, cleaner Cleaner, config WorkerConfig) (*Worker, error) {
+	if nilDependency(collections) || nilDependency(cleaner) {
 		return nil, errors.New("Assignment retention Worker dependency is nil")
 	}
 	if strings.TrimSpace(config.ClaimOwner) == "" {
@@ -70,7 +112,7 @@ func NewWorker(workerStore WorkerStore, cleaner Cleaner, config WorkerConfig) (*
 		return nil, errors.New("Assignment retention Worker polling and retry timing is invalid")
 	}
 	return &Worker{
-		store: workerStore, cleaner: cleaner, claimOwner: config.ClaimOwner,
+		collections: collections, cleaner: cleaner, claimOwner: config.ClaimOwner,
 		leaseDuration: config.LeaseDuration, heartbeatInterval: config.HeartbeatInterval,
 		idlePollInterval: config.IdlePollInterval, retryDelay: config.RetryDelay,
 		onError: config.OnError,
@@ -79,11 +121,11 @@ func NewWorker(workerStore WorkerStore, cleaner Cleaner, config WorkerConfig) (*
 
 // ProcessNext claims and durably handles at most one due COLLECT_ASSIGNMENTS job.
 func (worker *Worker) ProcessNext(ctx context.Context) (bool, error) {
-	lease, err := worker.store.ClaimJobKind(ctx, store.WorkflowActionQueue, store.CollectAssignmentsJobKind, worker.claimOwner, worker.leaseDuration)
+	job, claimed, err := worker.collections.ClaimCollection(ctx, worker.claimOwner, worker.leaseDuration)
 	if err != nil {
 		return false, fmt.Errorf("claim Assignment collection: %w", err)
 	}
-	if lease == nil {
+	if !claimed {
 		return false, nil
 	}
 
@@ -91,14 +133,14 @@ func (worker *Worker) ProcessNext(ctx context.Context) (bool, error) {
 	heartbeatCtx, stopHeartbeat := context.WithCancel(workCtx)
 	heartbeatDone := make(chan error, 1)
 	go func() {
-		heartbeatErr := worker.heartbeat(heartbeatCtx, *lease)
+		heartbeatErr := worker.heartbeat(heartbeatCtx, job)
 		if heartbeatErr != nil {
 			cancelWork()
 		}
 		heartbeatDone <- heartbeatErr
 	}()
 
-	operationErr := worker.collect(workCtx, *lease)
+	operationErr := worker.collect(workCtx, job)
 	stopHeartbeat()
 	heartbeatErr := <-heartbeatDone
 	cancelWork()
@@ -111,17 +153,16 @@ func (worker *Worker) ProcessNext(ctx context.Context) (bool, error) {
 	if ctx.Err() != nil {
 		return true, ctx.Err()
 	}
-	if collectionFenceLost(operationErr) {
+	if errors.Is(operationErr, ErrCollectionFenceLost) {
 		return true, operationErr
 	}
 	retryable := !errors.Is(operationErr, ErrInvalidCleanupTargets) &&
-		!errors.Is(operationErr, store.ErrAssignmentCollectionIncomplete)
-	acknowledgement, failErr := worker.store.AcknowledgeAssignmentCollectionFailure(ctx, *lease, operationErr, retryable, worker.retryDelay)
+		!errors.Is(operationErr, ErrCollectionPermanent)
+	retryScheduled, failErr := job.AcknowledgeFailure(ctx, operationErr, retryable, worker.retryDelay)
 	if failErr != nil {
 		return true, errors.Join(operationErr, fmt.Errorf("record Assignment collection failure: %w", failErr))
 	}
-	if (errors.Is(operationErr, store.ErrAgentTurnRecoveryUnsettled) || errors.Is(operationErr, store.ErrAgentTurnResultPending)) &&
-		acknowledgement.RetryScheduled {
+	if errors.Is(operationErr, ErrCollectionDeferred) && retryScheduled {
 		// Pending Agent Turn recovery or an uninterpreted live result is a
 		// durable wait, not a collection failure.
 		return true, nil
@@ -129,12 +170,12 @@ func (worker *Worker) ProcessNext(ctx context.Context) (bool, error) {
 	return true, operationErr
 }
 
-func (worker *Worker) collect(ctx context.Context, lease store.JobLease) error {
-	authorization, err := worker.store.AuthorizeAssignmentCollection(ctx, lease)
+func (worker *Worker) collect(ctx context.Context, job CollectionJob) error {
+	targets, err := job.Authorize(ctx)
 	if err != nil {
 		return fmt.Errorf("authorize Assignment collection: %w", err)
 	}
-	participants, err := cleanupParticipants(authorization.Targets)
+	participants, err := cleanupParticipants(targets)
 	if err != nil {
 		return err
 	}
@@ -143,14 +184,14 @@ func (worker *Worker) collect(ctx context.Context, lease store.JobLease) error {
 			return fmt.Errorf("ensure Assignment runtime state absent: %w", err)
 		}
 	}
-	if _, err := worker.store.FinalizeAssignmentCollection(ctx, lease, authorization.Targets); err != nil {
+	if err := job.Finalize(ctx, targets); err != nil {
 		return fmt.Errorf("finalize Assignment collection: %w", err)
 	}
 	return nil
 }
 
-func cleanupParticipants(targets []store.AssignmentCleanupTarget) ([]string, error) {
-	if err := store.ValidateAssignmentCleanupTargets(targets); err != nil {
+func cleanupParticipants(targets []CleanupTarget) ([]string, error) {
+	if err := ValidateCleanupTargets(targets); err != nil {
 		return nil, err
 	}
 	assignments := make(map[string]bool)
@@ -166,7 +207,7 @@ func cleanupParticipants(targets []store.AssignmentCleanupTarget) ([]string, err
 	return participants, nil
 }
 
-func (worker *Worker) heartbeat(ctx context.Context, lease store.JobLease) error {
+func (worker *Worker) heartbeat(ctx context.Context, job CollectionJob) error {
 	ticker := time.NewTicker(worker.heartbeatInterval)
 	defer ticker.Stop()
 	for {
@@ -174,7 +215,7 @@ func (worker *Worker) heartbeat(ctx context.Context, lease store.JobLease) error
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			if err := worker.store.HeartbeatJob(ctx, lease, worker.leaseDuration); err != nil {
+			if err := job.Heartbeat(ctx, worker.leaseDuration); err != nil {
 				if ctx.Err() != nil {
 					return nil
 				}
@@ -201,10 +242,6 @@ func (worker *Worker) Run(ctx context.Context) error {
 			return err
 		}
 	}
-}
-
-func collectionFenceLost(err error) bool {
-	return errors.Is(err, store.ErrJobLeaseLost) || errors.Is(err, store.ErrAssignmentCollectionFenceLost)
 }
 
 func validDuration(duration time.Duration) bool {

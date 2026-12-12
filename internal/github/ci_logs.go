@@ -356,7 +356,7 @@ func (client *APIClient) SearchCIJobLogs(ctx context.Context, installationToken,
 	if job.ID <= 0 {
 		return CILogSearchResult{}, &ConfigurationError{Cause: fmt.Errorf("invalid job id")}
 	}
-	if len(query) == 0 || len(query) > MaxCIQueryLength || !utf8.ValidString(query) || strings.ContainsRune(query, '\x00') {
+	if len(query) == 0 || len(query) > MaxCIQueryLength || !utf8.ValidString(query) {
 		return CILogSearchResult{}, &ConfigurationError{Cause: fmt.Errorf("invalid search query")}
 	}
 	if contextLines < 0 || contextLines > MaxCISearchContext {

@@ -2,7 +2,10 @@
 
 [Operator guide](README.md) · [Health and diagnostics](health-and-diagnostics.md)
 
-Read the `omnigrex:needs-human` explanation and identify the failed prerequisite or uncertain mutation first.
+> **Legacy Workflow.** The section [Publication and terminal verification](#publication-and-terminal-verification) describes the legacy code-defined Workflow; Omnigrex 2.0 has no terminal verification.
+> See the [current status](../README.md#current-status).
+
+Read the Human Handoff's cause in the orchestrator log `a Work Item moved to Human Handoff` ([application observability](../observability/application.md)) and identify the failed prerequisite or uncertain mutation first.
 Omnigrex has no supported administrative command for editing Workflow records, requeueing internal jobs, or taking direct Session control.
 Do not manually edit PostgreSQL or retained Session files.
 
@@ -36,12 +39,11 @@ Only exact managed identities authorize adoption or cleanup; do not add labels t
 | --- | --- |
 | No Developer webhook deliveries | App event subscriptions, Recent deliveries, DNS/TLS, proxy logs, firewall, exact path |
 | Delivery HTTP 401 | Exact match between local and GitHub webhook secrets |
-| Missing labels | [Provisioning delivery and repository jobs](health-and-diagnostics.md#label-provisioning) |
 | Readiness fails | PostgreSQL, backend access, protected images/state, compatibility results, healthcheck time budget |
 | Missing Runtime Profile image | Provision the exact digest in the selected backend; do not substitute a mutable tag |
 | Pi startup timeout | Turn/Session startup observations, working-revision tool installation, startup budget, and overall Turn timeout |
-| Configuration Human Handoff | Repository owner's [configuration checks](../repository-owners/troubleshooting.md) and operator instruction validation |
-| `subscription_auth` or `subscription_quota` | [Inspect and restore subscription access](provider-authentication.md#recover-access), then explicitly resume Work Items |
+| Repository configuration rejected | Repository owner's [configuration checks](../repository-owners/troubleshooting.md) and operator instruction validation |
+| `subscription_auth` or `subscription_quota` | [Inspect and restore subscription access](provider-authentication.md#recover-access), then resume affected Work Items with `omnigrex:run` |
 | `subscription_configuration` | Selected model/account entitlement, supported direct Responses capabilities, and matching qualified orchestrator/Pi images |
 
 INFO-level `Pi startup readiness started` and `Pi startup readiness completed` include Turn/Session identity, budget, duration, and safe outcome after RPC and durable Session preparation.
@@ -99,27 +101,15 @@ A committed operation-specific rejection receipt also permits recovery after a l
 Unknown outcomes still require exact-operation reconciliation, not a new-ID retry.
 
 A definite pre-reservation handoff rejection, including pending human input, has no mutation row or backend effect and does not itself require recovery.
-The agent can yield with empty questions so the Orchestrator delivers that input at the next safe Turn boundary without resetting the Workflow Attempt.
+The agent yields by declaring its Stage's `needs_human_input` outcome with `complete_stage`, so that the coordinator delivers that input in a new Turn of the same Agent Session at once.
 Unclassified reservation/database failures still require controlled recovery; a later successful tool does not clear earlier ambiguity.
 
 Mutation-recovery diagnostics distinguish `unresolved_mutation_count` (actual UNKNOWN/RECONCILING rows), `successful_verification_count` (selected SUCCEEDED effects requiring verification), and `verification_candidate_count` (their sum).
-These counts appear in recovery operation attributes and the exhausted reconciliation job result; Human Handoff diagnostics describe the same categories.
-Terminal corroboration may delegate publication and terminal-effect verification to its later verifier, so selected candidates can be fewer than all successful ledger rows.
-An all-success ledger can still require Human Handoff when fresh external-effect verification is unavailable, but does not imply unknown writes.
+These counts appear in recovery operation attributes and the exhausted reconciliation job result.
+An all-success ledger can still exhaust reconciliation when fresh external-effect verification is unavailable, but does not imply unknown writes.
 A successful, correctly scoped local default-branch refresh can complete its historical barrier from its recorded receipt, without refetching or claiming new freshness.
 An interrupted refresh remains conservative even if partial refs or packs exist; do not mark it successful or repair its files manually.
-This behavior does not automatically reactivate a previously blocked Workflow or authorize production ledger repair.
-
-For `publish_plan_checkpoint`, `historical_decisions_unresolved` with `publication: not_applied` is durable definite pre-publication rejection, not a created pair.
-The result identifies outstanding historical question/round references and original/correction input references without human bodies.
-Its compact-JSON inline result is capped at 16 KiB, reserving room for JSONB replay whitespace and outer JSON escaping to preserve pinned Pi Session continuation; `decision_count` includes prerequisites not in the inline prefix.
-When `retrieval` is present, use `get_collaboration_record` with `collection: planning_rejection`, its exact `rejection_id`, and the returned index/offset, following all `next_offset` chunks and `next_index` records.
-These lossless immutable receipt reads are scoped to the Workflow and Participant and available immediately, independently of frozen `planning_history` bounds.
-They do not change the operation outcome or reconcile the listed interpretations.
-A correction can stale several interpretations, even unchanged decisions absent from the current round.
-The agent must explicitly reconcile each affected interpretation using existing evidence before a new complete-pair attempt; assessments and current-round resolutions alone do not suffice.
-Do not remove correction links, rewrite history, ask humans to repeat settled answers, or treat an empty frozen history index as proof of non-publication.
-Identical-operation replay remains rejected after reconciliation; a fresh attempt needs a new identity, while unknown outcomes stay on exact-operation recovery.
+This behavior does not continue any business work or authorize production ledger repair.
 
 For `resolve_clarification`, recovery matches the reservation's mutation ID to each interpretation's orchestrator-owned `origin_operation_id`, not just its text or response IDs.
 Cancellation before the interpretation commits must leave that operation unresolved even if an identical older interpretation exists.
@@ -173,22 +163,24 @@ If a unique terminal intent succeeded before a lost response or eligible deadlin
 Explicit cancellation and ineligible terminal endings do not qualify.
 Fresh-read failure can defer verification under the durable window without repeating the prompt or mutation.
 Recovery proves runtime stop and reconciles mutations before pending verification.
-See [user handoff behavior](../users/human-handoffs.md#when-publication-succeeded-but-verification-did-not).
-For earlier crashes without a durable runtime ending, a successor receives prior-intent guidance and may use `confirm_prior_terminal_intent`; a review before known explicit cancellation cannot be confirmed or resubmitted in the retry.
 
 ## Pending Agent Turn results
 
-A finished or recovered Agent Turn publishes a technical result that the result consumer interprets before the Workflow continues; until then the Turn keeps its Agent Session and Workflow excluded from other work.
-If delivery of that result fails three times, one safety Human Handoff (`agent_turn_result_delivery_exhausted`) reports it, the result stays pending, and delivery keeps retrying without charging Workflow budgets.
-Correct the cause shown in the orchestrator logs, such as PostgreSQL, GitHub, or credential availability; a later delivery attempt consumes the result without another prompt.
-Closing the Issue retires a pending result without continuing the Workflow.
-If startup refuses to run because an active Turn or pending result has no registered result route, follow the [execution platform cutover](upgrades.md#execution-platform-cutover-precondition).
+A finished or recovered Agent Turn publishes a technical result on its registered result route, and the coordinator of that route consumes it; until then the Turn keeps its Agent Session excluded from other work.
+If delivery of that result keeps failing, the result stays pending and delivery keeps retrying with backoff of at most 15 minutes.
+The same holds for the stop of an interrupted Turn's Runtime Process and the reconciliation of its mutations.
+When such a Job first exhausts its attempts, the orchestrator logs an error `an irreversible Job of a Turn exhausted its attempts and keeps retrying; a safety report is published` with `job`, `kind` (`result_delivery`, `runtime_stop`, or `mutation_reconciliation`), `turn_request`, `diagnostic`, `work_item`, `attempt`, `activation`, and `stage`, and comments once on the Issue ([decision 0074](../decisions/0074-publish-live-turn-results-for-a-registered-consumer.md)).
+The safety report changes neither the Work Item's state nor its labels; the Workflow goes on by itself once a retry of the Job succeeds.
+`diagnostic` is the Job's latest failure: correct that cause, such as PostgreSQL, GitHub, Docker, or credential availability, and a later attempt completes the Job without another prompt.
+A Job whose Issue was closed meanwhile is reported only in the log, as a warning `an exhausted Job of a Turn that the closure of its subject owns keeps retrying; nothing is reported`.
+A safety report that cannot be published is tried again up to eight times with doubling delays, without holding up the reports of other Jobs, and is then dropped with an error `the safety report of an exhausted Job failed for good; the Job keeps retrying without a report`; a missing Issue or permission drops it at once.
+Startup refuses a database holding admitted Turns or pending results on a result route that no registered coordinator consumes.
 Do not edit Jobs, Turns, or result records to force progress.
 
 ## Out-of-memory evidence
 
 `runtime_oom_killed` means Docker confirmed OOM before container removal.
-The normal single infrastructure retry still applies; a repeated confirmed OOM appears in Human Handoff diagnostics.
+The Turn's technical result carries the OOM evidence, and the coordinator retries the Turn as an infrastructure failure up to `OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT` times before the Human Handoff with cause `TURN_FAILED`.
 Inspect the original Turn and retry separately, including bindings, tool calls, and available logs.
 EOF or exit 137 alone does not establish OOM, and removal before inspection can leave the cause unknown.
 Do not mutate an immutable Runtime Profile to change memory allocation; use the supported [memory setting](retention.md#agent-turn-memory).
@@ -243,18 +235,6 @@ For fresh Participants, build and qualify a self-contained image against the sel
 No network installation or automatic Pi defaults repair an incompatible image.
 For a retained Participant, the error's bound image and inventory are its original expectation, even if production selection has changed.
 Restore availability of that exact historical image and canonical ledger contract using the [restore procedure](restore.md); do not delete state, reconstruct a missing inventory from current defaults, or rebind/replace a protected Participant to silence qualification.
-
-## Planning implementation milestones
-
-Implementation authority is recorded in the Work Item collaboration aggregate, not inferred from Issue labels or comments.
-`implement` receipt, Planner validation/queued development and first Developer admission are separate milestones.
-The independent `collaboration-status` outbox publishes concise milestone receipts with bounded infrastructure retries; it does not repeat the documents or post per-retry comments.
-A lost response retains the exact reserved artifact and only reconciles it; absence after an uncertain POST is not permission to repost.
-Investigate `PUBLISH_COLLABORATION_STATUS` failures and the safe `collaboration milestone publication not confirmed` diagnostic through existing logs and operator diagnostics.
-Do not edit ledger state, manufacture another event, or manually retry an uncertain POST to force visible convergence.
-Missing status comments or a label failure do not grant, revoke, reopen or repeat implementation.
-Use the existing Human Handoff recovery procedure for actual Workflow failures; recovering a completed plan's projection does not itself reopen discussion or allocate development.
-A separately requested human revision uses explicit steering/amendment and exact-pair authorization as described in the [planning guide](../users/planning.md).
 
 ## Clarification request rejected without publication
 

@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
-	"github.com/jozala/omnigrex/internal/store"
 )
 
 type collaborationFixture struct {
@@ -23,13 +23,13 @@ type collaborationFixture struct {
 	posts                            int
 }
 
-func (f *collaborationFixture) FindCollaborationWorkItem(context.Context, int64, int64, int64) (string, error) {
+func (f *collaborationFixture) FindCollaborationWorkItem(context.Context, repository.CollaborationChannel) (string, error) {
 	return "11111111-1111-4111-8111-111111111111", nil
 }
-func (f *collaborationFixture) AdmitHumanInput(_ context.Context, in store.HumanInputSubmission) (collaboration.Receipt, error) {
+func (f *collaborationFixture) AdmitHumanInput(_ context.Context, in collaboration.HumanInput) (collaboration.Receipt, error) {
 	f.calls++
 	id := fmt.Sprintf("A00000000-0000-4000-8000-%012d", f.calls)
-	return f.state.Accept(id, in.Command, collaboration.Admission{Active: f.active, Authorized: in.Authorized, ParticipantID: "developer", Actor: in.Actor, Source: in.Source, At: in.At}), nil
+	return f.state.Accept(id, in.Command, collaboration.Admission{Active: f.active, ParticipantID: "developer", Actor: in.Actor, Source: in.Source, At: in.At}), nil
 }
 func (f *collaborationFixture) RepositoryCredential(context.Context, string, string) (string, error) {
 	return "fixture", nil
@@ -59,9 +59,9 @@ func (f *collaborationFixture) CreateIssueComment(_ context.Context, _ string, _
 	}
 	return comment, nil
 }
-func collaborationClaim(action, body string) store.WebhookClaim {
+func collaborationClaim(action, body string) Claim {
 	raw, _ := json.Marshal(map[string]any{"action": action, "repository": map[string]any{"id": 1, "name": "repo", "owner": map[string]any{"login": "owner"}}, "issue": map[string]any{"id": 2, "number": 3}, "sender": map[string]any{"id": 42}, "comment": map[string]any{"id": 7, "body": body, "html_url": "https://github.com/owner/repo/issues/3#issuecomment-7", "created_at": time.Now(), "user": map[string]any{"id": 42, "login": "maintainer", "type": "User"}}})
-	return store.WebhookClaim{WebhookDelivery: store.WebhookDelivery{EventName: "issue_comment", Action: action, RepositoryID: 1, RepositoryOwner: "owner", RepositoryName: "repo", IssueID: 2, IssueNumber: 3, Payload: raw}, ReceivedAt: time.Now()}
+	return Claim{Delivery: Delivery{EventName: "issue_comment", Action: action, RepositoryID: 1, RepositoryOwner: "owner", RepositoryName: "repo", IssueID: 2, IssueNumber: 3, Payload: raw}, ReceivedAt: time.Now()}
 }
 func TestIssueCommandsQueueOnceAndReconcileAcknowledgment(t *testing.T) {
 	f := &collaborationFixture{authorized: true, active: true, loseResponse: true}
@@ -89,16 +89,31 @@ func TestIssueCommandsQueueOnceAndReconcileAcknowledgment(t *testing.T) {
 		t.Fatal("edit or deletion rewrote history")
 	}
 }
-func TestIssueCommandsRejectUnauthorizedAndLifecycleWithoutPrompting(t *testing.T) {
-	for _, authorized := range []bool{false, true} {
-		f := &collaborationFixture{authorized: authorized, active: false}
+
+// A command by an actor below write permission is ignored without a
+// receipt (Q16): unauthorized actors cause no Omnigrex effect.
+func TestIssueCommandsIgnoreUnauthorizedActorsWithoutAReceipt(t *testing.T) {
+	for _, active := range []bool{false, true} {
+		f := &collaborationFixture{authorized: false, active: active}
 		adapter := &IssueCollaboration{Store: f, API: f, Credentials: f}
-		if _, err := adapter.HandleCollaboration(context.Background(), collaborationClaim("created", "/omnigrex steer\nContinue")); err != nil {
-			t.Fatal(err)
+		handled, err := adapter.HandleCollaboration(context.Background(), collaborationClaim("created", "/omnigrex steer\nContinue"))
+		if err != nil || !handled {
+			t.Fatalf("HandleCollaboration() = (%t, %v), want the command handled", handled, err)
 		}
-		if len(f.state.Inputs) != 0 || len(f.comments) != 1 || f.state.Receipts[0].ResponseID != "" {
-			t.Fatal("rejection did not preserve lifecycle")
+		if len(f.state.Inputs) != 0 || len(f.state.Receipts) != 0 || len(f.comments) != 0 {
+			t.Fatal("an unauthorized command was admitted or acknowledged")
 		}
+	}
+}
+
+func TestIssueCommandsRejectLifecycleWithoutPrompting(t *testing.T) {
+	f := &collaborationFixture{authorized: true, active: false}
+	adapter := &IssueCollaboration{Store: f, API: f, Credentials: f}
+	if _, err := adapter.HandleCollaboration(context.Background(), collaborationClaim("created", "/omnigrex steer\nContinue")); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.state.Inputs) != 0 || len(f.comments) != 1 || f.state.Receipts[0].ResponseID != "" {
+		t.Fatal("rejection did not preserve lifecycle")
 	}
 }
 

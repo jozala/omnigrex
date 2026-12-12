@@ -60,15 +60,34 @@ type turnState struct {
 	// transition that revokes the execution's authority.
 	fence sync.RWMutex
 
-	ledger           mcp.Ledger
-	admissionOpen    bool
-	admissionClosed  bool
+	// retryOf is the ended Turn whose request this Turn's request retries,
+	// or nil. The Turn continues that Turn's operation lineage.
+	retryOf         *turnState
+	ledger          mcp.Ledger
+	admissionOpen   bool
+	admissionClosed bool
+	// prompt is the prompt evidence recorded by the first admission close
+	// that carried it; nil before.
+	prompt           *promptEvidence
 	reservation      *execution.Reservation
 	stateInitialized bool
 	runtimeOOM       bool
 	unprompted       bool
 	neverStarted     bool
 	result           *resultState
+}
+
+// lineageParent is the nearest retried Turn that the mutation ledger
+// admitted, whose operation lineage this Turn continues, or "" for a Turn
+// that starts its own lineage. A retried Turn that never opened mutation
+// admission admitted nothing, so the lineage continues past it.
+func (turn *turnState) lineageParent() string {
+	for retried := turn.retryOf; retried != nil; retried = retried.retryOf {
+		if retried.ledger != nil {
+			return retried.id
+		}
+	}
+	return ""
 }
 
 // unfinished reports whether the Turn keeps its Session busy.
@@ -96,7 +115,7 @@ func (platform *Platform) Claim(_ context.Context, owner string, leaseDuration t
 		return turnexecution.Claim{}, false, errors.New("claim memory Turn execution: invalid owner, lease, or concurrency limit")
 	}
 	platform.mutex.Lock()
-	now := time.Now()
+	now := platform.now()
 	occupied := 0
 	var next *turnState
 	for _, turn := range platform.turns {
@@ -115,7 +134,7 @@ func (platform *Platform) Claim(_ context.Context, owner string, leaseDuration t
 	claimed := &claimedTurn{platform: platform, turn: next, claim: next.claim}
 	claimedExecution := Execution{
 		Request: next.request.request.Clone(), Key: next.key, Runtime: next.session.binding,
-		Ledger: mutationLedger{turn: claimed}, Session: claimed.currentSession,
+		Ledger: mutationLedger{turn: claimed}, Session: claimed.currentSession, Ports: executionPorts{turn: claimed},
 	}
 	platform.mutex.Unlock()
 
@@ -145,7 +164,7 @@ func (claimed *claimedTurn) String() string { return "memory Turn execution" }
 // Callers hold the platform mutex.
 func (claimed *claimedTurn) live() bool {
 	turn := claimed.turn
-	return turn.phase == phaseExecuting && turn.claim == claimed.claim && time.Now().Before(turn.leaseExpiresAt)
+	return turn.phase == phaseExecuting && turn.claim == claimed.claim && claimed.platform.now().Before(turn.leaseExpiresAt)
 }
 
 // locked runs operation under the platform mutex when the claim is live.
@@ -183,7 +202,7 @@ func (claimed *claimedTurn) Refresh(_ context.Context, extension time.Duration) 
 	var expiresAt time.Time
 	var cancelled bool
 	err := claimed.locked(func(turn *turnState) error {
-		turn.leaseExpiresAt = time.Now().Add(extension)
+		turn.leaseExpiresAt = claimed.platform.now().Add(extension)
 		expiresAt, cancelled = turn.leaseExpiresAt, turn.request.cancelled
 		return nil
 	})
@@ -269,11 +288,14 @@ func (claimed *claimedTurn) RecordUnpromptedCleanup(context.Context) error {
 // ledger is bound at the first opening, so nothing is admitted before it.
 func (claimed *claimedTurn) OpenMutationAdmission(context.Context) error {
 	return claimed.locked(func(turn *turnState) error {
+		if err := requireBoundRuntime(turn); err != nil {
+			return err
+		}
 		if turn.admissionClosed {
 			return mcp.ErrMutationAdmissionClosed
 		}
 		if turn.ledger == nil {
-			ledger, err := claimed.platform.ledgers.Admit(memoryledger.Turn{Authority: turn.authority()})
+			ledger, err := claimed.platform.ledgers.Admit(memoryledger.Turn{Authority: turn.authority(), RetryOfTurnID: turn.lineageParent()})
 			if err != nil {
 				return err
 			}
@@ -284,6 +306,9 @@ func (claimed *claimedTurn) OpenMutationAdmission(context.Context) error {
 	})
 }
 
+// CloseMutationAdmission closes admission under the live lease fence, also
+// for a Session still CREATING: a pre-launch failure or cancellation closes
+// admission and publishes its result without a bound runtime.
 func (claimed *claimedTurn) CloseMutationAdmission(context.Context) error {
 	return claimed.locked(claimed.platform.closeAdmissionLocked)
 }
@@ -292,7 +317,52 @@ func (claimed *claimedTurn) CloseMutationAdmissionWithPromptEvidence(_ context.C
 	if (stopReason == "") == (class == "") {
 		return errors.New("close memory mutation admission: exactly one prompt ending is required")
 	}
-	return claimed.locked(claimed.platform.closeAdmissionLocked)
+	evidence := promptEvidence{stopReason: stopReason, class: class}
+	earlyPrerequisite := stopReason == "" && turnexecution.SubscriptionPromptFailure(class)
+	return claimed.locked(func(turn *turnState) error {
+		// Recorded evidence replays only identically, as on PostgreSQL.
+		if turn.prompt != nil && *turn.prompt != evidence {
+			return errors.New("close memory mutation admission: prompt evidence conflicts with the recorded evidence")
+		}
+		// A prompt runs only while mutation admission is open, so new
+		// evidence needs an open admission. Only a subscription failure found
+		// before launch closes an admission that never opened, and only while
+		// admission was not closed plainly: after a plain close the ending is
+		// already decided. A refusal records nothing.
+		if turn.prompt == nil && !turn.admissionOpen && (!earlyPrerequisite || turn.admissionClosed) {
+			return fmt.Errorf("%w: prompt evidence needs open mutation admission", execution.ErrAuthorityLost)
+		}
+		// Only that early failure closes a Session still CREATING.
+		if !earlyPrerequisite || turn.ledger != nil || turn.admissionOpen {
+			if err := requireBoundRuntime(turn); err != nil {
+				return err
+			}
+		}
+		if err := claimed.platform.closeAdmissionLocked(turn); err != nil {
+			return err
+		}
+		turn.prompt = &evidence
+		return nil
+	})
+}
+
+// promptEvidence is how the prompt of an execution ended: exactly one of a
+// stop reason or an error classification.
+type promptEvidence struct {
+	stopReason string
+	class      turnexecution.PromptErrorClassification
+}
+
+// requireBoundRuntime refuses opening admission and closing it with evidence
+// that a prompt ran for an execution whose Session has no bound runtime yet,
+// as the PostgreSQL binding does: a CREATING Session becomes ACTIVE only when
+// the ready runtime binds it, and no prompt exists before that. The execution
+// keeps its authority.
+func requireBoundRuntime(turn *turnState) error {
+	if turn.session.record.Status != session.StatusActive {
+		return fmt.Errorf("%w: the Agent Session has no bound runtime", execution.ErrAuthorityLost)
+	}
+	return nil
 }
 
 func (platform *Platform) closeAdmissionLocked(turn *turnState) error {
@@ -369,8 +439,7 @@ func (claimed *claimedTurn) PublishResult(_ context.Context, technical turnexecu
 	if len(platform.ledgers.Unsettled(turn.key)) != 0 {
 		return turnexecution.ErrMutationsUnsettled
 	}
-	platform.publishLocked(turn, published, claimed.claim)
-	return nil
+	return platform.publishLocked(turn, published, claimed.claim)
 }
 
 // turnSession is durable Session coordination bound to one execution claim.
@@ -550,6 +619,49 @@ func revokeExecutionLocked(turn *turnState) execution.Reservation {
 	return *turn.reservation
 }
 
+// executionPorts are the platform's capability view of one execution
+// claim's ledger.
+type executionPorts struct{ turn *claimedTurn }
+
+func (ports executionPorts) Authority() execution.TurnAuthority { return ports.turn.Authority() }
+
+// HasPriorSuccessfulReview reports, under the claim's live authority and
+// open mutation admission, whether the execution's Turn already submitted a
+// review successfully.
+func (ports executionPorts) HasPriorSuccessfulReview(context.Context) (bool, error) {
+	submitted := false
+	err := ports.turn.locked(func(turn *turnState) error {
+		if turn.ledger == nil || !turn.admissionOpen || turn.admissionClosed {
+			return mcp.ErrMutationAdmissionClosed
+		}
+		submitted = ports.turn.platform.ledgers.Succeeded(turn.key, mcp.ToolSubmitReview)
+		return nil
+	})
+	return submitted, err
+}
+
+// RecordProposedPublicationTip accepts the proposed Git tip of a
+// publish_changes reservation under the claim's live authority and open
+// mutation admission, as the PostgreSQL binding records it under the
+// claim's lease. The memory platform keeps no publication recovery
+// evidence, so it records nothing.
+func (ports executionPorts) RecordProposedPublicationTip(context.Context, string, string) error {
+	return ports.turn.locked(func(turn *turnState) error {
+		if turn.ledger == nil || !turn.admissionOpen || turn.admissionClosed {
+			return mcp.ErrMutationAdmissionClosed
+		}
+		return nil
+	})
+}
+
+// ReplayReservation implements mcp.ReplayReservationPorts, the replay
+// source that the PostgreSQL binding's ledger keeps too: a reservation that
+// the execution's ledger returned, from which a replay of a mutation that an
+// earlier Turn of its retry lineage settled restores its result.
+func (ports executionPorts) ReplayReservation(id string) (mcp.MutationReservation, bool) {
+	return ports.turn.platform.ledgers.Returned(ports.turn.Authority().Key, id)
+}
+
 // mutationLedger is the registration-bound mutation ledger of one execution
 // claim. It re-checks the claim's live authority under the platform lock
 // before every ledger operation. Before mutation admission first opened the
@@ -577,6 +689,23 @@ func (ledger mutationLedger) ReserveMutation(ctx context.Context, request mcp.Mu
 		return err
 	})
 	return reservation, err
+}
+
+// FindMutation implements mcp.MutationFinder through the bound ledger; a
+// ledger without it finds nothing.
+func (ledger mutationLedger) FindMutation(ctx context.Context, request mcp.MutationRequest) (mcp.MutationReservation, bool, error) {
+	var reservation mcp.MutationReservation
+	var found bool
+	err := ledger.bound(func(bound mcp.Ledger) error {
+		finder, ok := bound.(mcp.MutationFinder)
+		if !ok {
+			return nil
+		}
+		var err error
+		reservation, found, err = finder.FindMutation(ctx, request)
+		return err
+	})
+	return reservation, found, err
 }
 
 func (ledger mutationLedger) AcknowledgeReplay(ctx context.Context, id string, request mcp.MutationRequest) error {

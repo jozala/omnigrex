@@ -3,14 +3,13 @@
 // the execution claim and its authority, result publication and delivery,
 // expired-execution recovery, and stale-runtime stop jobs. It implements the
 // same port contracts as the PostgreSQL bindings without a Workflow graph,
-// Store, application Profile, or GitHub identity. A non-legacy coordinator
-// supplies the trusted application hooks of each claimed Turn through
-// Applications.
+// Store, application Profile, or GitHub identity. The coordinator supplies
+// the trusted application hooks of each claimed Turn through Applications.
 //
 // It models the observable neutral contracts: leases, epochs, conditional
 // transitions, operation identity, admission closure, pending-result
-// exclusion, and replay. It does not reproduce legacy SQL constraints or
-// policy, and it establishes neither database isolation nor durability.
+// exclusion, and replay. It does not reproduce SQL constraints, and it
+// establishes neither database isolation nor durability.
 // Mutation reconciliation is not bound here: a recovered execution whose
 // mutations are still unsettled stays recovering and keeps its Session busy.
 package memory
@@ -54,6 +53,9 @@ type Config struct {
 	Routes []turnexecution.ResultRoute
 	// Applications binds the coordinator's trusted hooks to each claimed Turn.
 	Applications Applications
+	// Now is the platform clock of leases and delivery availability. It
+	// defaults to the wall clock; a scenario driver injects its own clock.
+	Now func() time.Time
 }
 
 // Applications binds the trusted application hooks of one claimed Turn
@@ -71,6 +73,9 @@ type Execution struct {
 	Ledger mcp.Ledger
 	// Session is a fenced read of the current durable Session.
 	Session func(context.Context) (session.Record, error)
+	// Ports is the platform's capability view of Ledger: the review
+	// history of the execution's Turn.
+	Ports mcp.TurnPorts
 }
 
 // Session is an Agent Session owner record provisioned outside the port
@@ -86,14 +91,16 @@ type Platform struct {
 	applications Applications
 	routes       map[turnexecution.ResultRoute]bool
 	ledgers      *memoryledger.Ledgers
+	now          func() time.Time
 
-	mutex      sync.Mutex
-	sessions   map[string]*sessionState
-	requests   map[string]*requestState
-	turns      []*turnState
-	deliveries []*deliveryState
-	stops      []*stopJobState
-	generation uint64
+	mutex       sync.Mutex
+	sessions    map[string]*sessionState
+	requests    map[string]*requestState
+	turns       []*turnState
+	deliveries  []*deliveryState
+	stops       []*stopJobState
+	exhaustions []*exhaustionState
+	generation  uint64
 }
 
 type sessionState struct {
@@ -120,8 +127,12 @@ func New(config Config) (*Platform, error) {
 		}
 		routes[route] = true
 	}
+	now := config.Now
+	if now == nil {
+		now = time.Now
+	}
 	return &Platform{
-		applications: config.Applications, routes: routes, ledgers: memoryledger.New(),
+		applications: config.Applications, routes: routes, ledgers: memoryledger.New(), now: now,
 		sessions: map[string]*sessionState{}, requests: map[string]*requestState{},
 	}, nil
 }
@@ -172,6 +183,16 @@ func (platform *Platform) Submit(_ context.Context, submitted turnexecution.Turn
 	if owner == nil {
 		return turnexecution.TurnAcceptance{}, fmt.Errorf("%w: unknown Session", turnexecution.ErrTurnRequestInvalid)
 	}
+	// A retry names a request of its own Session. That request has ended
+	// once the Session is no longer busy, which the check below requires.
+	var retried *turnState
+	if canonical.RetryOf != "" {
+		previous := platform.requests[canonical.RetryOf]
+		if previous == nil || previous.turn.session != owner {
+			return turnexecution.TurnAcceptance{}, fmt.Errorf("%w: a retry names a request of its own Session", turnexecution.ErrTurnRequestInvalid)
+		}
+		retried = previous.turn
+	}
 	for _, turn := range platform.turns {
 		if turn.session == owner && turn.unfinished() {
 			return turnexecution.TurnAcceptance{}, turnexecution.ErrSessionBusy
@@ -181,7 +202,7 @@ func (platform *Platform) Submit(_ context.Context, submitted turnexecution.Turn
 	epoch := owner.record.NextExecutionEpoch
 	owner.record.NextExecutionEpoch++
 	turn := &turnState{
-		id: uuid.NewString(), request: request, session: owner, phase: phaseQueued,
+		id: uuid.NewString(), request: request, session: owner, phase: phaseQueued, retryOf: retried,
 		key: execution.Key{
 			AssignmentID: owner.record.ParticipantID, AgentSessionID: owner.record.ID, ExecutionEpoch: epoch,
 			RuntimeProfileName: owner.binding.Name, RuntimeProfileVersion: owner.binding.Version,
@@ -212,7 +233,9 @@ func (platform *Platform) Cancel(_ context.Context, requestID string) (turnexecu
 		if err != nil {
 			return turnexecution.TurnCancellation{}, err
 		}
-		platform.publishLocked(turn, published, 0)
+		if err := platform.publishLocked(turn, published, 0); err != nil {
+			return turnexecution.TurnCancellation{}, err
+		}
 	}
 	request.cancelled = true
 	return turnexecution.TurnCancellation{RequestID: requestID, AgentTurnID: request.turn.id}, nil

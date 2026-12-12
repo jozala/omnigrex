@@ -18,8 +18,8 @@ import (
 	"github.com/jozala/omnigrex/internal/mcp"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/mcp/mcptest"
-	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/workflow"
+	"github.com/jozala/omnigrex/internal/role"
+	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/baggage"
 	"go.opentelemetry.io/otel/codes"
@@ -31,7 +31,7 @@ import (
 
 func TestDeveloperListsOnlyItsFixedConcreteToolSetAfterInitialization(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{}
+	durable := &mcptest.Store{}
 	gateway := mcptest.NewTestGateway(t, now, durable, mcptest.FakeBackend{})
 	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
@@ -59,9 +59,9 @@ func TestDeveloperListsOnlyItsFixedConcreteToolSetAfterInitialization(t *testing
 	want := []string{
 		"get_collaboration_record", "request_clarification", "assess_human_input", "resolve_clarification",
 		"refresh_default_branch",
-		"get_issue", "list_issue_comments", "get_pull_request", "list_pull_request_reviews", "list_review_threads", "get_check_runs", "get_handoff",
+		"get_issue", "list_issue_comments", "get_pull_request", "list_pull_request_reviews", "list_review_threads", "get_check_runs",
 		"get_check_run_diagnostics", "list_ci_runs", "get_ci_run", "get_ci_job_logs", "search_ci_job_logs",
-		"publish_changes", "open_pr", "request_review", "comment_on_issue", "comment_on_pull_request", "report_blocked", "confirm_prior_terminal_intent",
+		"publish_changes", "open_pr", "comment_on_issue", "comment_on_pull_request",
 	}
 	got := make([]string, len(payload.Result.Tools))
 	for index, tool := range payload.Result.Tools {
@@ -80,10 +80,10 @@ func TestDeveloperListsOnlyItsFixedConcreteToolSetAfterInitialization(t *testing
 
 func TestReadToolCallIsFencedScopedAndRecorded(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{}
+	durable := &mcptest.Store{}
 	backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{"number":12,"title":"Fix it"}`)}
 	ledger := &mcptest.RecordingLedger{}
-	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+	gateway, err := mcptest.NewGateway(mcptest.Config{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend, Ledger: ledger,
 		Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x31}, 32)),
 	})
@@ -114,7 +114,7 @@ func TestReadToolCallIsFencedScopedAndRecorded(t *testing.T) {
 func TestToolCallRejectsInvalidOrUnknownRequestMetadata(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{"number":12}`)}
-	gateway := mcptest.NewTestGateway(t, now, &mcptest.LegacyStore{}, backend)
+	gateway := mcptest.NewTestGateway(t, now, &mcptest.Store{}, backend)
 	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatal(err)
@@ -141,8 +141,8 @@ func TestReadToolDoesNotReturnDataWhenLedgerRecordingFails(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{"number":12,"secret":"dependency-secret"}`)}
 	ledger := &mcptest.RecordingLedger{Err: errors.New("database-secret write failed")}
-	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
-		EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: backend, Ledger: ledger,
+	gateway, err := mcptest.NewGateway(mcptest.Config{
+		EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.Store{}, Backend: backend, Ledger: ledger,
 		Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x32}, 32)),
 	})
 	if err != nil {
@@ -169,15 +169,15 @@ func TestReadToolDoesNotReturnDataWhenLedgerRecordingFails(t *testing.T) {
 
 func TestReviewerCannotCallDeveloperMutation(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{}
+	durable := &mcptest.Store{}
 	backend := &mcptest.RecordingBackend{}
 	gateway := mcptest.NewTestGateway(t, now, durable, backend)
 	scope := mcptest.ValidScope(now)
-	scope.Role = workflow.RoleReviewer
-	scope.AllowedTools = mcptest.BuiltinRoleGrant(workflow.RoleReviewer)
-	scope.Lease.AgentProfileConfig = json.RawMessage(`{"role":"REVIEWER","name":"review-specialist"}`)
-	scope.Lease.ChangeProposalID = "proposal-1"
-	scope.Lease.ExpectedHeadSHA = scope.HeadSHA
+	scope.Role = role.Reviewer
+	scope.AllowedTools = mcptest.BuiltinRoleGrant(role.Reviewer)
+	scope.AgentProfileName = "review-specialist"
+	scope.Turn.ChangeProposalID = "proposal-1"
+	scope.Turn.ExpectedHeadSHA = scope.HeadSHA
 	scope.PullRequest = &mcpgithub.PullRequestScope{ID: 654, Number: 23}
 	registration, err := gateway.Register(scope)
 	if err != nil {
@@ -197,7 +197,7 @@ func TestReviewerCannotCallDeveloperMutation(t *testing.T) {
 
 func TestMutationIsDurablySequencedAndSuccessfulRetryUsesCachedResult(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{}
+	durable := &mcptest.Store{}
 	backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{"comment_id":42}`)}
 	gateway := mcptest.NewTestGateway(t, now, durable, backend)
 	registration, err := gateway.Register(mcptest.ValidScope(now))
@@ -232,7 +232,7 @@ func TestMutationIsDurablySequencedAndSuccessfulRetryUsesCachedResult(t *testing
 
 func TestRevocationImmediatelyRejectsTheBearerWithoutDisclosingIt(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	gateway := mcptest.NewTestGateway(t, now, &mcptest.LegacyStore{}, mcptest.FakeBackend{})
+	gateway := mcptest.NewTestGateway(t, now, &mcptest.Store{}, mcptest.FakeBackend{})
 	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
@@ -257,7 +257,7 @@ func TestRevocationReleasesEachGrantExactlyOnceAfterAdmittedCallsDrain(t *testin
 	backend := &releasingBackend{
 		started: make(chan struct{}), executeRelease: make(chan struct{}), released: make(chan mcp.ToolScope, 1),
 	}
-	gateway := mcptest.NewTestGateway(t, now, &mcptest.LegacyStore{}, backend)
+	gateway := mcptest.NewTestGateway(t, now, &mcptest.Store{}, backend)
 	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
@@ -305,9 +305,9 @@ func TestRevocationReleasesEachGrantExactlyOnceAfterAdmittedCallsDrain(t *testin
 
 func TestOverlappingSameSessionRegistrationsStaySerializedAndRetireTheirGate(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{}
+	durable := &mcptest.Store{}
 	backend := &serialBackend{entered: make(chan string, 2), releaseFirst: make(chan struct{})}
-	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+	gateway, err := mcptest.NewGateway(mcptest.Config{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 		Now: func() time.Time { return now },
 	})
@@ -319,10 +319,8 @@ func TestOverlappingSameSessionRegistrationsStaySerializedAndRetireTheirGate(t *
 		t.Fatalf("first Register() error = %v", err)
 	}
 	secondScope := mcptest.ValidScope(now)
-	secondScope.Lease.ID = "turn-2"
-	secondScope.Lease.JobLease.AgentTurnID = "turn-2"
-	secondScope.Lease.ExecutionEpoch = 5
-	secondScope.Lease.JobLease.ExecutionEpoch = 5
+	secondScope.Turn.ID = "turn-2"
+	secondScope.Turn.ExecutionEpoch = 5
 	second, err := gateway.Register(secondScope)
 	if err != nil {
 		t.Fatalf("second Register() error = %v", err)
@@ -375,8 +373,8 @@ func TestRegistrationChurnReturnsGatewayStateToBaseline(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	const registrationCount = 100
 	backend := &releasingBackend{released: make(chan mcp.ToolScope, registrationCount)}
-	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
-		EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: backend,
+	gateway, err := mcptest.NewGateway(mcptest.Config{
+		EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.Store{}, Backend: backend,
 		Now: func() time.Time { return now },
 	})
 	if err != nil {
@@ -384,10 +382,8 @@ func TestRegistrationChurnReturnsGatewayStateToBaseline(t *testing.T) {
 	}
 	for index := 0; index < registrationCount; index++ {
 		scope := mcptest.ValidScope(now)
-		scope.Lease.ID = fmt.Sprintf("turn-%d", index)
-		scope.Lease.JobLease.AgentTurnID = scope.Lease.ID
-		scope.Lease.ExecutionEpoch = int64(index + 1)
-		scope.Lease.JobLease.ExecutionEpoch = scope.Lease.ExecutionEpoch
+		scope.Turn.ID = fmt.Sprintf("turn-%d", index)
+		scope.Turn.ExecutionEpoch = int64(index + 1)
 		registration, err := gateway.Register(scope)
 		if err != nil {
 			t.Fatalf("Register(%d) error = %v", index, err)
@@ -410,7 +406,7 @@ func TestRegistrationChurnReturnsGatewayStateToBaseline(t *testing.T) {
 
 func TestAmbiguousBackendFailureIsMarkedUnknownWithoutExposingItsCause(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{}
+	durable := &mcptest.Store{}
 	backend := &mcptest.RecordingBackend{Err: mcp.OutcomeUnknown(errors.New("upstream timeout with bearer super-secret"))}
 	gateway := mcptest.NewTestGateway(t, now, durable, backend)
 	registration, err := gateway.Register(mcptest.ValidScope(now))
@@ -420,7 +416,7 @@ func TestAmbiguousBackendFailureIsMarkedUnknownWithoutExposingItsCause(t *testin
 	mcptest.Initialize(t, gateway, registration)
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"report_blocked","arguments":{"operation_id":"blocked-1","reason":"Cannot proceed"}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"comment_on_issue","arguments":{"operation_id":"ambiguous-1","body":"Cannot proceed"}}}`))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"isError":true`) || strings.Contains(response.Body.String(), "super-secret") {
 		t.Fatalf("ambiguous mutation response = %d %s", response.Code, response.Body.String())
 	}
@@ -435,7 +431,7 @@ func TestAmbiguousBackendFailureIsMarkedUnknownWithoutExposingItsCause(t *testin
 
 func TestAmbiguousReservationFailureDrainsUnresolvedWithoutStartingBackend(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{ReserveErr: errors.New("commit acknowledgement database-secret")}
+	durable := &mcptest.Store{ReserveErr: errors.New("commit acknowledgement database-secret")}
 	backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{"comment_id":42}`)}
 	gateway := mcptest.NewTestGateway(t, now, durable, backend)
 	registration, err := gateway.Register(mcptest.ValidScope(now))
@@ -452,8 +448,8 @@ func TestAmbiguousReservationFailureDrainsUnresolvedWithoutStartingBackend(t *te
 	if backend.Count() != 0 {
 		t.Fatalf("backend calls = %d, want zero", backend.Count())
 	}
-	if state := durable.MutationState("ambiguous-reservation"); state != store.MutationReserved {
-		t.Fatalf("committed mutation state = %s, want %s", state, store.MutationReserved)
+	if state := durable.MutationState("ambiguous-reservation"); state != mcp.MutationReserved {
+		t.Fatalf("committed mutation state = %s, want %s", state, mcp.MutationReserved)
 	}
 	assertUnresolvedDrain(t, gateway, registration)
 }
@@ -465,7 +461,7 @@ func TestAdmittedMutationContinuesAfterHTTPRequestCancellation(t *testing.T) {
 	otel.SetTracerProvider(provider)
 	t.Cleanup(func() { otel.SetTracerProvider(previous); _ = provider.Shutdown(context.Background()) })
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{CompletionObserved: make(chan struct{}, 1)}
+	durable := &mcptest.Store{CompletionObserved: make(chan struct{}, 1)}
 	backend := &blockingBackend{started: make(chan struct{}), release: make(chan struct{}), contextCanceled: make(chan bool, 1), observedContext: make(chan context.Context, 1)}
 	gateway := mcptest.NewTestGateway(t, now, durable, backend)
 	registration, err := gateway.Register(mcptest.ValidScope(now))
@@ -538,7 +534,7 @@ func TestHTTP200MutationErrorsHaveOperationOutcomes(t *testing.T) {
 	}{
 		{"failure", errors.New("secret-database-error"), "failure", codes.Error},
 		{"dependency deadline", context.DeadlineExceeded, "timeout", codes.Error},
-		{"lost fence", store.ErrAgentTurnFenceLost, "cancelled", codes.Unset},
+		{"lost fence", execution.ErrAuthorityLost, "cancelled", codes.Unset},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			recorder := tracetest.NewSpanRecorder()
@@ -547,7 +543,7 @@ func TestHTTP200MutationErrorsHaveOperationOutcomes(t *testing.T) {
 			otel.SetTracerProvider(provider)
 			t.Cleanup(func() { otel.SetTracerProvider(previous); _ = provider.Shutdown(context.Background()) })
 			now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-			gateway := mcptest.NewTestGateway(t, now, &mcptest.LegacyStore{ReserveErr: test.cause}, mcptest.FakeBackend{})
+			gateway := mcptest.NewTestGateway(t, now, &mcptest.Store{ReserveErr: test.cause}, mcptest.FakeBackend{})
 			registration, err := gateway.Register(mcptest.ValidScope(now))
 			if err != nil {
 				t.Fatal(err)
@@ -580,9 +576,9 @@ func TestHTTP200MutationErrorsHaveOperationOutcomes(t *testing.T) {
 
 func TestMutationFenceLossCancelsBackendAndDrainsAsUnresolved(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{UnknownErr: errors.New("unknown database-secret")}
+	durable := &mcptest.Store{UnknownErr: errors.New("unknown database-secret")}
 	backend := &cancelingBackend{started: make(chan struct{}), finished: make(chan struct{})}
-	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+	gateway, err := mcptest.NewGateway(mcptest.Config{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 		MutationFenceCheckInterval: 100 * time.Microsecond,
 		Now:                        func() time.Time { return now },
@@ -606,7 +602,7 @@ func TestMutationFenceLossCancelsBackendAndDrainsAsUnresolved(t *testing.T) {
 		close(handlerReturned)
 	}()
 	<-backend.started
-	durable.SetValidateError(store.ErrAgentTurnFenceLost)
+	durable.SetValidateError(execution.ErrAuthorityLost)
 
 	select {
 	case <-backend.finished:
@@ -621,8 +617,8 @@ func TestMutationFenceLossCancelsBackendAndDrainsAsUnresolved(t *testing.T) {
 	if !strings.Contains(response.Body.String(), "mutation durable state is unresolved") || strings.Contains(response.Body.String(), "secret") {
 		t.Fatalf("fence-canceled mutation response = %d %s", response.Code, response.Body.String())
 	}
-	validations := durable.ValidationLeasesSnapshot()
-	if len(validations) < 5 || !reflect.DeepEqual(validations[len(validations)-1], scope.Lease) {
+	validations := durable.ValidationTurnsSnapshot()
+	if len(validations) < 5 || !reflect.DeepEqual(validations[len(validations)-1], scope.Turn) {
 		t.Fatal("watcher did not validate the exact registered lease")
 	}
 	_, _, _, _, unknown := durable.MutationCounts()
@@ -636,9 +632,9 @@ func TestMutationLifecycleCancellationFinalizesUnknownAndDrains(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	lifecycleValue := &struct{ name string }{"lifecycle-value"}
 	lifecycle, cancelLifecycle := context.WithCancel(context.WithValue(context.Background(), mcptest.LifecycleContextKey{}, lifecycleValue))
-	durable := &mcptest.LegacyStore{UnknownObserved: make(chan mcptest.MutationContextObservation, 1)}
+	durable := &mcptest.Store{UnknownObserved: make(chan mcptest.MutationContextObservation, 1)}
 	backend := &cancelingBackend{started: make(chan struct{}), finished: make(chan struct{})}
-	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+	gateway, err := mcptest.NewGateway(mcptest.Config{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 		LifecycleContext: lifecycle, MutationFenceCheckInterval: time.Hour, MutationFinalizationTimeout: time.Second,
 		Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x36}, 32)),
@@ -675,7 +671,7 @@ func TestMutationLifecycleCancellationFinalizesUnknownAndDrains(t *testing.T) {
 		t.Fatalf("UNKNOWN finalization context = error %v, value %#v, deadline %t", observation.ContextErr, observation.Value, observation.HasDeadline)
 	}
 	_, _, _, _, unknown := durable.MutationCounts()
-	if unknown != 1 || durable.MutationState("lifecycle-cancel") != store.MutationUnknown {
+	if unknown != 1 || durable.MutationState("lifecycle-cancel") != mcp.MutationUnknown {
 		t.Fatalf("UNKNOWN transition = calls %d, state %s", unknown, durable.MutationState("lifecycle-cancel"))
 	}
 	if err := gateway.CloseAndDrain(context.Background(), registration); err != nil {
@@ -685,9 +681,9 @@ func TestMutationLifecycleCancellationFinalizesUnknownAndDrains(t *testing.T) {
 
 func TestMutationOperationDeadlineCancelsBlockedBackendAndPersistsUnknown(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{UnknownObserved: make(chan mcptest.MutationContextObservation, 1)}
+	durable := &mcptest.Store{UnknownObserved: make(chan mcptest.MutationContextObservation, 1)}
 	backend := &cancelingBackend{started: make(chan struct{}), finished: make(chan struct{})}
-	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+	gateway, err := mcptest.NewGateway(mcptest.Config{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 		MutationOperationTimeout: 50 * time.Millisecond, MutationFenceCheckInterval: time.Hour, MutationFinalizationTimeout: time.Second,
 		Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x38}, 32)),
@@ -726,8 +722,8 @@ func TestMutationOperationDeadlineCancelsBlockedBackendAndPersistsUnknown(t *tes
 	if observation.ContextErr != nil || !observation.HasDeadline {
 		t.Fatalf("UNKNOWN finalization context = error %v, deadline %t", observation.ContextErr, observation.HasDeadline)
 	}
-	if state := durable.MutationState("operation-deadline"); state != store.MutationUnknown {
-		t.Fatalf("deadline-canceled mutation state = %s, want %s", state, store.MutationUnknown)
+	if state := durable.MutationState("operation-deadline"); state != mcp.MutationUnknown {
+		t.Fatalf("deadline-canceled mutation state = %s, want %s", state, mcp.MutationUnknown)
 	}
 	if err := gateway.CloseAndDrain(context.Background(), registration); err != nil {
 		t.Fatalf("CloseAndDrain() error = %v", err)
@@ -736,9 +732,9 @@ func TestMutationOperationDeadlineCancelsBlockedBackendAndPersistsUnknown(t *tes
 
 func TestCloseAndDrainCancelsBlockedMutationAndPersistsUnknown(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{UnknownObserved: make(chan mcptest.MutationContextObservation, 1)}
+	durable := &mcptest.Store{UnknownObserved: make(chan mcptest.MutationContextObservation, 1)}
 	backend := &cancelingBackend{started: make(chan struct{}), finished: make(chan struct{})}
-	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+	gateway, err := mcptest.NewGateway(mcptest.Config{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 		MutationOperationTimeout: time.Hour, MutationFenceCheckInterval: time.Hour, MutationFinalizationTimeout: time.Second,
 		Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x39}, 32)),
@@ -788,17 +784,17 @@ func TestCloseAndDrainCancelsBlockedMutationAndPersistsUnknown(t *testing.T) {
 	if observation.ContextErr != nil || !observation.HasDeadline {
 		t.Fatalf("UNKNOWN finalization context = error %v, deadline %t", observation.ContextErr, observation.HasDeadline)
 	}
-	if state := durable.MutationState("drain-cancel"); state != store.MutationUnknown {
-		t.Fatalf("drain-canceled mutation state = %s, want %s", state, store.MutationUnknown)
+	if state := durable.MutationState("drain-cancel"); state != mcp.MutationUnknown {
+		t.Fatalf("drain-canceled mutation state = %s, want %s", state, mcp.MutationUnknown)
 	}
 }
 
 func TestSuccessfulShortMutationStopsFenceWatcher(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{}
+	durable := &mcptest.Store{}
 	backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{"comment_id":42}`)}
 	const interval = 50 * time.Millisecond
-	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+	gateway, err := mcptest.NewGateway(mcptest.Config{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: backend,
 		MutationFenceCheckInterval: interval,
 		Now:                        func() time.Time { return now },
@@ -830,7 +826,7 @@ func TestSuccessfulShortMutationStopsFenceWatcher(t *testing.T) {
 
 func TestCloseAndDrainWaitsForNonCooperativeMutationAfterHTTPRequestCancellation(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{UnknownObserved: make(chan mcptest.MutationContextObservation, 1)}
+	durable := &mcptest.Store{UnknownObserved: make(chan mcptest.MutationContextObservation, 1)}
 	backend := &blockingBackend{started: make(chan struct{}), release: make(chan struct{}), contextCanceled: make(chan bool, 1)}
 	gateway := mcptest.NewTestGateway(t, now, durable, backend)
 	registration, err := gateway.Register(mcptest.ValidScope(now))
@@ -884,7 +880,7 @@ func TestCloseAndDrainWaitsForNonCooperativeMutationAfterHTTPRequestCancellation
 func TestCloseAndDrainRejectsPostCloseCallsAndIsIdempotent(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{"number":12}`)}
-	gateway := mcptest.NewTestGateway(t, now, &mcptest.LegacyStore{}, backend)
+	gateway := mcptest.NewTestGateway(t, now, &mcptest.Store{}, backend)
 	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
@@ -911,7 +907,7 @@ func TestCloseAndDrainRejectsPostCloseCallsAndIsIdempotent(t *testing.T) {
 func TestCloseAndDrainTimeoutDoesNotReauthorizeRegistration(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	backend := &blockingBackend{started: make(chan struct{}), release: make(chan struct{}), contextCanceled: make(chan bool, 1)}
-	gateway := mcptest.NewTestGateway(t, now, &mcptest.LegacyStore{}, backend)
+	gateway := mcptest.NewTestGateway(t, now, &mcptest.Store{}, backend)
 	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
@@ -947,7 +943,7 @@ func TestCloseAndDrainTimeoutDoesNotReauthorizeRegistration(t *testing.T) {
 
 func TestCloseAndDrainPreventsBackendStartAfterAdmissionClosesDuringReservation(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{
+	durable := &mcptest.Store{
 		ReserveStarted: make(chan struct{}), ReleaseReserve: make(chan struct{}),
 		UnknownObserved: make(chan mcptest.MutationContextObservation, 1),
 	}
@@ -1008,7 +1004,7 @@ func TestCloseAndDrainPreventsBackendStartAfterAdmissionClosesDuringReservation(
 
 func TestMutationsAreSerializedPerAgentSession(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{}
+	durable := &mcptest.Store{}
 	backend := &serialBackend{entered: make(chan string, 2), releaseFirst: make(chan struct{})}
 	gateway := mcptest.NewTestGateway(t, now, durable, backend)
 	registration, err := gateway.Register(mcptest.ValidScope(now))
@@ -1052,7 +1048,7 @@ func TestMutationsAreSerializedPerAgentSession(t *testing.T) {
 
 func TestEveryListedOperationRevalidatesTheTurnFence(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{}
+	durable := &mcptest.Store{}
 	backend := &mcptest.RecordingBackend{}
 	gateway := mcptest.NewTestGateway(t, now, durable, backend)
 	registration, err := gateway.Register(mcptest.ValidScope(now))
@@ -1060,7 +1056,7 @@ func TestEveryListedOperationRevalidatesTheTurnFence(t *testing.T) {
 		t.Fatalf("Register() error = %v", err)
 	}
 	mcptest.Initialize(t, gateway, registration)
-	durable.SetValidateError(store.ErrAgentTurnFenceLost)
+	durable.SetValidateError(execution.ErrAuthorityLost)
 
 	requests := []string{
 		`{"jsonrpc":"2.0","id":8,"method":"tools/list","params":{}}`,
@@ -1080,7 +1076,7 @@ func TestEveryListedOperationRevalidatesTheTurnFence(t *testing.T) {
 
 func TestTransportRejectsOriginAndInvalidContentNegotiation(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	gateway := mcptest.NewTestGateway(t, now, &mcptest.LegacyStore{}, mcptest.FakeBackend{})
+	gateway := mcptest.NewTestGateway(t, now, &mcptest.Store{}, mcptest.FakeBackend{})
 	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
@@ -1111,8 +1107,8 @@ func TestTransportRejectsOriginAndInvalidContentNegotiation(t *testing.T) {
 
 func TestTransportRejectsOversizedRequests(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
-		EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: mcptest.FakeBackend{},
+	gateway, err := mcptest.NewGateway(mcptest.Config{
+		EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.Store{}, Backend: mcptest.FakeBackend{},
 		MaxRequestBytes: 128, Now: func() time.Time { return now }, Random: bytes.NewReader(bytes.Repeat([]byte{0x44}, 32)),
 	})
 	if err != nil {
@@ -1135,8 +1131,8 @@ func TestTransportRejectsOversizedRequests(t *testing.T) {
 func TestNewRejectsInvalidMutationFenceCheckInterval(t *testing.T) {
 	const maximum = 365 * 24 * time.Hour
 	for _, interval := range []time.Duration{-time.Second, time.Nanosecond, maximum + time.Microsecond} {
-		_, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
-			EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: mcptest.FakeBackend{},
+		_, err := mcptest.NewGateway(mcptest.Config{
+			EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.Store{}, Backend: mcptest.FakeBackend{},
 			MutationFenceCheckInterval: interval,
 		})
 		if !errors.Is(err, mcp.ErrInvalidConfiguration) {
@@ -1145,8 +1141,8 @@ func TestNewRejectsInvalidMutationFenceCheckInterval(t *testing.T) {
 	}
 
 	for _, interval := range []time.Duration{0, time.Microsecond, maximum} {
-		if _, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
-			EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: mcptest.FakeBackend{},
+		if _, err := mcptest.NewGateway(mcptest.Config{
+			EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.Store{}, Backend: mcptest.FakeBackend{},
 			MutationFenceCheckInterval: interval,
 		}); err != nil {
 			t.Errorf("New() interval %s error = %v", interval, err)
@@ -1157,8 +1153,8 @@ func TestNewRejectsInvalidMutationFenceCheckInterval(t *testing.T) {
 func TestNewRejectsInvalidMutationFinalizationTimeout(t *testing.T) {
 	const maximum = 365 * 24 * time.Hour
 	for _, timeout := range []time.Duration{-time.Second, time.Nanosecond, maximum + time.Microsecond} {
-		_, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
-			EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: mcptest.FakeBackend{},
+		_, err := mcptest.NewGateway(mcptest.Config{
+			EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.Store{}, Backend: mcptest.FakeBackend{},
 			MutationFinalizationTimeout: timeout,
 		})
 		if !errors.Is(err, mcp.ErrInvalidConfiguration) {
@@ -1167,8 +1163,8 @@ func TestNewRejectsInvalidMutationFinalizationTimeout(t *testing.T) {
 	}
 
 	for _, timeout := range []time.Duration{0, time.Microsecond, maximum} {
-		if _, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
-			EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: mcptest.FakeBackend{},
+		if _, err := mcptest.NewGateway(mcptest.Config{
+			EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.Store{}, Backend: mcptest.FakeBackend{},
 			MutationFinalizationTimeout: timeout,
 		}); err != nil {
 			t.Errorf("New() timeout %s error = %v", timeout, err)
@@ -1179,8 +1175,8 @@ func TestNewRejectsInvalidMutationFinalizationTimeout(t *testing.T) {
 func TestNewRejectsInvalidMutationOperationTimeout(t *testing.T) {
 	const maximum = 365 * 24 * time.Hour
 	for _, timeout := range []time.Duration{-time.Second, time.Nanosecond, maximum + time.Microsecond} {
-		_, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
-			EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: mcptest.FakeBackend{},
+		_, err := mcptest.NewGateway(mcptest.Config{
+			EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.Store{}, Backend: mcptest.FakeBackend{},
 			MutationOperationTimeout: timeout,
 		})
 		if !errors.Is(err, mcp.ErrInvalidConfiguration) {
@@ -1189,8 +1185,8 @@ func TestNewRejectsInvalidMutationOperationTimeout(t *testing.T) {
 	}
 
 	for _, timeout := range []time.Duration{0, time.Microsecond, maximum} {
-		if _, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
-			EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.LegacyStore{}, Backend: mcptest.FakeBackend{},
+		if _, err := mcptest.NewGateway(mcptest.Config{
+			EndpointURL: "https://gateway.internal/mcp", Store: &mcptest.Store{}, Backend: mcptest.FakeBackend{},
 			MutationOperationTimeout: timeout,
 		}); err != nil {
 			t.Errorf("New() timeout %s error = %v", timeout, err)
@@ -1212,8 +1208,8 @@ func TestRegisteredTokenIsAcceptedOnlyBeforeItsExpiry(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			current := now
 
-			durable := &mcptest.LegacyStore{}
-			gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+			durable := &mcptest.Store{}
+			gateway, err := mcptest.NewGateway(mcptest.Config{
 				EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: mcptest.FakeBackend{},
 				Now: func() time.Time { return current }, Random: bytes.NewReader(bytes.Repeat([]byte{0x45}, 32)),
 			})
@@ -1245,8 +1241,8 @@ func TestRegisteredTokenIsAcceptedOnlyBeforeItsExpiry(t *testing.T) {
 func TestRenewedRegistrationIsAcceptedPastItsOriginalExpiry(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	current := now
-	durable := &mcptest.LegacyStore{}
-	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+	durable := &mcptest.Store{}
+	gateway, err := mcptest.NewGateway(mcptest.Config{
 		EndpointURL: "https://gateway.internal/mcp", Store: durable, Backend: mcptest.FakeBackend{},
 		Now: func() time.Time { return current }, Random: bytes.NewReader(bytes.Repeat([]byte{0x46}, 32)),
 	})
@@ -1271,7 +1267,7 @@ func TestRenewedRegistrationIsAcceptedPastItsOriginalExpiry(t *testing.T) {
 
 func TestRenewRejectsStaleRegistration(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	gateway := mcptest.NewTestGateway(t, now, &mcptest.LegacyStore{}, mcptest.FakeBackend{})
+	gateway := mcptest.NewTestGateway(t, now, &mcptest.Store{}, mcptest.FakeBackend{})
 	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
@@ -1286,7 +1282,7 @@ func TestRenewRejectsStaleRegistration(t *testing.T) {
 
 func TestInitializeRejectsTokenWhenStoreFenceIsStale(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{ValidateErr: errors.New("store-secret stale fence")}
+	durable := &mcptest.Store{ValidateErr: errors.New("store-secret stale fence")}
 	gateway := mcptest.NewTestGateway(t, now, durable, mcptest.FakeBackend{})
 	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
@@ -1305,7 +1301,7 @@ func TestInitializeRejectsTokenWhenStoreFenceIsStale(t *testing.T) {
 
 func TestKnownBackendMutationFailureIsDurablyFailed(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{}
+	durable := &mcptest.Store{}
 	backend := &mcptest.RecordingBackend{Err: errors.New("credential-bearing backend detail")}
 	gateway := mcptest.NewTestGateway(t, now, durable, backend)
 	registration, err := gateway.Register(mcptest.ValidScope(now))
@@ -1330,7 +1326,7 @@ func TestKnownBackendMutationFailureIsDurablyFailed(t *testing.T) {
 
 func TestKnownBackendPreconditionHasDurableFailureCode(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{}
+	durable := &mcptest.Store{}
 	gateway := mcptest.NewTestGateway(t, now, durable, &mcptest.RecordingBackend{Err: mcp.ErrToolPrecondition})
 	registration, err := gateway.Register(mcptest.ValidScope(now))
 	if err != nil {
@@ -1347,12 +1343,12 @@ func TestKnownBackendPreconditionHasDurableFailureCode(t *testing.T) {
 
 func TestCachedFailureNeverReturnsUnrecognizedDurableErrorText(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{Mutations: map[string]store.MutationReservation{
-		"comment_on_issue\x00historical": {
-			ID: mcptest.MutationID(1), AgentTurnID: "turn-1", ExecutionEpoch: 4,
-			OperationID: "historical", ToolName: mcp.ToolCommentOnIssue, State: store.MutationFailed,
+	durable := &mcptest.Store{Mutations: map[string]mcpgithub.PublicationRecord{
+		"comment_on_issue\x00historical": {MutationReservation: mcp.MutationReservation{
+			ID: mcptest.MutationID(1), Provenance: mcp.MutationProvenance{AgentTurnID: "turn-1", ExecutionEpoch: 4},
+			OperationID: "historical", ToolName: mcp.ToolCommentOnIssue, State: mcp.MutationFailed,
 			LastError: "github_request_rejected http_status=422 request_id=GH-123 credential-sentinel",
-		},
+		}},
 	}}
 	backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{"comment_id":1}`)}
 	gateway := mcptest.NewTestGateway(t, now, durable, backend)
@@ -1371,7 +1367,7 @@ func TestCachedFailureNeverReturnsUnrecognizedDurableErrorText(t *testing.T) {
 
 func TestStartFailureIsUnresolvedWhenFailureTransitionCannotBeRecorded(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{
+	durable := &mcptest.Store{
 		StartErr: errors.New("start database-secret"),
 		FailErr:  errors.New("fail database-secret"),
 	}
@@ -1405,7 +1401,7 @@ func TestStartFailureIsUnresolvedWhenFailureTransitionCannotBeRecorded(t *testin
 
 func TestAmbiguousMutationReportsUnresolvedDurableStateWhenMarkUnknownFails(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{UnknownErr: errors.New("unknown database-secret")}
+	durable := &mcptest.Store{UnknownErr: errors.New("unknown database-secret")}
 	backend := &mcptest.RecordingBackend{Err: mcp.OutcomeUnknown(errors.New("backend-secret timeout"))}
 	gateway := mcptest.NewTestGateway(t, now, durable, backend)
 	registration, err := gateway.Register(mcptest.ValidScope(now))
@@ -1428,7 +1424,7 @@ func TestAmbiguousMutationReportsUnresolvedDurableStateWhenMarkUnknownFails(t *t
 
 func TestKnownMutationFailureReportsUnresolvedDurableStateWhenFailTransitionFails(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{FailErr: errors.New("fail database-secret")}
+	durable := &mcptest.Store{FailErr: errors.New("fail database-secret")}
 	backend := &mcptest.RecordingBackend{Err: errors.New("backend-secret rejection")}
 	gateway := mcptest.NewTestGateway(t, now, durable, backend)
 	registration, err := gateway.Register(mcptest.ValidScope(now))
@@ -1451,7 +1447,7 @@ func TestKnownMutationFailureReportsUnresolvedDurableStateWhenFailTransitionFail
 
 func TestCompletionFailureReportsUnresolvedDurableStateWhenMarkUnknownAlsoFails(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{
+	durable := &mcptest.Store{
 		CompleteErr: errors.New("complete database-secret"),
 		UnknownErr:  errors.New("unknown database-secret"),
 	}
@@ -1477,7 +1473,7 @@ func TestCompletionFailureReportsUnresolvedDurableStateWhenMarkUnknownAlsoFails(
 
 func TestCloseAndDrainAggregatesUnresolvedStatusAcrossAdmittedMutations(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	durable := &mcptest.LegacyStore{FailErr: errors.New("first transition database-secret")}
+	durable := &mcptest.Store{FailErr: errors.New("first transition database-secret")}
 	backend := &mcptest.RecordingBackend{Err: errors.New("known backend failure")}
 	gateway := mcptest.NewTestGateway(t, now, durable, backend)
 	registration, err := gateway.Register(mcptest.ValidScope(now))
@@ -1503,9 +1499,9 @@ func TestCloseAndDrainAggregatesUnresolvedStatusAcrossAdmittedMutations(t *testi
 
 func TestRegistrationProvidesAuthenticatedPiMCPInitialization(t *testing.T) {
 	now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
-	gateway, err := mcptest.NewLegacyGateway(mcptest.LegacyConfig{
+	gateway, err := mcptest.NewGateway(mcptest.Config{
 		EndpointURL: "https://gateway.internal/mcp",
-		Store:       &mcptest.LegacyStore{},
+		Store:       &mcptest.Store{},
 		Backend:     mcptest.FakeBackend{},
 		Now:         func() time.Time { return now },
 		Random:      bytes.NewReader(bytes.Repeat([]byte{0x5a}, 32)),
@@ -1554,7 +1550,7 @@ func TestRegistrationProvidesAuthenticatedPiMCPInitialization(t *testing.T) {
 	}
 }
 
-func assertUnauthorizedCall(t *testing.T, gateway *mcptest.LegacyGateway, registration mcp.Registration) {
+func assertUnauthorizedCall(t *testing.T, gateway *mcptest.Gateway, registration mcp.Registration) {
 	t.Helper()
 	response := httptest.NewRecorder()
 	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"get_issue","arguments":{}}}`))
@@ -1563,7 +1559,7 @@ func assertUnauthorizedCall(t *testing.T, gateway *mcptest.LegacyGateway, regist
 	}
 }
 
-func assertUnresolvedDrain(t *testing.T, gateway *mcptest.LegacyGateway, registration mcp.Registration) {
+func assertUnresolvedDrain(t *testing.T, gateway *mcptest.Gateway, registration mcp.Registration) {
 	t.Helper()
 	err := gateway.CloseAndDrain(context.Background(), registration)
 	if !errors.Is(err, mcp.ErrMutationDrainUnresolved) || strings.Contains(err.Error(), "secret") {

@@ -19,18 +19,40 @@ try {
     const data = JSON.parse(body);
     if (request.headers.authorization !== 'Bearer workflow-only-provider-key') throw new Error('fixture auth mismatch');
     const userIndex = data.messages.findLastIndex(m => m.role === 'user');
-    const envelope = JSON.parse(text(data.messages[userIndex].content));
-    if (!envelope.agent_turn_id || !envelope.agent_session_id) throw new Error('missing production envelope');
+    const prompt = text(data.messages[userIndex].content);
+    // The gate names the Turn only in a fault mode, whose environment it
+    // rebinds; without a fault mode the Turn runs with exactly the
+    // environment production binds.
+    const named = process.env.OMNIGREX_PI_WORKFLOW_TURN;
+    // Every gate Turn is a Turn of the configurable coordinator, which
+    // renders the plain-text prompt of a Stage that names its outcomes.
+    if (!prompt.startsWith('Work on Stage ')) throw new Error('not a Stage prompt');
+    // A development Stage offers the published outcome and a review Stage
+    // (V2) the approved outcome; which one names the Stage's Role.
+    const reviewStage = prompt.includes('\n- approved (review_approved)\n');
+    // V7: the source Stage of the refresh gate (long-idle) offers a done
+    // outcome instead, which needs no Change Proposal.
+    const doneOutcome = /\n- (\S+) \(done\)\n/.exec(prompt)?.[1];
+    if (!reviewStage && !doneOutcome && !prompt.includes('\n- published (change_proposal_published)\n')) throw new Error('missing Stage outcomes');
+    // A Stage prompt names its Issue.
+    const issueNumber = Number(/ for Issue #(\d+) of /.exec(prompt)?.[1]);
+    if (!issueNumber) throw new Error('missing Issue');
     const tools = '/home/omnigrex/.local/share/omnigrex-tool-data';
-    const expectedPaths = { TMPDIR: `${tools}/turn/${envelope.agent_turn_id}/build-tmp`, GOTMPDIR: `${tools}/turn/${envelope.agent_turn_id}/build-tmp`, GOCACHE: `${tools}/assignment/go-build-cache`, GOPATH: `${tools}/assignment/go-modules` };
+    // A Stage prompt names no Turn: unless the gate named it, the Turn-scoped
+    // paths must name one Turn directory, whose binding to the Turn's identity
+    // the launcher and workspace tests prove.
+    const scoped = new RegExp(`^${tools.replaceAll(".", "\\.")}/turn/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/build-tmp$`).exec(process.env.TMPDIR ?? '')?.[1];
+    const turnID = named ?? scoped;
+    if (!turnID) throw new Error('Turn identity mismatch');
+    const expectedPaths = { TMPDIR: `${tools}/turn/${turnID}/build-tmp`, GOTMPDIR: `${tools}/turn/${turnID}/build-tmp`, GOCACHE: `${tools}/assignment/go-build-cache`, GOPATH: `${tools}/assignment/go-modules` };
     for (const [name, path] of Object.entries(expectedPaths)) {
       if (process.env[name] !== path || !(await stat(path)).isDirectory()) throw new Error('admitted disk-backed path was not preserved');
     }
-    const role = envelope.triggering_event.role;
-    if(envelope.implementation_handoff){
-      const accepted=envelope.accepted_plan?.[0];
-      if(!accepted?.published || accepted.id!==envelope.implementation_handoff.revision_id || !accepted.content?.requirements_brief || !accepted.content?.technical_plan || !accepted.original_request?.body || !accepted.decisions?.length)throw new Error('missing exact accepted pair or original source handoff');
-    }
+    // The configurable coordinator drives the Developer's development Stage
+    // and, since V2, the Reviewer's review Stage.
+    const role = reviewStage ? 'REVIEWER' : 'DEVELOPER';
+    // A Stage ends by declaring its outcome.
+    const complete = (operation_id, summary) => ['omnigrex_complete_stage', { operation_id, outcome: reviewStage ? 'approved' : 'published', summary }];
     if (['restart-during-prompt', 'lost-transport', 'lease-expiry', 'cleanup-failure'].includes(fault)) return;
     if (fault === 'runtime-exit-137') { process.exit(137); }
     if (fault === 'resource-exhaustion') {
@@ -46,171 +68,174 @@ try {
     const names = (data.tools ?? []).map(t => t.function.name);
     if (role === 'REVIEWER' && (names.includes('write') || names.includes('edit') || names.includes('omnigrex_publish_changes'))) throw new Error('Reviewer authority expanded');
     const result = index => JSON.parse(text(results[index].content));
+    const failedResult = results.some(m => text(m.content).includes('"isError":true') || text(m.content).includes('Omnigrex MCP operation failed or was rejected'));
+    const paddingCalls = data.messages.slice(userIndex + 1).filter(m => m.role === 'assistant')
+      .flatMap(m => m.tool_calls ?? []).filter(t => t.function.name === 'read' && JSON.parse(t.function.arguments).path === longFile);
     let name, args;
     if (names.length === 0) {
       const system = data.messages.filter(m => m.role === 'system').map(m => text(m.content)).join('\n');
       if (!system.includes('An incomplete outcome is permitted')) throw new Error('missing reserved summary instruction');
     } else if (fault === 'concurrent-turns') {
-      const notify = phase => fetch(`${process.env.OMNIGREX_PI_WORKFLOW_CONTROL_URL}?turn=${envelope.agent_turn_id}&phase=${phase}&issue=${envelope.issue_number}`);
+      // V7: two Stage Turns of two Work Items on the configurable
+      // coordinator; each names its Turn through the gate and its Issue in
+      // its Stage prompt.
+      const notify = phase => fetch(`${process.env.OMNIGREX_PI_WORKFLOW_CONTROL_URL}?turn=${turnID}&phase=${phase}&issue=${issueNumber}`);
       if (step > 0) {
-        if (result(step - 1).number !== envelope.issue_number) throw new Error('cross-Turn MCP authority');
+        if (result(step - 1).number !== issueNumber) throw new Error('cross-Turn MCP authority');
         await notify(step === 1 ? 'first' : 'second');
       }
       if (step > 1) return;
       if (step === 1) await notify('continue');
       name = 'omnigrex_get_issue'; args = {};
-    } else if (fault === 'planning' && role === 'PLANNER') {
-      if(role!=='PLANNER'||names.some(n=>['omnigrex_publish_changes','omnigrex_open_pr','omnigrex_submit_review','omnigrex_request_review'].includes(n)))throw new Error('planning authority escaped');
-      const system=data.messages.filter(m=>m.role==='system').map(m=>text(m.content)).join('\n');
-      if(!system.includes('omnigrex-discovery/v2'))throw new Error('discovery missing on continuation');
-      const rounds=(envelope.clarification_history??[]).filter(r=>r.participant_id===envelope.agent_participant_id);
-      const input=envelope.human_input??[];
-      const decisions=[...(envelope.human_input_history??[]),...input].filter(i=>!['confirm-plan','implement'].includes(i.kind));
-      const confirmation=input.find(i=>['confirm-plan','implement'].includes(i.kind));
-      const amended=input.some(i=>i.kind==='amend');
-      const calls=[];
-      const add=(name,args)=>calls.push(()=>({name,args:typeof args==='function'?args():args}));
-      const get=i=>JSON.parse(text(results[i].content));
-      const expectRejection=(first,second,reason)=>{
-        const a=get(first),b=get(second);
-        if(a.publication!=='not_applied'||a.reason!==reason||a.revision_id||a.source||!isDeepStrictEqual(a,b))throw new Error('non-publication lost through Pi or replay');
-        return a;
-      };
-      if(input.length)add('omnigrex_assess_human_input',{operation_id:`assess-planning-input-${envelope.agent_turn_id}`,assessments:input.map(i=>({input_id:i.id,evidence_ids:i.kind==='answer'&&rounds.length===2?[decisions[0].id,i.id]:[i.id],...(i.kind==='answer'&&rounds.length===2?{corrects:[decisions[0].id]}:{}),disposition:['confirm-plan','implement'].includes(i.kind)?'confirmed':'changed',explanation:['confirm-plan','implement'].includes(i.kind)?'Exact published pair accepted without changes.':'Explicit fixture direction considered; retention changes, audience and selection remain unchanged unless amended.'}))});
-      const resolve=(operation,round,resolutions)=>add('omnigrex_resolve_clarification',{operation_id:operation,round_id:round.id,resolutions});
-      const resolution=(question,ids,explanation)=>({question_id:question,response_ids:ids,explanation});
-      if(confirmation){
-        const base=calls.length;
-        add('omnigrex_refresh_default_branch',{operation_id:'planning-final-base'});
-        add('bash',()=>({command:`git cat-file -e ${get(base).sha}^{commit} && git show ${get(base).sha}:README.md`}));
-        add('omnigrex_complete_planning',()=>({operation_id:'planning-ready',revision_id:confirmation.target,repository_commit:get(base).sha,evidence:'README.md remains a minimal repository. Ephemeral local checklist requires no retention schema or external integration. All delivered human choices remain applicable.',material_decisions_resolved:true}));
-      }else if(rounds.length===0){
-        add('omnigrex_request_clarification',{operation_id:'planning-ask-1',questions:[{id:'Q1',body:'Target small teams without external accounts?'},{id:'Q1-selection',body:'Keep selected checklist steps explicit?'}]});
-      }else if(rounds.length===1){
-        resolve('resolve-first',rounds[0],[resolution('Q1',input.map(i=>i.id),'Small teams without accounts.'),resolution('Q1-selection',input.map(i=>i.id),'Explicit selected steps accepted.')]);
-        add('omnigrex_request_clarification',{operation_id:'planning-ask-2',questions:[{id:'Q2',body:'Retain onboarding status? I recommend persistence.'}]});
-      }else if(rounds.length===2){
-        resolve('reaffirm-audience',rounds[0],[resolution('Q1',decisions.map(i=>i.id),'Audience remains small teams without accounts after the correction. Selection still needs explicit reconciliation.')]);
-        const countRejected=calls.length;
-        const tooMany={operation_id:'planning-too-many-questions',questions:Array.from({length:6},(_,i)=>({id:`extra-${i}`,body:'Which boundary?'}))};
-        add('omnigrex_request_clarification',tooMany);add('omnigrex_request_clarification',tooMany);
-        calls.push(()=>{
-          const a=get(countRejected),b=get(countRejected+1);
-          if(a.status!=='rejected'||a.publication!=='not_applied'||a.reason!=='question_limit_exceeded'||a.question_index!==0||!isDeepStrictEqual(a,b))throw new Error('count rejection intercepted by Pi schema instead of authoritative admission');
-          return {name:'bash',args:{command:'true'}};
-        });
-        const rejected=calls.length;
-        const invalid={operation_id:'planning-reword-immutable',introduction:'Ephemeral means the status disappears on exit; for example, no saved onboarding records.',questions:[{id:'Q2',body:'Use ephemeral local status with no retained personal data instead?'}]};
-        add('omnigrex_request_clarification',invalid);add('omnigrex_request_clarification',invalid);
-        calls.push(()=>{
-          const a=get(rejected),b=get(rejected+1);
-          if(a.status!=='rejected'||a.publication!=='not_applied'||a.reason!=='question_identity_content_changed'||a.question_index!==1||a.next_action!=='correct_arguments_new_operation'||a.outcome||a.round_id||a.reference||!isDeepStrictEqual(a,b))throw new Error('request rejection masked by pinned Pi or counted as waiting');
-          return {name:'omnigrex_request_clarification',args:{operation_id:'planning-ask-3',introduction:invalid.introduction,questions:[{id:'Q2-v2',replaces:'Q2',body:invalid.questions[0].body}]}};
-        });
-      }else{
-        if(amended){
-          resolve('reinterpret-audience',rounds[0],[resolution('Q1',input.map(i=>i.id),'The amendment replaces the audience: users without repository access. Use the standalone operator CLI from steering.')]);
-        }else{
-          const invalid=calls.length;
-          const bad={operation_id:'invalid-resolution-evidence',round_id:rounds.at(-1).id,resolutions:[resolution('Q2-v2',[decisions[1].id,...input.map(i=>i.id)],'Deliberately invalid older-question evidence.')]};
-          add('omnigrex_resolve_clarification',bad);add('omnigrex_resolve_clarification',bad);
-          calls.push(()=>{
-            const a=get(invalid),b=get(invalid+1);
-            if(a.recorded!==false||a.application!=='not_applied'||a.reason!=='response_not_valid_for_question'||!isDeepStrictEqual(a,b))throw new Error('resolution rejection masked by Pi');
-            return {name:'omnigrex_resolve_clarification',args:{operation_id:'resolve-revised',round_id:rounds.at(-1).id,resolutions:[resolution('Q2-v2',input.map(i=>i.id),'Accept ephemeral local status without retention.')]}};
-          });
-        }
-        const base=calls.length;
-        add('omnigrex_refresh_default_branch',{operation_id:`planning-base-${amended?'amended':'initial'}`});
-        const content=()=>({title:'Small-team onboarding',summary:'An ephemeral local checklist without accounts or personal-data retention.',unresolved_decisions:[],status:'proposed',changes:'Replace retention with the human choice: ephemeral local status.',requirements_brief:amended?'Users without repository access need a standalone ephemeral checklist. No retained personal data, repository permissions or external accounts. Reset discards status. Non-goals: deployment and implementation. Material unresolved questions: none.':'Small teams need ephemeral onboarding guidance. Required: selected checklist steps, no retained personal data or external accounts. Verify completion and reset. Non-goals: deployment and implementation. Material unresolved questions: none.',technical_plan:(amended?'Use a standalone operator CLI, not a repository plugin. ':'')+'README.md is the repository baseline. Separate transient status, explicit selected steps and tests; no database migration. Verify reset discards status. If persistence becomes necessary, clarify again. Names are suggestions.',investigated_commit:get(base).sha,evidence:['README.md at the acquired default commit'],decision_response_ids:decisions.map(i=>i.id)});
-        const attempt=calls.length;
-        const pair=()=>({operation_id:`planning-pair-${amended?'amended':'initial'}`,content:content()});
-        add('omnigrex_publish_plan_checkpoint',pair);add('omnigrex_publish_plan_checkpoint',pair);
-        if(!amended){
-          calls.push(()=>{expectRejection(attempt,attempt+1,'late_input');return {name:'omnigrex_request_clarification',args:{operation_id:'drain-late-input',questions:[]}};});
-        }else{
-          calls.push(()=>{
-            const rejected=expectRejection(attempt,attempt+1,'historical_decisions_unresolved');
-            if(rejected.next_action!=='reconcile_historical_decisions'||rejected.decisions.length!==1||rejected.decisions[0].question_id!=='Q1-selection'||rejected.decisions[0].round_reference!==rounds[0].reference||!rejected.decisions[0].correction_references.includes(decisions[1].reference))throw new Error('historical prerequisite missing');
-            return {name:'omnigrex_resolve_clarification',args:{operation_id:'reaffirm-selection',round_id:rounds[0].id,resolutions:[resolution('Q1-selection',decisions.filter(i=>i.id===decisions[0].id||i.id===decisions[1].id||i.kind==='amend').map(i=>i.id),'Original and correction evidence leave selected checklist steps unchanged. Explicitly reaffirm this historical interpretation without another human answer.')]}};
-          });
-          const published=calls.length;
-          add('omnigrex_publish_plan_checkpoint',()=>({operation_id:'planning-pair-reconciled',content:content()}));
-          calls.push(()=>{if(!get(published).revision_id||get(published).publication==='not_applied')throw new Error('expected complete published pair');return {name:'omnigrex_request_clarification',args:{operation_id:'await-confirmation',questions:[]}};});
-        }
-      }
-      if(toolStep<calls.length)({name,args}=calls[toolStep]());
     } else if ((fault === 'clarification' || fault === 'clarification-restart')) {
-      // Fetch bounded projected records through the real production MCP bridge.
+      // Fetch bounded records through the real production MCP bridge.
       // Historical fixture bodies need not be re-read to interpret this new answer.
-      const projected = envelope.collaboration_projection;
       let fetchRequest;
       let fetched = 0;
       const collections = {};
-      if (projected?.retrieval_required) {
+      // V6: a Stage prompt inlines no collaboration record.
+      // The retained Session's earlier Stage prompts are the Role's earlier
+      // Turns of the waiting activation, each of which asked one round, so a
+      // continued Turn retrieves every delivered input and every round
+      // through bounded get_collaboration_record reads from index 0,
+      // following next_offset and next_index, whatever the prompt inlines.
+      const earlier = data.messages.slice(0, userIndex).filter(m => m.role === 'user' && text(m.content).startsWith('Work on Stage ')).length;
+      const needsInput = /\n- (\S+) \(needs_human_input\)\n/.exec(prompt)?.[1];
+      if (!needsInput) throw new Error('missing needs_human_input outcome');
+      const retrieveAll = collection => {
+        const records = [];
+        let index = 0, offset = 0, content = '';
+        while (true) {
+          if (fetched >= results.length) { fetchRequest = { collection, index, offset }; return records; }
+          const page = result(fetched++);
+          if (page.index !== index || typeof page.content !== 'string') throw new Error('invalid collaboration retrieval');
+          content += page.content;
+          if (page.next_offset !== undefined) { offset = page.next_offset; continue; }
+          records.push(JSON.parse(content));
+          content = ''; offset = 0;
+          if (page.next_index === undefined) return records;
+          index = page.next_index;
+        }
+      };
+      if (earlier > 0) {
         for (const collection of ['human_input', 'clarification_history']) {
-          collections[collection] = [];
-          for (let index = 0; index < projected.counts[collection]; index++) {
-            let content = '', offset = 0;
-            while (true) {
-              if (fetched >= results.length) { fetchRequest = { collection, index, offset }; break; }
-              const page = result(fetched++);
-              if (page.index !== index || typeof page.content !== 'string') throw new Error('invalid collaboration retrieval');
-              content += page.content;
-              if (page.next_offset === undefined) break;
-              offset = page.next_offset;
-            }
-            if (fetchRequest) break;
-            collections[collection].push(JSON.parse(content));
-          }
+          collections[collection] = retrieveAll(collection);
           if (fetchRequest) break;
         }
       }
-      const rounds = (collections.clarification_history ?? envelope.clarification_history ?? []).filter(r => r.participant_id === envelope.agent_participant_id);
-      const input = collections.human_input ?? envelope.human_input ?? [];
-      const actionStep = step - fetched - (input.length?1:0);
-      const prefix = rounds.length > 0 ? 1 : 0;
+      // A Stage Turn names no Participant: the Role's own rounds are those
+      // whose questions carry the Role's fixture identities.
+      const rounds = (collections.clarification_history ?? []).filter(r => r.questions?.[0]?.id?.startsWith(`${role}-`));
+      const input = collections.human_input ?? [];
+      if (!fetchRequest && rounds.length !== earlier) throw new Error('fixture rounds do not match the Session\'s earlier Turns');
       if (fetchRequest) { name = 'omnigrex_get_collaboration_record'; args = fetchRequest; }
-      else if(step===fetched && input.length){name='omnigrex_assess_human_input';args={operation_id:`assess-clarification-input-${envelope.agent_turn_id}`,assessments:input.map(i=>({input_id:i.id,evidence_ids:[i.id],disposition:'changed',explanation:'Explicit fixture answer considered for this round.'}))};}
-      else if (actionStep === 0 && prefix) {
-        if (!input.length || input.some(i => !i.id || !i.actor?.id || !i.source?.id)) throw new Error('missing correlated human input');
-        const round = rounds.at(-1);
-        name = 'omnigrex_resolve_clarification'; args = { operation_id: `resolve-${round.id}`, round_id: round.id, resolutions: [{question_id: round.questions[0].id, response_ids: input.map(i=>i.id), explanation: 'The explicit fixture answer resolves this question.'}] };
-      } else if (rounds.length < 2 && actionStep === prefix) {
-        name = 'omnigrex_request_clarification'; args = { operation_id: `ask-${rounds.length+1}`, questions: [{id:`${role}-Q${rounds.length+1}`,body:'Which fixture option should govern?'}] };
-      } else if (rounds.length >= 2) {
-        const normal = actionStep-prefix;
-        if (role === 'DEVELOPER') {
-          if (normal === 0) { name='bash'; args={command: "printf 'clarified\\n' > feature.txt; git add feature.txt; git commit -m 'Implement clarified choice'"}; }
-          if (normal === 1) { name='omnigrex_publish_changes'; args={operation_id:'controlled-publish'}; }
-          if (normal === 2) { name='omnigrex_open_pr'; args={operation_id:'controlled-open',title:'Clarified Change Proposal',body:'Two clarification rounds completed.'}; }
-          if (normal === 3) { name='omnigrex_request_review'; args={operation_id:'controlled-handoff',summary:'Two clarified choices verified.'}; }
-        } else {
-          if (normal === 0) { name='omnigrex_get_check_runs'; args={}; }
-          if (normal === 1) { name='omnigrex_get_pull_request'; args={}; }
-          if (normal === 2) { name='omnigrex_submit_review'; args={operation_id:'controlled-review',event:'APPROVE',body:'Current code reviewed after clarification.',comments:[]}; }
+      else {
+        // The calls after bounded retrieval, in order. Each is built lazily,
+        // so it can first check the results of the calls before it.
+        const calls = [];
+        const add = (tool, value) => calls.push(() => ({ name: tool, args: typeof value === 'function' ? value() : value }));
+        const at = index => result(fetched + index);
+        // An identical-operation replay returns exactly the first result.
+        const replayed = (first, valid, message) => {
+          const a = at(first), b = at(first + 1);
+          if (!valid(a) || !isDeepStrictEqual(a, b)) throw new Error(message);
+        };
+        // The clarification gate adds a rejection round in each Session: a
+        // count mistake rejected by the Store's authoritative admission, a
+        // durable request rejection and a durable resolution rejection, each
+        // replayed deterministically, and an assessment correcting the first
+        // round's answer, which the agent then reinterprets explicitly.
+        const rejections = fault === 'clarification';
+        const corrected = rejections && rounds.length === 2 ? rounds[0].resolutions?.at(-1)?.response_ids?.[0] : undefined;
+        if (rejections && rounds.length === 2 && !corrected) throw new Error('missing the first round answer to correct');
+        const correlated = () => {
+          if (!input.length || input.some(i => !i.id || !i.actor?.id || !i.source?.id)) throw new Error('missing correlated human input');
+        };
+        if (input.length) add('omnigrex_assess_human_input', { operation_id: `assess-clarification-input-${turnID}`, assessments: input.map(i => ({ input_id: i.id, evidence_ids: corrected ? [corrected, i.id] : [i.id], ...(corrected ? { corrects: [corrected] } : {}), disposition: 'changed', explanation: corrected ? 'Explicit fixture answer considered for this round; it corrects the first round answer.' : 'Explicit fixture answer considered for this round.' })) });
+        if (rounds.length > 0) {
+          const round = rounds.at(-1);
+          const resolve = { operation_id: `resolve-${round.id}`, round_id: round.id, resolutions: [{ question_id: round.questions[0].id, response_ids: input.map(i => i.id), explanation: 'The explicit fixture answer resolves this question.' }] };
+          if (corrected) {
+            // The first round's answer is history, not evidence for this round's question.
+            const invalid = calls.length;
+            const bad = { operation_id: 'invalid-resolution-evidence', round_id: round.id, resolutions: [{ question_id: round.questions[0].id, response_ids: [corrected], explanation: 'Deliberately invalid older-question evidence.' }] };
+            add('omnigrex_resolve_clarification', () => { correlated(); return bad; });
+            add('omnigrex_resolve_clarification', bad);
+            add('omnigrex_resolve_clarification', () => {
+              replayed(invalid, a => a.status === 'rejected' && a.recorded === false && a.application === 'not_applied' && a.reason === 'response_not_valid_for_question' && a.next_action === 'correct_arguments_new_operation', 'resolution rejection masked by Pi or not replayed');
+              return resolve;
+            });
+            // The correction changed the first round's governing answer.
+            add('omnigrex_resolve_clarification', { operation_id: `reinterpret-${rounds[0].id}`, round_id: rounds[0].id, resolutions: [{ question_id: rounds[0].questions[0].id, response_ids: input.map(i => i.id), explanation: 'The correcting answer replaces the first round answer for this question.' }] });
+          } else add('omnigrex_resolve_clarification', () => { correlated(); return resolve; });
         }
+        if (rounds.length < 2) {
+          const ask = { operation_id: `ask-${rounds.length+1}`, questions: [{ id: `${role}-Q${rounds.length+1}`, body: 'Which fixture option should govern?' }] };
+          if (rejections && rounds.length === 1) {
+            // One more question than a round admits: the Store's admission
+            // rejects the count, not Pi's schema validation.
+            const limit = calls.length;
+            const tooMany = { operation_id: 'too-many-questions', questions: Array.from({ length: 51 }, (_, i) => ({ id: `${role}-extra-${i}`, body: 'Which boundary?' })) };
+            add('omnigrex_request_clarification', tooMany); add('omnigrex_request_clarification', tooMany);
+            // A stable question identity never acquires different content.
+            const changed = { operation_id: 'reword-immutable-question', questions: [{ id: rounds[0].questions[0].id, body: 'A materially different question under the same identity?' }] };
+            add('omnigrex_request_clarification', () => {
+              replayed(limit, a => a.status === 'rejected' && a.publication === 'not_applied' && a.reason === 'question_limit_exceeded' && a.question_index === 0 && a.next_action === 'correct_arguments_new_operation', 'count rejection intercepted by Pi schema instead of authoritative admission');
+              return changed;
+            });
+            add('omnigrex_request_clarification', changed);
+            add('omnigrex_request_clarification', () => {
+              replayed(limit + 2, a => a.status === 'rejected' && a.publication === 'not_applied' && a.reason === 'question_identity_content_changed' && a.question_index === 1 && a.next_action === 'correct_arguments_new_operation' && !a.outcome && !a.round_id && !a.reference, 'request rejection masked by Pi or counted as waiting');
+              return ask;
+            });
+          } else add('omnigrex_request_clarification', ask);
+          // A Stage Turn that asked waits by declaring its needs_human_input
+          // outcome, whose evidence is the round it just published (Q18).
+          const asked = calls.length - 1;
+          add('omnigrex_complete_stage', () => {
+            if (at(asked).status === 'rejected') throw new Error('the question was not published');
+            return { operation_id: `wait-${turnID}`, outcome: needsInput, summary: 'Waiting for the maintainer to choose the fixture option.' };
+          });
+        } else if (role === 'DEVELOPER') {
+          add('bash', { command: "printf 'clarified\\n' > feature.txt; git add feature.txt; git commit -m 'Implement clarified choice'" });
+          add('omnigrex_publish_changes', { operation_id: 'controlled-publish' });
+          add('omnigrex_open_pr', { operation_id: 'controlled-open', title: 'Clarified Change Proposal', body: 'Two clarification rounds completed.' });
+          add('omnigrex_complete_stage', { operation_id: `clarified-${turnID}`, outcome: 'published', summary: 'Two clarified choices verified.' });
+        } else {
+          add('omnigrex_get_check_runs', {});
+          add('omnigrex_get_pull_request', {});
+          add('omnigrex_submit_review', { operation_id: 'controlled-review', event: 'APPROVE', body: 'Current code reviewed after clarification.', comments: [] });
+          add('omnigrex_complete_stage', { operation_id: `clarified-${turnID}`, outcome: 'approved', summary: 'Current code reviewed after clarification.' });
+        }
+        if (step - fetched < calls.length) ({ name, args } = calls[step - fetched]());
       }
     } else if (fault === 'no-pr-target') {
-      if (envelope.schema_version !== 2 || envelope.triggering_event.turn_purpose !== 'INITIAL_DEVELOPMENT' || role !== 'DEVELOPER' || envelope.pull_request_context?.status !== 'none' || envelope.pull_request_number !== undefined) throw new Error('missing explicit initial absence');
-      const reads = ['get_pull_request','list_pull_request_reviews','list_review_threads','get_handoff'];
-      for (let i=0; i<Math.min(step,4); i++) {
+      // V2: the built-in Role Policy grants no get_handoff, which nothing
+      // consumes under the configurable coordinator.
+      const reads = ['get_pull_request','list_pull_request_reviews','list_review_threads'];
+      for (let i=0; i<Math.min(step,3); i++) {
         if (result(i)?.status !== 'no_pr_target') throw new Error('absence was not a successful scoped response');
       }
-      if (step < 4) { name = `omnigrex_${reads[step]}`; args = {}; }
-      if (step === 4) { name = 'bash'; args = {command: "printf 'implemented\\n' > feature.txt; git add feature.txt; git commit -m 'Implement after explicit absence'"}; }
-      if (step === 5) { name = 'omnigrex_publish_changes'; args = {operation_id:'controlled-publish'}; }
-      if (step === 6) { if (!result(5).head) throw new Error('publication failed'); name='omnigrex_open_pr'; args={operation_id:'controlled-open',title:'Explicit absence continuation',body:'Scoped absence is normal.'}; }
-      if (step >= 7 && step < 11) {
-        if (step > 7 && result(step-1)?.status === 'no_pr_target') throw new Error('PR target did not advance');
-        name=`omnigrex_${reads[step-7]}`; args={};
+      if (step < 3) { name = `omnigrex_${reads[step]}`; args = {}; }
+      if (step === 3) { name = 'bash'; args = {command: "printf 'implemented\\n' > feature.txt; git add feature.txt; git commit -m 'Implement after explicit absence'"}; }
+      if (step === 4) { name = 'omnigrex_publish_changes'; args = {operation_id:'controlled-publish'}; }
+      if (step === 5) { if (!result(4).head) throw new Error('publication failed'); name='omnigrex_open_pr'; args={operation_id:'controlled-open',title:'Explicit absence continuation',body:'Scoped absence is normal.'}; }
+      if (step >= 6 && step < 9) {
+        if (step > 6 && result(step-1)?.status === 'no_pr_target') throw new Error('PR target did not advance');
+        name=`omnigrex_${reads[step-6]}`; args={};
       }
-      if (step === 11) {
-        if (result(7).number !== result(6).number || result(8).head_sha !== result(5).head || result(9).head_sha !== result(5).head || result(10) !== null) throw new Error('post-open observations disagree');
-        name='omnigrex_request_review'; args={operation_id:'controlled-handoff',summary:'Validated explicit absence and post-open scoped reads.'};
+      if (step === 9) {
+        if (result(6).number !== result(5).number || result(7).head_sha !== result(4).head || result(8).head_sha !== result(4).head) throw new Error('post-open observations disagree');
+        [name, args] = complete('controlled-handoff', 'Validated explicit absence and post-open scoped reads.');
       }
-    } else if (fault === 'long-blocked') {
-      if (step === 0) { name = 'omnigrex_report_blocked'; args = { operation_id: 'controlled-blocked', reason: 'Controlled prerequisite unavailable', details: 'Synthetic long-Turn blocked completion.' }; }
+    } else if (fault === 'long-idle') {
+      // A long retained transcript without any other tool: the source
+      // Session of the refresh gate. V7: a Stage Turn then ends its Stage
+      // with the done outcome, which needs no Change Proposal and emits the
+      // event of the refresh Stage.
+      if (!doneOutcome) throw new Error('missing done outcome');
+      const declared = data.messages.slice(userIndex + 1).filter(m => m.role === 'assistant').flatMap(m => m.tool_calls ?? []).some(t => t.function.name === 'omnigrex_complete_stage');
+      if (paddingCalls.length >= 6 && !declared) { name = 'omnigrex_complete_stage'; args = { operation_id: `studied-${turnID}`, outcome: doneOutcome, summary: 'Studied the controlled Work Item at length; no change is needed in this Stage.' }; }
     } else if (fault === 'default-branch-refresh') {
       if (!names.includes('omnigrex_refresh_default_branch')) throw new Error('refresh missing from production MCP discovery');
       const check = index => {
@@ -226,39 +251,81 @@ try {
         if (step === 4) { name = 'omnigrex_open_pr'; args = { operation_id: 'controlled-open', title: 'Controlled refresh', body: 'Verified current default branch.' }; }
         if (step === 5) { name = 'omnigrex_refresh_default_branch'; args = { operation_id: 'final-base' }; }
         if (step === 6) { name = 'bash'; args = { command: `${check(5)} && printf SNAPSHOT_VERIFIED` }; }
-        if (step === 7) { if (!text(results[6].content).includes('SNAPSHOT_VERIFIED')) throw new Error('final local verification failed'); name = 'omnigrex_request_review'; args = { operation_id: 'controlled-handoff', summary: 'Acquired and locally checked current default snapshot.' }; }
+        if (step === 7) { if (!text(results[6].content).includes('SNAPSHOT_VERIFIED')) throw new Error('final local verification failed'); [name, args] = complete('controlled-handoff', 'Acquired and locally checked current default snapshot.'); }
       } else {
+        // V7: a review Stage prompt names no head, so the Reviewer reads the
+        // Change Proposal head first, and ends its Stage by declaring
+        // approved on its native approval.
         if (step === 0) { name = 'omnigrex_refresh_default_branch'; args = { operation_id: 'review-base' }; }
-        if (step === 1) { name = 'bash'; args = { command: `test "$(git rev-parse HEAD)" = "${envelope.current_head_sha}" && ${check(0)} && test -z "$(git status --porcelain)" && printf SNAPSHOT_VERIFIED` }; }
-        if (step === 2) { if (!text(results[1].content).includes('SNAPSHOT_VERIFIED')) throw new Error('Reviewer local verification failed'); name = 'omnigrex_submit_review'; args = { operation_id: 'controlled-review', event: 'APPROVE', body: 'Current default snapshot verified locally.', comments: [] }; }
+        if (step === 1) { name = 'omnigrex_get_pull_request'; args = {}; }
+        const head = step > 1 ? result(1).head?.sha : undefined;
+        if (step === 2) { if (!head) throw new Error('missing Change Proposal head'); name = 'bash'; args = { command: `test "$(git rev-parse HEAD)" = "${head}" && ${check(0)} && test -z "$(git status --porcelain)" && printf SNAPSHOT_VERIFIED` }; }
+        if (step === 3) { if (!text(results[2].content).includes('SNAPSHOT_VERIFIED')) throw new Error('Reviewer local verification failed'); name = 'omnigrex_submit_review'; args = { operation_id: 'controlled-review', event: 'APPROVE', body: 'Current default snapshot verified locally.', comments: [] }; }
+        if (step === 4) { if (result(3).state !== 'APPROVED') throw new Error('native approval failed'); [name, args] = complete('controlled-approval', 'Current default snapshot verified locally.'); }
       }
-    } else if (role === 'DEVELOPER' && envelope.triggering_event.turn_purpose === 'CI_REPAIR') {
-      if (!envelope.ci_repair || envelope.ci_repair.repair_usage !== 1 || envelope.ci_repair.evidence.release_reason !== 'failed_ci' || envelope.pull_request_context?.status !== 'available') throw new Error('missing scoped repair context');
-      if (step === 0) { name = 'omnigrex_get_check_runs'; args = {}; }
-      if (step === 1) { name = 'bash'; args = { command: "printf 'repaired\\n' >> feature.txt; git add feature.txt; git commit -m 'Repair controlled CI failure'" }; }
-      if (step === 2) { name = 'omnigrex_publish_changes'; args = { operation_id: 'repair-publish' }; }
-      if (step === 3) { name = 'omnigrex_request_review'; args = { operation_id: 'repair-handoff', summary: 'Repaired selected CI failure with earlier context retained.' }; }
+    } else if (role === 'DEVELOPER' && prompt.startsWith('Work on Stage ci_fix ')) {
+      // V4: the CI repair Stage continues the Developer's Session with the
+      // failing checks as its triggering event input (carry-over 2): the
+      // ci.failed event of the evaluated head, whose summary names the
+      // failing selected check and its conclusion. It repairs and publishes
+      // to the open Change Proposal, without opening another.
+      const repair = /^- Event ci\.failed from Stage ci at head [0-9a-f]{40}, after outcome failed with the summary (.*)$/m.exec(prompt)?.[1] ?? '';
+      if (!repair.includes('build') || !repair.includes('failure')) throw new Error('missing scoped CI repair context');
+      if (!/- Change Proposal: Pull Request #\d+ at head [0-9a-f]{40}\./.test(prompt)) throw new Error('missing CI repair Change Proposal');
+      if (step === 0) { name = 'bash'; args = { command: "printf 'repaired\\n' >> feature.txt; git add feature.txt; git commit -m 'Repair the failing build'" }; }
+      if (step === 1) { name = 'omnigrex_publish_changes'; args = { operation_id: 'controlled-ci-repair-publish' }; }
+      if (step === 2) {
+        if (!(result(1).head_sha ?? result(1).head)) throw new Error('CI repair publication failed');
+        [name, args] = complete('controlled-ci-repair', 'Repaired the failing build check.');
+      }
     } else if (role === 'DEVELOPER') {
       if (step === 0) { name = 'bash'; args = { command: "printf 'one\\n' > feature.txt; git add feature.txt; git commit -m 'Add first change'; printf 'two\\n' >> feature.txt; git add feature.txt; git commit -m 'Complete change'" }; }
       if (step === 1) { name = 'omnigrex_publish_changes'; args = { operation_id: 'controlled-publish' }; }
       if (step === 2) { name = 'omnigrex_open_pr'; args = { operation_id: 'controlled-open', title: 'Controlled Pi Change Proposal', body: 'Ready for review.' }; }
-      if (step === 3) { name = 'omnigrex_request_review'; args = { operation_id: 'controlled-handoff', head_sha: result(1).head_sha, summary: 'Two committed changes are ready for review.' }; }
+      if (step === 3) [name, args] = complete('controlled-handoff', 'Two committed changes are ready for review.');
     } else if (role === 'REVIEWER') {
+      // V4: the review Stage of the CI gate's Workflow, ci, gets the CI
+      // result as its triggering event input (carry-over 3): its prompt must
+      // carry the ci.passed event line of the head it reviews. A review
+      // Stage of any other Workflow whose prompt has an event line must
+      // carry that same ci.passed line: no review starts from another event.
+      const ciPassed = /^- Event ci\.passed from Stage ci at head [0-9a-f]{40}, after outcome passed with the summary /m;
+      if (/ of Workflow ci for Issue #\d+ /.test(prompt) && !ciPassed.test(prompt)) throw new Error('missing successful CI admission context');
+      if (prompt.includes('\n- Event ') && !ciPassed.test(prompt)) throw new Error('missing successful CI admission context');
       if (step === 0) { name = 'omnigrex_get_check_runs'; args = {}; }
-      if (step === 1) {
+      const ci = head => {
         const evidence = result(0);
-        if (evidence.required_policy?.availability !== 'available' || evidence.targets?.[0]?.observation?.statuses?.[0]?.state !== 'success' || evidence.head_sha !== envelope.current_head_sha) throw new Error('missing scoped required-CI evidence');
-        name = 'omnigrex_get_pull_request'; args = {};
+        if (evidence.required_policy?.availability !== 'available' || evidence.targets?.[0]?.observation?.statuses?.[0]?.state !== 'success' || !head || evidence.head_sha !== head) throw new Error('missing scoped required-CI evidence');
+      };
+      // A Stage prompt names no head: the review Stage checks CI against
+      // the Change Proposal head that get_pull_request reads.
+      if (step === 1) { name = 'omnigrex_get_pull_request'; args = {}; }
+      // V7: in lost-terminal-mutation-response a review Stage Turn reads the
+      // native reviews before it reviews. The first Turn finds none and
+      // loses its submit_review response; the coordinator's infrastructure
+      // retry of the recovered Turn finds the reconciled approval of the
+      // current head and declares approved on it without reviewing again.
+      const reconciling = fault === 'lost-terminal-mutation-response';
+      const submitStep = reconciling ? 3 : 2;
+      if (step === 2) {
+        ci(result(1).head?.sha);
+        if (reconciling) { name = 'omnigrex_list_pull_request_reviews'; args = {}; }
       }
-      if (step === 2) { name = 'omnigrex_submit_review'; args = { operation_id: 'controlled-review', event: 'APPROVE', body: 'The controlled changes are correct.', comments: [] }; }
+      const approved = reconciling && step >= 3 && !failedResult && (result(2).reviews ?? []).some(r => r.state === 'APPROVED' && r.commit_id === result(1).head?.sha && r.user?.login === 'omnigrex-reviewer[bot]');
+      if (step === submitStep && !approved) { name = 'omnigrex_submit_review'; args = { operation_id: 'controlled-review', event: 'APPROVE', body: 'The controlled changes are correct.', comments: [] }; }
+      // The review Stage ends by declaring approved, whose evidence is the
+      // native approval of the current head (Q5).
+      if (step === submitStep && approved) [name, args] = complete('controlled-approval', 'The reconciled approval covers the current head and CI passed.');
+      if (step === submitStep + 1 && !approved && !failedResult) {
+        if (result(submitStep).state !== 'APPROVED') throw new Error('native approval failed');
+        [name, args] = complete('controlled-approval', 'The controlled changes are correct and CI passed.');
+      }
     } else throw new Error('unexpected Workflow Role');
-    if (results.some(m => text(m.content).includes('"isError":true') || text(m.content).includes('Omnigrex MCP operation failed or was rejected'))) {
+    if (failedResult) {
       if (!fault) throw new Error('controlled capability failed');
       name = undefined; args = undefined;
     }
-    const paddingCalls = data.messages.slice(userIndex + 1).filter(m => m.role === 'assistant')
-      .flatMap(m => m.tool_calls ?? []).filter(t => t.function.name === 'read' && JSON.parse(t.function.arguments).path === longFile);
-    const longMessage = ['', 'long-blocked'].includes(fault) && !name && paddingCalls.length < 6;
+    const longMessage = ['', 'long-idle'].includes(fault) && !name && paddingCalls.length < 6;
     if (longMessage) { name = 'read'; args = { path: longFile }; }
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
     const tool = name ? { id: `controlled-${++requestCount}`, type: 'function', function: { name, arguments: JSON.stringify(args) } } : null;

@@ -13,43 +13,25 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/store/migrations"
-	"github.com/jozala/omnigrex/internal/workflow"
+	"github.com/jozala/omnigrex/internal/store/postgrestest"
 )
 
 const (
-	postgresImage    = "postgres:18-alpine@sha256:b40d931bd0e7ce6eecc59a5a6ac3b3c04a01e559750e73e7086b6dbd7f8bf545"
-	postgresUser     = "omnigrex"
-	postgresPassword = "integration-secret"
-	postgresDatabase = "omnigrex"
+	postgresUser     = postgrestest.User
+	postgresPassword = postgrestest.Password
+	postgresDatabase = postgrestest.Database
 )
 
+// builtinStoreConfig registers the platform conformance result routes, as
+// composition registers its coordinators' routes.
 func builtinStoreConfig(t *testing.T) store.Config {
 	t.Helper()
-	definition, err := workflow.NewBuiltinDefinition(role.BuiltinCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
-	reducer, err := workflow.NewReducer(definition, workflow.BuiltinInfrastructureRetryLimit)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return store.Config{Reducer: reducer, Policies: role.BuiltinPolicyCatalog(), ResultRoutes: legacyResultRoutes}
+	return store.Config{ResultRoutes: []store.AgentTurnResultRoute{
+		store.AgentTurnResultRoute(conformanceRoute), store.AgentTurnResultRoute(conformanceOtherRoute),
+	}}
 }
-
-func storeConfigForReducer(t *testing.T, reducer workflow.Reducer) store.Config {
-	t.Helper()
-	policies, err := role.NewBuiltinPolicyCatalog(reducer.Definition().Roles())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return store.Config{Reducer: reducer, Policies: policies, ResultRoutes: legacyResultRoutes}
-}
-
-// legacyResultRoutes registers the legacy consumer's route, as production composition does.
-var legacyResultRoutes = []store.AgentTurnResultRoute{store.LegacyAgentTurnResultRoute}
 
 func TestRunExecutesMigrationsExactlyOnceUnderConcurrentCalls(t *testing.T) {
 	postgres := startIsolatedPostgres(t)
@@ -97,7 +79,7 @@ func TestRunExecutesMigrationsExactlyOnceUnderConcurrentCalls(t *testing.T) {
 	if string(checksum) != string(want[:]) {
 		t.Fatalf("migration checksum = %x, want %x", checksum, want)
 	}
-	for _, table := range []string{"webhook_deliveries", "workflows", "workflow_attempts", "agent_participants", "stage_assignments", "agent_sessions", "agent_turns", "change_proposals", "tool_invocations", "tool_invocation_replays", "jobs", "job_attempts", "agent_turn_slots", "job_normalized_events", "workflow_closure_barriers", "agent_turn_settlements", "workflow_github_effect_cleanups", "workflow_action_failures", "workflow_internal_events", "assignment_retention_generations", "assignment_retention_targets", "pi_runtime_profile_compatibility_results", "runtime_profile_contracts"} {
+	for _, table := range []string{"agent_participants", "agent_sessions", "agent_turn_requests", "agent_turn_result_receipts", "agent_turn_results", "agent_turn_slots", "agent_turns", "execution_backend_binding", "execution_reservations", "job_attempts", "jobs", "participant_retention_generations", "participant_retention_targets", "pi_runtime_profile_compatibility_results", "retained_runtime_states", "runtime_profile_contracts", "tool_invocations", "webhook_deliveries", "work_item_collaboration", "workspace_captures"} {
 		var exists bool
 		if err := pool.QueryRow(ctx, `SELECT to_regclass('public.' || $1) IS NOT NULL`, table).Scan(&exists); err != nil {
 			t.Fatal(err)

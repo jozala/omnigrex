@@ -119,7 +119,7 @@ Restart the unchanged deployment and run preflight as above.
 ## Rehearse recovery
 
 Perform drills in a non-production environment.
-A complete drill reactivates a retained test Work Item and observes the same Participant, Session/runtime identity, and image binding in a fresh Execution Environment.
+A complete drill continues a retained test Participant and observes the same Session/runtime identity and image binding in a fresh Execution Environment, for example by resuming a test Work Item in Human Handoff with `omnigrex:run`.
 Confirm History Replay without a new model prompt using the [state recovery and upgrade gates](../contributors/runtime-qualification.md#pi-upgrade-and-state-recovery-qualification).
 There is currently no operator-facing History Replay UI.
 Fixture archive round-trips alone do not establish production Session Continuation.

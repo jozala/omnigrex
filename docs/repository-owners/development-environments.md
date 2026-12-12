@@ -71,8 +71,10 @@ For agents developing Omnigrex itself, use the qualified [Omnigrex development i
 ## Understand selection and tool installation
 
 Environment and Profiles use the same trusted default-branch snapshot.
-Each Participant retains its selected exact image, platform, and full contract; later Participants can choose newer images even in one Assignment Generation.
+Each Participant retains its selected exact image, platform, and full contract; later Participants can choose newer images even for the same Work Item.
 Existing Participants never rebind when the file or deployment golden image changes.
+Instead, a change to `environment.yaml` or to a Profile's `model` starts a new Participant with a fresh Agent Session at the next Attempt, and that agent loses the context of its earlier Session.
+A change that only reorders or reformats `environment.yaml` keeps the Participant.
 An explicit repository image pin is not updated by changing the installation golden image: qualify and promote its replacement separately on the default branch, including for new Participants.
 Fresh independent Sessions require no historical source-to-candidate compatibility artifact; this does not replace image/resource validation or the promotion and doctor steps above.
 Keep their images available through Session collection and include canonical contracts in PostgreSQL recovery sets.

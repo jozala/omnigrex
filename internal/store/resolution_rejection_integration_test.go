@@ -11,10 +11,9 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/collaboration"
-	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
+	"github.com/jozala/omnigrex/internal/mcp/mcptest"
+	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/store"
-	"github.com/jozala/omnigrex/internal/workflow"
 )
 
 func TestResolutionRejectionDurableReceiptAndFreshCorrection(t *testing.T) {
@@ -22,9 +21,9 @@ func TestResolutionRejectionDurableReceiptAndFreshCorrection(t *testing.T) {
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	for n, role := range []workflow.Role{workflow.RoleDeveloper, workflow.RoleReviewer} {
+	for n, role := range []role.ID{role.Developer, role.Reviewer} {
 		t.Run(string(role), func(t *testing.T) {
-			fixture, lease, _ := prepareOpenSettlementTurn(t, database, pool, ctx, 9960+n, role, strings.Repeat("a", 40))
+			fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, 9960+n, role, strings.Repeat("a", 40))
 			var state collaboration.State
 			_, err := state.Request("R1", lease.AgentParticipantID, lease.ID, "head", []collaboration.Question{{ID: "Q1", Body: "First?"}, {ID: "Q2", Body: "Second?"}})
 			if err != nil {
@@ -33,13 +32,13 @@ func TestResolutionRejectionDurableReceiptAndFreshCorrection(t *testing.T) {
 			if err = state.Publish("R1", collaboration.Source{ID: "published", Channel: "fixture"}); err != nil {
 				t.Fatal(err)
 			}
-			receipt := state.Accept("A1", collaboration.Command{Kind: "answer", Target: "R1", Body: "private-human-text"}, collaboration.Admission{Active: true, Authorized: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: "answer"}, At: time.Now()})
+			receipt := state.Accept("A1", collaboration.Command{Kind: "answer", Target: "R1", Body: "private-human-text"}, collaboration.Admission{Active: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: "answer"}, At: time.Now()})
 			if receipt.ResponseID != "A1" {
 				t.Fatal(receipt)
 			}
 			state.Prepare(lease.AgentParticipantID, lease.ID)
 			raw, _ := json.Marshal(state)
-			if _, err = pool.Exec(ctx, `INSERT INTO work_item_collaboration(workflow_id,state) VALUES($1,$2)`, fixture.workflowID, raw); err != nil {
+			if _, err = pool.Exec(ctx, `UPDATE work_item_collaboration SET state=$2 WHERE owner_id=$1`, fixture.owner.ID, raw); err != nil {
 				t.Fatal(err)
 			}
 			resolutions := []collaboration.Resolution{{QuestionID: "Q1", ResponseIDs: []string{"A1"}, Explanation: "First"}, {QuestionID: "Q2", ResponseIDs: []string{"missing"}, Explanation: "Second"}}
@@ -49,14 +48,14 @@ func TestResolutionRejectionDurableReceiptAndFreshCorrection(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			rejection, err := database.GetResolutionRejection(ctx, fixture.workflowID, lease.AgentParticipantID, bad.ID)
+			rejection, err := database.GetResolutionRejection(ctx, fixture.owner.ID, lease.AgentParticipantID, bad.ID)
 			if err != nil || rejection == nil || rejection.ResolutionIndex != 2 {
 				t.Fatal(rejection, err)
 			}
-			if other, err := database.GetResolutionRejection(ctx, fixture.workflowID, "other", bad.ID); err != nil || other != nil {
+			if other, err := database.GetResolutionRejection(ctx, fixture.owner.ID, "other", bad.ID); err != nil || other != nil {
 				t.Fatal(other, err)
 			}
-			round, err := database.GetClarificationRound(ctx, fixture.workflowID, "R1")
+			round, err := database.GetClarificationRound(ctx, fixture.owner.ID, "R1")
 			if err != nil || len(round.Resolutions) != 0 || round.HasResolutionEffect(bad.ID, resolutions) {
 				t.Fatal(round, err)
 			}
@@ -76,7 +75,7 @@ func TestResolutionRejectionDurableReceiptAndFreshCorrection(t *testing.T) {
 			if err = database.ResolveClarification(ctx, lease, corrected.ID, "R1", resolutions); err != nil {
 				t.Fatal(err)
 			}
-			round, err = database.GetClarificationRound(ctx, fixture.workflowID, "R1")
+			round, err = database.GetClarificationRound(ctx, fixture.owner.ID, "R1")
 			if err != nil || len(round.Resolutions) != 2 || !round.HasResolutionEffect(corrected.ID, resolutions) {
 				t.Fatal(round, err)
 			}
@@ -95,14 +94,11 @@ func TestResolutionRejectionDurableReceiptAndFreshCorrection(t *testing.T) {
 			if _, err = database.AcknowledgeRecoveredRuntimeStopped(ctx, *stop); err != nil {
 				t.Fatal(err)
 			}
-			reconciler, err := mcpgithub.NewProductionReconciler(mcpgithub.ProductionReconcilerConfig{ReportBlockedResult: legacyworkflow.ReportBlockedResult, GitHub: &replayGatewayGitHub{}, Credentials: replayGatewayCredentials{}, Publications: unusedHandoffPublications{}, Clarifications: database})
+			reconciler, err := mcptest.NewRecoveryReconciler(mcptest.RecoveryReconcilerConfig{GitHub: &gatewayGitHub{}, Credentials: gatewayCredentials{}, Publications: unusedPublications{}, Clarifications: database})
 			if err != nil {
 				t.Fatal(err)
 			}
-			worker, err := legacyworkflow.NewRecoveryWorker(database, reconciler, legacyworkflow.RecoveryWorkerConfig{ClaimOwner: "rejection-recovery", LeaseDuration: time.Minute, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
-			if err != nil {
-				t.Fatal(err)
-			}
+			worker := newGatewayRecoveryWorker(t, database, reconciler, "rejection-recovery")
 			if processed, err := worker.ProcessNext(ctx); err != nil || !processed {
 				t.Fatal(processed, err)
 			}

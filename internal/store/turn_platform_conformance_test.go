@@ -60,6 +60,15 @@ type platformHarness interface {
 	Claim(ctx context.Context, owner string, leaseDuration time.Duration, limit int) (turnexecution.Turn, bool, error)
 	// Deliveries is the binding's result delivery.
 	Deliveries() turnexecution.ResultDeliveries
+	// Expired is the binding's expired-execution recovery.
+	Expired() turnexecution.ExpiredExecutions
+	// StopJobs is the binding's stale-runtime stop queue of executions
+	// fenced into recovery.
+	StopJobs() turnexecution.StopJobs
+	// RequireRetentionAvailable requires that the Session's owner can be
+	// scheduled for Participant retention. A binding without Participant
+	// retention has nothing that could block it.
+	RequireRetentionAvailable(t *testing.T, session platformSession)
 }
 
 // platformSession is one provisioned Agent Session and the submission
@@ -151,11 +160,37 @@ func failedTechnical() turnexecution.TechnicalResult {
 	return turnexecution.TechnicalResult{PromptError: turnexecution.PromptErrorFailure, PromptDiagnostic: "prompt failed"}
 }
 
+// conformanceRuntimeCapabilities is the credential-free capability contract
+// a ready Pi runtime reports when it binds its Session.
+const conformanceRuntimeCapabilities = `{"history_replay":true,"session_continuation":true,"state_format":"pi-session/v3"}`
+
+// bindRuntime does what production launch does before any prompt: it
+// reserves the Session's runtime identity and binds the ready runtime,
+// which activates the Session. Mutation admission, its closure, and live
+// result publication need that bound runtime. A replay is a no-op.
+func bindRuntime(t *testing.T, turn turnexecution.Turn) {
+	t.Helper()
+	ctx := context.Background()
+	bound, err := turn.Session(turn.Authority().Key)
+	if err != nil {
+		t.Fatalf("Session() error = %v", err)
+	}
+	reserved, err := bound.ReserveRuntime(ctx)
+	if err != nil {
+		t.Fatalf("ReserveRuntime() error = %v", err)
+	}
+	if _, err := bound.BindRuntime(ctx, agent.Ready{RuntimeSessionID: reserved.RuntimeSessionID, Capabilities: json.RawMessage(conformanceRuntimeCapabilities)}); err != nil {
+		t.Fatalf("BindRuntime() error = %v", err)
+	}
+}
+
 // finishPrompt runs the platform's live finalization barriers of one
-// completed prompt: admission opens, then closes with prompt evidence.
+// completed prompt on a bound runtime: admission opens, then closes with
+// prompt evidence.
 func finishPrompt(t *testing.T, turn turnexecution.Turn) {
 	t.Helper()
 	ctx := context.Background()
+	bindRuntime(t, turn)
 	if err := turn.OpenMutationAdmission(ctx); err != nil {
 		t.Fatalf("OpenMutationAdmission() error = %v", err)
 	}
@@ -406,11 +441,41 @@ func runCancellationConformance(t *testing.T, newHarness platformHarnessFactory)
 		requireNextTurn(t, harness, session, next)
 	})
 
+	// Phase-one contract (TestCancellationBeforeTheTurnIsDescribedPublishesACancelledResultWithoutLaunch):
+	// a Turn cancelled after its claim and before launch, on a first Turn's
+	// Session that is still CREATING, publishes its cancelled result directly
+	// under the lease fence, without binding a runtime or admitting anything.
+	t.Run("before launch", func(t *testing.T) {
+		harness := newHarness(t)
+		session := harness.NewSession(t)
+		acceptance := submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "count"))
+		turn := claimPlatform(t, harness, "worker-1", 8)
+		cancel(t, session, acceptance)
+		if _, err := turn.Refresh(ctx, time.Minute); !errors.Is(err, turnexecution.ErrCancellationRequested) {
+			t.Fatalf("Refresh() after Cancel() error = %v, want ErrCancellationRequested", err)
+		}
+		if err := turn.CloseMutationAdmission(ctx); err != nil {
+			t.Fatalf("CloseMutationAdmission() of the unlaunched execution error = %v", err)
+		}
+		if err := turn.PublishResult(ctx, cancelledTechnical()); err != nil {
+			t.Fatalf("PublishResult() of the unlaunched cancelled execution error = %v", err)
+		}
+		delivery := requireDelivery(t, harness, conformanceRoute, "consumer-1", time.Minute)
+		if result := delivery.Result(); result.AgentTurnID != acceptance.AgentTurnID || result.Technical.PromptResponse != nil ||
+			result.Technical.PromptError != turnexecution.PromptErrorCancellation {
+			t.Fatalf("published result = %#v, want the cancelled ending without launch", result)
+		}
+		requireNoDelivery(t, harness, conformanceRoute, "an unlaunched cancelled execution publishes one result")
+		consumeDelivery(t, delivery)
+		requireNoClaim(t, harness, 8, "a cancelled Turn is never relaunched")
+	})
+
 	t.Run("while executing", func(t *testing.T) {
 		harness := newHarness(t)
 		session := harness.NewSession(t)
 		acceptance := submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "count"))
 		turn := claimPlatform(t, harness, "worker-1", 8)
+		bindRuntime(t, turn)
 		if err := turn.OpenMutationAdmission(ctx); err != nil {
 			t.Fatalf("OpenMutationAdmission() error = %v", err)
 		}
@@ -609,6 +674,7 @@ func runTurnExecutionConformance(t *testing.T, newHarness platformHarnessFactory
 		if !claimed {
 			t.Fatal("Claim() found no runnable Turn")
 		}
+		bindRuntime(t, turn)
 		if err := turn.OpenMutationAdmission(ctx); err != nil {
 			t.Fatalf("OpenMutationAdmission() error = %v", err)
 		}
@@ -634,11 +700,158 @@ func runTurnExecutionConformance(t *testing.T, newHarness platformHarnessFactory
 		}
 	})
 
+	// The invariant is no mutation admission and no prompt evidence before a
+	// runtime is bound. A claimed first Turn's Session is still CREATING:
+	// it may not open admission or close it with prompt evidence, because
+	// no prompt can have run, but it may still finalize without launch, as a
+	// pre-launch cancelled, failed, or prerequisite-conflict execution does.
+	// Only a subscription failure found before launch is early-prerequisite
+	// evidence rather than prompt evidence, and only while admission is
+	// still unclosed: after a plain close the ending is already decided.
+	t.Run("mutation admission needs a bound runtime", func(t *testing.T) {
+		harness := newHarness(t)
+		session := harness.NewSession(t)
+		submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "count"))
+		turn := claimPlatform(t, harness, "worker-1", 8)
+		if err := turn.OpenMutationAdmission(ctx); err == nil {
+			t.Fatal("OpenMutationAdmission() succeeded before a runtime was bound")
+		}
+		for _, stopReason := range []string{string(agent.Completed), "limit_reached", string(agent.Aborted)} {
+			if err := turn.CloseMutationAdmissionWithPromptEvidence(ctx, stopReason, ""); err == nil {
+				t.Fatalf("CloseMutationAdmissionWithPromptEvidence(%q) succeeded before a runtime was bound", stopReason)
+			}
+		}
+		for _, class := range []turnexecution.PromptErrorClassification{
+			turnexecution.PromptErrorFailure, turnexecution.PromptErrorDeadline,
+			turnexecution.PromptErrorCancellation, turnexecution.PromptErrorInvalidResponse,
+		} {
+			if err := turn.CloseMutationAdmissionWithPromptEvidence(ctx, "", class); err == nil {
+				t.Fatalf("CloseMutationAdmissionWithPromptEvidence(%s) succeeded before a runtime was bound: only a subscription failure is early-prerequisite evidence", class)
+			}
+		}
+		requireNoDelivery(t, harness, conformanceRoute, "refused admission publishes nothing")
+		if err := turn.Validate(ctx); err != nil {
+			t.Fatalf("Validate() after refused admission error = %v, want authority kept", err)
+		}
+		// Pre-launch finalization stays allowed under the lease fence.
+		if err := turn.CloseMutationAdmission(ctx); err != nil {
+			t.Fatalf("pre-launch CloseMutationAdmission() error = %v, want it allowed under the lease fence", err)
+		}
+		if err := turn.CloseMutationAdmissionWithPromptEvidence(ctx, "", turnexecution.PromptErrorSubscriptionQuota); err == nil {
+			t.Fatal("early-prerequisite CloseMutationAdmissionWithPromptEvidence() after a plain close succeeded: the pre-launch ending was already decided")
+		}
+		if err := turn.Validate(ctx); err != nil {
+			t.Fatalf("Validate() after the refused early-prerequisite close error = %v, want authority kept", err)
+		}
+		if err := turn.PublishResult(ctx, turnexecution.TechnicalResult{PrerequisiteConflict: true}); err != nil {
+			t.Fatalf("pre-launch PublishResult() error = %v, want it allowed under the lease fence", err)
+		}
+		delivery := requireDelivery(t, harness, conformanceRoute, "consumer-1", time.Minute)
+		if result := delivery.Result(); !result.Technical.PrerequisiteConflict || result.Technical.PromptResponse != nil {
+			t.Fatalf("published result = %#v, want the pre-launch prerequisite conflict", result.Technical)
+		}
+	})
+
+	// Early-prerequisite evidence replays only identically, as all prompt
+	// evidence does: a lost acknowledgment repeats the same close, and a
+	// different classification of the same Turn is a conflict.
+	t.Run("early-prerequisite evidence replays only identically", func(t *testing.T) {
+		harness := newHarness(t)
+		session := harness.NewSession(t)
+		submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "count"))
+		turn := claimPlatform(t, harness, "worker-1", 8)
+		if err := turn.CloseMutationAdmissionWithPromptEvidence(ctx, "", turnexecution.PromptErrorSubscriptionQuota); err != nil {
+			t.Fatalf("early-prerequisite CloseMutationAdmissionWithPromptEvidence() error = %v", err)
+		}
+		if err := turn.CloseMutationAdmissionWithPromptEvidence(ctx, "", turnexecution.PromptErrorSubscriptionQuota); err != nil {
+			t.Fatalf("replayed early-prerequisite CloseMutationAdmissionWithPromptEvidence() error = %v, want the same close", err)
+		}
+		for _, class := range []turnexecution.PromptErrorClassification{
+			turnexecution.PromptErrorSubscriptionAuth, turnexecution.PromptErrorSubscriptionConfiguration,
+		} {
+			if err := turn.CloseMutationAdmissionWithPromptEvidence(ctx, "", class); err == nil {
+				t.Fatalf("conflicting early-prerequisite CloseMutationAdmissionWithPromptEvidence(%s) succeeded after SUBSCRIPTION_QUOTA was recorded", class)
+			}
+		}
+		if err := turn.Validate(ctx); err != nil {
+			t.Fatalf("Validate() after the refused conflicting close error = %v, want authority kept", err)
+		}
+		technical := turnexecution.TechnicalResult{PromptError: turnexecution.PromptErrorSubscriptionQuota, PromptDiagnostic: "subscription quota exhausted"}
+		if err := turn.PublishResult(ctx, technical); err != nil {
+			t.Fatalf("PublishResult() of the early-prerequisite ending error = %v", err)
+		}
+		delivery := requireDelivery(t, harness, conformanceRoute, "consumer-1", time.Minute)
+		if result := delivery.Result(); result.Technical.PromptError != turnexecution.PromptErrorSubscriptionQuota || result.Technical.Recovery != nil {
+			t.Fatalf("published result = %#v, want the recorded SUBSCRIPTION_QUOTA ending", result.Technical)
+		}
+	})
+
+	t.Run("pre-launch finalization keeps the lease fence", func(t *testing.T) {
+		harness := newHarness(t)
+		session := harness.NewSession(t)
+		submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "expiring"))
+		const lease = 400 * time.Millisecond
+		turn, claimed := claimWithLease(t, harness, "worker-1", lease, 1)
+		if !claimed {
+			t.Fatal("Claim() found no runnable Turn")
+		}
+		time.Sleep(3 * lease)
+		requireAuthorityLostError(t, "expired pre-launch CloseMutationAdmission()", turn.CloseMutationAdmission(ctx))
+		if err := turn.PublishResult(ctx, turnexecution.TechnicalResult{PrerequisiteConflict: true}); err == nil {
+			t.Fatal("an expired pre-launch execution published its result")
+		}
+		requireNoDelivery(t, harness, conformanceRoute, "an expired pre-launch execution cannot publish")
+	})
+
+	// A pre-launch ending whose runtime stop stays unconfirmed hands its
+	// Turn to fenced recovery live, under the same full lease fence as its
+	// other finalization steps, while its first Session is still CREATING:
+	// recovery starts at once instead of after the lease expires. The live
+	// handoff revokes the execution's authority, publishes nothing, and keeps
+	// the Session's unfinished Turn exclusive.
+	t.Run("pre-launch recovery handoff under the live lease", func(t *testing.T) {
+		harness := newHarness(t)
+		session := harness.NewSession(t)
+		submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "count"))
+		turn := claimPlatform(t, harness, "worker-1", 8)
+		if err := turn.CloseMutationAdmission(ctx); err != nil {
+			t.Fatalf("pre-launch CloseMutationAdmission() error = %v", err)
+		}
+		if err := turn.BeginRecovery(ctx); err != nil {
+			t.Fatalf("pre-launch BeginRecovery() under the live lease error = %v, want the live recovery handoff", err)
+		}
+		requireAuthorityLostError(t, "Validate() after the recovery handoff", turn.Validate(ctx))
+		if err := turn.PublishResult(ctx, failedTechnical()); err == nil {
+			t.Fatal("an execution handed to recovery published its live result")
+		}
+		requireNoDelivery(t, harness, conformanceRoute, "recovery owns the Turn and has not stopped it")
+		requireNoClaim(t, harness, 8, "a Turn handed to recovery is never claimed again")
+		requireSessionBusy(t, session, platformRequest(session, "request-"+uuid.NewString(), "next"), "its Turn is in recovery")
+	})
+
+	t.Run("pre-launch recovery handoff keeps the lease fence", func(t *testing.T) {
+		harness := newHarness(t)
+		session := harness.NewSession(t)
+		submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "expiring"))
+		const lease = 400 * time.Millisecond
+		turn, claimed := claimWithLease(t, harness, "worker-1", lease, 1)
+		if !claimed {
+			t.Fatal("Claim() found no runnable Turn")
+		}
+		if err := turn.CloseMutationAdmission(ctx); err != nil {
+			t.Fatalf("pre-launch CloseMutationAdmission() error = %v", err)
+		}
+		time.Sleep(3 * lease)
+		requireAuthorityLostError(t, "expired pre-launch BeginRecovery()", turn.BeginRecovery(ctx))
+		requireNoDelivery(t, harness, conformanceRoute, "a refused recovery handoff publishes nothing")
+	})
+
 	t.Run("publication barriers roll back", func(t *testing.T) {
 		harness := newHarness(t)
 		session := harness.NewSession(t)
 		submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "count"))
 		turn := claimPlatform(t, harness, "worker-1", 8)
+		bindRuntime(t, turn)
 		if err := turn.PublishResult(ctx, completedTechnical()); err == nil {
 			t.Fatal("PublishResult() before mutation admission closed succeeded")
 		}
@@ -715,6 +928,24 @@ func runResultDeliveryConformance(t *testing.T, newHarness platformHarnessFactor
 		publishPlatform(t, turn)
 		return acceptance
 	}
+
+	// The delivery that has been available longest is claimed first (V11
+	// nit pass, integrity N5): a delivery released for an immediate retry
+	// goes behind one that waited, so it never starves another.
+	t.Run("oldest available first", func(t *testing.T) {
+		harness := newHarness(t)
+		first := publishOn(t, harness, harness.NewSession(t), conformanceRoute)
+		second := publishOn(t, harness, harness.NewSession(t), conformanceRoute)
+		for round, want := range []turnexecution.TurnAcceptance{first, second, first, second} {
+			delivery := requireDelivery(t, harness, conformanceRoute, "consumer-"+uuid.NewString()[:8], time.Minute)
+			if delivery.Result().AgentTurnID != want.AgentTurnID {
+				t.Fatalf("claim %d = the result of %s, want %s's, available longest", round+1, delivery.Result().AgentTurnID, want.AgentTurnID)
+			}
+			if err := delivery.Release(ctx, errors.New("the consumer's database is unavailable"), 0); err != nil {
+				t.Fatalf("Release() error = %v", err)
+			}
+		}
+	})
 
 	t.Run("route binding", func(t *testing.T) {
 		harness := newHarness(t)
@@ -879,6 +1110,18 @@ func (harness *memoryPlatformHarness) Claim(ctx context.Context, owner string, l
 func (harness *memoryPlatformHarness) Deliveries() turnexecution.ResultDeliveries {
 	return harness.platform
 }
+
+func (harness *memoryPlatformHarness) Expired() turnexecution.ExpiredExecutions {
+	return harness.platform
+}
+
+func (harness *memoryPlatformHarness) StopJobs() turnexecution.StopJobs {
+	return harness.platform
+}
+
+// RequireRetentionAvailable has nothing to check: the memory binding has no
+// Participant retention.
+func (*memoryPlatformHarness) RequireRetentionAvailable(*testing.T, platformSession) {}
 
 // inertApplications binds an application that conformance never launches.
 type inertApplications struct{}

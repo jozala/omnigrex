@@ -2,6 +2,11 @@
 
 package store_test
 
+// The real Runtime Process Launcher on a Store whose pool has exactly one
+// connection. Every Store call the launcher, the Session coordination, the
+// capture, and the cleanup proof make needs that sole connection, so any of
+// them performed inside a held Turn fence deadlocks instead of passing.
+
 import (
 	"context"
 	"encoding/json"
@@ -14,20 +19,18 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jozala/omnigrex/internal/agentturn"
 	"github.com/jozala/omnigrex/internal/mcp"
-	"github.com/jozala/omnigrex/internal/mcp/legacyworkflow"
 	"github.com/jozala/omnigrex/internal/runtime/agent"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/runtime/docker"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/runtime/pi"
 	"github.com/jozala/omnigrex/internal/runtime/profile"
+	"github.com/jozala/omnigrex/internal/runtime/session"
 	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
 	"github.com/jozala/omnigrex/internal/store"
 	"github.com/jozala/omnigrex/internal/turnconfig"
 	"github.com/jozala/omnigrex/internal/turnexecution"
-	"github.com/jozala/omnigrex/internal/workflow"
 	"github.com/jozala/omnigrex/internal/workspace"
 )
 
@@ -70,26 +73,33 @@ func testExecutionLauncherSingleConnectionPool(t *testing.T, capture, preparatio
 	if err != nil {
 		t.Fatal(err)
 	}
-	triggerPreparationWorkflow(t, database, ctx, "60000000-0000-4000-8000-000000009920", "60000000-0000-4000-8000-000000009921")
-	spec := preparationSpec("single-connection-profile", "provider/test")
-	updateStagePreparation(&spec, workflow.StageImplementation, func(preparation *store.ParticipantPreparation) {
-		preparation.Binding = store.ParticipantRuntimeBinding{
-			AgentProfileName: "developer", RuntimeProfileName: "pi-rpc", RuntimeProfileVersion: "v2",
-			RuntimeProfileContentSHA256: runtimeProfile.ContentSHA256(), RuntimeImageDigest: runtimeProfile.Contract().Image,
-		}
-		preparation.RuntimeContract, _ = json.Marshal(runtimeProfile.Contract())
-	})
-	prepared, err := database.PrepareAgentTurn(ctx, claimPreparationJob(t, database, ctx), spec)
+	// The first Session of a fixture owner, bound to the real Runtime
+	// Profile the launcher resolves.
+	binding := runtimeProfile.Binding()
+	fixture := seedAgentSessionWithRuntimeBindingsAndStatus(t, pool, 9920, binding, binding, store.AgentSessionCreating)
+	turn, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec())
 	if err != nil {
 		t.Fatal(err)
 	}
-	turn := prepared.Turn
 	lease, err := acquireFixtureAgentTurn(t, database, pool, ctx, agentTurnExecutionJob(t, pool, ctx, turn), turn.ControlRevision, "runtime", time.Minute, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !preparationOnly {
-		bindPreparedRuntime(t, database, ctx, lease)
+		reserved, err := database.ReserveAgentSessionRuntime(ctx, lease)
+		if err != nil {
+			t.Fatalf("ReserveAgentSessionRuntime() error = %v", err)
+		}
+		if _, err := database.BindAgentSessionRuntime(ctx, lease, agent.Ready{
+			RuntimeSessionID: reserved.RuntimeSessionID, Disposition: "created",
+			Capabilities: json.RawMessage(`{"history_replay":true,"session_continuation":true,"state_format":"pi-session/v3"}`),
+		}); err != nil {
+			t.Fatalf("BindAgentSessionRuntime() error = %v", err)
+		}
+	}
+	bound, claimed, err := database.BindTurnExecution(ctx, lease)
+	if err != nil {
+		t.Fatal(err)
 	}
 	registry, err := profile.NewRegistry(runtimeProfile)
 	if err != nil {
@@ -132,7 +142,7 @@ WHERE agent_turn_id = $1 AND execution_epoch = $2`, lease.ID, lease.ExecutionEpo
 			captures++
 			// Reentering the real Store needs the same sole pool connection. This
 			// deadlocks if capture is performed inside either cleanup fence.
-			_, err := database.GetAgentTurnExecutionContext(ctx, lease)
+			_, err := claimed.Session(ctx)
 			return err
 		}
 	}
@@ -143,10 +153,23 @@ WHERE agent_turn_id = $1 AND execution_epoch = $2`, lease.ID, lease.ExecutionEpo
 	if err := database.BindExecutionBackend(ctx, states.Binding()); err != nil {
 		t.Fatal(err)
 	}
-	launcher := newIntegrationLauncher(t, integrationLaunchConfig{Store: database, Registry: registry, Workspace: workspaces, Gateway: singleConnectionGateway{}, Execution: factory, AgentAdapters: map[string]turnexecution.TurnAdapter{"pi-rpc/v2": adapter}, States: states, DeveloperCredentials: &integrationCredentialProvider{credential: "fixture-credential"}, ReviewerCredentials: &integrationCredentialProvider{credential: "fixture-credential"}, MemoryBytes: 512 << 20, Materializer: integrationLaunchMaterializer(t, builtinStoreConfig(t))})
+	launcher, err := turnexecution.NewLauncher(turnexecution.LauncherConfig{
+		Registry: registry, Workspace: workspaces, Gateway: singleConnectionGateway{}, Execution: factory, States: states,
+		MemoryBytes: 512 << 20, AgentAdapters: map[string]turnexecution.TurnAdapter{"pi-rpc/v2": adapter},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	launchCtx, stop := context.WithTimeout(ctx, 2*time.Second)
 	defer stop()
-	handle, err := launcher.Launch(launchCtx, integrationLaunchRequest{Lease: lease, LeaseDuration: time.Minute, RepositoryURL: "https://github.example/owner/repo.git", DefaultBranchName: "main", DefaultBranchSHA: "default-sha", InitialFeatureBranch: "feature", RepositoryCredential: "fixture-credential", ProviderCredentialJSON: json.RawMessage(`{}`)})
+	handle, err := launcher.Launch(launchCtx, turnexecution.LaunchRequest{
+		Turn: bound, Application: singleConnectionApplication{claimed: claimed}, LeaseDuration: time.Minute,
+		Repository: turnexecution.Repository{
+			URL: "https://github.example/owner/repo.git", Credential: "fixture-credential",
+			DefaultBranch: "main", DefaultRevision: "default-sha", InitialBranch: "feature",
+		},
+		ProviderCredentialJSON: json.RawMessage(`{}`),
+	})
 	if preparationOnly {
 		if !errors.Is(err, startupErr) || factory.engine.removed == loseProofFence || captures != 0 {
 			t.Fatalf("preparation-only launch = (%v, %v), removed %t, captures %d", handle, err, factory.engine.removed, captures)
@@ -167,8 +190,9 @@ WHERE agent_turn_id = $1 AND execution_epoch = $2`, lease.ID, lease.ExecutionEpo
 			}
 			expireAgentTurnExecution(t, pool, ctx, lease.JobLease.ID, lease.ID)
 		}
-		// No settlement happened. Restart after cleanup lost its lease or response
-		// must resolve the retained proof instead of requiring a removed source.
+		// No result was published. Restart after cleanup lost its lease or
+		// response must resolve the retained proof instead of requiring a
+		// removed source.
 		database.Close()
 		database, err = openTimedStore(t, ctx, postgres.databaseURL(false)+"&pool_max_conns=1", password, builtinStoreConfig(t))
 		if err != nil {
@@ -201,6 +225,42 @@ WHERE agent_turn_id = $1 AND execution_epoch = $2`, lease.ID, lease.ExecutionEpo
 	if !errors.Is(err, adapter.prepareErr) || errors.Is(err, context.DeadlineExceeded) || !factory.engine.started {
 		t.Fatalf("single-connection launch = %v, started %t", err, factory.engine.started)
 	}
+}
+
+// singleConnectionApplication is the minimal trusted launch application of
+// the fixture Turn: its launch intent is the claimed execution itself.
+type singleConnectionApplication struct {
+	claimed store.TurnExecution
+}
+
+func (application singleConnectionApplication) Launch(ctx context.Context) (turnexecution.LaunchIntent, error) {
+	record, err := application.claimed.Session(ctx)
+	if err != nil {
+		return turnexecution.LaunchIntent{}, err
+	}
+	return turnexecution.LaunchIntent{
+		Key: application.claimed.Key, Runtime: application.claimed.Runtime, SessionRuntime: application.claimed.Runtime,
+		Session: record, Hooks: singleConnectionHooks{},
+	}, nil
+}
+
+func (application singleConnectionApplication) CurrentSession(ctx context.Context) (session.Record, error) {
+	return application.claimed.Session(ctx)
+}
+
+type singleConnectionHooks struct{}
+
+func (singleConnectionHooks) Checkout(repository turnexecution.Repository) (string, error) {
+	return repository.DefaultRevision, nil
+}
+func (singleConnectionHooks) RegisterCapabilities(time.Time) (turnexecution.CapabilityRegistration, error) {
+	return turnexecution.CapabilityRegistration{}, nil
+}
+func (singleConnectionHooks) RepositoryCredential(context.Context) (string, error) {
+	return "fixture-credential", nil
+}
+func (singleConnectionHooks) Materialize(_ context.Context, materialization turnexecution.LaunchMaterialization) (turnlaunch.Inputs, error) {
+	return turnlaunch.Inputs{MCPTools: materialization.Grant}, nil
 }
 
 type singleConnectionFactory struct {
@@ -312,47 +372,23 @@ func (singleConnectionWorkspace) CleanupTurnPaths(context.Context, string, strin
 func (singleConnectionWorkspace) Discard(ctx context.Context, _ execution.WorkspaceRef, fence workspace.WorkspaceFence) error {
 	return fence(ctx, func(context.Context) error { return nil })
 }
+func (singleConnectionWorkspace) WithParticipantStorageWriter(ctx context.Context, _ string, operation func(context.Context) error) error {
+	return operation(ctx)
+}
 
 type singleConnectionGateway struct{}
 
-func (singleConnectionGateway) Register(legacyworkflow.Scope) (mcp.Registration, error) {
-	return mcp.Registration{}, nil
-}
 func (singleConnectionGateway) Renew(mcp.Registration, time.Time) bool                { return true }
 func (singleConnectionGateway) CloseAndDrain(context.Context, mcp.Registration) error { return nil }
 func (singleConnectionGateway) Drain(context.Context, mcp.Registration) error         { return nil }
 func (singleConnectionGateway) Revoke(mcp.Registration) bool                          { return true }
 
-// integrationLaunchMaterializer is the legacy application launch hook of a
-// deployment with the Store configuration's Workflow Definition and Role
-// Policies and no operator guidance.
-func integrationLaunchMaterializer(t *testing.T, config store.Config) *agentturn.LegacyLaunchMaterializer {
-	t.Helper()
-	materializer, err := agentturn.NewLegacyLaunchMaterializer(agentturn.LegacyLaunchMaterializerConfig{Definition: config.Reducer.Definition(), Policies: config.Policies})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return materializer
-}
-
-// integrationPromptPreparer is the legacy application prompt hook of a
-// deployment with the Store configuration's Workflow Definition and Role
-// Policies.
-func integrationPromptPreparer(t *testing.T, config store.Config) *agentturn.LegacyPromptPreparer {
-	t.Helper()
-	preparer, err := agentturn.NewLegacyPromptPreparer(config.Reducer.Definition(), config.Policies)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return preparer
-}
-
 type singleConnectionAdapter struct {
 	prepareErr error
 }
 
-func (singleConnectionAdapter) BuildProcess(p profile.Profile, key execution.Key, workflowID string, memory int64, tools map[string]string) (execution.Request, error) {
-	return (pi.TurnAdapter{}).BuildProcess(p, key, workflowID, memory, tools)
+func (singleConnectionAdapter) BuildProcess(p profile.Profile, key execution.Key, ownerID string, memory int64, tools map[string]string) (execution.Request, error) {
+	return (pi.TurnAdapter{}).BuildProcess(p, key, ownerID, memory, tools)
 }
 
 func (adapter singleConnectionAdapter) Configure(context.Context, turnlaunch.Preparation) (agent.Connect, error) {
@@ -381,7 +417,3 @@ func (singleConnectionTurn) Prompt(context.Context, string, agentevent.Sink) (ag
 }
 func (singleConnectionTurn) Cancel(context.Context) error { return nil }
 func (singleConnectionTurn) Close() error                 { return nil }
-
-func (singleConnectionWorkspace) WithParticipantStorageWriter(ctx context.Context, _ string, operation func(context.Context) error) error {
-	return operation(ctx)
-}

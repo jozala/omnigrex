@@ -23,14 +23,11 @@ func TestNeutralPromptOutcomesEnforceEvidenceShape(t *testing.T) {
 	fixture := seedAgentSession(t, pool, 2300)
 	const turnID = "96000000-0000-4000-8000-000000002300"
 	if _, err := pool.Exec(ctx, `INSERT INTO agent_turns (
-    id, workflow_id, agent_session_id, workflow_attempt_id, turn_number, execution_epoch,
-    operation_lineage_id, status, active, control_revision, purpose,
-    agent_profile_commit_sha, agent_profile_content_sha256,
-    prompt_stop_reason, prompt_recorded_at, outcome, completed_at
-) VALUES ($1, $2, $3, $4, 1, 1, $1, 'FAILED', FALSE, 1, 'INITIAL_DEVELOPMENT',
-          'current-profile', decode(repeat('ab', 32), 'hex'),
+    id, agent_session_id, turn_number, execution_epoch, status, active, control_revision,
+    result_route, prompt_stop_reason, prompt_recorded_at, outcome, completed_at
+) VALUES ($1, $2, 1, 1, 'FAILED', FALSE, 1, $3,
           'completed', clock_timestamp(), '{"status":"completed"}', clock_timestamp())`,
-		turnID, fixture.workflowID, fixture.sessionID, fixture.attemptID); err != nil {
+		turnID, fixture.sessionID, string(conformanceRoute)); err != nil {
 		t.Fatal(err)
 	}
 	requireConstraint := func(err error, constraint string) {

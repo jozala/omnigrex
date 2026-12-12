@@ -2,23 +2,54 @@
 
 [User guide](README.md) · [Documentation hub](../README.md)
 
-For ordinary agent questions, use [clarification](clarification.md), which preserves the current Workflow Attempt without `omnigrex:run`.
+## Resume in the configurable coordinator
+
+A Work Item in Human Handoff has the label that its Workflow Definition declares as its `human_handoff` [state indicator](../reference/repository-configuration.md#state-indicators), such as `omnigrex:needs-human` in the development Workflow, if it declares one, and runs no Stage.
+After you resolved the cause, add `omnigrex:run` to the Issue or to the Work Item's pull request; you need at least repository write permission.
+On the pull request it works exactly as on the Issue: Omnigrex removes it from the pull request and posts any explanation on the Issue.
+Only the Work Item's current pull request counts: the one the Workflow recorded, or else the one open pull request that the Developer opened from the branch `omnigrex/issue-<number>`; `omnigrex:run` on any other pull request does nothing.
+Omnigrex removes `omnigrex:run` and starts a new Attempt on the Workflow Definition currently on the default branch, with fresh budgets, so a corrected Definition takes effect.
+The new Attempt restarts the Stage that reported it was blocked, or that was running or queued when the work stopped, or the Stage whose budget ran out, and continues its agent's Agent Session.
+The restarted Stage keeps what its trigger supplied, such as the text of the command that started it, or of the command whose Stage budget ran out, and its agent is told why the work stopped and receives the comments that people wrote on the Issue and on the pull request after the handoff, so write what the agent should know there before you add `omnigrex:run`.
+If the restarted Stage now needs something its trigger never supplied, such as a command's text after the Workflow changed, no agent starts and the work returns to Human Handoff, whose detail names the missing input; start the Stage with a trigger that supplies it, such as a command that reactivates it.
+A restarted CI gate evaluates the checks of the pull request's current head anew.
+A handoff stops the Turn that is running; until it has finished, Omnigrex removes `omnigrex:run` with a comment asking you to add it again.
+If the pull request was merged, `omnigrex:run` starts nothing and the comment asks for a new Issue; the same holds for a merged pull request that the agent opened but never reported, and for a reactivating label, command, review, or push after the Work Item completed.
+If you closed the pull request without merging it, the new Attempt opens a new one from the same branch `omnigrex/issue-<number>`: the agent starts from the branch as the closed pull request left it, is told that pull request was closed, and can revert what should not be kept.
+Delete the branch first if the new work should start from the default branch.
+A reactivating review, push, label, or command on a closed pull request starts nothing; Omnigrex says so in one comment per kind per Attempt, however many arrive, removes such a label from the pull request, and you reopen the pull request to work on it again.
+A Stage that only reviews the pull request cannot resume without an open one: reopen the pull request first, or the comment explains that no Change Proposal is open.
+If retention already deleted that Session, a new agent identity with a fresh Session receives the Handoff explanation instead.
+After you closed and reopened the Issue, `omnigrex:run` resumes a Work Item in Human Handoff in the same way, and restarts one whose Attempt the closure cancelled with the Stage of `workflow.started`; see [Close and reopen an Issue](workflow-and-labels.md#close-and-reopen-an-issue).
+While the Issue is closed, `omnigrex:run` is removed with a comment that says the Issue is closed.
+The new Attempt does not accept answers to the questions of earlier Attempts, and an answer to them that no agent received yet is not delivered to it.
+After the Work Item completed, `omnigrex:run` starts a new Attempt with the Stage of `workflow.started`; see [Start or resume work](workflow-and-labels.md#start-or-resume-work).
+`omnigrex:run` on a Work Item whose Attempt is still running is removed and does nothing.
+Labels, `/omnigrex` commands, reviews, and pushes that the Workflow subscribes to start nothing after a handoff unless the Workflow lets them reactivate from `human_handoff`, with `reactivates: true` or `reactivates: [human_handoff]`; see [Workflow triggers](../reference/repository-configuration.md#workflow-triggers).
+A push that starts nothing still moves the pull request's head, and `omnigrex:run` resumes the work on that head.
+In the [development Workflow](../repository-owners/development-workflow.md), a push reactivates only a completed Work Item, so a push during a handoff waits for `omnigrex:run`.
+
+## Safety reports
+
+Some platform work of an Agent Turn must finish before the Workflow can go on: applying the Turn's result, stopping the runtime of an interrupted Turn, and checking which GitHub changes an interrupted Turn made.
+When that work keeps failing, Omnigrex comments once on the Issue that it repeatedly failed and keeps retrying, at least every 15 minutes.
+A safety report is not a Human Handoff: the Attempt keeps its state and labels, and the Workflow goes on by itself once a retry succeeds.
+Ask the operator to check the Omnigrex logs for the failure; adding `omnigrex:run` does not help while the Attempt is running.
+Closing the Issue while such work is pending reports nothing.
+
+For ordinary agent questions, use [clarification](clarification.md), which keeps the current Workflow Attempt without `omnigrex:run`.
 A Human Handoff means autonomous progress has stopped and a person must resolve the reported condition.
-Start with the `omnigrex:needs-human` explanation on the Issue rather than repeatedly adding the command label.
+In the [development Workflow](../repository-owners/development-workflow.md) the Issue shows `omnigrex:needs-human` and gets a comment from the Workflow's `on_handoff` hook.
 
 ## Read the explanation
 
-The main comment leads with the stopping condition, proposed human intervention, and supported continuation.
-When available, agent-reported explanation, observations, completed work and material uncertainty are labeled separately.
-Required actions and risks stay visible; supporting evidence and technical diagnostics are expandable.
-Reported diagnoses are not independent proof that other failures cannot exist.
-The Orchestrator supplies the Work Item/current Change Proposal association and tracked head.
-When the tracked head has moved, the source observation head remains separate: earlier test claims do not qualify the newer revision.
-
-Older persisted handoffs and infrastructure/budget failures may have no contextual report.
-Their comments use the known stopping condition and troubleshooting guides without inventing an owner, completed work or root cause.
-A bounded legacy diagnostic excerpt is explicitly labeled when the entire diagnostic cannot be published.
-Operational safety reports do not establish that a Workflow is stopped or eligible for reactivation; follow the linked operator procedure instead.
+The Handoff comment starts with the text that the Workflow Definition configures.
+In the development Workflow it then explains the cause in one sentence and quotes the detail, such as the Stage whose budget was used up or the action that failed, and for a declared `blocked` outcome it quotes the agent's reason.
+A Workflow whose `on_handoff` comment does not set `include_handoff_cause` posts its text alone; see [outcome guidance and published output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
+The operator also finds the cause in the orchestrator log `a Work Item moved to Human Handoff` and in the Work Item's ledger; see [application observability](../observability/application.md).
+The causes are an exhausted Stage budget, a declared `blocked` outcome with the agent's reason, a Turn that ended without an outcome or failed, an action that failed for good, a CI gate that timed out or could not read its checks, and a Pull Request that was closed, merged, or changed under the Workflow.
+Treat an agent's reason as a claim to check, not as proof that nothing else failed.
+Quoted agent text never mentions anyone or forms an `/omnigrex` command, and Omnigrex replaces the deployment's credentials in it with `[REDACTED]` unless the Workflow opts out.
 
 ## Find the responsible person
 
@@ -31,26 +62,15 @@ Operational safety reports do not establish that a Workflow is stopped or eligib
 
 ## Reactivate after resolving the cause
 
-1. Read the diagnostic and correct the reported prerequisite or ambiguity.
+1. Find the cause and correct the reported prerequisite or ambiguity.
 2. If repository configuration changed, publish it to the default branch and ensure required skills are also present in the Change Proposal checkout.
 3. Ask the operator to rerun preflight when installation prerequisites or repository configuration were involved.
 4. Confirm that the Issue is open.
-5. Add `omnigrex:run` again to the Issue or current Change Proposal.
+5. Add `omnigrex:run` to the Issue, as [Resume in the configurable coordinator](#resume-in-the-configurable-coordinator) describes.
 
-This creates a fresh Workflow Attempt and resets retry, review, and CI-repair budgets without erasing history.
-Successful CI, comments and pushes alone do not reactivate a handed-off Workflow.
+This starts a fresh Workflow Attempt with fresh budgets without erasing history.
+Successful CI, comments, and pushes alone do not reactivate a handed-off Workflow unless the Workflow lets a trigger reactivate from `human_handoff`.
 Do not edit state labels to simulate progress.
-
-## When publication succeeded but verification did not
-
-Omnigrex distinguishes a successful GitHub mutation from acceptance of its Workflow outcome.
-If review submission or a Developer handoff succeeded but verification could not complete, the diagnostic explains that distinction.
-During the verification window, Omnigrex retries reads without prompting the agent or repeating the mutation.
-
-After the resulting Human Handoff, an explicit `omnigrex:run` can first revalidate the recorded intent when the Stage, Role, Assignment Generation, and automation-controlled Session still match.
-Otherwise normal reactivation applies.
-A remembered conversation or final model response alone is not proof of a successful terminal intent.
-Let Omnigrex reconcile its own recorded operations rather than manually recreating reviews or publications.
 
 ## What to include when asking for help
 
@@ -60,10 +80,10 @@ Keep provider keys, private keys, raw prompts, and private repository content ou
 
 Next: [Repository troubleshooting](../repository-owners/troubleshooting.md) or [operator troubleshooting](../operators/troubleshooting.md).
 
-## CI admission handoffs
+## CI gate handoffs
 
-A waiting deadline means required evidence is missing, pending, or unavailable, not that the code failed.
-Check the selected contexts, head, deadline, and permission diagnostics in the progress comment; repair CI registration or access before reactivation.
-A repair-budget handoff means three automatic returns to the Developer have occurred since the last fully successful selected-CI admission.
-Inspect the reported failures and scoped diagnostics before deciding whether to repair manually or explicitly start another Attempt.
-Late CI completion alone cannot resume either handoff.
+A CI gate deadline means the selected checks had not all finished, or could not be read, not that the code failed.
+Check the checks of the Pull Request's head and the repository's required checks; repair CI registration or access before you resume.
+A budget handoff after CI repairs means the Developer repaired failing checks as often as the Workflow allows in one Attempt.
+Inspect the failures before deciding whether to repair manually or resume with a fresh budget.
+Late CI completion alone does not resume the work.
