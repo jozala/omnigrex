@@ -295,6 +295,7 @@ func resumeFrom(t *testing.T, target readableTarget, definition string, handOff 
 // (TestAResumeFromTheChangeProposalCostsTheIssuesReads). The label is
 // removed from the Pull Request, never from the Issue.
 func TestRunOnChangeProposalResumes(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		definition string
 		handOff    func(*testing.T, *scenario.Run, fakegithub.User, int, workItemReader)
@@ -334,6 +335,7 @@ func TestRunOnChangeProposalResumes(t *testing.T) {
 // the same report on the Issue and nothing on the Pull Request, and the
 // label is consumed from the Pull Request.
 func TestRunOnChangeProposalIsRefusedAsOnTheIssue(t *testing.T) {
+	t.Parallel()
 	for name, play := range map[string]func(t *testing.T, target readableTarget, where int) (*scenario.Run, []string){
 		"a closed Issue": func(t *testing.T, target readableTarget, where int) (*scenario.Run, []string) {
 			run, maintainer, issue, read := v5Run(t, target, v5ResumeWorkflow)
@@ -412,6 +414,7 @@ func TestRunOnChangeProposalIsRefusedAsOnTheIssue(t *testing.T) {
 // and on a Pull Request that is not the Work Item's current Change Proposal,
 // though it carries the Work Item's marker, it does nothing.
 func TestRunOnChangeProposalOutsideAResume(t *testing.T) {
+	t.Parallel()
 	t.Run("by a read-only actor", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
 			run, maintainer, issue, read := v5Run(t, target, v10Resumable)
@@ -495,6 +498,7 @@ func openCopiedPullRequest(t *testing.T, run *scenario.Run, maintainer fakegithu
 // Request, whether its request waited in the queue or started at once; the
 // same label on the Issue activates the Issue's Stage.
 func TestLabelOnChangeProposalStartsStage(t *testing.T) {
+	t.Parallel()
 	t.Run("queued behind development", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
 			run, maintainer, issue, _ := v5Run(t, target, v10Triggers)
@@ -556,6 +560,7 @@ func TestLabelOnChangeProposalStartsStage(t *testing.T) {
 // comment input, reported, never as a command line; the same command on the
 // Issue activates the Issue's Stage.
 func TestCommandOnChangeProposalStartsStage(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		where  int
 		stages []string
@@ -596,6 +601,7 @@ func TestCommandOnChangeProposalStartsStage(t *testing.T) {
 // a non-User, does nothing and posts nothing, on the Pull Request or on the
 // Issue; the same command by a maintainer reactivates.
 func TestUnauthorizedCommandOnChangeProposalIgnored(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v10Triggers)
 		scriptProposal(run)
@@ -670,6 +676,7 @@ var v10OwnLabel = strings.Replace(v10Triggers,
 // comments that Omnigrex's Apps put on the Change Proposal, also with write
 // permission and also by V10's own actions, never fire a trigger or resume.
 func TestOmnigrexAuthoredChangeProposalEventsIgnored(t *testing.T) {
+	t.Parallel()
 	t.Run("labels and commands of the Apps", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
 			run, maintainer, issue, read := v5Run(t, target, v10Triggers)
@@ -779,6 +786,7 @@ const v10Actions = "version: 1\n" + formerDefaultStates + `stages:
 // default redaction. Each effect records its target and the Change Proposal
 // it was queued for.
 func TestActionsOnChangeProposal(t *testing.T) {
+	t.Parallel()
 	const labels = "/repos/acme/widgets/issues/2/labels"
 	for name, fault := range map[string]*fakegithub.Fault{
 		"without faults": nil,
@@ -877,6 +885,7 @@ var v10Skipped = strings.Replace(walkingSkeleton, "        ends_attempt: true\n"
 // has none ends SKIPPED, consumes no retries, never hands off, also without
 // ignore_failure, and the actions after it run.
 func TestChangeProposalActionWithoutProposalSkipped(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v10Skipped)
 		run.Script(baseline.Developer, scriptedagent.Finish("nothing_to_change", "The greeting already exists."))
@@ -925,6 +934,7 @@ func wantSkipped(t *testing.T, run *scenario.Run, item repository.WorkItem) {
 // coordinator's log names the skip, the action's kind, and the missing
 // Change Proposal.
 func TestASkippedChangeProposalActionIsLogged(t *testing.T) {
+	t.Parallel()
 	logged := &recordedLog{}
 	composed := &composition{configure: func(config *configurabletarget.Composition) {
 		config.Core.Logger = slog.New(slog.NewTextHandler(logged, nil))
@@ -960,6 +970,7 @@ var v10ProposalInputs = v9Chain(
 // event's does: the Turn's admission and prompt name Pull Request #2 at
 // the head it had when the label or command arrived.
 func TestAChangeProposalTriggerSuppliesTheChangeProposalInput(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		stage string
 		act   func(run *scenario.Run, maintainer fakegithub.User)

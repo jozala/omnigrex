@@ -116,6 +116,7 @@ func baselineScenario(t *testing.T, name string) scenario.Scenario {
 // and is then compared with its legacy golden under the reviewed scope rules
 // of parity_test.go.
 func TestV1Baseline(t *testing.T) {
+	t.Parallel()
 	for name, check := range map[string]func(*testing.T, *scenario.Run){
 		"activation-to-pr":           checkActivationToPR,
 		"duplicate-binding-delivery": checkDuplicateBindingDelivery,

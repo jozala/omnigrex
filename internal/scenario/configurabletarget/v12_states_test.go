@@ -138,6 +138,7 @@ func answer(run *scenario.Run, maintainer fakegithub.User, issue int) {
 // input while the wait is open, and COMPLETED or Human Handoff while the
 // Attempt is in that state. No former default label appears.
 func TestTheDefinitionsIndicatorsPresentTheStates(t *testing.T) {
+	t.Parallel()
 	t.Run("waiting for input, then COMPLETED", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
 			run, maintainer, issue, read := v5Run(t, target, presented(v5ClarifyingResume))
@@ -174,6 +175,7 @@ func TestTheDefinitionsIndicatorsPresentTheStates(t *testing.T) {
 // indicator of a state that lasts sees Omnigrex restore it; the state is
 // unchanged.
 func TestARemovedIndicatorIsRestored(t *testing.T) {
+	t.Parallel()
 	t.Run("a Stage status", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
 			run, maintainer, issue, read := v5Run(t, target, presented(v5ResumeWorkflow))
@@ -247,6 +249,7 @@ func TestARemovedIndicatorIsRestored(t *testing.T) {
 // state indicator shows none of its states, and no default stands in; a
 // declared Stage status still shows.
 func TestAStateWithoutAnIndicatorShowsNothing(t *testing.T) {
+	t.Parallel()
 	undeclared := func(definition string) string { return withStates(presented(definition), "") }
 	t.Run("waiting for input, then COMPLETED", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -293,6 +296,7 @@ func TestAStateWithoutAnIndicatorShowsNothing(t *testing.T) {
 // level-based, whoever added them: development's status and the Human
 // Handoff indicator that a human adds during review do not survive it.
 func TestAStageStatusIndicatorIsExclusive(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(presented(reviewWorkflow)))
 		var duringDevelopment, duringReview []string
@@ -326,6 +330,7 @@ func TestAStageStatusIndicatorIsExclusive(t *testing.T) {
 // shows the new indicators and removes the previous Attempt's, and restores
 // its own when a human removes them.
 func TestTheIndicatorsFollowTheAttemptsDefinition(t *testing.T) {
+	t.Parallel()
 	renamed := strings.NewReplacer(
 		doneIndicator, "work:finished",
 		askingIndicator, "work:question",
@@ -378,6 +383,7 @@ func TestTheIndicatorsFollowTheAttemptsDefinition(t *testing.T) {
 // no indicator (doctor says so as a notice,
 // TestPreflightIgnoresTheRemovedSettingsFileWithANotice).
 func TestTheRemovedSettingsFileIsIgnored(t *testing.T) {
+	t.Parallel()
 	for name, settings := range map[string]string{
 		"a valid settings file":                   "version: 1\nlabels:\n  completed: done:shipped\n  human_handoff: work:stuck\n",
 		"a settings file that is not YAML":        "version: [1\n",
@@ -407,6 +413,7 @@ func TestTheRemovedSettingsFileIsIgnored(t *testing.T) {
 // the Developer App adds once and removes once, when the Attempt is
 // COMPLETED.
 func TestASharedStageStatusIsAddedOnce(t *testing.T) {
+	t.Parallel()
 	shared := strings.Replace(reviewWorkflow, "status: {github_label: omnigrex:reviewing}", "status: {github_label: omnigrex:developing}", 1)
 	if shared == reviewWorkflow {
 		t.Fatal("the fixture changes nothing")
@@ -459,6 +466,7 @@ func templateRun(t *testing.T, target readableTarget, scripts func(run *scenario
 // its Developer Stages, so a maintainer who removes it while development
 // runs sees it restored (plan section 3.11).
 func TestTheTemplateRestoresDevelopingDuringDevelopment(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		var restored []string
 		templateRun(t, target, func(run *scenario.Run, maintainer fakegithub.User, issue int) ([]scriptedagent.Intent, []scriptedagent.Intent) {
@@ -478,6 +486,7 @@ func TestTheTemplateRestoresDevelopingDuringDevelopment(t *testing.T) {
 // the template's review runs is not review's status, so the next projection,
 // when review's approval completes the Attempt, removes it.
 func TestTheTemplateRemovesDevelopingAddedDuringReview(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		var duringReview []string
 		run := templateRun(t, target, func(run *scenario.Run, maintainer fakegithub.User, issue int) ([]scriptedagent.Intent, []scriptedagent.Intent) {

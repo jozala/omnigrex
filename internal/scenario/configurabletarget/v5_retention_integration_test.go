@@ -45,6 +45,7 @@ func probedReadableRun(t *testing.T, definition string) (*scenario.Run, fakegith
 // scheduled, as V7 schedules it at a Work Item's end; omnigrex:run resumes
 // it, the retention is CANCELLED, and the resumed Attempt completes.
 func TestAResumeCancelsTheOwnersParticipantRetention(t *testing.T) {
+	t.Parallel()
 	run, maintainer, issue, read, probe := probedReadableRun(t, v5ResumeWorkflow)
 	handOffDevelopment(t, run, maintainer, issue, read)
 	owner := store.Owner{Kind: coordinator.OwnerKind, ID: mustRead(t, read).ID}
@@ -78,6 +79,7 @@ func TestAResumeCancelsTheOwnersParticipantRetention(t *testing.T) {
 // which remembers nothing of the interrupted work, receives the Change
 // Proposal and the Human Handoff record of Attempt 1 as inputs.
 func TestAResumeAfterCollectionUsesANewParticipantIdentity(t *testing.T) {
+	t.Parallel()
 	run, maintainer, issue, read, probe := probedReadableRun(t, v5ResumeWorkflow)
 	handOffDevelopment(t, run, maintainer, issue, read)
 	handedOff := mustRead(t, read)

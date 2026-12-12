@@ -30,6 +30,7 @@ import (
 // recorded request. The NUL summary of complete_stage is accepted and stored
 // sanitized.
 func TestAToolCallWithNULIsRecordedAndExecutedWithoutItOnEveryStore(t *testing.T) {
+	t.Parallel()
 	const (
 		body    = "Ready\x00 for\x00 review."
 		summary = "Added\x00 the greeting."
@@ -68,6 +69,7 @@ func TestAToolCallWithNULIsRecordedAndExecutedWithoutItOnEveryStore(t *testing.T
 // deployment's credentials: the detail of a BLOCKED Handoff, which quotes
 // the blocked summary, reaches the resumed prompt redacted.
 func TestTheResumedPromptCarriesTheRedactedHandoffDetail(t *testing.T) {
+	t.Parallel()
 	blocking := walkingSkeleton + "      blocked:\n        kind: blocked\n"
 	prompts := handoffPrompt(t, blocking, func(played scenarioRun) {
 		played.run.Script(baseline.Developer,
@@ -91,6 +93,7 @@ func TestTheResumedPromptCarriesTheRedactedHandoffDetail(t *testing.T) {
 // summary as quoted text, not the Handoff detail, and no explanation of the
 // cause.
 func TestAnOnHandoffCommentWithoutTheCauseOptionStaysItsText(t *testing.T) {
+	t.Parallel()
 	blocked := walkingSkeleton + "      blocked:\n        kind: blocked\n"
 	for name, definition := range map[string]string{
 		"scalar":      strings.Replace(blocked, "version: 1\n", "version: 1\non_handoff:\n  - github_comment: "+handoffComment+"\n", 1),
@@ -147,6 +150,7 @@ func TestAnOnHandoffCommentWithoutTheCauseOptionStaysItsText(t *testing.T) {
 // Plan 3.8: the on_handoff actions of a BLOCKED Handoff receive the source
 // outcome, the blocked declaration, with its name and kind.
 func TestTheBlockedHandoffContextNamesTheBlockedOutcome(t *testing.T) {
+	t.Parallel()
 	run, spy, bind := spiedRun(t, workflowFile(v8BlockedWorkflow))
 	run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeBlocked, blockedReason))
 	bind()

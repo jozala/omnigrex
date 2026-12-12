@@ -118,6 +118,7 @@ func deliveredAdmissions(t *testing.T, run *scenario.Run) []string {
 // published declaration is not fenced, no later Turn delivers the steer,
 // and the Attempt completes without a Human Handoff.
 func TestSteeringAStageThatCannotPauseQueuesNothing(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(walkingSkeleton))
 		scriptProposal(run, commentLive(run, maintainer, issue, steering))
@@ -139,6 +140,7 @@ func TestSteeringAStageThatCannotPauseQueuesNothing(t *testing.T) {
 // completes, and the human has an explicit receipt that nothing was
 // queued, instead of a dead end into Human Handoff.
 func TestSteeringAReviewStageWithoutAWaitingOutcomeQueuesNothing(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(reviewWorkflow))
 		scriptProposal(run)
@@ -161,6 +163,7 @@ func TestSteeringAReviewStageWithoutAWaitingOutcomeQueuesNothing(t *testing.T) {
 // review Stage may wait, the same steer while the review Stage runs is
 // queued for the Reviewer as before.
 func TestSteeringAStageThatCanPauseIsStillQueued(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(clarifyingChain))
 		scriptProposal(run)
@@ -235,6 +238,7 @@ func wantReviewRefusedAsTheDeclaration(t *testing.T, what string, reviews, decla
 // that may wait. The steer is pending for the Reviewer, so submit_review is
 // refused as complete_stage is, and no approval reaches GitHub.
 func TestSubmitReviewIsRefusedWhileHumanInputIsPending(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, _ := reviewRun(t, target, func(run *scenario.Run, maintainer fakegithub.User, issue int) {
 			run.Script(baseline.Reviewer,
@@ -251,6 +255,7 @@ func TestSubmitReviewIsRefusedWhileHumanInputIsPending(t *testing.T) {
 // and approves without assessing it: submit_review is refused as
 // complete_stage is.
 func TestSubmitReviewIsRefusedWhileDeliveredInputIsUnassessed(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer := reviewRun(t, target, func(run *scenario.Run, _ fakegithub.User, _ int) {
 			run.Script(baseline.Reviewer, scriptedagent.Finish(baseline.OutcomeNeedsInput, baseline.Question))
@@ -266,6 +271,7 @@ func TestSubmitReviewIsRefusedWhileDeliveredInputIsUnassessed(t *testing.T) {
 // D4: the Reviewer assesses the delivered answer as uncertain and
 // approves: submit_review is refused as complete_stage is.
 func TestSubmitReviewIsRefusedWhileAnAssessmentIsUncertain(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer := reviewRun(t, target, func(run *scenario.Run, _ fakegithub.User, _ int) {
 			run.Script(baseline.Reviewer, scriptedagent.Finish(baseline.OutcomeNeedsInput, baseline.Question))
@@ -309,6 +315,7 @@ func wantApprovalAllowed(t *testing.T, what string, run *scenario.Run) {
 // question. An unresolved but assessed round fences nothing:
 // submit_review and approved are allowed on both platforms.
 func TestSubmitReviewIsAllowedWithAnAssessedButUnresolvedRound(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer := reviewRun(t, target, func(run *scenario.Run, _ fakegithub.User, _ int) {
 			run.Script(baseline.Reviewer, scriptedagent.Finish(baseline.OutcomeNeedsInput, baseline.Question))
@@ -326,6 +333,7 @@ func TestSubmitReviewIsAllowedWithAnAssessedButUnresolvedRound(t *testing.T) {
 // human input at all: submit_review and approved are allowed on both
 // platforms.
 func TestSubmitReviewIsAllowedWithAnOpenUnansweredRound(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(clarifyingChain))
 		scriptProposal(run)
@@ -371,6 +379,7 @@ func wantEmptyRequestRejected(t *testing.T, what string, call toolResult) {
 // rejected the same way; the Developer then yields with
 // complete_stage(waiting), and its continued Turn gets the steer.
 func TestARequestWithoutQuestionsIsAlwaysRejected(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(yieldingWorkflow))
 		run.Script(baseline.Developer,
@@ -406,6 +415,7 @@ func TestARequestWithoutQuestionsIsAlwaysRejected(t *testing.T) {
 // it. ends is whether the outcome ends the Attempt; otherwise the review
 // Stage of another Participant follows.
 func TestInputAfterTheDeclarationBeforeSettlementIsNeverFalselyQueued(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, workflow string
 	}{

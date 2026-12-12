@@ -81,6 +81,7 @@ var v9RefusedFix = v9Idle(`  human_fix:
 // receives the refused trigger's own input, attributed to its author, not
 // the input of the activation that spent the budget.
 func TestAResumeAfterARefusedTriggerReceivesTheRefusedTriggersInput(t *testing.T) {
+	t.Parallel()
 	const (
 		firstNote    = "Mention the greeting in the changelog."
 		refusedNote  = "Also mention the README in the notes."
@@ -187,6 +188,7 @@ var v9CommandFix = v9Idle(`  fix:
 // comment input, and a reactivating fix command then restarts the Stage
 // with its text.
 func TestAResumeWithoutARequiredInputLaunchesNothing(t *testing.T) {
+	t.Parallel()
 	const fixText = "Use a shorter greeting."
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v9LabelFix)

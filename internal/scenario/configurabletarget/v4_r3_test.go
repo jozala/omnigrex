@@ -28,6 +28,7 @@ import (
 // ci off at its next read with exactly CHECKS_UNREADABLE, never as a
 // changed Change Proposal.
 func TestAnAssociationWithoutRefsIsUnreadable(t *testing.T) {
+	t.Parallel()
 	for name, change := range map[string]func(map[string]any){
 		"without refs": func(association map[string]any) {
 			delete(association, "head_ref")
@@ -68,6 +69,7 @@ func TestAnAssociationWithoutRefsIsUnreadable(t *testing.T) {
 // the base ref, and ci reads trunk's required checks and verifies the test
 // merge against it.
 func TestTheAssociationBaseRefIsTheBranchCIReads(t *testing.T) {
+	t.Parallel()
 	onSharedTargets(t, func(t *testing.T, target sharedTarget) {
 		run, maintainer, issue, repositories, read, now := sharedRunOn(t, target, v3Files(requiredWorkflow), "trunk")
 		run.ProtectBranch("trunk", fakegithub.RequiredCheck{Context: baseline.CheckName})
@@ -103,6 +105,7 @@ func TestTheAssociationBaseRefIsTheBranchCIReads(t *testing.T) {
 // says that the selected checks did not finish and does not blame the
 // commit statuses, which the selection never reads.
 func TestATimeoutNamesOnlyTheReadsOfTheSelectedSources(t *testing.T) {
+	t.Parallel()
 	workflow := strings.Replace(v4Workflow, "    checks:\n      - name: ci\n", "    checks:\n      - name: build\n        source: check\n", 1)
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, v3Files(workflow))

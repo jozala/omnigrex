@@ -147,6 +147,7 @@ func wantContext(t *testing.T, what string, request integration.ActionRequest, w
 // activation, and in an outcome's actions the outcome and its summary; a
 // comment receives its options.
 func TestActionReceivesContext(t *testing.T) {
+	t.Parallel()
 	files := workflowFile(strings.Replace(outputWorkflow, "    profile: developer\n", "    profile: developer\n    on_start:\n      - github_label_add: work:started\n", 1))
 	run, spy, bind := spiedRun(t, files)
 	run.Script(baseline.Developer,
@@ -178,6 +179,7 @@ func TestActionReceivesContext(t *testing.T) {
 // blocked declaration caused it; the core redacts the deployment's
 // credentials in the redacted texts, and keeps the written ones.
 func TestTheHandoffActionsReceiveTheCause(t *testing.T) {
+	t.Parallel()
 	t.Run("a blocked declaration", func(t *testing.T) {
 		run, spy, bind := spiedRun(t, workflowFile(v8BlockedWorkflow))
 		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeBlocked, secretSummary))
@@ -277,6 +279,7 @@ func actedComment(t *testing.T, run *scenario.Run, provider integration.Provider
 // forms no command, and bounds the comment within GitHub's limit with a
 // visible truncation (Q14, Q18, LL3).
 func TestTheProviderPublishesTheChosenAgentText(t *testing.T) {
+	t.Parallel()
 	run, provider, reference := providerRun(t)
 	const (
 		written  = "Used the key sk-written-secret to build it."
@@ -318,6 +321,7 @@ func TestTheProviderPublishesTheChosenAgentText(t *testing.T) {
 // explanation of each built-in cause, its own for every cause and never the
 // raw cause code, followed by the Handoff's detail as quoted text.
 func TestTheProviderExplainsEveryHandoffCause(t *testing.T) {
+	t.Parallel()
 	run, provider, reference := providerRun(t)
 	causes := []repository.HandoffCause{
 		repository.HandoffLimitExhausted, repository.HandoffEffectFailed, repository.HandoffNoOutcome,

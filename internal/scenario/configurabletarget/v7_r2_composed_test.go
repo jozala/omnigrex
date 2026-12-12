@@ -156,6 +156,7 @@ func wantNewIdentity(t *testing.T, item repository.WorkItem, activation reposito
 // Participant retires, and Attempt 2 runs development on a new identity
 // with a fresh Agent Session and completes.
 func TestARebindAfterTheCollectionRunsANewParticipantIdentity(t *testing.T) {
+	t.Parallel()
 	run, maintainer, issue, composed, retention := platformRun(t, walkingSkeleton, nil)
 	collected := completeThenReopen(t, run, maintainer, issue, composed, retention).Participants[0]
 	retention.set(0, true)
@@ -174,6 +175,7 @@ func TestARebindAfterTheCollectionRunsANewParticipantIdentity(t *testing.T) {
 // collected Participant retires and Attempt 2 completes on a new identity,
 // with no Human Handoff.
 func TestARebindDuringTheCollectionRetriesUntilItFinished(t *testing.T) {
+	t.Parallel()
 	run, maintainer, issue, composed, retention := platformRun(t, walkingSkeleton, nil)
 	collected := completeThenReopen(t, run, maintainer, issue, composed, retention).Participants[0]
 	retention.set(3, true)
@@ -199,6 +201,7 @@ func TestARebindDuringTheCollectionRetriesUntilItFinished(t *testing.T) {
 // once the collection finished, omnigrex:run resumes development in
 // Attempt 3 on a new Participant identity, which completes.
 func TestAReleaseThatFailedForGoodIsResumedOnceTheCollectionFinished(t *testing.T) {
+	t.Parallel()
 	run, maintainer, issue, composed, retention := platformRun(t, walkingSkeleton, nil)
 	collected := completeThenReopen(t, run, maintainer, issue, composed, retention).Participants[0]
 	retention.set(1000, true)
@@ -234,6 +237,7 @@ func TestAReleaseThatFailedForGoodIsResumedOnceTheCollectionFinished(t *testing.
 // outcome; the platform collected its Participants, so omnigrex:run resumes
 // development on a new identity, whose Turn crashes and is retried.
 func TestARetryOfAResumedTurnKeepsItsHandoffInput(t *testing.T) {
+	t.Parallel()
 	run, maintainer, issue, composed, retention := platformRun(t, v5ResumeWorkflow, func(config *configurabletarget.Composition) {
 		config.Core.InfrastructureRetryLimit = 1
 	})
@@ -309,6 +313,7 @@ func (submissions *recordedSubmissions) of(t *testing.T, stage string) []turnexe
 // two submissions carry the same intent, whose Change Proposal is #2 at the
 // head before the push, and notes runs once.
 func TestARevisionLessTurnKeepsTheHeadItsRequestFroze(t *testing.T) {
+	t.Parallel()
 	submissions := &recordedSubmissions{stage: "notes"}
 	composed := &composition{turns: func(turns turnexecution.TurnRequests) turnexecution.TurnRequests {
 		submissions.TurnRequests = turns
@@ -367,6 +372,7 @@ func TestARevisionLessTurnKeepsTheHeadItsRequestFroze(t *testing.T) {
 // submission is DONE, the stop cancels the accepted Turn request, and the
 // stopping ends. No Turn declares an outcome.
 func TestAClosureWaitsForTheSubmissionInFlightThenStopsItsTurn(t *testing.T) {
+	t.Parallel()
 	composed := &composition{}
 	var during repository.WorkItem
 	var meanwhileErr error
@@ -441,6 +447,7 @@ func TestAClosureWaitsForTheSubmissionInFlightThenStopsItsTurn(t *testing.T) {
 // rebind starts Attempt 2, which completes, and nothing says that a stopped
 // Turn is still finishing.
 func TestAClosureBeforeThePlatformAcceptedTheTurnEndsTheStopping(t *testing.T) {
+	t.Parallel()
 	composed := &composition{turns: func(turns turnexecution.TurnRequests) turnexecution.TurnRequests {
 		return &unansweredSubmissions{TurnRequests: turns}
 	}}

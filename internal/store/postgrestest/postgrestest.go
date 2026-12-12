@@ -84,8 +84,11 @@ func StartServer(name string, phases Phases) (*Server, error) {
 	server := &Server{Name: name}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
+	// The data tmpfs holds the databases of every concurrently running test.
+	// The parallel PostgreSQL scenario suite peaks near 256 MiB with its
+	// WAL, so the limit leaves room above that; tmpfs only uses what it holds.
 	args := []string{"run", "--detach", "--rm", "--name", server.Name, "--user", "70:70", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"--tmpfs", "/var/lib/postgresql:rw,noexec,nosuid,nodev,size=256m,uid=70,gid=70,mode=0700",
+		"--tmpfs", "/var/lib/postgresql:rw,noexec,nosuid,nodev,size=1g,uid=70,gid=70,mode=0700",
 		"--tmpfs", "/var/run/postgresql:rw,noexec,nosuid,nodev,size=16m,uid=70,gid=70,mode=0750",
 		"--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m,uid=70,gid=70,mode=0700",
 		"--env", "POSTGRES_USER=" + User, "--env", "POSTGRES_PASSWORD=" + Password, "--env", "POSTGRES_DB=" + Database,

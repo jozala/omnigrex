@@ -38,6 +38,7 @@ import (
 // platform resolves it to the accepted request, so the effect is DONE
 // without a recorded failure, and no conflict hands the Attempt off.
 func TestARetriedAdoptingSubmissionReusesItsFrozenHead(t *testing.T) {
+	t.Parallel()
 	repositories := repositorymemory.New()
 	crashing := &crashingWorkItems{WorkItems: repositories.WorkItems}
 	repositories.WorkItems = crashing
@@ -143,6 +144,7 @@ func (submissions *unansweredSubmissions) Submit(ctx context.Context, request tu
 // finishing. Pins against a stop that ignores the platform's answer and
 // leaves the stopping for ever (r4 integrity (a)).
 func TestAStopOfAnUnsubmittedTurnEndsTheStopping(t *testing.T) {
+	t.Parallel()
 	composed := &composition{turns: func(turns turnexecution.TurnRequests) turnexecution.TurnRequests {
 		return &unansweredSubmissions{TurnRequests: turns}
 	}}
@@ -231,6 +233,7 @@ func (github replacedProposalGitHub) ListPullRequests(ctx context.Context, crede
 // F2, F3), so a replaced association is the reactivation that reaches the
 // missing input.
 func TestAReactivationWithoutTheChangeProposalInputHandsOffAtOnce(t *testing.T) {
+	t.Parallel()
 	if v5PushedFix == v5Triggers {
 		t.Fatal("the Workflow's human_fix has no trigger to extend")
 	}

@@ -54,6 +54,7 @@ const handoffChecksUnreadable = repository.HandoffCause("CHECKS_UNREADABLE")
 // PostgreSQL target cannot silently drop out of the integration build's
 // shared tests.
 func TestEveryTierHasSharedTargets(t *testing.T) {
+	t.Parallel()
 	var names, shared []string
 	for name := range targets {
 		names = append(names, name)
@@ -88,6 +89,7 @@ func associationRefs(t *testing.T, raw json.RawMessage) (headRef, baseRef string
 // Pull Request's head ref, base ref, and base repository ID, beside its ID
 // and number, on every target.
 func TestTheAssociationRecordsTheChangeProposalRefs(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, v3Files(v4Workflow))
 		scriptProposal(run)
@@ -118,6 +120,7 @@ func retarget(run *scenario.Run, maintainer fakegithub.User) scriptedagent.Inten
 // read hands ci off with cause CHANGE_PROPOSAL_CHANGED instead of taking
 // the new base as the evaluation's.
 func TestARetargetBeforeTheFirstReadHandsTheGateOff(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, v3Files(v4Workflow))
 		scriptProposal(run, retarget(run, maintainer))
@@ -137,6 +140,7 @@ func TestARetargetBeforeTheFirstReadHandsTheGateOff(t *testing.T) {
 // ci activation off at its first read: the refs are the association's, so
 // a new activation never adopts the new base.
 func TestARetargetDuringCIFixHandsTheNextGateOff(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, v3Files(v4Workflow))
 		scriptProposal(run)
@@ -170,6 +174,7 @@ func TestARetargetDuringCIFixHandsTheNextGateOff(t *testing.T) {
 // GitHub changes the Pull Request it reads, while the association, which
 // never changes once recorded, stays as published.
 func TestTheChecksReadVerifiesTheAssociationRefs(t *testing.T) {
+	t.Parallel()
 	t.Run("as published", func(t *testing.T) {
 		onSharedTargets(t, func(t *testing.T, target sharedTarget) {
 			run, maintainer, issue, repositories, read, now := sharedRun(t, target, v3Files(v4Workflow))
@@ -234,6 +239,7 @@ func TestTheChecksReadVerifiesTheAssociationRefs(t *testing.T) {
 // in the handoff detail without a timed_out outcome, and in the outcome's
 // summary with one.
 func TestATimeoutOfAFailingReadNamesTheUnavailableRead(t *testing.T) {
+	t.Parallel()
 	const pending = "The selected checks did not finish within 1h0m0s."
 	withTimedOut := v4Replace(t, v4Workflow,
 		"      failed:\n        actions:\n          - omnigrex_event: ci.failed\n",
@@ -340,6 +346,7 @@ func failedSummary(t *testing.T, target readableTarget, names []string, onTestMe
 // G4: the summary of a failure beyond the bound of eight failing checks
 // lists eight and says exactly how many more it omitted.
 func TestTheOmittedSentenceCountsTheOmittedChecks(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		names := checkNames(16)
 		summary := failedSummary(t, target, names, false)
@@ -363,6 +370,7 @@ func TestTheOmittedSentenceCountsTheOmittedChecks(t *testing.T) {
 // failed on the head and on the test merge are nine failing checks, eight
 // listed and one omitted, not eighteen results.
 func TestAFailingCheckCountsOncePerCheck(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		names := checkNames(9)
 		summary := failedSummary(t, target, names, true)
@@ -399,6 +407,7 @@ func pollFor(run *scenario.Run, d time.Duration) {
 // found a rule it cannot resolve, freezes nothing, and ci never passes
 // without the check the base branch requires.
 func TestRequiredChecksFreezeOnlyFromAFullRead(t *testing.T) {
+	t.Parallel()
 	t.Run("after a failed read of the protection", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
 			run, maintainer, issue, read := readableRun(t, target, v3Files(requiredWorkflow))
@@ -466,6 +475,7 @@ func TestRequiredChecksFreezeOnlyFromAFullRead(t *testing.T) {
 // proven, does not pass it either. The frozen check reads back with its App
 // and source from every target's store.
 func TestAFrozenRequiredCheckKeepsItsApp(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		report func(run *scenario.Run, head string)
 		passes bool
@@ -526,6 +536,7 @@ func TestAFrozenRequiredCheckKeepsItsApp(t *testing.T) {
 // transient failure: ci keeps waiting for its next poll, as for a GitHub
 // error, instead of handing off as unreadable.
 func TestACredentialFailureKeepsPolling(t *testing.T) {
+	t.Parallel()
 	onSharedTargets(t, func(t *testing.T, target sharedTarget) {
 		run, maintainer, issue, repositories, read, now := sharedRun(t, target, v3Files(v4Workflow))
 		scriptProposal(run)

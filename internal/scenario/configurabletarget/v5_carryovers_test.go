@@ -35,6 +35,7 @@ import (
 // nothing: the Attempt stays in Human Handoff, no activation is left active,
 // and the COMPLETED label is never projected.
 func TestAHandoffWhileATurnRunsRefusesItsDeclaration(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		scriptProposal(run, meanwhile(run, func() { run.Comment(maintainer, issue, "/omnigrex notes") }))
@@ -65,6 +66,7 @@ func TestAHandoffWhileATurnRunsRefusesItsDeclaration(t *testing.T) {
 // delayed action takes effect, the Attempt is COMPLETED, every effect is
 // DONE, and the trigger ran nothing.
 func TestATriggerInTheCompletingWindowLeavesTheAttemptCompleting(t *testing.T) {
+	t.Parallel()
 	commenting := strings.Replace(v5Triggers,
 		"        kind: review_approved\n        ends_attempt: true\n",
 		"        kind: review_approved\n        ends_attempt: true\n        actions:\n          - github_comment: The review is approved.\n", 1)
@@ -114,6 +116,7 @@ func TestATriggerInTheCompletingWindowLeavesTheAttemptCompleting(t *testing.T) {
 // reactivation. Since V12 the Definition declares them (Q31); before, the
 // GitHub settings file named them.
 func TestANewAttemptRemovesTheLabelsOfTheLastOneUnderTheirOldNames(t *testing.T) {
+	t.Parallel()
 	presenting := func(definition, completed, handoff string) map[string]string {
 		states := "states:\n  completed: {github_label: " + completed + "}\n  human_handoff: {github_label: " + handoff + "}\n"
 		return map[string]string{".omnigrex/workflows/x.yaml": withStates(definition, states)}
@@ -193,6 +196,7 @@ func (items *racingWorkItems) Save(ctx context.Context, item repository.WorkItem
 // acknowledgement still starts in the same Step, without a one-minute retry
 // on a busy Agent Session.
 func TestAChainedTurnStartsDespiteASubmissionRaceOnTheBusySession(t *testing.T) {
+	t.Parallel()
 	repositories := repositorymemory.New()
 	racing := &racingWorkItems{WorkItems: repositories.WorkItems}
 	repositories.WorkItems = racing
@@ -246,6 +250,7 @@ stages:
 // review is refused, and Attempt 2 hands off. A resumed review that submits
 // its own approval completes Attempt 2 (the positive variant).
 func TestAResumedReviewCountsOnlyItsOwnApproval(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		resumed []scriptedagent.Intent
 		want    repository.AttemptState
@@ -294,6 +299,7 @@ func TestAResumedReviewCountsOnlyItsOwnApproval(t *testing.T) {
 // the Attempt completes. V3's frozen intent may already satisfy this; it
 // stays as a guard of the rebind path.
 func TestARebindAfterABudgetAndPolicyChangeDuringATurnCompletes(t *testing.T) {
+	t.Parallel()
 	before, err := stepbudget.Parse("40")
 	if err != nil {
 		t.Fatal(err)
@@ -363,6 +369,7 @@ func TestARebindAfterABudgetAndPolicyChangeDuringATurnCompletes(t *testing.T) {
 // the Human Handoff label that never reached the Issue stays off it, and the
 // resumed Attempt's status and COMPLETED labels reach it.
 func TestAResumeProjectsAfterAnExhaustedHandoffProjection(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5ResumeWorkflow)
 		hits := run.GitHub().InjectFault(fakegithub.Fault{

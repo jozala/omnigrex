@@ -322,6 +322,7 @@ func compareV4WithLegacyGolden(t *testing.T, name string, replay []byte) {
 }
 
 func TestV4ScopeRulesOnTheGoldens(t *testing.T) {
+	t.Parallel()
 	for name, expected := range v4Baselines {
 		if got := v3Scoped(t, "golden "+name, readGolden(t, name), v4GoldenRules(name)); string(got) != expected.scoped {
 			t.Errorf("scoped golden %s:\n%s\nwant:\n%s", name, got, expected.scoped)
@@ -330,6 +331,7 @@ func TestV4ScopeRulesOnTheGoldens(t *testing.T) {
 }
 
 func TestV4ScopeRulesAcceptTheSpecifiedV4Transcripts(t *testing.T) {
+	t.Parallel()
 	for name, expected := range v4Baselines {
 		if got := v3Scoped(t, "V4 transcript "+name, []byte(expected.specified), v4ReplayRules(name)); string(got) != expected.scoped {
 			t.Errorf("scoped V4 transcript %s:\n%s\nwant:\n%s", name, got, expected.scoped)
@@ -340,6 +342,7 @@ func TestV4ScopeRulesAcceptTheSpecifiedV4Transcripts(t *testing.T) {
 // The CI gate's ordering is compared exactly: no V4 rule drops or moves a
 // check run, on either side (V4 carry-over 4).
 func TestV4ScopeRulesKeepTheCheckRuns(t *testing.T) {
+	t.Parallel()
 	for name, expected := range v4Baselines {
 		golden := parseTranscript(t, baseline.Normalize(readGolden(t, name)))
 		scoped := parseTranscript(t, []byte(expected.scoped))
@@ -361,6 +364,7 @@ func checkRunEntries(parts transcriptParts) []string {
 
 // Every difference outside the reviewed classes still fails the comparison.
 func TestV4ScopeRulesDetectEveryOtherDifference(t *testing.T) {
+	t.Parallel()
 	shared := map[string]func(string) string{
 		"no wait label": func(transcript string) string {
 			return dropLines(transcript, `labels="omnigrex:waiting-for-ci"`, "labels/omnigrex:waiting-for-ci")

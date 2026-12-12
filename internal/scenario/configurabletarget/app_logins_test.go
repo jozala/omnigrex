@@ -33,6 +33,7 @@ var announcedReview = strings.Replace(reviewWorkflow, "        ends_attempt: tru
 
 // T-C4 (red): the Apps listed in reverse order change no App's authority.
 func TestTheAppAuthoritiesFollowTheConfiguredLogins(t *testing.T) {
+	t.Parallel()
 	if !strings.Contains(announcedReview, approvedComment) {
 		t.Fatal("the review chain's approval has no comment")
 	}

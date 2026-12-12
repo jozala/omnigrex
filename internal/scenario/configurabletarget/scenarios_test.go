@@ -71,6 +71,7 @@ func scriptProposal(run *scenario.Run, hooks ...scriptedagent.Intent) {
 // effect at all. It binds nothing, so the maintainer can bind the Issue
 // afterwards.
 func TestBindingByReadOnlyActorIgnored(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := newRun(t, target, map[string]string{"x": walkingSkeleton})
 		reader := run.User("rob", fakegithub.Read)
@@ -92,6 +93,7 @@ func TestBindingByReadOnlyActorIgnored(t *testing.T) {
 // (Q16): a binding label that the Developer App adds, the App that writes
 // Issue labels, starts nothing and causes no further effect.
 func TestBindingLabelByAnOmnigrexAppIgnored(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := newRun(t, target, map[string]string{"x": walkingSkeleton})
 		addLabelAsApp(t, run, scenario.DeveloperApp, issue, bindingLabelX)
@@ -119,6 +121,7 @@ func TestBindingLabelByAnOmnigrexAppIgnored(t *testing.T) {
 // label starts no Attempt and no Turn; it is rejected and reported. Once the
 // default branch is fixed, binding again loads the new commit and works.
 func TestInvalidDefinitionNoActivation(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		definitions map[string]string
 		fix         map[string]string
@@ -184,6 +187,7 @@ func TestInvalidDefinitionNoActivation(t *testing.T) {
 // is rejected and reported, never used to switch Workflows silently, and no
 // Turn of Workflow y starts.
 func TestConflictingBindingLabelsRejected(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := newRun(t, target, map[string]string{"x": walkingSkeleton, "y": walkingSkeleton})
 		scriptProposal(run, scriptedagent.Hook(func(ctx context.Context) error {
@@ -212,6 +216,7 @@ func TestConflictingBindingLabelsRejected(t *testing.T) {
 // (Q8), so the Turn still completes the Stage with published and the Attempt
 // reaches COMPLETED.
 func TestDefinitionChangeMidAttemptUsesSnapshot(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := newRun(t, target, map[string]string{"x": walkingSkeleton})
 		initial := run.GitHub().DefaultBranchHead()

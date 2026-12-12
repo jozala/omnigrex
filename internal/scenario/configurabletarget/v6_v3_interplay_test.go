@@ -167,6 +167,7 @@ func wantWaiting(t *testing.T, item repository.WorkItem) {
 // publishes. Kills: classifying the Turn's technical result before, or
 // instead of, the waiting branch of the result's settlement.
 func TestAWaitingDeclarationIsNoOutcomeEndingWhateverTheTurnsEnding(t *testing.T) {
+	t.Parallel()
 	for name, ending := range map[string]scriptedagent.Intent{
 		"a crashed Runtime Process":    scriptedagent.Crash(),
 		"an agent that never answered": scriptedagent.Hang(),
@@ -243,6 +244,7 @@ var continuationEndings = map[string]struct {
 // continuation's Turn request, or that treats an activation that waited as
 // waiting again.
 func TestAContinuedTurnWithoutAnOutcomeHandsOff(t *testing.T) {
+	t.Parallel()
 	for name, ending := range continuationEndings {
 		t.Run(name, func(t *testing.T) {
 			onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -298,6 +300,7 @@ func TestAContinuedTurnWithoutAnOutcomeHandsOff(t *testing.T) {
 // without a wait. Kills: admitting human input to an Attempt that is not
 // COMPLETED instead of only to an ACTIVE one.
 func TestHumanInputDuringHumanHandoffIsIgnoredSilently(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(clarifyingWorkflow))
 		run.Script(baseline.Developer, scriptedagent.Ask("question-1", baseline.Question), scriptedagent.Crash())
@@ -355,6 +358,7 @@ func scriptTwoWaits(run *scenario.Run) {
 // Attempt completes with one activation whose two waits each continued it.
 // Kills: refusing or counting a continuation against the Stage's budget.
 func TestContinuationsUseNoStageBudget(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(yieldingWorkflow))
 		scriptTwoWaits(run)
@@ -398,6 +402,7 @@ func TestContinuationsUseNoStageBudget(t *testing.T) {
 // second activation. Kills: counting a Stage's waits or continuations
 // among the activations that use its budget.
 func TestContinuationsLeaveTheStageBudgetForLaterActivations(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(selfLoopClarifying))
 		scriptTwoWaits(run)
@@ -437,6 +442,7 @@ func TestContinuationsLeaveTheStageBudgetForLaterActivations(t *testing.T) {
 // label then replaces both. Kills: continuing the activation without
 // requesting the projection of the ended wait.
 func TestTheWaitingLabelLeavesBeforeTheContinuedTurn(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		var during []string
 		run, maintainer, issue := v2Run(t, target, workflowFile(clarifyingWorkflow))
@@ -486,6 +492,7 @@ func (turns *labelsAtSubmission) Submit(ctx context.Context, request turnexecuti
 // the continued Turn's submission before the projection that removes the
 // waiting label.
 func TestTheWaitingLabelLeavesBeforeTheContinuedTurnIsSubmitted(t *testing.T) {
+	t.Parallel()
 	submissions := &labelsAtSubmission{labels: map[string][]string{}}
 	composed := &composition{turns: func(inner turnexecution.TurnRequests) turnexecution.TurnRequests {
 		submissions.TurnRequests = inner
@@ -526,6 +533,7 @@ func TestTheWaitingLabelLeavesBeforeTheContinuedTurnIsSubmitted(t *testing.T) {
 // Kills: submitting a Turn of the Session before its predecessor's result
 // was acknowledged.
 func TestAContinuationChainsIntoTheSameSessionWithoutABusySessionWait(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(chainedClarifying))
 		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, baseline.Question))
@@ -556,6 +564,7 @@ func TestAContinuationChainsIntoTheSameSessionWithoutABusySessionWait(t *testing
 // advance. Kills: continuing the wait before the asking Turn's result is
 // acknowledged, which meets a busy Session.
 func TestAChainedTurnsAnsweredWaitContinuesWithoutABusySessionWait(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(chainedClarifying))
 		scriptProposal(run)
@@ -612,6 +621,7 @@ func reviewerCall(tool string, status scriptedagent.Status) scriptedagent.Call {
 //
 // Kills: exempting review_changes_requested from any of the three fences.
 func TestTheHumanInputFencesApplyToReviewChangesRequested(t *testing.T) {
+	t.Parallel()
 	scripts := map[string]struct {
 		live         bool
 		continuation func(run *scenario.Run, failure *error) []scriptedagent.Intent
@@ -731,6 +741,7 @@ func TestTheHumanInputFencesApplyToReviewChangesRequested(t *testing.T) {
 // Human Handoff label alone is projected; a later answer is ignored
 // silently.
 func TestAContinuationsFailedSubmissionHandsOffWithoutTheWaitingLabel(t *testing.T) {
+	t.Parallel()
 	replaced := &atomic.Bool{}
 	composed := &composition{configure: func(config *configurabletarget.Composition) {
 		config.Provider.GitHub = replacedGitHub{GitHub: config.Provider.GitHub, replaced: replaced}

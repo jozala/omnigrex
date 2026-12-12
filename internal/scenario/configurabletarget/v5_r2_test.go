@@ -100,6 +100,7 @@ func supersedingPolish(run *scenario.Run, maintainer fakegithub.User, issue, tim
 // budget and hands off while the notes Turn runs: its stop_turn has run
 // before the backed-off removal is due again.
 func TestAHandoffStopDoesNotWaitBehindABackingOffEffect(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5LabelledPolish)
 		var handedOff repository.WorkItem
@@ -141,6 +142,7 @@ func TestAHandoffStopDoesNotWaitBehindABackingOffEffect(t *testing.T) {
 // notes runs; the notes Turn then asks a question, which never reaches the
 // Issue.
 func TestAHandedOffTurnCannotAskForClarification(t *testing.T) {
+	t.Parallel()
 	const question = "A question from the handed-off Turn."
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
@@ -183,6 +185,7 @@ var v5GatedFix = v4Workflow + `  human_fix:
 // and pushes commit-2; ci evaluates commit-2 instead, and passes. human_fix
 // is dropped STALE_REVISION and review runs at commit-2.
 func TestARequestQueuedDuringTheCIWaitIsStaleAfterAPush(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, v3Files(v5GatedFix))
 		scriptProposal(run)
@@ -251,6 +254,7 @@ stages:
 // works on no Change Proposal, opens a new one, which becomes the
 // association, and completes the Attempt.
 func TestAResumeDoesNotCarryAClosedChangeProposal(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Fixing)
 		scriptProposal(run)
@@ -291,6 +295,7 @@ func TestAResumeDoesNotCarryAClosedChangeProposal(t *testing.T) {
 // work:redo starts Attempt 2 at redo, which opens a new Change Proposal and
 // completes.
 func TestAReactivationDoesNotCarryAClosedChangeProposal(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Redo(true))
 		scriptProposal(run)
@@ -321,6 +326,7 @@ func TestAReactivationDoesNotCarryAClosedChangeProposal(t *testing.T) {
 // comment that says the Change Proposal was merged, and omnigrex:run is
 // consumed.
 func TestAResumeOfAMergedChangeProposalIsRefused(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Fixing)
 		scriptProposal(run)
@@ -375,6 +381,7 @@ func gateTimedOut(t *testing.T, run *scenario.Run, maintainer fakegithub.User, i
 // the Change Proposal's live head; its passed check starts review, whose
 // approval completes the Attempt.
 func TestAResumeAtTheCIGateEvaluatesTheChecksAgain(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, v3Files(v4Workflow))
 		gateTimedOut(t, run, maintainer, issue, read)
@@ -409,6 +416,7 @@ func TestAResumeAtTheCIGateEvaluatesTheChecksAgain(t *testing.T) {
 // H3 and E5: a resume of a Handoff at the CI gate whose Change Proposal is
 // no longer open is refused with a comment, and omnigrex:run is consumed.
 func TestAResumeAtTheCIGateWithoutAnOpenChangeProposalIsRefused(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, v3Files(v4Workflow))
 		gateTimedOut(t, run, maintainer, issue, read)
@@ -436,6 +444,7 @@ func TestAResumeAtTheCIGateWithoutAnOpenChangeProposalIsRefused(t *testing.T) {
 // publishes to it; ci reads its checks, which pass, and review completes the
 // Attempt.
 func TestAnAdoptedChangeProposalPassesTheCIGate(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, v3Files(v4Workflow))
 		handOffDevelopment(t, run, maintainer, issue, read)
@@ -462,6 +471,7 @@ func TestAnAdoptedChangeProposalPassesTheCIGate(t *testing.T) {
 // the Turn that the Human Handoff stopped is still finishing; it is refused
 // with a receipt comment. Once the Turn finished, work:redo reactivates.
 func TestAReactivationWaitsForTheStoppedTurn(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		var whileLive repository.WorkItem
@@ -514,6 +524,7 @@ func TestAReactivationWaitsForTheStoppedTurn(t *testing.T) {
 // the request ends with its Attempt: through a Human Handoff, and through
 // the outcome that ends the Attempt.
 func TestTheLabelOfAQueuedRequestIsConsumedWhenItsAttemptEnds(t *testing.T) {
+	t.Parallel()
 	t.Run("handoff", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
 			run, maintainer, issue, read := v5Run(t, target, v5Triggers)
@@ -569,6 +580,7 @@ func TestTheLabelOfAQueuedRequestIsConsumedWhenItsAttemptEnds(t *testing.T) {
 // because the default branch's Definitions do not load is refused with a
 // comment that explains why, and its label is consumed.
 func TestAReactivationOnAnInvalidDefaultBranchIsRefusedWithAComment(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Redo(true))
 		scriptProposal(run)
@@ -603,6 +615,7 @@ func TestAReactivationOnAnInvalidDefaultBranchIsRefusedWithAComment(t *testing.T
 // when a maintainer requests changes on it: once human_fix is queued, the
 // association is #2.
 func TestATriggerOnAnAdoptedChangeProposalRecordsTheAssociation(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		var queued repository.WorkItem
@@ -632,6 +645,7 @@ func TestATriggerOnAnAdoptedChangeProposalRecordsTheAssociation(t *testing.T) {
 // Turn is live, and the Turn ends: review, requested by proposal.published
 // at commit-1, is dropped STALE_REVISION.
 func TestAnEmittedRequestIsCheckedAgainstTheLiveHead(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		run.Script(baseline.Developer,
@@ -659,6 +673,7 @@ func TestAnEmittedRequestIsCheckedAgainstTheLiveHead(t *testing.T) {
 // without an outcome while notes is queued; omnigrex:run restarts
 // development, not notes.
 func TestAnEndingWithoutOutcomeInterruptsItsOwnActivation(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		run.Script(baseline.Developer,
@@ -692,6 +707,7 @@ func TestAnEndingWithoutOutcomeInterruptsItsOwnActivation(t *testing.T) {
 // proposal.published, which triggered the interrupted review, as its event
 // input.
 func TestAResumedActivationTakesTheInterruptedActivationsEvent(t *testing.T) {
+	t.Parallel()
 	const maxTries = 8
 	withEvent := strings.Replace(effectFailureWorkflow,
 		"    inputs: [issue, change_proposal]\n    status: {github_label: omnigrex:reviewing}\n",
@@ -732,6 +748,7 @@ func TestAResumedActivationTakesTheInterruptedActivationsEvent(t *testing.T) {
 // the association is recorded, a changes request on a second Pull Request
 // that the Developer App opened with the Work Item's marker is ignored too.
 func TestAReviewOfAnotherPullRequestOfTheBranchIsIgnored(t *testing.T) {
+	t.Parallel()
 	t.Run("before the association", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
 			run, maintainer, issue, read := v5Run(t, target, v5Reactivating)

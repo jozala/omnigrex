@@ -143,6 +143,7 @@ func templateSetup(t testing.TB) baseline.Setup {
 // the template, on every target, and compares its transcript with the
 // scenario's legacy golden through the reviewed divergence map only.
 func TestTemplateReproducesEveryLegacyGolden(t *testing.T) {
+	t.Parallel()
 	setup := templateSetup(t)
 	for _, defined := range baseline.Scenarios(setup) {
 		t.Run(defined.Name, func(t *testing.T) {
@@ -299,6 +300,7 @@ func ciWaitNeverEnds(after []string) bool {
 // The suite covers every golden of testdata/baseline: each golden is a
 // baseline scenario and each baseline scenario has a golden.
 func TestTemplateParityCoversEveryGolden(t *testing.T) {
+	t.Parallel()
 	paths, err := filepath.Glob(filepath.Join("..", "testdata", "baseline", "*.golden"))
 	if err != nil {
 		t.Fatal(err)
@@ -314,6 +316,7 @@ func TestTemplateParityCoversEveryGolden(t *testing.T) {
 
 // Every golden rule rewrites some golden, so none is dead.
 func TestTemplateGoldenRulesAreLive(t *testing.T) {
+	t.Parallel()
 	for _, rule := range templateGoldenRules() {
 		changed := 0
 		for _, name := range baseline.Names {
@@ -345,6 +348,7 @@ func TestTemplateGoldenRulesAreLive(t *testing.T) {
 // waived ones, their reviews and non-Omnigrex comments, and as many Omnigrex
 // comments on the Issue as it has Human Handoff comments; and the check runs.
 func TestTemplateGoldenRulesKeepEverythingOutsideTheirClasses(t *testing.T) {
+	t.Parallel()
 	for _, name := range baseline.Names {
 		raw := parseTranscript(t, baseline.Normalize(readGolden(t, name)))
 		startThenResumeLabel(legacyStartLabel)(&raw)
@@ -471,6 +475,7 @@ func projectedOmnigrexComments(parts transcriptParts) map[int]int {
 // The Stage names of the scoped goldens: the template's Stages for each
 // legacy Turn.
 func TestTemplateStageNamesOnTheGoldens(t *testing.T) {
+	t.Parallel()
 	developmentThenReview := []string{"development", "review"}
 	want := map[string][]string{
 		"activation-to-pr":               {"development"},
@@ -510,6 +515,7 @@ func TestTemplateStageNamesOnTheGoldens(t *testing.T) {
 // handoff-and-resume's resumed admission lost its Change Proposal input
 // (entry 18).
 func TestTemplateGoldenRulesForTheCIStageAndTheResumedTurn(t *testing.T) {
+	t.Parallel()
 	for _, name := range baseline.Names {
 		parts := parseTranscript(t, templateScoped(t, readGolden(t, name), templateGoldenRules()))
 		// The labels are checked at the end of each run of Omnigrex label

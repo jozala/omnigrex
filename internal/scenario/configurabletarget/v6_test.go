@@ -186,6 +186,7 @@ func roundTripCalls() []scriptedagent.Call {
 // to each other and to Omnigrex comments free (DIVERGENCES entry 6), and the
 // legacy golden under the reviewed V6 scope rules of v6_parity_test.go.
 func TestV6Baseline(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		specified string
 		calls     []scriptedagent.Call
@@ -275,6 +276,7 @@ func commentClasses(t *testing.T, run *scenario.Run) []string {
 // projection. The maintainer's later answer is the only answer delivered to
 // the continued Turn.
 func TestAnswerByReadOnlyActorIgnored(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v6Run(t, target, clarifyingWorkflow)
 		reader := run.User("rob", fakegithub.Read)
@@ -322,6 +324,7 @@ func sameInputs(got, want []scenario.Input) bool {
 // after it was processed. The transcript is exactly the round trip's: one
 // accepted input, one receipt, one continued Turn.
 func TestDuplicateAnswerDeliveryIsIdempotent(t *testing.T) {
+	t.Parallel()
 	for _, processedFirst := range []bool{false, true} {
 		name := "before processing"
 		if processedFirst {
@@ -369,6 +372,7 @@ func TestDuplicateAnswerDeliveryIsIdempotent(t *testing.T) {
 // waiting, no portable verdict, so the binding declares it with
 // complete_stage alone.
 func TestNeedsHumanInputWithoutAClarificationRequestIsRefused(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(strings.Replace(clarifyingWorkflow, "      needs_input:\n", "      waiting:\n", 1)))
 		run.Script(baseline.Developer, scriptedagent.Finish("waiting", baseline.Question))
@@ -398,6 +402,7 @@ func TestNeedsHumanInputWithoutAClarificationRequestIsRefused(t *testing.T) {
 // its answer, and approves (Q13, Q18, Q22). The second question is the
 // second round of the Work Item's conversation, R2 (decision 0062).
 func TestDeveloperAndReviewerStagesEachAsk(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v6Run(t, target, clarifyingChain)
 		run.Script(baseline.Reviewer, scriptedagent.Finish(baseline.OutcomeNeedsInput, "Should the greeting also mention the contributing guide?"))
@@ -495,6 +500,7 @@ func (recorded *prompts) bind(adapter *configurabletarget.Adapter) scriptedagent
 // asked, and its prompt carries the answer, while the asking Turn's did
 // not. The Attempt has one development activation, which ends published.
 func TestContinuedTurnRunsInTheSameSessionWithTheAnswer(t *testing.T) {
+	t.Parallel()
 	requests := &requestedTurns{}
 	rendered := &prompts{}
 	composed := &composition{

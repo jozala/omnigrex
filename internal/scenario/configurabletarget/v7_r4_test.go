@@ -92,6 +92,7 @@ func wantRetriedContinuationCompleted(t *testing.T, item repository.WorkItem) {
 // without a Human Handoff. (A retry whose prompt delivers no human input
 // fails the Step: its scripted AssessInput finds nothing to assess.)
 func TestARetryDeliversTheRoutedSteerItsTurnWasGiven(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := deployedRun(t, target, workflowFile(clarifyingWorkflow), 2)
 		run.Script(baseline.Developer, commentLive(run, maintainer, issue, steering), scriptedagent.Crash())
@@ -146,6 +147,7 @@ func answerInputs(admission scenario.Admission) int {
 // steering message before the wait continues, so the continuation's
 // request carries it and the case is not reached there.
 func TestARetryDeliversInputAdmittedBeforeItsContinuationPrepared(t *testing.T) {
+	t.Parallel()
 	t.Run("memory", func(t *testing.T) {
 		run, maintainer, issue, read := deployedRun(t, readableTargets["memory"], workflowFile(clarifyingWorkflow), 1)
 		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, baseline.Question))
@@ -194,6 +196,7 @@ func completedAndClosed(run *scenario.Run, maintainer fakegithub.User, issue int
 // open: reopen the Issue, then remove the label and add it again, because
 // the refused label stays on the Issue.
 func TestTheClosedRebindRefusalSaysToReopenThenRemoveAndAddTheLabel(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, _ := readableRun(t, target, workflowFile(walkingSkeleton))
 		completedAndClosed(run, maintainer, issue)
@@ -222,6 +225,7 @@ func TestTheClosedRebindRefusalSaysToReopenThenRemoveAndAddTheLabel(t *testing.T
 // starts, no Turn runs, and one Closed refusal is posted; the closure then
 // ends the Work Item.
 func TestARebindBeforeAClosureAppliedIsRefusedAsClosed(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(walkingSkeleton))
 		scriptProposal(run)
@@ -260,6 +264,7 @@ func TestARebindBeforeAClosureAppliedIsRefusedAsClosed(t *testing.T) {
 // label, whose delivery the target receives before the reopening's.
 // Attempt 2 starts at development and completes.
 func TestARebindBeforeAReopeningAppliedStartsTheNextAttempt(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(walkingSkeleton))
 		completedAndClosed(run, maintainer, issue)
@@ -309,6 +314,7 @@ func deliverRebindFirst(t *testing.T, run *scenario.Run, maintainer fakegithub.U
 // closed, reopened, and rebound. Attempt 2's Turn of the same Participant
 // is given the steering message, assesses it, and completes.
 func TestARebindKeepsAnUndeliveredSteerForTheNextAttempt(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(clarifyingWorkflow))
 		run.Script(baseline.Developer,
@@ -410,6 +416,7 @@ func answerAndAssess(run *scenario.Run, maintainer fakegithub.User, issue int, m
 // the amendment, so no pending amendment fences development's publication,
 // and Attempt 2 completes.
 func TestAnAmendmentOfARetiredAnswerNeverReachesTheNewAttempt(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(amendingChain))
 		answerAndAssess(run, maintainer, issue)
@@ -463,6 +470,7 @@ const amendedLive = "Actually, make it a Polish greeting."
 // amendment, assesses them, and publishes, and follow_up completes the
 // Attempt.
 func TestAnAmendmentOfALiveAnswerReachesTheNextTurn(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(amendingChain))
 		answerAndAssess(run, maintainer, issue, commentLive(run, maintainer, issue, "/omnigrex amend A1\n"+amendedLive))

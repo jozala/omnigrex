@@ -146,6 +146,7 @@ func wantRuntimeImages(t *testing.T, run *scenario.Run, want ...string) {
 // environment: the declared image, platform, and requirements are the
 // Runtime Profile contract its Runtime Processes are built from.
 func TestRepositoryEnvironmentAppliedToNewParticipant(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, chainFiles(repositoryImage))
 		scriptChain(run)
@@ -183,6 +184,7 @@ func TestRepositoryEnvironmentAppliedToNewParticipant(t *testing.T) {
 // on the image it was bound to, and so does review, whose Participant the
 // coordinator creates after the change from the Attempt's commit.
 func TestRetainedParticipantKeepsEnvironmentBinding(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, chainFiles(repositoryImage))
 		scriptChain(run, meanwhile(run, func() {
@@ -217,6 +219,7 @@ func TestRetainedParticipantKeepsEnvironmentBinding(t *testing.T) {
 // 5): omitted requirements and an empty list are equal, and the order of
 // the keys, quoting, comments, and layout are irrelevant.
 func TestRuntimeBindingChangeNewParticipant(t *testing.T) {
+	t.Parallel()
 	changedModel := strings.Replace(developerProfile, "model: scripted/agent\n", "model: scripted/other-agent\n", 1)
 	changedInstructions := strings.Replace(developerProfile, "Act as the Developer of the scenario repository.\n", "Act as the careful Developer of the scenario repository.\n", 1)
 	for name, tc := range map[string]struct {
@@ -322,6 +325,7 @@ func TestRuntimeBindingChangeNewParticipant(t *testing.T) {
 // visible: the binding is rejected and reported, or the Attempt is in Human
 // Handoff.
 func TestAnInvalidRepositoryEnvironmentRunsNoTurn(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		files := workflowFile(walkingSkeleton)
 		files[environmentPath] = "version: 1\nimage: widgets:latest\nplatform: linux/amd64\n"
@@ -351,6 +355,7 @@ func TestAnInvalidRepositoryEnvironmentRunsNoTurn(t *testing.T) {
 // default branch, records the new hash for polish and the reviewer
 // Profile's for review.
 func TestTurnRecordsProfileHash(t *testing.T) {
+	t.Parallel()
 	changed := strings.Replace(developerProfile, "Act as the Developer of the scenario repository.\n", "Act as the careful Developer of the scenario repository.\n", 1)
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, chainFiles(""))

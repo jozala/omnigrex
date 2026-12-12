@@ -19,6 +19,7 @@ import (
 )
 
 func TestARetryReplaysTheMutationsOfTheTurnItRetries(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := deployedRun(t, target, workflowFile(developing), 1)
 		run.Script(baseline.Developer,

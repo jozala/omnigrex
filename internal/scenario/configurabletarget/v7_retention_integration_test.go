@@ -106,6 +106,7 @@ func wantGenerations(t *testing.T, got []string, want ...string) {
 // retention generation until the Issue is closed, then exactly one,
 // SCHEDULED, however often the closure is redelivered.
 func TestRetentionIsScheduledOnlyWhenTheIssueCloses(t *testing.T) {
+	t.Parallel()
 	for name, script := range map[string]func(run retentionRun){
 		"COMPLETED":     func(run retentionRun) { scriptProposal(run.Run) },
 		"Human Handoff": func(run retentionRun) { run.Script(baseline.Developer, scriptedagent.Crash()) },
@@ -139,6 +140,7 @@ func TestRetentionIsScheduledOnlyWhenTheIssueCloses(t *testing.T) {
 // A closure during a live Turn finds the owner busy: the coordinator retries
 // the scheduling, which succeeds once the stopped Turn finished.
 func TestRetentionIsRetriedWhileTheStoppedTurnFinishes(t *testing.T) {
+	t.Parallel()
 	run := newRetentionRun(t, reviewWorkflow)
 	closeDuringTheTurn(run.Run, run.maintainer, run.issue)
 	run.AddLabel(run.maintainer, run.issue, bindingLabelX)
@@ -153,6 +155,7 @@ func TestRetentionIsRetriedWhileTheStoppedTurnFinishes(t *testing.T) {
 // new Attempt, which provisions and uses the Work Item's Participant again
 // and completes. Reopening alone cancels nothing: the Work Item is dormant.
 func TestABindingAfterTheReopenCancelsTheRetention(t *testing.T) {
+	t.Parallel()
 	run := newRetentionRun(t, walkingSkeleton)
 	scriptProposal(run.Run)
 	run.AddLabel(run.maintainer, run.issue, bindingLabelX)
@@ -187,6 +190,7 @@ func TestABindingAfterTheReopenCancelsTheRetention(t *testing.T) {
 // again without a binding keeps the first closure's generation, the only
 // one.
 func TestAClosureAfterAReopenKeepsTheOneGeneration(t *testing.T) {
+	t.Parallel()
 	run := newRetentionRun(t, walkingSkeleton)
 	scriptProposal(run.Run)
 	run.AddLabel(run.maintainer, run.issue, bindingLabelX)
@@ -212,6 +216,7 @@ func TestAClosureAfterAReopenKeepsTheOneGeneration(t *testing.T) {
 // first Turn, which provisioned no Participant, keeps no retention
 // generation when its Issue is closed.
 func TestNoGenerationWithoutPlatformParticipants(t *testing.T) {
+	t.Parallel()
 	started := strings.Replace(walkingSkeleton, "    profile: developer\n",
 		"    profile: developer\n    on_start:\n      - github_label_add: work:started\n", 1)
 	run := newRetentionRun(t, started)

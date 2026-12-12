@@ -61,6 +61,7 @@ func wantCollectedOnce(t *testing.T, run retentionRun) {
 // and the closure schedules a new generation after it, which the
 // collector collects once its deadline passed.
 func TestAClosureAfterATriedReleaseSchedulesANewGenerationOnThePlatform(t *testing.T) {
+	t.Parallel()
 	run := newRetentionRun(t, walkingSkeleton)
 	retained := completedClosedReopenedOnThePlatform(t, run)
 	run.probe.LoseReactivationResponse()
@@ -102,6 +103,7 @@ func TestAClosureAfterATriedReleaseSchedulesANewGenerationOnThePlatform(t *testi
 // moves to Human Handoff (EFFECT_FAILED). The maintainer then closes the
 // Issue, while the collection is still in progress, or once it finished.
 func TestAClosureAfterAReleaseThatFailedForGoodSchedulesNothingOnThePlatform(t *testing.T) {
+	t.Parallel()
 	for name, finished := range map[string]bool{"collection in progress": false, "collection finished": true} {
 		t.Run(name, func(t *testing.T) {
 			run := newRetentionRun(t, walkingSkeleton)
@@ -141,6 +143,7 @@ func TestAClosureAfterAReleaseThatFailedForGoodSchedulesNothingOnThePlatform(t *
 // closure schedules nothing bound to fail. The one generation is
 // COLLECTED, and the Participant is collected once.
 func TestAClosureDuringTheReleaseRetiresTheCollectedParticipantOnThePlatform(t *testing.T) {
+	t.Parallel()
 	run := newRetentionRun(t, walkingSkeleton)
 	_, _, collected := completedThenCollecting(t, run)
 
@@ -174,6 +177,7 @@ func TestAClosureDuringTheReleaseRetiresTheCollectedParticipantOnThePlatform(t *
 // FAILED, and the closure schedules nothing bound to fail beside the
 // generation it could not release.
 func TestAClosureDuringAReleaseThatThenFailsForGoodSchedulesNothingOnThePlatform(t *testing.T) {
+	t.Parallel()
 	run := newRetentionRun(t, walkingSkeleton)
 	completedThenCollecting(t, run)
 

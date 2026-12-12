@@ -32,6 +32,7 @@ var targets = map[string]newTarget{
 // build. integrationBuild is defined once per tier (build_*_test.go), so
 // removing the integration tier's definition fails that build too.
 func TestEveryTierRegistersItsTargets(t *testing.T) {
+	t.Parallel()
 	want := []string{"memory"}
 	if integrationBuild {
 		want = append(want, "postgres")

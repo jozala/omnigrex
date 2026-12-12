@@ -22,6 +22,7 @@ import (
 // collector may still collect what no Attempt uses. The retried delivery
 // resumes, and only then is the retention CANCELLED.
 func TestAFailedResumeKeepsTheOwnersParticipantRetention(t *testing.T) {
+	t.Parallel()
 	run, maintainer, issue, read, probe := probedReadableRun(t, v5ResumeWorkflow)
 	handOffDevelopment(t, run, maintainer, issue, read)
 	owner := store.Owner{Kind: coordinator.OwnerKind, ID: mustRead(t, read).ID}

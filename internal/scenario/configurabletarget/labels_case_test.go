@@ -28,6 +28,7 @@ import (
 // so the Issue shows no Stage status label once the Attempt is COMPLETED
 // (Q19, decision 0069).
 func TestAStatusLabelIsTheRepositorysLabelInAnyCase(t *testing.T) {
+	t.Parallel()
 	content := strings.Replace(reviewWorkflow, "    status: {github_label: omnigrex:reviewing}\n", "    status: {github_label: Reviewing}\n", 1)
 	if content == reviewWorkflow {
 		t.Fatal("the fixture changes nothing")
@@ -64,6 +65,7 @@ func TestAStatusLabelIsTheRepositorysLabelInAnyCase(t *testing.T) {
 // removes that label, and github_label_add: Reviewing, which the Issue
 // already has, adds nothing.
 func TestLabelActionsMatchTheIssuesLabelsInAnyCase(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		action string
 		labels []string
@@ -114,6 +116,7 @@ func TestLabelActionsMatchTheIssuesLabelsInAnyCase(t *testing.T) {
 // removes a COMPLETED label a human added. The lost response keeps a
 // projection that finds the label on the Issue.
 func TestTheCompletedLabelMatchesTheIssuesLabelInAnyCase(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		files := workflowFile(withStates(walkingSkeleton, "states:\n  completed: {github_label: Done:Shipped}\n"))
 		run, maintainer, issue := v2Run(t, target, files)

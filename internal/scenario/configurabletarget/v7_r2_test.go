@@ -106,6 +106,7 @@ func developerPullRequests(run *scenario.Run) int {
 // continuing its head, and completes on it: the association keeps its
 // refs, and no second Pull Request is opened.
 func TestARebindAfterTheReopenCarriesTheOpenChangeProposal(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(walkingSkeleton))
 		scriptProposal(run)
@@ -138,6 +139,7 @@ func TestARebindAfterTheReopenCarriesTheOpenChangeProposal(t *testing.T) {
 // the branch head, continues it, opens a new Pull Request, and completes
 // Attempt 2 on it: no Human Handoff for the closed #2.
 func TestARebindAfterTheReopenDoesNotCarryAClosedChangeProposal(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(walkingSkeleton))
 		scriptProposal(run)
@@ -177,6 +179,7 @@ func TestARebindAfterTheReopenDoesNotCarryAClosedChangeProposal(t *testing.T) {
 // published: #2 becomes the association with its refs, and no second Pull
 // Request is opened.
 func TestARebindAfterTheReopenAdoptsTheBranchsOpenChangeProposal(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(walkingSkeleton))
 		openThenClose(run, maintainer, issue)
@@ -207,6 +210,7 @@ func TestARebindAfterTheReopenAdoptsTheBranchsOpenChangeProposal(t *testing.T) {
 // merged comment, which says to open a new Issue; a redelivery of the
 // binding label posts no second comment.
 func TestARebindAfterTheReopenOfAMergedChangeProposalIsRefused(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(walkingSkeleton))
 		scriptProposal(run)
@@ -229,6 +233,7 @@ func TestARebindAfterTheReopenOfAMergedChangeProposalIsRefused(t *testing.T) {
 // Request #2, and the Issue is closed before it declares its outcome; a
 // maintainer merges #2 and reopens the Issue.
 func TestARebindAfterTheReopenOfAMergedBranchPullRequestIsRefused(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(walkingSkeleton))
 		openThenClose(run, maintainer, issue)
@@ -286,6 +291,7 @@ func wantMergedRefusal(t *testing.T, run *scenario.Run, read workItemReader, adm
 // at development, the Stage of workflow.started, clears Dormant, consumes
 // omnigrex:run, and completes.
 func TestOmnigrexRunRestartsADormantCancelledWorkItemAtWorkflowStarted(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5ResumeWorkflow)
 		openThenClose(run, maintainer, issue)
@@ -322,6 +328,7 @@ func TestOmnigrexRunRestartsADormantCancelledWorkItemAtWorkflowStarted(t *testin
 // Development ends without an outcome; the Issue is closed, which leaves
 // the handed-off Attempt as it is, and reopened.
 func TestOmnigrexRunResumesADormantHandedOffWorkItem(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5ResumeWorkflow)
 		handOffDevelopment(t, run, maintainer, issue, read)
@@ -349,6 +356,7 @@ func TestOmnigrexRunResumesADormantHandedOffWorkItem(t *testing.T) {
 // and clears Dormant, whether the closure cancelled its last Attempt or
 // left it COMPLETED.
 func TestAReactivatingTriggerRestartsADormantWorkItem(t *testing.T) {
+	t.Parallel()
 	for name, play := range map[string]func(run *scenario.Run, maintainer fakegithub.User, issue int){
 		"COMPLETED": func(run *scenario.Run, maintainer fakegithub.User, issue int) {
 			scriptProposal(run)
@@ -398,6 +406,7 @@ func TestAReactivatingTriggerRestartsADormantWorkItem(t *testing.T) {
 // refused with a comment that says the Issue is closed, and its label is
 // consumed.
 func TestHumanTriggersOnAClosedIssueAreRefusedWithAComment(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct {
 		definition string
 		play       func(t *testing.T, run *scenario.Run, maintainer fakegithub.User, issue int, read workItemReader)
@@ -526,6 +535,7 @@ func wantEarlierRoundRetired(t *testing.T, run *scenario.Run, maintainer fakegit
 // resumes it in Attempt 2, during whose Turn the maintainer answers the
 // question of Attempt 1.
 func TestAResumeRetiresTheEarlierAttemptsRounds(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, clarifyingWorkflow)
 		askThenEndWithoutOutcome(run)
@@ -543,6 +553,7 @@ func TestAResumeRetiresTheEarlierAttemptsRounds(t *testing.T) {
 // before it, as a resume does. Development asks a question and ends
 // without an outcome; work:redo reactivates the Work Item at redo.
 func TestAReactivationRetiresTheEarlierAttemptsRounds(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v7ClarifyingRedo)
 		askThenEndWithoutOutcome(run)
@@ -563,6 +574,7 @@ func TestAReactivationRetiresTheEarlierAttemptsRounds(t *testing.T) {
 // review in Attempt 2; review approves. The maintainer closes #2 again and
 // pushes: the refusal is reported again.
 func TestAClosedChangeProposalRefusalIsReportedAgainInALaterAttempt(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Workflow)
 		scriptProposal(run)
@@ -610,6 +622,7 @@ func TestAClosedChangeProposalRefusalIsReportedAgainInALaterAttempt(t *testing.T
 // Issue. The cancelled Attempt's queued notes never runs, and its label is
 // removed.
 func TestAClosureConsumesTheLabelsOfTheQueuedRequests(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		var queued []string
@@ -641,6 +654,7 @@ func TestAClosureConsumesTheLabelsOfTheQueuedRequests(t *testing.T) {
 // closes the Issue. The one stop_turn is development's, for its Turn
 // request, and it is DONE.
 func TestTheClosureStopsTheRunningActivationsTurn(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		scriptProposal(run,
@@ -673,6 +687,7 @@ func TestTheClosureStopsTheRunningActivationsTurn(t *testing.T) {
 // omnigrex/issue-1 while it ran. Its retry checks out the head the crashed
 // Turn checked out, not the pushed one.
 func TestARetryKeepsTheHeadItsRequestFroze(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := deployedRun(t, target, workflowFile(reviewWorkflow), 1)
 		scriptProposal(run)

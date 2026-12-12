@@ -38,6 +38,7 @@ func wantRefusals(t *testing.T, what string, got, want []string) {
 }
 
 func TestTheChangeProposalAndFinishingRefusalTextsAreTodays(t *testing.T) {
+	t.Parallel()
 	t.Run("a resume of a merged Change Proposal", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
 			run, maintainer, issue, _ := v5Run(t, target, v5Fixing)
@@ -129,6 +130,7 @@ func TestTheChangeProposalAndFinishingRefusalTextsAreTodays(t *testing.T) {
 }
 
 func TestTheRebindFinishingRefusalTextIsTodays(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(walkingSkeleton))
 		live := rebindWhileFinishing(t, run, maintainer, issue, read)
@@ -145,6 +147,7 @@ func TestTheRebindFinishingRefusalTextIsTodays(t *testing.T) {
 // 2500 two-byte runes; the coordinator harness pins the binding's cut
 // (TestALongRefusalReasonIsCutAsTodays).
 func TestALongReactivationRefusalIsCutAsTodays(t *testing.T) {
+	t.Parallel()
 	longProfile := strings.Repeat("ż", 2500)
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Redo(true))

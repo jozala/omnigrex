@@ -94,6 +94,7 @@ func wantLiveSession(t *testing.T, run retentionRun, item repository.WorkItem, a
 // reopen retires the collected Participant, and Attempt 2 runs development
 // on a new identity with a fresh, live Agent Session and completes.
 func TestARebindAfterTheCollectionRunsANewParticipantOnThePlatform(t *testing.T) {
+	t.Parallel()
 	run := newRetentionRun(t, walkingSkeleton)
 	job, targets, collected := completedThenCollecting(t, run)
 	if err := job.Finalize(t.Context(), targets); err != nil {
@@ -119,6 +120,7 @@ func TestARebindAfterTheCollectionRunsANewParticipantOnThePlatform(t *testing.T)
 // Participant, and Attempt 2 completes on a new identity without a Human
 // Handoff.
 func TestARebindDuringAnAuthorizedCollectionRetriesUntilItFinished(t *testing.T) {
+	t.Parallel()
 	run := newRetentionRun(t, walkingSkeleton)
 	_, _, collected := completedThenCollecting(t, run)
 

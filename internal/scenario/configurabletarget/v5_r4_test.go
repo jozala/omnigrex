@@ -84,6 +84,7 @@ func wantAssociationRefs(t *testing.T, item repository.WorkItem) {
 // and base repository; ci passes on the check run's success, review
 // approves, and the Attempt completes, with no CHECKS_UNREADABLE handoff.
 func TestAnAdoptedChangeProposalBecomesAnAssociationWithItsRefs(t *testing.T) {
+	t.Parallel()
 	if v5AskingCIGate == v4Workflow {
 		t.Fatal("the Workflow's development has no outcome to extend")
 	}
@@ -119,6 +120,7 @@ func TestAnAdoptedChangeProposalBecomesAnAssociationWithItsRefs(t *testing.T) {
 // CHANGE_PROPOSAL_CHANGED, as it does for a Change Proposal open_pr opened
 // (V4 D2). review never runs.
 func TestARetargetDuringTheAdoptingContinuationHandsTheGateOff(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, v3Files(v5AskingCIGate))
 		askOnAnOpenedProposal(t, run, maintainer, issue, read)
@@ -152,6 +154,7 @@ func TestARetargetDuringTheAdoptingContinuationHandsTheGateOff(t *testing.T) {
 // omnigrex/issue-1 start no Attempt, and one comment says the Pull Request
 // is closed.
 func TestRepeatedPushesOnAClosedChangeProposalAreRefusedOnce(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Workflow)
 		scriptProposal(run)
@@ -182,6 +185,7 @@ func TestRepeatedPushesOnAClosedChangeProposalAreRefusedOnce(t *testing.T) {
 // continuation's prompt names #2 at the head it works on, and does not say
 // that interrupted work left it.
 func TestAContinuationIsToldOfTheChangeProposalItAdopted(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		head := askOnAnOpenedProposal(t, run, maintainer, issue, read)
@@ -223,6 +227,7 @@ func wantNotSaying(t *testing.T, run *scenario.Run, text string) {
 // closed and against leaving it to the branch's merged check (r4 integrity
 // (e)).
 func TestAPushOnAMergedAssociationIsRefusedAsMerged(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Workflow)
 		scriptProposal(run)
@@ -255,6 +260,7 @@ func TestAPushOnAMergedAssociationIsRefusedAsMerged(t *testing.T) {
 // says #2 was closed, so the review starts no Stage on it. Pins against the
 // review wording (r4 integrity (f)).
 func TestAReactivatingReviewOnAClosedChangeProposalIsRefused(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Reactivating)
 		scriptProposal(run)
@@ -315,6 +321,7 @@ const triageLabel = "work:triage"
 // without change_proposal, whose Turn runs. Pins against refusing every
 // Stage whose Role cannot open a Pull Request (r4 integrity (g)).
 func TestAReactivatedStageWithoutTheChangeProposalInputIsNotRefused(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triage)
 		handOffWithoutProposal(t, run, maintainer, issue, read)
@@ -347,6 +354,7 @@ func TestAReactivatedStageWithoutTheChangeProposalInputIsNotRefused(t *testing.T
 // Change Proposal. Pins against adopting the first of several (r4
 // integrity (h)).
 func TestTwoOpenMarkedPullRequestsAreNotAdopted(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5ResumeWorkflow)
 		handOffDevelopment(t, run, maintainer, issue, read)

@@ -324,6 +324,7 @@ var v5Baselines = map[string]struct{ specified, scoped string }{
 }
 
 func TestV5ScopeRulesOnTheGoldens(t *testing.T) {
+	t.Parallel()
 	for name, expected := range v5Baselines {
 		if got := v3Scoped(t, "golden "+name, readGolden(t, name), v5GoldenRules(name)); string(got) != expected.scoped {
 			t.Errorf("scoped golden %s:\n%s\nwant:\n%s", name, got, expected.scoped)
@@ -332,6 +333,7 @@ func TestV5ScopeRulesOnTheGoldens(t *testing.T) {
 }
 
 func TestV5ScopeRulesAcceptTheSpecifiedV5Transcripts(t *testing.T) {
+	t.Parallel()
 	for name, expected := range v5Baselines {
 		if got := v3Scoped(t, "V5 transcript "+name, []byte(expected.specified), v5ReplayRules(name)); string(got) != expected.scoped {
 			t.Errorf("scoped V5 transcript %s:\n%s\nwant:\n%s", name, got, expected.scoped)
@@ -341,6 +343,7 @@ func TestV5ScopeRulesAcceptTheSpecifiedV5Transcripts(t *testing.T) {
 
 // Every difference outside the reviewed classes still fails the comparison.
 func TestV5ScopeRulesDetectEveryOtherDifference(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		baseline string
 		mutate   func(string) string

@@ -55,6 +55,7 @@ var v10IssueOnlyReads = map[string]int{
 // Users label, unlabel, and comment on the Change Proposal while it runs,
 // with commands among the comments: no trigger of its matches them.
 func TestIssueOnlyDefinitionsCostTodaysReads(t *testing.T) {
+	t.Parallel()
 	for name, noise := range map[string]bool{"alone": false, "with Pull Request events": true} {
 		t.Run(name, func(t *testing.T) {
 			run, maintainer, issue := v2Run(t, targets["memory"], workflowFile(v10IssueOnly))
@@ -95,6 +96,7 @@ func TestIssueOnlyDefinitionsCostTodaysReads(t *testing.T) {
 // matches nothing: the Definition's, never the actor's permission or the
 // Pull Request.
 func TestPullRequestOccurrencesMatchingNoTriggerCostNoRead(t *testing.T) {
+	t.Parallel()
 	t.Run("ACTIVE", func(t *testing.T) {
 		onTargets(t, func(t *testing.T, target newTarget) {
 			run, maintainer, issue := v2Run(t, target, workflowFile(v10Triggers))
@@ -226,6 +228,7 @@ func reactivationReads(t *testing.T, target readableTarget, definition string, a
 // loads the Definition once more to tell whether it subscribes the command
 // (V5 r1 D11), it is answered by nothing, so nothing asks.
 func TestChangeProposalTriggersCostTheIssuesReads(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		issueLabel := reactivationReads(t, target, v10Fix(""), func(run *scenario.Run, maintainer fakegithub.User) {
 			run.AddLabel(maintainer, workItem, cpFixLabel)
@@ -271,6 +274,7 @@ func actionReads(t *testing.T, target newTarget, actions string) map[string]int 
 // for the marker), and no more: the Change Proposal it acts on is the
 // association, recorded when it was queued.
 func TestChangeProposalActionsCostTheirTargetsReads(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		for name, tc := range map[string]struct {
 			action string
@@ -297,6 +301,7 @@ func TestChangeProposalActionsCostTheirTargetsReads(t *testing.T) {
 // most the one read of the branch's Pull Requests that tells the
 // adoptable one current, as for reviews and pushes, when it is not.
 func TestAResumeFromTheChangeProposalCostsTheIssuesReads(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		associatedIssue, _, _ := resumeFrom(t, target, v10Resumable, handOffPolish, workItem)
 		associatedPull, _, _ := resumeFrom(t, target, v10Resumable, handOffPolish, pullRequest)
@@ -316,6 +321,7 @@ func TestAResumeFromTheChangeProposalCostsTheIssuesReads(t *testing.T) {
 // Requests that tells the Work Item has no Change Proposal, and never a
 // read of labels or comments.
 func TestASkippedChangeProposalActionCostsAtMostTheBranchRead(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		reads := func(definition string) map[string]int {
 			run, maintainer, issue := v2Run(t, target, workflowFile(definition))

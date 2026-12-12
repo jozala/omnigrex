@@ -50,6 +50,7 @@ func (items *recordedWorkItems) read(ctx context.Context) (repository.WorkItem, 
 
 // Every tier reads the Work Item on each of its targets.
 func TestEveryTierHasReadableTargets(t *testing.T) {
+	t.Parallel()
 	var names, readable []string
 	for name := range targets {
 		names = append(names, name)

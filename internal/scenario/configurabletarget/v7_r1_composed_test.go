@@ -95,6 +95,7 @@ func composedWorkItem(t *testing.T, composed *composition) repository.WorkItem {
 // once it is no longer busy, and its effect never ends FAILED nor causes a
 // Human Handoff.
 func TestABusyRetentionOutlastsTheEffectTries(t *testing.T) {
+	t.Parallel()
 	retention := &controlledRetention{busy: 12}
 	run, maintainer, issue, composed := retainedRun(t, retention, walkingSkeleton)
 	scriptProposal(run)
@@ -124,6 +125,7 @@ func TestABusyRetentionOutlastsTheEffectTries(t *testing.T) {
 // between schedules the retention once: the first closure's retention is
 // still live, so the second closure schedules no other.
 func TestAClosureAfterAReopenWithoutABindingSchedulesNoSecondRetention(t *testing.T) {
+	t.Parallel()
 	retention := &controlledRetention{}
 	run, maintainer, issue, composed := retainedRun(t, retention, walkingSkeleton)
 	scriptProposal(run)
@@ -154,6 +156,7 @@ func TestAClosureAfterAReopenWithoutABindingSchedulesNoSecondRetention(t *testin
 // was submitted, has nothing to retain: its closure schedules no
 // retention.
 func TestAWorkItemWithoutPlatformParticipantsSchedulesNoRetention(t *testing.T) {
+	t.Parallel()
 	retention := &controlledRetention{}
 	started := strings.Replace(walkingSkeleton, "    profile: developer\n",
 		"    profile: developer\n    on_start:\n      - github_label_add: work:started\n", 1)
@@ -215,6 +218,7 @@ func (collaboration *pendingRetirement) set(failing bool) (tries int) {
 // even before the effect that retires those rounds took effect: it is not
 // admitted, gets no receipt, and reaches no Turn of the new Attempt.
 func TestAnAnswerToAnEarlierAttemptsRoundIsRefusedOnceTheRebindStarts(t *testing.T) {
+	t.Parallel()
 	repositories := repositorymemory.New()
 	retirement := &pendingRetirement{Collaboration: repositories.Collaboration}
 	repositories.Collaboration = retirement

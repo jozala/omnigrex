@@ -104,6 +104,7 @@ func wantUnreadable(t *testing.T, distorted distortion) {
 // A Work Item Subject that is not a GitHub Issue names no repository whose
 // checks the coordinator could read.
 func TestAnUndecodableSubjectHandsTheGateOffAtOnce(t *testing.T) {
+	t.Parallel()
 	var original json.RawMessage
 	wantUnreadable(t, distortion{
 		distort: func(item *repository.WorkItem) {
@@ -116,6 +117,7 @@ func TestAnUndecodableSubjectHandsTheGateOffAtOnce(t *testing.T) {
 // An activation whose Stage the Attempt's Definition snapshot lacks has no
 // check selection to evaluate.
 func TestAStageMissingFromTheSnapshotHandsTheGateOffAtOnce(t *testing.T) {
+	t.Parallel()
 	rename := func(from, to string) func(item *repository.WorkItem) {
 		return func(item *repository.WorkItem) {
 			for index := range item.Attempts {

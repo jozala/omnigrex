@@ -104,6 +104,7 @@ func (items *faultingWorkItems) SaveFenced(ctx context.Context, item repository.
 
 // Every tier fails Work Item writes on each of its targets.
 func TestEveryTierHasFaultableTargets(t *testing.T) {
+	t.Parallel()
 	for name := range targets {
 		if _, found := faultableTargets[name]; !found {
 			t.Errorf("target %s has no faultable binding", name)
@@ -258,6 +259,7 @@ const (
 // and never reports again. Once the write succeeds again, the result is
 // consumed within about 15 minutes, and the Attempt completes.
 func TestDeliveryExhaustionSafetyReport(t *testing.T) {
+	t.Parallel()
 	onFaultableTargets(t, func(t *testing.T, target faultableTarget) {
 		run, maintainer, issue, read, failSaves := faultableRun(t, target, workflowFile(walkingSkeleton))
 		var mutex sync.Mutex
@@ -322,6 +324,7 @@ func TestDeliveryExhaustionSafetyReport(t *testing.T) {
 // maintainer closes the Issue before the lease expires, the same exhausted
 // stop Job reports nothing.
 func TestStopJobExhaustionSafetyReport(t *testing.T) {
+	t.Parallel()
 	lost := func(t *testing.T, target readableTarget) (*scenario.Run, fakegithub.User, int, workItemReader, []string) {
 		t.Helper()
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(walkingSkeleton))
@@ -453,6 +456,7 @@ const safetyReportPrefix = "safety-report-"
 // hour of failures. A notice whose publication fails only transiently is
 // published once.
 func TestASafetyReportThatCannotBePublishedBlocksNoOther(t *testing.T) {
+	t.Parallel()
 	t.Run("permanent failure", func(t *testing.T) {
 		onFaultableTargets(t, func(t *testing.T, target faultableTarget) {
 			run, hits, second := twoExhaustedDeliveries(t, target, fakegithub.Fault{Status: http.StatusNotFound, Times: -1})
@@ -546,6 +550,7 @@ func exhaustedDeliveryReport(t *testing.T, target faultableTarget, fault fakegit
 // is tried again and published once. A 403 that names no rate limit stays
 // permanent: one try, no report.
 func TestASafetyReportSurvivesTransientPermissionFailures(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		fault   fakegithub.Fault
 		tries   int
