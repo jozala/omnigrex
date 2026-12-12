@@ -213,6 +213,20 @@ func (server *Server) reviewObject(target *item, submitted *review) map[string]a
 	}
 }
 
+// reviewCommentPayload is GitHub's pull request review comment of an inline
+// comment of a review: a single-line comment on the right side of the
+// diff at the reviewed commit.
+func (server *Server) reviewCommentPayload(target *item, submitted *review, posted *reviewComment) map[string]any {
+	return map[string]any{
+		"id": posted.id, "node_id": fmt.Sprintf("PRRC_%d", posted.id), "pull_request_review_id": submitted.id,
+		"body": posted.body, "path": posted.path, "line": posted.line, "original_line": posted.line, "side": "RIGHT",
+		"commit_id": submitted.commitID, "original_commit_id": submitted.commitID, "subject_type": "line",
+		"user": accountPayload(submitted.author), "created_at": posted.createdAt, "updated_at": posted.createdAt,
+		"html_url":         server.htmlURL(fmt.Sprintf("/pull/%d#discussion_r%d", target.number, posted.id)),
+		"pull_request_url": server.apiURL(fmt.Sprintf("/pulls/%d", target.number)),
+	}
+}
+
 func (server *Server) checkRunPayload(run *checkRun) map[string]any {
 	payload := map[string]any{
 		"id": run.id, "node_id": fmt.Sprintf("CR_%d", run.id), "name": run.name, "head_sha": run.headSHA,

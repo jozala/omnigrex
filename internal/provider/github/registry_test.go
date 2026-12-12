@@ -15,6 +15,12 @@ package github_test
 // the Stage status member, and the indicator definition, with status_label
 // removed.
 //
+// V9 (plan section 3.6, Q17, decided 2026-12-10): the schema golden gains the
+// Stage input shape only: an agent Stage's inputs are items of the new
+// $defs input, a source by name (with the new sources comment and review),
+// a one-member object of a source with its $defs input_options prefix and
+// optional, or a literal with its prefix.
+//
 // Expected API of this package, written before it exists. Importing the
 // package registers its kinds with internal/coordinator/definition, as each
 // core kind registers itself today.

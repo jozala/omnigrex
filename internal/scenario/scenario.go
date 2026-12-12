@@ -434,6 +434,15 @@ func (run *Run) SubmitReview(user fakegithub.User, number int, event githubapi.R
 	}
 }
 
+// SubmitInlineReview submits a review of Pull Request number's head as user,
+// with its inline comments.
+func (run *Run) SubmitInlineReview(user fakegithub.User, number int, event githubapi.ReviewEvent, body string, comments ...fakegithub.ReviewComment) {
+	run.t.Helper()
+	if err := run.github.SubmitInlineReview(user, number, event, body, comments...); err != nil {
+		run.t.Fatalf("scenario: submit inline review: %v", err)
+	}
+}
+
 // SetCheckRun creates or updates the check run name of commit headSHA as the
 // CI bot; conclusion is set exactly when status is completed.
 func (run *Run) SetCheckRun(headSHA, name, status, conclusion string) {
