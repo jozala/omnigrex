@@ -88,7 +88,11 @@ type StageKind struct {
 // change_proposal input at that revision (Q17). Validate applies the kind's
 // semantic rules to a structurally valid value, or is nil; Key identifies the
 // occurrences the trigger subscribes to, so that two Stages never subscribe
-// to the same one, or is nil to key by the value. Consume, if set, is the
+// to the same one, or is nil to key by the value. Target, if set, marks a
+// human kind whose occurrences happen on the Work Item's subject or on its
+// Change Proposal, so that a trigger of it takes the member on, which it
+// describes, to fire on the one or the other (Q16); every kind that takes
+// the member describes it alike, since the trigger object shares it. Consume, if set, is the
 // action kind that consumes an occurrence of a human kind once the
 // activation it requested starts or is dropped, with the trigger's value as
 // the action's value, so that the occurrence fires again when it recurs,
@@ -108,6 +112,7 @@ type TriggerKind struct {
 	Key                    func(value string) string
 	Consume                string
 	Noun                   string
+	Target                 string
 }
 
 // ActionKind is an action kind that a provider registers
@@ -116,12 +121,16 @@ type TriggerKind struct {
 // effect of an outcome or a hook (Q14). Ignorable marks a kind whose effect
 // may fail, so that an action of it may set ignore_failure. Context, if set,
 // gives the kind the context form, whose action may append agent text of
-// its action context to its value.
+// its action context to its value. Target, if set, marks a kind whose
+// action acts on the Work Item's subject or, with on: change_proposal, on
+// its current Change Proposal (plan section 3.8), and describes the member
+// on.
 type ActionKind struct {
 	Name      string
 	Value     func() map[string]any
 	Ignorable bool
 	Context   *ContextForm
+	Target    string
 }
 
 // ContextForm is the object form of an action kind whose action appends
@@ -153,7 +162,7 @@ func RegisterStageKind(kind StageKind) {
 func RegisterTriggerKind(kind TriggerKind) {
 	registerTriggerKind(triggerKind{
 		name: kind.Name, value: kind.Value, human: kind.Human, providesChangeProposal: kind.ProvidesChangeProposal,
-		inputs: slices.Clone(kind.Inputs), validate: kind.Validate, key: kind.Key, consume: kind.Consume, noun: kind.Noun,
+		inputs: slices.Clone(kind.Inputs), validate: kind.Validate, key: kind.Key, consume: kind.Consume, noun: kind.Noun, target: kind.Target,
 	})
 }
 
@@ -175,7 +184,7 @@ func TriggerProvidesChangeProposal(kind string) bool {
 
 // RegisterActionKind registers a provider's action kind.
 func RegisterActionKind(kind ActionKind) {
-	registerActionKind(actionKind{name: kind.Name, value: kind.Value, ignorable: kind.Ignorable, context: kind.Context})
+	registerActionKind(actionKind{name: kind.Name, value: kind.Value, ignorable: kind.Ignorable, context: kind.Context, target: kind.Target})
 }
 
 // RegisterRule registers a provider's semantic rule of a Definition, such as
@@ -280,6 +289,10 @@ type triggerKind struct {
 	consume string
 	// noun names one occurrence of the kind in the coordinator's reports.
 	noun string
+	// target describes the member on of a kind whose occurrences happen
+	// on the Work Item's subject or on its Change Proposal, or is "" for a
+	// kind that takes no target.
+	target string
 }
 
 // outcomeKind is one registered outcome kind: the Roles whose Turns may
@@ -328,6 +341,10 @@ type actionKind struct {
 	// carries it to the next Stage's prompt (LL3); "" for a kind without
 	// one.
 	redact string
+	// target describes the member on of a kind whose action may act on the
+	// Work Item's current Change Proposal, or is "" for a kind that takes
+	// no target.
+	target string
 }
 
 func (kind outcomeKind) declarableBy(actor role.ID) bool {
@@ -349,6 +366,9 @@ func registerStageKind(kind stageKind) {
 }
 
 func registerTriggerKind(kind triggerKind) {
+	if kind.target != "" && !kind.human {
+		panic(fmt.Sprintf("definition: trigger kind %s takes a target, which only a human kind may", kind.name))
+	}
 	for _, source := range kind.inputs {
 		if !kindName.MatchString(source) || slices.Contains(coreInputSources, source) || source == InputLiteral {
 			panic(fmt.Sprintf("definition: trigger kind %s supplies the input source %q, which is no provider's source name", kind.name, source))

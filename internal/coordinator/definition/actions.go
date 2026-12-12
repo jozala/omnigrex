@@ -18,11 +18,15 @@ import (
 // records redact: false: the agent text the action takes is passed as
 // written instead of without the deployment's credentials (LL3). Only an
 // action that appends agent text, or an omnigrex_event action, whose event
-// carries the outcome's summary, takes redact.
+// carries the outcome's summary, takes redact. OnChangeProposal records
+// on: change_proposal: the action acts on the Work Item's current Change
+// Proposal instead of its Issue, which only an action of a kind that takes
+// a target does (plan section 3.8).
 type Action struct {
 	Kind, Value                                         string
 	IgnoreFailure                                       bool
 	IncludeAgentOutput, IncludeHandoffCause, Unredacted bool
+	OnChangeProposal                                    bool
 	// redactStated records that the action states redact, which the
 	// Definition's validation allows only where the action takes agent
 	// text. It is no part of the action's canonical form, in which redact:
@@ -32,7 +36,8 @@ type Action struct {
 
 // The members of an action besides its kind: ignore_failure for an action
 // of an ignorable kind (Q14), redact for an action that takes agent text
-// (LL3), and the members of the context form (ContextForm).
+// (LL3), on for an action of a kind that takes a target (memberOn), and the
+// members of the context form (ContextForm).
 const (
 	ignoreFailure      = "ignore_failure"
 	memberRedact       = "redact"
@@ -56,9 +61,10 @@ func ActionsSchema(description string) map[string]any {
 
 // actionSchema is an object with exactly one member named after a
 // registered action kind, the optional ignore_failure member for an
-// ignorable kind (Q14), and the optional redact member for a kind whose
-// action carries its outcome's summary, such as omnigrex_event (LL3). The
-// member of a kind with the context form is its value or the object of
+// ignorable kind (Q14), the optional redact member for a kind whose action
+// carries its outcome's summary, such as omnigrex_event (LL3), and the
+// optional on member for a kind that takes a target (plan section 3.8).
+// The member of a kind with the context form is its value or the object of
 // that form.
 func actionSchema() map[string]any {
 	var alternatives []any
@@ -77,6 +83,9 @@ func actionSchema() map[string]any {
 		}
 		if kind.redact != "" {
 			properties[memberRedact] = map[string]any{"description": kind.redact, "type": "boolean"}
+		}
+		if kind.target != "" {
+			properties[memberOn] = targetSchema(kind.target)
 		}
 		alternative := ClosedObject(properties, name)
 		alternative["description"] = fmt.Sprintf("A %s action.", name)
@@ -118,9 +127,10 @@ func decodeActions(value any) []Action {
 		members := item.(map[string]any)
 		var action Action
 		action.IgnoreFailure, _ = members[ignoreFailure].(bool)
+		action.OnChangeProposal = members[memberOn] == TargetChangeProposal
 		action.decodeRedact(members)
 		for kind, member := range members {
-			if kind == ignoreFailure || kind == memberRedact {
+			if kind == ignoreFailure || kind == memberRedact || kind == memberOn {
 				continue
 			}
 			action.Kind = kind
@@ -150,7 +160,8 @@ func (action *Action) decodeRedact(members map[string]any) {
 // option only when it differs from its default, so ignore_failure: false,
 // include_agent_output: false, and redact: true are the same action as one
 // without the member, and the context form without an option is the value
-// alone.
+// alone; and the target of a kind that takes one always, so on: issue and
+// no member are the same action.
 func encodeActions(actions []Action) []any {
 	encoded := make([]any, 0, len(actions))
 	for _, action := range actions {
@@ -175,6 +186,9 @@ func encodeActions(actions []Action) []any {
 		}
 		if kind.redact != "" && action.Unredacted {
 			members[memberRedact] = false
+		}
+		if kind.target != "" {
+			members[memberOn] = target(action.OnChangeProposal)
 		}
 		encoded = append(encoded, members)
 	}

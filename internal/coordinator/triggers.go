@@ -445,7 +445,7 @@ func (coordinator *Coordinator) subscription(ctx context.Context, reads integrat
 		if err != nil {
 			return subscribed{}, false, err
 		}
-		stage, trigger, found := restored.Triggered(kind, value)
+		stage, trigger, found := restored.Triggered(kind, value, false)
 		return subscribed{definition: restored, stage: stage, trigger: trigger}, found, nil
 	}
 	set, err := coordinator.definitions.Load(ctx, reads)
@@ -460,7 +460,7 @@ func (coordinator *Coordinator) subscription(ctx context.Context, reads integrat
 		return coordinator.refusedSubscription(ctx, latest, kind, value,
 			fmt.Sprintf("the default branch at %s defines no Workflow `%s` under %s.", set.CommitSHA(), item.Workflow, definition.Directory))
 	}
-	stage, trigger, found := loaded.Triggered(kind, value)
+	stage, trigger, found := loaded.Triggered(kind, value, false)
 	if !found || !reactivatesFrom(trigger, latest.State) {
 		return subscribed{}, false, nil
 	}
@@ -476,7 +476,7 @@ func (coordinator *Coordinator) refusedSubscription(ctx context.Context, latest 
 	if err != nil {
 		return subscribed{}, false, err
 	}
-	stage, trigger, found := restored.Triggered(kind, value)
+	stage, trigger, found := restored.Triggered(kind, value, false)
 	if !found || !reactivatesFrom(trigger, latest.State) {
 		return subscribed{}, false, nil
 	}

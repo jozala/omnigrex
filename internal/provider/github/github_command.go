@@ -7,8 +7,9 @@ import (
 	"github.com/jozala/omnigrex/internal/github/webhook"
 )
 
-// TriggerCommand activates its Stage on a new Issue comment whose first
-// nonblank line is exactly "/omnigrex <name>" (plan section 3.5).
+// TriggerCommand activates its Stage on a new comment on the Work Item's
+// Issue, or with on: change_proposal on its current Change Proposal, whose
+// first nonblank line is exactly "/omnigrex <name>" (plan section 3.5, Q16).
 const TriggerCommand = "github_command"
 
 // InputComment is the input source of the text that follows the
@@ -24,12 +25,13 @@ func init() {
 		Name: TriggerCommand,
 		Value: func() map[string]any {
 			return map[string]any{
-				"description": "The command whose Issue comment /omnigrex <name> activates the Stage: a lowercase word of letters, digits, and inner hyphens.",
+				"description": "The command whose comment /omnigrex <name> on the Issue, or on its Change Proposal with on: change_proposal, activates the Stage: a lowercase word of letters, digits, and inner hyphens.",
 				"type":        "string", "pattern": webhook.TriggerCommandPattern, "maxLength": webhook.MaxTriggerCommandLength,
 			}
 		},
 		Human:  true,
 		Inputs: []string{InputComment},
+		Target: triggerTarget,
 		Validate: func(value string) error {
 			if webhook.CollaborationCommand(value) {
 				return fmt.Errorf("the command %s is a collaboration command", value)

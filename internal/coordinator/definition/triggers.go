@@ -13,11 +13,36 @@ const (
 // defaultActor is the policy of a human trigger without one.
 const defaultActor = ActorWrite
 
-// The members of a trigger object beside its kind.
+// The members of a trigger object beside its kind: the modifiers of a
+// human trigger, and on, the target of a trigger or an action of a kind
+// that takes one (TriggerKind.Target, ActionKind.Target).
 const (
 	memberActor       = "actor"
 	memberReactivates = "reactivates"
+	memberOn          = "on"
 )
+
+// The targets of a trigger's or an action's on member (Q16, plan section
+// 3.8): the Work Item's Issue, which a trigger or an action without the
+// member names, or the Work Item's current Change Proposal.
+const (
+	TargetIssue          = "issue"
+	TargetChangeProposal = "change_proposal"
+)
+
+// targetSchema is the JSON Schema of an on member with description.
+func targetSchema(description string) map[string]any {
+	return map[string]any{"description": description, "type": "string", "enum": []any{TargetIssue, TargetChangeProposal}}
+}
+
+// target is the on member of a trigger or an action of a kind that takes
+// one.
+func target(onChangeProposal bool) string {
+	if onChangeProposal {
+		return TargetChangeProposal
+	}
+	return TargetIssue
+}
 
 // The finished Attempt states that a human trigger's reactivates may name
 // (Q12, decision E4 of F2a).
@@ -75,23 +100,29 @@ func (reactivation Reactivation) encode() any {
 
 // Trigger is one trigger of a Stage, in Definition order: its kind, its
 // value (the event, label, command name, review state, or push target), its
-// actor policy (write, maintain, or admin; "" for omnigrex_event), and the
-// finished Attempt states it reactivates from (Q12, Q16).
+// actor policy (write, maintain, or admin; "" for omnigrex_event), the
+// finished Attempt states it reactivates from (Q12, Q16), and whether it
+// fires on the Work Item's current Change Proposal instead of its Issue
+// (on: change_proposal), which only a kind that takes a target may.
 type Trigger struct {
-	Kind        string
-	Value       string
-	Actor       string
-	Reactivates Reactivation
+	Kind             string
+	Value            string
+	Actor            string
+	Reactivates      Reactivation
+	OnChangeProposal bool
 }
 
 // stageTrigger is one decoded trigger of a Stage. modified marks a trigger
-// written with a modifier, which only a human kind takes.
+// written with a modifier, which only a human kind takes, and targeted one
+// written with on, which only a kind that takes a target does.
 type stageTrigger struct {
-	kind        string
-	value       string
-	actor       string
-	reactivates Reactivation
-	modified    bool
+	kind             string
+	value            string
+	actor            string
+	reactivates      Reactivation
+	onChangeProposal bool
+	modified         bool
+	targeted         bool
 }
 
 // decodeTrigger reads one structurally valid trigger object: exactly one
@@ -105,6 +136,8 @@ func decodeTrigger(members map[string]any) stageTrigger {
 			trigger.actor, trigger.modified = member.(string), true
 		case memberReactivates:
 			trigger.reactivates, trigger.modified = decodeReactivation(member), true
+		case memberOn:
+			trigger.onChangeProposal, trigger.targeted = member == TargetChangeProposal, true
 		default:
 			trigger.kind, trigger.value = name, member.(string)
 		}
@@ -116,30 +149,39 @@ func decodeTrigger(members map[string]any) stageTrigger {
 }
 
 // encode returns the canonical trigger object, with every default of a
-// human trigger made explicit (Q8).
+// human trigger made explicit (Q8), and the target of a kind that takes
+// one, so that on: issue and no member are one Definition.
 func (trigger stageTrigger) encode() map[string]any {
 	encoded := map[string]any{trigger.kind: trigger.value}
-	if triggerKinds[trigger.kind].human {
+	kind := triggerKinds[trigger.kind]
+	if kind.human {
 		encoded[memberActor], encoded[memberReactivates] = trigger.actor, trigger.reactivates.encode()
+	}
+	if kind.target != "" {
+		encoded[memberOn] = target(trigger.onChangeProposal)
 	}
 	return encoded
 }
 
 func (trigger stageTrigger) public() Trigger {
-	return Trigger{Kind: trigger.kind, Value: trigger.value, Actor: trigger.actor, Reactivates: trigger.reactivates}
+	return Trigger{Kind: trigger.kind, Value: trigger.value, Actor: trigger.actor, Reactivates: trigger.reactivates, OnChangeProposal: trigger.onChangeProposal}
 }
 
-// occurrence identifies the occurrences the trigger subscribes to.
+// occurrence identifies the occurrences the trigger subscribes to, on its
+// target: the same label on the Issue and on the Change Proposal are two
+// occurrences.
 func (trigger stageTrigger) occurrence() string {
 	value := trigger.value
 	if key := triggerKinds[trigger.kind].key; key != nil {
 		value = key(value)
 	}
-	return trigger.kind + ":" + value
+	return trigger.kind + ":" + target(trigger.onChangeProposal) + ":" + value
 }
 
 // triggerSchema is a closed object with exactly one kind member, named
-// after a registered trigger kind, and the modifiers of a human trigger.
+// after a registered trigger kind, the modifiers of a human trigger, and
+// the target of a kind that takes one. Which kind takes a modifier or a
+// target is a semantic rule (validateTriggers), as the members are shared.
 func triggerSchema() map[string]any {
 	properties := map[string]any{
 		memberActor: map[string]any{
@@ -160,8 +202,18 @@ func triggerSchema() map[string]any {
 	}
 	var alternatives []any
 	for _, name := range Registered().Triggers {
-		properties[name] = triggerKinds[name].value()
+		kind := triggerKinds[name]
+		properties[name] = kind.value()
 		alternatives = append(alternatives, map[string]any{"required": []any{name}})
+		if kind.target == "" {
+			continue
+		}
+		// The member is shared by every kind that takes it, so each
+		// describes it alike.
+		if shared, described := properties[memberOn].(map[string]any); described && shared["description"] != kind.target {
+			panic(fmt.Sprintf("definition: trigger kind %s describes the shared member %s unlike another kind", name, memberOn))
+		}
+		properties[memberOn] = targetSchema(kind.target)
 	}
 	schema := ClosedObject(properties)
 	schema["description"] = "One trigger: a single member named after its trigger kind and, for a human trigger, its modifiers."
@@ -170,13 +222,17 @@ func triggerSchema() map[string]any {
 }
 
 // validateTriggers applies the semantic rules of the triggers: only a human
-// trigger takes a modifier, each kind's own rules hold, and one occurrence
-// activates at most one Stage, as one event does.
+// trigger takes a modifier, only a kind that takes a target takes on, each
+// kind's own rules hold, and one occurrence, on its target, activates at
+// most one Stage, as one event does.
 func (definition Definition) validateTriggers() error {
 	subscribers := map[string]string{}
 	for _, stageName := range definition.StageNames() {
 		for _, trigger := range definition.stages[stageName].triggers {
 			kind := triggerKinds[trigger.kind]
+			if kind.target == "" && trigger.targeted {
+				return fmt.Errorf("Stage %s: the %s trigger %s takes no member %s; only a trigger that may fire on the Change Proposal does", stageName, trigger.kind, trigger.value, memberOn)
+			}
 			if !kind.human && trigger.modified {
 				return fmt.Errorf("Stage %s: the %s trigger %s takes no actor or reactivates", stageName, trigger.kind, trigger.value)
 			}
@@ -190,7 +246,8 @@ func (definition Definition) validateTriggers() error {
 			}
 			occurrence := trigger.occurrence()
 			if other, taken := subscribers[occurrence]; taken {
-				return fmt.Errorf("the Stages %s and %s both subscribe to the %s trigger %s; at most one Stage may", other, stageName, trigger.kind, trigger.value)
+				return fmt.Errorf("the Stages %s and %s both subscribe to the %s trigger %s on the %s; at most one Stage may",
+					other, stageName, trigger.kind, trigger.value, targetNoun(trigger.onChangeProposal))
 			}
 			subscribers[occurrence] = stageName
 		}
@@ -207,11 +264,22 @@ func (stage Stage) Triggers() []Trigger {
 	return triggers
 }
 
+// targetNoun names a target in what validation reports.
+func targetNoun(onChangeProposal bool) string {
+	if onChangeProposal {
+		return "Change Proposal"
+	}
+	return "Issue"
+}
+
 // Triggered returns the Stage that a human trigger occurrence of kind with
-// value activates, if any, and the trigger that subscribes it. Values match
-// by their kind's key, such as the case-insensitive key of a label.
-func (definition Definition) Triggered(kind, value string) (Stage, Trigger, bool) {
-	wanted := stageTrigger{kind: kind, value: value}.occurrence()
+// value activates, if any, and the trigger that subscribes it: an
+// occurrence on the Work Item's Change Proposal, onChangeProposal, only a
+// trigger with on: change_proposal, and any other one only a trigger on the
+// Issue. Values match by their kind's key, such as the case-insensitive key
+// of a label.
+func (definition Definition) Triggered(kind, value string, onChangeProposal bool) (Stage, Trigger, bool) {
+	wanted := stageTrigger{kind: kind, value: value, onChangeProposal: onChangeProposal}.occurrence()
 	for _, name := range definition.StageNames() {
 		stage := definition.stages[name]
 		for _, trigger := range stage.triggers {
