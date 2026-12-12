@@ -294,7 +294,35 @@ func wantIntroduced(t *testing.T, what, prompt, prefix, content string) {
 // sized is text of exactly length characters that starts with start and
 // ends with end, so a truncation is visible at either side.
 func sized(start, end string, length int) string {
-	return start + strings.Repeat("x", length-len(start)-len(end)) + end
+	return sizedWith(start, end, "x", length)
+}
+
+// sizedWith is sized with a filler character that no other text of the
+// scenario uses, so the prompt's count of filler measures how much of the
+// text it holds. The fillers are not ASCII, so the bounds count characters.
+func sizedWith(start, end, filler string, length int) string {
+	return start + strings.Repeat(filler, length-len(start)-len(end)) + end
+}
+
+// Fillers of the over-bound texts.
+const (
+	bodyFiller    = "б"
+	noteFiller    = "ш"
+	reviewFiller  = "ж"
+	maxBody       = 8000
+	maxNote       = 4000
+	maxReview     = 16000
+	reviewOverall = 18000
+)
+
+// wantAtMost checks that the prompt holds at most bound characters of the
+// text written with filler: the truncation marker and the attribution are
+// not filler, so they never count against the bound.
+func wantAtMost(t *testing.T, what, prompt, filler string, bound int) {
+	t.Helper()
+	if count := strings.Count(prompt, filler); count > bound {
+		t.Errorf("%s: the prompt holds %d characters of it, want at most its bound of %d:\n%s", what, count, bound, prompt)
+	}
 }
 
 // issue-body-and-comments-inlined-bounded (Q16, Q17): the issue input
@@ -337,7 +365,7 @@ func TestIssueBodyAndCommentsInlinedBounded(t *testing.T) {
 	})
 	t.Run("over the bounds", func(t *testing.T) {
 		onTargets(t, func(t *testing.T, target newTarget) {
-			body := sized("BODY-START ", " BODY-END", 9000)
+			body := sizedWith("BODY-START ", " BODY-END", bodyFiller, 9000)
 			run, maintainer, issue := v9Run(t, target, workflowFile(walkingSkeleton), body)
 			// Four comments of 5000 characters: the newest three fit in
 			// 16000 characters, the oldest does not.
@@ -358,6 +386,7 @@ func TestIssueBodyAndCommentsInlinedBounded(t *testing.T) {
 				t.Errorf("the prompt does not report the start of the Issue body:\n%s", prompt)
 			}
 			wantAbsent(t, "the Issue body over its bound", prompt, "BODY-END")
+			wantAtMost(t, "the Issue body", prompt, bodyFiller, maxBody)
 			wantTruncation(t, "the Issue body", prompt, "get_issue")
 			wantReported(t, "the newest comments", prompt, comments[1:]...)
 			wantInOrder(t, "the newest comments", prompt, reported(comments[1]), reported(comments[2]), reported(comments[3]))
@@ -378,7 +407,7 @@ func TestCommandTextReachesTurn(t *testing.T) {
 		truncated bool
 	}{
 		"within the bound": {text: v9Note},
-		"over the bound":   {text: sized("NOTE-START ", " NOTE-END", 5000), truncated: true},
+		"over the bound":   {text: sizedWith("NOTE-START ", " NOTE-END", noteFiller, 5000), truncated: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			onTargets(t, func(t *testing.T, target newTarget) {
@@ -400,6 +429,7 @@ func TestCommandTextReachesTurn(t *testing.T) {
 						t.Errorf("the notes prompt does not report the start of the command's text:\n%s", prompt)
 					}
 					wantAbsent(t, "the command's text over its bound", prompt, "NOTE-END")
+					wantAtMost(t, "the command's text", prompt, noteFiller, maxNote)
 					wantTruncation(t, "the command's text", prompt, "list_issue_comments")
 					return
 				}
@@ -452,11 +482,11 @@ func TestReviewWithInlineCommentsReachesTurn(t *testing.T) {
 	t.Run("over the bound", func(t *testing.T) {
 		onTargets(t, func(t *testing.T, target newTarget) {
 			run, maintainer, issue := v2Run(t, target, workflowFile(fix))
-			body := sized("REVIEW-START ", " REVIEW-END", 10000)
+			body := sizedWith("REVIEW-START ", " REVIEW-END", reviewFiller, 10000)
 			scriptProposal(run, meanwhile(run, func() {
 				run.SubmitInlineReview(maintainer, pullRequest, githubapi.ReviewRequestChanges, body,
-					fakegithub.ReviewComment{Path: reviewPath, Line: 1, Body: sized("INLINE1-START ", " INLINE1-END", 4000)},
-					fakegithub.ReviewComment{Path: reviewPath, Line: 1, Body: sized("INLINE2-START ", " INLINE2-END", 4000)})
+					fakegithub.ReviewComment{Path: reviewPath, Line: 1, Body: sizedWith("INLINE1-START ", " INLINE1-END", reviewFiller, 4000)},
+					fakegithub.ReviewComment{Path: reviewPath, Line: 1, Body: sizedWith("INLINE2-START ", " INLINE2-END", reviewFiller, 4000)})
 			}))
 			scriptPublication(run, "Wrote the greeting in English.")
 			scriptApproval(run)
@@ -470,8 +500,9 @@ func TestReviewWithInlineCommentsReachesTurn(t *testing.T) {
 				t.Errorf("the human_fix prompt does not report the start of the review body:\n%s", prompt)
 			}
 			if strings.Contains(prompt, "REVIEW-END") && strings.Contains(prompt, "INLINE1-END") && strings.Contains(prompt, "INLINE2-END") {
-				t.Errorf("the human_fix prompt holds the whole review of 18000 characters, want it bounded to 16000:\n%s", prompt)
+				t.Errorf("the human_fix prompt holds the whole review of %d characters, want it bounded to %d:\n%s", reviewOverall, maxReview, prompt)
 			}
+			wantAtMost(t, "the review with its inline comments", prompt, reviewFiller, maxReview)
 			wantTruncation(t, "the review", prompt, "list_review_threads", "list_pull_request_reviews")
 		})
 	})
@@ -748,6 +779,10 @@ func TestResumedActivationReceivesHandoffAndComments(t *testing.T) {
 		onIssue  = "Use English; the greeting is for everyone."
 		onChange = "The file name greeting.txt is fine."
 		byApp    = "ci-helper: the build passed."
+		byBob    = "Maybe add a second line later."
+		// Comments of Omnigrex's own Apps after the Human Handoff.
+		byDeveloperApp = "Omnigrex Developer note after the Human Handoff."
+		byReviewerApp  = "Omnigrex Reviewer note after the Human Handoff."
 	)
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v9Resumable)
@@ -762,7 +797,10 @@ func TestResumedActivationReceivesHandoffAndComments(t *testing.T) {
 		run.AdvanceClock(time.Minute)
 		run.Comment(maintainer, issue, onIssue)
 		run.Comment(maintainer, pullRequest, onChange)
+		run.Comment(run.User("bob", fakegithub.Read), pullRequest, byBob)
 		run.BotComment(scenario.ThirdPartyApp, issue, byApp)
+		run.BotComment(scenario.DeveloperApp, issue, byDeveloperApp)
+		run.BotComment(scenario.ReviewerApp, pullRequest, byReviewerApp)
 		scriptPublication(run, "Wrote the greeting in English.")
 		run.AddLabel(maintainer, issue, legacyStartLabel)
 		run.Step()
@@ -781,7 +819,15 @@ func TestResumedActivationReceivesHandoffAndComments(t *testing.T) {
 		}
 		wantAttributed(t, "the Issue comment after the Human Handoff", prompt, onIssue, baseline.Maintainer)
 		wantAttributed(t, "the Change Proposal comment after the Human Handoff", prompt, onChange, baseline.Maintainer)
-		wantAbsent(t, "the resume context", prompt, before, byApp)
+		wantAttributed(t, "bob's Change Proposal comment after the Human Handoff", prompt, byBob, "bob")
+		if lines := strings.Split(prompt, "\n"); slices.ContainsFunc(lines, func(line string) bool {
+			return strings.Contains(line, reported(byBob)) && strings.Contains(line, baseline.Maintainer)
+		}) {
+			t.Errorf("the resume context attributes bob's comment to %s:\n%s", baseline.Maintainer, prompt)
+		}
+		// The Human Handoff comment of on_handoff is Omnigrex's own, written
+		// after the Human Handoff.
+		wantAbsent(t, "the resume context", prompt, before, byApp, byDeveloperApp, byReviewerApp, "A human needs to take over.")
 	})
 }
 
@@ -929,4 +975,208 @@ func TestPromptInputsCostOnlyTheirReads(t *testing.T) {
 			}
 		})
 	})
+}
+
+// phaseReads returns the GET requests of the Omnigrex Apps while act runs.
+func phaseReads(run *scenario.Run, act func()) map[string]int {
+	before := getReads(run)
+	act()
+	return readsDelta(getReads(run), before)
+}
+
+// plus is base with extra reads.
+func plus(base, extra map[string]int) map[string]int {
+	sum := maps.Clone(base)
+	for path, count := range extra {
+		sum[path] += count
+	}
+	return sum
+}
+
+// resumePhaseReads hands the Work Item off from development, with or
+// without a Change Proposal, lets Users and Apps comment, and returns the
+// reads of the omnigrex:run resume that follows.
+func resumePhaseReads(t *testing.T, target readableTarget, proposal bool) map[string]int {
+	t.Helper()
+	run, maintainer, issue, read := v5Run(t, target, v9Resumable)
+	var intents []scriptedagent.Intent
+	if proposal {
+		intents = append(intents, scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting requested in the Issue."))
+	}
+	run.Script(baseline.Developer, append(intents, scriptedagent.Finish(baseline.OutcomeBlocked, blockedReason))...)
+	run.AddLabel(maintainer, issue, bindingLabelX)
+	run.Step()
+	wantHandoff(t, mustRead(t, read), handoffBlocked)
+
+	run.AdvanceClock(time.Minute)
+	run.Comment(maintainer, issue, "Use English; the greeting is for everyone.")
+	run.BotComment(scenario.ThirdPartyApp, issue, "ci-helper: the build passed.")
+	if proposal {
+		run.Comment(maintainer, pullRequest, "The file name greeting.txt is fine.")
+		scriptPublication(run, "Wrote the greeting in English.")
+	} else {
+		scriptProposal(run)
+	}
+	reads := phaseReads(run, func() {
+		run.AddLabel(maintainer, issue, legacyStartLabel)
+		run.Step()
+		settle(run)
+	})
+	if item := mustRead(t, read); len(item.Attempts) != 2 || item.Attempts[1].State != repository.AttemptCompleted {
+		t.Fatalf("Attempts = %+v, want the resumed Attempt COMPLETED", item.Attempts)
+	}
+	return reads
+}
+
+// redirectPhaseReads hands the Work Item off from development, lets a User
+// comment, and returns the reads of the redirect to redo that follows: a
+// new Attempt from Human Handoff that resumes nothing.
+func redirectPhaseReads(t *testing.T, target readableTarget) map[string]int {
+	t.Helper()
+	run, maintainer, issue, read := v5Run(t, target, v5Triggers)
+	handOffDevelopment(t, run, maintainer, issue, read)
+	run.AdvanceClock(time.Minute)
+	run.Comment(maintainer, issue, "Use English; the greeting is for everyone.")
+	scriptPublication(run, "Redid the greeting.")
+	reads := phaseReads(run, func() {
+		run.AddLabel(maintainer, issue, redoLabel)
+		run.Step()
+		settle(run)
+	})
+	if item := mustRead(t, read); len(item.Attempts) != 2 || item.Attempts[1].State != repository.AttemptCompleted || item.Attempts[1].Activations[0].Stage != "redo" {
+		t.Fatalf("Attempts = %+v, want the redo Attempt COMPLETED", item.Attempts)
+	}
+	return reads
+}
+
+// restartPhaseReads completes the Work Item, lets a User comment, and
+// returns the reads of the omnigrex:run that follows: a resume without a
+// Human Handoff, which starts over.
+func restartPhaseReads(t *testing.T, target readableTarget) map[string]int {
+	t.Helper()
+	run, maintainer, issue, read := v5Run(t, target, v9Resumable)
+	scriptProposal(run)
+	run.AddLabel(maintainer, issue, bindingLabelX)
+	run.Step()
+	settle(run)
+	run.AdvanceClock(time.Minute)
+	run.Comment(maintainer, issue, "Use English; the greeting is for everyone.")
+	scriptPublication(run, "Wrote the greeting in English.")
+	reads := phaseReads(run, func() {
+		run.AddLabel(maintainer, issue, legacyStartLabel)
+		run.Step()
+		settle(run)
+	})
+	if item := mustRead(t, read); len(item.Attempts) != 2 || item.Attempts[0].Handoff != nil || item.Attempts[1].State != repository.AttemptCompleted {
+		t.Fatalf("Attempts = %+v, want a second COMPLETED Attempt after one without Human Handoff", item.Attempts)
+	}
+	return reads
+}
+
+// The phase reads below were measured at 9d4aa9bd, the base of V9, on
+// every readable target with this test's harness.
+var (
+	// resumeWithProposalBaseReads are the reads of a resume from Human
+	// Handoff whose Work Item has a Change Proposal.
+	resumeWithProposalBaseReads = map[string]int{
+		"/repos/acme/widgets":                                      2,
+		"/repos/acme/widgets/collaborators/alice/permission":       1,
+		"/repos/acme/widgets/commits/main":                         2,
+		"/repos/acme/widgets/contents/.omnigrex":                   2,
+		"/repos/acme/widgets/contents/.omnigrex/team":              3,
+		"/repos/acme/widgets/contents/.omnigrex/team/developer.md": 3,
+		"/repos/acme/widgets/contents/.omnigrex/team/reviewer.md":  3,
+		"/repos/acme/widgets/contents/.omnigrex/workflows":         1,
+		"/repos/acme/widgets/contents/.omnigrex/workflows/x.yaml":  1,
+		"/repos/acme/widgets/issues/1/labels":                      3,
+		"/repos/acme/widgets/pulls":                                1,
+		"/repos/acme/widgets/pulls/2":                              4,
+		"/repos/acme/widgets/pulls/2/reviews":                      1,
+	}
+	// resumeWithoutProposalBaseReads are the reads of a resume from Human
+	// Handoff whose Work Item has no Change Proposal.
+	resumeWithoutProposalBaseReads = map[string]int{
+		"/repos/acme/widgets":                                      2,
+		"/repos/acme/widgets/branches/omnigrex/issue-1":            1,
+		"/repos/acme/widgets/collaborators/alice/permission":       1,
+		"/repos/acme/widgets/commits/main":                         2,
+		"/repos/acme/widgets/contents/.omnigrex":                   2,
+		"/repos/acme/widgets/contents/.omnigrex/team":              3,
+		"/repos/acme/widgets/contents/.omnigrex/team/developer.md": 3,
+		"/repos/acme/widgets/contents/.omnigrex/team/reviewer.md":  3,
+		"/repos/acme/widgets/contents/.omnigrex/workflows":         1,
+		"/repos/acme/widgets/contents/.omnigrex/workflows/x.yaml":  1,
+		"/repos/acme/widgets/issues/1/labels":                      3,
+		"/repos/acme/widgets/pulls":                                2,
+		"/repos/acme/widgets/pulls/2":                              1,
+	}
+	// redirectBaseReads are the reads of a redirect from Human Handoff.
+	redirectBaseReads = map[string]int{
+		"/repos/acme/widgets":                                      2,
+		"/repos/acme/widgets/collaborators/alice/permission":       1,
+		"/repos/acme/widgets/commits/main":                         2,
+		"/repos/acme/widgets/contents/.omnigrex":                   2,
+		"/repos/acme/widgets/contents/.omnigrex/team":              3,
+		"/repos/acme/widgets/contents/.omnigrex/team/developer.md": 3,
+		"/repos/acme/widgets/contents/.omnigrex/team/reviewer.md":  3,
+		"/repos/acme/widgets/contents/.omnigrex/workflows":         1,
+		"/repos/acme/widgets/contents/.omnigrex/workflows/x.yaml":  1,
+		"/repos/acme/widgets/issues/1/labels":                      4,
+		"/repos/acme/widgets/pulls":                                1,
+		"/repos/acme/widgets/pulls/2":                              4,
+		"/repos/acme/widgets/pulls/2/reviews":                      1,
+	}
+	// restartBaseReads are the reads of an omnigrex:run on a COMPLETED Work
+	// Item.
+	restartBaseReads = map[string]int{
+		"/repos/acme/widgets":                                      2,
+		"/repos/acme/widgets/collaborators/alice/permission":       1,
+		"/repos/acme/widgets/commits/main":                         2,
+		"/repos/acme/widgets/contents/.omnigrex":                   2,
+		"/repos/acme/widgets/contents/.omnigrex/team":              3,
+		"/repos/acme/widgets/contents/.omnigrex/team/developer.md": 3,
+		"/repos/acme/widgets/contents/.omnigrex/team/reviewer.md":  3,
+		"/repos/acme/widgets/contents/.omnigrex/workflows":         1,
+		"/repos/acme/widgets/contents/.omnigrex/workflows/x.yaml":  1,
+		"/repos/acme/widgets/issues/1/labels":                      3,
+		"/repos/acme/widgets/pulls/2":                              5,
+		"/repos/acme/widgets/pulls/2/reviews":                      1,
+	}
+)
+
+// Read parity of the resume context (LL5; orchestrator decision of
+// 2026-12-12): an omnigrex:run resume from Human Handoff costs the reads of
+// its base and exactly the reads of its context: one of the Issue's
+// comments, and one of the Change Proposal's conversation comments when the
+// Work Item has one. No other Turn reads a resume context: neither a first
+// activation (TestPromptInputsCostOnlyTheirReads), nor a redirect from
+// Human Handoff, nor an omnigrex:run without a Human Handoff.
+func TestTheResumeContextCostsOnlyItsReads(t *testing.T) {
+	const (
+		issueComments    = "/repos/acme/widgets/issues/1/comments"
+		proposalComments = "/repos/acme/widgets/issues/2/comments"
+	)
+	for name, tc := range map[string]struct {
+		reads func(t *testing.T, target readableTarget) map[string]int
+		want  map[string]int
+	}{
+		"a resume with a Change Proposal": {
+			func(t *testing.T, target readableTarget) map[string]int { return resumePhaseReads(t, target, true) },
+			plus(resumeWithProposalBaseReads, map[string]int{issueComments: 1, proposalComments: 1}),
+		},
+		"a resume without a Change Proposal": {
+			func(t *testing.T, target readableTarget) map[string]int { return resumePhaseReads(t, target, false) },
+			plus(resumeWithoutProposalBaseReads, map[string]int{issueComments: 1}),
+		},
+		"a redirect":                     {redirectPhaseReads, redirectBaseReads},
+		"a resume without Human Handoff": {restartPhaseReads, restartBaseReads},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onReadableTargets(t, func(t *testing.T, target readableTarget) {
+				if got := tc.reads(t, target); !maps.Equal(got, tc.want) {
+					t.Errorf("reads = %v, want %v (delta %v)", got, tc.want, readsDelta(got, tc.want))
+				}
+			})
+		})
+	}
 }
