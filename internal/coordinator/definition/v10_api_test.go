@@ -85,8 +85,8 @@ func TestARestoredSnapshotKeepsTheActionTargets(t *testing.T) {
 // A snapshot stored before V10 holds no target: it restores with every
 // trigger and action on the Issue, as it ran (Q8).
 func TestASnapshotWithoutTargetsRestoresOnTheIssue(t *testing.T) {
-	before := strings.ReplaceAll(strings.ReplaceAll(v10Targets, "        on: change_proposal\n", ""), "            on: change_proposal\n", "")
-	before = strings.ReplaceAll(strings.ReplaceAll(before, "        on: issue\n", ""), "            on: issue\n", "")
+	before := strings.ReplaceAll(strings.ReplaceAll(v10Targets, "            on: change_proposal\n", ""), "        on: change_proposal\n", "")
+	before = strings.ReplaceAll(strings.ReplaceAll(before, "            on: issue\n", ""), "        on: issue\n", "")
 	before = strings.Replace(before, "      - github_label: work:fix\n      - github_command: fix\n    outcomes:\n      published:\n        kind: change_proposal_published\n        ends_attempt: true\n", "      - github_label: work:redo\n      - github_command: redo\n    outcomes:\n      published:\n        kind: change_proposal_published\n        ends_attempt: true\n", 1)
 	snapshot := snapshotOf(t, before, v10Commit)
 	stripped := []byte(strings.ReplaceAll(strings.ReplaceAll(string(snapshot.Canonical), `,"on":"issue"`, ""), `"on":"issue",`, ""))
