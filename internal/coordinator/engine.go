@@ -162,6 +162,19 @@ func effectList(effect repository.Effect) string {
 // consumption acts where the occurrence was made, on the Issue or on the
 // Change Proposal (Q16), and is idempotent, so an occurrence already
 // consumed is no failure.
+//
+// An occurrence on the Change Proposal is consumed from the Work Item's
+// Change Proposal at consumption (target), which is the Pull Request the
+// label was added to: the occurrence fired only on the current Change
+// Proposal (match), and while its request is queued in the same Attempt
+// that Change Proposal does not change. An outcome records as the
+// association only the Pull Request its Turn worked on, which is the
+// current one, since a Turn cannot open another while it is open; and a
+// current Change Proposal that is closed, merged, or replaced hands the
+// Attempt off, which ends the queued request and consumes it at once. Were
+// it no longer open without an association, there would be no adoptable
+// Change Proposal and the consumption would be skipped (settleTargets), so
+// it never acts on another Pull Request.
 func (engine *engine) consumeTrigger(activation repository.Activation) {
 	kind, value, found := strings.Cut(activation.Trigger, ":")
 	if action := definition.TriggerConsumption(kind); found && action != "" {
