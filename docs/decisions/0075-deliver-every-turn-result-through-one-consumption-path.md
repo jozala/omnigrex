@@ -48,3 +48,8 @@ Only a non-legacy route may hold a checkpoint without execution provenance or se
 ## Links
 - [Phase-one execution platform plan](../plans/omnigrex-2.0-phase-1-execution-platform.md), sections 6, 7, 11.2, 11.3, and 13, slice S10.
 - [Decision 0074](0074-publish-live-turn-results-for-a-registered-consumer.md), whose result checkpoint and result-ready Job this keeps.
+
+## Omnigrex 2.0
+Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
+The legacy route and its consumer were deleted with the legacy coordinator ([decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md)), so the clauses about the legacy consumer's claims, receipts, settlement, and terminal-corroboration hand-off no longer apply; the configurable coordinator consumes every result through `ResultDeliveries` and acknowledges with its receipt.
+The phase-two debt of Workflow-keyed persistence is resolved: [decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) keys the platform tables by an opaque owner, which for the configurable coordinator is the Work Item.

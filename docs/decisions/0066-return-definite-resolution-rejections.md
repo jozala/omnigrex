@@ -52,3 +52,9 @@ No automatic production recovery, ledger repair or new Workflow transition is au
 ## Links
 
 - [Work Item 197](https://github.com/jozala/omnigrex/issues/197).
+
+## Omnigrex 2.0
+Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
+Omnigrex 2.0 keeps definite resolution rejection with its durable receipt and exact replay.
+The section "Historical proposal prerequisites" no longer applies, together with the `planning_rejection` collection of `get_collaboration_record`, because [decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) deleted the planning tools until milestone M6 of the [phase-two plan](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md).
+For the same reason, the Developer and the Reviewer share the result contract, and the Planner takes part in no Workflow until M6.

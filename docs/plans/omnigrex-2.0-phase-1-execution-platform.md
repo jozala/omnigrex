@@ -2,7 +2,7 @@
 
 ## Document status and purpose
 
-**Status: implemented on main through delivery slices S1 to S11; pending final phase-one qualification.**
+**Status: implemented on main through delivery slices S1 to S11, and qualified on main on 2026-12-07 (CI run 47725125901 on 85f0311).**
 Phase one is qualified, and phase two may start, only when every gate in section 11.6 passes on main, including the Microsandbox gates on the authorized Linux/KVM qualification host.
 The delivery record and lifecycle acknowledgment audit are in the [phase-one inventory](omnigrex-2.0-phase-1-inventory.md); the remaining Option B debt is listed in section 13.
 Deployment requires the manual [execution platform cutover](../operators/upgrades.md#execution-platform-cutover-precondition).

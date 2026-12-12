@@ -39,3 +39,8 @@ Automated backend qualification and separately authorized live acceptance remain
 - [Existing live boundary](0053-export-live-budget-observations-in-the-orchestrator.md)
 - [Shared storage/tool policy](0062-sample-mounted-storage-without-fleet-accounting.md)
 - [Runtime producer contract](../observability/application.md#live-runtime-producers)
+
+## Omnigrex 2.0
+Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
+The 27-name MCP catalog is the catalog of this decision's date; in Omnigrex 2.0 it has 22 names.
+`complete_stage` replaced the Role-specific terminal tools, among them `report_blocked` and `confirm_prior_terminal_intent` ([decision 0080](0080-declare-stage-outcomes-with-verified-evidence.md)), [decision 0086](0086-hand-off-between-stages-only-through-stage-outcomes.md) removed `request_review` and `get_handoff`, and [decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) deleted the planning tools `complete_planning` and `publish_plan_checkpoint`.

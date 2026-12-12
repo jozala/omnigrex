@@ -1,9 +1,11 @@
 ---
-status: accepted
+status: superseded
 date: 2026-11-04
 decision-makers: [Omnigrex Developer]
 ---
 # Return durable checkpoint non-publication as an expected result
+
+Superseded on 2026-12-12 by [decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md), which deleted `publish_plan_checkpoint` and its non-publication results with the legacy coordinator, and by [decision 0076](0076-continue-waiting-activations-in-the-same-session.md), which makes `complete_stage(needs_human_input)` the only yield and always rejects `request_clarification` without questions.
 
 ## Context
 

@@ -15,9 +15,9 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0005: Separate execution backends from coordination](0005-separate-execution-backends-from-coordination.md) | Accepted | 2026-10-07 |
 | [0006: Use Pi through an agent-specific adapter](0006-use-pi-through-an-agent-specific-adapter.md) | Accepted | 2026-10-07 |
 | [0007: Supply provider API keys through disposable files](0007-supply-provider-api-keys-through-disposable-files.md) | Accepted | 2026-10-07 |
-| [0008: Keep workspace capture separate from publication policy](0008-keep-workspace-capture-separate-from-publication-policy.md) | Accepted | 2026-10-07 |
-| [0009: Pin Participant images and use working-revision tools](0009-pin-participant-images-and-use-working-revision-tools.md) | Accepted | 2026-10-07 |
-| [0010: Seal portable workspace evidence before publication](0010-seal-portable-workspace-evidence-before-publication.md) | Accepted | 2026-10-08 |
+| [0008: Keep workspace capture separate from publication policy](0008-keep-workspace-capture-separate-from-publication-policy.md) | Accepted; Omnigrex 2.0 replacements noted in the record | 2026-10-07 |
+| [0009: Pin Participant images and use working-revision tools](0009-pin-participant-images-and-use-working-revision-tools.md) | Accepted; Omnigrex 2.0 replacements noted in the record | 2026-10-07 |
+| [0010: Seal portable workspace evidence before publication](0010-seal-portable-workspace-evidence-before-publication.md) | Accepted; Omnigrex 2.0 replacements noted in the record | 2026-10-08 |
 | [0011: Bind retained state and validate offline Session archives](0011-bind-retained-state-and-validate-offline-session-archives.md) | Accepted | 2026-10-08 |
 | [0012: Qualify repository environments without rebinding Sessions](0012-qualify-repository-environments-without-rebinding-sessions.md) | Accepted | 2026-10-08 |
 | [0013: Use the Microsandbox Go SDK and POSIX-faithful local bindings](0013-use-the-microsandbox-go-sdk-and-posix-bindings.md) | Accepted | 2026-10-09 |
@@ -27,16 +27,16 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0017: Bind Pi qualification to backend contracts](0017-bind-pi-qualification-to-backend-contracts.md) | Accepted | 2026-10-10 |
 | [0018: Gate Pi publication on both backend deployments](0018-gate-pi-publication-on-both-backend-deployments.md) | Superseded by 0020; publication gates retained | 2026-10-11 |
 | [0019: Separate Pi startup readiness from ordinary RPC deadlines](0019-separate-pi-startup-readiness-from-rpc-deadlines.md) | Proposed | 2026-10-12 |
-| [0020: Finish Pi-only runtime selection and neutral outcome evidence](0020-finish-pi-only-runtime-and-neutral-outcome-evidence.md) | Accepted | 2026-10-13 |
+| [0020: Finish Pi-only runtime selection and neutral outcome evidence](0020-finish-pi-only-runtime-and-neutral-outcome-evidence.md) | Accepted; Omnigrex 2.0 replacements noted in the record | 2026-10-13 |
 | [0021: Activate from the current Change Proposal](0021-activate-from-current-change-proposal.md) | Accepted | 2026-10-04 |
-| [0022: Track heads without resuming work](0022-track-heads-without-resuming-work.md) | Accepted | 2026-10-07 |
+| [0022: Track heads without resuming work](0022-track-heads-without-resuming-work.md) | Accepted; Omnigrex 2.0 replacements noted in the record | 2026-10-07 |
 | [0023: Expose scoped CI failure diagnostics with orchestrator-owned credentials](0023-scoped-ci-failure-diagnostics.md) | Proposed | 2026-10-06 |
 | [0024: Establish a clean supported release baseline](0024-establish-a-clean-supported-release-baseline.md) | Accepted | 2026-10-16 |
 | [0025: Require current Docker management ownership](0025-require-current-docker-management-ownership.md) | Accepted | 2026-10-17 |
 | [0026: Use an image-local Go module source for the development environment](0026-use-an-image-local-go-module-source.md) | Accepted | 2026-10-16 |
 | [0027: Use native guest scratch for development Go tests](0027-use-native-scratch-for-development-go-tests.md) | Accepted | 2026-10-16 |
 | [0028: Keep an empty domain parent for guest workloads and nested containers](0028-keep-a-domain-parent-for-nested-containers.md) | Accepted | 2026-10-16 |
-| [0029: Preserve historical PID budgets and size new Pi Participants for development](0029-preserve-historical-pid-budgets-and-size-new-participants.md) | Accepted | 2026-10-16 |
+| [0029: Preserve historical PID budgets and size new Pi Participants for development](0029-preserve-historical-pid-budgets-and-size-new-participants.md) | Accepted; Omnigrex 2.0 replacements noted in the record | 2026-10-16 |
 | [0030: Cache immutable registry documents for offline verification](0030-cache-immutable-registry-documents-for-offline-verification.md) | Accepted | 2026-10-18 |
 | [0031: Organize documentation around reader responsibilities](0031-organize-documentation-around-reader-responsibilities.md) | Accepted | 2026-10-18 |
 | [0032: Own ChatGPT subscription credentials in the orchestrator](0032-own-chatgpt-subscription-credentials-in-the-orchestrator.md) | Accepted | 2026-10-20 |
@@ -44,31 +44,31 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0034: Preserve Microsandbox failure evidence without changing cleanup policy](0034-microsandbox-diagnostics.md) | Accepted | 2026-10-20 |
 | [0036: Aggregate independent CI qualification behind the existing required check](0036-aggregate-parallel-ci-qualification.md) | Accepted | 2026-10-21 |
 | [0037: Reuse PostgreSQL test processes while isolating databases](0037-reuse-postgres-processes-with-isolated-test-databases.md) | Accepted | 2026-10-21 |
-| [0038: Derive publication read targets without rebinding Turn authority](0038-derive-publication-read-targets-from-the-turn-ledger.md) | Accepted | 2026-10-24 |
+| [0038: Derive publication read targets without rebinding Turn authority](0038-derive-publication-read-targets-from-the-turn-ledger.md) | Accepted; Omnigrex 2.0 replacements noted in the record | 2026-10-24 |
 | [0039: Project Pi events at the owned RPC subscription](0039-project-pi-control-events.md) | Accepted | 2026-10-25 |
 | [0040: Use native Pi compaction within the existing Turn lifecycle](0040-use-native-pi-compaction-within-turn-lifecycle.md) | Accepted | 2026-10-25 |
 | [0041: Separate Pi compaction and retry timestamps](0041-separate-pi-compaction-and-retry-timestamps.md) | Accepted | 2026-10-26 |
-| [0042: Associate publication at Turn settlement without granting readiness](0042-associate-publication-at-turn-settlement.md) | Accepted | 2026-10-26 |
+| [0042: Associate publication at Turn settlement without granting readiness](0042-associate-publication-at-turn-settlement.md) | Accepted; Omnigrex 2.0 replacements noted in the record | 2026-10-26 |
 | [0043: Coordinate Microsandbox payload and catalog upgrades](0043-coordinate-microsandbox-catalog-upgrades.md) | Accepted | 2026-10-25 |
 | [0044: Retain bounded provider-failure observations](0044-retain-bounded-provider-failure-observations.md) | Accepted | 2026-10-25 |
-| [0045: Enforce hidden per-Turn model-iteration ceilings](0045-enforce-hidden-per-turn-step-budgets.md) | Accepted | 2026-10-24 |
+| [0045: Enforce hidden per-Turn model-iteration ceilings](0045-enforce-hidden-per-turn-step-budgets.md) | Accepted; Omnigrex 2.0 replacements noted in the record | 2026-10-24 |
 | [0046: Classify telemetry failures without error prose](0046-classify-telemetry-failures-without-error-prose.md) | Accepted | 2026-10-28 |
 | [0047: Verify CI read provenance independently of review authority](0047-verify-ci-read-provenance.md) | Accepted | 2026-10-27 |
-| [0048: Retain Participant-local Human Handoff provenance](0048-retain-participant-handoff-provenance.md) | Accepted | 2026-10-27 |
+| [0048: Retain Participant-local Human Handoff provenance](0048-retain-participant-handoff-provenance.md) | Superseded by [0082](0082-keep-one-participant-per-workflow-and-agent-profile.md) | 2026-10-27 |
 | [0049: Gate Reviewer admission on CI completion](0049-gate-reviewer-admission-on-ci-completion.md) | Superseded by [0068](0068-qualify-review-admission-and-bound-ci-repair.md) | 2026-10-27 |
 | [0050: Deliver default-branch snapshots as additive Git data](0050-deliver-default-branch-snapshots-as-additive-git-data.md) | Accepted | 2026-10-27 |
 | [0051: Exclude execution cleanup without locking Turn leases](0051-exclude-execution-cleanup-without-locking-turn-leases.md) | Accepted | 2026-10-28 |
-| [0052: Carry current Human Handoff publication across tracking revisions](0052-carry-current-handoff-publication-across-tracking-revisions.md) | Accepted | 2026-10-28 |
+| [0052: Carry current Human Handoff publication across tracking revisions](0052-carry-current-handoff-publication-across-tracking-revisions.md) | Superseded by [0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) | 2026-10-28 |
 | [0053: Export live budget observations in the orchestrator](0053-export-live-budget-observations-in-the-orchestrator.md) | Accepted; budget handoff counter replaced by [0088](0088-observe-the-configurable-coordinator-by-attempt-state-and-human-handoff.md) | 2026-10-27 |
 | [0054: Designate manual pre-1.0 product releases](0054-manual-product-releases.md) | Accepted | 2026-10-30 |
-| [0055: Serialize Work Item clarification at Turn boundaries](0055-serialize-work-item-clarification-at-turn-boundaries.md) | Accepted | 2026-11-01 |
+| [0055: Serialize Work Item clarification at Turn boundaries](0055-serialize-work-item-clarification-at-turn-boundaries.md) | Accepted; Omnigrex 2.0 replacements noted in the record | 2026-11-01 |
 | [0056: Bound collaboration prompt projections without truncating history](0056-bound-collaboration-prompt-projections.md) | Accepted | 2026-11-01 |
 | [0057: Fence retrieval-only input on durable read coverage](0057-fence-retrieval-only-input-on-durable-read-coverage.md) | Accepted | 2026-11-01 |
-| [0058: Retain paired planning checkpoints in collaboration](0058-retain-paired-planning-checkpoints-in-collaboration.md) | Accepted | 2026-11-03 |
-| [0059: Return durable checkpoint non-publication as an expected result](0059-return-durable-checkpoint-nonpublication.md) | Accepted | 2026-11-04 |
+| [0058: Retain paired planning checkpoints in collaboration](0058-retain-paired-planning-checkpoints-in-collaboration.md) | Superseded by [0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) | 2026-11-03 |
+| [0059: Return durable checkpoint non-publication as an expected result](0059-return-durable-checkpoint-nonpublication.md) | Superseded by [0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) and [0076](0076-continue-waiting-activations-in-the-same-session.md) | 2026-11-04 |
 | [0060: Publish one Astro website with Starlight documentation](0060-publish-one-astro-website-with-starlight-documentation.md) | Accepted | 2026-11-05 |
 | [0061: Confine website publication to a server-owned root](0061-confine-website-publication-to-a-server-owned-root.md) | Accepted | 2026-11-05 |
-| [0062: Use permanent short references and explicit agent assessments](0062-use-short-conversation-references-and-explicit-assessments.md) | Accepted | 2026-11-06 |
+| [0062: Use permanent short references and explicit agent assessments](0062-use-short-conversation-references-and-explicit-assessments.md) | Accepted; Omnigrex 2.0 replacements noted in the record | 2026-11-06 |
 
 Records 0021-0023 retain the decisions independently numbered 0005-0007 on `main` while the Pi records were developed.
 Their original filename links remain available as pointers to the uniquely numbered canonical records.
@@ -80,13 +80,13 @@ Record 0053 retains the budget observation decision independently numbered 0046 
 
 - [0062: Sample mounted storage without fleet accounting](0062-sample-mounted-storage-without-fleet-accounting.md) - Accepted, 2026-11-06.
 
-- [0063: Observe live tools and temporary filesystems without accounting state](0063-observe-live-runtime-tools-and-temporary-filesystems.md) - Accepted, 2026-11-09.
+- [0063: Observe live tools and temporary filesystems without accounting state](0063-observe-live-runtime-tools-and-temporary-filesystems.md) - Accepted, 2026-11-09; Omnigrex 2.0 replacements noted in the record.
 
 - [0064: Select the production Pi bundle explicitly](0064-select-production-pi-bundle-explicitly.md) - Accepted, 2026-11-10.
 
 - [0065: Distinguish mutation admission from recovery evidence](0065-distinguish-mutation-admission-from-recovery-evidence.md) - Accepted, 2026-11-11.
 
-- [0066: Return definite resolution rejection as an expected result](0066-return-definite-resolution-rejections.md) - Accepted, 2026-11-10.
+- [0066: Return definite resolution rejection as an expected result](0066-return-definite-resolution-rejections.md) - Accepted, 2026-11-10; Omnigrex 2.0 replacements noted in the record.
 
 ## Existing architectural decisions
 
@@ -94,9 +94,9 @@ ADR identifiers remain stable; the links below locate their authoritative curren
 New decisions use this log.
 Do not copy an existing ADR into a second record.
 
-- [ADR 0001: Separate visible Workflow and execution state](../adr/0001-separate-visible-workflow-and-execution-state.md)
+- [ADR 0001: Separate visible Workflow and execution state](../adr/0001-separate-visible-workflow-and-execution-state.md) - Omnigrex 2.0 note on Stage Assignments.
 - [ADR 0002: Runtime protocol boundary](../plans/runtime-history/adr-0002.md) - Superseded by [decision 0006](0006-use-pi-through-an-agent-specific-adapter.md).
-- [ADR 0003: Orchestrator owns session control](../adr/0003-orchestrator-owns-session-control.md)
+- [ADR 0003: Orchestrator owns session control](../adr/0003-orchestrator-owns-session-control.md) - Omnigrex 2.0 note on Stage Assignments and the human-control owner.
 - [ADR 0004: Mediate agent capabilities through MCP](../adr/0004-mediate-agent-capabilities-through-mcp.md)
 - [ADR 0005: Use separate Developer and Reviewer GitHub Apps](../adr/0005-use-separate-developer-and-reviewer-github-apps.md)
 - [ADR 0006: Control Docker directly from the orchestrator](../adr/0006-control-docker-directly-from-the-orchestrator.md) - Superseded by [decision 0005](0005-separate-execution-backends-from-coordination.md).
@@ -104,28 +104,28 @@ Do not copy an existing ADR into a second record.
 - [ADR 0008: Separate Stage Assignments from Agent Participants](../adr/0008-separate-stage-assignments-from-agent-participants.md) - Stage Assignment and Assignment Generation parts superseded by [decision 0082](0082-keep-one-participant-per-workflow-and-agent-profile.md).
 - [ADR 0009: Select GitHub App credentials by operation](../adr/0009-select-github-app-credentials-by-operation.md)
 - [ADR 0010: Use one provider credential bundle before proxy mediation](../plans/runtime-history/adr-0010.md) - Superseded by [decision 0007](0007-supply-provider-api-keys-through-disposable-files.md).
-- [ADR 0011: Discover repository Agent Profiles and select separately](../adr/0011-discover-repository-agent-profiles-and-select-separately.md) - Singleton selector superseded by [decision 0081](0081-bind-agent-stages-to-named-agent-profiles.md); Turn provenance amended by [decision 0090](0090-record-the-agent-profile-content-hash-per-turn.md).
+- [ADR 0011: Discover repository Agent Profiles and select separately](../adr/0011-discover-repository-agent-profiles-and-select-separately.md) - Singleton selector superseded by [decision 0081](0081-bind-agent-stages-to-named-agent-profiles.md); Turn provenance amended by [decision 0090](0090-record-the-agent-profile-content-hash-per-turn.md); a Profile whose Role no Stage references no longer fails discovery.
 - [ADR 0012: Load repository skills from the current checkout](../adr/0012-load-repository-skills-from-the-current-checkout.md)
 
-- [0067: Admit exact-plan implementation at the first Developer Turn](0067-admit-exact-plan-implementation-at-the-first-developer-turn.md) - Accepted, 2026-11-14.
+- [0067: Admit exact-plan implementation at the first Developer Turn](0067-admit-exact-plan-implementation-at-the-first-developer-turn.md) - Superseded by [0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md), 2026-11-14.
 
-- [0068: Qualify Reviewer admission and bound CI repair](0068-qualify-review-admission-and-bound-ci-repair.md) - Accepted, 2026-11-15.
+- [0068: Qualify Reviewer admission and bound CI repair](0068-qualify-review-admission-and-bound-ci-repair.md) - Accepted, 2026-11-15; Omnigrex 2.0 replacements noted in the record.
 
-- [0069: Project human-input waiting independently of Stage](0069-project-human-input-waiting-independently.md) - Accepted, 2026-11-19.
+- [0069: Project human-input waiting independently of Stage](0069-project-human-input-waiting-independently.md) - Accepted, 2026-11-19; Omnigrex 2.0 replacements noted in the record.
 
-- [0070: Distinguish handled request rejection from terminal intent](0070-distinguish-handled-request-rejection-from-terminal-intent.md) - Accepted, 2026-11-19.
+- [0070: Distinguish handled request rejection from terminal intent](0070-distinguish-handled-request-rejection-from-terminal-intent.md) - Accepted, 2026-11-19; Omnigrex 2.0 replacements noted in the record.
 
-- [0071: Separate Human Handoff communication from authority](0071-separate-handoff-communication-from-authority.md) - Accepted, 2026-11-27.
+- [0071: Separate Human Handoff communication from authority](0071-separate-handoff-communication-from-authority.md) - Accepted, 2026-11-27; Omnigrex 2.0 replacements noted in the record.
 
 - [0072: Exclude host storage writers through their physical lifetime](0072-exclude-host-storage-writers-through-physical-lifetime.md) - Accepted, 2026-11-27.
 
 - [0073: Fail closed when native image reclamation cannot be qualified](0073-fail-closed-native-image-maintenance.md) - Accepted, 2026-11-27.
 
-- [0074: Publish live Agent Turn results for a registered result consumer](0074-publish-live-turn-results-for-a-registered-consumer.md) - Accepted, 2026-12-06.
+- [0074: Publish live Agent Turn results for a registered result consumer](0074-publish-live-turn-results-for-a-registered-consumer.md) - Accepted, 2026-12-06; Omnigrex 2.0 replacements noted in the record.
 
-- [0075: Deliver every Turn result through one consumption path, refuse busy Sessions, and drain cancelled Turns](0075-deliver-every-turn-result-through-one-consumption-path.md) - Accepted, 2026-12-06.
+- [0075: Deliver every Turn result through one consumption path, refuse busy Sessions, and drain cancelled Turns](0075-deliver-every-turn-result-through-one-consumption-path.md) - Accepted, 2026-12-06; Omnigrex 2.0 replacements noted in the record.
 
-- [0076: Continue a waiting activation in the same Session, fenced by pending input](0076-continue-waiting-activations-in-the-same-session.md) - Accepted, 2026-12-09.
+- [0076: Continue a waiting activation in the same Session, fenced by pending input](0076-continue-waiting-activations-in-the-same-session.md) - Accepted, 2026-12-09; with 0084, supersedes 0059.
 
 - [0077: End Work Items on Issue close and retry infrastructure failures within a deployment limit](0077-end-work-items-on-issue-close-and-retry-infrastructure-failures.md) - Accepted, 2026-12-09.
 
@@ -137,11 +137,11 @@ Do not copy an existing ADR into a second record.
 
 - [0081: Bind agent Stages to named Agent Profiles](0081-bind-agent-stages-to-named-agent-profiles.md) - Accepted, 2026-12-10.
 
-- [0082: Keep one Agent Participant per Workflow and Agent Profile](0082-keep-one-participant-per-workflow-and-agent-profile.md) - Accepted, 2026-12-10.
+- [0082: Keep one Agent Participant per Workflow and Agent Profile](0082-keep-one-participant-per-workflow-and-agent-profile.md) - Accepted, 2026-12-10; supersedes 0048.
 
 - [0083: Own Workflow states in the coordinator and project them on GitHub](0083-own-workflow-states-and-project-them-on-github.md) - Accepted, 2026-12-10; settings-file part superseded by [0089](0089-declare-state-indicators-in-the-workflow-definition.md).
 
-- [0084: Cut over to the configurable coordinator by fresh installation on a clean baseline](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) - Accepted, 2026-12-10.
+- [0084: Cut over to the configurable coordinator by fresh installation on a clean baseline](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) - Accepted, 2026-12-10; supersedes 0052, 0058, 0059, and 0067.
 
 - [0085: Reactivate from named finished states and restart dormant Work Items with any reactivating trigger](0085-reactivate-from-named-states-and-restart-dormant-work-items.md) - Accepted, 2026-12-10.
 

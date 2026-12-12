@@ -36,3 +36,12 @@ Design acceptance is not deployment or qualification evidence; delivery and obse
 - [Decision 0022](0022-track-heads-without-resuming-work.md).
 - [ADR 0001](../adr/0001-separate-visible-workflow-and-execution-state.md), [ADR 0003](../adr/0003-orchestrator-owns-session-control.md), and [ADR 0004](../adr/0004-mediate-agent-capabilities-through-mcp.md).
 - [Operator upgrade precondition](../operators/upgrades.md#publication-association-upgrade-precondition).
+
+## Omnigrex 2.0
+Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
+Omnigrex 2.0 keeps the rule of this decision: a Change Proposal opened in a Turn that blocks, fails, or is interrupted stays the Work Item's Change Proposal as tracking metadata, never as readiness or permission to resume work.
+It replaces the mechanism.
+Instead of deriving the association in the reducer inside the fenced settlement transaction, Omnigrex associates the Change Proposal when it accepts a `change_proposal_published` declaration, whose evidence [decision 0080](0080-declare-stage-outcomes-with-verified-evidence.md) verifies (plan Q20).
+Without that declaration, the current Change Proposal is the one open Pull Request that the Developer App opened with the Work Item's marker from the Work Item's branch, as the 2.0 section of [decision 0021](0021-activate-from-current-change-proposal.md) states: a resume adopts it as the association, and an action on the Change Proposal acts on it.
+Terminal-corroboration settlement no longer exists: it was removed with the legacy coordinator ([decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md)), and [decision 0080](0080-declare-stage-outcomes-with-verified-evidence.md) replaces it in substance by verifying each declaration's evidence when Omnigrex accepts it.
+The upgrade precondition and the handling of pre-change publication evidence no longer apply, because Omnigrex 2.0 is a fresh installation ([decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md)).
