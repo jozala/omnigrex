@@ -1045,6 +1045,9 @@ CREATE TABLE public.coordinator_activations (
     -- The provider's opaque record of what the human trigger occurrence supplies to the Stage's inputs, such as
     -- the text after a command's line, stored byte for byte as the provider wrote it, NULL for none (phase-two V9, Q17).
     trigger_input bytea,
+    -- The human trigger occurrence that requested the activation was made on the Work Item's Change Proposal
+    -- instead of its subject, so its consumption acts there (phase-two V10, Q16).
+    on_change_proposal boolean DEFAULT false NOT NULL,
     -- The evaluation state of a github_checks activation, which runs no Turn (phase-two V4, Q10): the
     -- head it evaluates, when that evaluation started, its kept deadline, its next poll, and the claim of
     -- a poll in progress, NULL when none is set; such an activation never settles. The provider's opaque evaluation state,
@@ -1066,6 +1069,7 @@ CREATE TABLE public.coordinator_activations (
     CONSTRAINT coordinator_activations_identity_check CHECK (((id <> ''::text) AND (stage <> ''::text) AND (trigger <> ''::text))),
     CONSTRAINT coordinator_activations_state_check CHECK ((state = ANY (ARRAY['PENDING'::text, 'ACTIVE'::text, 'ENDED'::text]))),
     CONSTRAINT coordinator_activations_declaration_check CHECK ((((outcome IS NULL) AND (outcome_head IS NULL) AND (outcome_summary IS NULL) AND (outcome_summary_redacted IS NULL) AND (outcome_operation IS NULL)) OR ((outcome <> ''::text) AND (outcome_summary <> ''::text) AND (outcome_operation <> ''::text)))),
+    CONSTRAINT coordinator_activations_on_change_proposal_check CHECK (((NOT on_change_proposal) OR (occurrence IS NOT NULL))),
     CONSTRAINT coordinator_activations_stopping_check CHECK (((NOT stopping) OR ((state = 'ENDED'::text) AND (capabilities IS NOT NULL)))),
     CONSTRAINT coordinator_activations_dropped_check CHECK (((dropped IS NULL) OR ((dropped = ANY (ARRAY['SUPERSEDED'::text, 'STALE_REVISION'::text])) AND (state = 'ENDED'::text) AND (capabilities IS NULL) AND (outcome IS NULL) AND (NOT settling)))),
     CONSTRAINT coordinator_activations_grant_check CHECK (((capabilities IS NOT NULL) OR ((evidence_state IS NULL) AND (head IS NULL) AND (head_request IS NULL)))),
@@ -1181,6 +1185,11 @@ CREATE TABLE public.coordinator_effects (
     include_agent_output boolean DEFAULT false NOT NULL,
     include_handoff_cause boolean DEFAULT false NOT NULL,
     unredacted boolean DEFAULT false NOT NULL,
+    -- The target of an action on the Work Item's Change Proposal instead of its subject (phase-two V10, plan
+    -- section 3.8): the provider's opaque reference of the Change Proposal, resolved when the action was queued,
+    -- or NULL when the Work Item had none, which skipped the action.
+    on_change_proposal boolean DEFAULT false NOT NULL,
+    change_proposal jsonb,
     CONSTRAINT coordinator_effects_pkey PRIMARY KEY (work_item_id, "position"),
     CONSTRAINT coordinator_effects_id_key UNIQUE (work_item_id, id),
     CONSTRAINT coordinator_effects_attempt_fkey FOREIGN KEY (work_item_id, attempt_number) REFERENCES public.coordinator_attempts(work_item_id, number),
@@ -1189,6 +1198,7 @@ CREATE TABLE public.coordinator_effects (
     CONSTRAINT coordinator_effects_identity_check CHECK (((id <> ''::text) AND (kind <> ''::text))),
     CONSTRAINT coordinator_effects_state_check CHECK ((state = ANY (ARRAY['PENDING'::text, 'DONE'::text, 'FAILED'::text, 'SKIPPED'::text]))),
     CONSTRAINT coordinator_effects_tries_check CHECK ((tries >= 0)),
+    CONSTRAINT coordinator_effects_change_proposal_check CHECK ((((change_proposal IS NULL) OR (on_change_proposal AND (jsonb_typeof(change_proposal) = 'object'::text))) AND ((NOT on_change_proposal) OR (change_proposal IS NOT NULL) OR (state = 'SKIPPED'::text)))),
     CONSTRAINT coordinator_effects_finished_check CHECK (((state = ANY (ARRAY['DONE'::text, 'FAILED'::text])) = (finished_at IS NOT NULL)))
 );
 

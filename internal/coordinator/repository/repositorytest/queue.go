@@ -53,6 +53,9 @@ func RunActivationQueue(t *testing.T, open Open) {
 		if len(activations) != 3 || activations[1].ID != "activation-fix" || activations[2].ID != "activation-notes" {
 			t.Fatalf("Get() activations = %+v, want the active one, then the queue in order", activations)
 		}
+		if activations[1].OnChangeProposal || !activations[2].OnChangeProposal {
+			t.Errorf("Get() targets = (%t, %t), want the command's on the Change Proposal only", activations[1].OnChangeProposal, activations[2].OnChangeProposal)
+		}
 		if activations[1].Revision != queuedRevision || activations[2].Revision != "" {
 			t.Errorf("Get() revisions = (%q, %q), want (%s, none)", activations[1].Revision, activations[2].Revision, queuedRevision)
 		}
@@ -115,6 +118,9 @@ func RunActivationQueue(t *testing.T, open Open) {
 		{"ARemovedRevision", queuedActivations, func(item *repository.WorkItem) {
 			item.Attempts[0].Activations[1].Revision = ""
 		}},
+		{"AChangedTarget", queuedActivations, func(item *repository.WorkItem) {
+			item.Attempts[0].Activations[2].OnChangeProposal = false
+		}},
 	} {
 		t.Run("SaveRejects"+tc.name, func(t *testing.T) {
 			repositories := open(t)
@@ -153,13 +159,15 @@ func RunActivationQueue(t *testing.T, open Open) {
 // queuedActivations stores Attempt 1, active, with its active development activation
 // and two queued activations behind it: activation-fix of Stage review_fix,
 // requested by a review at queuedRevision, and activation-notes of Stage
-// notes, requested by a command that carries no revision.
+// notes, requested by a command on the Change Proposal that carries no
+// revision (phase-two V10).
 func queuedActivations(repositories repository.Repositories, t *testing.T, item repository.WorkItem) repository.WorkItem {
 	item = activeAttempt(repositories, t, item)
 	fix := activation("activation-fix", "activation-fix", repository.ActivationPending)
 	fix.Stage, fix.Trigger, fix.Revision = "review_fix", "github_pull_request_review:changes_requested", queuedRevision
 	notes := activation("activation-notes", "activation-notes", repository.ActivationPending)
 	notes.Stage, notes.Trigger = "notes", "github_command:release-notes"
+	notes.Occurrence, notes.OnChangeProposal = "delivery-notes", true
 	item.Attempts[0].Activations = append(item.Attempts[0].Activations, fix, notes)
 	return saved(t, repositories, item)
 }

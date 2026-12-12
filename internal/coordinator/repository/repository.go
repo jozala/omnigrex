@@ -383,6 +383,12 @@ type Activation struct {
 	// request, stored byte for byte, and never changes; the core never
 	// interprets it.
 	TriggerInput json.RawMessage
+	// OnChangeProposal records that the human trigger occurrence that
+	// requested the activation was made on the Work Item's Change Proposal
+	// instead of its subject (Q16), such as a label added to it, so its
+	// consumption acts there. It is recorded with the request and never
+	// changes.
+	OnChangeProposal bool
 }
 
 // ChecksEvaluation is the state of a github_checks activation (Q10): the
@@ -584,6 +590,15 @@ type Effect struct {
 	FinishedAt    time.Time
 	// The options of the action, never changed once queued.
 	IncludeAgentOutput, IncludeHandoffCause, Unredacted bool
+	// OnChangeProposal marks an action on the Work Item's current Change
+	// Proposal instead of its subject (plan section 3.8), and
+	// ChangeProposal is the provider's opaque reference of that Change
+	// Proposal, resolved when the action was queued, so every try acts on
+	// the same one. An action queued while the Work Item had none has no
+	// reference and is SKIPPED at once, never run, retried, or escalated.
+	// Neither changes once queued.
+	OnChangeProposal bool
+	ChangeProposal   json.RawMessage
 }
 
 // Projection is the Work Item's projection job (Q19). It projects the state
@@ -945,6 +960,9 @@ func (item WorkItem) Clone() WorkItem {
 		item.Waits[index].Answers = slices.Clone(item.Waits[index].Answers)
 	}
 	item.Effects = slices.Clone(item.Effects)
+	for index := range item.Effects {
+		item.Effects[index].ChangeProposal = bytes.Clone(item.Effects[index].ChangeProposal)
+	}
 	item.Attempts = slices.Clone(item.Attempts)
 	for index := range item.Attempts {
 		attempt := &item.Attempts[index]
@@ -1144,6 +1162,9 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 			if activation.TriggerInput != nil && !json.Valid(activation.TriggerInput) {
 				return invalid("an activation's trigger input is JSON")
 			}
+			if activation.OnChangeProposal && activation.Occurrence == "" {
+				return invalid("only an activation that a trigger occurrence requested was requested on the Change Proposal")
+			}
 			if activation.Capabilities == nil && (activation.EvidenceState != nil || activation.Head != "" || activation.HeadRequest != "") {
 				return invalid("an activation records its evidence state and head with its Turn grant")
 			}
@@ -1205,8 +1226,9 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 	for index, previous := range before.Activations {
 		current := after.Activations[index]
 		if current.ID != previous.ID || current.Stage != previous.Stage || current.Trigger != previous.Trigger ||
-			current.Revision != previous.Revision || current.Occurrence != previous.Occurrence || !sameState(current.TriggerInput, previous.TriggerInput) {
-			return invalid("an activation's identity, revision, trigger occurrence, and trigger input never change")
+			current.Revision != previous.Revision || current.Occurrence != previous.Occurrence || !sameState(current.TriggerInput, previous.TriggerInput) ||
+			current.OnChangeProposal != previous.OnChangeProposal {
+			return invalid("an activation's identity, revision, trigger occurrence, trigger input, and its target never change")
 		}
 		// An activation moves off a Participant that retired before any
 		// of its Turns was submitted (V5 r1 D7), and on no other change.
@@ -1272,7 +1294,7 @@ func sameActivation(left, right Activation) bool {
 		sameState(left.EvidenceState, right.EvidenceState) &&
 		sameChecks(left.Checks, right.Checks) && left.Settling == right.Settling && left.Revision == right.Revision && left.Head == right.Head &&
 		left.HeadRequest == right.HeadRequest && left.Occurrence == right.Occurrence && left.Dropped == right.Dropped &&
-		sameState(left.TriggerInput, right.TriggerInput)
+		sameState(left.TriggerInput, right.TriggerInput) && left.OnChangeProposal == right.OnChangeProposal
 }
 
 // sameState reports whether two opaque provider states are equal, byte for
@@ -1470,8 +1492,10 @@ func validateWaits(stored *WorkItem, next WorkItem) error {
 // validateEffects checks the effect queue: unique IDs, known states, strict
 // order, so no effect ends after one that is PENDING or blocks the queue
 // (Blocking), the effects SKIPPED only right after the FAILED effect of a
-// Human Handoff or in an Attempt that the closure of its Issue cancelled,
-// and append-only effects of which an ended one never changes. Stops keep
+// Human Handoff, in an Attempt that the closure of its Issue cancelled, or
+// as an action on a Change Proposal that the Work Item did not have when it
+// was queued, every other action on the Change Proposal with its
+// reference, and append-only effects of which an ended one never changes. Stops keep
 // the order of their own lane and are never SKIPPED (Effect).
 func validateEffects(stored *WorkItem, next WorkItem) error {
 	ids := map[string]bool{}
@@ -1486,6 +1510,12 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 		if effect.Attempt < 1 || effect.Attempt > len(next.Attempts) || effect.Tries < 0 ||
 			!slices.ContainsFunc(next.Attempts[effect.Attempt-1].Activations, func(activation Activation) bool { return activation.ID == effect.Activation }) {
 			return invalid("an effect names an activation of an Attempt of the Work Item")
+		}
+		if len(effect.ChangeProposal) != 0 && (!effect.OnChangeProposal || !json.Valid(effect.ChangeProposal)) {
+			return invalid("only an action on the Change Proposal names one, in JSON")
+		}
+		if effect.OnChangeProposal && len(effect.ChangeProposal) == 0 && effect.State != EffectSkipped {
+			return invalid("an action on the Change Proposal names the one it acts on, or is SKIPPED")
 		}
 		if effect.Kind == EffectKindStopTurn {
 			// The stop lane keeps its own order, and no stop is skipped.
@@ -1503,8 +1533,8 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 		}
 		switch effect.State {
 		case EffectSkipped:
-			if !skippable && next.Attempts[effect.Attempt-1].State != AttemptCancelled {
-				return invalid("only the effects right after the FAILED effect of a Human Handoff, or of a cancelled Attempt, are skipped")
+			if !skippable && next.Attempts[effect.Attempt-1].State != AttemptCancelled && (!effect.OnChangeProposal || len(effect.ChangeProposal) != 0) {
+				return invalid("only the effects right after the FAILED effect of a Human Handoff, of a cancelled Attempt, or on a missing Change Proposal are skipped")
 			}
 		case EffectDone, EffectFailed:
 			if open {
@@ -1526,7 +1556,7 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 	for index, before := range stored.Effects {
 		after := next.Effects[index]
 		if after.ID != before.ID || after.Attempt != before.Attempt || after.Activation != before.Activation || after.Kind != before.Kind || after.Value != before.Value ||
-			after.IgnoreFailure != before.IgnoreFailure || effectOptions(after) != effectOptions(before) {
+			after.IgnoreFailure != before.IgnoreFailure || effectOptions(after) != effectOptions(before) || !sameTarget(after, before) {
 			return invalid("an effect's identity and order never change")
 		}
 		if before.State != EffectPending && !sameEffect(after, before) {
@@ -1555,9 +1585,14 @@ func validateProjection(stored *WorkItem, next WorkItem) error {
 
 func sameEffect(left, right Effect) bool {
 	return left.ID == right.ID && left.Attempt == right.Attempt && left.Activation == right.Activation && left.Kind == right.Kind &&
-		left.Value == right.Value && left.IgnoreFailure == right.IgnoreFailure && effectOptions(left) == effectOptions(right) &&
+		left.Value == right.Value && left.IgnoreFailure == right.IgnoreFailure && effectOptions(left) == effectOptions(right) && sameTarget(left, right) &&
 		left.State == right.State && left.Tries == right.Tries && left.NotBefore.Equal(right.NotBefore) &&
 		left.ClaimedUntil.Equal(right.ClaimedUntil) && left.LastError == right.LastError && left.FinishedAt.Equal(right.FinishedAt)
+}
+
+// sameTarget reports whether two effects act on the same target.
+func sameTarget(left, right Effect) bool {
+	return left.OnChangeProposal == right.OnChangeProposal && sameState(left.ChangeProposal, right.ChangeProposal)
 }
 
 // effectOptions returns the action options of an effect.

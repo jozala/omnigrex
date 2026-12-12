@@ -402,11 +402,11 @@ INSERT INTO coordinator_activations (
     outcome, outcome_head, outcome_summary, outcome_operation, capabilities, evidence_state, settling,
     revision, head, head_request, stopping, occurrence, dropped,
     checks_head, checks_started, checks_deadline, checks_next_poll, checks_claimed_until, checks_state,
-    outcome_summary_redacted, trigger_input
+    outcome_summary_redacted, trigger_input, on_change_proposal
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16,
         NULLIF($17, ''), NULLIF($18, ''), NULLIF($19, ''), $20, NULLIF($21, ''), NULLIF($22, ''),
-        NULLIF($23, ''), $24, $25, $26, $27, $28, NULLIF($29, ''), $30)
+        NULLIF($23, ''), $24, $25, $26, $27, $28, NULLIF($29, ''), $30, $31)
 ON CONFLICT (work_item_id, attempt_number, "position") DO UPDATE SET
     state = EXCLUDED.state, participant_id = EXCLUDED.participant_id, turn_request_id = EXCLUDED.turn_request_id, outcome = EXCLUDED.outcome, outcome_head = EXCLUDED.outcome_head,
     outcome_summary = EXCLUDED.outcome_summary, outcome_summary_redacted = EXCLUDED.outcome_summary_redacted, outcome_operation = EXCLUDED.outcome_operation,
@@ -433,7 +433,7 @@ WHERE (coordinator_activations.state, coordinator_activations.participant_id, co
 				activation.Settling, activation.Revision, activation.Head, activation.HeadRequest, activation.Stopping, activation.Occurrence, string(activation.Dropped),
 				checks.Head, optionalTime(checks.Started), optionalTime(checks.Deadline),
 				optionalTime(checks.NextPoll), optionalTime(checks.ClaimedUntil), []byte(checks.State), activation.RedactedOutcomeSummary,
-				[]byte(activation.TriggerInput)); err != nil {
+				[]byte(activation.TriggerInput), activation.OnChangeProposal); err != nil {
 				return fmt.Errorf("store activation %s of Work Item %s: %w", activation.ID, next.ID, err)
 			}
 		}
@@ -485,15 +485,16 @@ ON CONFLICT (work_item_id, "position") DO UPDATE SET
 		if _, err := tx.Exec(ctx, `
 INSERT INTO coordinator_effects (
     work_item_id, "position", id, attempt_number, activation_id, kind, value, state, tries, not_before, claimed_until, last_error, finished_at,
-    ignore_failure, include_agent_output, include_handoff_cause, unredacted
+    ignore_failure, include_agent_output, include_handoff_cause, unredacted, on_change_proposal, change_proposal
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13, $14, $15, $16, $17)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13, $14, $15, $16, $17, $18, $19)
 ON CONFLICT (work_item_id, "position") DO UPDATE SET
     state = EXCLUDED.state, tries = EXCLUDED.tries, not_before = EXCLUDED.not_before, claimed_until = EXCLUDED.claimed_until,
     last_error = EXCLUDED.last_error, finished_at = EXCLUDED.finished_at`,
 			next.ID, position, effect.ID, effect.Attempt, effect.Activation, effect.Kind, effect.Value, string(effect.State), effect.Tries,
 			optionalTime(effect.NotBefore), optionalTime(effect.ClaimedUntil), effect.LastError, optionalTime(effect.FinishedAt),
-			effect.IgnoreFailure, effect.IncludeAgentOutput, effect.IncludeHandoffCause, effect.Unredacted); err != nil {
+			effect.IgnoreFailure, effect.IncludeAgentOutput, effect.IncludeHandoffCause, effect.Unredacted,
+			effect.OnChangeProposal, optionalJSON(effect.ChangeProposal)); err != nil {
 			return fmt.Errorf("store effect %s of Work Item %s: %w", effect.ID, next.ID, err)
 		}
 	}
@@ -582,7 +583,7 @@ SELECT attempt_number, id, stage, trigger, state, COALESCE(participant_id, ''), 
        capabilities, evidence_state, settling,
        COALESCE(revision, ''), COALESCE(head, ''), COALESCE(head_request, ''), stopping, COALESCE(occurrence, ''), COALESCE(dropped, ''),
        checks_head, checks_started, checks_deadline, checks_next_poll, checks_claimed_until, checks_state,
-       COALESCE(outcome_summary_redacted, ''), trigger_input
+       COALESCE(outcome_summary_redacted, ''), trigger_input, on_change_proposal
 FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "position"`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
@@ -598,7 +599,8 @@ FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "p
 			&activation.TurnRequestID, &activation.Outcome, &activation.OutcomeHead, &activation.OutcomeSummary, &activation.OutcomeOperation,
 			&activation.Capabilities, &evidenceState, &activation.Settling,
 			&activation.Revision, &activation.Head, &activation.HeadRequest, &activation.Stopping, &activation.Occurrence, &activation.Dropped,
-			&checksHead, &started, &deadline, &nextPoll, &claimedUntil, &checksState, &activation.RedactedOutcomeSummary, &triggerInput); err != nil {
+			&checksHead, &started, &deadline, &nextPoll, &claimedUntil, &checksState, &activation.RedactedOutcomeSummary, &triggerInput,
+			&activation.OnChangeProposal); err != nil {
 			return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
 		}
 		activation.EvidenceState = evidenceState
@@ -708,7 +710,7 @@ FROM coordinator_waits WHERE work_item_id = $1 ORDER BY "position"`, id)
 func loadEffectsTx(ctx context.Context, tx pgx.Tx, id string) ([]repository.Effect, error) {
 	rows, err := tx.Query(ctx, `
 SELECT id, attempt_number, activation_id, kind, value, state, tries, not_before, claimed_until, COALESCE(last_error, ''), finished_at, ignore_failure,
-       include_agent_output, include_handoff_cause, unredacted
+       include_agent_output, include_handoff_cause, unredacted, on_change_proposal, change_proposal
 FROM coordinator_effects WHERE work_item_id = $1 ORDER BY "position"`, id)
 	if err != nil {
 		return nil, fmt.Errorf("read the effects of Work Item %s: %w", id, err)
@@ -716,9 +718,13 @@ FROM coordinator_effects WHERE work_item_id = $1 ORDER BY "position"`, id)
 	effects, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (repository.Effect, error) {
 		var effect repository.Effect
 		var notBefore, claimedUntil, finishedAt *time.Time
+		var changeProposal []byte
 		err := row.Scan(&effect.ID, &effect.Attempt, &effect.Activation, &effect.Kind, &effect.Value, &effect.State, &effect.Tries,
 			&notBefore, &claimedUntil, &effect.LastError, &finishedAt, &effect.IgnoreFailure,
-			&effect.IncludeAgentOutput, &effect.IncludeHandoffCause, &effect.Unredacted)
+			&effect.IncludeAgentOutput, &effect.IncludeHandoffCause, &effect.Unredacted, &effect.OnChangeProposal, &changeProposal)
+		if changeProposal != nil {
+			effect.ChangeProposal = json.RawMessage(changeProposal)
+		}
 		effect.NotBefore, effect.ClaimedUntil, effect.FinishedAt = timeOrZero(notBefore), timeOrZero(claimedUntil), timeOrZero(finishedAt)
 		return effect, err
 	})

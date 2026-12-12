@@ -57,6 +57,10 @@ func runEventsAndEffects(t *testing.T, binding Binding) {
 		got.Effects[1].Tries, got.Effects[1].LastError = 3, "a later failure"
 		got.Effects[1].NotBefore, got.Effects[1].ClaimedUntil = effectsEpoch.Add(4*time.Minute), time.Time{}
 		got.Effects = append(got.Effects, effect("effect-3", "github_comment", "Done.", repository.EffectPending))
+		// An action on the Change Proposal records the one it acts on, or,
+		// queued without one, is SKIPPED at once (phase-two V10).
+		got.Effects = append(got.Effects, onChangeProposal("effect-4", repository.EffectPending, changeProposalReference),
+			onChangeProposal("effect-5", repository.EffectSkipped, nil))
 		saved, err := repositories.WorkItems.Save(t.Context(), got)
 		if err != nil {
 			t.Fatalf("Save() of appended events and effects error = %v", err)
@@ -200,6 +204,23 @@ func runEventAndEffectInvariants(t *testing.T, binding Binding) {
 			added.Attempt = 2
 			item.Effects = append(item.Effects, added)
 		}},
+		// An action on the Change Proposal names the one it acts on, or
+		// is SKIPPED, and its target never changes (phase-two V10).
+		{"ChangeProposalActionNamesItsChangeProposal", withEventsAndEffects, func(item *repository.WorkItem) {
+			item.Effects = append(item.Effects, onChangeProposal("effect-3", repository.EffectPending, nil))
+		}},
+		{"OnlyAChangeProposalActionNamesOne", withEventsAndEffects, func(item *repository.WorkItem) {
+			added := effect("effect-3", "github_comment", "Done.", repository.EffectPending)
+			added.ChangeProposal = changeProposalReference
+			item.Effects = append(item.Effects, added)
+		}},
+		{"ChangeProposalActionNamesItsChangeProposalInJSON", withEventsAndEffects, func(item *repository.WorkItem) {
+			item.Effects = append(item.Effects, onChangeProposal("effect-3", repository.EffectPending, json.RawMessage(`{"number":`)))
+		}},
+		{"SkippedChangeProposalActionHadNoChangeProposal", withEventsAndEffects, func(item *repository.WorkItem) {
+			item.Effects = append(item.Effects, onChangeProposal("effect-3", repository.EffectSkipped, changeProposalReference))
+		}},
+		{"EffectTargetIsImmutable", withEventsAndEffects, func(item *repository.WorkItem) { item.Effects[1].OnChangeProposal = true }},
 		{"EffectTriesAreNotNegative", withEventsAndEffects, func(item *repository.WorkItem) {
 			added := effect("effect-3", "github_comment", "Done.", repository.EffectPending)
 			added.Tries = -1
@@ -340,6 +361,16 @@ func effect(id, kind, value string, state repository.EffectState) repository.Eff
 	return repository.Effect{ID: id, Attempt: 1, Activation: "activation-1", Kind: kind, Value: value, State: state}
 }
 
+// changeProposalReference is a provider's opaque Change Proposal reference.
+var changeProposalReference = json.RawMessage(`{"integration":"test","number":2}`)
+
+// onChangeProposal is a label action on the Change Proposal of reference.
+func onChangeProposal(id string, state repository.EffectState, reference json.RawMessage) repository.Effect {
+	added := effect(id, "github_label_add", "work:ready", state)
+	added.OnChangeProposal, added.ChangeProposal = true, reference
+	return added
+}
+
 // withEventsAndEffects stores Attempt 1 with its active development
 // activation and the review activation it activated, two events, the second
 // of which created the review activation, and two effects: one DONE and one
@@ -384,6 +415,9 @@ func cloneAggregate(item repository.WorkItem) repository.WorkItem {
 		clone.Events[index].Payload = slices.Clone(clone.Events[index].Payload)
 	}
 	clone.Effects = slices.Clone(item.Effects)
+	for index := range clone.Effects {
+		clone.Effects[index].ChangeProposal = slices.Clone(clone.Effects[index].ChangeProposal)
+	}
 	return clone
 }
 
@@ -419,9 +453,13 @@ func wantEventsAndEffects(t *testing.T, what string, got, want repository.WorkIt
 				break
 			}
 		}
+		if !sameJSONValue(gotEffect.ChangeProposal, wantEffect.ChangeProposal) {
+			t.Errorf("%s: Effects[%d] Change Proposal = %s, want %s", what, index, gotEffect.ChangeProposal, wantEffect.ChangeProposal)
+		}
 		gotEffect.NotBefore, gotEffect.ClaimedUntil, gotEffect.FinishedAt = time.Time{}, time.Time{}, time.Time{}
 		wantEffect.NotBefore, wantEffect.ClaimedUntil, wantEffect.FinishedAt = time.Time{}, time.Time{}, time.Time{}
-		if gotEffect != wantEffect {
+		gotEffect.ChangeProposal, wantEffect.ChangeProposal = nil, nil
+		if !reflect.DeepEqual(gotEffect, wantEffect) {
 			t.Errorf("%s: Effects[%d] = %+v, want %+v", what, index, gotEffect, wantEffect)
 		}
 	}
