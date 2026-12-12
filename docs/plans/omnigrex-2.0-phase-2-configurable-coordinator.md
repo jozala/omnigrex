@@ -306,7 +306,7 @@ stages:
       - omnigrex_event: proposal.published
       - omnigrex_event: fix.published
     checks: required
-    deadline: 60m
+    deadline: 2h
     outcomes:
       passed: { actions: [{ omnigrex_event: ci.passed }] }
       failed: { actions: [{ omnigrex_event: ci.failed }] }
