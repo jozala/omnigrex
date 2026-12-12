@@ -27,6 +27,7 @@ import (
 	"testing"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
@@ -345,5 +346,65 @@ func TestARetriedChangeProposalActionActsWhereItWasQueued(t *testing.T) {
 		if queued.State != repository.EffectDone || queued.Tries != 2 {
 			t.Errorf("effect %+v, want DONE after its two tries", queued)
 		}
+	})
+}
+
+// Integrity nit of round 2 (open question 3): a retry acts on the Change
+// Proposal its action was queued for even when the Work Item has since
+// been associated with another one. The on_handoff comment is queued for
+// the adoptable Pull Request #2, and its first try fails. Before it is
+// tried again, a maintainer closes #2, the Developer App opens #3 from the
+// Work Item's branch with its marker, and omnigrex:run resumes the Work
+// Item, whose new Attempt adopts #3 as its association. The retry still
+// comments on #2, and #3 receives no comment of it.
+func TestARetriedChangeProposalActionIgnoresALaterAssociation(t *testing.T) {
+	const comment = "A human needs to take over."
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := v5Run(t, target, v10HandoffOnProposal)
+		hits := run.GitHub().InjectFault(fakegithub.Fault{
+			Method: http.MethodPost, Path: "/repos/acme/widgets/issues/2/comments", Body: comment, Status: http.StatusBadGateway, Times: 1,
+		})
+		handOffDevelopment(t, run, maintainer, issue, read)
+		if tried := hits(); tried != 1 {
+			t.Fatalf("after the Human Handoff the comment was tried %d times, want its one failed try", tried)
+		}
+
+		run.ClosePullRequest(maintainer, pullRequest)
+		run.Step()
+		client, token := appToken(t, run, scenario.DeveloperApp)
+		opened, err := client.OpenPullRequest(t.Context(), token, scenario.Owner, scenario.Repository, githubapi.OpenPullRequestRequest{
+			Title: "Add a greeting again", Body: "Adds the greeting again.", Head: changeProposalBranch, Base: "main",
+			IssueNumber: workItem, Marker: workItemMarker(t, mustRead(t, read).ID),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opened.Number != v10Reopened {
+			t.Fatalf("the Developer App opened #%d, want #%d", opened.Number, v10Reopened)
+		}
+		run.Step()
+		scriptPublication(run, "Published the greeting on #3.")
+		run.AddLabel(maintainer, issue, legacyStartLabel)
+		run.Step()
+		if pull, found := association(t, mustRead(t, read)); !found || pull.Number != v10Reopened {
+			t.Fatalf("Change Proposal association = (%+v, %t), want #%d adopted by the resume before the retry", pull, found, v10Reopened)
+		}
+		if tried, posted := hits(), developerCommentsOn(t, run, pullRequest, comment); tried != 1 || len(posted) != 0 {
+			t.Fatalf("before the retry the comment was tried %d times and posted %q on #2, want only its failed try", tried, posted)
+		}
+		settle(run)
+
+		if posted := developerCommentsOn(t, run, pullRequest, comment); len(posted) != 1 {
+			t.Errorf("comments on #2 = %q, want the retried one", posted)
+		}
+		if posted := developerCommentsOn(t, run, v10Reopened, comment); len(posted) != 0 {
+			t.Errorf("comments on #%d = %q, want none of the action queued for #2", v10Reopened, posted)
+		}
+		item := mustRead(t, read)
+		if len(item.Attempts) != 2 || item.Attempts[1].State != repository.AttemptCompleted {
+			t.Errorf("Attempts = %s, want the resumed Attempt COMPLETED on #%d", described(item.Attempts), v10Reopened)
+		}
+		_, queued := effectOf(t, item, "github_comment", comment)
+		wantOnPullRequest(t, "the on_handoff comment", queued)
 	})
 }
