@@ -21,6 +21,14 @@ package github_test
 // a one-member object of a source with its $defs input_options prefix and
 // optional, or a literal with its prefix.
 //
+// V10 (plan sections 3.5 and 3.8, Q16, decided 2026-12-10; orchestrator
+// decision of 2026-12-11 on open question 3): the schema golden gains the
+// target member on only, issue or change_proposal: a shared property of
+// $defs trigger, as actor is, and a property of the github_comment,
+// github_label_add, and github_label_remove action alternatives. The
+// descriptions of github_label, github_command, and those actions name the
+// Change Proposal target.
+//
 // Expected API of this package, written before it exists. Importing the
 // package registers its kinds with internal/coordinator/definition, as each
 // core kind registers itself today.

@@ -105,7 +105,6 @@ func TestNormalizeIgnoresCommentsThatAreNoTriggerCommand(t *testing.T) {
 		"amend command":                 commentDelivery("created", v5Issue, "/omnigrex amend A1\nNo.", alice),
 		"edited command":                commentDelivery("edited", v5Issue, "/omnigrex release-notes", alice),
 		"deleted command":               commentDelivery("deleted", v5Issue, "/omnigrex release-notes", alice),
-		"command on a Pull Request":     commentDelivery("created", `"issue":{"id":456,"number":12,"pull_request":{"url":"https://api.github.com/repos/acme/widgets/pulls/12"}}`, "/omnigrex release-notes", alice),
 		"comment without a command, PR": commentDelivery("created", `"issue":{"id":456,"number":12,"pull_request":{"url":"x"}}`, "Nice.", alice),
 	} {
 		wantIgnored(t, name, delivery)
