@@ -133,6 +133,10 @@ func (coordinator *Coordinator) bind(ctx context.Context, reads integration.Read
 	}
 	item = repository.WorkItem{ID: id, Subject: event.workItem.Subject, Workflow: event.workflow}
 	started.begin(&item, coordinator.config.Now())
+	skipped, err := coordinator.settleTargets(ctx, &item)
+	if err != nil {
+		return err
+	}
 	created, err := coordinator.config.Repositories.WorkItems.Create(ctx, item)
 	if errors.Is(err, repository.ErrExists) {
 		return coordinator.rebind(ctx, reads, event, created)
@@ -140,6 +144,7 @@ func (coordinator *Coordinator) bind(ctx context.Context, reads integration.Read
 	if err != nil {
 		return fmt.Errorf("create Work Item %s: %w", id, err)
 	}
+	coordinator.logSkipped(ctx, created.ID, skipped)
 	coordinator.logChange(ctx, repository.WorkItem{}, created)
 	return coordinator.drain(ctx, created.ID)
 }
@@ -348,7 +353,7 @@ func (coordinator *Coordinator) applyIssueState(ctx context.Context, workItem in
 		default:
 			return coordinator.drain(ctx, id)
 		}
-		saved, err := coordinator.config.Repositories.WorkItems.Save(ctx, next)
+		saved, err := coordinator.saveChange(ctx, next)
 		if errors.Is(err, repository.ErrStale) {
 			continue
 		}

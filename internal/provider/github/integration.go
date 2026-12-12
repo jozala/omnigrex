@@ -171,6 +171,9 @@ type deliveryScope struct {
 	delivery   string
 	repository Repository
 	label      string
+	// number is the number of the Issue or Pull Request that the label
+	// was added to.
+	number int64
 
 	mutex      sync.Mutex
 	credential string
@@ -179,9 +182,9 @@ type deliveryScope struct {
 type deliveryKey struct{}
 
 // withDelivery scopes ctx to the delivery of an event on a repository that
-// added label, or "".
-func withDelivery(ctx context.Context, delivery string, repository Repository, label string) context.Context {
-	return context.WithValue(ctx, deliveryKey{}, &deliveryScope{delivery: delivery, repository: repository, label: label})
+// added label, or "", to the Issue or Pull Request of number.
+func withDelivery(ctx context.Context, delivery string, repository Repository, label string, number int64) context.Context {
+	return context.WithValue(ctx, deliveryKey{}, &deliveryScope{delivery: delivery, repository: repository, label: label, number: number})
 }
 
 // scopeOf returns the scope of delivery in ctx, or nil outside it.
@@ -193,12 +196,13 @@ func scopeOf(ctx context.Context, delivery string) *deliveryScope {
 	return scoped
 }
 
-// deliveredLabel is the label that the event of delivery added, or "".
-func deliveredLabel(ctx context.Context, delivery string) string {
+// deliveredLabel is the label that the event of delivery added, or "", and
+// the number of the Issue or Pull Request it was added to.
+func deliveredLabel(ctx context.Context, delivery string) (string, int64) {
 	if scoped := scopeOf(ctx, delivery); scoped != nil {
-		return scoped.label
+		return scoped.label, scoped.number
 	}
-	return ""
+	return "", 0
 }
 
 // reviewerCredential returns the Reviewer App's credential of a repository.

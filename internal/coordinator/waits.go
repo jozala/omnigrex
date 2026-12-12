@@ -71,7 +71,7 @@ func (coordinator *Coordinator) continueWaits(ctx context.Context, workItem stri
 		if !resumed {
 			return nil
 		}
-		_, err = coordinator.config.Repositories.WorkItems.Save(ctx, next)
+		_, err = coordinator.saveChange(ctx, next)
 		if errors.Is(err, repository.ErrStale) {
 			continue
 		}

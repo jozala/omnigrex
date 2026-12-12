@@ -175,6 +175,10 @@ func TriggerConsumption(kind string) string { return triggerKinds[kind].consume 
 // coordinator reports (TriggerKind.Noun).
 func TriggerNoun(kind string) string { return triggerKinds[kind].noun }
 
+// TriggerTakesTarget reports whether a trigger of the kind may fire on the
+// Work Item's Change Proposal (TriggerKind.Target).
+func TriggerTakesTarget(kind string) bool { return triggerKinds[kind].target != "" }
+
 // TriggerProvidesChangeProposal reports whether an occurrence of the trigger
 // kind carries the Change Proposal revision it was made on
 // (TriggerKind.ProvidesChangeProposal).

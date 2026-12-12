@@ -60,11 +60,14 @@ func (intake *Intake) ApplyPending(context.Context) (bool, error) { return false
 // sender, repository, or Issue identity can never be applied and fails
 // permanently.
 func (intake *Intake) Complete(ctx context.Context, claim webhook.Claim, event webhook.NormalizedEvent, _ json.RawMessage) error {
-	label := ""
-	if event.EventName == "issues" && event.Action == "labeled" {
-		label = event.Label
+	label, number := "", int64(0)
+	switch {
+	case event.EventName == "issues" && event.Action == "labeled" && event.Issue != nil:
+		label, number = event.Label, event.Issue.Number
+	case event.EventName == "pull_request" && event.Action == "labeled" && event.PullRequest != nil:
+		label, number = event.Label, event.PullRequest.Number
 	}
-	ctx = withDelivery(ctx, event.DeliveryID, repositoryOf(event), label)
+	ctx = withDelivery(ctx, event.DeliveryID, repositoryOf(event), label, number)
 	trigger, found, err := intake.trigger(ctx, event)
 	if err == nil && found {
 		err = intake.core.Receive(ctx, trigger)
@@ -153,13 +156,15 @@ func (intake *Intake) presentation(ctx context.Context, event webhook.Normalized
 }
 
 // humanTrigger decodes the human trigger of a normalized event, if it is
-// one: a label added to an Issue, a trigger command, a submitted review in
-// a trigger state, or a push to a Change Proposal branch, by a GitHub User.
-// One that lacks the identities a trigger needs can never be applied and is
-// a permanent error. The Work Item is the one of the Issue for a label or a
-// command; for a review, the one whose Omnigrex marker the Pull Request
-// carries; for a push, the one of the Issue whose Change Proposal branch it
-// updated.
+// one: a label added to an Issue or a Pull Request, a trigger command on
+// either, a submitted review in a trigger state, or a push to a Change
+// Proposal branch, by a GitHub User. One that lacks the identities a
+// trigger needs can never be applied and is a permanent error. The Work
+// Item is the one of the Issue for a label or a command on it; for a label,
+// a command, or a review on a Pull Request, the one whose Omnigrex marker
+// the Pull Request carries, which the core fires only on the Work Item's
+// current Change Proposal (Q16, decision 0021); for a push, the one of the
+// Issue whose Change Proposal branch it updated.
 func (intake *Intake) humanTrigger(ctx context.Context, event webhook.NormalizedEvent) (integration.Trigger, bool, error) {
 	trigger := integration.Trigger{Delivery: event.DeliveryID}
 	var actor webhook.Actor
@@ -174,18 +179,25 @@ func (intake *Intake) humanTrigger(ctx context.Context, event webhook.Normalized
 	byIssue := false
 	var proposal *ChangeProposalReference
 	switch {
-	case event.EventName == "issues" && event.Action == "labeled" && event.Label != "":
-		trigger.Kind, trigger.Value, byIssue = TriggerLabel, event.Label, true
+	case (event.EventName == "issues" || event.EventName == "pull_request" && event.PullRequest != nil) && event.Action == "labeled" && event.Label != "":
+		trigger.Kind, trigger.Value, byIssue = TriggerLabel, event.Label, event.EventName == "issues"
 		if sameLabel(event.Label, resumeLabel) {
 			trigger.Kind, trigger.Value = integration.TriggerResume, ""
 		}
+		if !byIssue {
+			proposal = &ChangeProposalReference{Repository: repository, ID: event.PullRequest.ID, Number: event.PullRequest.Number, HeadRef: event.PullRequest.HeadRef}
+		}
 	case event.EventName == "issue_comment" && event.Command != nil:
-		trigger.Kind, trigger.Value, byIssue = TriggerCommand, event.Command.Name, true
+		trigger.Kind, trigger.Value, byIssue = TriggerCommand, event.Command.Name, event.PullRequest == nil
 		input, err := commandInput(*event.Command, actor.Login)
 		if err != nil {
 			return integration.Trigger{}, false, err
 		}
 		trigger.Input = input
+		if !byIssue {
+			// A comment names its Pull Request only by its number.
+			proposal = &ChangeProposalReference{Repository: repository, Number: event.PullRequest.Number}
+		}
 	case event.EventName == "pull_request_review" && event.Review != nil && event.PullRequest != nil:
 		if event.Review.State != ReviewStateApproved && event.Review.State != ReviewStateChangesRequested {
 			return integration.Trigger{}, false, nil
@@ -215,6 +227,12 @@ func (intake *Intake) humanTrigger(ctx context.Context, event webhook.Normalized
 		return integration.Trigger{}, false, nil
 	}
 	if proposal != nil {
+		// A label, a command, or the resume label made on a Pull Request
+		// is made on the Change Proposal it may be.
+		trigger.OnChangeProposal = trigger.Kind != TriggerReview && trigger.Kind != TriggerPush
+		if trigger.OnChangeProposal && proposal.Number <= 0 {
+			return integration.Trigger{}, false, webhook.Permanent(fmt.Errorf("the human event of delivery %s lacks its Pull Request identity", event.DeliveryID))
+		}
 		encoded, err := json.Marshal(proposal)
 		if err != nil {
 			return integration.Trigger{}, false, err
@@ -222,14 +240,14 @@ func (intake *Intake) humanTrigger(ctx context.Context, event webhook.Normalized
 		trigger.ChangeProposal = encoded
 	}
 	return intake.human(ctx, trigger, actor, repository, func(ctx context.Context, credential func() (string, error)) (integration.WorkItemReference, bool, error) {
-		switch trigger.Kind {
-		case TriggerReview:
+		switch {
+		case trigger.Kind == TriggerPush:
+			return intake.pushedIssue(ctx, credential, repository, event.Push.Branch)
+		case !byIssue:
 			// The core finds the Work Item by the marker, and checks that
 			// the Pull Request is its Change Proposal.
 			marker := event.PullRequest.WorkflowMarkerID
 			return integration.WorkItemReference{ID: marker}, marker != "", nil
-		case TriggerPush:
-			return intake.pushedIssue(ctx, credential, repository, event.Push.Branch)
 		}
 		reference, err := NewSubject(repository, issue).Reference()
 		return reference, err == nil, err

@@ -59,8 +59,9 @@ func (subject Subject) Reference() (integration.WorkItemReference, error) {
 
 // ChangeProposalReference is the provider's reference of the Change
 // Proposal that a trigger concerns (integration.Trigger.ChangeProposal):
-// the Pull Request a review is on, or the branch a push updated, in the
-// repository of the occurrence.
+// the Pull Request a review is on or a label was added to, the one a
+// command was commented on, named only by its number, or the branch a push
+// updated, in the repository of the occurrence.
 type ChangeProposalReference struct {
 	Repository Repository `json:"repository"`
 	ID         int64      `json:"id,omitempty"`
@@ -72,7 +73,7 @@ type ChangeProposalReference struct {
 // reference.
 func DecodeChangeProposalReference(raw json.RawMessage) (ChangeProposalReference, error) {
 	var decoded ChangeProposalReference
-	if err := json.Unmarshal(raw, &decoded); err != nil || decoded.Repository.ID <= 0 || decoded.HeadRef == "" {
+	if err := json.Unmarshal(raw, &decoded); err != nil || decoded.Repository.ID <= 0 || decoded.HeadRef == "" && decoded.Number <= 0 {
 		return ChangeProposalReference{}, fmt.Errorf("%w: the Change Proposal reference %s names no GitHub Pull Request or branch", integration.ErrInvalidTrigger, raw)
 	}
 	return decoded, nil

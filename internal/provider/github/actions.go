@@ -15,18 +15,20 @@ import (
 )
 
 // Act implements integration.Provider: it runs a label or comment action on
-// the Work Item's Issue with the Developer App's credential, the delivery's
-// one for an action of a delivery (deliveryCredential). Every action is
-// idempotent, so a try whose result was lost runs again safely (Q14): a
-// label is added or removed only when the Issue needs it, in any case, a
-// consumed label that is already gone is removed, and a comment carries the
-// Omnigrex marker of the Work Item and the request's key and is never
-// posted twice.
+// the Work Item's Issue, or on the Pull Request that the request names as
+// its Change Proposal (plan section 3.8), with the Developer App's
+// credential, the delivery's one for an action of a delivery
+// (deliveryCredential). Every action is idempotent, so a try whose result
+// was lost runs again safely (Q14): a label is added or removed only when
+// the Issue or Pull Request needs it, in any case, a consumed label that is
+// already gone is removed, and a comment carries the Omnigrex marker of the
+// Work Item and the request's key and is never posted twice.
 //
 // The consumption of a trigger (integration.ActionConsume) removes the
-// label that its delivery added, by the name the event reported, with one
-// request (Q4); a trigger that added no label, such as a command, a review,
-// or a push, needs no consumption, so it reads nothing.
+// label that its delivery added, by the name the event reported, from the
+// Issue or Pull Request it was added to, with one request (Q4); a trigger
+// that added no label, such as a command, a review, or a push, needs no
+// consumption, so it reads nothing.
 //
 // The removal of a binding (integration.ActionUnbind) removes the earlier
 // Workflow's binding label, omnigrex:workflow:<name>, from the Issue. A
@@ -62,13 +64,20 @@ func permanent(err error) error {
 }
 
 func (provider *Integration) act(ctx context.Context, request integration.ActionRequest) error {
-	label := ""
+	label, number := "", int64(0)
 	if request.Kind == integration.ActionConsume {
-		if label = deliveredLabel(ctx, request.Delivery); label == "" {
+		if label, number = deliveredLabel(ctx, request.Delivery); label == "" {
 			return nil
 		}
 	}
-	issue, err := provider.issue(ctx, request.Delivery, request.WorkItem)
+	if len(request.ChangeProposal) != 0 {
+		pullRequest, err := DecodePullRequest(request.ChangeProposal)
+		if err != nil {
+			return fmt.Errorf("%w: %w", integration.ErrPermanent, err)
+		}
+		number = pullRequest.Number
+	}
+	issue, err := provider.issue(ctx, request.Delivery, request.WorkItem, number)
 	if err != nil {
 		return err
 	}
@@ -109,8 +118,9 @@ func safetyReport(kind turnexecution.ExhaustedJobKind) string {
 		"nothing about the Workflow's state has changed. An operator should check the Omnigrex logs for the failure.", failing)
 }
 
-// issue is the Issue of a Work Item, as the Developer App changes it.
-func (provider *Integration) issue(ctx context.Context, delivery string, workItem integration.WorkItemReference) (issueOf, error) {
+// issue is the Issue of a Work Item, or its Pull Request of number if not
+// 0, as the Developer App changes it.
+func (provider *Integration) issue(ctx context.Context, delivery string, workItem integration.WorkItemReference, number int64) (issueOf, error) {
 	subject, err := DecodeSubject(workItem.Subject)
 	if err != nil {
 		return issueOf{}, err
@@ -119,7 +129,11 @@ func (provider *Integration) issue(ctx context.Context, delivery string, workIte
 	if err != nil {
 		return issueOf{}, err
 	}
-	return issueOf{provider: provider, credential: credential, subject: subject}, nil
+	target := issueOf{provider: provider, credential: credential, repository: subject.Repository, number: subject.Issue.Number, noun: "Issue"}
+	if number != 0 {
+		target.number, target.noun = number, "Pull Request"
+	}
+	return target, nil
 }
 
 // labelNames are label names, which name GitHub labels in any case.
@@ -134,19 +148,23 @@ func (names labelNames) find(label string) (string, bool) {
 	return names[index], true
 }
 
-// issueOf is the Work Item's Issue as the Developer App changes it.
+// issueOf is the Work Item's Issue, or its Pull Request, which GitHub
+// labels and comments on as an Issue, as the Developer App changes it.
 type issueOf struct {
 	provider   *Integration
 	credential string
-	subject    Subject
+	repository Repository
+	number     int64
+	// noun names the Issue or the Pull Request in errors.
+	noun string
 }
 
 // labels returns the Issue's labels, spelt as GitHub reports them.
 func (issue issueOf) labels(ctx context.Context) (labelNames, error) {
-	repository := issue.subject.Repository
-	labels, err := issue.provider.config.GitHub.ListIssueLabels(ctx, issue.credential, repository.Owner, repository.Name, int(issue.subject.Issue.Number))
+	repository := issue.repository
+	labels, err := issue.provider.config.GitHub.ListIssueLabels(ctx, issue.credential, repository.Owner, repository.Name, int(issue.number))
 	if err != nil {
-		return nil, fmt.Errorf("read the Issue labels: %w", err)
+		return nil, fmt.Errorf("read the %s labels: %w", issue.noun, err)
 	}
 	present := make(labelNames, 0, len(labels))
 	for _, label := range labels {
@@ -156,19 +174,19 @@ func (issue issueOf) labels(ctx context.Context) (labelNames, error) {
 }
 
 func (issue issueOf) add(ctx context.Context, label string) error {
-	repository := issue.subject.Repository
-	if _, err := issue.provider.config.GitHub.AddIssueLabels(ctx, issue.credential, repository.Owner, repository.Name, int(issue.subject.Issue.Number), []string{label}); err != nil {
-		return fmt.Errorf("add the label %s to the Issue: %w", label, err)
+	repository := issue.repository
+	if _, err := issue.provider.config.GitHub.AddIssueLabels(ctx, issue.credential, repository.Owner, repository.Name, int(issue.number), []string{label}); err != nil {
+		return fmt.Errorf("add the label %s to the %s: %w", label, issue.noun, err)
 	}
 	return nil
 }
 
 // remove removes a label; a label the Issue no longer has is removed.
 func (issue issueOf) remove(ctx context.Context, label string) error {
-	repository := issue.subject.Repository
-	err := issue.provider.config.GitHub.RemoveIssueLabel(ctx, issue.credential, repository.Owner, repository.Name, int(issue.subject.Issue.Number), label)
+	repository := issue.repository
+	err := issue.provider.config.GitHub.RemoveIssueLabel(ctx, issue.credential, repository.Owner, repository.Name, int(issue.number), label)
 	if err != nil && !NotFound(err) {
-		return fmt.Errorf("remove the label %s from the Issue: %w", label, err)
+		return fmt.Errorf("remove the label %s from the %s: %w", label, issue.noun, err)
 	}
 	return nil
 }
@@ -205,15 +223,15 @@ func (issue issueOf) removeLabel(ctx context.Context, label string) error {
 // Anyone can copy a marker into a comment of their own, so only the
 // Developer App's comments count.
 func (issue issueOf) comment(ctx context.Context, workItem, operation, text string) error {
-	repository := issue.subject.Repository
-	github, number := issue.provider.config.GitHub, int(issue.subject.Issue.Number)
+	repository := issue.repository
+	github, number := issue.provider.config.GitHub, int(issue.number)
 	developer, err := issue.provider.developerLogin(ctx)
 	if err != nil {
 		return err
 	}
 	comments, err := github.ListIssueComments(ctx, issue.credential, repository.Owner, repository.Name, number)
 	if err != nil {
-		return fmt.Errorf("read the Issue comments: %w", err)
+		return fmt.Errorf("read the %s comments: %w", issue.noun, err)
 	}
 	for _, comment := range comments {
 		if strings.EqualFold(comment.User.Login, developer) && slices.ContainsFunc(githubapi.ParseMarkers(comment.Body), func(marker githubapi.Marker) bool {
@@ -227,7 +245,7 @@ func (issue issueOf) comment(ctx context.Context, workItem, operation, text stri
 		return err
 	}
 	if _, err := github.CreateIssueComment(ctx, issue.credential, repository.Owner, repository.Name, number, githubapi.CommentRequest{Body: text, Marker: marker}); err != nil {
-		return fmt.Errorf("comment on the Issue: %w", err)
+		return fmt.Errorf("comment on the %s: %w", issue.noun, err)
 	}
 	return nil
 }
