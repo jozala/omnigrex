@@ -548,6 +548,10 @@ func (run *Run) AgentCalls() []scriptedagent.Call { return run.agent.Calls() }
 // its Agent Profile and exact prompt, in order.
 func (run *Run) AgentTurns() []scriptedagent.Turn { return run.agent.Turns() }
 
+// RuntimeLaunches returns how many Runtime Process launches began
+// (scriptedagent.Agent.Launches).
+func (run *Run) RuntimeLaunches() int { return run.agent.Launches() }
+
 // AgentCheckouts returns the revision that the workspace of every Turn of
 // AgentTurns checked out, in the same order.
 func (run *Run) AgentCheckouts() []string { return run.agent.Checkouts() }
