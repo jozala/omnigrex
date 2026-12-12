@@ -122,13 +122,26 @@ func (engine *engine) enqueue(activation, list string, index int, kind, value st
 }
 
 // enqueueAction appends the effect of a Definition action, which records
-// whether the action ignores its failure (Q14) and its options, which its
-// provider receives with the action context (Q14, LL3).
+// whether the action ignores its failure (Q14), its options, which its
+// provider receives with the action context (Q14, LL3), and its target.
 func (engine *engine) enqueueAction(activation, list string, index int, action definition.Action) {
 	engine.enqueue(activation, list, index, action.Kind, action.Value)
 	effect := &engine.item.Effects[len(engine.item.Effects)-1]
 	effect.IgnoreFailure = action.IgnoreFailure
 	effect.IncludeAgentOutput, effect.IncludeHandoffCause, effect.Unredacted = action.IncludeAgentOutput, action.IncludeHandoffCause, action.Unredacted
+	engine.target(effect, action.OnChangeProposal)
+}
+
+// target fixes the target of an effect queued now (plan section 3.8): on
+// the Change Proposal, the Work Item's association, which every try then
+// acts on. Without one, the coordinator resolves the Change Proposal that a
+// resume would adopt before it stores the change, and skips the effect
+// when there is none (settleTargets).
+func (engine *engine) target(effect *repository.Effect, onChangeProposal bool) {
+	effect.OnChangeProposal = onChangeProposal
+	if onChangeProposal {
+		effect.ChangeProposal = bytes.Clone(engine.item.ChangeProposal)
+	}
 }
 
 // effectList returns the list of an effect's activation that its ID names
@@ -146,12 +159,27 @@ func effectList(effect repository.Effect) string {
 // section 3.5, V5 r1 D9), with the action that the trigger's kind names
 // (definition.TriggerConsumption), such as the removal of a trigger label:
 // an occurrence stays unconsumed while its request is queued. The
-// consumption is idempotent, so an occurrence already consumed is no
-// failure.
+// consumption acts where the occurrence was made, on the Issue or on the
+// Change Proposal (Q16), and is idempotent, so an occurrence already
+// consumed is no failure.
+//
+// An occurrence on the Change Proposal is consumed from the Work Item's
+// Change Proposal at consumption (target), which is the Pull Request the
+// label was added to: the occurrence fired only on the current Change
+// Proposal (match), which fire records as the association with the
+// request, so the consumption always has that target. The association
+// changes only when an outcome declares the Pull Request its Turn worked
+// on, which is that one, since a Turn cannot open another while it is open.
+// Nothing reacts to the Pull Request's closure, merge, or replacement until
+// the next Turn submission, which hands the Attempt off with
+// CHANGE_PROPOSAL_CHANGED; the queued request may start before that, and is
+// still consumed from the same Pull Request, because the association has
+// not changed. So the consumption never acts on another Pull Request.
 func (engine *engine) consumeTrigger(activation repository.Activation) {
 	kind, value, found := strings.Cut(activation.Trigger, ":")
 	if action := definition.TriggerConsumption(kind); found && action != "" {
 		engine.enqueue(activation.ID, listConsume, 0, action, value)
+		engine.target(&engine.item.Effects[len(engine.item.Effects)-1], activation.OnChangeProposal)
 	}
 }
 
@@ -254,7 +282,7 @@ func (engine *engine) emit(source, sourceStage, list string, position int, name,
 	if stage, subscribed := engine.definition.Activated(name); subscribed {
 		if attempt.State != repository.AttemptActive || engine.completing {
 			event.Refusal = repository.RefusalAttemptCompleted
-		} else if id, admitted := engine.request(stage, name, revision, "", nil); admitted {
+		} else if id, admitted := engine.request(stage, name, revision, "", nil, false); admitted {
 			event.Activation = id
 		} else {
 			event.Refusal = repository.RefusalBudgetExhausted
@@ -283,12 +311,13 @@ func (engine *engine) budgetUsed(stage string) int {
 
 // request queues a request of stage by trigger, with the revision the
 // trigger carried and the human trigger occurrence that made it, with what
-// it supplies to the Stage's inputs, if any (Q15, Q17): it supersedes the queued requests of the same Stage, which end
+// it supplies to the Stage's inputs, if any, and whether it was made on the
+// Change Proposal (Q15, Q16, Q17): it supersedes the queued requests of the same Stage, which end
 // dropped without having run and so use no budget, and then, unless the
 // Stage used up its activation budget in the Attempt (Q11), appends a
 // pending activation at the end of the queue and returns its ID. A refused
 // request appends nothing.
-func (engine *engine) request(stage definition.Stage, trigger, revision, occurrence string, input json.RawMessage) (string, bool) {
+func (engine *engine) request(stage definition.Stage, trigger, revision, occurrence string, input json.RawMessage, onChangeProposal bool) (string, bool) {
 	attempt := engine.current()
 	for index := range attempt.Activations {
 		if activation := &attempt.Activations[index]; activation.State == repository.ActivationPending && activation.Stage == stage.Name() {
@@ -302,6 +331,7 @@ func (engine *engine) request(stage definition.Stage, trigger, revision, occurre
 	id := engine.activate(stage, trigger, revision)
 	activation := &attempt.Activations[len(attempt.Activations)-1]
 	activation.Revision, activation.Occurrence, activation.TriggerInput = revision, occurrence, bytes.Clone(input)
+	activation.OnChangeProposal = onChangeProposal
 	return id, true
 }
 

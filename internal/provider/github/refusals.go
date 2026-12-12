@@ -19,7 +19,7 @@ const maxReportedReason = 2000
 // the cause is gone: the label of the binding, the resume label, or the
 // trigger again.
 func (provider *Integration) Refuse(ctx context.Context, refusal integration.Refusal) error {
-	label := deliveredLabel(ctx, refusal.Delivery)
+	label, _ := deliveredLabel(ctx, refusal.Delivery)
 	var body string
 	if refusal.Binding {
 		reason := bindingReason(refusal)
@@ -30,7 +30,7 @@ func (provider *Integration) Refuse(ctx context.Context, refusal integration.Ref
 	} else {
 		body = fmt.Sprintf("Omnigrex did not start a new Attempt of Workflow `%s`: %s", refusal.Workflow, bounded(attemptReason(refusal, label), maxReportedReason))
 	}
-	issue, err := provider.issue(ctx, refusal.Delivery, refusal.WorkItem)
+	issue, err := provider.issue(ctx, refusal.Delivery, refusal.WorkItem, 0)
 	if err != nil {
 		return err
 	}

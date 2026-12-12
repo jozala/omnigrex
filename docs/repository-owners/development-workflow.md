@@ -33,7 +33,7 @@ The three Developer Stages share one Profile, so they continue one Agent Session
 
 Add the label `omnigrex:workflow:development` to an Issue; you need at least repository write permission.
 The file name is the Workflow name, so the binding label of a copy saved as `.omnigrex/workflows/<name>.yaml` is `omnigrex:workflow:<name>`.
-After a Human Handoff, add `omnigrex:run` to resume; see [Resume in the configurable coordinator](../users/human-handoffs.md#resume-in-the-configurable-coordinator).
+After a Human Handoff, add `omnigrex:run` to the Issue or to its pull request to resume; see [Resume in the configurable coordinator](../users/human-handoffs.md#resume-in-the-configurable-coordinator).
 
 ## What the Workflow does
 

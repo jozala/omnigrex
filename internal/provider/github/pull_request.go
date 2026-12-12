@@ -7,6 +7,14 @@ import (
 	"github.com/jozala/omnigrex/internal/provider/github/identity"
 )
 
+// The descriptions of the member on of the triggers and actions that fire
+// or act on the Work Item's Issue or on its Change Proposal, its Pull
+// Request (Q16, plan section 3.8).
+const (
+	triggerTarget = "Where a github_label or github_command trigger fires (Q16): issue, the Work Item's Issue, without it, or change_proposal, the Work Item's current Change Proposal."
+	actionTarget  = "Where the action acts: issue, the Work Item's Issue, without it, or change_proposal, the Work Item's current Change Proposal; without a Change Proposal the action is skipped."
+)
+
 // PullRequest is the GitHub provider's reference of a Work Item's Change
 // Proposal, which a change_proposal_published declaration associates with
 // the Work Item (Q20) and which the core stores opaquely

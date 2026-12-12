@@ -344,7 +344,6 @@ func TestNormalizeReturnsExplicitIgnoredOutcome(t *testing.T) {
 	tests := []webhook.Delivery{
 		{DeliveryID: validDeliveryID(), EventName: "issues", Action: "opened", Payload: []byte(`{"action":"opened",` + repository + `}`)},
 		{DeliveryID: validDeliveryID(), EventName: "pull_request", Action: "closed", Payload: []byte(`{"action":"closed",` + repository + `}`)},
-		{DeliveryID: validDeliveryID(), EventName: "pull_request", Action: "labeled", Payload: []byte(`{"action":"labeled",` + repository + `,"label":{"name":"bug"},` + pullRequest + `}`)},
 		{DeliveryID: validDeliveryID(), EventName: "pull_request", Action: "unlabeled", Payload: []byte(`{"action":"unlabeled",` + repository + `,"label":{"name":"omnigrex:run"},` + pullRequest + `}`)},
 		{DeliveryID: validDeliveryID(), EventName: "pull_request_review", Action: "dismissed", Payload: []byte(`{"action":"dismissed",` + repository + `}`)},
 		{DeliveryID: validDeliveryID(), EventName: "pull_request_review", Action: "submitted", Payload: []byte(`{"action":"submitted",` + repository + `,"review":{"state":"commented"}}`)},

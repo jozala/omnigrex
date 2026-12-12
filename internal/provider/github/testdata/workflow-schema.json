@@ -8,10 +8,10 @@
           "description": "A github_comment action.",
           "properties": {
             "github_comment": {
-              "description": "The comment on the Work Item's Issue: its text, or its text with what of the action context it appends (Q14).",
+              "description": "The comment on the Work Item's Issue, or on its Change Proposal with on: change_proposal: its text, or its text with what of the action context it appends (Q14).",
               "oneOf": [
                 {
-                  "description": "The text of the comment on the Work Item's Issue.",
+                  "description": "The text of the comment.",
                   "maxLength": 4096,
                   "minLength": 1,
                   "type": "string"
@@ -33,7 +33,7 @@
                       "type": "boolean"
                     },
                     "text": {
-                      "description": "The text of the comment on the Work Item's Issue.",
+                      "description": "The text of the comment.",
                       "maxLength": 4096,
                       "minLength": 1,
                       "type": "string"
@@ -49,6 +49,14 @@
             "ignore_failure": {
               "description": "Whether the exhaustion of the action's retries is only recorded, without moving the Work Item to Human Handoff (Q14).",
               "type": "boolean"
+            },
+            "on": {
+              "description": "Where the action acts: issue, the Work Item's Issue, without it, or change_proposal, the Work Item's current Change Proposal; without a Change Proposal the action is skipped.",
+              "enum": [
+                "issue",
+                "change_proposal"
+              ],
+              "type": "string"
             }
           },
           "required": [
@@ -61,7 +69,7 @@
           "description": "A github_label_add action.",
           "properties": {
             "github_label_add": {
-              "description": "The label to add to the Work Item's Issue.",
+              "description": "The label to add to the Work Item's Issue, or to its Change Proposal with on: change_proposal.",
               "maxLength": 50,
               "minLength": 1,
               "type": "string"
@@ -69,6 +77,14 @@
             "ignore_failure": {
               "description": "Whether the exhaustion of the action's retries is only recorded, without moving the Work Item to Human Handoff (Q14).",
               "type": "boolean"
+            },
+            "on": {
+              "description": "Where the action acts: issue, the Work Item's Issue, without it, or change_proposal, the Work Item's current Change Proposal; without a Change Proposal the action is skipped.",
+              "enum": [
+                "issue",
+                "change_proposal"
+              ],
+              "type": "string"
             }
           },
           "required": [
@@ -81,7 +97,7 @@
           "description": "A github_label_remove action.",
           "properties": {
             "github_label_remove": {
-              "description": "The label to remove from the Work Item's Issue.",
+              "description": "The label to remove from the Work Item's Issue, or from its Change Proposal with on: change_proposal.",
               "maxLength": 50,
               "minLength": 1,
               "type": "string"
@@ -89,6 +105,14 @@
             "ignore_failure": {
               "description": "Whether the exhaustion of the action's retries is only recorded, without moving the Work Item to Human Handoff (Q14).",
               "type": "boolean"
+            },
+            "on": {
+              "description": "Where the action acts: issue, the Work Item's Issue, without it, or change_proposal, the Work Item's current Change Proposal; without a Change Proposal the action is skipped.",
+              "enum": [
+                "issue",
+                "change_proposal"
+              ],
+              "type": "string"
             }
           },
           "required": [
@@ -575,13 +599,13 @@
           "type": "string"
         },
         "github_command": {
-          "description": "The command whose Issue comment /omnigrex \u003cname\u003e activates the Stage: a lowercase word of letters, digits, and inner hyphens.",
+          "description": "The command whose comment /omnigrex \u003cname\u003e on the Issue, or on its Change Proposal with on: change_proposal, activates the Stage: a lowercase word of letters, digits, and inner hyphens.",
           "maxLength": 32,
           "pattern": "^[a-z]([a-z0-9-]*[a-z0-9])?$",
           "type": "string"
         },
         "github_label": {
-          "description": "The label whose addition to the Issue activates the Stage.",
+          "description": "The label whose addition to the Issue, or to its Change Proposal with on: change_proposal, activates the Stage.",
           "maxLength": 50,
           "minLength": 1,
           "type": "string"
@@ -605,6 +629,14 @@
           "description": "The event that activates the Stage, such as the built-in workflow.started.",
           "maxLength": 128,
           "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+          "type": "string"
+        },
+        "on": {
+          "description": "Where a github_label or github_command trigger fires (Q16): issue, the Work Item's Issue, without it, or change_proposal, the Work Item's current Change Proposal.",
+          "enum": [
+            "issue",
+            "change_proposal"
+          ],
           "type": "string"
         },
         "reactivates": {

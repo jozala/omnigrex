@@ -54,7 +54,7 @@ func (provider *Integration) Present(ctx context.Context, presentation integrati
 			}
 		}
 	}
-	issue, err := provider.issue(ctx, "", presentation.WorkItem)
+	issue, err := provider.issue(ctx, "", presentation.WorkItem, 0)
 	if err != nil {
 		return err
 	}

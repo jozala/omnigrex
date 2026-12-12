@@ -108,6 +108,14 @@ type Trigger struct {
 	// Proposal the occurrence concerns, if any, such as the one a review is
 	// on or the branch a push updated.
 	ChangeProposal json.RawMessage
+	// OnChangeProposal reports that the occurrence of a kind that happens
+	// on the subject or on the Change Proposal (definition.TriggerKind.Target),
+	// or a resume, was made on the Change Proposal of ChangeProposal, such
+	// as a label added to it (Q16): it fires only a trigger with on:
+	// change_proposal, or resumes, and only while that Change Proposal is
+	// the Work Item's current one, its association or else the one a
+	// resume would adopt (Q20, decision 0021).
+	OnChangeProposal bool
 	// Input is the provider's opaque record of what the occurrence supplies
 	// to the inputs of the Stage it activates (Q17), such as the text that
 	// follows a command's line or the identity of a review, or nil for
@@ -184,6 +192,11 @@ type ActionRequest struct {
 	// Kind is a provider action kind, such as github_label_add, or
 	// ActionConsume, and Value its value.
 	Kind, Value string
+	// ChangeProposal is the provider's reference of the Change Proposal
+	// that an action with on: change_proposal acts on, which the core
+	// resolved when it queued the action (plan section 3.8), or nil for an
+	// action on the subject.
+	ChangeProposal json.RawMessage
 	// Delivery is the delivery of the trigger that the core answers with
 	// the action while it applies the trigger, or "" for any other action,
 	// such as an effect: a provider may reuse what it resolved for that

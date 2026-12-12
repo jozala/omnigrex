@@ -7,7 +7,8 @@ import (
 )
 
 // TriggerLabel activates its Stage when an actor adds the label to the Work
-// Item's Issue (plan section 3.5).
+// Item's Issue, or with on: change_proposal to its current Change Proposal
+// (plan section 3.5, Q16).
 const TriggerLabel = "github_label"
 
 // IndicatorLabel presents a state as the label on the Work Item's Issue
@@ -16,7 +17,8 @@ const IndicatorLabel = "github_label"
 
 // The github_label trigger is edge-triggered: the addition of the label
 // fires it, never the label's presence, and the coordinator removes the
-// label once it consumed the addition. The github_label indicator is
+// label from where it was added, the Issue or the Pull Request, once it
+// consumed the addition. The github_label indicator is
 // level-based: the label is on the Issue exactly while its state lasts,
 // restored when someone removes it and removed when the state ends
 // (Present). Both follow the label rules of the Definition
@@ -34,10 +36,12 @@ func init() {
 	definition.RegisterTriggerKind(definition.TriggerKind{
 		Name: TriggerLabel,
 		Value: func() map[string]any {
-			return definition.LabelSchema("The label whose addition to the Issue activates the Stage.")
+			return definition.LabelSchema("The label whose addition to the Issue, or to its Change Proposal with on: change_proposal, activates the Stage.")
 		},
 		Human:   true,
 		Key:     strings.ToLower,
 		Consume: ActionLabelRemove,
+		Noun:    "label",
+		Target:  triggerTarget,
 	})
 }

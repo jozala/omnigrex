@@ -146,7 +146,7 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			activation.OutcomeOperation = checksOperation(activation.ID)
 			engine.end(index, &definition.Declaration{Outcome: outcome.Name, Head: checks.Head, EndsAttempt: outcome.EndsAttempt}, handoffEnding{})
 		}
-		_, err = coordinator.config.Repositories.WorkItems.Save(ctx, item)
+		_, err = coordinator.saveChange(ctx, item)
 		if errors.Is(err, repository.ErrStale) {
 			continue
 		}

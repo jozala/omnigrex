@@ -465,8 +465,9 @@ func (definition Definition) emitters() map[string][]emitter {
 // validateInputs checks that every trigger of stage supplies each of its
 // required inputs and those its kind needs (Q17): the Issue and a literal
 // every activation has; the Change Proposal only an event whose every
-// emitter is an outcome that verified its head, or a human trigger that
-// carries a revision; the triggering event only an event that a Stage
+// emitter is an outcome that verified its head, a human trigger that
+// carries a revision, or one that fires on the Work Item's current Change
+// Proposal (on: change_proposal); the triggering event only an event that a Stage
 // emits, which no human trigger is; and a provider's source only a trigger
 // of a kind that supplies it (TriggerKind.Inputs), such as a command's text.
 // An optional input needs no trigger to supply it: a trigger that cannot
@@ -485,8 +486,8 @@ func (definition Definition) validateInputs(stage Stage, emitters map[string][]e
 		for _, trigger := range stage.triggers {
 			kind := triggerKinds[trigger.kind]
 			switch {
-			case kind.human && input.Source == InputChangeProposal && !kind.providesChangeProposal:
-				return fmt.Errorf("the %s trigger %s cannot provide the %s input: only a trigger that carries a Change Proposal revision provides it; mark the input optional to activate the Stage without it", trigger.kind, trigger.value, input.Source)
+			case kind.human && input.Source == InputChangeProposal && !kind.providesChangeProposal && !trigger.onChangeProposal:
+				return fmt.Errorf("the %s trigger %s cannot provide the %s input: only a trigger that carries a Change Proposal revision, or one that fires on the Change Proposal, provides it; mark the input optional to activate the Stage without it", trigger.kind, trigger.value, input.Source)
 			case kind.human && input.Source == InputEvent:
 				return fmt.Errorf("the %s trigger %s cannot provide the %s input, which only an emitted event provides; mark the input optional to activate the Stage without it", trigger.kind, trigger.value, input.Source)
 			case input.Source == InputChangeProposal:

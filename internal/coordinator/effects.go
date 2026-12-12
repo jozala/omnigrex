@@ -301,7 +301,7 @@ func (coordinator *Coordinator) finishEffect(ctx context.Context, workItem strin
 		default:
 			effect.NotBefore, effect.LastError = now.Add(firstEffectRetry<<(effect.Tries-1)), recordedError(failure)
 		}
-		_, err = coordinator.config.Repositories.WorkItems.Save(ctx, item)
+		_, err = coordinator.saveChange(ctx, item)
 		if errors.Is(err, repository.ErrStale) {
 			continue
 		}
@@ -354,7 +354,7 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 		return coordinator.config.Provider.Act(ctx, integration.ActionRequest{
 			Key: effect.ID, WorkItem: integration.WorkItemReference{ID: item.ID, Subject: item.Subject}, Kind: effect.Kind, Value: effect.Value,
 			IncludeAgentOutput: effect.IncludeAgentOutput, IncludeHandoffCause: effect.IncludeHandoffCause, Unredacted: effect.Unredacted,
-			Context: actionContext,
+			Context: actionContext, ChangeProposal: effect.ChangeProposal,
 		})
 	}
 	// The submission is one coordinator.submit_turn operation.

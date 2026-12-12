@@ -17,7 +17,7 @@ At most one Stage subscribes to an event, and a Definition fails validation when
 An emitted event is committed atomically with the change that emitted it and carries its payload, the Change Proposal revision the emitting outcome verified, a deduplication identity derived from the emitting action, and the source activation and Stage as provenance.
 Event loops are bounded by the per-Attempt activation budgets of the agent Stages, not by graph analysis.
 The human triggers are `github_label`, `github_command`, `github_pull_request_review`, and `github_push`, each with an actor policy that defaults to write or higher.
-`github_label` and `github_command` fire on the Issue or on its Change Proposal, as the trigger selects (Q16); slice V10 of the phase-two plan implements the Change Proposal side.
+`github_label` and `github_command` fire on the Issue or on its Change Proposal, as the trigger's `on` member selects (Q16): `issue`, the default, or `change_proposal`, which fires only on the Work Item's current Change Proposal as [decision 0021](0021-activate-from-current-change-proposal.md) defines it and provides the `change_proposal` input.
 Events that a GitHub App, a bot, or Omnigrex itself causes never fire a trigger.
 
 ## Rationale

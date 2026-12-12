@@ -233,31 +233,43 @@ func (reads *reads) EvidenceState(ctx context.Context, reference json.RawMessage
 	return json.Marshal(watermark)
 }
 
-// Claims implements integration.Provider: the Pull Request a review is on
-// may be the Work Item's Change Proposal only when it is in the Work Item's
-// repository, from the Work Item's branch, and, once the Work Item has an
-// association, its associated Pull Request.
+// Claims implements integration.Provider: the Pull Request a review, a
+// label, or a command is on may be the Work Item's Change Proposal only
+// when it is in the Work Item's repository, from the Work Item's branch, as
+// far as the event tells, and, once the Work Item has an association, its
+// associated Pull Request.
 func (provider *Integration) Claims(workItem integration.WorkItemReference, association, changeProposal json.RawMessage) bool {
 	subject, err := DecodeSubject(workItem.Subject)
 	if err != nil {
 		return false
 	}
 	reference, err := DecodeChangeProposalReference(changeProposal)
-	if err != nil || reference.Repository.ID != subject.Repository.ID || reference.HeadRef != BranchPrefix+strconv.FormatInt(subject.Issue.Number, 10) {
+	if err != nil || reference.Repository.ID != subject.Repository.ID ||
+		reference.HeadRef != "" && reference.HeadRef != BranchPrefix+strconv.FormatInt(subject.Issue.Number, 10) {
 		return false
 	}
 	if len(association) == 0 {
 		return true
 	}
 	associated, err := DecodePullRequest(association)
-	return err == nil && associated.ID == reference.ID
+	return err == nil && sameChangeProposal(reference, associated)
 }
 
-// Associated implements integration.Provider: a review concerns the Work
-// Item's associated Pull Request when it is of that Pull Request, and a
-// push when it updated its recorded head branch, or the Work Item's branch
-// for an association without one, in the Work Item's repository (V5 r1
-// D12).
+// sameChangeProposal reports whether a trigger's Pull Request is the
+// associated one: by its identity, or, for a comment, which names it only
+// by its number, by that.
+func sameChangeProposal(reference ChangeProposalReference, associated PullRequest) bool {
+	if reference.ID != 0 {
+		return reference.ID == associated.ID && reference.Number == associated.Number
+	}
+	return reference.Number == associated.Number
+}
+
+// Associated implements integration.Provider: a review, a label, or a
+// command concerns the Work Item's associated Pull Request when it is on
+// that Pull Request, and a push when it updated its recorded head branch,
+// or the Work Item's branch for an association without one, in the Work
+// Item's repository (V5 r1 D12).
 func (provider *Integration) Associated(workItem integration.WorkItemReference, association, changeProposal json.RawMessage) bool {
 	subject, err := DecodeSubject(workItem.Subject)
 	if err != nil {
@@ -271,8 +283,8 @@ func (provider *Integration) Associated(workItem integration.WorkItemReference, 
 	if err != nil {
 		return false
 	}
-	if reference.ID != 0 {
-		return reference.ID == associated.ID && reference.Number == associated.Number
+	if reference.ID != 0 || reference.Number != 0 {
+		return sameChangeProposal(reference, associated)
 	}
 	head := associated.HeadRef
 	if head == "" {
