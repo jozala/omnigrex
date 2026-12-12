@@ -946,3 +946,60 @@ func TestASkippedChangeProposalActionIsLogged(t *testing.T) {
 	}
 	t.Errorf("the coordinator's log has no line that names the skipped github_label_add without a Change Proposal:\n%s", lines)
 }
+
+// v10ProposalInputs subscribes Stages that require the change_proposal
+// input to the label work:fix and the command notes on the Change Proposal.
+var v10ProposalInputs = v9Chain(
+	v10Stage("pr_fix", "[issue, change_proposal]", "      - github_label: work:fix\n        on: change_proposal\n        reactivates: true\n") +
+		v10Stage("pr_notes", "[comment, change_proposal]", "      - github_command: notes\n        on: change_proposal\n        reactivates: true\n"))
+
+// Orchestrator decision of 2026-12-12 on the V10 test author's question 2:
+// a trigger on the Change Proposal provides the change_proposal input, the
+// current Change Proposal it fired on at its live head, as an emitted
+// event's does: the Turn's admission and prompt name Pull Request #2 at
+// the head it had when the label or command arrived.
+func TestAChangeProposalTriggerSuppliesTheChangeProposalInput(t *testing.T) {
+	for name, tc := range map[string]struct {
+		stage string
+		act   func(run *scenario.Run, maintainer fakegithub.User)
+	}{
+		"a label": {"pr_fix", func(run *scenario.Run, maintainer fakegithub.User) { run.AddLabel(maintainer, pullRequest, cpFixLabel) }},
+		"a command": {"pr_notes", func(run *scenario.Run, maintainer fakegithub.User) {
+			run.Comment(maintainer, pullRequest, "/omnigrex notes\n"+v9Note)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onReadableTargets(t, func(t *testing.T, target readableTarget) {
+				run, maintainer, issue, read := v5Run(t, target, v10ProposalInputs)
+				scriptProposal(run)
+				scriptApproval(run)
+				run.AddLabel(maintainer, issue, bindingLabelX)
+				run.Step()
+				wantBound(t, run)
+				settle(run)
+				head := changeProposal(t, run.Effects()).HeadSHA
+				scriptPublication(run, "Addressed the request.")
+				scriptApproval(run)
+				tc.act(run, maintainer)
+				run.Step()
+				settle(run)
+				if item := mustRead(t, read); len(item.Attempts) != 2 || item.Attempts[1].Activations[0].Stage != tc.stage {
+					t.Fatalf("Attempts = %s, want Attempt 2 at %s", described(item.Attempts), tc.stage)
+				}
+				admissions := run.Effects().Admissions
+				index := slices.IndexFunc(admissions, func(admission scenario.Admission) bool { return admission.Stage == tc.stage })
+				if index < 0 {
+					t.Fatalf("admissions = %+v, want one of %s", admissions, tc.stage)
+				}
+				want := scenario.Input{Kind: scenario.InputPullRequest, Number: pullRequest, Commit: head}
+				if !slices.Contains(admissions[index].Inputs, want) {
+					t.Errorf("%s inputs = %+v, want the Change Proposal %+v it fired on", tc.stage, admissions[index].Inputs, want)
+				}
+				prompt := onlyPrompt(t, profilePrompts(run, baseline.Developer), 1, "Developer")
+				if line := "- Change Proposal: Pull Request #2 at head " + head + "."; !strings.Contains(prompt, line) {
+					t.Errorf("the %s prompt lacks %q:\n%s", tc.stage, line, prompt)
+				}
+			})
+		})
+	}
+}

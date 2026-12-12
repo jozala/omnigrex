@@ -324,3 +324,24 @@ func TestSchemaAndValidatorAgreeOnTheTarget(t *testing.T) {
 		}
 	}
 }
+
+// Orchestrator decision of 2026-12-12 on the V10 test author's question 2:
+// a trigger with on: change_proposal fires only on the Work Item's current
+// Change Proposal, so it provides the change_proposal input, and a Stage
+// may require it when every trigger that subscribes it targets the Change
+// Proposal. A trigger on the Issue keeps V9's rule: a Stage that one of
+// them subscribes may not require the input.
+func TestAChangeProposalTriggerProvidesTheChangeProposalInput(t *testing.T) {
+	const (
+		prFixInputs   = "    instructions: Fix what a maintainer asked for on the Change Proposal.\n    inputs: [issue]\n"
+		withProposal  = "    instructions: Fix what a maintainer asked for on the Change Proposal.\n    inputs: [issue, change_proposal]\n"
+		issueFixInput = "    instructions: Rework the request of the Issue.\n    inputs: [issue]\n"
+	)
+	wantAccepted(t, "a Stage whose every trigger targets the Change Proposal", withV10(prFixInputs, withProposal))
+	mixed := strings.Replace(withV10(prFixInputs, withProposal), prFixLabel, prFixLabel+"      - github_label: work:mixed\n", 1)
+	wantRejected(t, "a Stage that a trigger on the Issue also subscribes", mixed, "pr_fix", "work:mixed", "change_proposal")
+	wantRejected(t, "a Stage whose triggers target the Issue",
+		withV10(issueFixInput, "    instructions: Rework the request of the Issue.\n    inputs: [issue, change_proposal]\n"), "issue_fix", "change_proposal")
+	optional := strings.Replace(mixed, withProposal, "    instructions: Fix what a maintainer asked for on the Change Proposal.\n    inputs: [issue, {change_proposal: {optional: true}}]\n", 1)
+	wantAccepted(t, "a mixed Stage whose change_proposal input is optional", optional)
+}
