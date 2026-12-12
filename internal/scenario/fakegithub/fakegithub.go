@@ -291,7 +291,10 @@ type Server struct {
 	defaultBranch     string
 	secret            []byte
 	now               func() time.Time
-	http              *httptest.Server
+	// commentNow is the clock of comment times, now unless a target
+	// stamps comments with its own clock (UseCommentClock).
+	commentNow func() time.Time
+	http       *httptest.Server
 
 	mutex         sync.Mutex
 	accounts      map[string]*account
@@ -865,9 +868,51 @@ func (server *Server) removeLabel(actor *account, target *item, label string) bo
 	return true
 }
 
+// commentTime is the time of a comment posted now. Callers hold the mutex.
+func (server *Server) commentTime() time.Time {
+	if server.commentNow != nil {
+		return server.commentNow()
+	}
+	return server.now()
+}
+
+// UseCommentClock stamps every comment posted from now on, on an Issue or
+// Pull Request or inline in a review, with now instead of the scenario
+// clock. A target whose platform records times with a clock of its own,
+// such as the PostgreSQL target's real-time coordinator, uses it so a
+// comment's time compares with the times the platform recorded (the V9
+// resume context compares them with handoff_at), and keeps both
+// consistent with ShiftCommentTimes when the scenario clock advances.
+func (server *Server) UseCommentClock(now func() time.Time) {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	server.commentNow = now
+}
+
+// ShiftCommentTimes moves the time of every comment back by d, as a target
+// that moves its persisted times back to advance its clock moves them.
+func (server *Server) ShiftCommentTimes(d time.Duration) {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	for _, target := range server.items {
+		for _, posted := range target.comments {
+			posted.createdAt, posted.updatedAt = posted.createdAt.Add(-d), posted.updatedAt.Add(-d)
+		}
+		if target.pull == nil {
+			continue
+		}
+		for _, submitted := range target.pull.reviews {
+			for _, inline := range submitted.comments {
+				inline.createdAt = inline.createdAt.Add(-d)
+			}
+		}
+	}
+}
+
 // createComment records a comment on target. Callers hold the mutex.
 func (server *Server) createComment(author *account, target *item, body string) *comment {
-	posted := &comment{id: server.newID(commentIDs), body: body, author: author, createdAt: server.now(), updatedAt: server.now()}
+	stamped := server.commentTime()
+	posted := &comment{id: server.newID(commentIDs), body: body, author: author, createdAt: stamped, updatedAt: stamped}
 	target.comments = append(target.comments, posted)
 	server.emit("issue_comment", "created", author, map[string]any{"issue": server.issuePayload(target), "comment": server.commentPayload(target, posted)})
 	return posted
@@ -897,7 +942,7 @@ func (server *Server) submitReview(author *account, target *item, event githubap
 	}
 	submitted := &review{id: server.newID(reviewIDs), state: state, body: body, commitID: commitID, author: author, submittedAt: server.now(), comments: comments}
 	for _, comment := range comments {
-		comment.id, comment.createdAt = server.newID(reviewCommentIDs), server.now()
+		comment.id, comment.createdAt = server.newID(reviewCommentIDs), server.commentTime()
 	}
 	target.pull.reviews = append(target.pull.reviews, submitted)
 	server.emit("pull_request_review", "submitted", author, map[string]any{

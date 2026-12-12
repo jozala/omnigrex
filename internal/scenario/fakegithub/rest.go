@@ -377,7 +377,7 @@ func (server *Server) routeComment(call *request, id string) (int, any, *apiErro
 			return 0, nil, failure(http.StatusUnprocessableEntity, "Body cannot be blank")
 		}
 		previous := posted.body
-		posted.body, posted.updatedAt = input.Body, server.now()
+		posted.body, posted.updatedAt = input.Body, server.commentTime()
 		call.details = map[string]string{"class": string(classify(input.Body)), "number": strconv.Itoa(target.number)}
 		server.emit("issue_comment", "edited", call.actor, map[string]any{
 			"issue": server.issuePayload(target), "comment": server.commentPayload(target, posted),

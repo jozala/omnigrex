@@ -876,6 +876,12 @@ func walkingSkeletonReads(t *testing.T, target newTarget, inputs string) map[str
 	return getReads(run)
 }
 
+const issueCommentsPath = "/repos/acme/widgets/issues/1/comments"
+
+// issueInputReads are the reads of the issue input: one of the Issue and
+// one of its comments.
+var issueInputReads = map[string]int{"/repos/acme/widgets/issues/1": 1, issueCommentsPath: 1}
+
 // walkingSkeletonBaseReads are the GET requests of the walking skeleton
 // whose development Stage takes no input, measured at 9d4aa9bd, the base of
 // V9, on the memory target with this test's harness.
@@ -913,9 +919,8 @@ func TestPromptInputsCostOnlyTheirReads(t *testing.T) {
 	t.Run("the issue input", func(t *testing.T) {
 		onTargets(t, func(t *testing.T, target newTarget) {
 			delta := readsDelta(walkingSkeletonReads(t, target, "[issue]"), walkingSkeletonReads(t, target, "[]"))
-			want := map[string]int{"/repos/acme/widgets/issues/1": 1, "/repos/acme/widgets/issues/1/comments": 1}
-			if !maps.Equal(delta, want) {
-				t.Errorf("reads of the issue input = %v, want one of the Issue and one of its comments %v", delta, want)
+			if !maps.Equal(delta, issueInputReads) {
+				t.Errorf("reads of the issue input = %v, want one of the Issue and one of its comments %v", delta, issueInputReads)
 			}
 		})
 	})
@@ -1030,7 +1035,8 @@ func resumePhaseReads(t *testing.T, target readableTarget, proposal bool) map[st
 
 // redirectPhaseReads hands the Work Item off from development, lets a User
 // comment, and returns the reads of the redirect to redo that follows: a
-// new Attempt from Human Handoff that resumes nothing.
+// new Attempt from Human Handoff that resumes nothing. redo takes the issue
+// input, whose reads TestPromptInputsCostOnlyTheirReads pins.
 func redirectPhaseReads(t *testing.T, target readableTarget) map[string]int {
 	t.Helper()
 	run, maintainer, issue, read := v5Run(t, target, v5Triggers)
@@ -1110,7 +1116,8 @@ var (
 		"/repos/acme/widgets/pulls":                                2,
 		"/repos/acme/widgets/pulls/2":                              1,
 	}
-	// redirectBaseReads are the reads of a redirect from Human Handoff.
+	// redirectBaseReads are the reads of a redirect from Human Handoff,
+	// measured before the issue input of its redo Stage cost any read.
 	redirectBaseReads = map[string]int{
 		"/repos/acme/widgets":                                      2,
 		"/repos/acme/widgets/collaborators/alice/permission":       1,
@@ -1150,25 +1157,26 @@ var (
 // comments, and one of the Change Proposal's conversation comments when the
 // Work Item has one. No other Turn reads a resume context: neither a first
 // activation (TestPromptInputsCostOnlyTheirReads), nor a redirect from
-// Human Handoff, nor an omnigrex:run without a Human Handoff.
+// Human Handoff, nor an omnigrex:run without a Human Handoff. The
+// development Stage of the resumes and the restart takes no input; the redo
+// Stage of the redirect takes the issue input, which costs its own reads
+// and no more: a resume context would add a second read of the Issue's
+// comments, or one of the Change Proposal's.
 func TestTheResumeContextCostsOnlyItsReads(t *testing.T) {
-	const (
-		issueComments    = "/repos/acme/widgets/issues/1/comments"
-		proposalComments = "/repos/acme/widgets/issues/2/comments"
-	)
+	const proposalComments = "/repos/acme/widgets/issues/2/comments"
 	for name, tc := range map[string]struct {
 		reads func(t *testing.T, target readableTarget) map[string]int
 		want  map[string]int
 	}{
 		"a resume with a Change Proposal": {
 			func(t *testing.T, target readableTarget) map[string]int { return resumePhaseReads(t, target, true) },
-			plus(resumeWithProposalBaseReads, map[string]int{issueComments: 1, proposalComments: 1}),
+			plus(resumeWithProposalBaseReads, map[string]int{issueCommentsPath: 1, proposalComments: 1}),
 		},
 		"a resume without a Change Proposal": {
 			func(t *testing.T, target readableTarget) map[string]int { return resumePhaseReads(t, target, false) },
-			plus(resumeWithoutProposalBaseReads, map[string]int{issueComments: 1}),
+			plus(resumeWithoutProposalBaseReads, map[string]int{issueCommentsPath: 1}),
 		},
-		"a redirect":                     {redirectPhaseReads, redirectBaseReads},
+		"a redirect":                     {redirectPhaseReads, plus(redirectBaseReads, issueInputReads)},
 		"a resume without Human Handoff": {restartPhaseReads, restartBaseReads},
 	} {
 		t.Run(name, func(t *testing.T) {
