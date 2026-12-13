@@ -295,7 +295,7 @@ jobs:
     needs: [publish, deploy-smoke, deploy-smoke-microsandbox]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 70
+    timeout-minutes: 80
     permissions:
       contents: read
       packages: read
