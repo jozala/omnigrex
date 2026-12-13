@@ -147,6 +147,7 @@ func wantAdmissions(t *testing.T, run *scenario.Run, want ...string) {
 // is accepted, the wait begins, and the activation continues at once in a
 // new Turn with the answer delivered, which publishes. Nothing stalls.
 func TestAnAnswerAcceptedBeforeTheWaitContinuesTheActivationAtOnce(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(yieldingWorkflow))
 		run.Script(baseline.Developer,
@@ -184,6 +185,7 @@ func TestAnAnswerAcceptedBeforeTheWaitContinuesTheActivationAtOnce(t *testing.T)
 // and continues at once with the steering message delivered. The continued
 // Turn assesses it and asks a question, and waits.
 func TestInputAcceptedDuringATurnFencesPublicationUntilTheTurnYields(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(yieldingWorkflow))
 		run.Script(baseline.Developer,
@@ -223,6 +225,7 @@ func TestInputAcceptedDuringATurnFencesPublicationUntilTheTurnYields(t *testing.
 // assessment stands; asking again and declaring needs_human_input is
 // accepted, and the activation waits.
 func TestAnUncertainAssessmentFencesANonWaitingOutcome(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(clarifyingWorkflow))
 		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, baseline.Question))
@@ -256,6 +259,7 @@ func TestAnUncertainAssessmentFencesANonWaitingOutcome(t *testing.T) {
 // to the round it asked are no human input: no Omnigrex mutation responds
 // to either, not even a receipt, and no Turn starts.
 func TestHumanInputWithoutAnActiveAttemptIsIgnoredSilently(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v6Run(t, target, clarifyingWorkflow)
 		run.AddLabel(maintainer, issue, bindingLabelX)
@@ -286,6 +290,7 @@ func TestHumanInputWithoutAnActiveAttemptIsIgnoredSilently(t *testing.T) {
 // (receipt A1), and the answer to the Reviewer's R2 is accepted for the
 // Reviewer (receipt A2) and is the only answer its continued Turn receives.
 func TestDeveloperAndReviewerRoundsStayCurrentAndAnswerableEach(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(clarifyingChain))
 		run.Script(baseline.Developer,
@@ -332,6 +337,7 @@ func TestDeveloperAndReviewerRoundsStayCurrentAndAnswerableEach(t *testing.T) {
 // Omnigrex mutation responds, no Turn starts, and the activation keeps
 // waiting until the maintainer answers.
 func TestAnAppWithWritePermissionNeverAnswers(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v6Run(t, target, clarifyingWorkflow)
 		if err := run.GitHub().AddAppCollaborator(scenario.ThirdPartyApp, fakegithub.Write); err != nil {
@@ -370,6 +376,7 @@ func TestAnAppWithWritePermissionNeverAnswers(t *testing.T) {
 // the delivered answer and no input is pending, so the declaration has no
 // evidence and is refused; the Turn then publishes.
 func TestAContinuedTurnCannotWaitAgainOnItsAnsweredRound(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(clarifyingWorkflow))
 		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, baseline.Question))
@@ -403,6 +410,7 @@ func TestAContinuedTurnCannotWaitAgainOnItsAnsweredRound(t *testing.T) {
 // an earlier activation, so it is no evidence: the declaration is refused
 // and the Issue never shows the waiting projection.
 func TestARoundOfAnEarlierActivationIsNoEvidenceForALaterWait(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(followUpWorkflow))
 		run.Script(baseline.Developer,
@@ -440,6 +448,7 @@ func TestARoundOfAnEarlierActivationIsNoEvidenceForALaterWait(t *testing.T) {
 // activation's own request, then its first and its second continuation,
 // each with its own ordinal, all in the asking Turn's Session.
 func TestEveryContinuationIsItsOwnTurnRequest(t *testing.T) {
+	t.Parallel()
 	requests := &requestedTurns{}
 	composed := &composition{turns: func(inner turnexecution.TurnRequests) turnexecution.TurnRequests {
 		requests.TurnRequests = inner

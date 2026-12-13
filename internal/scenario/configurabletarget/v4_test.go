@@ -172,6 +172,7 @@ func v4Replace(t *testing.T, content, old, replacement string) string {
 // goldens under the reviewed V4 scope rules of v4_parity_test.go, which
 // compare the CI gate's ordering and its wait label exactly.
 func TestV4Baseline(t *testing.T) {
+	t.Parallel()
 	for name, expected := range v4Baselines {
 		t.Run(name, func(t *testing.T) {
 			onTargets(t, func(t *testing.T, target newTarget) {
@@ -240,6 +241,7 @@ func scriptFixes(run *scenario.Run, fixes int) {
 // TestReviewGateSharedObserverPersistsAndFencesTargets, and the Pi gate's
 // "Pending CI does not admit the Reviewer and allocates no runtime work").
 func TestAChecksActivationRunsNoTurnWhilePolling(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, v3Files(v4Workflow))
 		scriptProposal(run)
@@ -304,6 +306,7 @@ func TestAChecksActivationRunsNoTurnWhilePolling(t *testing.T) {
 // longer decide ci, and its outcome's event names the new head, which the
 // next Stage gets as its Change Proposal and event inputs.
 func TestTheHeadMovingWhilePollingRestartsTheEvaluation(t *testing.T) {
+	t.Parallel()
 	for name, oldResult := range map[string]string{
 		"a success of the old head": "success",
 		"a failure of the old head": "failure",
@@ -362,6 +365,7 @@ func TestTheHeadMovingWhilePollingRestartsTheEvaluation(t *testing.T) {
 // restarts the evaluation but does not extend the deadline (legacy
 // TestReviewGateSharedObserverPersistsAndFencesTargets).
 func TestAHeadMoveKeepsTheDeadline(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, v3Files(v4Workflow))
 		scriptProposal(run)
@@ -401,6 +405,7 @@ func TestAHeadMoveKeepsTheDeadline(t *testing.T) {
 // check of another name neither fails nor holds the gate, and a passing one
 // does not pass it.
 func TestChecksNotSelectedAreIgnored(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, v3Files(v4Workflow))
 		scriptProposal(run)
@@ -428,6 +433,7 @@ func TestChecksNotSelectedAreIgnored(t *testing.T) {
 // names its source Stage ci and the evaluated head, and its payload the
 // outcome and a summary of the failing selected checks only.
 func TestTheCIResultReachesTheNextTurnThroughItsEvent(t *testing.T) {
+	t.Parallel()
 	selected := v4Replace(t, v4Workflow, "    checks:\n      - name: ci\n", "    checks:\n      - name: unit-tests\n      - name: lint\n")
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, v3Files(selected))
@@ -481,6 +487,7 @@ func TestTheCIResultReachesTheNextTurnThroughItsEvent(t *testing.T) {
 // ci_fix's on_limit_exhausted hook once and hands the Work Item off with
 // LIMIT_EXHAUSTED, without a review.
 func TestTheCIRepairLimitRunsOnLimitExhaustedAndHandsOff(t *testing.T) {
+	t.Parallel()
 	limited := v4Replace(t, v4Workflow, "    max_activations_per_attempt: 3\n    triggers:\n      - omnigrex_event: ci.failed\n",
 		"    max_activations_per_attempt: 1\n    on_limit_exhausted:\n      - github_label_add: work:ci-limit\n      - github_comment: "+ciLimitComment+"\n    triggers:\n      - omnigrex_event: ci.failed\n")
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -540,6 +547,7 @@ func TestTheCIRepairLimitRunsOnLimitExhaustedAndHandsOff(t *testing.T) {
 // 17). With a budget of 1, a second CI failure after a review fix hands
 // off, although CI passed in between.
 func TestTheCIRepairBudgetIsNotResetBySuccess(t *testing.T) {
+	t.Parallel()
 	once := v4Replace(t, v4Workflow, "    max_activations_per_attempt: 3\n    triggers:\n      - omnigrex_event: ci.failed\n",
 		"    max_activations_per_attempt: 1\n    triggers:\n      - omnigrex_event: ci.failed\n")
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -564,6 +572,7 @@ func TestTheCIRepairBudgetIsNotResetBySuccess(t *testing.T) {
 // off with cause CHECKS_TIMED_OUT (Q12), which the on_handoff hook
 // presents.
 func TestATimeoutWithoutATimedOutOutcomeHandsOff(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, v3Files(v4Workflow))
 		scriptProposal(run)
@@ -599,6 +608,7 @@ func TestATimeoutWithoutATimedOutOutcomeHandsOff(t *testing.T) {
 // its actions in order, here a comment and an event that routes to ci_fix;
 // the repaired Change Proposal then passes CI and is reviewed.
 func TestTimedOutRoutesThroughItsOutcome(t *testing.T) {
+	t.Parallel()
 	routed := v4Replace(t, v4Replace(t, v4Workflow,
 		"      failed:\n        actions:\n          - omnigrex_event: ci.failed\n",
 		"      failed:\n        actions:\n          - omnigrex_event: ci.failed\n      timed_out:\n        actions:\n          - github_comment: CI did not finish in time.\n          - omnigrex_event: ci.timed_out\n"),
@@ -666,6 +676,7 @@ func requiredRun(t *testing.T, target newTarget) *scenario.Run {
 // every one of them must pass, and a check the protection does not require
 // neither fails the gate nor holds it.
 func TestRequiredChecksSelectExactlyTheProtectedChecks(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run := requiredRun(t, target)
 		run.Script(baseline.Reviewer, scriptedagent.Finish(baseline.OutcomeApproved, "CI passed and the greeting is right."))
@@ -693,6 +704,7 @@ func TestRequiredChecksSelectExactlyTheProtectedChecks(t *testing.T) {
 // not the failing check the protection does not require, as its event's
 // failing checks.
 func TestAFailingRequiredCheckFailsTheGate(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run := requiredRun(t, target)
 		scriptFixes(run, 1)

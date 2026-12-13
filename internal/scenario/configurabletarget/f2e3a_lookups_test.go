@@ -62,6 +62,7 @@ func (counted *lookups) count(config *configurabletarget.Composition) {
 }
 
 func TestTheReviewChainCostsTheBaseLookups(t *testing.T) {
+	t.Parallel()
 	counted := &lookups{counts: map[string]int{}}
 	run, maintainer, issue := composedRun(t, &composition{configure: counted.count}, workflowFile(reviewWorkflow))
 	scriptProposal(run)

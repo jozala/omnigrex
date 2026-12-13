@@ -43,6 +43,7 @@ func (counted *lookups) countPreparation(config *configurabletarget.Composition)
 }
 
 func TestTurnPreparationCostsTheBaseLookups(t *testing.T) {
+	t.Parallel()
 	counted := &lookups{counts: map[string]int{}}
 	run, maintainer, issue := composedRun(t, &composition{configure: counted.countPreparation}, workflowFile(reviewWorkflow))
 	scriptProposal(run)

@@ -182,6 +182,7 @@ func wantTrigger(t *testing.T, spy *triggerSpy, what, delivery, kind, value, per
 }
 
 func TestTheProviderDecodesHumanDeliveriesIntoNeutralTriggers(t *testing.T) {
+	t.Parallel()
 	spy := &triggerSpy{}
 	composed := &composition{configure: func(config *configurabletarget.Composition) {
 		config.WrapCore = func(core integration.Core) integration.Core {
@@ -269,6 +270,7 @@ func TestTheProviderDecodesHumanDeliveriesIntoNeutralTriggers(t *testing.T) {
 }
 
 func TestTheProviderRunsActionsIdempotentlyUnderTheirKey(t *testing.T) {
+	t.Parallel()
 	var provider integration.Provider
 	composed := &composition{configure: func(config *configurabletarget.Composition) {
 		config.WrapProvider = func(composed integration.Provider) integration.Provider {

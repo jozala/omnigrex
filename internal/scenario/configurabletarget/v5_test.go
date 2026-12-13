@@ -233,6 +233,7 @@ func v5BaselineScenario(t *testing.T, name, definition string) scenario.Scenario
 // compared with its legacy golden on the CI-gated Workflow
 // (TestV5StaleReviewOnPushWithTheCIGate), as V4 moved review-approve's.
 func TestV5Baseline(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ definition, specified string }{
 		"stale-review-on-push": {v5Workflow, v5StaleReviewOnPush},
 		"handoff-and-resume":   {v5ResumeWorkflow, v5HandoffAndResume},
@@ -257,6 +258,7 @@ func TestV5Baseline(t *testing.T) {
 // the check runs compared in place. The push starts Attempt 2 at the CI
 // gate, a github_checks Stage, which has no Participant.
 func TestV5StaleReviewOnPushWithTheCIGate(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run := scenario.Play(t, v5BaselineScenario(t, "stale-review-on-push", v5GatedOnPush), observedOn(t, target))
 		if got, want := v3Scoped(t, "V5 replay", run.Transcript(), nil), v3Scoped(t, "V5 transcript", []byte(v5GatedStaleReviewOnPush), nil); string(got) != string(want) {
@@ -341,6 +343,7 @@ func handOffDevelopment(t *testing.T, run *scenario.Run, maintainer fakegithub.U
 // at that Stage (Q12). The new Attempt removes the Human Handoff label and
 // consumes the trigger label; its Stage's outcome completes it.
 func TestRedirectReactivation(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		handOffDevelopment(t, run, maintainer, issue, read)
@@ -383,6 +386,7 @@ func TestRedirectReactivation(t *testing.T) {
 // a maintain-policy trigger are ignored with no receipt and no Turn; the
 // maintainer's notes command and a maintain collaborator's redo command run.
 func TestUnauthorizedCommandIgnored(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		reader := run.User("bob", fakegithub.Read)
@@ -438,6 +442,7 @@ func TestUnauthorizedCommandIgnored(t *testing.T) {
 // supersedes the queued review of the previous head. The Stages run in
 // order: development, polish, notes, and review once, at the last head.
 func TestQueuedSameStageSuperseded(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		scriptProposal(run, meanwhile(run, func() {
@@ -490,6 +495,7 @@ func TestQueuedSameStageSuperseded(t *testing.T) {
 // review of the new head runs next (Q15). Without the second publication the
 // same request runs, with the Change Proposal at the reviewed commit.
 func TestAQueuedRequestOfAStaleRevisionIsDroppedAtDequeue(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		run.Script(baseline.Developer,
@@ -548,6 +554,7 @@ func TestAQueuedRequestOfAStaleRevisionIsDroppedAtDequeue(t *testing.T) {
 // trigger, though the Stages subscribe to them and both Apps have write
 // permission on the repository (V5 review fix round 1, G1).
 func TestOmnigrexAuthoredTriggersAreIgnored(t *testing.T) {
+	t.Parallel()
 	pushWorkflow := strings.Replace(v5Triggers,
 		"      - omnigrex_event: fix.published\n",
 		"      - omnigrex_event: fix.published\n      - github_push: change_proposal\n", 1)
@@ -588,6 +595,7 @@ func TestOmnigrexAuthoredTriggersAreIgnored(t *testing.T) {
 // again fires again; a label from an actor below the policy stays and fires
 // nothing.
 func TestATriggerLabelIsEdgeTriggeredAndConsumed(t *testing.T) {
+	t.Parallel()
 	twice := strings.Replace(v5Triggers,
 		"    instructions: Add release notes to the Change Proposal.\n",
 		"    instructions: Add release notes to the Change Proposal.\n    max_activations_per_attempt: 2\n", 1)
@@ -667,6 +675,7 @@ func TestATriggerLabelIsEdgeTriggeredAndConsumed(t *testing.T) {
 // development activation in Attempt 2, on the developer Participant, and is
 // consumed.
 func TestTheResumeLabelResumesTheHandoffForAnAuthorizedActor(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5ResumeWorkflow)
 		reader := run.User("bob", fakegithub.Read)
@@ -752,6 +761,7 @@ var v5ClarifyingResume = v5ResumeWorkflow + "      needs_input:\n        kind: n
 // wait stays open and answerable. On the COMPLETED Attempt it starts a new
 // one (Q28): run-on-completed-starts-new-attempt in v11_test.go.
 func TestTheResumeLabelOutsideHumanHandoffIsOnlyConsumed(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5ClarifyingResume)
 		var during []string
@@ -804,6 +814,7 @@ func TestTheResumeLabelOutsideHumanHandoffIsOnlyConsumed(t *testing.T) {
 // gets no receipt, the wait stays open and answerable, and the queued Stage
 // runs after the answered activation ends, before review.
 func TestATriggerDuringAWaitQueuesBehindIt(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, baseline.Question))
@@ -851,6 +862,7 @@ func TestATriggerDuringAWaitQueuesBehindIt(t *testing.T) {
 // (Q8), not Attempt 1's: the maintainer's Definition change during Human
 // Handoff applies to Attempt 2, whose status label is the new one.
 func TestAResumedAttemptUsesTheDefaultBranchDefinition(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5ResumeWorkflow)
 		handOffDevelopment(t, run, maintainer, issue, read)
@@ -884,6 +896,7 @@ func TestAResumedAttemptUsesTheDefaultBranchDefinition(t *testing.T) {
 // maintainer's omnigrex:run resumes the refused review_fix in Attempt 2 with
 // a fresh budget, and the loop finishes there.
 func TestAResumedAttemptHasFreshBudgets(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, v3Files(v3Workflow))
 		scriptLoop(run, slices.Repeat([]string{baseline.OutcomeChangesRequested}, 3), 2)

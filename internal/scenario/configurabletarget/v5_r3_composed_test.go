@@ -88,6 +88,7 @@ func developmentOf(t *testing.T, item repository.WorkItem) repository.Activation
 // is still stopping and the stop untried; once the submission is accepted,
 // the stop stops the Turn, and the stopping ends.
 func TestAStopWaitsForTheSubmissionInFlight(t *testing.T) {
+	t.Parallel()
 	composed := &composition{}
 	var during repository.WorkItem
 	var meanwhileErr error
@@ -176,6 +177,7 @@ func (failingSubmissionsAndCancels) Submit(context.Context, turnexecution.TurnRe
 // omnigrex:run starts Attempt 2. Pins against stopping an activation whose
 // submission the platform never accepted.
 func TestASubmissionThatFailedForGoodIsNotStoppedWhenCancelsFail(t *testing.T) {
+	t.Parallel()
 	composed := &composition{turns: func(turns turnexecution.TurnRequests) turnexecution.TurnRequests {
 		return failingSubmissionsAndCancels{failingCancels{TurnRequests: turns}}
 	}}
@@ -228,6 +230,7 @@ func (submissions *onceFailingSubmissions) Submit(ctx context.Context, request t
 // stopping and its stop is queued, which cannot cancel anything here, so the
 // stopping stays. Pins against stopping only a DONE submission.
 func TestAHandoffDuringASubmissionsBackoffStopsItsTurn(t *testing.T) {
+	t.Parallel()
 	composed := &composition{turns: func(turns turnexecution.TurnRequests) turnexecution.TurnRequests {
 		return &onceFailingSubmissions{failingCancels: failingCancels{TurnRequests: turns}}
 	}}
@@ -259,6 +262,7 @@ func TestAHandoffDuringASubmissionsBackoffStopsItsTurn(t *testing.T) {
 // stopping and its stop not SKIPPED, and the stop runs. Pins against
 // queueing the stop before the skip.
 func TestAStopQueuedByAFailedEffectDuringATurnIsNotSkipped(t *testing.T) {
+	t.Parallel()
 	const maxTries = 8
 	composed := &composition{}
 	run, maintainer, issue := composedRun(t, composed, workflowFile(v5LabelledPolish))

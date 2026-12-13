@@ -21,6 +21,7 @@ import (
 // Developer App after the close but the removal of the status label, and
 // the Attempt is CANCELLED.
 func TestTheClosureStopsTheLiveTurn(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, v3Files(v3Workflow))
 		var callsAtTheClosure int
@@ -72,6 +73,7 @@ func TestTheClosureStopsTheLiveTurn(t *testing.T) {
 // Workflow's on_handoff hook, and the Work Item then moves to Human Handoff
 // with cause BLOCKED.
 func TestABlockedOutcomeRunsItsActionsBeforeOnHandoff(t *testing.T) {
+	t.Parallel()
 	const blockedComment = "The Developer is blocked."
 	withActions := strings.Replace(v7BlockedWorkflow,
 		"      blocked:\n        kind: blocked\n",
@@ -120,6 +122,7 @@ func TestABlockedOutcomeRunsItsActionsBeforeOnHandoff(t *testing.T) {
 // App removes the label and explains why in one comment, as it does for
 // every binding it rejects. Reopening the Issue starts nothing either.
 func TestABindingLabelOnAClosedIssueIsRemovedWithAComment(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(walkingSkeleton))
 		scriptProposal(run)

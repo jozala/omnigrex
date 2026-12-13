@@ -280,6 +280,7 @@ func wantCallTools(t *testing.T, run *scenario.Run, want ...scriptedagent.Call) 
 // (Q5): complete_stage reports a tool error, and the Attempt does not
 // complete.
 func TestPublishedOutcomeWithoutAChangeProposalIsRefused(t *testing.T) {
+	t.Parallel()
 	run, maintainer, issue, items := newRecordedRun(t, map[string]string{"x": walkingSkeleton})
 	run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomePublished, "Added the greeting."))
 	run.AddLabel(maintainer, issue, bindingLabelX)
@@ -295,6 +296,7 @@ func TestPublishedOutcomeWithoutAChangeProposalIsRefused(t *testing.T) {
 // published outcome no longer has its evidence: a human's push is not the
 // Turn's verified work (Q5).
 func TestPublishedOutcomeAfterTheHeadMovedIsRefused(t *testing.T) {
+	t.Parallel()
 	run, maintainer, issue, items := newRecordedRun(t, map[string]string{"x": walkingSkeleton})
 	scriptProposal(run, scriptedagent.Hook(func(context.Context) error {
 		_, err := run.GitHub().PushBranch(maintainer, branch, map[string]string{"greeting.txt": "Hello from a human.\n"})
@@ -317,6 +319,7 @@ func TestPublishedOutcomeAfterTheHeadMovedIsRefused(t *testing.T) {
 // T4: an outcome without ends_attempt ends its activation with the outcome
 // but not the Attempt (C5).
 func TestOutcomeThatDoesNotEndTheAttempt(t *testing.T) {
+	t.Parallel()
 	run, maintainer, issue, items := newRecordedRun(t, map[string]string{"x": strings.Replace(walkingSkeleton, "ends_attempt: true", "ends_attempt: false", 1)})
 	scriptProposal(run)
 	run.AddLabel(maintainer, issue, bindingLabelX)
@@ -330,6 +333,7 @@ func TestOutcomeThatDoesNotEndTheAttempt(t *testing.T) {
 // summary, and the complete_stage operation, through one write fenced by
 // the declaring execution's authority (C2).
 func TestCompletedAttemptRecordsItsVerifiedDeclaration(t *testing.T) {
+	t.Parallel()
 	run, maintainer, issue, items := newRecordedRun(t, map[string]string{"x": walkingSkeleton})
 	scriptProposal(run)
 	run.AddLabel(maintainer, issue, bindingLabelX)

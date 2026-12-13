@@ -145,6 +145,7 @@ func handOffWithoutProposal(t *testing.T, run *scenario.Run, maintainer fakegith
 // proposal.published queued at commit-1 are dropped STALE_REVISION without
 // running.
 func TestTheDequeueStaleCheckUsesTheLiveChangeProposalHead(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		run.Script(baseline.Developer,
@@ -182,6 +183,7 @@ func TestTheDequeueStaleCheckUsesTheLiveChangeProposalHead(t *testing.T) {
 // longer the Change Proposal's head when it is processed: that request is
 // dropped, and review runs once, at the live head.
 func TestAReactivationOfAStaleRevisionDoesNotRun(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, v3Files(v5Workflow))
 		scriptProposal(run)
@@ -231,6 +233,7 @@ func TestAReactivationOfAStaleRevisionDoesNotRun(t *testing.T) {
 // the delivery is retried in Human Handoff; GitHub then redelivers it too.
 // Neither starts a new Attempt, and the label is consumed.
 func TestARetriedBudgetRefusalChangesNothingMore(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		scriptProposal(run, meanwhile(run, func() { run.AddLabel(maintainer, issue, redoLabel) }))
@@ -278,6 +281,7 @@ func TestARetriedBudgetRefusalChangesNothingMore(t *testing.T) {
 // such as after the Attempt's ending outcome, the resume restarts the Stage
 // that owned the failed effect.
 func TestAResumeAfterAnEffectFailureRestartsTheInterruptedActivation(t *testing.T) {
+	t.Parallel()
 	const maxTries = 8
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(effectFailureWorkflow))
@@ -352,6 +356,7 @@ func TestAResumeAfterAnEffectFailureRestartsTheInterruptedActivation(t *testing.
 // refusal interrupted, not the refused notes, whose trigger is not replayed
 // (V5 review fix round 2, E4).
 func TestAHandoffStopsTheRunningTurnAndRefusesItsMutationsAndTheResume(t *testing.T) {
+	t.Parallel()
 	const late = "A comment from the handed-off Turn."
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
@@ -437,6 +442,7 @@ func TestAHandoffStopsTheRunningTurnAndRefusesItsMutationsAndTheResume(t *testin
 // once a handoff ended the review activation, the review Turn's
 // submit_review submits no review.
 func TestAHandoffRefusesTheRunningReviewersReview(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		scriptProposal(run, meanwhile(run, func() { run.Comment(maintainer, issue, "/omnigrex notes") }))
@@ -501,6 +507,7 @@ const v5Fixing = "version: 1\n" + formerDefaultStates + `stages:
 // asks; the continuation after the answer works on commit-2, the head the
 // earlier Turn pushed, not on commit-1.
 func TestAContinuationWorksOnTheHeadItsActivationPushed(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Fixing)
 		scriptProposal(run)
@@ -545,6 +552,7 @@ func TestAContinuationWorksOnTheHeadItsActivationPushed(t *testing.T) {
 // review's request hands the Attempt off with cause CHANGE_PROPOSAL_CHANGED
 // instead of running a Turn on the closed Change Proposal.
 func TestARequestOnAClosedChangeProposalHandsOff(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, v3Files(v3Workflow))
 		run.Script(baseline.Developer,
@@ -582,6 +590,7 @@ func TestARequestOnAClosedChangeProposalHandsOff(t *testing.T) {
 // queued; /omnigrex notes then supersedes that request, which consumes the
 // label. The command's request runs.
 func TestATriggerLabelIsConsumedWhenItsActivationStartsOrIsDropped(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		var queued, superseded []string
@@ -659,6 +668,7 @@ func v5Redo(reactivating bool) string {
 // who makes work:redo reactivating after the Attempt COMPLETED gets a new
 // Attempt; one who removes reactivates gets none, and the label stays.
 func TestAFinishedAttemptMatchesTriggersOnTheDefaultBranchDefinition(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ before, after bool }{
 		"reactivates added":   {false, true},
 		"reactivates removed": {true, false},
@@ -702,6 +712,7 @@ func TestAFinishedAttemptMatchesTriggersOnTheDefaultBranchDefinition(t *testing.
 // feedback it got before V5, and a command line with more than one space
 // after /omnigrex is the same trigger command as with one.
 func TestAnUnknownCommandGetsTheCollaborationFeedback(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		var feedback []string
@@ -742,6 +753,7 @@ var v5Reactivating = strings.Replace(v5Triggers,
 // on a Pull Request that a human opened on omnigrex/issue-1 with the Work
 // Item's marker copied into it, though human_fix reactivates on one.
 func TestPushAndReviewTriggersNeedTheAssociatedChangeProposal(t *testing.T) {
+	t.Parallel()
 	t.Run("push", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
 			run, maintainer, issue, read := readableRun(t, target, v3Files(v5Workflow))
@@ -775,6 +787,7 @@ func TestPushAndReviewTriggersNeedTheAssociatedChangeProposal(t *testing.T) {
 // ignored, and so is a labeled event whose sender is the Developer App's
 // bot account reported with type User.
 func TestTriggersOfWritePermittedNonUsersAndOmnigrexAppsAreIgnored(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5LabelledPolish)
 		for _, app := range []string{scenario.DeveloperApp, scenario.ReviewerApp, scenario.ThirdPartyApp} {
@@ -890,6 +903,7 @@ const v5Polishing = "version: 1\n" + formerDefaultStates + `stages:
 // activation is active, after a human pushed commit-2, is dropped against
 // the live head.
 func TestStaleRequestsOfEmittedEventsAndOfAnIdleAttemptAreDropped(t *testing.T) {
+	t.Parallel()
 	t.Run("emitted event", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
 			run, maintainer, issue, read := v5Run(t, target, v5Polishing)
@@ -943,6 +957,7 @@ func TestStaleRequestsOfEmittedEventsAndOfAnIdleAttemptAreDropped(t *testing.T) 
 // activation instead (V5 review fix round 2, E4,
 // TestAHandoffStopsTheRunningTurnAndRefusesItsMutationsAndTheResume).
 func TestAHumanTriggerOverItsBudgetRunsTheLimitHookAndResumesTheRefusedStage(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5IdleNotes)
 		scriptProposal(run)
@@ -987,6 +1002,7 @@ func TestAHumanTriggerOverItsBudgetRunsTheLimitHookAndResumesTheRefusedStage(t *
 // one with the Work Item's marker copied are not adopted: the Work Item has
 // no Change Proposal association after the resume.
 func TestAResumeAdoptsOnlyTheDeveloperAppsOpenMarkedPullRequest(t *testing.T) {
+	t.Parallel()
 	cases := map[string]func(t *testing.T, run *scenario.Run, maintainer fakegithub.User, read workItemReader){
 		"closed": func(t *testing.T, run *scenario.Run, maintainer fakegithub.User, _ workItemReader) {
 			if err := run.GitHub().ClosePullRequest(maintainer, pullRequest); err != nil {
@@ -1060,6 +1076,7 @@ func TestAResumeAdoptsOnlyTheDeveloperAppsOpenMarkedPullRequest(t *testing.T) {
 // its delivery is processed, and v5_r2_composed_test.go through a queued
 // one (V5 review fix round 2).
 func TestARetriedTriggerAfterAFailedLabelRemovalRequestsOnce(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		run.GitHub().InjectFault(fakegithub.Fault{

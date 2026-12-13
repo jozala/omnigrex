@@ -112,6 +112,7 @@ func rebound(labels []string, to string) []string {
 // projection of a running Attempt as Attempt 1 did, and after it completes,
 // the projection of a COMPLETED Attempt again.
 func TestRunOnCompletedStartsNewAttempt(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(walkingSkeleton))
 		duringFirst, completed := completeWalkingSkeleton(t, run, maintainer, issue, read)
@@ -160,6 +161,7 @@ func TestRunOnCompletedStartsNewAttempt(t *testing.T) {
 // collaborator's omnigrex:run on a COMPLETED Work Item has no effect at all
 // and stays on the Issue.
 func TestRunOnCompletedByReadOnlyActorIgnored(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(walkingSkeleton))
 		completeWalkingSkeleton(t, run, maintainer, issue, read)
@@ -201,6 +203,7 @@ func endWorkflow(t *testing.T, run *scenario.Run, maintainer fakegithub.User, is
 // Issue shows what it showed for x then, with y's binding label instead of
 // x's, so none of the labels x projected stays. Nothing is rejected.
 func TestRebindAfterReopen(t *testing.T) {
+	t.Parallel()
 	t.Run("same Workflow", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
 			run, maintainer, issue, read := readableRun(t, target, workflowFile(walkingSkeleton))

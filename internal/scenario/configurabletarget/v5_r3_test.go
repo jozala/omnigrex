@@ -48,6 +48,7 @@ func wantRefused(t *testing.T, run *scenario.Run, read workItemReader, admitted 
 // association is recorded; a maintainer merges #2. omnigrex:run is refused
 // with the merged comment, and no Turn works on the merged branch.
 func TestAResumeAfterTheBranchsPullRequestWasMergedIsRefused(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5ResumeWorkflow)
 		handOffDevelopment(t, run, maintainer, issue, read)
@@ -70,6 +71,7 @@ func TestAResumeAfterTheBranchsPullRequestWasMergedIsRefused(t *testing.T) {
 // #2 and ends without an outcome; a maintainer merges #2. work:redo, which
 // reactivates, is refused with the merged comment and consumed.
 func TestAReactivationAfterTheBranchsPullRequestWasMergedIsRefused(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Redo(true))
 		handOffDevelopment(t, run, maintainer, issue, read)
@@ -91,6 +93,7 @@ func TestAReactivationAfterTheBranchsPullRequestWasMergedIsRefused(t *testing.T)
 // refused with the merged comment and consumed. Pins against restricting
 // the refusal to an Attempt in Human Handoff.
 func TestAReactivationOfAMergedChangeProposalIsRefused(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Redo(true))
 		scriptProposal(run)
@@ -119,6 +122,7 @@ func TestAReactivationOfAMergedChangeProposalIsRefused(t *testing.T) {
 // pushes to omnigrex/issue-1. The push is refused with a comment that says
 // the Pull Request is closed.
 func TestAReactivatingPushOnAClosedChangeProposalIsRefused(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Workflow)
 		scriptProposal(run)
@@ -170,6 +174,7 @@ func wantCITimedOut(t *testing.T, attempt repository.Attempt) {
 // commit-2 cannot be read, so ci times out. human_fix is dropped
 // STALE_REVISION: the poll read commit-2 as the head.
 func TestTheCIGateChecksTheReadHeadWhenOnlyTheChecksAreUnavailable(t *testing.T) {
+	t.Parallel()
 	if v5GatedTimeout == v5GatedFix {
 		t.Fatal("the Workflow's ci has no outcomes to extend")
 	}
@@ -205,6 +210,7 @@ func TestTheCIGateChecksTheReadHeadWhenOnlyTheChecksAreUnavailable(t *testing.T)
 // is not dropped. Pins against checking the recorded head after a failed
 // Pull Request read.
 func TestTheCIGateChecksNoHeadWhenThePullRequestReadFailed(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, v3Files(v5GatedTimeout))
 		scriptProposal(run)
@@ -239,6 +245,7 @@ func TestTheCIGateChecksNoHeadWhenThePullRequestReadFailed(t *testing.T) {
 // #2, and review ends without an outcome; a maintainer closes #2.
 // omnigrex:run, which would resume review, is refused and consumed.
 func TestAResumedReviewWithoutAnOpenChangeProposalIsRefused(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		scriptProposal(run)
@@ -303,6 +310,7 @@ func waitingOnAnOpenProposal(t *testing.T, run *scenario.Run, maintainer fakegit
 // development, which opened Pull Request #2 and waited, does not say that
 // the Work Item has no open Change Proposal.
 func TestAContinuationWithoutAnAssociationWorksOnTheOpenChangeProposal(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		if continuation := waitingOnAnOpenProposal(t, run, maintainer, issue, read); strings.Contains(continuation, "no open Change Proposal") {
@@ -315,6 +323,7 @@ func TestAContinuationWithoutAnAssociationWorksOnTheOpenChangeProposal(t *testin
 // branch as closed. Pins against dropping the open state from the filter of
 // the closed Pull Requests.
 func TestAnOpenPullRequestIsNeverNamedClosed(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		if continuation := waitingOnAnOpenProposal(t, run, maintainer, issue, read); strings.Contains(continuation, "Pull Request #2 from it was closed") {
@@ -332,6 +341,7 @@ func TestAnOpenPullRequestIsNeverNamedClosed(t *testing.T) {
 // dropping the branch from the prompt (E5g), the closed Pull Requests from
 // it (E5f), and the branch head from the checkout (E5d).
 func TestAResumeWorksOnTheExistingBranch(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5ResumeWorkflow)
 		handOffDevelopment(t, run, maintainer, issue, read)
@@ -434,6 +444,7 @@ stages:
 // polish the budget refuses. omnigrex:run starts Attempt 2 at polish, not at
 // notes. Pins against the Occurrence condition of resumedStage (E4d).
 func TestAResumeOfAnEventBudgetRefusalRestartsTheRefusedStage(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5RefusedPolish)
 		scriptProposal(run)
@@ -462,6 +473,7 @@ func TestAResumeOfAnEventBudgetRefusalRestartsTheRefusedStage(t *testing.T) {
 // replaces x.yaml by y.yaml on the default branch, and work:redo is
 // refused. Pins the "defines no Workflow" refusal (N4b).
 func TestAReactivationOnADefaultBranchWithoutTheWorkflowIsRefused(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Redo(true))
 		scriptProposal(run)

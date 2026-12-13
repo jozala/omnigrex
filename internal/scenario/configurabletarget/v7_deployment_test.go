@@ -76,6 +76,7 @@ func deployedRun(t *testing.T, target readableTarget, files map[string]string, l
 // reviewed V7 scope rules, and, on the Work Item, one activation whose two
 // Turns both crashed, handed off TURN_FAILED.
 func TestV7InfraRetryLimitBaseline(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		defined := setupScenario(t, v3Setup, "infra-retry-limit")
 		intake := &configurabletarget.Intake{}
@@ -105,6 +106,7 @@ var developing = strings.Replace(walkingSkeleton, "    profile: developer\n", " 
 // once), the status label is added once and stays, and the retried Turn's
 // outcome completes the Attempt with no Human Handoff.
 func TestAnInfrastructureRetryContinuesTheActivation(t *testing.T) {
+	t.Parallel()
 	for name, ending := range map[string]scriptedagent.Intent{
 		"a crashed Runtime Process":    scriptedagent.Crash(),
 		"an agent that never answered": scriptedagent.Hang(),
@@ -143,6 +145,7 @@ func TestAnInfrastructureRetryContinuesTheActivation(t *testing.T) {
 // The limit is the number of retries: with 0 the first crash hands off, and
 // with 2 the third.
 func TestTheDeployedLimitBoundsTheRetries(t *testing.T) {
+	t.Parallel()
 	for _, limit := range []int{0, 2} {
 		t.Run(fmt.Sprintf("limit %d", limit), func(t *testing.T) {
 			onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -171,6 +174,7 @@ func TestTheDeployedLimitBoundsTheRetries(t *testing.T) {
 // limit (guards, green until the limit exists): one admission and the
 // ending's own cause.
 func TestEndingsThatWouldFailAgainAreNeverRetried(t *testing.T) {
+	t.Parallel()
 	for name, ending := range noOutcomeEndings {
 		if ending.cause == repository.HandoffTurnFailed {
 			continue
@@ -200,6 +204,7 @@ func TestEndingsThatWouldFailAgainAreNeverRetried(t *testing.T) {
 // A Turn stopped because its Issue was closed is not retried: the closure
 // cancels the Attempt, whatever the limit.
 func TestAClosureIsNotRetried(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := deployedRun(t, target, workflowFile(reviewWorkflow), 3)
 		closeDuringTheTurn(run, maintainer, issue)
@@ -220,6 +225,7 @@ func TestAClosureIsNotRetried(t *testing.T) {
 // binding mismatch (composed_r2_test.go). The deployment's one retry
 // launches the Turn again, which reviews and completes the Attempt.
 func TestATransientGitHubFailureAtLaunchIsRetried(t *testing.T) {
+	t.Parallel()
 	var run *scenario.Run
 	var hits func() int
 	submitted := &submittedTurns{}

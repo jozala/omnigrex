@@ -150,6 +150,7 @@ func workItemOf(t *testing.T, probe *postgrestarget.Probe) repository.WorkItem {
 // outcome and its Work Item moves to Human Handoff for the recovery-stopped
 // Turn (TURN_FAILED).
 func TestPostgresReconcilesAnUnknownDeclarationThroughTheProductionBinding(t *testing.T) {
+	t.Parallel()
 	for name, recorded := range map[string]bool{"recorded": true, "not recorded": false} {
 		t.Run(name, func(t *testing.T) {
 			run, maintainer, issue, probe := newProbedRun(t)
@@ -205,6 +206,7 @@ func TestPostgresReconcilesAnUnknownDeclarationThroughTheProductionBinding(t *te
 // so its published declaration was refused and the Attempt is not
 // completed.
 func TestPostgresReconcilesALostPullRequestResponseThroughTheProductionBinding(t *testing.T) {
+	t.Parallel()
 	run, maintainer, issue, probe := newProbedRun(t)
 	run.Script(baseline.Developer,
 		arm(probe.LosePullRequestResponse),
@@ -240,6 +242,7 @@ func TestPostgresReconcilesALostPullRequestResponseThroughTheProductionBinding(t
 // execution of any owner but the configurable coordinator's owner of the
 // Turn's Work Item, before it rebuilds any scope.
 func TestPostgresRecoveryBindingRefusesAnotherOwner(t *testing.T) {
+	t.Parallel()
 	run, maintainer, issue, probe := newProbedRun(t)
 	scriptProposal(run, arm(func() { probe.AmbiguousDeclaration(true) }))
 	run.AddLabel(maintainer, issue, bindingLabelX)
@@ -267,6 +270,7 @@ func TestPostgresRecoveryBindingRefusesAnotherOwner(t *testing.T) {
 // as a Turn of that owner, and the binding refuses to bind a Turn of any
 // other owner.
 func TestPostgresBindsParticipantSessionsToTheirWorkItem(t *testing.T) {
+	t.Parallel()
 	run, maintainer, issue, probe := newProbedRun(t)
 	scriptProposal(run)
 	run.AddLabel(maintainer, issue, bindingLabelX)

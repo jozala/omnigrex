@@ -335,6 +335,7 @@ func wantAtMost(t *testing.T, what, prompt, filler string, bound int) {
 // the bounds the body is cut, the oldest comments are left out whole, and a
 // line names the MCP tool for the rest.
 func TestIssueBodyAndCommentsInlinedBounded(t *testing.T) {
+	t.Parallel()
 	t.Run("within the bounds", func(t *testing.T) {
 		onTargets(t, func(t *testing.T, target newTarget) {
 			// The body is exactly at its bound of 8000 characters.
@@ -406,6 +407,7 @@ func TestIssueBodyAndCommentsInlinedBounded(t *testing.T) {
 // prompt as reported text, never as a command or a line of the prompt;
 // over its bound it is cut, and a line names the MCP tool for the rest.
 func TestCommandTextReachesTurn(t *testing.T) {
+	t.Parallel()
 	notes := v9Chain(notesStage("[comment]", notesCommand))
 	for name, tc := range map[string]struct {
 		text      string
@@ -456,6 +458,7 @@ func TestCommandTextReachesTurn(t *testing.T) {
 // attributed to the reviewer; over the bound a line names the MCP tool for
 // the rest.
 func TestReviewWithInlineCommentsReachesTurn(t *testing.T) {
+	t.Parallel()
 	fix := v9Chain(humanFixStage("[change_proposal, review]"))
 	t.Run("within the bound", func(t *testing.T) {
 		onTargets(t, func(t *testing.T, target newTarget) {
@@ -516,6 +519,7 @@ func TestReviewWithInlineCommentsReachesTurn(t *testing.T) {
 // literal-input (Q17): a literal value written in the Definition renders in
 // the prompt.
 func TestLiteralInput(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v9Run(t, target, workflowFile(withDevelopmentInputs("[issue, {literal: "+houseStyle+"}]")), v9Body)
 		scriptProposal(run)
@@ -536,6 +540,7 @@ func TestLiteralInput(t *testing.T) {
 // introduces it in the prompt: a source's, a literal's, and a command
 // text's.
 func TestInputPrefixRendered(t *testing.T) {
+	t.Parallel()
 	const (
 		requestPrefix = "The request to implement:"
 		stylePrefix   = "House style:"
@@ -581,6 +586,7 @@ var optionalNotes = v9Chain(notesStage(`[issue, {comment: {prefix: "The maintain
 // a trigger cannot supply validates, and the Stage that trigger activates
 // runs without it, while the trigger that supplies it still delivers it.
 func TestOptionalInputNotSupplied(t *testing.T) {
+	t.Parallel()
 	t.Run("a label supplies no command text", func(t *testing.T) {
 		onTargets(t, func(t *testing.T, target newTarget) {
 			run, maintainer, issue := v9Run(t, target, workflowFile(optionalNotes), v9Body)
@@ -626,6 +632,7 @@ func TestOptionalInputNotSupplied(t *testing.T) {
 // starts nothing, and its report names the input and the trigger. Doctor
 // reports the same loader error (internal/doctor/v9_preflight_inputs_test.go).
 func TestRequiredInputNotSuppliedRejected(t *testing.T) {
+	t.Parallel()
 	required := v9Chain(notesStage("[issue, comment]", notesCommand+"      - github_label: "+notesLabel+"\n"))
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(required))
@@ -678,6 +685,7 @@ func handOffNotes(t *testing.T, run *scenario.Run, maintainer fakegithub.User, i
 // the literal, never the interrupted activation's, and no comment written
 // since the Human Handoff, which only a resume receives (LL5).
 func TestRedirectTriggerInputs(t *testing.T) {
+	t.Parallel()
 	const since = "I looked at the notes; they need a decision first."
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v9Redirect)
@@ -707,6 +715,7 @@ func TestRedirectTriggerInputs(t *testing.T) {
 // activation with the inputs its trigger supplied, here the notes
 // command's text, though the resume label supplies none.
 func TestAResumeKeepsTheInterruptedActivationsTriggerInputs(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v9Redirect)
 		handOffNotes(t, run, maintainer, issue, read, v9Note)
@@ -730,6 +739,7 @@ func TestAResumeKeepsTheInterruptedActivationsTriggerInputs(t *testing.T) {
 // Q15: a newer queued request for a Stage supersedes the older one and
 // keeps its own inputs: notes runs once, with the second command's text.
 func TestASupersedingRequestKeepsTheNewestInputs(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(v9Redirect))
 		scriptProposal(run, meanwhile(run, func() {
@@ -779,6 +789,7 @@ stages:
 // Participant keeps its Agent Session; never a comment from before the
 // Human Handoff or by an App.
 func TestResumedActivationReceivesHandoffAndComments(t *testing.T) {
+	t.Parallel()
 	const (
 		before   = "Maybe the greeting should rhyme."
 		onIssue  = "Use English; the greeting is for everyone."
@@ -897,6 +908,7 @@ func wantNoClaimOfNoUserComments(t *testing.T, what, prompt string) {
 // issue input and the resume context inline it as reported text, attributed
 // to its author, and never parse it.
 func TestCommandCommentsAreInlinedAsUserComments(t *testing.T) {
+	t.Parallel()
 	// Scenario A of the correctness review: development asks a question,
 	// the maintainer answers it on the Issue, and the review Stage, which
 	// takes the issue input, sees the answer as the maintainer's comment.
@@ -1039,6 +1051,7 @@ var walkingSkeletonBaseReads = map[string]int{
 // carries the text; and the review input costs two reads of the Change
 // Proposal, the review and its inline comments.
 func TestPromptInputsCostOnlyTheirReads(t *testing.T) {
+	t.Parallel()
 	t.Run("no input read at prompt time costs the base", func(t *testing.T) {
 		for _, inputs := range []string{"[]", "[{literal: " + houseStyle + "}]"} {
 			if got := walkingSkeletonReads(t, targets["memory"], inputs); !maps.Equal(got, walkingSkeletonBaseReads) {
@@ -1293,6 +1306,7 @@ var (
 // and no more: a resume context would add a second read of the Issue's
 // comments, or one of the Change Proposal's.
 func TestTheResumeContextCostsOnlyItsReads(t *testing.T) {
+	t.Parallel()
 	const proposalComments = "/repos/acme/widgets/issues/2/comments"
 	for name, tc := range map[string]struct {
 		reads func(t *testing.T, target readableTarget) map[string]int

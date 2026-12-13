@@ -85,6 +85,7 @@ func rebindWhileFinishing(t *testing.T, run *scenario.Run, maintainer fakegithub
 // refused rebind leaves the binding label on the Issue. Once the Turn has
 // ended, a rebind starts Attempt 2, which adopts #2 and completes.
 func TestARebindIsRefusedWhileTheStoppedTurnIsFinishing(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(walkingSkeleton))
 		live := rebindWhileFinishing(t, run, maintainer, issue, read)
@@ -121,6 +122,7 @@ func TestARebindIsRefusedWhileTheStoppedTurnIsFinishing(t *testing.T) {
 // label and add it again, which is how a rebind is retried, since the
 // refusal leaves the label on the Issue.
 func TestTheFinishingRebindRefusalSaysToRemoveAndAddTheLabelAgain(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(walkingSkeleton))
 		live := rebindWhileFinishing(t, run, maintainer, issue, read)
@@ -140,6 +142,7 @@ func TestTheFinishingRebindRefusalSaysToRemoveAndAddTheLabelAgain(t *testing.T) 
 // again: no Attempt 2, no Turn, and one Developer App comment that says the
 // Issue is closed; a redelivery posts no second one.
 func TestABindingLabelOnAClosedBoundIssueIsRefusedWithAComment(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(walkingSkeleton))
 		scriptProposal(run)
@@ -186,6 +189,7 @@ var v7BlockedTriggers = strings.Replace(v5Triggers,
 // declares blocked, which hands the Attempt off (BLOCKED) and ends the
 // queued notes. omnigrex:run resumes development in Attempt 2, not notes.
 func TestOmnigrexRunResumesTheBlockedStageNotTheQueuedOne(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v7BlockedTriggers)
 		run.Script(baseline.Developer,
@@ -225,6 +229,7 @@ func TestOmnigrexRunResumesTheBlockedStageNotTheQueuedOne(t *testing.T) {
 // ahead of redo's Turn. The maintainer closes the Issue: Attempt 2 is
 // CANCELLED, and once GitHub answers again, work:redo is removed.
 func TestAClosureConsumesTheLabelOfTheActiveActivation(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Redo(true))
 		scriptProposal(run)
@@ -279,6 +284,7 @@ const earlierAnswer = "Use English for the greeting of Attempt 1."
 // comment (Q17, L5): the answer's text may appear in the prompt only as
 // that comment, reported and attributed to its author.
 func TestARetiredRoundsUndeliveredAnswerNeverReachesTheNextAttempt(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, clarifyingWorkflow)
 		var before, after int
@@ -369,6 +375,7 @@ func closedRefusals(t *testing.T, run *scenario.Run) []string {
 // rebind that completes Attempt 2, and a second closure, a push posts a
 // new refusal.
 func TestClosedIssueRefusalsAreReportedOncePerKindAndAttempt(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v7ClosedTriggers)
 		scriptProposal(run)
@@ -426,6 +433,7 @@ func TestClosedIssueRefusalsAreReportedOncePerKindAndAttempt(t *testing.T) {
 // review runs; after the reopen, omnigrex:run starts Attempt 2 at
 // development, which completes.
 func TestOmnigrexRunAfterAClosureDuringReviewRestartsAtWorkflowStarted(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(reviewWorkflow))
 		scriptProposal(run)
@@ -462,6 +470,7 @@ func TestOmnigrexRunAfterAClosureDuringReviewRestartsAtWorkflowStarted(t *testin
 // closed; the maintainer adds omnigrex:run, which is refused and consumed,
 // and adds it again: two refusals.
 func TestEveryRefusedDeliveryGetsItsOwnComment(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5ResumeWorkflow)
 		handOffDevelopment(t, run, maintainer, issue, read)
@@ -490,6 +499,7 @@ func TestEveryRefusedDeliveryGetsItsOwnComment(t *testing.T) {
 // the request it retries did. (What the retry's Turn can then declare is
 // not this test's concern.)
 func TestARetriedContinuationKeepsItsAnswers(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := deployedRun(t, target, workflowFile(clarifyingWorkflow), 1)
 		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, baseline.Question))
@@ -526,6 +536,7 @@ func TestARetriedContinuationKeepsItsAnswers(t *testing.T) {
 // answer. Its retry's prompt delivers the answer, which it assesses before
 // it opens the Change Proposal and declares published.
 func TestARetriedContinuationDeliversTheAnswerAndReachesItsOutcome(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := deployedRun(t, target, workflowFile(clarifyingWorkflow), 1)
 		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, baseline.Question))

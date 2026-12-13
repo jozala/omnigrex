@@ -55,6 +55,8 @@ When a dependency rule fails, move the dependency behind a port bound by composi
 The phase-two scenario driver in `internal/scenario` plays scenarios against a target and asserts only their effects: the fake GitHub projection, its ordered mutation log, and Turn admissions.
 It is test support; production code never imports it, which `scripts/deadcode.sh` and the package's guard test enforce.
 Its `memory` target runs in `mise run check` without Docker or PostgreSQL.
+Every top-level test in `internal/scenario/configurabletarget` runs in parallel, which `TestEveryTestRunsInParallel` enforces, because each test owns its fake GitHub, scripted agent, and PostgreSQL database.
+The PostgreSQL target waits on database round trips far more than it uses CPU, so `mise run test-integration` passes `-parallel 8` to keep the suite short on two-CPU development environments.
 The goldens in `internal/scenario/testdata/baseline/` were recorded from the removed legacy coordinator, and `DIVERGENCES.md` there lists the reviewed differences a later coordinator may show against them.
 Golden transcripts live in each scenario package's `testdata/baseline/`; after reviewing an intended change, rewrite them with `go test ./<package> -run <Test> -scenario.update`.
 
@@ -86,6 +88,8 @@ Test cleanup drops only its database, including any leaked connections, and `Tes
 Dedicated startup/password and concurrent-migration tests, the fresh/existing migration probes, and the separate migration-engine package retain fresh PostgreSQL processes.
 The shared server retains filesystem hardening and normal durability settings; bounded WAL/checkpoint settings keep repeated fixture creation within its disposable tmpfs budget.
 This changes fixture allocation, not the suite's application-test parallelism.
+The tmpfs budget leaves room for the databases of the parallel PostgreSQL scenario tests.
+The scenario driver's PostgreSQL target is not a store test, so it copies each target's database from one template migrated per test binary instead of migrating every copy; the store suites keep migrating fresh databases.
 
 Store integration fixtures log PostgreSQL container startup, port discovery, readiness polling, removal, isolated database creation/drop, and each writable `store.Open` call.
 Reports count container-start attempts separately from per-database creation attempts so process reuse is visible.

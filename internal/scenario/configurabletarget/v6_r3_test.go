@@ -86,6 +86,7 @@ const fixLoopClarifying = "version: 1\n" + formerDefaultStates + `stages:
 // no round is published; the answer has nothing to answer and queues
 // nothing; the Developer publishes, and the Attempt completes.
 func TestAskingInAStageThatCannotPauseIsRejected(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(walkingSkeleton))
 		run.Script(baseline.Developer,
@@ -125,6 +126,7 @@ func TestAskingInAStageThatCannotPauseIsRejected(t *testing.T) {
 // before the outcome settles. The activation will not read it: the answer
 // is not queued, and its receipt says so.
 func TestAnAnswerAfterTheDeclarationBeforeSettlementIsNotQueued(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, workflow string }{
 		{"ending the Attempt", yieldingWorkflow},
 		{"starting the next Stage", clarifyingChain},
@@ -206,6 +208,7 @@ func endsAnActivation(stored, next repository.WorkItem) bool {
 // not queued, and the receipt says so. Memory only: the composed target is
 // the one whose settlement a test can interleave.
 func TestAnAnswerWhileTheStageIsFinishingIsNotQueued(t *testing.T) {
+	t.Parallel()
 	repositories := repositorymemory.New()
 	items := &admissionAtSettlement{
 		WorkItems: repositories.WorkItems, collaboration: repositories.Collaboration,
@@ -233,6 +236,7 @@ func TestAnAnswerWhileTheStageIsFinishingIsNotQueued(t *testing.T) {
 // The Reviewer is not running, so the answer is queued for it, and the
 // receipt promises no more than delivery when that agent next runs.
 func TestAnAnswerForAParticipantThatIsNotRunningIsQueuedUntilItNextRuns(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(fixLoopClarifying))
 		scriptProposal(run)
@@ -254,6 +258,7 @@ func TestAnAnswerForAParticipantThatIsNotRunningIsQueuedUntilItNextRuns(t *testi
 // maintainer steers before the Reviewer retries the exact call. The retry
 // returns the recorded success, and GitHub has the one approval.
 func TestARetriedReviewReturnsItsRecordedResultAfterInputArrives(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(clarifyingChain))
 		scriptProposal(run)

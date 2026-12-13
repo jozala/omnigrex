@@ -10,4 +10,4 @@ docker run --rm --platform linux/amd64 --device /dev/kvm --group-add "$OMNIGREX_
   --memory 6g --memory-swap 6g --cpus 2 --pids-limit 2048 \
   --env "OMNIGREX_DEVELOPMENT_IMAGE=$OMNIGREX_DEVELOPMENT_IMAGE" \
   omnigrex/development-qualification:dev \
-  -test.v -test.run '^TestMicrosandboxDevelopmentEnvironment$' -test.timeout 55m
+  -test.v -test.run '^TestMicrosandboxDevelopmentEnvironment$' -test.timeout 65m

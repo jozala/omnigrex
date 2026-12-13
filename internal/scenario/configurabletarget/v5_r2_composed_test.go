@@ -37,6 +37,7 @@ func (failingSubmissions) Submit(context.Context, turnexecution.TurnRequest) (tu
 // the Attempt off (EFFECT_FAILED); the activation is not left stopping, so
 // omnigrex:run starts Attempt 2.
 func TestASubmissionThatFailedForGoodLeavesNoTurnToStop(t *testing.T) {
+	t.Parallel()
 	composed := &composition{turns: func(turns turnexecution.TurnRequests) turnexecution.TurnRequests {
 		return failingSubmissions{TurnRequests: turns}
 	}}
@@ -127,6 +128,7 @@ func stepPastInjected(ctx context.Context, run *scenario.Run) error {
 // the webhook processor processes the delivery again. The label stays on
 // the Issue while notes is queued, and is consumed when notes starts.
 func TestARetriedDeliveryOfAQueuedLabelRequestKeepsTheLabel(t *testing.T) {
+	t.Parallel()
 	repositories := repositorymemory.New()
 	faulty := &faultyWorkItems{WorkItems: repositories.WorkItems, failGetAfter: func(saved repository.WorkItem) bool {
 		return len(saved.Attempts) == 1 && slices.ContainsFunc(saved.Attempts[0].Activations, func(activation repository.Activation) bool {
@@ -201,6 +203,7 @@ func (retention *recordingRetention) count() int {
 // once: the retention is not cancelled. The retried delivery resumes, and
 // Attempt 2's first effect cancels it.
 func TestAResumeWhoseSaveFailedLeavesTheRetention(t *testing.T) {
+	t.Parallel()
 	repositories := repositorymemory.New()
 	faulty := &faultyWorkItems{WorkItems: repositories.WorkItems, failSave: func(item repository.WorkItem) bool { return len(item.Attempts) == 2 }}
 	repositories.WorkItems = faulty

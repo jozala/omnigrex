@@ -19,6 +19,7 @@ import (
 // refusal publishes nothing on GitHub, so the transcript is exactly the
 // round trip's.
 func TestDeclarationWaitsForTheAssessmentOfTheDeliveredAnswer(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(clarifyingWorkflow))
 		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, baseline.Question))

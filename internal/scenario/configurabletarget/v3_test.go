@@ -188,6 +188,7 @@ func v3BaselineScenario(t *testing.T, name string) scenario.Scenario {
 // a run of them free (DIVERGENCES entry 6), and the legacy goldens under
 // the reviewed V3 scope rules of v3_parity_test.go.
 func TestV3Baseline(t *testing.T) {
+	t.Parallel()
 	for name, specified := range map[string]string{
 		"changes-requested-loop":         v3ChangesRequestedLoop,
 		"review-limit-exhausted-handoff": v3ReviewLimitExhaustedHandoff,
@@ -279,6 +280,7 @@ func labelAddition(label string) string {
 // ran in, and the whole loop runs in one Step, without a clock advance, so
 // no Turn waited for a retry on a busy Session (V3 carry-over 4).
 func TestReviewFixContinuesTheDeveloperSession(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, v3Files(v3Workflow))
 		scriptLoop(run, []string{baseline.OutcomeChangesRequested}, 1)
@@ -349,6 +351,7 @@ const chainedDevelopment = "version: 1\n" + formerDefaultStates + `stages:
 // in the same Step, without waiting for a retry on a busy Session (V3
 // carry-over 4), for any two Stages of one Profile.
 func TestASameProfileChainStartsWithoutABusySessionWait(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(chainedDevelopment))
 		scriptProposal(run)
@@ -369,6 +372,7 @@ func TestASameProfileChainStartsWithoutABusySessionWait(t *testing.T) {
 // labels are gone, the Human Handoff label is on the Issue, and the
 // on_handoff comment is posted once.
 func TestTheReviewLimitHandsOff(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, v3Files(v3Workflow))
 		scriptLoop(run, slices.Repeat([]string{baseline.OutcomeChangesRequested}, 3), 2)
@@ -402,6 +406,7 @@ func TestTheReviewLimitHandsOff(t *testing.T) {
 // A Stage that re-triggers itself runs exactly its budget of activations,
 // each ending in a declared outcome, and the next is refused (Q11).
 func TestABudgetBoundsAStageThatRetriggersItself(t *testing.T) {
+	t.Parallel()
 	selfLoop := strings.Replace(strings.Replace(strings.Replace(walkingSkeleton,
 		"      - omnigrex_event: workflow.started\n", "      - omnigrex_event: workflow.started\n      - omnigrex_event: work.again\n", 1),
 		"        ends_attempt: true\n", "        actions:\n          - omnigrex_event: work.again\n", 1),
@@ -429,6 +434,7 @@ func TestABudgetBoundsAStageThatRetriggersItself(t *testing.T) {
 // once each, in that order, however often deliveries are replayed (Q11,
 // Q19). A handoff for another cause runs on_handoff only.
 func TestHandoffHooksRunOnce(t *testing.T) {
+	t.Parallel()
 	t.Run("an exhausted limit", func(t *testing.T) {
 		onTargets(t, func(t *testing.T, target newTarget) {
 			run, maintainer, issue := v2Run(t, target, v3Files(hooksWorkflow))
@@ -514,6 +520,7 @@ var noOutcomeEndings = map[string]struct {
 // Handoff label alone on the Issue beside the binding. A repeated binding
 // label starts nothing (resumption is V5's omnigrex:run).
 func TestAnActivationWithoutAnOutcomeHandsOff(t *testing.T) {
+	t.Parallel()
 	withStatusLabel := strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status: {github_label: omnigrex:developing}\n", 1)
 	for name, ending := range noOutcomeEndings {
 		t.Run(name, func(t *testing.T) {
@@ -557,6 +564,7 @@ func TestAnActivationWithoutAnOutcomeHandsOff(t *testing.T) {
 // Definition whose Stage status or label action also names it, in any case,
 // is rejected when the Issue is bound (Q7, Q19).
 func TestTheHumanHandoffLabelRejectsTheBinding(t *testing.T) {
+	t.Parallel()
 	const stuck = "states:\n  human_handoff: {github_label: work:stuck}\n"
 	withStatusLabel := func(label string) string {
 		return withStates(strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status: {github_label: "+label+"}\n", 1), stuck)
@@ -597,6 +605,7 @@ var effectFailureWorkflow = strings.Replace(strings.Replace(reviewWorkflow,
 // starts. The on_handoff actions run once after them, the Human Handoff
 // label replaces the status labels, and Omnigrex calls GitHub no more.
 func TestEffectFailureExhaustedHandoff(t *testing.T) {
+	t.Parallel()
 	const maxTries = 8
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(effectFailureWorkflow))
@@ -656,6 +665,7 @@ func TestEffectFailureExhaustedHandoff(t *testing.T) {
 // effect: when one fails for good, the Attempt moves to Human Handoff, not
 // COMPLETED, and the COMPLETED label is never projected (Q14, Q28).
 func TestAFailedActionOfTheCompletingOutcomeHandsOff(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(labelActions))
 		run.GitHub().InjectFault(fakegithub.Fault{
@@ -688,6 +698,7 @@ func TestAFailedActionOfTheCompletingOutcomeHandsOff(t *testing.T) {
 // label is projected all the same, and Omnigrex calls the failing action no
 // more.
 func TestAFailingHandoffHookDoesNotLoop(t *testing.T) {
+	t.Parallel()
 	hooked := strings.Replace(walkingSkeleton, "version: 1\n", "version: 1\non_handoff:\n  - github_label_add: work:handed-off\n  - github_comment: A human needs to take over.\n", 1)
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(hooked))
@@ -727,6 +738,7 @@ func TestAFailingHandoffHookDoesNotLoop(t *testing.T) {
 // review of its own; its declaration is refused, and the activation ends
 // without an outcome.
 func TestReviewEvidenceFromBeforeTheActivationIsRefused(t *testing.T) {
+	t.Parallel()
 	stale := map[string]struct {
 		definition, outcome string
 		event               githubapi.ReviewEvent
@@ -772,6 +784,7 @@ func TestReviewEvidenceFromBeforeTheActivationIsRefused(t *testing.T) {
 // retries of a transient failure, and the Work Item moves to Human Handoff
 // with cause EFFECT_FAILED (V3 carry-over 6).
 func TestAReplacedChangeProposalAtSubmissionHandsOffAtOnce(t *testing.T) {
+	t.Parallel()
 	replaced := &atomic.Bool{}
 	replaced.Store(true)
 	composed := &composition{configure: func(config *configurabletarget.Composition) {

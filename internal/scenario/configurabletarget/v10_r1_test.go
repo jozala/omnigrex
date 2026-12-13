@@ -48,6 +48,7 @@ const v10Reopened = 3
 // #2 ends the queued request with the Human Handoff, so the association
 // cannot become #3 while the request still waits.)
 func TestAQueuedChangeProposalLabelIsConsumedWhereItWasAdded(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v10Triggers)
 		scriptProposal(run)
@@ -131,6 +132,7 @@ const v10ClosedTriggers = v10Resumable + `  pr_fix:
 // closed Change Proposal, the kind of trigger, and the Attempt it follows.
 // The label is consumed from #2, as a refused trigger label is.
 func TestATriggerOnAClosedChangeProposalIsRefusedAsAReviewIs(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		noun string
 		act  func(run *scenario.Run, maintainer fakegithub.User)
@@ -184,6 +186,7 @@ func TestATriggerOnAClosedChangeProposalIsRefusedAsAReviewIs(t *testing.T) {
 // Pull Request #3 into which the Work Item's marker was copied does
 // nothing: no Turn, no Omnigrex mutation, and the label stays on #3.
 func TestACopiedMarkerFiresNoChangeProposalTrigger(t *testing.T) {
+	t.Parallel()
 	for name, act := range map[string]func(run *scenario.Run, maintainer fakegithub.User, number int){
 		"a label": func(run *scenario.Run, maintainer fakegithub.User, number int) {
 			run.AddLabel(maintainer, number, cpFixLabel)
@@ -275,6 +278,7 @@ const v10UnadoptedTriggers = v5ResumeWorkflow + `  pr_fix:
 // did not open it: a reactivating label or command on it, and omnigrex:run
 // on it, do nothing, and the labels stay.
 func TestANonAdoptablePullRequestOfTheBranchIsNoChangeProposal(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		label string
 		act   func(run *scenario.Run, maintainer fakegithub.User, number int)
@@ -319,6 +323,7 @@ var v10HandoffOnProposal = strings.Replace(v5ResumeWorkflow,
 // Change Proposal record is still empty, and comments on #2, where it was
 // queued, never on the Issue.
 func TestARetriedChangeProposalActionActsWhereItWasQueued(t *testing.T) {
+	t.Parallel()
 	const comment = "A human needs to take over."
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v10HandoffOnProposal)
@@ -358,6 +363,7 @@ func TestARetriedChangeProposalActionActsWhereItWasQueued(t *testing.T) {
 // Item, whose new Attempt adopts #3 as its association. The retry still
 // comments on #2, and #3 receives no comment of it.
 func TestARetriedChangeProposalActionIgnoresALaterAssociation(t *testing.T) {
+	t.Parallel()
 	const comment = "A human needs to take over."
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v10HandoffOnProposal)

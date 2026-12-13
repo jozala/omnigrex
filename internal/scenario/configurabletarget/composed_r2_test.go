@@ -151,6 +151,7 @@ func (hooks launchingHooks) Checkout(repository turnexecution.Repository) (strin
 // retried submission still requests 40, the fallback recorded when review
 // was activated, and the review Turn launches with it.
 func TestAChainedTurnIsRequestedWithTheOperatorStepBudgetFallback(t *testing.T) {
+	t.Parallel()
 	before, err := stepbudget.Parse("40")
 	if err != nil {
 		t.Fatal(err)
@@ -297,6 +298,7 @@ func wantNotReviewed(t *testing.T, run *scenario.Run) {
 // has another identity. Launch revalidates the identity and fails closed
 // with ErrRuntimeBinding: the Turn never runs on another Pull Request (Q20).
 func TestAChangeProposalReplacedBeforeTheLaunchFailsClosed(t *testing.T) {
+	t.Parallel()
 	replaced := &atomic.Bool{}
 	composed := &composition{configure: func(config *configurabletarget.Composition) {
 		config.Provider.GitHub = changedPullRequests{GitHub: config.Provider.GitHub, armed: replaced, change: func(pullRequest *githubapi.PullRequest) {
@@ -316,6 +318,7 @@ func TestAChangeProposalReplacedBeforeTheLaunchFailsClosed(t *testing.T) {
 // fails closed with ErrRuntimeBinding: a Turn works only on a Change
 // Proposal into the default branch.
 func TestAChangeProposalRetargetedBeforeTheLaunchFailsClosed(t *testing.T) {
+	t.Parallel()
 	retargeted := &atomic.Bool{}
 	composed := &composition{configure: func(config *configurabletarget.Composition) {
 		config.Provider.GitHub = changedPullRequests{GitHub: config.Provider.GitHub, armed: retargeted, change: func(pullRequest *githubapi.PullRequest) {
@@ -338,6 +341,7 @@ func TestAChangeProposalRetargetedBeforeTheLaunchFailsClosed(t *testing.T) {
 // as its cause, and not with ErrRuntimeBinding. Only a replaced or
 // retargeted Change Proposal is a binding mismatch (J3, J4).
 func TestATransientChangeProposalReadAtLaunchIsNoBindingMismatch(t *testing.T) {
+	t.Parallel()
 	var hits func() int
 	_, review := launchOfReview(t, &composition{}, func(run *scenario.Run) {
 		hits = run.GitHub().InjectFault(fakegithub.Fault{

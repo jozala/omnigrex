@@ -50,6 +50,7 @@ func onlyPrompt(t *testing.T, prompts []string, at int, what string) string {
 // The first development Turn takes the Issue; the review Turn takes the
 // Issue and the Change Proposal.
 func TestTheFirstAndReviewPromptsAreUnchanged(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(reviewWorkflow))
 		scriptProposal(run)
@@ -65,6 +66,7 @@ func TestTheFirstAndReviewPromptsAreUnchanged(t *testing.T) {
 // A Stage whose inputs include the triggering event renders it with the
 // Change Proposal.
 func TestTheEventPromptIsUnchanged(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(customChain))
 		run.Script(baseline.Developer,
@@ -85,6 +87,7 @@ func TestTheEventPromptIsUnchanged(t *testing.T) {
 // The resumed Turn on a new Participant identity carries the Human Handoff
 // record and the Change Proposal the interrupted work left (G6).
 func TestTheResumedHandoffPromptIsUnchanged(t *testing.T) {
+	t.Parallel()
 	prompts := handoffPrompt(t, v5ResumeWorkflow, func(played scenarioRun) {
 		played.run.Script(baseline.Developer,
 			scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting requested in the Issue."),
@@ -98,6 +101,7 @@ func TestTheResumedHandoffPromptIsUnchanged(t *testing.T) {
 // A resume whose associated Pull Request was closed works on no Change
 // Proposal (E5): its prompt names none.
 func TestTheClosedProposalResumePromptIsUnchanged(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, _ := v5Run(t, target, v5Fixing)
 		scriptProposal(run)
@@ -124,6 +128,7 @@ func TestTheClosedProposalResumePromptIsUnchanged(t *testing.T) {
 // The continuation of a Turn that opened a Pull Request and waited adopts
 // it (N3): its prompt names the adopted Change Proposal.
 func TestTheAdoptedContinuationPromptIsUnchanged(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		wantGolden(t, "adopted-continuation", waitingOnAnOpenProposal(t, run, maintainer, issue, read))

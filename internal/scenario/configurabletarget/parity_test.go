@@ -175,6 +175,7 @@ func readGolden(t *testing.T, name string) []byte {
 // The scope rules on the goldens themselves: they rewrite exactly the lines
 // named above and keep everything else.
 func TestScopeRulesOnTheLegacyGoldens(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"activation-to-pr", "duplicate-binding-delivery"} {
 		if got := scoped(t, "golden "+name, readGolden(t, name), goldenRules()); string(got) != scopedActivationToPR {
 			t.Errorf("scoped golden %s:\n%s\nwant:\n%s", name, got, scopedActivationToPR)
@@ -185,6 +186,7 @@ func TestScopeRulesOnTheLegacyGoldens(t *testing.T) {
 // The transcript V1 specifies passes the comparison, so the comparison is
 // satisfiable without weakening it.
 func TestScopeRulesAcceptTheSpecifiedV1Transcript(t *testing.T) {
+	t.Parallel()
 	if got := scoped(t, "V1 transcript", []byte(v1ActivationToPR), replayRules()); string(got) != scopedActivationToPR {
 		t.Fatalf("scoped V1 transcript:\n%s\nwant:\n%s", got, scopedActivationToPR)
 	}
@@ -192,6 +194,7 @@ func TestScopeRulesAcceptTheSpecifiedV1Transcript(t *testing.T) {
 
 // Every difference outside the reviewed classes still fails the comparison.
 func TestScopeRulesDetectEveryOtherDifference(t *testing.T) {
+	t.Parallel()
 	want := scoped(t, "golden activation-to-pr", readGolden(t, "activation-to-pr"), goldenRules())
 	for name, mutate := range map[string]func(string) string{
 		"no Change Proposal": func(transcript string) string {

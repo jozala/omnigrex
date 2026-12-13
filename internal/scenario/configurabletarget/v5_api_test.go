@@ -23,6 +23,7 @@ import (
 // longer the head at dequeue is STALE_REVISION, with the reviewed commit as
 // its revision. An activation that ran was dropped for no reason.
 func TestQueuedRequestsRecordWhyTheyNeverRan(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 		scriptProposal(run, meanwhile(run, func() {

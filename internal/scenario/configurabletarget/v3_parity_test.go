@@ -388,6 +388,7 @@ var v3Baselines = map[string]struct{ specified, scoped string }{
 }
 
 func TestV3ScopeRulesOnTheGoldens(t *testing.T) {
+	t.Parallel()
 	for name, expected := range v3Baselines {
 		if got := v3Scoped(t, "golden "+name, readGolden(t, name), v3GoldenRules()); string(got) != expected.scoped {
 			t.Errorf("scoped golden %s:\n%s\nwant:\n%s", name, got, expected.scoped)
@@ -396,6 +397,7 @@ func TestV3ScopeRulesOnTheGoldens(t *testing.T) {
 }
 
 func TestV3ScopeRulesAcceptTheSpecifiedV3Transcripts(t *testing.T) {
+	t.Parallel()
 	for name, expected := range v3Baselines {
 		if got := v3Scoped(t, "V3 transcript "+name, []byte(expected.specified), v3ReplayRules()); string(got) != expected.scoped {
 			t.Errorf("scoped V3 transcript %s:\n%s\nwant:\n%s", name, got, expected.scoped)
@@ -405,6 +407,7 @@ func TestV3ScopeRulesAcceptTheSpecifiedV3Transcripts(t *testing.T) {
 
 // Every difference outside the reviewed classes still fails the comparison.
 func TestV3ScopeRulesDetectEveryOtherDifference(t *testing.T) {
+	t.Parallel()
 	shared := map[string]func(string) string{
 		"no fix Turn": func(transcript string) string {
 			return dropLines(transcript, "stage=review_fix")

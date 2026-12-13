@@ -31,6 +31,7 @@ import (
 // The composed target plays the review chain like the shared targets, so a
 // failure of the tests below is the coordinator's, not the composition's.
 func TestTheComposedTargetPlaysTheReviewChain(t *testing.T) {
+	t.Parallel()
 	run, maintainer, issue := composedRun(t, &composition{}, workflowFile(reviewWorkflow))
 	scriptProposal(run)
 	run.Script(baseline.Reviewer, scriptedagent.Finish(baseline.OutcomeApproved, "The greeting matches the Issue."))
@@ -117,6 +118,7 @@ func (github retargetedGitHub) GetPullRequest(ctx context.Context, credential, o
 // effect is DONE without a recorded failure, and the effects after it, and
 // those of the review Turn's outcome, run.
 func TestARetriedTurnSubmissionAfterARestartIsIdempotent(t *testing.T) {
+	t.Parallel()
 	before, err := stepbudget.Parse("40")
 	if err != nil {
 		t.Fatal(err)
@@ -262,6 +264,7 @@ func (github replacedGitHub) GetPullRequest(ctx context.Context, credential, own
 // identity at its number is not it: no review Turn is requested on it, and
 // review_approved is not declared on it.
 func TestAReplacedChangeProposalIsRefused(t *testing.T) {
+	t.Parallel()
 	t.Run("when the review Turn is requested", func(t *testing.T) {
 		replaced := &atomic.Bool{}
 		replaced.Store(true)
@@ -305,6 +308,7 @@ func TestAReplacedChangeProposalIsRefused(t *testing.T) {
 // (the memory platform's review history), so a second submit_review in the
 // same Turn is refused as a tool error and GitHub has one review.
 func TestASecondReviewInOneTurnIsRefused(t *testing.T) {
+	t.Parallel()
 	composed := &composition{intents: func(adapter *configurabletarget.Adapter) scriptedagent.Binding {
 		bind := adapter.Intents()
 		return func(turn scriptedagent.Turn, intent scriptedagent.Intent) ([]scriptedagent.ToolCall, error) {
@@ -373,6 +377,7 @@ func (hooks checkoutHooks) Checkout(repository turnexecution.Repository) (string
 // the Change Proposal's head, the one its triggering event carries, and the
 // development Turn's at the default branch's revision (Q17).
 func TestEachTurnChecksOutTheRevisionItWorksOn(t *testing.T) {
+	t.Parallel()
 	var mutex sync.Mutex
 	var checkouts []string
 	composed := &composition{application: func(application turnexecution.TurnApplication) turnexecution.TurnApplication {

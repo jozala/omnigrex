@@ -58,6 +58,7 @@ func observed(t *testing.T, repositories repository.Repositories) scenario.Targe
 // no Omnigrex effect. The read-only collaborator's well-formed binding
 // label that it copies is ignored, which is no failure.
 func TestMalformedBindingFailsPermanently(t *testing.T) {
+	t.Parallel()
 	intake := &configurabletarget.Intake{}
 	run := scenario.New(t, scenario.Config{
 		Target: configurabletarget.MemoryObserved(repositorymemory.New(), intake),

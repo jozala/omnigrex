@@ -192,6 +192,7 @@ var reviewCalls = []scriptedagent.Call{
 // legacy golden is V4's (TestV4Baseline), whose CI gate reproduces the
 // legacy CI ordering.
 func TestV2Baseline(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run := scenario.Play(t, v2BaselineScenario(t, "review-approve"), observedOn(t, target))
 		if got, want := v2Scoped(t, "V2 replay", run.Transcript(), nil), v2Scoped(t, "V2 transcript", []byte(v2ReviewApprove), nil); string(got) != string(want) {
@@ -253,6 +254,7 @@ func reviewAsApp(run *scenario.Run, slug string, event githubapi.ReviewEvent, bo
 // head, which this Turn submits through the REST API, not a tool, since its
 // outcome name is no portable verdict.
 func TestCustomTwoStageChainViaEvent(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(customChain))
 		run.Script(baseline.Developer,
@@ -297,6 +299,7 @@ func TestCustomTwoStageChainViaEvent(t *testing.T) {
 // 3.4), and each Stage's Turns run in the Session of its own Participant
 // (Q22): the developer and reviewer Participants, one Session each.
 func TestChainedActivationRecordsItsTriggerAndParticipant(t *testing.T) {
+	t.Parallel()
 	run, maintainer, issue, items := newRecordedRun(t, map[string]string{"x": customChain})
 	run.Script(baseline.Developer,
 		scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting requested in the Issue."),
@@ -340,6 +343,7 @@ func TestChainedActivationRecordsItsTriggerAndParticipant(t *testing.T) {
 // applied again. With any of these faults the effects are exactly those
 // without faults.
 func TestOutcomeLabelActionsOrderedIdempotent(t *testing.T) {
+	t.Parallel()
 	const labels = "/repos/acme/widgets/issues/1/labels"
 	for name, fault := range map[string]*fakegithub.Fault{
 		"without faults": nil,
@@ -393,6 +397,7 @@ func TestOutcomeLabelActionsOrderedIdempotent(t *testing.T) {
 // no later action of the list runs, and Omnigrex stops calling GitHub for
 // it, so the failure cannot loop.
 func TestOutcomeActionRetryExhaustionFailsClosed(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(labelActions))
 		hits := run.GitHub().InjectFault(fakegithub.Fault{
@@ -433,6 +438,7 @@ func TestOutcomeActionRetryExhaustionFailsClosed(t *testing.T) {
 // again works. A Developer Turn that tries to approve nevertheless gets no
 // review tool and no review outcome.
 func TestRoleCannotDeclareReviewOutcome(t *testing.T) {
+	t.Parallel()
 	t.Run("Definition", func(t *testing.T) {
 		onTargets(t, func(t *testing.T, target newTarget) {
 			invalid := strings.Replace(reviewWorkflow, "        actions:\n          - omnigrex_event: proposal.published\n",
@@ -476,6 +482,7 @@ func TestRoleCannotDeclareReviewOutcome(t *testing.T) {
 // head (Q5). The outcome name lgtm is no portable verdict, so the Turn's
 // Finish submits no review of its own.
 func TestReviewApprovedRefusedWithoutTheReviewersApprovalOfTheCurrentHead(t *testing.T) {
+	t.Parallel()
 	lgtm := strings.ReplaceAll(reviewWorkflow, "      approved:\n", "      lgtm:\n")
 	for name, review := range map[string]func(run *scenario.Run, maintainer fakegithub.User) error{
 		"no review": func(*scenario.Run, fakegithub.User) error { return nil },
@@ -524,6 +531,7 @@ func TestReviewApprovedRefusedWithoutTheReviewersApprovalOfTheCurrentHead(t *tes
 // the Issue shows reviewing and not developing, and a developing label that
 // a human adds during review does not survive it.
 func TestStageStatusLabelsAreMutuallyExclusive(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(reviewWorkflow))
 		var duringDevelopment, duringReview []string
@@ -558,6 +566,7 @@ func TestStageStatusLabelsAreMutuallyExclusive(t *testing.T) {
 // write fails is retried and activates review once, and replayed deliveries
 // activate nothing more.
 func TestChainingEventIsAtomicWithResultConsumption(t *testing.T) {
+	t.Parallel()
 	repositories := repositorymemory.New()
 	items := &chainingWorkItems{WorkItems: repositories.WorkItems, t: t, failNext: 1}
 	repositories.WorkItems = items
@@ -740,6 +749,7 @@ func wantNoReviewNorCompletion(t *testing.T, run *scenario.Run) {
 // itself, or whose two Stages trigger each other, cannot loop: the run
 // reaches quiescence with each Stage activated once.
 func TestTheDefaultBudgetBoundsEveryLoop(t *testing.T) {
+	t.Parallel()
 	selfLoop := strings.Replace(strings.Replace(walkingSkeleton,
 		"      - omnigrex_event: workflow.started\n", "      - omnigrex_event: workflow.started\n      - omnigrex_event: work.again\n", 1),
 		"        ends_attempt: true\n", "        actions:\n          - omnigrex_event: work.again\n", 1)

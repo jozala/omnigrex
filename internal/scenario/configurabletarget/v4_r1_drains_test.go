@@ -211,6 +211,7 @@ func startHeld(t *testing.T, drain *coordinator.Coordinator, github *drainGitHub
 // drains that find it due at once, exactly one reads the checks and records
 // its read; the other finds nothing due while the claim holds.
 func TestOneOfTwoConcurrentDrainsPollsTheChecks(t *testing.T) {
+	t.Parallel()
 	onSharedTargets(t, func(t *testing.T, target sharedTarget) {
 		run, maintainer, issue, repositories, read, now := sharedRun(t, target, v3Files(v4Workflow))
 		scriptProposal(run)
@@ -249,6 +250,7 @@ func TestOneOfTwoConcurrentDrainsPollsTheChecks(t *testing.T) {
 // old head, a failure, is then rejected, so ci neither fails nor forgets the
 // moved head.
 func TestALateReadOfALostPollIsRejected(t *testing.T) {
+	t.Parallel()
 	onSharedTargets(t, func(t *testing.T, target sharedTarget) {
 		run, maintainer, issue, repositories, read, now := sharedRun(t, target, v3Files(v4Workflow))
 		scriptProposal(run)
@@ -291,6 +293,7 @@ func TestALateReadOfALostPollIsRejected(t *testing.T) {
 // Change Proposal hands the gate off instead of being verified onto its new
 // base.
 func TestTheChecksReadVerifiesTheDurableRefs(t *testing.T) {
+	t.Parallel()
 	onSharedTargets(t, func(t *testing.T, target sharedTarget) {
 		run, maintainer, issue, repositories, read, now := sharedRun(t, target, v3Files(v4Workflow))
 		scriptProposal(run)

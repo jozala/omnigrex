@@ -275,6 +275,7 @@ var v6Baselines = map[string]struct{ specified, scoped string }{
 }
 
 func TestV6ScopeRulesOnTheClarificationGoldens(t *testing.T) {
+	t.Parallel()
 	for name, baseline := range v6Baselines {
 		if got := v6Scoped(t, "golden "+name, readGolden(t, name), v6GoldenRules(name)); string(got) != baseline.scoped {
 			t.Errorf("scoped golden %s:\n%s\nwant:\n%s", name, got, baseline.scoped)
@@ -283,6 +284,7 @@ func TestV6ScopeRulesOnTheClarificationGoldens(t *testing.T) {
 }
 
 func TestV6ScopeRulesAcceptTheSpecifiedV6Transcripts(t *testing.T) {
+	t.Parallel()
 	for name, baseline := range v6Baselines {
 		if got := v6Scoped(t, "V6 transcript "+name, []byte(baseline.specified), v6ReplayRules(name)); string(got) != baseline.scoped {
 			t.Errorf("scoped V6 transcript %s:\n%s\nwant:\n%s", name, got, baseline.scoped)
@@ -292,6 +294,7 @@ func TestV6ScopeRulesAcceptTheSpecifiedV6Transcripts(t *testing.T) {
 
 // Every difference outside the reviewed classes still fails the comparison.
 func TestV6ScopeRulesDetectEveryOtherDifference(t *testing.T) {
+	t.Parallel()
 	swap := func(transcript, first, second string) string {
 		lines := strings.Split(transcript, "\n")
 		a := slices.IndexFunc(lines, func(line string) bool { return strings.Contains(line, first) })

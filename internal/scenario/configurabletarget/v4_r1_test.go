@@ -174,6 +174,7 @@ func wantChangeProposalChanged(t *testing.T, run *scenario.Run, read workItemRea
 // closed, merged, retargeted, or whose head branch changed (legacy
 // VerifyObservedChangeProposal).
 func TestAChangedChangeProposalHandsTheGateOff(t *testing.T) {
+	t.Parallel()
 	for name, change := range map[string]func(run *scenario.Run, maintainer fakegithub.User){
 		"closed": func(run *scenario.Run, maintainer fakegithub.User) { run.ClosePullRequest(maintainer, pullRequest) },
 		"merged": func(run *scenario.Run, maintainer fakegithub.User) { run.MergePullRequest(maintainer, pullRequest) },
@@ -220,6 +221,7 @@ func TestAChangedChangeProposalHandsTheGateOff(t *testing.T) {
 // ci evaluates a head neither adds a check the evaluation must wait for nor
 // drops one it waits for.
 func TestTheRequiredChecksAreFrozenPerEvaluation(t *testing.T) {
+	t.Parallel()
 	required := strings.Replace(v4Workflow, "    checks:\n      - name: ci\n", requiredChecks, 1)
 	t.Run("a check required later is not waited for", func(t *testing.T) {
 		onTargets(t, func(t *testing.T, target newTarget) {
@@ -308,6 +310,7 @@ func wantGraceRestarted(t *testing.T, run *scenario.Run, report func()) {
 // G3 (decision 2): a head move re-anchors the registration grace of a
 // required selection of a base branch that requires no check.
 func TestAHeadMoveRestartsTheRegistrationGrace(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer := requiredNoneRun(t, target)
 		moved := run.PushBranch(maintainer, branch, map[string]string{"greeting.txt": "Hello, and welcome!\n"})
@@ -318,6 +321,7 @@ func TestAHeadMoveRestartsTheRegistrationGrace(t *testing.T) {
 // N1: a move of the base branch, which moves the head's test merge commit,
 // restarts the registration grace as a head move does.
 func TestABaseMoveRestartsTheRegistrationGrace(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer := requiredNoneRun(t, target)
 		run.CommitDefaultBranch(maintainer, map[string]string{"CHANGELOG.md": "Unreleased\n"})
@@ -329,6 +333,7 @@ func TestABaseMoveRestartsTheRegistrationGrace(t *testing.T) {
 // well as the head's (legacy): a selected check that fails only on the test
 // merge commit fails ci, and the ci_fix Turn gets the test merge commit.
 func TestAFailureOnTheTestMergeFailsTheGate(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, v3Files(v4Workflow))
 		scriptProposal(run)
@@ -353,6 +358,7 @@ func TestAFailureOnTheTestMergeFailsTheGate(t *testing.T) {
 // none is cut, and the summary, within the bound, says how many failing
 // checks it omitted (legacy details_truncated_use_ci_tools).
 func TestTheFailingChecksSummaryKeepsWholeEntries(t *testing.T) {
+	t.Parallel()
 	const selected = 10
 	names := make([]string, selected)
 	links := make([]string, selected)
@@ -414,6 +420,7 @@ func TestTheFailingChecksSummaryKeepsWholeEntries(t *testing.T) {
 // once, with ci's activation, instead of polling to the deadline and
 // reporting a timeout.
 func TestAPermanentReadErrorHandsTheGateOffAtOnce(t *testing.T) {
+	t.Parallel()
 	onSharedTargets(t, func(t *testing.T, target sharedTarget) {
 		run, maintainer, issue, _, read, _ := sharedRun(t, target, v3Files(v4Workflow))
 		scriptProposal(run)
@@ -443,6 +450,7 @@ func TestAPermanentReadErrorHandsTheGateOffAtOnce(t *testing.T) {
 // failing leave ci waiting until its deadline, which times it out on the
 // read at the deadline itself.
 func TestATransientReadErrorKeepsPolling(t *testing.T) {
+	t.Parallel()
 	t.Run("until GitHub answers", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
 			run, maintainer, issue, read := readableRun(t, target, v3Files(v4Workflow))
@@ -490,6 +498,7 @@ func TestATransientReadErrorKeepsPolling(t *testing.T) {
 // records and its event carries: the passed outcome of that one read names
 // the new head, never the head the evaluation started on.
 func TestAnOutcomeRecordsTheHeadOfItsRead(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, v3Files(v4Workflow))
 		scriptProposal(run)
@@ -520,6 +529,7 @@ func TestAnOutcomeRecordsTheHeadOfItsRead(t *testing.T) {
 // that holds its poll's claim, under the checks operation of the
 // activation (recordedWorkItems checks every such Save).
 func TestAChecksOutcomeIsRecordedUnderItsClaim(t *testing.T) {
+	t.Parallel()
 	repositories := repositorymemory.New()
 	items := &recordedWorkItems{WorkItems: repositories.WorkItems, t: t}
 	repositories.WorkItems = items

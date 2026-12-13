@@ -317,6 +317,7 @@ func wantNothingBoundToFail(t *testing.T, item repository.WorkItem, retention *m
 // release runs to its end, DONE, and the closure schedules a new retention
 // after it, so the Work Item's Participants are retained again.
 func TestAClosureAfterATriedReleaseSchedulesANewRetention(t *testing.T) {
+	t.Parallel()
 	run, maintainer, issue, composed, retention, _ := modelledRun(t, walkingSkeleton)
 	completedClosedReopened(t, run, maintainer, issue, composed, retention)
 	retention.set(func(retention *modelledRetention) { retention.lost = 1 })
@@ -348,6 +349,7 @@ func TestAClosureAfterATriedReleaseSchedulesANewRetention(t *testing.T) {
 // Issue. The closure leaves the claimed release PENDING; it ends DONE with
 // its try, and the closure's new retention is scheduled after it.
 func TestAClosureDuringTheReleaseSchedulesANewRetentionAfterIt(t *testing.T) {
+	t.Parallel()
 	run, maintainer, issue, composed, retention, _ := modelledRun(t, walkingSkeleton)
 	completedClosedReopened(t, run, maintainer, issue, composed, retention)
 	var during repository.WorkItem
@@ -401,6 +403,7 @@ func TestAClosureDuringTheReleaseSchedulesANewRetentionAfterIt(t *testing.T) {
 // platform is never asked to reactivate, and once the platform is no
 // longer busy, the first closure's retention is the Work Item's one.
 func TestAClosureBeforeAnUntriedReleaseSchedulesNoOtherRetention(t *testing.T) {
+	t.Parallel()
 	run, maintainer, issue, composed, retention, _ := modelledRun(t, walkingSkeleton)
 	retention.set(func(retention *modelledRetention) { retention.busy = 1000 })
 	scriptProposal(run)
@@ -440,6 +443,7 @@ func TestAClosureBeforeAnUntriedReleaseSchedulesNoOtherRetention(t *testing.T) {
 // Issue, while the generation is still being collected, or once its
 // collection finished and no Participant is live.
 func TestAClosureAfterAReleaseThatFailedForGoodSchedulesNothingBoundToFail(t *testing.T) {
+	t.Parallel()
 	for name, finished := range map[string]bool{"collection in progress": false, "collection finished": true} {
 		t.Run(name, func(t *testing.T) {
 			run, maintainer, issue, composed, retention, logged := modelledRun(t, walkingSkeleton)
@@ -478,6 +482,7 @@ func TestAClosureAfterAReleaseThatFailedForGoodSchedulesNothingBoundToFail(t *te
 // Participant, so the Work Item has no live Participant to retain: no
 // scheduling is refused, and nothing fails.
 func TestAClosureAfterAReleaseThatRetiredEveryParticipantSchedulesNothingBoundToFail(t *testing.T) {
+	t.Parallel()
 	run, maintainer, issue, composed, retention, logged := modelledRun(t, walkingSkeleton)
 	collected := completedClosedReopened(t, run, maintainer, issue, composed, retention)
 	retention.authorize(t)
@@ -513,6 +518,7 @@ func TestAClosureAfterAReleaseThatRetiredEveryParticipantSchedulesNothingBoundTo
 // hands nothing off in the cancelled Attempt, and the collecting
 // generation is the Work Item's only one.
 func TestAClosureDuringAReleaseThatThenFailsForGoodSchedulesNothingBoundToFail(t *testing.T) {
+	t.Parallel()
 	run, maintainer, issue, composed, retention, logged := modelledRun(t, walkingSkeleton)
 	completedClosedReopened(t, run, maintainer, issue, composed, retention)
 	retention.authorize(t)

@@ -276,6 +276,7 @@ func outcomeLine(t *testing.T, prompt, name string) string {
 // descriptions guide the agent; an outcome without a description is listed
 // as before.
 func TestOutcomeDescriptionsInPrompt(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(describedWorkflow))
 		scriptProposal(run)
@@ -314,6 +315,7 @@ func TestOutcomeDescriptionsInPrompt(t *testing.T) {
 // include_agent_output appends the declared outcome's summary to its text
 // as quoted text; a comment without it is its text alone.
 func TestOutcomeSummaryInComment(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(outputWorkflow))
 		run.Script(baseline.Developer,
@@ -337,6 +339,7 @@ func TestOutcomeSummaryInComment(t *testing.T) {
 // written after that; the comment that publishes it and the next Stage's
 // prompt, which receives it through the event, hold none either.
 func TestTheSummaryIsSanitizedAtAcceptance(t *testing.T) {
+	t.Parallel()
 	const (
 		dirty     = "Added the\a greeting.\r\nIt\x1b[1m welcomes\x00 contributors.\x7f\u0085\tReally."
 		sanitized = "Added the greeting.\nIt[1m welcomes contributors.\tReally."
@@ -376,6 +379,7 @@ func TestTheSummaryIsSanitizedAtAcceptance(t *testing.T) {
 // on_handoff comment of a blocked declaration explains the cause, naming the
 // Stage that declared it, and includes the agent's summary as quoted text.
 func TestBlockedSummaryInHandoffCause(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(v8BlockedWorkflow))
 		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeBlocked, blockedReason))
@@ -400,6 +404,7 @@ func TestBlockedSummaryInHandoffCause(t *testing.T) {
 // Stage whose budget was used up; the agent output is empty for a cause
 // other than blocked, so no agent summary is appended.
 func TestLimitExhaustedCauseOnHandoff(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, v3Files(onHandoffWith(v3Workflow, includeCause, includeOutput)))
 		scriptLoop(run, slices.Repeat([]string{baseline.OutcomeChangesRequested}, 3), 2)
@@ -424,6 +429,7 @@ func TestLimitExhaustedCauseOnHandoff(t *testing.T) {
 // comment of an exhausted action explains the cause, naming the failed
 // action, without any agent output.
 func TestEffectFailureCauseOnHandoff(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(onHandoffWith(effectFailureWorkflow, includeCause, includeOutput)))
 		run.GitHub().InjectFault(fakegithub.Fault{
@@ -455,6 +461,7 @@ func TestEffectFailureCauseOnHandoff(t *testing.T) {
 // quoted text that mentions no user or team and forms no /omnigrex command
 // line, however the agent wrote it.
 func TestPublishedSummaryCannotMentionOrCommand(t *testing.T) {
+	t.Parallel()
 	const hostile = "Thanks @octocat and @acme/reviewers for the idea.\n/omnigrex run\n   /omnigrex answer R1 Use English.\n/OMNIGREX steer\n@alice please merge."
 	t.Run("an outcome's comment", func(t *testing.T) {
 		onTargets(t, func(t *testing.T, target newTarget) {
@@ -494,6 +501,7 @@ func TestPublishedSummaryCannotMentionOrCommand(t *testing.T) {
 // deployment's provider credential by default, while the stored summary is
 // what the agent wrote.
 func TestPublishedSummaryRedactsCredentials(t *testing.T) {
+	t.Parallel()
 	t.Run("an outcome's comment and event", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
 			run, maintainer, issue, read := readableRun(t, target, workflowFile(outputChain(buildDone)))
@@ -544,6 +552,7 @@ func TestPublishedSummaryRedactsCredentials(t *testing.T) {
 // written, still quoted, and redact: false on omnigrex_event carries the
 // summary as written to the next Stage's prompt.
 func TestUnredactedOutputByOptOut(t *testing.T) {
+	t.Parallel()
 	t.Run("an outcome's comment and event", func(t *testing.T) {
 		onTargets(t, func(t *testing.T, target newTarget) {
 			run, maintainer, issue := v2Run(t, target, workflowFile(outputChain(buildDoneUnredacted, unredacted)))
@@ -591,6 +600,7 @@ func waitingActionsWorkflow(labelOptions string) string {
 // waiting, after the question was published, and again on every further
 // wait; the continuation's outcome removes the label.
 func TestWaitingStateActions(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(waitingActionsWorkflow("")))
 		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, baseline.Question))
@@ -644,6 +654,7 @@ func TestWaitingStateActions(t *testing.T) {
 // any other action, closing the wait so no answer continues it; with
 // ignore_failure the activation keeps waiting and the answer continues it.
 func TestAnExhaustedWaitingStateActionHandsOffUnlessIgnored(t *testing.T) {
+	t.Parallel()
 	exhaust := func(run *scenario.Run) {
 		run.GitHub().InjectFault(fakegithub.Fault{
 			Method: http.MethodPost, Path: "/repos/acme/widgets/issues/1/labels", Body: waitingLabel8, Status: http.StatusBadGateway, Times: -1,
@@ -712,6 +723,7 @@ func TestAnExhaustedWaitingStateActionHandsOffUnlessIgnored(t *testing.T) {
 // emits an event is an invalid Definition: its binding starts nothing, and
 // the report names the forbidden action.
 func TestWaitingStateEventRejected(t *testing.T) {
+	t.Parallel()
 	invalid := clarifyingWorkflow + "        actions:\n" + outcomeIndent8 + "- github_label_add: " + waitingLabel8 + "\n" +
 		outcomeIndent8 + "- omnigrex_event: work.waiting\n" +
 		"  followup:\n    profile: developer\n    triggers:\n      - omnigrex_event: work.waiting\n    outcomes:\n      done:\n        kind: done\n"

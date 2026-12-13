@@ -23,6 +23,7 @@ import (
 // provisions it. The maintainer closes the Issue again: no retain_participants
 // effect fails, and the collected generation stays the Work Item's only one.
 func TestAClosureBeforeTheRepointedParticipantsSubmissionSchedulesNothingOnThePlatform(t *testing.T) {
+	t.Parallel()
 	run := newRetentionRun(t, startedSkeleton)
 	job, targets, collected := completedThenCollecting(t, run)
 	if err := job.Finalize(t.Context(), targets); err != nil {
@@ -55,6 +56,7 @@ func TestAClosureBeforeTheRepointedParticipantsSubmissionSchedulesNothingOnThePl
 // closure's generation is the Work Item's one, SCHEDULED: the skipped
 // release never cancelled it.
 func TestAClosureBeforeAnUntriedReleaseSchedulesNoOtherGenerationOnThePlatform(t *testing.T) {
+	t.Parallel()
 	run := newRetentionRun(t, walkingSkeleton)
 	run.probe.HoldRetentionBusy(true)
 	scriptProposal(run.Run)

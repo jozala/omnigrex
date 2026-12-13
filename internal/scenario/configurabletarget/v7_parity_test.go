@@ -164,6 +164,7 @@ var v7Baselines = map[string]struct{ specified, scoped string }{
 }
 
 func TestV7ScopeRulesOnTheGoldens(t *testing.T) {
+	t.Parallel()
 	for name, baseline := range v7Baselines {
 		if got := v3Scoped(t, "golden "+name, readGolden(t, name), v7GoldenRules()); string(got) != baseline.scoped {
 			t.Errorf("scoped golden %s:\n%s\nwant:\n%s", name, got, baseline.scoped)
@@ -172,6 +173,7 @@ func TestV7ScopeRulesOnTheGoldens(t *testing.T) {
 }
 
 func TestV7ScopeRulesAcceptTheSpecifiedV7Transcripts(t *testing.T) {
+	t.Parallel()
 	for name, baseline := range v7Baselines {
 		if got := v3Scoped(t, "V7 transcript "+name, []byte(baseline.specified), v7ReplayRules()); string(got) != baseline.scoped {
 			t.Errorf("scoped V7 transcript %s:\n%s\nwant:\n%s", name, got, baseline.scoped)
@@ -181,6 +183,7 @@ func TestV7ScopeRulesAcceptTheSpecifiedV7Transcripts(t *testing.T) {
 
 // Every difference outside the reviewed classes still fails the comparison.
 func TestV7ScopeRulesDetectEveryOtherDifference(t *testing.T) {
+	t.Parallel()
 	const firstAdmission = "  1. profile=developer role=DEVELOPER stage=development inputs=[issue #1]\n"
 	for name, tc := range map[string]struct {
 		baseline string

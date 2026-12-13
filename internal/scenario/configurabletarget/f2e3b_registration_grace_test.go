@@ -19,6 +19,7 @@ import (
 )
 
 func TestTheStagesRegistrationGraceReplacesTheDefault(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		required := strings.Replace(v4Workflow, "    checks:\n      - name: ci\n", requiredChecks, 1)
 		required = strings.Replace(required, "    deadline: 60m\n", "    deadline: 60m\n    registration_grace: 3m\n", 1)

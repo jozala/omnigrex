@@ -59,6 +59,7 @@ import (
 // runtime, so the Work Item moves to Human Handoff with cause TURN_FAILED,
 // naming the recovery, never NO_OUTCOME, and the Turn is not retried.
 func TestARecoveredTurnHandsOffTurnFailed(t *testing.T) {
+	t.Parallel()
 	withStatusLabel := strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status: {github_label: omnigrex:developing}\n", 1)
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(withStatusLabel))
@@ -123,6 +124,7 @@ const budgetPendingWorkflow = "version: 1\n" + formerDefaultStates + `stages:
 // dropped without having run and so uses no budget, and the check runs
 // once, for the second event.
 func TestASecondEventSupersedesThePendingActivationOfItsStage(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(budgetPendingWorkflow))
 		scriptProposal(run)
@@ -154,6 +156,7 @@ func TestASecondEventSupersedesThePendingActivationOfItsStage(t *testing.T) {
 // Item moves to Human Handoff when the activation starts, before its Turn
 // is submitted, so no Turn runs.
 func TestAnOnStartEventOverTheBudgetHandsOffBeforeTheTurn(t *testing.T) {
+	t.Parallel()
 	selfStart := strings.Replace(strings.Replace(walkingSkeleton,
 		"      - omnigrex_event: workflow.started\n", "      - omnigrex_event: workflow.started\n      - omnigrex_event: work.again\n", 1),
 		"    profile: developer\n", "    profile: developer\n    on_start:\n      - omnigrex_event: work.again\n    on_limit_exhausted:\n      - github_label_add: work:start-limit\n", 1)
@@ -222,6 +225,7 @@ const budgetWhileActiveWorkflow = "version: 1\n" + formerDefaultStates + `stages
 // Handoff at once, with development's on_limit_exhausted hook, not the
 // active review's. The review Turn never runs and its status label is gone.
 func TestARefusalHandsOffWhileAnotherActivationIsActive(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(budgetWhileActiveWorkflow))
 		scriptProposal(run)
@@ -318,6 +322,7 @@ func wantEffectsInOrder(t *testing.T, item repository.WorkItem, want ...string) 
 // causes no second one and blocks nothing: the on_limit_exhausted and
 // on_handoff hooks run after it, in order, and the failure stays recorded.
 func TestAFailedActionQueuedBeforeAHandoffDoesNotBlockItsHooks(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, read, hits := failingHooksOf(t, target, "work:published")
 		item := mustRead(t, read)
@@ -341,6 +346,7 @@ func TestAFailedActionQueuedBeforeAHandoffDoesNotBlockItsHooks(t *testing.T) {
 // actions run after it; then the first on_handoff action fails, and the
 // on_handoff comment still runs. No failure causes another handoff.
 func TestAFailingHookActionDoesNotStopTheNextOne(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		failing []string
 		ran     []string
@@ -467,6 +473,7 @@ func composedRunWithPolicies(t *testing.T, composed *composition, catalog role.P
 // with a Reviewer policy that does not require a Change Proposal, where only
 // the activation's review watermark decides.
 func TestReviewEvidenceOfAnActivationWithoutARevisionIsItsOwn(t *testing.T) {
+	t.Parallel()
 	composed := &composition{}
 	run, maintainer, issue := composedRunWithPolicies(t, composed, reviewerWithoutAChangeProposal(t), workflowFile(startReviewWorkflow))
 	var hookErr error
@@ -500,6 +507,7 @@ func TestReviewEvidenceOfAnActivationWithoutARevisionIsItsOwn(t *testing.T) {
 // label and for one without; once the Attempt ends, its own projected label
 // is the only one of the two on the Issue.
 func TestTheProjectionManagesTheHandoffAndCompletedLabelsInEveryState(t *testing.T) {
+	t.Parallel()
 	withStatusLabel := strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status: {github_label: omnigrex:developing}\n", 1)
 	for name, tc := range map[string]struct {
 		definition string

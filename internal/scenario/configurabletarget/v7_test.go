@@ -129,6 +129,7 @@ func setupScenario(t *testing.T, setup baseline.Setup, name string) scenario.Sce
 // 6), and the legacy goldens under the reviewed V7 scope rules of
 // v7_parity_test.go. infra-retry-limit is in v7_deployment_test.go.
 func TestV7Baseline(t *testing.T) {
+	t.Parallel()
 	for name, setup := range map[string]baseline.Setup{
 		"closure-mid-activity":    v3Setup,
 		"blocked-outcome-handoff": v7BlockedSetup,
@@ -207,6 +208,7 @@ func closeDuringTheTurn(run *scenario.Run, maintainer fakegithub.User, issue int
 // retried or handed off, not even after a day, and the Issue keeps only the
 // binding label.
 func TestClosureMidActivityCancelsTheAttempt(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, v3Files(v3Workflow))
 		closeDuringTheTurn(run, maintainer, issue)
@@ -244,6 +246,7 @@ func TestClosureMidActivityCancelsTheAttempt(t *testing.T) {
 // ACTIVE Attempt, however often the deliveries are replayed (Q19), and the
 // on_handoff hook does not run.
 func TestOnCancelRunsOnceWhenTheIssueClosesAnActiveAttempt(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		hooked := strings.Replace(cancelWorkflow, "version: 1\n", "version: 1\non_handoff:\n  - github_label_add: work:handed-off\n", 1)
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(hooked))
@@ -275,6 +278,7 @@ func TestOnCancelRunsOnceWhenTheIssueClosesAnActiveAttempt(t *testing.T) {
 // Closing the Issue of a COMPLETED Work Item ends the Work Item but leaves
 // its Attempt COMPLETED: no Attempt is active, so on_cancel does not run.
 func TestClosingACompletedWorkItemKeepsItsAttempt(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		completing := strings.Replace(walkingSkeleton, "version: 1\n",
 			"version: 1\non_cancel:\n  - github_label_add: work:cancelled\n  - github_comment: "+cancelComment+"\n", 1)
@@ -305,6 +309,7 @@ func TestClosingACompletedWorkItemKeepsItsAttempt(t *testing.T) {
 // are removed, and an answer on the closed Issue, or after it is reopened,
 // is ignored silently, with no receipt and no Turn (Q12, decision 0076).
 func TestCloseDuringAWaitEndsTheWorkItem(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(clarifyingWorkflow))
 		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, baseline.Question))
@@ -351,6 +356,7 @@ func TestCloseDuringAWaitEndsTheWorkItem(t *testing.T) {
 // completing it: the failing action is not called again, the actions after
 // it never run, and COMPLETED is never projected.
 func TestCloseDuringADeferredCompletionCancelsTheAttempt(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(labelActions))
 		hits := run.GitHub().InjectFault(fakegithub.Fault{
@@ -410,6 +416,7 @@ func effectKindOf(value string) string {
 // Attempt: the review never starts, the failing action is not called again,
 // and no Human Handoff follows, so the on_handoff hooks never run.
 func TestCloseDuringAQueuedEffectCancelsTheAttempt(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(effectFailureWorkflow))
 		hits := run.GitHub().InjectFault(fakegithub.Fault{
@@ -477,6 +484,7 @@ func latestRound(t *testing.T, run *scenario.Run) string {
 // collaboration (carry-over 6), the maintainer's answer continues it, and
 // the Attempt completes.
 func TestReopenDormant(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(clarifyingWorkflow))
 		run.Script(baseline.Developer, scriptedagent.Finish(baseline.OutcomeNeedsInput, baseline.Question))
@@ -559,6 +567,7 @@ func TestReopenDormant(t *testing.T) {
 // the outcome and the reason; on_handoff runs once, nothing is retried, not
 // even after a day, and the Human Handoff label replaces the status label.
 func TestABlockedOutcomeHandsOff(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		script func(run *scenario.Run)
 		stages []string
@@ -618,6 +627,7 @@ var doneWorkflow = strings.Replace(walkingSkeleton, "        ends_attempt: true\
 // declares done without a Change Proposal, which completes the Attempt once
 // its comment action took effect.
 func TestADoneOutcomeEndsTheAttempt(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(doneWorkflow))
 		run.Script(baseline.Developer, scriptedagent.Finish("nothing_to_change", "The greeting already exists."))
@@ -673,6 +683,7 @@ const refreshWorkflow = "version: 1\n" + formerDefaultStates + `stages:
 // activates the follow-up Stage, which runs in the same Participant and
 // Agent Session (Q22) in the same Step, and completes the Attempt.
 func TestADoneOutcomeChainsIntoTheSameSession(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(refreshWorkflow))
 		run.Script(baseline.Developer, scriptedagent.Finish("refreshed", "Refreshed the repository context."))
@@ -714,6 +725,7 @@ var ignoredActions = strings.Replace(strings.Replace(reviewWorkflow,
 // review Turn queued after it starts, the Reviewer's approval completes the
 // Attempt, and no Human Handoff follows.
 func TestAnIgnoredFailureNeitherBlocksNorHandsOff(t *testing.T) {
+	t.Parallel()
 	const maxTries = 8
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(ignoredActions))
@@ -759,6 +771,7 @@ func TestAnIgnoredFailureNeitherBlocksNorHandsOff(t *testing.T) {
 // the Turn (V2 stops it for an action without ignore_failure): the Turn runs
 // and its outcome completes the Attempt.
 func TestAnIgnoredOnStartFailureDoesNotStopTheTurn(t *testing.T) {
+	t.Parallel()
 	started := strings.Replace(walkingSkeleton, "    profile: developer\n",
 		"    profile: developer\n    on_start:\n      - github_label_add: work:started\n        ignore_failure: true\n", 1)
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {

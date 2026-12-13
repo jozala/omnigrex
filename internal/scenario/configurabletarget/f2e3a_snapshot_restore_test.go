@@ -118,6 +118,7 @@ const (
 )
 
 func TestATransientSnapshotFailureWaitsOnePollInterval(t *testing.T) {
+	t.Parallel()
 	run, composed, snapshots, log := snapshotRun(t, v4Workflow)
 	run.Script(baseline.Reviewer, scriptedagent.Finish(baseline.OutcomeApproved, "CI passed and the greeting is right."))
 	snapshots.arm(1)
@@ -146,6 +147,7 @@ func TestATransientSnapshotFailureWaitsOnePollInterval(t *testing.T) {
 }
 
 func TestASnapshotFailureAtTheDeadlineNamesTheSnapshot(t *testing.T) {
+	t.Parallel()
 	t.Run("without a timed_out outcome", func(t *testing.T) {
 		run, composed, snapshots, _ := snapshotRun(t, v4Workflow)
 		snapshots.arm(1)

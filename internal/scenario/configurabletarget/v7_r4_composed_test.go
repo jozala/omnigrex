@@ -83,6 +83,7 @@ func wantRepointedBeforeItsSubmission(t *testing.T, item repository.WorkItem, co
 // again: the Work Item has no Participant the platform holds, so the
 // closure asks the platform for no retention, and nothing fails.
 func TestAClosureBeforeTheRepointedParticipantsSubmissionSchedulesNoRetention(t *testing.T) {
+	t.Parallel()
 	run, maintainer, issue, composed, retention, logged := modelledRun(t, startedSkeleton)
 	collected := completedClosedReopened(t, run, maintainer, issue, composed, retention)
 	retention.authorize(t)
@@ -164,6 +165,7 @@ func stepThroughFailures(run *scenario.Run) {
 // is prepared, so r1 was given nothing. The second retry r2 is still given
 // the answer, assesses it, and completes the Attempt.
 func TestASecondRetryIsGivenTheInputAlongTheWholeRetryChain(t *testing.T) {
+	t.Parallel()
 	failing := &failingLaunches{failAt: 3}
 	composed := &composition{
 		configure:   func(config *configurabletarget.Composition) { config.Core.InfrastructureRetryLimit = 2 },
@@ -209,6 +211,7 @@ func TestASecondRetryIsGivenTheInputAlongTheWholeRetryChain(t *testing.T) {
 // skips the backing-off submission and still schedules the retention of
 // the Participant.
 func TestAClosureAfterATriedSubmissionStillSchedulesTheRetention(t *testing.T) {
+	t.Parallel()
 	retention, logged := &modelledRetention{}, &recordedLog{}
 	composed := &composition{
 		configure: func(config *configurabletarget.Composition) {

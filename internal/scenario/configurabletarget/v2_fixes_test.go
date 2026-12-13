@@ -34,6 +34,7 @@ const (
 // is removed and the rejection reported, and no Attempt starts. The same
 // Definition with a label of its own binds.
 func TestReservedLabelsRejectTheBinding(t *testing.T) {
+	t.Parallel()
 	const completed = "states:\n  completed: {github_label: done:shipped}\n"
 	withStatusLabel := func(label string) string {
 		return withStates(strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status: {github_label: "+label+"}\n", 1), completed)
@@ -146,6 +147,7 @@ var copiers = map[string]copier{
 // marker included, that a human or another App posts before the action runs
 // does not suppress it: the Developer App still posts it, once.
 func TestOnlyTheDeveloperAppsCommentSuppressesAConfiguredComment(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		control, maintainer, issue := v2Run(t, target, workflowFile(labelActions))
 		scriptProposal(control)
@@ -193,6 +195,7 @@ func TestOnlyTheDeveloperAppsCommentSuppressesAConfiguredComment(t *testing.T) {
 // included, that someone other than the Developer App posts does not
 // suppress the Developer App's own report of the rejected binding.
 func TestOnlyTheDeveloperAppsCommentSuppressesTheBindingRejection(t *testing.T) {
+	t.Parallel()
 	invalid := workflowFile("version: 2\n")
 	onTargets(t, func(t *testing.T, target newTarget) {
 		control, maintainer, issue := v2Run(t, target, invalid)
@@ -238,6 +241,7 @@ func effectOf(t *testing.T, item repository.WorkItem, kind, value string) (int, 
 // queued after it SKIPPED when the Work Item moves to Human Handoff
 // (v3_test.go), and Omnigrex makes no further call for it.
 func TestAnAlwaysFailingEffectFailsAfterItsBoundedTries(t *testing.T) {
+	t.Parallel()
 	const maxTries = 8
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(labelActions))
@@ -296,6 +300,7 @@ func TestAnAlwaysFailingEffectFailsAfterItsBoundedTries(t *testing.T) {
 // completing the Attempt emits records ATTEMPT_COMPLETED, and the Attempt
 // completes, so its result is consumed once and not retried.
 func TestRefusedActivationsAreRecordedOnTheirEvents(t *testing.T) {
+	t.Parallel()
 	selfLoop := strings.Replace(strings.Replace(walkingSkeleton,
 		"      - omnigrex_event: workflow.started\n", "      - omnigrex_event: workflow.started\n      - omnigrex_event: work.again\n", 1),
 		"        ends_attempt: true\n", "        actions:\n          - omnigrex_event: work.again\n", 1)
@@ -380,6 +385,7 @@ const onStartChain = "version: 1\n" + formerDefaultStates + `stages:
 // activation, which starts only once the active one ended: at most one
 // active activation per Work Item (Q15, Q19).
 func TestAnOnStartEventQueuesItsStageBehindTheActiveOne(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(onStartChain))
 		var duringDevelopment, duringReview repository.WorkItem
@@ -441,6 +447,7 @@ func TestAnOnStartEventQueuesItsStageBehindTheActiveOne(t *testing.T) {
 // submitted (Q19), so an on_start action that fails for good stops the
 // activation's Turn: it is never submitted.
 func TestAFailingOnStartActionStopsTheTurn(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, workflowFile(labelActions))
 		hits := run.GitHub().InjectFault(fakegithub.Fault{
@@ -467,6 +474,7 @@ func TestAFailingOnStartActionStopsTheTurn(t *testing.T) {
 // the Reviewer's Turn, the approval is still declared and completes the
 // Attempt.
 func TestReviewEvidenceIsReadWithTheReviewerCredential(t *testing.T) {
+	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(reviewWorkflow))
 		scriptProposal(run)

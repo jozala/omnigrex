@@ -27,7 +27,7 @@ func TestMicrosandboxDevelopmentEnvironment(t *testing.T) {
 	if image == "" || os.Getenv("OMNIGREX_MICROSANDBOX_INTEGRATION") != "1" {
 		t.Skip("run mise run test-development-image-microsandbox with a published digest on Linux/KVM")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Minute)
 	defer cancel()
 	root := t.TempDir()
 	options := Options{

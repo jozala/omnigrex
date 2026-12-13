@@ -60,6 +60,7 @@ func wantAttempts(t *testing.T, item repository.WorkItem, states ...repository.A
 // A push to the Change Proposal while the template's Work Item is in Human
 // Handoff only tracks the head; omnigrex:run resumes the review on it.
 func TestTemplatePushDuringHumanHandoffOnlyTracksTheHead(t *testing.T) {
+	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := readableRun(t, target, map[string]string{
 			templateWorkflow: repositoryFile(t, templateWorkflow),
@@ -137,6 +138,7 @@ const reactivatesFromHandoff = "version: 1\n" + formerDefaultStates + `stages:
 `
 
 func TestReactivatesFromHumanHandoffOnly(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{".omnigrex/workflows/x.yaml": reactivatesFromHandoff}
 
 	t.Run("from Human Handoff", func(t *testing.T) {
@@ -206,6 +208,7 @@ func TestReactivatesFromHumanHandoffOnly(t *testing.T) {
 // Developer's Turn is live after it opened the Change Proposal, reopens it,
 // and pushes to the Change Proposal.
 func TestAPushRestartsADormantWorkItemWhenItReactivatesAtAll(t *testing.T) {
+	t.Parallel()
 	template := repositoryFile(t, templateWorkflow)
 	pushReactivates := regexp.MustCompile(`(- github_push: change_proposal\n\s+reactivates: )[^\n]*`)
 	if !pushReactivates.MatchString(template) {

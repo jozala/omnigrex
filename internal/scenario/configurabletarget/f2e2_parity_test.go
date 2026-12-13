@@ -58,6 +58,7 @@ stages:
 // is rejected, with a report that names the start event and the invalid
 // file, and nothing starts.
 func TestAnotherDefinitionWithoutAStartRejectsTheBinding(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ path, content string }{
 		"a Definition a label starts":        {".omnigrex/workflows/manual.yaml", noStartWorkflow},
 		"a Definition of github_checks only": {".omnigrex/workflows/ci.yaml", checksOnlyWorkflow},
@@ -85,6 +86,7 @@ func TestAnotherDefinitionWithoutAStartRejectsTheBinding(t *testing.T) {
 // The reverse direction: the repositories doctor passes bind (the doctor
 // side is TestPreflightPassesWhatBindingAccepts).
 func TestARepositoryDoctorPassesBinds(t *testing.T) {
+	t.Parallel()
 	renamed := withStates(strings.Replace(walkingSkeleton, "    profile: developer\n",
 		"    profile: developer\n    status: {github_label: done:building}\n    on_start:\n      - github_label_add: work:started\n", 1),
 		"states:\n  completed: {github_label: done:shipped}\n  human_handoff: {github_label: work:stuck}\n")
@@ -141,6 +143,7 @@ func TestARepositoryDoctorPassesBinds(t *testing.T) {
 // reported as the invalid Definition, naming its file and the conflicting
 // label, as doctor fails it (TestPreflightFailsWhatBindingRejects).
 func TestAnIndicatorConflictRejectsTheBinding(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ definition, label string }{
 		"a Stage status that is a state indicator": {
 			withStates(strings.Replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status: {github_label: Done:Shipped}\n", 1), "states:\n  completed: {github_label: done:shipped}\n"),
