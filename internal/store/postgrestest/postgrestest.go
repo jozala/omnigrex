@@ -6,8 +6,9 @@
 // A Server is one container started with docker run --rm, a read-only root
 // file system, tmpfs storage, no capabilities, and durability settings left
 // on. Callers own its lifetime and remove it with Close. Shared starts one
-// Server lazily per test binary and hands out an empty, unmigrated database
-// per test, dropped when the test ends; the binary's TestMain closes it.
+// Server lazily per test binary and hands out an empty, unmigrated database,
+// or a copy of a template prepared once, per test, dropped when the test
+// ends; the binary's TestMain closes it.
 package postgrestest
 
 import (
@@ -165,7 +166,11 @@ func (server *Server) Close(phases Phases) error {
 
 // CreateDatabase creates the empty database name from template0.
 func (server *Server) CreateDatabase(ctx context.Context, name string) error {
-	_, err := server.Admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" TEMPLATE template0")
+	return server.createDatabase(ctx, name, "template0")
+}
+
+func (server *Server) createDatabase(ctx context.Context, name, template string) error {
+	_, err := server.Admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" TEMPLATE "+pgx.Identifier{template}.Sanitize())
 	return err
 }
 
@@ -182,6 +187,10 @@ type Shared struct {
 	server    *Server
 	err       error
 	databases atomic.Uint64
+
+	templateOnce sync.Once
+	template     string
+	templateErr  error
 }
 
 // Database creates an empty, unmigrated database for t on the shared Server,
@@ -189,11 +198,23 @@ type Shared struct {
 // URL with the password.
 func (shared *Shared) Database(t testing.TB) string {
 	t.Helper()
+	return shared.create(t, shared.start(t), "template0")
+}
+
+func (shared *Shared) start(t testing.TB) *Server {
+	t.Helper()
 	shared.once.Do(func() { shared.server, shared.err = StartServer(ContainerName(), nil) })
 	if shared.err != nil {
 		t.Fatalf("start shared PostgreSQL: %v", shared.err)
 	}
-	server := shared.server
+	return shared.server
+}
+
+// create creates database fixture_N from template for t, registered for
+// removal before it is created, and returns its connection URL with the
+// password.
+func (shared *Shared) create(t testing.TB, server *Server, template string) string {
+	t.Helper()
 	name := fmt.Sprintf("fixture_%d", shared.databases.Add(1))
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -204,10 +225,46 @@ func (shared *Shared) Database(t testing.TB) string {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	if err := server.CreateDatabase(ctx, name); err != nil {
+	if err := server.createDatabase(ctx, name, template); err != nil {
 		t.Fatalf("create PostgreSQL database: %v", err)
 	}
 	return URL(server.HostPort, name, true)
+}
+
+// PreparedDatabase is Database, but the database is a copy of a template
+// that prepare fills once per Shared, such as with the migrated schema.
+// Every call of one Shared must pass an equivalent prepare. The template
+// accepts no connections after prepare returns, so it stays unchanged.
+func (shared *Shared) PreparedDatabase(t testing.TB, prepare func(ctx context.Context, databaseURL string) error) string {
+	t.Helper()
+	server := shared.start(t)
+	shared.templateOnce.Do(func() { shared.template, shared.templateErr = shared.prepareTemplate(server, prepare) })
+	if shared.templateErr != nil {
+		t.Fatalf("prepare the PostgreSQL template database: %v", shared.templateErr)
+	}
+	return shared.create(t, server, shared.template)
+}
+
+func (shared *Shared) prepareTemplate(server *Server, prepare func(ctx context.Context, databaseURL string) error) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	name := fmt.Sprintf("template_%d", shared.databases.Add(1))
+	if err := server.CreateDatabase(ctx, name); err != nil {
+		return "", err
+	}
+	if err := prepare(ctx, URL(server.HostPort, name, true)); err != nil {
+		return "", err
+	}
+	// Copying a database needs it to have no connections; refuse new ones and
+	// end any that prepare's pool still closes in the background.
+	identifier := pgx.Identifier{name}.Sanitize()
+	if _, err := server.Admin.Exec(ctx, "ALTER DATABASE "+identifier+" WITH ALLOW_CONNECTIONS false IS_TEMPLATE true"); err != nil {
+		return "", err
+	}
+	if _, err := server.Admin.Exec(ctx, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1", name); err != nil {
+		return "", err
+	}
+	return name, nil
 }
 
 // Close removes the shared Server if one was started, also after a failed

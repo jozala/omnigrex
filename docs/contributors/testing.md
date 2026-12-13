@@ -89,6 +89,7 @@ Dedicated startup/password and concurrent-migration tests, the fresh/existing mi
 The shared server retains filesystem hardening and normal durability settings; bounded WAL/checkpoint settings keep repeated fixture creation within its disposable tmpfs budget.
 This changes fixture allocation, not the suite's application-test parallelism.
 The tmpfs budget leaves room for the databases of the parallel PostgreSQL scenario tests.
+The scenario driver's PostgreSQL target is not a store test, so it copies each target's database from one template migrated per test binary instead of migrating every copy; the store suites keep migrating fresh databases.
 
 Store integration fixtures log PostgreSQL container startup, port discovery, readiness polling, removal, isolated database creation/drop, and each writable `store.Open` call.
 Reports count container-start attempts separately from per-database creation attempts so process reuse is visible.

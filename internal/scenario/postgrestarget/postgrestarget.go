@@ -69,6 +69,7 @@ import (
 	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 	"github.com/jozala/omnigrex/internal/store"
+	"github.com/jozala/omnigrex/internal/store/migrations"
 	"github.com/jozala/omnigrex/internal/store/postgrestest"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
@@ -111,8 +112,8 @@ func Main(m *testing.M) int {
 }
 
 // New returns the factory of PostgreSQL targets of test t, recording their
-// webhook intake in observed. Each target gets its own empty database,
-// migrated on open and dropped when t ends.
+// webhook intake in observed. Each target gets its own database, a copy of
+// one template migrated per test binary, dropped when t ends.
 func New(t testing.TB, observed *configurabletarget.Intake) scenario.TargetFactory {
 	t.Helper()
 	return factory(t, observed, &Probe{})
@@ -120,11 +121,11 @@ func New(t testing.TB, observed *configurabletarget.Intake) scenario.TargetFacto
 
 func factory(t testing.TB, observed *configurabletarget.Intake, probe *Probe) scenario.TargetFactory {
 	return func(environment scenario.Environment) (scenario.Target, error) {
-		databaseURL := shared.Database(t)
 		passwordFile := filepath.Join(t.TempDir(), "database-password")
 		if err := os.WriteFile(passwordFile, []byte(postgrestest.Password), 0o600); err != nil {
 			return nil, err
 		}
+		databaseURL := shared.PreparedDatabase(t, migrate)
 		built, err := newTarget(t.Context(), environment, databaseURL, passwordFile, observed, probe)
 		if err != nil {
 			return nil, err
@@ -132,6 +133,21 @@ func factory(t testing.TB, observed *configurabletarget.Intake, probe *Probe) sc
 		probe.attach(built)
 		return built, nil
 	}
+}
+
+// migrate brings the template database of every target to the bundled
+// schema once, so targets copy it instead of each running the migrations;
+// store.Open still checks the copy's migration history.
+func migrate(ctx context.Context, databaseURL string) error {
+	pool, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		return fmt.Errorf("postgrestarget: open the template database: %w", err)
+	}
+	defer pool.Close()
+	if err := migrations.Run(ctx, pool); err != nil {
+		return fmt.Errorf("postgrestarget: migrate the template database: %w", err)
+	}
+	return nil
 }
 
 type target struct {
