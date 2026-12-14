@@ -169,12 +169,10 @@ func (s *Store) updateCollaboration(ctx context.Context, ownerID string, change 
 
 // PrepareCollaboration freezes the human input batch of one Turn of the
 // owner's Participant, before its prompt is rendered, and returns the
-// bounded collaboration projection for the prompt. Input admitted for the
-// owner without a Participant is delivered to the first Turn that prepares,
-// and an infrastructure retry named by lineage is given the batch delivered
-// to the Turns of the requests it retries (collaboration.State.Prepare).
-// Preparing the same Turn again returns
-// its projection with the counts frozen by the first preparation.
+// bounded collaboration projection for the prompt. An infrastructure retry
+// named by lineage is given the batch delivered to the Turns of the requests
+// it retries (collaboration.State.Prepare). Preparing the same Turn again
+// returns its projection with the counts frozen by the first preparation.
 func (s *Store) PrepareCollaboration(ctx context.Context, owner Owner, participantID, turnID string, lineage ...string) (map[string]json.RawMessage, error) {
 	if !owner.Valid() || !validUUID(participantID) || !validUUID(turnID) {
 		return nil, collaboration.ErrInvalid
@@ -200,11 +198,6 @@ SELECT EXISTS (
 	state, err := readCollaborationTx(ctx, tx, owner.ID)
 	if err != nil {
 		return nil, err
-	}
-	for i := range state.Inputs {
-		if state.Inputs[i].ParticipantID == "" && state.Inputs[i].Route == owner.ID {
-			state.Inputs[i].ParticipantID = participantID
-		}
 	}
 	state.Prepare(participantID, turnID, lineage...)
 	projection := state.Project(participantID, turnID)

@@ -99,7 +99,6 @@ func (r Round) HasResolutionEffect(operation string, resolutions []Resolution) b
 type Input struct {
 	Reference     string    `json:"reference"`
 	Target        string    `json:"target,omitempty"`
-	Route         string    `json:"route,omitempty"`
 	ID            string    `json:"id"`
 	Kind          string    `json:"kind"`
 	RoundID       string    `json:"round_id,omitempty"`
@@ -182,14 +181,13 @@ type HumanInput struct {
 
 // Admission is how the Work Item admits one human input. Active reports
 // whether it accepts input at all. ParticipantID is the Participant that a
-// steering message addresses; Route, when no Participant is known yet, holds
-// the input for the first Turn that prepares. An answer always addresses the
-// Participant that asked its round, and an amendment the Participant of the
-// input it amends.
+// steering message addresses. An answer always addresses the Participant
+// that asked its round, and an amendment the Participant of the input it
+// amends.
 //
 // Refusal is the owner's reason that input for ParticipantID, or a steering
-// message without a Participant or Route, is not queued; such a steering
-// message without one is rejected with a general reason. Routed reports
+// message without a Participant, is not queued; such a steering message
+// without one is rejected with a general reason. Routed reports
 // that the owner names in ParticipantID the only Participant running now
 // (decision 0076): input for any other Participant is queued until that
 // agent next runs, and its receipt says so, and a refusal offers to answer
@@ -197,7 +195,6 @@ type HumanInput struct {
 type Admission struct {
 	// SourceSequence is a transport-provided immutable creation order within its Work Item channel.
 	SourceSequence uint64
-	Route          string
 	Active         bool
 	ParticipantID  string
 	Refusal        string
@@ -422,7 +419,7 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 		if c.Target != "" {
 			return reject("Rejected: /omnigrex steer does not take a target.")
 		}
-		if participant == "" && a.Route == "" && a.Refusal == "" {
+		if participant == "" && a.Refusal == "" {
 			return reject("Not queued: no agent is working on this Work Item right now, so no agent would read this. Please send it again once work resumes.")
 		}
 	default:
@@ -437,7 +434,7 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 	if strings.TrimSpace(c.Body) == "" {
 		return reject("Please add nonempty content after the command.")
 	}
-	input := Input{Reference: s.reference("A", id), Target: target, ID: id, Kind: c.Kind, RoundID: roundID, Body: c.Body, Actor: a.Actor, Source: a.Source, AcceptedAt: a.At, ParticipantID: participant, Route: a.Route, Retired: retired}
+	input := Input{Reference: s.reference("A", id), Target: target, ID: id, Kind: c.Kind, RoundID: roundID, Body: c.Body, Actor: a.Actor, Source: a.Source, AcceptedAt: a.At, ParticipantID: participant, Retired: retired}
 	if c.Kind == "amend" {
 		input.Amends = target
 	}
