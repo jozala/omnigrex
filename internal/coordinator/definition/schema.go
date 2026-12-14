@@ -195,8 +195,12 @@ func evaluateKeyword(root, schema map[string]any, keyword string, value any, at 
 		closestAgreement, closestRecognized := 0, 0
 		var types, matching []string
 		for _, alternative := range alternatives {
-			resolved := resolve(root, alternative.(map[string]any))
-			err := evaluate(root, resolved, value, at)
+			// The alternative is evaluated whole, so a keyword beside its
+			// $ref applies too (draft 2020-12); the schema the $ref names
+			// explains a failure.
+			node := alternative.(map[string]any)
+			resolved := resolve(root, node)
+			err := evaluate(root, node, value, at)
 			if err == nil {
 				matched++
 				if required, named := resolved["required"].([]any); named {
