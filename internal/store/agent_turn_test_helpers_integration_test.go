@@ -260,6 +260,20 @@ func openCollaborationTurn(t *testing.T, database *store.Store, pool *pgxpool.Po
 	if err := database.OpenWorkItemCollaboration(ctx, fixture.owner, fixtureWorkItemIssue(number).channel()); err != nil {
 		t.Fatal(err)
 	}
+	lease := acquireCollaborationTurn(t, database, pool, ctx, fixture)
+	if head == "" {
+		head = "developer-head"
+	}
+	return fixture, lease, &fixturePullRequest{
+		RepositoryID: int64(number), PullRequestID: int64(number * 100), PullRequestNumber: int64(number),
+		PullRequestNodeID: fmt.Sprintf("PR_%d", number), BaseRef: "main", BaseSHA: "base-sha", HeadRef: "feature", HeadSHA: head,
+	}
+}
+
+// acquireCollaborationTurn admits and acquires one Turn in the fixture's
+// Session and opens the Turn's mutation admission.
+func acquireCollaborationTurn(t *testing.T, database *store.Store, pool *pgxpool.Pool, ctx context.Context, fixture agentFixture) store.AgentTurnLease {
+	t.Helper()
 	turn, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixture.turnSpec())
 	if err != nil {
 		t.Fatal(err)
@@ -271,13 +285,53 @@ func openCollaborationTurn(t *testing.T, database *store.Store, pool *pgxpool.Po
 	if err := database.OpenMutationAdmission(ctx, lease); err != nil {
 		t.Fatal(err)
 	}
-	if head == "" {
-		head = "developer-head"
+	return lease
+}
+
+// seedCollaboratingWorkItem stores a configurable coordinator Work Item whose
+// ACTIVE Attempt runs clarifyingSnapshot, seeds the Agent Session of the
+// Participant of its development activation, and opens the Work Item's
+// collaboration, so that the coordinator's repository.Collaboration, the
+// production intake of human input, admits input for that Participant. A
+// Reviewer Participant has its GitHub App actor bound.
+func seedCollaboratingWorkItem(t *testing.T, database *store.Store, pool *pgxpool.Pool, ctx context.Context, number int, roleID role.ID) agentFixture {
+	t.Helper()
+	workItem := fmt.Sprintf("work-item-%d", number)
+	fixture := seedWorkItemSession(t, pool, number, workItem)
+	if roleID == role.Reviewer {
+		if _, err := pool.Exec(ctx, `UPDATE agent_participants SET github_app_actor_id = $2 WHERE id = $1`, fixture.assignmentID, int64(number*100+2)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	return fixture, lease, &fixturePullRequest{
-		RepositoryID: int64(number), PullRequestID: int64(number * 100), PullRequestNumber: int64(number),
-		PullRequestNodeID: fmt.Sprintf("PR_%d", number), BaseRef: "main", BaseSHA: "base-sha", HeadRef: "feature", HeadSHA: head,
+	repositories := database.CoordinatorRepositories()
+	if err := repositories.Snapshots.Put(ctx, clarifyingSnapshot); err != nil {
+		t.Fatalf("Put() error = %v", err)
 	}
+	if _, err := repositories.WorkItems.Create(ctx, repository.WorkItem{
+		ID: workItem, Subject: []byte(fmt.Sprintf(`{"integration":"github","issue_id":%d,"repository_id":%d}`, number*10+1, number)), Workflow: "x",
+		Attempts: []repository.Attempt{{
+			Number: 1, Definition: clarifyingSnapshot.Hash, SourceCommit: strings.Repeat("a", 40), State: repository.AttemptActive,
+			Activations: []repository.Activation{{
+				ID: "activation-1", Stage: "development", Trigger: "workflow.started", State: repository.ActivationActive,
+				Participant: fixture.assignmentID, TurnRequestID: "turn-request-1",
+			}},
+		}},
+		Participants: []repository.Participant{{ID: fixture.assignmentID, Profile: "developer", SessionID: fixture.sessionID}},
+	}); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	if err := repositories.Collaboration.Open(ctx, workItem, fixtureWorkItemIssue(number).channel()); err != nil {
+		t.Fatal(err)
+	}
+	return fixture
+}
+
+// openWorkItemCollaborationTurn is seedCollaboratingWorkItem with one
+// acquired Turn of the Participant whose mutation admission is open.
+func openWorkItemCollaborationTurn(t *testing.T, database *store.Store, pool *pgxpool.Pool, ctx context.Context, number int, roleID role.ID) (agentFixture, store.AgentTurnLease) {
+	t.Helper()
+	fixture := seedCollaboratingWorkItem(t, database, pool, ctx, number, roleID)
+	return fixture, acquireCollaborationTurn(t, database, pool, ctx, fixture)
 }
 
 // acquireAndBindFixtureTurn admits and acquires the next Turn of the

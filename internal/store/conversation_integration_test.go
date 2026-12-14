@@ -101,7 +101,7 @@ func TestConcurrentInputReferencesAndReceiptPublicationReservation(t *testing.T)
 	databases, pool := openPhaseFiveStores(t, 2)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	fixture, _, _ := openCollaborationTurn(t, databases[0], pool, ctx, 1910, role.Developer, "")
+	fixture, _ := openWorkItemCollaborationTurn(t, databases[0], pool, ctx, 1910, role.Developer)
 	submission := func(source string) collaboration.HumanInput {
 		return collaboration.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Keep the agreed scope."}, Actor: collaboration.Actor{ID: "human"}, Source: collaboration.Source{Channel: "fixture", ID: source}, At: time.Now()}
 	}
@@ -113,7 +113,7 @@ func TestConcurrentInputReferencesAndReceiptPublicationReservation(t *testing.T)
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			r, err := databases[i%2].AdmitHumanInput(ctx, submission(fmt.Sprint(i)))
+			r, err := databases[i%2].CoordinatorRepositories().Collaboration.AdmitHumanInput(ctx, submission(fmt.Sprint(i)))
 			receipts <- r
 			errs <- err
 		}(i)
@@ -154,7 +154,7 @@ func TestConcurrentInputReferencesAndReceiptPublicationReservation(t *testing.T)
 		}
 	}
 	// Source deduplication preserves the exact reference despite new UUID allocation.
-	duplicate, err := databases[1].AdmitHumanInput(ctx, submission(receipt.Source.ID))
+	duplicate, err := databases[1].CoordinatorRepositories().Collaboration.AdmitHumanInput(ctx, submission(receipt.Source.ID))
 	if err != nil || duplicate.ID != receipt.ID || duplicate.ResponseID != receipt.ResponseID {
 		t.Fatal(duplicate, err)
 	}

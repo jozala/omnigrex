@@ -195,8 +195,12 @@ func evaluateKeyword(root, schema map[string]any, keyword string, value any, at 
 		closestAgreement, closestRecognized := 0, 0
 		var types, matching []string
 		for _, alternative := range alternatives {
-			resolved := resolve(root, alternative.(map[string]any))
-			err := evaluate(root, resolved, value, at)
+			// The alternative is evaluated whole, so a keyword beside its
+			// $ref applies too (draft 2020-12), and its resolved view, with
+			// the same keywords, explains a failure.
+			node := alternative.(map[string]any)
+			resolved := resolve(root, node)
+			err := evaluate(root, node, value, at)
 			if err == nil {
 				matched++
 				if required, named := resolved["required"].([]any); named {
@@ -333,17 +337,45 @@ func evaluateMembers(root, schema map[string]any, value any, at string) error {
 	return nil
 }
 
-// resolve returns the schema that a local $ref names, or schema itself.
+// resolve returns the schema that a local $ref names together with the
+// keywords beside the $ref, or schema itself without one: the required
+// members and properties beside the $ref join the named schema's, and any
+// other keyword beside it replaces the named schema's.
 func resolve(root, schema map[string]any) map[string]any {
 	reference, ok := schema["$ref"].(string)
 	if !ok {
 		return schema
 	}
 	name, _ := strings.CutPrefix(reference, "#/$defs/")
-	if target, found := root["$defs"].(map[string]any)[name].(map[string]any); found {
-		return target
+	target, found := root["$defs"].(map[string]any)[name].(map[string]any)
+	if !found {
+		return schema
 	}
-	return schema
+	resolved := maps.Clone(target)
+	for keyword, sibling := range schema {
+		switch keyword {
+		case "$ref":
+		case "required":
+			required, _ := resolved["required"].([]any)
+			required = slices.Clone(required)
+			for _, member := range sibling.([]any) {
+				if !slices.Contains(required, member) {
+					required = append(required, member)
+				}
+			}
+			resolved["required"] = required
+		case "properties":
+			properties := map[string]any{}
+			if named, declared := resolved["properties"].(map[string]any); declared {
+				maps.Copy(properties, named)
+			}
+			maps.Copy(properties, sibling.(map[string]any))
+			resolved["properties"] = properties
+		default:
+			resolved[keyword] = sibling
+		}
+	}
+	return resolved
 }
 
 // agreement counts how much of value the alternative schema recognizes:

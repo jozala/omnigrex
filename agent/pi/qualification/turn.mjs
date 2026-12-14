@@ -28,9 +28,9 @@ try {
     // renders the plain-text prompt of a Stage that names its outcomes.
     if (!prompt.startsWith('Work on Stage ')) throw new Error('not a Stage prompt');
     // A development Stage offers the published outcome and a review Stage
-    // (V2) the approved outcome; which one names the Stage's Role.
+    // the approved outcome; which one names the Stage's Role.
     const reviewStage = prompt.includes('\n- approved (review_approved)\n');
-    // V7: the source Stage of the refresh gate (long-idle) offers a done
+    // The source Stage of the refresh gate (long-idle) offers a done
     // outcome instead, which needs no Change Proposal.
     const doneOutcome = /\n- (\S+) \(done\)\n/.exec(prompt)?.[1];
     if (!reviewStage && !doneOutcome && !prompt.includes('\n- published (change_proposal_published)\n')) throw new Error('missing Stage outcomes');
@@ -49,7 +49,7 @@ try {
       if (process.env[name] !== path || !(await stat(path)).isDirectory()) throw new Error('admitted disk-backed path was not preserved');
     }
     // The configurable coordinator drives the Developer's development Stage
-    // and, since V2, the Reviewer's review Stage.
+    // and the Reviewer's review Stage.
     const role = reviewStage ? 'REVIEWER' : 'DEVELOPER';
     // A Stage ends by declaring its outcome.
     const complete = (operation_id, summary) => ['omnigrex_complete_stage', { operation_id, outcome: reviewStage ? 'approved' : 'published', summary }];
@@ -76,7 +76,7 @@ try {
       const system = data.messages.filter(m => m.role === 'system').map(m => text(m.content)).join('\n');
       if (!system.includes('An incomplete outcome is permitted')) throw new Error('missing reserved summary instruction');
     } else if (fault === 'concurrent-turns') {
-      // V7: two Stage Turns of two Work Items on the configurable
+      // Two Stage Turns of two Work Items on the configurable
       // coordinator; each names its Turn through the gate and its Issue in
       // its Stage prompt.
       const notify = phase => fetch(`${process.env.OMNIGREX_PI_WORKFLOW_CONTROL_URL}?turn=${turnID}&phase=${phase}&issue=${issueNumber}`);
@@ -93,7 +93,7 @@ try {
       let fetchRequest;
       let fetched = 0;
       const collections = {};
-      // V6: a Stage prompt inlines no collaboration record.
+      // A Stage prompt inlines no collaboration record.
       // The retained Session's earlier Stage prompts are the Role's earlier
       // Turns of the waiting activation, each of which asked one round, so a
       // continued Turn retrieves every delivered input and every round
@@ -210,8 +210,9 @@ try {
         if (step - fetched < calls.length) ({ name, args } = calls[step - fetched]());
       }
     } else if (fault === 'no-pr-target') {
-      // V2: the built-in Role Policy grants no get_handoff, which nothing
-      // consumes under the configurable coordinator.
+      // The scoped Pull Request reads report the absence of a Change
+      // Proposal as a successful no_pr_target response. The Turn reads no
+      // handoff first: no Omnigrex MCP tool reads a handoff.
       const reads = ['get_pull_request','list_pull_request_reviews','list_review_threads'];
       for (let i=0; i<Math.min(step,3); i++) {
         if (result(i)?.status !== 'no_pr_target') throw new Error('absence was not a successful scoped response');
@@ -230,7 +231,7 @@ try {
       }
     } else if (fault === 'long-idle') {
       // A long retained transcript without any other tool: the source
-      // Session of the refresh gate. V7: a Stage Turn then ends its Stage
+      // Session of the refresh gate. The Stage Turn then ends its Stage
       // with the done outcome, which needs no Change Proposal and emits the
       // event of the refresh Stage.
       if (!doneOutcome) throw new Error('missing done outcome');
@@ -253,7 +254,7 @@ try {
         if (step === 6) { name = 'bash'; args = { command: `${check(5)} && printf SNAPSHOT_VERIFIED` }; }
         if (step === 7) { if (!text(results[6].content).includes('SNAPSHOT_VERIFIED')) throw new Error('final local verification failed'); [name, args] = complete('controlled-handoff', 'Acquired and locally checked current default snapshot.'); }
       } else {
-        // V7: a review Stage prompt names no head, so the Reviewer reads the
+        // A review Stage prompt names no head, so the Reviewer reads the
         // Change Proposal head first, and ends its Stage by declaring
         // approved on its native approval.
         if (step === 0) { name = 'omnigrex_refresh_default_branch'; args = { operation_id: 'review-base' }; }
@@ -264,8 +265,8 @@ try {
         if (step === 4) { if (result(3).state !== 'APPROVED') throw new Error('native approval failed'); [name, args] = complete('controlled-approval', 'Current default snapshot verified locally.'); }
       }
     } else if (role === 'DEVELOPER' && prompt.startsWith('Work on Stage ci_fix ')) {
-      // V4: the CI repair Stage continues the Developer's Session with the
-      // failing checks as its triggering event input (carry-over 2): the
+      // The CI repair Stage continues the Developer's Session with the
+      // failing checks as its triggering event input: the
       // ci.failed event of the evaluated head, whose summary names the
       // failing selected check and its conclusion. It repairs and publishes
       // to the open Change Proposal, without opening another.
@@ -284,8 +285,8 @@ try {
       if (step === 2) { name = 'omnigrex_open_pr'; args = { operation_id: 'controlled-open', title: 'Controlled Pi Change Proposal', body: 'Ready for review.' }; }
       if (step === 3) [name, args] = complete('controlled-handoff', 'Two committed changes are ready for review.');
     } else if (role === 'REVIEWER') {
-      // V4: the review Stage of the CI gate's Workflow, ci, gets the CI
-      // result as its triggering event input (carry-over 3): its prompt must
+      // The review Stage of the CI gate's Workflow, ci, gets the CI
+      // result as its triggering event input: its prompt must
       // carry the ci.passed event line of the head it reviews. A review
       // Stage of any other Workflow whose prompt has an event line must
       // carry that same ci.passed line: no review starts from another event.
@@ -300,7 +301,7 @@ try {
       // A Stage prompt names no head: the review Stage checks CI against
       // the Change Proposal head that get_pull_request reads.
       if (step === 1) { name = 'omnigrex_get_pull_request'; args = {}; }
-      // V7: in lost-terminal-mutation-response a review Stage Turn reads the
+      // In lost-terminal-mutation-response a review Stage Turn reads the
       // native reviews before it reviews. The first Turn finds none and
       // loses its submit_review response; the coordinator's infrastructure
       // retry of the recovered Turn finds the reconciled approval of the
