@@ -212,7 +212,7 @@ try {
     } else if (fault === 'no-pr-target') {
       // The scoped Pull Request reads report the absence of a Change
       // Proposal as a successful no_pr_target response. The Turn reads no
-      // handoff first: the built-in Role Policy grants no get_handoff tool.
+      // handoff first: no Omnigrex MCP tool reads a handoff.
       const reads = ['get_pull_request','list_pull_request_reviews','list_review_threads'];
       for (let i=0; i<Math.min(step,3); i++) {
         if (result(i)?.status !== 'no_pr_target') throw new Error('absence was not a successful scoped response');
