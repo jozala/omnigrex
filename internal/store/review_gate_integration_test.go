@@ -35,10 +35,7 @@ func TestTheStoreReservesSubmitReviewWhateverTheHumanInput(t *testing.T) {
 		t.Run(string(roleID)+"/pending", func(t *testing.T) {
 			number++
 			fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, number, roleID, "head")
-			receipt, err := database.AdmitHumanInput(ctx, collaboration.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Consider compatibility first."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "during-turn"}, At: time.Now()})
-			if err != nil || receipt.ResponseID == "" {
-				t.Fatal(receipt, err)
-			}
+			seedPendingSteer(t, pool, ctx, fixture.owner, lease.AgentParticipantID, "during-turn", "Consider compatibility first.")
 			if _, err := database.ReserveMutation(ctx, lease, store.MutationSpec{ToolName: tool, OperationID: "review", Request: json.RawMessage(`{"operation_id":"review"}`), ExternalService: "fixture", ExternalResourceID: "resource"}); err != nil {
 				t.Errorf("ReserveMutation(%s) with pending input = %v, want it reserved: the Store no longer gates submit_review", tool, err)
 			}

@@ -14,13 +14,10 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
-	"github.com/jozala/omnigrex/internal/github/webhook"
 )
 
 // ErrCollaborationNotOpen means the owner has no Work Item collaboration.
 var ErrCollaborationNotOpen = errors.New("work item collaboration is not open for the owner")
-
-var _ webhook.CollaborationStore = (*Store)(nil)
 
 // OpenWorkItemCollaboration binds the owner's collaboration to its channel,
 // a provider's opaque identity of it (repository.CollaborationChannel).
@@ -383,52 +380,6 @@ func (s *Store) GetClarificationRound(ctx context.Context, ownerID, roundID stri
 	return collaboration.Round{}, collaboration.ErrInvalid
 }
 
-// AdmitHumanInput implements webhook.CollaborationStore: the channel-neutral
-// authorized ingestion of one human input into the owner's collaboration.
-// The adapter verifies actor permission before calling. The owner accepts
-// input while it has a Participant with retained state. Input addresses the
-// Participant of the owner's latest Agent Turn; before any Turn, it waits
-// for the first Turn that prepares.
-func (s *Store) AdmitHumanInput(ctx context.Context, input collaboration.HumanInput) (collaboration.Receipt, error) {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return collaboration.Receipt{}, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	var ownerKind string
-	err = tx.QueryRow(ctx, `SELECT owner_kind FROM work_item_collaboration WHERE owner_id = $1 FOR UPDATE`, input.WorkItemID).Scan(&ownerKind)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return collaboration.Receipt{}, ErrCollaborationNotOpen
-	}
-	if err != nil {
-		return collaboration.Receipt{}, err
-	}
-	state, err := readCollaborationTx(ctx, tx, input.WorkItemID)
-	if err != nil {
-		return collaboration.Receipt{}, err
-	}
-	var active bool
-	var participant string
-	if err := tx.QueryRow(ctx, `
-SELECT EXISTS (SELECT 1 FROM agent_participants WHERE owner_kind = $1 AND owner_id = $2 AND state_deleted_at IS NULL),
-       COALESCE((
-           SELECT participant.id::text FROM agent_turns AS turn
-           JOIN agent_sessions AS session ON session.id = turn.agent_session_id
-           JOIN agent_participants AS participant ON participant.id = session.agent_participant_id
-           WHERE participant.owner_kind = $1 AND participant.owner_id = $2 AND participant.state_deleted_at IS NULL
-           ORDER BY turn.created_at DESC, turn.id DESC LIMIT 1), '')`, ownerKind, input.WorkItemID).Scan(&active, &participant); err != nil {
-		return collaboration.Receipt{}, fmt.Errorf("route human input: %w", err)
-	}
-	receipt, err := acceptHumanInputTx(ctx, tx, &state, input, collaboration.Admission{Active: active, ParticipantID: participant, Route: input.WorkItemID})
-	if err != nil {
-		return collaboration.Receipt{}, err
-	}
-	if err = tx.Commit(ctx); err != nil {
-		return collaboration.Receipt{}, err
-	}
-	return receipt, nil
-}
-
 // acceptHumanInputTx accepts input into the owner's collaboration state, read
 // and locked in tx, by admission's lifecycle and routing, and saves it. The
 // input's source and actor complete admission.
@@ -536,9 +487,9 @@ func (s *Store) GetResolutionRejection(ctx context.Context, ownerID, participant
 	return nil, nil
 }
 
-// FindCollaborationWorkItem implements webhook.CollaborationStore: it
-// resolves a channel to the owner whose collaboration is bound to it, or ""
-// when none is, without creating anything for human input.
+// FindCollaborationWorkItem resolves a channel to the owner whose
+// collaboration is bound to it, or "" when none is, without creating
+// anything for human input (repository.Collaboration).
 func (s *Store) FindCollaborationWorkItem(ctx context.Context, channel repository.CollaborationChannel) (string, error) {
 	var ownerID string
 	err := s.pool.QueryRow(ctx, `

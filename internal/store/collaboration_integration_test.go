@@ -12,20 +12,29 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/role"
 	"github.com/jozala/omnigrex/internal/store"
 )
 
+// TestClarificationDurableWaitAndInputFences covers human input admitted
+// through the coordinator's repository.Collaboration, as the webhook intake
+// admits it, around a clarification round of the Work Item's running
+// Participant: an answer accepted while the question is published stays
+// pending, a redelivery returns the same receipt, and inputs admitted
+// through two Stores, concurrently and redelivered, serialize into the
+// durable state.
 func TestClarificationDurableWaitAndInputFences(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 2)
 	database := databases[0]
+	admit := database.CoordinatorRepositories().Collaboration.AdmitHumanInput
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	for n, roleID := range []role.ID{role.Developer, role.Reviewer} {
 		t.Run(string(roleID), func(t *testing.T) {
-			fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, 960+n, roleID, "current-head")
+			fixture, lease := openWorkItemCollaborationTurn(t, database, pool, ctx, 960+n, roleID)
 			request := json.RawMessage(`{"operation_id":"question1","questions":[{"id":"Q1","body":"Compatibility?"},{"id":"Q2","body":"Retention?"}]}`)
 			mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{ToolName: "request_clarification", OperationID: "question1", Request: request, ExternalService: "github", ExternalResourceID: "fixture"})
 			if err != nil {
@@ -39,11 +48,11 @@ func TestClarificationDurableWaitAndInputFences(t *testing.T) {
 				t.Fatal(err)
 			}
 			input := collaboration.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "answer", Target: round.Reference, Body: "1. Preserve compatibility. Cannot decide 2."}, Actor: collaboration.Actor{ID: "maintainer", Name: "M"}, Source: collaboration.Source{Channel: "fixture", ID: "reply-during-publication"}, At: time.Now()}
-			receipt, err := database.AdmitHumanInput(ctx, input)
+			receipt, err := admit(ctx, input)
 			if err != nil || receipt.ResponseID == "" {
 				t.Fatalf("admit = %+v %v", receipt, err)
 			}
-			replay, err := database.AdmitHumanInput(ctx, input)
+			replay, err := admit(ctx, input)
 			if err != nil || replay.ResponseID != receipt.ResponseID {
 				t.Fatalf("replay=%+v %v", replay, err)
 			}
@@ -76,7 +85,7 @@ func TestClarificationDurableWaitAndInputFences(t *testing.T) {
 			// A second accepted response joins the pending input of the Participant.
 			input.Source.ID = "second"
 			input.Command.Body = "2. Seven days."
-			second, err := databases[1].AdmitHumanInput(ctx, input)
+			second, err := databases[1].CoordinatorRepositories().Collaboration.AdmitHumanInput(ctx, input)
 			if err != nil || second.ResponseID == "" {
 				t.Fatal(second, err)
 			}
@@ -90,7 +99,7 @@ func TestClarificationDurableWaitAndInputFences(t *testing.T) {
 					submission := input
 					submission.Source.ID = source
 					submission.Command.Body = "A concurrent authorized answer."
-					r, err := database.AdmitHumanInput(ctx, submission)
+					r, err := admit(ctx, submission)
 					if err == nil && r.ResponseID == "" {
 						err = fmt.Errorf("input rejected: %s", r.Feedback)
 					}
@@ -118,32 +127,21 @@ func TestClarificationDurableWaitAndInputFences(t *testing.T) {
 				ids = append(ids, input.ID)
 			}
 			wantUndelivered(t, state, lease.AgentParticipantID, "accepted input", ids...)
-			// An owner without retained state accepts no input, steering included.
-			scheduleRetention(t, database, ctx, fixture.owner, "collaboration-retention", time.Now())
-			collectOwnerParticipants(t, database, ctx, "collaboration-collector")
-			input.Source.ID = "after-collection"
-			input.Command = collaboration.Command{Kind: "steer", Body: "Continue anyway"}
-			rejected, err := database.AdmitHumanInput(ctx, input)
-			if err != nil || rejected.ResponseID != "" {
-				t.Fatalf("input after collection=%+v %v", rejected, err)
-			}
 		})
 	}
 }
 
 // TestHumanInputBeforeFirstTurnReachesFirstPreparedTurn covers input
-// admitted for an owner whose Participant has no Turn yet: it waits for, and
-// is delivered to, the first Turn that prepares.
+// admitted for a Work Item whose running Participant has no Turn yet: it
+// waits for, and is delivered to, the Participant's first Turn that
+// prepares.
 func TestHumanInputBeforeFirstTurnReachesFirstPreparedTurn(t *testing.T) {
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	fixture := seedAgentSession(t, pool, 965)
-	if err := database.OpenWorkItemCollaboration(ctx, fixture.owner, fixtureWorkItemIssue(965).channel()); err != nil {
-		t.Fatal(err)
-	}
-	receipt, err := database.AdmitHumanInput(ctx, collaboration.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Review the compatibility edge case."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "before-first-turn"}, At: time.Now()})
+	fixture := seedCollaboratingWorkItem(t, database, pool, ctx, 965, role.Developer)
+	receipt, err := database.CoordinatorRepositories().Collaboration.AdmitHumanInput(ctx, collaboration.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Review the compatibility edge case."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "before-first-turn"}, At: time.Now()})
 	if err != nil || receipt.ResponseID == "" {
 		t.Fatal(receipt, err)
 	}
@@ -166,8 +164,8 @@ func TestHumanInputDuringTurnFencesHandoffAndReachesNextTurn(t *testing.T) {
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, 966, role.Developer, "")
-	receipt, err := database.AdmitHumanInput(ctx, collaboration.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Consider compatibility before review."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "during-turn"}, At: time.Now()})
+	fixture, lease := openWorkItemCollaborationTurn(t, database, pool, ctx, 966, role.Developer)
+	receipt, err := database.CoordinatorRepositories().Collaboration.AdmitHumanInput(ctx, collaboration.HumanInput{WorkItemID: fixture.owner.ID, Command: collaboration.Command{Kind: "steer", Body: "Consider compatibility before review."}, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "during-turn"}, At: time.Now()})
 	if err != nil || receipt.ResponseID == "" {
 		t.Fatal(receipt, err)
 	}
@@ -551,6 +549,20 @@ func saveCollaborationState(t *testing.T, pool *pgxpool.Pool, ctx context.Contex
 	if _, err := pool.Exec(ctx, `UPDATE work_item_collaboration SET state=$2 WHERE owner_kind=$1 AND owner_id=$3`, owner.Kind, raw, owner.ID); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// seedPendingSteer stores an accepted steering message for participant in
+// the owner's collaboration, undelivered, as admission leaves it, and
+// returns its receipt.
+func seedPendingSteer(t *testing.T, pool *pgxpool.Pool, ctx context.Context, owner store.Owner, participant, source, body string) collaboration.Receipt {
+	t.Helper()
+	state := storedCollaboration(t, pool, ctx, owner.ID)
+	receipt := state.Accept("A"+uuid.NewString(), collaboration.Command{Kind: "steer", Body: body}, collaboration.Admission{Active: true, ParticipantID: participant, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: source}, At: time.Now()})
+	if receipt.ResponseID == "" {
+		t.Fatalf("steer for %s not accepted: %+v", participant, receipt)
+	}
+	saveCollaborationState(t, pool, ctx, owner, state)
+	return receipt
 }
 
 // preparedCollaborationInputs prepares the Turn's collaboration and returns

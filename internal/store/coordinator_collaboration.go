@@ -18,11 +18,10 @@ import (
 // collaboration of the Work Item's owner (workItemOwner), which recovery
 // reconciles against through the Store's own methods. The webhook intake
 // admits human input through this binding, by the Work Item's
-// repository.WorkItem.HumanInputRoute, never through the owner-neutral
-// Store.AdmitHumanInput. A Turn's records hold the authority of the fence this
-// Store issued for the Turn's execution and are bound to the operation's
-// reservation in the Turn's mutation ledger; the Store takes the owner of
-// such a record from the Turn's lease.
+// repository.WorkItem.HumanInputRoute. A Turn's records hold the authority
+// of the fence this Store issued for the Turn's execution and are bound to
+// the operation's reservation in the Turn's mutation ledger; the Store takes
+// the owner of such a record from the Turn's lease.
 type coordinatorCollaboration struct{ *Store }
 
 var _ repository.Collaboration = coordinatorCollaboration{}
