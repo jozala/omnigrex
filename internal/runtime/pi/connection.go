@@ -427,6 +427,13 @@ func (c *connection) Prompt(ctx context.Context, text string, sink agentevent.Si
 	// Pi may summarize retained context before acknowledging admission. The
 	// existing Turn deadline, not the ordinary command timeout, bounds this work.
 	result, err := c.exchange(ctx, "prompt", map[string]string{"message": text})
+	var tooLarge recordTooLargeError
+	if errors.As(err, &tooLarge) {
+		// Nothing was sent, so the runtime holds no work to cancel and the
+		// connection stays usable; the error names the sizes, so the Human
+		// Handoff that ends the Turn says why.
+		return agent.Outcome{Status: agent.Rejected, FailureClass: "prompt_too_large"}, fmt.Errorf("the prompt is too large for the agent runtime: %w", err)
+	}
 	if err != nil {
 		if result.acknowledged && errors.Is(err, agent.ErrRuntime) {
 			return agent.Outcome{Status: agent.Rejected, FailureClass: "runtime_rejection"}, err
@@ -602,7 +609,7 @@ func (c *connection) exchange(ctx context.Context, command string, fields map[st
 	}
 	content, _ := json.Marshal(record)
 	if len(content) > maxRecordBytes {
-		return response{}, agent.ErrProtocol
+		return response{}, recordTooLargeError{command: command, size: len(content)}
 	}
 	job := writeJob{content: append(content, '\n'), done: make(chan error, 1)}
 	select {
@@ -613,6 +620,18 @@ func (c *connection) exchange(ctx context.Context, command string, fields map[st
 		return response{}, c.failureValue()
 	}
 	return c.awaitResponse(ctx, pending, job.done)
+}
+
+// recordTooLargeError reports a command record over maxRecordBytes, which
+// is never sent: the runtime would reject the line. It is no protocol
+// failure of the runtime, so it does not wrap agent.ErrProtocol.
+type recordTooLargeError struct {
+	command string
+	size    int
+}
+
+func (failure recordTooLargeError) Error() string {
+	return fmt.Sprintf("the %s record is %d bytes, over the %d-byte limit of a Pi protocol record, and was not sent", failure.command, failure.size, maxRecordBytes)
 }
 
 func (c *connection) awaitResponse(ctx context.Context, pending *pendingRequest, written <-chan error) (response, error) {

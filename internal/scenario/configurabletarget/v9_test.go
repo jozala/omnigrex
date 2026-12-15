@@ -19,11 +19,12 @@ package configurabletarget_test
 //
 // Expected behaviour of the targets:
 //
-//   - The issue input inlines the Issue's body and its comments by Users,
-//     read when the Turn's prompt is rendered: the body bounded to 8000
-//     characters, and the newest whole comments, in chronological order, as
-//     many as fit in 16000 characters. Comments of Apps and bots, Omnigrex's
-//     or not, are never inlined (Q16).
+//   - The issue input inlines the Issue's body and its comments, read when
+//     the Turn's prompt is rendered: the whole body, and the newest whole
+//     comments, in chronological order, as many as fit in 16000 characters.
+//     Decision 0094 (M6 slice P2) superseded the 8000-character body bound
+//     and the clause that never inlined the comments of Apps and bots
+//     (Q16); m6_p2_test.go checks how each comment's author is attributed.
 //   - The comment input inlines the text after the triggering command's
 //     /omnigrex <name> line, bounded to 4000 characters, frozen with the
 //     activation's request; the review input inlines the triggering review's
@@ -34,8 +35,8 @@ package configurabletarget_test
 //     detail are, so none of it becomes a line of the prompt, and attributed
 //     to its author on its line or the line before. A truncated text is cut
 //     from its end, and a line of the prompt says it was truncated and names
-//     the MCP tool that reads the rest: get_issue for the body,
-//     list_issue_comments for the comments and a command's text,
+//     the MCP tool that reads the rest: list_issue_comments for the
+//     comments and a command's text,
 //     list_review_threads or list_pull_request_reviews for a review.
 //   - A literal renders its text; a prefix renders before its input, which
 //     follows it within the next three lines; an optional input that the
@@ -309,7 +310,6 @@ const (
 	bodyFiller    = "б"
 	noteFiller    = "ш"
 	reviewFiller  = "ж"
-	maxBody       = 8000
 	maxNote       = 4000
 	maxReview     = 16000
 	reviewOverall = 18000
@@ -329,16 +329,16 @@ func wantAtMost(t *testing.T, what, prompt, filler string, bound int) {
 	}
 }
 
-// issue-body-and-comments-inlined-bounded (Q16, Q17): the issue input
-// inlines the Issue's body and its Users' comments as reported text,
-// attributed and in chronological order, never the comments of Apps; over
-// the bounds the body is cut, the oldest comments are left out whole, and a
-// line names the MCP tool for the rest.
+// issue-body-and-comments-inlined-bounded (Q16, Q17, decision 0094): the
+// issue input inlines the Issue's whole body and its comments, those of
+// Apps included, as reported text, attributed and in chronological order;
+// over the comment bound the oldest comments are left out whole, and a line
+// names the MCP tool for the rest.
 func TestIssueBodyAndCommentsInlinedBounded(t *testing.T) {
 	t.Parallel()
 	t.Run("within the bounds", func(t *testing.T) {
 		onTargets(t, func(t *testing.T, target newTarget) {
-			// The body is exactly at its bound of 8000 characters.
+			// The body is at the former bound of 8000 characters.
 			body := v9Body + "\n" + sized("Context: ", " End of the request.", 8000-len(v9Body)-1)
 			run, maintainer, issue := v9Run(t, target, workflowFile(walkingSkeleton), body)
 			bob := run.User("bob", fakegithub.Read)
@@ -362,14 +362,15 @@ func TestIssueBodyAndCommentsInlinedBounded(t *testing.T) {
 			wantReported(t, "the Issue body at its bound", prompt, body)
 			wantAttributed(t, "alice's comment", prompt, aliceComment, baseline.Maintainer)
 			wantAttributed(t, "bob's comment", prompt, bobComment, "bob")
-			wantInOrder(t, "the comments", prompt, reported(aliceComment), reported(bobComment))
-			wantAbsent(t, "the comments of Apps", prompt, appComment, ownComment)
+			wantAttributed(t, "the third-party App's comment", prompt, appComment, thirdPartyBot)
+			wantAttributed(t, "the Developer App's comment", prompt, ownComment, developerBot)
+			wantInOrder(t, "the comments", prompt, reported(aliceComment), reported(appComment), reported(bobComment), reported(ownComment))
 			wantNoTruncation(t, "the Issue within its bounds", prompt, "get_issue", "list_issue_comments")
 			wantNoLine(t, "the Issue body", prompt, injectedOutcome)
 			wantNoClaimOfNoUserComments(t, "the issue input", prompt)
 		})
 	})
-	t.Run("over the bounds", func(t *testing.T) {
+	t.Run("comments over the budget", func(t *testing.T) {
 		onTargets(t, func(t *testing.T, target newTarget) {
 			body := sizedWith("BODY-START ", " BODY-END", bodyFiller, 9000)
 			run, maintainer, issue := v9Run(t, target, workflowFile(walkingSkeleton), body)
@@ -388,12 +389,8 @@ func TestIssueBodyAndCommentsInlinedBounded(t *testing.T) {
 			settle(run)
 
 			prompt := onlyPrompt(t, profilePrompts(run, baseline.Developer), 0, "Developer")
-			if !strings.Contains(prompt, reportedStart("BODY-START ")) {
-				t.Errorf("the prompt does not report the start of the Issue body:\n%s", prompt)
-			}
-			wantAbsent(t, "the Issue body over its bound", prompt, "BODY-END")
-			wantAtMost(t, "the Issue body", prompt, bodyFiller, maxBody)
-			wantTruncation(t, "the Issue body", prompt, "get_issue")
+			wantReported(t, "the Issue body over the former bound of 8000 characters", prompt, body)
+			wantNoTruncation(t, "the Issue body", prompt, "get_issue")
 			wantReported(t, "the newest comments", prompt, comments[1:]...)
 			wantInOrder(t, "the newest comments", prompt, reported(comments[1]), reported(comments[2]), reported(comments[3]))
 			wantAbsent(t, "the oldest comment", prompt, "C1-START", "C1-END")
@@ -898,7 +895,7 @@ func TestResumedActivationReceivesHandoffAndComments(t *testing.T) {
 // User commented: the tests that call it have Users' comments to inline.
 func wantNoClaimOfNoUserComments(t *testing.T, what, prompt string) {
 	t.Helper()
-	if claim := regexp.MustCompile(`(?i)no comments by Users|No User commented`).FindString(prompt); claim != "" {
+	if claim := regexp.MustCompile(`(?i)has no comments|no comments by Users|No User commented`).FindString(prompt); claim != "" {
 		t.Errorf("%s: the prompt says %q, though a User commented:\n%s", what, claim, prompt)
 	}
 }

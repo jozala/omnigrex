@@ -13,14 +13,14 @@ import (
 	"github.com/jozala/omnigrex/internal/github/webhook"
 )
 
-// The bounds of the human text that a Turn's prompt inlines, in characters
-// (Q17). A text over its bound is cut from its end, and the prompt names
-// the MCP tool that reads the rest.
+// The bounds of the text that a Turn's prompt inlines, in characters (Q17).
+// A text over its bound is cut from its end, and the prompt names the MCP
+// tool that reads the rest. The Issue body has no bound of its own: the
+// issue input inlines it whole, up to GitHub's 65,536-byte maximum
+// (decision 0094).
 const (
-	// MaxIssueBody bounds the Issue body of the issue input.
-	MaxIssueBody = 8000
-	// MaxIssueComments bounds the Users' comments of the issue input,
-	// which keeps the newest whole comments that fit.
+	// MaxIssueComments bounds the comments of the issue input, whatever
+	// their author, which keeps the newest whole comments that fit.
 	MaxIssueComments = 16000
 	// MaxCommandText bounds the text after a command's line, which the
 	// trigger input freezes.
@@ -99,31 +99,62 @@ func truncate(text string, limit int) (string, bool) {
 // characters counts the characters of text.
 func characters(text string) int { return len([]rune(text)) }
 
-// userComment is a comment by a GitHub User, as a prompt reports it.
-type userComment struct {
+// inlinedComment is a comment as a prompt reports it: its attribution,
+// its body, and when it was written.
+type inlinedComment struct {
 	author, body string
 	created      time.Time
 }
 
+// The kinds of a comment's author that the issue input names (decision
+// 0094): a GitHub User, either of the deployment's Omnigrex Apps, or any
+// other App or bot.
+const (
+	authorHuman    = "human"
+	authorOmnigrex = "Omnigrex"
+	authorBot      = "bot"
+)
+
 // userComments are the comments of a list that GitHub Users wrote, in
-// their order: comments of Apps and bots, Omnigrex's or another's, are
-// never inlined (Q16). A User's comment that starts with /omnigrex is a
-// User comment like any other: the prompt reports it, quoted and
-// attributed, and never parses it.
-func userComments(comments []githubapi.IssueComment) []userComment {
-	var users []userComment
+// their order, for the resume context, which reports only what Users wrote
+// (LL5). A User's comment that starts with /omnigrex is a User comment like
+// any other: the prompt reports it, quoted and attributed, and never parses
+// it.
+func userComments(comments []githubapi.IssueComment) []inlinedComment {
+	var users []inlinedComment
 	for _, comment := range comments {
 		if comment.User.Type == "User" {
-			users = append(users, userComment{author: comment.User.Login, body: comment.Body, created: comment.CreatedAt})
+			users = append(users, inlinedComment{author: comment.User.Login, body: comment.Body, created: comment.CreatedAt})
 		}
 	}
 	return users
 }
 
+// attributedComments are every comment of a list, in their order, each
+// attributed with its author's login and kind (decision 0094): human for a
+// GitHub User, Omnigrex for one of apps, the Omnigrex Apps' bot logins,
+// and bot for any other author. Nothing in a comment is parsed: the prompt
+// reports it quoted, whoever wrote it, and its events never trigger
+// (decision 0079).
+func attributedComments(comments []githubapi.IssueComment, apps []string) []inlinedComment {
+	attributed := make([]inlinedComment, 0, len(comments))
+	for _, comment := range comments {
+		login, kind := comment.User.Login, authorBot
+		switch {
+		case comment.User.Type == "User":
+			kind = authorHuman
+		case slices.ContainsFunc(apps, func(app string) bool { return strings.EqualFold(app, login) }):
+			kind = authorOmnigrex
+		}
+		attributed = append(attributed, inlinedComment{author: fmt.Sprintf("%s (%s)", login, kind), body: comment.Body, created: comment.CreatedAt})
+	}
+	return attributed
+}
+
 // newestThatFit returns the newest of comments, oldest first, whose bodies
 // fit in limit characters together, and how many older ones it left out.
 // When not even the newest fits, it is cut to limit.
-func newestThatFit(comments []userComment, limit int) ([]userComment, int, bool) {
+func newestThatFit(comments []inlinedComment, limit int) ([]inlinedComment, int, bool) {
 	used, first := 0, len(comments)
 	for first > 0 && used+characters(comments[first-1].body) <= limit {
 		used += characters(comments[first-1].body)
@@ -132,7 +163,7 @@ func newestThatFit(comments []userComment, limit int) ([]userComment, int, bool)
 	if first == len(comments) && first > 0 {
 		newest := comments[first-1]
 		newest.body, _ = truncate(newest.body, limit)
-		return []userComment{newest}, first - 1, true
+		return []inlinedComment{newest}, first - 1, true
 	}
 	return comments[first:], first, false
 }
@@ -140,7 +171,7 @@ func newestThatFit(comments []userComment, limit int) ([]userComment, int, bool)
 // renderComments renders the newest comments that fit in limit
 // characters, each on a line that names its author, with the lines that say
 // what the bound cut or left out and the tool that reads it.
-func renderComments(text *strings.Builder, comments []userComment, limit int) {
+func renderComments(text *strings.Builder, comments []inlinedComment, limit int) {
 	kept, left, cut := newestThatFit(comments, limit)
 	for _, comment := range kept {
 		fmt.Fprintf(text, "  - %s wrote: %s\n", comment.author, strconv.Quote(comment.body))
@@ -197,8 +228,10 @@ func (reads *turnReads) comments(ctx context.Context, number int64) ([]githubapi
 	return comments, nil
 }
 
-// issueEntry renders the issue input: the Issue's title and body, by its
-// author, and its Users' comments, oldest first, each bounded (Q17).
+// issueEntry renders the issue input: the Issue's title and its whole
+// body, by its author, and the newest of its comments that fit
+// MaxIssueComments, oldest first, each attributed with its author's kind
+// (decision 0094).
 func (reads *turnReads) issueEntry(ctx context.Context) (string, error) {
 	token, err := reads.token(ctx)
 	if err != nil {
@@ -215,22 +248,23 @@ func (reads *turnReads) issueEntry(ctx context.Context) (string, error) {
 	}
 	var text strings.Builder
 	fmt.Fprintf(&text, "- Issue #%d %s, opened by %s", number, strconv.Quote(issue.Title), issue.User.Login)
-	body, cut := truncate(issue.Body, MaxIssueBody)
-	if strings.TrimSpace(body) == "" {
+	if strings.TrimSpace(issue.Body) == "" {
 		text.WriteString(", without a body.\n")
 	} else {
-		fmt.Fprintf(&text, ", with the body %s.\n", strconv.Quote(body))
+		fmt.Fprintf(&text, ", with the body %s.\n", strconv.Quote(issue.Body))
 	}
-	if cut {
-		fmt.Fprintf(&text, "  The body was truncated to its first %d characters; read the whole Issue with get_issue.\n", MaxIssueBody)
-	}
-	users := userComments(comments)
-	if len(users) == 0 {
-		text.WriteString("  It has no comments by Users.\n")
+	if len(comments) == 0 {
+		text.WriteString("  It has no comments.\n")
 		return text.String(), nil
 	}
-	text.WriteString("  Its comments by Users, oldest first:\n")
-	renderComments(&text, users, MaxIssueComments)
+	var apps []string
+	if slices.ContainsFunc(comments, func(comment githubapi.IssueComment) bool { return comment.User.Type != "User" }) {
+		if apps, err = reads.provider.apps(ctx); err != nil {
+			return "", err
+		}
+	}
+	text.WriteString("  Its comments, oldest first:\n")
+	renderComments(&text, attributedComments(comments, apps), MaxIssueComments)
 	return text.String(), nil
 }
 
@@ -313,7 +347,7 @@ func (reads *turnReads) resumeContext(ctx context.Context, since time.Time, pull
 	if pullRequest > 0 {
 		numbers = append(numbers, pullRequest)
 	}
-	var written []userComment
+	var written []inlinedComment
 	for _, number := range numbers {
 		comments, err := reads.comments(ctx, number)
 		if err != nil {
@@ -331,7 +365,7 @@ func (reads *turnReads) resumeContext(ctx context.Context, since time.Time, pull
 			}
 		}
 	}
-	slices.SortStableFunc(written, func(left, right userComment) int { return left.created.Compare(right.created) })
+	slices.SortStableFunc(written, func(left, right inlinedComment) int { return left.created.Compare(right.created) })
 	if len(written) == 0 {
 		if pullRequest > 0 {
 			return fmt.Sprintf("No User commented on Issue #%d or Pull Request #%d since the Human Handoff.\n", reads.subject.Issue.Number, pullRequest), nil
