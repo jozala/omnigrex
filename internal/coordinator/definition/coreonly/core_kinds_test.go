@@ -23,7 +23,7 @@ func TestCoreRegistersOnlyNeutralKinds(t *testing.T) {
 	want := definition.Registries{
 		StageKinds:   []string{"agent"},
 		Triggers:     []string{"omnigrex_event"},
-		OutcomeKinds: []string{"blocked", "change_proposal_published", "done", "needs_human_input", "review_approved", "review_changes_requested"},
+		OutcomeKinds: []string{"blocked", "change_proposal_published", "done", "needs_human_input", "plan_published", "review_approved", "review_changes_requested"},
 		Actions:      []string{"omnigrex_event"},
 	}
 	if got := definition.Registered(); !reflect.DeepEqual(got, want) {

@@ -184,9 +184,11 @@ func TestDeclareRefusesNeedsHumanInputWithoutAnOpenPublishedRequest(t *testing.T
 }
 
 // Q18: only the Roles whose Role Policy grants the clarification tools may
-// declare needs_human_input, checked before any evidence is read.
+// declare needs_human_input, checked before any evidence is read. M6-Q7
+// grants them to the Planner, which declares needs_human_input (M6 plan
+// section 3.2), so no built-in Role is refused.
 func TestDeclareRefusesNeedsHumanInputByARoleWithoutClarification(t *testing.T) {
-	for _, actor := range []role.ID{role.Planner, role.ID("")} {
+	for _, actor := range []role.ID{role.ID("")} {
 		source := &evidence{clarification: openRequest()}
 		_, err := clarifyingStage(t, clarifyingSkeleton, "development").Declare(t.Context(), actor, "needs_input", source)
 		if !errors.Is(err, definition.ErrOutcomeNotAuthorized) {

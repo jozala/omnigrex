@@ -177,10 +177,10 @@ func TestDeclareBlockedAndDoneByTheDeveloperAndTheReviewer(t *testing.T) {
 }
 
 // Q18: no other Role may declare blocked or done, checked before any
-// evidence is read.
+// evidence is read. M6-Q21: the Planner may declare blocked, never done.
 func TestDeclareRefusesBlockedAndDoneToEveryOtherRole(t *testing.T) {
-	for _, outcome := range []string{"blocked", "nothing_to_change"} {
-		for _, actor := range []role.ID{role.Planner, role.ID("")} {
+	for outcome, actors := range map[string][]role.ID{"blocked": {role.ID("")}, "nothing_to_change": {role.Planner, role.ID("")}} {
+		for _, actor := range actors {
 			source := &evidence{}
 			_, err := v7Stage(t, lifecycleKinds, "development").Declare(t.Context(), actor, outcome, source)
 			if !errors.Is(err, definition.ErrOutcomeNotAuthorized) {

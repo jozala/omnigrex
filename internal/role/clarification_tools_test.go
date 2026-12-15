@@ -5,8 +5,8 @@ package role_test
 // declare needs_human_input, the Developer and the Reviewer. The group is
 // granted whole: asking without assessing the answer, or assessing without
 // the record of what was asked, leaves a wait that the agent cannot finish.
-// The Planner has no clarification Stage in phase two, and the deleted
-// planning tools stay deleted (Q26).
+// M6-Q7 grants the group to the Planner too (m6_planner_policy_test.go),
+// and the deleted planning tools stay deleted (Q26).
 
 import (
 	"slices"
@@ -44,12 +44,6 @@ func TestBuiltinRolePolicyGrantsTheClarificationGroupWholeOrNotAtAll(t *testing.
 		}
 		if len(granted) != 0 && len(granted) != len(clarificationTools) {
 			t.Errorf("the built-in Role Policy grants Role %s only %v of the clarification group %v", id, granted, clarificationTools)
-		}
-	}
-	planner, _ := catalog.Lookup(role.Planner)
-	for _, tool := range clarificationTools {
-		if slices.Contains(planner.MCPTools, tool) {
-			t.Errorf("the built-in Role Policy grants the Planner %s, but no Planner Stage may declare needs_human_input", tool)
 		}
 	}
 }
