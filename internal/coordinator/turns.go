@@ -67,8 +67,13 @@ type Turn struct {
 	// ProfileSHA256 is the lowercase hex SHA-256 of the Agent Profile
 	// file's bytes at the Attempt's commit, the provenance of the Profile
 	// the Turn ran (LL7, decision 0090).
-	ProfileSHA256 string  `json:"profile_sha256"`
-	Role          role.ID `json:"role"`
+	ProfileSHA256 string `json:"profile_sha256"`
+	// ProviderAuthEntitled is the explicit entitlement of the Profile's
+	// model to the deployment's runtime provider authentication, which the
+	// platform checks before launch and the gateway before it hands the
+	// Turn's runtime a credential.
+	ProviderAuthEntitled bool    `json:"provider_auth_entitled,omitempty"`
+	Role                 role.ID `json:"role"`
 	// Subject is the Work Item's subject as its provider references it
 	// (repository.WorkItem.Subject), byte for byte.
 	Subject json.RawMessage `json:"subject"`
@@ -337,7 +342,8 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 	turn := Turn{
 		WorkItem: state.item.ID, Workflow: state.item.Workflow, Attempt: state.attempt.Number, Activation: state.activation.ID,
 		Stage: state.stage.Name(), Profile: string(profile.Name()), ProfileSHA256: profile.ContentHash(), Role: profile.Role(),
-		Subject: slices.Clone(state.item.Subject), Inputs: turnInputsOf(state.stage), TriggerInput: slices.Clone(state.activation.TriggerInput),
+		ProviderAuthEntitled: profile.ProviderAuthEntitled(),
+		Subject:              slices.Clone(state.item.Subject), Inputs: turnInputsOf(state.stage), TriggerInput: slices.Clone(state.activation.TriggerInput),
 		StepBudget: stepbudget.Resolve(profile.MaxSteps(), fallback),
 	}
 	for _, wait := range state.item.Waits {
@@ -804,7 +810,7 @@ type launchState struct {
 }
 
 func (application *application) Describe(context.Context) (turnexecution.Description, error) {
-	return turnexecution.Description{Role: string(application.turn.Role)}, nil
+	return turnexecution.Description{Role: string(application.turn.Role), ProviderAuthEntitled: application.turn.ProviderAuthEntitled}, nil
 }
 
 // Prerequisites resolves the repository of the launch through the provider.
@@ -1237,6 +1243,7 @@ func (hooks hooks) RegisterCapabilities(expiresAt time.Time) (turnexecution.Capa
 	}
 	registration, err := coordinator.config.Gateway.Register(mcp.TokenScope{
 		Ledger: application.claimed.Ledger, AllowedTools: grant, ExpiresAt: expiresAt, Context: capabilityContext, Ports: ports,
+		ProviderAuthEntitled: turn.ProviderAuthEntitled,
 	})
 	// The agent holds its MCP authorization, so it leaves the redacted
 	// copy of the Turn's declared summary too (LL3).

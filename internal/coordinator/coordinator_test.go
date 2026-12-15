@@ -185,7 +185,7 @@ func newHarness(t *testing.T) *harness {
 	h.stage = &stageSpy{stageTool: tool}
 	h.gateway, err = mcp.New(mcp.Config{
 		Capabilities: append(provider.Capabilities(), h.stage), TurnReleasers: []mcp.TurnReleaser{provider},
-		EndpointURL: "https://gateway.test/mcp",
+		EndpointURL: "https://gateway.test/mcp", ProviderAuth: subscriptionCredentials{},
 	})
 	if err != nil {
 		t.Fatal(err)
