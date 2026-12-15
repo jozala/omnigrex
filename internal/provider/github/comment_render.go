@@ -61,8 +61,10 @@ func renderComment(request integration.ActionRequest, marker string) (string, er
 			parts = append(parts, quoted(detail))
 		}
 	}
-	if request.IncludeAgentOutput && strings.TrimSpace(output) != "" {
-		body := githubapi.JoinBodyParts(append(parts, markdown(output))...)
+	// An output that renders empty, such as one made only of an HTML
+	// comment, falls back to the summary (M6-Q20).
+	if rendered := markdown(output); request.IncludeAgentOutput && rendered != "" {
+		body := githubapi.JoinBodyParts(append(parts, rendered)...)
 		if size := len(githubapi.JoinBodyParts(body, marker)); size > githubapi.MaxPostedBodyLength {
 			return "", definition.OutputTooLargeError{Action: request.Kind, Size: size, Limit: githubapi.MaxPostedBodyLength}
 		}
@@ -101,40 +103,6 @@ func (*Integration) FitOutput(requests []integration.ActionRequest) error {
 		}
 	}
 	return nil
-}
-
-// markdown renders a Stage output as Markdown, not quoted (M6-Q19), so a
-// plan reads as a document and code keeps its text: it mentions nobody,
-// since a mention breaks with a zero-width space after its @; no line forms
-// an /omnigrex command, since such a line escapes its slash; and it holds no
-// HTML comment, terminated or not, so it can forge no Omnigrex marker.
-// Control characters but line feeds and tabs are left out.
-func markdown(text string) string {
-	text = withoutHTMLComments(withoutControlCharacters(text))
-	lines := strings.Split(strings.TrimSpace(text), "\n")
-	for index, line := range lines {
-		lines[index] = escapeCommand(neutralizeMentions(line))
-	}
-	return strings.Join(lines, "\n")
-}
-
-// withoutHTMLComments returns text without its HTML comments: each <!--
-// up to the first --> after it, or to the end of the text when none
-// follows. Removing one may join text into a new opener, so it repeats
-// until none is left.
-func withoutHTMLComments(text string) string {
-	for {
-		start := strings.Index(text, "<!--")
-		if start < 0 {
-			return text
-		}
-		end := strings.Index(text[start+len("<!--"):], "-->")
-		if end < 0 {
-			text = text[:start]
-			continue
-		}
-		text = text[:start] + text[start+len("<!--")+end+len("-->"):]
-	}
 }
 
 // withoutControlCharacters returns text without its control characters
@@ -188,18 +156,35 @@ func quoted(text string) string {
 	return strings.Join(lines, "\n")
 }
 
-// neutralizeMentions breaks every GitHub mention of line, an @ before a
-// letter or digit, with a zero-width space after the @.
+// neutralizeMentions breaks every GitHub mention of line with a zero-width
+// space after its @ (mentionAt).
 func neutralizeMentions(line string) string {
 	var neutral strings.Builder
 	for index, character := range line {
 		neutral.WriteRune(character)
-		if character != '@' {
-			continue
-		}
-		if next, _ := utf8.DecodeRuneInString(line[index+1:]); unicode.IsLetter(next) || unicode.IsDigit(next) {
-			neutral.WriteRune('​')
+		if character == '@' && mentionAt(line, index) {
+			neutral.WriteString(zeroWidthSpace)
 		}
 	}
 	return neutral.String()
+}
+
+// zeroWidthSpace breaks a mention after its @.
+const zeroWidthSpace = "\u200b"
+
+// mentionAt reports whether the @ at index of text may start a GitHub
+// mention: a letter or digit follows it, and no ASCII letter or digit
+// precedes it, as in user@example.com, which GitHub never mentions. An
+// underscore before it does not keep it from mentioning, since it may
+// close an emphasis and start a new text, as in _a_@octocat.
+func mentionAt(text string, index int) bool {
+	next, _ := utf8.DecodeRuneInString(text[index+1:])
+	if !unicode.IsLetter(next) && !unicode.IsDigit(next) {
+		return false
+	}
+	return index == 0 || !asciiAlphanumeric(text[index-1])
+}
+
+func asciiAlphanumeric(character byte) bool {
+	return 'a' <= character && character <= 'z' || 'A' <= character && character <= 'Z' || '0' <= character && character <= '9'
 }

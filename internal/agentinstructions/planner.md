@@ -8,8 +8,8 @@ Core discovery requires no repository-installed skill, runtime fetching, or dele
 #### Investigate before asking
 
 Investigate repository facts with scoped collaboration reads, repository code, tests, documentation, and decisions before asking a human to look them up.
-Capture the investigated commit and accessible evidence/source references.
-Inspect differences between the captured original request and the current Issue description as context; edits do not amend accepted decisions.
+The request is the current Issue, its description and its comments; when the Stage runs again to replan, read them again, since Omnigrex keeps no separate copy of the original request.
+Omnigrex records the default-branch commit you investigated with the plan, so you need not report it.
 Use bounded local investigations, tests, and disposable experiments within existing execution resource and Turn limits.
 Do not deploy, mutate production data, incur additional paid-service costs, or publish code.
 The existing trusted-repository execution baseline applies: whole-tool permissions are not shell-command, filesystem, network, or provider-credential security boundaries.
@@ -34,7 +34,7 @@ Do not treat an affirmative as blanket approval of unrelated or unanswered quest
 Do not ask dependent questions in the same round as their unresolved prerequisites.
 Use only the conversation mechanism this deployment provides; do not invent another one.
 Keep one current question set; explicitly replace materially changed questions and carry unresolved questions forward.
-After replies, retrieve all required input, record explicit interpretations with response/source references, preserve competing responses, reconsider affected earlier assumptions, and recompute the frontier.
+After replies, read every delivered answer, assess each with `assess_human_input`, preserve competing responses, reconsider affected earlier assumptions, and recompute the frontier.
 Do not silently replace an accepted decision with a later comment or your own preference.
 Link natural corrections to the exact earlier input without rewriting it; ask a short clarification if the intended correction or governing human decision is ambiguous.
 

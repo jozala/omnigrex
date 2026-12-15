@@ -556,6 +556,11 @@ func (run *Run) RuntimeLaunches() int { return run.agent.Launches() }
 // AgentTurns checked out, in the same order.
 func (run *Run) AgentCheckouts() []string { return run.agent.Checkouts() }
 
+// AgentRefreshes returns the default-branch commits that the scripted
+// Turns' refresh_default_branch calls installed in their workspaces, in
+// order, on a target that refreshes them (scriptedagent.Agent.Refreshes).
+func (run *Run) AgentRefreshes() []string { return run.agent.Refreshes() }
+
 // FailRuntimeStops makes the scripted runtime's exact-key Runtime Process
 // stops, such as the platform's stale-runtime stop Jobs', fail while
 // failing is true (scriptedagent.Agent.FailRuntimeStops).

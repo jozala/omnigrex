@@ -654,6 +654,19 @@ func (ports executionPorts) RecordProposedPublicationTip(context.Context, string
 	})
 }
 
+// WithSnapshotInstallationFence runs apply, the installation of a
+// refreshed default-branch snapshot in the execution's workspace, under the
+// claim's live authority and open mutation admission, as the PostgreSQL
+// binding runs it under the claim's lease.
+func (ports executionPorts) WithSnapshotInstallationFence(ctx context.Context, key execution.Key, apply func(context.Context) error) error {
+	return ports.turn.locked(func(turn *turnState) error {
+		if turn.ledger == nil || !turn.admissionOpen || turn.admissionClosed || key != turn.key {
+			return mcp.ErrMutationAdmissionClosed
+		}
+		return apply(ctx)
+	})
+}
+
 // ReplayReservation implements mcp.ReplayReservationPorts, the replay
 // source that the PostgreSQL binding's ledger keeps too: a reservation that
 // the execution's ledger returned, from which a replay of a mutation that an

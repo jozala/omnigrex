@@ -298,6 +298,9 @@ type Agent struct {
 	// launches counts the workspace preparations of Runtime Process
 	// launches (Launches).
 	launches int
+	// refreshes are the default-branch commits that refreshes installed
+	// (snapshots.go).
+	refreshes []string
 }
 
 // New returns an agent without scripts.

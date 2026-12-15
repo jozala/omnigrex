@@ -1104,8 +1104,8 @@ func (prompt prompt) renderDelivered(text *strings.Builder) {
 
 // renderInput renders one input (Q17), after its prefix line, if it has
 // one: a literal's text as the Definition wrote it; the triggering event
-// with its provenance and payload, whose summary and Stage output are
-// quoted as reported text (M6-Q22); or the provider's entry of an input
+// with its provenance and payload, whose summary is quoted as reported text
+// and whose Stage output follows quoted line by line (M6-Q22); or the provider's entry of an input
 // source it renders, such as the Work Item's subject or the Change Proposal
 // at the head the Turn works on.
 // An optional input that the activation's trigger did not supply renders
@@ -1128,11 +1128,11 @@ func (prompt prompt) renderInput(text *strings.Builder, input TurnInput) error {
 		var payload eventPayload
 		if json.Unmarshal(turn.Event.Payload, &payload) == nil && payload.Outcome != "" {
 			fmt.Fprintf(&event, ", after outcome %s with the summary %q", payload.Outcome, payload.Summary)
-			if payload.Output != "" {
-				fmt.Fprintf(&event, " and the output %q", payload.Output)
-			}
 		}
 		event.WriteString(".\n")
+		if payload.Output != "" {
+			event.WriteString(quotedOutput(payload.Output))
+		}
 		line = event.String()
 	case input.Source != definition.InputEvent && rendered:
 		line = entry
@@ -1146,6 +1146,20 @@ func (prompt prompt) renderInput(text *strings.Builder, input TurnInput) error {
 	}
 	text.WriteString(line)
 	return nil
+}
+
+// quotedOutput renders the Stage output of an event's declaration in the
+// prompt (M6-Q22): readable as the Markdown the agent wrote, and still
+// reported text, since every line of it is quoted, so none of it becomes a
+// line of the prompt. The output holds no control character but line feeds
+// and tabs (complete_stage).
+func quotedOutput(output string) string {
+	var text strings.Builder
+	text.WriteString("  The declaring agent reported this Stage output, quoted line by line:\n")
+	for line := range strings.Lines(strings.TrimRight(output, "\n")) {
+		text.WriteString(strings.TrimRight("  > "+strings.TrimRight(line, "\n"), " ") + "\n")
+	}
+	return text.String()
 }
 
 // existingBranch returns the head of the Work Item's branch, which a Turn
@@ -1424,8 +1438,13 @@ func (ports turnPorts) AdmitTurnMutation(ctx context.Context) error {
 // Turn investigated: its latest refresh, or else its workspace's (M6-Q6).
 // The record is fenced by the execution's authority, so an execution that
 // lost it records nothing. Declaring the recorded outcome again returns it
-// again.
+// again, unless a new operation declares it with another summary or output,
+// which is refused.
 func (ports turnPorts) CompleteStage(ctx context.Context, request completestage.Request, evidence definition.Evidence) (definition.Declaration, error) {
+	// An output of only whitespace is no output (M6-Q20).
+	if strings.TrimSpace(request.Output) == "" {
+		request.Output = ""
+	}
 	for range staleRetries {
 		state, err := ports.activation(ctx)
 		if err != nil {
@@ -1438,6 +1457,13 @@ func (ports turnPorts) CompleteStage(ctx context.Context, request completestage.
 			if recorded != request.Outcome {
 				return definition.Declaration{}, completestage.ErrAlreadyDeclared
 			}
+			// The recorded declaration never changes: a new operation that
+			// declares it again with another summary or output is refused,
+			// so the agent never believes its new text was recorded.
+			if request.OperationID != state.activation.OutcomeOperation &&
+				(request.Summary != state.activation.OutcomeSummary || request.Output != state.activation.OutcomeOutput) {
+				return definition.Declaration{}, completestage.ErrDeclaredDifferently
+			}
 			return declared(state.stage, *state.activation)
 		}
 		observed := &observedEvidence{Evidence: evidence}
@@ -1445,7 +1471,7 @@ func (ports turnPorts) CompleteStage(ctx context.Context, request completestage.
 		if err != nil {
 			return definition.Declaration{}, err
 		}
-		if declaration.RequiresOutput() && strings.TrimSpace(request.Output) == "" {
+		if declaration.RequiresOutput() && request.Output == "" {
 			return definition.Declaration{}, fmt.Errorf("%w: %s of Stage %s", definition.ErrOutputRequired, declaration.Kind, state.stage.Name())
 		}
 		state.activation.Outcome, state.activation.OutcomeHead = declaration.Outcome, declaration.Head

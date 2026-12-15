@@ -46,6 +46,11 @@ const MaxOutputLength = definition.MaxOutputLength
 // ErrAlreadyDeclared reports a second declaration in one activation.
 var ErrAlreadyDeclared = errors.New("the activation already declared its outcome")
 
+// ErrDeclaredDifferently reports a new declaration of the outcome that the
+// activation already declared, with another summary or Stage output: the
+// recorded declaration never changes.
+var ErrDeclaredDifferently = errors.New("the activation already declared this outcome with another summary or output")
+
 // Request is one declaration a Turn makes: the reservation ID of its
 // complete_stage operation (mcp.Invocation.OperationID), the outcome, the
 // bounded summary, and the Stage output, "" for none (M6-Q5), each without
@@ -301,6 +306,8 @@ var failures = []failure{
 	{definition.ErrHumanInputPending, "stage_human_input_pending", "Human input for you arrived during this Turn and is not delivered to you yet; yield to it by declaring the Stage's needs_human_input outcome, which continues at once with the input delivered."},
 	{definition.ErrHumanInputUncertain, "stage_human_input_uncertain", "Your assessment of a human input is uncertain; resolve it before declaring this outcome: ask with request_clarification and wait, or assess the input again with assess_human_input."},
 	{ErrAlreadyDeclared, "stage_outcome_already_declared", "This Turn already declared its Stage outcome."},
+	{ErrDeclaredDifferently, "stage_outcome_declared_differently", "This Turn already declared this outcome with a different summary or output; " +
+		"the recorded declaration never changes, so nothing new was recorded or published."},
 	{definition.ErrOutputRequired, "stage_output_required", "This outcome requires an output: write the document it declares, such as the plan, " +
 		"as Markdown in the output argument and declare again."},
 	{errOutputTooLong, "stage_output_too_long", fmt.Sprintf("The output exceeds %d bytes of UTF-8 text, the limit of a Stage output; nothing was declared. "+

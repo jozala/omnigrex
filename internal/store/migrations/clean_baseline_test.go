@@ -9,8 +9,9 @@ import (
 
 // Phase-two plan sections 3.13 and 6.4 (F1b), decision Q21: phase two starts
 // from one clean schema baseline with a fresh-install cutover. The embedded
-// migrations are exactly that baseline, which also holds the configurable
-// coordinator's tables.
+// migrations start with that baseline, which also holds the configurable
+// coordinator's tables, and later releases add forward-only migrations
+// after it.
 //
 // Assumed API, written before it exists:
 //

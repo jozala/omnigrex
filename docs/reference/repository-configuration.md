@@ -136,7 +136,9 @@ Omnigrex stores the summary as written only in PostgreSQL and its backups; logs 
 
 `complete_stage` also takes an optional `output`, the Stage output: a long text such as a plan or a report, which any outcome may carry and an outcome of kind `plan_published` needs.
 An output over 60,000 bytes of UTF-8 is rejected with the reason, and so is one that would not fit in a comment that an action of the declared outcome posts, so the agent shortens it and declares again in the same Turn; Omnigrex never cuts an output.
-Omnigrex removes the output's control characters except line feeds and tabs, records it with the declaration, which never changes, even when the agent sends the same call again, and computes its redacted copy as it does the summary's.
+Omnigrex removes the output's control characters except line feeds and tabs, records it with the declaration, which never changes, and computes its redacted copy as it does the summary's.
+An output of only whitespace counts as no output.
+Declaring the recorded outcome again returns the recorded declaration, but a new declaration of it with another summary or output is refused, since nothing would record or publish the new text.
 Logs never show the output.
 
 `github_comment` takes its text alone, or an object with the text and the options below.
@@ -154,7 +156,12 @@ An `omnigrex_event` action in an agent Stage's outcome actions carries the outco
 
 The comment appends the explanation, the quoted detail, and the agent output after its text.
 A summary is appended as Markdown quoted line by line: an `@` that would mention a person or a team is broken with a zero-width space, a line that would read as an `/omnigrex` command is escaped, `&` and `<` are escaped, so the text forms no HTML, and control characters are removed.
-A Stage output is appended whole as ordinary Markdown, not quoted, so its headings, lists, and code blocks render: mentions are broken and `/omnigrex` lines escaped as in a summary, HTML comments are removed, an unterminated one to the end of the output, so no text forges an Omnigrex marker, and control characters are removed.
+A Stage output is appended whole as ordinary Markdown, not quoted, so its headings, lists, and code blocks render.
+Its text is neutralized like a summary's: mentions are broken, `/omnigrex` lines escaped, and `&` escaped, so no HTML entity becomes an `@`; HTML comments are removed, an unterminated one to the end of the output, so no text forges an Omnigrex marker; and control characters are removed.
+Code, a fenced code block or a code span, keeps its text as written, since GitHub mentions nobody in code and shows it literally; only an HTML comment in it that would read as an Omnigrex marker is removed.
+Where GitHub might not render a block as code, such as beside raw HTML or in a table, Omnigrex neutralizes it as text.
+An `@` after a letter or digit, as in an email address, is left as written, since GitHub mentions nobody there.
+An output that renders empty, such as one made only of an HTML comment, is replaced by the summary.
 A comment with a Stage output is never cut: `complete_stage` rejects an output that would not fit, and an action whose output still does not fit fails.
 Any other comment whose body with its hidden Omnigrex marker would exceed 65536 bytes, which keeps it within GitHub's limit of 65536 characters, is cut and ends with a notice that Omnigrex truncated it.
 
@@ -175,7 +182,7 @@ inputs:
 | --- | --- | --- |
 | `issue` | The Issue's title and author, its body of at most 8000 characters, and the comments of GitHub Users, oldest first: the newest whole comments that fit in 16000 characters | Every trigger |
 | `change_proposal` | The Change Proposal at the head the Turn works on, or that the Work Item has none | A review or push trigger, a label or command trigger with `on: change_proposal`, or an event that only outcomes verifying a Change Proposal head emit |
-| `event` | The triggering `omnigrex_event`, its source Stage and revision, and the producing outcome's summary and Stage output | An `omnigrex_event` trigger |
+| `event` | The triggering `omnigrex_event`, its source Stage and revision, and the producing outcome's summary and Stage output, the output quoted line by line | An `omnigrex_event` trigger |
 | `comment` | The text after the `/omnigrex <name>` line of the triggering command, at most 4000 characters | A `github_command` trigger |
 | `review` | The triggering review's body by its reviewer and its inline comments, each with its file and line, at most 16000 characters together | A `github_pull_request_review` trigger |
 
