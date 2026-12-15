@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -1103,9 +1104,10 @@ func (prompt prompt) renderDelivered(text *strings.Builder) {
 
 // renderInput renders one input (Q17), after its prefix line, if it has
 // one: a literal's text as the Definition wrote it; the triggering event
-// with its provenance and payload, whose summary is quoted as reported
-// text; or the provider's entry of an input source it renders, such as the
-// Work Item's subject or the Change Proposal at the head the Turn works on.
+// with its provenance and payload, whose summary and Stage output are
+// quoted as reported text (M6-Q22); or the provider's entry of an input
+// source it renders, such as the Work Item's subject or the Change Proposal
+// at the head the Turn works on.
 // An optional input that the activation's trigger did not supply renders
 // nothing. A required one never gets here, since the Turn's submission
 // failed without it (turnInputs), so the prompt fails on one only when the
@@ -1126,6 +1128,9 @@ func (prompt prompt) renderInput(text *strings.Builder, input TurnInput) error {
 		var payload eventPayload
 		if json.Unmarshal(turn.Event.Payload, &payload) == nil && payload.Outcome != "" {
 			fmt.Fprintf(&event, ", after outcome %s with the summary %q", payload.Outcome, payload.Summary)
+			if payload.Output != "" {
+				fmt.Fprintf(&event, " and the output %q", payload.Output)
+			}
 		}
 		event.WriteString(".\n")
 		line = event.String()
@@ -1209,7 +1214,7 @@ func (hooks hooks) RegisterCapabilities(expiresAt time.Time) (turnexecution.Capa
 		Role: turn.Role, RoleDisplayName: metadata.DisplayName, Profile: turn.Profile, CreatedAt: coordinator.config.Now(),
 		Ports: turnPorts{
 			fence: application.claimed.Ledger, coordinator: coordinator, turn: turn, requestID: application.claimed.Request.ID,
-			secrets: &application.secrets,
+			secrets: &application.secrets, defaultRevision: revision,
 		},
 		Platform: application.claimed.Ports,
 	})
@@ -1273,6 +1278,11 @@ type turnPorts struct {
 	turn        Turn
 	requestID   string
 	secrets     *turnSecrets
+	// defaultRevision is the default-branch commit that the Turn's launch
+	// resolved and prepared its workspace from, which a plan revision
+	// records as investigated unless the Turn refreshed the default branch
+	// later (M6-Q6).
+	defaultRevision string
 }
 
 var _ integration.TurnPorts = turnPorts{}
@@ -1401,13 +1411,20 @@ func (ports turnPorts) AdmitTurnMutation(ctx context.Context) error {
 
 // CompleteStage resolves the outcome the Turn declares against the Stage of
 // the Attempt's snapshot and the Turn's Role, and records the declaration on
-// the activation with its verified head, summary, and operation; the
-// activation ends with it when the Turn's result is consumed. The summary
-// is recorded as written, with its copy without the Turn's repository
-// credentials and the deployment's secrets, which alone leaves the store by
-// default (LL3). The record is
-// fenced by the execution's authority, so an execution that lost it records
-// nothing. Declaring the recorded outcome again returns it again.
+// the activation with its verified head, summary, Stage output, and
+// operation; the activation ends with it when the Turn's result is
+// consumed. The summary and the output are recorded as written, each with
+// its copy without the Turn's repository credentials and the deployment's
+// secrets, which alone leaves the store by default (LL3). A kind that
+// requires an output refuses a declaration without one (M6-Q5), and an
+// output that an action of the declaration would not publish whole is
+// refused (M6-Q24), so the agent can shorten it in the same Turn. A
+// declaration of a revisioned kind, plan_published, is the Work Item's next
+// plan revision, recorded and logged with the default-branch commit the
+// Turn investigated: its latest refresh, or else its workspace's (M6-Q6).
+// The record is fenced by the execution's authority, so an execution that
+// lost it records nothing. Declaring the recorded outcome again returns it
+// again.
 func (ports turnPorts) CompleteStage(ctx context.Context, request completestage.Request, evidence definition.Evidence) (definition.Declaration, error) {
 	for range staleRetries {
 		state, err := ports.activation(ctx)
@@ -1428,9 +1445,21 @@ func (ports turnPorts) CompleteStage(ctx context.Context, request completestage.
 		if err != nil {
 			return definition.Declaration{}, err
 		}
+		if declaration.RequiresOutput() && strings.TrimSpace(request.Output) == "" {
+			return definition.Declaration{}, fmt.Errorf("%w: %s of Stage %s", definition.ErrOutputRequired, declaration.Kind, state.stage.Name())
+		}
 		state.activation.Outcome, state.activation.OutcomeHead = declaration.Outcome, declaration.Head
 		state.activation.OutcomeSummary, state.activation.OutcomeOperation = request.Summary, request.OperationID
 		state.activation.RedactedOutcomeSummary = ports.coordinator.redactedCopy(request.Summary, ports.turnSecrets()...)
+		state.activation.OutcomeOutput = request.Output
+		state.activation.RedactedOutcomeOutput = ports.coordinator.redactedCopy(request.Output, ports.turnSecrets()...)
+		if err := ports.coordinator.fitOutput(state, declaration); err != nil {
+			return definition.Declaration{}, err
+		}
+		if declaration.Revisioned() {
+			state.activation.PlanRevision = nextPlanRevision(state.item)
+			state.activation.InvestigatedCommit = cmp.Or(request.Refreshed, ports.defaultRevision)
+		}
 		// A verified Change Proposal becomes the Work Item's association
 		// (Q20) in the same write, so a later Stage finds it. The
 		// association of the Change Proposal it already records stays
@@ -1448,9 +1477,71 @@ func (ports turnPorts) CompleteStage(ctx context.Context, request completestage.
 		} else if err != nil {
 			return definition.Declaration{}, fmt.Errorf("record the declared outcome: %w", err)
 		}
+		if declaration.Revisioned() {
+			ports.coordinator.config.Logger.InfoContext(ctx, "the coordinator recorded a plan revision of a Work Item",
+				"work_item", state.item.ID, "attempt", state.attempt.Number, "activation", state.activation.ID, "stage", state.activation.Stage,
+				"outcome", declaration.Outcome, "plan_revision", fmt.Sprintf("P%d", state.activation.PlanRevision),
+				"investigated_commit", state.activation.InvestigatedCommit)
+		}
 		return declaration, nil
 	}
 	return definition.Declaration{}, fmt.Errorf("record the declared outcome: %w", repository.ErrStale)
+}
+
+// nextPlanRevision is the number of the Work Item's next plan revision,
+// counted over all its Attempts from 1 (M6-Q6).
+func nextPlanRevision(item repository.WorkItem) int {
+	latest := 0
+	for _, attempt := range item.Attempts {
+		for _, activation := range attempt.Activations {
+			latest = max(latest, activation.PlanRevision)
+		}
+	}
+	return latest + 1
+}
+
+// fitOutput asks the provider whether the actions that would publish the
+// Stage output of the declaration recorded on the activation of state
+// publish it whole (Provider.FitOutput, M6-Q24): the outcome's actions,
+// and for a declaration that hands the Work Item off, the Workflow's
+// on_handoff, each with the action context it will run with. A
+// declaration without an output publishes no output.
+func (coordinator *Coordinator) fitOutput(state activationState, declaration definition.Declaration) error {
+	activation := *state.activation
+	if activation.OutcomeOutput == "" {
+		return nil
+	}
+	reference := integration.WorkItemReference{ID: state.item.ID, Subject: state.item.Subject}
+	actionContext := integration.ActionContext{
+		Event: activation.Trigger, Outcome: declaration.Outcome, OutcomeKind: declaration.Kind,
+		AgentOutput: activation.OutcomeSummary, RedactedAgentOutput: repository.Redacted(activation.OutcomeSummary, activation.RedactedOutcomeSummary),
+		Output: activation.OutcomeOutput, RedactedOutput: repository.Redacted(activation.OutcomeOutput, activation.RedactedOutcomeOutput),
+	}
+	requests := actionRequests(reference, state.stage.OutcomeActions(declaration.Outcome), actionContext)
+	if declaration.HandsOff() {
+		actionContext.HandoffCause = repository.HandoffBlocked
+		actionContext.HandoffDetail = bounded(blockedDetail(activation.Stage, declaration.Outcome, activation.OutcomeSummary), repository.MaxHandoffDetail)
+		actionContext.RedactedHandoffDetail = coordinator.redact(bounded(blockedDetail(activation.Stage, declaration.Outcome, actionContext.RedactedAgentOutput), repository.MaxHandoffDetail))
+		requests = append(requests, actionRequests(reference, state.definition.OnHandoff(), actionContext)...)
+	}
+	return coordinator.config.Provider.FitOutput(requests)
+}
+
+// actionRequests are the provider's requests of actions with context, as
+// their effects would run them, without the effects' keys.
+func actionRequests(reference integration.WorkItemReference, actions []definition.Action, actionContext integration.ActionContext) []integration.ActionRequest {
+	var requests []integration.ActionRequest
+	for _, action := range actions {
+		if action.Kind == definition.ActionEvent {
+			continue
+		}
+		requests = append(requests, integration.ActionRequest{
+			WorkItem: reference, Kind: action.Kind, Value: action.Value,
+			IncludeAgentOutput: action.IncludeAgentOutput, IncludeHandoffCause: action.IncludeHandoffCause, Unredacted: action.Unredacted,
+			Context: actionContext,
+		})
+	}
+	return requests
 }
 
 // turnSecrets returns the Turn's repository credentials.

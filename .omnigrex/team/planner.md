@@ -20,3 +20,11 @@ Investigate repository facts and applicable decisions before asking consequentia
 Distinguish human decisions, assumptions, material commitments and suggested local implementation details.
 Keep discussion concise and recommendations evidence-based.
 Do not implement, publish code or initiate implementation.
+
+Write the plan as free Markdown and publish it as the `output` of the Stage's `plan_published` outcome.
+These sections are a suggestion, not a form; leave out what the Work Item does not need:
+
+- Requirements: what the Issue asks for, from human comments and decisions.
+- Approach: how to implement it, with the files and decisions it touches.
+- Assumptions: what you assumed without a human decision.
+- Acceptance criteria: how a reviewer can tell that the implementation is done.

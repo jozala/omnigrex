@@ -372,8 +372,9 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 // and by the list it belongs to, the declared outcome whose actions run
 // with its summary, which only an agent declared, or the Human Handoff
 // that on_handoff runs for, with the blocked declaration that caused it,
-// its outcome and summary. The written texts come as recorded, with their redacted
-// copies (LL3).
+// its outcome and summary. Each declaration's Stage output comes beside
+// its summary (M6-Q20). The written texts come as recorded, with their
+// redacted copies (LL3).
 func (coordinator *Coordinator) actionContext(ctx context.Context, item repository.WorkItem, effect repository.Effect) (integration.ActionContext, error) {
 	if effect.Attempt < 1 || effect.Attempt > len(item.Attempts) {
 		return integration.ActionContext{}, nil
@@ -385,16 +386,22 @@ func (coordinator *Coordinator) actionContext(ctx context.Context, item reposito
 	}
 	activation := attempt.Activations[index]
 	actionContext := integration.ActionContext{Event: activation.Trigger}
-	outcome, summary, redactedSummary := "", "", ""
+	outcome, summary, redactedSummary, output, redactedOutput := "", "", "", "", ""
+	fromActivation := func() {
+		outcome, summary, output = activation.Outcome, activation.OutcomeSummary, activation.OutcomeOutput
+		redactedSummary = repository.Redacted(activation.OutcomeSummary, activation.RedactedOutcomeSummary)
+		redactedOutput = repository.Redacted(activation.OutcomeOutput, activation.RedactedOutcomeOutput)
+	}
 	list := effectList(effect)
 	switch {
 	case list == listOutcome:
-		outcome, summary, redactedSummary = activation.Outcome, activation.OutcomeSummary, repository.Redacted(activation.OutcomeSummary, activation.RedactedOutcomeSummary)
+		fromActivation()
 	case strings.HasPrefix(list, strings.TrimSuffix(listWait, "%d")):
 		var ordinal int
 		if _, err := fmt.Sscanf(list, listWait, &ordinal); err == nil {
 			if wait, found := nthWait(item, activation.ID, ordinal); found {
 				outcome, summary, redactedSummary = wait.Outcome, wait.Summary, repository.Redacted(wait.Summary, wait.RedactedSummary)
+				output, redactedOutput = wait.Output, repository.Redacted(wait.Output, wait.RedactedOutput)
 			}
 		}
 	case list == listOnHandoff && attempt.Handoff != nil:
@@ -402,9 +409,8 @@ func (coordinator *Coordinator) actionContext(ctx context.Context, item reposito
 		actionContext.RedactedHandoffDetail = coordinator.redactedHandoffDetail(attempt)
 		if attempt.Handoff.Cause == repository.HandoffBlocked {
 			// The source outcome is the blocked declaration, whose summary
-			// is the agent's output.
-			outcome, summary = activation.Outcome, activation.OutcomeSummary
-			redactedSummary = repository.Redacted(activation.OutcomeSummary, activation.RedactedOutcomeSummary)
+			// and output are the agent's.
+			fromActivation()
 		}
 	}
 	if outcome == "" {
@@ -421,6 +427,7 @@ func (coordinator *Coordinator) actionContext(ctx context.Context, item reposito
 	// is no agent's output.
 	if declared.Kind != "" {
 		actionContext.AgentOutput, actionContext.RedactedAgentOutput = summary, redactedSummary
+		actionContext.Output, actionContext.RedactedOutput = output, redactedOutput
 	}
 	return actionContext, nil
 }

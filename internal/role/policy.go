@@ -87,8 +87,13 @@ func BuiltinPolicyCatalog() PolicyCatalog {
 func NewBuiltinPolicyCatalog(referenced []ID) (PolicyCatalog, error) {
 	builtin := map[ID]Policy{
 		Planner: {
-			Role:                          Planner,
-			MCPTools:                      []string{"get_issue", "list_issue_comments", "get_pull_request", "list_pull_request_reviews", "list_review_threads", "get_check_runs", "get_check_run_diagnostics", "list_ci_runs", "get_ci_run", "get_ci_job_logs", "search_ci_job_logs", "refresh_default_branch", "comment_on_issue", "complete_stage"},
+			Role: Planner,
+			MCPTools: []string{
+				"get_issue", "list_issue_comments", "get_pull_request", "list_pull_request_reviews", "list_review_threads", "get_check_runs",
+				"get_check_run_diagnostics", "list_ci_runs", "get_ci_run", "get_ci_job_logs", "search_ci_job_logs",
+				"refresh_default_branch", "comment_on_issue", "complete_stage",
+				"request_clarification", "get_collaboration_record", "assess_human_input", "resolve_clarification",
+			},
 			RepositoryCredentialAuthority: OrchestratorAuthority,
 			AllowFileEdits:                true, DiscardWorkspace: true, AllowHumanSessionControl: true,
 		},

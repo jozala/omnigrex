@@ -107,6 +107,9 @@ type Provider struct {
 	publishedHeads    map[publicationTurn]publicationHead
 	plannedHeads      map[publicationPlan]string
 	restoredMutations map[publicationTurn]map[string][sha256.Size]byte
+	// refreshedHeads are the default-branch commits that each Turn's latest
+	// refresh_default_branch installed in its workspace.
+	refreshedHeads map[publicationTurn]string
 }
 
 type publicationTurn struct {
@@ -170,6 +173,7 @@ func NewProvider(config ProviderConfig) (*Provider, error) {
 		publicationLocks:       make(map[publicationTurn]*sync.Mutex), publishedHeads: make(map[publicationTurn]publicationHead),
 		plannedHeads:      make(map[publicationPlan]string),
 		restoredMutations: make(map[publicationTurn]map[string][sha256.Size]byte),
+		refreshedHeads:    make(map[publicationTurn]string),
 	}, nil
 }
 
@@ -433,6 +437,7 @@ func (provider *Provider) ReleaseTurn(scope mcp.ToolScope) {
 	delete(provider.publicationLocks, turnKey)
 	delete(provider.publishedHeads, turnKey)
 	delete(provider.restoredMutations, turnKey)
+	delete(provider.refreshedHeads, turnKey)
 	for planKey := range provider.plannedHeads {
 		if planKey.turn == turnKey {
 			delete(provider.plannedHeads, planKey)

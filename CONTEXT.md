@@ -38,6 +38,16 @@ The named result with which a Stage activation ends: an agent declares it throug
 Each named outcome maps to a built-in outcome kind whose evidence Omnigrex verifies, and it runs its configured actions.
 _Avoid_: Settlement, Turn result, summary
 
+**Stage output**:
+The optional long text, such as a plan or a report, that an agent declares with an Outcome beside its summary through `complete_stage`.
+Omnigrex records it unchanged with the declaration, publishes it whole as Markdown, and never cuts it; an outcome of kind `plan_published` needs one.
+_Avoid_: Agent output, result body, attachment
+
+**Plan revision**:
+The Stage output of one `plan_published` declaration with its summary, its number in the Work Item (P1, P2, and so on), and the default-branch commit the Planner's Turn investigated.
+Omnigrex numbers revisions and records the commit itself; a later revision never changes an earlier one.
+_Avoid_: Plan version, checkpoint, requirements brief
+
 **`omnigrex_event`**:
 A named Workflow event that an outcome or hook action emits, or the built-in `workflow.started`, and that activates the one Stage subscribing to it.
 It carries its source activation and Stage as provenance.

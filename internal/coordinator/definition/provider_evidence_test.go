@@ -110,13 +110,18 @@ func TestLoaderChecksEveryOutcomeKindAgainstTheProvider(t *testing.T) {
 		switch kind {
 		case "review_approved", "review_changes_requested":
 			profile = "reviewer"
+		case "plan_published":
+			// M6-Q5: only the Planner declares it.
+			profile = "planner"
+			outcome += "        ends_attempt: true\n"
 		case "blocked", "needs_human_input":
 		default:
 			outcome += "        ends_attempt: true\n"
 		}
 		content := "version: 1\nstages:\n  only:\n    profile: " + profile + "\n    triggers:\n      - omnigrex_event: workflow.started\n    outcomes:\n      declared:\n" + outcome
+		files := map[string]string{definitionX: content, ".omnigrex/team/planner.md": strings.NewReplacer("developer", "planner", "DEVELOPER", "PLANNER", "Developer", "Planner").Replace(developerProfile)}
 		source := func() *fakeSource {
-			return newFakeSource(map[string]map[string]string{commitA: repositoryFiles(map[string]string{definitionX: content})}, commitA)
+			return newFakeSource(map[string]map[string]string{commitA: repositoryFiles(files)}, commitA)
 		}
 		if _, err := loadFor(everyEvidence(), source()); err != nil {
 			t.Errorf("%s: Load() for a provider that verifies every kind error = %v, want it loaded", kind, err)

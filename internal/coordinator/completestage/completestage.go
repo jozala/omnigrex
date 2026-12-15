@@ -1,6 +1,8 @@
 // Package completestage is the generic complete_stage MCP capability of the
 // configurable coordinator (phase-two plan section 3.5, Q5, Q18): a Turn
-// declares one named outcome of its Stage with a bounded summary. The
+// declares one named outcome of its Stage with a bounded summary and,
+// optionally, a long Stage output, a Markdown document such as a plan
+// (M6-Q5). The
 // coordinator, through the registration-bound Ports of the Turn, resolves the
 // outcome against the Stage of the Attempt's Definition snapshot and the
 // Turn's Role, and verifies the outcome kind's evidence contract against
@@ -21,6 +23,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -35,13 +39,22 @@ const ToolName = "complete_stage"
 // parsed as a command or trigger (Q18).
 const MaxSummaryLength = definition.MaxSummaryLength
 
+// MaxOutputLength bounds the Stage output in bytes of UTF-8 (M6-Q5): a
+// longer output is rejected, never cut.
+const MaxOutputLength = definition.MaxOutputLength
+
 // ErrAlreadyDeclared reports a second declaration in one activation.
 var ErrAlreadyDeclared = errors.New("the activation already declared its outcome")
 
 // Request is one declaration a Turn makes: the reservation ID of its
-// complete_stage operation (mcp.Invocation.OperationID), the outcome, and
-// the bounded summary without control characters but line feeds and tabs.
-type Request struct{ OperationID, Outcome, Summary string }
+// complete_stage operation (mcp.Invocation.OperationID), the outcome, the
+// bounded summary, and the Stage output, "" for none (M6-Q5), each without
+// control characters but line feeds and tabs. Refreshed is the
+// default-branch commit that the Turn's latest refresh_default_branch
+// installed in its workspace, as the provider observed it, or "" when the
+// Turn refreshed none; a plan revision records it as the commit the Turn
+// investigated (M6-Q6).
+type Request struct{ OperationID, Outcome, Summary, Output, Refreshed string }
 
 // Recorded is the declaration recorded on a Turn's activation: the resolved
 // Declaration with its verified head, the summary, and the operation that
@@ -58,7 +71,8 @@ type Ports interface {
 	// activation, fenced by the Turn's execution authority; the recorded
 	// outcome declared again is returned again. Its failures are
 	// definition.ErrUnknownOutcome, definition.ErrOutcomeNotAuthorized,
-	// definition.ErrOutcomeEvidence, definition.ErrHumanInputUnassessed,
+	// definition.ErrOutcomeEvidence, definition.ErrOutputRequired, a
+	// definition.OutputTooLargeError, definition.ErrHumanInputUnassessed,
 	// definition.ErrHumanInputPending, definition.ErrHumanInputUncertain,
 	// ErrAlreadyDeclared, the fence's
 	// execution.ErrAuthorityLost, or dependency failures. A record whose
@@ -97,6 +111,10 @@ type Provider interface {
 	// WorkItem names the Work Item of a live or a recovered Turn's scope,
 	// whose activation a declaration completes.
 	WorkItem(scope mcp.ToolScope) string
+	// RefreshedDefaultBranch returns the default-branch commit that the
+	// latest refresh_default_branch of the Turn of scope installed in its
+	// workspace, or "" when it refreshed none (Request.Refreshed).
+	RefreshedDefaultBranch(scope mcp.ToolScope) string
 	// ObserveChangeProposal observes the Change Proposal evidence of a
 	// declaration (Q20): the Change Proposal this Turn's own publications
 	// opened or restored, or, for a Turn bound to the Work Item's Change
@@ -123,12 +141,18 @@ func (tool) Definition() mcp.ToolDefinition {
 	return mcp.ToolDefinition{
 		Name: ToolName,
 		Description: "Complete the current Stage by declaring one of its named outcomes, as the Stage instructions list them, " +
-			"with a short summary of the work. Omnigrex checks the outcome against your Role and verifies its evidence, " +
+			"with a short summary of the work and, when the Stage produces a document such as a plan or a report, that document as the output. " +
+			"Omnigrex checks the outcome against your Role and verifies its evidence, " +
 			"such as the published Change Proposal; declare it only after that evidence exists. Declare at most one outcome per Turn.",
 		InputSchema: mcp.ObjectSchema(map[string]any{
 			"operation_id": mcp.OperationIDSchema(),
 			"outcome":      map[string]any{"type": "string", "minLength": 1, "maxLength": 64, "pattern": `^[a-z][a-z0-9_]*$`},
 			"summary":      mcp.StringSchema(1, MaxSummaryLength),
+			"output": map[string]any{
+				"type": "string",
+				"description": fmt.Sprintf("The Stage's output: a Markdown document of at most %d bytes of UTF-8, which the outcome's actions may publish whole, "+
+					"such as a plan; required by a plan_published outcome. A longer output, or one too large to publish once rendered, is rejected, never cut.", MaxOutputLength),
+			},
 		}, "operation_id", "outcome", "summary"),
 		Class: mcp.MutationTool,
 	}
@@ -168,6 +192,7 @@ func (tool tool) Execute(ctx context.Context, invocation mcp.Invocation) (json.R
 	var arguments struct {
 		Outcome string `json:"outcome"`
 		Summary string `json:"summary"`
+		Output  string `json:"output"`
 	}
 	if json.Unmarshal(invocation.Arguments, &arguments) != nil {
 		return nil, mcp.ErrInvalidInvocation
@@ -176,7 +201,13 @@ func (tool tool) Execute(ctx context.Context, invocation mcp.Invocation) (json.R
 	if strings.TrimSpace(summary) == "" {
 		return nil, mcp.ErrInvalidInvocation
 	}
-	request := Request{OperationID: invocation.OperationID, Outcome: arguments.Outcome, Summary: summary}
+	if len(arguments.Output) > MaxOutputLength {
+		return nil, classify(errOutputTooLong)
+	}
+	request := Request{
+		OperationID: invocation.OperationID, Outcome: arguments.Outcome, Summary: summary, Output: sanitized(arguments.Output),
+		Refreshed: tool.provider.RefreshedDefaultBranch(invocation.Scope),
+	}
 	declaration, err := ports.CompleteStage(ctx, request, evidence{provider: tool.provider, invocation: invocation, ports: ports})
 	if err != nil {
 		return nil, classify(err)
@@ -184,10 +215,10 @@ func (tool tool) Execute(ctx context.Context, invocation mcp.Invocation) (json.R
 	return result(declaration)
 }
 
-// sanitized returns summary without its control characters but line feeds
-// and tabs (Q18): the summary is reported text, which no terminal, log, or
-// rendering interprets. Mentions and commands stay as written; whoever
-// publishes the summary neutralizes them.
+// sanitized returns a summary or an output without its control characters
+// but line feeds and tabs (Q18, M6-Q19): it is reported text, which no
+// terminal, log, or rendering interprets. Mentions, commands, and markup
+// stay as written; whoever publishes the text neutralizes them.
 func sanitized(summary string) string {
 	return strings.Map(func(character rune) rune {
 		if unicode.IsControl(character) && character != '\n' && character != '\t' {
@@ -244,6 +275,9 @@ func (tool) FailureRecordMessage(record string) (string, bool) {
 			return known.message, true
 		}
 	}
+	if failure, known := parseOutputTooLarge(record); known {
+		return failure.ToolMessage(), true
+	}
 	return "", false
 }
 
@@ -267,6 +301,47 @@ var failures = []failure{
 	{definition.ErrHumanInputPending, "stage_human_input_pending", "Human input for you arrived during this Turn and is not delivered to you yet; yield to it by declaring the Stage's needs_human_input outcome, which continues at once with the input delivered."},
 	{definition.ErrHumanInputUncertain, "stage_human_input_uncertain", "Your assessment of a human input is uncertain; resolve it before declaring this outcome: ask with request_clarification and wait, or assess the input again with assess_human_input."},
 	{ErrAlreadyDeclared, "stage_outcome_already_declared", "This Turn already declared its Stage outcome."},
+	{definition.ErrOutputRequired, "stage_output_required", "This outcome requires an output: write the document it declares, such as the plan, " +
+		"as Markdown in the output argument and declare again."},
+	{errOutputTooLong, "stage_output_too_long", fmt.Sprintf("The output exceeds %d bytes of UTF-8 text, the limit of a Stage output; nothing was declared. "+
+		"Shorten the output and declare again; Omnigrex never cuts it.", MaxOutputLength)},
+}
+
+// errOutputTooLong refuses an output over MaxOutputLength before anything
+// is declared (M6-Q5).
+var errOutputTooLong = errors.New("the Stage output exceeds its limit")
+
+// outputTooLarge refuses an output that an action of the declared outcome
+// could not publish whole once rendered (M6-Q24). Its durable record
+// carries the action and the sizes, so an identical retry renders the
+// same message.
+type outputTooLarge struct{ definition.OutputTooLargeError }
+
+const outputTooLargeCode = "stage_output_too_large"
+
+var outputTooLargeRecord = regexp.MustCompile(`^` + outputTooLargeCode + `:([a-z][a-z0-9_]{0,63}):([0-9]{1,9}):([0-9]{1,9})$`)
+
+func (failure outputTooLarge) Error() string {
+	return fmt.Sprintf("%s:%s:%d:%d", outputTooLargeCode, failure.Action, failure.Size, failure.Limit)
+}
+func (outputTooLarge) FailureCode() string   { return outputTooLargeCode }
+func (outputTooLarge) FailureDetails() []any { return nil }
+func (failure outputTooLarge) ToolMessage() string {
+	return fmt.Sprintf("The output would not fit once published: the outcome's %s action would publish it, with its own text, in %d bytes, "+
+		"over the provider's limit of %d bytes, such as GitHub's body limit. Nothing was declared. "+
+		"Shorten the output by at least %d bytes and declare again; Omnigrex never cuts it.",
+		failure.Action, failure.Size, failure.Limit, failure.Size-failure.Limit)
+}
+
+// parseOutputTooLarge reads the durable record of an outputTooLarge.
+func parseOutputTooLarge(record string) (outputTooLarge, bool) {
+	match := outputTooLargeRecord.FindStringSubmatch(record)
+	if match == nil {
+		return outputTooLarge{}, false
+	}
+	size, _ := strconv.Atoi(match[2])
+	limit, _ := strconv.Atoi(match[3])
+	return outputTooLarge{definition.OutputTooLargeError{Action: match[1], Size: size, Limit: limit}}, true
 }
 
 // HumanInputRefusal returns the agent-visible message with which
@@ -284,6 +359,10 @@ func HumanInputRefusal(err error) (string, bool) {
 }
 
 func classify(err error) error {
+	var tooLarge definition.OutputTooLargeError
+	if errors.As(err, &tooLarge) {
+		return outputTooLarge{tooLarge}
+	}
 	for _, known := range failures {
 		if errors.Is(err, known.cause) {
 			return known

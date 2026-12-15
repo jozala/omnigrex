@@ -95,7 +95,13 @@ func (provider *Integration) act(ctx context.Context, request integration.Action
 		if err != nil {
 			return err
 		}
-		return issue.comment(ctx, request.WorkItem.ID, request.Key, renderComment(request, marker))
+		body, err := renderComment(request, marker)
+		if err != nil {
+			// complete_stage refused an output that would not fit (M6-Q24),
+			// so no retry publishes it; it is never cut.
+			return fmt.Errorf("%w: %w", integration.ErrPermanent, err)
+		}
+		return issue.comment(ctx, request.WorkItem.ID, request.Key, body)
 	case integration.ActionSafetyReport:
 		return issue.comment(ctx, request.WorkItem.ID, request.Key, safetyReport(turnexecution.ExhaustedJobKind(request.Value)))
 	}

@@ -254,12 +254,14 @@ func (engine *engine) startNext() {
 }
 
 // eventPayload is the payload of an event that an outcome's action emits:
-// the outcome and its summary, which is reported text and never parsed as
-// a command or trigger (Q18): its redacted copy, unless the action sets
-// redact: false (LL3).
+// the whole declaration, the outcome with its summary and its Stage output,
+// if any (M6-Q22), which are reported text and never parsed as a command or
+// trigger (Q18): their redacted copies, unless the action sets redact:
+// false (LL3).
 type eventPayload struct {
 	Outcome string `json:"outcome"`
 	Summary string `json:"summary"`
+	Output  string `json:"output,omitempty"`
 }
 
 // emit records the event that action position of an activation's list
@@ -426,10 +428,11 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 	for position, action := range stage.OutcomeActions(declaration.Outcome) {
 		if action.Kind == definition.ActionEvent {
 			summary := repository.Redacted(activation.OutcomeSummary, activation.RedactedOutcomeSummary)
+			output := repository.Redacted(activation.OutcomeOutput, activation.RedactedOutcomeOutput)
 			if action.Unredacted {
-				summary = activation.OutcomeSummary
+				summary, output = activation.OutcomeSummary, activation.OutcomeOutput
 			}
-			payload, _ := json.Marshal(eventPayload{Outcome: declaration.Outcome, Summary: summary})
+			payload, _ := json.Marshal(eventPayload{Outcome: declaration.Outcome, Summary: summary, Output: output})
 			engine.emit(activation.ID, activation.Stage, listOutcome, position, action.Value, declaration.Head, payload)
 			continue
 		}
@@ -465,9 +468,11 @@ func (engine *engine) wait(index int, agentTurn string) {
 	engine.item.Waits = append(engine.item.Waits, repository.Wait{
 		Activation: activation.ID, TurnRequestID: activation.TurnRequestID, AgentTurn: agentTurn,
 		Outcome: outcome, Summary: activation.OutcomeSummary, RedactedSummary: activation.RedactedOutcomeSummary, Operation: activation.OutcomeOperation,
+		Output: activation.OutcomeOutput, RedactedOutput: activation.RedactedOutcomeOutput,
 	})
 	activation.Outcome, activation.OutcomeHead, activation.OutcomeOperation = "", "", ""
 	activation.OutcomeSummary, activation.RedactedOutcomeSummary = "", ""
+	activation.OutcomeOutput, activation.RedactedOutcomeOutput = "", ""
 	engine.project()
 	stage, _ := engine.definition.Stage(activation.Stage)
 	list := fmt.Sprintf(listWait, engine.waits(activation.ID))

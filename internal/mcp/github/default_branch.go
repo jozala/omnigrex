@@ -126,7 +126,28 @@ func (provider *Provider) refreshDefaultBranch(ctx context.Context, invocation m
 	default:
 		result.Status = "current"
 	}
+	if result.Status != "default_branch_changed" {
+		provider.recordRefreshedDefaultBranch(scope, result.SHA)
+	}
 	return finish()
+}
+
+// recordRefreshedDefaultBranch remembers the default-branch commit that a
+// refresh installed in the Turn's workspace, the latest one of the Turn.
+func (provider *Provider) recordRefreshedDefaultBranch(scope TurnScope, sha string) {
+	provider.publicationMutex.Lock()
+	defer provider.publicationMutex.Unlock()
+	provider.refreshedHeads[publicationTurnKey(scope)] = sha
+}
+
+// RefreshedDefaultBranch is the default-branch commit that the latest
+// refresh_default_branch of this Turn installed in its workspace, current
+// or stale, or "" when it installed none, such as the commit a plan
+// revision records as investigated (M6-Q6).
+func (provider *Provider) RefreshedDefaultBranch(scope mcp.ToolScope) string {
+	provider.publicationMutex.Lock()
+	defer provider.publicationMutex.Unlock()
+	return provider.refreshedHeads[publicationTurnKey(TurnScopeOf(scope))]
 }
 
 func snapshotExecutionKey(scope mcp.ToolScope) execution.Key {

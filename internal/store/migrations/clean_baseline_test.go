@@ -26,17 +26,25 @@ import (
 // legacy coordinator shipped (tag phase2-legacy-baseline), so that a real
 // legacy database can be produced after F1b deletes them.
 
-func TestEmbeddedMigrationsAreTheSingleCleanBaseline(t *testing.T) {
+// The embedded migrations start from that baseline; later releases add
+// forward-only migrations after it, such as M6's Stage output (decision
+// 0092), numbered in order.
+func TestEmbeddedMigrationsStartFromTheCleanBaseline(t *testing.T) {
 	embedded, err := discover(Files)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(embedded) != 1 || embedded[0].version != 1 || embedded[0].name != "baseline" {
-		names := make([]string, 0, len(embedded))
-		for _, migration := range embedded {
-			names = append(names, migration.name)
+	names := make([]string, 0, len(embedded))
+	for _, migration := range embedded {
+		names = append(names, migration.name)
+	}
+	if len(embedded) == 0 || embedded[0].version != 1 || embedded[0].name != "baseline" {
+		t.Fatalf("embedded migrations = %v, want 000001_baseline.sql first", names)
+	}
+	for index, migration := range embedded {
+		if migration.version != int64(index+1) {
+			t.Fatalf("embedded migrations = %v, want them numbered 1, 2, ... in order", names)
 		}
-		t.Fatalf("embedded migrations = %v, want only 000001_baseline.sql", names)
 	}
 	legacy, err := discover(legacyHistoryFixture(t))
 	if err != nil || len(legacy) != 13 {

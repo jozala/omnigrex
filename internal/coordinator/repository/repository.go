@@ -295,11 +295,17 @@ const (
 // written; RedactedOutcomeSummary, its copy without the deployment's
 // credentials, which the core computed when it accepted the declaration and
 // which is all it logs or passes on by default (LL3), recorded only when it
-// differs from the summary (Redacted); and
-// OutcomeOperation, the complete_stage operation that declared it. The
-// declaration details are empty without an Outcome, the summary and the
-// operation are required with one, and a recorded declaration never changes
-// but by moving, unchanged, to the Wait it began. The activation ends after
+// differs from the summary (Redacted); OutcomeOutput, the declared Stage
+// output as written, "" for none (M6-Q5), with RedactedOutcomeOutput, its
+// redacted copy, recorded as the summary's is; PlanRevision, the number of
+// the plan revision that a declaration of a revisioned kind such as
+// plan_published is in its Work Item, counted from 1 (P1, P2, and so on),
+// with InvestigatedCommit, the default-branch commit its Turn investigated
+// (M6-Q6), both zero for any other declaration; and OutcomeOperation, the
+// complete_stage operation that declared it. The declaration details are
+// empty without an Outcome, the summary and the operation are required with
+// one, and a recorded declaration never changes but by moving, unchanged,
+// to the Wait it began. The activation ends after
 // a Turn that does not wait, with the declaration or without one.
 //
 // Capabilities is the tool grant of the activation's Turn requests, frozen
@@ -362,9 +368,15 @@ type Activation struct {
 	// RedactedOutcomeSummary is OutcomeSummary without the deployment's
 	// credentials (LL3), or "" when the summary holds none.
 	RedactedOutcomeSummary string
-	OutcomeOperation       string
-	Capabilities           []string
-	EvidenceState          json.RawMessage
+	OutcomeOutput          string
+	// RedactedOutcomeOutput is OutcomeOutput without the deployment's
+	// credentials (LL3), or "" when the output holds none.
+	RedactedOutcomeOutput string
+	PlanRevision          int
+	InvestigatedCommit    string
+	OutcomeOperation      string
+	Capabilities          []string
+	EvidenceState         json.RawMessage
 	// Checks is the evaluation state of a github_checks activation, nil for
 	// an activation of an agent Stage. Such an activation runs no Turn: it
 	// has no Participant, no Turn request, and no Turn grant (Q15, Q22).
@@ -432,7 +444,8 @@ const (
 // Wait is one wait of an activation for a human answer (decision 0055): the
 // Turn request whose declaration began it, the Agent Turn that executed that
 // request, and the declaration, as the activation recorded it, with the
-// redacted copy of its summary, "" when it held no credential (LL3).
+// redacted copy of its summary, "" when it held no credential (LL3), and its
+// Stage output with its redacted copy, "" for none (M6-Q5).
 // Continuation is the activation's next Turn request, which an accepted answer started
 // with Answers, the human inputs delivered to it; "" while the activation
 // still waits. Closed records that the wait ended without a continuation,
@@ -444,6 +457,7 @@ type Wait struct {
 	TurnRequestID, AgentTurn    string
 	Outcome, Summary, Operation string
 	RedactedSummary             string
+	Output, RedactedOutput      string
 	Continuation                string
 	Answers                     []Answer
 	Closed                      bool
@@ -1081,6 +1095,7 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 		participants[participant.ID], current[participant.ID] = true, participant.Current()
 	}
 	activationIDs, turnRequests, occurrences := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	planRevisions := map[int]bool{}
 	activeActivations := 0
 	for index, attempt := range next.Attempts {
 		if attempt.Number != index+1 {
@@ -1149,6 +1164,12 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 			}
 			if err := validateDeclaration(activation); err != nil {
 				return err
+			}
+			if activation.PlanRevision != 0 {
+				if planRevisions[activation.PlanRevision] {
+					return invalid("plan revision numbers are unique in a Work Item")
+				}
+				planRevisions[activation.PlanRevision] = true
 			}
 			if activation.Stopping && (activation.State != ActivationEnded || activation.Capabilities == nil) {
 				return invalid("only an ended activation with a Turn grant stops")
@@ -1250,7 +1271,7 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 		// moves change them.
 		began := slices.ContainsFunc(waits, func(wait Wait) bool {
 			return wait.Activation == previous.ID && wait.TurnRequestID == previous.TurnRequestID &&
-				[5]string{wait.Outcome, "", wait.Summary, wait.RedactedSummary, wait.Operation} == declaration(previous)
+				waitDeclaration(wait) == declaration(previous)
 		})
 		continued := slices.ContainsFunc(waits, func(wait Wait) bool {
 			return wait.Activation == previous.ID && wait.TurnRequestID == previous.TurnRequestID && wait.Continuation == current.TurnRequestID
@@ -1479,7 +1500,7 @@ func validateWaits(stored *WorkItem, next WorkItem) error {
 	for index, before := range stored.Waits {
 		after := next.Waits[index]
 		if after.Activation != before.Activation || after.TurnRequestID != before.TurnRequestID || after.AgentTurn != before.AgentTurn ||
-			after.Outcome != before.Outcome || after.Summary != before.Summary || after.RedactedSummary != before.RedactedSummary || after.Operation != before.Operation {
+			waitDeclaration(after) != waitDeclaration(before) {
 			return invalid("a wait's Turn request and declaration never change")
 		}
 		if !before.Open() && (after.Continuation != before.Continuation || !slices.Equal(after.Answers, before.Answers) || after.Closed != before.Closed) {
@@ -1604,13 +1625,19 @@ func effectOptions(effect Effect) [3]bool {
 // whole or not at all.
 func validateDeclaration(activation Activation) error {
 	if activation.Outcome == "" {
-		if activation.OutcomeHead != "" || activation.OutcomeSummary != "" || activation.RedactedOutcomeSummary != "" || activation.OutcomeOperation != "" {
+		if declaration(activation) != (recordedDeclaration{}) {
 			return invalid("declaration details are recorded only with an outcome")
 		}
 		return nil
 	}
 	if activation.OutcomeSummary == "" || activation.OutcomeOperation == "" {
 		return invalid("an outcome is recorded with its summary and its operation")
+	}
+	if activation.OutcomeOutput == "" && activation.RedactedOutcomeOutput != "" {
+		return invalid("a redacted output is recorded only with its output")
+	}
+	if activation.PlanRevision < 0 || (activation.PlanRevision == 0) != (activation.InvestigatedCommit == "") {
+		return invalid("a plan revision is numbered from 1 and recorded with the commit its Turn investigated")
 	}
 	return nil
 }
@@ -1625,9 +1652,31 @@ func Redacted(written, redacted string) string {
 	return redacted
 }
 
+// recordedDeclaration is the declaration that an activation records, or
+// that a wait moved from it.
+type recordedDeclaration struct {
+	outcome, head, summary, redactedSummary, output, redactedOutput, operation string
+	planRevision                                                               int
+	investigatedCommit                                                         string
+}
+
 // declaration returns the recorded declaration of an activation.
-func declaration(activation Activation) [5]string {
-	return [5]string{activation.Outcome, activation.OutcomeHead, activation.OutcomeSummary, activation.RedactedOutcomeSummary, activation.OutcomeOperation}
+func declaration(activation Activation) recordedDeclaration {
+	return recordedDeclaration{
+		outcome: activation.Outcome, head: activation.OutcomeHead, summary: activation.OutcomeSummary, redactedSummary: activation.RedactedOutcomeSummary,
+		output: activation.OutcomeOutput, redactedOutput: activation.RedactedOutcomeOutput, operation: activation.OutcomeOperation,
+		planRevision: activation.PlanRevision, investigatedCommit: activation.InvestigatedCommit,
+	}
+}
+
+// waitDeclaration returns the declaration that a wait moved from its
+// activation: one of a kind that waits, which verifies no head and is no
+// plan revision.
+func waitDeclaration(wait Wait) recordedDeclaration {
+	return recordedDeclaration{
+		outcome: wait.Outcome, summary: wait.Summary, redactedSummary: wait.RedactedSummary,
+		output: wait.Output, redactedOutput: wait.RedactedOutput, operation: wait.Operation,
+	}
 }
 
 func jsonObject(content []byte) bool {
