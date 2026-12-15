@@ -20,12 +20,14 @@ Your original description is gone from the Issue; GitHub keeps it in the descrip
 
 Write your feedback as a comment, or edit the plan in the description, then comment `/omnigrex replan`.
 You can also put the feedback in the same comment, on the lines after `/omnigrex replan`.
-The Planner reads the current Issue, its description and every comment, and replaces the description with its new plan.
+The Planner reads the current Issue, its description and its newest comments that fit 16,000 characters, and can read older ones with `list_issue_comments`; it replaces the description with its new plan.
 A new plan overwrites the description, including any edit you made to it while the Planner worked.
 The Planner may plan five times per Attempt, the first plan and four replans; the next `/omnigrex replan` moves the Work Item to [Human Handoff](human-handoffs.md).
 
 Replan only before `/omnigrex implement`.
 A `/omnigrex replan` after implementation started does not stop the Developer: it waits until the current Stage ends, runs between Stages, and updates the plan, which the later Stages, such as CI repairs and review, then read.
+Do not comment `/omnigrex implement` again after such a replan: the implementation runs once per Attempt, so a second `/omnigrex implement` after it started moves the Work Item to [Human Handoff](human-handoffs.md) and stops the Stage that is running.
+The comment that follows each plan says so.
 
 ## Implement the plan
 

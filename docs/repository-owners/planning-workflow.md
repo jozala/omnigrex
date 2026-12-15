@@ -41,11 +41,14 @@ The Planner can also ask a question on the Issue and continue with the answer, o
 A command waits in the queue while another Stage runs: `/omnigrex implement` during planning implements the plan once it is published, and a `/omnigrex replan` after implementation started runs between Stages and updates the plan that later Stages read, without interrupting the Developer.
 Omnigrex does not enforce when a replan may run, so tell the people who work on your Issues to replan only before `/omnigrex implement`.
 After a `/omnigrex replan` followed by `/omnigrex implement`, the Developer implements a plan that nobody read first.
+`development` may run once per Attempt, so a second `/omnigrex implement` after it started, such as one that follows the continue comment of a late replan, finds its budget used up and moves the Work Item to Human Handoff with the cause `LIMIT_EXHAUSTED`, interrupting the Stage that runs.
+The continue comment therefore invites `/omnigrex implement` only while the implementation has not started.
 The fifth plan of an Attempt uses up the `planning` budget, and the next `/omnigrex replan` moves the Work Item to Human Handoff; change `max_activations_per_attempt` of `planning` to allow more or fewer replans.
 
 The `development` Stage takes the `issue` input, so its prompt quotes the Issue description with the plan.
-The `issue` input says that Omnigrex last wrote the description, so the agents' built-in guidance treats the plan as context unless the Stage instructions name it as the requirement; the `development` instructions do: "Implement the plan in the Issue description, which is the requirement".
-Keep that sentence, or one like it, when you change the instructions.
+The `issue` input says that Omnigrex last wrote the description, so the agents' built-in guidance treats the plan as context unless the Stage instructions name it as the requirement; the `development` instructions do: the plan that Omnigrex published in the Issue description is the requirement, or, if no plan was published there, the Issue description as its opener wrote it.
+Keep that rule, or one like it, when you change the instructions.
+The `ci_fix`, `review`, and `review_fix` Stages are those of `development.yaml`, whose instructions do not name the plan, so their agents read it as context beside the human comments.
 
 ## The Issue description
 
@@ -56,7 +59,8 @@ The plan renders as Markdown as a Stage output comment does: a mention stays liv
 `complete_stage` refuses a plan that would not fit in the description, so the Planner shortens it; a plan is never cut.
 
 The description update runs as an ordered action with bounded retries, like a comment, and a retry writes the same description.
-When its retries are exhausted, the Work Item moves to Human Handoff with the cause `EFFECT_FAILED` and the continue comment after it is not posted; `omnigrex:run` then runs `planning` again, as [resume and reactivation](../reference/repository-configuration.md#resume-and-reactivation) describes.
+When its retries are exhausted, the Work Item moves to Human Handoff with the cause `EFFECT_FAILED` and the continue comment after it is not posted.
+`omnigrex:run` then resumes the Work Item as [resume and reactivation](../reference/repository-configuration.md#resume-and-reactivation) describes: it runs `planning` again, unless a `/omnigrex implement` was queued during planning, in which case it starts `development` on the description as it stands, without the plan that failed to publish.
 Add `ignore_failure: true` to the action to keep going without the description instead.
 
 The action needs no GitHub App permission beyond those of the [GitHub Apps guide](../operators/github-apps.md): the Developer App already has Issues read and write, with which it labels and comments on Issues and edits their descriptions.
@@ -101,8 +105,9 @@ stages:
           - github_comment:
               text: >-
                 The plan is below.
-                Comment /omnigrex implement to start the implementation,
-                or write your feedback and comment /omnigrex replan for a new plan.
+                If the implementation has not started yet, comment
+                /omnigrex implement to start it.
+                For a new plan, write your feedback and comment /omnigrex replan.
               include_agent_output: true
   development:
     profile: developer

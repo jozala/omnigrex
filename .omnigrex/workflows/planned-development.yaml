@@ -28,7 +28,9 @@
 # A command waits in the queue while another Stage runs: /omnigrex implement
 # during planning implements the plan once it is published, and a late
 # /omnigrex replan runs between Stages and updates the plan that later
-# Stages read. Replan only before /omnigrex implement.
+# Stages read. Replan only before /omnigrex implement: development runs once
+# per Attempt, so a second /omnigrex implement after it started hands the
+# Work Item to a human.
 #
 # The planning Stage runs at most five times per Attempt, the first plan
 # and four replans; the next replan moves the Work Item to Human Handoff.
@@ -73,8 +75,11 @@ stages:
           - github_comment:
               text: >-
                 The plan is in the Issue description.
-                Comment /omnigrex implement to start the implementation,
-                or write your feedback and comment /omnigrex replan for a new plan.
+                If the implementation has not started yet, comment
+                /omnigrex implement to start it; once it has started, its
+                next Stage reads this plan, and another /omnigrex implement
+                would hand the Work Item to a human.
+                For a new plan, write your feedback and comment /omnigrex replan.
       needs_input:
         kind: needs_human_input
         description: Declare after you asked the humans of the Issue a question with request_clarification and need their answer to continue.
@@ -85,8 +90,10 @@ stages:
   development:
     profile: developer
     instructions: >-
-      Implement the plan in the Issue description, which is the requirement,
-      and open one Change Proposal.
+      Implement the plan that Omnigrex published in the Issue description,
+      which is the requirement; if no plan was published there, the Issue
+      description as its opener wrote it is the requirement.
+      Open one Change Proposal.
     inputs: [issue]
     status: {github_label: omnigrex:developing}
     triggers:

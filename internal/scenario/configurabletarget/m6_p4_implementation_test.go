@@ -14,11 +14,15 @@ package configurabletarget_test
 // description again.
 
 import (
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
+	"github.com/jozala/omnigrex/internal/scenario/fakegithub"
 	"github.com/jozala/omnigrex/internal/scenario/scriptedagent"
 )
 
@@ -115,6 +119,79 @@ func TestDescriptionUpdateWithNothingToWriteLeavesTheDescription(t *testing.T) {
 		}
 		if updates := descriptionUpdates(run); updates != 0 {
 			t.Errorf("Omnigrex updates of the Issue body = %d, want none", updates)
+		}
+	})
+}
+
+// A late replan (M6-Q15): its continue comment invites /omnigrex implement
+// only while the implementation has not started, as
+// docs/users/planning.md says. Without another command, ci and review read
+// the new plan and the Attempt completes, which
+// TestReplanAfterDevelopmentRunsBetweenStages pins; a second
+// /omnigrex implement finds development's budget of one activation used
+// up and hands the Work Item to a human, interrupting the review.
+func TestSecondImplementAfterLateReplanHandsOff(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := plannedRun(t, target)
+		planFirst(t, run, maintainer, issue)
+		scriptDevelopment(run, meanwhile(run, func() { run.Comment(maintainer, issue, replanCommand+"\n"+feedback) }))
+		run.Script(planner, scriptedagent.FinishWithOutput(planOutcome, replanSummary, replannedPlan))
+		scriptApproval(run, meanwhile(run, func() { run.Comment(maintainer, issue, implementCommand) }))
+		command(run, maintainer, issue, implementCommand)
+		reportCheck(t, run, baseline.CheckName, "completed", "success")
+		settle(run)
+
+		comments := developerComments(t, run, continueText)
+		if len(comments) != 2 {
+			t.Fatalf("continue comments = %d, want one per revision", len(comments))
+		}
+		for _, comment := range comments {
+			if body := published(comment); !strings.Contains(body, "has not started") || !strings.Contains(body, "hand the Work Item to a human") {
+				t.Errorf("the continue comment invites /omnigrex implement without saying it applies only before the implementation started:\n%s", body)
+			}
+		}
+		if stages := admittedStages(run); !slices.Equal(stages, []string{"planning", "development", "planning", "review"}) {
+			t.Errorf("admitted Stages = %q, want no second development", stages)
+		}
+		wantHandoff(t, mustRead(t, read), repository.HandoffLimitExhausted)
+	})
+}
+
+// A description update that fails for good while /omnigrex implement waits
+// in the queue: omnigrex:run resumes the queued development, which reads
+// the description as it stands, without the plan, as
+// docs/repository-owners/planning-workflow.md says; planning does not run
+// again.
+func TestFailedDescriptionUpdateWithQueuedImplementResumesDevelopment(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := plannedRun(t, target)
+		run.GitHub().InjectFault(fakegithub.Fault{
+			Method: http.MethodPatch, Path: "/repos/acme/widgets/issues/1", Body: `"body"`, Status: http.StatusBadGateway, Times: -1,
+		})
+		run.Script(planner,
+			meanwhile(run, func() { run.Comment(maintainer, issue, implementCommand) }),
+			scriptedagent.FinishWithOutput(planOutcome, planSummary, plan))
+		bindPlanned(t, run, maintainer, issue)
+		for range 30 {
+			run.AdvanceClock(10 * time.Minute)
+			run.Step()
+		}
+		settle(run)
+		wantHandoff(t, mustRead(t, read), repository.HandoffEffectFailed)
+
+		scriptDevelopment(run)
+		scriptApproval(run)
+		run.AddLabel(maintainer, issue, "omnigrex:run")
+		run.Step()
+		settle(run)
+		if stages := admittedStages(run); len(stages) < 2 || !slices.Equal(stages[:2], []string{"planning", "development"}) {
+			t.Fatalf("admitted Stages = %q, want the resume to start the queued development", stages)
+		}
+		prompt := onlyPrompt(t, profilePrompts(run, baseline.Developer), 0, "Developer")
+		if !strings.Contains(prompt, reported(originalRequest)) || strings.Contains(prompt, omnigrexDescription) {
+			t.Errorf("the Developer's prompt does not report the original request as the opener's description:\n%s", prompt)
 		}
 	})
 }

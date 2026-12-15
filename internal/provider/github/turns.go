@@ -109,7 +109,7 @@ func (provider *Integration) TurnContent(ctx context.Context, opened integration
 		content.ChangeProposal = fmt.Sprintf("Pull Request #%d at head %s", pullRequest.Number, work.Head)
 		content.Inputs[definition.InputChangeProposal] = "- Change Proposal: " + content.ChangeProposal + ".\n"
 	}
-	prompt := &turnReads{provider: provider, subject: subject}
+	prompt := &turnReads{provider: provider, subject: subject, workItem: work.WorkItem.ID}
 	// The launch's reads carry the credential it resolved, which the
 	// prompt reuses, so it resolves none of its own (read parity).
 	if launched, ok := opened.(*reads); ok && launched.subject.Repository.ID == subject.Repository.ID {

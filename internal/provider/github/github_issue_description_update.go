@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
@@ -17,7 +18,8 @@ const ActionDescriptionUpdate = "github_issue_description_update"
 // The github_issue_description_update action replaces the body of the Work
 // Item's Issue, through the Developer App, with its text and what of the
 // action context it includes, rendered as github_comment renders a comment
-// (renderComment), and a hidden Omnigrex marker, with no header. Its object
+// (renderComment), and a hidden Omnigrex marker of a description, with no
+// header. Its object
 // form may leave the text out, so that the description is the agent's
 // output alone. It never compares the body with an earlier read, so a human
 // edit made meanwhile is overwritten (M6-Q4), and a retry writes the same
@@ -40,17 +42,38 @@ func init() {
 	})
 }
 
+// descriptionOperation prefixes the operation of a description's marker,
+// so a reader tells a description that this action wrote from any other
+// text that carries a marker (omnigrexWrote).
+const descriptionOperation = "description:"
+
+// descriptionMarker is the marker of the description that the action of
+// key writes for the Work Item workItem.
+func descriptionMarker(workItem, key string) githubapi.Marker {
+	return githubapi.Marker{WorkflowID: workItem, OperationID: descriptionOperation + key}
+}
+
 // replaceBody replaces the body of the Work Item's Issue with the rendered
-// description of request and the Omnigrex marker of the Work Item and the
-// request's key. A description that renders empty, such as the agent
+// description of request and its description marker (descriptionMarker).
+// A body that already carries that marker was written by an earlier try
+// whose response was lost, so nothing is written again and a human edit
+// made since stays. A description that renders empty, such as the agent
 // output of an on_handoff hook whose Human Handoff no declaration caused,
 // leaves the body as it is.
 func (issue issueOf) replaceBody(ctx context.Context, request integration.ActionRequest) error {
-	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: request.WorkItem.ID, OperationID: request.Key})
+	identity := descriptionMarker(request.WorkItem.ID, request.Key)
+	marker, err := githubapi.RenderMarker(identity)
 	if err != nil {
 		return err
 	}
 	repository, github := issue.repository, issue.provider.config.GitHub
+	current, err := github.GetIssue(ctx, issue.credential, repository.Owner, repository.Name, int(issue.number))
+	if err != nil {
+		return fmt.Errorf("read the %s: %w", issue.noun, err)
+	}
+	if slices.Contains(githubapi.ParseMarkers(current.Body), identity) {
+		return nil
+	}
 	// Only a Stage output keeps the mentions of the Issue's human
 	// participants (decision 0093); any other text mentions nobody.
 	var live mentionable

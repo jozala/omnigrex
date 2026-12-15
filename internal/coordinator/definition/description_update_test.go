@@ -6,6 +6,8 @@ package definition_test
 // description is the agent's output alone; it must still write something.
 // The schema and the strict validator agree, and the canonical form of an
 // action without text restores from its snapshot.
+// The planned-development template's continue comment and development
+// requirement are pinned too (M6-Q13, Q15).
 
 import (
 	"strings"
@@ -63,5 +65,30 @@ func TestDescriptionUpdateWithoutTextRestoresFromItsSnapshot(t *testing.T) {
 	actions := stage.OutcomeActions("published")
 	if len(actions) != 1 || actions[0].Kind != "github_issue_description_update" || actions[0].Value != "" || !actions[0].IncludeAgentOutput {
 		t.Errorf("restored actions = %+v, want the description update of the agent output alone", actions)
+	}
+}
+
+// The template's continue comment invites /omnigrex implement only while
+// the implementation has not started, since a second one after it started
+// hands the Work Item to a human (M6-Q15), and development's instructions
+// name the published plan as the requirement and, when no plan was
+// published, the opener's description (M6-Q13, plan section 3.6).
+func TestPlannedTemplateWordsTheContinueCommentAndTheRequirement(t *testing.T) {
+	document := templateDocument(t, plannedTemplatePath)
+	actions, _ := member(t, document, "stages.planning.outcomes.planned")["actions"].([]any)
+	if len(actions) != 2 {
+		t.Fatalf("the plan outcome's actions = %v, want two", actions)
+	}
+	text, _ := member(t, actions[1], "github_comment")["text"].(string)
+	for _, want := range []string{"has not started", "hand the Work Item to a human"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the continue comment %q does not say %q", text, want)
+		}
+	}
+	instructions, _ := member(t, document, "stages.development")["instructions"].(string)
+	for _, want := range []string{"plan that Omnigrex published in the Issue description", "requirement", "if no plan was published", "opener"} {
+		if !strings.Contains(instructions, want) {
+			t.Errorf("development instructions %q do not say %q", instructions, want)
+		}
 	}
 }
