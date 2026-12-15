@@ -2,11 +2,11 @@
 
 ## Document status
 
-**Status: proposed plan, approved in design and not yet authorized for implementation.**
+**Status: accepted plan, authorized for implementation on 2026-12-15; no slice is implemented yet.**
 Mariusz settled the design in a design review on 2026-12-14 and 2026-12-15; this document cites those decisions as "(M6-Q7)" to keep them apart from the phase-two decisions Q1-Q34.
 Section 2 records every approved clause, and section 3 turns them into design; section 3 never narrows a clause of section 2.
 Eight points that the plan's own audits raised after the design review were decided by Mariusz on 2026-12-15 (M6-Q19 to Q26, section 4).
-Implementation starts only after Mariusz authorizes it; the earlier phase-one and phase-two authorization does not extend to M6.
+Mariusz authorized implementation on 2026-12-15 under the delivery process of section 6.2, slice by slice without per-PR approval, with escalation to him only for important decisions; the earlier phase-one and phase-two authorization does not extend to M6.
 It builds on the [phase-two plan](omnigrex-2.0-phase-2-configurable-coordinator.md), whose decisions and terms it uses, and does not authorize production deployment or release tags.
 This file under `docs/plans/` is the authoritative copy of the M6 plan.
 
@@ -398,7 +398,7 @@ This plan comes with these records:
 - [0094: Inline every Issue comment with its author and kind](../decisions/0094-inline-every-issue-comment-with-its-author-and-kind.md): M6-Q14, Q23, and Q25; supersedes the comment filter clause and the Issue body bound of decision 0091.
 - [0095: Show an idle Attempt through its own indicator](../decisions/0095-show-an-idle-attempt-through-its-own-indicator.md): M6-Q17; amends decisions 0083 and 0089.
 
-The records stay `proposed` until Mariusz reviews them with this plan.
+Mariusz accepted the records with this plan on 2026-12-15.
 
 ## 8. Out of scope
 
