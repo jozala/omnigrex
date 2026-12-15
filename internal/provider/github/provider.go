@@ -41,13 +41,14 @@ import (
 // Provider is the GitHub provider as the Definition loader sees it
 // (definition.NewLoader): it verifies the evidence of every outcome kind
 // through GitHub's reads of the Work Item's Change Proposal, its reviews, and
-// its Issue's collaboration (Q5, Q33). The rules of the labels and
+// its Issue's collaboration (Q5, Q33), and the Stage output of a
+// plan_published declaration, which it publishes whole (M6-Q5, Q24). The rules of the labels and
 // indicators a Definition names are its registered rule (validateLabels).
 func Provider() definition.Provider {
 	return definition.Provider{
 		Name: identity.Name,
 		Evidence: []string{
-			"blocked", "change_proposal_published", "done", "needs_human_input", "review_approved", "review_changes_requested",
+			"blocked", "change_proposal_published", "done", "needs_human_input", "plan_published", "review_approved", "review_changes_requested",
 		},
 	}
 }

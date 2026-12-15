@@ -47,18 +47,24 @@ const (
 	KindReview             Kind = "review"
 	KindRetry              Kind = "retry"
 	KindOutlastStop        Kind = "outlast_stop"
+	KindInvoke             Kind = "invoke"
 )
 
 // Intent is one portable step of a scripted Turn. Action is the action of
 // a Hook, Steps the step budget an ExhaustStepBudget ending used up,
 // Question the question identity of an Ask, and Disposition the disposition
-// of an assessment, "" for the default "changed".
+// of an assessment, "" for the default "changed". Output is the long Stage
+// output a Finish declares with its outcome, "" for none (M6-Q5). Tool and
+// Arguments are the tool call of an Invoke.
 type Intent struct {
 	Kind                          Kind
 	Body, Title, Outcome, Summary string
 	Question, Disposition         string
+	Output                        string
 	Action                        func(context.Context) error
 	Steps                         uint32
+	Tool                          string
+	Arguments                     map[string]any
 }
 
 // Comment comments body on the Turn's Work Item.
@@ -124,6 +130,14 @@ func Review(outcome, body string) Intent {
 // and operation identity, as an agent does after it lost the response.
 func Retry() Intent { return Intent{Kind: KindRetry} }
 
+// Invoke calls tool with arguments and goes on with the intents after it
+// whatever the call's result. The target's binding adds a fresh operation
+// identity unless arguments name one, so a scenario can replay a call
+// under the same operation with the same or with changed arguments.
+func Invoke(tool string, arguments map[string]any) Intent {
+	return Intent{Kind: KindInvoke, Tool: tool, Arguments: maps.Clone(arguments)}
+}
+
 // Hook runs action while the Turn is live, between the intents around it,
 // such as a human closing the Issue in the middle of a Turn. It binds to no
 // tool call: the scripted agent runs action itself. A failing action fails
@@ -144,6 +158,12 @@ func OutlastStop() Intent { return Intent{Kind: KindOutlastStop} }
 // Finish completes the prompt; the Turn's result is its response.
 func Finish(outcome, summary string) Intent {
 	return Intent{Kind: KindFinish, Outcome: outcome, Summary: summary}
+}
+
+// FinishWithOutput is Finish whose declaration also carries output, the
+// long Stage output of complete_stage (M6-Q5).
+func FinishWithOutput(outcome, summary, output string) Intent {
+	return Intent{Kind: KindFinish, Outcome: outcome, Summary: summary, Output: output}
 }
 
 // Hang is an agent that never answers. The prompt ends at once with ErrHung,
@@ -278,6 +298,9 @@ type Agent struct {
 	// launches counts the workspace preparations of Runtime Process
 	// launches (Launches).
 	launches int
+	// refreshes are the default-branch commits that refreshes installed
+	// (snapshots.go).
+	refreshes []string
 }
 
 // New returns an agent without scripts.
@@ -293,6 +316,10 @@ func (agent *Agent) Queue(profile string, intents []Intent) error {
 		terminal := false
 		switch intent.Kind {
 		case KindComment, KindOpenChangeProposal, KindPublishChanges, KindAsk, KindAssessInput, KindDeclare, KindReview, KindRetry:
+		case KindInvoke:
+			if intent.Tool == "" {
+				return errors.New("scriptedagent: an invoke needs a tool")
+			}
 		case KindOutlastStop:
 			if index != 0 {
 				return errors.New("scriptedagent: OutlastStop is a script's first intent")

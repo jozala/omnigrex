@@ -130,8 +130,8 @@ func testPolicy(id role.ID) role.Policy {
 // outcome through complete_stage (Q5); which outcome kinds a Role may
 // declare is the coordinator's check (Q18). V6 returns the clarification
 // tools to the Developer and the Reviewer (clarification_tools_test.go),
-// under the Orchestrator authority without an override, and the Planner is
-// granted none, nor a credential authority for one.
+// under the Orchestrator authority without an override, and M6-Q7 grants
+// them to the Planner too, so every built-in Role has them.
 func TestBuiltinPolicyGrantsCompleteStageAndClarificationOnlyToClarifyingRoles(t *testing.T) {
 	catalog := role.BuiltinPolicyCatalog()
 	tools := []string{"request_clarification", "resolve_clarification", "assess_human_input", "get_collaboration_record"}
@@ -140,11 +140,11 @@ func TestBuiltinPolicyGrantsCompleteStageAndClarificationOnlyToClarifyingRoles(t
 		if authority, granted := policy.CredentialAuthorityForTool("complete_stage"); !granted || authority != role.OrchestratorAuthority {
 			t.Errorf("%s complete_stage = (%q, %t), want granted with the Orchestrator authority", id, authority, granted)
 		}
-		clarifying := id == role.Developer || id == role.Reviewer
+		clarifying := id == role.Developer || id == role.Reviewer || id == role.Planner
 		for _, tool := range tools {
 			authority, granted := policy.CredentialAuthorityForTool(tool)
 			if granted != clarifying || (granted && authority != role.OrchestratorAuthority) {
-				t.Errorf("%s %s = (%q, %t), want granted with the Orchestrator authority exactly to the Developer and the Reviewer", id, tool, authority, granted)
+				t.Errorf("%s %s = (%q, %t), want granted with the Orchestrator authority exactly to the Developer, the Reviewer, and the Planner", id, tool, authority, granted)
 			}
 			if _, overridden := policy.ToolCredentialAuthorities[tool]; overridden {
 				t.Errorf("%s has a credential authority override for %s", id, tool)

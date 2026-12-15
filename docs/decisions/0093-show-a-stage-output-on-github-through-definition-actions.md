@@ -14,7 +14,9 @@ Mariusz settled it in the M6 design review (M6-Q4, Q10, Q11, Q16, Q19, Q20, Q24,
 ## Decision
 Omnigrex records each Stage output, and Definition actions decide where it shows on GitHub.
 `include_agent_output` shows the output when the declaration has one, and the summary otherwise.
-An output renders as Markdown with mentions broken, `/omnigrex` lines escaped, and HTML comments stripped; summaries stay quoted.
+An output renders as Markdown with `/omnigrex` lines escaped and HTML comments stripped; summaries stay quoted.
+An output keeps live only the mentions of the Work Item Issue's human participants: the Issue's author, its assignees, and the GitHub Users who commented on it.
+Every other mention in an output is broken, and so is every team mention, wherever it stands, code included; summaries keep breaking every mention.
 An output is never cut: `complete_stage` rejects one that would exceed GitHub's body limit once rendered under the declared outcome's actions, so the agent shortens it in the same Turn.
 `github_comment` shows an output as a comment; `github_issue_description_update` replaces the Issue description without checking for human edits made meanwhile.
 `github_issue_create` creates a new Issue with the source title and an optional prefix, the output with a "Planned in #N" line, and configured labels; it links both Issues, is idempotent across retries, and starts no Workflow.
@@ -26,6 +28,8 @@ M6 ships `planned-development.yaml` and `planning.yaml` and keeps `development.y
 ## Rationale
 Separating the record from its presentation keeps the plan authoritative in Omnigrex while each repository chooses where it shows.
 Quoting a whole plan would make it unreadable, and stripping HTML comments blocks marker forgery without escaping every `<`.
+Breaking mentions in text while keeping code exact depended on parsing Markdown as GitHub does, and each review of the first implementation found another mismatch that left a mention live, such as a backtick inside a link taken for a code span.
+Breaking every mention but the participants' in passes over the whole output makes safety independent of parsing: injected text cannot ping strangers or trigger other bots, such as `@claude`, `@coderabbitai`, or `@dependabot`, while a plan can still address the people already in the conversation.
 Overwriting the description is accepted because the plan replaces the request once it exists.
 Rejecting an oversized output while the agent can still shorten it beats cutting it or handing off after the Turn; GitHub's API has no Issue attachments for a file fallback.
 A new Issue instead of a moved Work Item keeps Work Item identity fixed, and Omnigrex ignores its own events, so it cannot start a Workflow by labelling.
@@ -34,6 +38,11 @@ A new Issue instead of a moved Work Item keeps Work Item identity fixed, and Omn
 This amends [decision 0080](0080-declare-stage-outcomes-with-verified-evidence.md), whose agent text was always quoted and truncated visibly, and [decision 0083](0083-own-workflow-states-and-project-them-on-github.md), whose action context and `include_agent_output` carried only the summary.
 Once the description is overwritten, the original request survives only in GitHub's edit history, a loss the phase-two plan had named and Mariusz accepted (M6-Q4, Q9).
 Auto-starting a Workflow on a created Issue and a `close_source` option are possible later additions.
+Publishing an output reads the Issue and its comments to find its participants, while `complete_stage` sizes the output with every mention broken, its largest rendering, so an output that it accepts always fits.
+A top-level fenced code block that an output leaves open is closed so the marker after it normally stays hidden; a marker that GitHub still shows is cosmetic, since no safety depends on how GitHub parses the output.
+
+## Amendments
+2026-12-15: after reviewing the first implementation (M6 slice P1), Mariusz decided that an output keeps live the mentions of the Issue's human participants and breaks every other mention wherever it stands, instead of breaking the mentions that a Markdown parser finds outside code.
 
 ## Links
 [M6 plan](../plans/omnigrex-2.0-m6-planner.md), [decision 0089](0089-declare-state-indicators-in-the-workflow-definition.md).

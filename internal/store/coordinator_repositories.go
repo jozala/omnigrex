@@ -402,14 +402,18 @@ INSERT INTO coordinator_activations (
     outcome, outcome_head, outcome_summary, outcome_operation, capabilities, evidence_state, settling,
     revision, head, head_request, stopping, occurrence, dropped,
     checks_head, checks_started, checks_deadline, checks_next_poll, checks_claimed_until, checks_state,
-    outcome_summary_redacted, trigger_input, on_change_proposal
+    outcome_summary_redacted, trigger_input, on_change_proposal,
+    outcome_output, outcome_output_redacted, plan_revision, investigated_commit
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''), NULLIF($13, ''), $14, $15, $16,
         NULLIF($17, ''), NULLIF($18, ''), NULLIF($19, ''), $20, NULLIF($21, ''), NULLIF($22, ''),
-        NULLIF($23, ''), $24, $25, $26, $27, $28, NULLIF($29, ''), $30, $31)
+        NULLIF($23, ''), $24, $25, $26, $27, $28, NULLIF($29, ''), $30, $31,
+        NULLIF($32, ''), NULLIF($33, ''), NULLIF($34, 0), NULLIF($35, ''))
 ON CONFLICT (work_item_id, attempt_number, "position") DO UPDATE SET
     state = EXCLUDED.state, participant_id = EXCLUDED.participant_id, turn_request_id = EXCLUDED.turn_request_id, outcome = EXCLUDED.outcome, outcome_head = EXCLUDED.outcome_head,
     outcome_summary = EXCLUDED.outcome_summary, outcome_summary_redacted = EXCLUDED.outcome_summary_redacted, outcome_operation = EXCLUDED.outcome_operation,
+    outcome_output = EXCLUDED.outcome_output, outcome_output_redacted = EXCLUDED.outcome_output_redacted,
+    plan_revision = EXCLUDED.plan_revision, investigated_commit = EXCLUDED.investigated_commit,
     capabilities = EXCLUDED.capabilities, evidence_state = EXCLUDED.evidence_state, settling = EXCLUDED.settling, head = EXCLUDED.head,
     head_request = EXCLUDED.head_request, stopping = EXCLUDED.stopping, dropped = EXCLUDED.dropped,
     checks_head = EXCLUDED.checks_head, checks_started = EXCLUDED.checks_started, checks_deadline = EXCLUDED.checks_deadline,
@@ -417,6 +421,8 @@ ON CONFLICT (work_item_id, attempt_number, "position") DO UPDATE SET
     checks_state = EXCLUDED.checks_state
 WHERE (coordinator_activations.state, coordinator_activations.participant_id, coordinator_activations.turn_request_id, coordinator_activations.outcome, coordinator_activations.outcome_head,
        coordinator_activations.outcome_summary, coordinator_activations.outcome_summary_redacted, coordinator_activations.outcome_operation,
+       coordinator_activations.outcome_output, coordinator_activations.outcome_output_redacted,
+       coordinator_activations.plan_revision, coordinator_activations.investigated_commit,
        coordinator_activations.capabilities, coordinator_activations.evidence_state,
        coordinator_activations.settling, coordinator_activations.head, coordinator_activations.head_request, coordinator_activations.stopping,
        coordinator_activations.dropped,
@@ -424,6 +430,7 @@ WHERE (coordinator_activations.state, coordinator_activations.participant_id, co
        coordinator_activations.checks_next_poll, coordinator_activations.checks_claimed_until, coordinator_activations.checks_state)
       IS DISTINCT FROM (EXCLUDED.state, EXCLUDED.participant_id, EXCLUDED.turn_request_id, EXCLUDED.outcome, EXCLUDED.outcome_head, EXCLUDED.outcome_summary,
        EXCLUDED.outcome_summary_redacted, EXCLUDED.outcome_operation,
+       EXCLUDED.outcome_output, EXCLUDED.outcome_output_redacted, EXCLUDED.plan_revision, EXCLUDED.investigated_commit,
        EXCLUDED.capabilities, EXCLUDED.evidence_state, EXCLUDED.settling, EXCLUDED.head, EXCLUDED.head_request, EXCLUDED.stopping, EXCLUDED.dropped,
        EXCLUDED.checks_head, EXCLUDED.checks_started, EXCLUDED.checks_deadline, EXCLUDED.checks_next_poll, EXCLUDED.checks_claimed_until,
        EXCLUDED.checks_state)`,
@@ -433,7 +440,8 @@ WHERE (coordinator_activations.state, coordinator_activations.participant_id, co
 				activation.Settling, activation.Revision, activation.Head, activation.HeadRequest, activation.Stopping, activation.Occurrence, string(activation.Dropped),
 				checks.Head, optionalTime(checks.Started), optionalTime(checks.Deadline),
 				optionalTime(checks.NextPoll), optionalTime(checks.ClaimedUntil), []byte(checks.State), activation.RedactedOutcomeSummary,
-				[]byte(activation.TriggerInput), activation.OnChangeProposal); err != nil {
+				[]byte(activation.TriggerInput), activation.OnChangeProposal,
+				activation.OutcomeOutput, activation.RedactedOutcomeOutput, activation.PlanRevision, activation.InvestigatedCommit); err != nil {
 				return fmt.Errorf("store activation %s of Work Item %s: %w", activation.ID, next.ID, err)
 			}
 		}
@@ -468,13 +476,13 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), $9, NULLIF($10, ''), NULLIF(
 		if _, err := tx.Exec(ctx, `
 INSERT INTO coordinator_waits (
     work_item_id, "position", activation_id, turn_request_id, agent_turn_id, outcome, outcome_summary, outcome_operation,
-    continuation_turn_request_id, answers, closed, outcome_summary_redacted
+    continuation_turn_request_id, answers, closed, outcome_summary_redacted, outcome_output, outcome_output_redacted
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), $10, $11, $12)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), $10, $11, $12, $13, $14)
 ON CONFLICT (work_item_id, "position") DO UPDATE SET
     continuation_turn_request_id = EXCLUDED.continuation_turn_request_id, answers = EXCLUDED.answers, closed = EXCLUDED.closed`,
 			next.ID, position, wait.Activation, wait.TurnRequestID, wait.AgentTurn, wait.Outcome, wait.Summary, wait.Operation,
-			wait.Continuation, answers, wait.Closed, wait.RedactedSummary); err != nil {
+			wait.Continuation, answers, wait.Closed, wait.RedactedSummary, wait.Output, wait.RedactedOutput); err != nil {
 			return fmt.Errorf("store wait %s of Work Item %s: %w", wait.TurnRequestID, next.ID, err)
 		}
 	}
@@ -583,7 +591,8 @@ SELECT attempt_number, id, stage, trigger, state, COALESCE(participant_id, ''), 
        capabilities, evidence_state, settling,
        COALESCE(revision, ''), COALESCE(head, ''), COALESCE(head_request, ''), stopping, COALESCE(occurrence, ''), COALESCE(dropped, ''),
        checks_head, checks_started, checks_deadline, checks_next_poll, checks_claimed_until, checks_state,
-       COALESCE(outcome_summary_redacted, ''), trigger_input, on_change_proposal
+       COALESCE(outcome_summary_redacted, ''), trigger_input, on_change_proposal,
+       COALESCE(outcome_output, ''), COALESCE(outcome_output_redacted, ''), COALESCE(plan_revision, 0), COALESCE(investigated_commit, '')
 FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "position"`, id)
 	if err != nil {
 		return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
@@ -600,7 +609,8 @@ FROM coordinator_activations WHERE work_item_id = $1 ORDER BY attempt_number, "p
 			&activation.Capabilities, &evidenceState, &activation.Settling,
 			&activation.Revision, &activation.Head, &activation.HeadRequest, &activation.Stopping, &activation.Occurrence, &activation.Dropped,
 			&checksHead, &started, &deadline, &nextPoll, &claimedUntil, &checksState, &activation.RedactedOutcomeSummary, &triggerInput,
-			&activation.OnChangeProposal); err != nil {
+			&activation.OnChangeProposal,
+			&activation.OutcomeOutput, &activation.RedactedOutcomeOutput, &activation.PlanRevision, &activation.InvestigatedCommit); err != nil {
 			return repository.WorkItem{}, false, fmt.Errorf("read the activations of Work Item %s: %w", id, err)
 		}
 		activation.EvidenceState = evidenceState
@@ -675,7 +685,7 @@ func storedAnswers(answers []repository.Answer) []storedAnswer {
 func loadWaitsTx(ctx context.Context, tx pgx.Tx, id string) ([]repository.Wait, error) {
 	rows, err := tx.Query(ctx, `
 SELECT activation_id, turn_request_id, agent_turn_id, outcome, outcome_summary, outcome_operation, COALESCE(continuation_turn_request_id, ''), answers, closed,
-       outcome_summary_redacted
+       outcome_summary_redacted, outcome_output, outcome_output_redacted
 FROM coordinator_waits WHERE work_item_id = $1 ORDER BY "position"`, id)
 	if err != nil {
 		return nil, fmt.Errorf("read the waits of Work Item %s: %w", id, err)
@@ -684,7 +694,7 @@ FROM coordinator_waits WHERE work_item_id = $1 ORDER BY "position"`, id)
 		var wait repository.Wait
 		var answers []byte
 		if err := row.Scan(&wait.Activation, &wait.TurnRequestID, &wait.AgentTurn, &wait.Outcome, &wait.Summary, &wait.Operation, &wait.Continuation, &answers, &wait.Closed,
-			&wait.RedactedSummary); err != nil {
+			&wait.RedactedSummary, &wait.Output, &wait.RedactedOutput); err != nil {
 			return repository.Wait{}, err
 		}
 		if answers != nil {

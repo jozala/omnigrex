@@ -139,6 +139,7 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 	provider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
 		GitHub: client, Credentials: apps, Publisher: publisher,
 		Publications: publisher, Policies: config.Policies,
+		Snapshots: environment.Agent, Installer: environment.Agent,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("memorytarget: GitHub capability provider: %w", err)

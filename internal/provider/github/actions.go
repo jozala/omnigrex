@@ -95,9 +95,27 @@ func (provider *Integration) act(ctx context.Context, request integration.Action
 		if err != nil {
 			return err
 		}
-		return issue.comment(ctx, request.WorkItem.ID, request.Key, renderComment(request, marker))
+		return issue.comment(ctx, request.WorkItem.ID, request.Key, func(comments []githubapi.IssueComment) (string, error) {
+			// Only a Stage output keeps the mentions of the Issue's human
+			// participants (decision 0093); any other text mentions nobody.
+			var live mentionable
+			if request.IncludeAgentOutput && strings.TrimSpace(request.Context.Output) != "" {
+				participants, err := issue.participants(ctx, comments)
+				if err != nil {
+					return "", err
+				}
+				live = participants
+			}
+			body, err := renderComment(request, marker, live)
+			if err != nil {
+				// complete_stage refused an output that would not fit
+				// (M6-Q24), so no retry publishes it; it is never cut.
+				return "", fmt.Errorf("%w: %w", integration.ErrPermanent, err)
+			}
+			return body, nil
+		})
 	case integration.ActionSafetyReport:
-		return issue.comment(ctx, request.WorkItem.ID, request.Key, safetyReport(turnexecution.ExhaustedJobKind(request.Value)))
+		return issue.comment(ctx, request.WorkItem.ID, request.Key, fixedText(safetyReport(turnexecution.ExhaustedJobKind(request.Value))))
 	}
 	return fmt.Errorf("the action kind %s is not the GitHub provider's", request.Kind)
 }
@@ -129,7 +147,7 @@ func (provider *Integration) issue(ctx context.Context, delivery string, workIte
 	if err != nil {
 		return issueOf{}, err
 	}
-	target := issueOf{provider: provider, credential: credential, repository: subject.Repository, number: subject.Issue.Number, noun: "Issue"}
+	target := issueOf{provider: provider, credential: credential, repository: subject.Repository, number: subject.Issue.Number, workItemIssue: subject.Issue.Number, noun: "Issue"}
 	if pullRequest != 0 {
 		target.number, target.noun = pullRequest, "Pull Request"
 	}
@@ -155,8 +173,44 @@ type issueOf struct {
 	credential string
 	repository Repository
 	number     int64
+	// workItemIssue is the number of the Work Item's Issue, whichever
+	// number names.
+	workItemIssue int64
 	// noun names the Issue or the Pull Request in errors.
 	noun string
+}
+
+// participants returns the logins of the human participants of the Work
+// Item's Issue, whose mentions a Stage output keeps live (decision 0093):
+// its author, its assignees, and the authors of its comments, each only
+// when GitHub reports a User, as the issue input attributes comments
+// (attributedComments), so no App or bot is ever mentioned. Listed are the
+// comments of the Issue or Pull Request that issue names, which it reuses
+// when that is the Work Item's Issue.
+func (issue issueOf) participants(ctx context.Context, listed []githubapi.IssueComment) (mentionable, error) {
+	repository, number := issue.repository, int(issue.workItemIssue)
+	github := issue.provider.config.GitHub
+	read, err := github.GetIssue(ctx, issue.credential, repository.Owner, repository.Name, number)
+	if err != nil {
+		return nil, fmt.Errorf("read Issue #%d: %w", number, err)
+	}
+	comments := listed
+	if issue.number != issue.workItemIssue {
+		if comments, err = github.ListIssueComments(ctx, issue.credential, repository.Owner, repository.Name, number); err != nil {
+			return nil, fmt.Errorf("read the comments of Issue #%d: %w", number, err)
+		}
+	}
+	users := append([]githubapi.User{read.User}, read.Assignees...)
+	for _, comment := range comments {
+		users = append(users, comment.User)
+	}
+	live := mentionable{}
+	for _, user := range users {
+		if humanAuthor(user) {
+			live[strings.ToLower(user.Login)] = true
+		}
+	}
+	return live, nil
 }
 
 // labels returns the Issue's labels, spelt as GitHub reports them.
@@ -217,12 +271,14 @@ func (issue issueOf) removeLabel(ctx context.Context, label string) error {
 	return issue.remove(ctx, name)
 }
 
-// comment posts text on the Issue once, with the Omnigrex marker of the
-// Work Item and the operation: a comment of the Developer App that already
-// carries the marker was posted by an earlier try whose response was lost.
-// Anyone can copy a marker into a comment of their own, so only the
-// Developer App's comments count.
-func (issue issueOf) comment(ctx context.Context, workItem, operation, text string) error {
+// comment posts a comment on the Issue once, with the Omnigrex marker of
+// the Work Item and the operation: a comment of the Developer App that
+// already carries the marker was posted by an earlier try whose response
+// was lost, so nothing is rendered or posted again. Anyone can copy a
+// marker into a comment of their own, so only the Developer App's comments
+// count. Render renders the comment's text from the comments of the Issue
+// or Pull Request, which comment reads once.
+func (issue issueOf) comment(ctx context.Context, workItem, operation string, render func([]githubapi.IssueComment) (string, error)) error {
 	repository := issue.repository
 	github, number := issue.provider.config.GitHub, int(issue.number)
 	developer, err := issue.provider.developerLogin(ctx)
@@ -240,6 +296,10 @@ func (issue issueOf) comment(ctx context.Context, workItem, operation, text stri
 			return nil
 		}
 	}
+	text, err := render(comments)
+	if err != nil {
+		return err
+	}
 	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: workItem, OperationID: operation})
 	if err != nil {
 		return err
@@ -248,4 +308,10 @@ func (issue issueOf) comment(ctx context.Context, workItem, operation, text stri
 		return fmt.Errorf("comment on the %s: %w", issue.noun, err)
 	}
 	return nil
+}
+
+// fixedText renders the text of a comment that is the same whatever the
+// comments it follows.
+func fixedText(text string) func([]githubapi.IssueComment) (string, error) {
+	return func([]githubapi.IssueComment) (string, error) { return text, nil }
 }

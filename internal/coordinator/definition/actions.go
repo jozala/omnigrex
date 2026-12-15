@@ -104,7 +104,7 @@ func contextFormSchema(form ContextForm, value map[string]any) map[string]any {
 	object := ClosedObject(map[string]any{
 		memberText: value,
 		memberAgentOutput: map[string]any{
-			"description": "Whether the comment appends the agent's output: the outcome's summary, or in on_handoff the summary of the blocked outcome that caused the Human Handoff (Q14).",
+			"description": "Whether the comment appends the agent's output: the declared outcome's Stage output as Markdown when it has one, and otherwise its summary, or in on_handoff those of the blocked outcome that caused the Human Handoff (Q14, M6-Q20).",
 			"type":        "boolean",
 		},
 		memberHandoffCause: map[string]any{

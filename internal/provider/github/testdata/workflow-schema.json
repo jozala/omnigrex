@@ -21,7 +21,7 @@
                   "description": "The text of the comment and what of the action context it appends.",
                   "properties": {
                     "include_agent_output": {
-                      "description": "Whether the comment appends the agent's output: the outcome's summary, or in on_handoff the summary of the blocked outcome that caused the Human Handoff (Q14).",
+                      "description": "Whether the comment appends the agent's output: the declared outcome's Stage output as Markdown when it has one, and otherwise its summary, or in on_handoff those of the blocked outcome that caused the Human Handoff (Q14, M6-Q20).",
                       "type": "boolean"
                     },
                     "include_handoff_cause": {
@@ -131,7 +131,7 @@
               "type": "string"
             },
             "redact": {
-              "description": "Whether the event carries the outcome's summary without the deployment's credentials, which it does unless false (LL3).",
+              "description": "Whether the event carries the outcome's summary and Stage output without the deployment's credentials, which it does unless false (LL3).",
               "type": "boolean"
             }
           },
@@ -295,6 +295,7 @@
             "change_proposal_published",
             "done",
             "needs_human_input",
+            "plan_published",
             "review_approved",
             "review_changes_requested"
           ],

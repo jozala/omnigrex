@@ -153,6 +153,16 @@ func TestRefreshGatewaySnapshotFreshnessReplayAndRoleBoundaries(t *testing.T) {
 				if got := call("observe-1", ""); got != first {
 					t.Fatalf("replay changed observation: %s -> %s", first, got)
 				}
+				// M6-Q6: the installed commit is what the Turn investigated,
+				// the one a plan revision records.
+				turn := mcp.ToolScope{AgentParticipantID: scope.Turn.AgentParticipantID, AgentTurnID: scope.Turn.ID, ExecutionEpoch: scope.Turn.ExecutionEpoch}
+				wantInvestigated := ""
+				if status == "current" || status == "stale" {
+					wantInvestigated = b
+				}
+				if got := backend.RefreshedDefaultBranch(turn); got != wantInvestigated {
+					t.Fatalf("RefreshedDefaultBranch() after a %s refresh = %q, want %q", status, got, wantInvestigated)
+				}
 				wantCalls := 2
 				if status == "default_branch_changed" || status == "unavailable" {
 					wantCalls = 1

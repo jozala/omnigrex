@@ -680,6 +680,17 @@ func (declaration Declaration) Waits() bool { return KindWaits(declaration.Kind)
 // Attempt to Human Handoff (Q12), after its outcome's actions.
 func (declaration Declaration) HandsOff() bool { return outcomeKinds[declaration.Kind].handsOff }
 
+// RequiresOutput reports whether the declaration must carry a non-empty
+// Stage output (M6-Q5), which the coordinator checks before it records it.
+func (declaration Declaration) RequiresOutput() bool {
+	return outcomeKinds[declaration.Kind].requiresOutput
+}
+
+// Revisioned reports whether the coordinator numbers the declaration as the
+// Work Item's next plan revision and records with it the default-branch
+// commit its Turn investigated (M6-Q6).
+func (declaration Declaration) Revisioned() bool { return outcomeKinds[declaration.Kind].revisioned }
+
 // KindWaits reports whether a declaration of the outcome kind keeps its
 // activation waiting in its Stage (decision 0055).
 func KindWaits(kind string) bool { return outcomeKinds[kind].waits }

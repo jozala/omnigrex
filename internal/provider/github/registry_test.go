@@ -56,7 +56,7 @@ func TestGitHubProviderRegistersExactlyTodaysKinds(t *testing.T) {
 	want := definition.Registries{
 		StageKinds:   []string{"agent", "github_checks"},
 		Triggers:     []string{"github_command", "github_label", "github_pull_request_review", "github_push", "omnigrex_event"},
-		OutcomeKinds: []string{"blocked", "change_proposal_published", "done", "needs_human_input", "review_approved", "review_changes_requested"},
+		OutcomeKinds: []string{"blocked", "change_proposal_published", "done", "needs_human_input", "plan_published", "review_approved", "review_changes_requested"},
 		Actions:      []string{"github_comment", "github_label_add", "github_label_remove", "omnigrex_event"},
 		// V12 (Q31): the GitHub provider's indicator kind, a label on the
 		// Issue that it presents level-based.

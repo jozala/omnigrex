@@ -8,8 +8,8 @@ Core discovery requires no repository-installed skill, runtime fetching, or dele
 #### Investigate before asking
 
 Investigate repository facts with scoped collaboration reads, repository code, tests, documentation, and decisions before asking a human to look them up.
-Capture the investigated commit and accessible evidence/source references.
-Inspect differences between the captured original request and the current Issue description as context; edits do not amend accepted decisions.
+The request is the current Issue, its description and its comments; when the Stage runs again to replan, read them again, since Omnigrex keeps no separate copy of the original request.
+Omnigrex records the default-branch commit you investigated with the plan, so you need not report it.
 Use bounded local investigations, tests, and disposable experiments within existing execution resource and Turn limits.
 Do not deploy, mutate production data, incur additional paid-service costs, or publish code.
 The existing trusted-repository execution baseline applies: whole-tool permissions are not shell-command, filesystem, network, or provider-credential security boundaries.
@@ -34,7 +34,7 @@ Do not treat an affirmative as blanket approval of unrelated or unanswered quest
 Do not ask dependent questions in the same round as their unresolved prerequisites.
 Use only the conversation mechanism this deployment provides; do not invent another one.
 Keep one current question set; explicitly replace materially changed questions and carry unresolved questions forward.
-After replies, retrieve all required input, record explicit interpretations with response/source references, preserve competing responses, reconsider affected earlier assumptions, and recompute the frontier.
+After replies, read every delivered answer, assess each with `assess_human_input`, preserve competing responses, reconsider affected earlier assumptions, and recompute the frontier.
 Do not silently replace an accepted decision with a later comment or your own preference.
 Link natural corrections to the exact earlier input without rewriting it; ask a short clarification if the intended correction or governing human decision is ambiguous.
 
@@ -42,3 +42,13 @@ Routine reversible implementation details remain within existing authority.
 Consequential scope, security, data-retention, compatibility, external-dependency, and operational commitments require human discussion.
 Distinguish confirmed human decisions, your proposals/assumptions, and unresolved questions throughout.
 A recommendation is not a human decision.
+
+#### Publish the plan
+
+Nothing of the plan shows on GitHub before your Stage ends; use `comment_on_issue` only for short progress notes.
+When the plan is complete, declare the Stage's `plan_published` outcome with `complete_stage`, with the whole plan as Markdown in its `output` and a one-line `summary`.
+The output is the plan revision that Omnigrex records and that the outcome's actions publish whole, as Markdown; Omnigrex numbers the revisions and records the default-branch commit you investigated, so call `refresh_default_branch` first when the plan must reflect the latest default branch.
+An output over 60,000 bytes, or one that would not fit on GitHub once published, is rejected and nothing is recorded: shorten it and declare again in the same Turn.
+When a consequential decision that the Issue, the repository, and earlier answers do not settle blocks the plan, ask with `request_clarification` and declare the Stage's `needs_human_input` outcome; the Stage continues once a human answers.
+Assess every delivered answer with `assess_human_input` before you declare the plan.
+When you cannot write a plan at all, declare the Stage's `blocked` outcome with the reason as its summary, so a human decides.

@@ -26,6 +26,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"strconv"
 	"strings"
@@ -468,7 +469,11 @@ func (adapter *Adapter) Intents() scriptedagent.Binding {
 		case scriptedagent.KindPublishChanges:
 			return []scriptedagent.ToolCall{adapter.call(mcp.ToolPublishChanges, map[string]any{"message": intent.Body})}, nil
 		case scriptedagent.KindFinish:
-			declare := adapter.call(completestage.ToolName, map[string]any{"outcome": intent.Outcome, "summary": intent.Summary})
+			arguments := map[string]any{"outcome": intent.Outcome, "summary": intent.Summary}
+			if intent.Output != "" {
+				arguments["output"] = intent.Output
+			}
+			declare := adapter.call(completestage.ToolName, arguments)
 			if event, verdict := reviewEvents[intent.Outcome]; verdict {
 				return []scriptedagent.ToolCall{adapter.call(mcp.ToolSubmitReview, map[string]any{"event": event, "body": intent.Summary}), declare}, nil
 			}
@@ -498,6 +503,8 @@ func (adapter *Adapter) Intents() scriptedagent.Binding {
 				return nil, errors.New("no previous call to retry")
 			}
 			return []scriptedagent.ToolCall{adapter.last}, nil
+		case scriptedagent.KindInvoke:
+			return []scriptedagent.ToolCall{adapter.invoke(intent.Tool, intent.Arguments)}, nil
 		case scriptedagent.KindDeclare:
 			return []scriptedagent.ToolCall{adapter.call(completestage.ToolName, map[string]any{"outcome": intent.Outcome, "summary": intent.Summary})}, nil
 		default:
@@ -549,6 +556,23 @@ func (adapter *Adapter) assess(prompt, explanation, disposition string) ([]scrip
 		calls = append(calls, adapter.call(mcp.ToolResolveClarification, map[string]any{"round_id": round, "resolutions": resolutions}))
 	}
 	return calls, nil
+}
+
+// invoke binds an Invoke: the call of tool with a copy of arguments, under
+// the operation they name or a fresh one.
+func (adapter *Adapter) invoke(tool string, arguments map[string]any) scriptedagent.ToolCall {
+	arguments = maps.Clone(arguments)
+	if arguments == nil {
+		arguments = map[string]any{}
+	}
+	if _, named := arguments["operation_id"]; !named {
+		return adapter.call(tool, arguments)
+	}
+	call := scriptedagent.ToolCall{Name: tool, Arguments: arguments}
+	adapter.mutex.Lock()
+	adapter.last = call
+	adapter.mutex.Unlock()
+	return call
 }
 
 func (adapter *Adapter) call(tool string, arguments map[string]any) scriptedagent.ToolCall {

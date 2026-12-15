@@ -76,6 +76,12 @@ func (stageEvidence) WorkItem(scope mcp.ToolScope) string {
 	return workItem
 }
 
+// RefreshedDefaultBranch is the default-branch commit that the Turn's latest
+// refresh_default_branch installed in its workspace, or "" for none.
+func (evidence stageEvidence) RefreshedDefaultBranch(scope mcp.ToolScope) string {
+	return evidence.github.RefreshedDefaultBranch(scope)
+}
+
 // ObserveChangeProposal observes the Pull Request this Turn's own
 // publications opened or restored, or, for a Turn bound to the Work Item's
 // Change Proposal, such as a fix after a change request, or to one it

@@ -367,6 +367,14 @@ func (run *Run) RemoveLabel(user fakegithub.User, number int, label string) {
 	}
 }
 
+// Assign assigns the Issue or Pull Request number to assignee as user.
+func (run *Run) Assign(user, assignee fakegithub.User, number int) {
+	run.t.Helper()
+	if err := run.github.Assign(user, assignee, number); err != nil {
+		run.t.Fatalf("scenario: assign: %v", err)
+	}
+}
+
 // Comment comments on the Issue or Pull Request number as user.
 func (run *Run) Comment(user fakegithub.User, number int, body string) {
 	run.t.Helper()
@@ -555,6 +563,11 @@ func (run *Run) RuntimeLaunches() int { return run.agent.Launches() }
 // AgentCheckouts returns the revision that the workspace of every Turn of
 // AgentTurns checked out, in the same order.
 func (run *Run) AgentCheckouts() []string { return run.agent.Checkouts() }
+
+// AgentRefreshes returns the default-branch commits that the scripted
+// Turns' refresh_default_branch calls installed in their workspaces, in
+// order, on a target that refreshes them (scriptedagent.Agent.Refreshes).
+func (run *Run) AgentRefreshes() []string { return run.agent.Refreshes() }
 
 // FailRuntimeStops makes the scripted runtime's exact-key Runtime Process
 // stops, such as the platform's stale-runtime stop Jobs', fail while

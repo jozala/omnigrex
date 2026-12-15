@@ -325,6 +325,13 @@ type outcomeKind struct {
 	// and emits no event, since an Attempt in Human Handoff activates no
 	// Stage.
 	handsOff bool
+	// requiresOutput marks a kind whose declaration must carry a non-empty
+	// Stage output (M6-Q5); a declaration of any other kind may carry one.
+	requiresOutput bool
+	// revisioned marks a kind whose declarations the coordinator numbers
+	// per Work Item as plan revisions, each recorded with the default-branch
+	// commit its Turn investigated (M6-Q6).
+	revisioned bool
 }
 
 // actionKind is one registered action kind: a one-member object whose

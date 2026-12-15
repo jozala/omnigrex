@@ -84,8 +84,12 @@ func TestLegacyHistoryIsRecognizedWhateverItsChecksum(t *testing.T) {
 			}
 		})
 	}
-	if err := compareHistory([]recordedMigration{{version: clean.version, name: clean.name, checksum: clean.checksum[:]}}, expected, false, false); err != nil {
-		t.Fatalf("compareHistory(clean baseline) error = %v", err)
+	var applied []recordedMigration
+	for _, migration := range expected {
+		applied = append(applied, recordedMigration{version: migration.version, name: migration.name, checksum: migration.checksum[:]})
+	}
+	if err := compareHistory(applied, expected, false, false); err != nil {
+		t.Fatalf("compareHistory(clean baseline and the forward migrations) error = %v", err)
 	}
 	for name, history := range map[string][]recordedMigration{
 		"changed clean baseline":       {{version: 1, name: "baseline", checksum: unshipped[:]}},

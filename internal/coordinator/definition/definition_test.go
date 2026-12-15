@@ -273,13 +273,14 @@ func TestParseAcceptsOptionalStageFields(t *testing.T) {
 // first actions, the review kinds review_approved and
 // review_changes_requested, the Stage kind github_checks, V6's
 // needs_human_input outcome kind (v6_test.go), V5's human triggers
-// (v5_test.go), and V7's blocked and done outcome kinds (v7_test.go).
+// (v5_test.go), V7's blocked and done outcome kinds (v7_test.go), and
+// M6's plan_published outcome kind (M6 plan section 3.2).
 func TestRegistriesHoldOnlyWhatV4ToV7Implement(t *testing.T) {
 	got := definition.Registered()
 	want := definition.Registries{
 		StageKinds:   []string{"agent", "github_checks"},
 		Triggers:     []string{"github_command", "github_label", "github_pull_request_review", "github_push", "omnigrex_event"},
-		OutcomeKinds: []string{"blocked", "change_proposal_published", "done", "needs_human_input", "review_approved", "review_changes_requested"},
+		OutcomeKinds: []string{"blocked", "change_proposal_published", "done", "needs_human_input", "plan_published", "review_approved", "review_changes_requested"},
 		Actions:      []string{"github_comment", "github_label_add", "github_label_remove", "omnigrex_event"},
 	}
 	if !equalNames(got.StageKinds, want.StageKinds) || !equalNames(got.Triggers, want.Triggers) ||

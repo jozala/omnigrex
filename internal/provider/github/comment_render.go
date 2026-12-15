@@ -5,6 +5,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
@@ -35,16 +36,21 @@ const fallbackExplanation = "Omnigrex stopped for a cause it could not resolve o
 
 // renderComment renders the body of a github_comment action (Q14): its text
 // and, as its options include them, the explanation of the Human Handoff's
-// cause with its detail, and the agent's output, each as quoted text. The
-// action takes the redacted agent text that the core computed unless it sets
-// redact: false (LL3). The body fits GitHub's limit beside the marker,
-// truncated with a visible notice when it would not (Q18).
-func renderComment(request integration.ActionRequest, marker string) string {
+// cause with its detail, as quoted text, and the agent's output: the
+// declaration's Stage output as Markdown when it has one, mentioning only
+// the logins of live (M6-Q19, Q20, decision 0093), and otherwise its
+// summary as quoted text, which mentions nobody. The action takes the redacted agent
+// text that the core computed unless it sets redact: false (LL3). A body
+// with a Stage output is published whole or not at all: it fails with a
+// definition.OutputTooLargeError when it would not fit GitHub's limit
+// beside the marker (M6-Q24). Any other body fits the limit, truncated with
+// a visible notice when it would not (Q18).
+func renderComment(request integration.ActionRequest, marker string, live mentionable) (string, error) {
 	context := request.Context
 	parts := []string{request.Value}
-	detail, output := context.RedactedHandoffDetail, context.RedactedAgentOutput
+	detail, summary, output := context.RedactedHandoffDetail, context.RedactedAgentOutput, context.RedactedOutput
 	if request.Unredacted {
-		detail, output = context.HandoffDetail, context.AgentOutput
+		detail, summary, output = context.HandoffDetail, context.AgentOutput, context.Output
 	}
 	if request.IncludeHandoffCause && context.HandoffCause != "" {
 		explanation, known := causeExplanations[context.HandoffCause]
@@ -56,12 +62,71 @@ func renderComment(request integration.ActionRequest, marker string) string {
 			parts = append(parts, quoted(detail))
 		}
 	}
-	// The detail of a blocked declaration already quotes its summary.
-	appended := request.IncludeHandoffCause && context.HandoffCause != "" && strings.Contains(detail, output)
-	if request.IncludeAgentOutput && strings.TrimSpace(output) != "" && !appended {
-		parts = append(parts, "The agent reported:", quoted(output))
+	// An output that renders empty, such as one made only of an HTML
+	// comment, falls back to the summary (M6-Q20).
+	if rendered := markdown(output, live); request.IncludeAgentOutput && rendered != "" {
+		body := githubapi.JoinBodyParts(append(parts, rendered)...)
+		if size := len(githubapi.JoinBodyParts(body, marker)); size > githubapi.MaxPostedBodyLength {
+			return "", definition.OutputTooLargeError{Action: request.Kind, Size: size, Limit: githubapi.MaxPostedBodyLength}
+		}
+		return body, nil
 	}
-	return boundedComment(githubapi.JoinBodyParts(parts...), marker)
+	// The detail of a blocked declaration already quotes its summary.
+	appended := request.IncludeHandoffCause && context.HandoffCause != "" && strings.Contains(detail, summary)
+	if request.IncludeAgentOutput && strings.TrimSpace(summary) != "" && !appended {
+		parts = append(parts, "The agent reported:", quoted(summary))
+	}
+	return boundedComment(githubapi.JoinBodyParts(parts...), marker), nil
+}
+
+// longestMarker is the Omnigrex marker of a comment of the Work Item of
+// workItem under the longest key a marker carries, so a body that fits
+// beside it fits beside the marker of any action's key.
+func longestMarker(workItem string) (string, error) {
+	return githubapi.RenderMarker(githubapi.Marker{WorkflowID: workItem, OperationID: strings.Repeat("k", githubapi.MaxMarkerTokenLength)})
+}
+
+// FitOutput implements integration.Provider (M6-Q24): a github_comment
+// that appends a Stage output must publish it whole in one comment, with
+// its own text and its marker, within GitHub's body limit. It sizes the
+// output with every mention broken, its largest rendering, so an output
+// that fits here fits whatever mentions it keeps live when it is published.
+// No other action of the provider publishes agent text.
+func (*Integration) FitOutput(requests []integration.ActionRequest) error {
+	for _, request := range requests {
+		if request.Kind != ActionComment {
+			continue
+		}
+		marker, err := longestMarker(request.WorkItem.ID)
+		if err != nil {
+			return err
+		}
+		if _, err := renderComment(request, marker, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// withoutControlCharacters returns text without its control characters
+// but line feeds and tabs.
+func withoutControlCharacters(text string) string {
+	return strings.Map(func(character rune) rune {
+		if unicode.IsControl(character) && character != '\n' && character != '\t' {
+			return -1
+		}
+		return character
+	}, text)
+}
+
+// escapeCommand escapes the slash of a line that would read as an
+// /omnigrex command after any leading whitespace, Unicode spaces included,
+// as the command parser and a trimmed body read it.
+func escapeCommand(line string) string {
+	if trimmed := strings.TrimLeftFunc(line, unicode.IsSpace); strings.HasPrefix(strings.ToLower(trimmed), "/omnigrex") {
+		return line[:len(line)-len(trimmed)] + `\` + trimmed
+	}
+	return line
 }
 
 // boundedComment returns body, truncated with a visible notice when it and the
@@ -88,34 +153,16 @@ func boundedComment(body, marker string) string {
 func quoted(text string) string {
 	lines := strings.Split(strings.TrimSpace(text), "\n")
 	for index, line := range lines {
-		line = strings.Map(func(character rune) rune {
-			if unicode.IsControl(character) && character != '\t' {
-				return -1
-			}
-			return character
-		}, line)
+		line = withoutControlCharacters(line)
 		line = strings.NewReplacer("&", "&amp;", "<", "&lt;").Replace(line)
-		line = neutralizeMentions(line)
-		if trimmed := strings.TrimLeft(line, " \t"); strings.HasPrefix(strings.ToLower(trimmed), "/omnigrex") {
-			line = line[:len(line)-len(trimmed)] + `\` + trimmed
-		}
-		lines[index] = strings.TrimRight("> "+line, " ")
+		lines[index] = strings.TrimRight("> "+escapeCommand(breakMentions(line, nil)), " ")
 	}
 	return strings.Join(lines, "\n")
 }
 
-// neutralizeMentions breaks every GitHub mention of line, an @ before a
-// letter or digit, with a zero-width space after the @.
-func neutralizeMentions(line string) string {
-	var neutral strings.Builder
-	for index, character := range line {
-		neutral.WriteRune(character)
-		if character != '@' {
-			continue
-		}
-		if next, _ := utf8.DecodeRuneInString(line[index+1:]); unicode.IsLetter(next) || unicode.IsDigit(next) {
-			neutral.WriteRune('​')
-		}
-	}
-	return neutral.String()
+// zeroWidthSpace breaks a mention after its @.
+const zeroWidthSpace = "\u200b"
+
+func asciiAlphanumeric(character byte) bool {
+	return 'a' <= character && character <= 'z' || 'A' <= character && character <= 'Z' || '0' <= character && character <= '9'
 }

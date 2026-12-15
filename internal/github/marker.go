@@ -8,6 +8,10 @@ import (
 
 const MarkerVersion = "v1"
 
+// MaxMarkerTokenLength bounds each token of a marker, such as its workflow
+// and operation IDs.
+const MaxMarkerTokenLength = 128
+
 var (
 	ErrInvalidMarkerToken  = errors.New("invalid Omnigrex marker token")
 	ErrUntrustedMarkerText = errors.New("text contains an untrusted Omnigrex marker")
@@ -173,7 +177,7 @@ func validateMarker(marker Marker) error {
 }
 
 func validMarkerToken(value string) bool {
-	if len(value) == 0 || len(value) > 128 || !asciiAlphaNumeric(value[0]) {
+	if len(value) == 0 || len(value) > MaxMarkerTokenLength || !asciiAlphaNumeric(value[0]) {
 		return false
 	}
 	for index := 1; index < len(value); index++ {

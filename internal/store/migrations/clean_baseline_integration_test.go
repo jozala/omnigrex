@@ -111,8 +111,8 @@ func TestFreshDatabaseMigratesToTheCleanBaseline(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT version, name, checksum, (SELECT count(*) FROM schema_migrations) FROM schema_migrations ORDER BY version LIMIT 1`).Scan(&version, &name, &checksum, &count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 1 || version != 1 || name != "baseline" || string(checksum) != string(embedded[0].checksum[:]) {
-		t.Fatalf("recorded history = %d rows, first %06d_%s, want only the embedded 000001_baseline.sql", count, version, name)
+	if count != len(embedded) || version != 1 || name != "baseline" || string(checksum) != string(embedded[0].checksum[:]) {
+		t.Fatalf("recorded history = %d rows, first %06d_%s, want the embedded 000001_baseline.sql and the forward migrations after it", count, version, name)
 	}
 	requireNoLegacyCoordinatorSchema(t, ctx, pool)
 }

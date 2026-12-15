@@ -141,7 +141,7 @@ func attributedComments(comments []githubapi.IssueComment, apps []string) []inli
 	for _, comment := range comments {
 		login, kind := comment.User.Login, authorBot
 		switch {
-		case comment.User.Type == "User":
+		case humanAuthor(comment.User):
 			kind = authorHuman
 		case slices.ContainsFunc(apps, func(app string) bool { return strings.EqualFold(app, login) }):
 			kind = authorOmnigrex
@@ -149,6 +149,12 @@ func attributedComments(comments []githubapi.IssueComment, apps []string) []inli
 		attributed = append(attributed, inlinedComment{author: fmt.Sprintf("%s (%s)", login, kind), body: comment.Body, created: comment.CreatedAt})
 	}
 	return attributed
+}
+
+// humanAuthor reports whether user is a human, a GitHub User, and not an
+// App or another bot.
+func humanAuthor(user githubapi.User) bool {
+	return user.Type == "User"
 }
 
 // newestThatFit returns the newest of comments, oldest first, whose bodies

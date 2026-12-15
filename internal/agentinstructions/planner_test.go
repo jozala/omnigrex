@@ -27,10 +27,10 @@ func TestPlannerDiscoveryComesFromCurrentDeploymentWithoutRepositorySkill(t *tes
 				t.Errorf("%s instructions missing %q", purpose, want)
 			}
 		}
-		// Plan publication, plan confirmation, and planning completion need
-		// planning tools that this deployment does not have. V6: the Planner
-		// is granted no clarification tool, so its instructions name none
-		// (clarification_instructions_test.go).
+		// The legacy plan publication, plan confirmation, and planning
+		// completion need planning tools that this deployment does not
+		// have; M6 publishes a plan as the output of plan_published
+		// (m6_planner_guidance_test.go).
 		for _, removed := range []string{"at most five", "checkpoint", "requirements brief", "technical plan", "/omnigrex implement", "planning-ready"} {
 			if strings.Contains(current, removed) {
 				t.Errorf("%s instructions still describe the removed planning publication: %q", purpose, removed)

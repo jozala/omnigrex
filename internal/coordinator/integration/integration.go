@@ -229,12 +229,17 @@ type ActionContext struct {
 	// or "" outside an outcome's actions; OutcomeKind is "" for an outcome
 	// that the coordinator decided, such as one of a github_checks Stage.
 	Outcome, OutcomeKind string
-	// AgentOutput is the agent text the action may append: the summary of
-	// the agent-declared outcome whose actions run, or in on_handoff the
-	// summary of the blocked declaration that caused the Human Handoff,
-	// else "". RedactedAgentOutput is the same text without the
-	// deployment's credentials.
+	// AgentOutput is the agent's summary that the action may append: the
+	// summary of the agent-declared outcome whose actions run, or in
+	// on_handoff the summary of the blocked declaration that caused the
+	// Human Handoff, else "". RedactedAgentOutput is the same text without
+	// the deployment's credentials.
 	AgentOutput, RedactedAgentOutput string
+	// Output is the Stage output of the same declaration, "" for none
+	// (M6-Q5), and RedactedOutput the output without the deployment's
+	// credentials. An action that appends agent text appends the output
+	// when the declaration has one, and the summary otherwise (M6-Q20).
+	Output, RedactedOutput string
 	// HandoffCause and HandoffDetail are the built-in cause and the detail
 	// of the Human Handoff that on_handoff runs for, else empty;
 	// RedactedHandoffDetail is the detail without the deployment's
@@ -515,6 +520,18 @@ type Provider interface {
 	// Act runs one action request idempotently under its key (Q14). A
 	// failure that no retry can cure is ErrPermanent.
 	Act(ctx context.Context, request ActionRequest) error
+	// FitOutput checks, when a Turn declares an outcome with a Stage
+	// output, that the action requests that would run for the declaration,
+	// each with the output in its context, publish the output whole
+	// (M6-Q24): it returns a definition.OutputTooLargeError for the first
+	// action that, rendered with its own text, would exceed the provider's
+	// limit, and nil when every one fits. The core then refuses the
+	// declaration, so the agent shortens the output in the same Turn; the
+	// provider never cuts an output. The requests' keys are not the keys
+	// of the actions that later run, so the provider allows for the
+	// longest key it accepts, and a rendering that depends on what the
+	// provider reads only when it publishes is sized at its largest.
+	FitOutput(requests []ActionRequest) error
 	// Refuse reports a refused trigger on the Work Item's subject, once
 	// under its key.
 	Refuse(ctx context.Context, refusal Refusal) error

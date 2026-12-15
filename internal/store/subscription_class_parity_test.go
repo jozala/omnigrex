@@ -4,13 +4,14 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
+	"io/fs"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/jozala/omnigrex/internal/store/migrations"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
@@ -80,7 +81,7 @@ func sqlLiterals(list string) []string {
 //     SQL lists would exempt a Turn whose prompt ran.
 //   - the classes the Store accepts as published and prompt evidence
 //     (validPromptErrorClass, validAgentTurnPromptEvidence) and the
-//     baseline migration's agent_turns_prompt_error_class_check are exactly
+//     embedded migrations' agent_turns_prompt_error_class_check are exactly
 //     the source's classes.
 func TestSubscriptionPrerequisiteClassesAgreeAcrossSQLAndGo(t *testing.T) {
 	classes := promptErrorClassifications(t)
@@ -112,15 +113,13 @@ func TestSubscriptionPrerequisiteClassesAgreeAcrossSQLAndGo(t *testing.T) {
 		t.Errorf("SQL subscription classes = %v, Go subscription classes = %v, want one set", inSQL, subscription)
 	}
 
-	migration, err := os.ReadFile("migrations/000001_baseline.sql")
-	if err != nil {
-		t.Fatal(err)
+	// The latest definition of the check in any embedded migration holds.
+	checks := regexp.MustCompile(`agent_turns_prompt_error_class_check CHECK \(\(prompt_error_class = ANY \(ARRAY\[([^\]]*)\]\)\)\)`).FindAllStringSubmatch(migrationsSQL(t), -1)
+	if len(checks) == 0 {
+		t.Fatal("no embedded migration defines agent_turns_prompt_error_class_check")
 	}
-	check := regexp.MustCompile(`agent_turns_prompt_error_class_check CHECK \(\(prompt_error_class = ANY \(ARRAY\[([^\]]*)\]\)\)\)`).FindSubmatch(migration)
-	if check == nil {
-		t.Fatal("the baseline migration has no agent_turns_prompt_error_class_check")
-	}
-	if inCheck := sqlLiterals(string(check[1])); !slices.Equal(inCheck, all) {
+	check := checks[len(checks)-1]
+	if inCheck := sqlLiterals(check[1]); !slices.Equal(inCheck, all) {
 		t.Errorf("agent_turns_prompt_error_class_check classes = %v, source classes = %v, want one set", inCheck, all)
 	}
 
@@ -135,4 +134,24 @@ func TestSubscriptionPrerequisiteClassesAgreeAcrossSQLAndGo(t *testing.T) {
 			t.Errorf("unknown class %q is treated as a subscription prerequisite", unknown)
 		}
 	}
+}
+
+// migrationsSQL returns the SQL of every embedded migration, in version
+// order: the baseline and the forward migrations after it.
+func migrationsSQL(t *testing.T) string {
+	t.Helper()
+	names, err := fs.Glob(migrations.Files, "*.sql")
+	if err != nil || len(names) == 0 {
+		t.Fatalf("read the embedded migrations: %v", err)
+	}
+	slices.Sort(names)
+	var schema strings.Builder
+	for _, name := range names {
+		content, err := fs.ReadFile(migrations.Files, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		schema.Write(content)
+	}
+	return schema.String()
 }

@@ -114,6 +114,14 @@ func accountPayload(owner *account) map[string]any {
 	return map[string]any{"id": owner.id, "login": owner.login, "node_id": fmt.Sprintf("U_%d", owner.id), "type": owner.kind}
 }
 
+func assigneesPayload(assignees []*account) []map[string]any {
+	payload := make([]map[string]any, 0, len(assignees))
+	for _, assignee := range assignees {
+		payload = append(payload, accountPayload(assignee))
+	}
+	return payload
+}
+
 func labelPayload(name string) map[string]any {
 	return map[string]any{"name": name, "color": "ededed", "default": false}
 }
@@ -150,7 +158,8 @@ func (server *Server) issuePayload(target *item) map[string]any {
 	payload := map[string]any{
 		"id": target.id, "node_id": fmt.Sprintf("I_%d", target.id), "number": target.number, "title": target.title, "body": target.body,
 		"state": target.state, "user": accountPayload(target.author), "labels": server.labelsPayload(target), "created_at": target.createdAt,
-		"url": server.apiURL(fmt.Sprintf("/issues/%d", target.number)), "html_url": server.htmlURL(fmt.Sprintf("/issues/%d", target.number)),
+		"assignees": assigneesPayload(target.assignees),
+		"url":       server.apiURL(fmt.Sprintf("/issues/%d", target.number)), "html_url": server.htmlURL(fmt.Sprintf("/issues/%d", target.number)),
 	}
 	if target.pull != nil {
 		payload["html_url"] = server.htmlURL(fmt.Sprintf("/pull/%d", target.number))
@@ -181,7 +190,8 @@ func (server *Server) pullRequestSimplePayload(target *item) map[string]any {
 	return map[string]any{
 		"id": target.id, "node_id": fmt.Sprintf("PR_%d", target.id), "number": target.number, "title": target.title, "body": target.body,
 		"state": target.state, "user": accountPayload(target.author), "labels": server.labelsPayload(target), "created_at": target.createdAt,
-		"draft": false, "merged_at": mergedAt, "head": branch(target.pull.headRef, target.pull.headSHA), "base": branch(target.pull.baseRef, target.pull.baseSHA),
+		"assignees": assigneesPayload(target.assignees),
+		"draft":     false, "merged_at": mergedAt, "head": branch(target.pull.headRef, target.pull.headSHA), "base": branch(target.pull.baseRef, target.pull.baseSHA),
 		"url": server.apiURL(fmt.Sprintf("/pulls/%d", target.number)), "html_url": server.htmlURL(fmt.Sprintf("/pull/%d", target.number)),
 	}
 }
