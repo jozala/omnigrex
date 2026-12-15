@@ -15,7 +15,7 @@ package store_test
 // Q6), the plan published on the gate Issue as the outcome's github_comment
 // with include_agent_output shows it, rendered as Markdown (M6-Q4, Q19,
 // Q20), the completed Attempt, and the platform assertions of every gate
-// Turn: no Change Proposal, a discarded Planner workspace, a removed
+// Turn: no Pull Request opened, a discarded Planner workspace, a removed
 // Runtime Process, and a secret-free retained Session.
 
 import (

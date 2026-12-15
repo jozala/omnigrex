@@ -2,7 +2,7 @@
 
 ## Document status
 
-**Status: delivered on main through slices P1 to P6: P1 in #292, P2 in #291, P3 in #290, P4 in #293, P5 in #294, and P6, the Pi gate case `planning-publishes-plan` and the documentation review, last.**
+**Status: slices P1 to P5 are on main (P1 in #292, P2 in #291, P3 in #290, P4 in #293, P5 in #294), and so are P6's Pi gate case `planning-publishes-plan` and documentation review; the full qualification gates of P6, including Microsandbox on the KVM host, have not run yet.**
 Mariusz settled the design in a design review on 2026-12-14 and 2026-12-15; this document cites those decisions as "(M6-Q7)" to keep them apart from the phase-two decisions Q1-Q34.
 Section 2 records every approved clause, and section 3 turns them into design; section 3 never narrows a clause of section 2.
 Eight points that the plan's own audits raised after the design review were decided by Mariusz on 2026-12-15 (M6-Q19 to Q26, section 4).
@@ -402,6 +402,9 @@ This plan comes with these records:
 - [0095: Show an idle Attempt through its own indicator](../decisions/0095-show-an-idle-attempt-through-its-own-indicator.md): M6-Q17; amends decisions 0083 and 0089.
 
 Mariusz accepted the records with this plan on 2026-12-15.
+Slice P5 added one more accepted record:
+
+- [0096: Let a provider action kind own its options and know its try](../decisions/0096-let-a-provider-action-kind-own-its-options-and-know-its-try.md): the options of `github_issue_create` and its idempotent retry; extends decision 0083.
 
 ## 8. Out of scope
 

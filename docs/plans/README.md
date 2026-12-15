@@ -54,6 +54,6 @@ Consult each document and linked Work Item for its own delivery/evidence status.
 - [Omnigrex 2.0 phase one: execution-platform extraction](omnigrex-2.0-phase-1-execution-platform.md): plan, implemented on main through slice S11 and qualified on main on 2026-12-07 (CI run 47725125901 on 85f0311), with the phase-two debt list in section 13.
 - [Omnigrex 2.0 phase one: coverage map and lifecycle inventory](omnigrex-2.0-phase-1-inventory.md): S1 coverage evidence, slice progress, and the S11 lifecycle acknowledgment audit.
 - [Omnigrex 2.0 phase two: configurable Workflow coordinator](omnigrex-2.0-phase-2-configurable-coordinator.md): plan, implemented on the `omnigrex-2.0` integration branch in every slice of its section 6.4, F0a, F0b, F1a, F1b, V1-V13, F2, F2d, and F2e, and in M5 prep, with decisions 0078 to 0091; merged to main in #283.
-- [Omnigrex 2.0 milestone M6: the Planner](omnigrex-2.0-m6-planner.md): plan with decisions 0092 to 0095, and 0096 from slice P5; delivered on main through slices P1 to P6 (#290 to #294 and the P6 pull request).
+- [Omnigrex 2.0 milestone M6: the Planner](omnigrex-2.0-m6-planner.md): plan with decisions 0092 to 0095, and 0096 from slice P5; slices P1 to P5 on main (#290 to #294) with P6's Pi gate case and documentation review; the full qualification gates, including Microsandbox on the KVM host, have not run yet.
 
 [Documentation hub](../README.md)

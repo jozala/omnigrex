@@ -50,8 +50,8 @@ The operator also finds the cause in the orchestrator log `a Work Item moved to 
 The causes are an exhausted Stage budget, a declared `blocked` outcome with the agent's reason, a Turn that ended without an outcome or failed, an action that failed for good, a CI gate that timed out or could not read its checks, and a Pull Request that was closed, merged, or changed under the Workflow.
 Treat an agent's reason as a claim to check, not as proof that nothing else failed.
 Quoted agent text never mentions anyone or forms an `/omnigrex` command.
-When the `blocked` outcome carried a [Stage output](../reference/repository-configuration.md#outcome-guidance-and-published-output), the comment shows the output instead, as Markdown, where only mentions of the Issue's human participants stay live and no line forms an `/omnigrex` command.
-In both cases Omnigrex replaces the deployment's credentials in the agent text with `[REDACTED]` unless the Workflow opts out.
+When the `blocked` outcome carried a [Stage output](../reference/repository-configuration.md#outcome-guidance-and-published-output), the comment still quotes the reason in the detail and also shows the output after it, as Markdown, where only mentions of the Issue's human participants stay live and no line forms an `/omnigrex` command.
+Omnigrex replaces the deployment's credentials in the agent text with `[REDACTED]` unless the Workflow opts out.
 
 ## Find the responsible person
 
